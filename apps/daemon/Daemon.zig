@@ -957,6 +957,17 @@ const Served = struct {
         rt.resolve(resolver, skry.Slice(C.Process).from(d.unit.copiesOf("Wraith.Commands.Process", C.Process, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
     }
 
+    pub fn anticheat(s: *Served) Skry.Promise(skry.Slice(W.Detected)) {
+        return s.daemon.later(Skry.Promise(skry.Slice(W.Detected)), anticheatLater, .{s.daemon});
+    }
+
+    fn anticheatLater(d: *Daemon, resolver: rt.Resolver) void {
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const list = detect.anticheat.system(arena.allocator()) catch return resolver.fail(.internal);
+        rt.resolve(resolver, skry.Slice(W.Detected).from(d.unit.copiesOf("Wraith.Detected", W.Detected, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
+    }
+
     pub fn inject(s: *Served, target: skry.String, console: bool) Booted {
         const d = s.daemon;
         const copy = d.gpa.dupe(u8, target.slice()) catch return rt.failed(d.runtime, Booted, .internal) catch .none;

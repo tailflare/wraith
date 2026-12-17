@@ -259,6 +259,8 @@ fn inject(c: Cli, args: []const []const u8) !void {
 fn processes(c: Cli, args: []const []const u8) !void {
     const all = args.len == 1 and std.mem.eql(u8, args[0], "--all");
     if (args.len != 0 and !all) return error.Usage;
+    const system = try c.await(c.daemon.anticheat());
+    for (system.slice()) |a| try c.out.print("Anti-cheat running: {s} ({s})\n", .{ a.label.slice(), a.file.slice() });
     const list = try c.await(c.daemon.processes(all));
     for (list.slice()) |p| {
         try c.out.print("{s} {d: >6}  {s: <3}  {s}", .{ if (p.likely) "*" else " ", p.pid, if (p.arch.get()) |a| @tagName(a) else "?", p.name.slice() });

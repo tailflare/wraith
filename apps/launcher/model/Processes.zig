@@ -99,6 +99,6 @@ pub fn go(p: *Processes) void {
     } else return;
     defer p.close();
     const title = one.title.slice();
-    if (one.anticheat.slice().len == 0) return p.m.running.inject(pid);
+    if (!p.m.play.guarded(one.anticheat.slice())) return p.m.running.inject(pid);
     p.m.play.guard(if (title.len > 0) title else one.name.slice(), one.anticheat.slice(), .{ .inject = pid });
 }

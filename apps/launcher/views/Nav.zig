@@ -1,4 +1,4 @@
-//! The sidebar: screens, recent games and the daemon's state. `tell` is for the model's thread, `draw` for the window's.
+//! The sidebar: screens, recent games, and icons for settings, about and what's going on, with more on hover. `tell` is for the model's thread, `draw` for the window's.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -44,6 +44,9 @@ const Shown = struct {
 
     /// A newer version, offered.
     newest: ?[]const u8 = null,
+
+    /// The names of anti-cheat running on the PC, or empty.
+    anticheat: []const u8 = "",
     recent: []const Recent = &.{},
 };
 
@@ -75,10 +78,17 @@ pub fn tell(n: *Nav) void {
     next.recent = recentOf(next.arena.allocator(), m) catch &.{};
     if (m.updates.info()) |x| next.version = next.arena.allocator().dupe(u8, x.version.slice()) catch "";
     if (m.updates.offered()) |v| next.newest = next.arena.allocator().dupe(u8, v) catch null;
+    next.anticheat = namesOf(next.arena.allocator(), m.anticheat.items) catch "";
     n.lock.lock();
     std.mem.swap(Shown, &n.shown, &next);
     n.lock.unlock();
     next.arena.deinit();
+}
+
+fn namesOf(a: std.mem.Allocator, all: []const W.Detected) ![]const u8 {
+    var names: std.ArrayList(u8) = .empty;
+    for (all, 0..) |one, i| try names.print(a, "{s}{s}", .{ if (i > 0) ", " else "", one.label.slice() });
+    return names.items;
 }
 
 /// Running games first, then the most recent.
@@ -119,7 +129,7 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     defer n.lock.unlock();
     var buf: [2][32]u8 = undefined;
     var y = r.y + 96;
-    for ([_]Model.Screen{ .library, .running, .develop, .settings, .about }, [_][:0]const u8{ "LIBRARY", "RUNNING", "DEVELOP", "SETTINGS", "ABOUT" }) |screen, label| {
+    for ([_]Model.Screen{ .library, .running, .develop }, [_][:0]const u8{ "LIBRARY", "RUNNING", "DEVELOP" }) |screen, label| {
         if (screen == .develop and n.shown.problems == null) continue;
         const count = switch (screen) {
             .running => n.shown.sessions,
@@ -135,35 +145,53 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
         y += 46;
     }
 
-    const status: Rect = .{ .x = r.x + 18, .y = r.bottom() - 100, .w = r.w - 36, .h = 60 };
-    const offer: Rect = .{ .x = status.x, .y = status.y - 50, .w = status.w, .h = 40 };
-    const above = if (n.shown.newest != null) offer.y else status.y;
+    const icons: Rect = .{ .x = r.x + 18, .y = r.bottom() - 82, .w = r.w - 36, .h = 36 };
     y += 22;
     if (n.shown.recent.len > 0) _ = p.text(ui.display(11, 3).in(t.dim), r.x + 18, y, "RECENT");
     y += 20;
     for (n.shown.recent, 0..) |*one, i| {
         // As many as fit
-        if (y + 40 > above - 10) break;
+        if (y + 40 > icons.y - 16) break;
         c.ImGui_PushIDInt(@intCast(i));
         defer c.ImGui_PopID();
         if (recent(ui, .{ .x = r.x + 18, .y = y, .w = r.w - 36, .h = 40 }, one)) n.m.open(one.id);
         y += 46;
     }
 
-    if (n.shown.newest) |v| {
-        const label = std.fmt.allocPrint(ui.scratch(), "UPDATE TO {s}", .{v}) catch "UPDATE";
-        if (ui.button("update", offer, .edge, label)) n.m.updates.want();
+    p.fill(.{ .x = icons.x, .y = icons.y - 8, .w = icons.w, .h = 1 }, t.line);
+    var at: Rect = .{ .x = icons.x, .y = icons.y, .w = icons.h, .h = icons.h };
+    if (iconButton(ui, "settings", at, kit.icon.named("settings"), t.text, n.shown.screen == .settings, "Settings")) n.m.go(.settings, "");
+    at.x += at.w + 4;
+    if (iconButton(ui, "about", at, kit.icon.named("info"), t.text, n.shown.screen == .about, "About")) n.m.go(.about, "");
+
+    // What's going on, from the right
+    at.x = icons.right() - at.w;
+    const daemon = if (n.shown.up)
+        std.fmt.allocPrint(ui.scratch(), "The daemon's online{s}{s}, with {d} {s}", .{ if (n.shown.version.len > 0) ", version " else "", n.shown.version, n.shown.sessions, if (n.shown.sessions == 1) "game" else "games" }) catch ""
+    else
+        "Reaching the daemon…";
+    _ = iconButton(ui, "daemon", at, kit.icon.named("circle"), if (n.shown.up) t.accent else t.danger, false, daemon);
+    if (n.shown.anticheat.len > 0) {
+        at.x -= at.w + 4;
+        const said = std.fmt.allocPrint(ui.scratch(), "Anti-cheat is running: {s}. It may watch every program, so it could notice Wraith in any game while it runs.", .{n.shown.anticheat}) catch "";
+        _ = iconButton(ui, "anticheat", at, kit.icon.named("triangle-alert"), t.danger, false, said);
     }
-    p.outline(.rect(status), t.line, 1);
-    const small = ui.mono(12).in(t.dim);
-    var dot = small.in(if (n.shown.up) t.accent else t.danger);
-    dot.glow = .{ .color = dot.color, .radius = 8 };
-    var x = p.text(small, status.x + 11, status.y + 12, "DAEMON ");
-    x = p.text(dot, x, status.y + 12, "● ");
-    _ = p.text(small, x, status.y + 12, if (n.shown.up) "ONLINE" else "REACHING…");
-    const said = std.fmt.allocPrint(ui.scratch(), "{s}{s}{s}{d} {s}", .{ if (n.shown.version.len > 0) "v" else "", n.shown.version, if (n.shown.version.len > 0) " · " else "", n.shown.sessions, if (n.shown.sessions == 1) "SESSION" else "SESSIONS" }) catch "";
-    _ = p.text(small, status.x + 11, status.y + 31, said);
-    madeBy(ui, .{ .x = r.x, .y = status.bottom() + 12, .w = r.w, .h = 18 });
+    if (n.shown.newest) |v| {
+        at.x -= at.w + 4;
+        const said = std.fmt.allocPrint(ui.scratch(), "Update to {s}", .{v}) catch "";
+        if (iconButton(ui, "update", at, kit.icon.named("circle-arrow-up"), t.accent, false, said)) n.m.updates.want();
+    }
+    madeBy(ui, .{ .x = r.x, .y = icons.bottom() + 12, .w = r.w, .h = 18 });
+}
+
+/// A square icon to click, with what it's for on hover. Whether it's clicked.
+fn iconButton(ui: *kit.Widgets, id: [*:0]const u8, r: Rect, of: u21, color: paint.Color, on: bool, said: []const u8) bool {
+    const t = &ui.theme.colors;
+    const s = ui.item(id, r, on);
+    if (on) ui.p.fill(r, fade(t.accent, 0.12)) else if (s.hover > 0) ui.p.fill(r, fade(t.second, 0.12 * s.hover));
+    ui.icon(r, 18, if (on) t.accent else color, of);
+    if ((s.entered orelse 0) > 0.3) ui.tip(said);
+    return s.clicked;
 }
 
 /// "Made with a heart by Tailflare", centred in `r`.

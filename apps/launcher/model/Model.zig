@@ -51,6 +51,10 @@ asking_sessions: bool = false,
 /// The games running without Wraith, as last heard.
 attachable: Cached(C.Attachable, "Wraith.Commands.Attachable") = .{},
 asking_attachable: bool = false,
+
+/// Anti-cheat running anywhere on the PC, as last heard.
+anticheat: Cached(W.Detected, "Wraith.Detected") = .{},
+asking_anticheat: bool = false,
 polled: u64 = 0,
 
 /// How many covers are being asked for.
@@ -136,6 +140,7 @@ pub fn deinit(m: *Model) void {
     m.games.clear();
     m.sessions.clear();
     m.attachable.clear();
+    m.anticheat.clear();
     m.covers.deinit();
     m.prefs.deinit();
     m.library.deinit();
@@ -193,9 +198,13 @@ pub fn step(m: *Model) bool {
     return more;
 }
 
-/// Requests the running games, with and without Wraith.
+/// Requests the running games, with and without Wraith, and anti-cheat running.
 pub fn askSessions(m: *Model) void {
     const d = m.daemon orelse return;
+    if (!m.asking_anticheat) {
+        m.asking_anticheat = true;
+        m.calls.askQuietly(d.anticheat(), m, hearAnticheat);
+    }
     if (!m.asking_attachable) {
         m.asking_attachable = true;
         m.calls.askQuietly(d.attachable(), m, hearAttachable);
@@ -227,6 +236,17 @@ fn hearAttachable(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.attachable(u
     } else true;
     if (same) return;
     m.attachable.set(m.a, m.unit, list);
+    m.changed();
+}
+
+fn hearAnticheat(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.anticheat(undefined)))) void {
+    m.asking_anticheat = false;
+    const list = (answer orelse return).slice();
+    const same = m.anticheat.heard and list.len == m.anticheat.items.len and for (list, m.anticheat.items) |x, y| {
+        if (!std.mem.eql(u8, x.file.slice(), y.file.slice())) break false;
+    } else true;
+    if (same) return;
+    m.anticheat.set(m.a, m.unit, list);
     m.changed();
 }
 

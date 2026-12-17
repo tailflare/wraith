@@ -141,6 +141,9 @@ trait Daemon {
     /// Running processes Wraith could attach to, likely games first. Skips Windows' own and ones without a window, unless `all`.
     async fn processes(all: bool) []Process;
 
+    /// Anti-cheat running on the PC, in its processes and drivers, rather than with one game.
+    async fn anticheat() []Wraith.Detected;
+
     /// Attaches to a process by pid or exe name, or reloads if already attached. `console` opens a console with the log.
     async fn inject(target: string, console: bool) BootError!Injected;
 

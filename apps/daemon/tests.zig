@@ -905,6 +905,8 @@ test "installed games played, unless they've anti-cheat" {
         try testing.expectEqual(in.arch, p.arch.get().?);
         break;
     } else return error.TestNotListed;
+    // The box has none, so this only checks it answers
+    try testing.expectEqual(0, (try rt.await(cli.io(), daemon.anticheat())).len);
     for ((try rt.await(cli.io(), daemon.games())).slice()) |g| {
         try testing.expectEqual(std.mem.eql(u8, g.id.slice(), id), g.lastPlayed.get() != null);
     }

@@ -106,7 +106,7 @@ pub fn setProxy(g: *Game, on: bool) void {
     if (g.exe.items.len == 0) return g.m.play.askExe(i.id.slice());
     if (!on) {
         _ = g.m.calls.ask(d.removeProxy(.from(g.exe.items)), g, heardRemoved);
-    } else if (i.anticheat.slice().len > 0) {
+    } else if (g.m.play.guarded(i.anticheat.slice())) {
         g.m.play.guard(words.nameOf(i), i.anticheat.slice(), .{ .proxy = g.exe.items });
     } else g.addProxy(g.exe.items, false);
 }

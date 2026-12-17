@@ -12,7 +12,11 @@ const Vec2 = @import("lib_math").Vec2;
 pub fn show(p: Page, page: kit.Ui.View) !void {
     const m = p.m;
     const ui, _ = p.titled(page, "ABOUT");
-    const in = ui.with(.{ .spacing = 16, .width = 520 }).column();
+    // In the middle of the page, under its title
+    const middle = ui.row();
+    middle.gap();
+    const in = middle.with(.{ .spacing = 16, .width = 520 }).column();
+    middle.gap();
     // A copy, as it's drawn on the window's thread
     const version = try p.a.dupe(u8, if (m.updates.info()) |x| x.version.slice() else "");
     const shown = try p.a.create(Shown);

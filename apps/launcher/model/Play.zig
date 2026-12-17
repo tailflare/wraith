@@ -41,7 +41,12 @@ pub const Then = union(enum) {
 pub const Guarded = struct {
     arena: std.heap.ArenaAllocator,
     name: []const u8,
+
+    /// With the game.
     found: []const Found,
+
+    /// Anywhere on the PC.
+    running: []const Found,
     then: Then,
 
     pub const Found = struct { label: []const u8, file: []const u8 };
@@ -96,7 +101,7 @@ fn into(p: *Play, id: []const u8, how: enum { play, attach }, ignore_anticheat: 
     const o = p.m.prefs.of(id);
     const exe = words.exeOf(g, o.exe);
     if (how == .play and o.start == .exe and exe == null) return p.askExe(id);
-    if (g.anticheat.slice().len > 0 and !ignore_anticheat) return p.guard(words.nameOf(g), g.anticheat.slice(), if (how == .play) .{ .play = id } else .{ .attach = id });
+    if (!ignore_anticheat and p.guarded(g.anticheat.slice())) return p.guard(words.nameOf(g), g.anticheat.slice(), if (how == .play) .{ .play = id } else .{ .attach = id });
 
     const what = if (how == .attach) "ATTACHING…" else if (o.start == .wait) "WAITING…" else "STARTING…";
     p.starting = .{ .id = p.m.a.dupe(u8, id) catch return, .what = what };
@@ -134,26 +139,35 @@ pub fn giveUp(p: *Play) void {
 
 // Its anti-cheat
 
-/// Asks whether to go in though it has `found`.
+/// Whether to ask before going into a game that has `found`, as it or the PC has anti-cheat.
+pub fn guarded(p: *const Play, found: []const W.Detected) bool {
+    return found.len > 0 or p.m.anticheat.items.len > 0;
+}
+
+/// Asks whether to go in though it has `found`, or anti-cheat's running.
 pub fn guard(p: *Play, name: []const u8, found: []const W.Detected, then: Then) void {
-    var g: Guarded = .{ .arena = .init(p.m.a), .name = "", .found = &.{}, .then = then };
-    fill(&g, name, found) catch return g.arena.deinit();
+    var g: Guarded = .{ .arena = .init(p.m.a), .name = "", .found = &.{}, .running = &.{}, .then = then };
+    fill(&g, name, found, p.m.anticheat.items) catch return g.arena.deinit();
     p.close();
     p.asking = .{ .anticheat = g };
     p.m.changed();
 }
 
-/// Copies the details, as the original can change.
-fn fill(g: *Guarded, name: []const u8, found: []const W.Detected) !void {
-    const a = g.arena.allocator();
-    const list = try a.alloc(Guarded.Found, found.len);
-    for (found, list) |d, *to| to.* = .{ .label = try a.dupe(u8, d.label.slice()), .file = try a.dupe(u8, d.file.slice()) };
-    g.name = try a.dupe(u8, name);
-    g.found = list;
+/// Copies the details, as the originals can change.
+fn fill(g: *Guarded, name: []const u8, found: []const W.Detected, running: []const W.Detected) !void {
+    g.name = try g.arena.allocator().dupe(u8, name);
+    g.found = try copy(g.arena.allocator(), found);
+    g.running = try copy(g.arena.allocator(), running);
     switch (g.then) {
         .inject => {},
-        inline else => |*text| text.* = try a.dupe(u8, text.*),
+        inline else => |*text| text.* = try g.arena.allocator().dupe(u8, text.*),
     }
+}
+
+fn copy(a: std.mem.Allocator, all: []const W.Detected) ![]const Guarded.Found {
+    const list = try a.alloc(Guarded.Found, all.len);
+    for (all, list) |d, *to| to.* = .{ .label = try a.dupe(u8, d.label.slice()), .file = try a.dupe(u8, d.file.slice()) };
+    return list;
 }
 
 pub fn goAnyway(p: *Play) void {
