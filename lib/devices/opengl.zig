@@ -52,6 +52,12 @@ pub const Context = struct {
         return sys.ok(wgl("wglMakeCurrent").?(c.dc, c.context));
     }
 
+    /// False on Windows' own OpenGL 1.1, which a PC with no graphics card has.
+    pub fn hasDriver(_: Context) bool {
+        const version: [*:0]const u8 = @ptrCast(wgl("glGetString").?(Gl.GL_VERSION) orelse return false);
+        return !std.mem.startsWith(u8, std.mem.span(version), "1.1");
+    }
+
     /// For `gpu.Guest`.
     pub fn handles(c: Context) struct { context: usize, dc: usize } {
         return .{ .context = @bitCast(@backingInt(c.context)), .dc = @bitCast(@backingInt(c.dc)) };

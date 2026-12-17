@@ -109,7 +109,7 @@ pub fn destroy(t: *Target, gpa: std.mem.Allocator) void {
     std.debug.assert(t.hooks.items.len == 0);
     t.hooks.deinit(gpa);
     if (t.place) |*place| if (t.unpatch()) {
-        var guard = t.freeze(true) catch |err| {
+        var guard = t.freezeLeft() catch |err| {
             log.err("Couldn't safely free the hook code for 0x{x} ({}), leaking it", .{ t.address, err });
             return gpa.destroy(t);
         };
@@ -139,7 +139,7 @@ pub fn placedRanges(t: *const Target) [2]os.freeze.CodeRange {
 pub fn patch(t: *Target) !void {
     const unlocked = try os.memory.unlockCode(t.address, t.patch_len);
     defer unlocked.lock();
-    var guard = try t.freeze(false);
+    var guard = try t.freezePatched();
     defer guard.deinit();
     if (!std.mem.eql(u8, t.bytes(t.stolen_len), t.original_bytes[0..t.stolen_len])) return error.TargetModified;
     unlocked.write(t.address, t.patch_bytes[0..t.patch_len]);
@@ -149,9 +149,9 @@ pub fn patch(t: *Target) !void {
 fn unpatch(t: *Target) bool {
     var ours = true;
     {
-        const unlocked = os.memory.unlockCode(t.address, @max(t.patch_len, t.stolen_len)) catch return false;
+        const unlocked = os.memory.unlockCode(t.address, @max(t.patch_len, t.stolen_len)) catch |err| return t.stuck(err);
         defer unlocked.lock();
-        var guard = t.freeze(false) catch return false;
+        var guard = t.freezePatched() catch |err| return t.stuck(err);
         defer guard.deinit();
         if (std.mem.eql(u8, t.bytes(t.patch_len), t.patch_bytes[0..t.patch_len])) {
             unlocked.write(t.address, t.original_bytes[0..t.stolen_len]);
@@ -161,17 +161,30 @@ fn unpatch(t: *Target) bool {
     return ours;
 }
 
+fn stuck(t: *const Target, err: anyerror) bool {
+    log.warn("Couldn't unpatch the hook at 0x{x} ({}), leaking its code", .{ t.address, err });
+    return false;
+}
+
 fn bytes(t: *const Target, len: usize) []const u8 {
     const at: [*]const u8 = @ptrFromInt(t.address);
     return at[0..len];
 }
 
-/// Freezes other threads once none are in the patched bytes or our code. With `leaving`, also waits for threads that would return there.
-fn freeze(t: *const Target, leaving: bool) !os.freeze.Frozen {
-    const placed = t.placedRanges();
-    const back: returns.Found = if (leaving) returns.in(t.place.?.code[head_room..]) else .{};
+/// Freezes other threads once none are partway through the patched bytes. At their start is fine, so a function that's always running can be patched too.
+fn freezePatched(t: *const Target) !os.freeze.Frozen {
+    const patched = t.patchedRange();
     return os.freeze.threads(std.heap.page_allocator, .{
-        .executing = &.{ t.patchedRange(), placed[0], placed[1], gate.range() },
+        .executing = &.{.{ .start = patched.start + 1, .len = patched.len - 1 }},
+    });
+}
+
+/// Freezes other threads once none are in our code or would return there.
+fn freezeLeft(t: *const Target) !os.freeze.Frozen {
+    const placed = t.placedRanges();
+    const back = returns.in(t.place.?.code[head_room..]);
+    return os.freeze.threads(std.heap.page_allocator, .{
+        .executing = &.{ placed[0], placed[1], gate.range() },
         .returning = back.slice(),
     });
 }

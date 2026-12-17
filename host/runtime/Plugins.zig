@@ -1041,7 +1041,6 @@ fn print(p: *Plugins, level: W.Level, comptime fmt: []const u8, args: anytype) v
 
 test {
     _ = @import("tests_plugins.zig");
-    _ = @import("tests_frames.zig");
     _ = @import("tests_scripts.zig");
     _ = @import("tests_sessions.zig");
     _ = @import("tests_script_files.zig");

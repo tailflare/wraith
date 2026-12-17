@@ -137,13 +137,14 @@ fn covered(known: []const W.Claim, address: usize) bool {
 
 const testing = std.testing;
 
-fn sum(a: u32, b: u32) callconv(.c) u32 {
+// `noinline`, or optimized builds skip what's hooked
+noinline fn sum(a: u32, b: u32) callconv(.c) u32 {
     return @as(*const volatile u32, &a).* +% @as(*const volatile u32, &b).*;
 }
 
 var called: *const volatile fn (u32, u32) callconv(.c) u32 = &sum;
 
-fn other(a: u32, b: u32) callconv(.c) u32 {
+noinline fn other(a: u32, b: u32) callconv(.c) u32 {
     return @as(*const volatile u32, &a).* -% @as(*const volatile u32, &b).*;
 }
 

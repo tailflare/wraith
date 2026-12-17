@@ -914,6 +914,9 @@ const Crowd = struct {
 };
 
 test "as many calls block at once as there are" {
+    const saved = testing.log_level;
+    testing.log_level = .err;
+    defer testing.log_level = saved;
     var f: Fibers = undefined;
     try start(&f, 1);
     defer f.deinit();

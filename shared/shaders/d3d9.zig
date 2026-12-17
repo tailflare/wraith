@@ -1,6 +1,7 @@
 //! Compiles D3D9 shaders: Slang writes HLSL and Windows' compiler does the rest. Registers are read back from the result.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const S = @import("slang").Slang;
 const W = @import("wraith").Wraith;
 const Win32 = @import("lib_os").sys.Win32;
@@ -158,6 +159,8 @@ fn registersOf(a: Allocator, bytecode: []align(4) const u8) error{OutOfMemory}![
 const testing = std.testing;
 
 test "where a shader's constants and textures are" {
+    // Slang is x64 only
+    if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();

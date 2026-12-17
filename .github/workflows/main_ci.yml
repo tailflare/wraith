@@ -34,13 +34,13 @@ jobs:
       - name: check format
         run: zig fmt --check .
 
-  # Each run builds and tests both x64 and x86
   test:
-    name: test | windows-${{ matrix.optimize }}
+    name: test | ${{ matrix.arch }}-windows-${{ matrix.optimize }}
     needs: lint
     strategy:
       fail-fast: false
       matrix:
+        arch: [x86_64, x86]
         optimize: [debug, fast]
 
     runs-on: windows-latest
@@ -53,7 +53,7 @@ jobs:
         uses: mlugg/setup-zig@v2
         with:
           mirror: https://zig.pkg.tailflare.com
-          cache-key: ${{ matrix.optimize }}-${{ hashFiles('build.zig.zon') }}
+          cache-key: ${{ matrix.arch }}-${{ matrix.optimize }}-${{ hashFiles('build.zig.zon') }}
           cache-size-limit: 2048
 
       # For the Rust plugin tests
@@ -74,8 +74,12 @@ jobs:
         with:
           node-version: lts/*
 
+      - name: fetch packages
+        shell: bash
+        run: for i in 1 2 3 4 5; do zig build --fetch && exit 0; sleep 15; done; exit 1
+
       - name: run tests
-        run: zig build test -Doptimize=${{ matrix.optimize }} --test-timeout 10m --summary all
+        run: zig build test -Doptimize=${{ matrix.optimize }} -Dtarget=${{ matrix.arch }}-windows-gnu --test-timeout 10m --summary all
 
   dist:
     name: release build
@@ -97,6 +101,10 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
+
+      - name: fetch packages
+        shell: bash
+        run: for i in 1 2 3 4 5; do zig build --fetch && exit 0; sleep 15; done; exit 1
 
       - name: build
         run: zig build dist -Drelease -Doptimize=fast --summary all

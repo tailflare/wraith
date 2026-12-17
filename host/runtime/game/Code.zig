@@ -621,7 +621,7 @@ test "instructions say what they are" {
     try testing.expectEqualSlices(W.MemoryAccess, &.{.{ .address = 0x1008, .size = 4, .reads = false, .writes = true }}, accesses);
 }
 
-fn lone(x: u32) callconv(.c) u32 {
+noinline fn lone(x: u32) callconv(.c) u32 {
     return @as(*const volatile u32, &x).* *% 0x1234567;
 }
 

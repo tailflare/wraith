@@ -1256,11 +1256,14 @@ const Mixed = struct {
         x.cleared += 1;
     }
 
+    /// Outlives the call that returns it.
+    const said = [_]Ui.Line{.{ .at = 0, .text = .from("Said") }};
+
     /// Three of them, a page each.
     fn since(x: *Mixed, from: u64) Ui.LinesPage {
         x.asked = from;
         if (from >= 3) return .{ .lines = .from(&[_]Ui.Line{}), .next = from };
-        return .{ .lines = .from(&[_]Ui.Line{.{ .at = 0, .text = .from("Said") }}), .next = from + 1 };
+        return .{ .lines = .from(&said), .next = from + 1 };
     }
 };
 

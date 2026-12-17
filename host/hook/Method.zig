@@ -140,11 +140,12 @@ const testing = std.testing;
 
 const Sum = fn (a: u32, b: u32) callconv(.c) u32;
 
-fn sum(a: u32, b: u32) callconv(.c) u32 {
+// `noinline`, or optimized builds skip the hook
+noinline fn sum(a: u32, b: u32) callconv(.c) u32 {
     return @as(*const volatile u32, &a).* +% @as(*const volatile u32, &b).*;
 }
 
-fn product(a: u32, b: u32) callconv(.c) u32 {
+noinline fn product(a: u32, b: u32) callconv(.c) u32 {
     return @as(*const volatile u32, &a).* *% @as(*const volatile u32, &b).*;
 }
 

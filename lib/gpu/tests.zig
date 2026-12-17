@@ -52,6 +52,7 @@ fn drawnOn(api: Game.Api) !void {
         else => return err,
     };
     defer game.destroy();
+    if (api == .opengl and !game.on.opengl.hasDriver()) return error.SkipZigTest;
     var guest: root.Guest = try .init(a, game.handles(), .{ .ctx = &game, .pass = Game.pass });
     defer guest.deinit();
 

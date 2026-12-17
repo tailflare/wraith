@@ -395,8 +395,13 @@ noinline fn look(c: *const volatile Car) u32 {
     return c.gear;
 }
 
-noinline fn fill(to: [*]volatile u32, n: usize, with: u32) void {
-    for (0..n) |i| to[i] = with;
+fn fill(to: [*]volatile u32, n: usize, with: u32) void {
+    for (0..n) |i| put(&to[i], with);
+}
+
+/// One store, as an optimized loop has several.
+noinline fn put(to: *volatile u32, with: u32) void {
+    to.* = with;
 }
 
 fn testInit() !void {
@@ -463,14 +468,17 @@ test "what reads memory, not what only writes it" {
     try testing.expect(all[0].reads and !all[0].writes);
 }
 
-/// The first instruction from `from` that writes 4 bytes at `to`, by running it.
+/// The first instruction from `from` that writes memory, other than the stack.
 fn storeIn(from: usize) !usize {
     var at = from;
     for (0..64) |_| {
         const d = try insn.decode(at);
         const bytes: [*]const u8 = @ptrFromInt(at);
         const x = asm_.disasm.decode(bytes[0..insn.max_len], at).?;
-        if (x.writes_memory and !d.isCall() and std.mem.find(u8, x.text(), "sp") == null and std.mem.find(u8, x.text(), "bp") == null) return at;
+        const stack = for ([_][]const u8{ "push", "sp", "bp" }) |word| {
+            if (std.mem.find(u8, x.text(), word) != null) break true;
+        } else false;
+        if (x.writes_memory and !d.isCall() and !stack) return at;
         at += d.len;
     }
     return error.NoStore;
@@ -480,7 +488,7 @@ test "what an instruction uses, with more than it first had room for" {
     try testInit();
     defer mem.probe.deinit();
     try testing.expectError(error.Unreadable, onInstruction(testing.allocator, 0x10));
-    const store = try storeIn(@intFromPtr(&fill));
+    const store = try storeIn(@intFromPtr(&put));
     const w = try onInstruction(testing.allocator, store);
     defer w.destroy();
     const rows = &car.rows;
