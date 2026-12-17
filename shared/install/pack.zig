@@ -42,7 +42,7 @@ pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8,
     const p: Packing = .{ .a = a, .io = io, .out = out, .version = version, .why = why };
     var zipped: [parts.len]releases.File = undefined;
     for (parts, read, &zipped) |part, all, *z| z.* = try p.zip(try std.fmt.allocPrint(a, "{s}-{s}.zip", .{ part, version }), all);
-    const release: releases.Release = .{ .version = version, .framework = zipped[0], .symbols = zipped[1], .docs = zipped[2] };
+    const release: releases.Release = .{ .version = version, .framework = zipped[0], .symbols = zipped[1], .docs = zipped[2], .builtins = try builtinsOf(a, read[0], why) };
     const said = try std.json.Stringify.valueAlloc(a, release, .{ .whitespace = .indent_2 });
     const signature = keys.sign(said, secret) catch return why.fail("the key to sign with isn't one", .{});
     try p.write(&.{ version, releases.release_name }, said);
@@ -52,6 +52,27 @@ pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8,
     // What points at the newest
     try p.write(&.{releases.latest_name}, try std.json.Stringify.valueAlloc(a, releases.Latest{ .version = version }, .{}));
     try p.write(&.{setup_name}, setup);
+}
+
+const plugins_path = "bin/plugins/";
+
+/// The name in each `bin/plugins/<folder>/skry.json`, sorted.
+fn builtinsOf(a: std.mem.Allocator, framework: []const files.File, why: *Why) Why.Error![]const []const u8 {
+    var ids: std.ArrayList([]const u8) = .empty;
+    for (framework) |f| {
+        if (!std.mem.startsWith(u8, f.path, plugins_path) or !std.mem.endsWith(u8, f.path, "/skry.json")) continue;
+        // Only a plugin's own, not one deeper in it
+        if (std.mem.count(u8, f.path[plugins_path.len..], "/") != 1) continue;
+        const said = std.json.parseFromSliceLeaky(struct { name: []const u8 }, a, f.data, .{ .ignore_unknown_fields = true }) catch |err|
+            return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("can't read {s}: {t}", .{ f.path, err });
+        try ids.append(a, said.name);
+    }
+    std.mem.sort([]const u8, ids.items, {}, lessThan);
+    return ids.items;
+}
+
+fn lessThan(_: void, x: []const u8, y: []const u8) bool {
+    return std.mem.lessThan(u8, x, y);
 }
 
 const Packing = struct {

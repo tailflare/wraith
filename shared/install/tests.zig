@@ -93,12 +93,14 @@ test "a release that isn't Wraith's, or a download that isn't the release's, is 
     try testing.expectError(error.Failed, releases.release(a, io, source, "9.9.9", &why));
 
     const r = try releases.release(a, io, source, "2.0.0", &why);
+    try testing.expectEqual(1, r.builtins.len);
+    try testing.expectEqualStrings("Wraith.Shell", r.builtins[0]);
     for ([_]releases.File{
         .{ .name = r.framework.name, .sha256 = "00", .size = r.framework.size },
         .{ .name = r.framework.name, .sha256 = r.framework.sha256, .size = r.framework.size - 1 },
         .{ .name = "gone.zip", .sha256 = r.framework.sha256, .size = r.framework.size },
     }) |wrong| {
-        try testing.expectError(error.Failed, install.add(a, io, source, .{ .version = "2.0.0", .framework = wrong, .symbols = r.symbols, .docs = r.docs }, .{}, &why));
+        try testing.expectError(error.Failed, install.add(a, io, source, .{ .version = "2.0.0", .framework = wrong, .symbols = r.symbols, .docs = r.docs, .builtins = r.builtins }, .{}, &why));
         try testing.expectError(error.FileNotFound, tmp.dir.access(io, "install/versions/2.0.0", .{}));
         try testing.expectError(error.FileNotFound, tmp.dir.access(io, "install/versions/.2.0.0.zip", .{}));
     }

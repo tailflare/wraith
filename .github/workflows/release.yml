@@ -105,8 +105,10 @@ jobs:
         shell: bash
         run: for i in 1 2 3 4 5; do zig build --fetch && exit 0; sleep 15; done; exit 1
 
+      # In bash, as PowerShell splits -Dversion=0.2.0 into -Dversion=0 and .2.0
       - name: build
-        run: zig build dist -Drelease -Doptimize=fast -Dversion=${{ env.VERSION }} --summary line
+        shell: bash
+        run: zig build dist -Drelease -Doptimize=fast "-Dversion=$VERSION" --summary line
 
       - name: check what was built
         shell: pwsh

@@ -24,6 +24,9 @@ pub fn add(l: Layers, tests: common.Tests) void {
     const tool = b.addExecutable(.{ .name = "wraith-package", .root_module = host.t.module("apps/package/main.zig", .{ .shared_install = host.shared.install, .build_info = host.build_info }) });
     common.distStep(b).dependOn(&b.addInstallArtifact(tool, .{ .dest_dir = .{ .override = .{ .custom = "tools" } }, .pdb_dir = .disabled, .implib_dir = .disabled }).step);
     common.distStep(b).dependOn(&b.addInstallDirectory(.{ .source_dir = b.path("docs"), .install_dir = .{ .custom = "dist/docs" }, .install_subdir = "" }).step);
+    // For the site to highlight Skry with
+    const skry = b.createNamespace().dependency("skry", .{ .target = b.graph.host, .optimize = .safe });
+    common.distStep(b).dependOn(&b.addInstallFileWithDir(skry.path("lang/syntax/skry.tmLanguage.json"), .{ .custom = "dist/docs/grammars" }, "skry.tmLanguage.json").step);
 }
 
 fn module(l: Layers) *std.Build.Module {
