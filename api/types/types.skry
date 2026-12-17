@@ -1,0 +1,222 @@
+namespace Wraith;
+
+/// Where types come from.
+enum TypeOrigin {
+    /// The project's own.
+    project,
+    plugin,
+    wraith,
+
+    /// From the game's language, like C#.
+    runtime,
+}
+
+/// Something with types: a plugin's Skry library, Wraith's API, or a runtime in the game.
+struct TypeSourceInfo {
+    /// A unique id, like `example.mod`, `wraith` or `mono`. The project's is `project`, or `project/` and a path for a file's private types.
+    id: string,
+    title: string,
+    origin: TypeOrigin,
+}
+
+/// A source there is now.
+struct TypeSourceState {
+    info: TypeSourceInfo,
+
+    /// Changes when its declarations do.
+    changes: u32,
+}
+
+enum DeclaredKind {
+    /// A C# class. Values are pointers to objects.
+    object,
+    structure,
+    variant,
+    bitfield,
+    enumeration,
+    errors,
+    trait,
+    thin,
+    alias,
+    unsized,
+    attribute,
+    constant,
+    variable,
+    function,
+}
+
+/// One of everything a source declares.
+struct Declared {
+    /// The full name, like `Game.Player`, or `Game.Player.Stats` for a nested type.
+    name: string,
+    kind: DeclaredKind,
+    doc: string,
+
+    /// The file that declares it, like `game.skry` or `Assembly-CSharp.dll`, or a project path.
+    file: string,
+
+    /// In bytes. Null if it has none, or finding out would take work.
+    size: ?u32,
+}
+
+/// The kind of value, or of each of a field's `items`.
+enum TypeHolds { other, flag, signed, unsigned, number, character, structure }
+
+enum TypeCountKind { fixed, ended, behind, beside }
+
+/// How many items there are.
+union TypeCount: TypeCountKind {
+    fixed: u32,
+
+    /// Ends at the first zero.
+    ended,
+
+    /// The count is the `u32` at this offset in the target.
+    behind: u32,
+
+    /// In the `usize` at this offset in the field.
+    beside: u32,
+}
+
+/// Several values in a row, like an array. Characters are text.
+struct TypeItems {
+    count: TypeCount,
+
+    /// The field is a pointer to the items, not the items themselves.
+    pointed: bool,
+
+    /// Offset of the first item in the target or field.
+    first: u32,
+
+    /// From one to the next.
+    stride: u32,
+}
+
+enum TypeRowKind { field, member, variable, function }
+
+/// What a function takes.
+struct TypeParam {
+    name: string,
+
+    /// As written, like `*Enemy`.
+    type: string,
+
+    /// Like a row's, for one value. Text and lists are `other`.
+    holds: TypeHolds,
+    opens: string,
+    pointer: bool,
+}
+
+/// A field, an enum's member, or a type's static or function.
+struct TypeRow {
+    kind: TypeRowKind,
+    name: string,
+
+    /// What `address` finds a static or function by.
+    fullName: string,
+    doc: string,
+
+    /// Its type as written, like `*Enemy`, or for a function, its parameters and result, like `(hp: i32) bool`.
+    type: string,
+
+    /// A function's parameters, as `call` takes them. A C# method's object comes first, as `this`.
+    params: []const TypeParam,
+
+    /// Where a field is in its type.
+    offset: ?u32,
+
+    /// Bytes it takes.
+    size: u32,
+
+    /// What each item is, with `items`. For a function, it's the return type.
+    holds: TypeHolds,
+
+    /// Its type in the same source, to expand it or name its value. Or empty.
+    opens: string,
+
+    /// It points to one.
+    pointer: bool,
+    items: ?TypeItems,
+
+    /// For a bitfield: the first bit, and how many.
+    bit: u32,
+    bits: u32,
+
+    /// For a member or constant.
+    value: ?i64,
+}
+
+/// A type's members.
+struct TypeOutline {
+    name: string,
+    kind: DeclaredKind,
+    doc: string,
+    file: string,
+
+    /// Null if it has none, like a generic.
+    size: ?u32,
+
+    /// The base class, an enum or bitfield's storage type, a union's tag, or what an alias is for. Otherwise empty.
+    base: string,
+
+    /// Its own, without its base's. For a single static or function, only that.
+    rows: []const TypeRow,
+}
+
+/// The explanation has the details.
+error TypeError {
+    /// No source or type of that name.
+    NotFound,
+
+    /// Its source can't be read, like a `.skry` with an error.
+    Unreadable,
+
+    /// It has no address, or can't be called with that.
+    Unsupported,
+    Failed,
+}
+
+/// Provides types to everyone. Results only have to last until its next call on the same thread.
+trait TypeSource {
+    fn info() TypeSourceInfo;
+
+    /// Everything it declares. A class's own statics and functions are only in its outline.
+    fn list() TypeError![]const Declared;
+    fn outline(name: string) TypeError!TypeOutline;
+
+    /// The address of a static or function, by `fullName`. Can run a C# class's static constructor.
+    fn address(name: string) TypeError!usize;
+
+    /// Calls a function by `fullName` on this thread. Arguments and the result are text, with structs and lists as JSON, like `{"x": 1, "y": 2}`. Wrong addresses can crash the game.
+    fn call(name: string, args: []const string) TypeError!string;
+}
+
+/// A type source offered by a plugin. Dropping it waits for running calls.
+trait TypeOffer: Skry.Owned {
+    /// Its declarations changed.
+    fn changed() void;
+}
+
+/// Every known type: from plugins' Skry, Wraith and the game. Any thread.
+trait Types {
+    /// Every source: plugins', Wraith's, then runtimes'.
+    fn sources() []const TypeSourceState;
+
+    /// Goes up when a source is added, removed or changed.
+    fn changes() u32;
+
+    /// Everything `source` declares, which can be tens of thousands and take a while.
+    fn list(source: string) TypeError![]const Declared;
+
+    /// A type, static or function in `source`, or in the first source that has it if empty.
+    fn outline(source: string, name: string) TypeError!TypeOutline;
+
+    /// The address of a static or function. See `TypeSource.address`.
+    fn address(source: string, name: string) TypeError!usize;
+
+    /// Calls a function, like `TypeSource.call`. Use `Tasks.toWindow` or `enter` first if it needs a game thread.
+    fn call(source: string, name: string, args: []const string) TypeError!string;
+
+    /// Null when the plugin is unloading, or if the id is taken.
+    fn offer(source: TypeSource) ?TypeOffer;
+}

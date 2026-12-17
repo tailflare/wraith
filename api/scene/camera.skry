@@ -1,0 +1,31 @@
+namespace Wraith;
+
+/// A view of the game's world.
+[Component(live, filters: true), Icon("camera")]
+struct Camera {
+    /// From world to camera space. Both are exactly the game's.
+    view: Math.Mat4,
+
+    /// From camera to clip space. Depth direction is the game's.
+    projection: Math.Mat4,
+
+    /// From top to bottom, in radians.
+    [Label("Field of view"), Unit(" rad")] fov: f32,
+    near: f32,
+    far: f32,
+}
+
+/// Overrides the game's camera. Null values stay the game's.
+[Component(state), Needs(Camera), Icon("camera")]
+struct CameraOverride {
+    /// As its `Transform` has them.
+    [Length] position: ?Math.Vec3,
+    rotation: ?Math.Quat,
+
+    /// From top to bottom, in radians.
+    [Label("Field of view"), Unit(" rad")] fov: ?f32,
+}
+
+/// The active camera.
+[Component(cached), Icon("video")]
+struct ActiveCamera { [Has(Camera)] camera: EntityId }

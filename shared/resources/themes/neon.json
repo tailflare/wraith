@@ -1,0 +1,59 @@
+{
+	"name": "Neon",
+	"colors": {
+		"bg": "#0b0714",
+		"side": "#100a1e",
+		"panel": "#120b22",
+		"card": "#140d24",
+		"well": "#1a1130",
+		"selected": "#1d1236",
+		"line": "#2a1b47",
+		"lineStrong": "#4a3a6e",
+		"lineOn": "#4a2e7e",
+		"text": "#ede7ff",
+		"soft": "#c9beea",
+		"dim": "#a497c7",
+		"mute": "#8e7db5",
+		"accent": "#3df2ff",
+		"accentLight": "#8ff8ff",
+		"second": "#b266ff",
+		"secondLight": "#d7b4ff",
+		"third": "#ff7ac2",
+		"hot": "#ff3ea5",
+		"danger": "#ff5c8a",
+		"dangerLight": "#ff8fb0",
+		"dangerText": "#ffc2d4",
+		"dangerBg": "#1e0e24",
+		"warn": "#ffb547",
+		"success": "#5cffb1"
+	},
+	"code": {
+		"plain": "#ede7ff",
+		"comment": "#a497c7",
+		"string": "#5cffb1",
+		"escape": "#ffb547",
+		"number": "#ff7ac2",
+		"constant": "#ff7ac2",
+		"keyword": "#d7b4ff",
+		"operator": "#c9beea",
+		"type": "#8ff8ff",
+		"function": "#3df2ff",
+		"attribute": "#ffb547",
+		"punctuation": "#c9beea"
+	},
+	"log": {
+		"err": "#ff8fb0",
+		"warn": "#ffb547",
+		"info": "#ede7ff",
+		"debug": "#7fb4e8",
+		"trace": "#8e7db5"
+	},
+	"neon": ["accent", "second", "third"],
+	"glow": 1,
+	"shadow": 0.9,
+	"cuts": {
+		"card": 16,
+		"panel": 18,
+		"dialog": 22
+	}
+}

@@ -1,0 +1,49 @@
+namespace Wraith;
+
+/// A live view of the game without Wraith's overlay. Only copies frames while drawn, and the game never waits. Any thread.
+trait LivePicture: Skry.Owned {
+    /// The newest frame's size in pixels. Null until there is one.
+    fn size() ?Math.Size;
+
+    /// Seconds since the newest frame was copied, or null if there's none.
+    fn age() ?f64;
+
+    /// Draws the newest frame at `size`, with HDR as SDR. Does nothing over the game itself.
+    fn draw(draw: Ui.Draw, at: Math.Vec2, size: Math.Vec2) void;
+
+    /// Shows or hides one of this plugin's world drawings. The player's choice in `drawings` wins.
+    fn show(drawing: WorldDrawing, on: bool) void;
+
+    /// Whether it's drawn on top, by the player's choice or the last `show`.
+    fn isShown(drawing: WorldDrawing) bool;
+
+    /// Adds a checkbox to `menu` for each world drawing, so the player can show or hide it. Saved.
+    fn drawings(menu: Ui.View) void;
+
+    fn stats() LiveStats;
+}
+
+/// Wraith's own setting for what the player shows over live pictures.
+[Saved, Hidden]
+struct LivePictureSettings {
+    /// One per line: `+` or `-`, the picture, a tab, and the drawing. Each is a plugin id, a `/` and a key.
+    drawings: string = "",
+}
+
+/// What live pictures cost the game, which all of them share.
+struct LiveStats {
+    /// Frames copied.
+    copied: u64,
+
+    /// Frames that weren't, as every place for one was still being read.
+    missed: u64,
+
+    /// How long the last copy took on the game's render thread, in seconds.
+    cpu: f64,
+
+    /// What one took of the GPU lately, in seconds. Null where it isn't known.
+    gpu: ?f64,
+
+    /// Why there's no picture, or empty.
+    problem: string,
+}

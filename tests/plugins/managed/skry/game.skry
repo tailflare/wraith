@@ -1,0 +1,42 @@
+/// The C# game in `tests/fakes/csharp.zig` and `tests/fakes/clr`.
+namespace CSharp;
+
+use Wraith;
+
+enum Kind: i32 { walker = 1, flyer = 2 }
+struct Spot { x: f32, y: f32 }
+
+/// Its header first.
+struct Player { header: [2]usize, health: i32, speed: f32 }
+
+[At("Game.Player:count")] static count: i32;
+[At("Game.Player.Stats:kills")] static kills: i32;
+[At("UnityEngine.Time::get_deltaTime")] fn deltaTime() f32;
+
+[Managed("Game.Player:Spawn")] fn spawn(health: i32) ManagedError!*Player;
+[Managed("Game.Player:.ctor")] fn named(name: string) ManagedError!*Player;
+[Managed("Game.Boss:.ctor")] fn boss() *Player;
+[Managed("Game.Player:Heal")] fn heal(player: *Player, amount: f32) ManagedError!i32;
+[Managed("Game.Player:Heal(System.Int32, System.String)")] fn healBy(player: *Player, amount: i32, by: string) ManagedError!string;
+[Managed("Game.Player:get_Name")] fn name(player: *Player) ?string;
+[Managed("Game.Player:Fail")] fn fail(player: *Player) ManagedError!void;
+[Managed("Game.Player:Twice")] fn twice(player: *Player) i32;
+
+struct Loot { name: ?string, kind: Kind, to: Spot, counts: []const i32 }
+[Managed("Game.Given:Loot")] fn loot(loot: Loot) ManagedError!string;
+[Managed("Game.Given:Join")] fn join(words: []const string) ManagedError!string;
+[Managed("Game.Given:Order")] fn order(order: Order) ManagedError!string;
+
+/// A C# object to create.
+struct Order { amount: i32 }
+
+/// Only in C#.
+[Managed("Game.Player:Rank")] fn rank(player: *Player, more: i32) i32;
+
+/// Too big for a register.
+struct Box { at: Spot, to: Spot, id: i32 }
+[At("Game.Player:Grow")] fn grow(player: *Player, box: Box, by: f32) Box;
+[At("Game.Player:Swap")] fn swap(spot: Spot, flip: bool) Spot;
+
+/// Not there.
+[Managed("Game.Player:Dance")] fn dance() i32;

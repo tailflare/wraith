@@ -1,0 +1,114 @@
+namespace Wraith;
+
+/// The formats a shader can be compiled to.
+enum ShaderTarget {
+    /// For D3D10 and D3D11.
+    dxbc,
+
+    /// For D3D12.
+    dxil,
+
+    /// For Vulkan.
+    spirv,
+
+    /// For OpenGL 4.5 and up, as text.
+    glsl,
+
+    /// D3D9, vertex and pixel shaders only. Compiled by Windows' own compiler.
+    d3d9,
+}
+
+enum ShaderStage { vertex, hull, domain, geometry, pixel, compute }
+
+struct ShaderDefine {
+    name: string,
+    value: string = "1",
+}
+
+/// What to compile: Slang, which most HLSL is too. Matrices are row-major unless it says.
+struct ShaderSource {
+    /// A file in the plugin's folder, or a full path. It can import its neighbors, and shaders from libraries the plugin uses.
+    file: string,
+
+    /// Compile this instead of the file, like an editor's unsaved text. The file doesn't have to exist.
+    code: ?string = null,
+
+    /// The function to compile.
+    entry: string,
+
+    /// Null uses its `[shader("...")]`.
+    stage: ?ShaderStage = null,
+    defines: ?[]const ShaderDefine = null,
+
+    /// Null uses the right one for the game's graphics API.
+    target: ?ShaderTarget = null,
+
+    /// Like `sm_6_6` or `spirv_1_5`. D3D9 uses `sm_2_0` to `sm_3_0`. Empty picks one that works everywhere.
+    profile: string = "",
+}
+
+/// A message from the compiler.
+struct ShaderMessage {
+    /// It compiles all the same.
+    warning: bool,
+
+    /// Where, a whole path. Empty, or 0, if it didn't say.
+    file: string,
+    line: u32,
+    column: u32,
+    text: string,
+}
+
+enum ShaderRegisterKind {
+    /// A `c` register, of four floats. Ints and bools in buffers are in these too, as floats.
+    constant,
+
+    /// An `i` register, of four ints.
+    integer,
+
+    /// A `b` register, of one bool.
+    boolean,
+
+    /// An `s` register, where its texture is set too.
+    sampler,
+}
+
+/// Where D3D9 takes something a shader uses from. It has no buffers, so each value in one has its own.
+struct ShaderRegister {
+    /// Like `Frame.color` or `Frame.lights[2].at`, or only `color` outside a buffer. Samplers use their texture's name.
+    name: string,
+
+    /// The `SamplerState` used with a texture. Null if it isn't a texture.
+    sampler: ?string,
+
+    kind: ShaderRegisterKind,
+    index: u32,
+
+    /// How many it has, from `index`.
+    count: u32,
+}
+
+struct ShaderCompiled {
+    /// For the graphics API to make a shader of. Null if it didn't compile.
+    bytecode: ?[]const u8,
+    messages: []const ShaderMessage,
+
+    /// Only for D3D9, which needs to be told where everything goes.
+    registers: []const ShaderRegister,
+}
+
+/// It couldn't be tried.
+error ShaderError {
+    /// The file doesn't exist.
+    NotFound,
+
+    /// The game's graphics API has no target, like D3D8, or the game isn't presenting yet.
+    Unsupported,
+    Failed,
+}
+
+/// Any thread.
+trait Shaders {
+    /// Compiles a shader. Mistakes in it go in `messages`, not errors. Results are cached.
+    async fn compile(source: ShaderSource) ShaderError!ShaderCompiled;
+}

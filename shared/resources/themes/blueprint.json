@@ -1,0 +1,59 @@
+{
+	"name": "Blueprint",
+	"colors": {
+		"bg": "#0a2a5e",
+		"side": "#0d3169",
+		"panel": "#0f3672",
+		"card": "#123c7c",
+		"well": "#08234f",
+		"selected": "#1a4a8e",
+		"line": "#2f62a8",
+		"lineStrong": "#6f9bd6",
+		"lineOn": "#9cc4f5",
+		"text": "#f3f8ff",
+		"soft": "#d3e3fa",
+		"dim": "#b5ccee",
+		"mute": "#a3bde4",
+		"accent": "#ffd84d",
+		"accentLight": "#ffe88f",
+		"second": "#7fd0ff",
+		"secondLight": "#b5e4ff",
+		"third": "#ffffff",
+		"hot": "#ff8a5c",
+		"danger": "#ffa096",
+		"dangerLight": "#ffbbb2",
+		"dangerText": "#ffd3cc",
+		"dangerBg": "#40284f",
+		"warn": "#ffb066",
+		"success": "#7dffb8"
+	},
+	"code": {
+		"plain": "#f3f8ff",
+		"comment": "#8fadda",
+		"string": "#a8f5c8",
+		"escape": "#ff9f45",
+		"number": "#ffc2a3",
+		"constant": "#ffc2a3",
+		"keyword": "#ffd84d",
+		"operator": "#d3e3fa",
+		"type": "#7fd0ff",
+		"function": "#b5e4ff",
+		"attribute": "#ff9f45",
+		"punctuation": "#a6c1e8"
+	},
+	"log": {
+		"err": "#ffbbb2",
+		"warn": "#ffb066",
+		"info": "#f3f8ff",
+		"debug": "#8fe3d6",
+		"trace": "#a3bde4"
+	},
+	"neon": ["second", "third", "second"],
+	"glow": 0.2,
+	"shadow": 0.6,
+	"cuts": {
+		"card": 6,
+		"panel": 6,
+		"dialog": 8
+	}
+}

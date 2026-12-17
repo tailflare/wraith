@@ -1,0 +1,51 @@
+namespace Wraith;
+
+// How settings, component values and tweaks are shown and edited
+
+/// The label, instead of one made from its name.
+[On(field, static, member, struct)]
+attribute Label { text: string }
+
+/// The least and most a number can be.
+[On(field, static)]
+attribute Range { min: ?f64, max: ?f64 }
+
+/// What a number moves by.
+[On(field, static)]
+attribute Step { by: f64 }
+
+/// Names for a whole number's values, like `{ "1: Potion", "Elixir" }`. Without a number, it's one more than the last.
+[On(field, static)]
+attribute Choices { list: []string }
+
+/// The unit, written after the number, like `m/s`.
+[On(field, static)]
+attribute Unit { text: string }
+
+/// A length or position in the game's world, with how many units are in a meter.
+[On(field, static)]
+attribute Length {}
+
+/// Shown like another type with the same layout, like `SameAs(Math.Mat4)`.
+[On(field, static, struct)]
+attribute SameAs { type: name }
+
+/// What null is called, like `Nothing("Same as the game")`.
+[On(field, static)]
+attribute Nothing { text: string }
+
+/// Text that's a folder path.
+[On(field, static)]
+attribute Folder {}
+
+/// Text that's a file path, with extensions like `png jpg`, or none for any.
+[On(field, static)]
+attribute File { extensions: ?string }
+
+/// Not shown. Show hidden reveals hidden components.
+[On(field, static, struct)]
+attribute Hidden {}
+
+/// Its icon, by name, like `camera`.
+[On(struct)]
+attribute Icon { name: string }

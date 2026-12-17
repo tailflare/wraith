@@ -1,0 +1,32 @@
+//! The current page, and any question over it.
+
+const kit = @import("lib_ui");
+const Page = @import("Page.zig");
+const anticheat = @import("anticheat.zig");
+const develop = @import("develop.zig");
+const exes = @import("exes.zig");
+const game = @import("game.zig");
+const library = @import("library.zig");
+const processes = @import("processes.zig");
+const running = @import("running.zig");
+const settings = @import("settings.zig");
+
+pub fn show(p: Page, ui: kit.Ui.View) !void {
+    const m = p.m;
+    if (m.daemon == null and !m.games.heard) return p.note(ui.with(.{ .padding = Page.edge }).column(), "Connecting…");
+    // Each page has its own panel, so it remembers what's folded and typed
+    const body = ui.with(.{ .key = if (m.screen == .game) .from(m.game_id.items) else .from(@tagName(m.screen)) }).column();
+    try switch (m.screen) {
+        .library => library.show(p, body),
+        .running => running.show(p, body),
+        .develop => develop.show(p, body),
+        .settings => settings.show(p, body),
+        .game => game.show(p, body),
+    };
+    if (m.processes.is_open) try processes.show(p, ui);
+    switch (m.play.asking) {
+        .nothing => {},
+        .anticheat => |*g| try anticheat.show(p, ui, g),
+        .exe => |*e| try exes.show(p, ui, e),
+    }
+}

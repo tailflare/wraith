@@ -1,0 +1,38 @@
+namespace GranblueRelink;
+use Wraith;
+
+/// How fast groups of things go, each within the one before it.
+[Component(live), Icon("layers"), Size(0xC0), At([Sig("48 8B 05 ?? ?? ?? ?? 0F 84 ?? ?? ?? ?? C5 F8 28 E1", Rip)])]
+struct SlowRateManager {
+    [Offset(0x58)] groups: [6]SlowRateGroup,
+}
+
+struct SlowRateGroup {
+    /// Within the one before it.
+    rate: f32,
+
+    /// Its own step only.
+    scale: f32,
+
+    /// `rate` in the last update.
+    lastRate: f32,
+
+    /// How far its time went in this one.
+    step: f32,
+}
+
+/// One thing's own, like while a hit stops it.
+struct SlowRate {
+    /// Within its group. Held items copy their holder's.
+    [Offset(0x18)] rate: f32,
+
+    /// How much its time advances this update, computed from the rest.
+    [Offset(0x20)] step: f32,
+}
+
+[At(Sig("53 C5 FA 10 05 ?? ?? ?? ?? C5 FA 11 05"))]
+fn updateSlowRates() void;
+
+/// The game loop's call of it.
+[At(Sig("E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 83 B8"))]
+static slowRatesCall: u8;

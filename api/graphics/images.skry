@@ -1,0 +1,114 @@
+namespace Wraith;
+
+/// Pixel formats, with the same numbers as DXGI's.
+enum PixelFormat: u32 {
+    rgba32f = 2,
+    rgba16f = 10,
+    rgb10a2 = 24,
+    rgba8 = 28,
+    rgba8Srgb = 29,
+    bc1 = 71,
+    bc1Srgb = 72,
+    bc2 = 74,
+    bc3 = 77,
+    bc3Srgb = 78,
+    bc4 = 80,
+    bc5 = 83,
+    bgra8 = 87,
+    bgra8Srgb = 91,
+    bc6h = 95,
+    bc7 = 98,
+    bc7Srgb = 99,
+}
+
+struct ImageInfo {
+    size: Math.Size,
+    format: PixelFormat,
+
+    /// Each half the last.
+    levels: u32 = 1,
+
+    /// What its values mean.
+    colorSpace: ColorSpace = srgb,
+
+    /// Where SDR white is, in nits, for HDR.
+    sdrWhite: f32 = 200,
+}
+
+/// What an image is written as.
+enum ImageFile {
+    png,
+    bmp,
+    tga,
+    exr,
+    dds,
+    ktx2,
+}
+
+error ImageError {
+    /// Not a picture, one cut short, or not as many pixels as its size takes.
+    Unreadable,
+
+    /// An unsupported format or file.
+    Unsupported,
+    Failed,
+}
+
+/// Changes for `Image.edited` to make.
+struct ImageEdit {
+    /// Only this level, or the last if there aren't as many. Null for all of them.
+    level: ?u32 = null,
+
+    /// The channels to show. A single one is grey, and without alpha it's opaque.
+    red: bool = true,
+    green: bool = true,
+    blue: bool = true,
+    alpha: bool = true,
+
+    /// In stops, darker below 0.
+    exposure: f32 = 0,
+
+    /// Upside down, as some games have them.
+    isFlipped: bool = false,
+}
+
+/// A picture in memory. Never changes, edits make new ones. Any thread.
+trait Image: Skry.Owned {
+    fn info() ImageInfo;
+
+    /// The biggest level first, each from its top left without gaps. Valid until it's dropped.
+    fn pixels() []const u8;
+
+    /// Converts it to another format. Tone maps HDR if the format can't hold it.
+    async fn convert(to: PixelFormat) ImageError!Image;
+
+    /// With every level below the first made from it.
+    async fn withLevels() ImageError!Image;
+
+    /// Applies `edit`. The result is `rgba8`, or `rgba16f` if it's HDR or floats.
+    async fn edited(edit: ImageEdit) ImageError!Image;
+
+    /// A picture for `Ui.Draw`, smooth at any size. Makes smaller levels if there are none. HDR is tone mapped.
+    async fn picture() ImageError!Ui.Picture;
+
+    /// Encodes it as a file. DDS and KTX2 keep everything, other formats only the first level.
+    async fn encode(as: ImageFile) ImageError!Skry.Blob;
+}
+
+/// Any thread.
+trait Images {
+    /// Decodes `file` to `to`, or its own format by default. Float images are `scrgb`.
+    async fn decode(file: []const u8, to: ?PixelFormat) ImageError!Image;
+
+    /// One of `pixels`, which are copied, laid out as `Image.pixels` has them.
+    fn make(info: ImageInfo, pixels: []const u8) ImageError!Image;
+}
+
+error CaptureError {
+    /// The game isn't presenting.
+    NoFrames,
+
+    /// The game's frames use an unsupported format or can't be read.
+    Unsupported,
+    Failed,
+}

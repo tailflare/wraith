@@ -1,0 +1,70 @@
+namespace Wraith;
+
+/// The themes for all of Wraith's UI.
+enum Theme {
+    neon,
+
+    /// Dark on light.
+    daylight,
+
+    /// White lines on blue.
+    blueprint,
+
+    /// Plain greys.
+    slate,
+
+    /// Green on black, as old screens were.
+    terminal,
+
+    /// Dark, with the colours of a fire.
+    ember,
+
+    /// Ink on warm paper.
+    parchment,
+
+    /// The strongest contrast with the background.
+    contrast,
+}
+
+/// A tile on the bar, among the other plugins'.
+struct BarTile {
+    label: string,
+
+    /// An icon's name, like `camera`. If it's empty, the label's first letter is used.
+    icon: string = "",
+
+    /// Lowest first, then in the order added. There's a gap before those over 0.
+    order: i32 = 0,
+
+    /// For making plugins or looking into the game, so it's only on the developer bar.
+    developer: bool = false,
+}
+
+/// A plugin's tile. Dropping it removes it, and so does unloading the plugin. Any thread.
+trait Tile: Skry.Owned {
+    fn set(tile: BarTile) void;
+    fn setState(state: Ui.TileState) void;
+}
+
+/// The bar over the game, with a tile for each window. Any thread.
+trait Bar {
+    /// `pressed` runs as a task. Null if the plugin is unloading.
+    fn add(tile: BarTile, pressed: fn() void) ?Tile;
+
+    /// Shows it, or hides it and the windows over the game.
+    fn toggle() void;
+    fn isOpen() bool;
+
+    /// Adds figures to the developer bar, until dropped. `facts` is called every frame it's shown, on the render thread.
+    fn addFacts(facts: fn() []const Ui.Fact) ?Skry.Owned;
+}
+
+/// Short notes over the game. Any thread.
+trait Toasts {
+    /// Shows a toast and returns its id, or 0 on failure. Waits if the game hasn't drawn yet.
+    fn push(toast: Ui.Toast) u32;
+
+    /// Changes a toast and restarts its time. False if it's gone.
+    fn update(id: u32, toast: Ui.Toast) bool;
+    fn dismiss(id: u32) void;
+}

@@ -1,0 +1,455 @@
+//! Every module for a target, with only the imports its layer allows: `lib`, `shared`, `api`, `host`, `apps` and plugins.
+
+const std = @import("std");
+const common = @import("common.zig");
+const native = @import("native.zig");
+const cs = @import("cs.zig");
+const Skry = @import("skry.zig").Skry;
+const Runtime = @import("skry").Runtime;
+
+const T = common.T;
+const Module = std.Build.Module;
+
+/// `lib`: generic, each importing only others in `lib` and skry-libs.
+pub const Lib = struct {
+    /// Atomics of any width, std alone.
+    atomic: *Module,
+    os: *Module,
+
+    /// skry-libs' bindings, generated.
+    vulkan: *Module,
+
+    /// Memory and time, counted by who uses it.
+    usage: *Module,
+
+    /// .NET's CoreCLR: joining or starting one.
+    clr: *Module,
+
+    /// What a DLL leaves the next one loaded in its process.
+    handover: *Module,
+
+    /// Windows of our own, tray icons, the folder picker, one instance at a time.
+    window: *Module,
+
+    /// WebView2 in our own windows.
+    webview: *Module,
+
+    /// Dear ImGui.
+    imgui: *Module,
+
+    /// A folder's files or a zip's, all at once.
+    files: *Module,
+
+    /// Vectors, rotations and matrices.
+    math: *Module,
+
+    /// Reusable memory.
+    memory: *Module,
+
+    /// `Wraith.Math`, generated, as `wraith_math`: `math`'s own types.
+    math_types: *Module,
+
+    /// A test device and swap chain for each graphics API.
+    devices: *Module,
+
+    /// Triangles and textures, on any graphics API, and reading a game's frame back.
+    gpu: *Module,
+
+    /// Pictures read, written and converted, over texzel.
+    images: *Module,
+
+    /// How a UI is drawn over ImGui: painting, fonts, a theme, widgets.
+    ui: *Module,
+
+    /// What helps describe a panel through `Wraith.Ui`.
+    view: *Module,
+
+    /// `Wraith.Ui`, generated, as `wraith_ui`.
+    ui_types: *Module,
+
+    /// skry-libs' `Slang`, generated.
+    slang: *Module,
+
+    pub fn init(t: T, v: Skry, types: *Module) Lib {
+        const atomic = t.module("lib/atomic/root.zig", .{});
+        // One Win32 for all of them, so its types are the same everywhere
+        const win32 = Skry.module(t, types, v.win32);
+        const os = t.module("lib/os/root.zig", .{ .lib_atomic = atomic, .win32 = win32 });
+        const files = t.module("lib/files/root.zig", .{});
+        const math = t.module("lib/math/root.zig", .{});
+        const window = t.module("lib/window/root.zig", .{ .lib_os = os, .lib_math = math });
+        const webview2 = t.moduleAt(v.webview2, .{ .skry = types, .win32 = win32 });
+        // A namespace for each target's, as a package is built one way in each
+        const texzel = t.b.createNamespace().dependency("texzel", .{ .target = t.target, .optimize = t.optimize }).module("texzel");
+        const imgui = t.module("lib/imgui/root.zig", .{ .imgui_c = native.imgui(t) });
+        const vulkan = Skry.module(t, types, v.vulkan);
+        const devices = t.module("lib/devices/root.zig", .{ .lib_os = os, .lib_window = window, .vulkan = vulkan });
+        const gpu = t.module("lib/gpu/root.zig", .{ .lib_os = os, .lib_window = window, .lib_math = math, .lib_devices = devices, .vulkan = vulkan, .texzel = texzel, .wraith_gpu_shaders = Skry.module(t, types, v.shaders) });
+        // None for the layers that compile them
+        if (v.shaders_compiled) |file| gpu.addImport("compiled_shaders", t.moduleAt(file, .{}));
+        const math_types = t.moduleAt(v.math, .{ .skry = types, .lib_math = math });
+        const ui_types = t.moduleAt(v.ui, .{ .skry = types, .wraith_math = math_types });
+        const memory = t.module("lib/memory/root.zig", .{ .lib_atomic = atomic });
+        const view = t.module("lib/view/root.zig", .{ .lib_math = math, .wraith_ui = ui_types });
+        return .{
+            .atomic = atomic,
+            .os = os,
+            .usage = t.module("lib/usage/root.zig", .{ .lib_atomic = atomic, .lib_os = os }),
+            .clr = t.module("lib/clr/root.zig", .{ .lib_os = os }),
+            .files = files,
+            .handover = t.module("lib/handover/root.zig", .{}),
+            .window = window,
+            .webview = t.module("lib/webview/root.zig", .{ .lib_os = os, .lib_window = window, .webview2 = webview2 }),
+            .imgui = imgui,
+            .math = math,
+            .memory = memory,
+            .math_types = math_types,
+            .vulkan = vulkan,
+            .devices = devices,
+            .gpu = gpu,
+            .images = t.module("lib/images/root.zig", .{ .texzel = texzel }),
+            .ui = t.module("lib/ui/root.zig", .{ .lib_imgui = imgui, .lib_memory = memory, .lib_gpu = gpu, .lib_os = os, .lib_window = window, .lib_math = math, .lib_view = view, .wraith_ui = ui_types }),
+            .view = view,
+            .ui_types = ui_types,
+            .slang = t.moduleAt(v.slang, .{ .skry = types, .win32 = win32 }),
+        };
+    }
+
+    pub fn all(l: Lib) [16]*Module {
+        return .{ l.atomic, l.os, l.files, l.memory, l.usage, l.clr, l.handover, l.window, l.webview, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view };
+    }
+};
+
+/// `shared`: Wraith's own code more than one binary needs, over `lib`, the API and Skry.
+pub const Shared = struct {
+    /// The logo, the version resource and the exes' manifest.
+    resources: *Module,
+
+    /// The API as a Skry unit.
+    api: *Module,
+
+    /// Games on disk: what their files say, and which install an exe is.
+    games: *Module,
+
+    /// Plugins' folders and manifests.
+    plugins: *Module,
+
+    /// What the runtime and the helper say to each other as a game crashes, and our panics.
+    crash: *Module,
+
+    /// What compiles shaders, with Slang.
+    shaders: *Module,
+
+    /// The log that the runtime and the daemon each have.
+    log: *Module,
+
+    /// That log, as the lines a panel shows.
+    log_lines: *Module,
+
+    /// Where screenshots go and what they're called.
+    screenshots: *Module,
+
+    /// What the built-in plugins have in common.
+    builtin: *Module,
+
+    /// A copy of the game's tweaks.
+    tweaks: *Module,
+
+    /// Plugins' settings, as a panel describes them.
+    settings: *Module,
+
+    /// Every theme, read for `lib/ui`.
+    themes: *Module,
+
+    /// What every program and the runtime have in common: Wraith's files, the daemon, RPC over its pipe.
+    core: *Module,
+
+    /// What the daemon and the runtime say to each other.
+    link: *Module,
+
+    /// Its types alone.
+    link_types: *Module,
+
+    /// What the CLI and the launcher ask of the daemon.
+    commands: *Module,
+
+    pub fn init(t: T, v: Skry, types: *Module, api: *Module, rt: Runtime, lib: Lib, build_info: *Module) Shared {
+        const skry = v.dyn(t);
+        const unit = t.module("shared/api/root.zig", .{ .skry_lang = skry.lang, .skry_dyn = skry.dyn });
+        const sources = t.moduleAt(v.sources, .{ .skry_lang = skry.lang });
+        unit.addImport("sources", sources);
+        const link_zig = t.moduleAt(v.link, .{ .skry = types, .wraith = api });
+        const core = t.module("shared/core/root.zig", .{ .lib_os = lib.os, .build_info = build_info, .shared_api = unit, .skry_dyn = skry.dyn, .skry_rpc = rt.rpc, .skry_rt_zig = rt.zig });
+        const link = t.module("shared/link/root.zig", .{ .skry_rpc = rt.rpc, .shared_api = unit, .sources = sources, .wraith_link = link_zig });
+        const commands_zig = t.moduleAt(v.commands, .{ .skry = types, .wraith = api, .wraith_link = link_zig });
+        const commands = t.module("shared/commands/root.zig", .{ .skry_rpc = rt.rpc, .shared_api = unit, .sources = sources, .wraith_commands = commands_zig });
+        const crash = t.module("shared/crash/root.zig", .{ .lib_os = lib.os });
+        const resources = t.module("shared/resources/root.zig", .{});
+        const tweaks = t.module("shared/tweaks/Tweaks.zig", .{ .lib_memory = lib.memory, .wraith = api });
+        const settings = t.module("shared/settings/Settings.zig", .{ .lib_view = lib.view, .wraith = api, .wraith_ui = lib.ui_types });
+        return .{
+            .crash = crash,
+            .resources = resources,
+            .api = unit,
+            .games = t.module("shared/games/root.zig", .{ .lib_os = lib.os, .wraith = api }),
+            .plugins = t.module("shared/plugins/root.zig", .{ .lib_files = lib.files, .shared_api = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang }),
+            .log_lines = t.module("shared/log/lines.zig", .{ .wraith = api, .wraith_ui = lib.ui_types }),
+            .screenshots = t.module("shared/screenshots/names.zig", .{ .wraith = api }),
+            .log = t.module("shared/log/Log.zig", .{ .lib_os = lib.os, .shared_crash = crash, .wraith = api }),
+            .builtin = t.module("shared/builtin/root.zig", .{ .shared_crash = crash, .wraith = api }),
+            .tweaks = tweaks,
+            .settings = settings,
+            .themes = t.module("shared/themes/Themes.zig", .{ .shared_resources = resources, .wraith = api, .lib_ui = lib.ui }),
+            .core = core,
+            .shaders = t.module("shared/shaders/root.zig", .{ .lib_os = lib.os, .slang = lib.slang, .wraith = api }),
+            .link = link,
+            .link_types = link_zig,
+            .commands = commands,
+        };
+    }
+
+    pub fn all(s: Shared) [16]*Module {
+        return .{ s.resources, s.shaders, s.crash, s.log, s.log_lines, s.screenshots, s.api, s.games, s.plugins, s.builtin, s.tweaks, s.settings, s.themes, s.core, s.link, s.commands };
+    }
+};
+
+pub const Layers = struct {
+    t: T,
+    lib: Lib,
+    shared: Shared,
+    build_info: *Module,
+
+    /// Skry's own.
+    types: *Module,
+
+    /// `api`, generated, as `wraith`.
+    api: *Module,
+
+    /// skry_rt: promises, its Zig library and RPC, one of each in a binary.
+    rt: Runtime,
+    v: Skry,
+
+    pub fn init(t: T, v: Skry) Layers {
+        const types = v.typesFor(t);
+        const rt = v.runtime(t, types);
+        const lib: Lib = .init(t, v, types);
+        // Its `SkryRt` is skry_rt's own, so a plugin's `Runtime` is the host's
+        const api = t.moduleAt(v.api, .{ .skry = types, .skryrt = rt.api, .wraith_math = lib.math_types, .wraith_ui = lib.ui_types });
+        const build_info = common.buildInfo(t);
+        return .{ .t = t, .v = v, .types = types, .lib = lib, .shared = .init(t, v, types, api, rt, lib, build_info), .build_info = build_info, .api = api, .rt = rt };
+    }
+
+    /// `host/fibers`: tasks as fibers.
+    pub fn fibers(l: Layers) *Module {
+        return l.t.module("host/fibers/root.zig", .{ .lib_os = l.lib.os, .lib_usage = l.lib.usage });
+    }
+
+    /// `host/asm`, `host/mem`, `host/hook` and `host/debug`.
+    pub const Code = struct { @"asm": *Module, mem: *Module, hook: *Module, debug: *Module };
+
+    pub fn code(l: Layers) Code {
+        const asm_ = l.t.module("host/asm/root.zig", .{ .zydis = native.zydis(l.t), .wraith = l.api, .lib_os = l.lib.os });
+        const mem = l.t.module("host/mem/root.zig", .{ .host_asm = asm_, .wraith = l.api, .lib_os = l.lib.os, .lib_usage = l.lib.usage });
+        const hook = l.t.module("host/hook/root.zig", .{ .host_asm = asm_, .host_mem = mem, .lib_os = l.lib.os, .lib_usage = l.lib.usage });
+        const debug = l.t.module("host/debug/root.zig", .{ .host_asm = asm_, .host_mem = mem, .host_hook = hook, .wraith = l.api, .lib_os = l.lib.os, .lib_usage = l.lib.usage });
+        return .{ .@"asm" = asm_, .mem = mem, .hook = hook, .debug = debug };
+    }
+
+    /// `host/gfx`: the game's graphics, over its `hook`.
+    pub fn gfx(l: Layers, hook: *Module) *Module {
+        return l.t.module("host/gfx/root.zig", .{ .host_hook = hook, .lib_os = l.lib.os, .lib_memory = l.lib.memory, .lib_handover = l.lib.handover, .lib_window = l.lib.window, .lib_math = l.lib.math, .lib_devices = l.lib.devices, .vulkan = l.lib.vulkan, .wraith = l.api });
+    }
+
+    /// `host/input`: the game's input, over its `hook`.
+    pub fn input(l: Layers, hook: *Module) *Module {
+        return l.t.module("host/input/root.zig", .{ .host_hook = hook, .lib_os = l.lib.os, .lib_window = l.lib.window, .lib_math = l.lib.math, .lib_view = l.lib.view, .wraith = l.api, .wraith_ui = l.lib.ui_types });
+    }
+
+    /// `host/runtime`, the runtime DLL: `api`, `host`, `shared` and `lib`.
+    pub fn runtime(l: Layers) *Module {
+        return l.runtimeFrom("host/runtime/root.zig");
+    }
+
+    /// The runtime, with another root file.
+    pub fn runtimeFrom(l: Layers, root: []const u8) *Module {
+        const skry = l.v.dyn(l.t);
+        const game = l.code();
+        return l.t.module(root, .{
+            .build_info = l.build_info,
+            .lib_atomic = l.lib.atomic,
+            .lib_os = l.lib.os,
+            .lib_memory = l.lib.memory,
+            .lib_files = l.lib.files,
+            .lib_usage = l.lib.usage,
+            .lib_handover = l.lib.handover,
+            .host_fibers = l.fibers(),
+            .host_asm = game.@"asm",
+            .host_mem = game.mem,
+            .host_hook = game.hook,
+            .host_debug = game.debug,
+            .host_gfx = l.gfx(game.hook),
+            .host_input = l.input(game.hook),
+            .lib_math = l.lib.math,
+            .lib_window = l.lib.window,
+            .lib_devices = l.lib.devices,
+            .lib_gpu = l.lib.gpu,
+            .lib_images = l.lib.images,
+            .wraith = l.api,
+            .wraith_ui = l.lib.ui_types,
+            .skry_lang = skry.lang,
+            .skry_dyn = skry.dyn,
+            .skry_rt = l.rt.rt,
+            .skry_rt_zig = l.rt.zig,
+            .shared_api = l.shared.api,
+            .shared_plugins = l.shared.plugins,
+            .shared_core = l.shared.core,
+            .shared_crash = l.shared.crash,
+            .shared_log = l.shared.log,
+            .shared_link = l.shared.link,
+            .shared_games = l.shared.games,
+            .shared_resources = l.shared.resources,
+            .shared_themes = l.shared.themes,
+            .lib_imgui = l.lib.imgui,
+            .lib_ui = l.lib.ui,
+        });
+    }
+
+    /// A plugin: its generated code alone, the API's and that of the libraries it uses.
+    pub fn plugin(l: Layers, path: []const u8) *Module {
+        return l.t.module(path, .{ .wraith = l.api, .wraith_math = l.lib.math_types, .wraith_ui = l.lib.ui_types, .skryrt = l.rt.api });
+    }
+
+    /// `shared/script`: what script languages share, over the API a plugin has.
+    pub fn script(l: Layers) *Module {
+        const skry = l.v.dyn(l.t);
+        return l.t.module("shared/script/root.zig", .{ .shared_builtin = l.shared.builtin, .lib_atomic = l.lib.atomic, .lib_memory = l.lib.memory, .wraith = l.api, .skry_lang = skry.lang, .skry_dyn = skry.dyn, .skry_rt_zig = l.rt.zig });
+    }
+
+    /// Fails the build if plugin `id` imports `lib/ui` or ImGui. Plugins have to use `Wraith.Ui`.
+    fn undrawn(l: Layers, id: []const u8, m: *Module) *Module {
+        for (m.getGraph().modules) |one| if (one == l.lib.ui or one == l.lib.imgui) std.debug.panic("plugin {s} imports lib/ui or ImGui. Use Wraith.Ui instead", .{id});
+        // It's shared, so more may be added to it
+        m.cached_graph = .{ .modules = &.{}, .names = &.{} };
+        return m;
+    }
+
+    /// The module of built-in plugin `id`. Game plugins only get the API.
+    pub fn builtin(l: Layers, id: []const u8) *Module {
+        const path = l.t.b.fmt("plugins/{s}/root.zig", .{id});
+        if (std.mem.eql(u8, id, "shell")) return l.undrawn(id, l.t.module(path, .{
+            .lib_atomic = l.lib.atomic,
+            .lib_memory = l.lib.memory,
+            .lib_view = l.lib.view,
+            .shared_settings = l.shared.settings,
+            .shared_screenshots = l.shared.screenshots,
+            .shared_log_lines = l.shared.log_lines,
+            .shared_builtin = l.shared.builtin,
+            .shared_tweaks = l.shared.tweaks,
+            .wraith = l.api,
+            .wraith_ui = l.lib.ui_types,
+            .wraith_math = l.lib.math_types,
+            .wraith_shell = l.generated(l.v.shell),
+            .skry_rt_zig = l.rt.zig,
+        }));
+        if (std.mem.eql(u8, id, "studio")) return l.undrawn(id, l.t.module(path, .{
+            .lib_atomic = l.lib.atomic,
+            .lib_memory = l.lib.memory,
+            .lib_view = l.lib.view,
+            .shared_settings = l.shared.settings,
+            .shared_builtin = l.shared.builtin,
+            .wraith = l.api,
+            .wraith_ui = l.lib.ui_types,
+            .wraith_math = l.lib.math_types,
+            .wraith_studio = l.generated(l.v.studio),
+            .skry_rt_zig = l.rt.zig,
+        }));
+        if (std.mem.eql(u8, id, "workbench")) return l.undrawn(id, l.t.module(path, .{
+            .lib_atomic = l.lib.atomic,
+            .lib_memory = l.lib.memory,
+            .lib_view = l.lib.view,
+            .shared_settings = l.shared.settings,
+            .shared_log_lines = l.shared.log_lines,
+            .shared_builtin = l.shared.builtin,
+            .shared_tweaks = l.shared.tweaks,
+            .wraith = l.api,
+            .wraith_ui = l.lib.ui_types,
+            .wraith_math = l.lib.math_types,
+            .wraith_workbench = l.generated(l.v.workbench),
+            .skry_rt_zig = l.rt.zig,
+        }));
+        if (std.mem.eql(u8, id, "managed")) return l.t.module(path, .{
+            .lib_os = l.lib.os,
+            .lib_clr = l.lib.clr,
+            .lib_memory = l.lib.memory,
+            .shared_builtin = l.shared.builtin,
+            .wraith = l.api,
+            .wraith_managed_clr = l.generated(l.v.clr.zig),
+            .clr_helper = cs.helper(l.t, l.v),
+            .skry_rt_zig = l.rt.zig,
+        });
+        if (std.mem.eql(u8, id, "lua")) return l.t.module(path, .{ .lib_atomic = l.lib.atomic, .shared_script = l.script(), .lua = native.lua(l.t) });
+        if (std.mem.eql(u8, id, "js")) return l.t.module(path, .{ .lib_atomic = l.lib.atomic, .shared_script = l.script(), .quickjs = native.quickjs(l.t) });
+        if (std.mem.eql(u8, id, "granite")) return l.t.module(path, .{ .wraith = l.api, .granite = l.generated(l.v.granite), .skry_rt_zig = l.rt.zig });
+        const game = l.plugin(path);
+        game.addImport("skry_rt_zig", l.rt.zig);
+        game.addImport("wraith_math", l.lib.math_types);
+        game.addImport("granite", l.generated(l.v.granite));
+        game.addImport(id, l.generated(if (std.mem.eql(u8, id, "granblue_relink")) l.v.granblue_relink else l.v.baldurs_gate_3));
+        return game;
+    }
+
+    /// A library's generated Zig, on the API.
+    pub fn generated(l: Layers, zig: std.Build.LazyPath) *Module {
+        return l.t.moduleAt(zig, .{ .skry = l.types, .wraith = l.api, .wraith_math = l.lib.math_types, .wraith_ui = l.lib.ui_types, .skryrt = l.rt.api });
+    }
+
+    /// `apps/helper`.
+    pub fn helper(l: Layers) *Module {
+        return l.t.module("apps/helper/main.zig", .{
+            .build_info = l.build_info,
+            .lib_os = l.lib.os,
+            .lib_window = l.lib.window,
+            .lib_imgui = l.lib.imgui,
+            .lib_ui = l.lib.ui,
+            .shared_crash = l.shared.crash,
+            .shared_resources = l.shared.resources,
+            .shared_core = l.shared.core,
+            .shared_link = l.shared.link,
+            .shared_shaders = l.shared.shaders,
+            .wraith = l.api,
+            .skry_rt = l.rt.rt,
+            .skry_rt_zig = l.rt.zig,
+        });
+    }
+
+    /// `apps/proxy` built as `dll`. Kept small, as it stays in the game.
+    pub fn proxy(l: Layers, dll: []const u8) *Module {
+        const options = l.t.b.addOptions();
+        options.addOption([]const u8, "dll", dll);
+        return l.t.module("apps/proxy/root.zig", .{ .lib_os = l.lib.os, .wraith_link = l.shared.link_types, .proxy_options = options.createModule() });
+    }
+
+    /// `apps`: `shared`, `lib` and the API.
+    pub fn app(l: Layers, path: []const u8) *Module {
+        return l.t.module(path, .{
+            .build_info = l.build_info,
+            .lib_atomic = l.lib.atomic,
+            .lib_files = l.lib.files,
+            .lib_os = l.lib.os,
+            .lib_math = l.lib.math,
+            .lib_window = l.lib.window,
+            .shared_resources = l.shared.resources,
+            .shared_core = l.shared.core,
+            .shared_log = l.shared.log,
+            .shared_link = l.shared.link,
+            .shared_commands = l.shared.commands,
+            .shared_games = l.shared.games,
+            .shared_plugins = l.shared.plugins,
+            .shared_api = l.shared.api,
+            .wraith = l.api,
+            .skry_dyn = l.v.dyn(l.t).dyn,
+            .skry_rt = l.rt.rt,
+            .skry_rt_zig = l.rt.zig,
+        });
+    }
+};

@@ -1,0 +1,155 @@
+namespace Wraith;
+
+/// Memory that's counted for its plugin, under one name. Any thread.
+trait Heap {
+    /// Aligned to `alignment`, a power of two up to 4096. Null if out of memory.
+    fn alloc(size: usize, alignment: usize) ?*void;
+
+    /// Grows or shrinks it where it is. False if it can't.
+    fn resize(memory: *void, size: usize, alignment: usize, to: usize) bool;
+
+    /// Like `resize`, but may move it if that's cheaper than copying. Null if it can't, with nothing changed.
+    fn remap(memory: *void, size: usize, alignment: usize, to: usize) ?*void;
+
+    /// With the size and alignment it has.
+    fn free(memory: *void, size: usize, alignment: usize) void;
+}
+
+/// Named work in a plugin, like `images`, to track its time, memory and tasks. Any thread.
+trait Scope {
+    /// Puts this task in the scope until `leave`. Tasks it starts are in it too. The innermost scope counts.
+    fn enter() Entered;
+
+    /// Call on the same task, with the result of `enter`. Counts the time since then.
+    fn leave(entered: Entered) void;
+
+    /// Its memory, whichever scope the task is in.
+    fn heap() Heap;
+}
+
+/// Returned by `enter`, for `leave`.
+struct Entered {
+    /// When it began, in nanoseconds.
+    started: u64,
+
+    /// For Wraith: the previous scope.
+    outer: ?*void,
+
+    /// For Wraith: what it was timed in.
+    within: ?*void,
+}
+
+/// A heap's owner and name, as in `HeapUsage`.
+struct HeapName {
+    owner: string,
+    name: string,
+}
+
+/// What one owner holds under one name.
+struct HeapUsage {
+    /// The plugin's id, or empty for Wraith's own.
+    owner: string,
+
+    /// Empty for a plugin's main heap.
+    name: string,
+    liveBytes: u64,
+    peakBytes: u64,
+    liveAllocs: u64,
+
+    /// Every allocation ever made, including freed ones.
+    allocs: u64,
+}
+
+/// A call stack that allocated from a heap, since tracing started.
+struct HeapTrace {
+    heap: HeapName,
+    liveBytes: u64,
+    liveAllocs: u64,
+    allocs: u64,
+
+    /// The call stack, innermost first, like `game.exe!update+0x12 main.zig:34`.
+    frames: []string,
+}
+
+enum TimingKind {
+    /// Frames of the game or a tool, each from one to the next. Contains everything that ran in them.
+    frame,
+
+    /// Showing a frame, including waiting for the display.
+    show,
+
+    /// A plugin's own `Scope`.
+    scope,
+
+    /// Its tasks, by the scope they started in, each until it waits or ends.
+    task,
+
+    /// Its `load`, `start`, `stop` and `unload`, waits included.
+    plugin,
+
+    /// Its callbacks in a `Phase`, waits included, by its name.
+    phase,
+
+    /// Input handlers, in frames with input.
+    input,
+
+    /// Drawing a tool's frames, named after the tool's first title.
+    tool,
+
+    /// Calls into one of its hooks, including the original. Only with `timeCalls`.
+    hook,
+
+    /// Calls into one of its heaps, like `images alloc`, while `timeCalls`.
+    heap,
+}
+
+/// How long one thing takes in one place, in nanoseconds. What runs in two others has one for each.
+struct TimingUsage {
+    /// Stays the same until the game closes. 0 for a heap's.
+    id: u32,
+
+    /// The `id` of the timing this ran inside. 0 for a `frame` or a worker task.
+    within: u32,
+    kind: TimingKind,
+
+    /// The plugin's id, or empty for Wraith's own.
+    owner: string,
+    name: string,
+    calls: u64,
+    total: u64,
+    longest: u64,
+    last: u64,
+}
+
+/// The game process's memory, according to Windows.
+struct ProcessMemory {
+    workingSet: u64,
+    peakWorkingSet: u64,
+    privateBytes: u64,
+}
+
+struct UsageFigures {
+    heaps: []HeapUsage,
+    timings: []TimingUsage,
+    process: ProcessMemory,
+}
+
+/// Memory and time in one game, by who used it. Also available over the daemon.
+trait Usage {
+    async fn figures() UsageFigures;
+
+    /// Resets every timing.
+    async fn resetTimings() void;
+
+    /// Turns on timing of hook and heap calls. Slightly slows each, so it's off by default.
+    async fn timeCalls(on: bool) void;
+
+    /// Records where `heaps` allocate from, starting over. Empty stops it. Slow.
+    async fn trace(heaps: []const HeapName) void;
+
+    /// The results of `trace`, most allocations first.
+    async fn traces() []HeapTrace;
+
+    /// Describes the code at each address. The first lookup in a module is slow, as it loads symbols.
+    async fn describe(addresses: []const usize) []string;
+}

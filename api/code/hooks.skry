@@ -1,0 +1,51 @@
+namespace Wraith;
+
+/// The explanation has details, like who already hooked it.
+error HookError {
+    /// Not code, or not a function pointer.
+    InvalidAddress,
+
+    /// Another hook or patch is in the way.
+    AlreadyHooked,
+
+    /// It changed while it was looked at.
+    Changed,
+
+    /// The code can't be moved, or there's no space close enough for a hook.
+    Unhookable,
+    Failed,
+}
+
+struct HookOptions {
+    /// `address` is a function pointer, like a vtable's, so only calls through it are hooked.
+    pointer: bool = false,
+
+    /// Runs the detour on the game's own stack instead of a task. For very hot functions, or ones that throw. Always on for C# methods.
+    direct: bool = false,
+
+    /// Set to the original function, or the previous hook. Valid until the hook is dropped.
+    original: ?*usize = null,
+}
+
+struct MidHookOptions {
+    /// Bytes the callback replaces, ending between instructions, so it carries on after them.
+    replace: u8 = 0,
+
+    /// As `HookOptions.direct`.
+    direct: bool = false,
+}
+
+/// A hook. The newest on an address runs first. Dropping it removes it, so never do that inside its own call.
+trait Hook: Skry.Owned {
+    /// When off, calls go straight to the game. Starts on.
+    fn setEnabled(on: bool) void;
+}
+
+/// Hooks on the game's code.
+trait Hooks {
+    /// Sends calls of `address` to `detour`, which must have the same type. Up to 32 stack arguments.
+    fn add(address: usize, detour: usize, options: HookOptions) HookError!Hook;
+
+    /// Calls `callback` as the game reaches the instruction at `address`, with its registers.
+    fn mid(address: usize, callback: fn(cpu: *Cpu) void, options: MidHookOptions) HookError!Hook;
+}

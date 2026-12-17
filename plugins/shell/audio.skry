@@ -1,0 +1,25 @@
+namespace Wraith.Shell;
+
+/// When the game's heard.
+enum GameSound {
+    [Label("Always")]
+    always,
+
+    /// Silent while another program's in use.
+    [Label("When the game or Wraith is focused")]
+    gameOrWraith,
+
+    /// Silent in Wraith's windows outside the game too, like the workbench.
+    [Label("When the game is focused")]
+    game,
+}
+
+[Saved] struct Audio {
+    /// Mutes the game until it's pressed again or the game closes. Plugins' sounds still play.
+    [Label("Mute the game")]
+    mute: []const Ui.Chord,
+
+    /// When the game's heard. Plugins' sounds always play.
+    [Label("Game sound")]
+    heard: GameSound = always,
+}

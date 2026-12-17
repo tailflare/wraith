@@ -1,0 +1,104 @@
+namespace Wraith;
+
+enum SyntaxKind { namespace, type, field, member, function, variable, constant, code }
+
+/// A value as written, for an attribute or a default.
+struct SyntaxValue {
+    /// As written, like `0x10`, or the text inside quotes.
+    text: string,
+
+    /// It's quoted text.
+    quoted: bool = false,
+}
+
+struct SyntaxArgument {
+    /// Empty without one, as in `Range(1, 5)`.
+    name: string = "",
+    value: SyntaxValue,
+}
+
+struct SyntaxAttribute {
+    /// As written, like `Label`.
+    name: string,
+    arguments: []const SyntaxArgument,
+}
+
+/// A declaration in the text.
+struct SyntaxPart {
+    kind: SyntaxKind,
+
+    /// The full name, like `Combat.MaxBravery`. For code, its language.
+    name: string,
+    doc: string,
+
+    /// From its doc or attributes to just past it, in bytes.
+    start: u32,
+    end: u32,
+    attributes: []const SyntaxAttribute,
+
+    /// The default of a field or variable, if it has one.
+    value: ?SyntaxValue,
+}
+
+/// Replaces `start` to `end` with `text`.
+struct SyntaxEdit { start: u32, end: u32, text: string }
+
+/// A field to write.
+struct SyntaxField {
+    name: string,
+
+    /// Like `*Enemy`, and in a bitfield with its bits, like `u8: 3`.
+    type: string,
+
+    /// Where it is in a struct. Null for after the last.
+    offset: ?u32 = null,
+}
+
+/// The explanation has the details.
+error SyntaxError {
+    /// The text has a syntax error.
+    Unreadable,
+
+    /// Nothing that has one starts there.
+    NotFound,
+
+    /// It can't be written there.
+    InvalidValue,
+    Failed,
+}
+
+/// Works with Skry source, for editors. Any thread.
+trait Syntax {
+    /// The declarations `at` is in, the outermost first.
+    fn around(text: string, at: u32) SyntaxError![]const SyntaxPart;
+
+    /// What has the part that starts at `start` start as `value`.
+    fn setValue(text: string, start: u32, value: SyntaxValue) SyntaxError!SyntaxEdit;
+
+    /// The edit that sets an attribute, replacing one with the same name.
+    fn setAttribute(text: string, start: u32, attribute: SyntaxAttribute) SyntaxError!SyntaxEdit;
+
+    fn removeAttribute(text: string, start: u32, name: string) SyntaxError!SyntaxEdit;
+
+    // Types use full names, like `Game.Car`. If `nextAt` is given, the field after the changed one stays at that offset.
+
+    /// The edit that adds a field to the struct, union or bitfield `type`.
+    fn addField(text: string, type: string, field: SyntaxField) SyntaxError!SyntaxEdit;
+    fn setFieldType(text: string, type: string, field: string, to: string, nextAt: ?u32) SyntaxError!SyntaxEdit;
+
+    /// Renames a field or an enum's member.
+    fn rename(text: string, type: string, name: string, to: string) SyntaxError!SyntaxEdit;
+
+    /// Removes a field or an enum's member.
+    fn remove(text: string, type: string, name: string, nextAt: ?u32) SyntaxError!SyntaxEdit;
+
+    /// Adds a member to the end of an enum or error set. If `value` is empty, it's the last one plus 1.
+    fn addMember(text: string, type: string, name: string, value: string) SyntaxError!SyntaxEdit;
+    fn setMember(text: string, type: string, name: string, value: string) SyntaxError!SyntaxEdit;
+
+    /// Sets a struct's size in bytes, including padding at the end.
+    fn setSize(text: string, type: string, size: u32) SyntaxError!SyntaxEdit;
+
+    /// An empty struct called `name`, after `type`, which sees it.
+    fn addStruct(text: string, type: string, name: string, size: u32) SyntaxError!SyntaxEdit;
+}

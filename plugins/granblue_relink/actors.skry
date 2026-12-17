@@ -1,0 +1,83 @@
+namespace GranblueRelink;
+use Wraith;
+
+/// Anything in the world, all of them this: a character, a weapon, a shot, a piece of the stage.
+[Size(0x88)]
+struct Actor {
+    /// Its speed. Null for things that use the world's, like most of the stage.
+    [Offset(0x00)] rate: ?*SlowRate,
+    [Offset(0x08)] name: [0x20]u8,
+    [Offset(0x28)] nameLength: u64,
+
+    /// 2 while it's leaving, and 1 once it can be freed.
+    [Offset(0x30)] flags: u32,
+    [Offset(0x50)] resource: ?*Resource,
+    [Offset(0x70)] behavior: ?*Behavior,
+}
+
+/// Creation data for an actor.
+[Virtual]
+trait Resource {
+    /// Which of the game's objects it is. Its top half is an `ObjectKind`.
+    [Slot(3)] fn id() u32;
+}
+
+/// The kinds that are characters.
+enum ObjectKind: u16 { player = 1, enemy = 2, npc = 0x10A }
+
+struct ActorList { first: usize, end: usize }
+
+/// Every one there is. It changes only in the game's update.
+[At(Sig("48 8B 1D ?? ?? ?? ?? 4C 8B 3D ?? ?? ?? ?? 48 89 F9", Rip))]
+static allActors: ActorList;
+
+/// The only function that makes actors, in the game's update. Null if it fails.
+[At(Sig("48 89 CF 8B 05 ?? ?? ?? ?? 65 48 8B 0C 25 58 00 00 00 48 8B 04 C1 80 B8 39 16 00 00 00", Function))]
+fn createActor(system: *u8, name: *string, resource: *u8, info: ?*u8) ?*Actor;
+
+/// The only function that frees actors.
+[At(Sig("55 41 57 41 56 56 57 53 48 83 EC 48 48 8D 6C 24 40 48 C7 45 00 FE FF FF FF 48 89 CB"))]
+fn freeActor(actor: *Actor) void;
+
+/// How one actor has another, which can go before it does.
+struct ActorHandle {
+    /// One more than where it is in the table, 0 for none.
+    index: u32,
+    actor: ?*Actor,
+
+    /// Another once something else is there.
+    stamp: u64,
+}
+
+/// Where what handles have is looked up, two arrays.
+struct ActorTable {
+    [Offset(0x20)] actors: *?*Actor,
+    [Offset(0x48)] stamps: *u64,
+}
+
+[At(Sig("48 8B 15 ?? ?? ?? ?? 48 8B 86 90 05 00 00", Rip))]
+static actorTable: ?*ActorTable;
+
+/// The game's record of a class, used here to find its base classes.
+struct ActorClass { base: ?*ActorClass }
+
+/// What a `Behavior` is too.
+[Virtual]
+trait Classed {
+    [Slot(0)] fn class() *ActorClass;
+}
+
+[At(Sig("48 8D 0D ?? ?? ?? ?? 48 39 C8 74 ?? 48 8B 00 48 39 C8 74 ?? 48 85 C0 75 ?? 48 85 C0 74 ?? C7 86 D0 03 00 00", Rip))]
+static faceClass: ActorClass;
+
+[At(Sig("48 8D 05 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC 56 57 48 83 EC 28 89 D7 48 89 CE 48 81 C1 00 04 00 00", Rip))]
+static weaponClass: ActorClass;
+
+[At(Sig("48 8D 0D ?? ?? ?? ?? 48 39 C8 74 ?? 48 8B 00 48 39 C8 74 ?? 48 85 C0 75 ?? 48 85 C0 74 ?? 8B ?? 38 09 00 00", Rip))]
+static shotClass: ActorClass;
+
+// The behaviors of kinds that attach to another
+
+struct Face { [Offset(0x348)] of: ActorHandle }
+struct Weapon { [Offset(0x588)] holder: ActorHandle }
+struct Shot { [Offset(0x938)] shooter: ActorHandle }

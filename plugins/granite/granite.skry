@@ -1,0 +1,45 @@
+namespace Granite;
+use Wraith;
+
+/// The explanation says more.
+error TileError {
+    /// It isn't laid out as a tile set is, or a file ends early.
+    Unreadable,
+
+    /// An unsupported version or compression.
+    Unsupported,
+
+    /// There's no such texture, layer or file, or none of it is there.
+    NotFound,
+    Failed,
+}
+
+struct TileTexture {
+    name: string,
+
+    /// The size of its biggest level, which a reduced set may not have.
+    size: Math.Size,
+}
+
+/// A `.gts` tile set: many textures in one. Any thread. Its lists last until it's dropped.
+trait TileSet: Skry.Owned {
+    fn textures() []const TileTexture;
+
+    /// Each texture has all of these, like its colour and normals.
+    fn layers() []const PixelFormat;
+
+    /// Its page files' names.
+    fn files() []const string;
+
+    /// Sets each of `into` to whether that texture has tiles in `file` of `files`. `into` is as long as `textures`.
+    fn findIn(file: u32, into: []bool) TileError!void;
+
+    /// One layer of a texture as compressed blocks, with its levels. Reads what it needs each time.
+    fn open(texture: u32, layer: u32) TileError!Image;
+}
+
+/// Graphine's Granite texture streaming, used by Unreal and other games. Game plugins `get` this and give it their files.
+trait TileSets {
+    /// `read` fills `into` from `offset` in page file `file`, or the `.gts` if empty, and returns the bytes read. Called from any thread, several at once, until the result is dropped.
+    fn open(read: fn(file: string, offset: u64, into: []u8) TileError!u64) TileError!TileSet;
+}

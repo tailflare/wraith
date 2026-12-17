@@ -1,0 +1,407 @@
+//! The File menu: save, clear, import and export, with their dialogs. Tool thread only.
+
+const std = @import("std");
+const lib_view = @import("lib_view");
+const handlers = lib_view.handlers;
+const copied = @import("lib_memory").copied;
+const wraith = @import("wraith");
+const Edits = @import("Edits.zig");
+const Shared = @import("Shared.zig");
+const units = @import("units.zig");
+const Ui = @import("wraith_ui").Wraith.Ui;
+const W = wraith.Wraith;
+const Text = lib_view.Text;
+
+const File = @This();
+
+const Reading = wraith.Skry.Promise(wraith.skry.Result(W.PackageError, W.PluginPackage));
+const Installing = wraith.Skry.Promise(W.PackageError);
+
+shared: *Shared,
+asking: Asking = .nothing,
+
+/// What to do once it's saved or discarded.
+then: Then = .empty,
+
+/// The package's path, as typed. Remembered for the next time.
+path: Text = .{},
+
+/// What the project's a package as.
+title: Text = .{},
+name: Text = .{},
+version: Text = .{},
+
+/// How many times the first of them has been focused.
+asked: u32 = 0,
+
+reading: Reading = .none,
+installing: Installing = .none,
+
+/// The package to confirm, with the paths that are also in the project, in `arena`.
+arena: std.heap.ArenaAllocator,
+package: ?W.PluginPackage = null,
+both: []const []const u8 = &.{},
+
+/// The project's become the package's.
+takes: bool = false,
+
+/// Why the last couldn't be, else empty, or how it went.
+problem: Text = .{},
+told: Text = .{},
+
+/// The game's title, once it's known.
+game: Text = .{},
+
+const Then = enum { empty, revert };
+
+const Asking = enum {
+    nothing,
+
+    /// Whether what isn't saved can go.
+    unsaved,
+
+    /// Which package.
+    open,
+
+    /// What to do with it.
+    package,
+    exporting,
+
+    /// It's done, with something to say of it.
+    told,
+
+    /// It failed, which is shown until it's closed.
+    failed,
+};
+
+pub fn init(shared: *Shared) File {
+    return .{ .shared = shared, .arena = .init(shared.a) };
+}
+
+pub fn deinit(f: *File) void {
+    if (f.reading.table != null) f.reading.drop();
+    if (f.installing.table != null) f.installing.drop();
+    f.arena.deinit();
+    for ([_]*Text{ &f.path, &f.title, &f.name, &f.version, &f.problem, &f.told, &f.game }) |t| t.deinit();
+}
+
+/// The package is done with.
+fn drop(f: *File) void {
+    f.package = null;
+    f.both = &.{};
+    _ = f.arena.reset(.free_all);
+}
+
+fn isIdle(f: *const File) bool {
+    return !f.shared.project.isBusy() and f.installing.table == null and f.reading.table == null;
+}
+
+pub fn commands(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
+    const idle = f.isIdle();
+    const unsaved = f.shared.project.unsaved();
+    ui.with(.{ .enabled = idle, .tip = .from("Empty") }).command(.from("New project"), f.shared.keys.any.now.newProject, try handlers.press(a, want, .{ f, Then.empty }));
+    ui.with(.{ .enabled = idle, .tip = .from("") }).command(.from("New file..."), f.shared.keys.any.now.newFile, .init(f, newFile));
+    ui.line();
+    ui.with(.{ .enabled = idle and unsaved }).command(.from("Save"), f.shared.keys.any.now.save, .init(f, saveFirst));
+    ui.with(.{ .enabled = idle and unsaved }).command(.from("Revert to saved"), .empty, try handlers.press(a, want, .{ f, Then.revert }));
+    ui.line();
+    ui.with(.{ .enabled = idle, .tip = .from("Open a .wrp in the project or install it") }).command(.from("Import..."), f.shared.keys.any.now.importFile, try handlers.press(a, ask, .{ f, Asking.open }));
+    ui.with(.{ .enabled = idle, .tip = .from("Save the project as a .wrp to share") }).command(.from("Export..."), f.shared.keys.any.now.exportProject, .init(f, askExport));
+}
+
+fn newFile(f: *File) void {
+    f.shared.new_file = true;
+}
+
+/// If there's anything to save.
+pub fn save(f: *File) void {
+    if (f.isIdle() and f.shared.project.unsaved()) f.start(.save);
+}
+
+/// What replaces all there is, so it asks first if that isn't saved.
+fn want(f: *File, what: Then) void {
+    f.then = what;
+    if (!f.shared.project.unsaved()) return f.go();
+    f.problem.clear();
+    f.asking = .unsaved;
+}
+
+/// On to `then`.
+fn go(f: *File) void {
+    f.asking = .nothing;
+    switch (f.then) {
+        .revert => f.start(.revert),
+        .empty => f.shared.project.clear() catch |err| f.fail(err),
+    }
+}
+
+fn ask(f: *File, what: Asking) void {
+    f.problem.clear();
+    f.asking = what;
+    f.asked +%= 1;
+}
+
+fn askExport(f: *File) void {
+    var arena: std.heap.ArenaAllocator = .init(f.shared.a);
+    defer arena.deinit();
+    f.fill(arena.allocator()) catch |err| return f.fail(err);
+    f.ask(.exporting);
+}
+
+fn fill(f: *File, x: std.mem.Allocator) !void {
+    const a = f.shared.a;
+    const is = f.shared.project.identity(x);
+    try f.name.set(a, is.name);
+    try f.version.set(a, if (is.version.len > 0) is.version else "1.0.0");
+    const plugin = (f.shared.api.project().plugin().get() catch null) orelse return f.title.set(a, f.game.get());
+    const called = if (plugin.get()) |p| p.title.slice() else f.game.get();
+    try f.title.set(a, called);
+}
+
+fn start(f: *File, what: Edits.Doing) void {
+    f.problem.clear();
+    f.shared.project.start(what, f.path.get()) catch |err| f.fail(err);
+}
+
+/// Shows the error in the open dialog, or in its own.
+pub fn fail(f: *File, err: anyerror) void {
+    f.problem.set(f.shared.a, f.shared.why(err)) catch {};
+    switch (f.asking) {
+        .open, .package, .exporting => f.asked +%= 1,
+        else => f.asking = .failed,
+    }
+}
+
+/// Cleans up the typed path, and adds `.wrp` if there's no extension. Explorer copies paths in quotes.
+fn settlePath(f: *File) !void {
+    const a = f.shared.a;
+    const typed = std.mem.trim(u8, f.path.get(), " \"");
+    const whole = try std.mem.concat(a, u8, &.{ typed, if (std.fs.path.extension(typed).len > 0) "" else ".wrp" });
+    defer a.free(whole);
+    try f.path.set(a, whole);
+}
+
+fn read(f: *File) void {
+    if (!f.isReady()) return;
+    f.problem.clear();
+    f.settlePath() catch |err| return f.fail(err);
+    f.drop();
+    f.reading = f.shared.api.plugins().readPackage(.from(f.path.get()));
+}
+
+fn exportIt(f: *File) void {
+    if (!f.isReady()) return;
+    f.settlePath() catch |err| return f.fail(err);
+    const version = std.mem.trim(u8, f.version.get(), " ");
+    f.shared.project.identify(f.title.get(), .{ .name = std.mem.trim(u8, f.name.get(), " "), .version = version }) catch |err| return f.fail(err);
+    f.start(.exportTo);
+}
+
+fn installIt(f: *File) void {
+    f.problem.clear();
+    f.installing = f.shared.api.plugins().install(.from(f.path.get()));
+}
+
+fn merge(f: *File) void {
+    const taken = f.shared.project.merge(&f.package.?, f.takes) catch |err| return f.fail(err);
+    f.drop();
+    f.asking = .nothing;
+    if (taken == 0) return;
+    f.tell("Removed {d} names from addresses, as the project uses them already.", .{taken});
+}
+
+fn tell(f: *File, comptime fmt: []const u8, args: anytype) void {
+    const text = std.fmt.allocPrint(f.shared.a, fmt, args) catch return;
+    defer f.shared.a.free(text);
+    f.told.set(f.shared.a, text) catch return;
+    f.asking = .told;
+}
+
+/// Checks running operations, each frame.
+pub fn follow(f: *File) void {
+    if (f.shared.project.ended()) |how| f.did(how);
+    if (f.reading.table != null and f.reading.settled()) f.took() catch |err| f.fail(err);
+    if (f.installing.table == null or !f.installing.settled()) return;
+    const p = f.installing;
+    f.installing = .none;
+    defer p.drop();
+    var out: W.PackageError = undefined;
+    p.take(&out).check() catch |err| return f.fail(err);
+    out.check() catch |err| return f.fail(err);
+    f.tell("Installed {s}. Restart the game to load it.", .{f.package.?.plugin.title.slice()});
+    f.drop();
+}
+
+fn did(f: *File, how: anyerror!void) void {
+    how catch |err| return f.fail(err);
+    // Save first, then continue with the action
+    if (f.asking == .unsaved and f.shared.project.doing == .save) return f.go();
+    f.asking = .nothing;
+}
+
+fn took(f: *File) !void {
+    const p = f.reading;
+    f.reading = .none;
+    defer p.drop();
+    var out: wraith.skry.Result(W.PackageError, W.PluginPackage) = undefined;
+    try p.take(&out).check();
+    // It only exists until this thread gets something else
+    f.package = try copied(f.arena.allocator(), try out.get());
+    f.takes = false;
+    f.both = try f.shared.project.clashes(f.arena.allocator(), &f.package.?);
+    f.ask(.package);
+}
+
+/// Empty without the memory for it.
+pub fn gameName(f: *File) []const u8 {
+    if (f.game.get().len == 0) f.nameGame() catch {};
+    return f.game.get();
+}
+
+fn nameGame(f: *File) !void {
+    const about = f.shared.api.about();
+    const install = if (about.install.get()) |in| in.name.slice() else "";
+    try f.game.set(f.shared.a, if (install.len > 0) install else std.fs.path.stem(about.exe.slice()));
+}
+
+// Dialogs
+
+const wide = 480;
+const label_w = 60;
+
+/// Covers everything while it's open. `a` lasts until the next build.
+pub fn build(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
+    if (f.asking == .nothing) return;
+    const d = ui.with(.{ .key = .from(@tagName(f.asking)), .width = wide }).dialog(.from(f.heading()), .init(f, cancel));
+    const body: Body = .{ .f = f, .a = a, .ui = d };
+    body.say(.soft, f.says(a));
+    body.say(.soft, f.saysBoth(a));
+    if (f.asking == .exporting) {
+        try body.line("Title", "Like Fun tools", &f.title, true);
+        try body.line("Name", "Like Example.Tools. Has to be unique", &f.name, false);
+        try body.line("Version", "1.0.0", &f.version, false);
+    }
+    if (f.asking == .open or f.asking == .exporting) try body.line("File", "C:\\games\\example.wrp", &f.path, f.asking == .open);
+    if (f.asking == .package and f.both.len > 0 and canMerge(&f.package.?)) d.toggle(.from("Replace existing"), f.takes, .init(f, setTakes));
+    body.say(.danger, f.problem.get());
+    const row = d.with(.{ .key = .from("answers"), .spacing = 6 }).row();
+    // Shown while it's busy
+    row.with(.{ .key = .from("busy"), .grow = 1, .tone = .quiet }).text(.from(if (f.isIdle()) "" else "Working..."));
+    f.answers(row);
+}
+
+const Body = struct {
+    f: *File,
+    a: std.mem.Allocator,
+    ui: Ui.View,
+
+    fn say(b: *const Body, tone: Ui.Tone, text: []const u8) void {
+        if (text.len > 0) b.ui.with(.{ .tone = tone }).text(.from(text));
+    }
+
+    /// The first has the keyboard each time it's asked for.
+    fn line(b: *const Body, label: []const u8, hint: []const u8, text: *Text, first: bool) !void {
+        const row = b.ui.with(.{ .key = .from(label) }).row();
+        row.with(.{ .width = label_w, .tone = .soft }).text(.from(label));
+        const key = if (first) units.say(b.a, "asked {d}", .{b.f.asked}) else "text";
+        row.with(.{ .key = .from(key), .grow = 1, .on = first }).field(.from(hint), .from(text.get()), try handlers.typed(b.a, setText, .{ b.f, text }), .init(b.f, entered), .none);
+    }
+};
+
+fn setText(f: *File, text: *Text, to: []const u8) void {
+    text.set(f.shared.a, to) catch {};
+}
+
+fn setTakes(f: *File, on: bool) void {
+    f.takes = on;
+}
+
+fn entered(f: *File, _: wraith.skry.String) void {
+    if (f.asking == .open) f.read() else f.exportIt();
+}
+
+/// Everything needed is filled in.
+fn isReady(f: *const File) bool {
+    if (!f.isIdle() or f.path.get().len == 0) return false;
+    return f.asking != .exporting or (f.name.get().len > 0 and f.title.get().len > 0);
+}
+
+/// Not while it's under way.
+fn cancel(f: *File) void {
+    if (!f.isIdle()) return;
+    f.asking = .nothing;
+    f.drop();
+}
+
+fn heading(f: *const File) []const u8 {
+    return switch (f.asking) {
+        .unsaved => if (f.then == .revert) "REVERT?" else "SAVE CHANGES?",
+        .open => "IMPORT A PLUGIN",
+        .package => "IMPORT AS",
+        .exporting => "EXPORT THE PROJECT",
+        .told => "IMPORTED",
+        else => "FAILED",
+    };
+}
+
+fn says(f: *const File, a: std.mem.Allocator) []const u8 {
+    return switch (f.asking) {
+        .unsaved => if (f.then == .revert) "You'll lose your unsaved changes." else "You'll lose your changes if you don't save them.",
+        .open => "Full path of a .wrp file.",
+        .package => f.describes(a) catch "",
+        .exporting => "Exports a .wrp you can import or share.",
+        .told => f.told.get(),
+        else => "",
+    };
+}
+
+fn describes(f: *const File, a: std.mem.Allocator) ![]const u8 {
+    const p = &f.package.?;
+    var out: std.ArrayList(u8) = .empty;
+    try out.print(a, "{s} {s}", .{ p.plugin.title.slice(), p.version.slice() });
+    if (p.plugin.author.optional()) |x| try out.print(a, ", by {s}", .{x});
+    if (p.plugin.summary.optional()) |x| try out.print(a, "\n{s}", .{x});
+    try out.print(a, "\nContains {s}", .{units.say(a, "{d} file{s}", .{ p.files.len, if (p.files.len == 1) "" else "s" })});
+    const scripts = p.plugin.scripts.slice();
+    for (scripts, 0..) |s, i| try out.print(a, "{s}{s}", .{ if (i == 0) ", runs " else if (i + 1 == scripts.len) " and " else ", ", s.slice() });
+    try out.appendSlice(a, ".");
+    if (!canMerge(p)) try out.appendSlice(a, " It has compiled code, so it can't go in the project.");
+    if (p.installed.optional()) |x| try out.print(a, "\nReplaces the installed {s}.", .{if (x.len > 0) x else "one"});
+    return out.items;
+}
+
+fn saysBoth(f: *const File, a: std.mem.Allocator) []const u8 {
+    if (f.asking != .package or f.both.len == 0 or !canMerge(&f.package.?)) return "";
+    const listed = std.mem.join(a, ", ", f.both) catch return "";
+    return units.say(a, "The project already has a different {s}.", .{listed});
+}
+
+/// A built package has nothing to edit.
+fn canMerge(p: *const W.PluginPackage) bool {
+    return p.plugin.native.get() == null and p.plugin.dotnet.get() == null;
+}
+
+fn answers(f: *File, row: Ui.View) void {
+    const idle = f.isIdle();
+    switch (f.asking) {
+        .unsaved => if (f.then == .revert) {
+            row.with(.{ .tone = .danger, .enabled = idle }).button(.from("Revert"), .init(f, go));
+        } else {
+            row.with(.{ .tone = .main, .enabled = idle }).button(.from("Save"), .init(f, saveFirst));
+            row.with(.{ .tone = .danger, .enabled = idle }).button(.from("Don't save"), .init(f, go));
+        },
+        .open => row.with(.{ .tone = .main, .enabled = f.isReady() }).button(.from("Next"), .init(f, read)),
+        .package => {
+            const merges = canMerge(&f.package.?);
+            row.with(.{ .tone = if (merges) .main else .plain, .enabled = idle and merges, .tip = .from("Copies its files so you can edit them") }).button(.from("Add to the project"), .init(f, merge));
+            row.with(.{ .tone = if (merges) .plain else .main, .enabled = idle, .tip = .from("Loads it as its own plugin") }).button(.from("Install as a plugin"), .init(f, installIt));
+        },
+        .exporting => row.with(.{ .tone = .main, .enabled = f.isReady() }).button(.from("Export"), .init(f, exportIt)),
+        else => {},
+    }
+    row.with(.{ .key = .from("cancel"), .enabled = idle }).button(.from(if (f.asking == .failed or f.asking == .told) "Close" else "Cancel"), .init(f, cancel));
+}
+
+fn saveFirst(f: *File) void {
+    f.start(.save);
+}

@@ -1,0 +1,20 @@
+; Windows' version.dll exports (x86, from Windows 11 build 26300), with their ordinals.
+; Ordinal-only exports get a made-up name (proxy_ordinal_N) that isn't exported.
+EXPORTS
+    GetFileVersionInfoA @1
+    GetFileVersionInfoByHandle @2
+    GetFileVersionInfoExA @3
+    GetFileVersionInfoExW @4
+    GetFileVersionInfoSizeA @5
+    GetFileVersionInfoSizeExA @6
+    GetFileVersionInfoSizeExW @7
+    GetFileVersionInfoSizeW @8
+    GetFileVersionInfoW @9
+    VerFindFileA @10
+    VerFindFileW @11
+    VerInstallFileA @12
+    VerInstallFileW @13
+    VerLanguageNameA @14
+    VerLanguageNameW @15
+    VerQueryValueA @16
+    VerQueryValueW @17

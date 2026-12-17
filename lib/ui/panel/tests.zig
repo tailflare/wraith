@@ -1,0 +1,1788 @@
+//! A panel's two sides together.
+
+const std = @import("std");
+const math = @import("lib_math");
+const skry = @import("wraith_ui").skry;
+const Skry = @import("wraith_ui").Skry;
+const Editor = @import("Editor.zig");
+const Panel = @import("Panel.zig");
+const Tree = @import("Tree.zig");
+const Id = Tree.Id;
+const Vec2 = @import("lib_math").Vec2;
+
+const testing = std.testing;
+const c = @import("lib_imgui").c;
+const Surface = @import("../surface/Surface.zig");
+const Ui = @import("wraith_ui").Wraith.Ui;
+const fixed = @import("lib_view").keys.fixed;
+
+/// A panel filling a surface, both its sides on this thread.
+const Test = struct {
+    s: Surface,
+    p: *Panel,
+    rung: u32 = 0,
+
+    const width = 300;
+    const height = 200;
+
+    fn init(t: *Test, ctx: anytype, comptime build: fn (@TypeOf(ctx), Ui.View) void) !void {
+        t.* = .{ .s = try .init(testing.allocator, Surface.test_options), .p = undefined };
+        errdefer t.s.deinit();
+        t.p = try .create(.{ .a = testing.allocator, .build = .init(ctx, build), .wake = .{ .ctx = t, .func = rang } });
+    }
+
+    fn deinit(t: *Test) void {
+        t.p.destroy();
+        t.s.deinit();
+    }
+
+    fn rang(ctx: *anyopaque) void {
+        const t: *Test = @ptrCast(@alignCast(ctx));
+        t.rung += 1;
+    }
+
+    /// Frames with `run` before each.
+    fn frames(t: *Test, n: usize) void {
+        for (0..n) |_| {
+            t.p.run();
+            t.frame();
+        }
+    }
+
+    fn frame(t: *Test) void {
+        t.s.begin(width, height, 1, 0.02);
+        defer t.s.end();
+        c.ImGui_SetNextWindowPos(.{ .x = 0, .y = 0 }, c.ImGuiCond_Always);
+        c.ImGui_SetNextWindowSize(.{ .x = width, .y = height }, c.ImGuiCond_Always);
+        _ = c.ImGui_Begin("Test", null, c.ImGuiWindowFlags_NoDecoration);
+        defer c.ImGui_End();
+        t.s.ui.begin();
+        t.p.show(&t.s.ui, .{ .x = 0, .y = 0, .w = width, .h = height });
+    }
+
+    fn at(t: *Test, x: f32, y: f32) void {
+        t.s.mouse(.{ .x = x, .y = y });
+        t.frames(2);
+    }
+
+    /// Down, then up, with nothing run between.
+    fn click(t: *Test, x: f32, y: f32) void {
+        t.at(x, y);
+        for ([_]bool{ true, false }) |down| {
+            t.s.button(.left, down);
+            t.frame();
+        }
+    }
+};
+
+const Thing = struct {
+    on: bool = false,
+    value: f32 = 0,
+    name: [32]u8 = undefined,
+    len: usize = 0,
+    builds: u32 = 0,
+    clicks: u32 = 0,
+
+    /// The length of the text when Enter was pressed.
+    entered: usize = 0,
+
+    /// How many times it was left, and how the last was.
+    dones: u32 = 0,
+    escaped: bool = false,
+    refuse: bool = false,
+    first: bool = true,
+
+    fn build(t: *Thing, ui: Ui.View) void {
+        t.builds += 1;
+        if (t.first) ui.toggle(.from("On"), t.on, .init(t, setOn));
+        ui.slider(.from(""), t.value, .{ .min = 0, .max = 10, .step = 1 }, .init(t, setValue));
+        ui.field(.from(""), .from(t.name[0..t.len]), .init(t, setName), .init(t, enter), .init(t, finish));
+        ui.with(.{ .width = 100 }).button(.from("Go"), .init(t, go));
+        ui.with(.{ .width = 100, .enabled = false }).button(.from("Not"), .init(t, go));
+    }
+
+    fn setOn(t: *Thing, on: bool) void {
+        if (!t.refuse) t.on = on;
+    }
+
+    fn setValue(t: *Thing, value: f32) void {
+        t.value = value;
+    }
+
+    /// Only in capitals.
+    fn setName(t: *Thing, name: skry.String) void {
+        t.len = @min(name.len, t.name.len);
+        std.ascii.upperString(t.name[0..t.len], name.slice()[0..t.len]);
+    }
+
+    fn enter(t: *Thing, name: skry.String) void {
+        t.entered = name.len;
+        t.len = 0;
+    }
+
+    fn finish(t: *Thing, escaped: bool) void {
+        t.dones += 1;
+        t.escaped = escaped;
+    }
+
+    fn go(t: *Thing) void {
+        t.clicks += 1;
+        t.first = false;
+    }
+};
+
+test "built once, then only as something's done" {
+    var x: Thing = .{};
+    var t: Test = undefined;
+    try t.init(&x, Thing.build);
+    defer t.deinit();
+    t.frames(10);
+    try testing.expectEqual(1, x.builds);
+    t.p.changed();
+    t.p.changed();
+    try testing.expectEqual(1, t.rung);
+    t.frames(3);
+    try testing.expectEqual(2, x.builds);
+    // Closed, it's not built or told
+    t.p.setOpen(false);
+    t.frames(2);
+    t.p.changed();
+    t.frames(2);
+    try testing.expectEqual(2, x.builds);
+    try testing.expect(t.p.tree == null);
+    t.p.setOpen(true);
+    t.frames(2);
+    try testing.expectEqual(3, x.builds);
+}
+
+test "a switch moves before its handler's run, and back if it's refused" {
+    var x: Thing = .{};
+    var t: Test = undefined;
+    try t.init(&x, Thing.build);
+    defer t.deinit();
+    t.click(280, 18);
+    const id = t.p.tree.?.root.first.?.id;
+    const hasState = struct {
+        fn of(p: *Panel, i: Id) bool {
+            const k = p.laid.states.get(i).?;
+            return k.n > p.answered and k.now.on;
+        }
+    }.of;
+    try testing.expect(!x.on and hasState(t.p, id) and t.rung == 1);
+    t.frames(1);
+    try testing.expect(x.on and !hasState(t.p, id) and x.builds == 2);
+    try testing.expect(t.p.tree.?.root.first.?.what.toggle.on);
+    x.refuse = true;
+    t.click(280, 18);
+    t.frames(1);
+    try testing.expect(x.on and t.p.tree.?.root.first.?.what.toggle.on);
+}
+
+test "a slider's dragged by its steps, and only the last of them's heard" {
+    var x: Thing = .{};
+    var t: Test = undefined;
+    try t.init(&x, Thing.build);
+    defer t.deinit();
+    t.at(10, 64);
+    t.s.button(.left, true);
+    for (0..20) |i| {
+        t.s.mouse(.{ .x = 10 + @as(f32, @floatFromInt(i)) * 20, .y = 64 });
+        t.frame();
+    }
+    try testing.expectEqual(1, t.p.said.items.len);
+    t.frames(1);
+    try testing.expectEqual(10, x.value);
+    try testing.expectEqual(2, x.builds);
+    t.s.mouse(.{ .x = 110, .y = 64 });
+    t.frames(2);
+    try testing.expect(x.value > 2 and x.value < 8 and x.value == @round(x.value));
+}
+
+fn write(t: *Test, text: []const u8, last: c.ImGuiKey) void {
+    for (text) |letter| {
+        t.s.char(letter);
+        t.frames(1);
+    }
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(last, down);
+        t.frames(1);
+    }
+    t.frames(2);
+}
+
+test "a slider's value is typed as it's clicked, or the slider is with Ctrl or Shift" {
+    var x: Thing = .{ .value = 2 };
+    var t: Test = undefined;
+    try t.init(&x, Thing.build);
+    defer t.deinit();
+    t.click(270, 64);
+    t.frames(3);
+    // All that was there is selected
+    write(&t, "7", c.ImGuiKey_Enter);
+    try testing.expectEqual(7, x.value);
+    for ([_]c.ImGuiKey{ c.ImGuiMod_Ctrl, c.ImGuiMod_Shift }, [_]f32{ 4, 5 }) |mod, to| {
+        t.s.key(mod, true);
+        t.click(110, 64);
+        t.s.key(mod, false);
+        t.frames(3);
+        // It isn't dragged
+        try testing.expect(x.value != 3);
+        write(&t, &.{'0' + @as(u8, @intFromFloat(to))}, c.ImGuiKey_Enter);
+        try testing.expectEqual(to, x.value);
+    }
+    t.click(270, 64);
+    t.frames(3);
+    write(&t, "9", c.ImGuiKey_Escape);
+    try testing.expectEqual(5, x.value);
+    // More than it can be, and a click away sets it
+    t.click(270, 64);
+    t.frames(3);
+    t.s.char('4');
+    t.s.char('2');
+    t.frames(3);
+    t.click(150, 190);
+    t.frames(2);
+    try testing.expectEqual(10, x.value);
+}
+
+const Items = struct {
+    value: i64 = 2,
+    choices: [40]Ui.Choice = undefined,
+
+    fn build(x: *Items, ui: Ui.View) void {
+        for (&x.choices, 0..) |*to, i| to.* = .{ .value = @intCast(i * 2), .label = .from(if (i == 30) "Tear Balm" else "Potion") };
+        ui.pick(.from(""), .from(@as([]const Ui.Choice, &x.choices)), x.value, .init(x, set));
+    }
+
+    fn set(x: *Items, to: i64) void {
+        x.value = to;
+    }
+};
+
+test "one's picked from the sheet, found by its name, or typed though it isn't there" {
+    var x: Items = .{};
+    var t: Test = undefined;
+    try t.init(&x, Items.build);
+    defer t.deinit();
+    t.click(150, 18);
+    t.frames(4);
+    write(&t, "tear", c.ImGuiKey_Enter);
+    try testing.expectEqual(60, x.value);
+    t.s.key(c.ImGuiMod_Ctrl, true);
+    t.click(150, 18);
+    t.s.key(c.ImGuiMod_Ctrl, false);
+    t.frames(3);
+    write(&t, "0x1F", c.ImGuiKey_Enter);
+    try testing.expectEqual(31, x.value);
+}
+
+test "what's typed stays as it's built again, as the handler has it" {
+    var x: Thing = .{};
+    var t: Test = undefined;
+    try t.init(&x, Thing.build);
+    defer t.deinit();
+    t.click(150, 110);
+    for ("wraith") |letter| {
+        t.s.char(letter);
+        t.frames(1);
+    }
+    t.frames(4);
+    try testing.expectEqualStrings("WRAITH", x.name[0..x.len]);
+    const id = t.p.tree.?.root.first.?.next.?.next.?.id;
+    try testing.expectEqualStrings("WRAITH", t.p.laid.states.get(id).?.text.?.get());
+    // It's still being typed into
+    t.s.char('s');
+    t.frames(4);
+    try testing.expectEqualStrings("WRAITHS", x.name[0..x.len]);
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(c.ImGuiKey_Enter, down);
+        t.frames(2);
+    }
+    t.frames(2);
+    try testing.expectEqual(7, x.entered);
+    try testing.expectEqualStrings("", t.p.laid.states.get(id).?.text.?.get());
+    try testing.expectEqual(1, x.dones);
+
+    // A click elsewhere keeps the typed text
+    t.click(150, 110);
+    t.s.char('a');
+    t.frames(4);
+    try testing.expectEqual(1, x.dones);
+    t.click(350, 290);
+    t.frames(4);
+    try testing.expectEqual(2, x.dones);
+    try testing.expect(!x.escaped);
+    try testing.expectEqualStrings("A", x.name[0..x.len]);
+
+    // Escape, and the old text
+    t.click(150, 110);
+    t.s.char('b');
+    t.frames(4);
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(c.ImGuiKey_Escape, down);
+        t.frames(2);
+    }
+    t.frames(2);
+    try testing.expectEqual(3, x.dones);
+    try testing.expect(x.escaped);
+    try testing.expectEqualStrings("A", x.name[0..x.len]);
+    try testing.expectEqual(7, x.entered);
+}
+
+const Asking = struct {
+    len: usize = 0,
+
+    fn build(x: *Asking, ui: Ui.View) void {
+        ui.with(.{ .on = true }).field(.empty, .empty, .init(x, set), .none, .none);
+    }
+
+    fn set(x: *Asking, text: skry.String) void {
+        x.len = text.len;
+    }
+};
+
+test "a field that's on has the keyboard as it's first seen, till it's left" {
+    var x: Asking = .{};
+    var t: Test = undefined;
+    try t.init(&x, Asking.build);
+    defer t.deinit();
+    t.frames(6);
+    // It has its own undo once it's typed in
+    try testing.expect(t.s.typing != null and !t.s.undoes);
+    t.s.char('a');
+    t.frames(4);
+    try testing.expectEqual(1, x.len);
+    try testing.expect(t.s.undoes);
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(c.ImGuiKey_Enter, down);
+        t.frames(2);
+    }
+    t.s.char('b');
+    t.frames(4);
+    try testing.expect(x.len <= 1);
+}
+
+const Sides = struct {
+    ran: [2]u32 = @splat(0),
+
+    fn build(x: *Sides, ui: Ui.View) void {
+        const row = ui.with(.{ .spacing = 0 }).row();
+        for (&x.ran, [_]Ui.Column{ .{ .title = .from("A") }, .{ .title = .from("B") } }) |*n, column| {
+            const side = row.with(.{ .grow = 1 }).column();
+            _ = side.tableOf(.from(&[_]Ui.Column{column}), .from(&[_]u64{ 1, 2 }), .init(x, one));
+            side.command(.from("Run"), fixed("Delete"), .init(n, struct {
+                fn f(of: *u32) void {
+                    of.* += 1;
+                }
+            }.f));
+        }
+    }
+
+    fn one(_: *Sides, ui: Ui.View, _: u64) void {
+        ui.text(.from("Thing"));
+    }
+};
+
+test "the commands of one of two tables side by side are by where the keyboard is, or the mouse" {
+    var x: Sides = .{};
+    var t: Test = undefined;
+    try t.init(&x, Sides.build);
+    defer t.deinit();
+    t.frames(4);
+    t.click(40, 32 + 15);
+    t.frames(2);
+    // Its row has the keyboard, wherever the mouse goes
+    t.at(Test.width - 40, 32 + 15);
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(c.ImGuiKey_Delete, down);
+        t.frames(2);
+    }
+    try testing.expectEqualSlices(u32, &.{ 1, 0 }, &x.ran);
+}
+
+test "a click goes to the same thing once it's built again, or nowhere" {
+    var x: Thing = .{};
+    var t: Test = undefined;
+    try t.init(&x, Thing.build);
+    defer t.deinit();
+    t.click(50, 156);
+    for ([_]bool{ true, false }) |down| {
+        t.s.button(.left, down);
+        t.frame();
+    }
+    // Both before anything's run, the second after a build that moved it
+    try testing.expectEqual(0, x.clicks);
+    try testing.expectEqual(2, t.p.said.items.len);
+    t.frames(1);
+    try testing.expectEqual(2, x.clicks);
+    // Now where it was is the one that can't be used
+    t.click(50, 156);
+    t.frames(1);
+    try testing.expectEqual(2, x.clicks);
+    // Gone before it's heard
+    x.first = true;
+    t.p.changed();
+    t.frames(2);
+    t.click(280, 18);
+    x.first = false;
+    t.p.changed();
+    t.frames(1);
+    try testing.expect(!x.on);
+}
+
+const Long = struct {
+    live: u32 = 0,
+    builds: u32 = 0,
+    rows: u32 = 0,
+    working: ?Work = null,
+
+    /// A promise with nobody's runtime.
+    const Work = struct {
+        done: bool = false,
+        task: ?struct { self: ?*anyopaque, call: *const fn (self: ?*anyopaque) callconv(.c) void, drop: *const fn (self: ?*anyopaque) callconv(.c) void } = null,
+        dropped: bool = false,
+
+        pub fn settled(w: *Work) bool {
+            return w.done;
+        }
+
+        pub fn take(_: *Work) Skry.Failure {
+            return @fromBackingInt(0);
+        }
+
+        pub fn then(w: *Work, task: anytype, _: Skry.Queue) void {
+            w.task = .{ .self = task.self, .call = task.table.?.call, .drop = task.table.?.drop.? };
+        }
+
+        pub fn cancel(_: *Work) bool {
+            return false;
+        }
+
+        pub fn drop(w: *Work) void {
+            w.dropped = true;
+        }
+
+        fn finish(w: *Work) void {
+            w.done = true;
+            w.task.?.call(w.task.?.self);
+            w.task.?.drop(w.task.?.self);
+        }
+    };
+
+    fn build(x: *Long, ui: Ui.View) void {
+        x.builds += 1;
+        ui.action(.from("Load"), .init(x, load));
+        ui.live(100, .init(x, part));
+        ui.list(1_000_000, 20, .init(x, row));
+    }
+
+    fn part(x: *Long, ui: Ui.View) void {
+        x.live += 1;
+        ui.text(.from("Live"));
+    }
+
+    fn row(x: *Long, ui: Ui.View, i: u64) void {
+        x.rows += 1;
+        _ = i;
+        ui.text(.from("Row"));
+    }
+
+    fn load(x: *Long) Skry.Done {
+        x.working = .{};
+        return .from(&x.working.?);
+    }
+};
+
+test "a live part's built by itself, and a list's rows as they're scrolled to" {
+    var x: Long = .{};
+    var t: Test = undefined;
+    try t.init(&x, Long.build);
+    defer t.deinit();
+    t.frames(52);
+    // Every 5 of 20 ms
+    try testing.expect(x.live >= 8 and x.live <= 12);
+    try testing.expectEqual(1, x.builds);
+    const before = x.rows;
+    const list = &t.p.tree.?.root.last.?.what.list;
+    t.s.mouse(.{ .x = 100, .y = 100 });
+    for (0..40) |_| {
+        t.s.wheel(0, -5);
+        t.frames(1);
+    }
+    t.frames(20);
+    try testing.expect(list.span.from > 50 and list.span.to < 1000);
+    try testing.expect(x.rows > before and x.rows < 2000);
+    // Only visible rows are built
+    const scrolled = list.span;
+    t.frames(10);
+    try testing.expectEqual(scrolled, list.span);
+    // And still is, with all of it built again
+    t.p.changed();
+    t.frames(1);
+    try testing.expectEqual(scrolled, t.p.tree.?.root.last.?.what.list.span);
+}
+
+test "a button's busy till its work's done, even if the panel's gone by then" {
+    var x: Long = .{};
+    var t: Test = undefined;
+    try t.init(&x, Long.build);
+    t.click(30, 18);
+    t.frames(2);
+    try testing.expect(t.p.tree.?.root.first.?.what.action.busy);
+    t.click(30, 18);
+    t.frames(2);
+    try testing.expectEqual(0, t.p.said.items.len);
+    const rung = t.rung;
+    x.working.?.finish();
+    try testing.expectEqual(rung + 1, t.rung);
+    t.frames(1);
+    try testing.expect(x.working.?.dropped and !t.p.tree.?.root.first.?.what.action.busy);
+    t.click(30, 18);
+    t.frames(1);
+    try testing.expect(t.p.busy.items.len == 1);
+    t.deinit();
+    x.working.?.finish();
+}
+
+test "folded, it stays so while it's closed" {
+    const build = struct {
+        fn f(_: *u32, ui: Ui.View) void {
+            ui.section(.from("One")).text(.from("In it"));
+        }
+    }.f;
+    var none: u32 = 0;
+    var t: Test = undefined;
+    try t.init(&none, build);
+    defer t.deinit();
+    t.frames(2);
+    const tall = t.p.tree.?.root.at.h;
+    t.click(50, 10);
+    t.frames(20);
+    const folded = t.p.tree.?.root.at.h;
+    try testing.expect(folded < tall);
+    t.p.setOpen(false);
+    t.frames(5);
+    t.p.setOpen(true);
+    t.frames(2);
+    try testing.expectEqual(folded, t.p.tree.?.root.at.h);
+}
+
+const Places = struct {
+    pressed: u32 = 0,
+    inner: u32 = 0,
+    grabbed: bool = false,
+    over: bool = false,
+
+    fn build(t: *Places, ui: Ui.View) void {
+        // Two to a line, so three lines
+        const flow = ui.with(.{ .spacing = 0 }).flow();
+        for (0..5) |_| flow.with(.{ .width = 140 }).canvas(10, .none);
+        const place = ui.column();
+        place.press(.init(t, press));
+        place.with(.{ .aspect = 6 }).canvas(0, .init(t, draw));
+        place.with(.{ .width = 100 }).button(.from("In it"), .init(t, go));
+    }
+
+    fn press(t: *Places) void {
+        t.pressed += 1;
+    }
+
+    fn go(t: *Places) void {
+        t.inner += 1;
+    }
+
+    fn draw(t: *Places, d: Ui.Draw, size: Vec2) void {
+        std.debug.assert(size.x == Test.width and size.y == Test.width / 6);
+        t.over = d.hovered();
+        t.grabbed = d.grabIn(1, .{ .x = 0, .y = 0 }, .{ .x = 20, .y = 50 }).hovered;
+    }
+};
+
+test "a place is clicked as one, but for what's used in it" {
+    var x: Places = .{};
+    var t: Test = undefined;
+    try t.init(&x, Places.build);
+    defer t.deinit();
+    t.frames(3);
+    // Over the flow, then the canvas, then its grab, then the button
+    t.click(150, 25);
+    t.frames(2);
+    try testing.expectEqual(0, x.pressed);
+    try testing.expect(!x.over);
+    t.click(150, 60);
+    t.frames(2);
+    try testing.expectEqual(1, x.pressed);
+    try testing.expect(x.over);
+    t.click(10, 60);
+    t.frames(2);
+    try testing.expect(x.grabbed);
+    try testing.expectEqual(1, x.pressed);
+    t.click(50, 110);
+    t.frames(2);
+    try testing.expectEqual(1, x.pressed);
+    try testing.expectEqual(1, x.inner);
+}
+
+/// A button, a list that scrolls in part of it, and a dialog once the button's clicked.
+const Asks = struct {
+    asking: bool = false,
+    clicks: u32 = 0,
+    closed: u32 = 0,
+    last_row: u64 = 0,
+    title: []const u8 = "Sure?",
+
+    fn build(t: *Asks, ui: Ui.View) void {
+        ui.with(.{ .width = 100 }).button(.from("Ask"), .init(t, ask));
+        ui.scroll(60).list(1000, 20, .init(t, row));
+        if (!t.asking) return;
+        const d = ui.with(.{ .key = .from("sure"), .width = 200 }).dialog(.from(t.title), .init(t, close));
+        d.text(.from("It can't be undone."));
+    }
+
+    fn row(t: *Asks, ui: Ui.View, i: u64) void {
+        t.last_row = @max(t.last_row, i);
+        ui.text(.from("row"));
+    }
+
+    fn ask(t: *Asks) void {
+        t.clicks += 1;
+        t.asking = true;
+    }
+
+    fn close(t: *Asks) void {
+        t.closed += 1;
+        t.asking = false;
+    }
+};
+
+test "a dialog with no title stays till a click elsewhere" {
+    var x: Asks = .{ .title = "" };
+    var t: Test = undefined;
+    try t.init(&x, Asks.build);
+    defer t.deinit();
+    t.frames(4);
+    for (1..3) |n| {
+        t.click(50, 18);
+        t.frames(20);
+        try testing.expect(x.asking);
+        try testing.expectEqual(n - 1, x.closed);
+        t.click(2, 2);
+        t.frames(5);
+        try testing.expect(!x.asking);
+        try testing.expectEqual(n, x.closed);
+    }
+}
+
+test "a dialog's over the rest till it's closed, and a list in what scrolls builds what's seen" {
+    var x: Asks = .{};
+    var t: Test = undefined;
+    try t.init(&x, Asks.build);
+    defer t.deinit();
+    t.frames(4);
+    // At first as many as any list, then the visible ones
+    x.last_row = 0;
+    t.at(50, 80);
+    t.s.wheel(0, -40);
+    t.frames(6);
+    try testing.expect(x.last_row > 40 and x.last_row < 400);
+    t.click(50, 18);
+    t.frames(20);
+    try testing.expectEqual(1, x.clicks);
+    t.click(50, 18);
+    t.frames(4);
+    try testing.expectEqual(1, x.clicks);
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(c.ImGuiKey_Escape, down);
+        t.frame();
+    }
+    t.frames(4);
+    try testing.expectEqual(1, x.closed);
+    t.click(50, 18);
+    t.frames(4);
+    try testing.expectEqual(2, x.clicks);
+}
+
+/// A tree with a group and many rows, under a toolbar.
+const Sorted = struct {
+    keys: [1000]u64 = undefined,
+    shapes: [1000]Ui.Shape = undefined,
+    open: bool = true,
+    by: Ui.Sort = .{ .column = 0 },
+    picked: [8]u64 = undefined,
+    count: usize = 0,
+    opened: u64 = 0,
+    shown: ?u64 = null,
+    rows: u32 = 0,
+    ran: u64 = 0,
+    menu: u32 = 0,
+    wanted: usize = 0,
+    value: f64 = 5,
+
+    fn build(x: *Sorted, ui: Ui.View) void {
+        const all = ui.with(.{ .spacing = 0 }).column();
+        const bar = all.toolbar();
+        bar.with(.{ .width = 100 }).search(.from("Filter"), .from(""), .init(x, search));
+        const more = bar.with(.{ .width = 60 }).menu(.from("More"));
+        more.command(.from("First"), .empty, .init(x, first));
+        more.line();
+        more.command(.from("Second"), .empty, .init(x, second));
+        bar.with(.{ .width = 100 }).number(.from("X"), x.value, .{ .min = 0, .max = 100, .step = 1 }, .init(x, setValue));
+        const count: usize = if (x.open) x.keys.len else 1;
+        for (x.keys[0..count], x.shapes[0..count], 0..) |*key, *shape, i| {
+            key.* = 100 + i;
+            shape.* = .{ .depth = if (i == 0) 0 else 1, .folds = i == 0, .open = x.open };
+        }
+        const t = all.tableOf(.from(&[_]Ui.Column{ .{ .title = .from("Name") }, .{ .title = .from("Size"), .down = true } }), .from(@as([]const u64, x.keys[0..count])), .init(x, row));
+        t.tree(.from(@as([]const Ui.Shape, x.shapes[0..count])));
+        t.sorted(.from(x.by), .init(x, sort));
+        t.picked(.init(x, pick));
+        t.opened(.init(x, run));
+        t.folded(.init(x, fold));
+        if (x.shown) |key| t.show(.from(&[_]u64{key}));
+    }
+
+    fn row(x: *Sorted, ui: Ui.View, i: u64) void {
+        x.rows += 1;
+        ui.text(.from("Thing"));
+        ui.with(.{ .width = 60 }).button(.from("Go"), .init(x, go));
+        ui.command(.from("Run"), fixed("Delete"), .init(&x.keys[@intCast(i)], struct {
+            fn f(key: *u64) void {
+                key.* += 5000;
+            }
+        }.f));
+    }
+
+    fn search(x: *Sorted, text: skry.String) void {
+        x.wanted = text.len;
+    }
+
+    fn first(x: *Sorted) void {
+        x.menu = 1;
+    }
+
+    fn second(x: *Sorted) void {
+        x.menu = 2;
+    }
+
+    fn setValue(x: *Sorted, to: f64) void {
+        x.value = to;
+    }
+
+    fn sort(x: *Sorted, by: Ui.Sort) void {
+        x.by = by;
+    }
+
+    fn pick(x: *Sorted, keys: skry.ConstSlice(u64)) void {
+        x.count = keys.len;
+        for (keys.slice()[0..@min(keys.len, x.picked.len)], 0..) |key, i| x.picked[i] = key;
+    }
+
+    fn run(x: *Sorted, key: u64) void {
+        x.opened = key;
+    }
+
+    fn fold(x: *Sorted, key: u64, open: bool) void {
+        std.debug.assert(key == 100);
+        x.open = open;
+    }
+
+    fn go(x: *Sorted) void {
+        x.ran += 1;
+    }
+};
+
+/// The middle of row `i`, under a toolbar and the titles.
+fn rowAt(i: f32) f32 {
+    return 35 + 32 + 30 * i + 15;
+}
+
+test "a table in a section has what's left of the panel while that's open" {
+    const Folding = struct {
+        fn build(_: *@This(), ui: Ui.View) void {
+            const in = ui.with(.{ .spacing = 0 }).column().section(.from("Rows"));
+            _ = in.tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(&[_]u64{1}), .init(@as(*u8, &spare), row));
+            in.button(.from("After"), .init(@as(*u8, &spare), after));
+        }
+
+        var spare: u8 = 0;
+
+        fn row(_: *u8, ui: Ui.View, _: u64) void {
+            ui.text(.from("One"));
+        }
+
+        fn after(_: *u8) void {}
+    };
+    var x: Folding = .{};
+    var t: Test = undefined;
+    try t.init(&x, Folding.build);
+    defer t.deinit();
+    t.frames(3);
+    const section = t.p.tree.?.root.first.?.first.?;
+    try testing.expectEqual(Test.height, section.at.h);
+    try testing.expect(section.first.?.at.h > 100);
+    try testing.expectEqual(section.at.h, section.last.?.at.y + section.last.?.at.h);
+    t.click(60, 12);
+    t.frames(60);
+    try testing.expect(t.p.tree.?.root.first.?.first.?.at.h < 60);
+}
+
+test "a table's sorted, picked, opened and folded, with only what's seen built" {
+    var x: Sorted = .{};
+    var t: Test = undefined;
+    try t.init(&x, Sorted.build);
+    defer t.deinit();
+    t.frames(4);
+    // It fills the rest of the panel
+    const table = t.p.tree.?.root.first.?.last.?;
+    try testing.expectEqual(Test.height - 35, table.at.h);
+    try testing.expect(x.rows < 100);
+
+    t.click(250, 35 + 16);
+    t.frames(2);
+    try testing.expectEqual(Ui.Sort{ .column = 1, .down = true }, x.by);
+    t.click(250, 35 + 16);
+    t.frames(2);
+    try testing.expectEqual(Ui.Sort{ .column = 1, .down = false }, x.by);
+
+    t.click(80, rowAt(1));
+    t.frames(1);
+    try testing.expectEqualSlices(u64, &.{101}, x.picked[0..x.count]);
+    t.s.key(c.ImGuiMod_Shift, true);
+    t.click(80, rowAt(3));
+    t.s.key(c.ImGuiMod_Shift, false);
+    t.frames(2);
+    try testing.expectEqualSlices(u64, &.{ 101, 102, 103 }, x.picked[0..x.count]);
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(c.ImGuiKey_Enter, down);
+        t.frames(1);
+    }
+    t.frames(1);
+    try testing.expectEqual(103, x.opened);
+
+    // Using a control in a row doesn't select the row
+    t.click(170, rowAt(2));
+    t.frames(1);
+    try testing.expectEqual(1, x.ran);
+    try testing.expectEqual(3, x.count);
+
+    // Scrolled to the requested row, without reporting it
+    x.shown = 600;
+    t.p.changed();
+    t.frames(6);
+    const span = Tree.spanOf(t.p.tree.?.root.first.?.last.?);
+    try testing.expect(span.from <= 500 and span.to > 500 and span.from > 400);
+    try testing.expectEqual(3, x.count);
+    t.s.mouse(.{ .x = 80, .y = rowAt(1) });
+    t.frames(1);
+    for (0..250) |_| {
+        t.s.wheel(0, 10);
+        t.frames(1);
+    }
+    t.frames(20);
+    t.click(14, rowAt(0));
+    t.frames(3);
+    try testing.expect(!x.open);
+}
+
+test "what's picked pushing the rows down under a held button picks no more of them" {
+    const Moving = struct {
+        picked: usize = 0,
+        pushed: bool = false,
+
+        fn build(x: *@This(), ui: Ui.View) void {
+            const in = ui.with(.{ .spacing = 0 }).column();
+            if (x.pushed) for (0..3) |_| in.text(.from("More"));
+            const table = in.with(.{ .key = .from("rows") }).tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(&[_]u64{ 1, 2, 3, 4, 5, 6, 7, 8 }), .init(x, row));
+            table.picked(.init(x, setPicked));
+        }
+
+        fn row(_: *@This(), ui: Ui.View, _: u64) void {
+            ui.text(.from("One"));
+        }
+
+        fn setPicked(x: *@This(), keys: skry.ConstSlice(u64)) void {
+            x.picked = keys.slice().len;
+            x.pushed = true;
+        }
+    };
+    var x: Moving = .{};
+    var t: Test = undefined;
+    try t.init(&x, Moving.build);
+    defer t.deinit();
+    t.frames(3);
+    t.at(80, 150);
+    t.s.button(.left, true);
+    t.frames(6);
+    try testing.expect(x.pushed);
+    try testing.expectEqual(1, x.picked);
+    t.s.mouse(.{ .x = 80, .y = 100 });
+    t.frames(2);
+    try testing.expect(x.picked > 1);
+    t.s.button(.left, false);
+    t.frames(2);
+}
+
+test "a table has what it's given picked, whoever picks it, and scrolls to it" {
+    const Shared = struct {
+        keys: [200]u64 = undefined,
+        picks: []const u64 = &.{},
+        room: [200]u64 = undefined,
+        hovered: ?u64 = null,
+
+        /// Refuses to select more than one.
+        refuses: bool = false,
+
+        fn build(x: *@This(), ui: Ui.View) void {
+            for (&x.keys, 0..) |*key, i| key.* = i;
+            const table = ui.with(.{ .key = .from("rows") }).tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(@as([]const u64, &x.keys)), .init(x, row));
+            table.picks(.from(x.picks));
+            table.picked(.init(x, setPicked));
+            table.hovered(.init(x, setHovered));
+        }
+
+        fn row(_: *@This(), ui: Ui.View, _: u64) void {
+            ui.text(.from("One"));
+        }
+
+        fn setPicked(x: *@This(), keys: skry.ConstSlice(u64)) void {
+            if (x.refuses) return;
+            @memcpy(x.room[0..keys.len], keys.slice());
+            x.picks = x.room[0..keys.len];
+        }
+
+        fn setHovered(x: *@This(), key: skry.Opt(u64)) void {
+            x.hovered = key.get();
+        }
+
+        fn state(_: *@This(), t: *Test) *@import("tables.zig").State {
+            const n = t.p.tree.?.root.first.?;
+            return t.p.laid.states.get(n.id).?.table.?;
+        }
+    };
+    var x: Shared = .{};
+    var t: Test = undefined;
+    try t.init(&x, Shared.build);
+    defer t.deinit();
+    t.frames(3);
+    t.click(80, 100);
+    t.frames(3);
+    try testing.expectEqual(1, x.picks.len);
+    const clicked = x.picks[0];
+    try testing.expect(x.state(&t).table.picks.are(&.{clicked}));
+    try testing.expectEqual(clicked, x.hovered);
+
+    // Picked elsewhere, all the way down
+    x.room[0] = 3;
+    x.room[1] = 150;
+    x.picks = x.room[0..2];
+    t.p.changed();
+    t.frames(6);
+    try testing.expect(x.state(&t).table.picks.are(&.{ 3, 150 }));
+    const span = Tree.spanOf(t.p.tree.?.root.first.?);
+    try testing.expect(span.from <= 150 and span.to > 150);
+
+    // Clicking doesn't select if it's refused
+    x.refuses = true;
+    t.click(80, 100);
+    t.frames(4);
+    try testing.expect(x.state(&t).table.picks.are(&.{ 3, 150 }));
+}
+
+/// More tools than fit on a line, over something.
+const Crowded = struct {
+    fn build(x: *Crowded, ui: Ui.View) void {
+        const all = ui.with(.{ .spacing = 0 }).column();
+        const bar = all.toolbar();
+        for (0..4) |_| bar.with(.{ .width = 150 }).button(.from("Go"), .init(x, nothing));
+        bar.with(.{ .grow = 1 }).search(.from("Search"), .empty, .init(x, typed));
+        all.text(.from("Under"));
+    }
+
+    fn nothing(_: *Crowded) void {}
+
+    fn typed(_: *Crowded, _: skry.String) void {}
+};
+
+test "a toolbar carries on under itself once it's full, with all of it on the panel" {
+    var x: Crowded = .{};
+    var t: Test = undefined;
+    try t.init(&x, Crowded.build);
+    defer t.deinit();
+    t.frames(3);
+    const all = t.p.tree.?.root.first.?;
+    const bar = all.first.?;
+    const search = bar.last.?;
+    try testing.expect(bar.at.h > 35);
+    try testing.expect(search.at.y > bar.first.?.at.y);
+    try testing.expect(search.at.w > 60);
+    var it = bar.first;
+    while (it) |n| : (it = n.next) {
+        try testing.expect(n.at.x + n.at.w <= bar.at.w);
+        try testing.expect(n.at.y + n.at.h <= bar.at.h);
+    }
+    try testing.expectEqual(bar.at.h, all.last.?.at.y);
+}
+
+test "a toolbar's menu, search and number" {
+    var x: Sorted = .{};
+    var t: Test = undefined;
+    try t.init(&x, Sorted.build);
+    defer t.deinit();
+    t.click(60, 17);
+    for ("ab") |letter| {
+        t.s.char(letter);
+        t.frames(2);
+    }
+    try testing.expect(x.wanted > 0);
+    t.click(140, 17);
+    t.frames(3);
+    // Under it, past the first and the line
+    t.click(150, 29 + 6 + 24 + 9 + 12);
+    t.frames(3);
+    try testing.expectEqual(2, x.menu);
+
+    t.at(230, 17);
+    t.s.button(.left, true);
+    t.frames(1);
+    for (1..5) |i| {
+        t.s.mouse(.{ .x = 230 + 5 * @as(f32, @floatFromInt(i)), .y = 17 });
+        t.frames(1);
+    }
+    t.s.button(.left, false);
+    t.frames(2);
+    try testing.expectEqual(25, x.value);
+    t.s.key(c.ImGuiMod_Ctrl, true);
+    t.click(230, 17);
+    t.s.key(c.ImGuiMod_Ctrl, false);
+    t.frames(3);
+    write(&t, "400", c.ImGuiKey_Enter);
+    try testing.expectEqual(100, x.value);
+}
+
+test "a row's commands are on its right click, or by their keys where the keyboard is" {
+    var x: Sorted = .{};
+    var t: Test = undefined;
+    try t.init(&x, Sorted.build);
+    defer t.deinit();
+    t.click(80, rowAt(1));
+    t.at(80, rowAt(3));
+    const id = t.p.tree.?.root.first.?.last.?.what.table.part.?.root.first.?.next.?.id;
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(c.ImGuiKey_Delete, down);
+        t.frame();
+    }
+    const command = t.p.tree.?.find(id).?.last.?.id;
+    const heard = for (t.p.said.items) |s| {
+        if (s.what == .clicked) break s.id;
+    } else 0;
+    try testing.expectEqual(command, heard);
+    for ([_]bool{ true, false }) |down| {
+        t.s.button(.right, down);
+        t.frame();
+    }
+    try testing.expectEqual(t.p.tree.?.root.first.?.last.?.what.table.part.?.root.first.?.next.?.next.?.next.?.id, t.p.laid.menu.?.id);
+}
+
+/// A value with parts, in a small panel.
+const Valued = struct {
+    x: f64 = 1,
+    entity: i64 = 2,
+    asked: u32 = 0,
+    put: u32 = 0,
+
+    fn build(v: *Valued, ui: Ui.View) void {
+        const s = ui.with(.{ .size = .small, .folded = true }).section(.from("Position"));
+        const corner = s.corner();
+        corner.with(.{ .grow = 1 }).number(.from("X"), v.x, .{}, .init(v, setX));
+        corner.with(.{ .tone = .quiet, .icon = .from("undo-2") }).button(.empty, .init(v, back));
+        s.named(.from("Length")).text(.from("1"));
+        ui.named(.from("Camera")).with(.{ .grow = 1 }).find(.empty, .from("Two"), v.entity, .init(v, all), .init(v, setEntity));
+    }
+
+    fn setX(v: *Valued, x: f64) void {
+        v.x = x;
+    }
+
+    fn back(v: *Valued) void {
+        v.put += 1;
+    }
+
+    fn all(v: *Valued) skry.ConstSlice(Ui.Choice) {
+        v.asked += 1;
+        const choices = struct {
+            const all: [2]Ui.Choice = .{ .{ .value = 1, .label = .from("One") }, .{ .value = 2, .label = .from("Two") } };
+        };
+        return .from(&choices.all);
+    }
+
+    fn setEntity(v: *Valued, to: i64) void {
+        v.entity = to;
+    }
+};
+
+test "a section's corner is used while it's folded, and what's found is asked for as it opens" {
+    var v: Valued = .{};
+    var t: Test = undefined;
+    try t.init(&v, Valued.build);
+    defer t.deinit();
+    t.p.look = .small;
+    t.p.changed();
+    t.frames(3);
+    const section = t.p.tree.?.root.first.?;
+    try testing.expectEqual(24, section.at.h);
+    const corner = section.corner.?;
+    try testing.expectEqual(108, corner.at.x);
+    const reset = corner.last.?.at;
+    t.click(corner.at.x + reset.x + 5, 12);
+    t.frames(2);
+    try testing.expectEqual(1, v.put);
+    // Its title opens it
+    t.click(20, 12);
+    t.frames(40);
+    try testing.expect(t.p.tree.?.root.first.?.at.h > 48);
+    t.click(20, 12);
+    t.frames(40);
+
+    try testing.expectEqual(0, v.asked);
+    t.click(200, 24 + 4 + 12);
+    t.frames(3);
+    try testing.expectEqual(1, v.asked);
+    try testing.expectEqual(2, t.p.found.?.all.len);
+    // With nothing typed, it doesn't change
+    write(&t, "", c.ImGuiKey_Enter);
+    try testing.expectEqual(2, v.entity);
+    t.click(200, 24 + 4 + 12);
+    t.frames(3);
+    write(&t, "one", c.ImGuiKey_Enter);
+    try testing.expectEqual(1, v.entity);
+}
+
+const Finds = struct {
+    text: [16]u8 = undefined,
+    len: usize = 0,
+    count: u64 = 1000,
+    at: u64 = 0,
+    picked: ?Ui.FinderPick = null,
+
+    fn build(x: *Finds, ui: Ui.View) void {
+        ui.with(.{ .on = true }).finder(.from("Search"), .from(x.text[0..x.len]), .{ .count = x.count, .height = 20, .at = x.at, .seen = 4, .none = .from("None") }, .init(x, row), .init(x, typed), .init(x, moved), .init(x, pick));
+    }
+
+    fn row(_: *Finds, ui: Ui.View, _: u64) void {
+        ui.text(.from("Row"));
+    }
+
+    fn typed(x: *Finds, text: skry.String) void {
+        x.len = @min(text.len, x.text.len);
+        @memcpy(x.text[0..x.len], text.slice()[0..x.len]);
+        x.count = 3;
+        x.at = 0;
+    }
+
+    fn moved(x: *Finds, at: u64) void {
+        x.at = at;
+    }
+
+    fn pick(x: *Finds, one: Ui.FinderPick) void {
+        x.picked = one;
+    }
+};
+
+test "a finder's lit row is moved and picked while it's typed in, and any is with a click" {
+    var x: Finds = .{};
+    var t: Test = undefined;
+    try t.init(&x, Finds.build);
+    defer t.deinit();
+    t.frames(4);
+    const press = struct {
+        fn key(on: *Test, one: c.ImGuiKey) void {
+            for ([_]bool{ true, false }) |down| {
+                on.s.key(one, down);
+                on.frames(2);
+            }
+        }
+    }.key;
+    for (0..6) |_| press(&t, c.ImGuiKey_DownArrow);
+    try testing.expectEqual(6, x.at);
+    // Up from the first wraps to the last, whose rows are built then
+    for (0..7) |_| press(&t, c.ImGuiKey_UpArrow);
+    try testing.expectEqual(999, x.at);
+    t.frames(4);
+    try testing.expectEqual(1000, t.p.tree.?.root.first.?.what.finder.span.to);
+
+    write(&t, "ab", c.ImGuiKey_DownArrow);
+    try testing.expectEqualStrings("ab", x.text[0..x.len]);
+    try testing.expectEqual(1, x.at);
+    press(&t, c.ImGuiKey_Enter);
+    try testing.expectEqual(Ui.FinderPick{ .at = 1, .clicked = false, .ctrl = false }, x.picked.?);
+
+    const at = t.p.tree.?.root.first.?.at;
+    t.click(at.x + 40, at.y + 38 + 2 * 20 + 10);
+    t.frames(2);
+    try testing.expectEqual(Ui.FinderPick{ .at = 2, .clicked = true, .ctrl = false }, x.picked.?);
+}
+
+/// Some rows over a key and a log, which fills the rest.
+const Mixed = struct {
+    keys: [3]u64 = .{ 1, 2, 3 },
+    moved: ?struct { key: u64, to: u64, place: Ui.RowPlace } = null,
+    now: [16]u8 = undefined,
+    len: usize = 0,
+    asked: u64 = 0,
+    cleared: u32 = 0,
+
+    fn build(x: *Mixed, ui: Ui.View) void {
+        const all = ui.with(.{ .spacing = 0 }).column();
+        const rows = all.tableOf(.from(&[_]Ui.Column{.{ .title = .from("Name") }}), .from(@as([]const u64, &x.keys)), .init(x, row));
+        rows.dragged(.init(x, dropped));
+        all.chord(.from(""), .from(x.now[0..x.len]), .init(x, setKey));
+        all.lines(1 << 16, .from("Nothing yet"), .init(x, since), .init(x, clear));
+    }
+
+    fn row(_: *Mixed, ui: Ui.View, _: u64) void {
+        ui.text(.from("Thing"));
+    }
+
+    fn dropped(x: *Mixed, key: u64, to: u64, place: Ui.RowPlace) void {
+        x.moved = .{ .key = key, .to = to, .place = place };
+    }
+
+    fn setKey(x: *Mixed, now: skry.String) void {
+        x.len = @min(now.len, x.now.len);
+        @memcpy(x.now[0..x.len], now.slice()[0..x.len]);
+    }
+
+    fn clear(x: *Mixed) void {
+        x.cleared += 1;
+    }
+
+    /// Three of them, a page each.
+    fn since(x: *Mixed, from: u64) Ui.LinesPage {
+        x.asked = from;
+        if (from >= 3) return .{ .lines = .from(&[_]Ui.Line{}), .next = from };
+        return .{ .lines = .from(&[_]Ui.Line{.{ .at = 0, .text = .from("Said") }}), .next = from + 1 };
+    }
+};
+
+test "a row's dragged after another, a key's typed, and lines are asked for from where they stopped" {
+    var x: Mixed = .{};
+    var t: Test = undefined;
+    try t.init(&x, Mixed.build);
+    defer t.deinit();
+    t.frames(4);
+    try testing.expectEqual(3, x.asked);
+    const log = t.p.tree.?.root.first.?.last.?;
+    try testing.expect(log.at.h >= 120);
+    try testing.expectEqual(3, t.p.laid.states.get(log.id).?.lines.?.next);
+
+    t.at(80, 32 + 15);
+    t.s.button(.left, true);
+    t.frames(2);
+    for ([_]f32{ 60, 85, 32 + 60 + 26 }) |y| t.at(80, y);
+    // Held by the mouse until released
+    var tables = t.p.laid.states.valueIterator();
+    const held = while (tables.next()) |k| {
+        if (k.*.table) |s| break s.table.pressed.get();
+    } else "";
+    try testing.expect(held.len > 0);
+    t.s.button(.left, false);
+    t.frames(3);
+    const moved = x.moved.?;
+    try testing.expectEqual(1, moved.key);
+    try testing.expectEqual(3, moved.to);
+    try testing.expectEqual(.after, moved.place);
+
+    // Nothing takes keys here, so it's typed
+    const key = t.p.tree.?.root.first.?.first.?.next.?.at;
+    t.click(key.x + 40, key.y + key.h / 2);
+    t.frames(2);
+    write(&t, "F8", c.ImGuiKey_Enter);
+    try testing.expectEqualStrings("F8", x.now[0..x.len]);
+
+    const said = t.p.tree.?.root.first.?.last.?.at;
+    t.click(said.x + 30, said.y + 15);
+    t.frames(2);
+    try testing.expectEqual(1, x.cleared);
+}
+
+/// Like in a dock: a button in its corner, and a table with no rows or three.
+const Docked = struct {
+    any: bool = true,
+    pressed: u32 = 0,
+    ran: u32 = 0,
+
+    const keys = [_]u64{ 1, 2, 3 };
+
+    fn build(x: *Docked, ui: Ui.View) void {
+        ui.corner().button(.from("Reset"), .init(x, press));
+        const t = ui.tableOf(.from(&[_]Ui.Column{.{ .title = .from("Name"), .digits = 4 }}), .from(@as([]const u64, if (x.any) &keys else &.{})), .init(x, row));
+        t.empty(.from("None yet"));
+        ui.command(.from("Run"), fixed("F5"), .init(x, run));
+    }
+
+    fn row(_: *Docked, ui: Ui.View, _: u64) void {
+        ui.with(.{ .tone = .soft }).text(.from("Thing"));
+    }
+
+    fn press(x: *Docked) void {
+        x.pressed += 1;
+    }
+
+    fn run(x: *Docked) void {
+        x.ran += 1;
+    }
+};
+
+test "a panel's corner is along its top, or where it's docked, whose commands are then for its owner" {
+    const Tools = @import("../widgets/Tools.zig");
+    var x: Docked = .{};
+    var t: Test = undefined;
+    try t.init(&x, Docked.build);
+    defer t.deinit();
+    t.frames(3);
+    t.click(Test.width - 30, 17);
+    t.frames(2);
+    try testing.expectEqual(1, x.pressed);
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(c.ImGuiKey_F5, down);
+        t.frames(1);
+    }
+    try testing.expectEqual(1, x.ran);
+
+    t.p.docked = true;
+    x.any = false;
+    t.p.changed();
+    const Commands = struct {
+        fn list(ctx: *anyopaque, m: *@import("../widgets/Menu.zig")) void {
+            const p: *Panel = @ptrCast(@alignCast(ctx));
+            p.commands(m);
+        }
+    };
+    const Menu = @import("../widgets/Menu.zig");
+    for (0..6) |i| {
+        t.p.run();
+        t.s.mouse(.{ .x = Test.width - 30, .y = 190 });
+        if (i == 3 or i == 4) t.s.button(.left, i == 3);
+        if (i > 3) t.s.key(c.ImGuiKey_F5, i == 4);
+        t.s.begin(Test.width, Test.height, 1, 0.02);
+        defer t.s.end();
+        c.ImGui_SetNextWindowPos(.{ .x = 0, .y = 0 }, c.ImGuiCond_Always);
+        c.ImGui_SetNextWindowSize(.{ .x = Test.width, .y = Test.height }, c.ImGuiCond_Always);
+        _ = c.ImGui_Begin("Test", null, c.ImGuiWindowFlags_NoDecoration);
+        defer c.ImGui_End();
+        const w = &t.s.ui;
+        w.begin();
+        var tools: Tools = .within(w, .{ .x = 0, .y = 170, .w = Test.width, .h = 30 });
+        tools.end();
+        t.p.corner(&tools);
+        try testing.expect(i == 0 or tools.r.w < Test.width - 40);
+        if (i == 5) {
+            // No wider than the space it has
+            var few: Tools = .within(w, .{ .x = 0, .y = 170, .w = 20, .h = 30 });
+            few.end();
+            t.p.corner(&few);
+            try testing.expectEqual(20, t.p.tree.?.root.corner.?.first.?.at.w);
+        }
+        t.p.show(w, .{ .x = 0, .y = 0, .w = Test.width, .h = 160 });
+        Menu.hear(w, .{ .ctx = t.p, .func = Commands.list });
+    }
+    t.p.run();
+    try testing.expectEqual(2, x.pressed);
+    try testing.expectEqual(2, x.ran);
+}
+
+/// One table over another, or a button that opens a sheet.
+const Parted = struct {
+    keys: [20]u64 = @splat(0),
+    count: usize = 20,
+    opens: bool = false,
+    on: bool = false,
+    text: usize = 0,
+    beside: bool = false,
+
+    fn build(x: *Parted, ui: Ui.View) void {
+        for (&x.keys, 0..) |*key, i| key.* = i + 1;
+        if (x.opens) {
+            const in = ui.with(.{ .width = 80 }).popup(.from("More"), 160);
+            in.with(.{ .on = true }).search(.from("Find"), .empty, .init(x, setText));
+            in.toggle(.from("On"), x.on, .init(x, setOn));
+            return;
+        }
+        const parts = if (x.beside) ui.sides(0.5) else ui.split(0.5);
+        for ([_]usize{ x.count, x.keys.len }) |count| _ = parts.with(.{ .size = .small }).tableOf(.from(&[_]Ui.Column{.{}}), .from(@as([]const u64, x.keys[0..count])), .init(x, row));
+    }
+
+    fn row(_: *Parted, ui: Ui.View, _: u64) void {
+        ui.text(.from("Thing"));
+    }
+
+    fn setText(x: *Parted, text: skry.String) void {
+        x.text = text.len;
+    }
+
+    fn setOn(x: *Parted, on: bool) void {
+        x.on = on;
+    }
+};
+
+test "a split's divider is dragged as far as each part has room, put back, and no lower than the first needs" {
+    var x: Parted = .{};
+    var t: Test = undefined;
+    try t.init(&x, Parted.build);
+    defer t.deinit();
+    t.frames(3);
+    const high = struct {
+        fn of(p: *Panel) [2]f32 {
+            const first = p.tree.?.root.first.?.first.?;
+            return .{ first.at.h, first.next.?.at.h };
+        }
+    }.of;
+    try testing.expectEqual([2]f32{ 97, 96 }, high(t.p));
+    t.at(100, 100);
+    t.s.button(.left, true);
+    t.frames(1);
+    for ([_]f32{ 110, 150, 190 }) |y| {
+        t.s.mouse(.{ .x = 100, .y = y });
+        t.frames(2);
+    }
+    t.s.button(.left, false);
+    t.frames(2);
+    try testing.expectEqual([2]f32{ 113, 80 }, high(t.p));
+    // It's where it was left once it's built again
+    t.p.changed();
+    t.frames(3);
+    try testing.expectEqual([2]f32{ 113, 80 }, high(t.p));
+    t.click(100, 116);
+    t.click(100, 116);
+    t.frames(3);
+    try testing.expectEqual([2]f32{ 97, 96 }, high(t.p));
+    x.count = 2;
+    t.p.changed();
+    t.frames(3);
+    try testing.expectEqual([2]f32{ 44, 149 }, high(t.p));
+}
+
+test "parts beside each other have all the height, and their divider's dragged across" {
+    var x: Parted = .{ .beside = true };
+    var t: Test = undefined;
+    try t.init(&x, Parted.build);
+    defer t.deinit();
+    t.frames(3);
+    const first = t.p.tree.?.root.first.?.first.?;
+    const second = first.next.?;
+    try testing.expectEqual(first.at.h, second.at.h);
+    try testing.expectEqual(first.at.y, second.at.y);
+    try testing.expectApproxEqAbs(first.at.w, second.at.w, 1);
+    const was = first.at.w;
+    const both = was + second.at.w;
+    const at = first.at.w + (second.at.x - first.at.w) / 2;
+    t.at(at, 100);
+    t.s.button(.left, true);
+    t.frames(1);
+    for ([_]f32{ 5, 10, 20 }) |by| {
+        t.s.mouse(.{ .x = at + by, .y = 100 });
+        t.frames(2);
+    }
+    t.s.button(.left, false);
+    t.frames(2);
+    const now = t.p.tree.?.root.first.?.first.?;
+    try testing.expect(now.at.w > was);
+    try testing.expectEqual(both, now.at.w + now.next.?.at.w);
+}
+
+test "a popup's sheet is used till there's a click elsewhere, and its search has the keyboard each time" {
+    var x: Parted = .{ .opens = true };
+    var t: Test = undefined;
+    try t.init(&x, Parted.build);
+    defer t.deinit();
+    t.frames(3);
+    t.s.char('a');
+    t.frames(3);
+    try testing.expectEqual(0, x.text);
+    for (0..2) |_| {
+        x.text = 0;
+        t.click(40, 18);
+        t.frames(6);
+        t.s.char('b');
+        t.frames(3);
+        try testing.expect(x.text > 0);
+        // Elsewhere, which does nothing else
+        t.click(280, 190);
+        t.frames(4);
+    }
+    const was = x.on;
+    t.click(40, 18);
+    t.frames(6);
+    const button = t.p.tree.?.root.first.?;
+    const toggle = button.first.?.next.?;
+    t.click(8 + toggle.at.right() - 12, button.at.bottom() + 4 + 8 + toggle.at.y + toggle.at.h / 2);
+    t.frames(4);
+    try testing.expect(x.on != was);
+}
+
+/// Code typed and run, as in a console.
+const Typed = struct {
+    e: *Editor,
+    changes: u32 = 0,
+    goes: u32 = 0,
+    runs: u32 = 0,
+    saves: u32 = 0,
+    by: i32 = 0,
+    asked: [16]u8 = undefined,
+    suggestion: Suggestion = .{},
+
+    /// What was asked for comes later.
+    const Suggestion = struct {
+        len: usize = 0,
+        done: bool = false,
+        drops: u32 = 0,
+
+        pub fn settled(x: *Suggestion) bool {
+            return x.done;
+        }
+
+        pub fn take(_: *Suggestion, out: *skry.Slice(Ui.Completion)) Skry.Failure {
+            const all = struct {
+                var of = [_]Ui.Completion{ .{ .text = .from("thing.fifth") }, .{ .text = .from("thing.first"), .detail = .from("number"), .icon = .from("star") } };
+            };
+            out.* = .from(@as([]Ui.Completion, &all.of));
+            return @fromBackingInt(0);
+        }
+
+        pub fn then(_: *Suggestion, task: anytype, _: Skry.Queue) void {
+            task.table.?.drop.?(task.self);
+        }
+
+        pub fn cancel(x: *Suggestion) bool {
+            x.drops += 1;
+            return false;
+        }
+
+        pub fn drop(x: *Suggestion) void {
+            x.drops += 1;
+        }
+    };
+
+    fn build(x: *Typed, ui: Ui.View) void {
+        const does = ui.with(.{ .on = true }).editor(.from(x.e), 100);
+        does.changed(.init(x, changed));
+        does.entered(.init(x, entered));
+        does.stepped(.init(x, stepped));
+        does.completes(.init(x, completes));
+        ui.command(.from("Save"), fixed("Ctrl+S"), .init(x, save));
+        ui.command(.from("All"), fixed("Ctrl+A"), .init(x, save));
+    }
+
+    fn changed(x: *Typed, goes_on: bool) void {
+        x.changes += 1;
+        x.goes += @intFromBool(goes_on);
+    }
+
+    /// Only what ends is whole.
+    fn entered(x: *Typed, text: skry.String) bool {
+        if (!std.mem.endsWith(u8, text.slice(), ";")) return false;
+        x.runs += 1;
+        x.e.set(.empty);
+        return true;
+    }
+
+    fn stepped(x: *Typed, by: i32) void {
+        x.by += by;
+    }
+
+    fn save(x: *Typed) void {
+        x.saves += 1;
+    }
+
+    fn completes(x: *Typed, text: skry.String, caret: u32) Skry.Promise(skry.Slice(Ui.Completion)) {
+        const word = text.slice()[0..caret];
+        x.suggestion = .{ .len = @min(word.len, x.asked.len), .drops = x.suggestion.drops };
+        @memcpy(x.asked[0..x.suggestion.len], word[0..x.suggestion.len]);
+        return .from(&x.suggestion);
+    }
+};
+
+fn pressKey(t: *Test, mod: c.ImGuiKey, key: c.ImGuiKey) void {
+    for ([_]bool{ true, false }) |down| {
+        if (mod != 0) t.s.key(mod, down);
+        t.s.key(key, down);
+        t.frames(2);
+    }
+}
+
+fn typeIn(t: *Test, text: [:0]const u8) void {
+    c.ImGuiIO_AddInputCharactersUTF8(t.s.io, text);
+    t.frames(3);
+}
+
+test "an editor's typed in, asks what a word could be, and Enter is another line till it's whole" {
+    var languages: @import("../code/Languages.zig") = try .init(testing.allocator);
+    defer languages.deinit();
+    var x: Typed = .{ .e = try .create(testing.allocator, &languages, .{ .language = .from("lua") }) };
+    defer x.e.release();
+    var t: Test = undefined;
+    try t.init(&x, Typed.build);
+    defer t.deinit();
+    t.frames(4);
+    const same = testing.expectEqualStrings;
+    typeIn(&t, "f");
+    typeIn(&t, "i");
+    try same("fi", x.e.text().slice());
+    try testing.expectEqual(1, x.goes);
+    try testing.expect(t.s.undoes);
+    try testing.expectEqual(2, x.changes);
+    try same("fi", x.asked[0..x.suggestion.len]);
+    // The first's was given up on
+    try testing.expectEqual(1, x.suggestion.drops);
+    try testing.expect(!x.e.code.completing.shown());
+    x.suggestion.done = true;
+    t.frames(2);
+    try testing.expect(x.e.code.completing.shown());
+    pressKey(&t, 0, c.ImGuiKey_Tab);
+    try same("thing.fifth", x.e.text().slice());
+    try testing.expect(!x.e.code.completing.shown());
+
+    // Gone through with the keyboard
+    pressKey(&t, c.ImGuiMod_Ctrl, c.ImGuiKey_Space);
+    x.suggestion.done = true;
+    t.frames(2);
+    pressKey(&t, 0, c.ImGuiKey_DownArrow);
+    pressKey(&t, 0, c.ImGuiKey_Enter);
+    try same("thing.first", x.e.text().slice());
+    try testing.expectEqual(0, x.by);
+
+    // The same as when typing listed them
+    typeIn(&t, "s");
+    x.suggestion.done = true;
+    t.frames(2);
+    pressKey(&t, 0, c.ImGuiKey_DownArrow);
+    try testing.expectEqual(1, x.e.code.completing.at);
+    pressKey(&t, 0, c.ImGuiKey_Enter);
+    try same("thing.first", x.e.text().slice());
+    try testing.expectEqual(0, x.by);
+
+    pressKey(&t, 0, c.ImGuiKey_Enter);
+    try same("thing.first\n", x.e.text().slice());
+    pressKey(&t, 0, c.ImGuiKey_UpArrow);
+    pressKey(&t, 0, c.ImGuiKey_UpArrow);
+    try testing.expectEqual(-1, x.by);
+    pressKey(&t, 0, c.ImGuiKey_DownArrow);
+    pressKey(&t, 0, c.ImGuiKey_DownArrow);
+    try testing.expectEqual(0, x.by);
+    typeIn(&t, ";");
+    pressKey(&t, 0, c.ImGuiKey_Enter);
+    try testing.expectEqual(1, x.runs);
+    try same("", x.e.text().slice());
+
+    // A command works while typing, unless its keys are the text box's
+    pressKey(&t, c.ImGuiMod_Ctrl, c.ImGuiKey_S);
+    pressKey(&t, c.ImGuiMod_Ctrl, c.ImGuiKey_A);
+    try testing.expectEqual(1, x.saves);
+}
+
+test "marks and the caret stay on what they were on as text goes in before them" {
+    var languages: @import("../code/Languages.zig") = try .init(testing.allocator);
+    defer languages.deinit();
+    const e: *Editor = try .create(testing.allocator, &languages, .{ .text = .from("one two") });
+    defer e.release();
+    e.mark(.from(&[_]Ui.Mark{.{ .range = .{ .start = 4, .end = 7 }, .message = .from("Not there") }}));
+    e.select(.{ .start = 4, .end = 7 });
+    e.replace(.{ .start = 0, .end = 3 }, .from("three"));
+    try testing.expectEqualStrings("three two", e.text().slice());
+    try testing.expectEqual(Ui.TextRange{ .start = 6, .end = 9 }, e.selection());
+    try testing.expectEqual(6, e.code.marks[0].start);
+    try testing.expectEqual(9, e.code.marks[0].end);
+    // Past its end is its end
+    e.replace(.{ .start = 90, .end = 95 }, .from("!"));
+    try testing.expectEqualStrings("three two!", e.text().slice());
+}
+
+const Over = struct {
+    given: [3]f64 = .{ 1, 2, 2 },
+    under: u32 = 0,
+    clicked: u32 = 0,
+
+    fn build(x: *Over, ui: Ui.View) void {
+        const all = ui.column();
+        all.canvas(0, .init(x, draw));
+        const tools = all.over(.topLeft);
+        tools.with(.{ .width = 60 }).button(.from("Go"), .init(x, go));
+        tools.with(.{ .width = 60 }).numbers(.from("X"), .from(&x.given), .{ .speed = 1 }, .init(x, set));
+    }
+
+    fn draw(x: *Over, d: Ui.Draw, size: Vec2) void {
+        if (d.grabIn(1, .{}, size).pressed) x.under += 1;
+    }
+
+    fn go(x: *Over) void {
+        x.clicked += 1;
+    }
+
+    fn set(x: *Over, to: skry.ConstSlice(f64)) void {
+        @memcpy(&x.given, to.slice());
+    }
+};
+
+test "what's over a canvas has the mouse there, and several numbers are dragged by as much and typed as one" {
+    var x: Over = .{};
+    var t: Test = undefined;
+    try t.init(&x, Over.build);
+    defer t.deinit();
+    const left = 8 + 5 + 30;
+    t.click(left, 8 + 5 + 12);
+    t.frames(3);
+    try testing.expectEqual(1, x.clicked);
+    try testing.expectEqual(0, x.under);
+    t.click(200, 150);
+    t.frames(3);
+    try testing.expectEqual(1, x.under);
+
+    const number = 8 + 5 + 24 + 6 + 12;
+    t.at(left, number);
+    t.s.button(.left, true);
+    t.frames(1);
+    for (1..4) |i| {
+        t.s.mouse(.{ .x = left + @as(f32, @floatFromInt(i)), .y = number });
+        t.frames(2);
+    }
+    t.s.button(.left, false);
+    t.frames(2);
+    try testing.expectEqual([3]f64{ 4, 5, 5 }, x.given);
+    t.s.key(c.ImGuiMod_Ctrl, true);
+    t.click(left, number);
+    t.s.key(c.ImGuiMod_Ctrl, false);
+    t.frames(3);
+    // Already true for the first one
+    write(&t, "4", c.ImGuiKey_Enter);
+    try testing.expectEqual([3]f64{ 4, 4, 4 }, x.given);
+}
+
+const Placed = struct {
+    given: [2]math.Vec3 = .{ .init(1, 2, 3), .init(5, 2, 4) },
+
+    fn build(x: *Placed, ui: Ui.View) void {
+        ui.with(.{ .width = 210 }).vectors(.from(&x.given), .{ .speed = 1 }, .init(x, set));
+    }
+
+    fn set(x: *Placed, to: skry.ConstSlice(math.Vec3)) void {
+        @memcpy(&x.given, to.slice());
+    }
+};
+
+test "one axis of several places is dragged by as much on each, with the others as they were" {
+    var x: Placed = .{};
+    var t: Test = undefined;
+    try t.init(&x, Placed.build);
+    defer t.deinit();
+    const left = 8 + 35;
+    t.at(left, 8 + 12);
+    t.s.button(.left, true);
+    t.frames(1);
+    for (1..4) |i| {
+        t.s.mouse(.{ .x = left + @as(f32, @floatFromInt(i)), .y = 8 + 12 });
+        t.frames(2);
+    }
+    t.s.button(.left, false);
+    t.frames(2);
+    try testing.expectEqual([2]math.Vec3{ .init(4, 2, 3), .init(8, 2, 4) }, x.given);
+}

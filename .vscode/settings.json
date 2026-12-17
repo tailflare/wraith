@@ -12,11 +12,25 @@
     "**/.zig-cache": true,
     "**/zig-out": true,
     "**/zig-pkg": true,
+    "**/target": true,
+    "**/bin": true,
+    "**/obj": true,
   },
   "search.exclude": {
     "**/.git": true,
     "**/.zig-cache": true,
     "**/zig-out": true,
     "**/zig-pkg": false,
-  }
+  },
+  // Rust and C# here are generated or built by zig: keep their language servers off them.
+  "rust-analyzer.files.exclude": ["sdk/rust", "skry/rust", "apps/fakes"],
+  "rust-analyzer.showUnlinkedFileNotification": false,
+  "dotnet.defaultSolution": "disable",
+  "dotnet.automaticallyCreateSolutionInWorkspace": false,
+  // C and C++ are built by zig, and the CMakeLists in zig-pkg aren't ours to configure.
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "cmake.configureOnOpen": false,
+  "cmake.automaticReconfigure": false,
+  "cmake.ignoreCMakeListsMissing": true,
+  "cmake.enableAutomaticKitScan": false,
 }

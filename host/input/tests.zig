@@ -1,0 +1,790 @@
+//! `Input` on a hidden window standing in for the game's, with input injected.
+
+const std = @import("std");
+const os = @import("lib_os");
+const hook = @import("host_hook");
+const window = @import("lib_window");
+const input = @import("root.zig");
+const Input = @import("Input.zig");
+const Focus = @import("Focus.zig");
+const raw = @import("raw.zig");
+const xinput = @import("xinput.zig");
+
+const testing = std.testing;
+const W = input.W;
+const Ui = @import("wraith_ui").Wraith.Ui;
+const sys = os.sys;
+const F = sys.Win32.Foundation;
+const M = sys.Win32.UI.WindowsAndMessaging;
+const K = sys.Win32.UI.Input.KeyboardAndMouse;
+const I = sys.Win32.UI.Input.Ime;
+const Handle = window.Handle;
+const Control = input.Control;
+const Router = input.Router;
+const cam: input.Owner = 1;
+
+const Rig = struct {
+    hwnd: Handle,
+    input: *Input,
+    events: std.ArrayList(Router.Event) = .empty,
+    ours: ?Handle = null,
+    /// Another of our windows.
+    also: ?Handle = null,
+    claims: ?input.Chord = null,
+
+    fn init(self: *Rig) !void {
+        self.* = .{ .hwnd = try window.createHidden(), .input = undefined };
+        errdefer window.destroy(self.hwnd);
+        game.install(self.hwnd);
+        errdefer game.uninstall(self.hwnd);
+        self.input = try Input.create(testing.allocator, .{ .ctx = self, .event = event, .claim = claim, .isOurs = isOurs }, .{ .pads = false });
+        errdefer _ = self.input.destroy();
+        try self.input.attach(self.hwnd);
+    }
+
+    fn deinit(self: *Rig) void {
+        if (!self.input.destroy()) @panic("a call never left a hook");
+        game.uninstall(self.hwnd);
+        window.destroy(self.hwnd);
+        self.events.deinit(testing.allocator);
+        if (!hook.deinit()) @panic("a call never left a hook");
+    }
+
+    fn send(self: *Rig, msg: u32, wparam: usize, lparam: isize) isize {
+        return window.send(self.hwnd, msg, wparam, lparam);
+    }
+
+    fn event(ctx: *anyopaque, e: *const Router.Event) void {
+        const self: *Rig = @ptrCast(@alignCast(ctx));
+        self.events.append(testing.allocator, e.*) catch {};
+    }
+
+    fn claim(ctx: *anyopaque, control: Control, mods: Ui.Mods, _: *const input.Origin) ?input.Router.Claimed {
+        const self: *Rig = @ptrCast(@alignCast(ctx));
+        const c = self.claims orelse return null;
+        return if (c.control == control and c.mods == mods) .{ .owner = cam } else null;
+    }
+
+    /// What the last event but `back` says.
+    fn said(self: *const Rig, back: usize) W.InputWhat.Value {
+        return self.events.items[self.events.items.len - 1 - back].input.what.get().?;
+    }
+
+    fn isOurs(ctx: *anyopaque, w: Handle) bool {
+        const self: *Rig = @ptrCast(@alignCast(ctx));
+        return self.ours == w or self.also == w;
+    }
+};
+
+fn handleOf(w: Handle) usize {
+    return @bitCast(@backingInt(w));
+}
+
+/// Records what reached the game's window proc.
+const game = struct {
+    var prev: isize = 0;
+    var counts: [0x400]u32 = @splat(0);
+    var last_wparams: [0x400]usize = @splat(0);
+
+    /// The key in the last `WM_INPUT` it read, and whether it was going up.
+    var raw_key: ?raw.KeyRecord = null;
+
+    fn count(msg: u32) u32 {
+        return counts[msg];
+    }
+
+    fn lastWparam(msg: u32) usize {
+        return last_wparams[msg];
+    }
+
+    fn install(w: Handle) void {
+        counts = @splat(0);
+        last_wparams = @splat(0);
+        raw_key = null;
+        prev = window.setLong(w, .GWLP_WNDPROC, @bitCast(@intFromPtr(&proc)));
+    }
+
+    fn uninstall(w: Handle) void {
+        _ = window.setLong(w, .GWLP_WNDPROC, prev);
+    }
+
+    fn proc(w: Handle, msg: u32, wparam: F.WPARAM, lparam: F.LPARAM) callconv(.winapi) F.LRESULT {
+        if (msg < counts.len) {
+            counts[msg] += 1;
+            last_wparams[msg] = @backingInt(wparam);
+        }
+        if (msg == M.WM_INPUT) {
+            var buf: [raw.max_size]u8 align(8) = undefined;
+            if (raw.read(sys.Win32.UI.Input.GetRawInputData, @backingInt(lparam), &buf)) |record| raw_key = raw.keyOf(record, raw.native);
+        }
+        // A game's own proc leaves it to DefWindowProc, which a STATIC's doesn't call
+        if (msg == M.WM_ACTIVATE) return M.DefWindowProcW(w, msg, wparam, lparam);
+        return M.CallWindowProcW(@ptrFromInt(@as(usize, @bitCast(prev))), w, msg, wparam, lparam);
+    }
+};
+
+test "the game sees what it owns; a capture hides the rest and tells it what's up" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+
+    _ = rig.send(M.WM_KEYDOWN, 'W', 0x0011_0001);
+    try testing.expectEqual(1, game.count(M.WM_KEYDOWN));
+    try testing.expect(rig.said(0) == .press);
+    try testing.expectEqual(Router.game, rig.events.items[0].owner);
+
+    rig.input.capture(.mouse, cam);
+    window.pump();
+    try testing.expectEqual(0, game.count(M.WM_KEYUP)); // the keyboard wasn't taken
+
+    rig.input.capture(.keyboard, cam);
+    _ = rig.send(M.WM_KEYDOWN, 'Q', 0x0010_0001);
+    try testing.expectEqual(1, game.count(M.WM_KEYDOWN));
+    try testing.expectEqual(cam, rig.events.getLast().owner);
+    // Its release runs on the window thread
+    try testing.expectEqual(0, game.count(M.WM_KEYUP));
+    window.pump();
+    try testing.expectEqual(1, game.count(M.WM_KEYUP));
+    try testing.expectEqual('W', game.lastWparam(M.WM_KEYUP));
+
+    // Released once
+    rig.input.capture(.keyboard, Router.game);
+    rig.input.capture(.keyboard, cam);
+    window.pump();
+    try testing.expectEqual(1, game.count(M.WM_KEYUP));
+    // Text goes with the keyboard
+    _ = rig.send(M.WM_CHAR, 'q', 0);
+    try testing.expectEqual(0, game.count(M.WM_CHAR));
+    try testing.expectEqual('q', rig.said(0).text);
+}
+
+test "Alt+F4 still closes while the keyboard's taken" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    rig.input.capture(.keyboard, cam);
+
+    const alt: isize = 1 << 29;
+    const vk_f4 = @backingInt(K.VIRTUAL_KEY.VK_F4);
+    const f4_scan: isize = 0x003E_0001;
+    // A repeat and plain F4 don't count
+    _ = rig.send(M.WM_SYSKEYDOWN, vk_f4, alt | f4_scan | (1 << 30));
+    _ = rig.send(M.WM_KEYDOWN, vk_f4, f4_scan);
+    var msg: M.MSG = .{};
+    try testing.expect(!sys.ok(M.PeekMessageW(&msg, rig.hwnd, M.WM_SYSCOMMAND, M.WM_SYSCOMMAND, .{ .PM_REMOVE = true })));
+
+    _ = rig.send(M.WM_SYSKEYDOWN, vk_f4, alt | f4_scan);
+    try testing.expectEqual(0, game.count(M.WM_SYSKEYDOWN));
+    // Taken off the queue, or the window would really close
+    try testing.expect(sys.ok(M.PeekMessageW(&msg, rig.hwnd, M.WM_SYSCOMMAND, M.WM_SYSCOMMAND, .{ .PM_REMOVE = true })));
+    try testing.expectEqual(M.SC_CLOSE, @backingInt(msg.wParam));
+}
+
+/// A mouse message's held bits.
+const mk = struct {
+    const LBUTTON = 0x01;
+    const RBUTTON = 0x02;
+    const SHIFT = 0x04;
+    const XBUTTON1 = 0x20;
+};
+
+test "mouse messages lose what the game doesn't hold" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+
+    _ = rig.send(M.WM_RBUTTONDOWN, mk.RBUTTON, 0x0014_000A);
+    _ = rig.send(M.WM_KEYDOWN, 0x10, 0x002A_0001); // left Shift
+    try testing.expectEqual(1, game.count(M.WM_RBUTTONDOWN));
+    // A claimed button never reaches it or shows as held on a move. Shift is held, so it's in the chord
+    rig.claims = .{ .control = .mouseButton(.left), .mods = .{ .shift = true } };
+    _ = rig.send(M.WM_LBUTTONDOWN, mk.LBUTTON | mk.RBUTTON, 0x0014_000A);
+    try testing.expectEqual(0, game.count(M.WM_LBUTTONDOWN));
+    _ = rig.send(M.WM_MOUSEMOVE, mk.LBUTTON | mk.RBUTTON | mk.SHIFT | mk.XBUTTON1, 0x0015_000B);
+    try testing.expectEqual(mk.RBUTTON | mk.SHIFT, game.lastWparam(M.WM_MOUSEMOVE));
+
+    // With the keyboard taken, moves have no Shift. With the mouse taken, there are no moves
+    rig.input.capture(.keyboard, cam);
+    _ = rig.send(M.WM_MOUSEMOVE, mk.RBUTTON | mk.SHIFT, 0x0016_000C);
+    try testing.expectEqual(mk.RBUTTON, game.lastWparam(M.WM_MOUSEMOVE));
+    rig.input.capture(.mouse, cam);
+    _ = rig.send(M.WM_MOUSEMOVE, 0, 0x0017_000D);
+    _ = rig.send(M.WM_MOUSEWHEEL, 120 << 16, 0x0014_000A);
+    try testing.expectEqual(2, game.count(M.WM_MOUSEMOVE));
+    try testing.expectEqual(0, game.count(M.WM_MOUSEWHEEL));
+    window.pump();
+    try testing.expectEqual(1, game.count(M.WM_RBUTTONUP));
+    try testing.expect(rig.said(1) == .cursor);
+}
+
+test "polls see only what the game owns" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const VK_A = 0x41;
+    const VK_B = 0x42;
+    var state: [256]u8 = @splat(0);
+    state[VK_A] = 0x80;
+    state[VK_B] = 0x80;
+    _ = K.SetKeyboardState(&state[0]);
+    defer {
+        var cleared: [256]u8 = @splat(0);
+        _ = K.SetKeyboardState(&cleared[0]);
+    }
+    try testing.expect(K.GetKeyState(VK_A) < 0);
+
+    // Claimed before its message comes, as a poll can be first
+    rig.claims = .{ .control = .key(.a) };
+    try testing.expectEqual(0, K.GetKeyState(VK_A));
+    var seen: [256]u8 = undefined;
+    _ = K.GetKeyboardState(&seen[0]);
+    try testing.expectEqual(0, seen[VK_A] & 0x80);
+    try testing.expectEqual(0x80, seen[VK_B] & 0x80);
+    {
+        input.bypass.begin();
+        defer input.bypass.end();
+        try testing.expect(K.GetKeyState(VK_A) < 0);
+    }
+    rig.claims = null;
+    rig.input.capture(.keyboard, cam);
+    try testing.expectEqual(0, K.GetKeyState(VK_B));
+    rig.input.capture(.keyboard, Router.game);
+    try testing.expect(K.GetKeyState(VK_B) < 0);
+}
+
+test "the cursor stands still for the game while it hasn't the mouse" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    var start: F.POINT = .{};
+    _ = M.GetCursorPos(&start);
+    rig.input.capture(.mouse, cam);
+    defer rig.input.capture(.mouse, Router.game);
+
+    var seen: F.POINT = .{};
+    try testing.expect(sys.ok(M.GetCursorPos(&seen)));
+    try testing.expectEqual(start, seen);
+    // Swallowed, so the real one stays
+    try testing.expect(sys.ok(M.SetCursorPos(start.x + 40, start.y + 40)));
+    try testing.expectEqual(F.POINT{ .x = start.x + 40, .y = start.y + 40 }, blk: {
+        _ = M.GetCursorPos(&seen);
+        break :blk seen;
+    });
+    input.bypass.begin();
+    defer input.bypass.end();
+    var actual: F.POINT = .{};
+    _ = M.GetCursorPos(&actual);
+    try testing.expectEqual(start, actual);
+}
+
+/// This thread's `ShowCursor` count, unchanged.
+fn cursorCount() i32 {
+    input.bypass.begin();
+    defer input.bypass.end();
+    const n = M.ShowCursor(sys.of(true)) - 1;
+    _ = M.ShowCursor(sys.of(false));
+    return n;
+}
+
+test "the cursor shows for us whatever the game says, and is the game's again after, as its calls since have it" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const before = cursorCount();
+    rig.input.wantCursor(.shown);
+    _ = rig.send(rig.input.task_msg, @backingInt(Input.Task.cursor), 0);
+    try testing.expect(cursorCount() >= 0);
+    // Put off, and told as if it weren't
+    try testing.expectEqual(before - 1, M.ShowCursor(sys.of(false)));
+    try testing.expectEqual(before - 2, M.ShowCursor(sys.of(false)));
+    try testing.expect(cursorCount() >= 0);
+    rig.input.wantCursor(.hidden);
+    _ = rig.send(rig.input.task_msg, @backingInt(Input.Task.cursor), 0);
+    try testing.expect(cursorCount() < 0);
+    rig.input.wantCursor(.game);
+    _ = rig.send(rig.input.task_msg, @backingInt(Input.Task.cursor), 0);
+    try testing.expectEqual(before - 2, cursorCount());
+    try testing.expectEqual(before - 1, M.ShowCursor(sys.of(true)));
+    try testing.expectEqual(before, M.ShowCursor(sys.of(true)));
+}
+
+test "a held cursor goes back where it was" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    input.bypass.begin();
+    defer input.bypass.end();
+    var start: F.POINT = .{};
+    _ = M.GetCursorPos(&start);
+    rig.input.holdCursor(true);
+    rig.input.holdCursor(false);
+    var after: F.POINT = .{};
+    _ = M.GetCursorPos(&after);
+    try testing.expectEqual(start, after);
+}
+
+test "how far a held cursor got is how the mouse moved, unless raw input's told of it" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    rig.input.capture(.mouse, cam);
+    rig.input.movedFrom(.{ .x = 10, .y = 10 }, .{ .x = 13, .y = 8 });
+    try testing.expectEqual(2, rig.events.items.len);
+    try testing.expectEqual(cam, rig.events.items[0].owner);
+    try testing.expectEqual(3, rig.said(1).axis.value);
+    try testing.expectEqual(-2, rig.said(0).axis.value);
+    rig.input.movedFrom(.{ .x = 10, .y = 10 }, .{ .x = 10, .y = 10 });
+    try testing.expectEqual(2, rig.events.items.len);
+
+    const l = raw.native;
+    var buf: [raw.max_size]u8 align(8) = @splat(0);
+    const record = buf[0..l.mouseSize()];
+    std.mem.writeInt(u32, record[0..4], raw.mouse_kind, .little);
+    std.mem.writeInt(u32, record[4..8], @intCast(record.len), .little);
+    std.mem.writeInt(i32, record[l.header + 12 ..][0..4], 5, .little);
+    _ = rig.input.routeRecord(.{ .source = .rawInput }, record, l);
+    try testing.expectEqual(3, rig.events.items.len);
+    try testing.expectEqual(5, rig.said(0).axis.value);
+    rig.input.movedFrom(.{ .x = 10, .y = 10 }, .{ .x = 15, .y = 10 });
+    try testing.expectEqual(3, rig.events.items.len);
+}
+
+test "the IME skips the game while the keyboard's taken" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    rig.input.capture(.keyboard, cam);
+    _ = rig.send(M.WM_IME_SETCONTEXT, 1, 0);
+    _ = rig.send(M.WM_IME_STARTCOMPOSITION, 0, 0);
+    try testing.expectEqual(0, game.count(M.WM_IME_SETCONTEXT));
+    try testing.expectEqual(0, game.count(M.WM_IME_STARTCOMPOSITION));
+    rig.input.capture(.keyboard, Router.game);
+    _ = rig.send(M.WM_IME_SETCONTEXT, 1, 0);
+    try testing.expectEqual(1, game.count(M.WM_IME_SETCONTEXT));
+}
+
+test "raw input it heard held is released by a record it reads" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const a = rig.input.attached.?;
+    // As if a WM_INPUT had told it W went down
+    _ = rig.input.router.press(.{ .source = .rawInput }, .key(.w), true, false);
+    const w = input.keyIndex(.w);
+    a.raw_held.keys.set(w);
+    a.raw_held.fields[w] = .{ .vk = 'W', .make = 0x11 };
+
+    rig.input.capture(.keyboard, cam);
+    window.pump();
+    try testing.expectEqual(1, game.count(M.WM_INPUT));
+    const got = game.raw_key orelse return error.TestExpectedRecord;
+    try testing.expectEqual(.w, got.key);
+    try testing.expect(got.up);
+}
+
+test "focus lost to ours is hidden" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    const other = try window.createHidden();
+    defer window.destroy(other);
+    rig.ours = ours;
+
+    _ = rig.send(M.WM_ACTIVATE, 0, @bitCast(handleOf(ours)));
+    _ = rig.send(M.WM_KILLFOCUS, handleOf(ours), 0);
+    try testing.expectEqual(0, game.count(M.WM_ACTIVATE));
+    try testing.expectEqual(0, game.count(M.WM_KILLFOCUS));
+
+    _ = rig.send(M.WM_ACTIVATE, 0, @bitCast(handleOf(other)));
+    _ = rig.send(M.WM_KILLFOCUS, handleOf(other), 0);
+    try testing.expectEqual(1, game.count(M.WM_ACTIVATE));
+    try testing.expectEqual(1, game.count(M.WM_KILLFOCUS));
+
+    const focus = rig.input.focus.?;
+    rig.ours = other;
+    // Nothing in front and the thread not ours: the game's told, in order
+    try testing.expectEqual(1, rig.send(M.WM_NCACTIVATE, 0, 0));
+    _ = rig.send(M.WM_ACTIVATEAPP, 0, 1);
+    try testing.expectEqual(1, game.count(M.WM_NCACTIVATE));
+    try testing.expect(!focus.game_active.load(.acquire));
+    const activates = game.count(M.WM_ACTIVATE);
+    const set_focuses = game.count(M.WM_SETFOCUS);
+    focus.ourWindowActivated(other);
+    window.pump();
+    try testing.expectEqual(1, game.lastWparam(M.WM_ACTIVATEAPP));
+    try testing.expect(focus.game_active.load(.acquire));
+    // Woken as Windows would, so it resumes on whichever it listens for
+    try testing.expectEqual(activates + 1, game.count(M.WM_ACTIVATE));
+    try testing.expectEqual(1, game.lastWparam(M.WM_ACTIVATE));
+    try testing.expectEqual(set_focuses + 1, game.count(M.WM_SETFOCUS));
+    // Our window has the focus, so the mouse stays free until the game is active
+    try testing.expect(!rig.input.router.gameHas(.mouse));
+    _ = rig.send(M.WM_ACTIVATEAPP, 1, 0);
+    try testing.expect(rig.input.router.gameHas(.mouse));
+}
+
+test "a raw click is routed only over the game: over ours it's hidden, elsewhere the game's alone, while it has the mouse" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    rig.ours = ours;
+    const l = raw.native;
+    var buf: [raw.max_size]u8 align(8) = undefined;
+    const record = buf[0..l.mouseSize()];
+    const mouse = struct {
+        fn set(r: []u8, layout: raw.Layout, flags: u16) void {
+            @memset(r, 0);
+            std.mem.writeInt(u32, r[0..4], raw.mouse_kind, .little);
+            std.mem.writeInt(u32, r[4..8], @intCast(r.len), .little);
+            std.mem.writeInt(u16, r[layout.header + 4 ..][0..2], flags, .little);
+        }
+    }.set;
+    const left = Control.mouseButton(.left);
+
+    // Over the game: a move presses nothing, a click's the game's
+    Input.setUnderCursorForTests(rig.hwnd);
+    defer Input.setUnderCursorForTests(null);
+    mouse(record, l, 0);
+    _ = rig.input.routeRecord(.{}, record, l);
+    for (input.members(Ui.MouseButton)) |b| try testing.expect(!rig.input.router.isHeld(.mouseButton(b)));
+    mouse(record, l, 0x0001);
+    try testing.expectEqual(Input.Seen.all, rig.input.routeRecord(.{}, record, l));
+    try testing.expect(rig.input.router.gameSees(left));
+    try testing.expect(rig.input.router.isHeld(left));
+    mouse(record, l, 0x0002);
+    _ = rig.input.routeRecord(.{}, record, l);
+
+    // Over ours: hidden, and nobody's
+    Input.setUnderCursorForTests(ours);
+    mouse(record, l, 0x0001);
+    const seen = rig.input.routeRecord(.{}, record, l);
+    try testing.expectEqual(1, seen.some.buttons);
+    try testing.expect(!rig.input.router.isHeld(left));
+    mouse(record, l, 0x0002);
+    _ = rig.input.routeRecord(.{}, record, l);
+
+    // Clicking another program goes to the game, as it would without us
+    const other = try window.createHidden();
+    defer window.destroy(other);
+    Input.setUnderCursorForTests(other);
+    mouse(record, l, 0x0001);
+    try testing.expectEqual(Input.Seen.all, rig.input.routeRecord(.{}, record, l));
+    try testing.expect(!rig.input.router.isHeld(left));
+    mouse(record, l, 0x0002);
+    _ = rig.input.routeRecord(.{}, record, l);
+
+    // Clicking off ours, which has the focus, so the game hasn't the mouse: hidden
+    rig.input.setOursFocused(true);
+    defer rig.input.setOursFocused(false);
+    mouse(record, l, 0x0001);
+    try testing.expectEqual(Input.Seen.none, rig.input.routeRecord(.{}, record, l));
+    try testing.expect(!rig.input.router.isHeld(left));
+}
+
+test "raw input's keys typed in ours are theirs, but a key the game held still lets go" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const l = raw.native;
+    var buf: [raw.max_size]u8 align(8) = undefined;
+    const record = buf[0..l.keyboardSize()];
+    const key = struct {
+        fn set(r: []u8, layout: raw.Layout, vk: u16, up: bool) void {
+            @memset(r, 0);
+            std.mem.writeInt(u32, r[0..4], raw.keyboard_kind, .little);
+            std.mem.writeInt(u32, r[4..8], @intCast(r.len), .little);
+            std.mem.writeInt(u16, r[layout.header..][0..2], @intCast(K.MapVirtualKeyW(vk, .MAPVK_VK_TO_VSC)), .little);
+            std.mem.writeInt(u16, r[layout.header + 2 ..][0..2], if (up) 1 else 0, .little);
+            std.mem.writeInt(u16, r[layout.header + 6 ..][0..2], vk, .little);
+        }
+    }.set;
+    const a = Control.key(.a);
+    const b = Control.key(.b);
+    key(record, l, 'A', false);
+    _ = rig.input.routeRecord(.{ .source = .rawInput }, record, l);
+    try testing.expect(rig.input.router.ownerOf(a) == Router.game);
+    rig.input.setOursFocused(true);
+    defer rig.input.setOursFocused(false);
+    key(record, l, 'B', false);
+    try testing.expectEqual(Input.Seen.none, rig.input.routeRecord(.{ .source = .rawInput }, record, l));
+    try testing.expect(!rig.input.router.isHeld(b) and !rig.input.router.gameSees(b));
+    key(record, l, 'A', true);
+    _ = rig.input.routeRecord(.{ .source = .rawInput }, record, l);
+    try testing.expect(!rig.input.router.isHeld(a));
+}
+
+test "focus lost to ours, then by ours to another program, reaches the game" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    rig.ours = ours;
+    const focus = rig.input.focus.?;
+
+    // The game to ours: all of it hidden
+    _ = rig.send(M.WM_ACTIVATE, 0, @bitCast(handleOf(ours)));
+    _ = rig.send(M.WM_ACTIVATEAPP, 0, @intCast(os.thread.currentId()));
+    _ = rig.send(M.WM_KILLFOCUS, handleOf(ours), 0);
+    try testing.expectEqual(0, game.count(M.WM_ACTIVATE));
+    try testing.expectEqual(0, game.count(M.WM_ACTIVATEAPP));
+    try testing.expectEqual(0, game.count(M.WM_KILLFOCUS));
+    try testing.expect(focus.game_active.load(.acquire));
+
+    // Moving from our window to the game, or to another of ours, isn't passed on
+    focus.ourWindowsDeactivated(os.thread.currentId());
+    window.pump();
+    try testing.expectEqual(0, game.count(M.WM_ACTIVATEAPP));
+
+    // Our window to another program: the game is told what it missed
+    focus.ourWindowsDeactivated(0);
+    window.pump();
+    try testing.expectEqual(1, game.count(M.WM_ACTIVATE));
+    try testing.expectEqual(1, game.count(M.WM_ACTIVATEAPP));
+    try testing.expectEqual(0, game.lastWparam(M.WM_ACTIVATEAPP));
+    try testing.expectEqual(1, game.count(M.WM_KILLFOCUS));
+    try testing.expect(!focus.game_active.load(.acquire));
+
+    // Once it's inactive, send nothing more
+    focus.ourWindowsDeactivated(0);
+    window.pump();
+    try testing.expectEqual(1, game.count(M.WM_ACTIVATEAPP));
+
+    // Woken by ours, then ours to another program: the loss takes back all the wake gave
+    focus.ourWindowActivated(ours);
+    window.pump();
+    try testing.expect(focus.game_active.load(.acquire));
+    const activates = game.count(M.WM_ACTIVATE);
+    const kills = game.count(M.WM_KILLFOCUS);
+    focus.ourWindowsDeactivated(0);
+    window.pump();
+    try testing.expect(!focus.game_active.load(.acquire));
+    try testing.expectEqual(activates + 1, game.count(M.WM_ACTIVATE));
+    try testing.expectEqual(0, game.lastWparam(M.WM_ACTIVATE));
+    try testing.expectEqual(0, game.lastWparam(M.WM_NCACTIVATE));
+    try testing.expectEqual(kills + 1, game.count(M.WM_KILLFOCUS));
+}
+
+const stay: M.SET_WINDOW_POS_FLAGS = .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, .SWP_NOACTIVATE = true };
+
+test "ours with the focus is kept in front of a topmost game, and goes back once it hasn't it" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    const other = try window.createHidden();
+    defer window.destroy(other);
+    rig.ours = ours;
+    const focus = rig.input.focus.?;
+    defer Focus.setForegroundForTests(null);
+    _ = M.SetWindowPos(rig.hwnd, M.HWND_TOPMOST, 0, 0, 0, 0, stay);
+    try testing.expect(window.isTopmost(rig.hwnd));
+
+    Focus.setForegroundForTests(ours);
+    focus.tick();
+    window.pump();
+    try testing.expect(window.isTopmost(ours));
+    try testing.expect(window.isAbove(ours, rig.hwnd));
+    // Another of our windows losing activation to this one leaves it in front
+    focus.ourWindowsDeactivated(os.thread.currentId());
+    window.pump();
+    try testing.expect(window.isTopmost(ours));
+    // The game raises itself again: its window's move ticks, putting it right
+    _ = M.SetWindowPos(rig.hwnd, M.HWND_TOPMOST, 0, 0, 0, 0, stay);
+    window.pump();
+    try testing.expect(window.isAbove(ours, rig.hwnd));
+    // No window in front, like while Windows switches, changes nothing
+    Focus.setForegroundForTests(null);
+    focus.tick();
+    window.pump();
+    try testing.expect(window.isTopmost(ours));
+    // Another program is in front, so ours isn't topmost any more
+    Focus.setForegroundForTests(other);
+    focus.tick();
+    window.pump();
+    try testing.expect(!window.isTopmost(ours));
+}
+
+test "ours with the focus again goes above the program that had it, not just above the game" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    const other = try window.createHidden();
+    defer window.destroy(other);
+    rig.ours = ours;
+    const focus = rig.input.focus.?;
+    defer Focus.setForegroundForTests(null);
+    for (0..2) |_| {
+        Focus.setForegroundForTests(ours);
+        focus.tick();
+        window.pump();
+        try testing.expect(window.isAbove(ours, other));
+        _ = M.SetWindowPos(other, M.HWND_TOP, 0, 0, 0, 0, stay);
+        Focus.setForegroundForTests(other);
+        focus.tick();
+        window.pump();
+        try testing.expect(window.isAbove(other, ours));
+    }
+}
+
+test "ours shown without activating goes in front of a topmost game, and back once another program has activation" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    rig.ours = ours;
+    const focus = rig.input.focus.?;
+    _ = M.SetWindowPos(rig.hwnd, M.HWND_TOPMOST, 0, 0, 0, 0, stay);
+    try testing.expect(!window.isAbove(ours, rig.hwnd));
+
+    focus.ourWindowShown(ours);
+    window.pump();
+    try testing.expect(window.isAbove(ours, rig.hwnd));
+    // Not focused, so the mouse stays the game's
+    try testing.expect(rig.input.router.gameHas(.mouse));
+    // The game loses to another program's thread
+    _ = rig.send(M.WM_ACTIVATEAPP, 0, 1234);
+    window.pump();
+    try testing.expect(!window.isTopmost(ours));
+}
+
+test "what's held is let go as the game loses to another program, so the next press counts" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const click: Control = .mouseButton(.left);
+    // Its down heard before Windows switched, its up going to the program clicked
+    _ = rig.input.router.press(.{ .source = .rawInput }, click, true, false);
+    _ = rig.send(M.WM_ACTIVATEAPP, 0, 1234);
+    try testing.expect(!rig.input.router.isHeld(click));
+}
+
+test "a held button that's up by now is let go, as its release went where nothing heard it" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const click: Control = .mouseButton(.left);
+    // No button's down while tests run
+    _ = rig.input.router.press(.{}, click, true, false);
+    rig.input.settleButtons();
+    try testing.expect(!rig.input.router.isHeld(click));
+}
+
+test "ours closing with the foreground hands it to the window it's over or the game, not whatever Windows would" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    const other = try window.createHidden();
+    defer window.destroy(other);
+    rig.ours = ours;
+    const focus = rig.input.focus.?;
+    defer Focus.setForegroundForTests(null);
+
+    // Without it
+    Focus.setForegroundForTests(other);
+    focus.ourWindowClosing(ours);
+    try testing.expectEqual(other, Focus.foreground());
+    Focus.setForegroundForTests(ours);
+    focus.ourWindowClosing(ours);
+    try testing.expectEqual(rig.hwnd, Focus.foreground());
+    _ = window.setLong(ours, .GWLP_HWNDPARENT, @backingInt(other));
+    Focus.setForegroundForTests(ours);
+    focus.ourWindowClosing(ours);
+    try testing.expectEqual(other, Focus.foreground());
+}
+
+test "ours handing activation to another of ours on its own thread keeps it, with nothing in front yet" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    rig.ours = ours;
+    // On its own thread, like a viewport
+    const Other = struct {
+        hwnd: ?Handle = null,
+        made: os.sync.Signal = .{},
+        done: os.sync.Signal = .{},
+
+        fn run(o: *@This()) void {
+            o.hwnd = window.createHidden() catch null;
+            o.made.set();
+            _ = o.done.wait(null);
+            if (o.hwnd) |h| window.destroy(h);
+        }
+    };
+    var other: Other = .{};
+    const thread = try os.thread.spawn("test", &other, Other.run);
+    defer {
+        other.done.set();
+        thread.join();
+    }
+    _ = other.made.wait(null);
+    rig.also = other.hwnd orelse return error.CreateWindowFailed;
+    const focus = rig.input.focus.?;
+
+    focus.ourWindowActivated(ours);
+    window.pump();
+    try testing.expect(!rig.input.router.gameHas(.mouse));
+    focus.ourWindowsDeactivated(window.threadOf(rig.also.?));
+    window.pump();
+    try testing.expect(!rig.input.router.gameHas(.mouse));
+    try testing.expectEqual(0, game.count(M.WM_ACTIVATEAPP));
+}
+
+test "the IME's held on for our text, and the game's choice waits" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ime = rig.input.ime.?;
+    const context = struct {
+        fn of(hwnd: Handle) ?I.HIMC {
+            const himc = sys.opt(I.ImmGetContext(hwnd)) orelse return null;
+            _ = I.ImmReleaseContext(hwnd, himc);
+            return himc;
+        }
+    }.of;
+    _ = context(rig.hwnd) orelse return error.SkipZigTest; // no IMM here
+
+    _ = I.ImmAssociateContext(rig.hwnd, sys.none(I.HIMC));
+    try testing.expectEqual(null, context(rig.hwnd));
+    ime.setTyping(true);
+    ime.place(.{ .at = .{ .x = 10, .y = 20 }, .line_height = 16 });
+    window.pump();
+    try testing.expect(context(rig.hwnd) != null);
+    // It keeps trying, and thinks it worked
+    try testing.expect(sys.isNull(I.ImmAssociateContext(rig.hwnd, sys.none(I.HIMC))));
+    try testing.expect(context(rig.hwnd) != null);
+    ime.setTyping(false);
+    window.pump();
+    try testing.expectEqual(null, context(rig.hwnd));
+}
+
+test "XInput's hooked as it loads, and hides what the game doesn't own" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const get = xinput.find() orelse return error.SkipZigTest;
+    // Loading it hooks it on another thread just after
+    var waited: u32 = 0;
+    while (!Input.PadState.covers(@intFromPtr(get)) and waited < 2000) : (waited += 1) os.thread.sleepMs(1);
+    try testing.expect(Input.PadState.covers(@intFromPtr(get)));
+    rig.input.capture(.pad, cam);
+    var state: xinput.State = .{};
+    // Without a pad plugged in this only checks the result's passed on
+    if (get(0, &state) == xinput.success) try testing.expectEqual(xinput.Gamepad{}, state.Gamepad);
+    const back: xinput.Keystroke = .{ .VirtualKey = .VK_PAD_BACK };
+    try testing.expect(rig.input.hidesKeystroke(&back));
+    rig.input.capture(.pad, Router.game);
+    try testing.expect(!rig.input.hidesKeystroke(&back));
+}

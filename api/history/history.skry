@@ -1,0 +1,94 @@
+namespace Wraith;
+
+/// The player's undo history, in one order for all plugins. Any thread. Scene changes are already in it and only need a `step`.
+trait History {
+    /// Undo for this plugin's own data. `Of` says which thing and `V` is its value. Both must be plain structs.
+    fn changes<Of: struct, V: struct>() Changes<Of, V>;
+
+    /// Groups this plugin's changes since its last step into one, like when a drag ends. Does nothing if nothing changed.
+    fn step(title: string) void;
+
+    /// Like `step`, but adds to the last step if it has the same title, like when typing.
+    fn join(title: string) void;
+
+    /// The title of the next undo or redo, or null if there's none.
+    fn undoes() ?string;
+    fn redoes() ?string;
+    fn undo() void;
+    fn redo() void;
+
+    /// Every step, next undo first, then next redo.
+    fn steps() []const HistoryStep;
+
+    /// Goes up when `steps` changes.
+    fn revision() u64;
+
+    /// Undoes or redoes until the step with this `id` is the latest. 0 undoes everything.
+    fn goTo(id: u64) void;
+
+    /// What each change in the step changed. Empty if it's gone.
+    fn differences(id: u64) []const HistoryDifference;
+
+    /// Calls `run` after each undo or redo, on the thread that did it, until the result is dropped.
+    fn moved(run: fn(step: HistoryStep) void) ?Skry.Owned;
+}
+
+/// One kind of change a plugin has. Any thread.
+trait Changes<Of, V> {
+    /// Adds the handler that undoes and redoes `Of`. `set` changes `of` from one value to the other, with null for none.
+    fn handle(set: fn(of: Of, from: ?V, to: ?V) void) ?Skry.Owned;
+
+    /// Records a change for the next `step`. Repeated changes to the same `of` become one. Needs a `handle`.
+    fn changed(of: Of, before: ?V, after: ?V) void;
+}
+
+/// The undo keys. They go to the game when there's nothing to undo, and to text boxes while typing.
+[Saved, Label("Undo")]
+struct HistorySettings {
+    [Key("Ctrl+Z")]
+    undo: []const Ui.Chord,
+
+    [Key("Ctrl+Y, Ctrl+Shift+Z")]
+    redo: []const Ui.Chord,
+}
+
+struct HistoryStep {
+    /// Its alone, and more than any before it.
+    id: u64,
+    title: string,
+
+    /// When it was done, by `Time.real`.
+    at: f64,
+    isUndone: bool,
+
+    /// The plugin's id.
+    plugin: string,
+    changes: []const HistoryChange,
+}
+
+struct HistoryChange {
+    /// The type that was changed, like `Wraith.HideHud`, or the `Of` of `changes`.
+    kind: string,
+
+    /// Whose it is, of a component.
+    entity: ?EntityId,
+
+    /// Which of its kind, as JSON. Null for a component.
+    of: ?string,
+
+    /// Whether there was one, and is.
+    had: bool,
+    has: bool,
+}
+
+struct HistoryDifference {
+    /// The index of its change in the step.
+    change: u32,
+
+    /// Where in that, like `position.x` or `rows[2].label`.
+    field: string,
+
+    /// As text, bytes in hex, and null for none.
+    before: ?string,
+    after: ?string,
+}

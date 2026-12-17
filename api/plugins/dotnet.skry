@@ -1,0 +1,18 @@
+namespace Wraith;
+
+error DotnetError {
+    /// The explanation says why.
+    Failed,
+}
+
+/// Loads .NET plugins.
+trait DotnetLoader {
+    /// Loads the assembly at `path` once .NET is available. `ifNone` says what to do if the game has none.
+    fn load(path: string, ifNone: IfNoDotnet) DotnetError!DotnetAssembly;
+}
+
+/// A .NET plugin's assembly. Unloaded when it's dropped, once none of it is running.
+trait DotnetAssembly: Skry.Owned {
+    /// The address of the static `UnmanagedCallersOnly` method with the entry point `name`. 0 if there's none.
+    fn find(name: string) usize;
+}

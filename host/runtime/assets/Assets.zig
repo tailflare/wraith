@@ -1,0 +1,823 @@
+//! The game's assets, their folders and recent use. There can be hundreds of thousands, so entries are small and scans release the lock.
+
+const std = @import("std");
+const os = @import("lib_os");
+const wraith = @import("wraith");
+const Ring = @import("lib_memory").Ring;
+const StringPool = @import("lib_memory").StringPool;
+const Names = @import("Names.zig");
+const Things = @import("../Things.zig");
+const W = wraith.Wraith;
+const skry = wraith.skry;
+const Allocator = std.mem.Allocator;
+
+const Assets = @This();
+
+/// How many times are remembered.
+pub const most = 4096;
+
+/// How many are looked through at a time.
+const stride = 1024;
+
+const none = std.math.maxInt(u32);
+const unknown_size = std.math.maxInt(u64);
+
+a: Allocator,
+lock: os.sync.Mutex = .{},
+
+/// By a hash of its source and its first id.
+all: std.array_hash_map.Auto(u64, Asset) = .empty,
+uses: std.ArrayList(Use) = .empty,
+sources: std.ArrayList(Source) = .empty,
+
+/// The newest last.
+handlers: std.ArrayList(*Handler) = .empty,
+
+/// Type, scope and source names, as they repeat a lot. The first is empty.
+words: StringPool,
+
+/// Folders by path. The first is the root, and each comes after its parent.
+folders: std.array_hash_map.String(Folder) = .empty,
+
+/// How many with no name are from each of `words`.
+unnamed: std.array_hash_map.Auto(u32, u32) = .empty,
+
+/// The number of assets per type and per folder, including subfolders.
+types: std.array_hash_map.Auto(u32, u32) = .empty,
+typed: std.hash_map.Auto(Spot, u32) = .empty,
+
+/// The rest of their text, which stays as long as this does.
+texts: std.heap.ArenaAllocator,
+names: Names,
+changed: os.atomic.Value(u32) = .init(0),
+done: Ring(Done),
+
+const Source = struct {
+    plugin: []const u8,
+    title: []const u8,
+    saves_names: bool,
+
+    /// Whose reading it has, while it's here.
+    reader: ?*Reader = null,
+};
+
+/// How to read a source's assets.
+pub const Reader = struct {
+    /// Keeps it there.
+    thing: *Things.Thing,
+    read: Things.Callback(Read),
+
+    pub const Read = @typeInfo(@TypeOf(W.Assets.addSource)).@"fn".param_types[3].?;
+};
+
+const Asset = struct {
+    ids: []const W.AssetId,
+    size: u64 = unknown_size,
+
+    /// In `words`.
+    type: u32,
+    from: u32,
+
+    /// In `uses`, or `none`.
+    use: u32 = none,
+    place: Place = .nowhere,
+
+    /// The lowercase type it was counted as, in `words`. Defaults to the path's extension.
+    counted: u32 = 0,
+    source: u16,
+    kind: W.AssetKind,
+    listed: bool = false,
+    naming: W.AssetNaming,
+};
+
+/// Where it's counted.
+const Place = union(enum) {
+    /// It doesn't exist.
+    nowhere,
+    folder: u32,
+
+    /// It has no name, and this is where it's from.
+    unnamed: u32,
+};
+
+const Spot = struct { place: Place, type: u32 };
+
+const Use = struct {
+    asks: u32 = 0,
+    loads: u32 = 0,
+    misses: u32 = 0,
+    checks: u32 = 0,
+    last: u64 = 0,
+    missing: bool = false,
+};
+
+const Folder = struct { parent: u32, count: u32 = 0 };
+
+const Done = struct {
+    number: u64,
+    at: u64,
+    thread: u32,
+    count: u32 = 1,
+    asset: u32,
+    outcome: W.AssetOutcome,
+    only_checked: bool,
+    took: u64 = 0,
+};
+
+pub fn init(a: Allocator) error{OutOfMemory}!Assets {
+    var x: Assets = .{ .a = a, .words = .init(a), .texts = .init(a), .names = .init(a), .done = try .init(a, most) };
+    errdefer x.deinit();
+    _ = try x.words.number("");
+    try x.folders.put(a, "", .{ .parent = none });
+    return x;
+}
+
+pub fn deinit(x: *Assets) void {
+    x.all.deinit(x.a);
+    x.uses.deinit(x.a);
+    x.sources.deinit(x.a);
+    x.handlers.deinit(x.a);
+    x.words.deinit();
+    x.folders.deinit(x.a);
+    x.unnamed.deinit(x.a);
+    x.types.deinit(x.a);
+    x.typed.deinit(x.a);
+    x.texts.deinit();
+    x.names.deinit();
+    x.done.deinit(x.a);
+}
+
+/// The place in `sources` of a plugin's with this title.
+pub fn sourceOf(x: *Assets, plugin: []const u8, title: []const u8, saves_names: bool) error{ OutOfMemory, TooMany }!u16 {
+    x.lock.lock();
+    defer x.lock.unlock();
+    for (x.sources.items, 0..) |*s, i| if (std.mem.eql(u8, s.plugin, plugin) and std.mem.eql(u8, s.title, title)) {
+        s.saves_names = saves_names;
+        return @intCast(i);
+    };
+    const i = std.math.cast(u16, x.sources.items.len) orelse return error.TooMany;
+    const texts = x.texts.allocator();
+    try x.sources.append(x.a, .{ .plugin = try texts.dupe(u8, plugin), .title = try texts.dupe(u8, title), .saves_names = saves_names });
+    return i;
+}
+
+/// Sets the reader for `source`, unless it has ended, as `leave` may already have run.
+pub fn setReader(x: *Assets, source: u16, reader: *Reader, is_over: *const os.atomic.Value(bool)) void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    if (!is_over.load(.acquire)) x.sources.items[source].reader = reader;
+}
+
+/// Nothing new is read with it, unless another's is there already.
+pub fn leave(x: *Assets, source: u16, reader: *Reader) void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    const s = &x.sources.items[source];
+    if (s.reader == reader) s.reader = null;
+}
+
+/// Opens assets of some types.
+pub const Handler = struct {
+    thing: *Things.Thing,
+
+    types: []const W.AssetType,
+    open: Things.Callback(Open),
+
+    /// Null for types that have one thing alone.
+    items: ?Things.Callback(Items),
+
+    pub const Open = @typeInfo(@TypeOf(W.Assets.handle)).@"fn".param_types[2].?;
+    pub const Items = @typeInfo(@TypeOf(W.Assets.handle)).@"fn".param_types[3].?;
+
+    fn typeNamed(h: *const Handler, t: []const u8) ?*const W.AssetType {
+        for (h.types) |*one| if (std.ascii.eqlIgnoreCase(one.name.slice(), t)) return one;
+        return null;
+    }
+};
+
+/// Adds a handler, asked before earlier ones, unless it has ended, as `unhandle` may already have run.
+pub fn addHandler(x: *Assets, handler: *Handler, is_over: *const os.atomic.Value(bool)) error{OutOfMemory}!void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    if (is_over.load(.acquire)) return;
+    try x.handlers.append(x.a, handler);
+    x.moved();
+}
+
+pub fn unhandle(x: *Assets, handler: *Handler) void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    const i = std.mem.findScalar(*Handler, x.handlers.items, handler) orelse return;
+    _ = x.handlers.orderedRemove(i);
+    x.moved();
+}
+
+/// The newest for its type, with a reference to its `thing`, or null.
+pub fn handlerOf(x: *Assets, number: u32) ?*Handler {
+    x.lock.lock();
+    defer x.lock.unlock();
+    if (number >= x.all.count()) return null;
+    const h = x.handles(&x.all.values()[number]) orelse return null;
+    h.thing.ref();
+    return h;
+}
+
+/// Under `lock`.
+fn handles(x: *const Assets, k: *const Asset) ?*Handler {
+    const all = x.handlers.items;
+    if (all.len == 0) return null;
+    if (k.counted == 0) return null;
+    const t = x.words.at(k.counted);
+    var i = all.len;
+    while (i > 0) {
+        i -= 1;
+        if (all[i].typeNamed(t) != null) return all[i];
+    }
+    return null;
+}
+
+pub const Readable = struct {
+    /// With a reference to its `thing`.
+    reader: *Reader,
+    ids: []const W.AssetId,
+
+    /// In bytes, if it's known.
+    size: ?u64,
+};
+
+/// The asset `number` is and what reads it. Its ids are in `a`.
+pub fn readable(x: *Assets, a: Allocator, number: u32) error{ OutOfMemory, NotFound, Unsupported }!Readable {
+    x.lock.lock();
+    defer x.lock.unlock();
+    if (number >= x.all.count()) return error.NotFound;
+    const k = &x.all.values()[number];
+    const reader = x.sources.items[k.source].reader orelse return error.Unsupported;
+    const ids = try a.dupe(W.AssetId, k.ids);
+    reader.thing.ref();
+    return .{ .reader = reader, .ids = ids, .size = if (k.size == unknown_size) null else k.size };
+}
+
+pub fn list(x: *Assets, source: u16, entries: []const W.AssetEntry) error{OutOfMemory}!void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    defer x.moved();
+    for (entries) |*e| {
+        const ids = e.ids.slice();
+        if (ids.len == 0) continue;
+        const i = try x.placeOf(source, e.kind, ids, .listed, e.type.slice(), e.from.slice());
+        const k = &x.all.values()[i];
+        k.listed = true;
+        k.size = e.size.get() orelse unknown_size;
+        try x.settle(k);
+    }
+}
+
+/// Records a use. Runs on the game's threads, so keep the stack small. Returns the asset and time numbers if `asked`.
+pub fn used(x: *Assets, source: u16, use: W.AssetUse) u64 {
+    const ids = use.ids.slice();
+    if (ids.len == 0) return 0;
+    x.lock.lock();
+    defer x.lock.unlock();
+    defer x.moved();
+    const i = x.placeOf(source, use.kind, ids, .used, use.type.slice(), use.from.slice()) catch return 0;
+    const k = &x.all.values()[i];
+    if (k.use == none) {
+        x.uses.append(x.a, .{}) catch return 0;
+        k.use = @intCast(x.uses.items.len - 1);
+    }
+    const u = &x.uses.items[k.use];
+    const now = os.time.nanos();
+    u.missing = use.outcome == .missing;
+    if (use.onlyChecked) {
+        u.checks += 1;
+        if (u.asks == 0) u.last = now;
+    } else {
+        u.asks += 1;
+        u.last = now;
+        went(u, use.outcome);
+    }
+    x.settle(k) catch {};
+    const thread = os.thread.currentId();
+    const is_asked = use.outcome == .asked and !use.onlyChecked;
+    if (!is_asked) if (x.done.newest(0)) |last| {
+        if (last.asset == i and last.outcome == use.outcome and last.only_checked == use.onlyChecked and last.thread == thread) {
+            last.count += 1;
+            return 0;
+        }
+    };
+    const number = x.done.count;
+    x.done.add(.{ .number = number, .at = now, .thread = thread, .asset = i, .outcome = use.outcome, .only_checked = use.onlyChecked });
+    return if (is_asked) ((@as(u64, i) + 1) << 32) | @as(u32, @truncate(number)) else 0;
+}
+
+/// `number` came from `used` for `source`. Only counts once, while its time is remembered.
+pub fn finished(x: *Assets, source: u16, number: u64, outcome: W.AssetOutcome) void {
+    if (number >> 32 == 0 or outcome == .asked) return;
+    x.lock.lock();
+    defer x.lock.unlock();
+    defer x.moved();
+    const i = (number >> 32) - 1;
+    if (i >= x.all.count()) return;
+    const k = &x.all.values()[@intCast(i)];
+    if (k.source != source or k.use == none) return;
+    // How many requests ago it was. The upper half is lost past that
+    const back = @as(u32, @truncate(x.done.count)) -% @as(u32, @truncate(number));
+    if (back >= 1) if (x.done.newest(back - 1)) |d| {
+        if (d.asset != i or d.outcome != .asked) return;
+        d.outcome = outcome;
+        d.took = os.time.nanos() -| d.at;
+    };
+    const u = &x.uses.items[k.use];
+    u.missing = outcome == .missing;
+    went(u, outcome);
+    x.settle(k) catch {};
+}
+
+fn went(u: *Use, outcome: W.AssetOutcome) void {
+    switch (outcome) {
+        .loaded => u.loads += 1,
+        .missing => u.misses += 1,
+        else => {},
+    }
+}
+
+fn moved(x: *Assets) void {
+    _ = x.changed.fetchAdd(1, .release);
+}
+
+// Under the lock
+
+/// The index of the asset with these ids, adding it if new. Also learns its name.
+fn placeOf(x: *Assets, source: u16, kind: W.AssetKind, ids: []const W.AssetId, how: W.AssetNaming, type_: []const u8, from: []const u8) error{OutOfMemory}!u32 {
+    var h: std.hash.Wyhash = .init(source);
+    Names.hashId(&h, ids[0]);
+    const key = h.final();
+    const saves = x.sources.items[source].saves_names and !isName(ids[0]);
+    const type_at = try x.words.number(type_);
+    const from_at = try x.words.number(from);
+    if (x.all.getIndex(key)) |i| {
+        const k = &x.all.values()[i];
+        if (k.naming != .listed and nameOf(ids) != null) k.naming = how;
+        // A new id, like the path of one known by its hash
+        if (ids.len > k.ids.len) {
+            k.ids = try x.copyOf(ids);
+            if (saves) if (nameOf(ids)) |name| try x.names.learn(ids[0], name);
+        }
+        if (type_at != 0) k.type = type_at;
+        if (from_at != 0) k.from = from_at;
+        return @intCast(i);
+    }
+    var both: [2]W.AssetId = .{ ids[0], undefined };
+    var all = ids;
+    var naming: W.AssetNaming = if (nameOf(ids) != null) how else .unnamed;
+    if (saves) {
+        if (nameOf(ids)) |name| {
+            try x.names.learn(ids[0], name);
+        } else if (ids.len == 1) if (x.names.find(ids[0])) |known| {
+            both[1] = known.name;
+            naming = if (known.is_saved) .saved else .used;
+            all = &both;
+        };
+    }
+    try x.all.ensureUnusedCapacity(x.a, 1);
+    x.all.putAssumeCapacityNoClobber(key, .{ .ids = try x.copyOf(all), .type = type_at, .from = from_at, .source = source, .kind = kind, .naming = naming });
+    return @intCast(x.all.count() - 1);
+}
+
+/// All of them if null. Leaves the rest if out of memory.
+pub fn forget(x: *Assets, numbers: ?[]const u32) void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    defer x.moved();
+    const all = x.all.values();
+    if (numbers) |some| {
+        for (some) |n| if (n < all.len) x.unname(&all[n]) catch return;
+        return;
+    }
+    for (all) |*k| x.unname(k) catch return;
+    x.names.forgetAll();
+}
+
+/// Under the lock.
+fn unname(x: *Assets, k: *Asset) error{OutOfMemory}!void {
+    if (k.naming != .used and k.naming != .saved) return;
+    if (!x.sources.items[k.source].saves_names or isName(k.ids[0])) return;
+    var ids: std.ArrayList(W.AssetId) = try .initCapacity(x.texts.allocator(), k.ids.len);
+    for (k.ids) |id| if (!isName(id)) ids.appendAssumeCapacity(id);
+    x.names.forget(k.ids[0]);
+    k.ids = ids.items;
+    k.naming = .unnamed;
+    try x.settle(k);
+}
+
+fn copyOf(x: *Assets, ids: []const W.AssetId) error{OutOfMemory}![]const W.AssetId {
+    const texts = x.texts.allocator();
+    const out = try texts.alloc(W.AssetId, ids.len);
+    for (ids, out) |from, *to| to.* = .{ .kind = from.kind, .scope = .from(try x.words.intern(from.scope.slice())), .text = .from(try texts.dupe(u8, from.text.slice())), .value = from.value };
+    return out;
+}
+
+/// Counts it where it is now.
+fn settle(x: *Assets, k: *Asset) error{OutOfMemory}!void {
+    const to: Place = if (!x.isThere(k)) .nowhere else if (nameOf(k.ids)) |name| .{ .folder = if (name.kind == .path) try x.folderOf(dirOf(name.text.slice())) else 0 } else .{ .unnamed = k.from };
+    const type_ = try x.typeOf(k);
+    if (std.meta.eql(to, k.place) and type_ == k.counted) return;
+    try x.types.ensureUnusedCapacity(x.a, 1);
+    var depth: u32 = 1;
+    if (to == .folder) {
+        var at = to.folder;
+        while (at != none) : (at = x.folders.values()[at].parent) depth += 1;
+    }
+    try x.typed.ensureUnusedCapacity(x.a, depth);
+    if (to == .unnamed) {
+        const at = try x.unnamed.getOrPut(x.a, to.unnamed);
+        if (!at.found_existing) at.value_ptr.* = 0;
+    }
+    x.tally(k.place, k.counted, -1);
+    x.tally(to, type_, 1);
+    k.place = to;
+    k.counted = type_;
+}
+
+/// The type `Asset.counted` uses.
+fn typeOf(x: *Assets, k: *const Asset) error{OutOfMemory}!u32 {
+    const said = if (k.type != 0) x.words.at(k.type) else if (nameOf(k.ids)) |name| extensionOf(name) else "";
+    var short: [32]u8 = undefined;
+    const into = if (said.len <= short.len) short[0..said.len] else try x.a.alloc(u8, said.len);
+    defer if (said.len > short.len) x.a.free(into);
+    for (into, said) |*to, c| to.* = std.ascii.toLower(c);
+    return x.words.number(into);
+}
+
+/// Adds to its place's totals. Space must already be reserved.
+fn tally(x: *Assets, place: Place, type_: u32, by: i32) void {
+    switch (place) {
+        .nowhere => return,
+        .unnamed => |from| {
+            add(x.unnamed.getPtr(from).?, by);
+            add(x.typedIn(place, type_), by);
+        },
+        .folder => |in| {
+            const folders = x.folders.values();
+            var at = in;
+            while (at != none) : (at = folders[at].parent) {
+                add(&folders[at].count, by);
+                add(x.typedIn(.{ .folder = at }, type_), by);
+            }
+        },
+    }
+    const all = x.types.getOrPutAssumeCapacity(type_);
+    if (!all.found_existing) all.value_ptr.* = 0;
+    add(all.value_ptr, by);
+}
+
+fn typedIn(x: *Assets, place: Place, type_: u32) *u32 {
+    const n = x.typed.getOrPutAssumeCapacity(.{ .place = place, .type = type_ });
+    if (!n.found_existing) n.value_ptr.* = 0;
+    return n.value_ptr;
+}
+
+fn add(n: *u32, by: i32) void {
+    n.* = @intCast(@as(i64, n.*) + by);
+}
+
+/// How many a folder has without those types, out of `count`.
+fn countIn(x: *const Assets, place: Place, count: u32, without: []const u32) u32 {
+    var left = count;
+    for (without) |t| left -= x.typed.get(.{ .place = place, .type = t }) orelse 0;
+    return left;
+}
+
+/// The index in `words` of each type, without duplicates or unknown ones. In `a`.
+fn typesNamed(x: *const Assets, a: Allocator, names: []const skry.String) error{OutOfMemory}![]u32 {
+    var out: std.ArrayList(u32) = try .initCapacity(a, names.len);
+    errdefer out.deinit(a);
+    for (names) |name| {
+        const lower = try std.ascii.allocLowerString(a, name.slice());
+        defer a.free(lower);
+        const t = x.words.find(lower) orelse continue;
+        if (std.mem.findScalar(u32, out.items, t) == null) out.appendAssumeCapacity(t);
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// Not one that was only looked for, and wasn't.
+fn isThere(x: *const Assets, k: *const Asset) bool {
+    if (k.listed or k.use == none) return k.listed;
+    const u = &x.uses.items[k.use];
+    return !u.missing or u.loads > 0;
+}
+
+/// The index of the folder at `path`. Adds it and its parents if new.
+fn folderOf(x: *Assets, path: []const u8) error{OutOfMemory}!u32 {
+    if (x.folders.getIndex(path)) |i| return @intCast(i);
+    const parent = try x.folderOf(dirOf(path));
+    try x.folders.put(x.a, try x.texts.allocator().dupe(u8, path), .{ .parent = parent });
+    return @intCast(x.folders.count() - 1);
+}
+
+fn dirOf(path: []const u8) []const u8 {
+    return path[0 .. std.mem.lastIndexOfAny(u8, path, "/\\") orelse 0];
+}
+
+fn baseOf(path: []const u8) []const u8 {
+    return path[if (std.mem.lastIndexOfAny(u8, path, "/\\")) |at| at + 1 else 0..];
+}
+
+fn isName(id: W.AssetId) bool {
+    return id.kind == .path or id.kind == .name;
+}
+
+/// Its path, or its name if it has none.
+fn nameOf(ids: []const W.AssetId) ?W.AssetId {
+    for ([_]W.AssetIdKind{ .path, .name }) |kind| for (ids) |id| if (id.kind == kind) return id;
+    return null;
+}
+
+// Any thread
+
+/// A result and its sort key: text, then a number.
+const Row = struct { number: u32, text: []const u8 = "", value: u64 = 0 };
+
+/// In `a`.
+pub fn find(x: *Assets, a: Allocator, q: W.AssetQuery) error{OutOfMemory}![]u32 {
+    var rows: std.ArrayList(Row) = .empty;
+    defer rows.deinit(x.a);
+    const in: In = (try x.lookIn(q)) orelse return &.{};
+    defer x.a.free(in.folders);
+    const without = without: {
+        if (!x.enter()) return &.{};
+        defer x.lock.unlock();
+        break :without try x.typesNamed(x.a, q.without.slice());
+    };
+    defer x.a.free(without);
+    const wanted = q.text.slice();
+    const digits = if (std.ascii.startsWithIgnoreCase(wanted, "0x")) wanted[2..] else wanted;
+    const hash: ?u64 = std.fmt.parseInt(u64, digits, 16) catch null;
+    var at: usize = 0;
+    while (true) {
+        try rows.ensureUnusedCapacity(x.a, stride);
+        if (!x.enter()) return &.{};
+        defer x.lock.unlock();
+        const all = x.all.values();
+        const end = @min(at + stride, all.len);
+        for (all[at..end], at..) |*k, i| {
+            const u: Use = if (k.use == none) .{} else x.uses.items[k.use];
+            switch (q.show) {
+                .used => if (u.asks == 0 or k.place == .nowhere) continue,
+                .missing => if (!u.missing or k.place != .nowhere) continue,
+                else => if (k.place == .nowhere) continue,
+            }
+            if (!in.has(q, k.place) or std.mem.findScalar(u32, without, k.counted) != null) continue;
+            if (wanted.len > 0 and !x.matches(k, wanted, hash)) continue;
+            rows.appendAssumeCapacity(x.rowOf(@intCast(i), k, &u, q.sort));
+        }
+        at = end;
+        if (at == all.len) break;
+    }
+    std.sort.pdq(Row, rows.items, q.isDown, before);
+    const out = try a.alloc(u32, rows.items.len);
+    for (rows.items, out) |r, *to| to.* = r.number;
+    return out;
+}
+
+/// The place to list.
+const In = struct {
+    /// Whether each folder's in the one asked for, if one is.
+    folders: []bool = &.{},
+
+    /// In `words`.
+    from: ?u32 = null,
+
+    fn has(in: *const In, q: W.AssetQuery, place: Place) bool {
+        const any = q.folder.slice().len == 0;
+        return switch (place) {
+            .nowhere => any and !q.isUnnamed,
+            // If it's made after this, the next look finds it
+            .folder => |f| !q.isUnnamed and (any or (f < in.folders.len and in.folders[f])),
+            .unnamed => |from| if (q.isUnnamed) any or in.from.? == from else any,
+        };
+    }
+};
+
+/// Null if the place doesn't exist.
+fn lookIn(x: *Assets, q: W.AssetQuery) error{OutOfMemory}!?In {
+    const path = q.folder.slice();
+    if (path.len == 0) return .{};
+    if (!x.enter()) return null;
+    defer x.lock.unlock();
+    if (q.isUnnamed) return .{ .from = x.words.find(path) orelse return null };
+    const top = x.folders.getIndex(path) orelse return null;
+    const within = try x.a.alloc(bool, x.folders.count());
+    for (x.folders.values(), within, 0..) |f, *is, i| is.* = i == top or (f.parent != none and within[f.parent]);
+    return .{ .folders = within };
+}
+
+fn matches(x: *const Assets, k: *const Asset, wanted: []const u8, hash: ?u64) bool {
+    for (k.ids) |id| {
+        if (std.ascii.findIgnoreCase(id.text.slice(), wanted) != null) return true;
+        if (id.kind == .hash and hash != null and id.value == hash.?) return true;
+    }
+    return std.ascii.findIgnoreCase(x.words.at(k.type), wanted) != null or std.ascii.findIgnoreCase(x.words.at(k.from), wanted) != null;
+}
+
+fn rowOf(x: *const Assets, number: u32, k: *const Asset, u: *const Use, sort: W.AssetSort) Row {
+    const name = nameOf(k.ids);
+    return switch (sort) {
+        .lastUsed => .{ .number = number, .value = u.last },
+        .asks => .{ .number = number, .value = u.asks },
+        .size => .{ .number = number, .value = if (k.size == unknown_size) 0 else k.size },
+        .from => .{ .number = number, .text = x.words.at(k.from) },
+        .type => .{ .number = number, .text = if (k.type != 0) x.words.at(k.type) else if (name) |n| extensionOf(n) else "" },
+        else => .{ .number = number, .text = if (name) |n| baseOf(n.text.slice()) else k.ids[0].text.slice(), .value = k.ids[0].value },
+    };
+}
+
+fn extensionOf(name: W.AssetId) []const u8 {
+    if (name.kind != .path) return "";
+    const base = baseOf(name.text.slice());
+    return base[if (std.mem.lastIndexOfScalar(u8, base, '.')) |at| at + 1 else base.len..];
+}
+
+/// Ones without text go last in both directions.
+fn before(is_down: bool, a: Row, b: Row) bool {
+    if ((a.text.len == 0) != (b.text.len == 0)) return b.text.len == 0;
+    const text = natural(a.text, b.text);
+    const by = if (text != .eq) text else std.math.order(a.value, b.value);
+    return if (by == .eq) a.number < b.number else by == if (is_down) std.math.Order.gt else .lt;
+}
+
+/// Case ignored, and numbers by how big they are, so 2 is before 10.
+fn natural(a: []const u8, b: []const u8) std.math.Order {
+    var i: usize = 0;
+    var j: usize = 0;
+    while (i < a.len and j < b.len) {
+        if (std.ascii.isDigit(a[i]) and std.ascii.isDigit(b[j])) {
+            const x = digitsAt(a, &i);
+            const y = digitsAt(b, &j);
+            const by = std.math.order(x.len, y.len);
+            if (by != .eq) return by;
+            const digits = std.mem.order(u8, x, y);
+            if (digits != .eq) return digits;
+            continue;
+        }
+        const by = std.math.order(std.ascii.toLower(a[i]), std.ascii.toLower(b[j]));
+        if (by != .eq) return by;
+        i += 1;
+        j += 1;
+    }
+    return std.math.order(a.len - i, b.len - j);
+}
+
+/// Reads the digits at `at` without leading zeros, and moves past them.
+fn digitsAt(text: []const u8, at: *usize) []const u8 {
+    const from = at.*;
+    while (at.* < text.len and std.ascii.isDigit(text[at.*])) at.* += 1;
+    return std.mem.trimStart(u8, text[from..at.*], "0");
+}
+
+test natural {
+    for ([_][2][]const u8{ .{ "2.gts", "10.gts" }, .{ "a", "B" }, .{ "a9", "a10b" }, .{ "a", "a1" }, .{ "0_b", "0_c" } }) |x| {
+        try std.testing.expectEqual(.lt, natural(x[0], x[1]));
+        try std.testing.expectEqual(.gt, natural(x[1], x[0]));
+    }
+    try std.testing.expectEqual(.eq, natural("a01", "A1"));
+}
+
+/// In `a`. Their text stays as long as this does.
+pub fn get(x: *Assets, a: Allocator, numbers: []const u32) error{OutOfMemory}![]W.Asset {
+    if (!x.enter()) return &.{};
+    defer x.lock.unlock();
+    var out: std.ArrayList(W.Asset) = try .initCapacity(a, numbers.len);
+    for (numbers) |n| {
+        if (n >= x.all.count()) continue;
+        const k = &x.all.values()[n];
+        const u: Use = if (k.use == none) .{} else x.uses.items[k.use];
+        const s = &x.sources.items[k.source];
+        out.appendAssumeCapacity(.{
+            .number = n,
+            .plugin = .from(s.plugin),
+            .source = .from(s.title),
+            .kind = k.kind,
+            .ids = .from(k.ids),
+            .naming = k.naming,
+            .type = .from(x.words.at(k.type)),
+            .from = .from(x.words.at(k.from)),
+            .size = .from(if (k.size == unknown_size) null else k.size),
+            .asks = u.asks,
+            .loads = u.loads,
+            .misses = u.misses,
+            .checks = u.checks,
+            .lastUsed = seconds(u.last),
+            .isMissing = u.missing,
+            .isReadable = s.reader != null,
+            .isHandled = x.handles(k) != null,
+        });
+    }
+    return out.items;
+}
+
+/// In `a`, by name.
+pub fn foldersIn(x: *Assets, a: Allocator, path: []const u8, is_unnamed: bool, but: []const skry.String) error{OutOfMemory}![]W.AssetFolder {
+    if (!x.enter()) return &.{};
+    defer x.lock.unlock();
+    const without = try x.typesNamed(a, but);
+    var out: std.ArrayList(W.AssetFolder) = .empty;
+    if (is_unnamed) {
+        if (path.len > 0) return &.{};
+        for (x.unnamed.keys(), x.unnamed.values()) |from, whole| {
+            const count = x.countIn(.{ .unnamed = from }, whole, without);
+            if (count > 0) try out.append(a, .{ .path = .from(x.words.at(from)), .name = .from(x.words.at(from)), .count = count, .hasFolders = false });
+        }
+    } else {
+        const in = x.folders.getIndex(path) orelse return &.{};
+        const all = x.folders.values();
+        const holds = try a.alloc(bool, all.len);
+        @memset(holds, false);
+        const counts = try a.alloc(u32, all.len);
+        for (all, counts, 0..) |f, *count, i| {
+            count.* = x.countIn(.{ .folder = @intCast(i) }, f.count, without);
+            if (f.parent != none and count.* > 0) holds[f.parent] = true;
+        }
+        for (x.folders.keys(), all, counts, holds) |of, f, count, has_folders| {
+            if (f.parent == in and count > 0) try out.append(a, .{ .path = .from(of), .name = .from(baseOf(of)), .count = count, .hasFolders = has_folders });
+        }
+    }
+    std.mem.sort(W.AssetFolder, out.items, {}, struct {
+        fn less(_: void, p: W.AssetFolder, q: W.AssetFolder) bool {
+            return natural(p.name.slice(), q.name.slice()) == .lt;
+        }
+    }.less);
+    return out.items;
+}
+
+/// In `a`, by name, with none last.
+pub fn allTypes(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetTypeInfo {
+    if (!x.enter()) return &.{};
+    defer x.lock.unlock();
+    var out: std.array_hash_map.String(W.AssetTypeInfo) = .empty;
+    for (x.types.keys(), x.types.values()) |t, count| if (count > 0) {
+        const name = x.words.at(t);
+        try out.put(a, name, .{ .name = .from(name), .label = .from(name), .icon = .empty, .isShown = true, .isHandled = false, .count = count });
+    };
+    // The newest last, so its say stands
+    for (x.handlers.items) |h| for (h.types) |*one| {
+        // Copied, as the handler can go
+        const name = try std.ascii.allocLowerString(a, one.name.slice());
+        const label = if (one.label.len > 0) try a.dupe(u8, one.label.slice()) else name;
+        const at = try out.getOrPut(a, name);
+        const count = if (at.found_existing) at.value_ptr.count else 0;
+        at.value_ptr.* = .{ .name = .from(name), .label = .from(label), .icon = .from(try a.dupe(u8, one.icon.slice())), .isShown = one.isShown, .isHandled = true, .count = count };
+    };
+    const all = out.values();
+    std.mem.sort(W.AssetTypeInfo, all, {}, struct {
+        fn less(_: void, p: W.AssetTypeInfo, q: W.AssetTypeInfo) bool {
+            if ((p.name.len == 0) != (q.name.len == 0)) return q.name.len == 0;
+            return natural(p.name.slice(), q.name.slice()) == .lt;
+        }
+    }.less);
+    return all;
+}
+
+/// In `a`. Their text stays as long as this does.
+pub fn activity(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetActivity {
+    if (!x.enter()) return &.{};
+    defer x.lock.unlock();
+    const first = x.done.first();
+    const out = try a.alloc(W.AssetActivity, x.done.len());
+    for (out, 0..) |*to, i| {
+        const d = x.done.at(first + i).?;
+        const k = x.all.values()[d.asset];
+        const s = &x.sources.items[k.source];
+        to.* = .{
+            .number = d.number,
+            .time = seconds(d.at),
+            .asset = d.asset,
+            .plugin = .from(s.plugin),
+            .source = .from(s.title),
+            .kind = k.kind,
+            .ids = .from(k.ids),
+            .type = .from(x.words.at(k.type)),
+            .from = .from(x.words.at(k.from)),
+            .outcome = d.outcome,
+            .onlyChecked = d.only_checked,
+            .thread = d.thread,
+            .count = d.count,
+            .took = seconds(d.took),
+        };
+    }
+    return out;
+}
+
+/// False if it can't be had soon, as a thread the debugger's stopped can be holding it.
+fn enter(x: *Assets) bool {
+    for (0..100) |_| {
+        if (x.lock.tryLock()) return true;
+        os.thread.sleepMs(1);
+    }
+    return false;
+}
+
+fn seconds(ns: u64) f64 {
+    return @as(f64, @floatFromInt(ns)) / std.time.ns_per_s;
+}

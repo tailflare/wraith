@@ -1,0 +1,23 @@
+namespace Wraith;
+
+// What the game itself can have
+
+/// Hides the game's own UI.
+[Component(state), Label("Hide HUD"), Icon("eye-off"), Feature("Hide the HUD", "Hide the game's own UI.")]
+struct HideHud {}
+
+enum Axis { x, y, z, minusX, minusY, minusZ }
+
+/// The world's axes and scale.
+[Component(cached), Icon("globe")]
+struct World {
+    up: Axis = y,
+
+    /// The forward direction.
+    forward: Axis = z,
+
+    /// If it's left-handed, a camera looks along its +Z, otherwise along its -Z.
+    leftHanded: bool = true,
+
+    unitsPerMetre: f32 = 1,
+}

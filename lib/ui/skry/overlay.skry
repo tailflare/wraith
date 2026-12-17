@@ -1,0 +1,49 @@
+namespace Wraith.Ui;
+
+/// How a tile on the bar looks, like on a taskbar. A closed one is none of them.
+bitfield TileState: u8 {
+    /// Its window, or whatever it stands for, is open.
+    open: bool,
+
+    /// Whether it's focused.
+    focused: bool,
+
+    /// Wants looking at, like a finished task.
+    attention: bool,
+}
+
+/// A figure on the developer bar, like `pid 1234`.
+struct Fact {
+    /// Before it, quieter. Empty for none.
+    name: string = "",
+    value: string,
+    tone: Tone = plain,
+}
+
+/// What a toast is about, for its colour and icon.
+enum ToastKind { info, success, warning, failure }
+
+/// Where the bar is.
+enum BarPlace { bottom, left, right }
+
+/// Where the developer bar is.
+enum DevBarPlace { top, bottom }
+
+/// Where toasts stack.
+enum ToastPlace { bottomRight, bottomMiddle, bottomLeft, topRight, topMiddle, topLeft }
+
+/// A short note over the game that disappears by itself.
+struct Toast {
+    kind: ToastKind = info,
+
+    /// Over its text. Empty for none.
+    title: string = "",
+
+    text: string = "",
+
+    /// How long it shows. Pauses while the mouse is on it. 0 keeps it until updated, dismissed or clicked, and with `info` shows it's still working.
+    seconds: f32 = 4,
+
+    /// Its progress, from 0 to 1.
+    progress: ?f32,
+}

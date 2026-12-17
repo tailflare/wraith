@@ -1,0 +1,265 @@
+//! `Wraith.Shaders`: compiled by the daemon, as Slang has no x86 build. Results are shared between games.
+
+const std = @import("std");
+const os = @import("lib_os");
+const wraith = @import("wraith");
+const rt = @import("skry_rt_zig");
+const Api = @import("shared_api");
+const L = @import("shared_link").Link;
+const lang = @import("skry_lang");
+const Files = @import("../files/Files.zig");
+const PluginSkry = @import("../PluginSkry.zig");
+const Plugins = @import("../Plugins.zig");
+const Project = @import("../player/Project.zig");
+const jobs = @import("../jobs.zig");
+const Things = @import("../Things.zig");
+const W = wraith.Wraith;
+const Skry = wraith.Skry;
+const skry = wraith.skry;
+const Allocator = std.mem.Allocator;
+
+const Shaders = @This();
+
+const Error = W.ShaderError.Error;
+const Compiled = skry.Result(W.ShaderError, W.ShaderCompiled);
+
+things: *Things,
+files: *Files,
+
+/// Whose shaders they are, by its id.
+plugin: []const u8,
+project: *Project,
+api: *const Api,
+
+/// Null in a test with none.
+daemon: ?*const L.Daemon,
+
+// `Wraith.Shaders`
+
+pub fn compile(s: *Shaders, source: W.ShaderSource) Skry.Promise(Compiled) {
+    return jobs.start(s.things.tasks, Compiled, null, .{ s, source }, struct {
+        fn run(x: *Shaders, asked: W.ShaderSource, held: Allocator) Compiled {
+            return .from(x.ask(asked, held));
+        }
+    }.run);
+}
+
+fn ask(s: *Shaders, asked: W.ShaderSource, held: Allocator) Error!W.ShaderCompiled {
+    const r = s.things.tasks.runtime;
+    var source = asked;
+    source.file = .from(try s.pathOf(held, asked.file.slice()));
+    const api = s.things.display.graphics.currentApi();
+    if (!source.target.has) source.target = .from(try s.targetOf(api));
+    // All D3D10 has
+    if (api == .d3d10 and source.target.value == .dxbc and source.profile.len == 0) source.profile = .from("sm_4_0");
+
+    const daemon = if (s.daemon) |d| d.* else L.Daemon.none;
+    if (daemon.table == null) return rt.explain(r, error.Failed, "can't reach the daemon to compile it", .{});
+    const given = rt.await(s.things.tasks.fibers.io(), daemon.compileShader(source, .from(s.plugin))) catch |err| return rt.explain(r, error.Failed, "lost the daemon: {t}", .{err});
+    const compiled = try given.get();
+    const copy = s.api.copyOf("Wraith.ShaderCompiled", &compiled, held) catch |err| return rt.explain(r, error.Failed, "{t}", .{err});
+    return @as(*const W.ShaderCompiled, @ptrCast(@alignCast(copy.value.ptr))).*;
+}
+
+/// The project's files are as if they were in its folder.
+fn pathOf(s: *Shaders, a: Allocator, path: []const u8) Error![]const u8 {
+    const r = s.things.tasks.runtime;
+    if (s.files.folder == null and path.len > 0 and !std.fs.path.isAbsolute(path)) if (s.project.folder) |folder| {
+        const full = std.fs.path.resolve(a, &.{ folder, path }) catch return error.Failed;
+        return if (os.path.within(folder, full)) full else rt.explain(r, error.Failed, "{s} is outside the project", .{path});
+    };
+    const full = s.files.fullPath(.plugin, .from(path)).get() catch |err| return rt.explain(r, error.Failed, "{s}", .{rt.explanation(r, err)});
+    return a.dupe(u8, full.slice()) catch error.Failed;
+}
+
+/// Reads the file at `path`. The project's come from memory, others from disk.
+pub fn readFile(project: *Project, runtime: rt.Runtime, io: std.Io, a: Allocator, path: []const u8) W.FilesError.Error![]const u8 {
+    if (project.folder) |folder| if (os.path.within(folder, path)) {
+        const name = std.mem.trimStart(u8, path[folder.len..], "\\/");
+        const said = a.dupe(u8, name) catch return error.Failed;
+        std.mem.replaceScalar(u8, said, '\\', '/');
+        return project.read(a, said) catch |err| switch (err) {
+            error.NotFound => rt.explain(runtime, error.NotFound, "can't find {s} in the project", .{said}),
+            error.OutOfMemory => error.Failed,
+        };
+    };
+    return std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| switch (err) {
+        error.FileNotFound => rt.explain(runtime, error.NotFound, "can't find {s}", .{path}),
+        error.IsDir => rt.explain(runtime, error.WrongKind, "{s} is a folder", .{path}),
+        error.AccessDenied, error.PermissionDenied, error.FileBusy => rt.explain(runtime, error.Denied, "can't read {s}: {t}", .{ path, err }),
+        else => rt.explain(runtime, error.Failed, "can't read {s}: {t}", .{ path, err }),
+    };
+}
+
+/// Reads a shader file from a library that the plugin `id` uses, like `Acme/Noise.slang` for its types or `Acme/Noise/blur.slang`.
+pub fn readLibrary(plugins: *Plugins, runtime: rt.Runtime, io: std.Io, a: Allocator, id: []const u8, path: []const u8) W.FilesError.Error![]const u8 {
+    var arena: std.heap.ArenaAllocator = .init(plugins.a);
+    defer arena.deinit();
+    const x = arena.allocator();
+    var why: []const u8 = "";
+    const sources = plugins.readSkry(id, x, &why) catch |err| return rt.explain(runtime, error.Failed, "{s}", .{if (why.len > 0) why else @errorName(err)});
+    defer sources.unref();
+    const found = Library.of(sources, path) orelse return rt.explain(runtime, error.NotFound, "{s} doesn't use a library with {s}", .{ id, path });
+    if (found.file.len > 0) {
+        const folder = if (found.index) |i| sources.loaded.folders[i] else if (std.mem.eql(u8, id, plugins.project.id())) {
+            return plugins.host.player.project.read(a, found.file) catch |err| if (err == error.NotFound) rt.explain(runtime, error.NotFound, "can't find {s} in the project", .{found.file}) else error.Failed;
+        } else plugins.named(id).?.folder;
+        // Wraith's own have none
+        if (folder.len == 0) return rt.explain(runtime, error.NotFound, "can't find {s}", .{path});
+        const full = std.fs.path.resolve(x, &.{ folder, found.file }) catch return error.Failed;
+        if (!os.path.within(std.fs.path.resolve(x, &.{folder}) catch return error.Failed, full)) return rt.explain(runtime, error.NotFound, "{s} is outside its library", .{path});
+        return readFile(&plugins.host.player.project, runtime, io, a, full);
+    }
+    const checked = sources.check(null) catch return error.Failed;
+    defer checked.unref();
+    const is_broken = if (found.index) |i| sources.broken[i] else for (sources.files) |f| {
+        if (f.is_broken) break true;
+    } else false;
+    const unit = if (checked.unit) |*u| u else null;
+    if (unit == null or is_broken) return rt.explain(runtime, error.Failed, "{s}", .{checked.why(x) catch return error.Failed});
+    var out: std.Io.Writer.Allocating = .init(x);
+    lang.slang.write(x, unit.?, .{ .module = .{ .library = if (found.index) |i| @intCast(i) else null } }, &out.writer, &why) catch |err| return if (err == error.Unsupported) rt.explain(runtime, error.Failed, "{s}", .{why}) else error.Failed;
+    return a.dupe(u8, out.written()) catch error.Failed;
+}
+
+const Library = struct {
+    /// The index of a library the plugin sees, or null for its own.
+    index: ?usize,
+
+    /// In its folder, or empty for its types.
+    file: []const u8,
+
+    /// The one with the longest name `path` starts with, as one can be `Acme` and another `Acme.Noise`.
+    fn of(sources: *const PluginSkry.Sources, path: []const u8) ?Library {
+        var best: ?Library = null;
+        var longest: usize = 0;
+        for (0..sources.loaded.libraries.len + 1) |i| {
+            const index: ?usize = if (i == sources.loaded.libraries.len) null else i;
+            const name = if (index) |n| sources.loaded.libraries[n] else sources.name;
+            if (name.len <= longest) continue;
+            const file = after(name, path) orelse continue;
+            longest = name.len;
+            best = .{ .index = index, .file = file };
+        }
+        return best;
+    }
+
+    fn after(name: []const u8, path: []const u8) ?[]const u8 {
+        if (path.len <= name.len) return null;
+        for (name, path[0..name.len]) |n, p| if (p != if (n == '.') '/' else n) return null;
+        const rest = path[name.len..];
+        if (std.mem.eql(u8, rest, ".slang")) return "";
+        return if (rest[0] == '/' and rest.len > 1) rest[1..] else null;
+    }
+};
+
+/// What a game on `api` makes its shaders of.
+fn targetOf(s: *const Shaders, api: ?W.GraphicsApi) Error!W.ShaderTarget {
+    const r = s.things.tasks.runtime;
+    const a = api orelse return rt.explain(r, error.Unsupported, "the game hasn't drawn a frame yet, so give a target", .{});
+    return switch (a) {
+        .d3d9 => .d3d9,
+        .d3d10, .d3d11 => .dxbc,
+        .d3d12 => .dxil,
+        .vulkan => .spirv,
+        .opengl => .glsl,
+        else => rt.explain(r, error.Unsupported, "can't compile shaders for {s}", .{std.enums.tagName(W.GraphicsApi, a) orelse "this game"}),
+    };
+}
+
+const testing = std.testing;
+
+test "a shader's asked of the daemon by its whole path, for the game's graphics API" {
+    const Harness = @import("../Harness.zig");
+    const io = testing.io;
+    const a = testing.allocator;
+    const Daemon = struct {
+        runtime: rt.Runtime,
+        arena: std.heap.ArenaAllocator,
+        asked: W.ShaderSource = undefined,
+
+        pub fn compileShader(d: *@This(), source: W.ShaderSource, _: skry.String) Skry.Promise(Compiled) {
+            const x = d.arena.allocator();
+            d.asked = source;
+            d.asked.file = .from(x.dupe(u8, source.file.slice()) catch unreachable);
+            d.asked.profile = .from(x.dupe(u8, source.profile.slice()) catch unreachable);
+            if (std.mem.eql(u8, source.entry.slice(), "gone")) return rt.settled(d.runtime, Skry.Promise(Compiled), .from(rt.explain(d.runtime, error.NotFound, "no such file", .{}))) catch .none;
+            return rt.settled(d.runtime, Skry.Promise(Compiled), .from(W.ShaderCompiled{ .bytecode = .from("bytes"), .messages = .from(&.{}), .registers = .from(&.{}) })) catch .none;
+        }
+
+        pub fn join(_: *@This(), _: L.Session) Skry.Promise(L.Joined) {
+            return .none;
+        }
+
+        pub fn setPlugin(_: *@This(), _: skry.String, _: bool) Skry.Done {
+            return .none;
+        }
+    };
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    var api: Api = try .init(a);
+    defer api.deinit();
+    var served: Daemon = .{ .runtime = h.runtime, .arena = .init(a) };
+    defer served.arena.deinit();
+    const daemon: L.Daemon = .from(&served);
+    const p = &h.plugins[0];
+    var files: Files = .{ .tasks = &p.tasks, .id = "example.first", .folder = "C:\\plugin", .about = null };
+    var project: Project = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
+    defer project.deinit();
+    var it: Shaders = .{ .things = &p.things, .files = &files, .plugin = "example.first", .project = &project, .api = &api, .daemon = &daemon };
+    const s: W.Shaders = .from(&it);
+    var source: W.ShaderSource = .{ .file = .from("fx/a.slang"), .entry = .from("psMain") };
+
+    try testing.expectError(error.Unsupported, (try rt.await(io, s.compile(source))).get());
+    h.display.graphics.api = .d3d8;
+    try testing.expectError(error.Unsupported, (try rt.await(io, s.compile(source))).get());
+    try testing.expectEqualStrings("can't compile shaders for d3d8", rt.explanation(h.runtime, error.Unsupported));
+    h.display.graphics.api = .d3d10;
+    const made = try (try rt.await(io, s.compile(source))).get();
+    try testing.expectEqualStrings("bytes", made.bytecode.optional().?);
+    try testing.expectEqualStrings("C:\\plugin\\fx\\a.slang", served.asked.file.slice());
+    try testing.expectEqual(.dxbc, served.asked.target.get().?);
+    try testing.expectEqualStrings("sm_4_0", served.asked.profile.slice());
+
+    source.target = .from(.spirv);
+    _ = try (try rt.await(io, s.compile(source))).get();
+    try testing.expectEqual(.spirv, served.asked.target.get().?);
+    source.entry = .from("gone");
+    try testing.expectError(error.NotFound, (try rt.await(io, s.compile(source))).get());
+    try testing.expectEqualStrings("no such file", rt.explanation(h.runtime, error.NotFound));
+    source.file = .from("../a.slang");
+    try testing.expectError(error.Failed, (try rt.await(io, s.compile(source))).get());
+
+    // The project, which has no folder
+    files.folder = null;
+    project.folder = try a.dupe(u8, "C:\\projects\\kai");
+    source.entry = .from("psMain");
+    try testing.expectError(error.Failed, (try rt.await(io, s.compile(source))).get());
+    source.file = .from("fx/b.slang");
+    _ = try (try rt.await(io, s.compile(source))).get();
+    try testing.expectEqualStrings("C:\\projects\\kai\\fx\\b.slang", served.asked.file.slice());
+}
+
+test "the project's files are read from memory, and the rest from disk" {
+    const Harness = @import("../Harness.zig");
+    const io = testing.io;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.slang", .data = "on disk" });
+    var project: Project = .{ .a = testing.allocator, .fibers = &h.fibers, .log = &h.log };
+    defer project.deinit();
+    project.folder = try testing.allocator.dupe(u8, "C:\\projects\\kai");
+    try project.write("fx/b.slang", "in memory");
+    try testing.expectEqualStrings("in memory", try readFile(&project, h.runtime, io, a, "C:\\projects\\kai\\fx\\b.slang"));
+    try testing.expectEqualStrings("on disk", try readFile(&project, h.runtime, io, a, try std.fs.path.join(a, &.{ root, "a.slang" })));
+    try testing.expectError(error.NotFound, readFile(&project, h.runtime, io, a, "C:\\projects\\kai\\a.slang"));
+    try testing.expectError(error.NotFound, readFile(&project, h.runtime, io, a, try std.fs.path.join(a, &.{ root, "b.slang" })));
+}

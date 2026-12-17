@@ -1,0 +1,23 @@
+namespace Wraith.Workbench;
+
+/// A file of the project's, as what can be undone is of.
+struct EditedFile { path: string }
+struct EditedText { text: string }
+
+/// Memory written directly, starting here. `inHex` is the side it was typed in, so where to show it.
+struct WrittenAt { address: usize, inHex: bool }
+struct WrittenBytes { bytes: []const u8 }
+
+/// One change to the workbench's patches, by number, with the patches before and after.
+struct PatchChange { number: u64, inHex: bool }
+struct PatchParts { all: []const PatchPart }
+
+/// Bytes, or asm with a `source`.
+struct PatchPart { address: usize, size: u32, bytes: []const u8, source: string }
+
+/// One change to the address list, by number, with the entries before and after.
+struct ListChange { number: u64 }
+struct ListRows { rows: []const ListRow }
+
+/// The value of one of its entries.
+struct ListedValue { id: u64 }

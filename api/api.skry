@@ -1,0 +1,127 @@
+namespace Wraith;
+
+/// What Wraith offers a plugin. Text and lists returned directly last until the same task calls Wraith again.
+trait Api {
+    /// The `api_level` Wraith was built with. Always first.
+    fn apiLevel() u32;
+
+    /// Its library's name, lowercase.
+    fn id() string;
+
+    /// Info about Wraith and the game.
+    fn about() About;
+
+    /// The player's theme. It can change at any time.
+    fn theme() Theme;
+
+    fn log() Log;
+
+    /// The plugins in this game.
+    fn plugins() Plugins;
+
+    /// Runs plugins written in `language` with `runner`. Call it before `start` ends, for each language in `runs`.
+    fn runScripts(language: string, runner: ScriptRunner) void;
+
+    /// The scripts in this game, to run code in.
+    fn scripts() Scripts;
+
+    /// Loads .NET plugins with `loader`, as `runScripts` does scripts, if it `runs` `dotnet`.
+    fn loadDotnet(loader: DotnetLoader) void;
+
+    /// The plugin's tasks, on Wraith's threads.
+    fn tasks() Tasks;
+
+    /// The heap of the current scope, or the plugin's main one. Lasts until the plugin unloads.
+    fn heap() Heap;
+    fn lists() Collections.Lists;
+
+    /// The scope called `name`, always the same one. Lasts until the plugin unloads.
+    fn scope(name: string) Scope;
+
+    /// What everyone in this game uses.
+    fn usage() Usage;
+
+    fn memory() Memory;
+    fn code() Code;
+    fn hooks() Hooks;
+    fn addresses() Addresses;
+    fn claims() Claims;
+    fn watches() Watches;
+    fn debugger() Debugger;
+    fn searches() Searches;
+
+    /// The player's files for this game, including their address list.
+    fn project() Project;
+    fn addressList() AddressList;
+
+    /// Cheats and changes the player can turn on and off.
+    fn tweaks() Tweaks;
+
+    /// The game's entities, and changes to them.
+    fn scene() Scene;
+
+    /// Real time and game time.
+    fn time() Time;
+
+    /// What the player can undo.
+    fn history() History;
+
+    /// The families of games plugins and the project are for, and which game of each this is.
+    fn targets() Targets;
+
+    /// The game's C# runtimes.
+    fn managed() ManagedRuntimes;
+
+    /// Every type in plugins, Wraith and the game.
+    fn types() Types;
+
+    /// Reads and edits Skry text.
+    fn syntax() Syntax;
+
+    /// Runs work at points in the game's loop.
+    fn phases() Phases;
+    fn graphics() Graphics;
+    fn images() Images;
+    fn shaders() Shaders;
+    fn input() Input;
+
+    /// Every plugin's settings. A plugin's own are its `Saved` structs.
+    fn settings() Settings;
+
+    /// Windows outside the game's, including tools.
+    fn windows() Windows;
+    fn tools() Tools;
+
+    /// The overlay over the game.
+    fn bar() Bar;
+    fn toasts() Toasts;
+    fn panels() Panels;
+
+    /// How a `T` is shown everywhere. `T` must be a named type in this plugin's Skry.
+    fn drawers<T>() Drawers<T>;
+
+    /// The details called `name`, like `studio`. Lasts until the plugin unloads.
+    fn details(name: string) Details;
+
+    /// Text to type in, for its panels.
+    fn editors() Editors;
+    fn overlay() Overlay;
+
+    /// Sounds over the game, and the game muted.
+    fn audio() Audio;
+
+    fn files() Files;
+
+    /// The files the game uses.
+    fn gameFiles() GameFiles;
+
+    /// The assets the game asks for.
+    fn assets() Assets;
+    fn clipboard() Clipboard;
+
+    /// Opens an `https` link in the player's browser. Can take a while.
+    fn openLink(link: string) void;
+
+    /// Wraith's `SkryRt.Runtime`, for promises, owners, blobs and handles.
+    fn runtime() SkryRt.Runtime;
+}

@@ -1,0 +1,21 @@
+namespace Wraith;
+
+error ClipboardError {
+    /// Another program is using it.
+    Busy,
+    Failed,
+}
+
+/// Any thread.
+trait Clipboard {
+    /// Null if there's no text.
+    fn text() ClipboardError!?string;
+
+    fn setText(text: string) ClipboardError!void;
+
+    /// Null if there isn't one.
+    async fn image() ClipboardError!?Image;
+
+    /// One of `pixels`, as `Images.make` has them, tone mapped.
+    async fn setImage(info: ImageInfo, pixels: []const u8) ClipboardError!void;
+}

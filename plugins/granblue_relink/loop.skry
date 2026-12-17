@@ -1,0 +1,6 @@
+namespace GranblueRelink;
+use Wraith;
+
+/// The game's update, on its window's thread. Cloth and the last part of poses come after it, before the present.
+[At(Sig("E8 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 80 B8 EA 00 00 00 00", Rip))]
+fn update(loop: *u8) void;

@@ -1,0 +1,195 @@
+namespace Wraith;
+
+/// A window's position and look.
+struct WindowShape {
+    /// Its client area, on the screen.
+    rect: Math.Rect,
+
+    /// With a title bar and border.
+    decorated: bool = true,
+
+    /// Draws its own title bar and border. `setGrips` says where to drag it. Only for `decorated` windows.
+    drawnFrame: bool = false,
+    taskbar: bool = true,
+    topmost: bool = false,
+
+    /// The `HWND` of our window it stays above and minimizes with, or 0.
+    owner: usize = 0,
+
+    /// Clicking it doesn't make it active.
+    noActivate: bool = false,
+
+    /// The mouse goes through it.
+    clickThrough: bool = false,
+
+    /// See-through where nothing is drawn. Needs a DirectComposition swap chain. Can't be changed later.
+    clear: bool = false,
+}
+
+/// What the player or Windows did to a window since it was last asked.
+bitfield WindowChanges: u8 {
+    moved: bool,
+    resized: bool,
+
+    /// Its close button or Alt+F4. It stays open until it's dropped.
+    close: bool,
+}
+
+struct Monitor {
+    /// On the screen.
+    area: Math.Rect,
+
+    /// `area` less the taskbar and other docked bars.
+    work: Math.Rect,
+
+    /// Windows' scale for it, 1 at 96 DPI.
+    dpiScale: f32,
+    primary: bool,
+
+    /// HDR is on, so Windows blends clear windows in linear light.
+    hdr: bool,
+
+    /// Its `HMONITOR`.
+    handle: usize,
+}
+
+enum CursorShape {
+    arrow,
+    text,
+    resizeAll,
+    resizeNs,
+    resizeEw,
+    resizeNesw,
+    resizeNwse,
+    hand,
+    wait,
+    progress,
+    notAllowed,
+
+    /// Hidden, like when it's drawn by the window itself.
+    none,
+}
+
+/// Buttons by function, so `left` is always the main one, even if they're swapped.
+bitfield MouseButtons: u8 { left: bool, right: bool, middle: bool, x1: bool, x2: bool }
+
+/// The real cursor position and held buttons, whatever the game sees.
+struct MouseState {
+    /// On the screen.
+    at: Math.Point,
+
+    /// Whether the game is showing the cursor.
+    visible: bool,
+    buttons: MouseButtons,
+}
+
+/// A visible window of a tool or plugin.
+struct ShownWindow {
+    /// Its `HWND`.
+    handle: usize,
+
+    /// Its plugin's id.
+    plugin: string,
+    title: string,
+    focused: bool,
+    minimized: bool,
+}
+
+/// The same as a window's own buttons, and the taskbar.
+enum WindowAction {
+    /// Brings it to the front and activates it. Restores it first if it's minimized.
+    focus,
+    minimize,
+
+    /// The same as its close button, so its owner decides. A tool is hidden.
+    close,
+}
+
+/// A window outside the game's, drawn by its maker. The game still thinks it's active while this is. Any thread.
+trait Window: Skry.Owned {
+    /// Its `HWND`.
+    fn handle() usize;
+
+    /// Its client area now, on the screen.
+    fn rect() Math.Rect;
+
+    /// Moves, sizes or restyles it soon after.
+    fn setShape(shape: WindowShape) void;
+    fn setTitle(title: string) void;
+
+    /// From 0, clear, to 1.
+    fn setAlpha(alpha: f32) void;
+
+    /// Shows it. Only focused if `activate`.
+    fn show(activate: bool) void;
+    fn hide() void;
+
+    /// Brings it to the front and makes it active, as far as Windows allows.
+    fn focus() void;
+    fn isFocused() bool;
+    fn isMinimized() bool;
+
+    /// Maximizes it or restores it.
+    fn setMaximized(on: bool) void;
+    fn isMaximized() bool;
+
+    /// Where in its client area a `drawnFrame` one is moved by, and maximized by a double click.
+    fn setGrips(grips: []const Math.Rect) void;
+
+    /// Windows' scale for it, 1 at 96 DPI.
+    fn dpiScale() f32;
+
+    /// Changes since the last call.
+    fn changes() WindowChanges;
+
+    /// Sets its cursor.
+    fn setCursor(shape: CursorShape) void;
+
+    /// Where the text caret is in its client area, for the IME's windows.
+    fn placeCaret(at: Math.Point, lineHeight: i32) void;
+
+    /// Sets what a text box in it is doing. While typing, only `whileTyping` and `undoes` bindings work.
+    fn setTyping(box: TextBox) void;
+}
+
+/// The mouse, hidden and held in place for endless drags. Dropping it shows it again. Any thread.
+trait HeldMouse: Skry.Owned {
+    /// How far it moved since the last call, in pixels.
+    fn moved() Math.Point;
+}
+
+/// Windows outside the game, on Wraith's own thread, so they keep working if the game hangs. Any thread.
+trait Windows {
+    /// Starts hidden. Null if it fails or the plugin is unloading.
+    fn create(shape: WindowShape) ?Window;
+
+    /// Every monitor, the primary first.
+    fn monitors() []Monitor;
+
+    /// Every visible window with a title, from every plugin, oldest first.
+    fn shown() []const ShownWindow;
+
+    /// Does `action` to one of `shown`, by its `HWND`. False if it's gone.
+    fn act(window: usize, action: WindowAction) bool;
+
+    /// The `HWND` under the cursor, if it's the game's or ours, or 0.
+    fn underCursor() usize;
+
+    /// The `HWND` with the focus, if it's the game's or ours, or 0. This is the real focus, whatever the game sees.
+    fn focused() usize;
+
+    /// The `HWND` of the game's window, or 0 until known.
+    fn game() usize;
+
+    /// For following a drag when no window gets its messages.
+    fn mouse() MouseState;
+
+    /// Holds the mouse for a drag in a Wraith window. Null if something else has it. Use `InputMode.holdMouse` over the game.
+    fn holdMouse() ?HeldMouse;
+
+    /// The client area of any window, like the game's, by `HWND`.
+    fn clientRect(window: usize) Math.Rect;
+
+    /// Whether apps are light in Windows' settings.
+    fn lightApps() bool;
+}

@@ -1,0 +1,19 @@
+namespace Wraith.Collections;
+
+/// A growable list. Any thread, but only one at a time while changing it.
+trait List<T>: Skry.Owned {
+    /// The items, to read and write in place. Valid until the list grows or is dropped.
+    fn items() []T;
+
+    /// Sets the length. New items aren't initialized. False if out of memory or read only.
+    fn resize(length: usize) bool;
+
+    /// False if out of memory or read only.
+    fn append(value: T) bool;
+}
+
+/// Makes a `List`. Any thread.
+trait Lists {
+    /// An empty list of plain data. Null if out of memory, or if `T` isn't supported, which gets logged.
+    fn make<T: struct>() ?List<T>;
+}

@@ -1,9 +1,0 @@
-// What the fixture plugin provides, so tests can call into it from another binary
-trait FixtureCounter {
-    u32 next();
-}
-
-// Offered to plugins that depend on the fixture
-[Service] trait FixtureService {
-    u32 next();
-}

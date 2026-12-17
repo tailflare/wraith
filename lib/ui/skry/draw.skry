@@ -1,0 +1,179 @@
+namespace Wraith.Ui;
+
+/// A corner of a triangle.
+struct DrawVertex {
+    at: Math.Vec2,
+
+    /// `0xRRGGBBAA`.
+    color: u32,
+}
+
+/// A gradient's colour, `at` from 0 to 1 along it.
+struct ColorStop { at: f32, color: u32 }
+
+/// The player's own fonts, with Wraith's icons in each.
+enum Font { text, code, heading, title }
+
+enum TextAlign { left, center, right }
+
+/// What happens to text longer than its room.
+enum TextFit {
+    /// It carries on past it.
+    spill,
+
+    /// It's cut short, with an ellipsis.
+    cut,
+
+    /// Wrap to the next line.
+    wrap,
+}
+
+struct TextStyle {
+    font: Font = text,
+    size: f32 = 14,
+    color: u32 = 0xFFFFFFFF,
+
+    /// Added between letters.
+    spacing: f32 = 0,
+
+    /// How far its light reaches, 0 for none.
+    glow: f32 = 0,
+    glowColor: u32 = 0xFFFFFFFF,
+
+    /// The space for the text, used by `align` and `fit`. 0 means as wide as its longest line.
+    room: f32 = 0,
+    align: TextAlign = left,
+    fit: TextFit = spill,
+}
+
+/// The mouse dragging a part of the drawing.
+struct Grab {
+    hovered: bool,
+
+    /// It was pressed and not released yet, wherever the mouse is now.
+    held: bool,
+    pressed: bool,
+    released: bool,
+
+    /// Where it was pressed, and where the mouse is.
+    from: Math.Vec2,
+    at: Math.Vec2,
+}
+
+/// The mouse selecting in part of the drawing, like rows of text.
+struct Area {
+    /// Relative to the top left of the canvas.
+    at: Math.Vec2,
+    over: bool,
+
+    /// The left button went down on it just now, for the second time in a row if it's `doubled`.
+    pressed: bool,
+    doubled: bool,
+
+    /// The left button's been down since, wherever the mouse is now.
+    held: bool,
+
+    /// The right button went down on it just now.
+    right: bool,
+    shift: bool,
+    ctrl: bool,
+
+    /// How far to scroll this frame, while the mouse is held near or past its top or bottom.
+    edge: f32,
+
+    /// How many notches the wheel's turned over it, down positive.
+    wheel: f32,
+}
+
+/// An image to draw, until it's dropped. Anything already drawn with it stays until it's off the screen.
+trait Picture: Skry.Owned {
+    /// In pixels.
+    fn size() Math.Vec2;
+}
+
+/// Draws this frame, on top of what's there. Positions are from the top left, in pixels at 100% display scale. Colours are `0xRRGGBBAA`. Only valid until the draw function returns.
+trait Draw {
+    /// Half of its thickness either side.
+    fn line(from: Math.Vec2, to: Math.Vec2, color: u32, thickness: f32) void;
+
+    /// One from each even point to the next, in one call.
+    fn lines(points: []const Math.Vec2, color: u32, thickness: f32) void;
+
+    /// Through every point, and back to the first if `closed`.
+    fn path(points: []const Math.Vec2, color: u32, thickness: f32, closed: bool) void;
+
+    /// Filled, or only its line, inside its edge, if `thickness` isn't 0.
+    fn rect(at: Math.Vec2, size: Math.Vec2, color: u32, rounding: f32, thickness: f32) void;
+
+    /// A filled background that replaces what's under it, like for titles. As see-through as the window.
+    fn ground(at: Math.Vec2, size: Math.Vec2, color: u32) void;
+
+    /// As `rect`, around `at`.
+    fn circle(at: Math.Vec2, radius: f32, color: u32, thickness: f32) void;
+
+    /// Filled. Its corners in order, either way round, its edges not crossing.
+    fn shape(points: []const Math.Vec2, color: u32) void;
+
+    /// Fills a convex shape with a gradient from `from` to `to`. `stops` are in order, and the end colours continue past them.
+    fn shade(points: []const Math.Vec2, from: Math.Vec2, to: Math.Vec2, stops: []const ColorStop) void;
+
+    /// Light around a convex shape, fading out over `radius`.
+    fn glow(points: []const Math.Vec2, color: u32, radius: f32) void;
+
+    /// Triangles, three of `indices` each, for anything else.
+    fn mesh(vertices: []const DrawVertex, indices: []const u32) void;
+
+    /// Draws a picture that fills the area, cropped to keep its shape. White leaves its colours alone, others tint it. `sharp` keeps hard pixels, for pixel art.
+    fn picture(picture: Picture, at: Math.Vec2, size: Math.Vec2, color: u32, sharp: bool) void;
+
+    /// Like `picture`, but clipped to a convex shape.
+    fn pictureIn(points: []const Math.Vec2, picture: Picture, at: Math.Vec2, size: Math.Vec2, color: u32, sharp: bool) void;
+
+    /// From its top left. Returns its size.
+    fn text(at: Math.Vec2, text: string, style: TextStyle) Math.Vec2;
+
+    /// One of Wraith's icons by name, like `camera`, centered on `at`. Draws nothing if the name doesn't exist.
+    fn icon(name: string, at: Math.Vec2, size: f32, color: u32) void;
+
+    /// The size it would take, without drawing it.
+    fn measure(text: string, style: TextStyle) Math.Vec2;
+
+    /// Part of this, from its own top left, which nothing it draws leaves.
+    fn within(at: Math.Vec2, size: Math.Vec2) Draw;
+
+    /// The same place, where each `id` given is another than it is here, or in one with another `id`.
+    fn apart(id: u64) Draw;
+
+    /// The player's current theme colors.
+    fn colors() Colors;
+
+    /// The mouse is over this, or over the place around it if that's clickable.
+    fn hovered() bool;
+
+    /// Makes a circle take the mouse. `id` must be unique here and stay the same each frame. Where some overlap, the nearest wins.
+    fn grab(id: u64, at: Math.Vec2, radius: f32) Grab;
+
+    /// As `grab`, for a rectangle. Round ones and lines over it come first, then the last rectangle.
+    fn grabIn(id: u64, at: Math.Vec2, size: Math.Vec2) Grab;
+
+    /// As `grab`, for within `radius` of a line through `points`, like a gizmo's ring.
+    fn grabAlong(id: u64, points: []const Math.Vec2, radius: f32) Grab;
+
+    /// Makes a rectangle where dragging selects, like rows or text. Anything drawn later on top gets the mouse first. `id` is as in `grab`.
+    fn area(id: u64, at: Math.Vec2, size: Math.Vec2) Area;
+
+    /// A scroll bar for something you scroll yourself: `page` of `all` is visible, from `first`. Returns where it's dragged to, or null. `id` is as in `grab`.
+    fn scrollbar(id: u64, at: Math.Vec2, size: Math.Vec2, first: f64, page: f64, all: f64) ?f64;
+
+    /// The panel this is in has the keyboard, and nothing's typed in elsewhere.
+    fn focused() bool;
+
+    /// True if any of `keys` is pressed while `focused`, with no modifiers. Repeats while held. The keys don't do anything else.
+    fn pressed(keys: []const Chord) bool;
+
+    /// The text typed this frame while it's `focused`. Valid until it's drawn.
+    fn typed() string;
+
+    /// Animates to `to` over `seconds` and returns the current value. Starts at `to`, and resets if skipped for a frame.
+    fn ease(id: u64, to: f32, seconds: f32) f32;
+}

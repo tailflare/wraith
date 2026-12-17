@@ -1,0 +1,26 @@
+namespace Wraith.Shell;
+
+/// Saves the game's frame as a PNG. The launcher's desktop screenshots use the settings for every game.
+[Saved] struct Screenshots {
+    [Label("Take a screenshot"), Key("F10")]
+    take: []const Ui.Chord,
+
+    /// Also used by the launcher's screenshots. A full path, or a folder in Pictures. Empty means Pictures\Wraith.
+    [Label("Screenshot folder"), Folder]
+    folder: string = "",
+
+    [Label("Copy to the clipboard")]
+    copies: bool = true,
+
+    /// Beside the PNG, with all the range the game has.
+    [Label("Also save an EXR in HDR games")]
+    exr: bool = true,
+
+    /// The bars, windows and toasts over the game, and what plugins draw.
+    [Label("Hide the overlay")]
+    hideOverlay: bool = true,
+
+    /// The game's own UI, for as long as it takes, where a plugin can.
+    [Label("Hide the HUD")]
+    hideHud: bool = false,
+}

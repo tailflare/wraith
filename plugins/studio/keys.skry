@@ -1,0 +1,14 @@
+namespace Wraith.Studio;
+
+/// In Studio's picture of the game, but while the camera flies.
+[Saved, Label("Picture keys")] struct PictureKeys {
+    [Label("Move"), Key("W")] move: []const Ui.Chord,
+    [Label("Turn"), Key("E")] rotate: []const Ui.Chord,
+    [Label("Scale"), Key("R")] scale: []const Ui.Chord,
+
+    /// Aligned to the world, the selection, or its parent.
+    [Label("Next gizmo alignment"), Key("X")] align: []const Ui.Chord,
+
+    /// The camera orbits where it is now.
+    [Label("Orbit selection"), Key("F")] orbit: []const Ui.Chord,
+}

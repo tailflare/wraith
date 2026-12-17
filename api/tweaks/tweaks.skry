@@ -1,0 +1,185 @@
+namespace Wraith;
+
+// Tweaks turn changes to the game on and off. In a project file, a tweak is a namespace with code, values and patches.
+//
+//     use Wraith;
+//     [Group("Combat")] namespace Combat {
+//         [Tweak("Max bravery"), Key("F5")] namespace MaxBravery {
+//             [Label("At least"), Range(1, 999)] static least: i32 = 100;
+//             [Inject("example.exe+0x1234")] code asm {
+//                 mov eax, [least]
+//             }
+//         }
+//         [Action("Heal")] fn go() void lua { print("healed") }
+//     }
+//
+// Plugins can also make one in code, with a struct of its values.
+//
+//     [Tweak("More experience"), Key("F6")] struct MoreExp { [Range(1, 100)] times: f32 = 2 }
+//
+//     api.tweaks().of<MoreExp>().attach(heard);
+
+/// Something the player turns on and off. The title defaults to its name. On a struct, the plugin handles it with `Tweaks.of`.
+[On(namespace, struct)]
+attribute Tweak { title: ?string }
+
+/// Contains tweaks, actions and groups. Its own code runs while anything in it is on. Groups with the same name show as one.
+[On(namespace)]
+attribute Group { title: ?string }
+
+/// Runs when the player presses it. Takes no arguments. On a struct, the plugin handles it with `Tweaks.action`.
+[On(fn, struct)]
+attribute Action { title: ?string }
+
+/// What a group's switch does to the tweaks in it.
+enum ChildrenFollow {
+    /// They go on and off with it.
+    both,
+
+    /// They go on with it, and stay on.
+    on,
+
+    /// They go off with it, and stay off.
+    off,
+    none,
+}
+
+/// Without it, `both`.
+[On(namespace)]
+attribute Children { follow: ChildrenFollow }
+
+/// Replaces the code at `at` with this asm or these bytes, like `Code.patch`. Asm can use data and places by name.
+[On(code)]
+attribute Patch { at: expr, size: ?u32, expect: ?string }
+
+/// Runs this asm before the instruction `at`, as `Code.inject` does.
+[On(code)]
+attribute Inject { at: expr }
+
+/// A tweak done by the plugin's code. `T` has the values the player can change. Shown while something is attached.
+trait TweakSwitch<T> {
+    /// Calls `heard` in a task when it turns on or off, or a value changes while on. An error when on turns it off.
+    fn attach(heard: fn(on: bool, values: T) TweakError!void) ?Skry.Owned;
+
+    /// Sets the options for a whole number field with `Choices`.
+    fn setChoices(field: string, choices: []const string) void;
+}
+
+/// An action done by the plugin's code, like `TweakSwitch` for a tweak.
+trait TweakAction<T> {
+    /// Calls `run` in a task when the player presses it, until the result is dropped. The newest wins.
+    fn attach(run: fn(values: T) TweakError!void) ?Skry.Owned;
+    fn setChoices(field: string, choices: []const string) void;
+}
+
+enum TweakKind { tweak, group, action }
+
+enum TweakState {
+    off,
+
+    /// On, but still being applied.
+    starting,
+    running,
+
+    /// Off, but still being removed.
+    stopping,
+
+    /// Off, as it couldn't be applied.
+    failed,
+}
+
+/// Where one is written.
+struct TweakPlace {
+    /// In its plugin.
+    file: string,
+    line: u32,
+}
+
+/// A tweak, group or action. Its children come after it.
+struct TweakInfo {
+    /// Its file and name, like `combat.wrs/Combat/MaxBravery`, with the plugin's id and a colon first. Groups have no file, like `/Combat`.
+    id: string,
+
+    /// The parent group's id, or empty.
+    parent: string,
+    kind: TweakKind,
+    title: string,
+    help: string,
+
+    /// Its plugin's id, or empty for the project.
+    plugin: string,
+    pluginTitle: string,
+
+    /// Where it's declared. A group can be in several files.
+    places: []const TweakPlace,
+    key: ?Ui.Chord,
+
+    /// The player hasn't changed its shortcut.
+    isDefaultKey: bool,
+
+    /// Its box.
+    on: bool,
+
+    /// Off, but with active tweaks in it.
+    isPartOn: bool,
+    state: TweakState,
+
+    /// Why it `failed`, or an action last did.
+    problem: string,
+
+    /// Its values, from the game while it's active.
+    values: []const SettingInfo,
+}
+
+error TweakError {
+    /// The explanation says what wasn't found.
+    NotFound,
+
+    /// A value that isn't of its kind, or a key there can't be.
+    Invalid,
+    Failed,
+}
+
+/// The game's tweaks, from the project and running plugins. The player's changes are saved per game. Any thread.
+trait Tweaks {
+    /// A `Tweak` struct this plugin handles in code. Problems are logged once.
+    fn of<T: struct>() TweakSwitch<T>;
+
+    /// The same for an `Action` struct.
+    fn action<T: struct>() TweakAction<T>;
+
+    /// Every tweak, each after its group. The project's first, then plugins' by title.
+    fn list() []const TweakInfo;
+
+    /// Same as clicking its switch. See `list`.
+    fn setOn(id: string, on: bool) TweakError!void;
+    fn isOn(id: string) bool;
+
+    /// Runs the action.
+    fn run(id: string) TweakError!void;
+
+    /// Turns over its box, or runs it, as its key does.
+    fn press(id: string) TweakError!void;
+
+    /// Turns everything off.
+    fn allOff() void;
+
+    /// Sets the value `name`, right away if it's active.
+    fn set(id: string, name: string, value: SettingValue) TweakError!void;
+
+    /// Resets it to the value in its file, or all of its data if `name` is empty.
+    fn reset(id: string, name: string) TweakError!void;
+
+    /// Null for none.
+    fn setKey(id: string, key: ?Ui.Chord) TweakError!void;
+    fn resetKey(id: string) TweakError!void;
+
+    /// Moves it before `before`, in the same group or plugin, or last if empty.
+    fn move(id: string, before: string) TweakError!void;
+
+    /// Like `TweakSwitch.attach`, for the tweak with this id. Works before the tweak exists.
+    fn attach(id: string, heard: fn(on: bool, values: []const SettingInfo) TweakError!void) ?Skry.Owned;
+
+    /// Goes up when `list` changes, except for live values.
+    fn changes() u32;
+}

@@ -1,0 +1,184 @@
+namespace Wraith;
+
+/// A C# method, like `Managed("Game.Player:Heal")`. Instance methods take the object first. Return a `ManagedError` union to handle failures.
+///
+///     [Managed("Game.Player:Heal")] fn heal(player: *Player, amount: f32) void;
+///
+/// Hooks go on the method's code, so they miss calls that .NET inlined.
+[Locates, On(fn)]
+attribute Managed { method: string }
+
+/// The explanation has the details, like what the method threw.
+error ManagedError {
+    /// There's no runtime, or it stopped.
+    NotRunning,
+
+    /// No image, class or member with that name, or no overload for those arguments.
+    NotFound,
+
+    /// Not an object, or the wrong type.
+    Unreadable,
+
+    /// What this runtime can't do.
+    Unsupported,
+
+    /// The method did.
+    Threw,
+    Failed,
+}
+
+enum ManagedKind { mono, il2cpp, coreclr }
+
+struct ManagedInfo {
+    kind: ManagedKind,
+
+    /// Like `Unity Mono`.
+    label: string,
+
+    /// It's the game's, not started by a plugin.
+    game: bool,
+}
+
+/// What a class is.
+enum ManagedShape { object, value, enumeration }
+
+struct ManagedClass {
+    /// Like `Game.Player`, or `Game.Player.Stats` for a nested class.
+    name: string,
+
+    /// Like `Assembly-CSharp.dll`.
+    image: string,
+
+    /// Its base class's name, or empty.
+    parent: string,
+    shape: ManagedShape,
+
+    /// Size in bytes, with the object header. 0 in a list.
+    size: u32,
+}
+
+struct ManagedField {
+    name: string,
+
+    /// Like `System.Int32`, or `System.Collections.Generic.List<Game.Item>`.
+    type: string,
+
+    /// Offset from the start of the object, header included. Null for a static.
+    offset: ?u32,
+
+    /// For whole number `const`s and enum members.
+    value: ?i64,
+}
+
+struct ManagedParam {
+    name: string,
+    type: string,
+}
+
+struct ManagedMethod {
+    name: string,
+    params: []ManagedParam,
+
+    /// Its return type.
+    type: string,
+    isStatic: bool,
+}
+
+enum ManagedValueKind { none, flag, integer, number, text, object, list, fields }
+
+/// A named field.
+struct ManagedPart {
+    name: string,
+    value: ManagedValue,
+}
+
+/// A value passed to or from a method or field. Values are boxed where an object is needed.
+union ManagedValue: ManagedValueKind {
+    none,
+    flag: bool,
+
+    /// A whole number, an enum, or an object by its address.
+    integer: i64,
+    number: f64,
+
+    /// Text, a character, or an enum member's name.
+    text: string,
+
+    /// An object's address. For a struct it's the address of its bytes, or of its box if a method returned it.
+    object: usize,
+
+    /// A new array's items. Only for passing in.
+    list: []const ManagedValue,
+
+    /// A struct's fields, or a new object's. Missing ones are zero. Only for input.
+    fields: []const ManagedPart,
+}
+
+/// Keeps an object from being collected or moved until this is dropped.
+trait ManagedHold: Skry.Owned {
+    /// 0 once its runtime is gone.
+    fn address() usize;
+}
+
+/// A C# runtime in the game. Any thread, but engines like Unity want `Tasks.toWindow`. Members are like `Game.Player:Heal`, or `Game.Player:Heal(System.Int32)` for one overload.
+trait ManagedRuntime {
+    fn info() ManagedInfo;
+
+    /// Loaded images, like `Assembly-CSharp.dll`.
+    fn images() ManagedError![]const string;
+
+    /// Every class in `image`, including nested ones.
+    fn classes(image: string) ManagedError![]const ManagedClass;
+
+    fn find(class: string) ManagedError!ManagedClass;
+
+    /// Its own, not its bases'.
+    fn fields(class: string) ManagedError![]const ManagedField;
+
+    /// Its own, not its bases'.
+    fn methods(class: string) ManagedError![]const ManagedMethod;
+
+    /// The address of a method or static. Can run the class's static constructor. `Class::name` is an `extern` method's native code.
+    fn address(member: string) ManagedError!usize;
+
+    /// The address to hook `method` at. CoreCLR calls go through a C function first, since its own code can move.
+    fn entry(method: string) ManagedError!usize;
+
+    /// Calls `method`, with the object first for instance methods. Picks the best overload. `.ctor` makes a new object.
+    fn invoke(method: string, args: []const ManagedValue) ManagedError!ManagedValue;
+
+    /// Keeps `object` where it is, for code of yours that has its address between calls.
+    fn hold(object: usize) ManagedError!ManagedHold;
+
+    /// The name of its class.
+    fn classOf(object: usize) ManagedError!string;
+
+    /// The text of a C# string.
+    fn textOf(object: usize) ManagedError!string;
+
+    /// Its field, or one of its bases'.
+    fn get(object: usize, field: string) ManagedError!ManagedValue;
+    fn set(object: usize, field: string, value: ManagedValue) ManagedError!void;
+
+    /// The value of a static or const, like `Game.Player:count`. Can run its class's static constructor.
+    fn getStatic(member: string) ManagedError!ManagedValue;
+    fn setStatic(member: string, value: ManagedValue) ManagedError!void;
+}
+
+/// A runtime offered by a plugin. Dropping it waits for running calls.
+trait ManagedOffer: Skry.Owned {
+    /// Something new loaded, like an assembly. Looks up missing names again.
+    fn changed() void;
+}
+
+/// The C# runtimes in the game.
+trait ManagedRuntimes {
+    /// Every runtime, the game's first. Valid until the plugin unloads.
+    fn all() []const ManagedRuntime;
+
+    /// Goes up when one is added, removed or loads more.
+    fn changes() u32;
+
+    /// Offers `runtime` to everyone. Its answers only have to last until its next call on the same thread.
+    fn offer(runtime: ManagedRuntime) ?ManagedOffer;
+}

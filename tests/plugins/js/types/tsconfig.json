@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "preserve",
+    "moduleDetection": "force",
+    "strict": true,
+    "noEmit": true,
+    "lib": ["es2022"],
+    "types": []
+  },
+  "include": ["."]
+}

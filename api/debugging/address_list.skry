@@ -1,0 +1,101 @@
+namespace Wraith;
+
+/// The explanation has the details.
+error ListError {
+    NotFound,
+
+    /// It isn't like `a.b_c`, or another entry has it.
+    InvalidName,
+
+    /// The value doesn't fit its type, or the type doesn't exist.
+    InvalidValue,
+
+    /// Moved a group into itself, or something into an entry that isn't a group.
+    InvalidPlace,
+
+    /// It isn't anywhere now, or it can't be read or written there.
+    Unreadable,
+    Failed,
+}
+
+/// An entry in the player's address list.
+struct ListEntry {
+    /// Doesn't change while it's in the project. Set when it's added.
+    id: u64 = 0,
+    group: bool = false,
+    label: string = "",
+
+    /// Its name after its groups' names, like `health` in `player.health`. Empty for none.
+    name: string = "",
+
+    /// Location text, like `[game.exe+0x10]+8`. Empty for a group.
+    location: string = "",
+    kind: ValueKind = i32,
+
+    /// How many bytes text and bytes have, or 0 for 32. Numbers have their own.
+    length: u32 = 0,
+
+    /// Whole numbers are shown as `0x1F`, and typed so.
+    hex: bool = false,
+
+    /// Whether a group is open.
+    expanded: bool = true,
+}
+
+/// An entry where it is in the list.
+struct ListRow {
+    entry: ListEntry,
+
+    /// The parent group, or 0.
+    parent: u64,
+
+    /// How many groups it's inside.
+    depth: u32,
+
+    /// Its name in `Addresses`, or for a group the prefix for names inside it. Empty for none.
+    fullName: string,
+}
+
+/// What an entry has now.
+struct ListValue {
+    address: ?usize,
+
+    /// As its kind is typed.
+    text: string,
+
+    /// Why it has no address, or empty.
+    problem: string,
+}
+
+/// The player's saved addresses, in groups. Stored as `addresses.wraith` in the project.
+trait AddressList {
+    /// Every row, with each group followed by its contents.
+    fn rows() []const ListRow;
+
+    /// The current value of `id`.
+    fn read(id: u64) ListValue;
+
+    /// Sets its value. Text shorter than the space gets a 0 at the end.
+    fn setValue(id: u64, value: string) ListError!void;
+
+    /// Adds entries to the group `parent` after `after`. 0 means the top, or last. Returns their ids.
+    fn add(entries: []const ListEntry, parent: u64, after: u64) ListError![]const u64;
+
+    /// Adds another list in a group called `label`. Returns names that were already taken, whose new entries lose them.
+    fn merge(text: string, label: string) ListError![]const string;
+
+    /// Has the entry with its id become `entry`, where it is. A group stays one.
+    fn update(entry: ListEntry) ListError!void;
+
+    /// Removes entries and their contents.
+    fn remove(ids: []const u64) void;
+
+    /// Moves entries to the group `parent` before `before`. 0 means the top, or last. Their contents move too.
+    fn move(ids: []const u64, parent: u64, before: u64) ListError!void;
+
+    /// Replaces everything with `rows`, including ids. Depth says which group a row is in.
+    fn replace(rows: []const ListRow) ListError!void;
+
+    /// Goes up when `rows` may have changed.
+    fn changes() u32;
+}

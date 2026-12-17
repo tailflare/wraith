@@ -1,0 +1,175 @@
+//! Hooks on one method at several addresses, like a COM method, sharing a callback. State is static, one set per callback.
+
+const std = @import("std");
+const os = @import("lib_os");
+const Hook = @import("Hook.zig");
+
+/// Addresses one callback can be on.
+pub const max = 16;
+
+/// How often to try hooking one, as something else may be writing there.
+const tries = 3;
+
+/// `callback` is `fn (ctx: *C, original: *const F, args of F...)`, and gets `F`'s calls.
+pub fn Method(comptime callback: anytype) type {
+    const info = @typeInfo(@TypeOf(callback)).@"fn";
+    const Context = info.param_types[0].?;
+    const Original = info.param_types[1].?;
+    const of = @typeInfo(@typeInfo(Original).pointer.child).@"fn";
+    const P = of.param_types;
+    const R = of.return_type.?;
+    const cc = of.attrs.@"callconv";
+
+    return struct {
+        pub const Fn = Original;
+
+        var ctx: Context = undefined;
+        var hooks: [max]*Hook = undefined;
+        var addresses: [max]usize = undefined;
+        var originals: [max]usize = undefined;
+        var len: usize = 0;
+
+        /// Hooks `address`, passing `context` to its calls. Does nothing if already hooked or full. One thread at a time.
+        pub fn add(context: Context, address: usize, options: Hook.Options) !bool {
+            if (covers(address) or len == max) return false;
+            std.debug.assert(len == 0 or ctx == context);
+            ctx = context;
+            var o = options;
+            o.original = &originals[len];
+            var tried: u8 = 1;
+            const detour = @intFromPtr(detours[len]);
+            hooks[len] = while (true) : (tried += 1) {
+                break Hook.createFn(address, detour, o) catch |err| {
+                    if (err != error.TargetModified or tried == tries) return err;
+                    os.thread.sleepMs(5);
+                    continue;
+                };
+            };
+            addresses[len] = address;
+            len += 1;
+            return true;
+        }
+
+        pub fn covers(address: usize) bool {
+            return std.mem.indexOfScalar(usize, addresses[0..len], address) != null;
+        }
+
+        /// Where it's hooked.
+        pub fn hooked() []const usize {
+            return addresses[0..len];
+        }
+
+        pub fn count() usize {
+            return len;
+        }
+
+        /// Takes them out, waiting for their calls. False if one never finished, so `ctx` has to stay.
+        pub fn remove() bool {
+            var clear = true;
+            for (hooks[0..len]) |h| {
+                if (!h.destroy()) clear = false;
+            }
+            len = 0;
+            return clear;
+        }
+
+        const detours = blk: {
+            var all: [max]Original = undefined;
+            for (&all, 0..) |*d, i| d.* = detourOf(i);
+            break :blk all;
+        };
+
+        fn detourOf(comptime i: usize) Original {
+            return switch (P.len) {
+                0 => &struct {
+                    fn f() callconv(cc) R {
+                        return callback(ctx, next(i));
+                    }
+                }.f,
+                1 => &struct {
+                    fn f(a: P[0].?) callconv(cc) R {
+                        return callback(ctx, next(i), a);
+                    }
+                }.f,
+                2 => &struct {
+                    fn f(a: P[0].?, b: P[1].?) callconv(cc) R {
+                        return callback(ctx, next(i), a, b);
+                    }
+                }.f,
+                3 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?) callconv(cc) R {
+                        return callback(ctx, next(i), a, b, c);
+                    }
+                }.f,
+                4 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?) callconv(cc) R {
+                        return callback(ctx, next(i), a, b, c, d);
+                    }
+                }.f,
+                5 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?) callconv(cc) R {
+                        return callback(ctx, next(i), a, b, c, d, e);
+                    }
+                }.f,
+                6 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?) callconv(cc) R {
+                        return callback(ctx, next(i), a, b, c, d, e, g);
+                    }
+                }.f,
+                7 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?, h: P[6].?) callconv(cc) R {
+                        return callback(ctx, next(i), a, b, c, d, e, g, h);
+                    }
+                }.f,
+                8 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?, h: P[6].?, j: P[7].?) callconv(cc) R {
+                        return callback(ctx, next(i), a, b, c, d, e, g, h, j);
+                    }
+                }.f,
+                else => @compileError("add a case for that many parameters"),
+            };
+        }
+
+        fn next(comptime i: usize) Original {
+            return @ptrFromInt(originals[i]);
+        }
+    };
+}
+
+const testing = std.testing;
+
+const Sum = fn (a: u32, b: u32) callconv(.c) u32;
+
+fn sum(a: u32, b: u32) callconv(.c) u32 {
+    return @as(*const volatile u32, &a).* +% @as(*const volatile u32, &b).*;
+}
+
+fn product(a: u32, b: u32) callconv(.c) u32 {
+    return @as(*const volatile u32, &a).* *% @as(*const volatile u32, &b).*;
+}
+
+const Counter = struct {
+    calls: u32 = 0,
+
+    fn called(c: *Counter, original: *const Sum, a: u32, b: u32) u32 {
+        c.calls += 1;
+        return original(a, b) + 100;
+    }
+};
+
+test "one callback on several addresses, each with its own original" {
+    const M = Method(Counter.called);
+    const fns: [2]*const volatile Sum = .{ &sum, &product };
+    var c: Counter = .{};
+    try testing.expect(try M.add(&c, @intFromPtr(&sum), .{}));
+    try testing.expect(try M.add(&c, @intFromPtr(&product), .{}));
+    try testing.expect(!try M.add(&c, @intFromPtr(&sum), .{}));
+    try testing.expectEqual(2, M.count());
+    try testing.expectEqual(107, fns[0](3, 4));
+    try testing.expectEqual(112, fns[1](3, 4));
+    try testing.expectEqual(2, c.calls);
+    try testing.expect(M.remove());
+    try testing.expectEqual(7, fns[0](3, 4));
+    try testing.expectEqual(2, c.calls);
+    try testing.expect(@import("registry.zig").deinit());
+}

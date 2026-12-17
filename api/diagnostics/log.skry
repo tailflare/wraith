@@ -1,0 +1,36 @@
+namespace Wraith;
+
+enum Level: u8 { err, warn, info, debug, trace }
+
+/// What was written once.
+struct LogEntry {
+    level: Level,
+
+    /// Unix milliseconds.
+    at: i64,
+
+    /// Who wrote it: a plugin's id, or a part of Wraith like `wraith.hook`.
+    scope: string,
+    message: string,
+}
+
+/// Some of the log, and where the rest starts.
+struct LogPage {
+    /// Oldest first. Empty if there are none yet.
+    entries: []const LogEntry,
+
+    /// Pass this to `since` for the next entries.
+    next: u64,
+}
+
+/// Wraith's log. A plugin's lines are under its id. Past the limit, the oldest lines are dropped.
+trait Log {
+    fn write(level: Level, message: string) void;
+
+    /// Log lines from `from` on, one page at a time. Cheap enough to call every frame.
+    fn since(from: u64) LogPage;
+
+    /// The most bytes it holds. Set from the player's settings.
+    fn limit() u64;
+    fn setLimit(bytes: u64) void;
+}

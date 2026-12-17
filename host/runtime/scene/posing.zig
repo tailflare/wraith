@@ -1,0 +1,146 @@
+//! Applies a `SkeletonOverride` to the game's bones.
+
+const std = @import("std");
+const math = @import("lib_math");
+const W = @import("wraith").Wraith;
+const Allocator = std.mem.Allocator;
+const Mat4 = math.Mat4;
+
+/// Applies `edits` to the bones in `worlds` and their children, parents first. Others stay exact. False if nothing changed.
+pub fn apply(a: Allocator, bones: []const W.Bone, edits: []const W.BoneOverride, worlds: []Mat4) error{OutOfMemory}!bool {
+    if (bones.len != worlds.len) return false;
+    const edit_of = try a.alloc(?*const W.BoneOverride, bones.len);
+    defer a.free(edit_of);
+    @memset(edit_of, null);
+    var any = false;
+    var next: usize = 0;
+    for (edits) |*e| {
+        // They're mostly in the skeleton's order
+        const i = find(bones, e.bone, next) orelse continue;
+        next = i + 1;
+        edit_of[i] = e;
+        any = true;
+    }
+    if (!any) return false;
+
+    // The transform from the game's place, or null if it hasn't moved
+    const moves = try a.alloc(?Mat4, bones.len);
+    defer a.free(moves);
+    for (bones, edit_of, moves, worlds, 0..) |*b, given, *move, *world, i| {
+        const on: ?usize = if (b.parent.get()) |p| (if (p < i) p else null) else null;
+        move.* = if (on) |p| moves[p] else null;
+        const was = world.*;
+        if (move.*) |m| world.* = was.mul(m);
+        const e = given orelse continue;
+        const undo = was.inverse() orelse continue;
+        const now = switch (e.mode) {
+            .instead => instead: {
+                const parent = if (on) |p| worlds[p] else Mat4.identity;
+                const was_parent = if (on) |p| (if (moves[p]) |m| parent.mul(m.inverse() orelse continue) else parent) else Mat4.identity;
+                const has = was.mul(was_parent.inverse() orelse continue);
+                break :instead Mat4.transform(
+                    e.position.get() orelse has.getTranslation(),
+                    turnOf(e) orelse has.rotation(),
+                    e.scale.get() orelse sizeOf(has),
+                ).mul(parent);
+            },
+            else => Mat4.transform(e.position.get() orelse .zero, turnOf(e) orelse .identity, e.scale.get() orelse .one).mul(world.*),
+        };
+        if (!isFinite(now)) continue;
+        world.* = now;
+        move.* = undo.mul(now);
+    }
+    return true;
+}
+
+fn turnOf(e: *const W.BoneOverride) ?math.Quat {
+    const q = e.rotation.get() orelse return null;
+    // All zeros turns nothing
+    return if (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w < 1e-12) null else q.normalize();
+}
+
+pub fn sizeOf(m: Mat4) math.Vec3 {
+    return .init(m.row(0).xyz().length(), m.row(1).xyz().length(), m.row(2).xyz().length());
+}
+
+pub fn isFinite(m: Mat4) bool {
+    for (m.m) |x| if (!std.math.isFinite(x)) return false;
+    return true;
+}
+
+/// From `start` on, then round.
+fn find(bones: []const W.Bone, id: W.PartId, start: usize) ?usize {
+    for (bones[start..], start..) |b, i| if (b.id == id) return i;
+    for (bones[0..start], 0..) |b, i| if (b.id == id) return i;
+    return null;
+}
+
+const testing = std.testing;
+const Vec3 = math.Vec3;
+const Quat = math.Quat;
+
+fn at(x: f32, y: f32, z: f32) Mat4 {
+    return .translation(.init(x, y, z));
+}
+
+fn bone(id: u64, parent: ?u32) W.Bone {
+    return .{ .id = @fromBackingInt(id), .name = .empty, .parent = .from(parent) };
+}
+
+const quarter: Quat = .fromAxisAngle(.init(0, 0, 1), std.math.pi / 2.0);
+
+/// A shoulder, elbow and hand along x, and a tail attached to the shoulder.
+const arm = [_]W.Bone{ bone(1, null), bone(2, 0), bone(3, 1), bone(4, 0) };
+const arm_at = [_]Mat4{ at(0, 0, 0), at(1, 0, 0), at(2, 0, 0), at(0, 5, 0) };
+
+fn expectAt(want: Vec3, m: Mat4) !void {
+    if (!m.getTranslation().approxEql(want, 1e-5)) {
+        std.debug.print("{any} isn't {any}\n", .{ m.getTranslation(), want });
+        return error.Elsewhere;
+    }
+}
+
+fn edit(id: u64, mode: W.BoneMode, position: ?Vec3, rotation: ?Quat) W.BoneOverride {
+    return .{ .bone = @fromBackingInt(id), .mode = mode, .position = .from(position), .rotation = .from(rotation), .scale = .none };
+}
+
+test "what's on a bone goes with it, each edit on its parent's, whichever order they're in" {
+    var worlds = arm_at;
+    // A quarter turn about z takes x to y
+    try testing.expect(try apply(testing.allocator, &arm, &.{ edit(2, .onTop, null, quarter), edit(1, .onTop, null, quarter), edit(99, .onTop, null, quarter) }, &worlds));
+    try expectAt(.init(0, 0, 0), worlds[0]);
+    try expectAt(.init(0, 1, 0), worlds[1]);
+    try expectAt(.init(-1, 1, 0), worlds[2]);
+    try expectAt(.init(-5, 0, 0), worlds[3]);
+}
+
+test "one that's on top follows the game, and one that's instead doesn't, but for what it doesn't say" {
+    for ([_]f32{ 1, 3 }) |length| {
+        const game = [_]Mat4{ at(10, 0, 0), at(10 + length, 0, 0), at(11 + length, 0, 0), at(10, 5, 0) };
+        var worlds = game;
+        try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .onTop, .init(0, 1, 0), null)}, &worlds));
+        try expectAt(.init(10 + length, 1, 0), worlds[1]);
+        try expectAt(.init(11 + length, 1, 0), worlds[2]);
+        worlds = game;
+        try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .instead, .init(2, 0, 0), null)}, &worlds));
+        try expectAt(.init(12, 0, 0), worlds[1]);
+        worlds = game;
+        // Where it is stays the game's
+        try testing.expect(try apply(testing.allocator, &arm, &.{ edit(1, .onTop, null, quarter), edit(2, .instead, null, quarter) }, &worlds));
+        try expectAt(.init(10, length, 0), worlds[1]);
+        try expectAt(.init(9, length, 0), worlds[2]);
+    }
+}
+
+test "nothing to change is said, and what's not moved is exactly as it was" {
+    var worlds = arm_at;
+    try testing.expect(!try apply(testing.allocator, &arm, &.{}, &worlds));
+    try testing.expect(!try apply(testing.allocator, &arm, &.{edit(99, .onTop, null, quarter)}, &worlds));
+    try testing.expect(!try apply(testing.allocator, arm[0..2], &.{edit(1, .onTop, null, quarter)}, &worlds));
+    try testing.expectEqual(arm_at, worlds);
+    try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .onTop, .init(std.math.nan(f32), 0, 0), null)}, &worlds));
+    try testing.expectEqual(arm_at, worlds);
+    try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .onTop, null, quarter)}, &worlds));
+    try testing.expectEqual(arm_at[0], worlds[0]);
+    try testing.expectEqual(arm_at[3], worlds[3]);
+}

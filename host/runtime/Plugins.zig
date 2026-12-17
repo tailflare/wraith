@@ -1,0 +1,1054 @@
+//! The game's plugins. Each starts after its dependencies and stops before them, in its own task. The owner calls `step` when `wake` is set.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const os = @import("lib_os");
+const wraith = @import("wraith");
+const folders = @import("shared_plugins");
+const W = wraith.Wraith;
+const skry = wraith.skry;
+const Log = @import("shared_log");
+const Api = @import("shared_api");
+const Fibers = @import("host_fibers").Fibers;
+const Manifest = @import("player/Manifest.zig");
+const Packages = @import("Packages.zig");
+const Plugin = @import("Plugin.zig");
+const Answers = @import("game/Answers.zig");
+const ScriptFile = @import("ScriptFile.zig");
+const ProjectCheck = @import("ProjectCheck.zig");
+const Consoles = @import("Consoles.zig");
+const Script = @import("Script.zig");
+const ScriptFiles = @import("ScriptFiles.zig");
+const Session = @import("Sessions.zig").Session;
+const PluginSettings = @import("settings/PluginSettings.zig");
+const PluginSkry = @import("PluginSkry.zig");
+const rt = @import("skry_rt_zig");
+
+const Plugins = @This();
+
+a: std.mem.Allocator,
+
+/// What makes `control`'s promises.
+runtime: rt.Runtime,
+
+/// What each is loaded with.
+host: Plugin.Host,
+
+/// In the order they start, once `start` has ordered them, the project last.
+list: std.ArrayList(*Entry) = .empty,
+
+/// What runs the project's files and plugins' scripts.
+files: ScriptFiles = undefined,
+consoles: Consoles = undefined,
+
+/// The loaded code of plugins and files, under the lock.
+scripts: std.ArrayList(*Script) = .empty,
+
+/// Of the project's Skry, which sees theirs.
+checks: ProjectCheck = undefined,
+
+/// The project, whose files are in memory. Can use any plugin, so it starts last and stops first.
+project: *Entry = undefined,
+
+/// Whether they're all stopping, last first.
+stopping: bool = false,
+
+/// Whether the last `step` left nothing starting or stopping. Only whoever runs `step` reads it.
+settled: bool = true,
+
+/// Reads and installs them.
+packages: Fibers.Group = .{},
+
+/// Held for entries' states, never while a plugin's code runs or a task waits.
+lock: os.sync.Mutex = .{},
+
+/// Set when one is turned on or off, or finishes starting or stopping, so `step` has work.
+wake: Fibers.Signal,
+
+/// Hears a plugin turned off or on, from `step`, to keep it for next time.
+on_set: ?Hook = null,
+
+control: Control = undefined,
+
+const scope = "wraith.plugins";
+pub const project_title = "Project";
+
+pub const State = W.PluginState;
+
+pub const Hook = struct {
+    context: *anyopaque,
+    call: *const fn (context: *anyopaque, id: []const u8, on: bool) void,
+};
+
+pub const Entry = struct {
+    arena: std.heap.ArenaAllocator,
+    folder: []const u8,
+    definition: folders.Definition,
+
+    skry: PluginSkry,
+    source: W.PluginSource,
+
+    /// Turned off in this game.
+    off: bool,
+
+    /// What `on_set` last heard.
+    saved_off: bool,
+
+    /// Its dependencies, as indexes in `list`.
+    needs: []const u32 = &.{},
+
+    /// What has to run its code, by language, as plugins' `runs` has them.
+    languages: []const []const u8 = &.{},
+
+    /// The index in `list` of what runs its .NET code. One of `needs`.
+    runner: ?u32 = null,
+    state: State = .found,
+
+    /// Why it isn't running, if it should be.
+    problem: ?[]const u8 = null,
+    plugin: ?*Plugin = null,
+
+    /// Its start or stop.
+    task: Fibers.Group = .{},
+
+    /// Which of its games it started for.
+    game: ?u64 = null,
+
+    /// Told to give up starting, so it's no failure if it does.
+    told: bool = false,
+
+    /// Files and consoles using it, which keep it loaded.
+    users: u32 = 0,
+
+    /// What files and consoles last heard it's doing.
+    heard: struct { state: State, wanted: bool } = .{ .state = .found, .wanted = false },
+
+    pub fn id(e: *const Entry) []const u8 {
+        return e.definition.id;
+    }
+};
+
+/// Don't move it after this, as `control` points at it. Sets `host`'s `plugins`.
+pub fn init(p: *Plugins, runtime: rt.Runtime, host: Plugin.Host) error{OutOfMemory}!void {
+    p.* = .{ .a = host.a, .runtime = runtime, .host = host, .wake = .{ .fibers = host.fibers } };
+    p.control = .{ .plugins = p };
+    p.files = .{ .plugins = p };
+    p.consoles = .{ .plugins = p };
+    p.host.plugins = .from(&p.control);
+    p.host.scripts = p;
+    host.player.targets.listener = .{ .ctx = p, .changed = retarget };
+    const e = try p.a.create(Entry);
+    errdefer p.a.destroy(e);
+    var arena: std.heap.ArenaAllocator = .init(p.a);
+    errdefer arena.deinit();
+    const m = try arena.allocator().create(W.Plugin);
+    m.* = .{ .title = .from(project_title) };
+    const id = ScriptFile.Place.project;
+    e.* = .{ .arena = arena, .folder = "", .definition = .{ .id = id, .name = id, .version = "", .plugin = m }, .skry = .{ .id = id, .targets = &host.player.targets }, .source = .dev, .off = false, .saved_off = false };
+    try p.list.append(p.a, e);
+    p.project = e;
+    p.checks = .{ .plugins = p };
+    p.checks.listen();
+}
+
+/// The chosen game of a family changed, so plugins for one restart or stop.
+fn retarget(ctx: *anyopaque) void {
+    const p: *Plugins = @ptrCast(@alignCast(ctx));
+    p.files.retarget();
+    p.checks.ask();
+    p.wake.set();
+}
+
+/// Once stopped, and `idle`.
+pub fn deinit(p: *Plugins) void {
+    p.packages.wait(p.host.fibers);
+    p.host.player.targets.forget();
+    p.host.player.tweaks.forget();
+    p.checks.deinit();
+    p.files.deinit();
+    p.consoles.deinit();
+    std.debug.assert(p.scripts.items.len == 0);
+    p.scripts.deinit(p.a);
+    for (p.list.items) |e| {
+        e.task.wait(p.host.fibers);
+        std.debug.assert(e.plugin == null);
+        e.skry.deinit();
+        e.arena.deinit();
+        p.a.destroy(e);
+    }
+    p.list.deinit(p.a);
+}
+
+pub const Read = struct {
+    source: W.PluginSource = .dev,
+    off: bool = false,
+};
+
+/// Reads the plugin in `folder`, if there is one. Skips it if its id is taken.
+pub fn read(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Allocator.Error!void {
+    var arena: std.heap.ArenaAllocator = .init(p.a);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    const r = try folders.read(a, io, folder) orelse {
+        p.print(.err, "{s}: no {s}", .{ folder, folders.file_name });
+        return arena.deinit();
+    };
+    const definition = switch (r) {
+        .ok => |d| d,
+        .bad => |problem| {
+            p.print(.err, "{s}: {f}", .{ folder, problem });
+            return arena.deinit();
+        },
+    };
+    for (p.list.items) |e| if (std.mem.eql(u8, e.id(), definition.id)) {
+        p.print(.warn, "{s}: {s} is already at {s}", .{ folder, e.id(), e.folder });
+        return arena.deinit();
+    };
+    const e = try p.a.create(Entry);
+    errdefer p.a.destroy(e);
+    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .definition = definition, .skry = .{ .id = definition.id, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off };
+    try p.host.player.targets.offer(definition.games);
+    try p.list.append(p.a, e);
+    e.arena = arena;
+}
+
+/// Sorts them by dependencies, then starts the ready ones.
+pub fn start(p: *Plugins) std.mem.Allocator.Error!void {
+    try p.order();
+    // Its files can run before its turn to start
+    const own = p.project;
+    own.plugin = Plugin.load(p.host, .{ .id = own.id(), .title = project_title, .code = .none }) catch return error.OutOfMemory;
+    p.checks.ask();
+    p.host.player.tweaks.begin(.{ .ctx = p, .wake = wakeFile });
+    p.step();
+}
+
+/// A file's tweaks may have been turned on or off.
+fn wakeFile(ctx: *anyopaque, path: []const u8) void {
+    const p: *Plugins = @ptrCast(@alignCast(ctx));
+    p.files.wake(path) catch p.print(.err, "out of memory to run {s}", .{path});
+}
+
+/// Sorts plugins after their dependencies. Skips ones with missing, outdated or circular dependencies.
+fn order(p: *Plugins) std.mem.Allocator.Error!void {
+    const n = p.list.items.len;
+    var sorted: std.ArrayList(*Entry) = try .initCapacity(p.a, n);
+    defer sorted.deinit(p.a);
+    const placed = try p.a.alloc(bool, n);
+    defer p.a.free(placed);
+    @memset(placed, false);
+    for (p.list.items) |e| {
+        for (e.definition.plugin.depends.slice()) |dep| {
+            const other = p.named(dep.id.slice()) orelse {
+                p.skip(e, "{s} needs {s}, which isn't installed", .{ e.id(), dep.id.slice() });
+                break;
+            };
+            if (dep.min.optional()) |min| if (folders.older(other.definition.version, min)) {
+                p.skip(e, "{s} needs {s} {s} or later, not {s}", .{ e.id(), dep.id.slice(), min, other.definition.version });
+                break;
+            };
+        }
+        e.languages = try folders.runBy(e.arena.allocator(), e.definition.plugin);
+        for (e.languages) |language| if (p.runnerOf(language) == null) {
+            p.skip(e, "{s} is written in {s}, and no plugin here runs it", .{ e.id(), language });
+            break;
+        };
+    }
+    // Whatever's left when nothing more can be placed depends on itself
+    while (sorted.items.len < n) {
+        var progress = false;
+        for (p.list.items, 0..) |e, i| {
+            if (placed[i] or (e == p.project and sorted.items.len < n - 1)) continue;
+            const ready = for (e.definition.plugin.depends.slice()) |dep| {
+                const at = p.indexOf(dep.id.slice()) orelse continue;
+                if (!placed[at]) break false;
+            } else for (e.languages) |language| {
+                if (p.runnerOf(language)) |at| if (!placed[at]) break false;
+            } else true;
+            if (!ready) continue;
+            placed[i] = true;
+            sorted.appendAssumeCapacity(e);
+            progress = true;
+        }
+        if (progress) continue;
+        for (p.list.items, 0..) |e, i| if (!placed[i] and e != p.project) {
+            p.skip(e, "{s} depends on itself through its dependencies", .{e.id()});
+            placed[i] = true;
+            sorted.appendAssumeCapacity(e);
+        };
+    }
+    @memcpy(p.list.items, sorted.items);
+    for (p.list.items) |e| {
+        const needs = try e.arena.allocator().alloc(u32, e.definition.plugin.depends.len + e.languages.len);
+        var count: usize = 0;
+        for (e.definition.plugin.depends.slice()) |dep| if (p.indexOf(dep.id.slice())) |at| {
+            needs[count] = @intCast(at);
+            count += 1;
+        };
+        for (e.languages) |language| if (p.runnerOf(language)) |at| {
+            needs[count] = @intCast(at);
+            count += 1;
+        };
+        if (e.definition.plugin.dotnet.get() != null) if (p.runnerOf(folders.dotnet)) |at| {
+            e.runner = @intCast(at);
+        };
+        e.needs = needs[0..count];
+    }
+}
+
+/// The first that runs `language`.
+fn runnerOf(p: *const Plugins, language: []const u8) ?usize {
+    for (p.list.items, 0..) |e, i| for (e.definition.plugin.runs.slice()) |x| {
+        if (std.mem.eql(u8, x.slice(), language)) return i;
+    };
+    return null;
+}
+
+/// Whether `id`'s one of Wraith's own.
+pub fn isBuiltIn(p: *Plugins, id: []const u8) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    const e = p.named(id) orelse return false;
+    return e.source == .builtin;
+}
+
+/// The title of the plugin called `id`, in `a`.
+pub fn pluginTitle(p: *Plugins, a: std.mem.Allocator, id: []const u8) std.mem.Allocator.Error![]const u8 {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return a.dupe(u8, (p.named(id) orelse return id).definition.plugin.title.slice());
+}
+
+/// Whether any active plugin runs `language`.
+pub fn runs(p: *Plugins, language: []const u8) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return p.wanted(p.runnerOf(language) orelse return false);
+}
+
+/// The title of the plugin whose only code is this file, as the file then uses the plugin's id.
+pub fn titleOfOnlyCode(p: *Plugins, a: std.mem.Allocator, place: ScriptFile.Place) error{OutOfMemory}!?[]const u8 {
+    p.lock.lock();
+    defer p.lock.unlock();
+    const m = (p.named(place.plugin) orelse return null).definition.plugin;
+    if (m.native.get() != null or m.dotnet.get() != null or m.scripts.len != 1 or !std.mem.eql(u8, m.scripts.slice()[0].slice(), place.path)) return null;
+    return try a.dupe(u8, m.title.slice());
+}
+
+fn indexOf(p: *const Plugins, id: []const u8) ?usize {
+    for (p.list.items, 0..) |e, i| if (std.mem.eql(u8, e.id(), id)) return i;
+    return null;
+}
+
+pub fn named(p: *const Plugins, id: []const u8) ?*Entry {
+    return p.list.items[p.indexOf(id) orelse return null];
+}
+
+/// Stops the project, then dependents before their dependencies, with `step`.
+pub fn stop(p: *Plugins) void {
+    p.stopping = true;
+    p.step();
+}
+
+/// The one called `id`, while any file of its runs.
+pub fn pluginOf(p: *Plugins, id: []const u8) *Plugin {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return p.named(id).?.plugin.?;
+}
+
+/// Moves each on as far as it can go now, then says which were turned off or on.
+pub fn step(p: *Plugins) void {
+    var is_news = false;
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        var moved = true;
+        while (moved) {
+            moved = false;
+            for (p.list.items, 0..) |e, i| {
+                const did = if (p.wanted(i)) p.advance(e) else p.retire(i);
+                moved = did or moved;
+            }
+        }
+        for (p.list.items, 0..) |e, i| {
+            const now: @TypeOf(e.heard) = .{ .state = e.state, .wanted = p.wanted(i) };
+            if (std.meta.eql(e.heard, now)) continue;
+            e.heard = now;
+            is_news = true;
+        }
+        p.settled = !p.pending();
+    }
+    if (is_news) {
+        p.files.ringAll();
+        p.consoles.ringAll();
+    }
+    p.consoles.sweep();
+    while (p.changed()) |e| if (p.on_set) |h| h.call(h.context, e.id(), !e.saved_off);
+}
+
+/// One turned off or on since `on_set` last heard.
+fn changed(p: *Plugins) ?*Entry {
+    p.lock.lock();
+    defer p.lock.unlock();
+    for (p.list.items) |e| if (e.off != e.saved_off) {
+        e.saved_off = e.off;
+        return e;
+    };
+    return null;
+}
+
+/// Steps until nothing is starting or stopping, consoles included.
+pub fn idle(p: *Plugins) void {
+    while (true) {
+        p.step();
+        if (p.settled and !p.consoles.areMoving()) return;
+        p.wake.wait();
+    }
+}
+
+/// Whether a plugin is still starting. Ignores ones waiting for the game's .NET. Under the lock.
+fn coming(p: *const Plugins) bool {
+    for (p.list.items, 0..) |e, i| {
+        if (e == p.project or p.waits(e)) continue;
+        if (e.state == .starting or (e.state == .found and p.wanted(i))) return true;
+    }
+    return false;
+}
+
+fn waits(p: *const Plugins, e: *const Entry) bool {
+    if (e.definition.plugin.dotnet.get()) |d| if (d.ifNone == .wait) return true;
+    for (e.needs) |at| if (p.waits(p.list.items[at])) return true;
+    return false;
+}
+
+/// Whether any is still starting or stopping, or still to stop. Under the lock.
+fn pending(p: *const Plugins) bool {
+    for (p.list.items, 0..) |e, i| {
+        if (busy(e.state)) return true;
+        if (e.state == .running and !p.wanted(i)) return true;
+    }
+    return false;
+}
+
+/// Whether `e` has started.
+pub fn running(p: *Plugins, e: *const Entry) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return e.state == .running;
+}
+
+/// Not stopping, not off, for this game, and nothing it needs isn't.
+fn wanted(p: *const Plugins, i: usize) bool {
+    const e = p.list.items[i];
+    if (p.stopping or e.off or !p.fits(e)) return false;
+    for (e.needs) |at| if (!p.wanted(at)) return false;
+    return true;
+}
+
+/// It's for this game, and if it's running, as that one.
+fn fits(p: *const Plugins, e: *const Entry) bool {
+    if (e.definition.games.len == 0) return true;
+    const now = p.host.player.targets.mark(e.definition.games) orelse return false;
+    return e.state == .found or e.state == .off or e.state == .stopped or e.game == now;
+}
+
+/// Why it's off in this game, in `a`, if it's for other games.
+fn misfit(p: *const Plugins, a: std.mem.Allocator, e: *const Entry) error{OutOfMemory}!?[]const u8 {
+    if (e.off or p.host.player.targets.mark(e.definition.games) != null) return null;
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, "it's for other games:");
+    for (e.definition.games, 0..) |family, i| for (family.tags, 0..) |tag, k| try out.print(a, "{s} {s}", .{ if (i + k > 0) "," else "", tag.name });
+    return out.items;
+}
+
+fn busy(s: State) bool {
+    return switch (s) {
+        .starting, .failing, .stopping => true,
+        else => false,
+    };
+}
+
+/// Runs `function` as `e`'s task. False if it can't.
+fn begin(p: *Plugins, e: *Entry, comptime function: fn (*Plugins, *Entry) void) bool {
+    const Job = struct { p: *Plugins, e: *Entry };
+    // Its last was told to stop, not this
+    e.task.renew();
+    e.told = false;
+    e.task.start(p.host.fibers, Job{ .p = p, .e = e }, struct {
+        fn run(j: Job) void {
+            function(j.p, j.e);
+            j.p.wake.set();
+        }
+    }.run) catch return false;
+    return true;
+}
+
+/// The task that loads and starts it. Stops and unloads it on failure.
+fn bringUp(p: *Plugins, e: *Entry) void {
+    var arena: std.heap.ArenaAllocator = .init(p.a);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var why: []const u8 = "";
+    const plugin = if (e == p.project) e.plugin.? else blk: {
+        const path, const loaded = p.loadIn(a, e, &why) catch return p.settle(e, .skipped);
+        const plugin = loaded catch |err| {
+            p.lock.lock();
+            defer p.lock.unlock();
+            if (e.told) {
+                e.state = .stopped;
+                return;
+            }
+            return p.skip(e, "{s}: can't load {s}: {s}", .{ e.id(), path, if (why.len > 0) why else @errorName(err) });
+        };
+        p.lock.lock();
+        defer p.lock.unlock();
+        e.plugin = plugin;
+        break :blk plugin;
+    };
+    var started = plugin.start();
+    why = plugin.why;
+    if (started) {
+        started = p.startFiles(a, e, &why) catch blk: {
+            why = "out of memory";
+            break :blk false;
+        };
+    }
+    const told = blk: {
+        p.lock.lock();
+        defer p.lock.unlock();
+        if (started) {
+            e.state = .running;
+            return;
+        }
+        e.state = .failing;
+        if (e.told) break :blk true;
+        if (why.len > 0) p.note(e, "{s} didn't start: {s}", .{ e.id(), why }) else p.note(e, "{s} didn't start", .{e.id()});
+        break :blk false;
+    };
+    // It may not have taken the cancel, and stops in its own time
+    p.host.fibers.io().checkCancel() catch {};
+    p.takeDown(e);
+    p.settle(e, if (told) .stopped else .failed);
+}
+
+/// Runs its scripts in order, then adds its tweaks. False on failure, with the reason in `why`.
+fn startFiles(p: *Plugins, a: std.mem.Allocator, e: *const Entry, why: *[]const u8) error{OutOfMemory}!bool {
+    const is_project = e == p.project;
+    const m = if (!is_project) e.definition.plugin else if (try Manifest.read(a, &p.host.player.project)) |r| switch (r) {
+        .ok => |d| d.plugin,
+        .bad => |bad| {
+            p.host.log.print(.err, "wraith.project", "{f}", .{bad});
+            return true;
+        },
+    } else return true;
+    for (m.scripts.slice()) |path| {
+        const key = try (ScriptFile.Place{ .plugin = e.id(), .path = path.slice() }).keyIn(a);
+        try p.files.run(key);
+        if (p.files.awaitStart(key) catch return false) continue;
+        // A problem in one project file doesn't affect the rest
+        if (is_project) continue;
+        why.* = try p.files.whyOf(a, key);
+        return false;
+    }
+    // Project files are read while they're being edited
+    if (!is_project) try p.checks.readPlugin(e.id());
+    return true;
+}
+
+/// Its code's path and it loaded, or why not, all but the plugin in `a`.
+fn loadIn(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) std.mem.Allocator.Error!struct { []const u8, Plugin.Error!*Plugin } {
+    const m = e.definition.plugin;
+    var see: Seen = .{};
+    const runner = blk: {
+        p.lock.lock();
+        defer p.lock.unlock();
+        try p.seen(a, e, &see);
+        break :blk if (e.runner) |at| p.list.items[at].plugin.? else null;
+    };
+    // The project's own has no id
+    see.folders.items[0].id = "";
+    const path = if (fileOf(m)) |f| try std.fs.path.resolve(a, &.{ e.folder, f }) else e.id();
+    const checked = p.checkedFor(a, e, why) catch |err| return .{ path, if (err == error.OutOfMemory) error.OutOfMemory else error.BadSkry };
+    defer if (checked) |c| c.unref();
+    const o: Plugin.Options = .{
+        .id = e.id(),
+        .title = m.title.slice(),
+        .code = if (m.dotnet.get() != null)
+            .{ .dotnet = .{ .path = path, .if_none = m.dotnet.value.ifNone, .runner = runner.? } }
+        else if (m.native.get() != null)
+            .{ .native = .{ .path = path, .unloads = m.native.value.unloads, .fibers = m.native.value.fibers } }
+        else
+            .none,
+        .folders = see.folders.items,
+        .checked = checked,
+        .depends = see.plugins.items,
+        .problem = .{ a, why },
+    };
+    return .{ path, Plugin.load(p.host, o) };
+}
+
+/// What `e`'s code sees, with a reference. Null if it's only Wraith's API.
+fn checkedFor(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) PluginSkry.Error!?*PluginSkry.Checked {
+    const sources = try p.readSkry(e.id(), a, why);
+    defer sources.unref();
+    if (!sources.declares()) return null;
+    const c = try sources.check(null);
+    errdefer c.unref();
+    // Its `.wrs` files report their problems when they run
+    const is_wrong = c.seen() == null or for (sources.files) |f| {
+        if (f.is_broken and !f.is_private) break true;
+    } else false;
+    if (!is_wrong) return c;
+    why.* = try c.why(a);
+    return error.Failed;
+}
+
+/// The current Skry of the plugin `id`. On failure, `why` has the reason.
+pub fn readSkry(p: *Plugins, id: []const u8, a: std.mem.Allocator, why: *[]const u8) PluginSkry.Error!*PluginSkry.Sources {
+    var arena: std.heap.ArenaAllocator = .init(p.a);
+    defer arena.deinit();
+    var see: Seen = .{};
+    const e = blk: {
+        p.lock.lock();
+        defer p.lock.unlock();
+        const e = p.named(id) orelse {
+            why.* = try std.fmt.allocPrint(a, "no plugin {s}", .{id});
+            return error.Failed;
+        };
+        try p.seen(arena.allocator(), e, &see);
+        break :blk e;
+    };
+    return e.skry.read(p.host.fibers.io(), see.folders.items, if (e == p.project) &p.host.player.project else null, a, why);
+}
+
+/// What a plugin's code sees, through others too.
+const Seen = struct {
+    folders: std.ArrayList(PluginSkry.Folder) = .empty,
+
+    /// Its dependencies with code, all running.
+    plugins: std.ArrayList(*Plugin) = .empty,
+};
+
+/// What code in the files of the plugin called `id` is run with.
+pub const SeenBy = struct {
+    plugin: *Plugin,
+
+    /// Its own folder, with an empty id, then its dependencies'.
+    folders: []const PluginSkry.Folder,
+    settings: []const *const PluginSettings,
+};
+
+/// In `a`, while any file of its runs. The project's are run with the settings of none.
+pub fn seenBy(p: *Plugins, a: std.mem.Allocator, id: []const u8) error{OutOfMemory}!SeenBy {
+    var see: Seen = .{};
+    p.lock.lock();
+    defer p.lock.unlock();
+    const e = p.named(id).?;
+    try p.seen(a, e, &see);
+    see.folders.items[0].id = "";
+    const settings = try a.alloc(*const PluginSettings, see.plugins.items.len);
+    for (settings, see.plugins.items) |*to, x| to.* = &x.lifetime.settings;
+    return .{ .plugin = e.plugin.?, .folders = see.folders.items, .settings = settings };
+}
+
+/// Its folder, then each dependency's. The project sees every plugin, but depends on none.
+fn seen(p: *Plugins, a: std.mem.Allocator, e: *const Entry, out: *Seen) std.mem.Allocator.Error!void {
+    for (out.folders.items) |f| if (std.mem.eql(u8, f.id, e.id())) return;
+    if (e == p.project) {
+        try out.folders.append(a, .{ .id = e.id(), .path = "" });
+        for (p.list.items) |x| if (x != e and p.host.player.targets.mark(x.definition.games) != null) try out.folders.append(a, .{ .id = x.id(), .path = x.folder });
+        return;
+    }
+    if (e.plugin) |x| try out.plugins.append(a, x);
+    try out.folders.append(a, .{ .id = e.id(), .path = e.folder });
+    for (e.needs) |at| try p.seen(a, p.list.items[at], out);
+}
+
+/// Its task, while it's `stopping`.
+fn bringDown(p: *Plugins, e: *Entry) void {
+    p.takeDown(e);
+    p.settle(e, .stopped);
+}
+
+fn takeDown(p: *Plugins, e: *Entry) void {
+    p.files.endAll(e.id());
+    if (e == p.project) p.consoles.endAll();
+    const plugin = e.plugin orelse return;
+    // Undoes active tweaks while its code still can
+    p.host.player.tweaks.release(&plugin.lifetime.things) catch p.print(.err, "out of memory to undo {s}'s tweak changes", .{e.id()});
+    p.host.scene.release(&plugin.lifetime.things);
+    plugin.stop();
+    plugin.unload();
+    e.plugin = null;
+}
+
+fn settle(p: *Plugins, e: *Entry, state: State) void {
+    p.lock.lock();
+    defer p.lock.unlock();
+    e.state = state;
+}
+
+/// Its native code's or .NET's file for this platform.
+fn fileOf(m: *const W.Plugin) ?[]const u8 {
+    const x64, const x86 = if (m.native.get()) |n| .{ n.x64, n.x86 } else if (m.dotnet.get()) |n| .{ n.x64, n.x86 } else return null;
+    return (switch (builtin.cpu.arch) {
+        .x86_64 => x64,
+        .x86 => x86,
+        else => skry.String.empty,
+    }).optional();
+}
+
+/// Starts it once its dependencies run, or skips it if one can't.
+fn advance(p: *Plugins, e: *Entry) bool {
+    switch (e.state) {
+        .off, .stopped => {
+            e.state = .found;
+            e.problem = null;
+            return true;
+        },
+        .found => {},
+        else => return false,
+    }
+    if (e == p.project and p.coming()) return false;
+    for (e.needs) |at| switch (p.list.items[at].state) {
+        .running => {},
+        .skipped, .failed => {
+            p.skip(e, "{s} won't start because {s} didn't", .{ e.id(), p.list.items[at].id() });
+            return true;
+        },
+        else => return false,
+    };
+    if (e.definition.plugin.native.get() != null or e.definition.plugin.dotnet.get() != null) {
+        if (fileOf(e.definition.plugin) == null) {
+            p.skip(e, "{s} has no code for {s}", .{ e.id(), @tagName(builtin.cpu.arch) });
+            return true;
+        }
+    }
+    e.state = .starting;
+    e.game = p.host.player.targets.mark(e.definition.games);
+    if (!p.begin(e, bringUp)) p.skip(e, "{s}: out of memory to start it", .{e.id()});
+    return true;
+}
+
+/// Stops `list[i]` once nothing running depends on it. One still starting gives up.
+fn retire(p: *Plugins, i: usize) bool {
+    const e = p.list.items[i];
+    // Its files can run before it's started, or if it couldn't
+    if (e == p.project and p.stopping and (e.state == .found or e.state == .skipped or e.state == .failed)) e.state = .running;
+    switch (e.state) {
+        .found => {
+            e.state = if (p.stopping) .skipped else .off;
+            return true;
+        },
+        .stopped => if (!p.stopping) {
+            e.state = .off;
+            return true;
+        } else return false,
+        .starting => {
+            e.told = true;
+            e.task.requestCancel(p.host.fibers);
+            return false;
+        },
+        .running => {},
+        else => return false,
+    }
+    if (e.users > 0) return false;
+    if (p.stopping and e != p.project and (p.project.state == .running or busy(p.project.state))) return false;
+    for (p.list.items[i + 1 ..]) |later| {
+        if (std.mem.indexOfScalar(u32, later.needs, @intCast(i)) == null) continue;
+        if (later.state == .running or busy(later.state)) return false;
+    }
+    e.state = .stopping;
+    if (p.begin(e, bringDown)) return true;
+    // No memory for a task, so it's left running for the next step
+    e.state = .running;
+    return false;
+}
+
+/// Turns it on or off. Turning on a failed or skipped one tries again. False if the id doesn't exist.
+pub fn set(p: *Plugins, id: []const u8, on: bool) bool {
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        const e = p.named(id) orelse return false;
+        if (e == p.project) return false;
+        e.off = !on;
+        if (on and (e.state == .failed or e.state == .skipped)) e.state = .found;
+    }
+    p.wake.set();
+    return true;
+}
+
+/// Their state now, as `Wraith.PluginInfo`s in `a`.
+pub fn infos(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.PluginInfo {
+    p.lock.lock();
+    defer p.lock.unlock();
+    // The project's last, once they're in order
+    const plugins = for (p.list.items, 0..) |e, i| {
+        if (e == p.project) break p.list.items[0..i];
+    } else p.list.items;
+    const out = try a.alloc(W.PluginInfo, plugins.len);
+    for (out, plugins, 0..) |*o, e, i| {
+        var by: std.ArrayList(skry.String) = .empty;
+        for (plugins[i + 1 ..]) |later| {
+            if (!later.off and std.mem.indexOfScalar(u32, later.needs, @intCast(i)) != null) try by.append(a, .from(later.id()));
+        }
+        o.* = .{
+            .id = .from(try a.dupe(u8, e.id())),
+            .title = .from(try a.dupe(u8, e.definition.plugin.title.slice())),
+            .version = .from(try a.dupe(u8, e.definition.version)),
+            .folder = .from(try a.dupe(u8, e.folder)),
+            .source = e.source,
+            .state = e.state,
+            .off = e.off,
+            .problem = .from(if (e.problem) |why| try a.dupe(u8, why) else try p.misfit(a, e)),
+            .neededBy = .from(by.items),
+        };
+    }
+    return out;
+}
+
+// For `Sessions`
+
+/// What scripts can be run in now, in `a`.
+pub fn languages(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.ScriptLanguage {
+    p.lock.lock();
+    defer p.lock.unlock();
+    var out: std.ArrayList(W.ScriptLanguage) = .empty;
+    for (p.list.items) |e| for (e.definition.plugin.runs.slice()) |x| {
+        if (e.state != .running or !isScripts(x)) continue;
+        try out.append(a, .{ .id = .from(try a.dupe(u8, x.slice())), .title = .from(try a.dupe(u8, p.titleIn(x.slice()))) });
+    };
+    return out.items;
+}
+
+/// False for languages whose plugins are compiled.
+fn isScripts(language: skry.String) bool {
+    return !std.mem.eql(u8, language.slice(), folders.dotnet);
+}
+
+/// What `language` is called, in `a`.
+pub fn titleOf(p: *Plugins, a: std.mem.Allocator, language: []const u8) error{OutOfMemory}![]const u8 {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return a.dupe(u8, p.titleIn(language));
+}
+
+/// What runs one script language is called by it.
+fn titleIn(p: *const Plugins, language: []const u8) []const u8 {
+    const runner = p.list.items[p.runnerOf(language) orelse return language].definition.plugin;
+    var n: usize = 0;
+    for (runner.runs.slice()) |x| n += @intFromBool(isScripts(x));
+    return if (n == 1) runner.title.slice() else language;
+}
+
+/// Every started script, plugins first, then consoles, in `a`.
+pub fn listScripts(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.ScriptInfo {
+    var out: std.ArrayList(W.ScriptInfo) = .empty;
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        for ([_]bool{ true, false }) |of_plugins| for (p.scripts.items) |s| {
+            if (s.about.kind == .console or of_plugins == std.mem.eql(u8, s.about.plugin, p.project.id())) continue;
+            try out.append(a, .{
+                .id = .from(try a.dupe(u8, s.about.id)),
+                .title = .from(try a.dupe(u8, s.about.title)),
+                .language = .from(try a.dupe(u8, s.about.language)),
+                .console = false,
+                .path = if (of_plugins) .empty else .from(try a.dupe(u8, s.about.kind.file.file.place.path)),
+                .state = .running,
+                .running = s.sessions.running.load(.monotonic),
+            });
+        };
+    }
+    try p.consoles.list(a, &out);
+    return out.items;
+}
+
+/// The script called `id`, unless it's a plugin's. False with none.
+pub fn endScript(p: *Plugins, id: []const u8) bool {
+    if (p.consoles.endNamed(id)) return true;
+    var buffer: std.heap.ArenaAllocator = .init(p.host.a);
+    defer buffer.deinit();
+    const path = blk: {
+        p.lock.lock();
+        defer p.lock.unlock();
+        const s = p.scriptNamed(id) orelse return false;
+        if (s.about.kind == .console or !std.mem.eql(u8, s.about.plugin, p.project.id())) return false;
+        break :blk buffer.allocator().dupe(u8, s.about.kind.file.file.place.path) catch return false;
+    };
+    p.files.stop(path);
+    return true;
+}
+
+pub fn interruptScript(p: *Plugins, id: []const u8) void {
+    p.lock.lock();
+    defer p.lock.unlock();
+    if (p.scriptNamed(id)) |s| s.sessions.interrupt();
+}
+
+/// Under the lock.
+fn scriptNamed(p: *const Plugins, id: []const u8) ?*Script {
+    for (p.scripts.items) |s| if (std.mem.eql(u8, s.about.id, id)) return s;
+    return null;
+}
+
+/// Puts `s` on the script called `id`. False if it isn't running.
+pub fn attach(p: *Plugins, s: *Session, id: []const u8) std.mem.Allocator.Error!bool {
+    try s.named(id);
+    if (p.consoles.attach(s, id)) |joined| return joined;
+    p.lock.lock();
+    defer p.lock.unlock();
+    return s.join(p.scriptNamed(id) orelse return false);
+}
+
+/// A console in `language` for `s`. False if nothing runs that.
+pub fn openConsole(p: *Plugins, s: *Session, language: []const u8) std.mem.Allocator.Error!bool {
+    return p.consoles.open(s, language);
+}
+
+// For `Script`, files and consoles
+
+pub fn addScript(p: *Plugins, s: *Script) error{OutOfMemory}!void {
+    p.lock.lock();
+    defer p.lock.unlock();
+    try p.scripts.append(p.a, s);
+}
+
+pub fn removeScript(p: *Plugins, s: *Script) void {
+    p.lock.lock();
+    defer p.lock.unlock();
+    _ = p.scripts.orderedRemove(std.mem.findScalar(*Script, p.scripts.items, s) orelse return);
+}
+
+/// The plugin that runs a language, for someone who needs it.
+pub const Use = union(enum) {
+    /// Nothing here does, or will.
+    none,
+
+    /// Not started yet. Files and consoles are woken when it has.
+    coming,
+
+    /// Stays loaded until `letRunnerGo`.
+    ready: *Entry,
+};
+
+pub fn useRunner(p: *Plugins, language: []const u8) Use {
+    p.lock.lock();
+    defer p.lock.unlock();
+    const at = p.runnerOf(language) orelse return .none;
+    if (!p.wanted(at)) return .none;
+    const e = p.list.items[at];
+    switch (e.state) {
+        .running => {},
+        .skipped, .failed, .failing => return .none,
+        else => return .coming,
+    }
+    e.users += 1;
+    return .{ .ready = e };
+}
+
+pub fn letRunnerGo(p: *Plugins, e: *Entry) void {
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        e.users -= 1;
+    }
+    p.wake.set();
+}
+
+/// Whether `runner` is stopping, so the files and consoles it runs have to end.
+pub fn isLeaving(p: *Plugins, runner: *const Entry, id: ?[]const u8) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    const at: u32 = @intCast(std.mem.findScalar(*Entry, p.list.items, @constCast(runner)).?);
+    if (p.wanted(at)) return false;
+    const of = p.named(id orelse return true).?;
+    return !p.stopping and std.mem.findScalar(u32, of.needs, at) == null;
+}
+
+/// What a console sees, with a reference. On failure, `why` has the reason.
+pub fn checkedForConsole(p: *Plugins, a: std.mem.Allocator, why: *[]const u8) PluginSkry.Error!*PluginSkry.Checked {
+    const sources = try p.readSkry(p.project.id(), a, why);
+    defer sources.unref();
+    const c = try sources.check(null);
+    if (c.seen() != null) return c;
+    defer c.unref();
+    why.* = try c.why(a);
+    return error.Failed;
+}
+
+/// `Wraith.Plugins`, served to plugins and over the link.
+pub const Control = struct {
+    plugins: *Plugins,
+
+    pub fn list(c: *Control) wraith.Skry.Promise(skry.Slice(W.PluginInfo)) {
+        const pair = rt.make(c.plugins.runtime, wraith.Skry.Promise(skry.Slice(W.PluginInfo))) catch return .none;
+        // What the list points at is held with it
+        const listed = c.plugins.infos(rt.holding(&pair.resolver)) catch {
+            pair.resolver.fail(.internal);
+            return pair.promise;
+        };
+        rt.resolve(pair.resolver, skry.Slice(W.PluginInfo).from(listed));
+        return pair.promise;
+    }
+
+    pub fn set(c: *Control, id: skry.String, on: bool) wraith.Skry.Promise(W.PluginError) {
+        const result: W.PluginError = if (c.plugins.set(id.slice(), on)) @fromBackingInt(@intCast(0)) else .NotFound;
+        return rt.settled(c.plugins.runtime, wraith.Skry.Promise(W.PluginError), result) catch .none;
+    }
+
+    /// `Provided` handles these for each plugin, as they involve two.
+    pub fn provide(_: *Control, _: wraith.Skry.TypeId, _: wraith.Skry.Any) wraith.Skry.Owned {
+        return .none;
+    }
+
+    pub fn get(_: *Control, _: wraith.Skry.TypeId) wraith.Skry.Any {
+        return .none;
+    }
+
+    pub fn writePackage(c: *Control, path: skry.String, these: skry.ConstSlice(W.FileData)) wraith.Skry.Promise(W.PackageError) {
+        return rt.settled(c.plugins.runtime, wraith.Skry.Promise(W.PackageError), W.PackageError.from(Packages.write(c.plugins, path.slice(), these.slice()))) catch .none;
+    }
+
+    pub fn readPackage(c: *Control, path: skry.String) wraith.Skry.Promise(Packages.Result) {
+        return Packages.start(c.plugins, Packages.Result, path.slice());
+    }
+
+    pub fn install(c: *Control, path: skry.String) wraith.Skry.Promise(W.PackageError) {
+        return Packages.start(c.plugins, W.PackageError, path.slice());
+    }
+};
+
+/// A start that won't happen, and why.
+fn skip(p: *Plugins, e: *Entry, comptime fmt: []const u8, args: anytype) void {
+    p.note(e, fmt, args);
+    e.state = .skipped;
+}
+
+/// Logs why, and keeps it with the plugin.
+fn note(p: *Plugins, e: *Entry, comptime fmt: []const u8, args: anytype) void {
+    e.problem = std.fmt.allocPrint(e.arena.allocator(), fmt, args) catch null;
+    p.print(.err, fmt, args);
+}
+
+fn print(p: *Plugins, level: W.Level, comptime fmt: []const u8, args: anytype) void {
+    const message = std.fmt.allocPrint(p.a, fmt, args) catch return;
+    defer p.a.free(message);
+    p.host.log.write(level, scope, message);
+}
+
+test {
+    _ = @import("tests_plugins.zig");
+    _ = @import("tests_frames.zig");
+    _ = @import("tests_scripts.zig");
+    _ = @import("tests_sessions.zig");
+    _ = @import("tests_script_files.zig");
+    _ = @import("tests_scene.zig");
+    _ = @import("tests_tweaks.zig");
+    _ = @import("ui/tests_docked.zig");
+    _ = @import("ui/Picker.zig");
+    _ = @import("ui/Viewports.zig");
+    _ = @import("tests_managed.zig");
+}

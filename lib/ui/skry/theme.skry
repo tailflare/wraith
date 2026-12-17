@@ -1,0 +1,48 @@
+namespace Wraith.Ui;
+
+/// What something's for, which the theme gives its look.
+enum Tone { plain, main, second, danger, warning, quiet, success, soft }
+
+/// The theme's colours, by the names its file has for them. `0xRRGGBBAA`.
+struct Colors {
+    /// Behind everything.
+    bg: u32,
+
+    /// Along the edge of a panel, like a table's titles.
+    side: u32,
+    panel: u32,
+    card: u32,
+
+    /// Behind a switch or slider.
+    well: u32,
+
+    /// Selected things.
+    selected: u32,
+    line: u32,
+    lineStrong: u32,
+
+    /// The outline of focused things.
+    lineOn: u32,
+
+    /// Four of text, brightest first.
+    text: u32,
+    soft: u32,
+    dim: u32,
+    mute: u32,
+    accent: u32,
+
+    /// The light versions are for text.
+    accentLight: u32,
+    second: u32,
+    secondLight: u32,
+    third: u32,
+    hot: u32,
+    danger: u32,
+    dangerLight: u32,
+
+    /// On `dangerBg`.
+    dangerText: u32,
+    dangerBg: u32,
+    warn: u32,
+    success: u32,
+}

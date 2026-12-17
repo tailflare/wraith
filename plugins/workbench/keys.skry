@@ -1,0 +1,84 @@
+namespace Wraith.Workbench;
+
+/// Anywhere in the workbench.
+[Saved, Label("Keys")] struct Keys {
+    [Label("Search everything"), Key("Ctrl+P")] find: []const Ui.Chord,
+    [Label("New project"), Key("Ctrl+Shift+N")] newProject: []const Ui.Chord,
+    [Label("New file"), Key("Ctrl+N")] newFile: []const Ui.Chord,
+    [Key("Ctrl+S")] save: []const Ui.Chord,
+    [Label("Import"), Key("Ctrl+O")] importFile: []const Ui.Chord,
+    [Label("Export"), Key("Ctrl+Shift+S")] exportProject: []const Ui.Chord,
+
+    /// Shows the selection there, if it's in memory.
+    [Label("Hex view"), Key("Ctrl+H")] hex: []const Ui.Chord,
+
+    /// Shows the selection there, if it's in memory.
+    [Key("Ctrl+D")] disassembly: []const Ui.Chord,
+
+    [Label("New hex view"), Key("Ctrl+Shift+H")] newHex: []const Ui.Chord,
+    [Label("New disassembly"), Key("Ctrl+Shift+D")] newDisassembly: []const Ui.Chord,
+    [Label("Go to Workspace")] workspace: []const Ui.Chord,
+    [Label("Go to Explore")] explore: []const Ui.Chord,
+    [Label("Go to Diagnostics")] diagnostics: []const Ui.Chord,
+}
+
+[Saved, Label("Debugging keys")] struct DebugKeys {
+    /// Continues a stopped thread, or else runs the active file.
+    [Label("Continue, or run file"), Key("F5")] run: []const Ui.Chord,
+
+    [Label("Step over"), Key("F10")] over: []const Ui.Chord,
+    [Label("Step into"), Key("F11")] into: []const Ui.Chord,
+    [Label("Step out"), Key("Shift+F11")] out: []const Ui.Chord,
+    [Label("Run to cursor"), Key("Ctrl+F10")] toCursor: []const Ui.Chord,
+
+    /// Goes on after the instruction it's at, without running it.
+    [Label("Skip it")] skip: []const Ui.Chord,
+
+    /// The stopped thread continues from the selected instruction.
+    [Label("Continue from here")] goOnFromHere: []const Ui.Chord,
+
+    [Key("F9")] breakpoint: []const Ui.Chord,
+    [Label("Hardware breakpoint"), Key("Shift+F9")] hardwareBreakpoint: []const Ui.Chord,
+    [Label("Toggle breakpoint"), Key("Ctrl+F9")] turnBreakpoint: []const Ui.Chord,
+    [Label("Delete all breakpoints"), Key("Ctrl+Shift+F9")] deleteBreakpoints: []const Ui.Chord,
+}
+
+/// For the selection in the active panel.
+[Saved, Label("Panel keys")] struct PanelKeys {
+    [Key("Ctrl+C")] copy: []const Ui.Chord,
+    [Label("Copy address"), Key("Ctrl+Shift+C")] copyAddress: []const Ui.Chord,
+    [Key("Ctrl+V")] paste: []const Ui.Chord,
+    [Label("Rename, or change value"), Key("F2")] change: []const Ui.Chord,
+    [Key("Delete")] delete: []const Ui.Chord,
+    [Label("Toggle or run"), Key("Space")] turn: []const Ui.Chord,
+    [Label("Edit asm"), Key("Space")] editAsm: []const Ui.Chord,
+    [Label("Run or apply"), Key("Ctrl+Enter")] enter: []const Ui.Chord,
+    [Label("Clear console"), Key("Ctrl+L")] clear: []const Ui.Chord,
+    [Label("Go to address"), Key("Ctrl+G")] goTo: []const Ui.Chord,
+    [Key("Alt+Left")] back: []const Ui.Chord,
+    [Key("Alt+Right")] forward: []const Ui.Chord,
+    [Label("Add to address list"), Key("Ctrl+L")] addToList: []const Ui.Chord,
+    [Label("Find what writes this"), Key("Ctrl+Shift+W")] whatWrites: []const Ui.Chord,
+    [Label("Find what reads this"), Key("Ctrl+Shift+R")] whatReads: []const Ui.Chord,
+}
+
+[Saved, Label("Address list keys")] struct ListKeys {
+    [Label("New address")] newAddress: []const Ui.Chord,
+    [Label("New group")] newGroup: []const Ui.Chord,
+    [Label("Group selected"), Key("Ctrl+Shift+G")] group: []const Ui.Chord,
+    [Label("Move up"), Key("Alt+Up")] up: []const Ui.Chord,
+    [Label("Move down"), Key("Alt+Down")] down: []const Ui.Chord,
+    [Label("Move into group above"), Key("Alt+Right")] into: []const Ui.Chord,
+    [Label("Move out of group"), Key("Alt+Left")] out: []const Ui.Chord,
+}
+
+/// In Scene, and over the game while the gizmo's there.
+[Saved, Label("Scene keys")] struct SceneKeys {
+    [Label("Move"), Key("W")] move: []const Ui.Chord,
+    [Label("Turn"), Key("E")] rotate: []const Ui.Chord,
+    [Label("Scale"), Key("R")] scale: []const Ui.Chord,
+    [Label("Toggle world axes"), Key("X")] worldAxes: []const Ui.Chord,
+
+    /// Only in Scene.
+    [Label("Add component"), Key("Ctrl+Shift+A")] addComponent: []const Ui.Chord,
+}

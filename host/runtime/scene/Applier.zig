@@ -1,0 +1,198 @@
+//! Applies state to the game in a plugin's task, one change at a time. Quick changes are merged, and everything can be undone.
+
+const std = @import("std");
+const rt = @import("skry_rt_zig");
+const wraith = @import("wraith");
+const PluginScene = @import("PluginScene.zig");
+const Scene = @import("Scene.zig");
+const Stored = @import("Stored.zig");
+const Things = @import("../Things.zig");
+const W = wraith.Wraith;
+const Skry = wraith.Skry;
+
+const Applier = @This();
+
+thing: Things.Thing,
+scene: *Scene,
+kind: *Scene.Kind,
+by_one: bool,
+heard: Things.Callback(Heard),
+
+// Under the scene's lock
+
+/// What's applied, or being applied, to each entity. Only changed by `run`.
+known: std.array_hash_map.Auto(W.EntityId, *Stored) = .empty,
+telling: bool = false,
+
+/// It's to hear that all of it's gone.
+leaving: bool = false,
+
+/// Its holder dropped it, so it ends once its function has been told.
+over: bool = false,
+
+const Heard = struct {
+    function: PluginScene.Apply,
+    handle: *const PluginScene.Handle,
+
+    pub fn call(h: Heard, args: struct { *const Applier, W.EntityId, ?*const Stored }) void {
+        const x, const entity, const now = args;
+        h.tell(x.scene, entity, now) catch |err| {
+            const things = x.thing.things;
+            const why = rt.explanation(things.tasks.runtime, err);
+            x.scene.log.print(.err, things.id, "can't apply {s}: {s}", .{ x.kind.name, if (why.len > 0) why else @errorName(err) });
+        };
+    }
+
+    fn tell(h: Heard, scene: *Scene, entity: W.EntityId, now: ?*const Stored) !void {
+        var buffer: [512]u8 align(16) = undefined;
+        var first: std.heap.BufferFirstAllocator = .init(&buffer, scene.a);
+        var arena: std.heap.ArenaAllocator = .init(first.allocator());
+        defer arena.deinit();
+        const value: ?*const Skry.AnyValue = if (now) |s| @ptrCast((try s.as(arena.allocator(), &h.handle.component)).ptr) else null;
+        try h.function.table.?.call(h.function.self, entity, value).check();
+    }
+
+    pub fn drop(h: Heard) void {
+        h.function.drop();
+    }
+};
+
+/// Owns `function` once made.
+pub fn create(handle: *const PluginScene.Handle, function: PluginScene.Apply) error{ OutOfMemory, Closing }!Skry.Owned {
+    const things = handle.of.things;
+    const s = handle.of.scene;
+    const h = try s.a.create(Applier);
+    errdefer s.a.destroy(h);
+    // Its holder's reference, and that of the kind's list
+    h.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = s, .kind = handle.kind, .by_one = handle.component.by_one, .heard = .init(things, .{ .function = function, .handle = handle }) };
+    errdefer h.heard.forget();
+    s.lock.lock();
+    defer s.lock.unlock();
+    try h.kind.appliers.ensureUnusedCapacity(s.a, 1);
+    try things.add(&h.thing);
+    h.kind.appliers.appendAssumeCapacity(h);
+    s.moved();
+    h.kind.tell();
+    return .from(h);
+}
+
+pub fn drop(h: *Applier) void {
+    h.thing.drop();
+}
+
+/// Under the scene's lock.
+fn forgetAll(h: *Applier) void {
+    for (h.known.values()) |x| x.unref();
+    h.known.deinit(h.scene.a);
+}
+
+const News = struct { entity: W.EntityId, now: ?*Stored };
+
+/// The next change to report. Call with the lock held.
+fn news(h: *const Applier) ?News {
+    const is_its = !h.leaving and (!h.by_one or h.kind.applier() == h);
+    for (h.known.keys()) |entity| if (!is_its or !h.kind.values.contains(entity)) return .{ .entity = entity, .now = null };
+    if (!is_its) return null;
+    // The previous one has to finish first
+    if (h.by_one) for (h.kind.appliers.items) |x| if (x != h and x.known.count() > 0) return null;
+    var all = h.kind.values.each();
+    while (all.next()) |one| if (!Stored.same(h.known.get(one[0]), one[1])) return .{ .entity = one[0], .now = one[1] };
+    return null;
+}
+
+/// Has it hear what there is, under the lock.
+pub fn tell(h: *Applier) void {
+    if (h.telling or h.news() == null) return;
+    h.thing.ref();
+    h.telling = h.thing.things.tasks.serve(h, run);
+    if (!h.telling) h.thing.unref();
+}
+
+fn run(h: *Applier) void {
+    defer h.thing.unref();
+    while (h.next()) |x| {
+        h.heard.call(.{ h, x.entity, x.now });
+        if (x.now == null) h.forget(x.entity);
+    }
+    h.scene.bell.ring();
+    if (h.isDone()) h.finish();
+}
+
+/// The next change, valid until the next call.
+fn next(h: *Applier) ?News {
+    const s = h.scene;
+    s.lock.lock();
+    defer s.lock.unlock();
+    if (h.news()) |x| {
+        const now = x.now orelse return x;
+        if (h.know(x.entity, now)) return x else |_| {
+            s.log.print(.err, h.thing.things.id, "out of memory to apply {s}", .{h.kind.name});
+        }
+    }
+    h.telling = false;
+    return null;
+}
+
+/// `now` is the state's, which it has from here too.
+fn know(h: *Applier, entity: W.EntityId, now: *Stored) error{OutOfMemory}!void {
+    const at = try h.known.getOrPut(h.scene.a, entity);
+    now.ref();
+    if (at.found_existing) at.value_ptr.*.unref();
+    at.value_ptr.* = now;
+}
+
+/// It's heard that `entity`'s is gone.
+fn forget(h: *Applier, entity: W.EntityId) void {
+    const s = h.scene;
+    s.lock.lock();
+    defer s.lock.unlock();
+    h.known.fetchOrderedRemove(entity).?.value.unref();
+    // Whoever's next may have waited for that
+    if (h.by_one and h.known.count() == 0) for (h.kind.appliers.items) |x| if (x != h) x.tell();
+}
+
+/// Takes it out of the list if it's over and isn't hearing anything. True once.
+fn isDone(h: *Applier) bool {
+    h.scene.lock.lock();
+    defer h.scene.lock.unlock();
+    if (!h.over or h.telling) return false;
+    const list = &h.kind.appliers;
+    _ = list.orderedRemove(std.mem.findScalar(*Applier, list.items, h) orelse return false);
+    return true;
+}
+
+/// Nothing of the plugin's is touched after.
+fn finish(h: *Applier) void {
+    h.heard.end();
+    h.thing.unref();
+}
+
+fn of(t: *Things.Thing) *Applier {
+    return @alignCast(@fieldParentPtr("thing", t));
+}
+
+/// What it applied is undone in a task, as this can be called from what hears.
+fn end(t: *Things.Thing) void {
+    const h = of(t);
+    const s = h.scene;
+    {
+        s.lock.lock();
+        defer s.lock.unlock();
+        h.over = true;
+        h.leaving = true;
+        s.moved();
+        h.kind.tell();
+    }
+    if (h.isDone()) h.finish();
+}
+
+fn destroy(t: *Things.Thing) void {
+    const h = of(t);
+    const s = h.scene;
+    {
+        s.lock.lock();
+        defer s.lock.unlock();
+        h.forgetAll();
+    }
+    s.a.destroy(h);
+}

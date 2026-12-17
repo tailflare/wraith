@@ -1,0 +1,59 @@
+{
+	"name": "Contrast",
+	"colors": {
+		"bg": "#000000",
+		"side": "#000000",
+		"panel": "#000000",
+		"card": "#0d0d0d",
+		"well": "#000000",
+		"selected": "#003a70",
+		"line": "#8c8c8c",
+		"lineStrong": "#d9d9d9",
+		"lineOn": "#ffff00",
+		"text": "#ffffff",
+		"soft": "#ffffff",
+		"dim": "#e6e6e6",
+		"mute": "#d0d0d0",
+		"accent": "#ffff00",
+		"accentLight": "#ffff8c",
+		"second": "#00e5ff",
+		"secondLight": "#9ff5ff",
+		"third": "#ff9cf5",
+		"hot": "#ff9cf5",
+		"danger": "#ff8080",
+		"dangerLight": "#ffa6a6",
+		"dangerText": "#ffd9d9",
+		"dangerBg": "#400000",
+		"warn": "#ffc040",
+		"success": "#5cff5c"
+	},
+	"code": {
+		"plain": "#ffffff",
+		"comment": "#c0c0c0",
+		"string": "#5cff5c",
+		"escape": "#ffc040",
+		"number": "#ff9cf5",
+		"constant": "#ff9cf5",
+		"keyword": "#ffff00",
+		"operator": "#ffffff",
+		"type": "#9ff5ff",
+		"function": "#00e5ff",
+		"attribute": "#ffc040",
+		"punctuation": "#e6e6e6"
+	},
+	"log": {
+		"err": "#ffa6a6",
+		"warn": "#ffc040",
+		"info": "#ffffff",
+		"debug": "#5ce1ff",
+		"trace": "#d0d0d0"
+	},
+	"neon": ["accent", "accent", "accent"],
+	"glow": 0,
+	"shadow": 1,
+	"cuts": {
+		"card": 0,
+		"panel": 0,
+		"dialog": 0
+	}
+}

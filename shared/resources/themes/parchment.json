@@ -1,0 +1,59 @@
+{
+	"name": "Parchment",
+	"colors": {
+		"bg": "#f2e8d3",
+		"side": "#e9dcc1",
+		"panel": "#fbf5e6",
+		"card": "#f7eedb",
+		"well": "#f6eedc",
+		"selected": "#ead7af",
+		"line": "#d9c9a6",
+		"lineStrong": "#ad966a",
+		"lineOn": "#a06a2c",
+		"text": "#2c2116",
+		"soft": "#4b3b29",
+		"dim": "#64523b",
+		"mute": "#6d5a41",
+		"accent": "#8f4513",
+		"accentLight": "#733508",
+		"second": "#5a5f1c",
+		"secondLight": "#454a10",
+		"third": "#8a2f4f",
+		"hot": "#b03a1c",
+		"danger": "#a8281c",
+		"dangerLight": "#8c1e14",
+		"dangerText": "#65150e",
+		"dangerBg": "#f5dccd",
+		"warn": "#875000",
+		"success": "#47661a"
+	},
+	"code": {
+		"plain": "#2c2116",
+		"comment": "#6f6650",
+		"string": "#47661a",
+		"escape": "#875000",
+		"number": "#9c3a1e",
+		"constant": "#9c3a1e",
+		"keyword": "#8a2f4f",
+		"operator": "#4b3b29",
+		"type": "#1f6161",
+		"function": "#2d5691",
+		"attribute": "#875000",
+		"punctuation": "#64523b"
+	},
+	"log": {
+		"err": "#8c1e14",
+		"warn": "#875000",
+		"info": "#2c2116",
+		"debug": "#2d5691",
+		"trace": "#6d5a41"
+	},
+	"neon": ["accent", "third", "second"],
+	"glow": 0,
+	"shadow": 0.35,
+	"cuts": {
+		"card": 10,
+		"panel": 10,
+		"dialog": 12
+	}
+}

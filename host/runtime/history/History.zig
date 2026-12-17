@@ -1,0 +1,462 @@
+//! The player's undo history, in one order. Stores old and new values, and each `System` knows how to undo its own.
+
+const std = @import("std");
+const os = @import("lib_os");
+const dyn = @import("skry_dyn");
+const Log = @import("shared_log");
+const wraith = @import("wraith");
+const differences = @import("differences.zig");
+const Stored = @import("../scene/Stored.zig");
+const W = wraith.Wraith;
+const skry = wraith.skry;
+const Allocator = std.mem.Allocator;
+
+const History = @This();
+
+a: Allocator,
+log: *Log,
+
+/// Taken before any system's. Nothing of a plugin's is called with it held.
+lock: os.sync.Mutex = .{},
+
+/// The newest last.
+done: std.ArrayList(Step) = .empty,
+undone: std.ArrayList(Step) = .empty,
+
+/// The last step's id.
+count: u64 = 0,
+
+/// Goes up when the steps change.
+revision: u64 = 0,
+
+/// Called after each undo and redo.
+watches: std.ArrayList(*Watch) = .empty,
+
+pub const Way = enum { undo, redo };
+
+/// What has things that change, like the scene's state.
+pub const System = struct {
+    /// Changes one from its old value to another, or null for none. Call without locks, between `begin` and `end`.
+    set: *const fn (s: *System, of: Of, from: ?*Stored, to: ?*Stored) void,
+
+    /// Whether it can still be undone or redone.
+    isThere: *const fn (s: *System, of: Of) bool,
+
+    /// The name of its type, like `Wraith.HideHud`.
+    kind: *const fn (s: *System, of: Of) []const u8,
+
+    /// Keeps it in place until `end`. Null if it always is.
+    begin: ?*const fn (s: *System) void = null,
+    end: ?*const fn (s: *System) void = null,
+};
+
+/// Hears each step after it's undone or redone. `tell` is called with no locks held.
+pub const Watch = struct {
+    tell: *const fn (w: *Watch, x: *const W.HistoryStep) void,
+    begin: *const fn (w: *Watch) void,
+    end: *const fn (w: *Watch) void,
+};
+
+/// Which of a system's: a component of an entity's, or what its plugin says.
+pub const Of = union(enum) {
+    component: struct { kind: *anyopaque, entity: W.EntityId },
+    value: *Stored,
+};
+
+pub const What = struct {
+    system: *System,
+    of: Of,
+
+    fn ref(w: What) void {
+        if (w.of == .value) w.of.value.ref();
+    }
+
+    fn unref(w: What) void {
+        if (w.of == .value) w.of.value.unref();
+    }
+
+    const Context = struct {
+        pub fn hash(_: @This(), w: What) u32 {
+            var h: std.hash.Wyhash = .init(@intFromPtr(w.system));
+            switch (w.of) {
+                .component => |x| std.hash.autoHash(&h, .{ @intFromPtr(x.kind), x.entity }),
+                // Types with padding can't be compared by their bytes
+                .value => {},
+            }
+            return @truncate(h.final());
+        }
+
+        pub fn eql(_: @This(), x: What, y: What, _: usize) bool {
+            if (x.system != y.system or std.meta.activeTag(x.of) != std.meta.activeTag(y.of)) return false;
+            return switch (x.of) {
+                .component => |c| c.kind == y.of.component.kind and c.entity == y.of.component.entity,
+                .value => |v| Stored.same(v, y.of.value),
+            };
+        }
+    };
+};
+
+/// Null for none.
+pub const Ends = struct {
+    before: ?*Stored,
+    after: ?*Stored,
+
+    pub fn ref(e: Ends) void {
+        for ([_]?*Stored{ e.before, e.after }) |one| if (one) |s| s.ref();
+    }
+
+    pub fn unref(e: Ends) void {
+        for ([_]?*Stored{ e.before, e.after }) |one| if (one) |s| s.unref();
+    }
+};
+
+const Change = struct {
+    what: What,
+    ends: Ends,
+
+    fn ref(c: Change) void {
+        c.what.ref();
+        c.ends.ref();
+    }
+
+    fn unref(c: Change) void {
+        c.what.unref();
+        c.ends.unref();
+    }
+};
+
+const Step = struct {
+    /// Owns everything except the values' references.
+    arena: std.heap.ArenaAllocator,
+    id: u64,
+
+    /// By `Time.real`.
+    at: f64,
+    title: []const u8,
+    plugin: []const u8,
+    changes: []Change,
+
+    fn deinit(x: *Step) void {
+        for (x.changes) |c| c.unref();
+        x.arena.deinit();
+    }
+
+    /// `more` too, from where each was before the first of its. Nothing's changed without the memory.
+    fn add(x: *Step, more: []const Change) error{OutOfMemory}!void {
+        var all: std.ArrayList(Change) = try .initCapacity(x.arena.allocator(), x.changes.len + more.len);
+        all.appendSliceAssumeCapacity(x.changes);
+        for (more) |c| {
+            c.ref();
+            for (all.items) |*was| {
+                if (!What.Context.eql(undefined, was.what, c.what, 0)) continue;
+                const before = was.*;
+                was.ends = .{ .before = before.ends.before, .after = c.ends.after };
+                if (before.ends.after) |s| s.unref();
+                if (c.ends.before) |s| s.unref();
+                c.what.unref();
+                break;
+            } else all.appendAssumeCapacity(c);
+        }
+        var n: usize = 0;
+        for (all.items) |c| if (Stored.same(c.ends.before, c.ends.after)) c.unref() else {
+            all.items[n] = c;
+            n += 1;
+        };
+        x.changes = all.items[0..n];
+    }
+
+    fn described(x: *const Step, a: Allocator, is_undone: bool) error{OutOfMemory}!W.HistoryStep {
+        const out = try a.alloc(W.HistoryChange, x.changes.len);
+        for (out, x.changes) |*to, c| to.* = .{
+            .kind = .from(try a.dupe(u8, c.what.system.kind(c.what.system, c.what.of))),
+            .entity = if (c.what.of == .component) .from(c.what.of.component.entity) else .none,
+            .of = .from(if (c.what.of == .value) try json(a, c.what.of.value) else null),
+            .had = c.ends.before != null,
+            .has = c.ends.after != null,
+        };
+        return .{ .id = x.id, .at = x.at, .title = .from(try a.dupe(u8, x.title)), .isUndone = is_undone, .plugin = .from(try a.dupe(u8, x.plugin)), .changes = .from(out) };
+    }
+
+    fn json(a: Allocator, of: *const Stored) error{OutOfMemory}![]const u8 {
+        var out: std.Io.Writer.Allocating = .init(a);
+        dyn.json.write(&out.writer, of.copy.value, .{}) catch |err| if (err == error.WriteFailed) return error.OutOfMemory;
+        return out.written();
+    }
+
+    /// Whether anything it changed is there.
+    fn isThere(x: *const Step) bool {
+        return for (x.changes) |c| {
+            if (c.what.system.isThere(c.what.system, c.what.of)) break true;
+        } else false;
+    }
+};
+
+/// What one plugin's changed since its last step. Its lock's taken under any.
+pub const Pending = struct {
+    a: Allocator,
+    lock: os.sync.Mutex = .{},
+    all: std.array_hash_map.Custom(What, Ends, What.Context, false) = .empty,
+
+    /// How many to collect before looking for dead ones.
+    most: usize = 1024,
+
+    pub fn deinit(p: *Pending) void {
+        p.clear();
+        p.all.deinit(p.a);
+    }
+
+    fn clear(p: *Pending) void {
+        for (p.all.keys(), p.all.values()) |w, e| {
+            w.unref();
+            e.unref();
+        }
+        p.all.clearRetainingCapacity();
+    }
+
+    /// As `what` is now, with references, or null if it's not been changed.
+    pub fn get(p: *Pending, what: What) ?Ends {
+        p.lock.lock();
+        defer p.lock.unlock();
+        const e = p.all.get(what) orelse return null;
+        e.ref();
+        return e;
+    }
+
+    /// Records that `what` changed. If it already did, keeps the first old value, unless `anew`.
+    pub fn note(p: *Pending, what: What, ends: Ends, anew: bool) error{OutOfMemory}!void {
+        p.lock.lock();
+        defer p.lock.unlock();
+        const at = try p.all.getOrPut(p.a, what);
+        ends.ref();
+        if (!at.found_existing) {
+            what.ref();
+            at.value_ptr.* = ends;
+            return;
+        }
+        const was = at.value_ptr.*;
+        at.value_ptr.* = if (anew) ends else .{ .before = was.before, .after = ends.after };
+        if (anew) {
+            was.unref();
+        } else {
+            if (was.after) |s| s.unref();
+            if (ends.before) |s| s.unref();
+        }
+    }
+
+    /// Removes the changes of `system`, or the ones that `isGone`.
+    pub fn forget(p: *Pending, system: *System, ctx: anytype, comptime isGone: fn (@TypeOf(ctx), Of) bool) void {
+        p.lock.lock();
+        defer p.lock.unlock();
+        var i = p.all.count();
+        while (i > 0) {
+            i -= 1;
+            const w = p.all.keys()[i];
+            if (w.system != system or !isGone(ctx, w.of)) continue;
+            const e = p.all.values()[i];
+            p.all.swapRemoveAt(i);
+            e.unref();
+            w.unref();
+        }
+    }
+
+    /// Whether to look for dead ones now. Waits for as many more next time.
+    pub fn isMany(p: *Pending) bool {
+        p.lock.lock();
+        defer p.lock.unlock();
+        if (p.all.count() < p.most) return false;
+        p.most = p.all.count() * 2;
+        return true;
+    }
+};
+
+/// Call after every system is gone, except ones whose values remain.
+pub fn deinit(h: *History) void {
+    std.debug.assert(h.watches.items.len == 0);
+    h.watches.deinit(h.a);
+    for ([_]*std.ArrayList(Step){ &h.done, &h.undone }) |list| {
+        drop(list);
+        list.deinit(h.a);
+    }
+}
+
+fn drop(list: *std.ArrayList(Step)) void {
+    for (list.items) |*x| x.deinit();
+    list.clearRetainingCapacity();
+}
+
+/// Makes a step from `p`'s changes, or adds to the last with `joins`. False if nothing changed.
+pub fn step(h: *History, p: *Pending, plugin: []const u8, title: []const u8, joins: bool) error{OutOfMemory}!bool {
+    var arena: std.heap.ArenaAllocator = .init(h.a);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    h.lock.lock();
+    defer h.lock.unlock();
+    p.lock.lock();
+    defer p.lock.unlock();
+    var changes: std.ArrayList(Change) = .empty;
+    for (p.all.keys(), p.all.values()) |w, e| if (!Stored.same(e.before, e.after)) try changes.append(a, .{ .what = w, .ends = e });
+    if (changes.items.len == 0) {
+        arena.deinit();
+        p.clear();
+        return false;
+    }
+    const now = @as(f64, @floatFromInt(os.time.nanos())) / std.time.ns_per_s;
+    if (joins and h.undone.items.len == 0 and h.done.items.len > 0) {
+        const last = &h.done.items[h.done.items.len - 1];
+        if (std.mem.eql(u8, last.title, title) and std.mem.eql(u8, last.plugin, plugin)) {
+            try last.add(changes.items);
+            last.at = now;
+            h.revision += 1;
+            if (last.changes.len == 0) {
+                last.deinit();
+                h.done.items.len -= 1;
+            }
+            arena.deinit();
+            p.clear();
+            return true;
+        }
+    }
+    const said = try a.dupe(u8, title);
+    const id = try a.dupe(u8, plugin);
+    try h.done.append(h.a, .{ .arena = arena, .id = h.count + 1, .at = now, .title = said, .plugin = id, .changes = changes.items });
+    h.count += 1;
+    h.revision += 1;
+    for (changes.items) |c| c.ref();
+    p.clear();
+    drop(&h.undone);
+    return true;
+}
+
+/// `system` is going, and all there is of it.
+pub fn leave(h: *History, system: *System) void {
+    h.lock.lock();
+    defer h.lock.unlock();
+    h.revision += 1;
+    for ([_]*std.ArrayList(Step){ &h.done, &h.undone }) |list| {
+        var n: usize = 0;
+        for (list.items) |*x| {
+            var left: usize = 0;
+            for (x.changes) |c| if (c.what.system == system) c.unref() else {
+                x.changes[left] = c;
+                left += 1;
+            };
+            x.changes.len = left;
+            if (left == 0) {
+                x.arena.deinit();
+                continue;
+            }
+            list.items[n] = x.*;
+            n += 1;
+        }
+        list.shrinkRetainingCapacity(n);
+    }
+}
+
+/// The next step in direction `way` that still applies. Drops the ones before it. Call with the lock held.
+fn find(h: *History, way: Way) ?*Step {
+    const from = h.listOf(way);
+    while (from.items.len > 0) {
+        const x = &from.items[from.items.len - 1];
+        if (x.isThere()) return x;
+        x.deinit();
+        from.items.len -= 1;
+        h.revision += 1;
+    }
+    return null;
+}
+
+fn listOf(h: *History, way: Way) *std.ArrayList(Step) {
+    return if (way == .undo) &h.done else &h.undone;
+}
+
+/// The title of the next, in `a`, or null.
+pub fn next(h: *History, a: Allocator, way: Way) error{OutOfMemory}!?[]const u8 {
+    h.lock.lock();
+    defer h.lock.unlock();
+    return try a.dupe(u8, (h.find(way) orelse return null).title);
+}
+
+/// Undoes or redoes until the step `id` is the last one done, or none for 0.
+pub fn goTo(h: *History, id: u64) error{OutOfMemory}!void {
+    while (h.wayTo(id)) |way| if (!try h.go(way)) return;
+}
+
+/// Null when it's reached, or doesn't exist.
+fn wayTo(h: *History, id: u64) ?Way {
+    h.lock.lock();
+    defer h.lock.unlock();
+    // Skips the ones `go` would drop, as it might pass its target otherwise
+    const last = h.find(.undo);
+    _ = h.find(.redo);
+    if (id == 0) return if (last == null) null else .undo;
+    if (last) |x| if (x.id == id) return null;
+    for ([_]Way{ .undo, .redo }) |way| for (h.listOf(way).items) |*x| if (x.id == id) return way;
+    return null;
+}
+
+/// Undoes or redoes the whole next step, in the right order. False if there isn't one.
+pub fn go(h: *History, way: Way) error{OutOfMemory}!bool {
+    var arena: std.heap.ArenaAllocator = .init(h.a);
+    defer arena.deinit();
+    var said: W.HistoryStep = undefined;
+    var watches: []*Watch = &.{};
+    const changes = blk: {
+        h.lock.lock();
+        defer h.lock.unlock();
+        const x = h.find(way) orelse return false;
+        const to = h.listOf(if (way == .undo) .redo else .undo);
+        try to.ensureUnusedCapacity(h.a, 1);
+        said = try x.described(arena.allocator(), way == .undo);
+        watches = try arena.allocator().dupe(*Watch, h.watches.items);
+        const copy = try arena.allocator().dupe(Change, x.changes);
+        for (watches) |w| w.begin(w);
+        for (copy) |c| {
+            c.ref();
+            if (c.what.system.begin) |begin| begin(c.what.system);
+        }
+        to.appendAssumeCapacity(h.listOf(way).pop().?);
+        h.revision += 1;
+        break :blk copy;
+    };
+    if (way == .undo) std.mem.reverse(Change, changes);
+    for (changes) |c| {
+        const s = c.what.system;
+        if (way == .undo) s.set(s, c.what.of, c.ends.after, c.ends.before) else s.set(s, c.what.of, c.ends.before, c.ends.after);
+        c.unref();
+        if (s.end) |end| end(s);
+    }
+    for (watches) |w| {
+        w.tell(w, &said);
+        w.end(w);
+    }
+    return true;
+}
+
+/// What each change in step `id` did, in `a`.
+pub fn differencesOf(h: *History, a: Allocator, id: u64) error{OutOfMemory}![]const W.HistoryDifference {
+    var out: std.ArrayList(W.HistoryDifference) = .empty;
+    h.lock.lock();
+    defer h.lock.unlock();
+    for ([_]Way{ .undo, .redo }) |way| for (h.listOf(way).items) |*x| {
+        if (x.id != id) continue;
+        for (x.changes, 0..) |c, i| try differences.add(a, &out, @intCast(i), c.ends.before, c.ends.after);
+        return out.items;
+    };
+    return out.items;
+}
+
+/// All there are, the next each way first, in `a`.
+pub fn steps(h: *History, a: Allocator) error{OutOfMemory}![]const W.HistoryStep {
+    h.lock.lock();
+    defer h.lock.unlock();
+    var out: std.ArrayList(W.HistoryStep) = .empty;
+    for ([_]Way{ .undo, .redo }) |way| {
+        const list = h.listOf(way).items;
+        var i = list.len;
+        while (i > 0) {
+            i -= 1;
+            try out.append(a, try list[i].described(a, way == .redo));
+        }
+    }
+    return out.items;
+}

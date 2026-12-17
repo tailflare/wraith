@@ -1,0 +1,730 @@
+//! `Wraith.Scene` for one plugin, with its components and queries.
+
+const std = @import("std");
+const os = @import("lib_os");
+const dyn = @import("skry_dyn");
+const lang = @import("skry_lang");
+const Pool = @import("lib_memory").Pool;
+const rt = @import("skry_rt_zig");
+const wraith = @import("wraith");
+const Answers = @import("../game/Answers.zig");
+const ByType = @import("../ByType.zig").ByType;
+const Game = @import("../game/Game.zig");
+const PluginSkry = @import("../PluginSkry.zig");
+const Things = @import("../Things.zig");
+const Component = @import("Component.zig");
+const list = @import("../collections/list.zig");
+const Applier = @import("Applier.zig");
+const Drawn = @import("Drawn.zig");
+const History = @import("../history/History.zig");
+const Picker = @import("Picker.zig");
+const Rows = @import("Rows.zig");
+const Reader = @import("Reader.zig");
+const Drive = @import("Drive.zig");
+const Scene = @import("Scene.zig");
+const Space = @import("Space.zig");
+const Stored = @import("Stored.zig");
+const Unit = lang.Unit;
+const Mat4 = @import("lib_math").Mat4;
+const W = wraith.Wraith;
+const Ui = @import("wraith_ui").Wraith.Ui;
+const Skry = wraith.Skry;
+const skry = wraith.skry;
+
+const PluginScene = @This();
+
+const Error = W.SceneError.Error;
+const Failure = @import("../ByType.zig").Error;
+const failed = @import("../ByType.zig").failed;
+const typeIn = @import("../ByType.zig").typeIn;
+
+scene: *Scene,
+things: *Things,
+
+/// For where its components are.
+game: *Game,
+
+/// What its code sees, its plugin's.
+checked: ?PluginSkry.Checked.Seen = null,
+
+/// Holds the declarations and the handles' data.
+arena: std.heap.ArenaAllocator,
+
+/// Its own components, available to everyone while it's loaded.
+declared: []const Component = &.{},
+
+/// Changes not in an undo step yet.
+pending: *History.Pending,
+
+handles: ByType(PluginScene, Handle) = .{},
+queries: ByType(PluginScene, Query) = .{},
+
+views: Pool(View),
+
+/// Any type's, as every one has the same table.
+pub const Components = W.Components(Skry.AnyValue);
+
+/// What a function of `Components` called `name` takes first.
+fn Taken(comptime name: []const u8, comptime i: usize) type {
+    return @typeInfo(@TypeOf(@field(Components, name))).@"fn".param_types[i + 1].?;
+}
+
+/// What applies it, reads it and writes it.
+pub const Apply = Taken("apply", 0);
+pub const Read = Taken("map", 0);
+pub const Write = Taken("map", 1);
+
+/// The plugin's `Components` for one type.
+pub const Handle = struct {
+    of: *PluginScene,
+    kind: *Scene.Kind,
+    component: Component,
+
+    /// How this plugin has the game's. Under the scene's lock.
+    mapped: ?*Reader = null,
+
+    pub fn make(p: *PluginScene, T: Skry.TypeId, why: *[]const u8) Failure!Handle {
+        const seen, const t = try typeIn(p.checked, T, why);
+        const component = try Component.of(p.arena.allocator(), .{ .unit = seen.unit, .variant = seen.variant, .checked = seen.checked }, t) orelse return failed(why, "not a Component");
+        if (!component.canBe()) return failed(why, "it contains a pointer, function or object, which breaks when the plugin unloads");
+        return .{ .of = p, .kind = try p.scene.kindNamed(component.name), .component = component };
+    }
+
+    const table: Components.Table = .{
+        .read = tableRead,
+        .generation = tableGeneration,
+        .set = tableSet,
+        .remove = tableRemove,
+        .drive = tableDrive,
+        .apply = tableApply,
+        .isApplied = tableIsApplied,
+        .canSet = tableCanSet,
+        .map = tableMap,
+        .add = tableAdd,
+        .reread = tableReread,
+        .addPart = tableAddPart,
+        .raw = tableRaw,
+        .setRaw = tableSetRaw,
+    };
+
+    fn given(self: ?*anyopaque) *Handle {
+        return @ptrCast(@alignCast(self));
+    }
+
+    fn tableRead(self: ?*anyopaque, v: W.SceneView, entity: W.EntityId) callconv(.c) ?*const Skry.AnyValue {
+        return @ptrCast(given(self).read(View.given(v), entity));
+    }
+
+    fn tableGeneration(self: ?*anyopaque, v: W.SceneView, entity: W.EntityId) callconv(.c) u64 {
+        return if (View.given(v) != null) given(self).generation(entity) else 0;
+    }
+
+    fn tableSet(self: ?*anyopaque, entity: W.EntityId, value: *const Skry.AnyValue) callconv(.c) W.SceneError {
+        const h = given(self);
+        return .from(h.of.said(entity, h.component.name, "", h.set(entity, value)));
+    }
+
+    fn tableRemove(self: ?*anyopaque, entity: W.EntityId) callconv(.c) W.SceneError {
+        const h = given(self);
+        return .from(h.of.said(entity, h.component.name, "", h.remove(entity)));
+    }
+
+    fn tableDrive(self: ?*anyopaque, entity: W.EntityId) callconv(.c) W.Drive(Skry.AnyValue) {
+        const h = given(self);
+        if (h.component.kind != .state) {
+            h.of.say("can't drive {s}, the game owns it", .{h.component.name});
+            return .none;
+        }
+        const d = Drive.create(h, entity) catch |err| {
+            if (err == error.OutOfMemory) h.of.say("out of memory to drive {s}", .{h.component.name});
+            return .none;
+        };
+        return .{ .self = d, .table = &drives };
+    }
+
+    const drives: W.Drive(Skry.AnyValue).Table = .{ .Owned = .{ .drop = dropDrive }, .set = setDrive };
+
+    fn dropDrive(self: ?*anyopaque) callconv(.c) void {
+        driveOf(self).drop();
+    }
+
+    fn setDrive(self: ?*anyopaque, to: ?*const Skry.AnyValue) callconv(.c) void {
+        const d = driveOf(self);
+        d.set(to) catch |err| d.handle.of.say("can't drive {s}: {s}", .{ d.handle.component.name, if (err == error.OutOfMemory) "out of memory" else "not a Component" });
+    }
+
+    fn driveOf(self: ?*anyopaque) *Drive {
+        return @ptrCast(@alignCast(self));
+    }
+
+    fn tableApply(self: ?*anyopaque, work: Apply) callconv(.c) Skry.Owned {
+        return given(self).applied(work);
+    }
+
+    fn tableIsApplied(self: ?*anyopaque) callconv(.c) bool {
+        return given(self).isApplied();
+    }
+
+    fn tableCanSet(self: ?*anyopaque, entity: W.EntityId) callconv(.c) bool {
+        return given(self).of.scene.canSet(given(self).kind, entity);
+    }
+
+    fn tableMap(self: ?*anyopaque, read_: Read, write: Write) callconv(.c) Skry.Owned {
+        return given(self).map(read_, write);
+    }
+
+    fn tableAdd(self: ?*anyopaque, entity: W.EntityId, options: W.AddOptions) callconv(.c) W.SceneError {
+        return .from(given(self).add(entity, options));
+    }
+
+    fn tableReread(self: ?*anyopaque, entity: W.EntityId) callconv(.c) void {
+        given(self).reread(entity);
+    }
+
+    fn tableAddPart(self: ?*anyopaque, entity: W.EntityId, handle: W.GameHandle) callconv(.c) W.PartId {
+        return given(self).addPart(entity, handle);
+    }
+
+    fn tableRaw(self: ?*anyopaque, entity: W.EntityId, out: *Skry.AnyValue) callconv(.c) bool {
+        const h = given(self);
+        return h.raw(entity, @ptrCast(out)) catch {
+            h.of.say("out of memory to read {s}", .{h.component.name});
+            return false;
+        };
+    }
+
+    fn tableSetRaw(self: ?*anyopaque, entity: W.EntityId, value: *const Skry.AnyValue) callconv(.c) W.SceneError {
+        return .from(given(self).setRaw(entity, value));
+    }
+
+    /// `value` as the plugin's own type.
+    pub fn at(h: *const Handle, value: *const anyopaque) dyn.Value {
+        const c = &h.component;
+        return .at(c.unit, c.variant, c.type, @constCast(value));
+    }
+
+    /// Reads it from `v`, as the plugin's type.
+    fn read(h: *Handle, in: ?*View, entity: W.EntityId) ?*const anyopaque {
+        const v = in orelse return null;
+        const x = if (h.component.kind == .live) (h.kind.live.read(entity) orelse return null).value else (h.kind.values.read(entity) orelse return null).stored.copy.value;
+        const c = &h.component;
+        if (x.unit == c.unit and x.type == c.type and x.variant == c.variant) return x.ptr;
+        v.lock.lock();
+        defer v.lock.unlock();
+        return (Stored.converted(v.arena.allocator(), x, c) catch return null).ptr;
+    }
+
+    fn generation(h: *Handle, entity: W.EntityId) u64 {
+        if (h.component.kind == .live) return if (h.kind.live.read(entity)) |e| e.generation else 0;
+        return if (h.kind.values.read(entity)) |e| e.generation else 0;
+    }
+
+    /// Copies it, with text and lists in this task's answers. False if there's no value.
+    fn get(h: *Handle, entity: W.EntityId, to: [*]u8) error{OutOfMemory}!bool {
+        const scene = h.of.scene;
+        const s = blk: {
+            scene.lock.lock();
+            defer scene.lock.unlock();
+            const s = h.kind.values.get(entity) orelse return false;
+            s.ref();
+            break :blk s;
+        };
+        defer s.unref();
+        try h.give(try s.as(try Answers.fresh(), &h.component), to);
+        return true;
+    }
+
+    /// Puts `x`, one of it, at `to`, its text and lists in this task's answers.
+    pub fn give(h: *const Handle, x: dyn.Value, to: [*]u8) error{OutOfMemory}!void {
+        const n: usize = @intCast(x.size());
+        if (h.component.is_plain) {
+            @memcpy(to[0..n], x.ptr[0..n]);
+            return;
+        }
+        const lists = h.component.lists;
+        if (lists.len > 0) {
+            // Everything else is plain
+            @memcpy(to[0..n], x.ptr[0..n]);
+            return list.copy(try Answers.fresh(), lists, to);
+        }
+        const copied = dyn.copy.copy(try Answers.fresh(), x, .{}) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else unreachable;
+        @memcpy(to[0..n], copied.value.ptr[0..n]);
+    }
+
+    fn raw(h: *Handle, entity: W.EntityId, to: [*]u8) error{OutOfMemory}!bool {
+        if (h.component.kind == .state) return h.get(entity, to);
+        var i: usize = 0;
+        while (h.of.scene.nextOf(h.kind, entity, false, &i)) |x| {
+            defer Scene.letGo(x);
+            if (try x.readOne(entity, h, to)) return true;
+        }
+        return false;
+    }
+
+    fn setRaw(h: *Handle, entity: W.EntityId, value: *const anyopaque) Error!void {
+        const c = &h.component;
+        if (c.kind == .state) return h.of.said(entity, c.name, "", h.set(entity, value));
+        var i: usize = 0;
+        const x = h.of.scene.nextOf(h.kind, entity, true, &i) orelse return h.of.explained(entity, c.name, "", if (h.of.scene.has(entity)) error.ReadOnly else error.NotFound);
+        defer Scene.letGo(x);
+        x.write(entity, h.at(value), h.of.things.tasks.runtime) catch |err| return if (err == error.OutOfMemory) h.of.explained(entity, c.name, "", error.OutOfMemory) else @errorCast(err);
+        h.of.scene.wrote(h.kind, entity);
+    }
+
+    fn set(h: *Handle, entity: W.EntityId, value: *const anyopaque) Scene.Error!void {
+        const c = &h.component;
+        if (c.kind != .state) return h.of.scene.setGames(h.kind, c, entity, h.at(value), h.of.pending);
+        const s = try Stored.create(h.of.scene.a, c, h.at(value));
+        defer s.unref();
+        return h.of.scene.set(h.kind, entity, s, h.of.pending);
+    }
+
+    fn remove(h: *Handle, entity: W.EntityId) Scene.Error!void {
+        if (h.component.kind != .state) return h.detach(entity);
+        return h.of.scene.set(h.kind, entity, null, h.of.pending);
+    }
+
+    fn applied(h: *Handle, f: Apply) Skry.Owned {
+        return Applier.create(h, f) catch |err| {
+            if (err == error.OutOfMemory) h.of.say("out of memory to apply {s}", .{h.component.name});
+            f.drop();
+            return .none;
+        };
+    }
+
+    fn map(h: *Handle, read_: Read, write: Write) Skry.Owned {
+        const c = &h.component;
+        if (c.kind == .state) h.of.say("can't map {s}, it's state, so set it instead", .{c.name}) else if (c.kind == .live and !c.can_be_live) h.of.say("can't map {s}, live components can't have text or slices", .{c.name}) else if (c.lists.len > 0 and write.table != null) h.of.say("{s} can't have a write, Lists are read only", .{c.name}) else if (Reader.map(h, read_, write)) |made| return made else |err| {
+            if (err == error.OutOfMemory) h.of.say("out of memory to map {s}", .{c.name});
+            if (err == error.Taken) h.of.say("{s} is already mapped. Each plugin can map it once", .{c.name});
+        }
+        read_.drop();
+        write.drop();
+        return .none;
+    }
+
+    fn add(h: *Handle, entity: W.EntityId, options: W.AddOptions) Error!void {
+        const s = h.of.scene;
+        const c = &h.component;
+        // If another was made meanwhile, use that
+        if (c.at != null and c.kind != .state and c.is_plain and !h.isMapped()) Reader.there(h) catch |err| if (err == error.OutOfMemory) return h.of.explained(entity, c.name, "", error.OutOfMemory);
+        const made: error{ OutOfMemory, NotFound, Unmapped }!void = blk: {
+            s.lock.lock();
+            defer s.lock.unlock();
+            if (!s.tree.has(entity)) break :blk error.NotFound;
+            const x = h.mapped orelse break :blk error.Unmapped;
+            break :blk x.attach(entity, options.readOnly);
+        };
+        made catch |err| return switch (err) {
+            error.Unmapped => rt.explain(h.of.things.tasks.runtime, error.Failed, "{s} isn't mapped and has no At, so it can't be read", .{c.name}),
+            else => |e| h.of.explained(entity, h.component.name, "", e),
+        };
+    }
+
+    fn isMapped(h: *const Handle) bool {
+        const s = h.of.scene;
+        s.lock.lock();
+        defer s.lock.unlock();
+        return h.mapped != null;
+    }
+
+    fn detach(h: *Handle, entity: W.EntityId) Scene.Error!void {
+        const s = h.of.scene;
+        s.lock.lock();
+        defer s.lock.unlock();
+        if (!s.tree.has(entity)) return error.NotFound;
+        const x = h.mapped orelse return error.ReadOnly;
+        if (!x.attached.contains(entity)) return error.ReadOnly;
+        x.forget(entity);
+    }
+
+    fn reread(h: *Handle, entity: W.EntityId) void {
+        const s = h.of.scene;
+        s.lock.lock();
+        defer s.lock.unlock();
+        if (h.mapped) |x| x.want(entity);
+    }
+
+    fn addPart(h: *Handle, entity: W.EntityId, handle: W.GameHandle) W.PartId {
+        const p = h.of;
+        const none: W.PartId = @fromBackingInt(0);
+        const id = p.scene.addPart(p.things, entity, h.kind, handle) catch {
+            p.say("out of memory for another part of entity {d}", .{@backingInt(entity)});
+            return none;
+        };
+        if (id == null) p.say("can't add a part to entity {d}, it doesn't exist", .{@backingInt(entity)});
+        return id orelse none;
+    }
+
+    fn isApplied(h: *Handle) bool {
+        const s = h.of.scene;
+        s.lock.lock();
+        defer s.lock.unlock();
+        return h.kind.applier() != null;
+    }
+};
+
+/// The `Components` of what can't be had.
+const nothing: Components.Table = .{
+    .read = Nothing.read,
+    .generation = Nothing.generation,
+    .set = Nothing.set,
+    .remove = Nothing.remove,
+    .drive = Nothing.drive,
+    .apply = Nothing.apply,
+    .isApplied = Nothing.isApplied,
+    .canSet = Nothing.canSet,
+    .map = Nothing.map,
+    .add = Nothing.add,
+    .reread = Nothing.reread,
+    .addPart = Nothing.addPart,
+    .raw = Nothing.raw,
+    .setRaw = Nothing.set,
+};
+
+/// Its data pointer is the `PluginScene`.
+const Nothing = struct {
+    fn missing(self: ?*anyopaque) W.SceneError {
+        const p: *PluginScene = @ptrCast(@alignCast(self));
+        return .from(@as(Error!void, rt.explain(p.things.tasks.runtime, error.NotFound, "unknown component. Check the log", .{})));
+    }
+
+    fn read(_: ?*anyopaque, _: W.SceneView, _: W.EntityId) callconv(.c) ?*const Skry.AnyValue {
+        return null;
+    }
+
+    fn generation(_: ?*anyopaque, _: W.SceneView, _: W.EntityId) callconv(.c) u64 {
+        return 0;
+    }
+
+    fn set(self: ?*anyopaque, _: W.EntityId, _: *const Skry.AnyValue) callconv(.c) W.SceneError {
+        return missing(self);
+    }
+
+    fn remove(self: ?*anyopaque, _: W.EntityId) callconv(.c) W.SceneError {
+        return missing(self);
+    }
+
+    fn drive(_: ?*anyopaque, _: W.EntityId) callconv(.c) W.Drive(Skry.AnyValue) {
+        return .none;
+    }
+
+    fn apply(_: ?*anyopaque, f: Apply) callconv(.c) Skry.Owned {
+        f.drop();
+        return .none;
+    }
+
+    fn isApplied(_: ?*anyopaque) callconv(.c) bool {
+        return false;
+    }
+
+    fn canSet(_: ?*anyopaque, _: W.EntityId) callconv(.c) bool {
+        return false;
+    }
+
+    fn map(_: ?*anyopaque, r: Read, w: Write) callconv(.c) Skry.Owned {
+        r.drop();
+        w.drop();
+        return .none;
+    }
+
+    fn add(self: ?*anyopaque, _: W.EntityId, _: W.AddOptions) callconv(.c) W.SceneError {
+        return missing(self);
+    }
+
+    fn reread(_: ?*anyopaque, _: W.EntityId) callconv(.c) void {}
+
+    fn addPart(_: ?*anyopaque, _: W.EntityId, _: W.GameHandle) callconv(.c) W.PartId {
+        return @fromBackingInt(0);
+    }
+
+    fn raw(_: ?*anyopaque, _: W.EntityId, _: *Skry.AnyValue) callconv(.c) bool {
+        return false;
+    }
+};
+
+/// A query of this plugin's, which its `Query` is.
+pub const Query = struct {
+    of: *PluginScene,
+    shape: Rows.Shape,
+
+    pub fn make(p: *PluginScene, T: Skry.TypeId, why: *[]const u8) Failure!Query {
+        const seen, const t = try typeIn(p.checked, T, why);
+        return .{ .of = p, .shape = try Rows.Shape.of(p.arena.allocator(), p.scene, .{ .unit = seen.unit, .variant = seen.variant, .checked = seen.checked }, t, why) };
+    }
+
+    const table: W.Query(Skry.AnyValue).Table = .{ .open = open };
+    const none: W.Query(Skry.AnyValue).Table = .{ .open = openNone };
+    const rows: W.Rows(Skry.AnyValue).Table = .{ .Owned = .{ .drop = drop }, .all = all, .changes = changes };
+
+    fn open(self: ?*anyopaque, rate: W.Rate) callconv(.c) W.Rows(Skry.AnyValue) {
+        const q: *Query = @ptrCast(@alignCast(self));
+        const x = Rows.create(q.of.scene, q.of.things, &q.shape, rate) catch |err| {
+            if (err == error.OutOfMemory) q.of.say("out of memory to query the scene", .{});
+            return .none;
+        };
+        return .{ .self = x, .table = &rows };
+    }
+
+    fn openNone(_: ?*anyopaque, _: W.Rate) callconv(.c) W.Rows(Skry.AnyValue) {
+        return .none;
+    }
+
+    fn drop(self: ?*anyopaque) callconv(.c) void {
+        rowsOf(self).drop();
+    }
+
+    fn all(self: ?*anyopaque) callconv(.c) skry.ConstSlice(Skry.AnyValue) {
+        const x = rowsOf(self);
+        const bytes = x.all();
+        return .{ .ptr = @ptrCast(bytes.ptr), .len = bytes.len / x.shape.size };
+    }
+
+    fn changes(self: ?*anyopaque) callconv(.c) u32 {
+        return rowsOf(self).changed();
+    }
+
+    fn rowsOf(self: ?*anyopaque) *Rows {
+        return @ptrCast(@alignCast(self));
+    }
+};
+
+/// Registers the components declared in `checked`. Freed by `deinit`, even on failure.
+pub fn see(p: *PluginScene, checked: ?PluginSkry.Checked.Seen) error{OutOfMemory}!void {
+    p.checked = checked;
+    const x = checked orelse return;
+    const all = try Scene.componentsIn(p.arena.allocator(), .{ .unit = x.unit, .variant = x.variant, .checked = x.checked }, false);
+    for (all, 1..) |*c, n| {
+        try p.scene.declare(c);
+        p.declared = all[0..n];
+    }
+}
+
+/// Call when none of its plugin's code runs, before it's unloaded.
+pub fn deinit(p: *PluginScene) void {
+    const a = p.scene.a;
+    p.scene.leave(p.things);
+    p.queries.deinit(a);
+    for (p.declared) |*c| p.scene.undeclare(c);
+    p.views.deinit();
+    p.handles.deinit(a);
+    p.arena.deinit();
+}
+
+pub fn say(p: *PluginScene, comptime fmt: []const u8, args: anytype) void {
+    p.scene.log.print(.err, p.things.id, fmt, args);
+}
+
+pub fn components(p: *PluginScene, T: Skry.TypeId) Components {
+    return if (p.handles.get(p.scene.a, p, T)) |h| .{ .self = h, .table = &Handle.table } else .{ .self = p, .table = &nothing };
+}
+
+pub fn query(p: *PluginScene, T: Skry.TypeId) W.Query(Skry.AnyValue) {
+    return if (p.queries.get(p.scene.a, p, T)) |q| .{ .self = q, .table = &Query.table } else .{ .self = p, .table = &Query.none };
+}
+
+/// A plugin's view of the scene. Everything read through it lasts until it's dropped.
+pub const View = struct {
+    of: *PluginScene,
+
+    /// Its epoch, which `generation` returns.
+    epoch: u64,
+    listed: u64,
+
+    /// Memory for converted values and other results, until dropped.
+    arena: std.heap.ArenaAllocator,
+    lock: os.sync.Mutex = .{},
+
+    /// What a `SceneView` given back is.
+    fn given(v: W.SceneView) ?*View {
+        return @ptrCast(@alignCast(v.self));
+    }
+
+    pub fn drop(v: *View) void {
+        const p = v.of;
+        p.scene.closeFor(v.epoch, p.things.id);
+        p.views.give(v);
+    }
+
+    pub fn generation(v: *View) u64 {
+        return v.listed;
+    }
+
+    pub fn entities(v: *View) skry.ConstSlice(W.EntityInfo) {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return .from(v.of.scene.entities(v.arena.allocator()) catch return .empty);
+    }
+
+    pub fn kinds(v: *View) skry.ConstSlice(W.ComponentInfo) {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return .from(v.of.scene.toAdd(v.arena.allocator()) catch return .empty);
+    }
+
+    pub fn types(v: *View) skry.ConstSlice(W.ComponentType) {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return .from(v.of.scene.types(v.arena.allocator()) catch return .empty);
+    }
+
+    pub fn having(v: *View, component: skry.String) skry.ConstSlice(W.EntityId) {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return .from(v.of.scene.having(v.arena.allocator(), component.slice()) catch return .empty);
+    }
+
+    pub fn hit(v: *View, ray: W.Ray, with: skry.ConstSlice(skry.String)) skry.Opt(W.EntityId) {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return .from(v.of.scene.hit(v.arena.allocator(), ray, with.slice()) catch null);
+    }
+
+    pub fn components(v: *View, entity: W.EntityId) skry.Result(W.SceneError, skry.ConstSlice(W.ComponentInfo)) {
+        v.lock.lock();
+        defer v.lock.unlock();
+        const all = v.of.scene.components(v.arena.allocator(), entity) catch |err| return .from(@as(Error!skry.ConstSlice(W.ComponentInfo), v.of.explained(entity, "", "", err)));
+        return .from(@as(Error!skry.ConstSlice(W.ComponentInfo), .from(all)));
+    }
+
+    pub fn children(v: *View, entity: W.EntityId) skry.ConstSlice(W.EntityId) {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return .from(v.of.scene.children(v.arena.allocator(), entity) catch return .empty);
+    }
+
+    pub fn exists(v: *View, entity: W.EntityId) bool {
+        return v.of.scene.has(entity);
+    }
+
+    pub fn worldOf(v: *View, entity: W.EntityId) W.World {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return v.of.scene.worldOf(v.arena.allocator(), entity);
+    }
+
+    pub fn toWraith(v: *View, entity: W.EntityId, place: W.Transform) W.Transform {
+        return Space.toWraith(v.worldOf(entity), place);
+    }
+
+    pub fn fromWraith(v: *View, entity: W.EntityId, place: W.Transform) W.Transform {
+        return Space.fromWraith(v.worldOf(entity), place);
+    }
+};
+
+// `Wraith.Scene`
+
+pub fn view(p: *PluginScene) W.SceneView {
+    const epoch = p.scene.openFor(p.things.id) catch {
+        p.say("out of memory to view the scene", .{});
+        return .none;
+    };
+    const v = p.views.take() catch {
+        p.scene.closeFor(epoch, p.things.id);
+        p.say("out of memory to view the scene", .{});
+        return .none;
+    };
+    v.* = .{ .of = p, .epoch = epoch, .listed = p.scene.listed.load(.acquire), .arena = v.arena };
+    return .from(v);
+}
+
+pub fn addEntity(p: *PluginScene, handle: W.GameHandle) W.EntityId {
+    return p.scene.addEntity(p.things, handle) catch p.noEntity();
+}
+
+pub fn removeEntity(p: *PluginScene, handle: W.GameHandle) void {
+    p.scene.removeEntity(p.things, handle) catch p.say("out of memory to remove an entity", .{});
+}
+
+pub fn fromHandle(p: *PluginScene, handle: W.GameHandle) W.EntityId {
+    return p.scene.fromHandle(p.things, handle) catch p.noEntity();
+}
+
+pub fn fromId(p: *PluginScene, entity: W.EntityId) skry.Opt(W.GameHandle) {
+    return .from(p.scene.fromId(Answers, entity) catch null);
+}
+
+pub fn removePart(p: *PluginScene, id: W.PartId) void {
+    p.scene.removePart(p.things, id);
+}
+
+pub fn part(p: *PluginScene, id: W.PartId) skry.Opt(W.PartInfo) {
+    return .from(p.scene.partOf(Answers, id) catch null);
+}
+
+fn noEntity(p: *PluginScene) W.EntityId {
+    p.say("out of memory for another entity", .{});
+    return @fromBackingInt(0);
+}
+
+pub fn add(p: *PluginScene, entity: W.EntityId, component: skry.String) W.SceneError {
+    return .from(p.said(entity, component.slice(), "", p.scene.edit(entity, component.slice(), null, undefined, p.pending)));
+}
+
+pub fn set(p: *PluginScene, entity: W.EntityId, component: skry.String, field: skry.String, value: W.SettingValue) W.SceneError {
+    return .from(p.said(entity, component.slice(), field.slice(), p.scene.edit(entity, component.slice(), field.slice(), value, p.pending)));
+}
+
+pub fn remove(p: *PluginScene, entity: W.EntityId, component: skry.String) W.SceneError {
+    return .from(p.said(entity, component.slice(), "", p.scene.remove(entity, component.slice(), p.pending)));
+}
+
+pub fn picker(p: *PluginScene) W.Picker {
+    return .from(Picker.create(p) catch |err| {
+        if (err == error.OutOfMemory) p.say("out of memory for a picker", .{});
+        return .none;
+    });
+}
+
+pub fn show(p: *PluginScene, ui: Ui.View, entities: skry.ConstSlice(W.EntityId), component: skry.String, changed: Drawn.Changed) void {
+    if (entities.len == 0) return changed.drop();
+    Drawn.show(p, ui, entities.slice(), component.slice(), changed) catch p.say("out of memory to show {s}", .{component.slice()});
+}
+
+pub fn figures(p: *PluginScene) W.SceneFigures {
+    const empty: W.SceneFigures = .{ .epoch = 0, .views = .empty, .kinds = .empty };
+    const a = Answers.fresh() catch return empty;
+    return p.scene.figures(a) catch empty;
+}
+
+pub fn pose(p: *PluginScene, entity: W.EntityId, bones: skry.Slice(Mat4)) bool {
+    // It may be inside a reader called for one of this task's answers
+    const aside = Answers.setAside();
+    defer Answers.restore(aside);
+    return p.scene.pose(Answers.fresh() catch return false, entity, bones.slice()) catch false;
+}
+
+pub fn bakeIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) skry.Result(W.SceneError, skry.ConstSlice(W.BoneOverride)) {
+    return .from(p.bakedIk(entity, tip));
+}
+
+fn bakedIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) W.SceneError.Error!skry.ConstSlice(W.BoneOverride) {
+    return .from(p.scene.bakeIk(Answers.fresh() catch return error.Failed, entity, tip) catch |err| return switch (err) {
+        error.OutOfMemory => error.Failed,
+        error.NotFound => error.NotFound,
+    });
+}
+
+pub fn pushActiveCamera(p: *PluginScene, camera: W.EntityId) Skry.Owned {
+    return .from(p.scene.cameras.say(p.things, camera) catch return .none);
+}
+
+/// Its error, explained.
+pub fn said(p: *PluginScene, entity: W.EntityId, component: []const u8, field: []const u8, result: Scene.Error!void) Error!void {
+    result catch |err| return p.explained(entity, component, field, err);
+}
+
+fn explained(p: *PluginScene, entity: W.EntityId, component: []const u8, field: []const u8, err: Scene.Error) Error {
+    const runtime = p.things.tasks.runtime;
+    return switch (err) {
+        error.OutOfMemory => rt.explain(runtime, error.Failed, "out of memory", .{}),
+        error.NotFound => if (!p.scene.has(entity))
+            rt.explain(runtime, error.NotFound, "no entity {d}", .{@backingInt(entity)})
+        else if (field.len > 0)
+            rt.explain(runtime, error.NotFound, "no {s} in {s}, or no {s}", .{ field, component, component })
+        else
+            rt.explain(runtime, error.NotFound, "can't find {s}", .{component}),
+        error.Invalid => rt.explain(runtime, error.Invalid, "invalid value for {s}", .{if (field.len > 0) field else component}),
+        error.ReadOnly => rt.explain(runtime, error.ReadOnly, "no plugin can change {s}", .{component}),
+    };
+}

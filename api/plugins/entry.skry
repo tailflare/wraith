@@ -1,0 +1,24 @@
+namespace Wraith;
+
+/// `Failed` is anything else. Log the reason.
+error StartError { Failed }
+
+/// The API level, raised for each breaking change. Within a level, only add things, with struct fields and enum values at the end.
+const api_level: u32 = 1;
+
+/// What a plugin's library gives Wraith when it's loaded.
+trait PluginMain {
+    /// The `api_level` it was built with. Always first, and called before anything else.
+    fn apiLevel() u32;
+
+    /// Called once its dependencies are running. If it fails, the plugin stops.
+    async fn start(wraith: Api) StartError!void;
+
+    /// Frees what the plugin made itself, like threads and handles. Also called after a failed `start`.
+    async fn stop() void;
+}
+
+/// A plugin library's `entry` export. Generated code also exports `wraith_api`, the API it was built with.
+type Entry = *fn() PluginMain;
+
+const entry: cstring = "wraith_plugin";

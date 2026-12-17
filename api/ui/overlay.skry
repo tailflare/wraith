@@ -1,0 +1,189 @@
+namespace Wraith;
+
+enum OverlayLayer {
+    /// Over the game, but under Wraith's own UI.
+    under,
+
+    /// Over all of that too.
+    over,
+}
+
+/// `direction` is 1 long.
+struct Ray { from: Math.Vec3, direction: Math.Vec3 }
+
+/// The shapes a bone can be drawn as.
+enum BoneShape {
+    /// A line from its parent.
+    line,
+}
+
+struct SkeletonStyle {
+    shape: BoneShape = line,
+    color: u32,
+    thickness: f32 = 1.5,
+
+    /// Of a dot at each joint, 0 for none.
+    joints: f32 = 2,
+}
+
+/// Draws in the game's world, over everything. Sizes are in pixels. Only valid during the draw call.
+trait WorldDraw {
+    /// Clips anything behind the camera.
+    fn line(from: Math.Vec3, to: Math.Vec3, color: u32, thickness: f32) void;
+
+    /// One from each even point to the next, in one call.
+    fn lines(points: []const Math.Vec3, color: u32, thickness: f32) void;
+
+    /// Through every point, and back to the first if `closed`.
+    fn path(points: []const Math.Vec3, color: u32, thickness: f32, closed: bool) void;
+
+    /// The edges of one lined up with the world.
+    fn box(min: Math.Vec3, max: Math.Vec3, color: u32, thickness: f32) void;
+
+    /// Filled.
+    fn point(at: Math.Vec3, radius: f32, color: u32) void;
+    fn text(at: Math.Vec3, text: string, style: Ui.TextStyle) void;
+
+    /// Draws each bone in both `bones` and `pose`, which must be in the same order.
+    fn skeleton(bones: []const Bone, pose: []const Math.Mat4, style: SkeletonStyle) void;
+
+    /// As `Ui.Draw.grab`. Nothing behind the camera has the mouse.
+    fn grab(id: u64, at: Math.Vec3, radius: f32) Ui.Grab;
+
+    /// Its position on the screen, which can be outside it. Null if it's behind the camera.
+    fn project(at: Math.Vec3) ?Math.Vec2;
+
+    /// The camera's position.
+    fn eye() Math.Vec3;
+
+    /// A ray from the camera through a point, like the mouse.
+    fn ray(at: Math.Vec2) Ray;
+}
+
+struct WorldDrawingOptions {
+    /// A unique id in its plugin, the same each session.
+    key: string,
+
+    /// Its name in a live picture's menu, like Bones. Empty to leave it out.
+    label: string = "",
+    icon: string = "",
+
+    /// Over the game too, not only in the live pictures that show it.
+    onGame: bool = true,
+}
+
+/// Something drawn in the game's world. Dropping it removes it. Any thread.
+trait WorldDrawing: Skry.Owned {
+    /// Like `WorldDrawingOptions.onGame`.
+    fn setOnGame(on: bool) void;
+}
+
+/// What a gizmo's handles do.
+enum GizmoMode { move, rotate, scale }
+
+/// What several things turn and scale about, and so where the gizmo is.
+enum GizmoPivot {
+    /// The last of them.
+    active,
+
+    /// Halfway between them all.
+    middle,
+
+    /// Each turns around itself by the same amount, with the gizmo in the middle.
+    each,
+}
+
+struct GizmoOptions {
+    mode: GizmoMode = move,
+    pivot: GizmoPivot = active,
+
+    /// The gizmo's rotation, or none for the world's axes. Null for its target's own, which scaling always uses.
+    axes: ?Math.Quat = null,
+
+    /// Snaps by default, and Ctrl turns it off. Otherwise Ctrl turns it on.
+    snaps: bool = false,
+
+    /// Snapping, in the world's units, degrees and scale. 0 turns it off.
+    snapMove: f32 = 0,
+    snapTurn: f32 = 15,
+    snapScale: f32 = 0.1,
+}
+
+/// Handles to move, turn or scale things. Only the newest one shows in each view. Any thread.
+trait Gizmo: WorldDrawing {
+    /// Where its targets are now, the active one last. Ignored during a drag. Leave out children that follow another target.
+    fn place(at: []const Transform) void;
+    fn set(options: GizmoOptions) void;
+    fn show(on: bool) void;
+
+    /// Whether it's being dragged.
+    fn isHeld() bool;
+}
+
+/// Drawing over the game. Any thread.
+trait Overlay {
+    /// Draws on the screen over the game, every frame on the render thread, until dropped. Only gets the mouse while there's a cursor.
+    fn add(layer: OverlayLayer, draw: fn(draw: Ui.Draw) void) ?Skry.Owned;
+
+    /// Draws in the game's world, over the game and live pictures, while a camera is pushed. Runs on the thread of whoever draws it.
+    fn world(options: WorldDrawingOptions, draw: fn(draw: Ui.Draw, world: WorldDraw) void) ?WorldDrawing;
+
+    /// A gizmo, hidden until shown. `moved` gets the new positions each frame of a drag, and `done` is called at the end.
+    fn gizmo(options: GizmoOptions, moved: fn(to: []const Transform, done: bool) void) ?Gizmo;
+
+    /// Hides everything over the game, until dropped or the player opens the bar, which calls `ended`.
+    fn hide(ended: fn() void) ?Skry.Owned;
+}
+
+/// The player's setting for how the game uses the mouse.
+enum GameMouseSaid {
+    [Label("Default")]
+    plugin,
+
+    /// The cursor is hidden, and moving the mouse turns the camera.
+    [Label("Look")]
+    look,
+
+    /// The cursor is showing. The game gets the mouse and keyboard except over Wraith's windows.
+    [Label("Point")]
+    point,
+}
+
+/// The player's overlay settings. Wraith's own, but any plugin can read them.
+[Saved, Label("Overlay")]
+struct OverlaySettings {
+    /// The colours of the bars, toasts and windows over the game.
+    [Nothing("Same as Wraith")]
+    theme: ?Theme,
+
+    /// Opens and closes the bar, with the windows on the game.
+    [Label("Open the bar"), Key("Insert")]
+    bar: []const Ui.Chord,
+
+    /// Opens the bar with the developer bar too, or adds that to it. With both there it closes them.
+    [Label("Open the developer bar"), Key("Home")]
+    developerBar: []const Ui.Chord,
+
+    /// For tools with documents, like the workbench.
+    [Label("Close the current tab"), Key("Ctrl+W")]
+    closeTab: []const Ui.Chord,
+
+    [Label("Bar")]
+    place: Ui.BarPlace = bottom,
+    toasts: Ui.ToastPlace = bottomRight,
+
+    /// Shows tools for making plugins, every window, and the game's stats.
+    [Label("Developer bar")]
+    developer: Ui.DevBarPlace = top,
+
+    /// Of everything over the game.
+    [Range(0.75, 2), Step(0.05)]
+    scale: f32 = 1,
+
+    [Label("Window opacity"), Range(0.3, 1), Step(0.05)]
+    opacity: f32 = 0.9,
+
+    /// How this game uses the mouse. If it has a cursor, the bar only takes input over its own windows.
+    [Label("The game's mouse"), Scope(game)]
+    gameMouse: GameMouseSaid = plugin,
+}

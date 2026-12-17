@@ -1,0 +1,17 @@
+{
+  "name": "JavaScript",
+  "extensions": ["js", "mjs"],
+  "comments": [{ "begin": "//" }, { "begin": "/*", "end": "*/" }],
+  "strings": [
+    { "begin": "\"", "end": "\"", "escapes": ["\\"] },
+    { "begin": "'", "end": "'", "escapes": ["\\"] },
+    { "begin": "`", "end": "`", "escapes": ["\\"], "lines": true, "code": ["${", "}"] }
+  ],
+  "regexes": true,
+  "words": {
+    "keyword": "as async await break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch this throw try typeof var void while with yield",
+    "constant": "true false null undefined NaN Infinity"
+  },
+  "types_after": "class extends instanceof new",
+  "capitals": "types"
+}

@@ -1,0 +1,68 @@
+namespace Wraith.Ui;
+
+/// A physical key, named for the US layout. Sided keys always say their side.
+enum Key {
+    tab, left, right, up, down, pageUp, pageDown, home, end, insert, delete, backspace, space, enter, escape,
+    leftCtrl, leftShift, leftAlt, leftSuper, rightCtrl, rightShift, rightAlt, rightSuper, menu,
+    digit0, digit1, digit2, digit3, digit4, digit5, digit6, digit7, digit8, digit9,
+    a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z,
+    f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12,
+    f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24,
+    apostrophe, comma, minus, period, slash, semicolon, equal, leftBracket, backslash, rightBracket, grave,
+    capsLock, scrollLock, numLock, printScreen, pause,
+    keypad0, keypad1, keypad2, keypad3, keypad4, keypad5, keypad6, keypad7, keypad8, keypad9,
+    keypadDecimal, keypadDivide, keypadMultiply, keypadSubtract, keypadAdd, keypadEnter, browserBack, browserForward,
+
+    /// The extra key between left shift and Z on ISO keyboards.
+    oem102,
+}
+
+enum MouseButton { left, right, middle, x1, x2 }
+
+/// Moves are relative, in counts. The wheel is in notches, up and right positive.
+enum MouseAxis { moveX, moveY, wheelX, wheelY }
+
+/// Controller buttons by their Xbox names, so `a` is always the bottom face button. Triggers count as pressed past a small threshold.
+enum PadButton {
+    a, b, x, y,
+    leftShoulder, rightShoulder, leftTrigger, rightTrigger,
+    dpadUp, dpadDown, dpadLeft, dpadRight,
+    start, back, leftStick, rightStick, guide,
+}
+
+/// Sticks go -1 to 1, up and right positive, and triggers 0 to 1, with no dead zone applied.
+enum PadAxis { leftX, leftY, rightX, rightY, leftTrigger, rightTrigger }
+
+enum ControlKind { key, mouseButton, mouseAxis, padButton, padAxis }
+
+/// One controller's button.
+struct PadButtonOn {
+    /// Which controller, 0 to 7.
+    pad: u8,
+    button: PadButton,
+}
+
+/// One controller's axis.
+struct PadAxisOn {
+    /// Which controller, 0 to 7.
+    pad: u8,
+    axis: PadAxis,
+}
+
+/// A key, button or axis.
+union Control: ControlKind {
+    key: Key,
+    mouseButton: MouseButton,
+    mouseAxis: MouseAxis,
+    padButton: PadButtonOn,
+    padAxis: PadAxisOn,
+}
+
+/// Either side.
+bitfield Mods: u8 { ctrl: bool, shift: bool, alt: bool, super: bool }
+
+/// A key or button with exactly these modifiers held. A controller's takes none.
+struct Chord {
+    control: Control,
+    mods: Mods = {},
+}

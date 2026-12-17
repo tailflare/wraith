@@ -1,0 +1,106 @@
+namespace Wraith;
+
+/// Where a path starts, unless it's a full one.
+enum FilesFrom {
+    /// The plugin's data folder, for every game.
+    data,
+
+    /// The plugin's data folder for this game.
+    gameData,
+
+    /// The plugin's cache, which can be deleted at any time.
+    cache,
+
+    /// The folder the plugin is installed in.
+    plugin,
+
+    /// The game's folder.
+    game,
+
+    /// The player's Pictures folder.
+    pictures,
+}
+
+error FilesError {
+    NotFound,
+
+    /// There's already something at the target of `move`.
+    Exists,
+
+    /// Read only, not allowed, or open in another program.
+    Denied,
+
+    /// It's a folder and should be a file, or the other way round.
+    WrongKind,
+
+    /// The folder isn't empty.
+    NotEmpty,
+
+    /// The path is empty, leaves its folder, or doesn't exist here.
+    InvalidPath,
+    Failed,
+}
+
+struct FileInfo {
+    name: string,
+    isFolder: bool,
+    size: u64,
+
+    /// Milliseconds since 1970.
+    modified: i64,
+}
+
+/// A file and its data.
+struct FileData {
+    /// The path inside its folder or zip, with `/`.
+    path: string,
+    data: []const u8,
+}
+
+/// The version info of a file like an exe or DLL. Missing parts are empty.
+struct FileVersion {
+    /// Like `1.2.3.4`.
+    version: string,
+    description: string,
+    product: string,
+    company: string,
+}
+
+/// Files, whole at a time. Any thread.
+trait Files {
+    /// The whole path, like for showing the player.
+    fn fullPath(from: FilesFrom, path: string) FilesError!string;
+
+    async fn read(from: FilesFrom, path: string) FilesError!Skry.Blob;
+
+    /// Replaces the file once everything is written. Creates its folders.
+    async fn write(from: FilesFrom, path: string, data: []const u8) FilesError!void;
+
+    /// Adds to the end. Creates the file and its folders.
+    async fn append(from: FilesFrom, path: string, data: []const u8) FilesError!void;
+
+    /// A folder's contents, by name.
+    async fn list(from: FilesFrom, path: string) FilesError![]const FileInfo;
+
+    async fn info(from: FilesFrom, path: string) FilesError!FileInfo;
+
+    /// A file, or an empty folder.
+    async fn remove(from: FilesFrom, path: string) FilesError!void;
+
+    /// Moves a file or folder on the same drive. Creates the target's folders.
+    async fn move(from: FilesFrom, path: string, to: FilesFrom, toPath: string) FilesError!void;
+
+    /// Creates it and its parents. Fine if it exists.
+    async fn makeFolder(from: FilesFrom, path: string) FilesError!void;
+
+    async fn version(from: FilesFrom, path: string) FilesError!FileVersion;
+
+    /// Every file in a zip.
+    async fn readZip(from: FilesFrom, path: string) FilesError![]const FileData;
+
+    /// As `write`, a zip of `files`.
+    async fn writeZip(from: FilesFrom, path: string, files: []const FileData) FilesError!void;
+
+    /// Shows it in Explorer.
+    async fn show(from: FilesFrom, path: string) FilesError!void;
+}

@@ -1,0 +1,58 @@
+/// What script languages are tested against: every kind of value and object, both ways. Implemented in `tests/plugins/oracle.zig`.
+namespace Oracle;
+
+enum Color { red, green, blue }
+bitfield Flags: u8 { on: bool, level: u8: 3 }
+enum Kind { whole, text, none }
+union Either: Kind { whole: i32, text: string, none }
+struct Base { id: u32 }
+
+/// `x` and `color` can be left out.
+struct Point: Base { x: i32 = 3, y: f32, color: Color = green, flags: Flags, note: ?string, big: u64 = 0 }
+
+/// What scripts see through views.
+struct Mob { hp: i32, at: Spot, spots: [2]Spot, next: ?*Mob, name: cstring, flags: Flags }
+struct Spot { x: f32, y: f32 }
+
+/// Implemented by a script, or made by the oracle.
+trait Shape: Skry.Owned {
+    fn area(scale: f32) f32;
+    fn name() string;
+    fn check(limit: u32) OracleError!u32;
+    async fn later(n: u32) OracleError!u32;
+}
+
+/// A trait with a base, for calling the base's functions.
+trait Square: Shape { fn side() f32; }
+
+error OracleError { Missing, TooBig, Failed }
+
+const answer: u32 = 42;
+const primes: []const u32 = { 2, 3, 5 };
+
+[Export("oracle.dll")] fn echo(point: Point) Point;
+[Export("oracle.dll")] fn sum(points: []const Point) i64;
+[Export("oracle.dll")] fn either(value: Either) Either;
+[Export("oracle.dll")] fn reversed(bytes: []const u8) []const u8;
+[Export("oracle.dll")] fn apply(f: fn(n: i32) i32, n: i32) i32;
+
+/// Holds `f` until the next call, after calling the previous one.
+[Export("oracle.dll")] fn keep(f: ?fn(n: i32) i32) i32;
+
+[Export("oracle.dll")] fn measure(shape: Shape) f32;
+[Export("oracle.dll")] fn describe(shape: Shape) string;
+[Export("oracle.dll")] fn checked(shape: Shape, limit: u32) OracleError!u32;
+
+/// Waits for its `later`.
+[Export("oracle.dll")] fn waited(shape: Shape, n: u32) OracleError!u32;
+[Export("oracle.dll")] fn square(side: f32) Square;
+
+/// Returns `shape`.
+[Export("oracle.dll")] fn same(shape: ?Shape) ?Shape;
+
+/// How many shapes it was given have been dropped, by it.
+[Export("oracle.dll")] fn dropped() u32;
+
+[Export("oracle.dll")] static mob: Mob;
+[Export("oracle.dll")] static count: i32;
+[Export("oracle.dll")] fn hurt(mob: *Mob, by: i32) ?*Mob;

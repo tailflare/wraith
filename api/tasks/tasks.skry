@@ -1,0 +1,86 @@
+namespace Wraith;
+
+error PhaseError {
+    /// In a callback, a hook or C# code, which can't move threads. Spawn a task, or use the async version.
+    CantMove,
+
+    /// The phase never runs, or the game hasn't drawn a frame or has no window yet.
+    NoFrames,
+    Cancelled,
+}
+
+error TimeoutError {
+    /// It took longer, so it was cancelled.
+    TimedOut,
+
+    /// This task was cancelled, or the plugin is unloading.
+    Cancelled,
+}
+
+/// The plugin's tasks, on Wraith's threads unless they `enter` a phase or go `toWindow`. Waiting frees the thread. Unloading cancels them and waits.
+/// A task belongs to the `Scope` it started in, which names it in the debugger and timings.
+trait Tasks {
+    /// Runs `work` as a task. Any thread. If it can't, returns false and drops `work`.
+    fn spawn(work: fn() void) bool;
+
+    /// Null if the plugin is unloading.
+    fn group() ?TaskGroup;
+
+    /// Runs posted work as tasks, to pass to a promise's `then`.
+    fn queue() Skry.Queue;
+
+    /// Runs `work` on a thread where it can block, like for files. Parks this task until it's done.
+    [Parks] fn blocking(work: fn() void) void;
+
+    /// Finishes after `ms`.
+    async fn delay(ms: u32) void;
+
+    /// Waits `ns` nanoseconds, or forever if it's negative. False if cancelled.
+    [Parks] fn sleep(ns: i64) bool;
+
+    /// Runs `work` as a task and waits for it. Cancels it after `ms`.
+    ///
+    ///     tasks.timeout(work, 2000)
+    [Parks] fn timeout(work: fn() void, ms: u32) TimeoutError!void;
+
+    /// Moves this task to the next `T`, before its callbacks, like `DrawUi` to draw or `Update` for the engine. Waiting there lets the game continue.
+    [Parks] fn enter<T: struct>(when: When) PhaseError!void;
+
+    /// Moves this task to the game window's thread. Waiting there lets the game continue.
+    [Parks] fn toWindow() PhaseError!void;
+
+    /// Carries this task on on a worker.
+    [Parks] fn toWorker() PhaseError!void;
+
+    /// Whether this is the game window's thread, which is Unity's main thread. Only known once the game has drawn.
+    fn isOnWindow() bool;
+
+    /// Whether this is one of Wraith's threads, where tasks run.
+    fn isOnWorker() bool;
+
+    /// Waits while `word` is `expected`, until woken, timed out or cancelled. A negative `timeout` waits forever. Can wake early.
+    [Parks] fn futexWait(word: *u32, expected: u32, timeout: i64, cancelable: bool) bool;
+
+    fn futexWake(word: *u32, most: u32) void;
+
+    /// Whether this task was cancelled. Only returns true once for each time.
+    fn checkCancel() bool;
+
+    /// Makes the last cancel apply again at the next wait.
+    fn recancel() void;
+
+    /// Whether this task's waits ignore being cancelled. Returns the previous setting.
+    fn protect(on: bool) bool;
+}
+
+/// Tasks to wait for together. Dropping it cancels them and waits.
+trait TaskGroup: Skry.Owned {
+    /// Runs `work` as a task in it. If it can't, returns false and drops `work`.
+    fn start(work: fn() void) bool;
+
+    /// Parks until they're all done. If this task is cancelled, cancels them too and returns false.
+    [Parks] fn wait() bool;
+
+    /// Cancels them and parks until they're done.
+    [Parks] fn cancel() void;
+}

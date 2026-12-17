@@ -1,0 +1,66 @@
+namespace Wraith;
+
+/// What a claim is.
+enum ClaimKind {
+    /// A hook's jump in the game's code, or a hooked function pointer.
+    hook,
+
+    /// Bytes written over the game's code.
+    patch,
+
+    /// Code put there for a hook or an inject.
+    code,
+
+    /// Memory a plugin has from `Code`.
+    memory,
+
+    /// A breakpoint on an instruction.
+    breakpoint,
+
+    /// Changed since Wraith started, not by it: by the game, another mod or an anti-cheat.
+    changed,
+
+    /// Already unlike the exe on disk as Wraith started.
+    changedBefore,
+}
+
+/// The kind of hook.
+enum HookKind { function, pointer, mid, inject }
+
+/// Something placed or changed in the game's memory.
+struct Claim {
+    start: usize,
+    size: usize,
+    kind: ClaimKind,
+
+    /// The plugin's id. Empty for shared hook code, and for changes from outside Wraith.
+    plugin: string,
+
+    /// For a hook, or its code.
+    hook: ?HookKind,
+
+    /// The address hooked, for a hook or code put there for one.
+    hooked: ?usize,
+
+    /// Where the hook is on its address: 0 is the newest, which runs first.
+    depth: u32,
+
+    /// Calls and their time in nanoseconds, including the original. Only with `Usage.timeCalls`.
+    calls: u64,
+    total: u64,
+
+    /// Calls running in the hook now. Injects don't count theirs.
+    running: u32,
+
+    /// The hook was removed, but its code stays because calls may still be in it.
+    left: bool,
+}
+
+/// Everything placed or changed in the game's memory, and who did it.
+trait Claims {
+    /// Claims in `size` bytes from `address`, by start. Outside changes are only found in the exe's code.
+    fn at(address: usize, size: usize) []const Claim;
+
+    /// Everything Wraith and its plugins changed, by start.
+    fn all() []const Claim;
+}

@@ -1,0 +1,101 @@
+//! The selected entities in the Inspector: the components they share, shown by their drawers, and a button to add one.
+
+const std = @import("std");
+const wraith = @import("wraith");
+const Entities = @import("Entities.zig");
+const NewComponent = @import("NewComponent.zig");
+const Reference = @import("Reference.zig");
+const Ui = @import("wraith_ui").Wraith.Ui;
+const W = wraith.Wraith;
+const skry = wraith.skry;
+
+const Inspector = @This();
+
+entities: *Entities,
+new: *NewComponent,
+
+/// Null without the memory for it.
+reference: ?*Reference,
+
+/// Shows the hidden ones too.
+all: bool = false,
+
+pub fn deinit(p: *Inspector) void {
+    if (p.reference) |x| x.close();
+}
+
+/// Changes with everything `build` uses except the values, which update by themselves.
+pub fn fingerprint(p: *const Inspector) u64 {
+    const e = p.entities;
+    var h: std.hash.Wyhash = .init(0);
+    std.hash.autoHash(&h, .{ p.all, p.new.any(), e.components.len });
+    h.update(std.mem.sliceAsBytes(e.picks.items));
+    if (e.of(e.picked)) |one| {
+        h.update(one.name.slice());
+        h.update(one.plugin.slice());
+    }
+    h.update(e.problem.get());
+    for (e.components) |*x| {
+        h.update(x.name.slice());
+        std.hash.autoHash(&h, .{ x.isApplied, x.canSet, e.missing(x) != null, e.isHidden(x.name.slice()) });
+    }
+    return h.final();
+}
+
+pub fn build(p: *Inspector, a: std.mem.Allocator, in: Ui.View) !void {
+    const ui = in.with(.{ .spacing = 6 }).column();
+    const e = p.entities;
+    const one = e.of(e.picked) orelse return ui.with(.{ .tone = .quiet }).text(.from("Select something in Scene to change it."));
+    const many = e.picks.items.len;
+    const whose = if (many > 1) try std.fmt.allocPrint(a, "{d} entities, showing shared components", .{many}) else if (one.plugin.len > 0) try std.fmt.allocPrint(a, "Entity {d}, from {s}", .{ @backingInt(one.entity), one.plugin.slice() }) else "Everything";
+    const top = ui.with(.{ .key = .from("name") }).subject(if (many > 1) .from(try std.fmt.allocPrint(a, "{s} and {d} more", .{ one.name.slice(), many - 1 })) else one.name);
+    for (e.components) |*x| if (e.isHidden(x.name.slice())) {
+        top.with(.{ .key = .from("hidden"), .icon = .from("eye"), .on = p.all, .tip = .from("Show hidden components") }).button(.empty, .init(p, turnAll));
+        break;
+    };
+    const any = p.new.any();
+    top.with(.{ .key = .from("add"), .icon = .from("plus"), .enabled = any, .tip = .from(if (any) "Add component" else "It has every component") }).button(.empty, .init(p, ask));
+    _ = ui.with(.{ .key = .from("whose"), .size = .small }).subject(.from(whose));
+    if (e.problem.get().len > 0) ui.with(.{ .key = .from("problem"), .tone = .danger }).text(.from(e.problem.get()));
+    for (e.components) |*x| if (p.all or !e.isHidden(x.name.slice())) try p.component(a, ui, x);
+}
+
+fn component(p: *Inspector, a: std.mem.Allocator, ui: Ui.View, x: *const W.ComponentInfo) error{OutOfMemory}!void {
+    const e = p.entities;
+    const in = ui.with(.{ .key = x.name, .tip = x.help, .size = .small, .spacing = 6 }).section(x.label);
+    const one = try a.create(Component);
+    one.* = .{ .of = p, .name = try a.dupe(u8, x.name.slice()), .label = try a.dupe(u8, x.label.slice()) };
+    const is_state = x.kind == .state;
+    if (is_state) {
+        const tools = in.corner();
+        tools.with(.{ .key = .from("space"), .grow = 1 }).text(.empty);
+        tools.with(.{ .tone = .quiet, .icon = .from("x"), .tip = .from("Remove. None of it has this") }).button(.empty, .init(one, Component.remove));
+    }
+    if (is_state and !x.isApplied) {
+        in.with(.{ .key = .from("note"), .tone = .quiet }).text(.from("Not used by any plugin in this game."));
+    } else if (e.missing(x)) |what| in.with(.{ .key = .from("note"), .tone = .warning }).text(.from(try std.fmt.allocPrint(a, "Needs {s}, which is missing.", .{what})));
+    e.api.show(in, .from(e.picks.items), x.name, .init(one, Component.changed));
+}
+
+const Component = struct {
+    of: *Inspector,
+    name: []const u8,
+    label: []const u8,
+
+    fn remove(x: *Component) void {
+        x.of.entities.remove(x.name, x.label);
+    }
+
+    fn changed(x: *Component, field: skry.String, problem: skry.String) void {
+        const e = x.of.entities;
+        if (problem.len > 0) e.failed(problem.slice()) else e.done("", field.slice());
+    }
+};
+
+fn turnAll(p: *Inspector) void {
+    p.all = !p.all;
+}
+
+fn ask(p: *Inspector) void {
+    p.new.ask();
+}

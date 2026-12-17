@@ -1,0 +1,103 @@
+namespace Wraith;
+
+/// One of a `Skeleton`'s.
+struct Bone {
+    /// Also used by other components for the same bone.
+    [Hidden] id: PartId,
+
+    /// The game's name for it, unique in its skeleton.
+    name: string,
+
+    /// The index of its parent, which always comes first. Null for a root.
+    parent: ?u32,
+
+    /// The parent's bone that this one follows, like the body bones a face shares. Null for its own.
+    [Hidden] copies: ?PartId = null,
+}
+
+/// The bones it's posed with.
+[Component(cached), Icon("bone")]
+struct Skeleton { bones: []const Bone }
+
+/// Where each bone of its `Skeleton` is in the game's world, in the same order.
+[Component(live), Needs(Skeleton), Icon("accessibility")]
+struct Pose { bones: Collections.List<Math.Mat4> }
+
+enum BoneMode {
+    /// Applied on top of the game's pose, which still moves under it. Scaled, rotated and moved in its own axes.
+    onTop,
+
+    /// Replaces the game's, relative to its parent, or to the world for a root.
+    instead,
+}
+
+/// Null values stay the game's.
+struct BoneOverride {
+    /// A bone in its entity's `Skeleton`. Ignored if it no longer exists.
+    [Hidden] bone: PartId,
+    mode: BoneMode = onTop,
+    [Length] position: ?Math.Vec3,
+    rotation: ?Math.Quat,
+    scale: ?Math.Vec3,
+}
+
+enum IkSolver {
+    /// For arms and legs: exact, and bends toward a pole. Only for a chain of three.
+    twoBone,
+
+    /// For any length, like tails and spines. It bends most by the tip.
+    ccd,
+
+    /// For any length, bent more evenly than by `ccd`.
+    fabrik,
+
+    /// Turns only the tip, so one of its axes points at the target, like a head or an eye.
+    lookAt,
+}
+
+/// What a target stays with.
+enum IkSpace {
+    /// The root bone of its entity, where it's posed.
+    entity,
+    world,
+}
+
+/// One of a bone's axes.
+enum IkAxis { x, minusX, y, minusY, z, minusZ }
+
+/// Rotates bones so the last one reaches a target, on top of their overrides.
+struct IkChain {
+    [Hidden] tip: PartId,
+    enabled: bool = true,
+    solver: IkSolver = twoBone,
+
+    /// How many bones, including the tip. Stops before the root.
+    bones: u32 = 3,
+    space: IkSpace = entity,
+    [Length] target: Math.Vec3,
+
+    /// The rotation of the tip. Null leaves it alone.
+    rotation: ?Math.Quat,
+
+    /// Where `twoBone` bends to, like a knee. Null for the way it bends now.
+    [Length] pole: ?Math.Vec3,
+
+    /// What `lookAt` points.
+    axis: IkAxis = x,
+
+    /// How much to apply, from 0 to 1.
+    weight: f32 = 1,
+
+    /// How often `ccd` and `fabrik` try at most, and how close is close enough.
+    iterations: u32 = 16,
+    [Length] tolerance: f32 = 0.001,
+}
+
+/// Changes to the game's pose, one per bone. Children follow.
+[Component(state), Label("Pose override"), Needs(Skeleton), Icon("accessibility")]
+struct SkeletonOverride {
+    bones: []const BoneOverride,
+
+    /// Each with another tip, solved in their order after the bones are put.
+    chains: []const IkChain,
+}

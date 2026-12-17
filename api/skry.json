@@ -1,0 +1,10 @@
+{
+  "name": "Wraith",
+  "version": "0.0.0",
+  "embed": "wraith_api",
+  "libraries": {
+    "SkryRt": {},
+    "Wraith.Math": { "path": "../lib/math/skry" },
+    "Wraith.Ui": { "path": "../lib/ui/skry" }
+  }
+}

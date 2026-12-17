@@ -1,0 +1,205 @@
+//! The project's `plugin.skry`. Changes keep the rest of the text as it is. Created when first needed.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const lang = @import("skry_lang");
+const folders = @import("shared_plugins");
+const W = @import("wraith").Wraith;
+const Project = @import("Project.zig");
+const Text = @import("Syntax.zig").Text;
+
+const Allocator = std.mem.Allocator;
+
+pub const Error = error{ OutOfMemory, NotAPlugin };
+
+/// Null without a `plugin.skry`. All of it's `a`'s, for an arena.
+pub fn read(a: Allocator, project: *Project) error{OutOfMemory}!?folders.Read {
+    const text = project.read(a, folders.file_name) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    const library: folders.Library = if (project.read(a, folders.library_file)) |x| try .parse(a, x) else |err| if (err == error.OutOfMemory) return error.OutOfMemory else .{ .name = "Project", .version = "0" };
+    return try folders.parse(a, library.name, library.version, text);
+}
+
+pub const Change = union(enum) {
+    title: []const u8,
+
+    /// The paths of what runs with the game.
+    scripts: []const []const u8,
+};
+
+/// Problems are written to `why`, with `a`, an arena. `exe` is the game's exe name.
+pub fn change(a: Allocator, project: *Project, exe: []const u8, to: Change, why: *[]const u8) Error!void {
+    const was = project.read(a, folders.file_name) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else try begin(a, project.title orelse std.fs.path.stem(exe), exe);
+    const text = try changed(a, was, to, why);
+    project.write(folders.file_name, text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else unreachable;
+}
+
+/// One for the game called `title`, and no other.
+fn begin(a: Allocator, title: []const u8, exe: []const u8) error{OutOfMemory}![]const u8 {
+    const name = try nameOf(a, title);
+    return std.fmt.allocPrint(a,
+        \\namespace {s};
+        \\use Wraith;
+        \\
+        \\const plugin: Plugin = {{
+        \\    title: {s},
+        \\}};
+        \\
+        \\targets Game {{ [Exes({s})] {s}: {s} }}
+        \\
+    , .{ name, try quoted(a, title), try quoted(a, exe), name, if (builtin.cpu.arch == .x86) "x86" else "x64" });
+}
+
+/// A Skry name from the title, with each word capitalized.
+fn nameOf(a: Allocator, title: []const u8) error{OutOfMemory}![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var starts = true;
+    for (title) |letter| {
+        defer starts = !std.ascii.isAlphanumeric(letter);
+        if (!std.ascii.isAlphanumeric(letter)) continue;
+        if (out.items.len == 0 and std.ascii.isDigit(letter)) try out.append(a, 'G');
+        try out.append(a, if (starts) std.ascii.toUpper(letter) else letter);
+    }
+    return if (out.items.len > 0) out.items else "Mine";
+}
+
+fn quoted(a: Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
+    return Text.spelled(a, .{ .text = .from(text), .quoted = true });
+}
+
+fn changed(a: Allocator, source: []const u8, to: Change, why: *[]const u8) Error![]const u8 {
+    var t: Text = .{ .a = a, .source = source };
+    const ast = t.parse(source) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Unreadable => {
+            why.* = try std.fmt.allocPrint(a, folders.file_name ++ ", {s}", .{t.why});
+            return error.NotAPlugin;
+        },
+    };
+    const item = pluginIn(ast.items) orelse {
+        why.* = folders.file_name ++ " has no Wraith.Plugin constant";
+        return error.NotAPlugin;
+    };
+    const literal = item.kind.constant.value;
+    if (literal.kind != .literal) {
+        why.* = folders.file_name ++ "'s plugin has to be written with { }";
+        return error.NotAPlugin;
+    }
+    const name = @tagName(to);
+    const value = switch (to) {
+        .title => |x| try quoted(a, x),
+        .scripts => |paths| try listed(a, paths),
+    };
+    const fields = literal.kind.literal;
+    for (fields, 0..) |f, i| {
+        const key = f.key orelse continue;
+        if (key.len != 1 or !std.mem.eql(u8, key[0].name, name)) continue;
+        const end = endOf(source, f.value.at, if (i + 1 < fields.len) fields[i + 1].at else item.end);
+        return std.mem.concat(a, u8, &.{ source[0..f.value.at], value, source[end..] });
+    }
+    if (fields.len == 0) return std.fmt.allocPrint(a, "{s}{{\n    {s}: {s},\n}}{s}", .{ source[0..literal.at], name, value, source[endOf(source, literal.at, item.end)..] });
+    // After the last one, in its style
+    const last = fields[fields.len - 1];
+    const end = endOf(source, last.value.at, item.end);
+    const comma = lang.lex.next(source, @intCast(end));
+    const from = if (comma.tag == .comma) comma.end else end;
+    const line = source[lineStart(source, last.at)..last.at];
+    const own_line = std.mem.trim(u8, line, " \t").len == 0;
+    return std.fmt.allocPrint(a, "{s},{s}{s}{s}: {s}{s}{s}", .{ source[0..end], if (own_line) "\n" else " ", if (own_line) line else "", name, value, if (own_line) "," else "", source[from..] });
+}
+
+/// Puts each path on its own line if there are several.
+fn listed(a: Allocator, paths: []const []const u8) error{OutOfMemory}![]const u8 {
+    if (paths.len == 0) return "{}";
+    var out: std.ArrayList(u8) = .empty;
+    if (paths.len == 1) {
+        try out.print(a, "{{ {s} }}", .{try quoted(a, paths[0])});
+        return out.items;
+    }
+    try out.appendSlice(a, "{\n");
+    for (paths) |p| try out.print(a, "        {s},\n", .{try quoted(a, p)});
+    try out.appendSlice(a, "    }");
+    return out.items;
+}
+
+/// The end of the value that starts at `at`, which is before `limit`.
+fn endOf(source: []const u8, at: u32, limit: u32) usize {
+    var depth: usize = 0;
+    var token = lang.lex.next(source, at);
+    while (token.start < limit) : (token = lang.lex.next(source, token.end)) {
+        switch (token.tag) {
+            .l_brace, .l_paren => depth += 1,
+            .r_brace, .r_paren => depth -= 1,
+            else => {},
+        }
+        if (depth == 0) switch (lang.lex.next(source, token.end).tag) {
+            .comma, .r_brace, .semicolon => return token.end,
+            else => {},
+        };
+    }
+    return limit;
+}
+
+fn lineStart(source: []const u8, at: u32) usize {
+    return if (std.mem.findScalarLast(u8, source[0..at], '\n')) |i| i + 1 else 0;
+}
+
+fn pluginIn(items: []const lang.Ast.Item) ?*const lang.Ast.Item {
+    for (items) |*item| switch (item.kind) {
+        .namespace => |n| if (pluginIn(n.items orelse continue)) |x| return x,
+        .constant => |x| if (x.type.kind == .name) {
+            const path = x.type.kind.name.path;
+            if (std.mem.eql(u8, path[path.len - 1], "Plugin")) return item;
+        },
+        else => {},
+    };
+    return null;
+}
+
+const testing = std.testing;
+
+test "its title and scripts are changed, and the rest left as it's written" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var why: []const u8 = "";
+    const two: Change = .{ .scripts = &.{ "a.lua", "more/b.wrs" } };
+    const whole = "const plugin: Plugin = {\n    title: \"T\", // Its name\n    scripts: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n    summary: \"S\",\n};\n// The end\n";
+    for ([_]struct { []const u8, Change, []const u8 }{
+        .{ "const p: Plugin = { title: \"T\" };", .{ .title = "A \"b\"" }, "const p: Plugin = { title: \"A \\\"b\\\"\" };" },
+        .{ "const p: Plugin = { title: \"T\" };", .{ .scripts = &.{"a.lua"} }, "const p: Plugin = { title: \"T\", scripts: { \"a.lua\" } };" },
+        .{ "const p: Wraith.Plugin = {};", .{ .title = "T" }, "const p: Wraith.Plugin = {\n    title: \"T\",\n};" },
+        .{ "const p: Plugin = {\n    title: \"T\"\n};", two, "const p: Plugin = {\n    title: \"T\",\n    scripts: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n};" },
+        .{ "const plugin: Plugin = {\n    title: \"T\", // Its name\n    scripts: { \"old.lua\" },\n    summary: \"S\",\n};\n// The end\n", two, whole },
+        .{ whole, .{ .scripts = &.{} }, "const plugin: Plugin = {\n    title: \"T\", // Its name\n    scripts: {},\n    summary: \"S\",\n};\n// The end\n" },
+        .{ "namespace N {\n    const p: Plugin = { scripts: { \"a, }.lua\" }, title: \"T\" };\n}", .{ .scripts = &.{"b.lua"} }, "namespace N {\n    const p: Plugin = { scripts: { \"b.lua\" }, title: \"T\" };\n}" },
+    }) |x| try testing.expectEqualStrings(x[2], try changed(a, x[0], x[1], &why));
+    try testing.expectError(error.NotAPlugin, changed(a, "const p: i32 = 1;", two, &why));
+    try testing.expectError(error.NotAPlugin, changed(a, "const p: Plugin = {", two, &why));
+    try testing.expect(std.mem.startsWith(u8, why, "plugin.skry, line 1"));
+}
+
+test "one's made for the game it's in, with what's said of it" {
+    var h: @import("Player.zig").Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    const project = &h.player.project;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqual(null, try read(a, project));
+    var why: []const u8 = "";
+    try change(a, project, "2 swords.exe", .{ .scripts = &.{"a.lua"} }, &why);
+    const d = (try read(a, project)).?.ok;
+    try testing.expectEqualStrings("project", d.id);
+    try testing.expectEqualStrings("2 swords", d.plugin.title.slice());
+    try testing.expectEqualStrings("a.lua", d.plugin.scripts.slice()[0].slice());
+    try testing.expectEqualStrings("G2Swords", d.games[0].tags[0].name);
+    try testing.expect(d.games[0].tags[0].is(.{ .exe = "2 Swords.exe" }));
+
+    try project.write("skry.json", "{ \"name\": \"Example.Swords\", \"version\": \"1.2\" }");
+    try change(a, project, "2 swords.exe", .{ .title = "Swords" }, &why);
+    const then = (try read(a, project)).?.ok;
+    try testing.expectEqualStrings("example.swords", then.id);
+    try testing.expectEqualStrings("Swords", then.plugin.title.slice());
+    try testing.expectEqual(1, then.plugin.scripts.len);
+}

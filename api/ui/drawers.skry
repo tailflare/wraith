@@ -1,0 +1,44 @@
+namespace Wraith;
+
+/// A value being shown. Valid until its panel is rebuilt.
+trait Shown<T> {
+    /// The current value.
+    fn get() T;
+    fn canSet() bool;
+    fn set(value: T) void;
+
+    /// The value of each selected thing, with this one first.
+    fn all() []const T;
+
+    /// Sets each of `all`, in order. Only writes the ones that changed.
+    fn setAll(values: []const T) void;
+
+    /// From its `Range`, `Step`, `Unit` and `Length`.
+    fn range() Ui.Range;
+
+    /// The full name, like `Wraith.ActiveCamera.camera`. Empty if it isn't a field.
+    fn name() string;
+
+    /// Components an entity must have, from its `Has`, by full name.
+    fn has() []const string;
+}
+
+/// How a type is shown, everywhere.
+trait Drawer<T>: Skry.Owned {
+    /// Draws a value. With a null `summary`, this fills its row instead.
+    fn draw(ui: Ui.View, value: Shown<T>) void;
+
+    /// The row's text for a value that opens to show more. Empty shows its contents, null means it doesn't open.
+    fn summary(value: T) ?string;
+}
+
+/// How a type is shown, for every plugin.
+///
+///     api.drawers<Stats>().add(statsDrawer);
+trait Drawers<T> {
+    /// Adds a drawer, until dropped. The newest wins. Without one, the fields are shown.
+    fn add(drawer: Drawer<T>) ?Skry.Owned;
+
+    /// Shows one in one of this plugin's panels. Read only without `changed`.
+    fn show(ui: Ui.View, value: T, changed: ?fn(value: T) void) void;
+}

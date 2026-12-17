@@ -1,0 +1,70 @@
+namespace Wraith;
+
+enum Arch { x86, x64 }
+
+/// What detection found, like an anti-cheat or a game engine.
+struct Detected {
+    id: string,
+    label: string,
+
+    /// Like `IL2CPP` for Unity.
+    variant: ?string,
+
+    /// Like `2021.3.16`, when the files say.
+    version: ?string,
+
+    /// What gave it away.
+    file: string,
+}
+
+enum StartKind { store, exe, none }
+
+/// How an install starts: a store link, an exe, or not known.
+union Start: StartKind { store: string, exe: string, none }
+
+struct Launch {
+    start: Start,
+
+    /// Null if not known, so the player has to choose.
+    gameExe: ?string,
+}
+
+/// A copy of a game on disk, from a store or added by hand.
+struct Install {
+    /// Like `steam-1245620`, or a local game's exe name and a hash of its folder. Never changes.
+    id: string,
+
+    /// The store's id, like `steam`.
+    store: string,
+
+    name: ?string,
+    dir: string,
+    launch: Launch,
+
+    /// The game it is, by id, if Wraith knows it.
+    game: ?string,
+
+    /// The store's build, like `steam:18234455`.
+    build: ?string,
+
+    /// In Unix seconds. The store's time or Wraith's, whichever is later.
+    lastPlayed: ?i64,
+
+    /// Added by hand.
+    added: bool,
+
+    anticheat: []Detected,
+    engine: ?Detected,
+
+    /// From its exe, or its biggest exe if the game's isn't known.
+    arch: ?Arch,
+}
+
+/// An exe in an install's folder.
+struct Exe {
+    path: string,
+    size: u64,
+
+    /// The one the store starts.
+    store: bool,
+}

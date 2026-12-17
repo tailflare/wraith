@@ -1,0 +1,107 @@
+namespace Wraith;
+
+/// A `Phase` whose timing this plugin provides.
+trait ProvidedPhase: Skry.Owned {
+    /// Whether this provider is active. The newest is. Any thread.
+    fn held() bool;
+
+    /// Starts the phase on this thread, which waits for its callbacks. Does nothing unless `held`.
+    fn begin() void;
+
+    /// Ends it, and runs callbacks that come after.
+    fn end() void;
+}
+
+/// Where in a `Phase`.
+enum When {
+    before,
+
+    /// As it starts.
+    on,
+    after,
+}
+
+/// A `Loop`, whoever declares it.
+struct LoopInfo {
+    /// In full, like `Wraith.Game`.
+    name: string,
+    help: string,
+
+    /// The loop it runs before or after, by full name, or empty.
+    before: string,
+    after: string,
+
+    /// How many rounds have started.
+    rounds: u64,
+
+    /// The thread it last ran on, or 0.
+    thread: u32,
+
+    /// In the order they last ran, with unused ones at the end.
+    phases: []const PhaseInfo,
+}
+
+/// A `Phase`, whoever declares it.
+struct PhaseInfo {
+    /// In full, like `Wraith.Bones`.
+    name: string,
+    help: string,
+
+    /// The phases it runs before, after or until, by full name, or empty.
+    before: string,
+    after: string,
+    until: string,
+
+    /// The plugin that provides it, by id. Empty for none.
+    provider: string,
+
+    /// How many times it has run.
+    runs: u64,
+
+    /// When it last started, in milliseconds since the round began, and how long it took.
+    at: f32,
+    took: f32,
+
+    /// What plugins have there, in the order of `When`.
+    work: []const PhaseWork,
+}
+
+/// What one plugin has at one place in a `Phase`.
+struct PhaseWork {
+    /// By id.
+    plugin: string,
+    when: When,
+
+    /// How many callbacks, and how long they last took, in milliseconds.
+    count: u32,
+    took: f32,
+}
+
+/// Runs code in the game's phases. The phase's thread waits for each call, so waiting in one holds up the game.
+///
+///     api.phases().after<Bones>(work)
+trait Phases {
+    /// Calls `work` before each `T`, until the result is dropped. Null if `T` isn't a `Phase`.
+    fn before<T: struct>(work: fn() void) ?Skry.Owned;
+
+    /// As `before`, as each `T` starts.
+    fn on<T: struct>(work: fn() void) ?Skry.Owned;
+
+    /// As `before`, once each `T` is over.
+    fn after<T: struct>(work: fn() void) ?Skry.Owned;
+
+    /// Runs posted work once, at the next `T`, before its callbacks. Null if `T` isn't a `Phase`.
+    fn queue<T: struct>(when: When) ?Skry.Queue;
+
+    /// Lets this plugin say when `T` happens, from its own hook. Null if `T` isn't a `Phase` or belongs to Wraith, like `Render`'s.
+    fn provide<T: struct>() ?ProvidedPhase;
+
+    /// How many rounds of the `Loop` `T` have started. Only goes up.
+    fn rounds<T: struct>() u64;
+
+    /// Whether this is the thread the `Loop` `T` last ran on. Several loops can share one.
+    fn isOn<T: struct>() bool;
+
+    /// Every loop with its phases, in the order they run.
+    fn loops() []const LoopInfo;
+}

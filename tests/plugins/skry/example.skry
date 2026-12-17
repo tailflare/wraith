@@ -1,0 +1,20 @@
+/// What the fake plugins find in the game.
+namespace Example;
+
+use Wraith;
+
+[At("kernel32.dll!GetCurrentProcessId")] fn process() u32;
+
+/// Through a name they add.
+[At("Example.named")] fn again() u32;
+
+/// What they keep.
+[Saved] struct Look { scale: f32 = 1.5, title: string = "first", [Key("F8")] key: []const Wraith.Ui.Chord }
+
+[At("nowhere.dll+0x10")] fn nowhere() ?*u8;
+
+/// In C#, which the tests' games haven't any of.
+[Managed("Game.Player:Heal")] fn heal(player: ?*u8, amount: f32) ManagedError!i32;
+
+/// What a script writes, through a name it adds.
+[At("Example.made")] fn code() u32;

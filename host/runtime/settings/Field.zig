@@ -1,0 +1,370 @@
+//! A value shown for editing, by its type and attributes. Used for settings and tweaks.
+
+const std = @import("std");
+const lang = @import("skry_lang");
+const dyn = @import("skry_dyn");
+const lib = @import("host_input");
+const wraith = @import("wraith");
+const W = wraith.Wraith;
+const Ui = @import("wraith_ui").Wraith.Ui;
+const skry = wraith.skry;
+const Unit = lang.Unit;
+const Allocator = std.mem.Allocator;
+
+const Field = @This();
+
+name: []const u8,
+label: []const u8,
+help: []const u8,
+hidden: bool,
+default: ?Unit.Value,
+
+/// How it's shown, or null if it can't be.
+kind: ?std.meta.Tag(W.SettingValue.Value) = null,
+/// What it starts as, as keys.
+keys: []const lib.Chord = &.{},
+min: ?f64 = null,
+max: ?f64 = null,
+step: ?f64 = null,
+whole: bool = false,
+unit: []const u8 = "",
+
+/// What each choice is in memory, and their labels.
+values: []const i128 = &.{},
+
+/// Can be empty, like an entity or a choice. A choice then has an extra first option that isn't in `values`.
+optional: bool = false,
+choices: []const []const u8 = &.{},
+path: ?W.PathKind = null,
+extensions: []const []const u8 = &.{},
+
+/// What an entity's to have, by component.
+has: []const []const u8 = &.{},
+
+pub const Said = struct {
+    name: []const u8,
+    doc: ?[]const u8,
+    attributes: []const Unit.Attribute,
+    type: Unit.TypeId,
+    default: ?Unit.Value,
+
+    /// It can be an entity, as it isn't saved.
+    entities: bool = false,
+};
+
+/// All of it in `a`, or the unit's.
+pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemory}!Field {
+    var out: Field = .{
+        .name = x.name,
+        .label = try labelOf(a, u, x.attributes, x.name),
+        .help = x.doc orelse "",
+        .hidden = u.attribute(x.attributes, "Wraith.Hidden") != null,
+        .default = x.default,
+    };
+    switch (u.resolved(x.type)) {
+        .bool => out.kind = .toggle,
+        .int, .usize, .isize, .float => {
+            const is_float = u.resolved(x.type) == .float;
+            if (!is_float) if (u.attribute(x.attributes, "Wraith.Choices")) |c| {
+                try out.numbered(a, c);
+                return out;
+            };
+            out.kind = .number;
+            out.whole = !is_float;
+            if (u.attribute(x.attributes, "Wraith.Range")) |r| {
+                out.min = number(r, 0);
+                out.max = number(r, 1);
+            }
+            if (u.attribute(x.attributes, "Wraith.Step")) |s| out.step = number(s, 0);
+            if (u.attribute(x.attributes, "Wraith.Unit")) |s| out.unit = string(s, 0) orelse "";
+        },
+        .string => {
+            out.kind = .text;
+            if (u.attribute(x.attributes, "Wraith.Folder") != null) out.path = .folder;
+            if (u.attribute(x.attributes, "Wraith.File")) |f| {
+                out.path = .file;
+                var list: std.ArrayList([]const u8) = .empty;
+                var each = std.mem.tokenizeAny(u8, string(f, 0) orelse "", " ,");
+                while (each.next()) |e| try list.append(a, std.mem.trimStart(u8, e, "."));
+                out.extensions = list.items;
+            }
+        },
+        .slice => |sl| if (isChord(u, sl.child)) {
+            out.kind = .keys;
+            if (u.attribute(x.attributes, "Wraith.Key")) |k| {
+                var list: std.ArrayList(lib.Chord) = .empty;
+                var each = std.mem.tokenizeScalar(u8, string(k, 0) orelse "", ',');
+                while (each.next()) |text| if (lib.Chord.parse(text)) |c| try list.append(a, c);
+                out.keys = list.items;
+            }
+        },
+        .optional => |child| if (x.entities and isEntity(u, child)) {
+            out.optional = true;
+            out.kind = .entity;
+            out.has = try componentsOf(a, u, x.attributes, "Wraith.Has");
+        } else if (enumOf(u, child)) |e| {
+            out.optional = true;
+            const nothing = if (u.attribute(x.attributes, "Wraith.Nothing")) |n| string(n, 0) else null;
+            try out.members(a, u, variant, e, nothing orelse "None");
+        },
+        .decl => if (x.entities and isEntity(u, x.type)) {
+            out.kind = .entity;
+            out.has = try componentsOf(a, u, x.attributes, "Wraith.Has");
+        } else if (enumOf(u, x.type)) |e| try out.members(a, u, variant, e, null),
+        else => {},
+    }
+    return out;
+}
+
+/// The components its `Has` or `Needs` says, in full.
+pub fn componentsOf(a: Allocator, u: *const Unit, attributes: []const Unit.Attribute, name: []const u8) error{OutOfMemory}![]const []const u8 {
+    const items = switch (argument(u.attribute(attributes, name) orelse return &.{}, 0) orelse return &.{}) {
+        .items => |i| i,
+        else => return &.{},
+    };
+    var list: std.ArrayList([]const u8) = .empty;
+    for (items) |item| if (item == .name) try list.append(a, u.decl(item.name.decl).name);
+    return list.items;
+}
+
+/// An enum's, after `nothing` if it has that.
+fn members(f: *Field, a: Allocator, u: *const Unit, variant: usize, e: Unit.Enum, nothing: ?[]const u8) error{OutOfMemory}!void {
+    var values: std.ArrayList(i128) = .empty;
+    var labels: std.ArrayList([]const u8) = .empty;
+    if (nothing) |n| try labels.append(a, n);
+    for (e.members) |m| {
+        if (!m.only.contains(variant)) continue;
+        try values.append(a, m.value);
+        try labels.append(a, try labelOf(a, u, m.attributes, m.name));
+    }
+    f.kind = .choice;
+    f.values = values.items;
+    f.choices = labels.items;
+}
+
+/// `Choices("1: Potion", "2: Elixir")`, where ones without a number continue from the last.
+fn numbered(f: *Field, a: Allocator, x: *const Unit.Attribute) error{OutOfMemory}!void {
+    const items = switch (argument(x, 0) orelse return) {
+        .items => |i| i,
+        else => return,
+    };
+    const texts = try a.alloc([]const u8, items.len);
+    for (items, texts) |item, *t| t.* = if (item == .string) item.string else "";
+    try f.choose(a, texts);
+}
+
+/// Sets its choices from `texts`, as in `Choices`. Results in `a` may point into them.
+pub fn choose(f: *Field, a: Allocator, texts: []const []const u8) error{OutOfMemory}!void {
+    const values = try a.alloc(i128, texts.len);
+    const labels = try a.alloc([]const u8, texts.len);
+    var next: i128 = 0;
+    for (texts, values, labels) |text, *v, *l| {
+        const colon = std.mem.findScalar(u8, text, ':');
+        const said = if (colon) |at| std.fmt.parseInt(i128, std.mem.trim(u8, text[0..at], " "), 0) catch null else null;
+        v.* = said orelse next;
+        l.* = std.mem.trim(u8, if (said != null) text[colon.? + 1 ..] else text, " ");
+        next = v.* + 1;
+    }
+    f.kind = .choice;
+    f.values = values;
+    f.choices = labels;
+}
+
+/// Sets zeroed `x` from JSON, or to its default if `text` is null or invalid.
+pub fn fill(f: *const Field, a: Allocator, x: dyn.Value, text: ?[]const u8) error{OutOfMemory}!void {
+    if (text) |t| {
+        if (dyn.json.readInto(a, x, t, null)) return else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        @memset(x.ptr[0..@intCast(x.size())], 0);
+    }
+    if (f.kind == .keys) return setKeys(a, x, f.keys) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+    dyn.fill.fill(a, x, f.default orelse return) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+}
+
+/// `x`, one of its, is its first choice if it's none of them.
+pub fn settle(f: *const Field, x: dyn.Value) void {
+    if (f.kind != .choice or f.values.len == 0 or f.shown(x) != null) return;
+    if (f.optional) return x.setNone() catch {};
+    x.setInt(f.values[0]) catch {};
+}
+
+/// `x`, one of its, as anyone edits it. Its text is `x`'s.
+pub fn shown(f: *const Field, x: dyn.Value) ?W.SettingValue {
+    return switch (f.kind orelse return null) {
+        .toggle => .of(.{ .toggle = x.boolean() catch return null }),
+        .number => .of(.{ .number = if (x.kind() == .float) x.decimal() catch return null else @floatFromInt(x.int() catch return null) }),
+        .choice => blk: {
+            const in = if (f.optional) (x.some() catch return null) orelse break :blk .of(.{ .choice = 0 }) else x;
+            const n = in.int() catch return null;
+            break :blk for (f.values, @intFromBool(f.optional)..) |v, i| {
+                if (v == n) break .of(.{ .choice = @intCast(i) });
+            } else null;
+        },
+        .text => .of(.{ .text = .from(x.text() catch return null) }),
+        .keys => .of(.{ .keys = .from(keysAt(x) catch return null) }),
+        .entity => blk: {
+            const in = if (f.optional) (x.some() catch return null) orelse break :blk .of(.{ .entity = .none }) else x;
+            const n = in.int() catch return null;
+            // Before it's set
+            break :blk .of(.{ .entity = if (n == 0) .none else .from(@as(W.EntityId, @fromBackingInt(@intCast(n)))) });
+        },
+    };
+}
+
+/// Sets zeroed `x`, one of its, to `to`, a number within its range.
+pub fn edit(f: *const Field, a: Allocator, x: dyn.Value, to: W.SettingValue) error{ OutOfMemory, Invalid }!void {
+    const v = to.get() orelse return error.Invalid;
+    if (f.kind != std.meta.activeTag(v)) return error.Invalid;
+    switch (v) {
+        .toggle => |b| x.setBool(b) catch return error.Invalid,
+        .number => |given| {
+            if (!std.math.isFinite(given)) return error.Invalid;
+            const n = @min(@max(given, f.min orelse given), f.max orelse std.math.inf(f64));
+            (if (f.whole) x.setInt(@trunc(@round(std.math.clamp(n, -1e30, 1e30)))) else x.setFloat(n)) catch return error.Invalid;
+        },
+        .choice => |i| {
+            if (f.optional and i == 0) return x.setNone() catch error.Invalid;
+            const n = i - @intFromBool(f.optional);
+            if (n >= f.values.len) return error.Invalid;
+            (if (f.optional) x.setSome() catch return error.Invalid else x).setInt(f.values[n]) catch return error.Invalid;
+        },
+        .text => |t| dyn.fill.text(a, x, t.slice()) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid,
+        .keys => |given| {
+            const keys = try a.alloc(lib.Chord, given.slice().len);
+            for (given.slice(), keys) |c, *k| k.* = lib.Chord.held(c) orelse return error.Invalid;
+            setKeys(a, x, keys) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
+        },
+        .entity => |given| {
+            // A required one is 0 until it's set
+            const entity = given.get() orelse return if (f.optional) x.setNone() catch error.Invalid;
+            (if (f.optional) x.setSome() catch return error.Invalid else x).setInt(@backingInt(entity)) catch return error.Invalid;
+        },
+    }
+}
+
+/// It with `value`, all of it in `a`.
+pub fn info(f: *const Field, a: Allocator, value: W.SettingValue, is_default: bool, scope: W.SettingScope) error{OutOfMemory}!W.SettingInfo {
+    return .{
+        .name = try copied(a, f.name),
+        .label = try copied(a, f.label),
+        .help = try copied(a, f.help),
+        .value = if (f.kind == .text) .of(.{ .text = try copied(a, value.get().?.text.slice()) }) else value,
+        .isDefault = is_default,
+        .scope = scope,
+        .min = .from(f.min),
+        .max = .from(f.max),
+        .step = .from(f.step),
+        .whole = f.whole,
+        .unit = try copied(a, f.unit),
+        .choices = try listed(a, f.choices),
+        .path = .from(f.path),
+        .extensions = try listed(a, f.extensions),
+        .has = try listed(a, f.has),
+        .optional = f.optional,
+    };
+}
+
+/// `x` as JSON, in `a`.
+pub fn textOf(a: Allocator, x: dyn.Value) error{ OutOfMemory, Invalid }![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(a);
+    dyn.json.write(&out.writer, x, .{}) catch |err| return if (err == error.WriteFailed) error.OutOfMemory else error.Invalid;
+    return out.written();
+}
+
+/// The unit's `Wraith.Chord` is the API's, laid out alike.
+fn keysAt(x: dyn.Value) dyn.Value.Error![]const Ui.Chord {
+    const n = try x.len();
+    if (n == 0) return &.{};
+    return @as([*]const Ui.Chord, @ptrCast(@alignCast((try x.element(0)).ptr)))[0..@intCast(n)];
+}
+
+/// `x` is `keys`, copied to `a`.
+fn setKeys(a: Allocator, x: dyn.Value, keys: []const lib.Chord) (dyn.Value.Error || error{OutOfMemory})!void {
+    const copy = try a.alloc(Ui.Chord, keys.len);
+    for (keys, copy) |k, *c| c.* = k.api();
+    try x.setSlice(@intFromPtr(copy.ptr), copy.len);
+}
+
+/// The valid keys in a key field. Free it with `a`.
+pub fn keysOf(a: Allocator, x: dyn.Value) error{OutOfMemory}![]const lib.Chord {
+    var out: std.ArrayList(lib.Chord) = .empty;
+    errdefer out.deinit(a);
+    for (keysAt(x) catch return &.{}) |c| if (lib.Chord.held(c)) |k| try out.append(a, k);
+    return out.toOwnedSlice(a);
+}
+
+fn enumOf(u: *const Unit, t: Unit.TypeId) ?Unit.Enum {
+    return switch (u.resolved(t)) {
+        .decl => |d| switch (u.decl(d).kind) {
+            .@"enum" => |e| e,
+            else => null,
+        },
+        else => null,
+    };
+}
+
+pub fn isEntity(u: *const Unit, t: Unit.TypeId) bool {
+    return switch (u.resolved(t)) {
+        .decl => |d| std.mem.eql(u8, u.decl(d).name, "Wraith.EntityId"),
+        else => false,
+    };
+}
+
+fn isChord(u: *const Unit, t: Unit.TypeId) bool {
+    return switch (u.resolved(t)) {
+        .decl => |d| std.mem.eql(u8, u.decl(d).name, "Wraith.Ui.Chord"),
+        else => false,
+    };
+}
+
+pub fn argument(x: *const Unit.Attribute, field: u32) ?Unit.Value {
+    for (x.args) |g| if (g.field == field and g.when == null) return g.value;
+    return null;
+}
+
+pub fn number(x: *const Unit.Attribute, field: u32) ?f64 {
+    return switch (argument(x, field) orelse return null) {
+        .float => |f| f,
+        .int => |n| @floatFromInt(n),
+        else => null,
+    };
+}
+
+pub fn string(x: *const Unit.Attribute, field: u32) ?[]const u8 {
+    return switch (argument(x, field) orelse return null) {
+        .string => |s| s,
+        else => null,
+    };
+}
+
+/// Its `Label`, else `name` as words.
+pub fn labelOf(a: Allocator, u: *const Unit, attributes: []const Unit.Attribute, name: []const u8) error{OutOfMemory}![]const u8 {
+    if (u.attribute(attributes, "Wraith.Label")) |x| if (string(x, 0)) |t| return t;
+    return words(a, name);
+}
+
+/// `barPlace` is `Bar place`.
+pub fn words(a: Allocator, name: []const u8) error{OutOfMemory}![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (name, 0..) |c, i| {
+        if (i == 0) {
+            try out.append(a, std.ascii.toUpper(c));
+        } else if (c == '_') {
+            try out.append(a, ' ');
+        } else if (std.ascii.isUpper(c) and !std.ascii.isUpper(name[i - 1])) {
+            // Keeps capitals together, like in `useHDR`
+            const run = i + 1 == name.len or std.ascii.isUpper(name[i + 1]);
+            try out.appendSlice(a, &.{ ' ', if (run) c else std.ascii.toLower(c) });
+        } else try out.append(a, c);
+    }
+    return out.items;
+}
+
+pub fn copied(a: Allocator, text: []const u8) error{OutOfMemory}!skry.String {
+    return .from(try a.dupe(u8, text));
+}
+
+pub fn listed(a: Allocator, list: []const []const u8) error{OutOfMemory}!skry.Slice(skry.String) {
+    const out = try a.alloc(skry.String, list.len);
+    for (list, out) |from, *to| to.* = try copied(a, from);
+    return .from(out);
+}

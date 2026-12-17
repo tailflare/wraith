@@ -1,0 +1,209 @@
+namespace Wraith;
+
+// A project file's code. `.skry` files are public by default and `.wrs` files are private. Public code can be used by the project's other files.
+// Using what a file's code makes runs that file. Only the player turns tweaks on.
+
+/// Runs a language's code, for `Api.runScripts`.
+trait ScriptRunner {
+    /// Creates a script for `source` without running it. `wraith` is for console input, and files that aren't Skry. Null on failure, which gets logged.
+    fn load(source: ScriptSource, wraith: Api) ?Script;
+}
+
+/// A file's code in one language, or a console. Dropped once its tasks and hooks are done.
+trait Script: Skry.Owned {
+    /// The code in `part`, one of its namespaces, or 0 for a whole file that isn't Skry. Null if out of memory.
+    fn block(part: u32, wraith: Api) ?ScriptBlock;
+
+    /// Runs typed code in it. Null if out of memory.
+    fn repl() ?ScriptRepl;
+}
+
+/// Code that starts and stops together. Dropped once it has stopped and nothing it made is running.
+trait ScriptBlock: Skry.Owned {
+    /// Starts it. It can use everything its parents defined.
+    async fn start() ScriptError!void;
+
+    /// Runs its `stop()` while everything it made still works. None of its code runs after that.
+    async fn stop() ScriptError!void;
+
+    /// Runs its function `name`, which takes no arguments, while it's started.
+    async fn act(name: string) ScriptError!void;
+
+    /// The address of its function `name`, or 0. Valid as long as its `Script`. Doesn't suspend.
+    fn made(name: string) usize;
+}
+
+error ScriptFileError {
+    /// The explanation says what.
+    NotFound,
+    Unreadable,
+}
+
+/// A script's files. Everything it returns is valid until it's dropped.
+trait ScriptSource {
+    /// Its main file's path in its folder, like `main.lua`. Empty for a console.
+    fn file() string;
+
+    /// Whether the file is Skry, the last of `sources`, with code that runs one part at a time.
+    fn isSkry() bool;
+
+    /// Every `.skry` the code can use, with dependencies first. Its own have no library.
+    fn sources() []const SkryRt.Source;
+
+    /// This game's tag in the family `set`, like `Targets.current`.
+    fn target(set: string) ?string;
+
+    /// The address of the `Managed` function `name`, or of something another file makes. Can suspend, as it runs that file first.
+    fn located(name: string) ScriptFileError!usize;
+
+    /// Reads `path` from its folder, or from `plugin`'s, which it must depend on.
+    fn read(plugin: string, path: string) ScriptFileError!Skry.Blob;
+}
+
+/// Something a script has, as a line of a tree.
+struct ScriptValue {
+    /// Its name in its parent, or empty.
+    name: string = "",
+
+    /// The value in one line, in its language. Empty if its kind says enough.
+    text: string = "",
+
+    /// Its kind, like `number`, or the name of its type.
+    kind: string,
+
+    /// For `expand`, or 0 if it's empty.
+    id: u64 = 0,
+}
+
+/// The result of running code. Anything it printed is in the log, under its script.
+struct ScriptRan {
+    /// Why it ended early, with where, if it did.
+    raised: ?string,
+
+    /// What it gave, which for a statement is nothing.
+    values: []ScriptValue = {},
+}
+
+error ScriptError {
+    /// It ended or never started. The explanation says why.
+    Stopped,
+
+    /// What that was has been forgotten.
+    Forgotten,
+    Failed,
+}
+
+/// Runs code in a script and lets you look at the results, until they're forgotten.
+trait ScriptRepl: Skry.Owned {
+    /// What it leaves in globals is there for the next.
+    async fn run(code: string) ScriptError!ScriptRan;
+
+    /// The contents of the value with this id, which may be read from the game now.
+    async fn expand(id: u64) ScriptError![]ScriptValue;
+
+    /// Completions for `word`, like `Game.Mob.at` for `Game.Mob.a`. Doesn't run any code.
+    async fn suggest(word: string) ScriptError![]string;
+
+    /// Whether `code` is complete, and doesn't continue on another line. Doesn't suspend.
+    fn isComplete(code: string) bool;
+
+    /// Frees every value it returned.
+    fn forget() void;
+}
+
+/// A `ScriptRepl` on a running script. Calls before it has started suspend until it has. Any thread.
+trait ScriptSession: ScriptRepl {
+    /// Its script's id, which is also its name in the log.
+    fn id() string;
+
+    /// Stops the running code.
+    fn interrupt() void;
+
+    /// Whether its script has stopped, or never started.
+    fn isOver() bool;
+}
+
+struct ScriptLanguage {
+    /// The language, like `lua`.
+    id: string,
+    title: string,
+}
+
+enum ScriptState {
+    starting,
+    running,
+
+    /// Told to, and not over yet.
+    stopping,
+}
+
+/// A script in this game: a console, or one of a file's languages.
+struct ScriptInfo {
+    id: string,
+    title: string,
+
+    /// A `ScriptLanguage`'s id.
+    language: string,
+    console: bool,
+
+    /// Its file in the project. Empty for a console or a plugin.
+    path: string,
+    state: ScriptState,
+
+    /// How much code its sessions are running now.
+    running: u32,
+}
+
+enum ScriptFileState {
+    /// Its top level code is still running.
+    starting,
+
+    /// Its hooks and tasks are active until it's stopped.
+    running,
+
+    /// It didn't start, or one of its languages stopped. Nothing of it is running.
+    failed,
+}
+
+/// A project file that has run: Skry with code in any supported language.
+struct ScriptFile {
+    path: string,
+    state: ScriptFileState,
+    problems: []const FileProblem,
+}
+
+/// The scripts in this game. Any thread.
+trait Scripts {
+    /// Languages that can run now.
+    fn languages() []ScriptLanguage;
+
+    /// Every starting or running script, plugins first.
+    fn list() []ScriptInfo;
+
+    /// Opens a console. It can use every plugin's `.skry`. Null if nothing runs `language`.
+    fn open(language: string) ?ScriptSession;
+
+    /// A session in the script with this id, which keeps running when it's dropped. Null if it isn't running.
+    fn attach(id: string) ?ScriptSession;
+
+    /// Stops a console or a project file. False if it doesn't exist, or belongs to a plugin.
+    fn end(id: string) bool;
+
+    /// Stops what's running in the script with this id, with an error.
+    fn interrupt(id: string) void;
+
+    /// Runs the project file at `path`, stopping it first if needed. `files` has the result.
+    fn run(path: string) void;
+
+    /// Stops the file at `path`, in the reverse order of its start.
+    fn stop(path: string) void;
+
+    /// Every file that's running or failed its last run.
+    fn files() []const ScriptFile;
+
+    /// The paths of the project's files with code or tweaks in them, as they last parsed.
+    fn runnable() []const string;
+
+    /// Goes up when `files` or `runnable` changes.
+    fn changes() u32;
+}

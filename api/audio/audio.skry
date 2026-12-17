@@ -1,0 +1,32 @@
+namespace Wraith;
+
+error AudioError {
+    /// It isn't a WAV, or it's compressed.
+    InvalidSound,
+    Failed,
+}
+
+/// Windows' own, as the player set them up.
+enum SystemSound { default, info, warning, error, question, notification }
+
+/// A playing sound. Keeps playing if dropped. A plugin's sounds stop when it unloads.
+trait Sound: Skry.Owned {
+    /// False once it has ended or was stopped, or if it couldn't be played.
+    fn isPlaying() bool;
+    fn stop() void;
+}
+
+/// Plays sounds and mutes the game. Any thread.
+trait Audio {
+    /// Plays a WAV alongside anything else. The data is copied. `volume` is 1 for unchanged.
+    fn play(wav: []const u8, volume: f32) AudioError!Sound;
+
+    /// Does nothing if the player turned it off.
+    fn playSystem(sound: SystemSound) void;
+
+    /// Mutes the game until the result is dropped. Null when the plugin is unloading.
+    fn mute() ?Skry.Owned;
+
+    /// Whether anything has muted the game.
+    fn isMuted() bool;
+}

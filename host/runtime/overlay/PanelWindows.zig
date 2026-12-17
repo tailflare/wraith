@@ -1,0 +1,268 @@
+//! Plugins' panels in windows over the game, each with a tile on the bar. Plugins use them from any thread, the rest is on the render thread.
+
+const std = @import("std");
+const os = @import("lib_os");
+const kit = @import("lib_ui");
+const Ui = @import("wraith_ui").Wraith.Ui;
+const wraith = @import("wraith");
+const W = wraith.Wraith;
+const skry = wraith.skry;
+const Rect = kit.paint.Rect;
+
+const PanelWindows = @This();
+
+const log = std.log.scoped(.panels);
+
+const Build = @import("../ui/Panels.zig").Build;
+const Due = @import("../ui/Panels.zig").Due;
+
+a: std.mem.Allocator,
+
+/// Over `added`.
+lock: os.sync.Mutex = .{},
+
+/// Not yet in `all`.
+added: std.ArrayList(*Window) = .empty,
+
+/// The render thread's.
+all: std.ArrayList(*Window) = .empty,
+last: u32 = 0,
+
+pub const Window = struct {
+    a: std.mem.Allocator,
+    build: Build,
+    due: Due,
+
+    /// Its plugin's, and the window's.
+    refs: os.atomic.RefCount(u32) = .init(2),
+
+    /// Held while it's painted, for `panel`, and over `title`.
+    lock: os.sync.Mutex = .{},
+
+    /// Null once its plugin's done with it.
+    panel: ?*kit.Panel,
+    title: ?[]const u8 = null,
+    open: os.atomic.Value(bool),
+
+    /// What its plugin last asked for, until it's applied.
+    wanted: os.atomic.Value(Wanted) = .init(.nothing),
+
+    // The render thread's
+    id: u32 = 0,
+    page: ?*kit.Windows.Page = null,
+    options: kit.Windows.Options,
+
+    /// Its tile's.
+    order: i32,
+    developer: bool,
+
+    const Wanted = enum(u8) { nothing, open, closed };
+
+    fn create(a: std.mem.Allocator, o: W.PanelOptions, build: Build, due: Due) error{OutOfMemory}!*Window {
+        const x = try a.create(Window);
+        errdefer a.destroy(x);
+        const title = try a.dupe(u8, o.title.slice());
+        errdefer a.free(title);
+        x.* = .{
+            .a = a,
+            .build = build,
+            .due = due,
+            .title = title,
+            .open = .init(o.open),
+            .wanted = .init(if (o.open) .open else .nothing),
+            .panel = try .create(.{ .a = a, .build = .init(x, describe), .wake = .{ .ctx = x, .func = wake }, .padding = if (o.flush) .zero else .{ .x = 16, .y = 16 }, .open = false }),
+            .options = .{
+                .title = "",
+                .icon = if (kit.icon.find(o.icon.slice())) |found| found else null,
+                .size = .{ .x = @floatFromInt(o.size.width), .y = @floatFromInt(o.size.height) },
+                .least = .{ .x = @floatFromInt(o.least.width), .y = @floatFromInt(o.least.height) },
+                .fixed = o.fixed,
+                .draw = .{ .ctx = x, .func = paint },
+            },
+            .order = o.order,
+            .developer = o.developer,
+        };
+        return x;
+    }
+
+    fn describe(x: *Window, ui: Ui.View) void {
+        x.build.call(.{ui});
+    }
+
+    fn wake(ctx: *anyopaque) void {
+        of(ctx).due.call(.{});
+    }
+
+    fn of(ctx: *anyopaque) *Window {
+        return @ptrCast(@alignCast(ctx));
+    }
+
+    fn release(x: *Window) void {
+        if (!x.refs.release()) return;
+        if (x.title) |t| x.a.free(t);
+        x.a.destroy(x);
+    }
+
+    fn paint(ctx: *anyopaque, w: *kit.Widgets, r: Rect) void {
+        const x = of(ctx);
+        x.lock.lock();
+        defer x.lock.unlock();
+        if (x.panel) |p| p.show(w, r);
+    }
+
+    // For `Panels.Panel`
+
+    pub fn run(x: *Window) void {
+        x.panel.?.run();
+    }
+
+    pub fn changed(x: *Window) void {
+        x.panel.?.changed();
+    }
+
+    pub fn setTitle(x: *Window, title: skry.String) void {
+        const copy = x.a.dupe(u8, title.slice()) catch return;
+        x.lock.lock();
+        defer x.lock.unlock();
+        if (x.title) |t| x.a.free(t);
+        x.title = copy;
+    }
+
+    pub fn isOpen(x: *Window) bool {
+        return x.open.load(.acquire);
+    }
+
+    pub fn setOpen(x: *Window, open: bool) void {
+        x.open.store(open, .release);
+        x.wanted.store(if (open) .open else .closed, .release);
+    }
+
+    /// Closes its window at the next frame.
+    pub fn drop(x: *Window) void {
+        {
+            x.lock.lock();
+            defer x.lock.unlock();
+            x.panel.?.destroy();
+            x.panel = null;
+        }
+        x.release();
+    }
+};
+
+/// What shows them has gone, and their plugins.
+pub fn forget(p: *PanelWindows) void {
+    for (p.added.items) |x| x.release();
+    for (p.all.items) |x| x.release();
+    p.added.clearRetainingCapacity();
+    p.all.clearRetainingCapacity();
+}
+
+/// Once no plugin's left.
+pub fn deinit(p: *PanelWindows) void {
+    p.forget();
+    p.added.deinit(p.a);
+    p.all.deinit(p.a);
+}
+
+/// Its plugin's, to `drop`.
+pub fn add(p: *PanelWindows, o: W.PanelOptions, build: Build, due: Due) error{OutOfMemory}!*Window {
+    const x = try Window.create(p.a, o, build, due);
+    p.lock.lock();
+    defer p.lock.unlock();
+    p.added.append(p.a, x) catch |err| {
+        x.drop();
+        x.release();
+        return err;
+    };
+    return x;
+}
+
+/// Their windows as their plugins have them. Before the windows are drawn.
+pub fn follow(p: *PanelWindows, windows: *kit.Windows) void {
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        if (p.all.ensureUnusedCapacity(p.a, p.added.items.len)) {
+            p.all.appendSliceAssumeCapacity(p.added.items);
+            p.added.clearRetainingCapacity();
+        } else |_| {}
+    }
+    var i: usize = 0;
+    while (i < p.all.items.len) {
+        const x = p.all.items[i];
+        if (p.followOne(x, windows)) {
+            i += 1;
+            continue;
+        }
+        if (x.page) |page| windows.remove(page);
+        _ = p.all.orderedRemove(i);
+        x.release();
+    }
+}
+
+/// False once its plugin's done with it.
+fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
+    x.lock.lock();
+    defer x.lock.unlock();
+    const panel = x.panel orelse return false;
+    if (x.page == null) {
+        x.page = windows.add(x.options) catch return true;
+        p.last += 1;
+        x.id = p.last;
+    }
+    const page = x.page.?;
+    if (x.title) |title| {
+        x.title = null;
+        windows.rename(page, title);
+    }
+    switch (x.wanted.swap(.nothing, .acq_rel)) {
+        .nothing => x.open.store(page.frame != null, .release),
+        .open => windows.open(page) catch |err| log.err("{s} can't open: {t}", .{ page.title, err }),
+        .closed => windows.close(page),
+    }
+    panel.setOpen(page.frame != null);
+    return true;
+}
+
+pub fn find(p: *const PanelWindows, id: u32) ?*kit.Windows.Page {
+    for (p.all.items) |x| if (x.id == id) return x.page;
+    return null;
+}
+
+const Title = struct {
+    text: []const u8 = "",
+
+    fn build(t: *Title, ui: Ui.View) void {
+        ui.text(.from(t.text));
+    }
+
+    fn due(_: *Title) void {}
+};
+
+test "its window's as its plugin has it, and goes with it" {
+    const a = std.testing.allocator;
+    var windows: kit.Windows = .init(a);
+    defer windows.deinit();
+    var p: PanelWindows = .{ .a = a };
+    defer p.deinit();
+    var t: Title = .{ .text = "It's here" };
+    const one = try p.add(.{ .key = .from("one"), .title = .from("One"), .open = true }, .init(&t, Title.build), .init(&t, Title.due));
+    const two = try p.add(.{ .key = .from("two"), .title = .from("Two") }, .init(&t, Title.build), .init(&t, Title.due));
+    p.follow(&windows);
+    try std.testing.expect(one.isOpen() and !two.isOpen());
+    try std.testing.expectEqual(2, windows.pages.items.len);
+    const page = p.find(1).?;
+    try std.testing.expect(page.frame != null);
+    one.run();
+    one.setTitle(.from("First"));
+    two.setOpen(true);
+    // As the player closes it
+    windows.close(page);
+    p.follow(&windows);
+    try std.testing.expectEqualStrings("First", page.title);
+    try std.testing.expect(!one.isOpen() and two.isOpen());
+    one.drop();
+    p.follow(&windows);
+    try std.testing.expectEqual(1, windows.pages.items.len);
+    two.drop();
+}

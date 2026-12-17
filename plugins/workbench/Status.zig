@@ -1,0 +1,103 @@
+//! The workbench's status bar: how the game is running, and any problems.
+
+const std = @import("std");
+const Debugging = @import("Debugging.zig");
+const Environment = @import("panels/Environment.zig");
+const Shared = @import("Shared.zig");
+const units = @import("units.zig");
+const Ui = @import("wraith_ui").Wraith.Ui;
+const W = @import("wraith").Wraith;
+const Page = @import("Described.zig").Page;
+const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+
+const Status = @This();
+
+shared: *Shared,
+arena: std.heap.ArenaAllocator,
+
+/// What says how many errors there have been.
+log: *@import("panels/Log.zig"),
+
+/// The threads that are stopped.
+stopped: *Page,
+
+/// The game's frame count at the last check.
+frames: u64 = 0,
+at: ?u64 = null,
+drawing: bool = false,
+
+pub fn deinit(s: *Status) void {
+    s.arena.deinit();
+}
+
+fn look(s: *Status) void {
+    const now = units.nanos(s.shared.api);
+    if (s.at) |at| if (now - at < std.time.ns_per_s) return;
+    const total = s.shared.api.time().frames().stats().totalFrames;
+    s.drawing = total != s.frames;
+    s.frames = total;
+    s.at = now;
+}
+
+/// Each frame.
+pub fn build(s: *Status, ui: Ui.View) void {
+    s.look();
+    _ = s.arena.reset(.retain_capacity);
+    s.describe(s.arena.allocator(), ui) catch {};
+}
+
+fn describe(s: *Status, a: std.mem.Allocator, ui: Ui.View) !void {
+    const d = &s.shared.debugging;
+    const stopped = d.current();
+    const line = ui.with(.{ .spacing = 18 }).row();
+    const how = line.with(.{ .key = .from("how"), .spacing = 6 }).row();
+    how.with(.{ .width = 8 }).canvas(8, .init(s, light));
+    say(how, .soft, if (stopped != null) "Stopped" else if (s.drawing) "Running" else "Not drawing");
+    if (stopped) |one| {
+        var crashed: usize = 0;
+        for (d.stopped) |*x| crashed += @intFromBool(x.reason == .crash);
+        say(line, .soft, d.where(a, Debugging.ipOf(&one.cpu)));
+        const at = line.with(.{ .key = .from("stopped"), .tip = .from("Show") }).row();
+        at.press(.init(s, showStopped));
+        say(at, .warning, units.say(a, "{d} thread{s} stopped", .{ d.stopped.len, plural(d.stopped.len) }));
+        if (crashed > 0) say(line, .danger, units.say(a, "{d} crash{s}", .{ crashed, if (crashed == 1) "" else "es" }));
+    }
+    if (s.log.errors > 0) {
+        const at = line.with(.{ .key = .from("errors"), .tip = .from("Open log") }).row();
+        at.press(.init(s, showLog));
+        say(at, .danger, units.say(a, "{d} error{s}", .{ s.log.errors, plural(s.log.errors) }));
+    }
+    const tweaks = &s.shared.tweaks;
+    for ([_]usize{ tweaks.count(.on), tweaks.count(.failed) }, [_][]const u8{ "on", "failed" }, [_]Ui.Tone{ .soft, .danger }) |n, what, tone| {
+        if (n > 0) say(line, tone, units.say(a, "{d} tweak{s} {s}", .{ n, plural(n), what }));
+    }
+    // The rest are at its right
+    line.with(.{ .key = .from("room"), .grow = 1 }).text(.empty);
+    say(line, .soft, Environment.deviceName(s.shared));
+    for (try a.dupe(W.FrameLoop, s.shared.loops.all()), 0..) |x, i| {
+        // The game's is there always, as it says when it isn't drawing
+        if (i == 0 or x.isDrawing) say(line, .soft, units.say(a, "{s} {d:.0} fps", .{ s.shared.loops.name(&s.shared.titles, x), x.frames.stats().fps }));
+    }
+    say(line, .soft, units.say(a, "{s} pid {d}", .{ Environment.arch, std.os.windows.GetCurrentProcessId() }));
+}
+
+fn say(ui: Ui.View, tone: Ui.Tone, text: []const u8) void {
+    ui.with(.{ .tone = tone, .cut = true }).text(.from(text));
+}
+
+fn light(s: *Status, d: Ui.Draw, size: Vec2) void {
+    const runs = s.drawing and s.shared.debugging.current() == null;
+    d.circle(.{ .x = size.x / 2, .y = size.y / 2 }, size.x / 2, if (runs) d.colors().success else d.colors().warn, 0);
+}
+
+fn showStopped(s: *Status) void {
+    s.shared.raise = s.stopped;
+}
+
+fn showLog(s: *Status) void {
+    s.shared.raise = &s.log.view.page;
+}
+
+fn plural(n: usize) []const u8 {
+    return if (n == 1) "" else "s";
+}

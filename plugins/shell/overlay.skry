@@ -1,0 +1,25 @@
+namespace Wraith.Shell;
+
+[Saved] struct Overlay {
+    /// A small list of active tweaks and ones with shortcuts. Drag it while the bar is open.
+    [Label("Show tweaks on screen")]
+    tweaksOnScreen: bool = false,
+
+    /// A toast each time a tweak's key turns it on or off.
+    [Label("Notify when a key toggles a tweak")]
+    tweakToasts: bool = true,
+
+    /// Nothing of Wraith's or its plugins' takes the controllers from the game.
+    [Label("Ignore controllers")]
+    gameKeepsPads: bool = false,
+
+    /// Past it the oldest lines go, here and in every window with the log.
+    [Label("Log size (MB)"), Range(1, 64)]
+    logSize: u32 = 1,
+}
+
+[Saved, Label("Overlay")] struct TweakKeys {
+    /// The tweak selected in the Tweaks window.
+    [Label("Toggle the selected tweak"), Key("Space")]
+    turn: []const Ui.Chord,
+}

@@ -1,0 +1,25 @@
+{
+  "name": "C#",
+  "extensions": ["cs"],
+  "comments": [{ "begin": "//" }, { "begin": "/*", "end": "*/" }],
+  "strings": [
+    { "begin": "$$\"\"\"", "end": "\"\"\"", "lines": true, "code": ["{{", "}}"] },
+    { "begin": "$\"\"\"", "end": "\"\"\"", "lines": true, "code": ["{", "}"] },
+    { "begin": "\"\"\"", "end": "\"\"\"", "lines": true },
+    { "begin": "$@\"", "end": "\"", "escapes": ["\"\"", "{{", "}}"], "lines": true, "code": ["{", "}"] },
+    { "begin": "@$\"", "end": "\"", "escapes": ["\"\"", "{{", "}}"], "lines": true, "code": ["{", "}"] },
+    { "begin": "@\"", "end": "\"", "escapes": ["\"\""], "lines": true },
+    { "begin": "$\"", "end": "\"", "escapes": ["\\", "{{", "}}"], "code": ["{", "}"] },
+    { "begin": "\"", "end": "\"", "escapes": ["\\"] },
+    { "begin": "'", "end": "'", "escapes": ["\\"] }
+  ],
+  "words": {
+    "keyword": "abstract as async await base break case catch checked class const continue default delegate do else enum event explicit extern finally fixed for foreach get goto if implicit in init interface internal is lock nameof namespace new not operator out override params partial private protected public readonly record ref required return sealed set sizeof stackalloc static struct switch this throw try typeof unchecked unsafe using var virtual volatile when where while with yield",
+    "type": "bool byte char decimal double dynamic float int long nint nuint object sbyte short string uint ulong ushort void",
+    "constant": "true false null"
+  },
+  "types_after": "as class enum interface is namespace new not record struct",
+  "capitals": "some",
+  "attributes": "[",
+  "directives": "#"
+}

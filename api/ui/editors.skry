@@ -1,0 +1,9 @@
+namespace Wraith;
+
+trait Editors {
+    /// Null if the plugin is unloading.
+    fn make(options: Ui.EditorOptions) ?Ui.Editor;
+
+    /// Adds a language to color, until dropped. Replaces any with the same name. Null if `json` is invalid, which gets logged.
+    fn addLanguage(json: string) ?Skry.Owned;
+}

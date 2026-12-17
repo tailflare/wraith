@@ -1,0 +1,23 @@
+namespace Wraith;
+
+/// Info about Wraith and the game, like for a report.
+struct About {
+    /// Wraith's version.
+    version: string,
+
+    /// Milliseconds since Wraith got into the game.
+    uptime: u64,
+
+    /// Wraith's DLL in the game, and its address.
+    runtime: string,
+    base: usize,
+
+    /// The game's exe and Wraith's copy. Null until known.
+    exe: string,
+    install: ?Install,
+
+    /// Wraith's folders: roaming settings, local data, and the list of dev plugins.
+    roaming: string,
+    local: string,
+    devPlugins: string,
+}

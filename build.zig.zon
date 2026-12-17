@@ -1,28 +1,68 @@
 .{
     .name = .wraith,
     .version = "0.0.0",
-    .minimum_zig_version = "0.18.0-dev.1399+c621b773a",
-    .fingerprint = 0xe8511a24f73f9ab1,
+    .fingerprint = 0xe8511a241b9143ac,
+    .minimum_zig_version = "0.18.0-dev.1829+2d368e17e",
+    .dependencies = .{
+        .skry = .{
+            .url = "git+https://github.com/tailflare/skry#87b95ab944f0721ad8f40dcca1571b261b3762c5",
+            .hash = "skry-0.0.0-wA-IBThFFAD57mZ0SDUPPes9fSFaEzh7622d_BB4hzNb",
+        },
+        .skry_libs = .{
+            .url = "git+https://github.com/tailflare/skry-libs#d898590ace50cd8c5ecc7ba49d5784282877a5ee",
+            .hash = "skry_libs-0.0.0-Xb7Xp4iLlQAX9EKYDIuSMbowdNo5pnpq4I750d_rwLU2",
+        },
+        .texzel = .{
+            .url = "git+https://github.com/tailflare/texzel#01f701e5668de60c7e66af36ee79345c872b011c",
+            .hash = "texzel-0.0.0-3wtYWAbxYAHwTPzPQOfD2VOMafQWgUKsTyV-_dwYZiD-",
+        },
+        .zydis = .{
+            .url = "git+https://github.com/zyantific/zydis#4b31c345c9ada8c34d0a7a1d789c0f08f844d851",
+            .hash = "N-V-__8AADUpVAGnd9x66QxQ1KD6G2_4XHJGWydNbqOmzttk",
+        },
+        .zycore = .{
+            .url = "git+https://github.com/zyantific/zycore-c#c1fa01cea7fd457dcec468104d477c8b0ca675f7",
+            .hash = "N-V-__8AAKTLBwDJqBaCpfJE7euS8iny9atzzOG_8eyyObPP",
+        },
+        .imgui = .{
+            .url = "git+https://github.com/ocornut/imgui#144727fad6ded3055d388dadc4072c9c25ee1891",
+            .hash = "N-V-__8AAF3PiQCq2K6W13KZHTtd1UCAJRJG7v9cfSHVQJMs",
+        },
+        .dear_bindings = .{
+            .url = "https://github.com/dearimgui/dear_bindings/releases/download/DearBindings_v0.29_ImGui_v1.93.1-docking/DearBindings_v0.29_ImGui_v1.93.1-docking.zip",
+            .hash = "N-V-__8AABfEfAQWhQwmpwTTuGCyyFyCBhO0frIuM2kVpF3l",
+        },
+        .lua = .{
+            .url = "git+https://github.com/lua/lua?ref=v5.5.1#84f4a3763ce47e4a517e719d821275ce2625b20b",
+            .hash = "N-V-__8AAAHgGwA1aJQvNkLgWXjNmq3m_EKDH97ti1gcEk4U",
+        },
+        .quickjs = .{
+            .url = "git+https://github.com/quickjs-ng/quickjs?ref=v0.18.0#d7215b0ad3fc2c562e8317fd9bca058fd4863804",
+            .hash = "N-V-__8AAEonRQDLGmzE5rsLWtgt8tvcL5ZUZSQFr0vq4ree",
+        },
+        .translate_c = .{
+            .url = "git+https://codeberg.org/ziglang/translate-c#df05238d1c11de0f5abab4111ddca558ccf5ccd1",
+            .hash = "translate_c-3.0.0-dev.5-Q_BUWrNrBwAUdJRx9GiviM-EpTLd5J3WfRCBdKTnevvD",
+        },
+        .rc = .{
+            .url = "git+https://codeberg.org/ziglang/rc#a187af7a1a01839bdbefa2d74b8fc5991b81d754",
+            .hash = "rc-2.0.0-dev.3-rMftL4KFAADngy3iRka6Z6zzgi00zkM3piCEF62Z-Rxi",
+        },
+    },
     .paths = .{
-        "src",
         "build.zig",
         "build.zig.zon",
-        "LICENSE",
+        "api",
+        "build",
+        "lib",
+        "shared",
+        "host",
+        "apps",
+        "plugins",
+        "tests",
         "README.md",
-        "THIRD_PARTY_NOTICES.md",
-    },
-    .dependencies = .{
-        .salamander = .{
-            .url = "git+https://github.com/ratatoskr/salamander.git#50a7208275c4698cea6b4a378871654e63b77d3a",
-            .hash = "salamander-0.0.1-6ZeDNgUrGgAD23VJoACe2RCbCL2o7bJI6kdxXmV6WEdI",
-        },
-        .tuft = .{
-            .url = "git+https://github.com/ratatoskr/tuft.git#204272d088b67207851ad528b74db98c5797dd14",
-            .hash = "tuft-0.0.0-DNo4yoLhLgCiNvyh07Uef7q4AF4rC_Dy8y89XS3lEVhg",
-        },
-        .sqlite = .{
-            .url = "https://sqlite.org/2026/sqlite-amalgamation-3540100.zip",
-            .hash = "N-V-__8AAETTsABEodUZZFAyfdAm9hEyqBXuLw9pRSO0vFh9",
-        },
+        "LICENSE",
+        "LICENSE-EXCEPTION.md",
+        "THIRD_PARTY_LICENSES.md",
     },
 }

@@ -1,4 +1,0 @@
-build/
-dist/
-zig-out/
-.zig-cache/

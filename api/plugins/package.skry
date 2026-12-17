@@ -1,0 +1,58 @@
+namespace Wraith;
+
+/// A package's `plugin.json`, made when it's packed. For readers without Skry, like the site.
+struct PluginManifest {
+    id: string,
+
+    /// Its namespace, like `Example.Tools`.
+    name: string,
+    version: string,
+
+    /// The `api_level` it was packed with.
+    apiLevel: u32,
+    plugin: Plugin,
+
+    /// The games it's for, or every game if there are none.
+    games: []PluginGame,
+
+    /// Full names, also in `games`.
+    features: []string,
+    without: []string,
+
+    /// Features it declares.
+    declares: []PluginFeature,
+
+    /// All but this one.
+    files: []PackedFile,
+}
+
+/// A tag of a plugin's `targets`.
+struct PluginGame {
+    family: string,
+    name: string,
+
+    /// Like `windows-x64`. Empty if it's all of them.
+    platforms: []string,
+    exes: []string,
+    ids: []string,
+    engine: ?GameEngine,
+    features: []string,
+    without: []string,
+}
+
+struct PluginFeature {
+    name: string,
+    title: string,
+    summary: string,
+
+    /// From its `Icon`, or empty.
+    icon: string,
+}
+
+struct PackedFile {
+    path: string,
+    size: u64,
+
+    /// Its SHA-256, in lowercase hex.
+    sha256: string,
+}

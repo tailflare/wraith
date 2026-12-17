@@ -1,0 +1,265 @@
+namespace Wraith;
+
+enum InputDevice { keyboard, mouse, pad }
+
+/// The default keys, like `Key("Ctrl+F8")`. A `[]const Ui.Chord` setting can have several, like `Key("Ctrl+F8, Pad1.Back")`.
+[On(field, namespace, fn, struct)]
+attribute Key { chords: string }
+
+/// The API an input came through.
+enum InputSource { messages, rawInput, xinput, directInput, gameInput, gamingInput, injected }
+
+enum InputKind { press, repeat, release, axis, text, cursor, focusLost }
+
+struct AxisInput {
+    control: Ui.Control,
+    value: f32,
+}
+
+struct CursorInput {
+    /// In the client area of the window it was sent to.
+    at: Math.Point,
+
+    /// Position on the screen at that moment.
+    screen: Math.Point,
+}
+
+union InputWhat: InputKind {
+    press: Ui.Control,
+
+    /// A repeated press while a key is held.
+    repeat: Ui.Control,
+    release: Ui.Control,
+    axis: AxisInput,
+
+    /// A character typed, as its code point.
+    text: u32,
+    cursor: CursorInput,
+
+    /// Neither the game nor our windows are active any more. Sent a frame before the game knows.
+    focusLost,
+}
+
+/// Who an input went to, whatever window it was sent to.
+enum InputTo {
+    game,
+
+    /// Our window it was sent to.
+    window,
+    mode,
+
+    /// A binding took it, or the press it follows, so UI ignores it.
+    binding,
+
+    /// Hidden from everyone, as its device was just taken away.
+    nobody,
+}
+
+struct InputEvent {
+    what: InputWhat,
+    to: InputTo,
+
+    /// The id of the plugin that owns the mode or binding, or empty. Valid until the handler returns.
+    plugin: string,
+
+    /// The `HWND` it was sent to, 0 for controllers.
+    window: usize,
+
+    /// When, in milliseconds since Windows started.
+    time: u32,
+    source: InputSource,
+
+    /// Sent to one of our windows, not the game's.
+    ours: bool,
+
+    /// A release sent because something lost a held button, not from the player.
+    synthetic: bool,
+}
+
+error InputError {
+    /// An invalid chord, an unknown controller, or a setting that isn't a key.
+    Invalid,
+
+    /// The plugin is.
+    Unloading,
+
+    /// The binding or its context was dropped.
+    Unbound,
+
+    /// The task waiting was cancelled.
+    Cancelled,
+}
+
+bitfield InputDevices: u8 { keyboard: bool, mouse: bool, pads: bool }
+
+/// How input is shared with the game, while it's the newest mode.
+struct InputMode {
+    /// Devices the game stops receiving. It's told that held keys were released.
+    takes: InputDevices = {},
+
+    /// Shows the system cursor over the game. UI can then use the mouse there.
+    cursor: bool = false,
+
+    /// Hides the cursor and keeps it centered, for turning with the mouse. Read `Ui.MouseAxis.moveX` and `moveY`.
+    holdMouse: bool = false,
+}
+
+/// An input mode on the stack. The newest wins. Dropping it goes back to the one before. Any thread.
+trait PushedMode: Skry.Owned {
+    fn set(mode: InputMode) void;
+
+    /// Whether it's the newest, so it's the one in use.
+    fn isActive() bool;
+}
+
+/// What a window's text box is doing with the keyboard.
+enum TextBox {
+    /// It isn't focused, or doesn't exist.
+    none,
+    typing,
+
+    /// It's focused, and has its own undo or redo.
+    undoes,
+}
+
+struct BindOptions {
+    /// It takes its chord even while a text box has the keyboard, as Escape or Ctrl+S might.
+    whileTyping: bool = false,
+
+    /// For undo and redo keys. Works while typing too, unless the text box has something to undo.
+    undoes: bool = false,
+
+    /// Also works in tool windows. Turn off to leave keys like Home and End to them.
+    inTools: bool = true,
+
+    /// For held keys, like movement. Works with any other modifiers held, and can be a modifier itself.
+    held: bool = false,
+
+    /// The key also goes to the game or the mode below.
+    passthrough: bool = false,
+}
+
+/// A chord or key setting bound in a context. Dropping it unbinds it.
+trait Binding: Skry.Owned {
+    /// Parks until the next press.
+    [Parks] fn next() InputError!void;
+}
+
+/// Bindings that turn on and off together. Starts off. Dropping it removes them.
+trait InputContext: Skry.Owned {
+    /// Calls `handler` for press, repeat and release of `chord`, before any mode. UI contexts win, then the newest.
+    fn bind(chord: Ui.Chord, options: BindOptions, handler: fn(event: InputEvent) void) InputError!Binding;
+
+    /// Like `bind`, but uses the keys in a `[]const Ui.Chord` setting, like `Example.keys.hide`.
+    fn bindKey(setting: string, options: BindOptions, handler: fn(event: InputEvent) void) InputError!Binding;
+
+    fn enable(on: bool) void;
+    fn isEnabled() bool;
+}
+
+/// A controller's sticks and triggers, in the order of `Ui.PadAxis`.
+struct PadAxes {
+    leftX: f32,
+    leftY: f32,
+    rightX: f32,
+    rightY: f32,
+    leftTrigger: f32,
+    rightTrigger: f32,
+}
+
+/// How the game uses the mouse during play.
+enum GameMouse {
+    /// The cursor is hidden, and moving the mouse turns the camera.
+    look,
+
+    /// The cursor is showing, and only clicks and held keys do anything else. The game gets the rest.
+    point,
+}
+
+enum InputHoldKind { mode, context, observer, gameMouse, padsWithheld }
+
+/// Something a plugin holds on the input, for showing who has what.
+struct InputHold {
+    kind: InputHoldKind,
+
+    /// The plugin's id.
+    plugin: string,
+
+    /// The mode, if it's one.
+    mode: ?InputMode,
+
+    /// A UI context.
+    ui: bool,
+
+    /// Whether it's in effect: the newest mode, the newest of its kind, or an active context.
+    active: bool,
+
+    /// The value of a `setGameMouse`.
+    gameMouse: ?GameMouse,
+
+    /// A context's bindings, like `Ctrl+F8, Escape`.
+    chords: string,
+}
+
+/// Keyboard, mouse and controllers, shared with the game. Handlers run on the render thread before `DrawUi`, in order.
+trait Input {
+    /// Whoever is using it. Any thread.
+    fn isHeld(control: Ui.Control) bool;
+
+    /// Held modifiers, whoever is using them. Any thread.
+    fn mods() Ui.Mods;
+
+    /// Whether the game has `device`, rather than a mode. Any thread.
+    fn gameHas(device: InputDevice) bool;
+
+    /// Hears all input, whoever it goes to, until the result is dropped.
+    fn observe(handler: fn(event: InputEvent) void) ?Skry.Owned;
+
+    /// Adds `mode` to the stack. `changed` is called when it becomes active or inactive, and `handler` gets its input.
+    fn pushMode(mode: InputMode, changed: fn(active: bool) void, handler: fn(event: InputEvent) void) ?PushedMode;
+
+    /// The newest mode, or the default if there's none. Any thread.
+    fn mode() InputMode;
+
+    /// A new context for bindings, which starts off. Null if the plugin is unloading.
+    fn context(ui: bool) ?InputContext;
+
+    /// Stops bindings for this frame or the next, so a key picker can hear every key. Call it each frame.
+    fn pauseBindings() void;
+
+    /// Sets what a text box in the game's window is doing. While typing, only `whileTyping` and `undoes` bindings work.
+    fn setTyping(box: TextBox) void;
+
+    /// Where the text caret is in the game window's client area, for the IME's windows.
+    fn placeCaret(at: Math.Point, lineHeight: i32) void;
+
+    /// Says how the game uses the mouse. The newest wins, until dropped.
+    fn setGameMouse(how: GameMouse) ?Skry.Owned;
+
+    /// The newest `setGameMouse`, or `look` if there's none.
+    fn gameMouse() GameMouse;
+
+    /// Where the cursor is in the game window's client area. Null without a window.
+    fn mousePos() ?Math.Point;
+
+    /// A controller's sticks and triggers, or null for the strongest of all of them. Null if none are connected. Any thread.
+    fn padAxes(pad: ?u8) ?PadAxes;
+
+    /// Leaves controllers to the game until the result is dropped.
+    fn withholdPads() ?Skry.Owned;
+
+    /// Whether a text box takes the keyboard, in the game's window or ours.
+    fn isTyping() bool;
+
+    /// Everything plugins hold on the input: modes, contexts, observers, then the rest.
+    fn holds() []const InputHold;
+
+    /// Held keys and buttons, whoever is using them. Valid until the next call.
+    fn allHeld() []const Ui.Control;
+
+    /// The chord `text` names, like `Ctrl+F8`, `MouseX1` or `Pad1.Start`, in any case. Null if none.
+    fn chord(text: string) ?Ui.Chord;
+
+    /// What `chord` reads back.
+    fn chordText(chord: Ui.Chord) string;
+}

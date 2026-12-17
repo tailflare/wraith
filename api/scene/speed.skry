@@ -1,0 +1,15 @@
+namespace Wraith;
+
+/// How fast it runs.
+[Component(state), AppliedByOne, Needs(SpeedRange), Icon("gauge"), Feature("Game speed", "Slow down, speed up or pause the game.")]
+struct Speed {
+    /// As a part of normal.
+    [Range(0, 10), Step(0.05)] simulation: f32 = 1,
+
+    /// Stopped, carrying on at `simulation` after.
+    paused: bool = false,
+}
+
+/// What its speed can be.
+[Component(cached), Icon("sliders-horizontal"), Hidden]
+struct SpeedRange { min: f32 = 0, max: f32 = 10, pauses: bool = true }

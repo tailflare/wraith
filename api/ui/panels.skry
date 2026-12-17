@@ -1,0 +1,41 @@
+namespace Wraith;
+
+struct PanelOptions {
+    /// The same each session, and unique within its plugin.
+    key: string,
+    title: string,
+
+    /// By name, like `camera`.
+    icon: string = "",
+
+    /// As it first opens, its title and edges too.
+    size: Math.Size = { width: 460, height: 420 },
+    least: Math.Size = { width: 220, height: 130 },
+
+    /// Always its `size`.
+    fixed: bool = false,
+    open: bool = false,
+
+    /// No padding at the edges.
+    flush: bool = false,
+
+    /// As `BarTile.order`.
+    order: i32 = 0,
+
+    /// Its tile is on the developer bar.
+    developer: bool = false,
+}
+
+/// UI built by a plugin with a `Ui.View`. Dropping it removes it. Any thread, except while its canvas draws.
+trait Panel: Skry.Owned {
+    /// Rebuilds it. Several calls before that only rebuild once.
+    fn changed() void;
+    fn setTitle(title: string) void;
+    fn isOpen() bool;
+    fn setOpen(open: bool) void;
+}
+
+trait Panels {
+    /// A window over the game with a tile on the bar. `build` runs in a task, now and after each change.
+    fn add(options: PanelOptions, build: fn(ui: Ui.View) void) ?Panel;
+}

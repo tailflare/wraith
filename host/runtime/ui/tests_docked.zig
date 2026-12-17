@@ -1,0 +1,188 @@
+//! Tests docked tools, drawn with the UI plugins get.
+
+const std = @import("std");
+const os = @import("lib_os");
+const wraith = @import("wraith");
+const Harness = @import("../tests_plugins.zig").Harness;
+const Docked = @import("Docked.zig");
+const W = wraith.Wraith;
+const Ui = @import("wraith_ui").Wraith.Ui;
+const skry = wraith.skry;
+
+const testing = std.testing;
+const io = testing.io;
+
+fn until(ctx: anytype, arg: anytype, comptime f: fn (@TypeOf(ctx), @TypeOf(arg)) bool) !void {
+    for (0..5000) |_| {
+        if (f(ctx, arg)) return;
+        os.thread.sleepMs(1);
+    }
+    return error.TestTimedOut;
+}
+
+/// A plugin without code, to own what these tests make.
+fn start(h: *Harness) !W.Api {
+    try h.plugins.read(io, try h.folder("docks", "example.docks", "title: \"Docks\"", null), .{});
+    try h.plugins.start();
+    h.plugins.idle();
+    return h.plugins.named("example.docks").?.plugin.?.lifetime.things.api;
+}
+
+/// A tool's docked panels, and the calls its plugin got.
+const Docks = struct {
+    tool: W.Tool = .none,
+    list: W.DockPanel = .none,
+    more: W.DockPanel = .none,
+    file: W.DockPanel = .none,
+    thread: os.atomic.Value(u32) = .init(0),
+    wrong_thread: os.atomic.Value(bool) = .init(false),
+    frames: os.atomic.Value(u32) = .init(0),
+    hidden: os.atomic.Value(u32) = .init(0),
+    lists: os.atomic.Value(u32) = .init(0),
+    mores: os.atomic.Value(u32) = .init(0),
+    files: os.atomic.Value(u32) = .init(0),
+    empties: os.atomic.Value(u32) = .init(0),
+    bars: os.atomic.Value(u32) = .init(0),
+
+    /// Set to drop `file` in the next frame, like its own handler would.
+    drops: os.atomic.Value(bool) = .init(false),
+
+    fn called(d: *Docks, n: *os.atomic.Value(u32)) void {
+        const now = os.thread.currentId();
+        if (d.thread.cmpxchgStrong(0, now, .monotonic, .monotonic)) |was| if (was != now) d.wrong_thread.store(true, .monotonic);
+        _ = n.fetchAdd(1, .release);
+    }
+
+    fn frame(d: *Docks, seen: bool) void {
+        d.called(if (seen) &d.frames else &d.hidden);
+        if (d.drops.swap(false, .acq_rel)) d.file.drop();
+    }
+
+    fn buildList(d: *Docks, ui: Ui.View) void {
+        d.called(&d.lists);
+        ui.text(.from("A list"));
+    }
+
+    fn buildMore(d: *Docks, ui: Ui.View) void {
+        d.called(&d.mores);
+        ui.text(.from("More"));
+    }
+
+    fn buildFile(d: *Docks, ui: Ui.View) void {
+        d.called(&d.files);
+        ui.text(.from("A file"));
+    }
+
+    fn buildEmpty(d: *Docks, ui: Ui.View) void {
+        d.called(&d.empties);
+        ui.text(.from("Nothing's open"));
+    }
+
+    fn buildBar(d: *Docks, ui: Ui.View) void {
+        d.called(&d.bars);
+        ui.text(.from("example"));
+    }
+
+    fn work(d: *Docks, at: W.Layout) void {
+        const sides = at.across(0.3);
+        sides.tabs(.from(&[_]skry.String{.from("list")}));
+        sides.documents(.init(d, buildEmpty));
+    }
+
+    fn look(_: *Docks, at: W.Layout) void {
+        at.tabs(.from(&[_]skry.String{ .from("more"), .from("missing") }));
+    }
+
+    /// Waits for two more frames, so that one has started since.
+    fn wait(d: *Docks) !void {
+        try reaches(&d.frames, d.frames.load(.acquire) + 2);
+    }
+};
+
+fn reaches(n: *os.atomic.Value(u32), least: u32) !void {
+    try until(n, least, struct {
+        fn f(x: *os.atomic.Value(u32), to: u32) bool {
+            return x.load(.acquire) >= to;
+        }
+    }.f);
+}
+
+test "a docked tool's panels are where its modes have them, and all it's given is called on one thread" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const api = try start(&h);
+    var d: Docks = .{};
+    d.tool = api.tools().add(.{ .key = .from("docks"), .title = .from("Example docks"), .size = .{ .width = 640, .height = 400 } }, .init(&d, Docks.frame));
+    try testing.expect(d.tool.table != null);
+    d.list = d.tool.add(.{ .key = .from("list"), .title = .from("List"), .live = true }, .init(&d, Docks.buildList));
+    d.more = d.tool.add(.{ .key = .from("more"), .title = .from("More") }, .init(&d, Docks.buildMore));
+    d.tool.bar(.init(&d, Docks.buildBar));
+    d.tool.mode(.from("work"), .init(&d, Docks.work));
+    d.tool.mode(.from("look"), .init(&d, Docks.look));
+    try reaches(&d.lists, 3);
+    try reaches(&d.empties, 1);
+    try reaches(&d.bars, 3);
+    try d.wait();
+    try testing.expect(d.list.isSeen() and d.list.isOpen());
+    try testing.expect(!d.more.isSeen() and !d.more.isOpen());
+    try testing.expectEqual(0, d.mores.load(.acquire));
+
+    // Only rebuilt when it changes, unless it's live
+    d.tool.setMode(1);
+    try reaches(&d.mores, 1);
+    try d.wait();
+    try testing.expect(d.more.isSeen() and !d.list.isSeen());
+    try testing.expectEqual(1, d.tool.currentMode());
+    try testing.expectEqual(1, d.mores.load(.acquire));
+    d.more.changed();
+    try reaches(&d.mores, 2);
+
+    // A document opens where there's a place for it
+    d.file = d.tool.add(.{ .key = .from("file"), .title = .from("example.txt"), .document = true }, .init(&d, Docks.buildFile));
+    try reaches(&d.files, 1);
+    try d.wait();
+    try testing.expect(d.file.isSeen() and d.file.isUsed() and d.list.isSeen() and !d.more.isSeen());
+    try testing.expectEqual(0, d.tool.currentMode());
+    d.file.setUnsaved(true);
+    d.file.setCount(.from(3));
+    d.file.setTitle(.from("other.txt"));
+    d.file.setOpen(false);
+    try d.wait();
+    try testing.expect(!d.file.isOpen() and !d.file.isSeen());
+    d.file.focus();
+    try d.wait();
+    try testing.expect(d.file.isSeen());
+    d.drops.store(true, .release);
+    const empties = d.empties.load(.acquire);
+    try reaches(&d.empties, empties + 1);
+
+    d.tool.setOpen(false);
+    try reaches(&d.hidden, 1);
+    try testing.expect(!d.list.isSeen());
+    d.tool.setOpen(true);
+    try d.wait();
+    h.plugins.stop();
+    h.plugins.idle();
+    try testing.expect(!d.wrong_thread.load(.monotonic));
+}
+
+test "a docked tool without modes has its panels as tabs, and is dropped with them in it" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const api = try start(&h);
+    var d: Docks = .{};
+    d.tool = api.tools().add(.{ .key = .from("docks"), .title = .from("Example docks"), .size = .{ .width = 640, .height = 400 } }, .init(&d, Docks.frame));
+    d.list = d.tool.add(.{ .key = .from("list"), .title = .from("List") }, .init(&d, Docks.buildList));
+    d.more = d.tool.add(.{ .key = .from("more"), .title = .from("More") }, .init(&d, Docks.buildMore));
+    d.more.focus();
+    try reaches(&d.mores, 1);
+    try d.wait();
+    try testing.expect(d.list.isOpen() and d.more.isOpen());
+    d.tool.drop();
+    d.list.drop();
+    d.more.drop();
+}

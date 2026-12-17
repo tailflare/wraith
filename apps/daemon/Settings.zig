@@ -1,0 +1,235 @@
+//! The daemon's saved settings: theme, dev folders, and each game's disabled plugins and last played time. Any thread.
+
+const std = @import("std");
+const os = @import("lib_os");
+const Roots = @import("shared_core").Roots;
+const W = @import("wraith").Wraith;
+
+const Settings = @This();
+
+gpa: std.mem.Allocator,
+io: std.Io,
+roots: Roots,
+
+/// Held over each change, and each read so it isn't of half a write.
+lock: os.sync.Mutex = .{},
+
+pub const Error = error{ OutOfMemory, Unwritable };
+
+/// All of Wraith's `settings`.
+const Wide = struct {
+    /// Its name in `Wraith.Theme`.
+    theme: []const u8 = "",
+};
+
+/// A game's `settings`.
+const Chosen = struct {
+    /// The ids of its plugins that are off.
+    off: []const []const u8 = &.{},
+};
+
+/// A game's `data`.
+const Known = struct {
+    /// When Wraith was last attached, in Unix seconds.
+    lastPlayed: ?i64 = null,
+};
+
+/// The player's theme, or the first if it's unknown.
+pub fn theme(s: *Settings) error{OutOfMemory}!W.Theme {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    return std.meta.stringToEnum(W.Theme, (try s.read(Wide, a, try s.roots.settings(a))).theme) orelse .neon;
+}
+
+pub fn setTheme(s: *Settings, to: W.Theme) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    try s.write(a, try s.roots.settings(a), Wide{ .theme = std.enums.tagName(W.Theme, to) orelse return });
+}
+
+/// The dev folders, in `a`.
+pub fn devFolders(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}![]const []const u8 {
+    s.lock.lock();
+    defer s.lock.unlock();
+    return s.readDev(a);
+}
+
+/// Adds a dev folder, unless it's there already, any case.
+pub fn addDev(s: *Settings, folder: []const u8) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const was = try s.readDev(a);
+    if (indexOf(was, folder) == null) try s.writeDev(a, try with(a, was, folder));
+}
+
+/// Removes a dev folder, if it's there.
+pub fn removeDev(s: *Settings, folder: []const u8) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const was = try s.readDev(a);
+    if (indexOf(was, folder)) |i| try s.writeDev(a, try without(a, was, i));
+}
+
+/// The ids of the plugins off in `game`, in `a`.
+pub fn offIn(s: *Settings, a: std.mem.Allocator, game: []const u8) error{OutOfMemory}![]const []const u8 {
+    s.lock.lock();
+    defer s.lock.unlock();
+    return (try s.read(Chosen, a, try s.roots.gameSettings(a, game))).off;
+}
+
+/// Plugin `id` off or on in `game`.
+pub fn setOff(s: *Settings, game: []const u8, id: []const u8, off: bool) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const path = try s.roots.gameSettings(a, game);
+    var chosen = try s.read(Chosen, a, path);
+    const at = indexOf(chosen.off, id);
+    if ((at != null) == off) return;
+    chosen.off = if (at) |i| try without(a, chosen.off, i) else try with(a, chosen.off, id);
+    try s.write(a, path, chosen);
+}
+
+/// When Wraith was last in `game`, in Unix seconds.
+pub fn lastPlayed(s: *Settings, game: []const u8) error{OutOfMemory}!?i64 {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    return (try s.read(Known, a, try s.roots.gameData(a, game))).lastPlayed;
+}
+
+/// Call when Wraith attaches to or detaches from `game`.
+pub fn played(s: *Settings, game: []const u8) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const path = try s.roots.gameData(a, game);
+    var known = try s.read(Known, a, path);
+    known.lastPlayed = std.Io.Clock.real.now(s.io).toSeconds();
+    try s.write(a, path, known);
+}
+
+/// Empty if the file is missing or broken.
+fn readDev(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}![]const []const u8 {
+    const text = try s.textOf(a, try s.roots.devPlugins(a)) orelse return &.{};
+    var diagnostics: std.zon.parse.Diagnostics = undefined;
+    return std.zon.parse.fromSlice([]const []const u8, .{ .gpa = a, .arena = a, .source = try a.dupeSentinel(u8, text, 0), .diagnostics = &diagnostics }) catch |err| switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => &.{},
+    };
+}
+
+fn writeDev(s: *Settings, a: std.mem.Allocator, folders: []const []const u8) Error!void {
+    var out: std.Io.Writer.Allocating = .init(a);
+    std.zon.stringify.serialize(folders, .{}, &out.writer) catch return error.OutOfMemory;
+    try s.writeText(try s.roots.devPlugins(a), out.written());
+}
+
+/// Reads a `T` from the JSON at `path`, or its defaults if missing or broken.
+fn read(s: *Settings, comptime T: type, a: std.mem.Allocator, path: []const u8) error{OutOfMemory}!T {
+    const text = try s.textOf(a, path) orelse return .{};
+    return std.json.parseFromSliceLeaky(T, a, text, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => .{},
+    };
+}
+
+fn write(s: *Settings, a: std.mem.Allocator, path: []const u8, value: anytype) Error!void {
+    try s.writeText(path, try std.json.Stringify.valueAlloc(a, value, .{ .whitespace = .indent_2 }));
+}
+
+fn textOf(s: *Settings, a: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?[]u8 {
+    return std.Io.Dir.cwd().readFileAlloc(s.io, path, a, .limited(1 << 20)) catch |err| switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => null,
+    };
+}
+
+fn writeText(s: *Settings, path: []const u8, text: []const u8) error{Unwritable}!void {
+    const cwd = std.Io.Dir.cwd();
+    if (std.fs.path.dirname(path)) |dir| cwd.createDirPath(s.io, dir) catch return error.Unwritable;
+    cwd.writeFile(s.io, .{ .sub_path = path, .data = text }) catch return error.Unwritable;
+}
+
+/// Any case.
+pub fn indexOf(list: []const []const u8, item: []const u8) ?usize {
+    for (list, 0..) |x, i| if (std.ascii.eqlIgnoreCase(x, item)) return i;
+    return null;
+}
+
+fn with(a: std.mem.Allocator, list: []const []const u8, item: []const u8) error{OutOfMemory}![]const []const u8 {
+    return std.mem.concat(a, []const u8, &.{ list, &.{item} });
+}
+
+fn without(a: std.mem.Allocator, list: []const []const u8, i: usize) error{OutOfMemory}![]const []const u8 {
+    return std.mem.concat(a, []const u8, &.{ list[0..i], list[i + 1 ..] });
+}
+
+const testing = std.testing;
+
+test "kept between runs" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const roots: Roots = .in(try tmp.dir.realPathFileAlloc(testing.io, ".", a));
+    {
+        var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
+        try testing.expectEqual(0, (try s.devFolders(a)).len);
+        try testing.expectEqual(null, try s.lastPlayed("steam-1"));
+        try testing.expectEqual(.neon, try s.theme());
+        try s.setTheme(.ember);
+        try s.addDev("C:\\dev\\one");
+        try s.addDev("C:\\dev\\two");
+        try s.addDev("c:\\DEV\\one");
+        try s.removeDev("C:\\dev\\two");
+        try s.setOff("steam-1", "example.a", true);
+        try s.setOff("steam-1", "example.b", true);
+        try s.setOff("steam-1", "example.a", false);
+        try s.played("steam-1");
+    }
+    var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
+    try testing.expectEqual(.ember, try s.theme());
+    const dev = try s.devFolders(a);
+    try testing.expectEqual(1, dev.len);
+    try testing.expectEqualStrings("C:\\dev\\one", dev[0]);
+    const off = try s.offIn(a, "steam-1");
+    try testing.expectEqual(1, off.len);
+    try testing.expectEqualStrings("example.b", off[0]);
+    try testing.expectEqual(0, (try s.offIn(a, "steam-2")).len);
+    try testing.expect((try s.lastPlayed("steam-1")).? > 1_700_000_000);
+    try testing.expectEqual(null, try s.lastPlayed("steam-2"));
+}
+
+test "a broken file is as good as none, and one that can't be written says so" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = .in(try tmp.dir.realPathFileAlloc(testing.io, ".", a)) };
+    try tmp.dir.createDirPath(testing.io, "machine");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "machine/dev_plugins.zon", .data = ".{ half" });
+    try testing.expectEqual(0, (try s.devFolders(a)).len);
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "data", .data = "in the way" });
+    try testing.expectError(error.Unwritable, s.played("steam-1"));
+}

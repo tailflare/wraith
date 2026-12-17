@@ -1,0 +1,153 @@
+namespace Wraith.Managed.Clr;
+
+struct Assembly {
+    id: usize,
+
+    /// Like `Assembly-CSharp.dll`.
+    name: string,
+
+    /// The runtime's own for it, which each of its types' `MethodTable` has.
+    module: usize,
+}
+
+struct Type {
+    /// Like `List`1`.
+    name: string,
+    namespace: string,
+
+    /// The full name, with type arguments, like `System.Collections.Generic.List<System.Int32>`.
+    fullName: string,
+    parent: usize,
+
+    /// The type it's declared in.
+    outer: usize,
+    assembly: usize,
+
+    /// An enum's number, or what an array, pointer or `ref` is of.
+    of: usize,
+
+    /// ECMA-335's `ElementType`.
+    kind: u8,
+    isValue: bool,
+    isEnum: bool,
+
+    /// Like `List<T>`, with no types given.
+    isOpen: bool,
+
+    /// Bytes in an object of it, its `MethodTable` counted, as a value's boxed is.
+    size: u32,
+}
+
+struct Field {
+    /// A `const`'s is odd, as the runtime has none for it.
+    id: usize,
+    name: string,
+    type: usize,
+    owner: usize,
+
+    /// ECMA-335's `FieldAttributes`.
+    flags: u32,
+
+    /// From the object's start. 0 for a static.
+    offset: u32,
+
+    /// A static with a separate value for each thread.
+    isPerThread: bool,
+}
+
+struct Param {
+    name: string,
+    type: usize,
+}
+
+struct Method {
+    id: usize,
+    name: string,
+    owner: usize,
+    gives: usize,
+
+    /// ECMA-335's `MethodAttributes`.
+    flags: u32,
+    params: []const Param,
+}
+
+/// Where a method's calls go out to native code and come back.
+struct Door {
+    /// What's called instead of the method.
+    bridge: usize,
+
+    /// What `bridge` calls, a C function. It calls the method.
+    entry: usize,
+
+    /// Where `entry` finds the method's own code.
+    original: *usize,
+}
+
+/// The plugin's helper in the game's .NET, which has no native API for this. Types, fields and methods are the runtime's handles, 0 for none. Results last until the thread's next call.
+trait Reflector {
+    /// Like `10.0.1`.
+    fn version() string;
+    fn assemblies() []const Assembly;
+    fn types(assembly: usize) []const usize;
+
+    /// Not one in another.
+    fn find(assembly: usize, namespace: string, name: string) usize;
+    fn describe(type: usize) Type;
+    fn nested(type: usize) []const usize;
+
+    /// Its own, not its bases'.
+    fn fields(type: usize) []const Field;
+
+    /// Its own and its constructors, not its bases'.
+    fn methods(type: usize) []const Method;
+    fn method(method: usize) Method;
+    fn isAssignable(to: usize, from: usize) bool;
+
+    /// A `const`'s value into `into`, if it's a number, flag or text.
+    fn constant(field: usize, into: *u64) bool;
+
+    /// A static's address, after its type's static constructor has run. 0 if it has none.
+    fn place(field: usize) usize;
+
+    /// `value` is where a value's bytes are, or the object itself. `object` is 0 for a static.
+    fn set(field: usize, object: usize, value: usize) bool;
+
+    /// What `object` has for a virtual `method`.
+    fn overriding(object: usize, method: usize) usize;
+
+    /// A stub that jumps to its current code. 0 if it has none.
+    fn code(method: usize) usize;
+
+    /// The engine's code for it, in Unity's table. 0 if it's nowhere.
+    fn internal(method: usize) usize;
+
+    /// The same one each time. Null if it can't be, with `why`.
+    fn door(method: usize, why: *string) ?Door;
+
+    /// `args` has where each value's bytes are, and objects themselves. Values come back boxed.
+    fn invoke(method: usize, object: usize, args: ?*const usize, thrown: *usize) usize;
+
+    /// Not constructed.
+    fn create(type: usize) usize;
+
+    /// An array of `count` of them, each zero.
+    fn createArray(type: usize, count: u32) usize;
+
+    /// `value` is the same as for `set`.
+    fn setItem(array: usize, index: u32, value: usize) bool;
+    fn text(text: string) usize;
+
+    /// Pins it until `release`.
+    fn hold(object: usize) usize;
+    fn held(handle: usize) usize;
+    fn release(handle: usize) void;
+
+    /// Loads the plugin assembly at `path`, for `unloadPlugin`. 0 with `why` on failure.
+    fn loadPlugin(path: string, why: *string) usize;
+
+    /// Its `UnmanagedCallersOnly` method with `name` as its entry point. 0 if there isn't one.
+    fn pluginExport(plugin: usize, name: string) usize;
+
+    /// False if it's still in memory, as something uses it.
+    fn unloadPlugin(plugin: usize) bool;
+}

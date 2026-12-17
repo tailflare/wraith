@@ -1,0 +1,317 @@
+//! A plugin's hold on frames, sound, input, our windows and the bar. Unloading ends it.
+
+const std = @import("std");
+const os = @import("lib_os");
+const debug = @import("host_debug");
+const W = @import("wraith").Wraith;
+const Display = @import("Display.zig");
+const Tasks = @import("Tasks.zig");
+const PluginSettings = @import("settings/PluginSettings.zig");
+const PluginPhases = @import("graphics/PluginPhases.zig");
+
+const Things = @This();
+
+display: *Display,
+
+/// Its plugin, by its id.
+id: []const u8,
+tasks: *Tasks,
+
+/// Its API, for things we make with it.
+api: W.Api = .none,
+
+/// Its settings, as its bindings can use keys from them.
+settings: *PluginSettings,
+
+/// The phases and loops its code names.
+phases: PluginPhases.State = .{},
+
+/// For the lists and `closing`.
+lock: os.sync.Mutex = .{},
+all: std.DoublyLinkedList = .{},
+
+/// Ended ones, kept until none of the plugin's code runs, as it can still drop them.
+ended: std.DoublyLinkedList = .{},
+closing: bool = false,
+
+/// Callbacks not finished with, and drops under way. A futex for `close`.
+working: os.atomic.Value(u32) = .init(0),
+
+/// Something it's handed, ended as it drops it or unloads.
+pub const Thing = struct {
+    things: *Things,
+
+    /// Called once, with no lock held.
+    end: *const fn (t: *Thing) void,
+    destroy: *const fn (t: *Thing) void,
+
+    /// Its holder's, and whatever lists it.
+    refs: os.atomic.Value(u32) = .init(1),
+    node: std.DoublyLinkedList.Node = .{},
+    over: bool = false,
+
+    pub fn ref(t: *Thing) void {
+        _ = t.refs.fetchAdd(1, .monotonic);
+    }
+
+    pub fn unref(t: *Thing) void {
+        if (t.refs.fetchSub(1, .acq_rel) == 1) t.destroy(t);
+    }
+
+    /// Its holder's done with it.
+    pub fn drop(t: *Thing) void {
+        const s = t.things;
+        s.lock.lock();
+        const over = t.over;
+        (if (over) &s.ended else &s.all).remove(&t.node);
+        t.over = true;
+        // `close` waits for it
+        if (!over) s.begin();
+        s.lock.unlock();
+        if (!over) t.end(t);
+        t.unref();
+        if (!over) s.finish();
+    }
+
+    /// Ends it while its holder still has it. The caller needs a reference.
+    pub fn expire(t: *Thing) void {
+        {
+            t.things.lock.lock();
+            defer t.things.lock.unlock();
+            if (t.over) return;
+            t.over = true;
+            t.things.all.remove(&t.node);
+            t.things.ended.append(&t.node);
+        }
+        t.end(t);
+    }
+};
+
+/// Tracks `t` until it's dropped. The newest ends first.
+pub fn add(s: *Things, t: *Thing) error{Closing}!void {
+    s.lock.lock();
+    defer s.lock.unlock();
+    if (s.closing) return error.Closing;
+    s.all.append(&t.node);
+}
+
+/// Tracks `t`, which is ended by its owner, before this if the plugin unloads.
+pub fn addUnder(s: *Things, t: *Thing) error{Closing}!void {
+    s.lock.lock();
+    defer s.lock.unlock();
+    if (s.closing) return error.Closing;
+    s.all.prepend(&t.node);
+}
+
+/// Keeps `t`, only lent to its holder: dropping it doesn't end it, as its owner does.
+pub fn lend(s: *Things, t: *Thing) void {
+    s.lock.lock();
+    defer s.lock.unlock();
+    t.over = true;
+    s.ended.append(&t.node);
+}
+
+/// Whether the plugin is unloading, so nothing can be added.
+pub fn isClosing(s: *Things) bool {
+    s.lock.lock();
+    defer s.lock.unlock();
+    return s.closing;
+}
+
+/// Starts something that `close` waits for, until `finish`.
+pub fn begin(s: *Things) void {
+    _ = s.working.fetchAdd(1, .monotonic);
+}
+
+pub fn finish(s: *Things) void {
+    // It can go once this is 0, and the wake only uses its address
+    const fibers = s.tasks.fibers;
+    const word = &s.working.raw;
+    if (s.working.fetchSub(1, .acq_rel) == 1) fibers.futexWake(word, std.math.maxInt(u32));
+}
+
+/// Ends everything, waits for running calls and refuses new ones. Only on a thread that can block.
+pub fn close(s: *Things) void {
+    while (s.take()) |t| {
+        t.end(t);
+        t.unref();
+    }
+    debug.debugger.leave(s);
+    s.display.graphics.detachAll(s);
+    s.display.overlay.leave(s);
+    s.display.drawers.leave(s);
+    s.display.audio.leave(s);
+    while (true) {
+        const n = s.working.load(.acquire);
+        if (n == 0) break;
+        s.tasks.fibers.futexWait(&s.working.raw, n, false, null) catch unreachable;
+    }
+}
+
+/// One that hasn't ended, with a reference, as its holder can drop it any time.
+fn take(s: *Things) ?*Thing {
+    s.lock.lock();
+    defer s.lock.unlock();
+    s.closing = true;
+    const n = s.all.pop() orelse return null;
+    const t: *Thing = @fieldParentPtr("node", n);
+    t.over = true;
+    s.ended.append(n);
+    t.ref();
+    return t;
+}
+
+/// Frees the rest, once nothing of the plugin's runs.
+pub fn deinit(s: *Things) void {
+    while (s.ended.popFirst()) |n| @as(*Thing, @fieldParentPtr("node", n)).unref();
+    s.phases.deinit(s);
+}
+
+pub fn say(s: *const Things, comptime fmt: []const u8, args: anytype) void {
+    s.settings.say(fmt, args);
+}
+
+/// A plugin function we call. Freed once it's over and no calls are running, which `close` waits for.
+pub fn Callback(comptime F: type) type {
+    return struct {
+        const Self = @This();
+
+        things: *Things,
+        func: F,
+
+        /// How many calls are running, and `over` once no more can start.
+        state: os.atomic.Value(u32) = .init(0),
+
+        const over: u32 = 1 << 31;
+
+        /// `end` finishes it, or `forget` if it never started.
+        pub fn init(things: *Things, func: F) Self {
+            things.begin();
+            return .{ .things = things, .func = func };
+        }
+
+        /// It's the caller's again.
+        pub fn forget(c: *Self) void {
+            c.things.finish();
+        }
+
+        pub fn isOver(c: *const Self) bool {
+            return c.state.load(.acquire) & over != 0;
+        }
+
+        /// Whether it may be called. `leave` after each true, the last to touch it.
+        pub fn enter(c: *Self) bool {
+            var s = c.state.load(.monotonic);
+            while (true) {
+                if (s & over != 0) return false;
+                s = c.state.cmpxchgWeak(s, s + 1, .acquire, .monotonic) orelse return true;
+            }
+        }
+
+        pub fn leave(c: *Self) void {
+            if (c.state.fetchSub(1, .acq_rel) == over | 1) c.done();
+        }
+
+        /// Stops new calls. What it calls is freed after the last running one.
+        pub fn end(c: *Self) void {
+            if (c.state.fetchOr(over, .acq_rel) == 0) c.done();
+        }
+
+        /// Nothing of the plugin's is touched after.
+        fn done(c: *Self) void {
+            const things = c.things;
+            c.func.drop();
+            things.finish();
+        }
+
+        /// Calls it as the plugin's own code, unless it's over. The caller keeps `c`.
+        pub fn call(c: *Self, args: anytype) void {
+            if (!c.enter()) return;
+            const C = struct { callback: *Self, args: @TypeOf(args) };
+            c.things.tasks.runInGame(C{ .callback = c, .args = args }, struct {
+                fn run(x: C) void {
+                    x.callback.func.call(x.args);
+                    x.callback.leave();
+                }
+            }.run);
+        }
+    };
+}
+
+/// A value several plugins can set, where the newest wins until dropped. `apply` gets changes, or null for none.
+pub fn Newest(comptime T: type, comptime apply: fn (?T) void) type {
+    return struct {
+        const Self = @This();
+
+        a: std.mem.Allocator,
+        lock: os.sync.Mutex = .{},
+        all: std.ArrayList(*Said) = .empty,
+
+        const Said = struct {
+            thing: Thing,
+            list: *Self,
+            value: T,
+
+            pub fn drop(s: *Said) void {
+                s.thing.drop();
+            }
+
+            fn of(t: *Thing) *Said {
+                return @alignCast(@fieldParentPtr("thing", t));
+            }
+
+            fn end(t: *Thing) void {
+                const s = of(t);
+                const n = s.list;
+                n.lock.lock();
+                defer n.lock.unlock();
+                _ = n.all.orderedRemove(std.mem.indexOfScalar(*Said, n.all.items, s).?);
+                apply(n.last());
+            }
+
+            fn destroy(t: *Thing) void {
+                const s = of(t);
+                s.list.a.destroy(s);
+            }
+        };
+
+        pub fn deinit(n: *Self) void {
+            n.all.deinit(n.a);
+        }
+
+        pub fn get(n: *Self) ?T {
+            n.lock.lock();
+            defer n.lock.unlock();
+            return n.last();
+        }
+
+        /// The newest that `fits` says does, with `context`.
+        pub fn find(n: *Self, context: anytype, comptime fits: fn (@TypeOf(context), T) bool) ?T {
+            n.lock.lock();
+            defer n.lock.unlock();
+            var i = n.all.items.len;
+            while (i > 0) {
+                i -= 1;
+                if (fits(context, n.all.items[i].value)) return n.all.items[i].value;
+            }
+            return null;
+        }
+
+        fn last(n: *const Self) ?T {
+            return if (n.all.getLastOrNull()) |x| x.value else null;
+        }
+
+        pub fn say(n: *Self, things: *Things, value: T) error{ OutOfMemory, Closing }!*Said {
+            const s = try n.a.create(Said);
+            errdefer n.a.destroy(s);
+            s.* = .{ .thing = .{ .things = things, .end = Said.end, .destroy = Said.destroy }, .list = n, .value = value };
+            n.lock.lock();
+            defer n.lock.unlock();
+            try n.all.ensureUnusedCapacity(n.a, 1);
+            try things.add(&s.thing);
+            n.all.appendAssumeCapacity(s);
+            apply(value);
+            return s;
+        }
+    };
+}

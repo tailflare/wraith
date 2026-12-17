@@ -1,0 +1,114 @@
+namespace Wraith;
+
+/// A plugin, declared as a constant in its `plugin.skry`, with the games it supports. Without `targets` it's for every game.
+///
+///     namespace Example.Tools;
+///     use Wraith;
+///
+///     const plugin: Plugin = { title: "Tools", scripts: { "main.lua" } };
+///     targets Game { [Exes("game.exe")] First, [Exes("game2.exe")] Second: x64 }
+struct Plugin {
+    title: string,
+    summary: ?string,
+    author: ?string,
+
+    /// Its native code, if it has any.
+    native: ?NativeCode,
+
+    /// Or its C# code, or another .NET language.
+    dotnet: ?DotnetCode,
+
+    /// Files to run in order at start, like `main.lua`. The file extension says the language. Tweaks don't need to be listed.
+    scripts: []string = {},
+
+    /// The languages it runs plugins in, like `lua`. `dotnet` is for `dotnet` code.
+    runs: []string = {},
+
+    /// Plugins that start before it and stop after it.
+    depends: []Dependency = {},
+}
+
+/// The game's exes, like `game.exe`. Only needed with a `GameId` for copies outside stores, or to tell several games apart.
+[On(tag)]
+attribute Exes { names: []string }
+
+/// The game's id in a store, like `steam-1245620`. Tags can share one.
+[On(tag)]
+attribute GameId { ids: []string }
+
+/// Makes a tag match every game using an engine.
+[On(tag)]
+attribute Engine { engine: GameEngine }
+
+/// A game engine, detected from its files.
+enum GameEngine {
+    unity,
+    unreal,
+    godot,
+    gamemaker,
+    rpg_maker,
+    renpy,
+    source,
+    source2,
+    cryengine,
+    re_engine,
+    fna,
+    monogame,
+    xna,
+    love,
+    nwjs,
+    electron,
+}
+
+/// A feature players look for, like posing. Any plugin can declare one or list it in `Features`.
+[On(struct, trait)]
+attribute Feature { title: string, summary: string }
+
+/// The features a plugin adds, by full name, like `Wraith.HideHud`. On a tag, only for that game. Just for display.
+[On(const, tag)]
+attribute Features { features: []expr }
+
+/// Features its games don't have, even if a plugin for the engine says so.
+[On(const, tag)]
+attribute Without { features: []expr }
+
+struct Dependency {
+    id: string,
+
+    /// The lowest version it works with.
+    min: ?string,
+}
+
+/// A native plugin's code.
+struct NativeCode {
+    /// Its library for each architecture, relative to its folder.
+    x64: ?string,
+    x86: ?string,
+
+    /// Whether its library can unload. NativeAOT ones can't.
+    unloads: bool = true,
+
+    /// Whether its code can run on fibers. .NET code can't, so it gets normal threads.
+    fibers: bool = true,
+}
+
+/// A .NET plugin's code. Runs in the game's .NET if that's version 10 or newer.
+struct DotnetCode {
+    /// Its assembly for each architecture, relative to its folder, with its dependencies next to it.
+    x64: ?string,
+    x86: ?string,
+
+    /// What to do if the game has none.
+    ifNone: IfNoDotnet = start,
+}
+
+enum IfNoDotnet {
+    /// Runs in Wraith's .NET, which is started if needed.
+    start,
+
+    /// Waits for one, like a mod loader's. Doesn't start Wraith's.
+    wait,
+
+    /// Doesn't run, as it's only for games with .NET.
+    fail,
+}

@@ -1,3 +1,0 @@
-; Without this, x86 exports the stdcall init as _wraith_bootstrap_init@4
-EXPORTS
-    wraith_bootstrap_init

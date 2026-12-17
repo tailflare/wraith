@@ -1,0 +1,370 @@
+namespace Wraith;
+
+/// An entity's id. It may not exist yet, see `Scene.exists`. Never reused.
+type EntityId: u64;
+
+/// A part of an entity's component, like a bone of its `Skeleton`. Never reused.
+type PartId: u64;
+
+/// The game itself, for settings that affect everything, like speed. Always exists.
+const game_entity: EntityId = 1;
+
+enum ComponentKind {
+    /// Set by the player or a plugin, and stored by Wraith. Edited like a setting, and can be undone.
+    state,
+
+    /// Read from the game once, and again when its plugin says it changed. It can have text and lists.
+    cached,
+
+    /// From the game, and different every frame. Plain data, plus `Collections.List`s of it.
+    live,
+}
+
+/// A component, at most one per entity. An empty struct is a tag. Keep its doc comment short, as it's shown as help.
+///
+///     [Component(state)] struct Weather { rain: bool, [Range(0, 1)] wind: f32 = 0.5 }
+///     api.scene().components<Weather>().set(entity, .{ .rain = true });
+[On(struct)]
+attribute Component {
+    kind: ComponentKind,
+
+    /// Adds a filter button for it in Scene.
+    filters: ?bool,
+}
+
+/// Components the chosen entity must have. Only checked in the UI.
+///
+///     [Component(state)] struct Follow { [Has(Camera)] camera: EntityId }
+[On(field)]
+attribute Has { components: []name }
+
+/// Components the entity has to have too. Only checked in the UI.
+///
+///     [Component(state), Needs(SpeedRange)] struct Speed { simulation: f32 = 1 }
+[On(struct)]
+attribute Needs { components: []name }
+
+/// State only one plugin can apply at a time.
+[On(struct)]
+attribute AppliedByOne {}
+
+error SceneError {
+    /// The explanation says what wasn't found.
+    NotFound,
+
+    /// A value that isn't of its kind.
+    Invalid,
+
+    /// It's from the game, and nothing writes it.
+    ReadOnly,
+    Failed,
+}
+
+enum GameHandleKind { pointer, number, text }
+
+/// How the game refers to something: an address, a number or a name. Equal handles are the same thing, so numbers have to be unique in the game.
+union GameHandle: GameHandleKind { pointer: *void, number: u64, text: string }
+
+/// What a `PartId` is.
+struct PartInfo {
+    entity: EntityId,
+
+    /// In full, like `Wraith.Skeleton`.
+    component: string,
+    handle: GameHandle,
+}
+
+struct AddOptions {
+    /// It can't be set, like when the game would only change it back.
+    readOnly: bool = false,
+}
+
+/// Every entity's `T`. Any thread, except for raw ones.
+trait Components<T> {
+    /// The current value, or null. Live components are only read while in use, so the first read can be null.
+    fn read(view: SceneView, entity: EntityId) ?*const T;
+
+    /// Changes when the result of `read` does. 0 for none.
+    fn generation(view: SceneView, entity: EntityId) u64;
+
+    /// Adds or changes it. Game values are written before the next update. Can be undone.
+    fn set(entity: EntityId, value: T) SceneError!void;
+
+    /// Removes state, or a component this plugin `add`ed.
+    fn remove(entity: EntityId) SceneError!void;
+
+    /// Overrides the entity's state until dropped, like during a timeline. Not in the undo history. Null for the game's components.
+    fn drive(entity: EntityId) ?Drive<T>;
+
+    /// Applies state to the game. Runs `work` for each existing value, then on changes, with null when removed. With `AppliedByOne` only the newest runs.
+    fn apply(work: fn(entity: EntityId, value: ?T) SceneError!void) ?Skry.Owned;
+
+    /// Whether anything applies it.
+    fn isApplied() bool;
+
+    /// Whether it can be set on `entity`. State always can, and the game's if its map has a `write`.
+    fn canSet(entity: EntityId) bool;
+
+    /// How to read and write the game's values for every entity this plugin `add`s. Once per plugin. Without `write` it's read only.
+    /// `read` fills `into` and returns whether there's a value. Its text and slices have to last until the next `read`.
+    ///
+    ///     scene.components<Transform>().map(readTransform, writeTransform);
+    fn map(read: fn(entity: EntityId, into: *T) bool, write: ?fn(entity: EntityId, value: T) SceneError!void) ?Skry.Owned;
+
+    /// Says `entity` has this component, until removed. Plain data with an `At` doesn't need a `map`.
+    ///
+    ///     [Component(live), At("[game.exe+0x10]")] struct Clock { [Offset(0x18)] rate: f32 }
+    ///     scene.components<Clock>().add(game_entity);
+    fn add(entity: EntityId, options: AddOptions) SceneError!void;
+
+    /// Reads it again. Call when its cached value changed.
+    fn reread(entity: EntityId) void;
+
+    /// Adds a part of `entity`'s `T`, like a bone, so it can be selected and referenced. Returns 0 if the entity doesn't exist.
+    ///
+    ///     bone.id = scene.components<Skeleton>().addPart(entity, .{ .number = joint.number });
+    fn addPart(entity: EntityId, handle: GameHandle) PartId;
+
+    /// Reads the game's value right now, on this thread. Always safe on the game's thread.
+    fn raw(entity: EntityId) ?T;
+
+    /// Written to the game now, on this thread, as safe as `raw` is.
+    fn setRaw(entity: EntityId, value: T) SceneError!void;
+}
+
+/// Overrides one entity's state. The newest with a value is used. Any thread.
+trait Drive<T>: Skry.Owned {
+    /// Null goes back to the value it overrides. Does nothing if the entity is gone.
+    fn set(value: ?T) void;
+}
+
+enum Rate {
+    /// After every game update.
+    frame,
+
+    /// After one a second.
+    second,
+}
+
+/// Entities with every component in `T`'s fields, except optional ones. An `EntityId` field gets the entity.
+///
+///     struct Marker { entity: EntityId, at: Transform, box: ?Bounds }
+///     scene.query<Marker>().open(frame);
+trait Query<T> {
+    /// Reads them at `rate` until dropped. Null if the plugin is unloading.
+    fn open(rate: Rate) ?Rows<T>;
+}
+
+/// A query's results, all from the same game update. Any thread.
+trait Rows<T>: Skry.Owned {
+    /// The newest results. Valid until the next call.
+    fn all() []const T;
+
+    /// Goes up with each read.
+    fn changes() u32;
+}
+
+/// A component an entity has, or could.
+struct ComponentInfo {
+    /// In full, like `Wraith.HideHud`.
+    name: string,
+    label: string,
+    help: string,
+    kind: ComponentKind,
+    isApplied: bool,
+
+    /// State always can, and the game's if its map has a `write`.
+    canSet: bool,
+
+    /// Components an entity with this should also have, by full name.
+    has: []string,
+
+    /// Its fields, shown like settings. Nested ones are separate, like `position.x`.
+    values: []const SettingInfo,
+
+    /// From `Components.generation`. 0 for ones that can be added.
+    generation: u64,
+}
+
+/// A type of component, whoever declares it.
+struct ComponentType {
+    /// In full, like `Wraith.HideHud`.
+    name: string,
+    label: string,
+    help: string,
+
+    /// From its `Shown`. Empty and false without one.
+    icon: string,
+    filters: bool,
+    hidden: bool,
+
+    /// How many have one.
+    entities: u32,
+}
+
+struct EntityInfo {
+    entity: EntityId,
+
+    /// Its parent. The game is its own.
+    parent: EntityId,
+    name: string,
+
+    /// The id of the plugin that added it. Empty for the game.
+    plugin: string,
+}
+
+/// A view of the scene where values don't change until it's dropped. Nothing is copied. Any thread, one at a time.
+trait SceneView: Skry.Owned {
+    /// Changes when `entities` or `kinds` would.
+    fn generation() u64;
+
+    /// A copy, valid until it's dropped.
+    fn entities() []const EntityInfo;
+
+    /// State components that can be added, with their default values.
+    fn kinds() []const ComponentInfo;
+
+    /// Every component type, by label. A copy, valid until it's dropped.
+    fn types() []const ComponentType;
+
+    /// Entities with `component`, by full name. Includes ones with no value right now.
+    fn having(component: string) []const EntityId;
+
+    /// What `ray` points at, among entities with every component in `with`. Prefers near and small things. No `Bounds` counts as 30 cm.
+    ///
+    ///     view.hit(world.ray(mouse.at), {"Wraith.Character"})
+    fn hit(ray: Ray, with: []const string) ?EntityId;
+
+    fn components(entity: EntityId) SceneError![]const ComponentInfo;
+
+    /// Entities with this `Parent`, or for the game, ones without any.
+    fn children(entity: EntityId) []const EntityId;
+
+    /// Whether it exists. An entity in a component may not exist yet, or any more.
+    fn exists(entity: EntityId) bool;
+
+    /// The entity's coordinate system: its nearest parent's `World`, or the game's.
+    fn worldOf(entity: EntityId) World;
+
+    /// Converts `place` to Wraith's axes: Y up, +Z forward, left-handed, in meters.
+    fn toWraith(entity: EntityId, place: Transform) Transform;
+
+    /// Converts back from Wraith's axes, to the world of `entity`.
+    fn fromWraith(entity: EntityId, place: Transform) Transform;
+}
+
+/// A selected entity, or a part of one.
+struct Pick {
+    entity: EntityId,
+
+    /// Null for the entity itself.
+    part: ?PartId = null,
+}
+
+/// A selection. The last pick is the active one. Make one with `Scene.picker`, or share another's. Any thread.
+trait Picker: Skry.Owned {
+    /// Everything selected, in order, except things that are gone.
+    fn all() []const Pick;
+
+    /// Replaces the selection.
+    fn set(picks: []const Pick) void;
+
+    /// Deselects it, or adds it to the selection as the active one.
+    fn toggle(pick: Pick) void;
+
+    /// Goes up when the selection changes.
+    fn revision() u64;
+
+    /// Calls `run` after each change, on the thread that made it, until the result is dropped.
+    fn changed(run: fn() void) ?Skry.Owned;
+}
+
+/// The views opened on one game update.
+struct OpenViews {
+    epoch: u64,
+    views: u32,
+}
+
+/// One component's values.
+struct KindFigures {
+    name: string,
+    kind: ComponentKind,
+    values: u32,
+
+    /// Old values that a view may still be using, by epoch. Frames for live ones.
+    retired: u32,
+    oldestRetired: u64,
+    newestRetired: u64,
+
+    /// Old frames of live values, ready for reuse.
+    spare: u32,
+    queried: u32,
+    appliers: u32,
+}
+
+/// Internal numbers about the scene, for debug panels.
+struct SceneFigures {
+    /// Goes up after each game update.
+    epoch: u64,
+
+    /// The oldest first.
+    views: []const OpenViews,
+    kinds: []const KindFigures,
+}
+
+/// Everything in the scene, for showing and editing. Any thread. Changes can be undone once they're in a `History.step`.
+trait Scene {
+    /// A view of the current state. Null if out of memory.
+    fn view() ?SceneView;
+
+    fn removePart(part: PartId) void;
+
+    /// What was passed to `addPart`, to find the game's object from a pick. Null if it's gone.
+    fn part(id: PartId) ?PartInfo;
+
+    /// Every entity's `T`, a `Component` in this plugin's Skry. Problems are logged.
+    fn components<T: struct>() Components<T>;
+
+    /// Queries entities that have every component in `T`.
+    fn query<T: struct>() Query<T>;
+
+    /// Adds an entity, until every plugin that added it removes it or stops. Has no parent until it gets a `Parent`.
+    fn addEntity(handle: GameHandle) EntityId;
+
+    /// Call when it's gone, or about to be. If its handle is used again, that's a new entity.
+    fn removeEntity(handle: GameHandle) void;
+
+    /// The entity for a handle, even if it isn't added yet.
+    fn fromHandle(handle: GameHandle) EntityId;
+
+    /// The game's handle for an entity, or null. Pointers are only safe to use on the game's thread.
+    fn fromId(entity: EntityId) ?GameHandle;
+
+    /// Adds the component with its default value, if it doesn't have one.
+    fn add(entity: EntityId, component: string) SceneError!void;
+
+    /// Adds state first, if it has none.
+    fn set(entity: EntityId, component: string, field: string, value: SettingValue) SceneError!void;
+    fn remove(entity: EntityId, component: string) SceneError!void;
+
+    /// A new, empty selection. Null if out of memory or the plugin is unloading.
+    fn picker() ?Picker;
+
+    /// Adds editors to a panel for components that all of `entities` have. `changed` gets the field's label and any problem.
+    /// With several, it shows the last one's values. Drags move each by the same amount, other changes set them all.
+    fn show(ui: Ui.View, entities: []const EntityId, component: string, changed: fn(field: string, problem: string) void) void;
+
+    /// Applies the entity's `SkeletonOverride` to `bones`, in world space. False if there's nothing to change. Any thread.
+    ///
+    ///     if (scene.pose(entity, worlds)) model.skinWith(worlds);
+    fn pose(entity: EntityId, bones: []Math.Mat4) bool;
+
+    /// The entity's `SkeletonOverride` with the IK that ends at `tip` baked in. `NotFound` if it hasn't been posed yet.
+    fn bakeIk(entity: EntityId, tip: PartId) SceneError![]const BoneOverride;
+
+    /// Its text and lists are valid until the same task calls Wraith again.
+    fn figures() SceneFigures;
+
+    /// Makes it the `ActiveCamera` of its world. The newest wins, until dropped.
+    fn pushActiveCamera(camera: EntityId) ?Skry.Owned;
+}

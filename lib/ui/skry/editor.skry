@@ -1,0 +1,79 @@
+namespace Wraith.Ui;
+
+/// A range of bytes in a text. It can't start or end inside a character.
+struct TextRange { start: u32, end: u32 }
+
+enum MarkLevel { err, warn }
+
+/// A problem in part of a text, underlined, with a tooltip.
+struct Mark {
+    /// If it's empty, it covers the word there.
+    range: TextRange,
+    level: MarkLevel = err,
+    message: string,
+}
+
+/// What the word being typed could be.
+struct Completion {
+    /// The text to insert, with its parent, like `Game.run` for `Game.r`.
+    text: string,
+
+    /// Said after it, like its type.
+    detail: string = "",
+    icon: string = "",
+}
+
+struct EditorOptions {
+    text: string = "",
+
+    /// The language for highlighting, by name or file extension, like `js`. Plain if empty or unknown.
+    language: string = "",
+
+    /// Shown while it's empty.
+    hint: string = "",
+
+    /// Has line numbers, and room past its end, as a whole file does.
+    numbers: bool = false,
+
+    /// Read and copied, but not typed in.
+    readOnly: bool = false,
+
+    /// The editor handles undo itself. If off, its owner does, like for files with history, and `Editing.changed` says what to group.
+    undoes: bool = true,
+}
+
+/// Editable text with a caret and undo. Show it with `View.editor`, in one place at a time. Keeps its state between showings. Any thread.
+trait Editor: Skry.Owned {
+    /// Valid until the next call.
+    fn text() string;
+
+    /// Starts over, with nothing to undo, no marks and the caret at its end.
+    fn set(text: string) void;
+
+    /// Like it was typed, so it can be undone. The caret and marks stay on the same text.
+    fn replace(range: TextRange, text: string) void;
+    fn caret() u32;
+    fn selection() TextRange;
+
+    /// Scrolled to, with the keyboard.
+    fn select(range: TextRange) void;
+
+    /// Replaces the old ones. They move with the text as it's edited.
+    fn mark(marks: []const Mark) void;
+    fn setLanguage(language: string) void;
+}
+
+/// Handlers for an editor. Valid until the build it's made in returns.
+trait Editing {
+    /// Called when the player changes the text. `goesOn` is true if it continues the last change, like a run of typing, and should undo with it.
+    fn changed(run: fn(goesOn: bool) void) void;
+
+    /// Called on Enter with the text. Return true if it was used, or false for a new line. Shift+Enter is always a new line.
+    fn entered(run: fn(text: string) bool) void;
+
+    /// Called with -1 for Up on the first line and 1 for Down on the last. For going through a history.
+    fn stepped(run: fn(by: i32) void) void;
+
+    /// Provides completions for the word at `caret`, best first. Called while typing and on Ctrl+Space.
+    fn completes(ask: fn(text: string, caret: u32) Skry.Promise<[]Completion>) void;
+}

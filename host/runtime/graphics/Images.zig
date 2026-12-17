@@ -1,0 +1,381 @@
+//! `Wraith.Images`: plugins' images and captured frames, through `lib_images`.
+
+const std = @import("std");
+const gpu = @import("lib_gpu");
+const images = @import("lib_images");
+const usage = @import("lib_usage");
+const wraith = @import("wraith");
+const rt = @import("skry_rt_zig");
+const jobs = @import("../jobs.zig");
+const Graphics = @import("Graphics.zig");
+const Phases = @import("Phases.zig");
+const Things = @import("../Things.zig");
+const W = wraith.Wraith;
+const Skry = wraith.Skry;
+const Ui = @import("wraith_ui").Wraith.Ui;
+const skry = wraith.skry;
+
+const Allocator = std.mem.Allocator;
+const Error = W.ImageError.Error;
+const gpa = usage.heap.named("images");
+
+pub const Made = skry.Result(W.ImageError, W.Image);
+
+const Image = struct {
+    thing: Things.Thing,
+    what: W.ImageInfo,
+
+    /// `gpa`'s.
+    bytes: []const u8,
+
+    /// `bytes`, which are `gpa`'s, are its own from here, and gone if it fails.
+    fn create(things: *Things, what: W.ImageInfo, bytes: []const u8) error{ OutOfMemory, Closing }!W.Image {
+        errdefer gpa.free(bytes);
+        const i = try gpa.create(Image);
+        errdefer gpa.destroy(i);
+        i.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .what = what, .bytes = bytes };
+        try things.add(&i.thing);
+        return .from(i);
+    }
+
+    /// Keeps its pixels until none of its plugin's code runs, as they may be in use.
+    fn end(_: *Things.Thing) void {}
+
+    fn destroy(t: *Things.Thing) void {
+        const i: *Image = @alignCast(@fieldParentPtr("thing", t));
+        gpa.free(i.bytes);
+        gpa.destroy(i);
+    }
+
+    // `Wraith.Image`
+
+    pub fn drop(i: *Image) void {
+        i.thing.drop();
+    }
+
+    pub fn info(i: *Image) W.ImageInfo {
+        return i.what;
+    }
+
+    pub fn pixels(i: *Image) skry.ConstSlice(u8) {
+        return .from(i.bytes);
+    }
+
+    pub fn convert(i: *Image, to: W.PixelFormat) Skry.Promise(Made) {
+        return jobs.start(i.thing.things.tasks, Made, &i.thing, .{ i, to }, struct {
+            fn run(x: *Image, as: W.PixelFormat, _: Allocator) Made {
+                const things = x.thing.things;
+                const image = known(x.what, x.bytes) catch |err| return .from(explained(things, err));
+                const format = formatOf(as) orelse return .from(explained(things, error.Unsupported));
+                return made(things, images.convert(gpa, things.tasks.fibers.io(), image, format));
+            }
+        }.run);
+    }
+
+    pub fn withLevels(i: *Image) Skry.Promise(Made) {
+        return jobs.start(i.thing.things.tasks, Made, &i.thing, .{i}, struct {
+            fn run(x: *Image, _: Allocator) Made {
+                const things = x.thing.things;
+                const image = known(x.what, x.bytes) catch |err| return .from(explained(things, err));
+                return made(things, images.withLevels(gpa, things.tasks.fibers.io(), image));
+            }
+        }.run);
+    }
+
+    pub fn edited(i: *Image, edit: W.ImageEdit) Skry.Promise(Made) {
+        return jobs.start(i.thing.things.tasks, Made, &i.thing, .{ i, edit }, struct {
+            fn run(x: *Image, e: W.ImageEdit, _: Allocator) Made {
+                const things = x.thing.things;
+                const image = known(x.what, x.bytes) catch |err| return .from(explained(things, err));
+                return made(things, images.edited(gpa, things.tasks.fibers.io(), image, .{
+                    .level = e.level.get(),
+                    .channels = .{ e.red, e.green, e.blue, e.alpha },
+                    .exposure = std.math.clamp(if (std.math.isNan(e.exposure)) 0 else e.exposure, -64, 64),
+                    .flip = e.isFlipped,
+                }));
+            }
+        }.run);
+    }
+
+    pub fn picture(i: *Image) Skry.Promise(Pictured) {
+        return jobs.start(i.thing.things.tasks, Pictured, &i.thing, .{i}, struct {
+            fn run(x: *Image, _: Allocator) Pictured {
+                return .from(Picture.of(x) catch |err| return .from(explained(x.thing.things, err)));
+            }
+        }.run);
+    }
+
+    const File = skry.Result(W.ImageError, Skry.Blob);
+
+    pub fn encode(i: *Image, as: W.ImageFile) Skry.Promise(File) {
+        return jobs.start(i.thing.things.tasks, File, &i.thing, .{ i, as }, struct {
+            fn run(x: *Image, kind: W.ImageFile, _: Allocator) File {
+                return .from(x.fileOf(kind) catch |err| return .from(explained(x.thing.things, err)));
+            }
+        }.run);
+    }
+
+    fn fileOf(i: *Image, as: W.ImageFile) images.Error!Skry.Blob {
+        const tasks = i.thing.things.tasks;
+        const kind: images.Kind = switch (as) {
+            .png => .png,
+            .bmp => .bmp,
+            .tga => .tga,
+            .exr => .exr,
+            .dds => .dds,
+            .ktx2 => .ktx2,
+            _ => return error.Unsupported,
+        };
+        const file = try images.encode(gpa, tasks.fibers.io(), try known(i.what, i.bytes), kind);
+        defer gpa.free(file);
+        const blob = tasks.runtime.blob(file.len);
+        if (blob.owner.table == null) return error.OutOfMemory;
+        @memcpy(@constCast(blob.bytes.slice()), file);
+        return blob;
+    }
+};
+
+const Pictured = skry.Result(W.ImageError, Ui.Picture);
+
+/// A picture a plugin draws. The screen may use it for longer.
+const Picture = struct {
+    thing: Things.Thing,
+    image: *gpu.Image,
+
+    fn of(from: *Image) !Ui.Picture {
+        const things = from.thing.things;
+        const io = things.tasks.fibers.io();
+        const is = try known(from.what, from.bytes);
+        const flat = if (is.format == .r8g8b8a8_unorm) is else try images.convert(gpa, io, is, .r8g8b8a8_unorm);
+        defer if (flat.pixels.ptr != is.pixels.ptr) gpa.free(flat.pixels);
+        const all = if (flat.levels > 1) flat else try images.withLevels(gpa, io, flat);
+        defer if (all.pixels.ptr != flat.pixels.ptr) gpa.free(all.pixels);
+        const image = try gpu.Image.fromPixels(gpa, all.width, all.height, all.levels, all.pixels);
+        errdefer image.release();
+        const p = try gpa.create(Picture);
+        errdefer gpa.destroy(p);
+        p.* = .{ .thing = .{ .things = things, .end = Image.end, .destroy = destroy }, .image = image };
+        image.dropped = .{ .ctx = p, .func = dropped };
+        try things.add(&p.thing);
+        return .from(image);
+    }
+
+    fn dropped(ctx: *anyopaque) void {
+        const p: *Picture = @ptrCast(@alignCast(ctx));
+        p.thing.drop();
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const p: *Picture = @alignCast(@fieldParentPtr("thing", t));
+        p.image.release();
+        gpa.destroy(p);
+    }
+};
+
+/// Moves an image from another plugin to `to`. That plugin must not be able to unload meanwhile.
+pub fn handOver(given: W.Image, to: *Things) error{ OutOfMemory, Closing, NotOurs }!W.Image {
+    defer given.drop();
+    if (given.table != &W.Image.Impl(Image).table) return error.NotOurs;
+    const i: *Image = @ptrCast(@alignCast(given.self));
+    const bytes = i.bytes;
+    i.bytes = &.{};
+    return Image.create(to, i.what, bytes);
+}
+
+/// A plugin's `Things`, as its `Wraith.Images`.
+pub const Api = opaque {
+    pub fn decode(x: *Api, file: skry.ConstSlice(u8), to: skry.Opt(W.PixelFormat)) Skry.Promise(Made) {
+        const things: *Things = @ptrCast(@alignCast(x));
+        return jobs.start(things.tasks, Made, null, .{ things, file, to }, struct {
+            fn run(t: *Things, bytes: skry.ConstSlice(u8), as: skry.Opt(W.PixelFormat), _: Allocator) Made {
+                return decoded(t, bytes.slice(), as.get());
+            }
+        }.run);
+    }
+
+    pub fn make(x: *Api, what: W.ImageInfo, pixels: skry.ConstSlice(u8)) Made {
+        const things: *Things = @ptrCast(@alignCast(x));
+        var image = known(what, pixels.slice()) catch |err| return .from(explained(things, err));
+        image.pixels = gpa.dupe(u8, image.pixels) catch |err| return .from(explained(things, err));
+        return made(things, image);
+    }
+};
+
+/// The picture in `file`, as the plugin's.
+pub fn decoded(things: *Things, file: []const u8, to: ?W.PixelFormat) Made {
+    const asked: ?images.Format = if (to) |f| formatOf(f) orelse return .from(explained(things, error.Unsupported)) else null;
+    const image = images.decode(gpa, file) catch |err| return .from(explained(things, err));
+    // What the API has no name for loses nothing in floats
+    const want = asked orelse if (numberOf(image.format) == null) .r32g32b32a32_sfloat else image.format;
+    if (want == image.format) return made(things, image);
+    defer gpa.free(image.pixels);
+    return made(things, images.convert(gpa, things.tasks.fibers.io(), image, want));
+}
+
+/// `pixels` as `lib_images` has them, once they're as many as `what` takes.
+pub fn known(what: W.ImageInfo, pixels: []const u8) images.Error!images.Image {
+    const image: images.Image = .{
+        .width = what.size.width,
+        .height = what.size.height,
+        .format = formatOf(what.format) orelse return error.Unsupported,
+        .levels = what.levels,
+        .space = switch (what.colorSpace) {
+            .scrgb => .scrgb,
+            .hdr10 => .hdr10,
+            else => .srgb,
+        },
+        .white = what.sdrWhite,
+        .pixels = pixels,
+    };
+    try image.check();
+    return image;
+}
+
+/// What `lib_images` gave, as the plugin's.
+fn made(things: *Things, given: images.Error!images.Image) Made {
+    const image = given catch |err| return .from(explained(things, err));
+    const what: W.ImageInfo = .{
+        .size = .{ .width = image.width, .height = image.height },
+        .format = numberOf(image.format).?,
+        .levels = image.levels,
+        .colorSpace = switch (image.space) {
+            .srgb => .srgb,
+            .scrgb => .scrgb,
+            .hdr10 => .hdr10,
+        },
+        .sdrWhite = image.white,
+    };
+    return .from(Image.create(things, what, image.pixels) catch |err| return .from(explained(things, err)));
+}
+
+fn formatOf(f: W.PixelFormat) ?images.Format {
+    if (std.enums.tagName(W.PixelFormat, f) == null) return null;
+    return .fromDxgi(@fromBackingInt(@intCast(@backingInt(f))));
+}
+
+fn numberOf(f: images.Format) ?W.PixelFormat {
+    const n: W.PixelFormat = @fromBackingInt(@intCast(@backingInt(f.toDxgi() orelse return null)));
+    return if (std.enums.tagName(W.PixelFormat, n) != null) n else null;
+}
+
+fn explained(things: *Things, err: anyerror) Error {
+    const r = things.tasks.runtime;
+    return switch (err) {
+        error.Unreadable => rt.explain(r, error.Unreadable, "not a valid picture, or it's cut short", .{}),
+        error.Unsupported => rt.explain(r, error.Unsupported, "unsupported format", .{}),
+        error.OutOfMemory => rt.explain(r, error.Failed, "out of memory", .{}),
+        error.Closing, error.Canceled => rt.explain(r, error.Failed, "the plugin's unloading", .{}),
+        else => rt.explain(r, error.Failed, "{t}", .{err}),
+    };
+}
+
+// The game's frames
+
+pub const Captured = skry.Result(W.CaptureError, W.Image);
+
+/// The game's next frame, read back on its render thread by a task of the plugin's.
+pub fn capture(things: *Things, with_overlay: bool) Skry.Promise(Captured) {
+    const C = struct {
+        things: *Things,
+        resolver: rt.Resolver,
+        with_overlay: bool,
+
+        fn run(c: @This()) void {
+            const given: Captured = .from(captured(c.things, c.with_overlay) catch |err| return rt.resolve(c.resolver, Captured.from(err)));
+            // Not in use any more
+            if (c.resolver.cancelled()) jobs.drop(Captured, given);
+            rt.resolve(c.resolver, given);
+        }
+    };
+    const pair = rt.make(things.tasks.runtime, Skry.Promise(Captured)) catch return .none;
+    pair.resolver.carry_on(things.tasks.queue());
+    if (!things.tasks.serve(C{ .things = things, .resolver = pair.resolver, .with_overlay = with_overlay }, C.run)) pair.resolver.fail(.gone);
+    return pair.promise;
+}
+
+fn captured(things: *Things, with_overlay: bool) W.CaptureError.Error!W.Image {
+    const g = &things.display.graphics;
+    const r = things.tasks.runtime;
+    const fibers = things.tasks.fibers;
+    const phase = g.phases.find("Wraith.DrawUi");
+    if (phase != .phase) return rt.explain(r, error.NoFrames, "no phases to capture in", .{});
+    g.phases.enter(fibers, phase.phase, phase.phase.moment(if (with_overlay) .after else .before).?) catch |err| return switch (err) {
+        error.NoFrames => rt.explain(r, error.NoFrames, "the game hasn't drawn a frame yet", .{}),
+        else => rt.explain(r, error.Failed, "{t}", .{err}),
+    };
+    const frame = g.currentFrame();
+    const given = readBack(g, frame);
+    // The rest isn't the game's to wait for
+    Phases.hop(g.a, fibers, null) catch {};
+    const c = given catch |err| return switch (err) {
+        error.NoFrames => rt.explain(r, error.NoFrames, "the game isn't drawing", .{}),
+        error.Unsupported => rt.explain(r, error.Unsupported, "can't read the game's frames", .{}),
+        error.DeviceLost => rt.explain(r, error.Failed, "the game's graphics device is lost", .{}),
+        error.OutOfMemory => rt.explain(r, error.Failed, "out of memory", .{}),
+        error.Failed => rt.explain(r, error.Failed, "reading the frame failed", .{}),
+    };
+    const what: W.ImageInfo = .{
+        .size = .{ .width = c.width, .height = c.height },
+        .format = @fromBackingInt(@intCast(@backingInt(c.format))),
+        .colorSpace = frame.?.colorSpace,
+        .sdrWhite = frame.?.sdrWhite,
+    };
+    return Image.create(things, what, c.pixels) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
+}
+
+/// In a draw phase.
+fn readBack(g: *Graphics, frame: ?W.Frame) (gpu.CaptureError || error{NoFrames})!gpu.Captured {
+    const f = frame orelse return error.NoFrames;
+    const device = f.device.get() orelse return error.NoFrames;
+    return gpu.capture(gpa, device, .{ f.size.width, f.size.height }, .{ .ctx = g, .pass = passOn });
+}
+
+/// `gpu.Chain`'s. `ctx` is the `Graphics`.
+pub fn passOn(ctx: *anyopaque, signal: u64) ?[]const u64 {
+    const g: *Graphics = @ptrCast(@alignCast(ctx));
+    return (g.paths orelse return null).chainOn(signal);
+}
+
+const testing = std.testing;
+const Harness = @import("../Harness.zig");
+
+test "pixels become an image, files of it and back, and one nobody drops goes with its plugin" {
+    const io = testing.io;
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const all: W.Images = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
+
+    const red = [4]u8{ 255, 0, 0, 255 };
+    const pixels: [4][4]u8 = @splat(red);
+    const bytes: []const u8 = @ptrCast(&pixels);
+    const what: W.ImageInfo = .{ .size = .{ .width = 2, .height = 2 }, .format = .rgba8 };
+    const image = try all.make(what, .from(bytes)).get();
+    defer image.drop();
+    try testing.expectEqualSlices(u8, bytes, image.pixels().slice());
+    const swapped = try (try rt.await(io, image.convert(.bgra8))).get();
+    try testing.expectEqual([4]u8{ 0, 0, 255, 255 }, swapped.pixels().slice()[0..4].*);
+    try testing.expectEqual(.bgra8, swapped.info().format);
+
+    const file = try (try rt.await(io, image.encode(.png))).get();
+    defer file.owner.drop();
+    const back = try (try rt.await(io, all.decode(file.bytes, .from(.rgba8)))).get();
+    defer back.drop();
+    try testing.expectEqualSlices(u8, bytes, back.pixels().slice());
+
+    const flipped = try (try rt.await(io, image.edited(.{ .red = false, .isFlipped = true }))).get();
+    try testing.expectEqual([4]u8{ 0, 0, 0, 255 }, flipped.pixels().slice()[0..4].*);
+    const picture = try (try rt.await(io, flipped.picture())).get();
+    try testing.expectEqual(2, picture.size().x);
+    picture.drop();
+    // Nobody drops this one
+    _ = try (try rt.await(io, flipped.picture())).get();
+
+    const given = try handOver(flipped, &h.plugins[1].things);
+    defer given.drop();
+    try testing.expectEqual(16, given.pixels().slice().len);
+
+    try testing.expectError(error.Unreadable, all.make(what, .from(bytes[0..4])).get());
+    try testing.expectError(error.Unsupported, (try rt.await(io, all.decode(.from("nothing"), .from(null)))).get());
+    try testing.expectError(error.NoFrames, (try rt.await(io, capture(&h.plugins[0].things, true))).get());
+}

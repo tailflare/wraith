@@ -1,0 +1,250 @@
+//! A plugin that runs a script language. Each script gets its own engine, in its plugin's heap.
+
+const std = @import("std");
+const lang = @import("skry_lang");
+const dyn = @import("skry_dyn");
+const rt = @import("skry_rt_zig");
+const script = @import("root.zig");
+const sync = @import("sync.zig");
+
+const Allocator = std.mem.Allocator;
+const W = script.W;
+const Skry = script.Skry;
+const skry = @import("wraith").skry;
+const SkryRt = rt.api.SkryRt;
+
+/// What an engine starts with.
+pub const Options = struct {
+    /// Its plugin's heap, good until it's closed.
+    gpa: Allocator,
+    wraith: W.Api,
+    source: W.ScriptSource,
+
+    /// Holds `unit`, and is the engine's, even if it can't start.
+    arena: std.heap.ArenaAllocator,
+    unit: *const lang.Unit,
+    variant: usize,
+};
+
+/// The plugin that runs `Engine.language`. An `Engine` has:
+/// - `open(e, Options) error{OutOfMemory}!void`, which runs nothing
+/// - `run(e, a, file, text) error{OutOfMemory}!?[]const u8`, which returns any problem
+/// - `stop(e)`, after which nothing else runs
+/// - `Repl` and `Parts`, from its `core`
+/// - `close(e)`, once nothing calls into it
+pub fn Runner(comptime Engine: type) type {
+    return struct {
+        const Plugin = @This();
+
+        heap: sync.Heap = undefined,
+        runtime: rt.Runtime = .none,
+
+        var plugin: Plugin = .{};
+
+        fn entry() callconv(.c) W.PluginMain {
+            return .from(&plugin);
+        }
+
+        comptime {
+            @export(&entry, .{ .name = std.mem.span(W.entry) });
+        }
+
+        pub fn apiLevel(_: *Plugin) u32 {
+            return W.api_level;
+        }
+
+        pub fn start(p: *Plugin, wraith: W.Api) Skry.Promise(W.StartError) {
+            p.heap = .{ .heap = wraith.heap() };
+            p.runtime = wraith.runtime();
+            wraith.runScripts(.from(Engine.language), .from(p));
+            return rt.settled(p.runtime, Skry.Promise(W.StartError), .from(@as(W.StartError.Error!void, {}))) catch .none;
+        }
+
+        pub fn stop(p: *Plugin) Skry.Done {
+            return rt.settled(p.runtime, Skry.Done, {}) catch .none;
+        }
+
+        pub fn load(_: *Plugin, source: W.ScriptSource, wraith: W.Api) W.Script {
+            const s = open(source, wraith) catch |err| {
+                if (err == error.OutOfMemory) wraith.log().write(.err, .from("out of memory to start it"));
+                return .none;
+            };
+            return .from(s);
+        }
+
+        fn open(source: W.ScriptSource, wraith: W.Api) error{ OutOfMemory, Failed }!*Script {
+            var heap: sync.Heap = .{ .heap = wraith.scope(.from(Engine.language)).heap() };
+            const s = try heap.allocator().create(Script);
+            errdefer heap.allocator().destroy(s);
+            s.* = .{ .source = source, .runtime = wraith.runtime(), .heap = heap, .engine = undefined };
+            const gpa = s.heap.allocator();
+            var arena: std.heap.ArenaAllocator = .init(gpa);
+            const unit, const variant = unitOf(arena.allocator(), source, wraith.log()) catch |err| {
+                arena.deinit();
+                return err;
+            };
+            try s.engine.open(.{ .gpa = gpa, .wraith = wraith, .source = source, .arena = arena, .unit = unit, .variant = variant });
+            return s;
+        }
+
+        /// A file's code, or a console's.
+        const Script = struct {
+            source: W.ScriptSource,
+            runtime: rt.Runtime,
+            heap: sync.Heap,
+            engine: Engine,
+
+            pub fn block(s: *Script, part: u32, wraith: W.Api) W.ScriptBlock {
+                const a = s.heap.allocator();
+                const b = a.create(Block) catch return .none;
+                b.* = .{ .script = s, .of = if (!s.source.isSkry()) null else Engine.Parts.Block.create(&s.engine.core, part, wraith) catch {
+                    a.destroy(b);
+                    return .none;
+                } };
+                return .from(b);
+            }
+
+            pub fn repl(s: *Script) W.ScriptRepl {
+                return .from(Engine.Repl.create(&s.engine.core) catch return .none);
+            }
+
+            pub fn drop(s: *Script) void {
+                s.engine.close();
+                // The engine contains it
+                var heap = s.heap;
+                heap.allocator().destroy(s);
+            }
+        };
+
+        const Block = struct {
+            script: *Script,
+
+            /// Null for a file that isn't Skry, which is the whole engine's.
+            of: ?*Engine.Parts.Block,
+
+            const Promise = Skry.Promise(W.ScriptError);
+
+            fn settled(b: *Block, result: W.ScriptError.Error!void) Promise {
+                return rt.settled(b.script.runtime, Promise, .from(result)) catch .none;
+            }
+
+            pub fn start(b: *Block) Promise {
+                if (b.of) |x| return x.start();
+                return b.settled(b.runWhole() catch |err| switch (err) {
+                    error.OutOfMemory => rt.explain(b.script.runtime, error.Failed, "out of memory", .{}),
+                    error.Failed => error.Failed,
+                });
+            }
+
+            fn runWhole(b: *Block) error{ OutOfMemory, Failed }!void {
+                const s = b.script;
+                var arena: std.heap.ArenaAllocator = .init(s.heap.allocator());
+                defer arena.deinit();
+                const a = arena.allocator();
+                const file = s.source.file();
+                const blob = s.source.read(.empty, file).get() catch |err| return rt.explain(s.runtime, error.Failed, "{s}", .{try whyOf(a, s.runtime, err)});
+                defer blob.owner.drop();
+                if (try s.engine.run(a, file.slice(), blob.bytes.slice())) |why| return rt.explain(s.runtime, error.Failed, "{s}", .{why});
+            }
+
+            pub fn stop(b: *Block) Promise {
+                if (b.of) |x| return x.stop();
+                b.script.engine.stop();
+                return b.settled({});
+            }
+
+            pub fn act(b: *Block, name: skry.String) Promise {
+                if (b.of) |x| return x.act(name.slice());
+                return b.settled(rt.explain(b.script.runtime, error.Failed, "only Skry has actions", .{}));
+            }
+
+            pub fn made(b: *Block, name: skry.String) usize {
+                const x = b.of orelse return 0;
+                return Engine.Parts.Hooks.madeAt(x.core, x.core.names.get(name.slice()) orelse return 0) orelse 0;
+            }
+
+            pub fn drop(b: *Block) void {
+                if (b.of) |x| x.drop();
+                b.script.heap.allocator().destroy(b);
+            }
+        };
+    };
+}
+
+/// The explanation for `err`, in `a`.
+pub fn whyOf(a: Allocator, runtime: rt.Runtime, err: anyerror) error{OutOfMemory}![]const u8 {
+    const why = rt.explanation(runtime, err);
+    return a.dupe(u8, if (why.len > 0) why else @errorName(err));
+}
+
+/// A script's unit in `a`, checked from every file it sees, and this platform's variant of it.
+pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemory, Failed }!struct { *const lang.Unit, usize } {
+    const sources = source.sources().slice();
+    const inputs = try a.alloc(lang.CheckInput, sources.len);
+    var libraries: std.ArrayList([]const u8) = .empty;
+    for (sources, inputs) |s, *in| in.* = .{ .path = s.path.slice(), .source = s.text.slice(), .library = if (s.library.optional()) |l| try indexOf(a, &libraries, l) else null, .private = s.is_private, .outside = s.is_outside };
+    var problems: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    const unit = try a.create(lang.Unit);
+    unit.* = lang.check(a, inputs, .{ .libraries = libraries.items }, &problems) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        for (problems.items) |p| {
+            const text = if (p.file == lang.no_file) p.message else blk: {
+                const at = lang.location(inputs[p.file].source, p.at);
+                break :blk try std.fmt.allocPrint(a, "{s}:{d}:{d}: {s}", .{ inputs[p.file].path, at.line, at.column, p.message });
+            };
+            log.write(.err, .from(text));
+        }
+        return error.Failed;
+    };
+    const tags = try a.alloc([]const u8, unit.targets.len);
+    for (unit.targets, tags) |set, *tag| tag.* = source.target(.from(set.name)).optional() orelse {
+        log.write(.err, .from(try std.fmt.allocPrint(a, "can't tell which of {s}'s games this is. Pick it in the workbench's title bar", .{set.name})));
+        return error.Failed;
+    };
+    const variant = unit.variant(dyn.platform.?, tags) orelse {
+        log.write(.err, .from("its .skry has nothing for this platform"));
+        return error.Failed;
+    };
+    return .{ unit, variant };
+}
+
+fn indexOf(a: Allocator, names: *std.ArrayList([]const u8), name: []const u8) error{OutOfMemory}!u32 {
+    for (names.items, 0..) |n, i| if (std.mem.eql(u8, n, name)) return @intCast(i);
+    try names.append(a, name);
+    return @intCast(names.items.len - 1);
+}
+
+/// A file `require` names: one of the script's own, or a plugin's it depends on.
+pub const Required = struct {
+    /// Whose folder, empty for its own.
+    plugin: []const u8 = "",
+    path: []const u8,
+
+    /// `name` as code in `from` means it: `./util` beside it, and a bare id that plugin's `lib`.
+    pub fn of(a: Allocator, from: Required, name: []const u8, extension: []const u8) error{OutOfMemory}!Required {
+        const beside = std.mem.startsWith(u8, name, "./") or std.mem.startsWith(u8, name, "../");
+        if (!beside) return .{ .plugin = try a.dupe(u8, name), .path = try std.mem.concat(a, u8, &.{ "lib", extension }) };
+        const file = if (std.mem.endsWith(u8, name, extension)) name else try std.mem.concat(a, u8, &.{ name, extension });
+        return .{ .plugin = try a.dupe(u8, from.plugin), .path = try std.fs.path.resolvePosix(a, &.{ std.fs.path.dirnamePosix(from.path) orelse ".", file }) };
+    }
+
+    /// Names it, once for each file.
+    pub fn key(r: Required, a: Allocator) error{OutOfMemory}![:0]const u8 {
+        if (r.plugin.len == 0) return a.dupeSentinel(u8, r.path, 0);
+        return std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ r.plugin, r.path }, 0);
+    }
+};
+
+test "what a script requires" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const main: Required = .{ .path = "main.lua" };
+    try std.testing.expectEqualStrings("util.lua", try (try Required.of(a, main, "./util", ".lua")).key(a));
+    const inner = try Required.of(a, main, "./more/inner.lua", ".lua");
+    try std.testing.expectEqualStrings("more/inner.lua", inner.path);
+    try std.testing.expectEqualStrings("util.lua", (try Required.of(a, inner, "../util", ".lua")).path);
+    const library = try Required.of(a, main, "example.lib", ".lua");
+    try std.testing.expectEqualStrings("example.lib/lib.lua", try library.key(a));
+    try std.testing.expectEqualStrings("example.lib/util.lua", try (try Required.of(a, library, "./util", ".lua")).key(a));
+}

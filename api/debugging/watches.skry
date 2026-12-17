@@ -1,0 +1,67 @@
+namespace Wraith;
+
+/// The explanation has the details.
+error WatchError {
+    /// All four hardware breakpoints are in use.
+    NoneFree,
+
+    /// Not code, for `Watches.instruction`.
+    InvalidInstruction,
+    Unreadable,
+    Failed,
+}
+
+/// What a watch on memory is for.
+enum WatchKind { writes, reads }
+
+/// An instruction using memory.
+struct WatchUse {
+    /// Null if unknown, like for a `call` that has gone somewhere else since.
+    instruction: ?usize,
+
+    /// The address that was used.
+    address: usize,
+
+    /// How many bytes were used, which can go past the watched ones.
+    size: u16,
+    reads: bool,
+    writes: bool,
+    times: u64,
+
+    /// What its last left there, up to 8 bytes. 0 for `Watches.instruction`.
+    value: u64,
+
+    /// As of its last: the registers just after, or just before for `Watches.instruction`.
+    cpu: Cpu,
+    thread: u32,
+}
+
+/// A watch. Ends when dropped or when its plugin unloads.
+trait Watch: Skry.Owned {
+    /// For watched memory, the instructions that used it. For a watched instruction, the addresses it used. Oldest first.
+    fn uses() []const WatchUse;
+
+    /// Uses that came too fast to record.
+    fn missed() u64;
+
+    /// How many bytes it watches.
+    fn size() u32;
+
+    /// Clears its recorded uses.
+    fn clear() void;
+
+    /// Stops watching, so another can start. Its uses stay.
+    fn stop() void;
+}
+
+/// Finds what uses memory, or what an instruction uses. Four at most, as they use debug registers. Any thread.
+trait Watches {
+    /// Watches writes or reads of `size` bytes at `address`. Up to 8 on x64 or 4 on x86, less if unaligned.
+    fn memory(address: usize, size: u32, kind: WatchKind) WatchError!Watch;
+
+    /// What the instruction at `address` reads and writes.
+    fn instruction(address: usize) WatchError!Watch;
+
+    /// How many of the four are in use, by watches and breakpoints.
+    fn inUse() u32;
+}

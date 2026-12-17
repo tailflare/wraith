@@ -1,0 +1,30 @@
+namespace Wraith;
+
+/// A family of games that share types, declared as `targets`. Each game is a tag.
+struct TargetSet {
+    name: string,
+
+    /// Its games on this platform.
+    tags: []const string,
+
+    /// The current game: the player's pick, or the one whose `Exes` match. Null if unknown.
+    current: ?string,
+
+    /// The detected one, without the player's choice.
+    found: ?string,
+}
+
+/// The families here, and which game of each this is. Any thread.
+trait Targets {
+    /// From the project, and from plugins that include this game.
+    fn sets() []const TargetSet;
+
+    /// The `TargetSet.current` of the family `set`, or null if it has none.
+    fn current(set: string) ?string;
+
+    /// Picks the game `tag` of `set` and saves it. Null goes back to detecting it. Restarts plugins that use the family.
+    fn pick(set: string, tag: ?string) void;
+
+    /// Goes up when `sets` changes.
+    fn changes() u32;
+}

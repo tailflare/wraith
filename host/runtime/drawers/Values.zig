@@ -1,0 +1,787 @@
+//! Shows any value in a panel: a row per field, with nested fields that open. Uses the type's drawer if there is one.
+
+const std = @import("std");
+const os = @import("lib_os");
+const dyn = @import("skry_dyn");
+const lang = @import("skry_lang");
+const Drawers = @import("Drawers.zig");
+const Difference = @import("../scene/Difference.zig");
+const Field = @import("../settings/Field.zig");
+const PluginDrawers = @import("PluginDrawers.zig");
+const Panel = @import("lib_ui").Panel;
+const Relay = @import("Relay.zig");
+const list = @import("../collections/list.zig");
+const Stored = @import("../scene/Stored.zig");
+const Things = @import("../Things.zig");
+const Checked = @import("../PluginSkry.zig").Checked;
+const wraith = @import("wraith");
+const Ui = @import("wraith_ui").Wraith.Ui;
+const W = wraith.Wraith;
+const Skry = wraith.Skry;
+const skry = wraith.skry;
+const Unit = lang.Unit;
+const Allocator = std.mem.Allocator;
+
+/// Whose value it is, and what changes it.
+pub const Source = struct {
+    ctx: *anyopaque,
+
+    /// The current value, all in `a`. Null if there's none right now.
+    now: *const fn (ctx: *anyopaque, a: Allocator) error{OutOfMemory}!?Now,
+
+    /// Changes it with `edit`, whose label is for the history.
+    alter: *const fn (ctx: *anyopaque, edit: *const Edit) void,
+    drop: *const fn (ctx: *anyopaque) void,
+};
+
+pub const Now = struct {
+    value: dyn.Value,
+
+    /// What it can be put back to, and what that is, for its button.
+    start: ?dyn.Value = null,
+    start_is: []const u8 = "Default",
+    can_set: bool = true,
+
+    /// The same of others that are changed with it, marked where they differ.
+    others: []const dyn.Value = &.{},
+
+    /// How many of the game's units are in one, for lengths in its world.
+    metre: f32 = 1,
+
+    /// Returns the unit with its type, and a reference for the caller. Null for the API's.
+    checked: ?*const Checked = null,
+};
+
+/// One change, somewhere in a value.
+pub const Edit = struct {
+    label: []const u8,
+    of: Stored.Type,
+    path: []const u32,
+    to: To,
+
+    /// It's being dragged, so others with it move by as much rather than to the same.
+    dragged: bool = false,
+
+    pub const To = union(enum) {
+        setting: struct { as: *const Field, value: W.SettingValue },
+
+        /// A value with the same layout as the original.
+        value: dyn.Value,
+
+        /// Reset to its default.
+        back: dyn.Value,
+        none,
+        some,
+
+        /// For the one it shows and then its `others`, from what each was shown as.
+        each: struct { from: []const dyn.Value, to: []const dyn.Value },
+    };
+
+    /// A copy of `x` with the edit applied, in `a`. Unchanged parts may still point into `x`.
+    pub fn apply(e: *const Edit, a: Allocator, x: dyn.Value) error{ OutOfMemory, Invalid }!dyn.Value {
+        return e.applyTo(a, x, 0);
+    }
+
+    /// `x` is the `i`th of `each`.
+    pub fn applyTo(e: *const Edit, a: Allocator, x: dyn.Value, i: usize) error{ OutOfMemory, Invalid }!dyn.Value {
+        // It's another version of its type now
+        if (x.unit != e.of.unit or x.type != e.of.type or x.variant != e.of.variant) return error.Invalid;
+        const out = (dyn.copy.copy(a, x, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid).value;
+        const at = walk(out, e.path) orelse return error.Invalid;
+        switch (e.to) {
+            .setting => |s| {
+                @memset(bytesOf(at), 0);
+                try s.as.edit(a, at, s.value);
+            },
+            .value, .back => |v| {
+                const from = bytesOf(v);
+                const to = bytesOf(at);
+                if (from.len != to.len) return error.Invalid;
+                @memcpy(to, from);
+            },
+            .each => |all| {
+                if (i >= all.to.len) return error.Invalid;
+                const was = all.from[i];
+                if (was.size() != at.size()) return error.Invalid;
+                const now: dyn.Value = .at(was.unit, was.variant, was.type, at.ptr);
+                @memcpy(bytesOf(at), bytesOf(try Difference.along(a, now, was, all.to[i], false)));
+            },
+            .none => at.setNone() catch return error.Invalid,
+            .some => begin(a, at.setSome() catch return error.Invalid) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid,
+        }
+        return out;
+    }
+};
+
+fn bytesOf(x: dyn.Value) []u8 {
+    return x.ptr[0..@intCast(x.size())];
+}
+
+/// A struct's base, as a step.
+const base_step = std.math.maxInt(u32);
+
+/// The value at `path` in `x`, one index per step.
+pub fn walk(x: dyn.Value, path: []const u32) ?dyn.Value {
+    var at = x;
+    for (path) |i| at = if (list.elementOf(at, i)) |item| item else switch (at.kind()) {
+        .optional => (at.some() catch null) orelse return null,
+        .array, .slice => at.element(i) catch return null,
+        .@"struct", .@"union" => if (i == base_step) (at.base() catch null) orelse return null else at.field(i) catch return null,
+        .thin => at.inner() catch return null,
+        else => return null,
+    };
+    return at;
+}
+
+/// Zeroed `x` as its type starts.
+pub fn begin(a: Allocator, x: dyn.Value) dyn.fill.Error!void {
+    switch (x.kind()) {
+        .@"struct" => {
+            if (try x.base()) |b| try begin(a, b);
+            for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) {
+                const at = try x.field(@intCast(i));
+                if (f.default) |d| try dyn.fill.fill(a, at, d) else try begin(a, at);
+            };
+        },
+        .array => for (0..@intCast(try x.len())) |i| try begin(a, try x.element(i)),
+        else => {},
+    }
+}
+
+/// A value shown in one place in a panel. Lasts while the panel can use it.
+pub const Root = struct {
+    a: Allocator,
+    drawers: *Drawers,
+
+    /// The panel's plugin, whose unloading waits for this.
+    things: *Things,
+    source: Source,
+
+    /// In full, like `Wraith.Speed`, or empty.
+    name: []const u8,
+
+    /// How often it's looked at again, 0 for never.
+    ms: u32,
+    refs: os.atomic.RefCount(u32) = .init(1),
+
+    /// Describes it in `ui`. `source` is dropped with the last of it, or now if it can't be.
+    pub fn show(d: *Drawers, things: *Things, ui: Ui.View, source: Source, name: []const u8, ms: u32) error{OutOfMemory}!void {
+        errdefer source.drop(source.ctx);
+        const r = try d.a.create(Root);
+        errdefer d.a.destroy(r);
+        r.* = .{ .a = d.a, .drawers = d, .things = things, .source = source, .name = try d.a.dupe(u8, name), .ms = ms };
+        things.begin();
+        _ = d.shown.fetchAdd(1, .monotonic);
+        ui.live(ms, .owned(r, describe, release));
+    }
+
+    fn release(r: *Root) void {
+        if (!r.refs.release()) return;
+        const things = r.things;
+        const drawers = r.drawers;
+        r.source.drop(r.source.ctx);
+        r.a.free(r.name);
+        r.a.destroy(r);
+        drawers.hidden();
+        things.finish();
+    }
+
+    fn describe(r: *Root, ui: Ui.View) void {
+        const b = r.drawers.builds.take() catch return;
+        r.refs.retain();
+        b.* = .{ .root = r, .arena = b.arena };
+        defer b.release();
+        b.all(ui) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory to show this"));
+    }
+};
+
+/// One build of it, with the value at that time. Lasts until the panel releases its handlers.
+pub const Build = struct {
+    root: *Root,
+    refs: os.atomic.RefCount(u32) = .init(1),
+
+    /// The thread that builds it, and its lists' rows, has this.
+    arena: std.heap.ArenaAllocator,
+    now: Now = undefined,
+    is_there: bool = false,
+
+    pub fn release(b: *Build) void {
+        if (!b.refs.release()) return;
+        const r = b.root;
+        if (b.is_there) if (b.now.checked) |c| c.unref();
+        r.drawers.builds.give(b);
+        r.release();
+    }
+
+    const Error = dyn.fill.Error;
+
+    fn rangeOf(b: *const Build, p: *const Place, whole: bool) Ui.Range {
+        var out = rangeIn(p.value.unit, p.attributes, whole);
+        if (p.value.unit.attribute(p.attributes, "Wraith.Length") != null) out.speed = length_speed * b.now.metre;
+        return out;
+    }
+
+    fn all(b: *Build, ui: Ui.View) error{OutOfMemory}!void {
+        b.now = try b.root.source.now(b.root.source.ctx, b.arena.allocator()) orelse return;
+        b.is_there = true;
+        const x = b.now.value;
+        const p: Place = .{ .path = &.{}, .attributes = &.{}, .as = .{ .name = "", .label = "", .help = "", .hidden = false, .default = null }, .name = b.root.name, .value = x, .start = b.now.start };
+        (blk: {
+            if (b.root.drawers.find(.of(x))) |d| {
+                defer d.leave();
+                _ = b.draw(ui, d, &p);
+                // All there is of one given to be shown alone
+                if (b.root.name.len > 0 and hasFields(x)) break :blk b.fields(ui.with(.{ .size = .small, .folded = true }).section(.from("Fields")), &p);
+                break :blk;
+            }
+            break :blk b.fields(ui, &p);
+        }) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+    }
+
+    /// A part of the value, and how to show it.
+    const Place = struct {
+        path: []const u32,
+        attributes: []const Unit.Attribute,
+        as: Field,
+
+        /// In full, like `Wraith.ActiveCamera.camera`.
+        name: []const u8,
+        value: dyn.Value,
+        start: ?dyn.Value,
+
+        /// It's an optional, so it can be emptied.
+        in_optional: bool = false,
+
+        /// The selected things have different values here.
+        differs: bool = false,
+    };
+
+    fn step(b: *Build, p: *const Place, i: u32) error{OutOfMemory}![]const u32 {
+        return std.mem.concat(b.arena.allocator(), u32, &.{ p.path, &.{i} });
+    }
+
+    /// The fields of `p`, one per row.
+    fn fields(b: *Build, ui: Ui.View, p: *const Place) Error!void {
+        const a = b.arena.allocator();
+        const x = p.value;
+        if (list.lenOf(x)) |n| {
+            if (n > many) return b.listed(ui, p, n);
+            for (0..n) |i| try b.item(ui, try b.element(p, i));
+            return;
+        }
+        switch (x.kind()) {
+            .@"struct" => {
+                if (try x.base()) |from| try b.fields(ui, &.{ .path = try b.step(p, base_step), .attributes = &.{}, .as = p.as, .name = p.name, .value = from, .start = if (p.start) |s| s.base() catch null else null });
+                for (try x.fields(), 0..) |*f, i| {
+                    if (!f.only.contains(x.variant) or f.type == null or x.unit.attribute(f.attributes, "Wraith.Hidden") != null) continue;
+                    try b.item(ui, try b.place(p, @intCast(i), .{ .name = f.name, .doc = f.doc, .attributes = f.attributes, .type = f.type.?, .default = f.default, .entities = true }, try std.mem.join(a, ".", &.{ p.name, f.name }), try x.field(@intCast(i)), if (p.start) |s| s.field(@intCast(i)) catch null else null));
+                }
+            },
+            .@"union" => {
+                const tag = try x.base() orelse return b.say(ui, "One of several types, unknown which");
+                const i = try x.fieldIndex(try tag.member() orelse return) orelse return;
+                const f = &(try x.fields())[i];
+                if (f.type == null) return b.say(ui.named(.from(try Field.labelOf(a, x.unit, f.attributes, f.name))), "");
+                try b.item(ui, try b.place(p, i, .{ .name = f.name, .doc = f.doc, .attributes = f.attributes, .type = f.type.?, .default = null, .entities = true }, try std.mem.join(a, ".", &.{ p.name, f.name }), try x.field(i), null));
+            },
+            .bitfield => for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant)) {
+                const n = try x.bits(@intCast(i));
+                const is_flag = if (f.type) |t| x.unit.resolved(t) == .bool else true;
+                b.say(ui.named(.from(try Field.labelOf(a, x.unit, f.attributes, f.name))), if (is_flag) (if (n != 0) "Yes" else "No") else try std.fmt.allocPrint(a, "{d}", .{n}));
+            },
+            .array, .slice => {
+                const n = try x.len();
+                const is_line = n > 0 and b.isLine(try x.element(0));
+                if (n > many and is_line) return b.listed(ui, p, n);
+                for (0..@intCast(n)) |i| try b.item(ui, try b.element(p, i));
+            },
+            else => b.say(ui, try b.brief(x)),
+        }
+    }
+
+    /// Longer lists are only built as they scroll into view.
+    const many = 32;
+
+    /// A row for each item, built as it scrolls into view.
+    fn listed(b: *Build, ui: Ui.View, p: *const Place, n: u64) Error!void {
+        const l = try b.arena.allocator().create(List);
+        l.* = .{ .b = b, .p = p.* };
+        b.refs.retain();
+        ui.list(n, 24, .owned(l, List.row, List.drop));
+    }
+
+    const List = struct {
+        b: *Build,
+        p: Place,
+
+        fn drop(l: *List) void {
+            l.b.release();
+        }
+
+        fn row(l: *List, ui: Ui.View, i: u64) void {
+            l.put(ui, i) catch {};
+        }
+
+        fn put(l: *List, row_: Ui.View, i: u64) Error!void {
+            const b = l.b;
+            const ui = row_.with(.{ .grow = 1 }).column();
+            const p = try b.element(&l.p, i);
+            if (!hasFields(p.value)) return b.item(ui, p);
+            const said = if (b.root.drawers.find(.of(p.value))) |d| said: {
+                defer d.leave();
+                break :said try b.summary(d, p.value);
+            } else null;
+            const text = if (said) |x| (if (x.len > 0) x else null) else null;
+            ui.named(.from(p.as.label)).with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(.from(text orelse try b.brief(p.value)));
+        }
+    };
+
+    fn element(b: *Build, p: *const Place, i: u64) Error!Place {
+        const a = b.arena.allocator();
+        const x = list.elementOf(p.value, i) orelse try p.value.element(i);
+        const name = try std.fmt.allocPrint(a, "{s}[{d}]", .{ p.name, i });
+        const start: ?dyn.Value = if (p.start) |s| s.element(i) catch null else null;
+        var out = try b.place(p, std.math.cast(u32, i) orelse return error.OutOfRange, .{ .name = name, .doc = null, .attributes = p.attributes, .type = x.type, .default = null, .entities = true }, name, x, start);
+        out.as.label = try std.fmt.allocPrint(a, "{d}", .{i});
+        return out;
+    }
+
+    fn place(b: *Build, p: *const Place, i: u32, said: Field.Said, name: []const u8, x: dyn.Value, start: ?dyn.Value) Error!Place {
+        return .{ .path = try b.step(p, i), .attributes = said.attributes, .as = try .of(b.arena.allocator(), x.unit, x.variant, said), .name = name, .value = x, .start = start };
+    }
+
+    /// One row, or a section of them.
+    fn item(b: *Build, ui: Ui.View, given: Place) Error!void {
+        const a = b.arena.allocator();
+        var p = given;
+        p.differs = b.differs(&p);
+        // By name, so it keeps its state when others are added or removed
+        const at = ui.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help) });
+        const label: skry.String = .from(p.as.label);
+        if (p.value.kind() == .optional and p.as.kind != .choice) {
+            const in = try p.value.some() orelse {
+                const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label);
+                const nothing = if (p.value.unit.attribute(p.attributes, "Wraith.Nothing")) |n| Field.string(n, 0) else null;
+                row.with(.{ .grow = 1, .tone = .quiet }).text(.from(nothing orelse "None"));
+                if (b.now.can_set) row.with(.{ .tone = .quiet, .icon = .from("plus"), .tip = .from("Add a value") }).button(.empty, try b.act(&p, .some));
+                return;
+            };
+            const start = if (p.start) |s| s.some() catch null else null;
+            const help = p.as.help;
+            p = .{ .path = try b.step(&p, 0), .attributes = p.attributes, .as = try .of(a, in.unit, in.variant, .{ .name = p.as.name, .doc = help, .attributes = p.attributes, .type = in.type, .default = null, .entities = true }), .name = p.name, .value = in, .start = start, .in_optional = true, .differs = p.differs };
+        }
+        var retyped = true;
+        if (sameAs(&p)) |t| {
+            if (Stored.sameLayout(.of(p.value), t)) {
+                p.value = .at(t.unit, t.variant, t.type, p.value.ptr);
+                if (p.start) |s| p.start = .at(t.unit, t.variant, t.type, s.ptr);
+            } else retyped = false;
+        }
+        const x = p.value;
+        const section = ui.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .size = .small, .folded = true });
+        if (b.root.drawers.find(.of(x))) |d| {
+            defer d.leave();
+            const summed = try b.summary(d, x);
+            const said = summed orelse {
+                const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label);
+                if (b.draw(row, d, &p)) p.differs = false;
+                return b.ends(row, &p);
+            };
+            const in = section.section(label);
+            const corner = in.with(.{ .spacing = 4 }).corner();
+            corner.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(.from(if (said.len > 0) said else try b.brief(x)));
+            try b.ends(corner, &p);
+            _ = b.draw(in, d, &p);
+            if (hasFields(x)) try b.fields(in.with(.{ .size = .small, .folded = true }).section(.from("Fields")), &p);
+            return;
+        }
+        if (p.as.kind == null and hasFields(x)) {
+            const in = section.section(label);
+            const corner = in.with(.{ .spacing = 4 }).corner();
+            if (retyped) corner.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(.from(try b.brief(x))) else corner.with(.{ .tone = .warning, .grow = 1 }).text(.from("Its layout doesn't match its SameAs type"));
+            try b.ends(corner, &p);
+            return b.fields(in, &p);
+        }
+        const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label);
+        if (try b.control(row.with(.{ .grow = 1 }), &p)) p.differs = false;
+        try b.ends(row, &p);
+    }
+
+    fn differs(b: *const Build, p: *const Place) bool {
+        for (b.now.others) |x| if (!(dyn.equal(p.value, walk(x, p.path) orelse return true) catch true)) return true;
+        return false;
+    }
+
+    /// The buttons at the end of a row: reset and clear.
+    fn ends(b: *Build, row: Ui.View, p: *const Place) Error!void {
+        if (p.differs) row.with(.{ .key = .from("differs"), .tone = .quiet, .icon = .from("equal-not"), .tip = .from("The selected items have different values") }).text(.empty);
+        if (!b.now.can_set) return;
+        if (p.start) |s| if (!(dyn.equal(p.value, s) catch true)) row.with(.{ .key = .from("back") }).reset(.from(b.now.start_is), try b.act(p, .{ .back = s }));
+        if (p.in_optional) row.with(.{ .key = .from("none"), .tone = .quiet, .icon = .from("x"), .tip = .from("None") }).button(.empty, try b.act(p, .none));
+    }
+
+    /// This value and the others edited with it. Only this one if any of the others is missing.
+    fn everyones(b: *Build, p: *const Place) error{OutOfMemory}![]const dyn.Value {
+        const out = try b.arena.allocator().alloc(dyn.Value, 1 + b.now.others.len);
+        out[0] = p.value;
+        for (out[1..], b.now.others) |*to, other| {
+            const x = walk(other, p.path) orelse return out[0..1];
+            to.* = .at(p.value.unit, p.value.variant, p.value.type, x.ptr);
+        }
+        return out;
+    }
+
+    /// What changes one of no parts. Whether it says itself that they differ.
+    fn control(b: *Build, ui: Ui.View, p: *const Place) Error!bool {
+        const value = p.as.shown(p.value);
+        if (value == null or !b.now.can_set) {
+            b.say(ui, try b.brief(p.value));
+            return false;
+        }
+        const using = try b.acting(p);
+        switch (value.?.get() orelse {
+            using.drop();
+            return false;
+        }) {
+            .toggle => |on| ui.toggle(.empty, on, .owned(using, Act.toggled, Act.drop)),
+            .number => |n| {
+                const range = b.rangeOf(p, p.as.whole);
+                using.all = try b.everyones(p);
+                if (using.all.len > 1) {
+                    const each = try b.arena.allocator().alloc(f64, using.all.len);
+                    for (each, using.all) |*to, x| to.* = if (p.as.shown(x)) |s| if (s.get()) |y| y.number else n else n;
+                    ui.numbers(.empty, .from(@as([]const f64, each)), range, .owned(using, Act.numberedAll, Act.drop));
+                    return true;
+                }
+                if (range.max > range.min) ui.slider(.empty, @floatCast(n), range, .owned(using, Act.slid, Act.drop)) else ui.number(.empty, n, range, .owned(using, Act.numbered, Act.drop));
+            },
+            .choice => |i| {
+                const options = try b.arena.allocator().alloc(skry.String, p.as.choices.len);
+                for (options, p.as.choices) |*o, c| o.* = .from(c);
+                ui.choice(.empty, .from(options), i, .owned(using, Act.picked, Act.drop));
+            },
+            .text => |t| ui.field(.empty, t, .owned(using, Act.typed, Act.drop), .none, .none),
+            .keys, .entity => {
+                using.drop();
+                b.say(ui, try b.brief(p.value));
+            },
+        }
+        return false;
+    }
+
+    fn say(_: *Build, ui: Ui.View, text: []const u8) void {
+        ui.text(.from(text));
+    }
+
+    /// Whether a list's item fits on one row.
+    fn isLine(b: *Build, x: dyn.Value) bool {
+        if (b.root.drawers.find(.of(x))) |d| {
+            defer d.leave();
+            return !hasFields(x);
+        }
+        return !hasFields(x) and x.kind() != .optional;
+    }
+
+    /// It in a few words.
+    fn brief(b: *Build, x: dyn.Value) Error![]const u8 {
+        var out: std.Io.Writer.Allocating = .init(b.arena.allocator());
+        b.words(&out.writer, x) catch |err| return if (err == error.WriteFailed) error.OutOfMemory else @errorCast(err);
+        return out.written();
+    }
+
+    fn words(b: *Build, w: *std.Io.Writer, x: dyn.Value) (Error || error{WriteFailed})!void {
+        if (list.lenOf(x)) |n| return w.print("{d} items", .{n});
+        switch (x.kind()) {
+            .bool => try w.writeAll(if (try x.boolean()) "Yes" else "No"),
+            .float => {
+                const n = try x.decimal();
+                if (n == @round(n) and @abs(n) < 1e15) try w.print("{d}", .{n}) else try w.print("{d:.3}", .{n});
+            },
+            .int, .thin => try w.print("{d}", .{x.int() catch return b.json(w, x)}),
+            .@"enum", .error_set => if (try x.member()) |m| try w.writeAll(try Field.labelOf(b.arena.allocator(), x.unit, &.{}, m)) else try w.print("{d}", .{try x.int()}),
+            .string => try w.writeAll(try x.text() orelse ""),
+            .optional => if (try x.some()) |y| try b.words(w, y) else try w.writeAll("None"),
+            .array, .slice => {
+                const n = try x.len();
+                if (n == 0 or n > many or hasFields(try x.element(0))) return w.print("{d} items", .{n});
+                for (0..@intCast(n)) |i| {
+                    if (i > 0) try w.writeAll(", ");
+                    try b.words(w, try x.element(i));
+                }
+            },
+            .@"struct" => {
+                var any = false;
+                for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) {
+                    const y = try x.field(@intCast(i));
+                    if (any) try w.writeAll(", ");
+                    any = true;
+                    if (y.kind() == .@"struct") {
+                        try w.writeAll("(");
+                        try b.words(w, y);
+                        try w.writeAll(")");
+                    } else try b.words(w, y);
+                };
+            },
+            else => try b.json(w, x),
+        }
+    }
+
+    fn json(_: *Build, w: *std.Io.Writer, x: dyn.Value) (Error || error{WriteFailed})!void {
+        return dyn.json.write(w, x, .{});
+    }
+
+    // Drawers
+
+    /// Null for drawers that fill the row themselves.
+    fn summary(b: *Build, d: *Drawers.Added, x: dyn.Value) Error!?[]const u8 {
+        const C = struct { b: *Build, d: *Drawers.Added, x: dyn.Value, out: error{OutOfMemory}!?[]const u8 };
+        var c: C = .{ .b = b, .d = d, .x = x, .out = null };
+        d.handle.of.things.tasks.runInGame(&c, struct {
+            fn run(y: *C) void {
+                const given = &y.d.uses.func;
+                const said = given.table.?.summary(given.self, @ptrCast(y.x.ptr));
+                const copy: []const u8 = y.b.arena.allocator().dupe(u8, said.optional() orelse return) catch {
+                    y.out = error.OutOfMemory;
+                    return;
+                };
+                y.out = copy;
+            }
+        }.run);
+        return c.out;
+    }
+
+    /// Whether the drawer gets every selected value, so it shows differences itself.
+    fn draw(b: *Build, ui: Ui.View, d: *Drawers.Added, p: *const Place) bool {
+        const s = b.arena.allocator().create(Shown) catch return false;
+        s.* = .{ .b = b, .p = p.* };
+        const C = struct { b: *Build, d: *Drawers.Added, ui: Ui.View, s: *Shown };
+        d.handle.of.things.tasks.runInGame(C{ .b = b, .d = d, .ui = ui, .s = s }, struct {
+            fn run(c: C) void {
+                const h = c.d.handle;
+                const given = &c.d.uses.func;
+                var call: Relay.Call = .init(c.b.root.drawers, c.b, h.of.things);
+                defer call.deinit();
+                const view = call.view(c.ui);
+                if (view.table == null) return;
+                given.table.?.draw(given.self, view, .{ .self = c.s, .table = &Shown.table });
+            }
+        }.run);
+        return s.every.len > 0;
+    }
+
+    // Changes
+
+    fn alter(b: *Build, p: *const Place, path: []const u32, to: Edit.To) void {
+        const source = b.root.source;
+        source.alter(source.ctx, &.{ .label = p.as.label, .of = .of(b.now.value), .path = path, .to = to, .dragged = Panel.dragged.load(.acquire) });
+    }
+
+    fn acting(b: *Build, p: *const Place) error{OutOfMemory}!*Act {
+        const x = try b.arena.allocator().create(Act);
+        x.* = .{ .b = b, .p = p.*, .to = undefined };
+        b.refs.retain();
+        return x;
+    }
+
+    /// A button's, that makes it `to`.
+    fn act(b: *Build, p: *const Place, to: Edit.To) error{OutOfMemory}!Clicked {
+        const x = try b.acting(p);
+        x.to = to;
+        return .owned(x, Act.clicked, Act.drop);
+    }
+};
+
+const Clicked = @typeInfo(@TypeOf(Ui.View.button)).@"fn".param_types[2].?;
+
+/// What a control in a row does.
+const Act = struct {
+    b: *Build,
+    p: Build.Place,
+    to: Edit.To,
+
+    /// For a number of several.
+    all: []const dyn.Value = &.{},
+
+    fn drop(x: *Act) void {
+        x.b.release();
+    }
+
+    fn set(x: *Act, value: W.SettingValue) void {
+        x.make(.{ .setting = .{ .as = &x.p.as, .value = value } });
+    }
+
+    fn make(x: *Act, to: Edit.To) void {
+        // Clear the optional that contains it
+        const path = if (to == .none) x.p.path[0 .. x.p.path.len - 1] else x.p.path;
+        x.b.alter(&x.p, path, to);
+    }
+
+    fn clicked(x: *Act) void {
+        x.make(x.to);
+    }
+
+    fn toggled(x: *Act, on: bool) void {
+        x.set(.of(.{ .toggle = on }));
+    }
+
+    fn slid(x: *Act, to: f32) void {
+        x.set(.of(.{ .number = to }));
+    }
+
+    fn numbered(x: *Act, to: f64) void {
+        x.set(.of(.{ .number = to }));
+    }
+
+    fn numberedAll(x: *Act, to: skry.ConstSlice(f64)) void {
+        x.eachNumber(to.slice()) catch |err| std.log.warn("can't change {s}: {t}", .{ x.p.as.label, err });
+    }
+
+    fn eachNumber(x: *Act, to: []const f64) !void {
+        if (to.len != x.all.len) return;
+        const scratch = &x.b.root.drawers.scratch;
+        const room = try scratch.take();
+        defer scratch.give(room);
+        const a = room.arena.allocator();
+        const values = try a.alloc(dyn.Value, to.len);
+        const range = x.b.rangeOf(&x.p, x.p.as.whole);
+        for (values, x.all, to) |*value, was, n| {
+            value.* = try dyn.fill.make(a, was.unit, was.variant, was.type);
+            try x.p.as.edit(a, value.*, .of(.{ .number = if (range.max > range.min) std.math.clamp(n, range.min, range.max) else n }));
+        }
+        x.make(.{ .each = .{ .from = x.all, .to = values } });
+    }
+
+    fn picked(x: *Act, i: u32) void {
+        x.set(.of(.{ .choice = i }));
+    }
+
+    fn typed(x: *Act, text: skry.String) void {
+        x.set(.of(.{ .text = text }));
+    }
+};
+
+/// A `Wraith.Shown` of a type that only its drawer's plugin may have.
+pub const Shown = struct {
+    b: *Build,
+    p: Build.Place,
+
+    /// Once its drawer's asked for them.
+    every: []const dyn.Value = &.{},
+
+    const table: W.Shown(Skry.AnyValue).Table = .{ .get = get, .canSet = canSet, .set = set, .all = all, .setAll = setAll, .range = range, .name = name, .has = has };
+
+    fn given(self: ?*anyopaque) *Shown {
+        return @ptrCast(@alignCast(self));
+    }
+
+    fn canSet(self: ?*anyopaque) callconv(.c) bool {
+        return given(self).b.now.can_set;
+    }
+
+    fn set(self: ?*anyopaque, value: *const Skry.AnyValue) callconv(.c) void {
+        const s = given(self);
+        const x = s.p.value;
+        if (s.b.now.can_set) s.b.alter(&s.p, s.p.path, .{ .value = .at(x.unit, x.variant, x.type, @ptrCast(@constCast(value))) });
+    }
+
+    fn all(self: ?*anyopaque) callconv(.c) skry.ConstSlice(Skry.AnyValue) {
+        return given(self).side() catch .empty;
+    }
+
+    /// One after another.
+    fn side(s: *Shown) error{OutOfMemory}!skry.ConstSlice(Skry.AnyValue) {
+        if (s.every.len == 0) s.every = try s.b.everyones(&s.p);
+        const size: usize = @intCast(s.p.value.size());
+        const out = try s.b.arena.allocator().alignedAlloc(u8, .@"16", size * s.every.len);
+        for (s.every, 0..) |x, i| @memcpy(out[i * size ..][0..size], bytesOf(x));
+        return .{ .ptr = @ptrCast(out.ptr), .len = s.every.len };
+    }
+
+    fn setAll(self: ?*anyopaque, values: skry.ConstSlice(Skry.AnyValue)) callconv(.c) void {
+        const s = given(self);
+        if (!s.b.now.can_set or values.len == 0 or values.len != s.every.len) return;
+        const from: [*]const u8 = @ptrCast(values.ptr);
+        const x = s.p.value;
+        const scratch = &s.b.root.drawers.scratch;
+        const room = scratch.take() catch return;
+        defer scratch.give(room);
+        const to = room.arena.allocator().alloc(dyn.Value, s.every.len) catch return;
+        for (to, 0..) |*one, i| one.* = .at(x.unit, x.variant, x.type, @constCast(from + i * @as(usize, @intCast(x.size()))));
+        s.b.alter(&s.p, s.p.path, .{ .each = .{ .from = s.every, .to = to } });
+    }
+
+    fn range(self: ?*anyopaque) callconv(.c) Ui.Range {
+        const s = given(self);
+        return s.b.rangeOf(&s.p, false);
+    }
+
+    fn name(self: ?*anyopaque) callconv(.c) skry.String {
+        return .from(given(self).p.name);
+    }
+
+    fn has(self: ?*anyopaque) callconv(.c) skry.ConstSlice(skry.String) {
+        return given(self).needed() catch .empty;
+    }
+
+    fn get(self: ?*anyopaque, out: *Skry.AnyValue) callconv(.c) void {
+        const s = given(self);
+        const to = @as([*]u8, @ptrCast(out))[0..@intCast(s.p.value.size())];
+        @memcpy(to, bytesOf(s.p.value));
+        // Nested pointers aren't updated, as they're only valid for that build
+        if (!dyn.copy.plain(s.p.value.unit, s.p.value.type)) return;
+        const scratch = &s.b.root.drawers.scratch;
+        const room = scratch.take() catch return;
+        defer scratch.give(room);
+        const source = s.b.root.source;
+        const now = (source.now(source.ctx, room.arena.allocator()) catch null) orelse return;
+        defer if (now.checked) |c| c.unref();
+        if (now.value.unit != s.b.now.value.unit or now.value.type != s.b.now.value.type) return;
+        const at = walk(now.value, s.p.path) orelse return;
+        if (at.size() == to.len) @memcpy(to, bytesOf(at));
+    }
+
+    /// Asked for when it's drawn, on the thread that builds it.
+    fn needed(s: *Shown) error{OutOfMemory}!skry.ConstSlice(skry.String) {
+        const a = s.b.arena.allocator();
+        const names = try Field.componentsOf(a, s.p.value.unit, s.p.attributes, "Wraith.Has");
+        const out = try a.alloc(skry.String, names.len);
+        for (out, names) |*to, one| to.* = .from(one);
+        return .from(out);
+    }
+};
+
+/// How far a length moves for each pixel it's dragged, in metres.
+const length_speed = 0.002;
+
+fn rangeIn(u: *const Unit, attributes: []const Unit.Attribute, whole: bool) Ui.Range {
+    var out: Ui.Range = .{ .step = if (whole) 1 else 0 };
+    if (u.attribute(attributes, "Wraith.Range")) |r| if (Field.number(r, 0)) |min| if (Field.number(r, 1)) |max| {
+        out.min = min;
+        out.max = max;
+    };
+    if (u.attribute(attributes, "Wraith.Step")) |s| if (Field.number(s, 0)) |by| {
+        out.step = by;
+    };
+    if (u.attribute(attributes, "Wraith.Unit")) |x| if (Field.string(x, 0)) |text| {
+        out.unit = .from(text);
+    };
+    return out;
+}
+
+/// What its field or type says it looks as.
+fn sameAs(p: *const Build.Place) ?Stored.Type {
+    const u = p.value.unit;
+    const said = u.attribute(p.attributes, "Wraith.SameAs") orelse u.attribute(u.decl(p.value.decl() orelse return null).attributes, "Wraith.SameAs") orelse return null;
+    const named = switch (Field.argument(said, 0) orelse return null) {
+        .name => |n| n,
+        else => return null,
+    };
+    return .{ .unit = u, .variant = p.value.variant, .type = u.decl(named.decl).type orelse return null };
+}
+
+fn hasFields(x: dyn.Value) bool {
+    return switch (x.kind()) {
+        .@"struct", .@"union", .bitfield, .array, .slice => true,
+        else => list.lenOf(x) != null,
+    };
+}

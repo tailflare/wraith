@@ -1,0 +1,173 @@
+/// How the daemon and a game's runtime talk: loading it, then the daemon's pipe.
+namespace Wraith.Link;
+
+/// The runtime's file per arch, and the two functions it exports.
+const runtimeX86: cstring = "wraith_x86.dll";
+const runtimeX64: cstring = "wraith_x64.dll";
+const initExport: cstring = "wraith_init";
+const unloadExport: cstring = "wraith_unload";
+
+/// `wraith_init`'s result when Wraith is already attached. 0 is success, anything else a failure.
+const alreadyIn: u32 = 1;
+
+/// Windows DLLs a proxy can replace, the most reliable first. Leaves out known DLLs and graphics ones, which other mods use. Each has a `.def` per arch in `apps/proxy`.
+enum ProxyDll { version, winmm, dinput8, dsound, winhttp }
+
+/// In every proxy, so the daemon can tell its own from another mod's.
+const proxyMarker: cstring = "wraith proxy dll";
+
+/// The file beside a proxy with the runtime's folder, and the daemon's pipe on a second line if it isn't the default.
+const proxyPath: cstring = "wraith_path.txt";
+
+/// Next to a proxy: the result of the last start.
+const proxyLog: cstring = "wraith_proxy.log";
+
+/// `wraith_init`'s argument, written into the game by the loader. Same layout on x86 and x64.
+struct Init {
+    /// Opens the console with the log, first thing.
+    console: bool,
+
+    /// None of the game's own code has run yet.
+    early: bool,
+
+    /// State from the previous runtime's `Unload`, or 0. Only read during `wraith_init`.
+    handover: u64,
+
+    held: Held,
+
+    /// The daemon's pipe in UTF-16, zero ended. Empty for the user's own daemon, started if needed.
+    pipe: [256]u16,
+}
+
+/// The code a loader replaced to pause the game at its entry point, until it's restored.
+struct Held {
+    at: u64,
+
+    /// Of `was`, 0 if it isn't held.
+    size: u32,
+    was: [16]u8,
+}
+
+/// `wraith_unload`'s argument when another runtime's about to load, as in a reload. Null if none is.
+struct Unload {
+    /// Set to memory in the game with state for the next runtime, or 0. Pass it in `Init`, then free it with `VirtualFreeEx`.
+    handover: u64,
+}
+
+/// A game running Wraith, as reported by its runtime when it connects.
+struct Session {
+    pid: u32,
+    exe: string,
+    arch: Wraith.Arch,
+
+    /// The runtime's version.
+    version: string,
+    install: Wraith.Install,
+}
+
+/// A plugin folder for a game, as the daemon picks it.
+struct Found {
+    folder: string,
+    source: Wraith.PluginSource,
+
+    /// Turned off in this game by the player.
+    off: bool,
+}
+
+/// What a runtime's told as it joins.
+struct Joined {
+    /// The plugins its game has.
+    plugins: []Found,
+
+    /// Opens the console with the log, as `Init.console` does, for a game a proxy got into.
+    console: bool,
+
+    /// The roots of Wraith's files: what follows the player to another PC, and what belongs to this one.
+    roaming: string,
+    local: string,
+
+    /// The player's theme, until `Runtime.setTheme`.
+    theme: Wraith.Theme,
+}
+
+/// Served by the runtime.
+trait Runtime {
+    /// The player changed the theme.
+    async fn setTheme(theme: Wraith.Theme) void;
+
+    /// Of the game's log, as `Wraith.Log.since`.
+    async fn readLog(from: u64) Wraith.LogPage;
+
+    /// Reads a shader file for `plugin` as the game has it: a full path, or one in a library, like `Acme/Noise.slang` or `Acme/Noise/blur.slang`.
+    async fn readShader(path: string, plugin: string) Wraith.FilesError![]const u8;
+}
+
+/// Served by the daemon to each runtime, which serves `Wraith.PluginControl` and `Wraith.Usage` back.
+trait Daemon {
+    /// The runtime's first call, saying which game it's attached to.
+    async fn join(session: Session) Joined;
+
+    /// Turns a plugin on or off in its game, and saves that.
+    async fn setPlugin(id: string, on: bool) void;
+
+    /// Like `Wraith.Shaders.compile` for `plugin`. `file` has to be a full path and `target` has to be set.
+    async fn compileShader(source: Wraith.ShaderSource, plugin: string) Wraith.ShaderError!Wraith.ShaderCompiled;
+}
+
+/// Served by `wraith-helper_<arch>` on stdin and stdout. Exits with whoever started it.
+trait Helper {
+    /// Compiles `source`, which has its `code`. Only on x64.
+    async fn compileShader(source: Wraith.ShaderSource) Wraith.ShaderError!Wraith.ShaderCompiled;
+
+    /// Writes its report and a minidump, then asks the player what happens now. At the game's bitness only.
+    async fn reportCrash(crash: Crash) AfterCrash;
+
+    /// A minidump of any process of the helper's bitness, as it runs, into the file at `path`.
+    async fn dump(pid: u32, path: string) DumpError!void;
+}
+
+/// A crash, sent to the helper by the runtime. The crashed thread waits for the answer.
+struct Crash {
+    pid: u32,
+    thread: u32,
+
+    /// Its `EXCEPTION_POINTERS`, in the game's memory.
+    pointers: u64,
+
+    /// The log's last lines, a `shared_crash.Recent` in the game's memory.
+    recent: u64,
+
+    /// Where its files go, a whole path less their extensions.
+    path: string,
+
+    /// The player's, for the helper's window.
+    theme: Wraith.Theme,
+}
+
+enum AfterCrash {
+    /// To the game's own handler, or Windows'.
+    handBack,
+
+    /// The game ends now.
+    end,
+}
+
+error DumpError { Failed }
+
+/// Served back to the helper, for what a shader includes.
+trait ShaderFiles {
+    /// Reads the file at `path`. See `Runtime.readShader`.
+    async fn read(path: string) Wraith.FilesError![]const u8;
+}
+
+/// One in the daemon's cache, good while the compilers and each file are the same.
+struct SavedShader {
+    compilers: string,
+    files: []SavedShaderFile,
+    compiled: Wraith.ShaderCompiled,
+}
+
+struct SavedShaderFile {
+    path: string,
+    hash: string,
+}

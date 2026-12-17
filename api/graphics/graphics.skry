@@ -1,0 +1,208 @@
+namespace Wraith;
+
+/// What a game presents its frames through.
+enum GraphicsApi { d3d8, d3d9, d3d10, d3d11, d3d12, opengl, vulkan }
+
+/// How a frame's colors are encoded.
+enum ColorSpace {
+    /// SDR.
+    srgb,
+
+    /// HDR, linear, 1 being 80 nits.
+    scrgb,
+
+    /// HDR, BT.2020 with PQ.
+    hdr10,
+}
+
+/// The game's graphics device as native handles. Take your own reference to keep one past `Renderer.detach`.
+union Device: GraphicsApi {
+    d3d8: D3D8Device,
+    d3d9: D3D9Device,
+    d3d10: D3D10Device,
+    d3d11: D3D11Device,
+    d3d12: D3D12Device,
+    opengl: OpenGLDevice,
+    vulkan: VulkanDevice,
+}
+
+struct D3D8Device {
+    /// `IDirect3DDevice8`, which is its own swap chain.
+    device: usize,
+}
+
+struct D3D9Device {
+    /// `IDirect3DDevice9`.
+    device: usize,
+
+    /// `IDirect3DSwapChain9`.
+    swapChain: usize,
+
+    /// `device` is an `IDirect3DDevice9Ex` too.
+    isEx: bool,
+}
+
+struct D3D10Device {
+    /// `ID3D10Device`.
+    device: usize,
+
+    /// `IDXGISwapChain`.
+    swapChain: usize,
+}
+
+struct D3D11Device {
+    /// `ID3D11Device`.
+    device: usize,
+
+    /// Its immediate `ID3D11DeviceContext`.
+    context: usize,
+
+    /// `IDXGISwapChain`.
+    swapChain: usize,
+}
+
+struct D3D12Device {
+    /// `ID3D12Device`.
+    device: usize,
+
+    /// The `ID3D12CommandQueue` it presents on.
+    queue: usize,
+
+    /// `IDXGISwapChain3`.
+    swapChain: usize,
+}
+
+struct OpenGLDevice {
+    /// The `HGLRC`, current on the render thread.
+    context: usize,
+
+    /// The `HDC` it swaps.
+    dc: usize,
+}
+
+struct VulkanDevice {
+    /// `VkDevice`.
+    device: usize,
+
+    /// The `VkQueue` it presents on.
+    queue: usize,
+
+    /// Its `VkSwapchainKHR`, 64 bits on any architecture.
+    swapchain: u64,
+
+    /// `VkInstance` and `VkPhysicalDevice`, only for querying the GPU. Wraith's own if the game's aren't known.
+    instance: usize,
+    physicalDevice: usize,
+
+    /// The first one on the GPU that can draw, which is nearly always `queue`'s.
+    queueFamily: u32,
+
+    /// Its images' `VkFormat`.
+    format: u32,
+
+    /// The image this frame presents.
+    imageIndex: u32,
+
+    /// Its images can be copied from, for captures, which its surface has to allow.
+    copyable: bool,
+}
+
+/// One of the game's frames.
+struct Frame {
+    device: Device,
+
+    /// The `HWND` it presents to.
+    window: usize,
+    colorSpace: ColorSpace,
+
+    /// The back buffer's size: the swap chain's for DXGI and Vulkan, otherwise the window's client area.
+    size: Math.Size,
+
+    /// What draws it, as its driver calls it.
+    gpu: string,
+
+    /// The back buffer's format, as its API names it, like `R10G10B10A2_UNORM`.
+    format: string,
+
+    /// The back buffer count and present mode, like `FLIP_DISCARD` or `FIFO`. 0 and empty if unknown.
+    buffers: u32,
+    presents: string,
+
+    /// Display refreshes per frame. 0 is no vsync, null is unknown.
+    interval: ?u32,
+
+    /// How many of each pixel its back buffer has, for antialiasing. 0 where it isn't known.
+    samples: u32,
+
+    /// The SDR white level of the display it's mostly on, in nits, for drawing SDR into HDR.
+    sdrWhite: f32,
+
+    /// The window's DPI scale, 1 at 96 DPI. Always 1 if the game isn't DPI aware.
+    dpiScale: f32,
+
+    /// Exclusive fullscreen, which no other window can show over. Not read for OpenGL or Vulkan.
+    fullscreen: bool,
+}
+
+/// How to handle the game's exclusive fullscreen.
+struct Fullscreen {
+    /// Use a borderless window instead, so other windows can show over the game. Applies from the next device or reset.
+    borderless: bool = true,
+
+    /// Also convert a device that's already fullscreen by faking an alt-tab. Some games don't handle it well. Needs `borderless`.
+    resetLate: bool = false,
+}
+
+/// A graphics API's DLL, or one that looks like a wrapper, that isn't Windows' own.
+struct GraphicsDll {
+    /// Like `d3d11.dll`.
+    name: string,
+
+    /// Its file, whole.
+    path: string,
+
+    /// The wrapper's name, like `DXVK`, or empty if unknown.
+    wrapper: string,
+}
+
+/// Draws on the game's frames, in `Render`'s phases. `attach` creates its resources and `detach` frees them.
+trait Renderer: Skry.Owned {
+    /// A device is ready to draw on. Also called when the device is replaced, after `detach`.
+    fn attach(frame: Frame) void;
+
+    /// The swap chain is about to resize. Release anything that uses its buffers now, or the resize fails.
+    fn resizing() void;
+
+    /// Free everything made on the device. Usually on the render thread, with no frame running.
+    fn detach() void;
+}
+
+/// The game's graphics device, for drawing on its frames and making textures on it.
+trait Graphics {
+    /// Adds a renderer. Dropping the result detaches it at the next frame. Null when the plugin is unloading.
+    fn render(renderer: Renderer) ?Skry.Owned;
+
+    /// The current frame, or null if there's none yet. Any thread can call it, but only the render thread can use its handles.
+    fn frame() ?Frame;
+
+    /// The API the game presents with. Null until it does. Any thread.
+    fn api() ?GraphicsApi;
+
+    /// Graphics DLLs that aren't from Windows, like DXVK or ReShade. Reads files, so don't call it on the render thread.
+    fn replacedDlls() []const GraphicsDll;
+
+    /// Says what the game's color space is when its swap chain doesn't. The newest wins, until dropped. Any thread.
+    fn hint(space: ColorSpace) ?Skry.Owned;
+
+    /// Sets how to handle fullscreen. The newest wins, until dropped. Any thread.
+    fn fullscreen(how: Fullscreen) ?Skry.Owned;
+
+    /// For Vulkan: the semaphores to wait on before drawing. Signal `signal` when done. Null outside the game's present.
+    fn chain(signal: u64) ?[]const u64;
+
+    /// Captures the next frame, with or without the overlay. Keeps HDR. Any thread.
+    async fn capture(withOverlay: bool) CaptureError!Image;
+
+    /// A live view of the game for a tool's window. `key` saves what the player shows over it. Any thread.
+    fn live(key: string) ?LivePicture;
+}

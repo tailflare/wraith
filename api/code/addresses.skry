@@ -1,0 +1,119 @@
+namespace Wraith;
+
+/// Where a function or static is, like `At(x86: game.exe + 0x10, x64: Sig("48 8B ?? ??", Rip))`. On a struct, it's where its one instance is.
+[Locates, On(fn, static, struct)]
+attribute At { location: expr }
+
+/// Code that matches these bytes, `??` for any, then each step from there in turn.
+[On(At, Patch, Inject)]
+attribute Sig { pattern: string, steps: []attribute }
+
+/// Code that points at this text, then each step from there in turn.
+[On(At, Patch, Inject)]
+attribute Str { text: string, steps: []attribute }
+
+/// Follows the branch or memory operand of the instruction there.
+[On(Sig, Str)]
+attribute Rip {}
+
+/// Through a jmp or call there, for thunks.
+[On(Sig, Str)]
+attribute Follow {}
+
+/// Where the 32-bit relative offset there points.
+[On(Sig, Str)]
+attribute Rel32 {}
+
+/// The start of the function containing it.
+[On(Sig, Str)]
+attribute Function {}
+
+/// The address the instruction there uses outright.
+[On(Sig, Str)]
+attribute Abs {}
+
+/// So many bytes on.
+[On(Sig, Str)]
+attribute Add { bytes: expr }
+
+/// It may match more than once, and the first is meant.
+[On(Sig, Str)]
+attribute FirstMatch {}
+
+/// Searches this module instead of the game's exe.
+[On(Sig, Str)]
+attribute Module { name: string }
+
+/// In this section, like `.text`, and not any.
+[On(Sig, Str)]
+attribute Section { name: string }
+
+/// In these copies of the code only.
+[On(Sig, Str)]
+attribute Sources { from: []CodeSource }
+
+/// The explanation has the details.
+error AddressError {
+    /// Nothing has the name.
+    UnknownName,
+
+    /// Text that isn't a location.
+    InvalidAddress,
+
+    /// The sig, module or export wasn't found.
+    NotFound,
+
+    /// A pointer on the way that can't be read.
+    Unreadable,
+}
+
+/// A name for one call, before every other.
+struct AddressName {
+    name: string,
+    address: usize,
+}
+
+enum AddressKind { function, data }
+
+/// A name and its current address.
+struct NamedAddress {
+    name: string,
+    location: string,
+
+    /// The plugin's id, or null for the player's address list.
+    plugin: ?string,
+    address: ?usize,
+
+    /// Whether it's code or data. Null if it wasn't found.
+    kind: ?AddressKind,
+
+    /// Why it isn't anywhere, else empty.
+    problem: string,
+
+    /// Another plugin already uses the name, so only its own plugin sees this one.
+    hidden: bool,
+}
+
+/// Names for places in the game, usable in location text and asm. This plugin's names win, then the player's, then others'.
+trait Addresses {
+    /// Where `name` is, like `Example.Camera.zoom`.
+    fn get(name: string) AddressError!usize;
+
+    /// Where `location` is now.
+    fn find(location: string, names: []const AddressName) AddressError!usize;
+
+    /// Names `location`, replacing this plugin's earlier one, until removed.
+    fn add(name: string, location: string) void;
+
+    /// Removes a name this plugin added.
+    fn remove(name: string) void;
+
+    /// The name of `address`, or text like `game.exe+0x1234`. Null if it has neither.
+    fn nameOf(address: usize) ?string;
+
+    /// Every name containing `part`, case ignored, in order, each looked for now.
+    fn list(part: string) []const NamedAddress;
+
+    /// Changes when an answer may have changed, like when a DLL loads. Not for text that reads memory.
+    fn changes() u32;
+}

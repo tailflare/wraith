@@ -1,0 +1,63 @@
+namespace Wraith;
+
+/// The explanation has the details.
+error ProjectError {
+    NotFound,
+
+    /// Empty, whole, with `\`, or leaving the project, like `../x`.
+    InvalidPath,
+
+    /// It has no valid `plugin.skry`.
+    NotAPlugin,
+    Failed,
+}
+
+/// A problem in a project file.
+struct FileProblem {
+    file: string,
+
+    /// From 1, or 0 for the whole file.
+    line: u32 = 0,
+    column: u32 = 0,
+    message: string,
+}
+
+/// The plugin the player is making for this game, as files by path. They're in memory, and editors save them. Needs a `plugin.skry` to start with the game or be packed.
+trait Project {
+    /// Where it's saved, or null if the game isn't known yet. The folder may not exist yet.
+    fn folder() ?string;
+
+    /// The plugin in its `plugin.skry`, or null if it has none.
+    fn plugin() ProjectError!?Plugin;
+
+    /// Sets the title in its `plugin.skry`. Creates one for this game if needed.
+    fn setTitle(title: string) ProjectError!void;
+
+    /// Has it say which of its files run with the game, likewise, in the order they start.
+    fn setScripts(paths: []const string) ProjectError!void;
+
+    /// The contents of the file at `path`.
+    fn read(path: string) ProjectError![]const u8;
+
+    /// Creates or replaces the file at `path`.
+    fn write(path: string, data: []const u8) ProjectError!void;
+    fn remove(path: string) void;
+
+    /// The paths in `folder`, empty for all, that end with `suffix`, in order.
+    fn list(folder: string, suffix: string) []const string;
+
+    /// Has it be `files` and no others, at once.
+    fn replace(files: []const FileData) ProjectError!void;
+
+    /// Goes up with each change.
+    fn changes() u32;
+
+    /// Problems in its files' Skry, from the last check, shortly after a change.
+    fn problems() []const FileProblem;
+
+    /// The problems the file at `path` would have with `text`. Too slow for every frame.
+    fn check(path: string, text: string) ProjectError![]const FileProblem;
+
+    /// Goes up when `problems` changes.
+    fn checks() u32;
+}

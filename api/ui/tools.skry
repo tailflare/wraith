@@ -1,0 +1,121 @@
+namespace Wraith;
+
+struct ToolOptions {
+    /// The same each session, and unique within its plugin. The taskbar groups by it.
+    key: string,
+
+    /// Also shown in its title bar, next to Wraith's logo.
+    title: string,
+
+    /// Its tile's icon, by name, like `camera`.
+    icon: string = "",
+
+    /// Its client area as it first opens, at 96 DPI.
+    size: Math.Size = { width: 1280, height: 800 },
+    open: bool = true,
+
+    /// As `BarTile.order`.
+    order: i32 = 0,
+
+    /// Its tile is on the developer bar.
+    developer: bool = false,
+}
+
+struct DockPanelOptions {
+    /// Its name in layouts, unique in the tool and the same every session. Documents can share one.
+    key: string,
+    title: string,
+
+    /// Before its title, by name.
+    icon: string = "",
+
+    /// There can be any number of these, like files. It opens with the others when it's added.
+    document: bool = false,
+
+    /// Rebuilt every frame it's visible, not only when it changes.
+    live: bool = false,
+
+    /// The size of its own window, if no layout includes it. 0 opens it with the other panels.
+    size: Math.Size = { width: 0, height: 0 },
+}
+
+/// A spot in a docked tool for one panel, or two sides of an `across` or `down`. Only valid during `arrange`.
+trait Layout {
+    /// Two side by side. `part` is the first one's share, from 0 to 1.
+    fn across(part: f32) Layout;
+
+    /// The same, with one above the other.
+    fn down(part: f32) Layout;
+
+    /// Groups panels as tabs, by their keys. Missing ones are skipped until they exist.
+    fn tabs(keys: []const string) void;
+
+    /// Where documents go. Only once per layout. `empty` is shown when there are none, and its commands are in the + menu.
+    fn documents(empty: fn(ui: Ui.View) void) void;
+}
+
+/// A panel docked in a tool. Dropping it removes it, which is how documents close.
+trait DockPanel: Panel {
+    /// Shows and focuses it, in its mode. Documents without one open beside the last used.
+    fn focus() void;
+
+    /// Whether it's the active one.
+    fn isUsed() bool;
+
+    /// Whether it was drawn in the last frame.
+    fn isSeen() bool;
+
+    /// Shows a count next to its title.
+    fn setCount(count: ?u64) void;
+
+    /// Marks it as having unsaved changes.
+    fn setUnsaved(unsaved: bool) void;
+
+    /// Handles its close button, like to ask first. Without this, a document is only hidden.
+    fn closing(run: fn() void) void;
+}
+
+/// A plugin's own window with docked panels and a taskbar entry. The player can rearrange them. Closing it hides it.
+/// Its callbacks all run on its own thread, so put slow work in a task. Any thread can call its functions.
+trait Tool: Panel {
+    /// Opens it and brings it to the front.
+    fn focus() void;
+
+    /// Null if the plugin is unloading.
+    fn add(options: DockPanelOptions, build: fn(ui: Ui.View) void) ?DockPanel;
+
+    /// Adds a layout. The first one is the default. Each keeps the player's changes.
+    fn mode(label: string, arrange: fn(at: Layout) void) void;
+
+    /// By the order they were added, from 0.
+    fn setMode(mode: u32) void;
+
+    /// The current mode. Opening a document can change it.
+    fn currentMode() u32;
+
+    /// Resets this mode's panels. Documents stay open.
+    fn putBack() void;
+
+    /// Builds the title bar, every frame. Its commands' keys work anywhere in the tool, unless the active panel uses them.
+    fn bar(build: fn(ui: Ui.View) void) void;
+
+    /// Along its bottom.
+    fn status(build: fn(ui: Ui.View) void) void;
+
+    /// A banner over the documents, while it has something in it.
+    fn banner(build: fn(ui: Ui.View) void) void;
+
+    /// Puts the commands of the panel in use in `menu`, as for an Edit menu.
+    fn commands(menu: Ui.View) void;
+
+    /// Adds commands to `menu` that show or hide each panel, this mode's first.
+    fn panels(menu: Ui.View) void;
+
+    /// Sets the theme, or null for the player's, and the opacity.
+    fn setLook(theme: ?Theme, opacity: f32) void;
+}
+
+trait Tools {
+    /// Opens a tool. `frame` is called with true before each visible frame, and once with false when hidden.
+    fn add(options: ToolOptions, frame: fn(seen: bool) void) ?Tool;
+}

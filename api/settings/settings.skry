@@ -1,0 +1,136 @@
+namespace Wraith;
+
+/// A struct saved between sessions, editable in Wraith's settings. Dependencies' settings are visible too.
+///
+///     [Saved] struct Look { scale: f32 = 1, [Key("F8, Pad1.Back")] hide: []const Ui.Chord }
+///     api.settings().of<Look>().get()
+[On(struct)]
+attribute Saved {}
+
+enum SettingScope {
+    /// Saved for every game.
+    global,
+
+    /// Saved for each.
+    game,
+}
+
+/// Where a setting is saved by default, `global` if not given. On a struct, for all its fields.
+[On(field, struct)]
+attribute Scope { scope: SettingScope }
+
+/// A saved `T`. Any thread.
+trait Setting<T> {
+    /// The current values, from this game, every game, or the defaults.
+    fn get() T;
+
+    /// Changes the fields that differ, each in its scope.
+    fn set(value: T) void;
+
+    /// Calls `heard` in a task after it changes, until the result is dropped. Quick changes are merged.
+    fn changed(heard: fn(value: T) void) ?Skry.Owned;
+}
+
+enum SettingKind { toggle, number, choice, text, keys, entity }
+
+union SettingValue: SettingKind {
+    toggle: bool,
+    number: f64,
+
+    /// Which of its choices.
+    choice: u32,
+    text: string,
+
+    /// Any of them, empty for none.
+    keys: []const Ui.Chord,
+
+    /// Only for a component's setting, as ids change each time the game runs. Null otherwise.
+    entity: ?EntityId,
+}
+
+/// What text is a path to.
+enum PathKind { folder, file }
+
+/// A field's details, for showing and editing it.
+struct SettingInfo {
+    name: string,
+    label: string,
+    help: string,
+    value: SettingValue,
+
+    /// The player hasn't changed it.
+    isDefault: bool,
+    scope: SettingScope,
+
+    /// For a number.
+    min: ?f64,
+    max: ?f64,
+    step: ?f64,
+    whole: bool,
+
+    /// The unit, shown after the number.
+    unit: string,
+
+    /// Their labels.
+    choices: []string,
+
+    /// For paths, with the file extensions to allow. Empty for any.
+    path: ?PathKind,
+    extensions: []string,
+
+    /// Components an entity must have, by full name.
+    has: []string,
+
+    /// It can be empty. For a choice, that's the first one.
+    optional: bool,
+}
+
+/// A `Setting` with its fields, for showing and editing it. Skips ones that can't be shown.
+struct SettingGroup {
+    plugin: string,
+    pluginTitle: string,
+
+    /// In full, like `Example.Look`.
+    name: string,
+    label: string,
+    help: string,
+    settings: []SettingInfo,
+}
+
+/// Which setting.
+struct SettingName {
+    plugin: string,
+    group: string,
+    setting: string,
+}
+
+error SettingError {
+    NotFound,
+
+    /// A value that isn't of its kind, or a key there can't be.
+    Invalid,
+}
+
+/// Every running plugin's settings in a game, for showing them.
+trait SettingsControl {
+    /// By plugin title.
+    async fn list() []SettingGroup;
+
+    /// Saves it in its scope. Numbers are clamped to their range.
+    async fn set(name: SettingName, value: SettingValue) SettingError!void;
+
+    /// Removes the saved value in this scope.
+    async fn reset(name: SettingName) SettingError!void;
+
+    /// Sets where it's saved, for every game. Per-game settings start with the global value.
+    async fn setScope(name: SettingName, scope: SettingScope) SettingError!void;
+}
+
+/// What a plugin gets: the settings in its game, and word of them.
+trait Settings: SettingsControl {
+    /// A `Saved` struct from this plugin or a dependency. Problems are logged once.
+    fn of<T: struct>() Setting<T>;
+
+    /// Calls `heard` in a task after any plugin's settings change, until the result is dropped.
+    fn changed(heard: fn() void) ?Skry.Owned;
+}

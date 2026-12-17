@@ -4,3 +4,7 @@
 # Windows specific
 *.bat eol=crlf
 *.cmd eol=crlf
+
+# Binary
+*.png binary
+*.ico binary

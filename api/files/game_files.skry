@@ -1,0 +1,98 @@
+namespace Wraith;
+
+/// A file or folder the game or Wraith's used, or looked for.
+struct GameFile {
+    /// Whole, as the game first asked for it.
+    path: string,
+    isFolder: bool,
+
+    /// The game used or looked for it, not Wraith.
+    byGame: bool,
+
+    /// The plugins that have, by id, and an empty one if Wraith itself has.
+    byPlugins: []const string,
+
+    /// Times it was opened, couldn't be, and was only asked about, as `GetFileAttributes` does.
+    opens: u32,
+    fails: u32,
+    checks: u32,
+
+    /// Handles to it now.
+    handles: u32,
+    reads: u64,
+    bytesRead: u64,
+    writes: u64,
+    bytesWritten: u64,
+
+    /// Times it was mapped into memory. Reads and writes through that aren't seen.
+    maps: u32,
+
+    /// When it was last used, in `Time.real`.
+    lastUsed: f64,
+
+    /// It wasn't there when last looked for.
+    isMissing: bool,
+}
+
+enum FileUse {
+    open,
+
+    /// It couldn't be opened: `FileActivity.status` is why.
+    fail,
+
+    /// Only checked, like with `GetFileAttributes`. `FileActivity.status` is 0 if it exists.
+    check,
+    read,
+    write,
+
+    /// Mapped into memory. Reads and writes through that aren't seen.
+    map,
+
+    /// A handle to it closed.
+    close,
+}
+
+/// Something done with a file. The same again straight after adds to it, so reading one through is one.
+struct FileActivity {
+    /// How many came before it.
+    number: u64,
+
+    /// When it started, in `Time.real`.
+    time: f64,
+    kind: FileUse,
+    path: string,
+    thread: u32,
+
+    /// The game did it, or something else loaded with it.
+    byGame: bool,
+
+    /// The plugin that did it, by id. Empty if it was Wraith itself, or the game.
+    plugin: string,
+
+    /// How many times in a row.
+    count: u32,
+
+    /// Bytes read or written. Unfinished calls count everything they asked for.
+    bytes: u64,
+
+    /// Where the first one started in the file. -1 continues from the last, or writes at the end.
+    offset: i64,
+
+    /// Windows' NTSTATUS, for `fail` and `check`.
+    status: u32,
+
+    /// It wasn't there, for `fail` and `check`.
+    isMissing: bool,
+}
+
+/// Files opened in the game's process, and who opened them. Any thread.
+trait GameFiles {
+    /// Whether Wraith sees them all. If not, the log says why.
+    fn isHooked() bool;
+
+    /// Each once, in the order they were first used.
+    fn list() []const GameFile;
+
+    /// The last 4096 things done with them, oldest first.
+    fn activity() []const FileActivity;
+}

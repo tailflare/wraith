@@ -1,0 +1,171 @@
+namespace Wraith;
+
+/// The explanation has the details, like the position in the asm.
+error CodeError {
+    InvalidAsm,
+
+    /// `expect` isn't valid bytes or asm.
+    InvalidPattern,
+    TooLong,
+    Unreadable,
+
+    /// The bytes there don't match `expect`.
+    UnexpectedBytes,
+
+    /// A hook or another patch is there.
+    AlreadyPatched,
+
+    /// It changed while it was looked at.
+    Changed,
+
+    /// A size that ends inside an instruction.
+    SplitsInstruction,
+
+    /// There's no space close enough.
+    OutOfReach,
+
+    /// Not code.
+    InvalidInstruction,
+    Failed,
+}
+
+struct PatchOptions {
+    /// Bytes to replace, ending between instructions. 0 is what `expect` covers, or one instruction.
+    size: u32 = 0,
+
+    /// The bytes that must be there, like `89 83 ?? ??`, or asm like `cmp ecx, eax`. Empty skips the check.
+    expect: string = "",
+
+    /// Names its asm can use, before the game's.
+    names: []const AddressName = {},
+}
+
+/// How an instruction carries on.
+enum InstructionFlow: u8 { next, call, jump, conditional, ret, trap }
+
+/// Where a value is within an instruction.
+struct InstructionField { offset: u8, size: u8 }
+
+struct Instruction {
+    address: usize,
+    bytes: []const u8,
+
+    /// Intel syntax, with absolute addresses.
+    text: string,
+    flow: InstructionFlow,
+
+    /// The target of a jump or call, if known.
+    branch: ?usize,
+
+    /// The memory it points at, if it's known.
+    reference: ?usize,
+
+    /// Hidden operands count, like a `pop`'s stack slot. A `lea` reads nothing.
+    reads: bool,
+    writes: bool,
+
+    /// Its displacement and immediates, which change between builds.
+    values: []const InstructionField,
+}
+
+/// Memory an instruction reads or writes.
+struct MemoryAccess {
+    address: usize,
+    size: u16,
+    reads: bool,
+    writes: bool,
+}
+
+/// A way to find an address again in another build.
+struct Signature {
+    /// Location text, like `Sig("48 8B 05 ?? ?? ?? ??", Rip)`.
+    location: string,
+
+    /// Only its bytes.
+    pattern: string,
+
+    /// Where it matches: the address, or code pointing at it.
+    at: usize,
+}
+
+/// New code for a plugin, which replaces the game's or runs before it.
+struct PlaceCode {
+    address: usize,
+    source: string,
+
+    /// Runs before the instruction there, like `inject`, instead of replacing code.
+    before: bool = false,
+
+    /// `size` and `expect` are only for code it replaces. Its names come after the data's.
+    options: PatchOptions = {},
+}
+
+/// A named place in what `place` allocates.
+struct PlaceName {
+    name: string,
+    offset: u32,
+}
+
+struct PlaceData {
+    size: u32,
+    alignment: u32 = 16,
+
+    /// Names the code can use for addresses.
+    names: []const PlaceName = {},
+}
+
+struct Placed {
+    /// Where each data went, in order.
+    data: []const usize,
+
+    /// One for each piece of code, in order.
+    patches: []const Patch,
+}
+
+/// A change to the game's code. Undone when it's dropped or its plugin unloads.
+trait Patch: Skry.Owned {
+    /// The target of `jmp original`, to run the replaced code. Null for bytes written in place.
+    fn original() ?usize;
+}
+
+/// Reads, writes and changes the game's code. Asm is Intel syntax. Any thread except one inside a hook being changed.
+trait Code {
+    /// `source` as it'd be at `address`.
+    fn assemble(source: string, address: usize) CodeError![]const u8;
+
+    /// Replaces the code at `address` with asm, or jumps to it if it doesn't fit. `jmp original` runs the old code.
+    fn patch(address: usize, source: string, options: PatchOptions) CodeError!Patch;
+
+    /// Writes `bytes` over the code at `address`, as many as there are.
+    fn patchBytes(address: usize, bytes: []const u8, expect: string) CodeError!Patch;
+
+    /// Runs asm before the instruction at `address`. `jmp resume` skips that.
+    fn inject(address: usize, source: string, names: []const AddressName) CodeError!Patch;
+
+    /// Places data and the code that uses it close together. All or nothing. Free it with `free`.
+    fn place(data: []const PlaceData, code: []const PlaceCode) CodeError!Placed;
+
+    /// Memory to read, write and run, within reach of `near`, or anywhere if 0.
+    fn alloc(size: u32, near: usize) CodeError!usize;
+
+    /// Frees memory from `alloc` or `place`. Nothing may still be using it.
+    fn free(address: usize) void;
+
+    /// Up to `count` instructions from `address`, at least one. Fewer if it reaches something that isn't code.
+    fn disassemble(address: usize, count: u32, source: CodeSource) CodeError![]const Instruction;
+
+    /// `bytes` as they'd be at `address`.
+    fn decode(bytes: []const u8, address: usize) CodeError![]const Instruction;
+
+    /// The memory the instruction at `address` will read and write, given `cpu`. Leaves out stack slots of `push`, `call` and similar.
+    fn accesses(address: usize, cpu: *const Cpu) CodeError![]const MemoryAccess;
+
+    /// The start of the function containing `address`. A guess on x86.
+    fn functionStart(address: usize) CodeError!usize;
+
+    /// Where code in `address`'s module points at it, in order, up to `most`.
+    async fn references(address: usize, most: u32) CodeError![]const usize;
+
+    /// The shortest unique signature for `address`, or for code pointing to it. Takes seconds in a big module.
+    async fn signature(address: usize) CodeError!?Signature;
+}

@@ -1,0 +1,14 @@
+{
+  "name": "Lua",
+  "extensions": ["lua"],
+  "comments": [{ "begin": "--[[", "end": "]]", "fill": "=" }, { "begin": "--" }],
+  "strings": [
+    { "begin": "[[", "end": "]]", "fill": "=", "lines": true },
+    { "begin": "\"", "end": "\"", "escapes": ["\\"] },
+    { "begin": "'", "end": "'", "escapes": ["\\"] }
+  ],
+  "words": {
+    "keyword": "and break do else elseif end for function goto if in local not or repeat return then until while self",
+    "constant": "true false nil"
+  }
+}

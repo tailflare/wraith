@@ -1,0 +1,32 @@
+/// What `lib/gpu` and its shaders share. `zig build shaders` writes `shaders.gen.slang` from it.
+namespace Wraith.Gpu.Shaders;
+
+/// How a target's pixels are encoded, from the sRGB that's drawn.
+[Shader]
+enum Output: u32 {
+    /// sRGB, unchanged.
+    srgb,
+
+    /// Linear, 1 being 80 nits.
+    scRgb,
+
+    /// ST 2084 in BT.2020.
+    hdr10,
+
+    /// Linear, for a target that encodes sRGB itself.
+    linearRgb,
+}
+
+[ConstantBuffer, Align(16)]
+struct Frame {
+    /// Pixels to clip space: scale, then offset.
+    scale: [2]f32,
+    offset: [2]f32,
+    output: Output,
+
+    /// The display's SDR white, in nits.
+    white: f32,
+
+    /// 1 to draw pixels as squares, for APIs that pass this with each draw.
+    sharp: u32,
+}

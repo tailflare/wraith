@@ -1,0 +1,59 @@
+{
+	"name": "Slate",
+	"colors": {
+		"bg": "#16181c",
+		"side": "#1d2025",
+		"panel": "#1b1e23",
+		"card": "#22262c",
+		"well": "#121417",
+		"selected": "#283648",
+		"line": "#30353d",
+		"lineStrong": "#4b525d",
+		"lineOn": "#5b87b5",
+		"text": "#eceff3",
+		"soft": "#ccd1d9",
+		"dim": "#a5adb9",
+		"mute": "#9ba4b1",
+		"accent": "#6cb2f7",
+		"accentLight": "#a3d0fb",
+		"second": "#8fa3bd",
+		"secondLight": "#bccbde",
+		"third": "#c3a6f0",
+		"hot": "#f08a6b",
+		"danger": "#f5848b",
+		"dangerLight": "#f59aa0",
+		"dangerText": "#fbd0d3",
+		"dangerBg": "#33202a",
+		"warn": "#e8b45c",
+		"success": "#7fcf95"
+	},
+	"code": {
+		"plain": "#eceff3",
+		"comment": "#9ba4b1",
+		"string": "#a5d6a0",
+		"escape": "#e8b45c",
+		"number": "#f0a98a",
+		"constant": "#f0a98a",
+		"keyword": "#c3a6f0",
+		"operator": "#ccd1d9",
+		"type": "#7fd3d8",
+		"function": "#6cb2f7",
+		"attribute": "#e8b45c",
+		"punctuation": "#a5adb9"
+	},
+	"log": {
+		"err": "#f59aa0",
+		"warn": "#e8b45c",
+		"info": "#eceff3",
+		"debug": "#7fb5d9",
+		"trace": "#9ba4b1"
+	},
+	"neon": ["second", "accent", "second"],
+	"glow": 0,
+	"shadow": 0.6,
+	"cuts": {
+		"card": 4,
+		"panel": 4,
+		"dialog": 6
+	}
+}

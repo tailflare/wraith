@@ -1,0 +1,110 @@
+namespace Wraith;
+
+/// The explanation says where, or which module.
+error MemoryError { Unreadable, Unwritable, NotFound }
+
+/// A loaded exe or DLL.
+struct Module {
+    /// Like `game.exe`.
+    name: string,
+    base: usize,
+    size: usize,
+
+    /// Its file, whole.
+    path: string,
+}
+
+/// A stretch of memory with the same protection.
+struct MemoryRegion {
+    start: usize,
+    size: usize,
+    readable: bool,
+    writable: bool,
+    executable: bool,
+
+    /// The module containing it, like `game.exe`, or empty.
+    module: string,
+
+    /// Its section there, like `.text`, else empty.
+    section: string,
+}
+
+/// What a value is: a number, text, or bytes like `48 8B ?? 05`.
+enum ValueKind { i8, u8, i16, u16, i32, u32, i64, u64, f32, f64, text, utf16, bytes }
+
+/// Which copy of the game's code to use: now, before Wraith changed it, or on disk.
+enum CodeSource { live, snapshot, disk }
+
+/// The game's memory. Bad addresses are errors, not crashes, and small reads are cheap. Any thread.
+trait Memory {
+    /// Fills `into` from `address`, all of it or an error.
+    fn read(address: usize, into: []u8) MemoryError!void;
+
+    /// Only for writable memory. Use `Code` to change code.
+    fn write(address: usize, bytes: []const u8) MemoryError!void;
+
+    fn readU8(address: usize) MemoryError!u8;
+    fn readU16(address: usize) MemoryError!u16;
+    fn readU32(address: usize) MemoryError!u32;
+    fn readU64(address: usize) MemoryError!u64;
+    fn readI8(address: usize) MemoryError!i8;
+    fn readI16(address: usize) MemoryError!i16;
+    fn readI32(address: usize) MemoryError!i32;
+    fn readI64(address: usize) MemoryError!i64;
+    fn readF32(address: usize) MemoryError!f32;
+    fn readF64(address: usize) MemoryError!f64;
+    fn readPointer(address: usize) MemoryError!usize;
+    fn writeU8(address: usize, value: u8) MemoryError!void;
+    fn writeU16(address: usize, value: u16) MemoryError!void;
+    fn writeU32(address: usize, value: u32) MemoryError!void;
+    fn writeU64(address: usize, value: u64) MemoryError!void;
+    fn writeI8(address: usize, value: i8) MemoryError!void;
+    fn writeI16(address: usize, value: i16) MemoryError!void;
+    fn writeI32(address: usize, value: i32) MemoryError!void;
+    fn writeI64(address: usize, value: i64) MemoryError!void;
+    fn writeF32(address: usize, value: f32) MemoryError!void;
+    fn writeF64(address: usize, value: f64) MemoryError!void;
+    fn writePointer(address: usize, value: usize) MemoryError!void;
+
+    /// UTF-8 up to a 0, or `most` bytes.
+    fn readText(address: usize, most: u32) MemoryError!string;
+
+    /// UTF-16 up to a 0, or `most` units.
+    fn readText16(address: usize, most: u32) MemoryError!string;
+
+    /// With a 0 after.
+    fn writeText(address: usize, text: string) MemoryError!void;
+
+    /// As UTF-16, with a 0 after.
+    fn writeText16(address: usize, text: string) MemoryError!void;
+
+    /// As much of `size` bytes as can be read. The first disk read waits for the exe to load.
+    fn readAvailable(address: usize, size: u32, source: CodeSource) []const u8;
+
+    /// Whether all of it can be read now. It may be gone by the time it's read.
+    fn isReadable(address: usize, size: usize) bool;
+
+    /// Reads a pointer and adds an offset, for each of `offsets`: `[[start] + a] + b` for two.
+    fn follow(start: usize, offsets: []const isize) MemoryError!usize;
+
+    /// The region `address` is in.
+    fn regionAt(address: usize) MemoryError!MemoryRegion;
+
+    /// Every readable region, or every committed one with `all`. Only from `module` unless it's empty.
+    fn regions(module: string, all: bool) MemoryError![]const MemoryRegion;
+
+    /// The game's exe.
+    fn main() Module;
+
+    /// Every loaded module, the exe first.
+    fn modules() []const Module;
+
+    /// By file name, like `engine.dll`.
+    fn module(name: string) MemoryError!Module;
+
+    /// The module containing `address`.
+    fn moduleAt(address: usize) MemoryError!Module;
+
+    /// The address of export `name` in `module`, following forwards.
+    fn exported(module: string, name: string) MemoryError!usize;
+}

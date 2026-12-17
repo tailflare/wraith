@@ -1,0 +1,33 @@
+namespace Wraith;
+
+struct DetailsSectionOptions {
+    /// Shown when the selection has this component, by full name, like `Wraith.Skeleton`.
+    component: string,
+
+    /// Skips things with this component, as that has its own section.
+    without: string = "",
+    title: string,
+
+    /// The lowest is the first, then whichever was added first.
+    order: i32 = 0,
+}
+
+/// A section a plugin adds to the details. Dropping it removes it.
+trait DetailsSection: Skry.Owned {
+    /// Rebuilds it. Call when its contents change.
+    fn changed() void;
+}
+
+/// Details of the selection, added by plugins. Any thread.
+///
+///     api.details("studio").add({ component: "Wraith.Camera", title: "Camera" }, drawCamera);
+trait Details {
+    /// Adds a section. `draw` gets the matching `picks`, the active one last.
+    fn add(options: DetailsSectionOptions, draw: fn(ui: Ui.View, picks: []const Pick) void) ?DetailsSection;
+
+    /// Shows every section for `picks` in one of this plugin's panels. Rebuild it when `generation` changes.
+    fn show(ui: Ui.View, picks: []const Pick) void;
+
+    /// Goes up when `show` would give something else for `picks`, except for live values.
+    fn generation(picks: []const Pick) u64;
+}

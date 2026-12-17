@@ -1,0 +1,268 @@
+//! Values in a panel, with fields and drawers, across plugins and after a drawer's plugin unloads.
+
+const std = @import("std");
+const testing = std.testing;
+const io = testing.io;
+const kit = @import("lib_ui");
+const Api = @import("shared_api");
+const wraith = @import("wraith");
+const Harness = @import("../Harness.zig");
+const PluginDrawers = @import("PluginDrawers.zig");
+const PluginSkry = @import("../PluginSkry.zig");
+const Ui = @import("wraith_ui").Wraith.Ui;
+const W = wraith.Wraith;
+const Skry = wraith.Skry;
+const skry = wraith.skry;
+
+/// As `example_skry` has them.
+const Stats = extern struct { might: f32 = 0, wit: f32 = 0 };
+const Grid = extern struct { m: [4]f32 = @splat(0) };
+const Deep = extern struct { n: i32 = 0, on: bool = false };
+const Hero = extern struct {
+    name: skry.String = .empty,
+    stats: Stats = .{},
+    copy: Stats = .{},
+    far: Grid = .{},
+    deep: Deep = .{},
+    level: i32 = 0,
+    maybe: skry.Opt(Stats) = .none,
+    list: skry.ConstSlice(Stats) = .empty,
+};
+
+const example_skry =
+    \\namespace Example;
+    \\use Wraith;
+    \\struct Stats { might: f32, wit: f32 }
+    \\struct Grid { m: [4]f32 }
+    \\[SameAs(Stats)] struct Pair { x: f32, y: f32 }
+    \\struct Deep { n: i32, on: bool }
+    \\struct Hero { name: string, [Range(0, 10), Unit("pts")] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats }
+;
+
+const Test = struct {
+    h: Harness,
+    tmp: testing.TmpDir,
+    api: Api,
+    plugins: [2]struct { skry: PluginSkry, checked: *PluginSkry.Checked, drawers: PluginDrawers, unloaded: bool = false },
+    panel: *kit.Panel,
+    hero: Hero = .{},
+    changes: u32 = 0,
+
+    fn init(t: *Test) !void {
+        const a = testing.allocator;
+        t.tmp = testing.tmpDir(.{});
+        t.hero = .{};
+        t.changes = 0;
+        const path = try t.tmp.dir.realPathFileAlloc(io, ".", a);
+        defer a.free(path);
+        try t.tmp.dir.writeFile(io, .{ .sub_path = "skry.json", .data = "{ \"name\": \"Example\", \"libraries\": { \"Wraith\": {} } }" });
+        try t.tmp.dir.writeFile(io, .{ .sub_path = "example.skry", .data = example_skry });
+        try t.h.init(true);
+        t.api = try .init(a);
+        for (&t.plugins, &t.h.plugins) |*p, *in| {
+            p.* = .{ .skry = .{ .id = in.things.id, .targets = null }, .checked = undefined, .drawers = .{ .things = &in.things } };
+            var problem: []const u8 = "";
+            defer a.free(problem);
+            errdefer std.debug.print("{s}\n", .{problem});
+            const sources = try p.skry.read(io, &.{.{ .id = "", .path = path }}, null, a, &problem);
+            defer sources.unref();
+            p.checked = try sources.check(null);
+            for (p.checked.problems) |x| std.debug.print("{s}\n", .{x.message});
+            p.drawers.checked = p.checked.seen();
+        }
+        t.panel = try .create(.{ .a = a, .build = .init(t, build), .wake = .{ .ctx = t, .func = woken } });
+    }
+
+    fn deinit(t: *Test) void {
+        t.panel.destroy();
+        t.unload(1);
+        t.unload(0);
+        t.h.deinit();
+        t.api.deinit();
+        t.tmp.cleanup();
+    }
+
+    fn unload(t: *Test, i: usize) void {
+        const p = &t.plugins[i];
+        if (p.unloaded) return;
+        p.unloaded = true;
+        t.h.plugins[i].unload();
+        p.drawers.deinit();
+        p.checked.unref();
+        p.skry.deinit();
+    }
+
+    /// The drawers for the type `name`, which is `T` in code.
+    fn drawers(t: *Test, comptime T: type, plugin: usize, name: []const u8) W.Drawers(T) {
+        const p = &t.plugins[plugin];
+        const u = p.checked.seen().?.unit;
+        return skry.cast(W.Drawers(T), p.drawers.drawersOf(.{ .name = .from(name), .hash = u.decl(u.find(name).?).hash }));
+    }
+
+    fn woken(_: *anyopaque) void {}
+
+    /// The first plugin's.
+    fn build(t: *Test, ui: Ui.View) void {
+        t.drawers(Hero, 0, "Example.Hero").show(ui, t.hero, .init(t, set));
+    }
+
+    fn set(t: *Test, to: Hero) void {
+        t.hero = to;
+        // Its contents are only borrowed
+        t.hero.name = .empty;
+        t.hero.list = .empty;
+        t.changes += 1;
+    }
+
+    fn again(t: *Test) void {
+        t.panel.changed();
+        t.panel.run();
+    }
+
+    /// The rows of the live part.
+    fn rows(t: *Test) ?*Node {
+        return t.panel.tree.?.root.first.?.what.live.part.?.root.first;
+    }
+
+    /// The row or section called `label`.
+    fn at(t: *Test, label: []const u8) !*Node {
+        return under(t.rows(), label) orelse error.NotThere;
+    }
+
+    fn under(first: ?*Node, label: []const u8) ?*Node {
+        var n = first;
+        while (n) |x| : (n = x.next) switch (x.what) {
+            .section, .named => |l| if (std.mem.eql(u8, l, label)) return x,
+            else => {},
+        };
+        return null;
+    }
+
+    fn do(t: *Test, n: *const Node, what: kit.Panel.Said.What) void {
+        t.panel.lock.lock();
+        _ = t.panel.say(n.id, what, false);
+        t.panel.lock.unlock();
+        t.panel.run();
+    }
+};
+
+const Node = kit.Panel.Node;
+
+/// Two numbers side by side, or a grid with several rows.
+const Pairs = struct {
+    says: []const u8,
+    dropped: bool = false,
+    unit: [8]u8 = undefined,
+    unit_len: usize = 0,
+
+    const One = struct {
+        of: W.Shown(Stats),
+
+        fn might(x: *One, to: f64) void {
+            var now = x.of.get();
+            now.might = @floatCast(to);
+            x.of.set(now);
+        }
+
+        fn drop(x: *One) void {
+            testing.allocator.destroy(x);
+        }
+    };
+
+    pub fn draw(p: *Pairs, ui: Ui.View, value: W.Shown(Stats)) void {
+        const range = value.range();
+        p.unit_len = range.unit.len;
+        @memcpy(p.unit[0..p.unit_len], range.unit.slice());
+        const one = testing.allocator.create(One) catch return;
+        one.* = .{ .of = value };
+        ui.with(.{ .grow = 1 }).number(.from(p.says), value.get().might, range, .owned(one, One.might, One.drop));
+    }
+
+    pub fn summary(_: *Pairs, _: Stats) skry.String {
+        return .from(null);
+    }
+
+    pub fn drop(p: *Pairs) void {
+        p.dropped = true;
+    }
+};
+
+const Grids = struct {
+    pub fn draw(_: *Grids, ui: Ui.View, value: W.Shown(Grid)) void {
+        ui.text(if (value.canSet()) .from("can be set") else .from("can't be"));
+    }
+
+    pub fn summary(_: *Grids, value: Grid) skry.String {
+        return .from(if (value.m[0] == 1) "One" else "");
+    }
+
+    pub fn drop(_: *Grids) void {}
+};
+
+test "a value's fields are each changed in a row of their own, and it's put back together" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    t.hero = .{ .name = .from("Ann"), .level = 3, .deep = .{ .n = 4 }, .list = .from(&[_]Stats{ .{ .might = 1 }, .{ .might = 2 } }) };
+    t.panel.run();
+    try testing.expectEqualStrings("Ann", (try t.at("Name")).first.?.what.field.text);
+    const level = (try t.at("Level")).first.?;
+    try testing.expectEqual(3, level.what.slider.value);
+    const deep = try t.at("Deep");
+    try testing.expect(deep.folded and deep.size == .small);
+    try testing.expectEqualStrings("4, No", deep.corner.?.first.?.what.text);
+    t.do(Test.under(deep.first, "On").?.first.?, .{ .on = true });
+    try testing.expect(t.hero.deep.on and t.hero.deep.n == 4 and t.hero.level == 3);
+    // An empty one gets a value, then is emptied again
+    const maybe = try t.at("Maybe");
+    try testing.expectEqualStrings("Nobody", maybe.first.?.what.text);
+    t.do(maybe.last.?, .clicked);
+    try testing.expect(t.hero.maybe.get() != null);
+    t.do((try t.at("Maybe")).corner.?.last.?, .clicked);
+    try testing.expect(t.hero.maybe.get() == null);
+    try testing.expectEqual(3, t.changes);
+    t.hero.list = .from(&[_]Stats{ .{ .might = 1 }, .{ .might = 2 } });
+    t.again();
+    try testing.expectEqualStrings("2, 0", Test.under((try t.at("List")).first, "1").?.corner.?.first.?.what.text);
+}
+
+test "another plugin's drawer is used for its type and those that are the same, till it unloads" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    t.panel.run();
+    try testing.expectEqualStrings("0, 0", (try t.at("Stats")).corner.?.first.?.what.text);
+    var older: Pairs = .{ .says = "A" };
+    var newer: Pairs = .{ .says = "B" };
+    var grids: Grids = .{};
+    const stats = t.drawers(Stats, 1, "Example.Stats");
+    _ = stats.add(.from(&older));
+    const added = stats.add(.from(&newer));
+    _ = t.drawers(Grid, 1, "Example.Grid").add(.from(&grids));
+    t.again();
+    const drawn = (try t.at("Stats")).first.?;
+    try testing.expectEqualStrings("B", drawn.what.number.label);
+    added.drop();
+    try testing.expect(newer.dropped);
+    // Its handlers work until it's drawn again, as the plugin is still loaded
+    t.do(drawn, .{ .number = 5 });
+    try testing.expectEqual(5, t.hero.stats.might);
+    const other = (try t.at("Stats")).first.?;
+    try testing.expectEqualStrings("A", other.what.number.label);
+    try testing.expectEqual(10, other.what.number.range.max);
+    t.do(other, .{ .number = 7 });
+    try testing.expectEqual(7, t.hero.stats.might);
+    try testing.expectEqualStrings("A", (try t.at("Copy")).first.?.what.number.label);
+    const far = try t.at("Far");
+    try testing.expectEqualStrings("0, 0, 0, 0", far.corner.?.first.?.what.text);
+    try testing.expectEqualStrings("can be set", far.first.?.next.?.what.text);
+    try testing.expect(Test.under(far.first, "Fields") != null);
+
+    const last = (try t.at("Stats")).first.?;
+    t.unload(1);
+    try testing.expect(older.dropped);
+    t.do(last, .{ .number = 9 });
+    try testing.expectEqual(7, t.hero.stats.might);
+    t.again();
+    try testing.expectEqualStrings("7, 0", (try t.at("Stats")).corner.?.first.?.what.text);
+}

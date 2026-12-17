@@ -1,0 +1,8 @@
+{
+  "name": "Wraith.Shell",
+  "version": "0.0.0",
+  "libraries": {
+    "Wraith": {},
+    "Wraith.Ui": {}
+  }
+}

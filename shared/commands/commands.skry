@@ -1,0 +1,192 @@
+/// What the CLI and the launcher ask of the daemon, on its pipe.
+namespace Wraith.Commands;
+
+/// `AntiCheat`: the game has anti-cheat, so it needs confirming. `Failed` is anything else.
+error BootError { NotFound, NotOurs, Denied, TimedOut, ArchMismatch, AntiCheat, Failed }
+
+/// A game Wraith got into.
+struct Injected {
+    pid: u32,
+    arch: Wraith.Arch,
+
+    /// It was in already, so it reloaded.
+    reloaded: bool,
+}
+
+/// A running process that might be a game.
+struct Process {
+    pid: u32,
+    name: string,
+
+    /// Null if we're not let see it.
+    path: ?string,
+
+    arch: ?Wraith.Arch,
+
+    /// Its window's title, which can be empty. Null if it has no window.
+    title: ?string,
+
+    /// What points to a game, or away from one, like `Steam`, `D3D11` or `Browser`.
+    clues: []string,
+
+    anticheat: []Wraith.Detected,
+    engine: ?Wraith.Detected,
+
+    /// The clues add up to a game.
+    likely: bool,
+}
+
+/// A running installed game without Wraith.
+struct Attachable {
+    /// The game's.
+    id: string,
+
+    pid: u32,
+    exe: string,
+}
+
+/// A folder of plugins in development, and its contents.
+struct DevFolder {
+    folder: string,
+
+    /// The ids of its plugins.
+    plugins: []string,
+
+    /// Why some can't load.
+    problems: []string,
+}
+
+/// Our DLL beside a game, named like one of Windows', so the game loads Wraith however it's started.
+struct Proxy {
+    dll: Link.ProxyDll,
+    arch: Wraith.Arch,
+}
+
+/// A tall picture for a tile, or a wide one for a banner.
+enum Shape { tall, wide }
+
+/// A game's picture.
+struct Picture {
+    /// Like `image/jpeg`.
+    type: string,
+
+    data: []u8,
+}
+
+/// The `wraith` command on the player's PATH.
+struct Cli {
+    /// The daemon's folder, to put on PATH.
+    dir: string,
+
+    onPath: bool,
+}
+
+/// The launcher in the tray as the player signs in to Windows.
+struct Startup {
+    /// What Windows runs.
+    command: string,
+
+    on: bool,
+}
+
+/// The daemon, served on its pipe.
+trait Daemon {
+    /// Tells launchers to quit, detaches from every game, then exits. Games keep running.
+    async fn stop() void;
+
+    /// Answers as the daemon stops, so a launcher quits with it.
+    async fn stopping() void;
+
+    /// Every game running Wraith.
+    async fn sessions() []Link.Session;
+
+    /// Every running installed game without Wraith, as `attach` would see it.
+    async fn attachable() []Attachable;
+
+    /// Running processes Wraith could attach to, likely games first. Skips Windows' own and ones without a window, unless `all`.
+    async fn processes(all: bool) []Process;
+
+    /// Attaches to a process by pid or exe name, or reloads if already attached. `console` opens a console with the log.
+    async fn inject(target: string, console: bool) BootError!Injected;
+
+    /// Attaches to a running installed game, or reloads. Uses `exe` if running, or else the known or biggest exe.
+    async fn attach(id: string, exe: ?string, console: bool, ignoreAntiCheat: bool) BootError!Injected;
+
+    /// Starts an exe by full path with Wraith attached before its code runs. Follows it if its store restarts it.
+    async fn launch(exe: string, args: []string, console: bool) BootError!Injected;
+
+    /// Waits for a game to start, then attaches. Takes an exe name, exe path or folder. Follows it if its store restarts it.
+    async fn watch(target: string, console: bool) BootError!Injected;
+
+    /// Wraith out of a game.
+    async fn unload(pid: u32) BootError!void;
+
+    /// Detaches and attaches the newest build.
+    async fn reload(pid: u32) BootError!void;
+
+    /// A running game's plugins.
+    async fn plugins(pid: u32) BootError![]Wraith.PluginInfo;
+
+    /// A plugin off or on in a running game, at once and for next time.
+    async fn setPlugin(pid: u32, id: string, on: bool) BootError!void;
+
+    /// Of the log in a running game, or the daemon's own with no `pid`, as `Wraith.Log.since`.
+    async fn readLog(pid: ?u32, from: u64) BootError!Wraith.LogPage;
+
+    /// What Wraith and its plugins use in a running game.
+    async fn usage(pid: u32) BootError!Wraith.UsageFigures;
+
+    /// Its timings back to nothing.
+    async fn resetTimings(pid: u32) BootError!void;
+
+    /// A minidump of any process as it runs, into the file at `path`, a whole path.
+    async fn dump(pid: u32, path: string) BootError!void;
+
+    /// Every installed game, from stores and added ones, by name.
+    async fn games() []Wraith.Install;
+
+    /// A game added by its exe's full path, or the one listed already.
+    async fn addGame(exe: string) BootError!Wraith.Install;
+
+    /// A game added by hand taken off the list. `NotFound` if it wasn't added by hand.
+    async fn removeGame(id: string) BootError!void;
+
+    /// The exes in a game's folder that might be it, the one it starts first.
+    async fn exes(id: string) BootError![]Wraith.Exe;
+
+    /// Starts an installed game with Wraith attached, directly or through its store. A proxy loads Wraith instead if there's one. `exe` overrides the store's exe.
+    async fn play(id: string, exe: ?string, console: bool, ignoreAntiCheat: bool) BootError!Injected;
+
+    /// Our proxy beside a game's exe, given its full path. Null if there isn't one.
+    async fn proxy(exe: string) BootError!?Proxy;
+
+    /// Adds a proxy, replacing ours. Uses `dll`, or the first free one. `NotOurs` if another mod has it, `Denied` if the folder can't be written.
+    async fn addProxy(exe: string, dll: ?Link.ProxyDll, ignoreAntiCheat: bool) BootError!Proxy;
+
+    /// `NotFound` if it isn't ours or doesn't exist.
+    async fn removeProxy(exe: string) BootError!void;
+
+    /// From Steam's library cache. Null if there isn't one.
+    async fn picture(id: string, shape: Shape) BootError!?Picture;
+
+    async fn cli() Cli;
+
+    /// Its folder put on the player's PATH, or taken off. New terminals see the change.
+    async fn setCli(on: bool) BootError!Cli;
+
+    async fn startup() Startup;
+
+    /// The launcher put in the player's Run key, or taken out.
+    async fn setStartup(on: bool) BootError!Startup;
+
+    /// The player's, for all of Wraith.
+    async fn theme() Wraith.Theme;
+
+    /// Every game running Wraith is told.
+    async fn setTheme(theme: Wraith.Theme) BootError!void;
+
+    /// Dev folders. Each call gives the list after its change.
+    async fn devList() []DevFolder;
+    async fn devAdd(folder: string) BootError![]DevFolder;
+    async fn devRemove(folder: string) BootError![]DevFolder;
+}

@@ -1,0 +1,8 @@
+{
+  "name": "JSON",
+  "extensions": ["json"],
+  "comments": [{ "begin": "//" }, { "begin": "/*", "end": "*/" }],
+  "strings": [{ "begin": "\"", "end": "\"", "escapes": ["\\"] }],
+  "words": { "constant": "true false null" },
+  "named": ":"
+}

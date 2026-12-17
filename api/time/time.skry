@@ -1,0 +1,137 @@
+namespace Wraith;
+
+/// A day and a time on it.
+struct Date {
+    year: u16,
+
+    /// From 1, as is the day.
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+    millisecond: u16,
+}
+
+/// Real time and game time, in seconds. Any thread.
+trait Time {
+    /// Seconds since Windows started. Not affected by game speed.
+    fn real() f64;
+
+    /// Seconds since midnight, local time.
+    fn ofDay() f64;
+
+    /// The local date and time.
+    fn date() Date;
+
+    /// How long the entity's world has run, in game time. Stops while it's paused.
+    fn simulation(entity: EntityId) f64;
+
+    /// How fast `entity` runs, where 1 is normal. Includes its parents, and is 0 if any is paused.
+    fn speed(entity: EntityId) f32;
+
+    /// The game's frames.
+    fn frames() Frames;
+
+    /// The game, then every tool with its own frames.
+    fn loops() []const FrameLoop;
+
+    /// The functions the game reads the time from.
+    fn clocks() []const ClockInfo;
+}
+
+/// Frame times over the recent window and since the last reset, in milliseconds unless noted.
+struct FrameStats {
+    /// Seconds the window covers: less than `windowLimit` early on or after a reset.
+    window: f32,
+    windowLimit: f32,
+    frames: u32,
+
+    /// From the average frame time.
+    fps: f32,
+    average: f32,
+    shortest: f32,
+    longest: f32,
+    p50: f32,
+    p95: f32,
+    p99: f32,
+
+    /// The fps at the 99th and 99.9th percentile frame times.
+    low1: f32,
+    low01: f32,
+
+    /// Frames over `hitchFactor` times the median.
+    hitches: u32,
+    hitchFactor: f32,
+
+    /// Since the game started or the stats were reset.
+    totalFrames: u64,
+    totalAverage: f32,
+    totalShortest: f32,
+    totalLongest: f32,
+}
+
+/// The game's frames, each a round of `Render`, or a tool's while it's visible. Any thread.
+trait Frames {
+    /// How many frames since Wraith started. Only goes up.
+    fn count() u64;
+
+    /// Updated a few times a second, so it's cheap to call every frame.
+    fn stats() FrameStats;
+
+    /// Each frame's time in milliseconds, for the same period as `stats`, oldest first.
+    fn times() []const f32;
+
+    /// Resets the totals and the period.
+    fn reset() void;
+
+    /// Sets the `stats` window (0.5 to 60 seconds) and the hitch limit (1.2 to 10 times the median). Shared by everyone.
+    fn tune(window: f32, hitchFactor: f32) void;
+}
+
+/// Something with its own frames and frame rate.
+struct FrameLoop {
+    /// The `TimingUsage.id` of its frames.
+    timing: u32,
+
+    /// The tool's plugin, or empty for the game.
+    owner: string,
+
+    /// The tool's title when it opened, or empty for the game.
+    title: string,
+
+    /// Still valid after the tool is gone.
+    frames: Frames,
+
+    /// Whether it showed a frame in the last second.
+    isDrawing: bool,
+
+    /// How many messages its windows have taken. They only go up.
+    messages: u64,
+}
+
+/// A way the game reads the time, or waits by it.
+enum Clock {
+    /// `QueryPerformanceCounter`.
+    counter,
+
+    /// `GetTickCount` and `GetTickCount64`.
+    ticks,
+
+    /// `timeGetTime`.
+    multimedia,
+
+    /// `Sleep` and `SleepEx`.
+    sleep,
+}
+
+/// How much the game uses a clock. Includes plugins, but not Wraith.
+struct ClockInfo {
+    clock: Clock,
+
+    /// Whether Wraith sees every read. False if its DLL isn't loaded or couldn't be hooked.
+    isHooked: bool,
+
+    /// Calls since it was hooked. They only go up.
+    reads: u64,
+}

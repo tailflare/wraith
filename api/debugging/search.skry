@@ -1,0 +1,109 @@
+namespace Wraith;
+
+/// The explanation has the details.
+error SearchError {
+    /// Not a value of the search's type, or out of its range.
+    InvalidValue,
+
+    /// A comparison the kind can't have, or that needs a pass before it.
+    Unsuited,
+
+    /// A pass is running.
+    Busy,
+    Failed,
+}
+
+/// What a pass looks for: a typed value, or a change since the last pass.
+enum SearchCompare {
+    /// Floats match to the decimals typed, so `1.5` finds what shows as 1.5.
+    equal,
+    notEqual,
+    bigger,
+    smaller,
+
+    /// From one to the other, both included.
+    between,
+
+    /// Any value, for when it isn't known yet. Only for the first pass.
+    unknown,
+    changed,
+    unchanged,
+    increased,
+    decreased,
+    increasedBy,
+    decreasedBy,
+}
+
+struct SearchOptions {
+    kind: ValueKind,
+
+    /// Only values at a multiple of their size.
+    aligned: bool = true,
+
+    /// Only memory that can be written.
+    writable: bool = true,
+
+    /// Files and memory shared with other programs too.
+    mapped: bool = false,
+
+    /// For text.
+    ignoreCase: bool = false,
+
+    /// Pauses the game while a pass reads, so values don't change.
+    pause: bool = false,
+}
+
+struct SearchState {
+    running: bool,
+
+    /// Progress of the running pass, from 0 to 1.
+    progress: f32,
+
+    /// Found by the last pass.
+    count: u64,
+
+    /// Passes done.
+    passes: u32,
+
+    /// How long the last pass took, in nanoseconds. 0 after an undo.
+    took: u64,
+
+    /// Bytes per value, after the first pass.
+    size: u32,
+
+    /// `undo` would.
+    undoes: bool,
+}
+
+/// A value found.
+struct SearchHit {
+    address: usize,
+
+    /// What the last pass read there, its first 8 bytes.
+    value: u64,
+}
+
+/// A search of the game's memory, narrowed pass by pass. Big results go in a temporary file. Drop it to stop.
+trait Search: Skry.Owned {
+    /// Starts a new search and returns the count. `to` is only for `between`.
+    async fn first(compare: SearchCompare, value: string, to: string) SearchError!u64;
+
+    /// Keeps the results that match now. Returns how many.
+    async fn next(compare: SearchCompare, value: string, to: string) SearchError!u64;
+
+    /// Goes back to the results before the last pass. Only works once. False if it can't.
+    fn undo() bool;
+
+    fn state() SearchState;
+
+    /// Up to `count` results, starting at `from`, by address. Empty during a pass.
+    fn hits(from: u64, count: u32) []const SearchHit;
+}
+
+/// Searches memory for values, like the player's health.
+trait Searches {
+    fn open(options: SearchOptions) SearchError!Search;
+
+    /// `bytes` as a value of `kind` is typed.
+    fn show(kind: ValueKind, bytes: []const u8) string;
+}

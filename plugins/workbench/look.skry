@@ -1,0 +1,15 @@
+namespace Wraith.Workbench;
+
+[Saved] struct Look {
+    /// Opens the workbench, or brings it to the front. In the workbench it's an ordinary key.
+    [Label("Open the workbench"), Key("End")]
+    open: []const Ui.Chord,
+
+    /// The workbench's colours.
+    [Nothing("Same as Wraith")]
+    theme: ?Theme,
+
+    /// The game or desktop shows through it.
+    [Label("Window opacity"), Range(0.3, 1), Step(0.05)]
+    opacity: f32 = 0.9,
+}
