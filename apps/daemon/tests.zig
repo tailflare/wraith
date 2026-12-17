@@ -563,7 +563,7 @@ test "a game that crashes is reported, and ended once the player closes the help
 
 test "a reload goes on from where it was: a game told it's fullscreen still is" {
     var r: Running = undefined;
-    const games = [_]?[]const u8{ gameAt("x64"), gameAt("x86") };
+    const games = [_]?[]const u8{ gameAt("dxgi_x64"), gameAt("dxgi_x86") };
     const bin = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, std.fs.path.dirname((games[0] orelse games[1]).?).?, testing.allocator);
     defer testing.allocator.free(bin);
     try r.start("reload", .{ .bin = bin });

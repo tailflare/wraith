@@ -17,6 +17,9 @@ pub const std_options: std.Options = .{ .enable_segfault_handler = false };
 
 extern "version" fn GetFileVersionInfoSizeW(path: [*:0]const u16, handle: ?*u32) callconv(.winapi) u32;
 
+/// Imported by `game_dxgi`, as many games do, so Wraith hooks it before our own code runs.
+extern "dxgi" fn CreateDXGIFactory1(iid: *const anyopaque, out: *?*anyopaque) callconv(.winapi) i32;
+
 /// Something to look at in tools, as `game_x64.exe!car`. Drives while drawing.
 export var car: Car = .{};
 
@@ -44,6 +47,7 @@ const Car = extern struct {
 pub fn main(init: std.process.Init) !void {
     var args = try init.minimal.args.iterateAllocator(init.arena.allocator());
     _ = args.skip();
+    if (@import("options").imports_dxgi) std.mem.doNotOptimizeAway(&CreateDXGIFactory1);
     if (GetFileVersionInfoSizeW(std.unicode.utf8ToUtf16LeStringLiteral("kernel32.dll"), null) == 0) return error.NotForwarded;
     const flag = args.next() orelse "";
     if (std.mem.eql(u8, flag, "--exits")) return os.thread.sleepMs(try std.fmt.parseInt(u32, args.next() orelse "0", 10));

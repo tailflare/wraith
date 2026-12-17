@@ -127,7 +127,7 @@ fn addApp(l: Layers, tests: Tests, name: []const u8, path: []const u8, descripti
 const Boot = struct {
     files: *std.Build.Step.WriteFile,
 
-    /// `game_<arch>` and `fake_<arch>`, the paths of each game and of the fake plugin in Zig.
+    /// `game_<arch>`, `game_dxgi_<arch>` and `fake_<arch>`, the paths of each game and of the fake plugin in Zig.
     options: *std.Build.Step.Options,
 };
 
@@ -139,14 +139,14 @@ fn installInGame(l: Layers, tests: Tests, boot: Boot) void {
     common.addResources(b, runtime, "Wraith runtime", null);
     common.ship(b, runtime, "bin");
     _ = boot.files.addCopyFile(runtime.getEmittedBin(), b.fmt("wraith_{s}.dll", .{arch}));
-    const game = b.addExecutable(.{ .name = b.fmt("game_{s}", .{arch}), .root_module = l.t.module("tests/fakes/game.zig", .{ .lib_os = l.lib.os, .lib_window = l.lib.window, .lib_devices = l.lib.devices }) });
-    // So its car can be found by name
-    game.rdynamic = true;
+    const game = fakeGame(l, "game", false);
+    const game_dxgi = fakeGame(l, "game_dxgi", true);
     const fakes = if (b.package.top_level_steps.get("fake-game")) |s| &s.step else b.step("fake-game", "Build a fake game into zig-out/fakes. Run game_x64.exe --shows to see it");
     fakes.dependOn(&b.addInstallArtifact(game, .{ .dest_dir = .{ .override = .{ .custom = "fakes" } } }).step);
     const mono = fakeRuntime(l.t, "mono", "mono-2.0-bdwgc");
     fakes.dependOn(&b.addInstallArtifact(mono, .{ .dest_dir = .{ .override = .{ .custom = b.fmt("fakes/mono_{s}", .{arch}) } } }).step);
     boot.options.addOptionPath(b.fmt("game_{s}", .{arch}), boot.files.addCopyFile(game.getEmittedBin(), b.fmt("game_{s}.exe", .{arch})));
+    boot.options.addOptionPath(b.fmt("game_dxgi_{s}", .{arch}), boot.files.addCopyFile(game_dxgi.getEmittedBin(), b.fmt("game_dxgi_{s}.exe", .{arch})));
 
     // Each `.def` in `apps/proxy/x64` is a proxy, and `x86` has the same
     for (common.filesIn(b, "apps/proxy/x64", ".def")) |def| {
@@ -213,6 +213,17 @@ fn installInGame(l: Layers, tests: Tests, boot: Boot) void {
     const hook_tests = l.code().hook;
     hook_tests.addCSourceFile(.{ .file = b.path("host/hook/unwind_tests.c") });
     tests.add(&.{ code.@"asm", code.mem, code.debug, hook_tests, l.gfx(code.hook), l.input(code.hook), runtime_tests, l.script(), l.fibers(), l.helper(), l.proxy("version") });
+}
+
+/// `tests/fakes/game.zig` as `name`_<arch>.exe.
+fn fakeGame(l: Layers, name: []const u8, imports_dxgi: bool) *std.Build.Step.Compile {
+    const b = l.t.b;
+    const options = b.addOptions();
+    options.addOption(bool, "imports_dxgi", imports_dxgi);
+    const game = b.addExecutable(.{ .name = b.fmt("{s}_{s}", .{ name, l.t.arch() }), .root_module = l.t.module("tests/fakes/game.zig", .{ .options = options.createModule(), .lib_os = l.lib.os, .lib_window = l.lib.window, .lib_devices = l.lib.devices }) });
+    // So its car can be found by name
+    game.rdynamic = true;
+    return game;
 }
 
 /// A fake C# runtime with a small game in it, `tests/fakes/<id>.zig`, as `name`.dll.

@@ -461,6 +461,12 @@ const Task = struct {
         m.add(m.ctx, os.time.nanos() -| task.ran_at);
     }
 
+    /// Counts its last run. Call before saying it's done, as whoever's waiting may then free what the meter adds to.
+    fn countLast(task: *Task) void {
+        task.count();
+        task.meter = null;
+    }
+
     fn checkCancel(task: *Task) Io.Cancelable!void {
         if (task.protection == .blocked) return;
         if (task.cancel.cmpxchgStrong(.requested, .acknowledged, .acq_rel, .acquire) == null) return error.Canceled;
@@ -597,7 +603,7 @@ fn step(f: *Fibers, task: *Task) void {
     const outer = timing.here();
     while (true) {
         timing.set(task.within orelse outer);
-        const start = os.time.nanos();
+        task.ran_at = os.time.nanos();
         task.fiber.resumeHere();
         const after = task.after;
         task.after = null;
@@ -606,7 +612,7 @@ fn step(f: *Fibers, task: *Task) void {
         // Its run's in what the thread was in
         timing.set(outer);
         // Read after, so a run that sets it counts
-        if (task.meter) |m| m.add(m.ctx, os.time.nanos() -| start);
+        if (task.meter) |m| m.add(m.ctx, os.time.nanos() -| task.ran_at);
         if (task.fiber.finished) {
             task.thread.store(0, .monotonic);
             f.release(task);
@@ -1140,6 +1146,7 @@ const Future = struct {
         const fut: *Future = @fieldParentPtr("work", work);
         const f = task.fibers;
         fut.start(fut.memory() + fut.context_offset, fut.memory() + fut.result_offset);
+        task.countLast();
         fut.lock.lock();
         fut.task = null;
         fut.acked = task.cancel.load(.acquire) == .acknowledged;
@@ -1332,6 +1339,7 @@ const Member = struct {
 
     /// The group may go once it has.
     fn leave(m: *Member) void {
+        m.task.countLast();
         const g = m.group;
         const f = m.task.fibers;
         g.lock.lock();

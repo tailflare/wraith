@@ -579,8 +579,10 @@ test "runHere runs a task on this thread, which waits through its parks" {
 const Metered = struct {
     runs: Atomic(u32) = .init(0),
 
+    /// Slow, so one that's told of after its task is done is missed.
     fn add(ctx: *anyopaque, _: u64) void {
         const m: *Metered = @ptrCast(@alignCast(ctx));
+        os.thread.sleepMs(5);
         _ = m.runs.fetchAdd(1, .monotonic);
     }
 
