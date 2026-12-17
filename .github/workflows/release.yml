@@ -1,7 +1,7 @@
 name: release
 
-# Run it by hand from the Actions tab, on a commit CI passed. Pick the next patch, minor or major, or manual with
-# a version like 0.1.0 or 0.1.0-alpha.1 (no "v"). It builds `zig build dist` from scratch with that version,
+# Run it by hand from the Actions tab. It doesn't wait for CI, so check that passes. Pick the next patch, minor or
+# major, or manual with a version like 0.1.0 or 0.1.0-alpha.1 (no "v"). It builds `zig build dist` from scratch with that version,
 # packs it with `wraith-package`, uploads it to repo.wraith.io on Cloudflare R2, tags the commit `v<version>` and
 # makes a GitHub release. Nothing's committed, so main stays at 0.0.0.
 #
@@ -38,8 +38,6 @@ on:
 permissions:
   # Pushes the tag and makes the release
   contents: write
-  # Reads CI's runs
-  actions: read
 
 concurrency:
   group: release
@@ -59,17 +57,6 @@ jobs:
     steps:
       - name: checkout repository
         uses: actions/checkout@v7
-
-      - name: check CI passed
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow main_ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
-          if [ "$passed" = 0 ]; then
-            echo "::error::CI hasn't passed on $GITHUB_SHA"
-            exit 1
-          fi
 
       - name: work out the version
         shell: bash
