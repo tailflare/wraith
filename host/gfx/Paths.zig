@@ -214,8 +214,9 @@ fn add(p: *Paths, comptime kind: Kind, base: usize, early: bool) void {
 
     const listener: gfx.Listener = .of(Relay, p.relays.getPtr(kind));
     const made = if (p.options.from) |from| Path.createFrom(p.gpa, listener, from) else if (early_able and early) Path.createEarly(p.gpa, listener) else Path.create(p.gpa, listener);
-    const path = made catch |err| switch (err) {
+    const path = made catch |err| switch (@as(anyerror, err)) {
         error.NotInUse => return log.info("{t}: not used by the game", .{kind}),
+        error.NoVulkan, error.NoVulkanDevice => return log.info("{t}: there's no driver for it", .{kind}),
         else => return log.warn("{t}: can't hook it: {t}", .{ kind, err }),
     };
 

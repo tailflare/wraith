@@ -101,8 +101,8 @@ pub const Process = struct {
         defer gpa.free(ordinals);
         try p.read(base + std.mem.readInt(u32, ed[36..40], .little), std.mem.sliceAsBytes(ordinals));
 
-        // As much of each as tells
-        const start = try gpa.alloc(u8, name.len + 1);
+        // As much of each as tells, with room for `_` and `@`
+        const start = try gpa.alloc(u8, name.len + 2);
         defer gpa.free(start);
         const index = for (names, 0..) |at, i| {
             if (nameMatches(try p.readStart(base + at, start), name)) break i;
@@ -327,10 +327,11 @@ fn nameEquals(wide: []const u16, name: []const u8) bool {
     return true;
 }
 
-/// Allows x86 stdcall names like `name@8`.
+/// Allows x86 stdcall names like `name@8`, or MSVC's `_name@8`.
 fn nameMatches(got: []const u8, name: []const u8) bool {
     if (std.mem.eql(u8, got, name)) return true;
-    return got.len > name.len and got[name.len] == '@' and std.mem.eql(u8, got[0..name.len], name);
+    const at = std.mem.lastIndexOfScalar(u8, got, '@') orelse got.len;
+    return at < got.len and std.mem.eql(u8, std.mem.trimStart(u8, got[0..at], "_"), name);
 }
 
 fn lastError() Error {
@@ -364,5 +365,6 @@ test "a process that isn't there" {
 
 test "stdcall names" {
     try testing.expect(nameMatches("wraith_init@4", "wraith_init"));
+    try testing.expect(nameMatches("_wraith_init@4", "wraith_init"));
     try testing.expect(!nameMatches("wraith_initx", "wraith_init"));
 }

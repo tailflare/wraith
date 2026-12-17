@@ -35,12 +35,13 @@ jobs:
         run: zig fmt --check .
 
   test:
-    name: test | ${{ matrix.arch }}-windows-${{ matrix.optimize }}
+    name: test | ${{ matrix.arch }}-windows-${{ matrix.abi }}-${{ matrix.optimize }}
     needs: lint
     strategy:
       fail-fast: false
       matrix:
         arch: [x86_64, x86]
+        abi: [gnu, msvc]
         optimize: [debug, fast]
 
     runs-on: windows-latest
@@ -53,8 +54,8 @@ jobs:
         uses: mlugg/setup-zig@v2
         with:
           mirror: https://zig.pkg.tailflare.com
-          cache-key: ${{ matrix.arch }}-${{ matrix.optimize }}-${{ hashFiles('build.zig.zon') }}
-          cache-size-limit: 2048
+          cache-key: ${{ matrix.arch }}-${{ matrix.abi }}-${{ matrix.optimize }}-${{ hashFiles('build.zig.zon') }}
+          cache-size-limit: 4096
 
       # For the Rust plugin tests
       - name: install rust
@@ -79,7 +80,7 @@ jobs:
         run: for i in 1 2 3 4 5; do zig build --fetch && exit 0; sleep 15; done; exit 1
 
       - name: run tests
-        run: zig build test -Doptimize=${{ matrix.optimize }} -Dtarget=${{ matrix.arch }}-windows-gnu --test-timeout 10m --summary all
+        run: zig build test -Doptimize=${{ matrix.optimize }} -Dtarget=${{ matrix.arch }}-windows-${{ matrix.abi }} --test-timeout 10m --summary all
 
   dist:
     name: release build

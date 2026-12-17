@@ -31,9 +31,6 @@ pub const Lib = struct {
     /// Windows of our own, tray icons, the folder picker, one instance at a time.
     window: *Module,
 
-    /// WebView2 in our own windows.
-    webview: *Module,
-
     /// Dear ImGui.
     imgui: *Module,
 
@@ -78,7 +75,6 @@ pub const Lib = struct {
         const files = t.module("lib/files/root.zig", .{});
         const math = t.module("lib/math/root.zig", .{});
         const window = t.module("lib/window/root.zig", .{ .lib_os = os, .lib_math = math });
-        const webview2 = t.moduleAt(v.webview2, .{ .skry = types, .win32 = win32 });
         // A namespace for each target's, as a package is built one way in each
         const texzel = t.b.createNamespace().dependency("texzel", .{ .target = t.target, .optimize = t.optimize }).module("texzel");
         const imgui = t.module("lib/imgui/root.zig", .{ .imgui_c = native.imgui(t) });
@@ -99,7 +95,6 @@ pub const Lib = struct {
             .files = files,
             .handover = t.module("lib/handover/root.zig", .{}),
             .window = window,
-            .webview = t.module("lib/webview/root.zig", .{ .lib_os = os, .lib_window = window, .webview2 = webview2 }),
             .imgui = imgui,
             .math = math,
             .memory = memory,
@@ -115,8 +110,8 @@ pub const Lib = struct {
         };
     }
 
-    pub fn all(l: Lib) [16]*Module {
-        return .{ l.atomic, l.os, l.files, l.memory, l.usage, l.clr, l.handover, l.window, l.webview, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view };
+    pub fn all(l: Lib) [15]*Module {
+        return .{ l.atomic, l.os, l.files, l.memory, l.usage, l.clr, l.handover, l.window, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view };
     }
 };
 

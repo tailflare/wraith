@@ -25,8 +25,8 @@ comptime {
 
 const runtime_file = std.mem.span(if (builtin.cpu.arch == .x86) L.runtimeX86 else L.runtimeX64);
 
-/// x86's stdcall names end in their argument bytes.
-const init_name = std.mem.span(L.initExport) ++ (if (builtin.cpu.arch == .x86) "@4" else "");
+/// x86's stdcall names end in their argument bytes, and MSVC's start with `_`.
+const init_names = if (builtin.cpu.arch == .x86) .{ std.mem.span(L.initExport) ++ "@4", "_" ++ std.mem.span(L.initExport) ++ "@4" } else .{std.mem.span(L.initExport) ++ ""};
 
 pub fn DllMain(_: *anyopaque, reason: u32, _: ?*anyopaque) std.os.windows.BOOL {
     const process_attach = 1;
@@ -81,7 +81,9 @@ fn run() !void {
     const path = try std.fs.path.join(a, &.{ at.folder, runtime_file });
     log(.OPEN_ALWAYS, "loading {s}", .{path});
     const runtime = try os.Library.open(a, path);
-    const start = runtime.find(*const fn (*const L.Init) callconv(.winapi) u32, init_name) orelse return error.NoInit;
+    const start = inline for (init_names) |name| {
+        if (runtime.find(*const fn (*const L.Init) callconv(.winapi) u32, name)) |f| break f;
+    } else return error.NoInit;
     switch (start(&init)) {
         0 => {},
         // Someone else got it in first, and keeps it loaded

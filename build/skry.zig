@@ -44,9 +44,6 @@ pub const Skry = struct {
     /// What plugins and programs draw and build a UI with, over `lib/ui`.
     ui: LazyPath,
 
-    /// skry-libs' `WebView2`, on its `Win32`.
-    webview2: LazyPath,
-
     /// Wraith's API, `api/`, as Zig.
     api: LazyPath,
 
@@ -129,7 +126,6 @@ pub const Skry = struct {
             .vulkan = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "vulkan.zig", .library = libs.path("vulkan") }),
             .slang_dlls = skry_libs.slangDlls(libs) orelse return null,
             .slang = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "slang.zig", .library = libs.path("slang") }),
-            .webview2 = skry_build.generate(b, tool, .{ .as = .{ .zig = .{ .linked = .all } }, .name = "webview2.zig", .library = libs.path("webview2") }),
             .shaders = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "shaders.zig", .library = b.path(shaders_dir) }),
             .shaders_slang = skry_build.generate(b, tool, .{ .as = .slang, .name = "shaders.gen.slang", .library = b.path(shaders_dir) }),
             .math = skry_build.generate(b, tool, .{ .as = .{ .zig = .{ .types = &.{.{ "Wraith.Math", "lib_math" }} } }, .name = "wraith_math.zig", .library = math.dir }),

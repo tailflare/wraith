@@ -9,6 +9,8 @@ pub fn add(l: Layers, tests: common.Tests) void {
     const b = l.t.b;
     const exe = b.addExecutable(.{ .name = "wraith-launcher", .root_module = module(l) });
     exe.subsystem = .windows;
+    // MSVC's C library looks for `WinMain` otherwise
+    if (!l.t.libCpp()) exe.entry = .{ .symbol_name = "mainCRTStartup" };
     common.addResources(b, exe, "Wraith launcher", b.path("shared/resources/wraith.manifest"));
     common.ship(b, exe, "bin");
 

@@ -128,7 +128,8 @@ comptime {
         \\pop ecx
         \\ret
         \\
-        // An exception's leaving the call
+        // An exception's leaving the call. Listed, or Windows won't call it in an MSVC build
+        \\.safeseh _wraith_hook_unwinding
         \\_wraith_hook_unwinding:
         \\jmp dword ptr [_wraith_hook_unwound]
         \\

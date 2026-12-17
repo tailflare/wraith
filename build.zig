@@ -248,8 +248,11 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
     c.addIncludePath(v.example.c.dirname());
     options.addOptionPath("c", l.t.library(b.fmt("fake_c_{s}", .{l.t.arch()}), c).getEmittedBin());
 
-    const cpp = b.createModule(.{ .target = l.t.target, .optimize = l.t.optimize, .link_libc = true, .link_libcpp = true });
-    cpp.addCSourceFile(.{ .file = b.path("tests/plugins/fake.cpp"), .flags = &.{ "-std=c++17", "-Wall", "-Wextra", "-Werror" } });
+    const libcpp = l.t.libCpp();
+    const cpp = b.createModule(.{ .target = l.t.target, .optimize = l.t.optimize, .link_libc = true, .link_libcpp = libcpp });
+    // Zig passes `-nostdinc++` without its own C++ library
+    const quiet: []const u8 = if (libcpp) "-Wextra" else "-Wno-unused-command-line-argument";
+    cpp.addCSourceFile(.{ .file = b.path("tests/plugins/fake.cpp"), .flags = &.{ "-std=c++17", "-Wall", "-Wextra", "-Werror", quiet } });
     cpp.addIncludePath(v.api_cpp.dirname());
     cpp.addIncludePath(v.skry_cpp.dirname());
     cpp.addIncludePath(v.rt_cpp.dirname());

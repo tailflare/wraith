@@ -30,6 +30,11 @@ pub const T = struct {
         return t.b.createModule(.{ .target = t.target, .optimize = t.optimize, .link_libc = true });
     }
 
+    /// Whether C++ needs Zig's library. MSVC's comes with its C one.
+    pub fn libCpp(t: T) bool {
+        return t.target.result.abi != .msvc;
+    }
+
     /// `x64` or `x86`, as DLLs are suffixed.
     pub fn arch(t: T) []const u8 {
         return if (t.target.result.cpu.arch == .x86) "x86" else "x64";

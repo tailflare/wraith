@@ -694,6 +694,8 @@ test "a proxy beside a game loads Wraith however it's started" {
 
         // Started by anyone: it ends at once if its own code ran before Wraith was in
         const game = try os.process.spawn(testing.allocator, exe, &.{"--wraith-first"}, .{});
+        // One left running holds the test's output open, and the build waits on it
+        errdefer _ = os.process.kill(game.pid);
         try testing.expect(!os.process.exitsWithin(game.pid, 500));
         try waitSession(&cli, daemon, game.pid);
         // Its DLL's in use
@@ -708,6 +710,7 @@ test "a proxy beside a game loads Wraith however it's started" {
         // Started by us, the proxy still does it, with the game's arguments
         var first = [_]skry.String{.from("--wraith-first")};
         const in = try (try rt.awaitFor(cli.io(), daemon.launch(.from(exe), .from(&first), false), seconds(30))).get();
+        errdefer _ = os.process.kill(in.pid);
         try testing.expect(!os.process.exitsWithin(in.pid, 500));
         try testing.expectEqualStrings(arch, @tagName(in.arch));
         _ = os.process.kill(in.pid);
@@ -718,6 +721,7 @@ test "a proxy beside a game loads Wraith however it's started" {
         defer testing.allocator.free(id);
         // It waits for a game that ends to start again, so one that crashes is given up on here
         const played = try (try rt.awaitFor(cli.io(), daemon.play(.from(id), .empty, false, false), seconds(30))).get();
+        errdefer _ = os.process.kill(played.pid);
         try waitSession(&cli, daemon, played.pid);
         _ = os.process.kill(played.pid);
         _ = os.process.exitsWithin(played.pid, 5000);
@@ -726,6 +730,7 @@ test "a proxy beside a game loads Wraith however it's started" {
         const waiting = daemon.watch(.from(exe), false);
         os.thread.sleepMs(200);
         const watched = try os.process.spawn(testing.allocator, exe, &.{}, .{});
+        errdefer _ = os.process.kill(watched.pid);
         try testing.expectEqual(watched.pid, (try (try rt.awaitFor(cli.io(), waiting, seconds(10))).get()).pid);
         try waitSession(&cli, daemon, watched.pid);
         os.thread.sleepMs(200);

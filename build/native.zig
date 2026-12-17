@@ -105,7 +105,7 @@ pub fn imgui(t: T) *std.Build.Module {
 
     const lib = b.addLibrary(.{ .name = "imgui", .linkage = .static, .root_module = t.cModule() });
     const m = lib.root_module;
-    m.link_libcpp = true;
+    m.link_libcpp = t.libCpp();
     for ([_]std.Build.LazyPath{ b.path("lib/imgui"), src.path("."), bindings.path(".") }) |dir| m.addIncludePath(dir);
     m.addCMacro("IMGUI_USER_CONFIG", "\"imgui_config.h\"");
     // The demo too, which dcimgui wraps
