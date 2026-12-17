@@ -99,6 +99,8 @@ fn join(c: *Client, conn: os.pipe.Connection) !void {
     l.on_gone = .{ .context = &Model.bell, .call = ring };
     try l.start();
     c.line = l;
+    var copy = conn;
+    c.m.daemon_pid = copy.serverPid();
     c.m.joined(.{ .self = @ptrFromInt(@as(usize, @intCast(pair.self))), .table = @ptrFromInt(@as(usize, @intCast(pair.table))) });
 }
 

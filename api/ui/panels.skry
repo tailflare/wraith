@@ -24,6 +24,9 @@ struct PanelOptions {
 
     /// Its tile is on the developer bar.
     developer: bool = false,
+
+    /// A tile on the bar opens it. Without one, only `Panel.setOpen` does.
+    tile: bool = true,
 }
 
 /// UI built by a plugin with a `Ui.View`. Dropping it removes it. Any thread, except while its canvas draws.

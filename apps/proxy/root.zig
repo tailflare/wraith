@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const os = @import("lib_os");
 const sys = os.sys;
 const L = @import("wraith_link").Wraith.Link;
+const install = @import("install_current");
 const forward = @import("forward.zig");
 const EntryGate = @import("EntryGate.zig");
 const F = sys.Win32.Foundation;
@@ -78,7 +79,8 @@ fn run() !void {
     if (try std.unicode.calcUtf16LeLen(at.pipe) >= init.pipe.len) return error.PipeTooLong;
     _ = try std.unicode.utf8ToUtf16Le(&init.pipe, at.pipe);
 
-    const path = try std.fs.path.join(a, &.{ at.folder, runtime_file });
+    const bin = try install.bin(a, threaded.io(), at.folder) orelse at.folder;
+    const path = try std.fs.path.join(a, &.{ bin, runtime_file });
     log(.OPEN_ALWAYS, "loading {s}", .{path});
     const runtime = try os.Library.open(a, path);
     const start = inline for (init_names) |name| {

@@ -1,35 +1,52 @@
-//! Zips: written stored, read stored or deflated.
+//! Zips, stored or deflated.
 
 const std = @import("std");
 const File = @import("root.zig").File;
 
 pub const Error = error{ OutOfMemory, BadZip };
 
-/// `files` stored, uncompressed, so it's quick to write often.
-pub fn write(gpa: std.mem.Allocator, files: []const File) error{OutOfMemory}![]u8 {
+pub const Method = enum(u16) {
+    /// Uncompressed, so it's quick to write often.
+    stored = 0,
+
+    deflated = 8,
+};
+
+pub fn write(gpa: std.mem.Allocator, files: []const File, method: Method) error{OutOfMemory}![]u8 {
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    writeTo(gpa, &out.writer, files) catch return error.OutOfMemory;
+    writeTo(gpa, &out.writer, files, method) catch return error.OutOfMemory;
     return out.toOwnedSlice() catch error.OutOfMemory;
 }
 
-fn writeTo(gpa: std.mem.Allocator, w: *std.Io.Writer, files: []const File) !void {
-    const crcs = try gpa.alloc(u32, files.len);
-    defer gpa.free(crcs);
-    const offsets = try gpa.alloc(u32, files.len);
-    defer gpa.free(offsets);
+/// What a file's two headers say.
+const Entry = struct {
+    file: File,
+    method: Method,
+    crc: u32,
+
+    /// In the zip.
+    len: u32,
+    offset: u32,
+};
+
+fn writeTo(gpa: std.mem.Allocator, w: *std.Io.Writer, files: []const File, method: Method) !void {
+    const entries = try gpa.alloc(Entry, files.len);
+    defer gpa.free(entries);
     var at: u32 = 0;
-    for (files, crcs, offsets) |f, *crc, *offset| {
-        crc.* = std.hash.Crc32.hash(f.data);
-        offset.* = at;
-        try header(w, local_sig, f, crc.*, null);
-        try w.writeAll(f.data);
-        at += 30 + @as(u32, @intCast(f.path.len + f.data.len));
+    for (files, entries) |f, *e| {
+        const deflated = if (method == .deflated) try deflate(gpa, f.data) else null;
+        defer if (deflated) |d| gpa.free(d);
+        const data = deflated orelse f.data;
+        e.* = .{ .file = f, .method = method, .crc = std.hash.Crc32.hash(f.data), .len = @intCast(data.len), .offset = at };
+        try header(w, e, .local);
+        try w.writeAll(data);
+        at += 30 + @as(u32, @intCast(f.path.len + data.len));
     }
     const central = at;
-    for (files, crcs, offsets) |f, crc, offset| {
-        try header(w, central_sig, f, crc, offset);
-        at += 46 + @as(u32, @intCast(f.path.len));
+    for (entries) |*e| {
+        try header(w, e, .central);
+        at += 46 + @as(u32, @intCast(e.file.path.len));
     }
     try w.writeInt(u32, end_sig, .little);
     try w.writeInt(u16, 0, .little);
@@ -48,30 +65,43 @@ const end_sig = 0x06054b50;
 /// UTF-8 names.
 const utf8_flag = 0x800;
 
-/// A local header, or with `offset` a central one.
-fn header(w: *std.Io.Writer, sig: u32, f: File, crc: u32, offset: ?u32) !void {
-    try w.writeInt(u32, sig, .little);
-    if (offset != null) try w.writeInt(u16, 20, .little);
+fn header(w: *std.Io.Writer, e: *const Entry, kind: enum { local, central }) !void {
+    try w.writeInt(u32, if (kind == .local) local_sig else central_sig, .little);
+    if (kind == .central) try w.writeInt(u16, 20, .little);
     try w.writeInt(u16, 20, .little);
     try w.writeInt(u16, utf8_flag, .little);
-    // Stored, no time
-    try w.writeInt(u16, 0, .little);
+    try w.writeInt(u16, @backingInt(e.method), .little);
+    // No time
     try w.writeInt(u16, 0, .little);
     try w.writeInt(u16, 0x21, .little);
-    try w.writeInt(u32, crc, .little);
-    try w.writeInt(u32, @intCast(f.data.len), .little);
-    try w.writeInt(u32, @intCast(f.data.len), .little);
-    try w.writeInt(u16, @intCast(f.path.len), .little);
+    try w.writeInt(u32, e.crc, .little);
+    try w.writeInt(u32, e.len, .little);
+    try w.writeInt(u32, @intCast(e.file.data.len), .little);
+    try w.writeInt(u16, @intCast(e.file.path.len), .little);
     try w.writeInt(u16, 0, .little);
-    if (offset) |o| {
+    if (kind == .central) {
         // Comment, disk, attributes
         try w.writeInt(u16, 0, .little);
         try w.writeInt(u16, 0, .little);
         try w.writeInt(u16, 0, .little);
         try w.writeInt(u32, 0, .little);
-        try w.writeInt(u32, o, .little);
+        try w.writeInt(u32, e.offset, .little);
     }
-    try w.writeAll(f.path);
+    try w.writeAll(e.file.path);
+}
+
+fn deflate(gpa: std.mem.Allocator, data: []const u8) ![]u8 {
+    const flate = std.compress.flate;
+    // Its own state's too big for a stack
+    const Deflating = struct { compress: flate.Compress, window: [flate.max_window_len]u8 };
+    const d = try gpa.create(Deflating);
+    defer gpa.destroy(d);
+    var out: std.Io.Writer.Allocating = try .initCapacity(gpa, data.len / 2 + 64);
+    defer out.deinit();
+    d.compress = try .init(&out.writer, &d.window, .raw, .default);
+    try d.compress.writer.writeAll(data);
+    try d.compress.finish();
+    return out.toOwnedSlice();
 }
 
 /// Every file in `bytes`, without folders. Names and data are allocated with `a`, which can be an arena.
@@ -144,16 +174,22 @@ const testing = std.testing;
 
 test "what's written reads back" {
     const files = [_]File{ .{ .path = "addresses.json", .data = "{}" }, .{ .path = "tweaks/fov.rwt", .data = "fov = 90\n" }, .{ .path = "empty.txt", .data = "" } };
-    const bytes = try write(testing.allocator, &files);
-    defer testing.allocator.free(bytes);
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const back = try read(arena.allocator(), bytes);
-    try testing.expectEqual(files.len, back.len);
-    for (files, back) |f, b| {
-        try testing.expectEqualStrings(f.path, b.path);
-        try testing.expectEqualStrings(f.data, b.data);
+    for (std.enums.values(Method)) |method| {
+        const bytes = try write(testing.allocator, &files, method);
+        defer testing.allocator.free(bytes);
+        const back = try read(arena.allocator(), bytes);
+        try testing.expectEqual(files.len, back.len);
+        for (files, back) |f, b| {
+            try testing.expectEqualStrings(f.path, b.path);
+            try testing.expectEqualStrings(f.data, b.data);
+        }
     }
+    const long: [1 << 20]u8 = @splat('a');
+    const small = try write(arena.allocator(), &.{.{ .path = "long.txt", .data = &long }}, .deflated);
+    try testing.expect(small.len < 10_000);
+    try testing.expectEqualStrings(&long, (try read(arena.allocator(), small))[0].data);
 }
 
 test "deflated files read, as other tools write them" {
@@ -198,7 +234,7 @@ test "what isn't a zip, or is broken, is refused" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     try testing.expectError(error.BadZip, read(testing.allocator, "nope, not a zip at all"));
-    const bytes = try write(arena.allocator(), &.{.{ .path = "a.txt", .data = "hello" }});
+    const bytes = try write(arena.allocator(), &.{.{ .path = "a.txt", .data = "hello" }}, .stored);
     // Whichever byte's wrong, it's read or refused
     for (bytes) |*b| {
         const was = b.*;

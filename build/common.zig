@@ -115,29 +115,38 @@ pub const Tests = struct {
     }
 };
 
-/// Into `zig-out/<dir>`, and `zig-out/dist/<dir>` for `dist`, without an import library.
+/// Into `zig-out/<dir>`, and for `dist` into `zig-out/dist/framework/<dir>` with its PDB in `zig-out/dist/symbols/<dir>`, without an import library.
 pub fn ship(b: *std.Build, artifact: *std.Build.Step.Compile, dir: []const u8) void {
     installed(b, &b.addInstallArtifact(artifact, .{ .dest_dir = .{ .override = .{ .custom = dir } }, .implib_dir = .disabled }).step);
-    distStep(b).dependOn(&b.addInstallArtifact(artifact, .{ .dest_dir = .{ .override = .{ .custom = b.fmt("dist/{s}", .{dir}) } }, .implib_dir = .disabled }).step);
+    distStep(b).dependOn(&b.addInstallArtifact(artifact, .{
+        .dest_dir = .{ .override = .{ .custom = distDir(b, dir) } },
+        .pdb_dir = if (artifact.producesPdbFile()) .{ .override = .{ .custom = b.fmt("dist/symbols/{s}", .{dir}) } } else .disabled,
+        .implib_dir = .disabled,
+    }).step);
+}
+
+/// Where `dist` puts what's shipped in `dir`: the framework's folder, which releases zip.
+fn distDir(b: *std.Build, dir: []const u8) []const u8 {
+    return b.fmt("dist/framework/{s}", .{dir});
 }
 
 /// A file into `dir`, as `ship` puts artifacts.
 pub fn shipFile(b: *std.Build, file: std.Build.LazyPath, dir: []const u8) void {
     const name = std.fs.path.basename(file.getDisplayName());
     installed(b, &b.addInstallFileWithDir(file, .{ .custom = dir }, name).step);
-    distStep(b).dependOn(&b.addInstallFileWithDir(file, .{ .custom = b.fmt("dist/{s}", .{dir}) }, name).step);
+    distStep(b).dependOn(&b.addInstallFileWithDir(file, .{ .custom = distDir(b, dir) }, name).step);
 }
 
 /// A folder's files into `dir`, as `ship` puts artifacts.
 pub fn shipFolder(b: *std.Build, folder: std.Build.LazyPath, dir: []const u8) void {
     installed(b, &b.addInstallDirectory(.{ .source_dir = folder, .install_dir = .{ .custom = dir }, .install_subdir = "" }).step);
-    distStep(b).dependOn(&b.addInstallDirectory(.{ .source_dir = folder, .install_dir = .{ .custom = b.fmt("dist/{s}", .{dir}) }, .install_subdir = "" }).step);
+    distStep(b).dependOn(&b.addInstallDirectory(.{ .source_dir = folder, .install_dir = .{ .custom = distDir(b, dir) }, .install_subdir = "" }).step);
 }
 
 /// Leaves no `.skry` in `dir` but `files`, as one a plugin no longer has would still be read.
 pub fn onlySkry(b: *std.Build, dir: []const u8, files: []const []const u8) void {
     const tool = b.addExecutable(.{ .name = "stale", .root_module = b.createModule(.{ .root_source_file = b.path("build/stale.zig"), .target = b.graph.host }) });
-    for ([_][]const u8{ dir, b.fmt("dist/{s}", .{dir}) }, 0..) |at, i| {
+    for ([_][]const u8{ dir, distDir(b, dir) }, 0..) |at, i| {
         const run = b.addRunArtifact(tool);
         run.addFileArg(.{ .relative = .{ .base = .install_prefix, .sub_path = at } });
         run.addArgs(files);
@@ -152,6 +161,41 @@ fn installed(b: *std.Build, step: *std.Build.Step) void {
     b.getInstallStep().dependOn(step);
 }
 
+/// `licenses/` embedded, as `shared_licenses`: each file's name without its number, in the numbers' order.
+pub fn licensesModule(b: *std.Build) *std.Build.Module {
+    if (licenses_made) |m| return m;
+    const Named = struct {
+        file: []const u8,
+        number: u32,
+
+        fn less(_: void, x: @This(), y: @This()) bool {
+            return x.number < y.number;
+        }
+    };
+    var all: std.ArrayList(Named) = .empty;
+    for (filesIn(b, "licenses", ".md")) |file| {
+        const dash = std.mem.indexOfScalar(u8, file, '-') orelse std.debug.panic("licenses/{s} has no number", .{file});
+        const number = std.fmt.parseInt(u32, file[0..dash], 10) catch std.debug.panic("licenses/{s} has no number", .{file});
+        all.append(b.allocator, .{ .file = file, .number = number }) catch @panic("out of memory");
+    }
+    std.mem.sort(Named, all.items, {}, Named.less);
+    const out = b.addWriteFiles();
+    var text: std.ArrayList(u8) = .empty;
+    const w = &text;
+    w.appendSlice(b.allocator, "//! Generated from `licenses/`.\n\npub const License = struct { name: []const u8, text: []const u8 };\n\npub const all = [_]License{\n") catch @panic("out of memory");
+    for (all.items) |n| {
+        _ = out.addCopyFile(b.path(b.pathJoin(&.{ "licenses", n.file })), n.file);
+        const name = n.file[std.mem.indexOfScalar(u8, n.file, '-').? + 1 .. n.file.len - ".md".len];
+        w.appendSlice(b.allocator, b.fmt("    .{{ .name = \"{f}\", .text = @embedFile(\"{f}\") }},\n", .{ std.zig.fmtString(name), std.zig.fmtString(n.file) })) catch @panic("out of memory");
+    }
+    w.appendSlice(b.allocator, "};\n") catch @panic("out of memory");
+    licenses_made = b.createModule(.{ .root_source_file = out.add("licenses.zig", text.items) });
+    return licenses_made.?;
+}
+
+/// Made once, for every target.
+var licenses_made: ?*std.Build.Module = null;
+
 /// `zig build stop`, which `build` makes first.
 pub fn stopStep(b: *std.Build) *std.Build.Step {
     return &b.package.top_level_steps.get("stop").?.step;
@@ -162,17 +206,40 @@ pub fn distStep(b: *std.Build) *std.Build.Step {
     return &b.package.top_level_steps.get("dist").?.step;
 }
 
-/// `version`, from `build.zig.zon`, and whether it's a release.
+/// `-Dversion`, and where releases are. The same for every module, as `build` sets it first.
+pub var info: Info = .{};
+
+pub const Info = struct {
+    version: []const u8 = zon.version,
+
+    /// Where Wraith updates from.
+    releases: []const u8 = "https://repo.wraith.io/wraith",
+
+    /// What signs them, its public half. GitHub has the secret one, as `WRAITH_RELEASE_KEY`.
+    releases_key: []const u8 = "8208417a2058d3de1745e78efd5fd6793b0231c1f1c22a72a76698ad769c5a7d",
+
+    pub fn read(b: *std.Build) Info {
+        var i: Info = .{};
+        if (b.option([]const u8, "version", "The version being built, 0.0.0 if it isn't a release")) |v| i.version = v;
+        if (b.option([]const u8, "releases", "Where Wraith updates from, as a URL or a folder")) |v| i.releases = v;
+        if (b.option([]const u8, "releases-key", "The public key its releases are signed with")) |v| i.releases_key = v;
+        return i;
+    }
+};
+
+/// `info`, and whether it's a release.
 pub fn buildInfo(t: T) *Module {
     const options = t.b.addOptions();
-    options.addOption([]const u8, "version", zon.version);
+    options.addOption([]const u8, "version", info.version);
+    options.addOption([]const u8, "releases", info.releases);
+    options.addOption([]const u8, "releases_key", info.releases_key);
     options.addOption(bool, "release", t.release);
     return options.createModule();
 }
 
 /// Windows' version info and icon, from `shared/resources/version.rc`, and an exe's manifest.
 pub fn addResources(b: *std.Build, artifact: *std.Build.Step.Compile, description: []const u8, manifest: ?LazyPath) void {
-    const ver = std.SemanticVersion.parse(zon.version) catch @panic("build.zig.zon: invalid .version");
+    const ver = std.SemanticVersion.parse(info.version) catch std.debug.panic("{s} isn't a version", .{info.version});
     const m = artifact.root_module;
     const compiled: rc.Compiler = .init(b, b.dependency("rc", .{}), .{
         .rc_files = &.{b.path("shared/resources/version.rc")},

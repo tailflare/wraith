@@ -19,6 +19,7 @@ pub const user = @import("user.zig");
 pub const pipe = @import("pipe.zig");
 pub const path = @import("path.zig");
 pub const registry = @import("registry.zig");
+pub const shell = @import("shell.zig");
 pub const clipboard = @import("clipboard.zig");
 pub const process = @import("process.zig");
 pub const Console = @import("Console.zig");
@@ -47,6 +48,7 @@ test {
     _ = pipe;
     _ = path;
     _ = registry;
+    _ = shell;
     _ = process;
     _ = Console;
     _ = version;

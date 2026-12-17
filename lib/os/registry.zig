@@ -66,6 +66,24 @@ pub fn setString(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []c
     if (Registry.RegSetKeyValueW(handleOf(root), key_w, value_w, @backingInt(reg_kind), @ptrCast(data_w.ptr), len) != .NO_ERROR) return error.Unexpected;
 }
 
+/// Sets a number, creating `key` if needed.
+pub fn setDword(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8, data: u32) Error!void {
+    const key_w = try wide(gpa, key);
+    defer gpa.free(key_w);
+    const value_w = try wide(gpa, value);
+    defer gpa.free(value_w);
+    var copy = data;
+    if (Registry.RegSetKeyValueW(handleOf(root), key_w, value_w, @backingInt(Registry.REG_VALUE_TYPE.REG_DWORD), @ptrCast(&copy), @sizeOf(u32)) != .NO_ERROR) return error.Unexpected;
+}
+
+/// Deletes a key and everything in it, if it exists.
+pub fn deleteKey(gpa: std.mem.Allocator, root: Root, key: []const u8) Error!void {
+    const key_w = try wide(gpa, key);
+    defer gpa.free(key_w);
+    const got = Registry.RegDeleteTreeW(handleOf(root), key_w);
+    if (got != .NO_ERROR and got != .ERROR_FILE_NOT_FOUND) return error.Unexpected;
+}
+
 /// Deletes a value, if it exists.
 pub fn deleteValue(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8) Error!void {
     const key_w = try wide(gpa, key);
@@ -149,6 +167,16 @@ test "a value written, read as stored, and deleted" {
     try deleteValue(gpa, .user, key, "Example");
     try deleteValue(gpa, .user, key, "Example");
     try testing.expectEqual(null, try rawStringAlloc(gpa, .user, key, "Example"));
+}
+
+test "a number, and a key deleted with all in it" {
+    const gpa = testing.allocator;
+    const L = std.unicode.utf8ToUtf16LeStringLiteral;
+    try setDword(gpa, .user, "Software\\Wraith\\Tests\\Deleted\\Inner", "Example", 7);
+    try testing.expectEqual(7, dword(.user, L("Software\\Wraith\\Tests\\Deleted\\Inner"), L("Example")));
+    try deleteKey(gpa, .user, "Software\\Wraith\\Tests\\Deleted");
+    try deleteKey(gpa, .user, "Software\\Wraith\\Tests\\Deleted");
+    try testing.expectEqual(null, dword(.user, L("Software\\Wraith\\Tests\\Deleted\\Inner"), L("Example")));
 }
 
 test "subkeys, in both views" {

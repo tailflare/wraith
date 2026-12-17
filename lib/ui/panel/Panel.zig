@@ -355,6 +355,7 @@ fn told(p: *Panel, said: Said) void {
     dragged.store(said.dragged, .release);
     switch (n.what) {
         .button => |x| if (said.what == .clicked) call(x.clicked, .{}),
+        .link => |x| if (said.what == .clicked) call(x.clicked, .{}),
         .command => |x| if (said.what == .clicked) call(x.run, .{}),
         .press => |x| if (said.what == .clicked) call(x, .{}),
         .dialog => |x| if (said.what == .clicked) call(x.closed, .{}),

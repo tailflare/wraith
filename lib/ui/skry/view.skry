@@ -273,6 +273,12 @@ trait View {
     fn subject(text: string) View;
     fn tag(text: string) void;
 
+    /// Text that's clicked, like a link on a page. Wraps like `text`.
+    fn link(text: string, clicked: fn() void) void;
+
+    /// Headings, paragraphs, bullets, tables, code blocks and links, enough for readmes and licences. A link's address goes to `opened`.
+    fn markdown(text: string, opened: fn(url: string) void) void;
+
     /// How much of something there is, from 0 to 1.
     fn bar(part: f32) void;
 

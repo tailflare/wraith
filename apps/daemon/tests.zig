@@ -11,6 +11,7 @@ const skry_rt = @import("skry_rt");
 const rt = @import("skry_rt_zig");
 const Daemon = @import("Daemon.zig");
 const Settings = @import("Settings.zig");
+const installing = @import("shared_install");
 const boot = @import("boot.zig");
 const test_boot = @import("test_boot");
 const devices = @import("lib_devices");
@@ -35,7 +36,7 @@ const Running = struct {
     buf: [64]u8 = undefined,
     log_level: std.log.Level,
 
-    fn start(r: *Running, comptime what: []const u8, options: struct { idle_ms: u32 = 30_000, tick_ms: u32 = 1000, run: bool = true, bin: ?[]const u8 = null }) !void {
+    fn start(r: *Running, comptime what: []const u8, options: struct { idle_ms: u32 = 30_000, tick_ms: u32 = 1000, run: bool = true, bin: ?[]const u8 = null, install: ?installing.Install = null, source: installing.releases.Source = .{} }) !void {
         // It warns of what the tests have go wrong
         r.log_level = testing.log_level;
         testing.log_level = .err;
@@ -44,7 +45,7 @@ const Running = struct {
         errdefer r.tmp.cleanup();
         r.home = try r.tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
         errdefer testing.allocator.free(r.home);
-        r.daemon = try .create(testing.allocator, .{ .name = testName(&r.buf, what), .roots = .in(r.home), .bin = options.bin orelse r.home, .idle_ms = options.idle_ms, .tick_ms = options.tick_ms, .stores = false });
+        r.daemon = try .create(testing.allocator, .{ .name = testName(&r.buf, what), .roots = .in(r.home), .bin = options.bin orelse r.home, .idle_ms = options.idle_ms, .tick_ms = options.tick_ms, .install = options.install, .source = options.source, .stores = false });
         r.thread = if (options.run) try std.Thread.spawn(.{}, Daemon.run, .{r.daemon}) else null;
     }
 
@@ -196,12 +197,88 @@ test "a stop tells launchers to quit, and answers once they've gone" {
     try testing.expect(!told.settled());
 
     const stopped = daemon.stop();
-    try rt.await(launcher.io(), told);
+    try testing.expectEqual(.stopped, try rt.await(launcher.io(), told));
     os.thread.sleepMs(100);
     try testing.expect(!stopped.settled());
     launcher.close();
     open = false;
     try rt.await(cli.io(), stopped);
+}
+
+test "an update's installed, told to who watches, and the daemon ends for the next one" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const site: installing.FakeSite = .init(a, io, top);
+    const source = try site.source();
+    const install: installing.Install = .{ .dir = try std.fs.path.join(a, &.{ top, "install" }) };
+    var why: installing.Why = .{ .a = a };
+    try site.publish("1.0.0");
+    try install.add(a, io, source, try installing.releases.release(a, io, source, "1.0.0", &why), .{}, &why);
+    try install.use(a, io, "1.0.0", &why);
+
+    var r: Running = undefined;
+    try r.start("update", .{ .install = install, .source = source });
+    defer r.finish();
+    var launcher: Client = undefined;
+    try launcher.connect(r.name(), try commands.unit(testing.allocator));
+    defer launcher.close();
+    const daemon = try launcher.client(C.Daemon, "Wraith.Commands.Daemon");
+    try launcher.line.start();
+    // Once it's looked by itself, as it does at first: checking, then idle again
+    var first = try rt.await(launcher.io(), daemon.updates(0));
+    while (first.change < 3) first = try rt.await(launcher.io(), daemon.updates(first.change));
+    try testing.expectEqualStrings("1.0.0", first.version.slice());
+    try testing.expect(first.canUpdate and first.newest.optional() == null);
+
+    // Nothing newer
+    const watched = daemon.updates(first.change);
+    try testing.expect(!watched.settled());
+    try (try rt.await(launcher.io(), daemon.checkUpdates())).check();
+    try testing.expect((try rt.await(launcher.io(), watched)).change > first.change);
+    try testing.expectError(error.Failed, (try rt.await(launcher.io(), daemon.update())).check());
+    try testing.expectEqualStrings("Wraith 1.0.0 is the newest", rt.explanation(launcher.runtime, error.Failed));
+
+    try site.publish("1.1.0");
+    try (try rt.await(launcher.io(), daemon.checkUpdates())).check();
+    const offered = try rt.await(launcher.io(), daemon.updates(0));
+    try testing.expectEqualStrings("1.1.0", offered.newest.slice());
+    try testing.expectEqual(.idle, offered.step);
+    const ending = daemon.stopping();
+    try (try rt.await(launcher.io(), daemon.update())).check();
+    try testing.expectEqual(.updating, try rt.await(launcher.io(), ending));
+    try testing.expectEqualStrings("1.1.0", (try install.version(a, io)).?);
+    r.thread.?.join();
+    r.thread = null;
+}
+
+test "a newer one's installed by itself as the daemon starts, with no game in Wraith" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const site: installing.FakeSite = .init(a, io, top);
+    const source = try site.source();
+    const install: installing.Install = .{ .dir = try std.fs.path.join(a, &.{ top, "install" }) };
+    var why: installing.Why = .{ .a = a };
+    try site.publish("1.0.0");
+    try install.add(a, io, source, try installing.releases.release(a, io, source, "1.0.0", &why), .{}, &why);
+    try install.use(a, io, "1.0.0", &why);
+    try site.publish("1.1.0");
+
+    var r: Running = undefined;
+    try r.start("by-itself", .{ .install = install, .source = source });
+    defer r.finish();
+    r.thread.?.join();
+    r.thread = null;
+    try testing.expectEqualStrings("1.1.0", (try install.version(a, io)).?);
 }
 
 test "dev folders" {

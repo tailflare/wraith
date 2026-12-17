@@ -5,8 +5,8 @@ const os = @import("lib_os");
 
 const W = os.sys.Win32.UI.WindowsAndMessaging;
 
-const run_key = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const run_value = "Wraith";
+pub const run_key = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+pub const run_value = "Wraith";
 
 /// Whether the user's PATH has `dir`.
 pub fn onPath(a: std.mem.Allocator, dir: []const u8) bool {
@@ -46,9 +46,9 @@ fn same(x: []const u8, y: []const u8) bool {
     return std.ascii.eqlIgnoreCase(std.mem.trimEnd(u8, std.mem.trim(u8, x, " "), "\\/"), std.mem.trimEnd(u8, y, "\\/"));
 }
 
-/// What the Run key holds for the launcher in `bin`: it starts in the tray.
-pub fn startupCommand(a: std.mem.Allocator, bin: []const u8) error{OutOfMemory}![]u8 {
-    return std.fmt.allocPrint(a, "\"{s}\\wraith-launcher.exe\" --tray", .{bin});
+/// What the Run key holds for the launcher at `exe`: it starts in the tray.
+pub fn startupCommand(a: std.mem.Allocator, exe: []const u8) error{OutOfMemory}![]u8 {
+    return std.fmt.allocPrint(a, "\"{s}\" --tray", .{exe});
 }
 
 /// Whether the Run key holds `command`.

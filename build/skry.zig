@@ -220,21 +220,6 @@ pub const Skry = struct {
         return out.getDirectory();
     }
 
-    /// Our license and everyone else's, for what ships. .NET's are in its own folder.
-    pub fn licenses(v: Skry) LazyPath {
-        const b = v.b;
-        const out = b.addWriteFiles();
-        _ = out.addCopyFile(b.path("LICENSE"), "LICENSE.txt");
-        for ([_][]const u8{ "LICENSE-EXCEPTION.md", "THIRD_PARTY_LICENSES.md" }) |name| _ = out.addCopyFile(b.path(name), name);
-        _ = out.addCopyDirectory(b.path("lib/ui/draw/fonts"), "fonts", .{ .include_extensions = &.{"-LICENSE.txt"} });
-        const slang = v.slang_dlls.slang.dirname();
-        _ = out.addCopyFile(slang.path(b, "LICENSE"), "slang/LICENSE.txt");
-        _ = out.addCopyDirectory(slang.path(b, "third-party-notices"), "slang/third-party-notices", .{});
-        const dxc = v.slang_dlls.dxc.dirname().dirname();
-        for ([_][]const u8{ "LICENSE-MS.txt", "LICENCE-MIT.txt", "LICENSE-LLVM.txt" }) |name| _ = out.addCopyFile(dxc.path(b, name), b.fmt("dxc/{s}", .{name}));
-        return out.getDirectory();
-    }
-
     const math_dir = "lib/math/skry";
     const ui_dir = "lib/ui/skry";
     const shaders_dir = "lib/gpu/shaders";

@@ -8,6 +8,7 @@ const Client = @import("model/Client.zig");
 const Model = @import("model/Model.zig");
 const Screens = @import("views/Screens.zig");
 const Screenshots = @import("Screenshots.zig");
+const about = @import("shared_about");
 
 const M = os.sys.Win32.UI.WindowsAndMessaging;
 const log = std.log.scoped(.launcher);
@@ -21,6 +22,9 @@ model: Model,
 screens: Screens,
 shown: *kit.Window,
 screenshots: Screenshots,
+
+/// The model's thread's, closed with it.
+licenses: about.LicensesWindow,
 
 // Its window's thread's
 tray: ?window.Tray = null,
@@ -41,15 +45,24 @@ pub const Options = struct {
     hidden: bool,
 };
 
+/// Why it ended, if a newer version's to start in its place.
+pub const Restart = struct {
+    /// The daemon it had, which has to end first.
+    daemon: ?u32,
+
+    /// It was in the tray.
+    hidden: bool,
+};
+
 /// Till the player quits it, or the daemon stops. `arena` outlives it.
-pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, options: Options) !void {
+pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, options: Options) !?Restart {
     var system: kit.fonts.System = .open(io);
     defer system.close(io);
     var client: Client = try .init(a, io);
     defer client.deinit();
     const app = try arena.create(App);
-    app.* = .{ .model = undefined, .screens = undefined, .shown = undefined, .screenshots = .{ .a = a, .io = io, .looks = .{ .surface = .{ .system = &system, .theme = undefined }, .theme = .{ .ctx = app, .func = themeNow } } }, .icon = options.icon, .system = &system };
-    app.model.init(a, io, client.runtime, &client.unit, options.settings, .{ .ctx = app, .changed = changed, .moved = moved, .say = say, .hide = hide, .quit = quit });
+    app.* = .{ .model = undefined, .screens = undefined, .shown = undefined, .licenses = .init(a), .screenshots = .{ .a = a, .io = io, .looks = .{ .surface = .{ .system = &system, .theme = undefined }, .theme = .{ .ctx = app, .func = themeNow } } }, .icon = options.icon, .system = &system };
+    app.model.init(a, io, client.runtime, &client.unit, options.settings, .{ .ctx = app, .changed = changed, .moved = moved, .say = say, .hide = hide, .quit = quit, .licenses = showLicenses });
     defer app.model.deinit();
     try app.screens.init(a, &app.model, try .read(arena));
     defer app.screens.deinit();
@@ -64,6 +77,7 @@ pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, options: 
         .events = .{ .ctx = app, .func = onMessage },
     });
     defer app.shown.close();
+    defer app.licenses.deinit();
     defer app.screenshots.stop();
     app.screenshots.looks.surface.theme = themeNow(app).*;
     app.heed();
@@ -76,6 +90,10 @@ pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, options: 
     window.Single.mark(app.shown.on.handle, name);
     if (!options.hidden or app.tray == null) app.shown.on.show(true);
     app.shown.wait();
+    // Its thread's done with the model
+    client.stop();
+    if (!app.model.restarting) return null;
+    return .{ .daemon = app.model.daemon_pid, .hidden = !window.isVisible(app.shown.on.handle) };
 }
 
 // Called on the model's thread
@@ -120,6 +138,15 @@ fn hide(ctx: *anyopaque) void {
 
 fn quit(ctx: *anyopaque) void {
     of(ctx).shown.closed.set();
+}
+
+fn showLicenses(ctx: *anyopaque) void {
+    const app = of(ctx);
+    app.licenses.show(.{ .system = app.system, .theme = themeNow(app).* }) catch |err| {
+        const why = std.fmt.allocPrint(app.model.a, "The licences can't be shown: {t}", .{err}) catch return app.model.say("Out of memory.");
+        defer app.model.a.free(why);
+        app.model.say(why);
+    };
 }
 
 // The window's thread's

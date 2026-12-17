@@ -404,7 +404,7 @@ fn paintBars(o: *Screen, w: *kit.Widgets, r: Rect, rest: Rect, opened: bool, loo
     o.all.clear();
     o.tools.clear();
     for (b.tiles.items) |t| try (if (t.tile.developer) &o.tools else &o.all).put(o.a, shownAs(t), t.tile.order);
-    for (panels) |x| if (x.page) |page| try (if (x.developer) &o.tools else &o.all).put(o.a, o.tileOf(panel_tiles + x.id, page), x.order);
+    for (panels) |x| if (x.page) |page| if (x.tile) try (if (x.developer) &o.tools else &o.all).put(o.a, o.tileOf(panel_tiles + x.id, page), x.order);
     const hit = try o.dev_bar.draw(w, r, o.tools.all.items, b, look.developer, opened and o.with_developer);
     const id = o.bar.draw(w, rest, .{ .tiles = o.all.all.items, .show = opened, .place = look.place }) orelse return hit;
     return .{ .tile = id };

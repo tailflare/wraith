@@ -16,7 +16,7 @@ enum ProxyDll { version, winmm, dinput8, dsound, winhttp }
 /// In every proxy, so the daemon can tell its own from another mod's.
 const proxyMarker: cstring = "wraith proxy dll";
 
-/// The file beside a proxy with the runtime's folder, and the daemon's pipe on a second line if it isn't the default.
+/// The file beside a proxy with the install's folder, or the runtime's for a dev build, and the daemon's pipe on a second line if it isn't the default.
 const proxyPath: cstring = "wraith_path.txt";
 
 /// Next to a proxy: the result of the last start.

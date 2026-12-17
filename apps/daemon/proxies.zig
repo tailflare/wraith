@@ -23,8 +23,8 @@ pub const Folder = struct {
         return null;
     }
 
-    /// Copies a proxy from `bin`, replacing ours, and writes where Wraith is. Uses `dll`, or the one already there, or the first free one.
-    pub fn put(f: Folder, bin: []const u8, pipe: ?[]const u8, dll: ?L.ProxyDll) Error!C.Proxy {
+    /// Copies a proxy from `bin`, replacing ours, and tells it Wraith's at `where`. Uses `dll`, or the one already there, or the first free one.
+    pub fn put(f: Folder, bin: []const u8, where: []const u8, pipe: ?[]const u8, dll: ?L.ProxyDll) Error!C.Proxy {
         const of = try f.arch();
         const pick = dll orelse try f.free();
         if (try f.presence(pick) == .theirs) return error.NotOurs;
@@ -33,7 +33,7 @@ pub const Folder = struct {
         const cwd = std.Io.Dir.cwd();
         // In use if the game's running
         cwd.copyFile(source, cwd, try f.dllPath(pick), f.io, .{}) catch |err| return denied(err);
-        const said = std.fmt.allocPrint(f.a, "{s}\r\n{s}\r\n", .{ bin, pipe orelse "" }) catch return error.Failed;
+        const said = std.fmt.allocPrint(f.a, "{s}\r\n{s}\r\n", .{ where, pipe orelse "" }) catch return error.Failed;
         cwd.writeFile(f.io, .{ .sub_path = try f.beside(std.mem.span(L.proxyPath)), .data = said }) catch |err| return denied(err);
         // Only one, so it loads once
         for (all) |other| if (other != pick and try f.presence(other) == .ours) {
@@ -131,17 +131,17 @@ test "they go in beside a game, never over another's, and come out" {
 
     try testing.expectEqual(null, try f.find());
     // version's taken, so winmm
-    const p = try f.put(bin, "a-pipe", null);
+    const p = try f.put(bin, "C:\\example", "a-pipe", null);
     try testing.expectEqual(.winmm, p.dll);
     try testing.expectEqualStrings(bits, @tagName(p.arch));
     var buf: [512]u8 = undefined;
     const said = try tmp.dir.readFile(io, "game/wraith_path.txt", &buf);
-    try testing.expectEqualStrings(try std.fmt.allocPrint(a, "{s}\r\na-pipe\r\n", .{bin}), said);
-    try testing.expectError(error.NotOurs, f.put(bin, null, .version));
+    try testing.expectEqualStrings("C:\\example\r\na-pipe\r\n", said);
+    try testing.expectError(error.NotOurs, f.put(bin, bin, null, .version));
     try testing.expectEqual(.winmm, (try f.find()).?.dll);
 
     // Using another name replaces the old one
-    _ = try f.put(bin, null, .dsound);
+    _ = try f.put(bin, bin, null, .dsound);
     try testing.expectEqual(.dsound, (try f.find()).?.dll);
     try testing.expectError(error.FileNotFound, tmp.dir.access(io, "game/winmm.dll", .{}));
 

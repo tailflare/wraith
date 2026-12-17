@@ -62,7 +62,6 @@
         "tests",
         "README.md",
         "LICENSE",
-        "LICENSE-EXCEPTION.md",
-        "THIRD_PARTY_LICENSES.md",
+        "licenses",
     },
 }

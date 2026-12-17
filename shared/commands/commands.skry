@@ -75,7 +75,7 @@ struct Picture {
 
 /// The `wraith` command on the player's PATH.
 struct Cli {
-    /// The daemon's folder, to put on PATH.
+    /// What to put on PATH, the install's `bin` or a dev build's.
     dir: string,
 
     onPath: bool,
@@ -89,13 +89,48 @@ struct Startup {
     on: bool,
 }
 
+/// What an update's doing.
+enum UpdateStep { idle, checking, downloading, installing, restarting }
+
+/// Wraith's version, and updating it.
+struct Updates {
+    /// Different each time any of it changes.
+    change: u64,
+
+    version: string,
+
+    /// Not a dev build, which nothing updates.
+    canUpdate: bool,
+
+    /// The newest version, if it's newer than this.
+    newest: ?string,
+
+    step: UpdateStep,
+
+    /// Bytes downloaded, of `total`.
+    done: u64,
+    total: u64,
+}
+
+/// Why the daemon's ending. `updating` if a newer one's taking over.
+enum Ending { stopped, updating }
+
 /// The daemon, served on its pipe.
 trait Daemon {
     /// Tells launchers to quit, detaches from every game, then exits. Games keep running.
     async fn stop() void;
 
-    /// Answers as the daemon stops, so a launcher quits with it.
-    async fn stopping() void;
+    /// Answers as the daemon stops, so a launcher quits with it, or starts again as the new version.
+    async fn stopping() Ending;
+
+    /// Answers once it's changed from `change`, or at once if that's 0.
+    async fn updates(change: u64) Updates;
+
+    /// Looks for a newer version, which it also does daily.
+    async fn checkUpdates() BootError!void;
+
+    /// Installs the newest version and answers, then restarts as it. Running games move to it.
+    async fn update() BootError!void;
 
     /// Every game running Wraith.
     async fn sessions() []Link.Session;

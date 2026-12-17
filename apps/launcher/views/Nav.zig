@@ -40,6 +40,10 @@ const Shown = struct {
 
     /// How many dev plugins can't load, if shown.
     problems: ?usize = null,
+    version: []const u8 = "",
+
+    /// A newer version, offered.
+    newest: ?[]const u8 = null,
     recent: []const Recent = &.{},
 };
 
@@ -69,6 +73,8 @@ pub fn tell(n: *Nav) void {
     var next: Shown = .{ .arena = .init(n.a), .up = m.daemon != null, .screen = m.screen, .sessions = m.sessions.items.len, .problems = if (m.prefs.saved.showDevelop) m.machine.problems() else null };
     next.without = if (m.without(next.arena.allocator())) |list| list.len else |_| 0;
     next.recent = recentOf(next.arena.allocator(), m) catch &.{};
+    if (m.updates.info()) |x| next.version = next.arena.allocator().dupe(u8, x.version.slice()) catch "";
+    if (m.updates.offered()) |v| next.newest = next.arena.allocator().dupe(u8, v) catch null;
     n.lock.lock();
     std.mem.swap(Shown, &n.shown, &next);
     n.lock.unlock();
@@ -113,7 +119,7 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     defer n.lock.unlock();
     var buf: [2][32]u8 = undefined;
     var y = r.y + 96;
-    for ([_]Model.Screen{ .library, .running, .develop, .settings }, [_][:0]const u8{ "LIBRARY", "RUNNING", "DEVELOP", "SETTINGS" }) |screen, label| {
+    for ([_]Model.Screen{ .library, .running, .develop, .settings, .about }, [_][:0]const u8{ "LIBRARY", "RUNNING", "DEVELOP", "SETTINGS", "ABOUT" }) |screen, label| {
         if (screen == .develop and n.shown.problems == null) continue;
         const count = switch (screen) {
             .running => n.shown.sessions,
@@ -129,19 +135,25 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
         y += 46;
     }
 
-    const status: Rect = .{ .x = r.x + 18, .y = r.bottom() - 80, .w = r.w - 36, .h = 60 };
+    const status: Rect = .{ .x = r.x + 18, .y = r.bottom() - 100, .w = r.w - 36, .h = 60 };
+    const offer: Rect = .{ .x = status.x, .y = status.y - 50, .w = status.w, .h = 40 };
+    const above = if (n.shown.newest != null) offer.y else status.y;
     y += 22;
     if (n.shown.recent.len > 0) _ = p.text(ui.display(11, 3).in(t.dim), r.x + 18, y, "RECENT");
     y += 20;
     for (n.shown.recent, 0..) |*one, i| {
         // As many as fit
-        if (y + 40 > status.y - 10) break;
+        if (y + 40 > above - 10) break;
         c.ImGui_PushIDInt(@intCast(i));
         defer c.ImGui_PopID();
         if (recent(ui, .{ .x = r.x + 18, .y = y, .w = r.w - 36, .h = 40 }, one)) n.m.open(one.id);
         y += 46;
     }
 
+    if (n.shown.newest) |v| {
+        const label = std.fmt.allocPrint(ui.scratch(), "UPDATE TO {s}", .{v}) catch "UPDATE";
+        if (ui.button("update", offer, .edge, label)) n.m.updates.want();
+    }
     p.outline(.rect(status), t.line, 1);
     const small = ui.mono(12).in(t.dim);
     var dot = small.in(if (n.shown.up) t.accent else t.danger);
@@ -149,7 +161,24 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     var x = p.text(small, status.x + 11, status.y + 12, "DAEMON ");
     x = p.text(dot, x, status.y + 12, "● ");
     _ = p.text(small, x, status.y + 12, if (n.shown.up) "ONLINE" else "REACHING…");
-    _ = p.text(small, status.x + 11, status.y + 31, std.fmt.bufPrint(&buf[1], "{d} {s}", .{ n.shown.sessions, if (n.shown.sessions == 1) "SESSION" else "SESSIONS" }) catch unreachable);
+    const said = std.fmt.allocPrint(ui.scratch(), "{s}{s}{s}{d} {s}", .{ if (n.shown.version.len > 0) "v" else "", n.shown.version, if (n.shown.version.len > 0) " · " else "", n.shown.sessions, if (n.shown.sessions == 1) "SESSION" else "SESSIONS" }) catch "";
+    _ = p.text(small, status.x + 11, status.y + 31, said);
+    madeBy(ui, .{ .x = r.x, .y = status.bottom() + 12, .w = r.w, .h = 18 });
+}
+
+/// "Made with a heart by Tailflare", centred in `r`.
+fn madeBy(ui: *kit.Widgets, r: Rect) void {
+    const s = ui.body(12).in(ui.theme.colors.dim);
+    const heart = 12;
+    const gap = 4;
+    const before = s.width("Made with");
+    const after = s.width("by Tailflare");
+    var x = r.x + (r.w - before - heart - after - 2 * gap) / 2;
+    ui.p.textIn(s, .{ .x = x, .y = r.y, .w = before, .h = r.h }, .left, "Made with");
+    x += before + gap;
+    ui.icon(.{ .x = x, .y = r.y, .w = heart, .h = r.h }, heart, ui.theme.colors.second, kit.icon.named("heart"));
+    x += heart + gap;
+    ui.p.textIn(s, .{ .x = x, .y = r.y, .w = after, .h = r.h }, .left, "by Tailflare");
 }
 
 /// The logo and name. Click for the library.

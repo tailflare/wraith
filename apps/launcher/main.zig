@@ -5,6 +5,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const window = @import("lib_window");
 const core = @import("shared_core");
+const Install = @import("shared_install").Install;
 const App = @import("App.zig");
 
 const HiDpi = os.sys.Win32.UI.HiDpi;
@@ -40,15 +41,28 @@ pub fn main(init: std.process.Init) !u8 {
 
     // When started in the tray, do nothing if it's already running
     var single = try window.Single.claim(App.name) orelse return if (in_tray and link == null) 0 else handOver(init.io, link orelse "");
-    defer single.release();
-
     const folder = try (try core.Roots.ofUser(arena)).launcher(arena);
-    try App.run(init.gpa, arena, init.io, .{
+    const restart = App.run(init.gpa, arena, init.io, .{
         .icon = .load(std.unicode.utf8ToUtf16LeStringLiteral("WRAITH_ICON")),
         .settings = try std.fs.path.join(arena, &.{ folder, "settings.json" }),
         .hidden = in_tray,
-    });
+    }) catch |err| {
+        single.release();
+        return err;
+    };
+    single.release();
+    if (restart) |r| try startNewer(arena, init.io, r);
     return 0;
+}
+
+/// The version that's just been installed, once the old daemon's gone, as this one would start it.
+fn startNewer(arena: std.mem.Allocator, io: std.Io, r: App.Restart) !void {
+    const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, arena)) orelse return;
+    const install = try Install.of(arena, io, bin) orelse return;
+    if (r.daemon) |pid| if (!os.process.exitsWithin(pid, 30_000)) log.warn("the old daemon didn't end", .{});
+    const args: []const []const u8 = if (r.hidden) &.{"--tray"} else &.{};
+    const started = try os.process.spawn(arena, try install.entry(arena), args, .{ .detached = true });
+    started.close();
 }
 
 /// To the running launcher, which comes to the front. It may still be starting.
@@ -68,4 +82,5 @@ test {
     _ = @import("model/Covers.zig");
     _ = @import("model/Prefs.zig");
     _ = @import("model/words.zig");
+    _ = @import("model/Updates.zig");
 }

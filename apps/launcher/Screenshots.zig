@@ -182,7 +182,7 @@ fn take(s: *Screenshots, a: std.mem.Allocator, toast: *u32) !Said {
         try wrong.print(a, "\nCan't read your screenshot settings: {t}", .{err});
         break :usual Settings{};
     };
-    const folder = try std.fs.path.resolve(a, &.{ try os.user.picturesAlloc(a) orelse return error.NoPictures, names.folderOf(want.folder.slice()) });
+    const folder = try std.fs.path.resolve(a, &.{ try os.shell.folderAlloc(a, .pictures) orelse return error.NoPictures, names.folderOf(want.folder.slice()) });
     try std.Io.Dir.cwd().createDirPath(s.io, folder);
     const path = try pathIn(a, s.io, folder, .{ .year = at.year, .month = at.month, .day = at.day, .hour = at.hour, .minute = at.minute, .second = at.second, .millisecond = at.millisecond });
 

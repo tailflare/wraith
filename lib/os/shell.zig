@@ -1,0 +1,74 @@
+//! Explorer's side of things: shortcuts and the user's folders.
+
+const std = @import("std");
+const sys = @import("sys.zig");
+const com = @import("com.zig");
+const Shell = sys.Win32.UI.Shell;
+const Com = sys.Win32.System.Com;
+
+/// One of the user's folders, wherever they've moved it.
+pub const Folder = enum { desktop, pictures, start_menu };
+
+/// Null if they have none.
+pub fn folderAlloc(gpa: std.mem.Allocator, folder: Folder) error{OutOfMemory}!?[]u8 {
+    var id = switch (folder) {
+        .desktop => Shell.FOLDERID_Desktop,
+        .pictures => Shell.FOLDERID_Pictures,
+        .start_menu => Shell.FOLDERID_Programs,
+    };
+    var text: *u16 = undefined;
+    if (!com.ok(Shell.SHGetKnownFolderPath(&id, 0, sys.none(sys.Win32.Foundation.HANDLE), &text))) return null;
+    defer Com.CoTaskMemFree(text);
+    const chars: [*:0]u16 = @ptrCast(text);
+    return try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.span(chars));
+}
+
+/// Makes a `.lnk` at `path` to the exe `target`, with its icon, replacing any there. COM must be initialised on this thread.
+pub fn shortcut(gpa: std.mem.Allocator, path: []const u8, target: []const u8, description: []const u8) error{ OutOfMemory, Unexpected }!void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var class = Shell.CLSID_ShellLink;
+    var made: *anyopaque = undefined;
+    if (!com.ok(Com.CoCreateInstance(&class, null, .{ .CLSCTX_INPROC_SERVER = true }, @constCast(&Shell.IShellLinkW.IID), &made))) return error.Unexpected;
+    defer com.release(made);
+    const link: *Shell.IShellLinkW = @ptrCast(@alignCast(made));
+    const exe = try wide(a, target);
+    if (!com.ok(link.SetPath(exe))) return error.Unexpected;
+    _ = link.SetDescription(try wide(a, description));
+    _ = link.SetWorkingDirectory(try wide(a, std.fs.path.dirname(target) orelse "."));
+    _ = link.SetIconLocation(exe, 0);
+    const file = com.query(Com.IPersistFile, made) orelse return error.Unexpected;
+    defer com.release(file);
+    if (!com.ok(file.Save(try wide(a, path), sys.of(true)))) return error.Unexpected;
+}
+
+fn wide(a: std.mem.Allocator, text: []const u8) error{ OutOfMemory, Unexpected }![:0]u16 {
+    return std.unicode.wtf8ToWtf16LeAllocZ(a, text) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
+}
+
+const testing = std.testing;
+
+test "a shortcut to an exe" {
+    _ = Com.CoInitializeEx(null, @bitCast(Com.COINIT{ .COINIT_APARTMENTTHREADED = true }));
+    defer Com.CoUninitialize();
+    const a = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
+    defer a.free(dir);
+    const path = try std.fs.path.join(a, &.{ dir, "Example.lnk" });
+    defer a.free(path);
+    const self = try @import("Library.zig").pathAlloc(null, a);
+    defer a.free(self);
+    try shortcut(a, path, self, "An example");
+    try testing.expect((try tmp.dir.statFile(testing.io, "Example.lnk", .{})).size > 0);
+}
+
+test "the user's folders" {
+    for (std.enums.values(Folder)) |folder| {
+        const path = (try folderAlloc(testing.allocator, folder)) orelse return error.TestUnexpectedResult;
+        defer testing.allocator.free(path);
+        try testing.expect(std.fs.path.isAbsolute(path));
+    }
+}

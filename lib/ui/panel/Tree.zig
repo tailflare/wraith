@@ -176,6 +176,7 @@ pub const What = union(enum) {
     title: [:0]const u8,
     heading: [:0]const u8,
     tag: [:0]const u8,
+    link: struct { label: [:0]const u8, clicked: Given("link", 2) },
     bar: f32,
     gap,
     button: struct { label: [:0]const u8, clicked: Given("button", 2) },

@@ -291,6 +291,14 @@ pub fn tag(r: *Relay, said: skry.String) void {
     r.ui.tag(said);
 }
 
+pub fn link(r: *Relay, said: skry.String, clicked: Given("link", 2)) void {
+    r.ui.link(said, r.held(clicked));
+}
+
+pub fn markdown(r: *Relay, said: skry.String, opened: Given("markdown", 2)) void {
+    r.ui.markdown(said, r.held(opened));
+}
+
 pub fn bar(r: *Relay, part: f32) void {
     r.ui.bar(part);
 }

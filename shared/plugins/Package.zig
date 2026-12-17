@@ -26,7 +26,7 @@ pub fn pack(a: Allocator, files: []const File, why: *[]const u8) Error![]const u
         return error.Failed;
     };
     const first = [_]File{.{ .path = Manifest.file_name, .data = text }};
-    return lib_files.zip.write(a, try std.mem.concat(a, File, &.{ &first, p.files }));
+    return lib_files.zip.write(a, try std.mem.concat(a, File, &.{ &first, p.files }), .stored);
 }
 
 /// `all` without a manifest.
@@ -193,7 +193,7 @@ test "one's read, installed and replaced, and what isn't one says why" {
         .{ &.{ manifest, .{ .path = "../out.txt", .data = "" } }, "../out.txt" },
     }) |x| {
         try testing.expectError(error.NotAPlugin, pack(a, x[0], &why));
-        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, x[0]) });
+        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, x[0], .stored) });
         try testing.expectError(error.NotAPlugin, read(a, io, path, &why));
         errdefer std.debug.print("{s}\n", .{why});
         try testing.expect(std.mem.find(u8, why, x[1]) != null);
@@ -249,7 +249,7 @@ test "one says what it has, and isn't read if it's been changed since" {
     };
     const more = try std.mem.concat(a, File, &.{ all, &.{.{ .path = "more.txt", .data = "" }} });
     for ([_][]const File{ changed, more, all[0 .. all.len - 1] }, [_][]const u8{ "paint.skry isn't as", "more.txt isn't as", "paint.skry is missing" }) |files, said| {
-        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, files) });
+        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, files, .stored) });
         try testing.expectError(error.NotAPlugin, read(a, io, path, &why));
         try testing.expect(std.mem.find(u8, why, said) != null);
     }

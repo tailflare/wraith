@@ -2,6 +2,7 @@
 
 const kit = @import("lib_ui");
 const Page = @import("Page.zig");
+const about = @import("about.zig");
 const anticheat = @import("anticheat.zig");
 const develop = @import("develop.zig");
 const exes = @import("exes.zig");
@@ -21,6 +22,7 @@ pub fn show(p: Page, ui: kit.Ui.View) !void {
         .running => running.show(p, body),
         .develop => develop.show(p, body),
         .settings => settings.show(p, body),
+        .about => about.show(p, body),
         .game => game.show(p, body),
     };
     if (m.processes.is_open) try processes.show(p, ui);

@@ -161,6 +161,12 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2) void {
             const color = if (n.tone == .second and n.on) t.second else if (n.tone == .soft) null else looks.tint(x.w, n);
             if (n.on) x.w.pill(r, color orelse t.soft, text) else _ = x.w.tag(r.x, r.y, n.size == .small, color, text);
         },
+        .link => |l| {
+            const t = &x.w.theme.colors;
+            const s = x.w.item("link", r, false);
+            _ = p.block(looks.style(x.w, n).in(draw.mix(t.accent, t.text, s.hover)), r.x, r.y, .{ .room = r.w, .fit = .wrap }, l.label);
+            if (s.clicked) x.say(n, .clicked);
+        },
         .bar => |part| x.w.progress(r, part),
         .gap, .command, .commands, .line, .press, .dialog, .backdrop, .corner => {},
         .button => |b| x.button(n, r, b.label),

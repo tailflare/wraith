@@ -57,6 +57,7 @@ pub fn natural(x: *const Layout, n: *const Node) f32 {
     return switch (n.what) {
         // It has what the rest leave
         .text => |text| if (n.cut and n.grow > 0) 0 else @ceil(looks.style(x.w, n).measure(.{}, text).x),
+        .link => |l| @ceil(looks.style(x.w, n).measure(.{}, l.label).x),
         .title, .heading => |text| @ceil(looks.style(x.w, n).measure(.{}, text).x),
         .tag => |text| x.w.tagSize(n.size == .small, text).x,
         .button => |b| buttonWidth(x.w, n, b.label),
@@ -120,6 +121,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
     };
     const high: f32 = switch (n.what) {
         .text => |text| if (n.cut) looks.style(x.w, n).height() else looks.style(x.w, n).measure(.{ .room = wide, .fit = .wrap }, text).y,
+        .link => |l| looks.style(x.w, n).measure(.{ .room = wide, .fit = .wrap }, l.label).y,
         .title, .heading => |text| if (n.cut) looks.style(x.w, n).height() else looks.style(x.w, n).measure(.{ .room = wide, .fit = .wrap }, text).y,
         .tag => |text| x.w.tagSize(n.size == .small, text).y,
         .button, .action, .menu, .popup => switch (n.size) {

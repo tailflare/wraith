@@ -10,6 +10,7 @@ const EditorBuilder = @import("EditorBuilder.zig");
 const Tree = @import("Tree.zig");
 const icon_named = @import("../draw/icon.zig").find;
 const TableBuilder = @import("TableBuilder.zig");
+const markdown_ = @import("markdown.zig");
 const Menu = @import("../widgets/Menu.zig");
 const Table = @import("../widgets/Table.zig");
 const Toolbar = @import("../widgets/Tools.zig");
@@ -238,6 +239,17 @@ pub fn subject(v: *Builder, said: skry.String) Ui.View {
 
 pub fn tag(v: *Builder, said: skry.String) void {
     _ = v.add(.{ .tag = v.labelled(said) });
+}
+
+pub fn link(v: *Builder, said: skry.String, clicked: Given("link", 2)) void {
+    _ = v.add(.{ .link = .{ .label = v.labelled(said), .clicked = v.dropLater(clicked) } });
+}
+
+pub fn markdown(v: *Builder, said: skry.String, opened: markdown_.Opened) void {
+    const to = v.dropLater(opened);
+    // In a column of its own, so its spacing is its own
+    const in = v.column();
+    markdown_.build(in, v.t.arena.allocator(), v.copy(said), to) catch v.failed();
 }
 
 pub fn gap(v: *Builder) void {

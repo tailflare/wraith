@@ -33,6 +33,9 @@ fn module(l: Layers) *std.Build.Module {
     m.addImport("lib_imgui", l.lib.imgui);
     m.addImport("lib_images", l.lib.images);
     m.addImport("shared_themes", l.shared.themes);
+    m.addImport("shared_updating", l.shared.updating);
+    m.addImport("shared_about", l.shared.about);
+    m.addImport("lib_view", l.lib.view);
     m.addImport("shared_log_lines", l.shared.log_lines);
     m.addImport("shared_screenshots", l.shared.screenshots);
     m.addImport("wraith_ui", l.lib.ui_types);

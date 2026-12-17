@@ -1,0 +1,37 @@
+//! Setup, which each release has as `install/Wraith.exe`, the `wraith` command it puts on PATH, and `wraith-package`, which `dist` builds.
+
+const std = @import("std");
+const common = @import("common.zig");
+const Layers = @import("layers.zig").Layers;
+
+pub fn add(l: Layers, tests: common.Tests) void {
+    const b = l.t.b;
+    const exe = b.addExecutable(.{ .name = "Wraith", .root_module = module(l) });
+    exe.subsystem = .windows;
+    // MSVC's C library looks for `WinMain` otherwise
+    if (!l.t.libCpp()) exe.entry = .{ .symbol_name = "mainCRTStartup" };
+    common.addResources(b, exe, "Wraith", b.path("shared/resources/wraith.manifest"));
+    common.ship(b, exe, "install");
+
+    // Small, as it's all PATH needs
+    const shim = b.addExecutable(.{ .name = "wraith", .root_module = l.t.module("apps/setup/shim.zig", .{ .lib_os = l.lib.os, .install_current = l.shared.install_current }) });
+    common.addResources(b, shim, "Wraith command line", b.path("shared/resources/wraith.manifest"));
+    common.ship(b, shim, "install/bin");
+    tests.add(&.{module(l)});
+
+    // Into `zig-out/tools`, as it isn't shipped. Fast, as it packs hundreds of megabytes
+    const host: Layers = .init(.{ .b = b, .target = b.graph.host, .optimize = .ReleaseFast }, l.v);
+    const tool = b.addExecutable(.{ .name = "wraith-package", .root_module = host.t.module("apps/package/main.zig", .{ .shared_install = host.shared.install, .build_info = host.build_info }) });
+    common.distStep(b).dependOn(&b.addInstallArtifact(tool, .{ .dest_dir = .{ .override = .{ .custom = "tools" } }, .pdb_dir = .disabled, .implib_dir = .disabled }).step);
+    common.distStep(b).dependOn(&b.addInstallDirectory(.{ .source_dir = b.path("docs"), .install_dir = .{ .custom = "dist/docs" }, .install_subdir = "" }).step);
+}
+
+fn module(l: Layers) *std.Build.Module {
+    const m = l.app("apps/setup/main.zig");
+    m.addImport("lib_ui", l.lib.ui);
+    m.addImport("lib_gpu", l.lib.gpu);
+    m.addImport("lib_imgui", l.lib.imgui);
+    m.addImport("shared_updating", l.shared.updating);
+    m.addImport("shared_about", l.shared.about);
+    return m;
+}

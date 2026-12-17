@@ -1,0 +1,194 @@
+name: release
+
+# Run it by hand from the Actions tab, on a commit CI passed. Pick the next patch, minor or major, or manual with
+# a version like 0.1.0 or 0.1.0-alpha.1 (no "v"). It builds `zig build dist` from scratch with that version,
+# packs it with `wraith-package`, uploads it to repo.wraith.io on Cloudflare R2, tags the commit `v<version>` and
+# makes a GitHub release. Nothing's committed, so main stays at 0.0.0.
+#
+#   wraith/<version>/framework-<version>.zip        what an install has in versions\<version>
+#   wraith/<version>/symbols-<version>.zip          its .pdb files, at the same paths
+#   wraith/<version>/docs-<version>.zip             the docs the site shows
+#   wraith/<version>/release.json                   its version, and each zip's name, sha256 and size
+#   wraith/<version>/release.json.sig               release.json's signature, which updates check
+#   wraith/<version>/wraith-setup.exe               its setup
+#   wraith/latest.json                              the newest's version. Prereleases leave it
+#   wraith/wraith-setup.exe                         the newest's setup, for the site's download
+#
+# Needs the R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY secrets, from an R2 token that can write to
+# the bucket, and WRAITH_RELEASE_KEY, the secret half of build/common.zig's `releases_key`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: What to release. Next patch, minor or major goes from the newest tagged release
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+          - manual
+      version:
+        description: Only for manual, like 0.1.0 or 0.1.0-alpha.1 (no "v")
+        required: false
+        type: string
+
+permissions:
+  # Pushes the tag and makes the release
+  contents: write
+  # Reads CI's runs
+  actions: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  BUCKET: wraith-repo
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  release:
+    name: release
+    runs-on: windows-latest
+    timeout-minutes: 90
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v7
+
+      - name: check CI passed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow main_ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          if [ "$passed" = 0 ]; then
+            echo "::error::CI hasn't passed on $GITHUB_SHA"
+            exit 1
+          fi
+
+      - name: work out the version
+        shell: bash
+        env:
+          BUMP: ${{ inputs.bump }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$BUMP" != manual ]; then
+            # The newest release that isn't a prerelease, or 0.0.0 if there's none yet
+            last=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+            IFS=. read -r major minor patch <<< "${last:-0.0.0}"
+            case $BUMP in
+              patch) VERSION="$major.$minor.$((patch + 1))" ;;
+              minor) VERSION="$major.$((minor + 1)).0" ;;
+              major) VERSION="$((major + 1)).0.0" ;;
+            esac
+            echo "Last release ${last:-none}, releasing $VERSION"
+          fi
+          if ! [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$VERSION isn't a version like 1.2.3 or 1.2.3-alpha.1"
+            exit 1
+          fi
+          if [ "$VERSION" = 0.0.0 ]; then
+            echo "::error::0.0.0 is main's version, not a release"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            echo "::error::v$VERSION is already tagged"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: install zig
+        uses: mlugg/setup-zig@v2
+        with:
+          mirror: https://zig.pkg.tailflare.com
+          # From scratch, so nothing stale from a cache gets in
+          use-cache: false
+
+      - name: install .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: fetch packages
+        shell: bash
+        run: for i in 1 2 3 4 5; do zig build --fetch && exit 0; sleep 15; done; exit 1
+
+      - name: build
+        run: zig build dist -Drelease -Doptimize=fast -Dversion=${{ env.VERSION }} --summary line
+
+      - name: check what was built
+        shell: pwsh
+        run: |
+          # dotnet's, naming the build machine's folders
+          $dev = Get-ChildItem -Recurse zig-out\dist -Filter *.dev.json
+          $dev | ForEach-Object { echo "::error::$($_.FullName) shouldn't ship" }
+          if ($dev) { exit 1 }
+
+      - name: pack
+        shell: pwsh
+        env:
+          WRAITH_RELEASE_KEY: ${{ secrets.WRAITH_RELEASE_KEY }}
+        run: |
+          zig-out\tools\wraith-package.exe zig-out\dist zig-out\release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem -Recurse zig-out\release | Format-Table Length, FullName
+
+      # Everything versioned goes up before the tag, so a failed upload leaves nothing tagged and the run can be
+      # retried. latest.json goes last, so it never names a version that isn't there.
+      - name: upload
+        shell: pwsh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          # R2 doesn't take the checksums newer AWS CLIs send by default
+          AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+          AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          $v = $env:VERSION
+          $types = @{ ".zip" = "application/zip"; ".json" = "application/json"; ".sig" = "text/plain"; ".exe" = "application/vnd.microsoft.portable-executable" }
+          foreach ($f in Get-ChildItem "zig-out\release\$v") {
+            aws s3 cp $f.FullName "s3://$env:BUCKET/wraith/$v/$($f.Name)" --endpoint-url $env:R2_ENDPOINT --content-type $types[$f.Extension] --cache-control "public, max-age=31536000, immutable"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
+      - name: tag
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" -m "v$VERSION"
+          git push origin "v$VERSION"
+
+      - name: github release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          [[ $VERSION == *-* ]] && pre="--prerelease"
+          gh release create "v$VERSION" zig-out/release/$VERSION/* --title "Wraith $VERSION" --generate-notes --verify-tag $pre
+
+      - name: publish
+        shell: pwsh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+          AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          if ($env:VERSION -match '-') { echo "A prerelease, so latest.json stays as it was"; exit 0 }
+          aws s3 cp zig-out\release\wraith-setup.exe "s3://$env:BUCKET/wraith/wraith-setup.exe" --endpoint-url $env:R2_ENDPOINT `
+            --content-type application/vnd.microsoft.portable-executable --cache-control no-cache
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          aws s3 cp zig-out\release\latest.json "s3://$env:BUCKET/wraith/latest.json" --endpoint-url $env:R2_ENDPOINT `
+            --content-type application/json --cache-control no-cache
+          if ($LASTEXITCODE -ne 0) { exit 1 }

@@ -19,6 +19,7 @@ const Play = @import("Play.zig");
 const Prefs = @import("Prefs.zig");
 const Processes = @import("Processes.zig");
 const Running = @import("Running.zig");
+const Updates = @import("Updates.zig");
 const Cached = @import("cached.zig").Cached;
 
 const W = wraith.Wraith;
@@ -37,6 +38,12 @@ calls: Calls,
 
 /// None while it can't be reached.
 daemon: ?C.Daemon = null,
+
+/// The daemon's process, while it's reached.
+daemon_pid: ?u32 = null,
+
+/// It's ending as a newer version takes over, so this starts again as that.
+restarting: bool = false,
 games: Cached(W.Install, "Wraith.Install") = .{},
 sessions: Cached(Link.Session, "Wraith.Link.Session") = .{},
 asking_sessions: bool = false,
@@ -63,6 +70,7 @@ running: Running,
 processes: Processes,
 machine: Machine,
 logs: Logs,
+updates: Updates,
 picking: ?*Picking = null,
 picked: Picked = undefined,
 
@@ -71,7 +79,7 @@ lock: os.sync.Mutex = .{},
 wanted: ?Screen = null,
 wanted_id: std.ArrayList(u8) = .empty,
 
-pub const Screen = enum { library, running, develop, settings, game };
+pub const Screen = enum { library, running, develop, settings, about, game };
 
 const Picked = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque, path: []const u8) void };
 
@@ -94,6 +102,9 @@ pub const Front = struct {
     /// The daemon's stopping.
     quit: *const fn (ctx: *anyopaque) void,
 
+    /// The licences are asked for, in their own window.
+    licenses: *const fn (ctx: *anyopaque) void,
+
     /// The window file dialogs open over.
     owner: ?window.Handle = null,
 };
@@ -115,6 +126,7 @@ pub fn init(m: *Model, a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, un
         .processes = .{ .m = m },
         .machine = .{ .m = m },
         .logs = .{ .m = m },
+        .updates = .{ .m = m },
     };
 }
 
@@ -133,6 +145,7 @@ pub fn deinit(m: *Model) void {
     m.processes.deinit();
     m.machine.deinit();
     m.logs.deinit();
+    m.updates.deinit();
     m.game_id.deinit(m.a);
     m.wanted_id.deinit(m.a);
 }
@@ -146,6 +159,7 @@ pub fn joined(m: *Model, daemon: C.Daemon) void {
     m.askGames();
     m.machine.load();
     m.logs.joined();
+    m.updates.joined();
     m.changed();
 }
 
@@ -156,8 +170,10 @@ pub fn left(m: *Model) void {
     m.changed();
 }
 
-fn stopping(m: *Model, answer: ?void) void {
-    if (answer != null) m.front.quit(m.front.ctx);
+fn stopping(m: *Model, answer: ?C.Ending) void {
+    const why = answer orelse return;
+    m.restarting = why == .updating;
+    m.front.quit(m.front.ctx);
 }
 
 /// Handles pending work. Returns whether there's more. Otherwise wait for `bell`.
@@ -169,6 +185,7 @@ pub fn step(m: *Model) bool {
         if (os.time.nanos() -| m.polled >= 2 * std.time.ns_per_s) m.askSessions();
         m.game.step();
         m.logs.step();
+        m.updates.step();
         m.fetch();
     }
     const more = m.calls.step();
@@ -260,6 +277,10 @@ pub fn changed(m: *Model) void {
 
 pub fn say(m: *Model, why: []const u8) void {
     m.front.say(m.front.ctx, why);
+}
+
+pub fn showLicenses(m: *Model) void {
+    m.front.licenses(m.front.ctx);
 }
 
 fn trouble(ctx: *anyopaque, why: []const u8) void {

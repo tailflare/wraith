@@ -1789,3 +1789,64 @@ test "one axis of several places is dragged by as much on each, with the others 
     t.frames(2);
     try testing.expectEqual([2]math.Vec3{ .init(4, 2, 3), .init(8, 2, 4) }, x.given);
 }
+
+const Notes = struct {
+    opened: std.ArrayList(u8) = .empty,
+
+    const text =
+        \\# Notes
+        \\
+        \\Some text
+        \\running on.
+        \\
+        \\- a **bullet**
+        \\
+        \\https://example.com/a
+        \\
+        \\| A | B |
+        \\|---|---|
+        \\| [x](https://example.com/x) | y |
+        \\
+        \\```
+        \\code
+        \\```
+        \\
+        \\> A quote
+        \\>
+        \\> of two paragraphs
+    ;
+
+    fn build(n: *Notes, ui: Ui.View) void {
+        ui.markdown(.from(text), .init(n, open));
+    }
+
+    fn open(n: *Notes, url: skry.String) void {
+        n.opened.clearRetainingCapacity();
+        n.opened.appendSlice(testing.allocator, url.slice()) catch {};
+    }
+};
+
+test "markdown's built from the view's controls, and its links opened" {
+    var n: Notes = .{};
+    defer n.opened.deinit(testing.allocator);
+    var t: Test = undefined;
+    try t.init(&n, Notes.build);
+    defer t.deinit();
+    t.frames(2);
+    const all = t.p.tree.?.root.first.?;
+    var kinds: std.ArrayList(std.meta.Tag(Tree.What)) = .empty;
+    defer kinds.deinit(testing.allocator);
+    var each = all.first;
+    while (each) |one| : (each = one.next) try kinds.append(testing.allocator, one.what);
+    try testing.expectEqualSlices(std.meta.Tag(Tree.What), &.{ .title, .text, .row, .link, .box, .box, .box }, kinds.items);
+    const quote = all.last.?;
+    try testing.expectEqualStrings("A quote", quote.first.?.what.text);
+    try testing.expectEqualStrings("of two paragraphs", quote.last.?.what.text);
+    const text = all.first.?.next.?;
+    try testing.expectEqualStrings("Some text running on.", text.what.text);
+    try testing.expectEqualStrings("a bullet", all.first.?.next.?.next.?.last.?.what.text);
+    const link = text.next.?.next.?;
+    t.click(link.at.x + 4, link.at.y + link.at.h / 2);
+    t.frames(1);
+    try testing.expectEqualStrings("https://example.com/a", n.opened.items);
+}

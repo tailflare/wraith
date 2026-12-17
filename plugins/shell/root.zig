@@ -7,6 +7,7 @@ const rt = @import("skry_rt_zig");
 const About = @import("About.zig");
 const Facts = @import("Facts.zig");
 const Log = @import("Log.zig");
+const LicensesPage = @import("LicensesPage.zig");
 const Looks = @import("Looks.zig");
 const Muting = @import("Muting.zig");
 const Page = @import("Page.zig").Page;
@@ -34,6 +35,7 @@ const Shell = struct {
     tweaks_page: ?*Page(TweaksPage) = null,
     settings_page: ?*Page(SettingsPage) = null,
     log_page: ?*Page(Log) = null,
+    licenses_page: ?*Page(LicensesPage) = null,
     about_page: ?*Page(About) = null,
 
     // From the host
@@ -79,7 +81,8 @@ const Shell = struct {
         s.tweaks_page = try .open(a, api, TweaksPage.options, .init(a, api));
         s.settings_page = try .open(a, api, SettingsPage.options, .{ .settings = .init(a, api, null) });
         s.log_page = try .open(a, api, Log.options, .{ .log = api.log(), .arena = .init(a) });
-        s.about_page = try .open(a, api, About.options, .{ .api = api, .log = s.log_page.?.panel });
+        s.licenses_page = try .open(a, api, LicensesPage.options, .{ .api = api });
+        s.about_page = try .open(a, api, About.options, .{ .api = api, .log = s.log_page.?.panel, .licenses = s.licenses_page.?.panel });
         s.looks_again = api.phases().on(W.DrawUi, .init(s, lookAgain));
         s.facts = .{ .api = api };
         s.facts_shown = api.bar().addFacts(.init(&s.facts, Facts.now));
@@ -141,8 +144,8 @@ const Shell = struct {
             if (x.table != null) x.drop();
             x.* = .none;
         }
-        // About's button opens the log
-        inline for (.{ &s.about_page, &s.log_page, &s.settings_page, &s.tweaks_page }) |page| {
+        // About's buttons open the log and licences
+        inline for (.{ &s.about_page, &s.licenses_page, &s.log_page, &s.settings_page, &s.tweaks_page }) |page| {
             if (page.*) |p| p.close();
             page.* = null;
         }
@@ -166,6 +169,7 @@ test {
     _ = About;
     _ = Facts;
     _ = Log;
+    _ = LicensesPage;
     _ = Looks;
     _ = PlayerTweaks;
     _ = @import("Rows.zig");

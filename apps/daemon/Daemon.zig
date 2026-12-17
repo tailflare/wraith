@@ -22,7 +22,9 @@ const Settings = @import("Settings.zig");
 const Shaders = @import("Shaders.zig");
 const Helpers = @import("Helpers.zig");
 const Roots = core.Roots;
-const desktop = @import("desktop.zig");
+const Updates = @import("Updates.zig");
+const installing = @import("shared_install");
+const desktop = installing.desktop;
 const proxies = @import("proxies.zig");
 
 const W = wraith.Wraith;
@@ -53,6 +55,7 @@ unit: core.Unit,
 settings: Settings,
 helpers: Helpers,
 shaders: Shaders,
+updates: Updates,
 
 /// What the launcher shows as Wraith's log, once `main` has `std.log` write there.
 logged: Log,
@@ -62,6 +65,9 @@ group: std.Io.Group = .init,
 
 /// Set as it closes, ending waits for games to start.
 stopping: os.atomic.Value(bool) = .init(false),
+
+/// Games being got into, or waited for, which an update holds off for.
+booting: os.atomic.Value(u32) = .init(0),
 
 /// Exes starting by proxy that were asked for with the console.
 proxied_consoles: std.ArrayList([]const u8) = .empty,
@@ -76,6 +82,9 @@ connected: u64 = 0,
 /// Whether each game it booted has the console, for reloading it the same.
 consoles: std.hash_map.Auto(u32, bool) = .empty,
 
+/// The games to get back into as the version that takes over. Read once `run` returns.
+moving: std.ArrayList(Moving) = .empty,
+
 /// Guards `found`.
 found_lock: os.sync.Mutex = .{},
 
@@ -83,6 +92,8 @@ found_lock: os.sync.Mutex = .{},
 found: ?Found = null,
 
 const Found = struct { arena: std.heap.ArenaAllocator, games: []const W.Install };
+
+pub const Moving = struct { pid: u32, console: bool };
 
 pub const Options = struct {
     /// The pipe. Tests give their own.
@@ -93,6 +104,12 @@ pub const Options = struct {
 
     /// The folder with the runtime DLLs and built-in plugins. A full path, as games start in their own folders.
     bin: []const u8,
+
+    /// The install it's in, unless it's a dev build.
+    install: ?installing.Install = null,
+
+    /// Where it updates from.
+    source: installing.releases.Source = .{},
 
     /// It exits after this long with no clients.
     idle_ms: u32 = 30_000,
@@ -123,10 +140,15 @@ const Conn = struct {
     /// `stopping`'s, settled as the daemon stops, under the daemon's lock.
     stopper: ?rt.Resolver = null,
 
+    /// `updates`'s, settled as they change, under the daemon's lock.
+    watcher: ?Watcher = null,
+
     /// Its stopper's settled, so the stop waits for it to go.
     told: bool = false,
 
     served: Served,
+
+    const Watcher = struct { from: u64, resolver: rt.Resolver };
 
     fn sessionOf(c: *const Conn) ?*const L.Session {
         const s = c.session orelse return null;
@@ -213,7 +235,7 @@ const GameFiles = struct {
 pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     const d = try gpa.create(Daemon);
     errdefer gpa.destroy(d);
-    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .logged = .init(gpa) };
+    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .logged = .init(gpa) };
     errdefer d.logged.deinit();
     errdefer d.threaded.deinit();
     d.unit = try commands.unit(gpa);
@@ -232,6 +254,8 @@ pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
         .helpers = &d.helpers,
         .free = .{ .permits = std.Thread.getCpuCount() catch 4 },
     };
+    d.updates = try .init(d);
+    errdefer d.updates.deinit();
     d.server = try .init(gpa, options.name, .{ .first = true });
     return d;
 }
@@ -239,6 +263,7 @@ pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
 /// Closes every client, waits for running work and frees the pipe's name.
 pub fn destroy(d: *Daemon) void {
     d.stopping.store(true, .release);
+    d.updates.close();
     d.helpers.close();
     // Running work still uses them
     d.lock.lock();
@@ -249,6 +274,8 @@ pub fn destroy(d: *Daemon) void {
     conns.deinit(d.gpa);
     d.group.await(d.io()) catch {};
     d.helpers.deinit();
+    d.updates.deinit();
+    d.moving.deinit(d.gpa);
     d.consoles.deinit(d.gpa);
     d.proxied_consoles.deinit(d.gpa);
     if (d.found) |*f| f.arena.deinit();
@@ -260,7 +287,7 @@ pub fn destroy(d: *Daemon) void {
     d.gpa.destroy(d);
 }
 
-fn io(d: *Daemon) std.Io {
+pub fn io(d: *Daemon) std.Io {
     return d.threaded.io();
 }
 
@@ -271,6 +298,7 @@ pub fn run(d: *Daemon) void {
         const conn = d.server.accept(d.options.tick_ms) catch |err| switch (err) {
             error.TimedOut => {
                 idle = if (d.reap() == 0) idle + d.options.tick_ms else 0;
+                d.updates.tick();
                 if (idle >= d.options.idle_ms) return;
                 continue;
             },
@@ -341,7 +369,7 @@ fn reap(d: *Daemon) usize {
 }
 
 /// `err` with why, for whoever asked, and in the log.
-fn refuse(d: *Daemon, err: anytype, comptime fmt: []const u8, args: anytype) @TypeOf(err) {
+pub fn refuse(d: *Daemon, err: anytype, comptime fmt: []const u8, args: anytype) @TypeOf(err) {
     log.warn(fmt, args);
     return rt.explain(d.runtime, err, fmt, args);
 }
@@ -361,7 +389,8 @@ fn free(d: *Daemon, c: *Conn) void {
         d.playedNow(s.install.id.slice());
     }
     // Its call has already given up, so this only frees it
-    if (c.stopper) |r| rt.resolve(r, {});
+    if (c.stopper) |r| rt.resolve(r, C.Ending.stopped);
+    if (c.watcher) |w| w.resolver.fail(.gone);
     if (c.session) |*s| s.deinit();
     d.gpa.destroy(c);
 }
@@ -441,10 +470,69 @@ fn failed(pair: anytype) @TypeOf(pair.promise) {
 
 /// Runs `call` with `args` and its promise's resolver as a task in the group, or right here if it can't.
 fn later(d: *Daemon, comptime P: type, comptime call: anytype, args: anytype) P {
+    return d.laterIn(&d.group, P, call, args);
+}
+
+fn laterIn(d: *Daemon, group: *std.Io.Group, comptime P: type, comptime call: anytype, args: anytype) P {
     const pair = rt.make(d.runtime, P) catch return .none;
     const all = args ++ .{pair.resolver};
-    d.group.concurrent(d.io(), call, all) catch @call(.auto, call, all);
+    group.concurrent(d.io(), call, all) catch @call(.auto, call, all);
     return pair.promise;
+}
+
+/// Tells who's watching that the updates have changed.
+pub fn tellUpdates(d: *Daemon) void {
+    d.lock.lock();
+    defer d.lock.unlock();
+    for (d.conns.items) |c| if (c.watcher) |w| {
+        if (w.from == d.updates.changeNow()) continue;
+        c.watcher = null;
+        d.updates.answer(w.resolver);
+    };
+}
+
+/// Every launcher told why it's ending, and every game out of Wraith, and into `moving` if they're to be moved.
+fn end(d: *Daemon, why: C.Ending) void {
+    var told: std.ArrayList(rt.Resolver) = .empty;
+    defer told.deinit(d.gpa);
+    {
+        d.lock.lock();
+        defer d.lock.unlock();
+        for (d.conns.items) |c| {
+            if (c.stopper) |r| if (told.append(d.gpa, r)) {
+                c.stopper = null;
+                c.told = true;
+            } else |_| {};
+            if (c.sessionOf()) |s| d.moving.append(d.gpa, .{ .pid = s.pid, .console = d.consoles.get(s.pid) orelse false }) catch {};
+        }
+    }
+    for (told.items) |r| rt.resolve(r, why);
+    // Those moving to the new version stay to show it
+    var waited: u32 = 0;
+    while (why == .stopped and waited < quit_ms and d.launchersLeft()) : (waited += 20) os.thread.sleepMs(20);
+    for (d.moving.items) |m| boot.unload(d.gpa, m.pid) catch |err| log.warn("can't detach from {d}: {t}", .{ m.pid, err });
+    if (why == .stopped) d.moving.clearRetainingCapacity();
+}
+
+/// Whether a game runs Wraith, or is being got into.
+pub fn inGames(d: *Daemon) bool {
+    if (d.booting.load(.acquire) > 0) return true;
+    d.lock.lock();
+    defer d.lock.unlock();
+    for (d.conns.items) |c| if (c.sessionOf() != null) return true;
+    return false;
+}
+
+/// As the version just installed, which `main` starts.
+pub fn restart(d: *Daemon) void {
+    d.stopping.store(true, .release);
+    d.end(.updating);
+    d.stop();
+}
+
+/// Where a proxy finds Wraith: the install, so it's whichever version's in use.
+fn whereWraithIs(d: *Daemon) []const u8 {
+    return if (d.options.install) |i| i.dir else d.options.bin;
 }
 
 fn loader(d: *Daemon) boot.Loader {
@@ -541,6 +629,16 @@ fn steamAppId(install: W.Install) ?[]const u8 {
     return if (std.mem.startsWith(u8, start, prefix)) start[prefix.len..] else null;
 }
 
+/// The folder for PATH.
+fn cliDir(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const u8 {
+    return if (d.options.install) |i| i.cliDir(a) else binOf(a);
+}
+
+/// What opens the launcher.
+fn launcherExe(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const u8 {
+    return if (d.options.install) |i| i.entry(a) else std.fs.path.join(a, &.{ try binOf(a), "wraith-launcher.exe" });
+}
+
 /// The daemon's own folder, where `wraith.exe` and the launcher are beside it.
 fn binOf(a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const u8 {
     const exe = os.Library.pathAlloc(null, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
@@ -597,7 +695,7 @@ fn proxyFolder(d: *Daemon, a: std.mem.Allocator, exe: []const u8) boot.Error!pro
 fn proxyBeside(d: *Daemon, a: std.mem.Allocator, exe: []const u8) ?C.Proxy {
     const folder = d.proxyFolder(a, exe) catch return null;
     const there = (folder.find() catch return null) orelse return null;
-    return folder.put(d.options.bin, d.pipeToName(a), there.dll) catch |err| {
+    return folder.put(d.options.bin, d.whereWraithIs(), d.pipeToName(a), there.dll) catch |err| {
         log.info("can't update the proxy beside {s}: {t}", .{ exe, err });
         return there;
     };
@@ -672,7 +770,7 @@ fn putProxy(d: *Daemon, a: std.mem.Allocator, exe: []const u8, dll: ?L.ProxyDll,
         const install = stores.identifyGame(a, d.io(), exe, where) catch return error.Failed;
         if (install.anticheat.len != 0) return d.refuse(error.AntiCheat, "{s} has anti-cheat ({s}), so Wraith won't attach", .{ install.name.optional() orelse std.fs.path.basename(exe), install.anticheat.slice()[0].label.slice() });
     }
-    return folder.put(d.options.bin, d.pipeToName(a), dll) catch |err| d.proxyFailed(err, exe);
+    return folder.put(d.options.bin, d.whereWraithIs(), d.pipeToName(a), dll) catch |err| d.proxyFailed(err, exe);
 }
 
 fn proxyFailed(d: *Daemon, err: boot.Error, exe: []const u8) boot.Error {
@@ -776,30 +874,33 @@ const Served = struct {
     }
 
     fn stopLater(d: *Daemon, resolver: rt.Resolver) void {
-        var told: std.ArrayList(rt.Resolver) = .empty;
-        defer told.deinit(d.gpa);
-        var in: std.ArrayList(u32) = .empty;
-        defer in.deinit(d.gpa);
-        d.lock.lock();
-        for (d.conns.items) |c| {
-            if (c.stopper) |r| if (told.append(d.gpa, r)) {
-                c.stopper = null;
-                c.told = true;
-            } else |_| {};
-            if (c.sessionOf()) |session| in.append(d.gpa, session.pid) catch {};
-        }
-        d.lock.unlock();
-        for (told.items) |r| rt.resolve(r, {});
-        var waited: u32 = 0;
-        while (waited < quit_ms and d.launchersLeft()) : (waited += 20) os.thread.sleepMs(20);
-        for (in.items) |pid| boot.unload(d.gpa, pid) catch |err| log.warn("can't detach from {d}: {t}", .{ pid, err });
+        d.end(.stopped);
         rt.resolve(resolver, {});
         d.stop();
     }
 
-    pub fn stopping(s: *Served) Skry.Done {
+    pub fn updates(s: *Served, change: u64) Skry.Promise(C.Updates) {
         const d = s.daemon;
-        const pair = rt.make(d.runtime, Skry.Done) catch return .none;
+        const pair = rt.make(d.runtime, Skry.Promise(C.Updates)) catch return .none;
+        d.lock.lock();
+        defer d.lock.unlock();
+        if (s.conn.watcher) |old| old.resolver.fail(.gone);
+        s.conn.watcher = null;
+        if (change == d.updates.changeNow()) s.conn.watcher = .{ .from = change, .resolver = pair.resolver } else d.updates.answer(pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn checkUpdates(s: *Served) Ended {
+        return s.daemon.laterIn(&s.daemon.updates.group, Ended, Updates.checkLater, .{&s.daemon.updates});
+    }
+
+    pub fn update(s: *Served) Ended {
+        return s.daemon.laterIn(&s.daemon.updates.group, Ended, Updates.updateLater, .{&s.daemon.updates});
+    }
+
+    pub fn stopping(s: *Served) Skry.Promise(C.Ending) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(C.Ending)) catch return .none;
         d.lock.lock();
         defer d.lock.unlock();
         if (s.conn.stopper) |old| old.fail(.gone);
@@ -863,6 +964,8 @@ const Served = struct {
     }
 
     fn injectLater(d: *Daemon, target: []u8, console: bool, resolver: rt.Resolver) void {
+        _ = d.booting.fetchAdd(1, .acq_rel);
+        defer _ = d.booting.fetchSub(1, .acq_rel);
         defer d.gpa.free(target);
         const injected = d.bootInto(target, console) catch |err| {
             const why = d.refuse(err, "can't attach to {s}: {t}", .{ target, err });
@@ -878,6 +981,8 @@ const Served = struct {
     }
 
     fn launchLater(d: *Daemon, l: *Launch, console: bool, resolver: rt.Resolver) void {
+        _ = d.booting.fetchAdd(1, .acq_rel);
+        defer _ = d.booting.fetchSub(1, .acq_rel);
         defer l.destroy();
         const a = l.arena.allocator();
         if (d.proxyBeside(a, l.exe) != null) {
@@ -902,6 +1007,8 @@ const Served = struct {
     }
 
     fn attachLater(d: *Daemon, p: *Play, resolver: rt.Resolver) void {
+        _ = d.booting.fetchAdd(1, .acq_rel);
+        defer _ = d.booting.fetchSub(1, .acq_rel);
         defer p.destroy();
         const injected = d.attachTo(p) catch |err| {
             const why = if (rt.explanation(d.runtime, err).len > 0) err else d.refuse(err, "can't attach to {s}: {t}", .{ p.id, err });
@@ -917,6 +1024,8 @@ const Served = struct {
     }
 
     fn watchLater(d: *Daemon, text: []u8, console: bool, resolver: rt.Resolver) void {
+        _ = d.booting.fetchAdd(1, .acq_rel);
+        defer _ = d.booting.fetchSub(1, .acq_rel);
         defer d.gpa.free(text);
         const target: Watch.Target = .of(d.io(), text);
         const got = d.loader().watch(target, stores.start_none, console, Stop{ .daemon = d, .resolver = resolver }) catch |err| {
@@ -1126,6 +1235,8 @@ const Served = struct {
     }
 
     fn playLater(d: *Daemon, p: *Play, resolver: rt.Resolver) void {
+        _ = d.booting.fetchAdd(1, .acq_rel);
+        defer _ = d.booting.fetchSub(1, .acq_rel);
         defer p.destroy();
         const got = d.playIn(p, resolver) catch |err| {
             const why = if (rt.explanation(d.runtime, err).len > 0) err else d.refuse(err, "can't play {s}: {t}", .{ p.id, err });
@@ -1185,7 +1296,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(C.Cli)) catch return .none;
         const a = rt.holding(&pair.resolver);
-        const bin = binOf(a) catch return failed(pair);
+        const bin = d.cliDir(a) catch return failed(pair);
         rt.resolve(pair.resolver, C.Cli{ .dir = .from(bin), .onPath = desktop.onPath(a, bin) });
         return pair.promise;
     }
@@ -1195,7 +1306,7 @@ const Served = struct {
         const R = skry.Result(C.BootError, C.Cli);
         const pair = rt.make(d.runtime, Skry.Promise(R)) catch return .none;
         const a = rt.holding(&pair.resolver);
-        const bin = binOf(a) catch return failed(pair);
+        const bin = d.cliDir(a) catch return failed(pair);
         desktop.setPath(a, bin, on) catch |err| {
             rt.resolve(pair.resolver, R.from(d.refuse(error.Failed, "can't change PATH: {t}", .{err})));
             return pair.promise;
@@ -1208,7 +1319,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(C.Startup)) catch return .none;
         const a = rt.holding(&pair.resolver);
-        const command = desktop.startupCommand(a, binOf(a) catch return failed(pair)) catch return failed(pair);
+        const command = desktop.startupCommand(a, d.launcherExe(a) catch return failed(pair)) catch return failed(pair);
         rt.resolve(pair.resolver, C.Startup{ .command = .from(command), .on = desktop.startsWith(a, command) });
         return pair.promise;
     }
@@ -1218,7 +1329,7 @@ const Served = struct {
         const R = skry.Result(C.BootError, C.Startup);
         const pair = rt.make(d.runtime, Skry.Promise(R)) catch return .none;
         const a = rt.holding(&pair.resolver);
-        const command = desktop.startupCommand(a, binOf(a) catch return failed(pair)) catch return failed(pair);
+        const command = desktop.startupCommand(a, d.launcherExe(a) catch return failed(pair)) catch return failed(pair);
         desktop.setStartup(a, command, on) catch {
             rt.resolve(pair.resolver, R.from(d.refuse(error.Failed, "can't change Windows' startup list", .{})));
             return pair.promise;
@@ -1264,7 +1375,6 @@ test {
     _ = @import("tests.zig");
     _ = Settings;
     _ = Shaders;
-    _ = desktop;
     _ = running;
     _ = attachable;
     _ = proxies;

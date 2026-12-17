@@ -9,6 +9,7 @@ const W = @import("wraith").Wraith;
 const Model = @import("../model/Model.zig");
 const LogBox = @import("LogBox.zig");
 const Nav = @import("Nav.zig");
+const Update = @import("Update.zig");
 const Page = @import("Page.zig");
 const ErrorBox = @import("ErrorBox.zig");
 const pages = @import("pages.zig");
@@ -29,6 +30,7 @@ themes: Themes,
 theme: os.atomic.Value(W.Theme),
 panel: *kit.Panel,
 nav: Nav,
+update: Update,
 log_box: LogBox,
 error_box: ErrorBox,
 
@@ -37,8 +39,10 @@ last: std.heap.ArenaAllocator,
 
 /// In place, as its panel points at it.
 pub fn init(s: *Screens, a: std.mem.Allocator, m: *Model, themes: Themes) !void {
-    s.* = .{ .m = m, .themes = themes, .theme = .init(m.prefs.saved.theme), .panel = undefined, .nav = try .init(a, m), .log_box = .init(a, m), .error_box = .{ .a = a }, .last = .init(a) };
+    s.* = .{ .m = m, .themes = themes, .theme = .init(m.prefs.saved.theme), .panel = undefined, .nav = try .init(a, m), .update = undefined, .log_box = .init(a, m), .error_box = .{ .a = a }, .last = .init(a) };
     errdefer s.nav.deinit();
+    s.update = try .init(a, m);
+    errdefer s.update.deinit();
     s.panel = try .create(.{ .a = a, .build = .init(s, build), .wake = .{ .ctx = s, .func = wake } });
 }
 
@@ -46,6 +50,7 @@ pub fn init(s: *Screens, a: std.mem.Allocator, m: *Model, themes: Themes) !void 
 pub fn deinit(s: *Screens) void {
     s.panel.destroy();
     s.nav.deinit();
+    s.update.deinit();
     s.log_box.deinit();
     s.error_box.deinit();
     s.last.deinit();
@@ -57,6 +62,7 @@ fn wake(_: *anyopaque) void {
 
 pub fn changed(s: *Screens) void {
     s.nav.tell();
+    s.update.tell();
     s.log_box.tell();
     s.panel.changed();
 }
@@ -89,6 +95,8 @@ pub fn draw(ctx: *anyopaque, surface: *kit.Surface) void {
         c.ImGui_PopStyleVarEx(2);
         defer c.ImGui_End();
         ui.begin();
+        // Nothing else while Wraith updates
+        if (s.update.draw(ui, all)) return;
         backdrop.draw(ui, page);
         s.panel.show(ui, rest);
         s.nav.draw(ui, .{ .x = all.x, .y = all.y, .w = Nav.width, .h = all.h });

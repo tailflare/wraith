@@ -1,7 +1,9 @@
 //! Windows paths: compared as Windows does, ignoring case and slash direction.
 
 const std = @import("std");
-const FileSystem = @import("sys.zig").Win32.Storage.FileSystem;
+const sys = @import("sys.zig");
+const FileSystem = sys.Win32.Storage.FileSystem;
+const F = sys.Win32.Foundation;
 
 pub fn fold(c: u8) u8 {
     return if (c == '/') '\\' else std.ascii.toLower(c);
@@ -68,7 +70,37 @@ pub fn fixedDrives(buf: *[26][3]u8) []const [3]u8 {
     return buf[0..n];
 }
 
+/// Renames a file, even a running exe, which std's rename can't as it asks to write it. Fails if `to` exists.
+pub fn move(gpa: std.mem.Allocator, from: []const u8, to: []const u8) error{ OutOfMemory, NotFound, Taken, Unexpected }!void {
+    const from_w = std.unicode.wtf8ToWtf16LeAllocZ(gpa, from) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotFound;
+    defer gpa.free(from_w);
+    const to_w = std.unicode.wtf8ToWtf16LeAllocZ(gpa, to) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotFound;
+    defer gpa.free(to_w);
+    if (sys.ok(FileSystem.MoveFileExW(from_w, to_w, .{}))) return;
+    return switch (F.GetLastError()) {
+        .ERROR_FILE_NOT_FOUND, .ERROR_PATH_NOT_FOUND => error.NotFound,
+        .ERROR_ALREADY_EXISTS, .ERROR_FILE_EXISTS => error.Taken,
+        else => error.Unexpected,
+    };
+}
+
 const testing = std.testing;
+
+test move {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(dir);
+    const from = try std.fs.path.join(testing.allocator, &.{ dir, "a.txt" });
+    defer testing.allocator.free(from);
+    const to = try std.fs.path.join(testing.allocator, &.{ dir, "b.txt" });
+    defer testing.allocator.free(to);
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.txt", .data = "x" });
+    try move(testing.allocator, from, to);
+    try testing.expectError(error.NotFound, move(testing.allocator, from, to));
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.txt", .data = "y" });
+    try testing.expectError(error.Taken, move(testing.allocator, from, to));
+}
 
 test within {
     try testing.expect(within("C:\\Games\\Kai", "c:/games/KAI/bin/kai.exe"));

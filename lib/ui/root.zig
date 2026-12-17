@@ -40,6 +40,7 @@ pub const Shown = @import("surface/Shown.zig");
 pub const Window = @import("surface/Window.zig");
 pub const PopupMenu = @import("surface/PopupMenu.zig");
 pub const ToastWindow = @import("surface/ToastWindow.zig");
+pub const PanelWindow = @import("surface/PanelWindow.zig");
 pub const frame = @import("surface/frame.zig");
 pub const shoot = @import("surface/shoot.zig").shoot;
 pub const Shot = @import("surface/shoot.zig").Options;
@@ -69,6 +70,7 @@ test {
     _ = @import("widgets/numbers.zig");
     _ = @import("panel/lines.zig");
     _ = @import("panel/tables.zig");
+    _ = @import("panel/markdown.zig");
     _ = @import("panel/tests.zig");
     _ = Windows;
     _ = Toasts;
@@ -80,4 +82,5 @@ test {
     _ = Window;
     _ = PopupMenu;
     _ = ToastWindow;
+    _ = PanelWindow;
 }

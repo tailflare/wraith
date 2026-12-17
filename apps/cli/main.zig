@@ -64,6 +64,7 @@ const usage_text =
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
     \\  path [on|off]              Add wraith to your PATH
     \\  startup [on|off]           Start Wraith with Windows
+    \\  update                     Install Wraith's newest version, moving games onto it
     \\  stop                       Stop Wraith and detach from all games
     \\  --version
     \\  --quiet                    Only print errors
@@ -229,6 +230,7 @@ const commands: std.StaticStringMap(Command) = .initComptime(.{
     .{ "path", onPath },
     .{ "startup", startup },
     .{ "stop", stop },
+    .{ "update", update },
 });
 
 fn pidArg(args: []const []const u8, i: usize) error{Usage}!u32 {
@@ -494,6 +496,19 @@ fn dev(c: Cli, args: []const []const u8) !void {
         for (f.plugins.slice()) |id| try c.out.print("    {s}\n", .{id.slice()});
         for (f.problems.slice()) |why| try c.out.print("    {s}\n", .{why.slice()});
     }
+}
+
+fn update(c: Cli, args: []const []const u8) !void {
+    if (args.len != 0) return error.Usage;
+    try (try c.await(c.daemon.checkUpdates())).check();
+    const now = try c.await(c.daemon.updates(0));
+    const newest = try c.arena.dupe(u8, now.newest.optional() orelse return c.out.print("Wraith {s} is the newest.\n", .{now.version.slice()}));
+    try c.out.print("Updating to Wraith {s}.\n", .{newest});
+    try c.out.flush();
+    try (try c.await(c.daemon.update())).check();
+    // Gone, so what's run next is the new one
+    if (c.daemon_pid) |pid| _ = os.process.exitsWithin(pid, 30_000);
+    try c.out.print("Updated to Wraith {s}.\n", .{newest});
 }
 
 fn stop(c: Cli, args: []const []const u8) !void {

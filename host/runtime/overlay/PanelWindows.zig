@@ -52,9 +52,10 @@ pub const Window = struct {
     page: ?*kit.Windows.Page = null,
     options: kit.Windows.Options,
 
-    /// Its tile's.
+    /// Its tile's, if it has one.
     order: i32,
     developer: bool,
+    tile: bool,
 
     const Wanted = enum(u8) { nothing, open, closed };
 
@@ -81,6 +82,7 @@ pub const Window = struct {
             },
             .order = o.order,
             .developer = o.developer,
+            .tile = o.tile,
         };
         return x;
     }

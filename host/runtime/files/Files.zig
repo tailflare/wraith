@@ -122,7 +122,7 @@ fn start(f: *Files, comptime R: type, args: anytype, comptime work: anytype) Skr
 
 /// The folder `from` is.
 fn base(f: *const Files, a: Allocator, from: W.FilesFrom) ![]const u8 {
-    return (if (from == .plugin) f.folder else if (from == .pictures) try os.user.picturesAlloc(a) else if (f.about) |about| try f.baseIn(a, from, about.get()) else null) orelse
+    return (if (from == .plugin) f.folder else if (from == .pictures) try os.shell.folderAlloc(a, .pictures) else if (f.about) |about| try f.baseIn(a, from, about.get()) else null) orelse
         rt.explain(f.tasks.runtime, error.InvalidPath, "no {s} folder here", .{std.enums.tagName(W.FilesFrom, from) orelse "such"});
 }
 
@@ -296,7 +296,7 @@ fn readZipAt(c: Call, from: W.FilesFrom, path: skry.String) !skry.ConstSlice(W.F
 fn writeZipAt(c: Call, from: W.FilesFrom, path: skry.String, these: skry.ConstSlice(W.FileData)) !void {
     const all = try c.a.alloc(files.File, these.slice().len);
     for (these.slice(), all) |one, *to| to.* = .{ .path = one.path.slice(), .data = one.data.slice() };
-    return files.writeOne(c.a, c.files.io(), try c.files.resolved(c.a, from, path.slice()), try files.zip.write(c.a, all));
+    return files.writeOne(c.a, c.files.io(), try c.files.resolved(c.a, from, path.slice()), try files.zip.write(c.a, all, .stored));
 }
 
 fn showAt(c: Call, from: W.FilesFrom, path: skry.String) !void {
