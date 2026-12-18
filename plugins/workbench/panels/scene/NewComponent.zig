@@ -77,7 +77,7 @@ fn row(n: *NewComponent, ui: Ui.View, i: u64) void {
     if (i >= n.rows.len) return;
     const is = n.rows[@intCast(i)];
     const missing = n.entities.missing(is);
-    const says = if (!is.isApplied) "Not used by any plugin in this game." else if (missing) |what| units.say(n.a, "Needs {s}, which is missing.", .{what}) else is.help.slice();
+    const says = if (!is.isApplied) "Not used by any plugin in this game." else if (missing) |what| units.say(n.a, "Missing {s}.", .{what}) else is.help.slice();
     const in = ui.with(.{ .grow = 1, .spacing = 1 }).column();
     in.with(.{ .cut = true }).text(is.label);
     in.with(.{ .cut = true, .size = .small, .tone = if (is.isApplied and missing != null) .warning else .quiet }).text(.from(says));

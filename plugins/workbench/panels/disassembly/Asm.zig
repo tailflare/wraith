@@ -110,7 +110,7 @@ fn about(x: *const Asm, ui: Ui.View, a: std.mem.Allocator, room: usize) void {
     const n = x.made.items.len;
     if (n == 0) return;
     ui.text(.from(units.say(a, "Bytes: {s}", .{bytes_.say(a, x.made.items) catch ""})));
-    if (n > room) return ui.with(.{ .tone = .warning }).text(.from(units.say(a, "Needs {d} bytes but only {d} fit, so it'll jump to new code.", .{ n, room })));
+    if (n > room) return ui.with(.{ .tone = .warning }).text(.from(units.say(a, "Needs {d} bytes, {d} fit. Jumps to new code.", .{ n, room })));
     ui.with(.{ .tone = .soft }).text(.from(if (n == room) "Fits exactly." else units.say(a, "Fits in {d} of {d} bytes. The rest is filled with nops.", .{ n, room })));
 }
 

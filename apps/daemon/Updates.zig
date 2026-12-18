@@ -120,7 +120,7 @@ fn check(u: *Updates) Error!void {
 /// Whether one was installed.
 fn update(u: *Updates, when: When) Error!bool {
     const d = u.daemon;
-    const install = d.options.install orelse return d.refuse(error.Failed, "this is a dev build, so it can't update", .{});
+    const install = d.options.install orelse return d.refuse(error.Failed, "dev builds can't update", .{});
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
     const io = d.io();

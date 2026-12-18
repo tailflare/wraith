@@ -5,7 +5,7 @@ const kit = @import("lib_ui");
 const Play = @import("../model/Play.zig");
 const Page = @import("Page.zig");
 
-const watches = "It may watch every program, so it could notice Wraith in any game while it runs.";
+const watches = "It may notice Wraith in any game.";
 
 pub fn show(p: Page, ui: kit.Ui.View, g: *const Play.Guarded) !void {
     const play = &p.m.play;

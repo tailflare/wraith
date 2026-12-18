@@ -207,7 +207,7 @@ fn merge(f: *File) void {
     f.drop();
     f.asking = .nothing;
     if (taken == 0) return;
-    f.tell("Removed {d} names from addresses, as the project uses them already.", .{taken});
+    f.tell("Removed {d} address names the project already uses.", .{taken});
 }
 
 fn tell(f: *File, comptime fmt: []const u8, args: anytype) void {
@@ -365,7 +365,7 @@ fn describes(f: *const File, a: std.mem.Allocator) ![]const u8 {
     const scripts = p.plugin.scripts.slice();
     for (scripts, 0..) |s, i| try out.print(a, "{s}{s}", .{ if (i == 0) ", runs " else if (i + 1 == scripts.len) " and " else ", ", s.slice() });
     try out.appendSlice(a, ".");
-    if (!canMerge(p)) try out.appendSlice(a, " It has compiled code, so it can't go in the project.");
+    if (!canMerge(p)) try out.appendSlice(a, " It has compiled code and can't be added to the project.");
     if (p.installed.optional()) |x| try out.print(a, "\nReplaces the installed {s}.", .{if (x.len > 0) x else "one"});
     return out.items;
 }

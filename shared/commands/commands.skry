@@ -129,7 +129,7 @@ trait Daemon {
     /// Looks for a newer version, which it also does daily.
     async fn checkUpdates() BootError!void;
 
-    /// Installs the newest version and answers, then restarts as it. Running games move to it.
+    /// Installs the newest version and answers, then restarts.
     async fn update() BootError!void;
 
     /// Every game running Wraith.

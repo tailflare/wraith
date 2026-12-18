@@ -31,7 +31,7 @@ pub fn ofMemory(all: *const Facts, address: usize, size: usize, kind: ?W.ValueKi
     const x = one orelse return;
     x.look();
     const watched = x.watch.size();
-    if (watched < size) f.note(.quiet, units.say(f.a, "The CPU can only watch {d} bytes at once, so this is the first {d} of {d}.", .{ watched, watched, size }));
+    if (watched < size) f.note(.quiet, units.say(f.a, "Watching the first {d} of {d} bytes.", .{ watched, size }));
     const columns = [_]Column{ .{ .title = "Times", .width = 62 }, .{ .title = if (x.what == .writes) "Wrote" else "Read", .width = 72, .tone = .second } };
     titles(&f, "Code", &columns);
     try list(&f, x, .{ .facts = f, .address = address, .code = false, .kind = kind });

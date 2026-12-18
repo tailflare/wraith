@@ -93,7 +93,7 @@ fn check(a: std.mem.Allocator, api: *const Api, theirs: []const u8, ours: []cons
         return older;
     }
     if ((try lang.compat.compare(in, &api.unit, &older.unit)).breaks.len == 0) return refuse(a, why, "{s}", .{needs_wraith});
-    return refuse(a, why, "Wraith's API has changed since it was built, so it needs an update: {s}", .{try std.mem.join(in, ", ", changes.breaks)});
+    return refuse(a, why, "Wraith's API has changed. Rebuild it: {s}", .{try std.mem.join(in, ", ", changes.breaks)});
 }
 
 const testing = std.testing;
@@ -162,7 +162,7 @@ test "one built with another API of the level is told what it needs" {
         .{ "fn about() About;", "fn about() About; // the same", "" },
         .{ "fn about() About;", "", "" },
         .{ "fn about() About;", "fn about() About; fn another() u32;", needs_wraith },
-        .{ "fn about() About;", "fn about(n: u32) u32;", "Wraith's API has changed since it was built, so it needs an update: `Wraith.Api.about` takes other arguments, `Wraith.Api.about` gives something else" },
+        .{ "fn about() About;", "fn about(n: u32) u32;", "Wraith's API has changed. Rebuild it: `Wraith.Api.about` takes other arguments, `Wraith.Api.about` gives something else" },
     }) |x| {
         const text = try embedded.read(a, ours);
         var found: usize = 0;

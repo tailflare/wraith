@@ -4,6 +4,7 @@ const std = @import("std");
 const sys = @import("sys.zig");
 const module = @import("module.zig");
 const processes = @import("process.zig");
+const pipe = @import("pipe.zig");
 const F = sys.Win32.Foundation;
 const Debug = sys.Win32.System.Diagnostics.Debug;
 const FileSystem = sys.Win32.Storage.FileSystem;
@@ -49,9 +50,15 @@ test "another process" {
     defer a.free(path);
     const cmd = (try processes.envAlloc(a, "ComSpec")).?;
     defer a.free(cmd);
-    const other = try processes.spawn(a, cmd, &.{ "/c", "pause" }, .{ .detached = true, .cwd = "C:\\" });
+    // It says when it's running, then waits on the pipe till it's killed
+    var both = try pipe.pair(a);
+    defer both.ours.deinit();
+    defer both.theirs.close();
+    const other = try processes.spawn(a, cmd, &.{ "/c", "echo up& pause" }, .{ .detached = true, .cwd = "C:\\", .stdio = both.theirs });
     defer other.close();
     defer other.kill();
+    var buf: [64]u8 = undefined;
+    _ = try both.ours.read(&buf);
     try writeOf(a, other.pid, path);
     const bytes = try tmp.dir.readFileAlloc(std.testing.io, "other.dmp", a, .unlimited);
     defer a.free(bytes);

@@ -146,10 +146,10 @@ pub const Removal = struct {
 pub fn uninstall(a: std.mem.Allocator, io: std.Io, r: Removal, why: *Why) Error!void {
     stopAll(a, io, r.dir);
     const p = r.places;
-    os.registry.deleteKey(a, .user, p.uninstall_key) catch return why.fail("Wraith can't be taken out of Windows' apps", .{});
+    os.registry.deleteKey(a, .user, p.uninstall_key) catch return why.fail("Wraith can't be removed from Windows' apps", .{});
     os.registry.deleteKey(a, .user, p.scheme_key) catch return why.fail("wraith:// links can't be unregistered", .{});
-    os.registry.deleteValue(a, .user, p.run_key, desktop.run_value) catch return why.fail("Wraith can't be taken out of Windows' startup list", .{});
-    os.registry.deleteKey(a, .user, p.key) catch return why.fail("Wraith can't be taken out of the registry", .{});
+    os.registry.deleteValue(a, .user, p.run_key, desktop.run_value) catch return why.fail("Wraith can't be removed from Windows' startup list", .{});
+    os.registry.deleteKey(a, .user, p.key) catch return why.fail("Wraith can't be removed from the registry", .{});
     const i: Install = .{ .dir = r.dir };
     if (p.path) try setOnPath(a, try i.cliDir(a), false, why);
     const cwd = std.Io.Dir.cwd();
@@ -158,7 +158,7 @@ pub fn uninstall(a: std.mem.Allocator, io: std.Io, r: Removal, why: *Why) Error!
     // What was stopped may hold its files for a moment
     var tries: u32 = 0;
     while (try removeFiles(a, io, r.dir)) |left| : (tries += 1) {
-        if (tries == 20) return why.fail("{s} is in use, so it can't be deleted", .{left});
+        if (tries == 20) return why.fail("{s} is in use and can't be deleted", .{left});
         io.sleep(.fromMilliseconds(250), .awake) catch {};
     }
     cwd.deleteDir(io, r.dir) catch {};

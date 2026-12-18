@@ -179,7 +179,7 @@ fn find(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8) !?plugins
         },
         .bad => {},
     };
-    if (older) |v| try s.wrong.print("{s} needs {s} {s} or newer, but only found {s}\n", .{ project, id, min.?, v }) else try s.wrong.print("{s} depends on {s}, which isn't in its repo or beside wraith.exe\n", .{ project, id });
+    if (older) |v| try s.wrong.print("{s} needs {s} {s} or newer, but only found {s}\n", .{ project, id, min.?, v }) else try s.wrong.print("{s} depends on {s}, but it isn't in the repo or beside wraith.exe\n", .{ project, id });
     return null;
 }
 
@@ -187,7 +187,7 @@ fn find(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8) !?plugins
 fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
     const cwd = std.Io.Dir.cwd();
     cwd.access(s.io, try std.fs.path.join(s.a, &.{ folder, "build.zig" }), .{}) catch {
-        try s.out.print("{s} has no build.zig, so nothing to build\n", .{folder});
+        try s.out.print("{s} has no build.zig\n", .{folder});
         return true;
     };
     try s.sameZig(folder);
@@ -216,7 +216,7 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
         const dll = named orelse continue;
         const bin = try std.fs.path.join(s.a, &.{ out, "bin" });
         try files.append(s.a, .{ .path = dll, .data = cwd.readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ bin, dll }), s.a, .unlimited) catch |err| {
-            try s.wrong.print("{s}: zig build made no {s}, which " ++ plugins.file_name ++ "'s native names: {t}\n", .{ folder, dll, err });
+            try s.wrong.print("{s}: zig build didn't make {s}, named in " ++ plugins.file_name ++ ": {t}\n", .{ folder, dll, err });
             return false;
         } });
         // Its symbols, for crash reports. `wraith pack` puts them in a zip of their own

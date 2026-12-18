@@ -157,7 +157,7 @@ fn advanced(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) 
 
     if (s == null and m.attachableOf(id) == null) {
         const in = p.fact(box, "ALREADY RUNNING").row();
-        in.with(.{ .grow = 1, .tone = .quiet }).text(.from("Gets into the game without starting it again."));
+        in.with(.{ .grow = 1, .tone = .quiet }).text(.from("Attach without restarting the game."));
         in.with(.{ .tone = .second, .enabled = m.play.starting == null }).button(.from("ATTACH"), try p.press(Play.attach, .{ &m.play, id }));
     }
     const beside = m.game.proxy;

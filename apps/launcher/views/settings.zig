@@ -24,7 +24,7 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
         name.* = .from(text);
         if (theme == saved.theme) picked = @intCast(i);
     }
-    look.with(.{ .tip = .from("For the launcher, overlay and workbench. The last two can have their own in their settings."), .enabled = m.daemon != null }).choice(.from("Theme"), .from(names), picked, try p.picked(setTheme, .{&m.machine}));
+    look.with(.{ .tip = .from("For the launcher, overlay and workbench."), .enabled = m.daemon != null }).choice(.from("Theme"), .from(names), picked, try p.picked(setTheme, .{&m.machine}));
     look.slider(.from("Window opacity"), saved.opacity, .{ .min = 0.3, .max = 1, .step = 0.05 }, try kit.handlers.slid(p.a, setOpacity, .{m}));
 
     const window = p.box(parts, "WINDOW");

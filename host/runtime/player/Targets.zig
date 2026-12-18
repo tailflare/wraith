@@ -191,7 +191,7 @@ fn picksIn(t: *Targets, a: Allocator) error{OutOfMemory}!Picks {
     const text = try t.chosen.read(a, .games) orelse return .{};
     return std.json.parseFromSliceLeaky(Picks, a, text, .{}) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
-        t.say("the selected game isn't valid, so none is selected", .{});
+        t.say("the selected game isn't valid", .{});
         return .{};
     };
 }

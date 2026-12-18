@@ -64,19 +64,16 @@ const usage_text =
     \\                             against each exe. --shorter suggests shorter signatures
     \\  pack <folder> [<file.wrp>] Pack a plugin into one file
     \\  new zig <Name> [<folder>] [--game <id>]
-    \\                             Make a plugin's project, in a folder named by its id unless
-    \\                             given. --game targets an installed game, by its id in games
-    \\  sdk [<folder>]             Write what a plugin builds against into its .wraith folder,
-    \\                             from the SDK of the Wraith its plugin.skry names. A folder
-    \\                             of plugins does each
-    \\  build [--debug] [<folder>] Do that, build it, and make its dist folder the plugin
-    \\                             as it's installed
+    \\                             Make a plugin project. --game targets an installed game
+    \\  sdk [<folder>]             Generate a plugin's .wraith folder from the Wraith SDK
+    \\  build [--debug] [<folder>] Build a plugin into its dist folder
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
     \\  path [on|off]              Add wraith to your PATH
     \\  startup [on|off]           Start Wraith with Windows
-    \\  update                     Install Wraith's newest version, moving games onto it
+    \\  update                     Install Wraith's newest version
     \\  stop                       Stop Wraith and detach from all games
     \\  --version
+    \\  --zig-version              The Zig Wraith was built with
     \\  --quiet                    Only print errors
     \\
 ;
@@ -101,6 +98,10 @@ pub fn main(init: std.process.Init) !u8 {
     }
     if (std.mem.eql(u8, args[1], "--version")) {
         try out.print("{s}\n", .{build_info.version});
+        return 0;
+    }
+    if (std.mem.eql(u8, args[1], "--zig-version")) {
+        try out.print("{s}\n", .{@import("builtin").zig_version_string});
         return 0;
     }
     if (std.mem.eql(u8, args[1], "code")) {

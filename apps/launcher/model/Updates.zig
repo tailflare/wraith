@@ -100,7 +100,7 @@ fn checked(u: *Updates, _: ?void) void {
     u.m.changed();
 }
 
-/// The newest installed, and games moved onto it.
+/// Installs the newest version.
 pub fn update(u: *Updates) void {
     const d = u.m.daemon orelse return;
     if (u.asked) return;

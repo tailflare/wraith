@@ -49,7 +49,7 @@ fn of(u: *Update) !Shown {
     const newest = if (x) |i| i.newest.optional() orelse "" else "";
     return .{ .arena = arena, .what = .{
         .heading = "UPDATING WRAITH",
-        .line = if (newest.len > 0) try std.fmt.allocPrint(a, "{s} → {s} · running games move to it", .{ version, newest }) else "",
+        .line = if (newest.len > 0) try std.fmt.allocPrint(a, "{s} → {s}", .{ version, newest }) else "",
         .step = switch (step) {
             .idle, .checking => "finding the newest version",
             .downloading => "downloading",

@@ -347,7 +347,7 @@ const App = struct {
         defer arena.deinit();
         const a = arena.allocator();
         const now = app.dirNow(a);
-        const picked = (window.pick.pick(a, owner, .{ .title = "Where Wraith goes", .folder = true, .start = std.fs.path.dirname(now) }) catch return) orelse return;
+        const picked = (window.pick.pick(a, owner, .{ .title = "Install folder", .folder = true, .start = std.fs.path.dirname(now) }) catch return) orelse return;
         const dir = if (std.ascii.eqlIgnoreCase(std.fs.path.basename(picked), "Wraith")) picked else std.fs.path.join(a, &.{ picked, "Wraith" }) catch return;
         app.setDir(dir) catch {};
     }
@@ -400,17 +400,17 @@ const App = struct {
         if (app.mode == .uninstall) {
             var y = updating.heading(ui, middle, top, if (app.installed) "WRAITH IS INSTALLED" else "UNINSTALL WRAITH?");
             y = updating.line(ui, middle, y + 8, if (app.installed)
-                print(ui, "Wraith is in {s}, and keeps itself up to date. Uninstalling takes it out, with its shortcuts and the wraith command.", .{dir})
+                print(ui, "Installed in {s}. Uninstalling removes it, its shortcuts and the wraith command.", .{dir})
             else
-                print(ui, "Wraith goes from {s}, with its shortcuts and the wraith command. It stops first, and games carry on without it.", .{dir}));
+                print(ui, "Removes Wraith from {s}, with its shortcuts and the wraith command.", .{dir}));
             ticked(ui, "data", middle, y + 24, "Delete my settings, plugins and logs too", &app.delete_data);
             if (ui.button("uninstall", .{ .x = foot.right() - 180, .y = foot.y, .w = 180, .h = foot.h }, .danger, "UNINSTALL")) app.start();
             return;
         }
         var y = updating.heading(ui, middle, top, "INSTALL WRAITH");
-        y = updating.line(ui, middle, y + 8, print(ui, "Wraith goes in {s}. It's for you alone, so it needs no admin rights, and its newest version downloads as it installs.", .{dir}));
+        y = updating.line(ui, middle, y + 8, print(ui, "Installs to {s}. No admin rights needed.", .{dir}));
         ticked(ui, "desktop", middle, y + 24, "Put a shortcut on the desktop", &app.on_desktop);
-        ticked(ui, "path", middle, y + 52, "Add the wraith command to PATH, for making plugins", &app.on_path);
+        ticked(ui, "path", middle, y + 52, "Add the wraith command to PATH", &app.on_path);
         if (ui.button("folder", .{ .x = foot.x, .y = foot.y, .w = 180, .h = foot.h }, .plain, if (app.picking.load(.acquire)) "PICKING…" else "CHANGE FOLDER")) app.pickFolder();
         if (ui.button("go", .{ .x = foot.right() - 180, .y = foot.y, .w = 180, .h = foot.h }, .main, "INSTALL")) app.start();
     }
@@ -421,11 +421,11 @@ const App = struct {
         const step = app.step.load(.acquire);
         const downloading = app.mode == .install and step == .downloading and total > 0;
         const done: ?f32 = if (downloading) @floatCast(@as(f64, @floatFromInt(app.done.load(.monotonic))) / @as(f64, @floatFromInt(total))) else null;
-        const what = if (app.mode == .uninstall) "stopping Wraith and taking it out" else switch (step) {
+        const what = if (app.mode == .uninstall) "uninstalling" else switch (step) {
             .finding => "finding the newest version",
             .downloading => "downloading",
             .installing => "unpacking",
-            .registering => "adding it to Windows",
+            .registering => "adding to Windows",
         };
         const w = 460;
         updating.progress(ui, .{ .x = middle - w / 2, .y = y + 40, .w = w, .h = 10 }, done, what);
@@ -435,7 +435,7 @@ const App = struct {
         const ok = app.page.load(.acquire) == .done;
         const close: Rect = .{ .x = foot.right() - 180, .y = foot.y, .w = 180, .h = foot.h };
         if (!ok) {
-            const y = updating.heading(ui, middle, top, if (app.mode == .uninstall) "IT COULDN'T BE UNINSTALLED" else "IT COULDN'T BE INSTALLED");
+            const y = updating.heading(ui, middle, top, if (app.mode == .uninstall) "UNINSTALL FAILED" else "INSTALL FAILED");
             _ = updating.line(ui, middle, y + 8, app.why);
             if (ui.button("again", .{ .x = foot.x, .y = foot.y, .w = 180, .h = foot.h }, .plain, "TRY AGAIN")) app.page.store(.ask, .release);
             if (ui.button("close", close, .edge, "CLOSE")) app.window.closed.set();
@@ -443,12 +443,12 @@ const App = struct {
         }
         if (app.mode == .uninstall) {
             const y = updating.heading(ui, middle, top, "WRAITH IS UNINSTALLED");
-            _ = updating.line(ui, middle, y + 8, "Thanks for trying it.");
+            _ = updating.line(ui, middle, y + 8, "Thanks for trying Wraith.");
             if (ui.button("close", close, .edge, "CLOSE")) app.window.closed.set();
             return;
         }
         const y = updating.heading(ui, middle, top, "WRAITH IS INSTALLED");
-        _ = updating.line(ui, middle, y + 8, print(ui, "Wraith {s} is in {s}, and in the Start menu.", .{ app.version, app.dirNow(ui.scratch()) }));
+        _ = updating.line(ui, middle, y + 8, print(ui, "Wraith {s} is installed in {s}.", .{ app.version, app.dirNow(ui.scratch()) }));
         if (ui.button("open", close, .main, "OPEN WRAITH")) {
             app.open_after = true;
             app.window.closed.set();

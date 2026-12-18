@@ -657,7 +657,7 @@ fn playable(d: *Daemon, a: std.mem.Allocator, p: *Play) boot.Error!W.Install {
     const install = stores.withFolder(a, d.io(), try d.installOf(a, p.id)) catch return error.Failed;
     const name = install.name.optional() orelse p.id;
     if (install.anticheat.len != 0 and !p.ignore_anticheat) {
-        return d.refuse(error.AntiCheat, "{s} has anti-cheat ({s}), so Wraith won't attach", .{ name, install.anticheat.slice()[0].label.slice() });
+        return d.refuse(error.AntiCheat, "{s} has anti-cheat ({s})", .{ name, install.anticheat.slice()[0].label.slice() });
     }
     return install;
 }
@@ -734,7 +734,7 @@ fn startProxied(d: *Daemon, a: std.mem.Allocator, exe: []const u8, start: W.Star
             if (os.process.exitsWithin(pid, 50)) break;
         } else {
             if (stop_if.stopped()) return null;
-            return d.refuse(error.TimedOut, "the proxy beside {s} didn't load Wraith. See {s} there for why", .{ exe, L.proxyLog });
+            return d.refuse(error.TimedOut, "the proxy beside {s} didn't load Wraith. See {s} there", .{ exe, L.proxyLog });
         }
         // Gone already, as when its store starts it over
         w.ignore(pid) catch return error.Failed;
@@ -768,7 +768,7 @@ fn putProxy(d: *Daemon, a: std.mem.Allocator, exe: []const u8, dll: ?L.ProxyDll,
     if (!ignore_anticheat) {
         const where = d.places(a) catch return error.Failed;
         const install = stores.identifyGame(a, d.io(), exe, where) catch return error.Failed;
-        if (install.anticheat.len != 0) return d.refuse(error.AntiCheat, "{s} has anti-cheat ({s}), so Wraith won't attach", .{ install.name.optional() orelse std.fs.path.basename(exe), install.anticheat.slice()[0].label.slice() });
+        if (install.anticheat.len != 0) return d.refuse(error.AntiCheat, "{s} has anti-cheat ({s})", .{ install.name.optional() orelse std.fs.path.basename(exe), install.anticheat.slice()[0].label.slice() });
     }
     return folder.put(d.options.bin, d.whereWraithIs(), d.pipeToName(a), dll) catch |err| d.proxyFailed(err, exe);
 }
@@ -776,7 +776,7 @@ fn putProxy(d: *Daemon, a: std.mem.Allocator, exe: []const u8, dll: ?L.ProxyDll,
 fn proxyFailed(d: *Daemon, err: boot.Error, exe: []const u8) boot.Error {
     return switch (err) {
         error.Denied => d.refuse(err, "can't change the folder of {s}. Close the game or run as administrator", .{exe}),
-        error.NotOurs => d.refuse(err, "another mod is using that DLL beside {s}", .{exe}),
+        error.NotOurs => d.refuse(err, "another program's DLL is beside {s}", .{exe}),
         error.NotFound => d.refuse(err, "{s} doesn't exist", .{exe}),
         else => d.refuse(err, "can't change the proxy beside {s}: {t}", .{ exe, err }),
     };

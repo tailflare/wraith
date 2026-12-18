@@ -173,7 +173,7 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     _ = iconButton(ui, "daemon", at, kit.icon.named("circle"), if (n.shown.up) t.accent else t.danger, false, daemon);
     if (n.shown.anticheat.len > 0) {
         at.x -= at.w + 4;
-        const said = std.fmt.allocPrint(ui.scratch(), "Anti-cheat is running: {s}. It may watch every program, so it could notice Wraith in any game while it runs.", .{n.shown.anticheat}) catch "";
+        const said = std.fmt.allocPrint(ui.scratch(), "Anti-cheat is running: {s}. It may notice Wraith in any game.", .{n.shown.anticheat}) catch "";
         _ = iconButton(ui, "anticheat", at, kit.icon.named("triangle-alert"), t.danger, false, said);
     }
     if (n.shown.newest) |v| {
