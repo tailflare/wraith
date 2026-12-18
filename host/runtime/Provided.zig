@@ -87,7 +87,7 @@ pub fn update(p: *Provided, id: skry.String) Skry.Promise(Plugins.Control.Change
     return p.plugin.host.plugins.update(id);
 }
 
-pub fn uninstall(p: *Provided, id: skry.String) Skry.Promise(W.CatalogError) {
+pub fn uninstall(p: *Provided, id: skry.String) Skry.Promise(Plugins.Control.Changed) {
     return p.plugin.host.plugins.uninstall(id);
 }
 

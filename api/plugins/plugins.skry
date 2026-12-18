@@ -80,6 +80,9 @@ struct PluginListing {
 
     /// Turned off in the game asked for.
     off: bool,
+
+    /// The installed plugins that depend on it, directly or through others, by id. Uninstalling it uninstalls them.
+    neededBy: []string,
 }
 
 /// What installing or updating did to one plugin.
@@ -162,6 +165,6 @@ trait Plugins: PluginControl {
     /// Updates `id` from the catalog, or every plugin it installed. Running games restart them.
     async fn update(id: ?string) CatalogError![]PluginChange;
 
-    /// Uninstalls `id`, if the catalog installed it and it isn't an essential.
-    async fn uninstall(id: string) CatalogError!void;
+    /// Uninstalls `id` and every installed plugin that depends on it, if the catalog installed them and none is an essential.
+    async fn uninstall(id: string) CatalogError![]PluginChange;
 }

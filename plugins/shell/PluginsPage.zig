@@ -27,6 +27,9 @@ picked: std.ArrayList(u8) = .empty,
 /// The plugin asking whether to turn it off, or empty.
 warning: std.ArrayList(u8) = .empty,
 
+/// The plugin asking whether to uninstall it and those that need it, or empty.
+uninstall_warning: std.ArrayList(u8) = .empty,
+
 /// The last answers, each with what it points at.
 running: Copy(W.PluginInfo) = .{},
 listed: Copy(W.PluginListing) = .{},
@@ -35,11 +38,10 @@ listed: Copy(W.PluginListing) = .{},
 asking_running: Skry.Promise(skry.Slice(W.PluginInfo)) = .none,
 asking_listed: Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginListing))) = .none,
 changing: Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) = .none,
-removing: Skry.Promise(W.CatalogError) = .none,
 setting: Skry.Promise(W.PluginError) = .none,
 reloading: Skry.Promise(W.PluginError) = .none,
 
-/// The plugin `changing` or `removing` is about, or empty for every update.
+/// The plugin `changing` is about, or empty for every update.
 busy: std.ArrayList(u8) = .empty,
 asked: f64 = -every,
 
@@ -69,17 +71,18 @@ pub fn init(a: std.mem.Allocator, api: W.Api) PluginsPage {
 }
 
 pub fn deinit(p: *PluginsPage) void {
-    inline for (.{ &p.asking_running, &p.asking_listed, &p.changing, &p.removing, &p.setting, &p.reloading }) |x| if (x.table != null) x.drop();
+    inline for (.{ &p.asking_running, &p.asking_listed, &p.changing, &p.setting, &p.reloading }) |x| if (x.table != null) x.drop();
     p.running.clear();
     p.listed.clear();
     p.picked.deinit(p.a);
     p.warning.deinit(p.a);
+    p.uninstall_warning.deinit(p.a);
     p.busy.deinit(p.a);
 }
 
 /// Each frame. Whether it should be built again, for an answer or to ask again.
 pub fn isStale(p: *const PluginsPage) bool {
-    inline for (.{ p.asking_running, p.asking_listed, p.changing, p.removing, p.setting, p.reloading }) |x| if (x.table != null and x.settled()) return true;
+    inline for (.{ p.asking_running, p.asking_listed, p.changing, p.setting, p.reloading }) |x| if (x.table != null and x.settled()) return true;
     return p.api.time().real() - p.asked >= every;
 }
 
@@ -114,16 +117,6 @@ fn hear(p: *PluginsPage) void {
         var out: skry.Result(W.CatalogError, skry.Slice(W.PluginChange)) = undefined;
         if (x.take(&out).check()) |_| {
             if (out.get()) |changes| p.told(changes.slice()) else |err| p.failed(err);
-        } else |err| p.failed(err);
-        p.done();
-    }
-    if (p.removing.table != null and p.removing.settled()) {
-        const x = p.removing;
-        p.removing = .none;
-        defer x.drop();
-        var out: W.CatalogError = undefined;
-        if (x.take(&out).check()) |_| {
-            if (out.check()) |_| p.toast(.info, p.titleOf(p.busy.items), "Uninstalled") else |err| p.failed(err);
         } else |err| p.failed(err);
         p.done();
     }
@@ -202,7 +195,7 @@ fn isMore(l: *const W.PluginListing) bool {
 }
 
 fn isWorking(p: *const PluginsPage) bool {
-    return p.changing.table != null or p.removing.table != null;
+    return p.changing.table != null;
 }
 
 pub fn build(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
@@ -297,7 +290,22 @@ fn detail(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.Plug
     const working = p.isWorking();
     if (hasUpdate(x)) acts.with(.{ .tone = .main, .enabled = !working }).button(.from(try std.fmt.allocPrint(a, "UPDATE {s}", .{x.version.slice()})), try handlers.press(a, update, .{ p, id }));
     if (x.page.optional()) |page| acts.button(.from("ON THE SITE"), try handlers.press(a, follow, .{ p, try a.dupe(u8, page) }));
-    if (x.installed.optional() != null and !x.builtin and !x.byHand and !x.essential) acts.with(.{ .tone = .danger, .enabled = !working }).button(.from("UNINSTALL"), try handlers.press(a, uninstall, .{ p, id }));
+    if (x.installed.optional() != null and !x.builtin and !x.byHand and !x.essential) {
+        const warning = std.mem.eql(u8, p.uninstall_warning.items, id);
+        const above = x.neededBy.slice();
+        const press = if (above.len > 0) try handlers.press(a, warnUninstall, .{ p, id }) else try handlers.press(a, uninstall, .{ p, id });
+        acts.with(.{ .tone = .danger, .enabled = !working, .on = warning }).button(.from(if (above.len > 0) "UNINSTALL…" else "UNINSTALL"), press);
+        if (warning) {
+            var said: std.ArrayList(u8) = .empty;
+            for (above, 0..) |n, i| try said.print(a, "{s}{s}", .{ if (i == 0) "" else if (i + 1 == above.len) " and " else ", ", p.titleOf(n.slice()) });
+            try said.print(a, " {s} on {s} and won't start without it, so {s} uninstalled too.", .{ if (above.len == 1) "relies" else "rely", one.title.slice(), if (above.len == 1) "it's" else "they're" });
+            const box = ui.with(.{ .tone = .warning, .spacing = 10 }).card();
+            box.text(.from(said.items));
+            const sure = box.with(.{ .spacing = 10 }).row();
+            sure.with(.{ .tone = .danger }).button(.from(if (above.len == 1) "UNINSTALL BOTH" else "UNINSTALL ALL"), try handlers.press(a, uninstall, .{ p, id }));
+            sure.button(.from("KEEP THEM"), .init(p, unwarnUninstall));
+        }
+    }
 }
 
 fn getMore(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
@@ -357,7 +365,17 @@ fn update(p: *PluginsPage, id: []const u8) void {
 }
 
 fn uninstall(p: *PluginsPage, id: []const u8) void {
-    if (p.start(id)) p.removing = p.api.plugins().uninstall(.from(id));
+    p.uninstall_warning.clearRetainingCapacity();
+    if (p.start(id)) p.changing = p.api.plugins().uninstall(.from(id));
+}
+
+fn warnUninstall(p: *PluginsPage, id: []const u8) void {
+    p.uninstall_warning.clearRetainingCapacity();
+    p.uninstall_warning.appendSlice(p.a, id) catch {};
+}
+
+fn unwarnUninstall(p: *PluginsPage) void {
+    p.uninstall_warning.clearRetainingCapacity();
 }
 
 /// Plugin `id`, or every one with "", from its newest files.

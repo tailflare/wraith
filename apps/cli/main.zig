@@ -79,7 +79,7 @@ const usage_text =
     \\  startup [on|off]           Start Wraith with Windows
     \\  available [--game <id>]    List the plugins you can install, or those for a game
     \\  install <id>[@<version>]   Install a plugin and what it needs
-    \\  uninstall <id>             Uninstall a plugin you installed
+    \\  uninstall <id>             Uninstall a plugin you installed, and what needs it
     \\  update [<id>]              Update a plugin, or your plugins and then Wraith
     \\  stop                       Stop Wraith and detach from all games
     \\  --version
@@ -549,8 +549,7 @@ fn installPlugin(c: Cli, args: []const []const u8) !void {
 
 fn uninstallPlugin(c: Cli, args: []const []const u8) !void {
     if (args.len != 1) return error.Usage;
-    try (try c.await(c.daemon.uninstallPlugin(.from(args[0])))).check();
-    try c.out.print("Uninstalled {s}.\n", .{args[0]});
+    try printChanges(c, (try (try c.await(c.daemon.uninstallPlugin(.from(args[0])))).get()).slice());
 }
 
 fn printChanges(c: Cli, changes: []const W.PluginChange) !void {

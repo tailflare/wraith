@@ -133,7 +133,7 @@ trait Daemon {
     async fn available() Wraith.CatalogError![]Wraith.PluginListing;
     async fn install(id: string) Wraith.CatalogError![]Wraith.PluginChange;
     async fn update(id: ?string) Wraith.CatalogError![]Wraith.PluginChange;
-    async fn uninstall(id: string) Wraith.CatalogError!void;
+    async fn uninstall(id: string) Wraith.CatalogError![]Wraith.PluginChange;
 
     /// Like `Wraith.Shaders.compile` for `plugin`. `file` has to be a full path and `target` has to be set.
     async fn compileShader(source: Wraith.ShaderSource, plugin: string) Wraith.ShaderError!Wraith.ShaderCompiled;

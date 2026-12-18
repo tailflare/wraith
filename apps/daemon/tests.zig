@@ -381,8 +381,8 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectEqual(0, (try (try rt.await(c.io(), daemon.updatePlugins(.from(null)))).get()).len);
     try testing.expectError(error.Failed, (try rt.await(c.io(), daemon.installPlugin(.from("missing"), .from(null)))).get());
     try testing.expectEqualStrings("missing isn't in the catalog", rt.explanation(c.runtime, error.Failed));
-    try (try rt.await(c.io(), daemon.uninstallPlugin(.from("tools")))).check();
-    try testing.expectError(error.Failed, (try rt.await(c.io(), daemon.uninstallPlugin(.from("tools")))).check());
+    try testing.expectEqual(1, (try (try rt.await(c.io(), daemon.uninstallPlugin(.from("tools")))).get()).len);
+    try testing.expectError(error.Failed, (try rt.await(c.io(), daemon.uninstallPlugin(.from("tools")))).get());
 }
 
 /// A game's runtime, as it hears of the theme.

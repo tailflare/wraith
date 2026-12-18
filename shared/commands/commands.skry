@@ -269,8 +269,8 @@ trait Daemon {
     /// A plugin from the catalog, at `version` or its newest, after what it depends on.
     async fn installPlugin(id: string, version: ?string) BootError![]Wraith.PluginChange;
 
-    /// A plugin the catalog installed. Not an essential, which can only be turned off.
-    async fn uninstallPlugin(id: string) BootError!void;
+    /// A plugin the catalog installed, with every installed plugin that depends on it. Not an essential, which can only be turned off.
+    async fn uninstallPlugin(id: string) BootError![]Wraith.PluginChange;
 
     /// Updates plugin `id` from the catalog, or every plugin it installed.
     async fn updatePlugins(id: ?string) BootError![]Wraith.PluginChange;

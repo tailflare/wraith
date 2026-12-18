@@ -3,6 +3,7 @@
 const std = @import("std");
 const kit = @import("lib_ui");
 const W = @import("wraith").Wraith;
+const skry = @import("wraith").skry;
 const Link = @import("shared_link").Link;
 const Game = @import("../model/Game.zig");
 const Model = @import("../model/Model.zig");
@@ -13,6 +14,7 @@ const Running = @import("../model/Running.zig");
 const words = @import("../model/words.zig");
 const Hero = @import("Hero.zig");
 const Page = @import("Page.zig");
+const plugins_view = @import("plugins.zig");
 
 const Ui = kit.Ui;
 const Str = kit.String;
@@ -141,8 +143,16 @@ fn rowsOf(p: Page) ![]const Row {
             .on = !one.off,
             .kind = if (one.builtin) .builtin else if (one.essential) .essential else if (one.byHand) .by_hand else .installed,
             .summary = one.summary.optional(),
+            .needed_by = try titlesOf(p, game, one.neededBy.slice()),
         });
     }
+    return out.items;
+}
+
+/// The titles of the installed plugins `ids` names.
+fn titlesOf(p: Page, game: *const Game, ids: []const skry.String) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (ids) |id| if (listingOf(game, id.slice())) |l| if (l.installed.optional() != null) try out.append(p.a, l.title.slice());
     return out.items;
 }
 
@@ -166,6 +176,23 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
     };
     if (mine == 0) p.note(ui, "None installed.");
 
+    var more: std.ArrayList(*const W.PluginListing) = .empty;
+    for (game.listed.items) |*l| if (l.installed.optional() == null and !l.builtin) try more.append(p.a, l);
+    if (more.items.len > 0) {
+        const head = ui.with(.{ .spacing = 14 }).row();
+        head.with(.{ .grow = 1 }).heading(try p.print("MORE FOR {s}", .{(try p.upper(words.nameOf(g))).slice()}));
+        head.with(.{ .size = .small }).button(.from("ALL PLUGINS"), try p.press(Model.go, .{ p.m, Model.Screen.plugins, "" }));
+        for (more.items) |l| {
+            const id = try p.a.dupe(u8, l.id.slice());
+            const c = ui.with(.{ .key = l.id }).card().with(.{ .spacing = 14 }).row();
+            const about = c.with(.{ .grow = 1, .spacing = 2 }).column();
+            about.heading(try p.print("{s} {s}", .{ l.title.slice(), l.version.slice() }));
+            if (l.summary.optional()) |summary| p.note(about, summary);
+            if (p.m.plugins.isBusy(id)) c.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…")) else c.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ &p.m.plugins, id }));
+        }
+    }
+
+    // Last, as they're rarely turned off
     var essentials: usize = 0;
     var builtins: usize = 0;
     for (rows) |r| if (r.on) {
@@ -179,21 +206,6 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
             fold.with(.{ .size = .small, .tone = .quiet }).text(.from(label));
             for (rows) |r| if (r.kind == kind and r.on) try row(p, fold, r);
         }
-    }
-
-    var more: std.ArrayList(*const W.PluginListing) = .empty;
-    for (game.listed.items) |*l| if (l.installed.optional() == null and !l.builtin) try more.append(p.a, l);
-    if (more.items.len == 0) return;
-    const head = ui.with(.{ .spacing = 14 }).row();
-    head.with(.{ .grow = 1 }).heading(try p.print("MORE FOR {s}", .{(try p.upper(words.nameOf(g))).slice()}));
-    head.with(.{ .size = .small }).button(.from("ALL PLUGINS"), try p.press(Model.go, .{ p.m, Model.Screen.plugins, "" }));
-    for (more.items) |l| {
-        const id = try p.a.dupe(u8, l.id.slice());
-        const c = ui.with(.{ .key = l.id }).card().with(.{ .spacing = 14 }).row();
-        const about = c.with(.{ .grow = 1, .spacing = 2 }).column();
-        about.heading(try p.print("{s} {s}", .{ l.title.slice(), l.version.slice() }));
-        if (l.summary.optional()) |summary| p.note(about, summary);
-        if (p.m.plugins.isBusy(id)) c.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…")) else c.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ &p.m.plugins, id }));
     }
 }
 
@@ -223,6 +235,17 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
         head.with(.{ .tip = tip }).toggle(.from(""), true, try p.toggled(askOff, .{ game, id }));
     } else head.with(.{ .tip = tip }).toggle(.from(""), r.on, try p.toggled(Game.setPlugin, .{ game, id }));
     if (r.problem) |why| c.with(.{ .tone = .danger }).text(.from(why)) else if (r.summary) |summary| p.note(c, summary);
+    // From the list of every game's, so it names those for other games that go with it
+    if (r.kind == .installed) if (p.m.plugins.listingOf(r.id)) |l| {
+        if (p.m.plugins.isBusy(id)) {
+            c.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…"));
+        } else {
+            const foot = c.with(.{ .spacing = 10 }).row();
+            foot.gap();
+            try plugins_view.uninstallButton(p, foot, l);
+            try plugins_view.uninstallWarning(p, c, l);
+        }
+    };
     if (!warning) return;
 
     var said: std.ArrayList(u8) = .empty;

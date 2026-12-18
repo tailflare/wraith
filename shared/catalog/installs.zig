@@ -32,6 +32,7 @@ pub const Installed = struct {
     version: []const u8,
     folder: []const u8,
     games: []const plugins.games.Set,
+    depends: []const W.Dependency,
 
     /// Null if it was put there by hand.
     record: ?Record,
@@ -70,7 +71,7 @@ pub fn installed(a: Allocator, io: std.Io, folder: []const u8) error{OutOfMemory
             .ok => |d| d,
             .bad => continue,
         };
-        try out.append(a, .{ .id = d.id, .version = d.version, .folder = f.folder, .games = d.games, .record = try recordIn(a, io, f.folder) });
+        try out.append(a, .{ .id = d.id, .version = d.version, .folder = f.folder, .games = d.games, .depends = d.plugin.depends.slice(), .record = try recordIn(a, io, f.folder) });
     }
     return out.items;
 }
@@ -162,13 +163,50 @@ fn put(a: Allocator, io: std.Io, place: Place, r: *const W.IndexedRelease, essen
     try changes.append(a, .{ .id = id, .version = version, .was = if (was) |w| w.version else null });
 }
 
-/// Takes out `id`, if it came from the catalog and isn't an essential.
-pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why) Error!void {
+/// The plugins in `all` that depend on `id`, directly or through others, nearest first.
+pub fn needing(a: Allocator, all: []const Installed, id: []const u8) error{OutOfMemory}![]const *const Installed {
+    var out: std.ArrayList(*const Installed) = .empty;
+    var next: usize = 0;
+    var of = id;
+    while (true) {
+        for (all) |*i| for (i.depends) |dep| {
+            if (!std.mem.eql(u8, dep.id.slice(), of)) continue;
+            const listed = for (out.items) |o| {
+                if (o == i) break true;
+            } else std.mem.eql(u8, i.id, id);
+            if (!listed) try out.append(a, i);
+            break;
+        };
+        if (next == out.items.len) return out.items;
+        of = out.items[next].id;
+        next += 1;
+    }
+}
+
+/// Takes out `id` and every plugin that depends on it, if they came from the catalog and none is an essential.
+pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why) Error![]Change {
     if (isBuiltin(place, id)) return why.fail("{s} comes with Wraith, so it can only be turned off", .{id});
-    const have = find(try installed(a, io, place.plugins), id) orelse return why.fail("{s} isn't installed", .{id});
-    const record = have.record orelse return why.fail("{s} wasn't installed from the catalog. Delete {s} to take it out", .{ id, have.folder });
-    if (record.essential) return why.fail("{s} is essential, so it can only be turned off", .{id});
+    const all = try installed(a, io, place.plugins);
+    const have = find(all, id) orelse return why.fail("{s} isn't installed", .{id});
+    try removable(have, why);
+    const above = try needing(a, all, id);
+    for (above) |x| removable(x, why) catch return why.fail("{s} needs {s}, and {s}", .{ x.id, id, why.text });
+    var changes: std.ArrayList(Change) = .empty;
+    // Furthest first
+    var i = above.len;
+    while (i > 0) {
+        i -= 1;
+        try takeOut(a, io, above[i], why);
+        try changes.append(a, .{ .id = above[i].id, .version = null, .was = above[i].version });
+    }
     try takeOut(a, io, have, why);
+    try changes.append(a, .{ .id = id, .version = null, .was = have.version });
+    return changes.items;
+}
+
+fn removable(have: *const Installed, why: *Why) Error!void {
+    const record = have.record orelse return why.fail("{s} wasn't installed from the catalog. Delete {s} to take it out", .{ have.id, have.folder });
+    if (record.essential) return why.fail("{s} is essential, so it can only be turned off", .{have.id});
 }
 
 fn takeOut(a: Allocator, io: std.Io, have: *const Installed, why: *Why) Error!void {
@@ -337,7 +375,45 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     try testing.expectEqual(null, gone.changes[0].version);
     try testing.expectEqual(null, try versionOf(a, io, place, "tools"));
 
-    try remove(a, io, place, "base", &why);
+    _ = try remove(a, io, place, "base", &why);
     try testing.expectEqual(null, try versionOf(a, io, place, "base"));
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "mine")).?);
+}
+
+test "taking one out takes out what depends on it, unless one of those can't be" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const place: Place = .{ .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
+    var site: Site = .{ .a = a, .io = io, .top = top };
+    var why: Why = .{ .a = a };
+
+    _ = try site.publish("Base", "1.0", false, "", "");
+    _ = try site.publish("Mid", "1.0", false, ", depends: { { id: \"base\" } }", "");
+    _ = try site.publish("Top", "1.0", false, ", depends: { { id: \"mid\" }, { id: \"base\" } }", "");
+    _ = try site.publish("Other", "1.0", false, "", "");
+    const c = try site.catalogOf();
+    try testing.expectEqual(3, (try add(a, io, &c, place, "top", null, false, &why)).len);
+    try testing.expectEqual(1, (try add(a, io, &c, place, "other", null, false, &why)).len);
+
+    const gone = try remove(a, io, place, "base", &why);
+    try testing.expectEqual(3, gone.len);
+    try testing.expectEqualStrings("base", gone[2].id);
+    for (gone) |x| try testing.expectEqual(null, x.version);
+    for ([_][]const u8{ "base", "mid", "top" }) |id| try testing.expectEqual(null, try versionOf(a, io, place, id));
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "other")).?);
+
+    // One put there by hand needs it, so nothing goes
+    _ = try add(a, io, &c, place, "mid", null, false, &why);
+    try tmp.dir.createDirPath(io, "plugins/mine");
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", depends: { { id: \"mid\" } } };" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/skry.json", .data = "{ \"name\": \"Mine\", \"version\": \"1.0\" }" });
+    try testing.expectError(error.Failed, remove(a, io, place, "base", &why));
+    try testing.expect(std.mem.startsWith(u8, why.text, "mine needs base, and mine wasn't installed from the catalog"));
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "base")).?);
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "mid")).?);
 }

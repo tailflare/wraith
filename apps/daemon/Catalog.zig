@@ -130,6 +130,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .yours = count,
             .page = .from(try std.fmt.allocPrint(out_a, "{s}/plugins/{s}", .{ d.options.catalog.site, p.id.slice() })),
             .off = contains(off, p.id.slice()),
+            .neededBy = try neededBy(a, out_a, have, p.id.slice()),
         });
     }
     for ([_][]const plugins.Found{ local.items, built.items }, [_]bool{ false, true }) |found, builtin| for (found) |f| {
@@ -160,9 +161,18 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .yours = count,
             .page = .from(null),
             .off = contains(off, def.id),
+            .neededBy = try neededBy(a, out_a, have, def.id),
         });
     };
     return .from(out.items);
+}
+
+/// The ids of those in `have` that depend on `id`, directly or through others, in `out_a`.
+fn neededBy(a: std.mem.Allocator, out_a: std.mem.Allocator, have: []const installs.Installed, id: []const u8) error{OutOfMemory}!skry.Slice(skry.String) {
+    const by = try installs.needing(a, have, id);
+    const out = try out_a.alloc(skry.String, by.len);
+    for (by, out) |x, *o| o.* = .from(try out_a.dupe(u8, x.id));
+    return .from(out);
 }
 
 fn contains(list: []const []const u8, id: []const u8) bool {
@@ -249,18 +259,23 @@ fn update(a: std.mem.Allocator, io: std.Io, c: *const catalog.Catalog, place: in
 pub fn uninstallLater(d: *Daemon, id: []const u8, resolver: rt.Resolver) void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
-    rt.resolve(resolver, C.BootError.from(uninstall(d, arena.allocator(), id)));
+    const done = uninstall(d, arena.allocator(), id) catch |err| switch (err) {
+        error.OutOfMemory => return resolver.fail(.internal),
+        else => |e| return rt.resolve(resolver, Changed.from(e)),
+    };
+    rt.resolve(resolver, Changed.from(changesOf(rt.holding(&resolver), done) catch return resolver.fail(.internal)));
 }
 
-fn uninstall(d: *Daemon, a: std.mem.Allocator, id: []const u8) Error!void {
+fn uninstall(d: *Daemon, a: std.mem.Allocator, id: []const u8) (Error || error{OutOfMemory})![]const installs.Change {
     const io = d.io();
     d.changing_plugins.lock(io) catch return error.Failed;
     defer d.changing_plugins.unlock(io);
     var why: Why = .{ .a = a };
-    const place = placeOf(d, a) catch return error.Failed;
-    installs.remove(a, io, place, id, &why) catch |err| return if (err == error.OutOfMemory) error.Failed else refuse(d, &why);
-    log.info("{s} uninstalled", .{id});
+    const place = placeOf(d, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
+    const done = installs.remove(a, io, place, id, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else refuse(d, &why);
+    for (done) |x| log.info("{s} uninstalled", .{x.id});
     d.reload();
+    return done;
 }
 
 /// What a game's runtime gets, as `Wraith.CatalogError`.
@@ -302,8 +317,11 @@ fn changeForLater(d: *Daemon, what: Change, resolver: rt.Resolver) void {
 pub fn uninstallForLater(d: *Daemon, id: []const u8, resolver: rt.Resolver) void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
-    uninstall(d, arena.allocator(), id) catch |err| return rt.resolve(resolver, W.CatalogError.from(asCatalog(err)));
-    rt.resolve(resolver, W.CatalogError.from(@as(W.CatalogError.Error!void, {})));
+    const done = uninstall(d, arena.allocator(), id) catch |err| switch (err) {
+        error.OutOfMemory => return resolver.fail(.internal),
+        else => |e| return rt.resolve(resolver, GameChanged.from(asCatalog(e))),
+    };
+    rt.resolve(resolver, GameChanged.from(changesOf(rt.holding(&resolver), done) catch return resolver.fail(.internal)));
 }
 
 /// Before `install` is played from `exe`: its essentials got or updated, taken down releases taken out, and its

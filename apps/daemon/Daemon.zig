@@ -253,9 +253,9 @@ const Conn = struct {
         return pair.promise;
     }
 
-    pub fn uninstall(c: *Conn, id: skry.String) Skry.Promise(W.CatalogError) {
+    pub fn uninstall(c: *Conn, id: skry.String) Skry.Promise(Catalog.GameChanged) {
         const d = c.daemon;
-        const pair = rt.make(d.runtime, Skry.Promise(W.CatalogError)) catch return .none;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
         d.group.concurrent(d.io(), Catalog.uninstallForLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallForLater(d, copy, pair.resolver);
         return pair.promise;
@@ -1822,9 +1822,9 @@ const Served = struct {
         return pair.promise;
     }
 
-    pub fn uninstallPlugin(s: *Served, id: skry.String) Ended {
+    pub fn uninstallPlugin(s: *Served, id: skry.String) Skry.Promise(Catalog.Changed) {
         const d = s.daemon;
-        const pair = rt.make(d.runtime, Ended) catch return .none;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
         d.group.concurrent(d.io(), Catalog.uninstallLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallLater(d, copy, pair.resolver);
         return pair.promise;

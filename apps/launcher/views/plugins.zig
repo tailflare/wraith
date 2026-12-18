@@ -73,8 +73,39 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (busy) return foot.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…"));
     if (Plugins.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.version.slice()}), try p.press(Plugins.update, .{ l, id }));
     if (one.installed.optional() == null and !one.builtin) foot.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ l, id }));
-    if (one.installed.optional() != null and !one.builtin and !one.byHand and !one.essential) foot.with(.{ .tone = .danger }).button(.from("UNINSTALL"), try p.press(Plugins.uninstall, .{ l, id }));
+    try uninstallButton(p, foot, one);
     if (one.page.optional()) |page| foot.button(.from("ON THE SITE"), try p.press(follow, .{ p.m, try p.a.dupe(u8, page) }));
+    try uninstallWarning(p, c, one);
+}
+
+/// UNINSTALL, if it can be, asking first when others need it.
+pub fn uninstallButton(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
+    if (one.installed.optional() == null or one.builtin or one.byHand or one.essential) return;
+    const l = &p.m.plugins;
+    const id = try p.a.dupe(u8, one.id.slice());
+    const needed = one.neededBy.slice().len > 0;
+    ui.with(.{ .tone = .danger, .on = std.mem.eql(u8, l.warning.items, id) }).button(.from(if (needed) "UNINSTALL…" else "UNINSTALL"), if (needed) try p.press(Plugins.warn, .{ l, id }) else try p.press(Plugins.uninstall, .{ l, id }));
+}
+
+/// What else uninstalling it takes, if `uninstallButton` asked.
+pub fn uninstallWarning(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
+    const l = &p.m.plugins;
+    if (!std.mem.eql(u8, l.warning.items, one.id.slice())) return;
+    const id = try p.a.dupe(u8, one.id.slice());
+    const box = ui.with(.{ .tone = .warning, .spacing = 10 }).card();
+    box.text(try neededSaid(p, one));
+    const acts = box.with(.{ .spacing = 10 }).row();
+    acts.with(.{ .tone = .danger }).button(.from(if (one.neededBy.slice().len == 1) "UNINSTALL BOTH" else "UNINSTALL ALL"), try p.press(Plugins.uninstall, .{ l, id }));
+    acts.button(.from("KEEP THEM"), .init(l, Plugins.unwarn));
+}
+
+/// Like "Granblue Relink relies on Granite and won't start without it, so it's uninstalled too."
+fn neededSaid(p: Page, one: *const W.PluginListing) !Str {
+    var out: std.ArrayList(u8) = .empty;
+    const by = one.neededBy.slice();
+    for (by, 0..) |x, i| try out.print(p.a, "{s}{s}", .{ if (i == 0) "" else if (i + 1 == by.len) " and " else ", ", if (p.m.plugins.listingOf(x.slice())) |l| l.title.slice() else x.slice() });
+    try out.print(p.a, " {s} on {s} and won't start without it, so {s} uninstalled too.", .{ if (by.len == 1) "relies" else "rely", one.title.slice(), if (by.len == 1) "it's" else "they're" });
+    return .from(out.items);
 }
 
 fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {

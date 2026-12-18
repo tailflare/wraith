@@ -18,11 +18,15 @@ find: std.ArrayList(u8) = .empty,
 /// The ids being installed, updated or uninstalled, with "" for every update.
 busy: std.ArrayList([]const u8) = .empty,
 
+/// The plugin asking whether to uninstall it and those that need it, or empty.
+warning: std.ArrayList(u8) = .empty,
+
 pub const Show = enum { yours, installed, updates, all };
 
 pub fn deinit(p: *Plugins) void {
     p.all.clear();
     p.find.deinit(p.m.a);
+    p.warning.deinit(p.m.a);
     for (p.busy.items) |id| p.m.a.free(id);
     p.busy.deinit(p.m.a);
 }
@@ -43,6 +47,11 @@ fn heard(p: *Plugins, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefined
     p.asking = false;
     p.all.set(p.m.a, p.m.unit, (answer orelse return).slice());
     p.m.changed();
+}
+
+pub fn listingOf(p: *const Plugins, id: []const u8) ?*const W.PluginListing {
+    for (p.all.items) |*l| if (std.mem.eql(u8, l.id.slice(), id)) return l;
+    return null;
 }
 
 /// Whether the catalog has a newer version than the one installed.
@@ -130,10 +139,6 @@ const Busy = struct {
     fn changed(b: Busy, _: ?Calls.Answer(@TypeOf(C.Daemon.installPlugin(undefined, undefined, undefined)))) void {
         b.end();
     }
-
-    fn removed(b: Busy, _: ?void) void {
-        b.end();
-    }
 };
 
 pub fn install(p: *Plugins, id: []const u8) void {
@@ -149,8 +154,20 @@ pub fn update(p: *Plugins, id: []const u8) void {
     _ = p.m.calls.ask(d.updatePlugins(.from(if (id.len == 0) null else b.id)), b, Busy.changed);
 }
 
+/// Asks first about uninstalling it.
+pub fn warn(p: *Plugins, id: []const u8) void {
+    p.m.write(&p.warning, id);
+    p.m.changed();
+}
+
+pub fn unwarn(p: *Plugins) void {
+    p.warning.clearRetainingCapacity();
+    p.m.changed();
+}
+
 pub fn uninstall(p: *Plugins, id: []const u8) void {
+    p.warning.clearRetainingCapacity();
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, id) orelse return;
-    _ = p.m.calls.ask(d.uninstallPlugin(.from(b.id)), b, Busy.removed);
+    _ = p.m.calls.ask(d.uninstallPlugin(.from(b.id)), b, Busy.changed);
 }

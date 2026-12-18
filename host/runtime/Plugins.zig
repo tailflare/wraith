@@ -1229,8 +1229,8 @@ pub const Control = struct {
         return d.update(id);
     }
 
-    pub fn uninstall(c: *Control, id: skry.String) wraith.Skry.Promise(W.CatalogError) {
-        const d = c.daemon() orelse return c.noDaemon(W.CatalogError);
+    pub fn uninstall(c: *Control, id: skry.String) wraith.Skry.Promise(Changed) {
+        const d = c.daemon() orelse return c.noDaemon(Changed);
         return d.uninstall(id);
     }
 
