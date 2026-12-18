@@ -6,6 +6,7 @@ const current = @import("current.zig");
 const keys = @import("keys.zig");
 const releases = @import("releases.zig");
 const Why = @import("Why.zig");
+const W = @import("wraith").Wraith;
 
 const setup_path = "install/Wraith.exe";
 const setup_name = "wraith-setup.exe";
@@ -42,12 +43,16 @@ pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8,
     const p: Packing = .{ .a = a, .io = io, .out = out, .version = version, .why = why };
     var zipped: [parts.len]releases.File = undefined;
     for (parts, read, &zipped) |part, all, *z| z.* = try p.zip(try std.fmt.allocPrint(a, "{s}-{s}.zip", .{ part, version }), all);
-    const release: releases.Release = .{ .version = version, .framework = zipped[0], .symbols = zipped[1], .docs = zipped[2], .sdk = zipped[3], .builtins = try builtinsOf(a, read[0], why) };
+    const builtins = try builtinsOf(a, read[0], why);
+    const ids = try a.alloc([]const u8, builtins.len);
+    for (builtins, ids) |b, *id| id.* = b.id;
+    const release: releases.Release = .{ .version = version, .framework = zipped[0], .symbols = zipped[1], .docs = zipped[2], .sdk = zipped[3], .builtins = ids, .apiLevel = W.api_level };
     const said = try std.json.Stringify.valueAlloc(a, release, .{ .whitespace = .indent_2 });
     const signature = keys.sign(said, secret) catch return why.fail("the key to sign with isn't one", .{});
     try p.write(&.{ version, releases.release_name }, said);
     try p.write(&.{ version, releases.signature_name }, &signature);
     try p.write(&.{ version, setup_name }, setup);
+    for (builtins) |b| try p.write(&.{ version, "plugins", try std.fmt.allocPrint(a, "{s}.json", .{b.id}) }, b.manifest);
 
     // What points at the newest
     try p.write(&.{releases.latest_name}, try std.json.Stringify.valueAlloc(a, releases.Latest{ .version = version }, .{}));
@@ -56,23 +61,25 @@ pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8,
 
 const plugins_path = "bin/plugins/";
 
-/// The name in each `bin/plugins/<folder>/skry.json`, sorted.
-fn builtinsOf(a: std.mem.Allocator, framework: []const files.File, why: *Why) Why.Error![]const []const u8 {
-    var ids: std.ArrayList([]const u8) = .empty;
+const Builtin = struct { id: []const u8, manifest: []const u8 };
+
+/// Each `bin/plugins/<folder>/plugin.json`, by its id, sorted. They go beside `release.json`, for the site.
+fn builtinsOf(a: std.mem.Allocator, framework: []const files.File, why: *Why) Why.Error![]const Builtin {
+    var all: std.ArrayList(Builtin) = .empty;
     for (framework) |f| {
-        if (!std.mem.startsWith(u8, f.path, plugins_path) or !std.mem.endsWith(u8, f.path, "/skry.json")) continue;
+        if (!std.mem.startsWith(u8, f.path, plugins_path) or !std.mem.endsWith(u8, f.path, "/plugin.json")) continue;
         // Only a plugin's own, not one deeper in it
         if (std.mem.count(u8, f.path[plugins_path.len..], "/") != 1) continue;
-        const said = std.json.parseFromSliceLeaky(struct { name: []const u8 }, a, f.data, .{ .ignore_unknown_fields = true }) catch |err|
+        const said = std.json.parseFromSliceLeaky(struct { id: []const u8 }, a, f.data, .{ .ignore_unknown_fields = true }) catch |err|
             return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("can't read {s}: {t}", .{ f.path, err });
-        try ids.append(a, said.name);
+        try all.append(a, .{ .id = said.id, .manifest = f.data });
     }
-    std.mem.sort([]const u8, ids.items, {}, lessThan);
-    return ids.items;
+    std.mem.sort(Builtin, all.items, {}, lessThan);
+    return all.items;
 }
 
-fn lessThan(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.lessThan(u8, x, y);
+fn lessThan(_: void, x: Builtin, y: Builtin) bool {
+    return std.mem.lessThan(u8, x.id, y.id);
 }
 
 const Packing = struct {

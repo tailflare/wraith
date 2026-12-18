@@ -19,7 +19,7 @@ pub const Tag = struct {
     /// What the game runs as, like `game.exe`.
     exes: []const []const u8 = &.{},
 
-    /// Store ids, like `steam-1245620`.
+    /// Store ids, like `steam.1245620`.
     ids: []const []const u8 = &.{},
 
     /// Every game using this engine.
@@ -163,15 +163,15 @@ test "a tag's game, by its exe, else its id, else its engine" {
     defer arena.deinit();
     const tags = (try in(arena.allocator(),
         \\targets G {
-        \\    [GameId("steam-1"), Exes("a.exe")] Exe,
-        \\    [Wraith.GameId({ "steam-1", "gog-2" })] Id,
+        \\    [GameId("steam.1"), Exes("a.exe")] Exe,
+        \\    [Wraith.GameId({ "steam.1", "gog.2" })] Id,
         \\    [Engine(unity), Without("example.b")] Made,
         \\    [Engine(nothing)] Unknown,
         \\}
     ))[0].tags;
-    const here: Here = .{ .exe = "b.exe", .ids = &.{ "steam-1", "x" }, .engine = .unity };
+    const here: Here = .{ .exe = "b.exe", .ids = &.{ "steam.1", "x" }, .engine = .unity };
     try testing.expect(!tags[0].is(here) and tags[0].is(.{ .exe = "a.exe" }));
-    try testing.expect(tags[1].is(here) and !tags[1].is(.{ .ids = &.{"steam-2"} }));
+    try testing.expect(tags[1].is(here) and !tags[1].is(.{ .ids = &.{"steam.2"} }));
     try testing.expect(tags[2].is(here) and !tags[2].is(.{ .engine = .unreal }) and !tags[2].is(.{}));
     try testing.expectEqualStrings("example.b", tags[2].without[0]);
     try testing.expect(tags[3].by() == null and !tags[3].is(.{}));

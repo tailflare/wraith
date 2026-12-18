@@ -40,8 +40,11 @@ pub const Release = struct {
     /// What plugins build against, which `wraith sdk` gets for another version than the install's.
     sdk: File,
 
-    /// The ids of the plugins it comes with, sorted, which the site keeps from anyone else's.
+    /// The ids of the plugins it comes with, sorted, which the site keeps from anyone else's. Each one's `plugin.json` is in `plugins/<id>.json` beside it.
     builtins: []const []const u8,
+
+    /// Its `api_level`, the only one whose plugins it loads. 0 in releases from before it was said.
+    apiLevel: u32 = 0,
 };
 
 /// Beside its `release.json`.

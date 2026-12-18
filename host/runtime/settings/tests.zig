@@ -52,7 +52,7 @@ const Test = struct {
 
     fn start(t: *Test) !void {
         try t.h.init(true);
-        try t.h.chosen.begin(.in(t.path), "steam-1");
+        try t.h.chosen.begin(.in(t.path), "steam.1");
         try t.h.plugins[0].declare(io, t.path, &.{});
     }
 
@@ -157,7 +157,7 @@ test "as they're declared, then as they're changed, for this game or all, and ba
         \\  }
         \\}
     , global);
-    const game = try t.saved("chosen/wraith/games/steam-1.json");
+    const game = try t.saved("chosen/wraith/games/steam.1.json");
     defer testing.allocator.free(game);
     try testing.expectEqualStrings("{\n  \"settings\": {\n    \"example.first\": {\n      \"values\": {\n        \"Example.Look\": {\n          \"sides\": 3\n        }\n      }\n    }\n  }\n}", game);
 

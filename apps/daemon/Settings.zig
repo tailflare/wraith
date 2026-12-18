@@ -195,29 +195,29 @@ test "kept between runs" {
     {
         var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
         try testing.expectEqual(0, (try s.devFolders(a)).len);
-        try testing.expectEqual(null, try s.lastPlayed("steam-1"));
+        try testing.expectEqual(null, try s.lastPlayed("steam.1"));
         try testing.expectEqual(.neon, try s.theme());
         try s.setTheme(.ember);
         try s.addDev("C:\\dev\\one");
         try s.addDev("C:\\dev\\two");
         try s.addDev("c:\\DEV\\one");
         try s.removeDev("C:\\dev\\two");
-        try s.setOff("steam-1", "example.a", true);
-        try s.setOff("steam-1", "example.b", true);
-        try s.setOff("steam-1", "example.a", false);
-        try s.played("steam-1");
+        try s.setOff("steam.1", "example.a", true);
+        try s.setOff("steam.1", "example.b", true);
+        try s.setOff("steam.1", "example.a", false);
+        try s.played("steam.1");
     }
     var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
     try testing.expectEqual(.ember, try s.theme());
     const dev = try s.devFolders(a);
     try testing.expectEqual(1, dev.len);
     try testing.expectEqualStrings("C:\\dev\\one", dev[0]);
-    const off = try s.offIn(a, "steam-1");
+    const off = try s.offIn(a, "steam.1");
     try testing.expectEqual(1, off.len);
     try testing.expectEqualStrings("example.b", off[0]);
-    try testing.expectEqual(0, (try s.offIn(a, "steam-2")).len);
-    try testing.expect((try s.lastPlayed("steam-1")).? > 1_700_000_000);
-    try testing.expectEqual(null, try s.lastPlayed("steam-2"));
+    try testing.expectEqual(0, (try s.offIn(a, "steam.2")).len);
+    try testing.expect((try s.lastPlayed("steam.1")).? > 1_700_000_000);
+    try testing.expectEqual(null, try s.lastPlayed("steam.2"));
 }
 
 test "a broken file is as good as none, and one that can't be written says so" {
@@ -231,5 +231,5 @@ test "a broken file is as good as none, and one that can't be written says so" {
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "machine/dev_plugins.zon", .data = ".{ half" });
     try testing.expectEqual(0, (try s.devFolders(a)).len);
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "data", .data = "in the way" });
-    try testing.expectError(error.Unwritable, s.played("steam-1"));
+    try testing.expectError(error.Unwritable, s.played("steam.1"));
 }

@@ -244,9 +244,9 @@ pub fn local(arena: std.mem.Allocator, exe: []const u8) Error!Found {
     return .{ .store = .local, .key = key, .dir = try arena.dupe(u8, dir), .exe = try arena.dupe(u8, path) };
 }
 
-/// `<store>-<key>`, with what can't go in a folder's name replaced.
+/// `<store>.<key>`, with what can't go in a folder's name replaced.
 pub fn idOf(arena: std.mem.Allocator, store: Store, key: []const u8) Error![]const u8 {
-    const text = try std.fmt.allocPrint(arena, "{t}-{s}", .{ store, key });
+    const text = try std.fmt.allocPrint(arena, "{t}.{s}", .{ store, key });
     for (text[@tagName(store).len + 1 ..]) |*c| {
         if (c.* < 0x20 or std.mem.indexOfScalar(u8, "<>:\"/\\|?*", c.*) != null) c.* = '_';
     }

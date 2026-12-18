@@ -1,5 +1,7 @@
 //! `wraith sdk`: writes what a plugin builds against into its `.wraith` folder, from the SDK of the Wraith it names.
 //! `wraith build` does that, builds it, and makes its `dist` the plugin as it's installed.
+//! `wraith pack` builds it for release and packs that into a `.wrp`, with its symbols in a zip beside it.
+//! `wraith publish` packs it and uploads both to the site.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -10,6 +12,7 @@ const core = @import("shared_core");
 const installing = @import("shared_install");
 const plugins = @import("shared_plugins");
 const lib_files = @import("lib_files");
+const publishing = @import("publish.zig");
 
 const Sdk = @This();
 
@@ -21,14 +24,27 @@ wrong: *std.Io.Writer,
 /// The Skry libraries in each SDK's `skry` folder, each given to every library generated.
 const libraries = [_][]const u8{ "SkryRt", "Wraith.Math", "Wraith.Ui", "Wraith" };
 
+pub const Doing = enum { sdk, build, pack, publish };
+
 /// Does each plugin in the folder given, or the current one: itself, each folder in it, or each in those, as a repo has
 /// them in `libraries`, `games` and `engines`. False if any failed, having said why.
-pub fn run(s: Sdk, args: []const []const u8, building: bool) !bool {
+pub fn run(s: Sdk, args: []const []const u8, doing: Doing) !bool {
     var debug = false;
+    var site: []const u8 = publishing.site;
     var given: ?[]const u8 = null;
-    for (args) |arg| {
-        if (building and std.mem.eql(u8, arg, "--debug")) debug = true else if (given == null) given = arg else return error.Usage;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (doing == .build and std.mem.eql(u8, arg, "--debug")) {
+            debug = true;
+        } else if (doing == .publish and std.mem.eql(u8, arg, "--site")) {
+            i += 1;
+            if (i == args.len) return error.Usage;
+            site = std.mem.trimEnd(u8, args[i], "/");
+        } else if (given == null) given = arg else return error.Usage;
     }
+    var uploading: ?publishing.Uploads = if (doing == .publish) try publishing.Uploads.init(s, site) orelse return false else null;
+    defer if (uploading) |*u| u.deinit();
     const folder = std.Io.Dir.cwd().realPathFileAlloc(s.io, given orelse ".", s.a) catch |err| {
         try s.wrong.print("{s} can't be read: {t}\n", .{ given orelse ".", err });
         return false;
@@ -46,7 +62,13 @@ pub fn run(s: Sdk, args: []const []const u8, building: bool) !bool {
                 good = false;
                 continue;
             }
-            if (!try s.generate(f.folder, d) or (building and !try s.build(f.folder, d, debug))) good = false;
+            const done = try s.generate(f.folder, d) and switch (doing) {
+                .sdk => true,
+                .build => try s.build(f.folder, d, debug),
+                .pack => try s.pack(f.folder, d) != null,
+                .publish => if (try s.pack(f.folder, d)) |p| try uploading.?.upload(p) else false,
+            };
+            if (!done) good = false;
         },
         .bad => |p| {
             try s.wrong.print("{s}: {f}\n", .{ f.folder, p });
@@ -259,27 +281,88 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
         const pdb = try std.fmt.allocPrint(s.a, "{s}.pdb", .{std.mem.cutSuffix(u8, dll, ".dll") orelse dll});
         if (cwd.readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ bin, pdb }), s.a, .unlimited)) |data| try files.append(s.a, .{ .path = pdb, .data = data }) else |_| {}
     };
-    var names: std.ArrayList([]const u8) = .empty;
-    try names.append(s.a, "skry.json");
-    for (d.plugin.scripts.slice()) |script| try names.append(s.a, script.slice());
-    var dir = try cwd.openDir(s.io, folder, .{ .iterate = true });
-    defer dir.close(s.io);
-    try s.skryIn(dir, "", &names);
-    const optional = [_][]const u8{ "README.md", "CHANGELOG.md", "LICENSE" };
-    for (names.items) |name| try files.append(s.a, .{ .path = name, .data = dir.readFileAlloc(s.io, name, s.a, .unlimited) catch |err| {
-        try s.wrong.print("{s}: can't read {s}: {t}\n", .{ folder, name, err });
-        return false;
-    } });
-    for (optional) |name| try files.append(s.a, .{ .path = name, .data = dir.readFileAlloc(s.io, name, s.a, .unlimited) catch |err| switch (err) {
-        error.FileNotFound => continue,
-        else => |e| return e,
-    } });
+    if (!try s.others(folder, d, &files)) return false;
     const dist = try std.fs.path.join(s.a, &.{ folder, "dist" });
     lib_files.write(s.a, s.io, dist, files.items) catch |err| {
         try s.wrong.print("can't write {s}: {t}\n", .{ dist, err });
         return false;
     };
     try s.out.print("{s}\n", .{dist});
+    return true;
+}
+
+/// Adds the plugin's files that aren't built: `skry.json`, its `.skry`, its scripts, and its readme, changelog and licence.
+fn others(s: Sdk, folder: []const u8, d: plugins.Definition, files: *std.ArrayList(lib_files.File)) !bool {
+    var names: std.ArrayList([]const u8) = .empty;
+    try names.append(s.a, "skry.json");
+    for (d.plugin.scripts.slice()) |script| try names.append(s.a, script.slice());
+    var dir = try std.Io.Dir.cwd().openDir(s.io, folder, .{ .iterate = true });
+    defer dir.close(s.io);
+    try s.skryIn(dir, "", &names);
+    for (names.items) |name| try files.append(s.a, .{ .path = name, .data = dir.readFileAlloc(s.io, name, s.a, .unlimited) catch |err| {
+        try s.wrong.print("{s}: can't read {s}: {t}\n", .{ folder, name, err });
+        return false;
+    } });
+    for ([_][]const u8{ "README.md", "CHANGELOG.md", "LICENSE" }) |name| try files.append(s.a, .{ .path = name, .data = dir.readFileAlloc(s.io, name, s.a, .unlimited) catch |err| switch (err) {
+        error.FileNotFound => continue,
+        else => |e| return e,
+    } });
+    return true;
+}
+
+/// What `pack` made.
+pub const Packed = struct {
+    id: []const u8,
+    version: []const u8,
+    wrp: []const u8,
+    symbols: ?[]const u8,
+};
+
+/// Builds it for release, then writes `<id>-<version>.wrp` and its symbols as `<id>-<version>-symbols.zip` here. Null if
+/// it failed, having said why.
+fn pack(s: Sdk, folder: []const u8, d: plugins.Definition) !?Packed {
+    var files: std.ArrayList(lib_files.File) = .empty;
+    if (std.Io.Dir.cwd().access(s.io, try std.fs.path.join(s.a, &.{ folder, "build.zig" }), .{})) |_| {
+        if (!try s.build(folder, d, false)) return null;
+        const dist = try std.fs.path.join(s.a, &.{ folder, "dist" });
+        try files.appendSlice(s.a, lib_files.read(s.a, s.io, dist) catch |err| {
+            try s.wrong.print("can't read {s}: {t}\n", .{ dist, err });
+            return null;
+        });
+    } else |_| if (!try s.others(folder, d, &files)) return null;
+
+    var code: std.ArrayList([]const u8) = .empty;
+    if (d.plugin.native.get()) |n| for ([_]?[]const u8{ n.x64.optional(), n.x86.optional() }) |x| if (x) |name| try code.append(s.a, name);
+    if (d.plugin.dotnet.get()) |n| for ([_]?[]const u8{ n.x64.optional(), n.x86.optional() }) |x| if (x) |name| try code.append(s.a, name);
+    for (code.items) |name| for (files.items) |f| {
+        if (std.mem.eql(u8, f.path, name)) break;
+    } else {
+        try s.wrong.print("{s}: {s}, named in " ++ plugins.file_name ++ ", isn't there\n", .{ folder, name });
+        return null;
+    };
+
+    var symbols: std.ArrayList(lib_files.File) = .empty;
+    var rest: std.ArrayList(lib_files.File) = .empty;
+    for (files.items) |f| try (if (std.ascii.endsWithIgnoreCase(f.path, ".pdb")) &symbols else &rest).append(s.a, f);
+    var why: []const u8 = "";
+    const bytes = plugins.Package.pack(s.a, rest.items, &why) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        try s.wrong.print("{s}: {s}\n", .{ folder, why });
+        return null;
+    };
+    const name = try std.fmt.allocPrint(s.a, "{s}-{s}", .{ d.id, d.version });
+    if (!try s.save(try std.fmt.allocPrint(s.a, "{s}.wrp", .{name}), bytes)) return null;
+    const zipped = if (symbols.items.len > 0) try lib_files.zip.write(s.a, symbols.items, .deflated) else null;
+    if (zipped) |z| if (!try s.save(try std.fmt.allocPrint(s.a, "{s}-symbols.zip", .{name}), z)) return null;
+    return .{ .id = d.id, .version = d.version, .wrp = bytes, .symbols = zipped };
+}
+
+fn save(s: Sdk, path: []const u8, data: []const u8) !bool {
+    lib_files.writeOne(s.a, s.io, path, data) catch |err| {
+        try s.wrong.print("can't write {s}: {t}\n", .{ path, err });
+        return false;
+    };
+    try s.out.print("{s}\n", .{path});
     return true;
 }
 

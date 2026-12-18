@@ -20,7 +20,7 @@ pub const Error = error{ OutOfMemory, NotFound, NotAPlugin, Failed };
 /// Packs a plugin's folder into a `.wrp`. `a` should be an arena. `why` has the problem, if any.
 pub fn pack(a: Allocator, files: []const File, why: *[]const u8) Error![]const u8 {
     const first = [_]File{.{ .path = Manifest.file_name, .data = try describe(a, files, null, why) }};
-    return lib_files.zip.write(a, try std.mem.concat(a, File, &.{ &first, try others(a, files) }), .stored);
+    return lib_files.zip.write(a, try std.mem.concat(a, File, &.{ &first, try others(a, files) }), .deflated);
 }
 
 /// The `Manifest` `pack` puts in a package of `files`, as `version` if it's given. `a` should be an arena.
@@ -226,7 +226,7 @@ test "one says what it has, and isn't read if it's been changed since" {
             \\    features: { "wraith.shell.hide-hud", "example.tools.paint" },
             \\    declares: { { id: "paint", title: "Paint", summary: "Colours." } },
             \\};
-            \\targets Games { [Wraith.GameId("steam-1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without("wraith.shell.hide-hud")] Made }
+            \\targets Games { [Wraith.GameId("steam.1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without("wraith.shell.hide-hud")] Made }
             ,
         },
         .{ .path = "skry.json", .data = "{ \"name\": \"Example.Tools\", \"version\": \"1.0\" }" },
@@ -246,7 +246,7 @@ test "one says what it has, and isn't read if it's been changed since" {
     try testing.expectEqualStrings("example.tools.paint", m.plugin.features.slice()[1].slice());
     try testing.expectEqualStrings("Colours.", m.plugin.declares.slice()[0].summary.slice());
     const games = m.games.slice();
-    try testing.expectEqualStrings("steam-1", games[0].ids.slice()[0].slice());
+    try testing.expectEqualStrings("steam.1", games[0].ids.slice()[0].slice());
     try testing.expectEqualStrings("windows-x64", games[0].platforms.slice()[0].slice());
     try testing.expectEqual(W.GameEngine.unity, games[1].engine.get().?);
     try testing.expectEqual(0, games[1].platforms.len);

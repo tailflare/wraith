@@ -31,7 +31,7 @@ struct Launch {
 
 /// A copy of a game on disk, from a store or added by hand.
 struct Install {
-    /// Like `steam-1245620`, or a local game's exe name and a hash of its folder. Never changes.
+    /// Like `steam.1245620`, or a local game's exe name and a hash of its folder. Never changes.
     id: string,
 
     /// The store's id, like `steam`.

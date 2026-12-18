@@ -210,7 +210,7 @@ pub const Shared = struct {
             .tweaks = tweaks,
             .settings = settings,
             .themes = t.module("shared/themes/Themes.zig", .{ .shared_resources = resources, .wraith = api, .lib_ui = lib.ui }),
-            .install = t.module("shared/install/root.zig", .{ .lib_os = lib.os, .lib_files = lib.files, .build_info = build_info }),
+            .install = t.module("shared/install/root.zig", .{ .lib_os = lib.os, .lib_files = lib.files, .build_info = build_info, .wraith = api }),
             .install_current = t.module("shared/install/current.zig", .{}),
             .updating = t.module("shared/updating/root.zig", .{ .lib_ui = lib.ui, .lib_gpu = lib.gpu, .lib_math = lib.math }),
             .licenses = common.licensesModule(t.b),

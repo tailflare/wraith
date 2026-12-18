@@ -94,13 +94,15 @@ test "a release that isn't Wraith's, or a download that isn't the release's, is 
 
     const r = try releases.release(a, io, source, "2.0.0", &why);
     try testing.expectEqual(1, r.builtins.len);
-    try testing.expectEqualStrings("Wraith.Shell", r.builtins[0]);
+    try testing.expectEqualStrings("wraith.shell", r.builtins[0]);
+    const manifest = try std.Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ source.url, "2.0.0", "plugins", "wraith.shell.json" }), a, .unlimited);
+    try testing.expectEqualStrings("{\"id\": \"wraith.shell\", \"version\": \"0.0.0\"}", manifest);
     for ([_]releases.File{
         .{ .name = r.framework.name, .sha256 = "00", .size = r.framework.size },
         .{ .name = r.framework.name, .sha256 = r.framework.sha256, .size = r.framework.size - 1 },
         .{ .name = "gone.zip", .sha256 = r.framework.sha256, .size = r.framework.size },
     }) |wrong| {
-        try testing.expectError(error.Failed, install.add(a, io, source, .{ .version = "2.0.0", .framework = wrong, .symbols = r.symbols, .docs = r.docs, .sdk = r.sdk, .builtins = r.builtins }, .{}, &why));
+        try testing.expectError(error.Failed, install.add(a, io, source, .{ .version = "2.0.0", .framework = wrong, .symbols = r.symbols, .docs = r.docs, .sdk = r.sdk, .builtins = r.builtins, .apiLevel = r.apiLevel }, .{}, &why));
         try testing.expectError(error.FileNotFound, tmp.dir.access(io, "install/versions/2.0.0", .{}));
         try testing.expectError(error.FileNotFound, tmp.dir.access(io, "install/versions/.2.0.0.zip", .{}));
     }

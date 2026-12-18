@@ -620,7 +620,7 @@ fn pictureOf(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shap
 /// A Steam install's app id, from its id or its store link.
 fn steamAppId(install: W.Install) ?[]const u8 {
     const id = install.id.slice();
-    if (std.mem.startsWith(u8, id, "steam-")) return id["steam-".len..];
+    if (std.mem.startsWith(u8, id, "steam.")) return id["steam.".len..];
     const prefix = "steam://rungameid/";
     const start = switch (install.launch.start.get() orelse return null) {
         .store => |s| s.slice(),

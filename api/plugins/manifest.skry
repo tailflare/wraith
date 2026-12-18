@@ -44,7 +44,7 @@ struct Plugin {
 [On(tag)]
 attribute Exes { names: []string }
 
-/// The game's id in a store, like `steam-1245620`. Tags can share one.
+/// The game's id in a store, like `steam.1245620`. Tags can share one.
 [On(tag)]
 attribute GameId { ids: []string }
 

@@ -266,7 +266,7 @@ test "it's saved by itself, each part apart, and one that can't be read is as if
     const root = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(root);
     const roots: Roots = .in(root);
-    const path = try roots.chosen(testing.allocator, "local-1");
+    const path = try roots.chosen(testing.allocator, "local.1");
     defer testing.allocator.free(path);
     var fibers: Fibers = undefined;
     try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
@@ -278,7 +278,7 @@ test "it's saved by itself, each part apart, and one that can't be read is as if
     {
         var c: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
         defer c.deinit();
-        try c.begin(roots, "local-1");
+        try c.begin(roots, "local.1");
         try c.write(.games, "{\"Trails\":\"Kai\"}");
         try c.write(.tweaks, "{\"on\":[]}");
         try c.write(.tweaks, null);
@@ -295,9 +295,9 @@ test "it's saved by itself, each part apart, and one that can't be read is as if
             }
         }.f });
         // A value for every game shows up in another game too
-        try c.begin(roots, "local-2");
+        try c.begin(roots, "local.2");
         try testing.expectEqual(null, try c.read(testing.allocator, .games));
-        try c.begin(roots, "local-1");
+        try c.begin(roots, "local.1");
         try testing.expectEqual(2, heard);
         const games = (try c.read(testing.allocator, .games)).?;
         defer testing.allocator.free(games);
@@ -311,7 +311,7 @@ test "it's saved by itself, each part apart, and one that can't be read is as if
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "nope" });
     var c: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
     defer c.deinit();
-    try c.begin(roots, "local-1");
+    try c.begin(roots, "local.1");
     try testing.expectEqual(1, log.entries.len);
     try testing.expectEqual(null, try c.read(testing.allocator, .games));
 }

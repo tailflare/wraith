@@ -13,8 +13,6 @@ const resources = @import("shared_resources");
 const Code = @import("code.zig");
 const Sdk = @import("sdk.zig");
 const New = @import("new.zig");
-const lib_files = @import("lib_files");
-const Package = @import("shared_plugins").Package;
 
 const C = shared_commands.Commands;
 const W = wraith.Wraith;
@@ -62,11 +60,14 @@ const usage_text =
     \\  code check [--shorter] <folder> <exe>...
     \\                             Check every location in a folder's .skry and .wrs files
     \\                             against each exe. --shorter suggests shorter signatures
-    \\  pack <folder> [<file.wrp>] Pack a plugin into one file
     \\  new zig <Name> [<folder>] [--game <id>]
     \\                             Make a plugin project. --game targets an installed game
     \\  sdk [<folder>]             Generate a plugin's .wraith folder from the Wraith SDK
     \\  build [--debug] [<folder>] Build a plugin into its dist folder
+    \\  pack [<folder>]            Build a plugin for release and pack it into a .wrp here
+    \\  publish [--site <url>] [<folder>]
+    \\                             Pack a plugin and upload it to the site. Only from GitHub
+    \\                             Actions so far, with id-token: write
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
     \\  path [on|off]              Add wraith to your PATH
     \\  startup [on|off]           Start Wraith with Windows
@@ -112,12 +113,11 @@ pub fn main(init: std.process.Init) !u8 {
         };
         return if (good) 0 else 1;
     }
-    if (std.mem.eql(u8, args[1], "pack")) return pack(a, init.io, args[2..], out, wrong);
-    const building = std.mem.eql(u8, args[1], "build");
     const making = std.mem.eql(u8, args[1], "new");
-    if (building or making or std.mem.eql(u8, args[1], "sdk")) {
+    const doing = std.meta.stringToEnum(Sdk.Doing, args[1]);
+    if (making or doing != null) {
         const sdk: Sdk = .{ .a = a, .io = init.io, .out = out, .wrong = wrong };
-        const good = (if (making) New.run(sdk, args[2..]) else sdk.run(args[2..], building)) catch |err| {
+        const good = (if (making) New.run(sdk, args[2..]) else sdk.run(args[2..], doing.?)) catch |err| {
             if (err == error.Usage) try wrong.writeAll(usage_text) else try wrong.print("failed: {t}\n", .{err});
             return if (err == error.Usage) 2 else 1;
         };
@@ -169,36 +169,6 @@ pub fn main(init: std.process.Init) !u8 {
             return 1;
         },
     };
-    return 0;
-}
-
-/// It needs no daemon, so a build server can.
-fn pack(a: std.mem.Allocator, io: std.Io, args: []const []const u8, out: *std.Io.Writer, wrong: *std.Io.Writer) !u8 {
-    if (args.len < 1 or args.len > 2) {
-        try wrong.writeAll(usage_text);
-        return 2;
-    }
-    // Whole, so `.` has a name
-    const folder = std.Io.Dir.cwd().realPathFileAlloc(io, args[0], a) catch |err| {
-        try wrong.print("{s} can't be read: {t}\n", .{ args[0], err });
-        return 1;
-    };
-    const files = lib_files.read(a, io, folder) catch |err| {
-        try wrong.print("{s} can't be read: {t}\n", .{ folder, err });
-        return 1;
-    };
-    var why: []const u8 = "";
-    const bytes = Package.pack(a, files, &why) catch |err| {
-        if (err == error.OutOfMemory) return error.OutOfMemory;
-        try wrong.print("{s}\n", .{why});
-        return 1;
-    };
-    const path = if (args.len == 2) args[1] else try std.fmt.allocPrint(a, "{s}.wrp", .{std.fs.path.basename(folder)});
-    lib_files.writeOne(a, io, path, bytes) catch |err| {
-        try wrong.print("{s} can't be written: {t}\n", .{ path, err });
-        return 1;
-    };
-    try out.print("{s}\n", .{path});
     return 0;
 }
 

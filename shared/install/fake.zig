@@ -37,7 +37,7 @@ pub fn publish(s: *const Site, version: []const u8) !void {
         try cwd.writeFile(s.io, .{ .sub_path = to, .data = version });
     }
     // A built-in plugin, and what isn't one
-    for ([_][2][]const u8{ .{ "framework/bin/plugins/shell/skry.json", "{\"name\": \"Wraith.Shell\", \"version\": \"0.0.0\"}" }, .{ "framework/bin/plugins/shell/sub/skry.json", "{\"name\": \"Not.One\"}" } }) |file| {
+    for ([_][2][]const u8{ .{ "framework/bin/plugins/shell/plugin.json", "{\"id\": \"wraith.shell\", \"version\": \"0.0.0\"}" }, .{ "framework/bin/plugins/shell/sub/plugin.json", "{\"id\": \"not.one\"}" } }) |file| {
         const to = try std.fs.path.join(s.a, &.{ dist, file[0] });
         try cwd.createDirPath(s.io, std.fs.path.dirname(to).?);
         try cwd.writeFile(s.io, .{ .sub_path = to, .data = file[1] });

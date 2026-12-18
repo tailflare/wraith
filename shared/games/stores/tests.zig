@@ -187,10 +187,10 @@ test "local game ID" {
         }
     }.of;
     // Don't change these, settings are saved under them
-    try testing.expectEqualStrings("local-kai-51c185e4", try id(a, "C:\\Games\\Kai\\Kai.exe"));
-    try testing.expectEqualStrings("local-kai-51c185e4", try id(a, "c:/games/kai/KAI.EXE"));
-    try testing.expectEqualStrings("local-kai-51c185e4", try id(a, "\\\\?\\C:\\Games\\Kai\\kai.exe"));
-    try testing.expect(!std.mem.eql(u8, "local-kai-51c185e4", try id(a, "C:\\Games\\Kai2\\kai.exe")));
+    try testing.expectEqualStrings("local.kai-51c185e4", try id(a, "C:\\Games\\Kai\\Kai.exe"));
+    try testing.expectEqualStrings("local.kai-51c185e4", try id(a, "c:/games/kai/KAI.EXE"));
+    try testing.expectEqualStrings("local.kai-51c185e4", try id(a, "\\\\?\\C:\\Games\\Kai\\kai.exe"));
+    try testing.expect(!std.mem.eql(u8, "local.kai-51c185e4", try id(a, "C:\\Games\\Kai2\\kai.exe")));
 }
 
 test "Steam game ID" {
@@ -208,7 +208,7 @@ test "Steam game ID" {
         \\}
     );
     const found = try tree.identifyAt("lib\\steamapps\\common\\elden ring\\Game\\eldenring.exe");
-    try testing.expectEqualStrings("steam-1245620", found.id.slice());
+    try testing.expectEqualStrings("steam.1245620", found.id.slice());
     try testing.expectEqualStrings("ELDEN RING", found.name.optional().?);
     try testing.expectEqualStrings(tree.path("lib\\steamapps\\common\\elden ring"), found.dir.slice());
 
@@ -226,7 +226,7 @@ test "GOG game ID" {
         \\{"gameId": "1207664643", "rootGameId": "1207664643", "name": "The Witcher 3"}
     );
     const found = try tree.identifyAt("Witcher\\bin\\x64\\witcher3.exe");
-    try testing.expectEqualStrings("gog-1207664643", found.id.slice());
+    try testing.expectEqualStrings("gog.1207664643", found.id.slice());
     try testing.expectEqualStrings("The Witcher 3", found.name.optional().?);
     try testing.expectEqualStrings(tree.path("Witcher"), found.dir.slice());
 }
@@ -244,7 +244,7 @@ test "itch game ID" {
     try tree.put("itch\\apps\\celeste\\.itch\\receipt.json.gz", gz.written());
 
     const found = try tree.identifyAt("itch\\apps\\celeste\\bin\\celeste.exe");
-    try testing.expectEqualStrings("itch-107465", found.id.slice());
+    try testing.expectEqualStrings("itch.107465", found.id.slice());
     try testing.expectEqualStrings("Celeste Classic", found.name.optional().?);
     try testing.expectEqualStrings(tree.path("itch\\apps\\celeste"), found.dir.slice());
 }
@@ -267,13 +267,13 @@ test "Epic game ID" {
     places.epic = tree.path("manifests");
 
     const installed = try stores.identify(a, testing.io, tree.path("Epic\\Sugar\\Bin\\cake.exe"), places);
-    try testing.expectEqualStrings("epic-Sugar", installed.id.slice());
+    try testing.expectEqualStrings("epic.Sugar", installed.id.slice());
     try testing.expectEqualStrings("Cake Game", installed.name.optional().?);
     try testing.expectEqualStrings(tree.path("Epic\\Sugar"), installed.dir.slice());
 
     // Moved from where the launcher put it, but .egstore still says what it is
     const copied = try stores.identify(a, testing.io, tree.path("Copied\\cake.exe"), places);
-    try testing.expectEqualStrings("epic-Sugar", copied.id.slice());
+    try testing.expectEqualStrings("epic.Sugar", copied.id.slice());
     try testing.expectEqualStrings("Cake Game", copied.name.optional().?);
 
     // A sibling folder with the same prefix isn't inside it
@@ -303,7 +303,7 @@ test "Xbox game ID" {
         \\</Game>
     );
     const found = try tree.identifyAt("XboxGames\\Halo\\Content\\halo.exe");
-    try testing.expectEqualStrings("xbox-Microsoft.Halo", found.id.slice());
+    try testing.expectEqualStrings("xbox.Microsoft.Halo", found.id.slice());
     try testing.expectEqualStrings("Halo & Friends", found.name.optional().?);
     try testing.expect(found.launch.start.tag == .none);
 }
@@ -358,7 +358,7 @@ test "Steam discover" {
     try testing.expectEqual(.vac, found.items[0].anticheat);
     try testing.expectEqual(null, found.items[1].anticheat);
     const identified = try tree.identifyAt("Library2\\steamapps\\common\\ELDEN RING\\Game\\eldenring.exe");
-    try testing.expectEqualStrings("steam-1245620", identified.id.slice());
+    try testing.expectEqualStrings("steam.1245620", identified.id.slice());
     try testing.expectEqualStrings(identified.dir.slice(), found.items[1].dir);
 
     // Through the top, the store's tag is the install's anti-cheat

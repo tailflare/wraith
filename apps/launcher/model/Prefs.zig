@@ -151,20 +151,20 @@ test "kept between runs" {
     {
         var p: Prefs = .init(testing.allocator, testing.io, path);
         defer p.deinit();
-        try testing.expect(p.saved.closeToTray and p.of("steam-1").start == .usual);
+        try testing.expect(p.saved.closeToTray and p.of("steam.1").start == .usual);
         p.set(.closeToTray, false);
         p.set(.sort, .store);
-        p.setStart("steam-1", .exe);
-        p.setArgs("steam-1", "-win");
-        p.setArgs("steam-1", "-windowed");
-        p.setExe("steam-1", "C:\\game.exe");
+        p.setStart("steam.1", .exe);
+        p.setArgs("steam.1", "-win");
+        p.setArgs("steam.1", "-windowed");
+        p.setExe("steam.1", "C:\\game.exe");
     }
     var p: Prefs = .init(testing.allocator, testing.io, path);
     defer p.deinit();
     try testing.expect(!p.saved.closeToTray and p.saved.sort == .store);
-    const o = p.of("steam-1");
+    const o = p.of("steam.1");
     try testing.expectEqual(.exe, o.start);
     try testing.expectEqualStrings("-windowed", o.args);
     try testing.expectEqualStrings("C:\\game.exe", o.exe.?);
-    try testing.expectEqual(null, p.of("steam-2").exe);
+    try testing.expectEqual(null, p.of("steam.2").exe);
 }
