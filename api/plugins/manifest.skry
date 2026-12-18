@@ -26,6 +26,9 @@ struct Plugin {
 
     /// Plugins that start before it and stop after it.
     depends: []Dependency = {},
+
+    /// The version of Wraith it builds against, like `0.2.0`, whose SDK `wraith sdk` uses. Empty for the installed one.
+    wraith: string = "",
 }
 
 /// The game's exes, like `game.exe`. Only needed with a `GameId` for copies outside stores, or to tell several games apart.

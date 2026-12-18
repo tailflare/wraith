@@ -100,7 +100,7 @@ test "a release that isn't Wraith's, or a download that isn't the release's, is 
         .{ .name = r.framework.name, .sha256 = r.framework.sha256, .size = r.framework.size - 1 },
         .{ .name = "gone.zip", .sha256 = r.framework.sha256, .size = r.framework.size },
     }) |wrong| {
-        try testing.expectError(error.Failed, install.add(a, io, source, .{ .version = "2.0.0", .framework = wrong, .symbols = r.symbols, .docs = r.docs, .builtins = r.builtins }, .{}, &why));
+        try testing.expectError(error.Failed, install.add(a, io, source, .{ .version = "2.0.0", .framework = wrong, .symbols = r.symbols, .docs = r.docs, .sdk = r.sdk, .builtins = r.builtins }, .{}, &why));
         try testing.expectError(error.FileNotFound, tmp.dir.access(io, "install/versions/2.0.0", .{}));
         try testing.expectError(error.FileNotFound, tmp.dir.access(io, "install/versions/.2.0.0.zip", .{}));
     }

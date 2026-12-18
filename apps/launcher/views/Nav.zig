@@ -167,7 +167,7 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     // What's going on, from the right
     at.x = icons.right() - at.w;
     const daemon = if (n.shown.up)
-        std.fmt.allocPrint(ui.scratch(), "The daemon's online{s}{s}, with {d} {s}", .{ if (n.shown.version.len > 0) ", version " else "", n.shown.version, n.shown.sessions, if (n.shown.sessions == 1) "game" else "games" }) catch ""
+        std.fmt.allocPrint(ui.scratch(), "The daemon's online, with {d} {s}", .{ n.shown.sessions, if (n.shown.sessions == 1) "game" else "games" }) catch ""
     else
         "Reaching the daemon…";
     _ = iconButton(ui, "daemon", at, kit.icon.named("circle"), if (n.shown.up) t.accent else t.danger, false, daemon);
@@ -181,7 +181,7 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
         const said = std.fmt.allocPrint(ui.scratch(), "Update to {s}", .{v}) catch "";
         if (iconButton(ui, "update", at, kit.icon.named("circle-arrow-up"), t.accent, false, said)) n.m.updates.want();
     }
-    madeBy(ui, .{ .x = r.x, .y = icons.bottom() + 12, .w = r.w, .h = 18 });
+    madeBy(ui, .{ .x = r.x, .y = icons.bottom() + 12, .w = r.w, .h = 18 }, n.shown.version);
 }
 
 /// A square icon to click, with what it's for on hover. Whether it's clicked.
@@ -194,15 +194,16 @@ fn iconButton(ui: *kit.Widgets, id: [*:0]const u8, r: Rect, of: u21, color: pain
     return s.clicked;
 }
 
-/// "Made with a heart by Tailflare", centred in `r`.
-fn madeBy(ui: *kit.Widgets, r: Rect) void {
+/// "v1.2.0 made with a heart by Tailflare", centred in `r`, without the version till it's known.
+fn madeBy(ui: *kit.Widgets, r: Rect, version: []const u8) void {
     const s = ui.body(12).in(ui.theme.colors.dim);
     const heart = 12;
     const gap = 4;
-    const before = s.width("Made with");
+    const made = if (version.len > 0) std.fmt.allocPrint(ui.scratch(), "v{s} made with", .{version}) catch "Made with" else "Made with";
+    const before = s.width(made);
     const after = s.width("by Tailflare");
     var x = r.x + (r.w - before - heart - after - 2 * gap) / 2;
-    ui.p.textIn(s, .{ .x = x, .y = r.y, .w = before, .h = r.h }, .left, "Made with");
+    ui.p.textIn(s, .{ .x = x, .y = r.y, .w = before, .h = r.h }, .left, made);
     x += before + gap;
     ui.icon(.{ .x = x, .y = r.y, .w = heart, .h = r.h }, heart, ui.theme.colors.second, kit.icon.named("heart"));
     x += heart + gap;

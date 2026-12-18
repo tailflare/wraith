@@ -95,7 +95,8 @@ pub fn add(i: Install, a: std.mem.Allocator, io: std.Io, source: releases.Source
     }
 }
 
-fn unzip(io: std.Io, dir: std.Io.Dir, zip: []const u8, to: []const u8) !void {
+/// `zip`, a path in `dir`, into the folder `to`.
+pub fn unzip(io: std.Io, dir: std.Io.Dir, zip: []const u8, to: []const u8) !void {
     const file = try dir.openFile(io, zip, .{});
     defer file.close(io);
     var buf: [16 << 10]u8 = undefined;

@@ -40,12 +40,15 @@ pub fn read(a: Allocator, io: std.Io, folder: []const u8) ![]File {
     return out.items;
 }
 
-/// Makes `folder` contain only `files`, except names starting with a dot. `a` should be an arena.
+/// Makes `folder` contain only `files`, except names starting with a dot. Files already the same aren't written. `a` should be an arena.
 pub fn write(a: Allocator, io: std.Io, folder: []const u8, files: []const File) !void {
     const there = try read(a, io, folder);
     for (files) |f| {
         if (!isValid(f.path)) return error.InvalidPath;
-        try writeOne(a, io, try std.fs.path.join(a, &.{ folder, f.path }), f.data);
+        const same = for (there) |t| {
+            if (std.mem.eql(u8, f.path, t.path)) break std.mem.eql(u8, f.data, t.data);
+        } else false;
+        if (!same) try writeOne(a, io, try std.fs.path.join(a, &.{ folder, f.path }), f.data);
     }
     for (there) |t| {
         for (files) |f| {

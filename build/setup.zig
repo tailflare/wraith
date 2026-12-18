@@ -27,6 +27,8 @@ pub fn add(l: Layers, tests: common.Tests) void {
     // For the site to highlight Skry with
     const skry = b.createNamespace().dependency("skry", .{ .target = b.graph.host, .optimize = .safe });
     common.distStep(b).dependOn(&b.addInstallFileWithDir(skry.path("lang/syntax/skry.tmLanguage.json"), .{ .custom = "dist/docs/grammars" }, "skry.tmLanguage.json").step);
+    // For its reference
+    common.distStep(b).dependOn(&b.addInstallFileWithDir(l.v.api_json, .{ .custom = "dist/docs/api" }, "Wraith.json").step);
 }
 
 fn module(l: Layers) *std.Build.Module {

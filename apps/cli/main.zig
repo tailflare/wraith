@@ -11,6 +11,8 @@ const rt = @import("skry_rt_zig");
 const build_info = @import("build_info");
 const resources = @import("shared_resources");
 const Code = @import("code.zig");
+const Sdk = @import("sdk.zig");
+const New = @import("new.zig");
 const lib_files = @import("lib_files");
 const Package = @import("shared_plugins").Package;
 
@@ -61,6 +63,14 @@ const usage_text =
     \\                             Check every location in a folder's .skry and .wrs files
     \\                             against each exe. --shorter suggests shorter signatures
     \\  pack <folder> [<file.wrp>] Pack a plugin into one file
+    \\  new zig <Name> [<folder>] [--game <id>]
+    \\                             Make a plugin's project, in a folder named by its id unless
+    \\                             given. --game targets an installed game, by its id in games
+    \\  sdk [<folder>]             Write what a plugin builds against into its .wraith folder,
+    \\                             from the SDK of the Wraith its plugin.skry names. A folder
+    \\                             of plugins does each
+    \\  build [--debug] [<folder>] Do that, build it, and make its dist folder the plugin
+    \\                             as it's installed
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
     \\  path [on|off]              Add wraith to your PATH
     \\  startup [on|off]           Start Wraith with Windows
@@ -102,6 +112,16 @@ pub fn main(init: std.process.Init) !u8 {
         return if (good) 0 else 1;
     }
     if (std.mem.eql(u8, args[1], "pack")) return pack(a, init.io, args[2..], out, wrong);
+    const building = std.mem.eql(u8, args[1], "build");
+    const making = std.mem.eql(u8, args[1], "new");
+    if (building or making or std.mem.eql(u8, args[1], "sdk")) {
+        const sdk: Sdk = .{ .a = a, .io = init.io, .out = out, .wrong = wrong };
+        const good = (if (making) New.run(sdk, args[2..]) else sdk.run(args[2..], building)) catch |err| {
+            if (err == error.Usage) try wrong.writeAll(usage_text) else try wrong.print("failed: {t}\n", .{err});
+            return if (err == error.Usage) 2 else 1;
+        };
+        return if (good) 0 else 1;
+    }
     const command = commands.get(args[1]) orelse {
         try wrong.writeAll(usage_text);
         return 2;

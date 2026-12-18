@@ -183,7 +183,7 @@ test "one's read, installed and replaced, and what isn't one says why" {
         try testing.expectEqual(has.len, (try lib_files.read(a, io, try std.fs.path.join(a, &.{ folder, "example.tools" }))).len);
     }
     var found: std.ArrayList(plugins.Found) = .empty;
-    try plugins.scan(a, io, folder, &found);
+    try plugins.scan(a, io, folder, false, &found);
     try testing.expectEqual(1, found.items.len);
 
     for ([_]struct { []const File, []const u8 }{

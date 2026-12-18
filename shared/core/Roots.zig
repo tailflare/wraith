@@ -58,6 +58,11 @@ pub fn shaders(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "shaders" });
 }
 
+/// Local: the SDKs `wraith sdk` downloaded, each in a folder named by its version.
+pub fn sdks(r: Roots, a: std.mem.Allocator) Error![]u8 {
+    return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "sdk" });
+}
+
 /// Local: where sigs were found in one game.
 pub fn gameSigs(r: Roots, a: std.mem.Allocator, install: []const u8) Error![]u8 {
     return ofGame(a, r.local, "cache", install, ".sigs");

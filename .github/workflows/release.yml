@@ -8,6 +8,7 @@ name: release
 #   wraith/<version>/framework-<version>.zip        what an install has in versions\<version>
 #   wraith/<version>/symbols-<version>.zip          its .pdb files, at the same paths
 #   wraith/<version>/docs-<version>.zip             the docs the site shows
+#   wraith/<version>/sdk-<version>.zip              what plugins build against
 #   wraith/<version>/release.json                   its version, and each zip's name, sha256 and size
 #   wraith/<version>/release.json.sig               release.json's signature, which updates check
 #   wraith/<version>/wraith-setup.exe               its setup

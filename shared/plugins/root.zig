@@ -241,8 +241,9 @@ pub const Found = struct {
 };
 
 /// The plugins in `dir`: itself, or each folder in it. Empty if it doesn't exist. Allocated in `a`.
-pub fn scan(a: std.mem.Allocator, io: std.Io, dir: []const u8, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
-    if (try read(a, io, dir)) |r| return out.append(a, .{ .folder = dir, .read = r });
+/// If `built`, a project that `wraith build` has built is its `dist`.
+pub fn scan(a: std.mem.Allocator, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
+    if (try readIn(a, io, dir, built)) |f| return out.append(a, f);
     var d = std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return;
     defer d.close(io);
     var it = d.iterate();
@@ -250,8 +251,17 @@ pub fn scan(a: std.mem.Allocator, io: std.Io, dir: []const u8, out: *std.ArrayLi
         // Unfinished ones start with a dot
         if (e.kind != .directory or e.name[0] == '.') continue;
         const sub = try std.fs.path.join(a, &.{ dir, e.name });
-        if (try read(a, io, sub)) |r| try out.append(a, .{ .folder = sub, .read = r });
+        if (try readIn(a, io, sub, built)) |f| try out.append(a, f);
     }
+}
+
+/// The plugin in `dir`, or in its `dist` if `built` and it has one.
+fn readIn(a: std.mem.Allocator, io: std.Io, dir: []const u8, built: bool) std.mem.Allocator.Error!?Found {
+    if (built) {
+        const dist = try std.fs.path.join(a, &.{ dir, "dist" });
+        if (try read(a, io, dist)) |r| return .{ .folder = dist, .read = r };
+    }
+    return .{ .folder = dir, .read = try read(a, io, dir) orelse return null };
 }
 
 /// Lowercase words of letters and digits, joined by dots or dashes, like `example.free-cam`.
@@ -381,7 +391,7 @@ test "plugins found in a folder, or the folder itself" {
     try tmp.dir.createDirPath(io, "empty");
 
     var found: std.ArrayList(Found) = .empty;
-    try scan(a, io, top, &found);
+    try scan(a, io, top, false, &found);
     try testing.expectEqual(2, found.items.len);
     std.mem.sort(Found, found.items, {}, struct {
         fn less(_: void, x: Found, y: Found) bool {
@@ -393,12 +403,20 @@ test "plugins found in a folder, or the folder itself" {
 
     // A plugin's own folder is that plugin
     found.clearRetainingCapacity();
-    try scan(a, io, try std.fs.path.join(a, &.{ top, "one" }), &found);
+    try scan(a, io, try std.fs.path.join(a, &.{ top, "one" }), false, &found);
     try testing.expectEqual(1, found.items.len);
+
+    // A built project is its `dist`, if asked for
+    for ([_][]const u8{ "skry.json", file_name }) |name| try tmp.dir.copyFile(try std.fs.path.join(a, &.{ "one", name }), tmp.dir, try std.fs.path.join(a, &.{ "one", "dist", name }), io, .{ .make_path = true });
+    for ([_]bool{ false, true }) |built| {
+        found.clearRetainingCapacity();
+        try scan(a, io, try std.fs.path.join(a, &.{ top, "one" }), built, &found);
+        try testing.expectEqualStrings(if (built) "dist" else "one", std.fs.path.basename(found.items[0].folder));
+    }
 
     // Nothing in a folder that doesn't exist
     found.clearRetainingCapacity();
-    try scan(a, io, try std.fs.path.join(a, &.{ top, "gone" }), &found);
+    try scan(a, io, try std.fs.path.join(a, &.{ top, "gone" }), true, &found);
     try testing.expectEqual(0, found.items.len);
 }
 

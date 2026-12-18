@@ -37,6 +37,9 @@ pub const Release = struct {
     /// The docs the site shows.
     docs: File,
 
+    /// What plugins build against, which `wraith sdk` gets for another version than the install's.
+    sdk: File,
+
     /// The ids of the plugins it comes with, sorted, which the site keeps from anyone else's.
     builtins: []const []const u8,
 };

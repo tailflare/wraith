@@ -30,7 +30,7 @@ pub fn publish(s: *const Site, version: []const u8) !void {
     const cwd = std.Io.Dir.cwd();
     var paths: std.ArrayList([]const u8) = .empty;
     for (packing.needed) |path| try paths.append(s.a, try std.fs.path.join(s.a, &.{ "framework", path }));
-    try paths.appendSlice(s.a, &.{ "symbols/bin/wraith.pdb", "docs/index.md" });
+    try paths.appendSlice(s.a, &.{ "symbols/bin/wraith.pdb", "docs/index.md", "sdk/skry/Wraith/skry.json" });
     for (paths.items) |path| {
         const to = try std.fs.path.join(s.a, &.{ dist, path });
         try cwd.createDirPath(s.io, std.fs.path.dirname(to).?);

@@ -414,11 +414,11 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8) error{OutOfMemory}![
     var ids: std.ArrayList([]const u8) = .empty;
     var found: std.ArrayList(plugins.Found) = .empty;
     const off = try d.settings.offIn(a, game);
-    for (try d.settings.devFolders(a)) |folder| try plugins.scan(a, d.io(), folder, &found);
+    for (try d.settings.devFolders(a)) |folder| try plugins.scan(a, d.io(), folder, true, &found);
     const dev = found.items.len;
-    try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), &found);
+    try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
     const builtin_end = found.items.len;
-    try plugins.scan(a, d.io(), try d.options.roots.plugins(a), &found);
+    try plugins.scan(a, d.io(), try d.options.roots.plugins(a), false, &found);
     for (found.items, 0..) |f, i| {
         const id: ?[]const u8 = if (f.read == .ok) f.read.ok.id else null;
         if (id) |x| {
@@ -445,7 +445,7 @@ fn devFolders(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]C.DevFolder
     const out = try a.alloc(C.DevFolder, folders.len);
     for (folders, out) |folder, *o| {
         var found: std.ArrayList(plugins.Found) = .empty;
-        try plugins.scan(a, d.io(), folder, &found);
+        try plugins.scan(a, d.io(), folder, true, &found);
         var ids: std.ArrayList(skry.String) = .empty;
         var problems: std.ArrayList(skry.String) = .empty;
         for (found.items) |f| switch (f.read) {

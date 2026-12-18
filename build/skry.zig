@@ -47,6 +47,12 @@ pub const Skry = struct {
     /// Wraith's API, `api/`, as Zig.
     api: LazyPath,
 
+    /// And as Skry's JSON, with the libraries it uses, for the site's reference.
+    api_json: LazyPath,
+
+    /// `SkryRt`'s folder, with its `.skry`.
+    rt: LazyPath,
+
     /// Every `.skry` needed at run time, embedded as Zig.
     sources: LazyPath,
 
@@ -131,6 +137,8 @@ pub const Skry = struct {
             .math = skry_build.generate(b, tool, .{ .as = .{ .zig = .{ .types = &.{.{ "Wraith.Math", "lib_math" }} } }, .name = "wraith_math.zig", .library = math.dir }),
             .ui = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_ui.zig", .library = ui.dir, .libraries = only_math }),
             .api = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith.zig", .library = b.path("api"), .libraries = uses }),
+            .api_json = skry_build.generate(b, tool, .{ .as = .json, .name = "Wraith.json", .library = b.path("api"), .libraries = uses }),
+            .rt = rt,
             .sources = sourcesOf(b, dep),
             .link = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_link.zig", .library = b.path("shared/link"), .libraries = uses }),
             .commands = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_commands.zig", .library = b.path("shared/commands"), .libraries = uses }),
@@ -220,8 +228,8 @@ pub const Skry = struct {
         return out.getDirectory();
     }
 
-    const math_dir = "lib/math/skry";
-    const ui_dir = "lib/ui/skry";
+    pub const math_dir = "lib/math/skry";
+    pub const ui_dir = "lib/ui/skry";
     const shaders_dir = "lib/gpu/shaders";
 
     /// `zig build shaders`: generates the Slang for `lib/gpu`'s shaders, checked in for editors. A test checks it's up to date.
