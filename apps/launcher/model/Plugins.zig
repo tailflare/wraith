@@ -21,12 +21,20 @@ busy: std.ArrayList([]const u8) = .empty,
 /// The plugin asking whether to uninstall it and those that need it, or empty.
 warning: std.ArrayList(u8) = .empty,
 
+/// The plugin a link offers to install, or empty.
+offer: std.ArrayList(u8) = .empty,
+
+/// The version it offers, or empty for the newest.
+offer_version: std.ArrayList(u8) = .empty,
+
 pub const Show = enum { yours, installed, updates, all };
 
 pub fn deinit(p: *Plugins) void {
     p.all.clear();
     p.find.deinit(p.m.a);
     p.warning.deinit(p.m.a);
+    p.offer.deinit(p.m.a);
+    p.offer_version.deinit(p.m.a);
     for (p.busy.items) |id| p.m.a.free(id);
     p.busy.deinit(p.m.a);
 }
@@ -58,8 +66,8 @@ pub fn listingOf(p: *const Plugins, id: []const u8) ?*const W.PluginListing {
 pub fn hasUpdate(l: *const W.PluginListing) bool {
     if (l.builtin or l.byHand) return false;
     const have = l.installed.optional() orelse return false;
-    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.version.slice());
-    const next = std.SemanticVersion.parse(l.version.slice()) catch return false;
+    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.manifest.version.slice());
+    const next = std.SemanticVersion.parse(l.manifest.version.slice()) catch return false;
     return next.order(now) == .gt;
 }
 
@@ -97,7 +105,8 @@ pub fn picked(p: *const Plugins, a: std.mem.Allocator, essentials: bool) error{O
 }
 
 fn matches(l: *const W.PluginListing, text: []const u8) bool {
-    for ([_]?[]const u8{ l.title.slice(), l.id.slice(), l.summary.optional(), l.author.optional() }) |field| {
+    const about = &l.manifest.plugin;
+    for ([_]?[]const u8{ about.title.slice(), l.id.slice(), about.summary.optional(), about.author.optional() }) |field| {
         if (std.ascii.findIgnoreCase(field orelse continue, text) != null) return true;
     }
     return false;
@@ -152,6 +161,63 @@ pub fn update(p: *Plugins, id: []const u8) void {
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, id) orelse return;
     _ = p.m.calls.ask(d.updatePlugins(.from(if (id.len == 0) null else b.id)), b, Busy.changed);
+}
+
+/// What `wraith://install/<id>` or `wraith://install/<id>@<version>` offers.
+pub const Offer = struct { id: []const u8, version: ?[]const u8 };
+
+pub fn offerOf(link: []const u8) ?Offer {
+    const scheme = "wraith:";
+    if (!std.ascii.startsWithIgnoreCase(link, scheme)) return null;
+    var rest = std.mem.trimStart(u8, link[scheme.len..], "/");
+    rest = std.mem.trimEnd(u8, rest, "/");
+    const verb = "install/";
+    if (!std.ascii.startsWithIgnoreCase(rest, verb)) return null;
+    rest = rest[verb.len..];
+    const at = std.mem.indexOfScalar(u8, rest, '@');
+    const id = rest[0 .. at orelse rest.len];
+    const version = if (at) |i| rest[i + 1 ..] else null;
+    if (!plain(id, "") or (version != null and !plain(version.?, "+"))) return null;
+    return .{ .id = id, .version = version };
+}
+
+/// Not empty, and only letters, digits, `.`, `-`, `_` and `also`.
+fn plain(text: []const u8, also: []const u8) bool {
+    if (text.len == 0) return false;
+    for (text) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, ".-_", c) == null and std.mem.indexOfScalar(u8, also, c) == null) return false;
+    return true;
+}
+
+/// Offers what `link` does. False if it isn't a link Wraith knows.
+pub fn follow(p: *Plugins, link: []const u8) bool {
+    const o = offerOf(link) orelse return false;
+    p.m.write(&p.offer, o.id);
+    p.m.write(&p.offer_version, o.version orelse "");
+    p.m.changed();
+    return true;
+}
+
+pub fn installOffered(p: *Plugins) void {
+    const d = p.m.daemon orelse return;
+    const b = Busy.start(p, p.offer.items) orelse return;
+    const version: ?[]const u8 = if (p.offer_version.items.len > 0) p.offer_version.items else null;
+    _ = p.m.calls.ask(d.installPlugin(.from(b.id), .from(version)), b, Busy.changed);
+}
+
+pub fn dismiss(p: *Plugins) void {
+    p.offer.clearRetainingCapacity();
+    p.offer_version.clearRetainingCapacity();
+    p.m.changed();
+}
+
+test "a link offers a plugin, at a version or its newest" {
+    const o = offerOf("wraith://install/granblue-relink@1.2.0/").?;
+    try std.testing.expectEqualStrings("granblue-relink", o.id);
+    try std.testing.expectEqualStrings("1.2.0", o.version.?);
+    try std.testing.expectEqual(null, offerOf("WRAITH:install/tools").?.version);
+    try std.testing.expectEqual(null, offerOf("wraith://install/"));
+    try std.testing.expectEqual(null, offerOf("wraith://install/a b"));
+    try std.testing.expectEqual(null, offerOf("wraith://open/tools"));
 }
 
 /// Asks first about uninstalling it.

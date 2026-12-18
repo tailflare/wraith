@@ -49,12 +49,9 @@ error PluginError { NotFound, Failed }
 /// A plugin where players pick them: from the catalog, built in, or installed without it.
 struct PluginListing {
     id: string,
-    title: string,
-    summary: ?string,
-    author: ?string,
 
-    /// Its newest in the catalog this Wraith loads, or the installed one if it isn't there.
-    version: string,
+    /// What its newest release in the catalog this Wraith loads says, or else its installed copy. Its `files` are left out.
+    manifest: PluginManifest,
 
     /// Its installed version, if it is.
     installed: ?string,
@@ -65,12 +62,6 @@ struct PluginListing {
 
     /// Got by itself for the games it's for, and only turned off.
     essential: bool,
-
-    /// The names of the games it's for, or none if it's for engines or any game.
-    games: []string,
-
-    /// The engines it's for.
-    engines: []GameEngine,
 
     /// How many of the player's games it's for.
     yours: u32,

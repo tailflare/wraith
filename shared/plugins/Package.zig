@@ -1,4 +1,5 @@
-//! A whole plugin in one file, a `.wrp`: a zip of its folder and its `Manifest`.
+//! A whole plugin in one file, a `.wrp`: a zip of its folder and its `Manifest`, and in `extra/` what isn't installed,
+//! like its symbols, which the site takes out.
 
 const std = @import("std");
 const lib_files = @import("lib_files");
@@ -12,15 +13,28 @@ const Package = @This();
 
 definition: plugins.Definition,
 
-/// Without its manifest.
+/// Without its manifest or `extra/`.
 files: []const File,
+
+/// The folder of what isn't installed, which its manifest doesn't list.
+pub const extra = "extra/";
 
 pub const Error = error{ OutOfMemory, NotFound, NotAPlugin, Failed };
 
-/// Packs a plugin's folder into a `.wrp`. `a` should be an arena. `why` has the problem, if any.
-pub fn pack(a: Allocator, files: []const File, why: *[]const u8) Error![]const u8 {
+/// Packs a plugin's folder into a `.wrp`, with `extras` in `extra/`. `a` should be an arena. `why` has the problem, if any.
+pub fn pack(a: Allocator, files: []const File, extras: []const File, why: *[]const u8) Error![]const u8 {
+    for (files) |f| if (isExtra(f.path)) {
+        why.* = try std.fmt.allocPrint(a, "{s} can't be packed, as " ++ extra ++ " is for what isn't installed", .{f.path});
+        return error.NotAPlugin;
+    };
     const first = [_]File{.{ .path = Manifest.file_name, .data = try describe(a, files, null, why) }};
-    return lib_files.zip.write(a, try std.mem.concat(a, File, &.{ &first, try others(a, files) }), .deflated);
+    const added = try a.alloc(File, extras.len);
+    for (extras, added) |f, *to| to.* = .{ .path = try std.mem.concat(a, u8, &.{ extra, f.path }), .data = f.data };
+    return lib_files.zip.write(a, try std.mem.concat(a, File, &.{ &first, try others(a, files), added }), .deflated);
+}
+
+fn isExtra(path: []const u8) bool {
+    return std.ascii.startsWithIgnoreCase(path, extra);
 }
 
 /// The `Manifest` `pack` puts in a package of `files`, as `version` if it's given. `a` should be an arena.
@@ -34,10 +48,10 @@ pub fn describe(a: Allocator, files: []const File, version: ?[]const u8, why: *[
     };
 }
 
-/// `all` without a manifest.
+/// `all` without a manifest or `extra/`.
 fn others(a: Allocator, all: []const File) error{OutOfMemory}![]const File {
     var out: std.ArrayList(File) = .empty;
-    for (all) |f| if (!std.ascii.eqlIgnoreCase(f.path, Manifest.file_name)) try out.append(a, f);
+    for (all) |f| if (!std.ascii.eqlIgnoreCase(f.path, Manifest.file_name) and !isExtra(f.path)) try out.append(a, f);
     return out.items;
 }
 
@@ -179,7 +193,7 @@ test "one's read, installed and replaced, and what isn't one says why" {
     const second = [_]File{ manifest, .{ .path = "skry.json", .data = "{ \"name\": \"Example.Tools\", \"version\": \"1.1\" }" } };
     try testing.expectEqual(null, try installed(a, io, folder, "example.tools"));
     for ([_][]const File{ &first, &second }, [_][]const u8{ "1.0", "1.1" }) |has, version| {
-        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try pack(a, has, &why) });
+        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try pack(a, has, &.{.{ .path = "symbols/tools.pdb", .data = "pdb" }}, &why) });
         const p = try read(a, io, path, &why);
         try testing.expectEqualStrings("example.tools", p.definition.id);
         try testing.expectEqual(has.len, p.files.len);
@@ -197,7 +211,7 @@ test "one's read, installed and replaced, and what isn't one says why" {
         .{ &.{ manifest, .{ .path = "skry.json", .data = "{ \"version\": \"1.0\" }" } }, "isn't a valid name" },
         .{ &.{ manifest, .{ .path = "../out.txt", .data = "" } }, "../out.txt" },
     }) |x| {
-        try testing.expectError(error.NotAPlugin, pack(a, x[0], &why));
+        try testing.expectError(error.NotAPlugin, pack(a, x[0], &.{}, &why));
         try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, x[0], .stored) });
         try testing.expectError(error.NotAPlugin, read(a, io, path, &why));
         errdefer std.debug.print("{s}\n", .{why});
@@ -234,10 +248,12 @@ test "one says what it has, and isn't read if it's been changed since" {
         // A leftover one is replaced
         .{ .path = "plugin.json", .data = "{}" },
     };
-    const bytes = try pack(a, &has, &why);
+    const bytes = try pack(a, &has, &.{.{ .path = "api.json", .data = "{}" }}, &why);
     try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = bytes });
     const all = try lib_files.zip.read(a, bytes);
-    try testing.expectEqual(4, all.len);
+    try testing.expectEqual(5, all.len);
+    try testing.expectEqualStrings("{}", dataOf(all, "extra/api.json").?);
+    try testing.expectError(error.NotAPlugin, pack(a, &.{ has[0], has[1], .{ .path = "extra/x.txt", .data = "" } }, &.{}, &why));
     const text = dataOf(all, "plugin.json").?;
     errdefer std.debug.print("{s}\n", .{text});
     const m = (try Manifest.read(a, text)).?;
@@ -258,7 +274,9 @@ test "one says what it has, and isn't read if it's been changed since" {
         f.data = "namespace Example.Tools;";
     };
     const more = try std.mem.concat(a, File, &.{ all, &.{.{ .path = "more.txt", .data = "" }} });
-    for ([_][]const File{ changed, more, all[0 .. all.len - 1] }, [_][]const u8{ "paint.skry isn't as", "more.txt isn't as", "paint.skry is missing" }) |files, said| {
+    var fewer: std.ArrayList(File) = .empty;
+    for (all) |f| if (!std.mem.eql(u8, f.path, "paint.skry")) try fewer.append(a, f);
+    for ([_][]const File{ changed, more, fewer.items }, [_][]const u8{ "paint.skry isn't as", "more.txt isn't as", "paint.skry is missing" }) |files, said| {
         try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, files, .stored) });
         try testing.expectError(error.NotAPlugin, read(a, io, path, &why));
         try testing.expect(std.mem.find(u8, why, said) != null);

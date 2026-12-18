@@ -167,7 +167,7 @@ fn toast(p: *PluginsPage, kind: Ui.ToastKind, title: []const u8, text: []const u
 }
 
 fn titleOf(p: *const PluginsPage, id: []const u8) []const u8 {
-    for (p.listed.items) |*l| if (std.mem.eql(u8, l.id.slice(), id)) return l.title.slice();
+    for (p.listed.items) |*l| if (std.mem.eql(u8, l.id.slice(), id)) return l.manifest.plugin.title.slice();
     return id;
 }
 
@@ -185,8 +185,8 @@ fn infoOf(p: *const PluginsPage, id: []const u8) ?*const W.PluginInfo {
 fn hasUpdate(l: *const W.PluginListing) bool {
     if (l.builtin or l.byHand) return false;
     const have = l.installed.optional() orelse return false;
-    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.version.slice());
-    const next = std.SemanticVersion.parse(l.version.slice()) catch return false;
+    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.manifest.version.slice());
+    const next = std.SemanticVersion.parse(l.manifest.version.slice()) catch return false;
     return next.order(now) == .gt;
 }
 
@@ -273,10 +273,10 @@ fn detail(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.Plug
     const l = p.listingOf(one.id.slice());
     const id = try a.dupe(u8, one.id.slice());
     ui.heading(one.title);
-    const author = if (l) |x| x.author.optional() else null;
+    const author = if (l) |x| x.manifest.plugin.author.optional() else null;
     ui.with(.{ .size = .small, .tone = .quiet }).text(.from(if (author) |by| try std.fmt.allocPrint(a, "by {s} · {s}", .{ by, one.version.slice() }) else one.version.slice()));
     if (one.problem.optional()) |why| ui.with(.{ .tone = .danger }).text(.from(why));
-    if (l) |x| if (x.summary.optional()) |summary| ui.text(.from(summary));
+    if (l) |x| if (x.manifest.plugin.summary.optional()) |summary| ui.text(.from(summary));
     const by = one.neededBy.slice();
     if (by.len > 0) {
         var names: std.ArrayList(u8) = .empty;
@@ -288,7 +288,7 @@ fn detail(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.Plug
     if (!one.off) acts.with(.{ .enabled = p.reloading.table == null }).button(.from("RELOAD"), try handlers.press(a, reload, .{ p, id }));
     const x = l orelse return;
     const working = p.isWorking();
-    if (hasUpdate(x)) acts.with(.{ .tone = .main, .enabled = !working }).button(.from(try std.fmt.allocPrint(a, "UPDATE {s}", .{x.version.slice()})), try handlers.press(a, update, .{ p, id }));
+    if (hasUpdate(x)) acts.with(.{ .tone = .main, .enabled = !working }).button(.from(try std.fmt.allocPrint(a, "UPDATE {s}", .{x.manifest.version.slice()})), try handlers.press(a, update, .{ p, id }));
     if (x.page.optional()) |page| acts.button(.from("ON THE SITE"), try handlers.press(a, follow, .{ p, try a.dupe(u8, page) }));
     if (x.installed.optional() != null and !x.builtin and !x.byHand and !x.essential) {
         const warning = std.mem.eql(u8, p.uninstall_warning.items, id);
@@ -318,8 +318,8 @@ fn getMore(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
         const id = try a.dupe(u8, l.id.slice());
         const c = list.with(.{ .key = l.id }).card().with(.{ .spacing = 12 }).row();
         const about = c.with(.{ .grow = 1, .spacing = 2 }).column();
-        about.heading(.from(try std.fmt.allocPrint(a, "{s} {s}", .{ l.title.slice(), l.version.slice() })));
-        if (l.summary.optional()) |summary| about.with(.{ .tone = .quiet }).text(.from(summary));
+        about.heading(.from(try std.fmt.allocPrint(a, "{s} {s}", .{ l.manifest.plugin.title.slice(), l.manifest.version.slice() })));
+        if (l.manifest.plugin.summary.optional()) |summary| about.with(.{ .tone = .quiet }).text(.from(summary));
         if (std.mem.eql(u8, p.busy.items, id)) {
             c.with(.{ .size = .small, .tone = .main }).text(.from("INSTALLING…"));
         } else c.with(.{ .tone = .main, .enabled = !p.isWorking() }).button(.from("INSTALL"), try handlers.press(a, install, .{ p, id }));

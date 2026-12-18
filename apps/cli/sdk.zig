@@ -1,7 +1,7 @@
 //! `wraith sdk`: writes what a plugin builds against into its `.wraith` folder, from the SDK of the Wraith it names.
 //! `wraith build` does that, builds it, and makes its `dist` the plugin as it's installed.
-//! `wraith pack` builds it for release and packs that into a `.wrp`, with its symbols in a zip beside it.
-//! `wraith publish` packs it and uploads both to the site.
+//! `wraith pack` builds it for release and packs that into a `.wrp`, with its symbols and its API's `api.json`, for the
+//! site's reference, in `extra/`. `wraith publish` packs it and uploads that to the site.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -116,10 +116,12 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
         try made.append(s.a, .{ .library = g.dir, .path = try std.fmt.allocPrint(s.a, "{s}.zig", .{module}), .as = .{ .zig = .{} }, .all = true });
         try modules.print(s.a, "{s}\"{s}\"", .{ if (modules.items.len > 0) ", " else "", module });
     }
+    // Its own API as Skry's JSON, without what it uses, which the site links to. `pack` puts it in its package
+    try made.append(s.a, .{ .library = folder, .path = api_json, .as = .{ .json = .{ .libraries = false } }, .all = true });
     for (made.items, 0..) |m, i| {
         var problems: std.ArrayList(lang.Problem) = .empty;
         // Only those before it, so a dependency doesn't take the plugin as one of its own
-        const libs = if (m.all) given.items[0 .. sdk_count + i - 5] else given.items[0..sdk_count];
+        const libs = if (m.as == .json) given.items[0 .. given.items.len - 1] else if (m.all) given.items[0 .. sdk_count + i - 5] else given.items[0..sdk_count];
         lang.run(s.a, s.io, .{ .library = m.library, .libraries = libs, .uses_all = m.all, .outputs = &.{.{ .path = m.path, .as = m.as }}, .dir = dir }, &problems) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => {
@@ -277,7 +279,7 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
             try s.wrong.print("{s}: zig build didn't make {s}, named in " ++ plugins.file_name ++ ": {t}\n", .{ folder, dll, err });
             return false;
         } });
-        // Its symbols, for crash reports. `wraith pack` puts them in a zip of their own
+        // Its symbols, for crash reports. `wraith pack` puts them in `extra/`
         const pdb = try std.fmt.allocPrint(s.a, "{s}.pdb", .{std.mem.cutSuffix(u8, dll, ".dll") orelse dll});
         if (cwd.readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ bin, pdb }), s.a, .unlimited)) |data| try files.append(s.a, .{ .path = pdb, .data = data }) else |_| {}
     };
@@ -310,16 +312,17 @@ fn others(s: Sdk, folder: []const u8, d: plugins.Definition, files: *std.ArrayLi
     return true;
 }
 
+/// What `generate` writes in `.wraith/zig` of the plugin's own API.
+const api_json = "api.json";
+
 /// What `pack` made.
 pub const Packed = struct {
     id: []const u8,
     version: []const u8,
     wrp: []const u8,
-    symbols: ?[]const u8,
 };
 
-/// Builds it for release, then writes `<id>-<version>.wrp` and its symbols as `<id>-<version>-symbols.zip` here. Null if
-/// it failed, having said why.
+/// Builds it for release, then writes `<id>-<version>.wrp` here. Null if it failed, having said why.
 fn pack(s: Sdk, folder: []const u8, d: plugins.Definition) !?Packed {
     var files: std.ArrayList(lib_files.File) = .empty;
     if (std.Io.Dir.cwd().access(s.io, try std.fs.path.join(s.a, &.{ folder, "build.zig" }), .{})) |_| {
@@ -341,20 +344,26 @@ fn pack(s: Sdk, folder: []const u8, d: plugins.Definition) !?Packed {
         return null;
     };
 
-    var symbols: std.ArrayList(lib_files.File) = .empty;
+    var extras: std.ArrayList(lib_files.File) = .empty;
     var rest: std.ArrayList(lib_files.File) = .empty;
-    for (files.items) |f| try (if (std.ascii.endsWithIgnoreCase(f.path, ".pdb")) &symbols else &rest).append(s.a, f);
+    for (files.items) |f| if (std.ascii.endsWithIgnoreCase(f.path, ".pdb"))
+        try extras.append(s.a, .{ .path = try std.mem.concat(s.a, u8, &.{ "symbols/", f.path }), .data = f.data })
+    else
+        try rest.append(s.a, f);
+    const api = try std.fs.path.join(s.a, &.{ folder, ".wraith", "zig", api_json });
+    try extras.append(s.a, .{ .path = api_json, .data = std.Io.Dir.cwd().readFileAlloc(s.io, api, s.a, .unlimited) catch |err| {
+        try s.wrong.print("can't read {s}: {t}\n", .{ api, err });
+        return null;
+    } });
     var why: []const u8 = "";
-    const bytes = plugins.Package.pack(s.a, rest.items, &why) catch |err| {
+    const bytes = plugins.Package.pack(s.a, rest.items, extras.items, &why) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         try s.wrong.print("{s}: {s}\n", .{ folder, why });
         return null;
     };
     const name = try std.fmt.allocPrint(s.a, "{s}-{s}", .{ d.id, d.version });
     if (!try s.save(try std.fmt.allocPrint(s.a, "{s}.wrp", .{name}), bytes)) return null;
-    const zipped = if (symbols.items.len > 0) try lib_files.zip.write(s.a, symbols.items, .deflated) else null;
-    if (zipped) |z| if (!try s.save(try std.fmt.allocPrint(s.a, "{s}-symbols.zip", .{name}), z)) return null;
-    return .{ .id = d.id, .version = d.version, .wrp = bytes, .symbols = zipped };
+    return .{ .id = d.id, .version = d.version, .wrp = bytes };
 }
 
 fn save(s: Sdk, path: []const u8, data: []const u8) !bool {

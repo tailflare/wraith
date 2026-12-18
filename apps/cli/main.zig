@@ -529,7 +529,7 @@ fn available(c: Cli, args: []const []const u8) !void {
     const list = try (try c.await(c.daemon.available(.from(game)))).get();
     if (list.len == 0) return c.out.writeAll("None.\n");
     for (list.slice()) |p| {
-        try c.out.print("{s} {s}  {s}", .{ p.id.slice(), p.version.slice(), p.title.slice() });
+        try c.out.print("{s} {s}  {s}", .{ p.id.slice(), p.manifest.version.slice(), p.manifest.plugin.title.slice() });
         if (p.installed.optional()) |v| try c.out.print("  (installed: {s})", .{v});
         if (p.essential) try c.out.writeAll("  (essential)");
         if (p.builtin) try c.out.writeAll("  (built in)") else if (p.byHand) try c.out.writeAll("  (by hand)");

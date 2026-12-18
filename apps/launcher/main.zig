@@ -45,7 +45,8 @@ pub fn main(init: std.process.Init) !u8 {
     const restart = App.run(init.gpa, arena, init.io, .{
         .icon = .load(std.unicode.utf8ToUtf16LeStringLiteral("WRAITH_ICON")),
         .settings = try std.fs.path.join(arena, &.{ folder, "settings.json" }),
-        .hidden = in_tray,
+        .hidden = in_tray and link == null,
+        .link = link,
     }) catch |err| {
         single.release();
         return err;
@@ -80,6 +81,7 @@ test {
     _ = @import("Screenshots.zig");
     _ = @import("model/Calls.zig");
     _ = @import("model/Covers.zig");
+    _ = @import("model/Plugins.zig");
     _ = @import("model/Prefs.zig");
     _ = @import("model/words.zig");
     _ = @import("model/Updates.zig");

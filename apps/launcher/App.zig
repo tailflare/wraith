@@ -43,6 +43,9 @@ pub const Options = struct {
 
     /// Start in the tray.
     hidden: bool,
+
+    /// The `wraith://` link it was started with.
+    link: ?[]const u8 = null,
 };
 
 /// Why it ended, if a newer version's to start in its place.
@@ -81,6 +84,7 @@ pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, options: 
     defer app.screenshots.stop();
     app.screenshots.looks.surface.theme = themeNow(app).*;
     app.heed();
+    if (options.link) |link| app.model.follow(link);
     const thread = app.shown.thread;
     try thread.run(app, addTray);
     defer thread.run(app, removeTray) catch {};
@@ -220,7 +224,8 @@ fn onMessage(ctx: *anyopaque, on: *window.Window, m: *const window.Message) ?isi
         }
     }
     // Another was started, with a link if it had one
-    if (window.Single.received(m)) |_| {
+    if (window.Single.received(m)) |link| {
+        if (link.len > 0) app.model.follow(link);
         app.open();
         return 1;
     }

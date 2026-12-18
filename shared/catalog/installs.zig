@@ -294,7 +294,7 @@ const Site = struct {
             .{ .path = "plugin.skry", .data = try std.fmt.allocPrint(a, "namespace {s};\nuse Wraith;\n{s}\nconst plugin: Plugin = {{ title: \"{s}\"{s} }};", .{ name, targets, name, more }) },
             .{ .path = "skry.json", .data = try std.fmt.allocPrint(a, "{{ \"name\": \"{s}\", \"version\": \"{s}\" }}", .{ name, version }) },
         };
-        const bytes = try plugins.Package.pack(a, &all, &why);
+        const bytes = try plugins.Package.pack(a, &all, &.{}, &why);
         const id = try std.ascii.allocLowerString(a, name);
         const path = try std.fs.path.join(a, &.{ s.top, try std.fmt.allocPrint(a, "{s}-{s}.wrp", .{ id, version }) });
         try std.Io.Dir.cwd().writeFile(s.io, .{ .sub_path = path, .data = bytes });

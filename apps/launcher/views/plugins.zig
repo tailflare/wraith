@@ -21,6 +21,8 @@ pub fn show(p: Page, page: Ui.View) !void {
     const updates = l.updates();
     if (updates > 0) head.with(.{ .tone = .main, .enabled = !l.isBusy("") }).button(try p.print("UPDATE ALL · {d}", .{updates}), try p.press(Plugins.update, .{ l, "" }));
 
+    try offer(p, ui);
+
     const bar = ui.with(.{ .spacing = 6 }).flow();
     for ([_]Plugins.Show{ .yours, .installed, .updates, .all }, [_][]const u8{ "FOR YOUR GAMES", "INSTALLED", "UPDATES", "ALL" }) |show_, label| {
         var count: usize = 0;
@@ -51,6 +53,63 @@ pub fn show(p: Page, page: Ui.View) !void {
     for (rest) |one| try card(p, fold, one);
 }
 
+/// What a link from the site offers to install.
+fn offer(p: Page, ui: Ui.View) !void {
+    const l = &p.m.plugins;
+    if (l.offer.items.len == 0) return;
+    const box = ui.with(.{ .tone = .main, .spacing = 10 }).card();
+    if (!l.all.heard) return box.text(.from("Loading…"));
+    const one = l.listingOf(l.offer.items) orelse {
+        box.text(try p.print("There's no plugin {s} in the catalog.", .{l.offer.items}));
+        return box.button(.from("OK"), .init(l, Plugins.dismiss));
+    };
+    const about = &one.manifest.plugin;
+    const version = if (l.offer_version.items.len > 0) l.offer_version.items else one.manifest.version.slice();
+    const have = one.installed.optional();
+    if (l.isBusy(one.id.slice())) return box.text(try p.print("Installing {s} {s}…", .{ about.title.slice(), version }));
+    if (have != null and std.mem.eql(u8, have.?, version)) {
+        box.text(try p.print("{s} {s} is installed.", .{ about.title.slice(), version }));
+        return box.button(.from("OK"), .init(l, Plugins.dismiss));
+    }
+    box.heading(try p.print("Install {s} {s}?", .{ about.title.slice(), version }));
+    if (about.author.optional()) |by| box.with(.{ .size = .small, .tone = .quiet }).text(try p.print("by {s}", .{by}));
+    if (about.summary.optional()) |summary| box.text(.from(summary));
+    box.with(.{ .size = .small, .tone = .quiet }).text(try forWhat(p, one));
+    if (have) |v| box.text(try p.print("You have {s}.", .{v}));
+    if (try alsoInstalls(p, one)) |also| box.text(also);
+    const acts = box.with(.{ .spacing = 10 }).row();
+    acts.with(.{ .tone = .main }).button(.from("INSTALL"), .init(l, Plugins.installOffered));
+    acts.button(.from("NOT NOW"), .init(l, Plugins.dismiss));
+}
+
+/// Like "Also installs Granite.", for what it depends on that isn't installed, directly or through others.
+fn alsoInstalls(p: Page, one: *const W.PluginListing) !?Str {
+    var seen: std.ArrayList([]const u8) = .empty;
+    var next: std.ArrayList(*const W.PluginListing) = .empty;
+    try next.append(p.a, one);
+    var titles: std.ArrayList([]const u8) = .empty;
+    while (next.pop()) |x| for (x.manifest.plugin.depends.slice()) |dep| {
+        const id = dep.id.slice();
+        if (for (seen.items) |s| {
+            if (std.mem.eql(u8, s, id)) break true;
+        } else false) continue;
+        try seen.append(p.a, id);
+        const l = p.m.plugins.listingOf(id) orelse {
+            try titles.append(p.a, id);
+            continue;
+        };
+        if (l.installed.optional() != null) continue;
+        try titles.append(p.a, l.manifest.plugin.title.slice());
+        try next.append(p.a, l);
+    };
+    if (titles.items.len == 0) return null;
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(p.a, "Also installs ");
+    for (titles.items, 0..) |t, i| try out.print(p.a, "{s}{s}", .{ if (i == 0) "" else if (i + 1 == titles.items.len) " and " else ", ", t });
+    try out.append(p.a, '.');
+    return .from(out.items);
+}
+
 fn site(l: *const Plugins) []const u8 {
     for (l.all.items) |*one| if (one.page.optional()) |page| return page[0 .. std.mem.lastIndexOf(u8, page, "/plugins/") orelse page.len];
     return "https://wraith.io";
@@ -62,17 +121,18 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     const c = ui.with(.{ .key = one.id, .tone = if (one.installed.optional() != null) .main else .plain, .spacing = 8 }).card();
     const top = c.with(.{ .spacing = 14 }).row();
     const name = top.with(.{ .grow = 1, .spacing = 2 }).column();
-    name.heading(one.title);
-    name.with(.{ .size = .small, .tone = .quiet }).text(if (one.author.optional()) |by| try p.print("by {s} · {s}", .{ by, one.version.slice() }) else one.version);
+    const about = &one.manifest.plugin;
+    name.heading(about.title);
+    name.with(.{ .size = .small, .tone = .quiet }).text(if (about.author.optional()) |by| try p.print("by {s} · {s}", .{ by, one.manifest.version.slice() }) else one.manifest.version);
     try chips(p, top.with(.{ .spacing = 6 }).flow(), one);
-    if (one.summary.optional()) |summary| c.text(.from(summary));
+    if (about.summary.optional()) |summary| c.text(.from(summary));
     if (one.disabled.optional()) |why| c.with(.{ .tone = .danger }).text(try p.print("Turned off on the site: {s}", .{why}));
 
     const foot = c.with(.{ .spacing = 10 }).row();
     foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text(try forWhat(p, one));
     const busy = l.isBusy(id);
     if (busy) return foot.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…"));
-    if (Plugins.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.version.slice()}), try p.press(Plugins.update, .{ l, id }));
+    if (Plugins.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.version.slice()}), try p.press(Plugins.update, .{ l, id }));
     if (one.installed.optional() == null and !one.builtin) foot.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ l, id }));
     try uninstallButton(p, foot, one);
     if (one.page.optional()) |page| foot.button(.from("ON THE SITE"), try p.press(follow, .{ p.m, try p.a.dupe(u8, page) }));
@@ -104,26 +164,34 @@ pub fn uninstallWarning(p: Page, ui: Ui.View, one: *const W.PluginListing) !void
 fn neededSaid(p: Page, one: *const W.PluginListing) !Str {
     var out: std.ArrayList(u8) = .empty;
     const by = one.neededBy.slice();
-    for (by, 0..) |x, i| try out.print(p.a, "{s}{s}", .{ if (i == 0) "" else if (i + 1 == by.len) " and " else ", ", if (p.m.plugins.listingOf(x.slice())) |l| l.title.slice() else x.slice() });
-    try out.print(p.a, " {s} on {s} and won't start without it, so {s} uninstalled too.", .{ if (by.len == 1) "relies" else "rely", one.title.slice(), if (by.len == 1) "it's" else "they're" });
+    for (by, 0..) |x, i| try out.print(p.a, "{s}{s}", .{ if (i == 0) "" else if (i + 1 == by.len) " and " else ", ", if (p.m.plugins.listingOf(x.slice())) |l| l.manifest.plugin.title.slice() else x.slice() });
+    try out.print(p.a, " {s} on {s} and won't start without it, so {s} uninstalled too.", .{ if (by.len == 1) "relies" else "rely", one.manifest.plugin.title.slice(), if (by.len == 1) "it's" else "they're" });
     return .from(out.items);
 }
 
 fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (one.essential) ui.with(.{ .size = .small, .tone = .warning }).tag(.from("ESSENTIAL"));
     if (one.builtin) ui.with(.{ .size = .small, .tone = .second }).tag(.from("BUILT-IN"));
-    if (Plugins.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.version.slice()}));
+    if (Plugins.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.manifest.version.slice()}));
     if (one.byHand) ui.with(.{ .size = .small }).tag(.from("BY HAND")) else if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag(.from("INSTALLED"));
 }
 
 /// The games it's for, or its engines and how many of the player's games those are.
 fn forWhat(p: Page, one: *const W.PluginListing) !Str {
     var out: std.ArrayList(u8) = .empty;
-    for (one.games.slice()) |g| try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", g.slice() });
-    for (one.engines.slice()) |e| try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", engines.labelOf(e) });
-    if (one.engines.slice().len > 0) try out.appendSlice(p.a, " games");
+    var named = false;
+    var engined = false;
+    for (one.manifest.games.slice()) |g| if (g.engine.get() == null) {
+        try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", g.name.slice() });
+        named = true;
+    };
+    for (one.manifest.games.slice()) |g| if (g.engine.get()) |e| {
+        try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", engines.labelOf(e) });
+        engined = true;
+    };
+    if (engined) try out.appendSlice(p.a, " games");
     if (out.items.len == 0) try out.appendSlice(p.a, "Any game");
-    if (one.games.slice().len == 0 and one.yours > 0) try out.print(p.a, " · {d} of yours", .{one.yours});
+    if (!named and one.yours > 0) try out.print(p.a, " · {d} of yours", .{one.yours});
     return .from(out.items);
 }
 

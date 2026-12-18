@@ -127,21 +127,13 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
         } else null;
         var count: u32 = 0;
         for (yours) |h| count += @intFromBool(try catalog.essentials.fit(a, m, h) != null);
-        var games: std.ArrayList(skry.String) = .empty;
-        var engines: std.ArrayList(W.GameEngine) = .empty;
-        for (m.games.slice()) |g| if (g.engine.get()) |e| try engines.append(out_a, e) else try games.append(out_a, .from(try out_a.dupe(u8, g.name.slice())));
         try out.append(out_a, .{
             .id = .from(try out_a.dupe(u8, p.id.slice())),
-            .title = .from(try out_a.dupe(u8, m.plugin.title.slice())),
-            .summary = .from(try dupeOpt(out_a, m.plugin.summary.optional())),
-            .author = .from(try dupeOpt(out_a, m.plugin.author.optional())),
-            .version = .from(try out_a.dupe(u8, m.version.slice())),
+            .manifest = try manifestCopy(d, out_a, m),
             .installed = .from(if (installed) |i| try out_a.dupe(u8, i.version) else null),
             .builtin = false,
             .byHand = if (installed) |i| i.record == null else false,
             .essential = p.essential,
-            .games = .from(games.items),
-            .engines = .from(engines.items),
             .yours = count,
             .page = .from(try std.fmt.allocPrint(out_a, "{s}/plugins/{s}", .{ d.options.catalog.site, p.id.slice() })),
             .off = contains(off, p.id.slice()),
@@ -159,21 +151,13 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
         if (here) |h| if (!fits(def.games, h)) continue;
         var count: u32 = 0;
         for (yours) |h| count += @intFromBool(fits(def.games, h));
-        var games: std.ArrayList(skry.String) = .empty;
-        var engines: std.ArrayList(W.GameEngine) = .empty;
-        for (def.games) |set| for (set.tags) |t| if (t.engine) |e| try engines.append(out_a, e) else try games.append(out_a, .from(try out_a.dupe(u8, set.name)));
         try out.append(out_a, .{
             .id = .from(try out_a.dupe(u8, def.id)),
-            .title = .from(try out_a.dupe(u8, def.plugin.title.slice())),
-            .summary = .from(try dupeOpt(out_a, def.plugin.summary.optional())),
-            .author = .from(try dupeOpt(out_a, def.plugin.author.optional())),
-            .version = .from(try out_a.dupe(u8, def.version)),
+            .manifest = try manifestCopy(d, out_a, &try plugins.Manifest.of(a, &def, &.{})),
             .installed = .from(try out_a.dupe(u8, def.version)),
             .builtin = builtin,
             .byHand = !builtin,
             .essential = false,
-            .games = .from(games.items),
-            .engines = .from(engines.items),
             .yours = count,
             .page = .from(null),
             .off = contains(off, def.id),
@@ -182,6 +166,14 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
         });
     };
     return .from(out.items);
+}
+
+/// `m` without its files, in `out_a`.
+fn manifestCopy(d: *Daemon, out_a: std.mem.Allocator, m: *const W.PluginManifest) error{OutOfMemory}!W.PluginManifest {
+    var bare = m.*;
+    bare.files = .empty;
+    const copy = d.unit.copyOf("Wraith.PluginManifest", &bare, out_a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else unreachable;
+    return @as(*const W.PluginManifest, @ptrCast(@alignCast(copy.value.ptr))).*;
 }
 
 /// The ids of those in `have` that depend on `id`, directly or through others, in `out_a`.
@@ -195,10 +187,6 @@ fn neededBy(a: std.mem.Allocator, out_a: std.mem.Allocator, have: []const instal
 fn contains(list: []const []const u8, id: []const u8) bool {
     for (list) |x| if (std.mem.eql(u8, x, id)) return true;
     return false;
-}
-
-fn dupeOpt(a: std.mem.Allocator, s: ?[]const u8) error{OutOfMemory}!?[]const u8 {
-    return if (s) |x| try a.dupe(u8, x) else null;
 }
 
 /// Whether a plugin declaring `sets` is for the game at `here`. One declaring none is for every game.

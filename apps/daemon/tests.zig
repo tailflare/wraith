@@ -337,7 +337,7 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
         .{ .path = "plugin.skry", .data = "namespace Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\" };" },
         .{ .path = "skry.json", .data = "{ \"name\": \"Tools\", \"version\": \"1.0\" }" },
     };
-    const bytes = try plugins.Package.pack(a, &files, &why);
+    const bytes = try plugins.Package.pack(a, &files, &.{}, &why);
     try tmp.dir.writeFile(io, .{ .sub_path = "tools-1.0.wrp", .data = bytes });
     var sha: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
@@ -370,7 +370,9 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectEqual(3, listed.len);
     try testing.expectEqual(null, listed.slice()[0].installed.optional());
     try testing.expect(std.mem.endsWith(u8, listed.slice()[0].page.optional().?, "/plugins/tools"));
+    try testing.expectEqual(0, listed.slice()[0].manifest.files.len);
     try testing.expectEqualStrings("example.mine", listed.slice()[1].id.slice());
+    try testing.expectEqualStrings("example.mine", listed.slice()[1].manifest.id.slice());
     try testing.expect(listed.slice()[1].byHand and !listed.slice()[1].builtin);
     try testing.expectEqualStrings("wraith.shell", listed.slice()[2].id.slice());
     try testing.expect(listed.slice()[2].builtin and !listed.slice()[2].byHand);

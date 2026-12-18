@@ -32,7 +32,8 @@ pub fn read(a: Allocator, text: []const u8) error{OutOfMemory}!?W.PluginManifest
     return @as(*const W.PluginManifest, @ptrCast(@alignCast(value.ptr))).*;
 }
 
-fn of(a: Allocator, d: *const plugins.Definition, files: []const File) error{OutOfMemory}!W.PluginManifest {
+/// What `d` says, with `files`, pointing into both.
+pub fn of(a: Allocator, d: *const plugins.Definition, files: []const File) error{OutOfMemory}!W.PluginManifest {
     var games: std.ArrayList(W.PluginGame) = .empty;
     for (d.games) |family| for (family.tags) |tag| {
         var platforms: std.ArrayList([]const u8) = .empty;

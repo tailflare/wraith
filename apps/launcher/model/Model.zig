@@ -84,6 +84,7 @@ picked: Picked = undefined,
 lock: os.sync.Mutex = .{},
 wanted: ?Screen = null,
 wanted_id: std.ArrayList(u8) = .empty,
+wanted_link: std.ArrayList(u8) = .empty,
 
 pub const Screen = enum { library, running, plugins, develop, settings, about, game };
 
@@ -157,6 +158,7 @@ pub fn deinit(m: *Model) void {
     m.updates.deinit();
     m.game_id.deinit(m.a);
     m.wanted_id.deinit(m.a);
+    m.wanted_link.deinit(m.a);
 }
 
 // The daemon
@@ -328,18 +330,31 @@ pub fn go(m: *Model, to: Screen, id: []const u8) void {
     bell.set();
 }
 
+/// A `wraith://` link, which opens its screen. Any thread.
+pub fn follow(m: *Model, link: []const u8) void {
+    m.lock.lock();
+    defer m.lock.unlock();
+    m.wanted = .plugins;
+    m.write(&m.wanted_link, link);
+    bell.set();
+}
+
 pub fn open(m: *Model, id: []const u8) void {
     m.go(.game, id);
 }
 
 fn moveOn(m: *Model) void {
+    var known = true;
     {
         m.lock.lock();
         defer m.lock.unlock();
         m.screen = m.wanted orelse return;
         m.wanted = null;
         m.write(&m.game_id, m.wanted_id.items);
+        if (m.wanted_link.items.len > 0) known = m.plugins.follow(m.wanted_link.items);
+        m.wanted_link.clearRetainingCapacity();
     }
+    if (!known) m.say("That link isn't one Wraith knows.");
     switch (m.screen) {
         .plugins => m.plugins.ask(),
         .game => m.game.askListed(),

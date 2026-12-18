@@ -29,18 +29,13 @@ pub const Uploads = struct {
         u.client.deinit();
     }
 
-    /// Its `.wrp`, then its symbols. One the site has already is left as it is. False if either failed, having said why.
+    /// Its `.wrp`. One the site has already is left as it is. False if it failed, having said why.
     pub fn upload(u: *Uploads, p: Sdk.Packed) !bool {
         const Done = struct { id: []const u8 = "", version: []const u8 = "", status: []const u8 = "", warnings: []const []const u8 = &.{}, already: bool = false, @"error": ?[]const u8 = null };
         const done = try u.post(Done, "/api/publish", p.wrp) orelse return false;
         const status = if (std.mem.eql(u8, done.status, "published")) "published" else "waiting for review";
         try u.s.out.print("{s} {s} is {s}{s}\n", .{ done.id, done.version, if (done.already) "already " else "", status });
         for (done.warnings) |w| try u.s.out.print("warning: {s}\n", .{w});
-        if (done.already) return true;
-        const symbols = p.symbols orelse return true;
-        const path = try std.fmt.allocPrint(u.s.a, "/api/publish/symbols?plugin={s}&version={s}", .{ p.id, p.version });
-        _ = try u.post(struct { @"error": ?[]const u8 = null }, path, symbols) orelse return false;
-        try u.s.out.print("{s} {s}'s symbols are uploaded\n", .{ p.id, p.version });
         return true;
     }
 

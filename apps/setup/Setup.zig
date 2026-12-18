@@ -121,6 +121,8 @@ fn register(a: std.mem.Allocator, p: Places, dir: []const u8, entry: []const u8,
         .{ p.scheme_key, "", "URL:Wraith" },
         .{ p.scheme_key, "URL Protocol", "" },
         .{ try std.fmt.allocPrint(a, "{s}\\DefaultIcon", .{p.scheme_key}), "", try std.fmt.allocPrint(a, "{s},0", .{quoted}) },
+        // What browsers name it as they ask to open a link, which is otherwise the setup's description
+        .{ try std.fmt.allocPrint(a, "{s}\\shell\\open", .{p.scheme_key}), "FriendlyAppName", "Wraith" },
         .{ try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{p.scheme_key}), "", try std.fmt.allocPrint(a, "{s} \"%1\"", .{quoted}) },
     };
     for (scheme) |s| os.registry.setString(a, .user, s[0], s[1], s[2], .plain) catch return why.fail("wraith:// links can't be registered", .{});

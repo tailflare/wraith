@@ -409,7 +409,7 @@ test "a package is read, with why one can't be or isn't installed" {
         .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", scripts: { \"main.lua\" } };" },
         .{ .path = "skry.json", .data = "{ \"name\": \"Example.Tools\", \"version\": \"1.2\" }" },
         .{ .path = "main.lua", .data = "print('hi')" },
-    }, &why) });
+    }, &.{}, &why) });
     defer skry_rt.letGo();
     const p = try (try rt.await(io, control.readPackage(.from(path)))).get();
     try testing.expectEqualStrings("example.tools", p.id.slice());

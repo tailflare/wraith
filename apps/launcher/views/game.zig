@@ -125,7 +125,7 @@ fn rowsOf(p: Page) ![]const Row {
                     .builtin => .builtin,
                     else => if (l != null and l.?.essential) .essential else if (l != null and l.?.byHand) .by_hand else .installed,
                 },
-                .summary = if (l) |x| x.summary.optional() else null,
+                .summary = if (l) |x| x.manifest.plugin.summary.optional() else null,
                 .problem = one.problem.optional(),
                 .state = one.state,
                 .replaces = one.replaces.get(),
@@ -138,11 +138,11 @@ fn rowsOf(p: Page) ![]const Row {
         if (one.installed.optional() == null) continue;
         try out.append(p.a, .{
             .id = one.id.slice(),
-            .title = one.title.slice(),
+            .title = one.manifest.plugin.title.slice(),
             .version = one.installed.optional().?,
             .on = !one.off,
             .kind = if (one.builtin) .builtin else if (one.essential) .essential else if (one.byHand) .by_hand else .installed,
-            .summary = one.summary.optional(),
+            .summary = one.manifest.plugin.summary.optional(),
             .problem = if (one.disabled.optional()) |why| try std.fmt.allocPrint(p.a, "Turned off on the site: {s}", .{why}) else null,
             .needed_by = try titlesOf(p, game, one.neededBy.slice()),
         });
@@ -153,7 +153,7 @@ fn rowsOf(p: Page) ![]const Row {
 /// The titles of the installed plugins `ids` names.
 fn titlesOf(p: Page, game: *const Game, ids: []const skry.String) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
-    for (ids) |id| if (listingOf(game, id.slice())) |l| if (l.installed.optional() != null) try out.append(p.a, l.title.slice());
+    for (ids) |id| if (listingOf(game, id.slice())) |l| if (l.installed.optional() != null) try out.append(p.a, l.manifest.plugin.title.slice());
     return out.items;
 }
 
@@ -187,8 +187,8 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
             const id = try p.a.dupe(u8, l.id.slice());
             const c = ui.with(.{ .key = l.id }).card().with(.{ .spacing = 14 }).row();
             const about = c.with(.{ .grow = 1, .spacing = 2 }).column();
-            about.heading(try p.print("{s} {s}", .{ l.title.slice(), l.version.slice() }));
-            if (l.summary.optional()) |summary| p.note(about, summary);
+            about.heading(try p.print("{s} {s}", .{ l.manifest.plugin.title.slice(), l.manifest.version.slice() }));
+            if (l.manifest.plugin.summary.optional()) |summary| p.note(about, summary);
             if (p.m.plugins.isBusy(id)) c.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…")) else c.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ &p.m.plugins, id }));
         }
     }
@@ -277,8 +277,8 @@ fn updates(p: Page, ui: Ui.View) !void {
     const box = p.box(ui, "WHEN YOU PLAY");
     for (p.m.game.listed.items) |*l| if (Plugins.hasUpdate(l) and !l.off) {
         const line = box.row();
-        line.with(.{ .grow = 1 }).text(l.title);
-        line.with(.{ .size = .small, .tone = .main }).text(try p.print("{s} → {s}", .{ l.installed.optional().?, l.version.slice() }));
+        line.with(.{ .grow = 1 }).text(l.manifest.plugin.title);
+        line.with(.{ .size = .small, .tone = .main }).text(try p.print("{s} → {s}", .{ l.installed.optional().?, l.manifest.version.slice() }));
     };
 }
 
