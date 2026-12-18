@@ -24,6 +24,8 @@ const Helpers = @import("Helpers.zig");
 const Roots = core.Roots;
 const Updates = @import("Updates.zig");
 const Account = @import("Account.zig");
+const Work = @import("Work.zig");
+const Changes = @import("Changes.zig");
 const Catalog = @import("Catalog.zig");
 const DevWatch = @import("DevWatch.zig");
 const Copies = @import("Copies.zig");
@@ -62,6 +64,12 @@ shaders: Shaders,
 updates: Updates,
 account: Account,
 
+/// Which parts have changed, for `changes`.
+changes: Changes,
+
+/// What's being done to plugins.
+work: Work,
+
 /// What the launcher shows as Wraith's log, once `main` has `std.log` write there.
 logged: Log,
 
@@ -82,6 +90,13 @@ stopping: os.atomic.Value(bool) = .init(false),
 
 /// Games being got into, or waited for, which an update holds off for.
 booting: os.atomic.Value(u32) = .init(0),
+
+/// When running games and anti-cheat were last looked at, for `changes`, on the daemon's thread.
+looked: u64 = 0,
+
+/// A hash of what was seen then, and whether a look is under way.
+seen: os.atomic.Value(u64) = .init(0),
+looking: os.atomic.Value(bool) = .init(false),
 
 /// Exes starting by proxy that were asked for with the console.
 proxied_consoles: std.ArrayList([]const u8) = .empty,
@@ -157,12 +172,6 @@ const Conn = struct {
     /// `stopping`'s, settled as the daemon stops, under the daemon's lock.
     stopper: ?rt.Resolver = null,
 
-    /// `updates`'s, settled as they change, under the daemon's lock.
-    watcher: ?Watcher = null,
-
-    /// `account`'s, settled as it changes, under the daemon's lock.
-    account_watcher: ?Watcher = null,
-
     /// Its stopper's settled, so the stop waits for it to go.
     told: bool = false,
 
@@ -173,8 +182,6 @@ const Conn = struct {
     regiven: u32 = 0,
 
     served: Served,
-
-    const Watcher = struct { from: u64, resolver: rt.Resolver };
 
     fn sessionOf(c: *const Conn) ?*const L.Session {
         const s = c.session orelse return null;
@@ -204,6 +211,7 @@ const Conn = struct {
         }
         const theme = d.settings.theme() catch return failed(pair);
         rt.resolve(pair.resolver, L.Joined{ .plugins = .from(found), .console = console, .theme = theme, .roaming = .from(d.options.roots.roaming), .local = .from(d.options.roots.local), .bin = .from(d.options.bin) });
+        d.changes.mark(.sessions);
         return pair.promise;
     }
 
@@ -223,6 +231,22 @@ const Conn = struct {
         const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
         d.group.concurrent(d.io(), reloadFor, .{ d, c.id, copy, pair.resolver, false }) catch reloadFor(d, c.id, copy, pair.resolver, false);
         return pair.promise;
+    }
+
+    pub fn pluginChanges(c: *Conn, change: u64) Skry.Promise(W.PluginsChanged) {
+        return c.daemon.changes.waitForGame(c.daemon.runtime, c.id, change);
+    }
+
+    pub fn pluginWork(c: *Conn) Skry.Promise(W.PluginWork) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(W.PluginWork)) catch return .none;
+        d.work.answer(pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn pluginsChanged(c: *Conn) Skry.Done {
+        c.daemon.changes.mark(.sessions);
+        return rt.settled(c.daemon.runtime, Skry.Done, {}) catch .none;
     }
 
     /// Its game's id, or null if it hasn't joined.
@@ -316,7 +340,7 @@ const GameFiles = struct {
 pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     const d = try gpa.create(Daemon);
     errdefer gpa.destroy(d);
-    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .account = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
+    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .account = undefined, .changes = .{ .gpa = gpa }, .work = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
     errdefer d.logged.deinit();
     errdefer d.threaded.deinit();
     d.unit = try commands.unit(gpa);
@@ -335,6 +359,7 @@ pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
         .helpers = &d.helpers,
         .free = .{ .permits = std.Thread.getCpuCount() catch 4 },
     };
+    d.work = .{ .gpa = gpa, .changes = &d.changes };
     d.updates = try .init(d);
     errdefer d.updates.deinit();
     d.account = try .init(d);
@@ -369,6 +394,8 @@ pub fn destroy(d: *Daemon) void {
     d.helpers.deinit();
     d.updates.deinit();
     d.account.deinit();
+    d.work.deinit();
+    d.changes.deinit();
     d.moving.deinit(d.gpa);
     d.consoles.deinit(d.gpa);
     d.proxied_consoles.deinit(d.gpa);
@@ -395,6 +422,7 @@ pub fn run(d: *Daemon) void {
                 idle = if (d.reap() == 0) idle + d.options.tick_ms else 0;
                 d.updates.tick();
                 d.account.tick();
+                d.lookAtRunning();
                 if (idle >= d.options.idle_ms) return;
                 continue;
             },
@@ -486,9 +514,11 @@ fn free(d: *Daemon, c: *Conn) void {
     }
     // Its call has already given up, so this only frees it
     if (c.stopper) |r| rt.resolve(r, C.Ending.stopped);
-    if (c.watcher) |w| w.resolver.fail(.gone);
-    if (c.account_watcher) |w| w.resolver.fail(.gone);
-    if (c.session) |*s| s.deinit();
+    d.changes.forget(c.id);
+    if (c.session) |*s| {
+        s.deinit();
+        d.changes.mark(.sessions);
+    }
     d.takeBack(c);
     c.given.deinit(d.gpa);
     d.gpa.destroy(c);
@@ -811,28 +841,6 @@ fn laterIn(d: *Daemon, group: *std.Io.Group, comptime P: type, comptime call: an
     return pair.promise;
 }
 
-/// Tells who's watching that the updates have changed.
-pub fn tellUpdates(d: *Daemon) void {
-    d.lock.lock();
-    defer d.lock.unlock();
-    for (d.conns.items) |c| if (c.watcher) |w| {
-        if (w.from == d.updates.changeNow()) continue;
-        c.watcher = null;
-        d.updates.answer(w.resolver);
-    };
-}
-
-/// Tells who's watching that who's signed in has changed.
-pub fn tellAccount(d: *Daemon) void {
-    d.lock.lock();
-    defer d.lock.unlock();
-    for (d.conns.items) |c| if (c.account_watcher) |w| {
-        if (w.from == d.account.changeNow()) continue;
-        c.account_watcher = null;
-        d.account.answer(w.resolver);
-    };
-}
-
 /// Every launcher told why it's ending, and every game out of Wraith, and into `moving` if they're to be moved.
 fn end(d: *Daemon, why: C.Ending) void {
     var told: std.ArrayList(rt.Resolver) = .empty;
@@ -941,13 +949,39 @@ pub fn knownGames(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]const W
 
 /// Call when installs change.
 fn forget(d: *Daemon) void {
-    d.found_lock.lock();
-    defer d.found_lock.unlock();
-    if (d.found) |*f| f.arena.deinit();
-    d.found = null;
+    {
+        d.found_lock.lock();
+        defer d.found_lock.unlock();
+        if (d.found) |*f| f.arena.deinit();
+        d.found = null;
+    }
+    d.changes.mark(.games);
 }
 
 /// Installed games that are running, with or without Wraith. Called often, so it only looks for installs when needed.
+/// Every 2 seconds while anyone's watching, looks for games and anti-cheat starting or ending, which nothing tells of.
+fn lookAtRunning(d: *Daemon) void {
+    if (!d.changes.watched() or os.time.nanos() -| d.looked < 2 * std.time.ns_per_s) return;
+    if (d.looking.swap(true, .acq_rel)) return;
+    d.looked = os.time.nanos();
+    d.group.concurrent(d.io(), lookedAtRunning, .{d}) catch lookedAtRunning(d);
+}
+
+fn lookedAtRunning(d: *Daemon) void {
+    defer d.looking.store(false, .release);
+    var arena: std.heap.ArenaAllocator = .init(d.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var hash: std.hash.Wyhash = .init(0);
+    for (d.runningGames(a) catch return) |g| {
+        hash.update(g.id.slice());
+        hash.update(std.mem.asBytes(&g.pid));
+    }
+    for (detect.anticheat.system(a) catch return) |x| hash.update(x.id.slice());
+    const now = hash.final();
+    if (d.seen.swap(now, .acq_rel) != now) d.changes.mark(.running);
+}
+
 fn runningGames(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]C.Attachable {
     const images = try running.images(a);
     {
@@ -1181,6 +1215,7 @@ fn devSet(d: *Daemon, change: Settings.DevChange) Served.Dev {
     if (change == .use_installed) d.group.concurrent(d.io(), reload, .{d}) catch d.reload();
     const list = d.devFolders(rt.holding(&pair.resolver)) catch return failed(pair);
     rt.resolve(pair.resolver, R.from(skry.Slice(C.DevFolder).from(list)));
+    d.changes.mark(.machine);
     return pair.promise;
 }
 
@@ -1199,6 +1234,7 @@ fn devChange(d: *Daemon, folder: []const u8, add_it: bool) Served.Dev {
     d.group.concurrent(d.io(), reload, .{d}) catch d.reload();
     const list = d.devFolders(rt.holding(&pair.resolver)) catch return failed(pair);
     rt.resolve(pair.resolver, R.from(skry.Slice(C.DevFolder).from(list)));
+    d.changes.mark(.machine);
     return pair.promise;
 }
 
@@ -1283,14 +1319,14 @@ const Served = struct {
         d.stop();
     }
 
-    pub fn updates(s: *Served, change: u64) Skry.Promise(C.Updates) {
+    pub fn changes(s: *Served, change: u64) Skry.Promise(C.Changes) {
+        return s.daemon.changes.wait(s.daemon.runtime, s.conn.id, change);
+    }
+
+    pub fn updates(s: *Served) Skry.Promise(C.Updates) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(C.Updates)) catch return .none;
-        d.lock.lock();
-        defer d.lock.unlock();
-        if (s.conn.watcher) |old| old.resolver.fail(.gone);
-        s.conn.watcher = null;
-        if (change == d.updates.changeNow()) s.conn.watcher = .{ .from = change, .resolver = pair.resolver } else d.updates.answer(pair.resolver);
+        d.updates.answer(pair.resolver);
         return pair.promise;
     }
 
@@ -1298,7 +1334,7 @@ const Served = struct {
         return s.daemon.laterIn(&s.daemon.updates.group, Ended, Updates.checkLater, .{&s.daemon.updates});
     }
 
-    pub fn update(s: *Served) Ended {
+    pub fn updateWraith(s: *Served) Ended {
         return s.daemon.laterIn(&s.daemon.updates.group, Ended, Updates.updateLater, .{&s.daemon.updates});
     }
 
@@ -1460,7 +1496,7 @@ const Served = struct {
         rt.resolve(resolver, C.BootError.from(if (boot.unload(d.gpa, pid)) |_| {} else |err| d.refuse(err, "can't detach from {d}: {t}", .{ pid, err })));
     }
 
-    pub fn reload(s: *Served, pid: u32) Ended {
+    pub fn reloadWraith(s: *Served, pid: u32) Ended {
         return s.daemon.later(Ended, reloadLater, .{ s.daemon, pid });
     }
 
@@ -1487,19 +1523,41 @@ const Served = struct {
         rt.resolve(resolver, skry.Result(C.BootError, skry.Slice(W.PluginInfo)).from(skry.Slice(W.PluginInfo).from(copies)));
     }
 
-    pub fn setPlugin(s: *Served, pid: u32, id: skry.String, on: bool) Ended {
+    pub fn setPlugin(s: *Served, game: skry.String, id: skry.String, on: bool) Ended {
         const d = s.daemon;
-        d.lock.lock();
-        const set = if (d.connOf(pid)) |c| c.plugins.set(id, on) else null;
-        d.lock.unlock();
-        const asked = set orelse return rt.settled(d.runtime, Ended, .NotFound) catch .none;
-        return d.later(Ended, setLater, .{ d, asked });
+        var asked: std.ArrayList(Skry.Promise(W.PluginError)) = .empty;
+        defer asked.deinit(d.gpa);
+        {
+            d.lock.lock();
+            defer d.lock.unlock();
+            for (d.conns.items) |c| if (c.sessionOf()) |x| if (std.mem.eql(u8, x.install.id.slice(), game.slice())) {
+                asked.append(d.gpa, c.plugins.set(id, on)) catch return rt.failed(d.runtime, Ended, .internal) catch .none;
+            };
+        }
+        // Not running, so only saved
+        if (asked.items.len == 0) {
+            const ended = C.BootError.from(if (d.settings.setOff(game.slice(), id.slice(), !on)) |_| {} else |err| d.refuse(error.Failed, "can't turn {s} {s} in {s}: {t}", .{ id.slice(), if (on) "on" else "off", game.slice(), err }));
+            return rt.settled(d.runtime, Ended, ended) catch .none;
+        }
+        const list = d.gpa.dupe(Skry.Promise(W.PluginError), asked.items) catch {
+            for (asked.items) |x| x.drop();
+            return rt.failed(d.runtime, Ended, .internal) catch .none;
+        };
+        return d.later(Ended, setLater, .{ d, list });
     }
 
-    fn setLater(d: *Daemon, asked: Skry.Promise(W.PluginError), resolver: rt.Resolver) void {
+    /// Each running copy's answer. It saves it too.
+    fn setLater(d: *Daemon, asked: []Skry.Promise(W.PluginError), resolver: rt.Resolver) void {
         defer skry_rt.letGo();
-        const result = rt.await(d.io(), asked) catch return resolver.fail(.gone);
-        rt.resolve(resolver, C.BootError.from(if (result.check()) |_| {} else |_| error.NotFound));
+        defer d.gpa.free(asked);
+        var found = true;
+        for (asked) |x| {
+            const result = rt.await(d.io(), x) catch return resolver.fail(.gone);
+            result.check() catch {
+                found = false;
+            };
+        }
+        rt.resolve(resolver, C.BootError.from(if (found) {} else error.NotFound));
     }
 
     pub fn reloadPlugins(s: *Served, pid: u32, id: skry.String) Ended {
@@ -1515,12 +1573,6 @@ const Served = struct {
         const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
         d.group.concurrent(d.io(), reloadFor, .{ d, of, copy, pair.resolver, true }) catch reloadFor(d, of, copy, pair.resolver, true);
         return pair.promise;
-    }
-
-    pub fn setGamePlugin(s: *Served, game: skry.String, id: skry.String, on: bool) Ended {
-        const d = s.daemon;
-        const ended = C.BootError.from(if (d.settings.setOff(game.slice(), id.slice(), !on)) |_| {} else |err| d.refuse(error.Failed, "can't turn {s} {s} in {s}: {t}", .{ id.slice(), if (on) "on" else "off", game.slice(), err }));
-        return rt.settled(d.runtime, Ended, ended) catch .none;
     }
 
     pub fn dump(s: *Served, pid: u32, path: skry.String) Ended {
@@ -1729,12 +1781,22 @@ const Served = struct {
         rt.resolve(resolver, R.from(skry.Opt(C.Picture).from(found)));
     }
 
-    pub fn cli(s: *Served) Skry.Promise(C.Cli) {
+    pub fn machine(s: *Served) Skry.Promise(C.Machine) {
         const d = s.daemon;
-        const pair = rt.make(d.runtime, Skry.Promise(C.Cli)) catch return .none;
+        const pair = rt.make(d.runtime, Skry.Promise(C.Machine)) catch return .none;
         const a = rt.holding(&pair.resolver);
         const bin = d.cliDir(a) catch return failed(pair);
-        rt.resolve(pair.resolver, C.Cli{ .dir = .from(bin), .onPath = desktop.onPath(a, bin) });
+        const command = desktop.startupCommand(a, d.launcherExe(a) catch return failed(pair)) catch return failed(pair);
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const dev = d.settings.dev(arena.allocator()) catch return failed(pair);
+        rt.resolve(pair.resolver, C.Machine{
+            .theme = d.settings.theme() catch return failed(pair),
+            .cli = .{ .dir = .from(bin), .onPath = desktop.onPath(a, bin) },
+            .startup = .{ .command = .from(command), .on = desktop.startsWith(a, command) },
+            .dev = .from(d.devFolders(a) catch return failed(pair)),
+            .devReloads = dev.reloads,
+        });
         return pair.promise;
     }
 
@@ -1749,15 +1811,7 @@ const Served = struct {
             return pair.promise;
         };
         rt.resolve(pair.resolver, R.from(C.Cli{ .dir = .from(bin), .onPath = on }));
-        return pair.promise;
-    }
-
-    pub fn startup(s: *Served) Skry.Promise(C.Startup) {
-        const d = s.daemon;
-        const pair = rt.make(d.runtime, Skry.Promise(C.Startup)) catch return .none;
-        const a = rt.holding(&pair.resolver);
-        const command = desktop.startupCommand(a, d.launcherExe(a) catch return failed(pair)) catch return failed(pair);
-        rt.resolve(pair.resolver, C.Startup{ .command = .from(command), .on = desktop.startsWith(a, command) });
+        d.changes.mark(.machine);
         return pair.promise;
     }
 
@@ -1772,12 +1826,8 @@ const Served = struct {
             return pair.promise;
         };
         rt.resolve(pair.resolver, R.from(C.Startup{ .command = .from(command), .on = on }));
+        d.changes.mark(.machine);
         return pair.promise;
-    }
-
-    pub fn theme(s: *Served) Skry.Promise(W.Theme) {
-        const d = s.daemon;
-        return rt.settled(d.runtime, Skry.Promise(W.Theme), d.settings.theme() catch return .none) catch .none;
     }
 
     pub fn setTheme(s: *Served, to: W.Theme) Ended {
@@ -1788,15 +1838,8 @@ const Served = struct {
             defer d.lock.unlock();
             for (d.conns.items) |c| if (c.session != null) c.runtime.setTheme(to).drop();
         }
+        d.changes.mark(.machine);
         return rt.settled(d.runtime, Ended, C.BootError.from(@as(C.BootError.Error!void, {}))) catch .none;
-    }
-
-    pub fn devList(s: *Served) Skry.Promise(skry.Slice(C.DevFolder)) {
-        const d = s.daemon;
-        const pair = rt.make(d.runtime, Skry.Promise(skry.Slice(C.DevFolder))) catch return .none;
-        const list = d.devFolders(rt.holding(&pair.resolver)) catch return failed(pair);
-        rt.resolve(pair.resolver, skry.Slice(C.DevFolder).from(list));
-        return pair.promise;
     }
 
     pub fn devAdd(s: *Served, folder: skry.String) Dev {
@@ -1807,17 +1850,10 @@ const Served = struct {
         return s.daemon.devChange(folder.slice(), false);
     }
 
-    pub fn devReloads(s: *Served) Skry.Promise(bool) {
-        const d = s.daemon;
-        var arena: std.heap.ArenaAllocator = .init(d.gpa);
-        defer arena.deinit();
-        const how = d.settings.dev(arena.allocator()) catch return rt.failed(d.runtime, Skry.Promise(bool), .internal) catch .none;
-        return rt.settled(d.runtime, Skry.Promise(bool), how.reloads) catch .none;
-    }
-
     pub fn setDevReloads(s: *Served, on: bool) Ended {
         const d = s.daemon;
         const ended = C.BootError.from(if (d.settings.setDev(.{ .reloads = on })) |_| {} else |err| d.refuse(error.Failed, "can't save the dev settings: {t}", .{err}));
+        d.changes.mark(.machine);
         return rt.settled(d.runtime, Ended, ended) catch .none;
     }
 
@@ -1863,14 +1899,17 @@ const Served = struct {
         return pair.promise;
     }
 
-    pub fn account(s: *Served, change: u64) Skry.Promise(C.Account) {
+    pub fn account(s: *Served) Skry.Promise(C.Account) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(C.Account)) catch return .none;
-        d.lock.lock();
-        defer d.lock.unlock();
-        if (s.conn.account_watcher) |old| old.resolver.fail(.gone);
-        s.conn.account_watcher = null;
-        if (change == d.account.changeNow()) s.conn.account_watcher = .{ .from = change, .resolver = pair.resolver } else d.account.answer(pair.resolver);
+        d.account.answer(pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn pluginWork(s: *Served) Skry.Promise(W.PluginWork) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(W.PluginWork)) catch return .none;
+        d.work.answer(pair.resolver);
         return pair.promise;
     }
 

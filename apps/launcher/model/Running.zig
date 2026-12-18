@@ -32,7 +32,7 @@ pub fn deinit(r: *Running) void {
 pub fn reload(r: *Running, pid: u32) void {
     const d = r.m.daemon orelse return;
     r.busy += 1;
-    _ = r.m.calls.ask(d.reload(pid), r, heardOut);
+    _ = r.m.calls.ask(d.reloadWraith(pid), r, heardOut);
 }
 
 pub fn takeOut(r: *Running, pid: u32) void {
@@ -72,7 +72,6 @@ fn heardOut(r: *Running, _: ?void) void {
 
 fn done(r: *Running) void {
     r.busy -= 1;
-    r.m.askSessions();
     r.m.changed();
 }
 
@@ -96,7 +95,6 @@ pub fn watch(r: *Running) void {
 fn heardWatched(r: *Running, _: ?C.Injected) void {
     if (r.watching) |w| r.m.a.free(w.what);
     r.watching = null;
-    r.m.askSessions();
     r.m.changed();
 }
 

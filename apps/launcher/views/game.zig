@@ -74,7 +74,8 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
         main.button(.from("RELOAD"), try p.press(Running.enter, .{ &m.running, x.pid, m.prefs.of(id).console }));
         acts.with(.{ .size = .big, .tone = .second, .enabled = m.running.busy == 0 }).button(.from("DETACH"), try p.press(Running.takeOut, .{ &m.running, x.pid }));
     } else if (waiting) |x| {
-        main.button(.from(x.what), .none);
+        const checking = if (m.plugins.daemonWork()) |w| w.doing == .checking else false;
+        main.button(.from(if (checking) "CHECKING PLUGINS…" else x.what), .none);
         acts.with(.{ .size = .big }).button(.from("CANCEL"), .init(&m.play, Play.giveUp));
     } else {
         if (without != null) main.button(.from("ATTACH"), try p.press(Play.attach, .{ &m.play, id })) else main.button(.from("PLAY"), try p.press(Play.play, .{ &m.play, id }));
@@ -101,6 +102,9 @@ const Row = struct {
     /// The titles of those that stop with it.
     needed_by: []const []const u8 = &.{},
 
+    /// For this game, as it's picked.
+    fits: bool = true,
+
     const Kind = enum { installed, by_hand, dev, builtin, essential };
 
     /// Turning it off asks first.
@@ -110,6 +114,16 @@ const Row = struct {
 };
 
 fn rowsOf(p: Page) ![]const Row {
+    const rows = try unsortedRows(p);
+    std.mem.sort(Row, rows, {}, struct {
+        fn less(_: void, x: Row, y: Row) bool {
+            return Plugins.rank(x.kind == .essential, x.needed_by.len) < Plugins.rank(y.kind == .essential, y.needed_by.len);
+        }
+    }.less);
+    return rows;
+}
+
+fn unsortedRows(p: Page) ![]Row {
     const game = &p.m.game;
     var out: std.ArrayList(Row) = .empty;
     if (game.pid != 0 and game.plugins.heard) {
@@ -134,6 +148,7 @@ fn rowsOf(p: Page) ![]const Row {
                 .state = one.state,
                 .replaces = one.replaces.get(),
                 .needed_by = by.items,
+                .fits = one.fits,
             });
         }
         return out.items;
@@ -174,8 +189,8 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
     if (!game.listed.heard and !game.plugins.heard) return p.note(ui, "Loading…");
     const rows = try rowsOf(p);
     var mine: usize = 0;
-    // Built-ins and essentials that are off show with the rest, so they're found again
-    for (rows) |r| if (!(r.kind == .builtin or r.kind == .essential) or !r.on) {
+    // Built-ins that are off show with the rest, so they're found again
+    for (rows) |r| if (r.fits and (r.kind != .builtin or !r.on)) {
         try row(p, ui, r);
         mine += 1;
     };
@@ -197,20 +212,19 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
         }
     }
 
+    var others: usize = 0;
+    for (rows) |r| others += @intFromBool(!r.fits);
+    if (others > 0) {
+        const fold = ui.with(.{ .folded = true, .spacing = 10 }).section(.from("FOR OTHER GAMES"));
+        for (rows) |r| if (!r.fits) try row(p, fold, r);
+    }
+
     // Last, as they're rarely turned off
-    var essentials: usize = 0;
     var builtins: usize = 0;
-    for (rows) |r| if (r.on) {
-        essentials += @intFromBool(r.kind == .essential);
-        builtins += @intFromBool(r.kind == .builtin);
-    };
-    if (essentials + builtins > 0) {
-        const fold = ui.with(.{ .folded = true, .spacing = 10 }).section(.from("ESSENTIALS AND BUILT-INS"));
-        for ([_]Row.Kind{ .essential, .builtin }, [_][]const u8{ "ESSENTIAL FOR THIS GAME", "BUILT INTO WRAITH" }, [_]usize{ essentials, builtins }) |kind, label, n| {
-            if (n == 0) continue;
-            fold.with(.{ .size = .small, .tone = .quiet }).text(.from(label));
-            for (rows) |r| if (r.kind == kind and r.on) try row(p, fold, r);
-        }
+    for (rows) |r| builtins += @intFromBool(r.kind == .builtin and r.on);
+    if (builtins > 0) {
+        const fold = ui.with(.{ .folded = true, .spacing = 10 }).section(.from("BUILT-INS"));
+        for (rows) |r| if (r.kind == .builtin and r.on) try row(p, fold, r);
     }
 }
 
@@ -229,6 +243,7 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
             if (r.replaces) |was| tags.with(.{ .size = .small, .tone = .second }).tag(.from(if (was == .builtin) "REPLACES BUILT-IN" else "REPLACES INSTALLED"));
         },
         .by_hand => tags.with(.{ .size = .small }).tag(.from("BY HAND")),
+        .essential => tags.with(.{ .size = .small, .tone = .warning }).tag(.from("ESSENTIAL")),
         else => {},
     }
     if (r.state) |state| if (state != .running and r.on) tags.with(.{ .size = .small, .tone = if (state == .failed) .danger else .plain }).tag(try p.upper(std.enums.tagName(W.PluginState, state) orelse "?"));

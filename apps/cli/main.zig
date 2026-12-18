@@ -48,9 +48,10 @@ const usage_text =
     \\  reload <pid>               Detach and attach again with the latest build
     \\  plugins <pid> [reload]     List a game's plugins, or start them all again from
     \\                             their newest files
-    \\  plugin <pid> <id> on|off|reload
-    \\                             Turn a plugin on or off, or start it again from its
-    \\                             newest files, with what needs it
+    \\  plugin <game> <id> on|off  Turn a plugin on or off in a game, by its id or the pid
+    \\                             of one running, saved and at once where it's running
+    \\  plugin <pid> <id> reload   Start a plugin again from its newest files, with what
+    \\                             needs it
     \\  usage <pid> [--reset]      Show memory and timings, or reset the timings
     \\  dump <pid> <file.dmp>      Save a minidump of any process
     \\  code sig [--min <n>] [--max <n>] [--fixed <n>] <exe> <address>...
@@ -242,6 +243,13 @@ const commands: std.StaticStringMap(Command) = .initComptime(.{
     .{ "sign-out", signOut },
 });
 
+/// The game `arg` is: its id, or the pid of one running Wraith.
+fn gameOf(c: Cli, arg: []const u8) ![]const u8 {
+    const pid = std.fmt.parseInt(u32, arg, 10) catch return arg;
+    for ((try c.await(c.daemon.sessions())).slice()) |x| if (x.pid == pid) return c.arena.dupe(u8, x.install.id.slice());
+    return rt.explain(c.runtime, error.NotFound, "Wraith isn't in {d}", .{pid});
+}
+
 fn pidArg(args: []const []const u8, i: usize) error{Usage}!u32 {
     if (i >= args.len) return error.Usage;
     return std.fmt.parseInt(u32, args[i], 10) catch error.Usage;
@@ -403,7 +411,7 @@ fn unload(c: Cli, args: []const []const u8) !void {
 
 fn reload(c: Cli, args: []const []const u8) !void {
     if (args.len != 1) return error.Usage;
-    try (try c.await(c.daemon.reload(try pidArg(args, 0)))).check();
+    try (try c.await(c.daemon.reloadWraith(try pidArg(args, 0)))).check();
     try c.out.writeAll("Reloaded.\n");
 }
 
@@ -478,7 +486,7 @@ fn plugin(c: Cli, args: []const []const u8) !void {
         return c.out.print("Reloading {s}.\n", .{args[1]});
     }
     const on = if (std.mem.eql(u8, args[2], "on")) true else if (std.mem.eql(u8, args[2], "off")) false else return error.Usage;
-    try (try c.await(c.daemon.setPlugin(try pidArg(args, 0), .from(args[1]), on))).check();
+    try (try c.await(c.daemon.setPlugin(.from(try gameOf(c, args[0])), .from(args[1]), on))).check();
     try c.out.print("{s} {s}.\n", .{ args[1], if (on) "on" else "off" });
 }
 
@@ -491,12 +499,12 @@ fn onOff(args: []const []const u8) error{Usage}!?bool {
 }
 
 fn onPath(c: Cli, args: []const []const u8) !void {
-    const got = if (try onOff(args)) |on| try (try c.await(c.daemon.setCli(on))).get() else try c.await(c.daemon.cli());
+    const got = if (try onOff(args)) |on| try (try c.await(c.daemon.setCli(on))).get() else (try c.await(c.daemon.machine())).cli;
     try c.out.print("{s} is {s} your PATH.\n", .{ got.dir.slice(), if (got.onPath) "on" else "not on" });
 }
 
 fn startup(c: Cli, args: []const []const u8) !void {
-    const got = if (try onOff(args)) |on| try (try c.await(c.daemon.setStartup(on))).get() else try c.await(c.daemon.startup());
+    const got = if (try onOff(args)) |on| try (try c.await(c.daemon.setStartup(on))).get() else (try c.await(c.daemon.machine())).startup;
     try c.out.print("{s} with Windows: {s}\n", .{ if (got.on) "Starts" else "Doesn't start", got.command.slice() });
 }
 
@@ -506,8 +514,9 @@ fn dev(c: Cli, args: []const []const u8) !void {
         try (try c.await(c.daemon.setDevReloads(on))).check();
         return c.out.print("Dev plugins {s} as they're rebuilt.\n", .{if (on) "reload" else "don't reload"});
     }
+    const machine = try c.await(c.daemon.machine());
     const list = if (args.len == 0)
-        try c.await(c.daemon.devList())
+        machine.dev
     else if (args.len == 3 and std.mem.eql(u8, args[0], "reload"))
         try (try c.await(c.daemon.setDevPluginReloads(.from(args[1]), (try onOff(args[2..])).?))).get()
     else if (args.len == 3 and std.mem.eql(u8, args[0], "use") and (std.mem.eql(u8, args[2], "installed") or std.mem.eql(u8, args[2], "dev")))
@@ -519,7 +528,7 @@ fn dev(c: Cli, args: []const []const u8) !void {
     else
         return error.Usage;
     if (list.len == 0) return c.out.writeAll("No dev folders.\n");
-    if (!try c.await(c.daemon.devReloads())) try c.out.writeAll("Dev plugins don't reload as they're rebuilt.\n");
+    if (!machine.devReloads) try c.out.writeAll("Dev plugins don't reload as they're rebuilt.\n");
     for (list.slice()) |f| {
         try c.out.print("{s}\n", .{f.folder.slice()});
         for (f.plugins.slice()) |x| {
@@ -575,11 +584,11 @@ fn update(c: Cli, args: []const []const u8) !void {
         return;
     }
     try (try c.await(c.daemon.checkUpdates())).check();
-    const now = try c.await(c.daemon.updates(0));
+    const now = try c.await(c.daemon.updates());
     const newest = try c.arena.dupe(u8, now.newest.optional() orelse return c.out.print("Wraith {s} is the newest.\n", .{now.version.slice()}));
     try c.out.print("Updating to Wraith {s}.\n", .{newest});
     try c.out.flush();
-    try (try c.await(c.daemon.update())).check();
+    try (try c.await(c.daemon.updateWraith())).check();
     // Gone, so what's run next is the new one
     if (c.daemon_pid) |pid| _ = os.process.exitsWithin(pid, 30_000);
     try c.out.print("Updated to Wraith {s}.\n", .{newest});
@@ -587,7 +596,7 @@ fn update(c: Cli, args: []const []const u8) !void {
 
 fn account(c: Cli, args: []const []const u8) !void {
     if (args.len != 0) return error.Usage;
-    const now = try c.await(c.daemon.account(0));
+    const now = try c.await(c.daemon.account());
     if (now.name.optional()) |name| try c.out.print("Signed in as {s}.\n", .{name}) else try c.out.writeAll("Not signed in.\n");
 }
 
@@ -596,8 +605,12 @@ fn signIn(c: Cli, args: []const []const u8) !void {
     try (try c.await(c.daemon.signIn())).check();
     try c.out.writeAll("Finish signing in in the browser.\n");
     try c.out.flush();
-    var now = try c.await(c.daemon.account(0));
-    while (now.signingIn) now = try c.await(c.daemon.account(now.change));
+    var seen = try c.await(c.daemon.changes(0));
+    var now = try c.await(c.daemon.account());
+    while (now.signingIn) {
+        seen = try c.await(c.daemon.changes(seen.change));
+        if (seen.account) now = try c.await(c.daemon.account());
+    }
     if (now.problem.optional()) |why| return rt.explain(c.runtime, error.Failed, "{s}", .{why});
     if (now.name.optional()) |name| try c.out.print("Signed in as {s}.\n", .{name}) else return rt.explain(c.runtime, error.Failed, "the sign in took too long", .{});
 }

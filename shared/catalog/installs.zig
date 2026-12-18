@@ -48,6 +48,18 @@ pub const Place = struct {
 
     /// The ids of Wraith's own, which are never installed.
     builtins: []const []const u8 = &.{},
+
+    /// Who's told as each is downloaded.
+    report: Report = .{},
+};
+
+/// Told before each plugin's downloaded, then how much of it has been.
+pub const Report = struct {
+    ctx: ?*anyopaque = null,
+    getting: *const fn (ctx: ?*anyopaque, id: []const u8, title: []const u8, new: bool) void = ignore,
+    progress: *const fn (ctx: ?*anyopaque, done: u64, total: u64) void = install.fetch.Progress.ignore,
+
+    fn ignore(_: ?*anyopaque, _: []const u8, _: []const u8, _: bool) void {}
 };
 
 /// What was installed, updated or taken out.
@@ -153,7 +165,8 @@ fn put(a: Allocator, io: std.Io, place: Place, r: *const W.IndexedRelease, essen
     cwd.createDirPath(io, place.downloads) catch |err| return why.fail("can't make {s}: {t}", .{ place.downloads, err });
     const to = try std.fs.path.join(a, &.{ place.downloads, try std.fmt.allocPrint(a, "{s}-{s}.wrp", .{ id, version }) });
     defer cwd.deleteFile(io, to) catch {};
-    try install.fetch.download(a, io, r.file.slice(), r.size, r.sha256.slice(), to, .{}, why);
+    place.report.getting(place.report.ctx, id, r.manifest.plugin.title.slice(), was == null);
+    try install.fetch.download(a, io, r.file.slice(), r.size, r.sha256.slice(), to, .{ .ctx = place.report.ctx, .func = place.report.progress }, why);
     var text: []const u8 = "";
     const package = plugins.Package.read(a, io, to, &text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s}", .{text});
     if (!std.mem.eql(u8, package.definition.id, id) or !std.mem.eql(u8, package.definition.version, version)) return why.fail("{s}'s package is {s} {s}, not {s}", .{ r.file.slice(), package.definition.id, package.definition.version, version });

@@ -32,7 +32,6 @@ checked: u64 = 0,
 
 /// Guards what's below.
 lock: os.sync.Mutex = .{},
-change: u64 = 1,
 
 /// Ours.
 name: ?[]u8 = null,
@@ -112,13 +111,6 @@ fn targetOf(a: std.mem.Allocator, d: *const Daemon) error{OutOfMemory}![]u8 {
     return std.fmt.allocPrint(a, "Wraith {s}", .{d.options.catalog.site});
 }
 
-/// `change` now.
-pub fn changeNow(acc: *Account) u64 {
-    acc.lock.lock();
-    defer acc.lock.unlock();
-    return acc.change;
-}
-
 /// Settles `resolver` with how it is now.
 pub fn answer(acc: *Account, resolver: rt.Resolver) void {
     const a = rt.holding(&resolver);
@@ -126,7 +118,6 @@ pub fn answer(acc: *Account, resolver: rt.Resolver) void {
         acc.lock.lock();
         defer acc.lock.unlock();
         break :now .{
-            .change = acc.change,
             .name = .from(if (acc.name) |n| a.dupe(u8, n) catch return resolver.fail(.internal) else null),
             .signingIn = if (acc.pending) |p| os.time.nanos() -| p.at < pending_ns else false,
             .problem = .from(if (acc.problem) |p| a.dupe(u8, p) catch return resolver.fail(.internal) else null),
@@ -146,9 +137,8 @@ fn set(acc: *Account, comptime edit: anytype, args: anytype) void {
         acc.lock.lock();
         defer acc.lock.unlock();
         @call(.auto, edit, .{acc} ++ args);
-        acc.change += 1;
     }
-    acc.daemon.tellAccount();
+    acc.daemon.changes.mark(.account);
 }
 
 fn setProblem(acc: *Account, text: ?[]const u8) void {

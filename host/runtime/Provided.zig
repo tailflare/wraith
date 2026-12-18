@@ -91,6 +91,14 @@ pub fn uninstall(p: *Provided, id: skry.String) Skry.Promise(Plugins.Control.Cha
     return p.plugin.host.plugins.uninstall(id);
 }
 
+pub fn work(p: *Provided) Skry.Promise(W.PluginWork) {
+    return p.plugin.host.plugins.work();
+}
+
+pub fn changes(p: *Provided, from: u64) Skry.Promise(W.PluginsChanged) {
+    return p.plugin.host.plugins.changes(from);
+}
+
 pub fn reload(p: *Provided, id: skry.String) Skry.Promise(W.PluginError) {
     return p.plugin.host.plugins.reload(id);
 }

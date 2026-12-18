@@ -103,7 +103,7 @@ fn open(d: *Dialog) anyerror!void {
 }
 
 fn box(d: *const Dialog, arena: std.mem.Allocator) After {
-    const text = std.fmt.allocPrint(arena, "{s}\n\nThe report and minidump are in {s}\n\nOK lets the game handle it, which usually closes it. Cancel closes it now.", .{ d.summary, d.folder() }) catch return .handBack;
+    const text = std.fmt.allocPrint(arena, "{s}\n\nThe report and minidump are in {s}\n\nOK continues, letting the game handle it, which usually closes it. Cancel aborts, closing it now.", .{ d.summary, d.folder() }) catch return .handBack;
     const wide = std.unicode.wtf8ToWtf16LeAllocZ(arena, text) catch return .handBack;
     const picked = M.MessageBoxW(os.sys.none(native.Handle), wide, std.unicode.utf8ToUtf16LeStringLiteral("Wraith: the game crashed"), .{ .MB_OKCANCEL = true, .MB_ICONHAND = true, .MB_TOPMOST = true, .MB_SETFOREGROUND = true });
     return if (picked == .IDCANCEL) .end else .handBack;
@@ -144,8 +144,8 @@ pub fn draw(ctx: *anyopaque, s: *kit.Surface) void {
         c.ImGui_SetClipboardText(d.text);
         d.copied = true;
     }
-    if (w.button("pass", .{ .x = in.right() - 322, .y = foot, .w = 155, .h = button_h }, .edge, "LET THE GAME HANDLE IT")) d.close(.handBack);
-    if (w.button("end", .{ .x = in.right() - 155, .y = foot, .w = 155, .h = button_h }, .danger, "CLOSE THE GAME")) d.close(.end);
+    if (w.button("pass", .{ .x = in.right() - 322, .y = foot, .w = 155, .h = button_h }, .edge, "CONTINUE")) d.close(.handBack);
+    if (w.button("end", .{ .x = in.right() - 155, .y = foot, .w = 155, .h = button_h }, .danger, "ABORT")) d.close(.end);
 }
 
 fn close(d: *Dialog, answer: After) void {

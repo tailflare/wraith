@@ -75,6 +75,12 @@ wake: Fibers.Signal,
 /// Hears a plugin turned off or on, from `step`, to keep it for next time.
 on_set: ?Hook = null,
 
+/// Hears that what `Control.list` gives has changed, from `step`.
+on_listed: ?Told = null,
+
+/// How many there were when `on_listed` last heard. Under the lock.
+heard_count: usize = 0,
+
 control: Control = undefined,
 
 const scope = "wraith.plugins";
@@ -85,6 +91,11 @@ pub const State = W.PluginState;
 pub const Hook = struct {
     context: *anyopaque,
     call: *const fn (context: *anyopaque, id: []const u8, on: bool) void,
+};
+
+pub const Told = struct {
+    context: *anyopaque,
+    call: *const fn (context: *anyopaque) void,
 };
 
 pub const Entry = struct {
@@ -360,9 +371,11 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
             .goes => {
                 _ = p.list.orderedRemove(i);
                 p.print(.info, "{s} was taken out", .{e.id()});
+                p.host.player.targets.withdraw(e.definition.games);
                 p.drop(e);
             },
             .moves => |n| {
+                p.host.player.targets.withdraw(e.definition.games);
                 e.skry.deinit();
                 e.arena.deinit();
                 e.* = .{ .arena = n.arena, .folder = n.folder, .from = n.from, .definition = n.definition, .skry = n.skry, .source = n.source, .off = e.off, .saved_off = e.saved_off, .replaces = n.replaces, .disabled = n.disabled };
@@ -564,11 +577,16 @@ pub fn step(p: *Plugins) void {
             e.heard = now;
             is_news = true;
         }
+        if (p.list.items.len != p.heard_count) {
+            p.heard_count = p.list.items.len;
+            is_news = true;
+        }
         p.settled = !p.pending();
     }
     if (is_news) {
         p.files.ringAll();
         p.consoles.ringAll();
+        if (p.on_listed) |h| h.call(h.context);
     }
     p.consoles.sweep();
     while (p.changed()) |e| if (p.on_set) |h| h.call(h.context, e.id(), !e.saved_off);
@@ -1011,6 +1029,7 @@ pub fn infos(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.Plug
             .problem = .from(if (e.problem) |why| try a.dupe(u8, why) else try p.misfit(a, e)),
             .neededBy = .from(by.items),
             .replaces = .from(e.replaces),
+            .fits = e.definition.games.len == 0 or p.host.player.targets.mark(e.definition.games) != null,
         };
     }
     return out;
@@ -1261,6 +1280,18 @@ pub const Control = struct {
     fn daemon(c: *Control) ?*const Link.Daemon {
         const d = c.plugins.host.daemon orelse return null;
         return if (d.table == null) null else d;
+    }
+
+    /// What's being done to plugins, which never changes without the daemon.
+    pub fn work(c: *Control) wraith.Skry.Promise(W.PluginWork) {
+        const d = c.daemon() orelse return rt.failed(c.plugins.runtime, wraith.Skry.Promise(W.PluginWork), .gone) catch .none;
+        return d.pluginWork();
+    }
+
+    /// The daemon hears of this game's list changing too, so it tells of it with the rest.
+    pub fn changes(c: *Control, from: u64) wraith.Skry.Promise(W.PluginsChanged) {
+        const d = c.daemon() orelse return rt.failed(c.plugins.runtime, wraith.Skry.Promise(W.PluginsChanged), .gone) catch .none;
+        return d.pluginChanges(from);
     }
 
     fn noDaemon(c: *Control, comptime R: type) wraith.Skry.Promise(R) {

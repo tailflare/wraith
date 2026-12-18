@@ -140,6 +140,15 @@ trait Daemon {
 
     /// Like `Wraith.Shaders.compile` for `plugin`. `file` has to be a full path and `target` has to be set.
     async fn compileShader(source: Wraith.ShaderSource, plugin: string) Wraith.ShaderError!Wraith.ShaderCompiled;
+
+    /// As `Wraith.Plugins.changes`. `list` says any game's plugins have changed.
+    async fn pluginChanges(change: u64) Wraith.PluginsChanged;
+
+    /// As `Wraith.Plugins.work`.
+    async fn pluginWork() Wraith.PluginWork;
+
+    /// Its game's plugins have changed, as `Wraith.PluginControl.list` gives them.
+    async fn pluginsChanged() void;
 }
 
 /// Served by `wraith-helper_<arch>` on stdin and stdout. Exits with whoever started it.

@@ -35,7 +35,6 @@ cleaned: bool = false,
 
 /// Guards what's below.
 lock: os.sync.Mutex = .{},
-change: u64 = 1,
 
 /// Ours.
 newest: ?[]const u8 = null,
@@ -180,9 +179,8 @@ fn downloaded(ctx: ?*anyopaque, done: u64, total: u64) void {
         if (u.total == total and done != total and done -| u.done < total / 250) return;
         u.done = done;
         u.total = total;
-        u.change += 1;
     }
-    u.daemon.tellUpdates();
+    u.daemon.changes.mark(.updates);
 }
 
 fn unpacking(ctx: ?*anyopaque) void {
@@ -195,20 +193,12 @@ fn to(u: *Updates, step: C.UpdateStep) void {
         u.lock.lock();
         defer u.lock.unlock();
         u.step = step;
-        u.change += 1;
         if (step != .installing) {
             u.done = 0;
             u.total = 0;
         }
     }
-    u.daemon.tellUpdates();
-}
-
-/// `change` now.
-pub fn changeNow(u: *Updates) u64 {
-    u.lock.lock();
-    defer u.lock.unlock();
-    return u.change;
+    u.daemon.changes.mark(.updates);
 }
 
 /// Settles `resolver` with how it is now.
@@ -218,7 +208,6 @@ pub fn answer(u: *Updates, resolver: rt.Resolver) void {
         u.lock.lock();
         defer u.lock.unlock();
         break :now .{
-            .change = u.change,
             .version = .from(a.dupe(u8, u.version) catch return resolver.fail(.internal)),
             .canUpdate = u.daemon.options.install != null,
             .newest = .from(if (u.newest) |v| a.dupe(u8, v) catch return resolver.fail(.internal) else null),

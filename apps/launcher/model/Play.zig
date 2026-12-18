@@ -127,7 +127,6 @@ pub fn launch(p: *Play, d: C.Daemon, exe: []const u8, args: []const u8, console:
 fn heardIn(p: *Play, answer: ?C.Injected) void {
     if (p.starting) |s| p.m.a.free(s.id);
     p.starting = null;
-    p.m.askSessions();
     p.m.changed();
     if (answer != null and p.m.prefs.saved.trayWhilePlaying) p.m.front.hide(p.m.front.ctx);
 }

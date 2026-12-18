@@ -41,6 +41,9 @@ struct PluginInfo {
 
     /// The copy a dev build loads in place of.
     replaces: ?PluginSource,
+
+    /// It's for this game, as it's picked. One that isn't stays off till the game's picked as one it's for.
+    fits: bool = true,
 }
 
 /// `Failed`: Wraith's daemon can't be reached.
@@ -88,6 +91,39 @@ struct PluginChange {
 
     /// Null if it's new.
     was: ?string,
+}
+
+/// What's being done to plugins.
+enum PluginDoing { nothing, checking, installing, updating, uninstalling }
+
+/// What the daemon's doing to plugins, for anyone to show, whoever asked for it.
+struct PluginWork {
+    doing: PluginDoing,
+
+    /// The plugin's id, or empty for several.
+    id: string,
+
+    /// Its title, or empty if it's not known.
+    title: string,
+
+    /// Bytes downloaded, of `total`. Both 0 until it downloads.
+    done: u64,
+    total: u64,
+}
+
+/// Which have changed since the `change` given to `Plugins.changes`. All of them for 0.
+struct PluginsChanged {
+    /// Different each time any changes.
+    change: u64,
+
+    /// As `list`.
+    list: bool,
+
+    /// As `available`.
+    available: bool,
+
+    /// As `work`.
+    work: bool,
 }
 
 /// The explanation says more.
@@ -161,4 +197,10 @@ trait Plugins: PluginControl {
 
     /// Uninstalls `id` and every installed plugin that depends on it, if the catalog installed them and none is an essential.
     async fn uninstall(id: string) CatalogError![]PluginChange;
+
+    /// Answers once any has changed since `change`, saying which, or at once if that's 0.
+    async fn changes(change: u64) PluginsChanged;
+
+    /// What the daemon's doing to plugins.
+    async fn work() PluginWork;
 }

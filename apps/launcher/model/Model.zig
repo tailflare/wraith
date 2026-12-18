@@ -46,9 +46,16 @@ daemon_pid: ?u32 = null,
 
 /// It's ending as a newer version takes over, so this starts again as that.
 restarting: bool = false,
+
+/// The daemon's last `changes` answer, and whether one's asked for.
+seen: u64 = 0,
+watching: bool = false,
 games: Cached(W.Install, "Wraith.Install") = .{},
 sessions: Cached(Link.Session, "Wraith.Link.Session") = .{},
 asking_sessions: bool = false,
+
+/// They've changed since the ask in flight, so they're asked again.
+sessions_again: bool = false,
 
 /// The games running without Wraith, as last heard.
 attachable: Cached(C.Attachable, "Wraith.Commands.Attachable") = .{},
@@ -57,7 +64,7 @@ asking_attachable: bool = false,
 /// Anti-cheat running anywhere on the PC, as last heard.
 anticheat: Cached(W.Detected, "Wraith.Detected") = .{},
 asking_anticheat: bool = false,
-polled: u64 = 0,
+running_again: bool = false,
 
 /// How many covers are being asked for.
 fetching: u32 = 0,
@@ -169,17 +176,50 @@ pub fn deinit(m: *Model) void {
 
 pub fn joined(m: *Model, daemon: C.Daemon) void {
     m.daemon = daemon;
-    m.polled = 0;
+    m.seen = 0;
+    m.watching = false;
+    m.asking_sessions = false;
+    m.sessions_again = false;
+    m.asking_attachable = false;
+    m.asking_anticheat = false;
+    m.running_again = false;
     m.calls.askQuietly(daemon.stopping(), m, stopping);
-    m.askGames();
     m.plugins.joined();
-    m.game.asking_listed = false;
-    m.game.askListed();
-    m.machine.load();
+    m.game.joined();
     m.logs.joined();
-    m.updates.joined();
     m.account.joined();
+    // The first answer has everything
+    m.watch();
     m.changed();
+}
+
+fn watch(m: *Model) void {
+    const d = m.daemon orelse return;
+    if (m.watching) return;
+    m.watching = true;
+    m.calls.askQuietly(d.changes(m.seen), m, heardChanges);
+}
+
+fn heardChanges(m: *Model, answer: ?C.Changes) void {
+    m.watching = false;
+    // Not again till it's back
+    const c = answer orelse return;
+    m.seen = c.change;
+    if (c.sessions) {
+        m.askSessions();
+        m.game.askPlugins();
+    }
+    if (c.running) m.askRunning();
+    if (c.games) m.askGames();
+    if (c.plugins) {
+        m.plugins.ask();
+        m.game.askListed();
+    }
+    if (c.pluginWork) m.plugins.askWork();
+    if (c.updates) m.updates.ask();
+    if (c.account) m.account.ask();
+    if (c.machine) m.machine.load();
+    m.watch();
 }
 
 /// Call before the connection closes, as its pending calls end too.
@@ -200,8 +240,6 @@ pub fn step(m: *Model) bool {
     m.moveOn();
     m.hearPicked();
     if (m.daemon != null) {
-        // Games start and stop, which the daemon doesn't tell
-        if (os.time.nanos() -| m.polled >= 2 * std.time.ns_per_s) m.askSessions();
         m.game.step();
         m.logs.step();
         m.updates.step();
@@ -213,25 +251,49 @@ pub fn step(m: *Model) bool {
     return more;
 }
 
-/// Requests the running games, with and without Wraith, and anti-cheat running.
+/// Requests every game running, with and without Wraith, and anti-cheat running.
+pub fn refreshRunning(m: *Model) void {
+    m.askSessions();
+    m.askRunning();
+}
+
+/// Requests the games running without Wraith, and anti-cheat running.
+pub fn askRunning(m: *Model) void {
+    const d = m.daemon orelse return;
+    if (m.asking_anticheat or m.asking_attachable) {
+        m.running_again = true;
+        return;
+    }
+    m.asking_anticheat = true;
+    m.calls.askQuietly(d.anticheat(), m, hearAnticheat);
+    m.asking_attachable = true;
+    m.calls.askQuietly(d.attachable(), m, hearAttachable);
+}
+
+/// Once both have been heard.
+fn heardRunning(m: *Model) void {
+    if (!m.running_again or m.asking_anticheat or m.asking_attachable) return;
+    m.running_again = false;
+    m.askRunning();
+}
+
+/// Requests the games running Wraith.
 pub fn askSessions(m: *Model) void {
     const d = m.daemon orelse return;
-    if (!m.asking_anticheat) {
-        m.asking_anticheat = true;
-        m.calls.askQuietly(d.anticheat(), m, hearAnticheat);
+    if (m.asking_sessions) {
+        m.sessions_again = true;
+        return;
     }
-    if (!m.asking_attachable) {
-        m.asking_attachable = true;
-        m.calls.askQuietly(d.attachable(), m, hearAttachable);
-    }
-    if (m.asking_sessions) return;
     m.asking_sessions = true;
-    m.polled = os.time.nanos();
     m.calls.askQuietly(d.sessions(), m, hearSessions);
 }
 
 fn hearSessions(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.sessions(undefined)))) void {
     m.asking_sessions = false;
+    if (m.sessions_again) {
+        m.sessions_again = false;
+        return m.askSessions();
+    }
     const list = (answer orelse return).slice();
     const same = m.sessions.heard and list.len == m.sessions.items.len and for (list, m.sessions.items) |x, y| {
         if (x.pid != y.pid) break false;
@@ -245,6 +307,7 @@ fn hearSessions(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.sessions(undef
 
 fn hearAttachable(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.attachable(undefined)))) void {
     m.asking_attachable = false;
+    defer m.heardRunning();
     const list = (answer orelse return).slice();
     const same = m.attachable.heard and list.len == m.attachable.items.len and for (list, m.attachable.items) |x, y| {
         if (x.pid != y.pid or !std.mem.eql(u8, x.id.slice(), y.id.slice())) break false;
@@ -256,6 +319,7 @@ fn hearAttachable(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.attachable(u
 
 fn hearAnticheat(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.anticheat(undefined)))) void {
     m.asking_anticheat = false;
+    defer m.heardRunning();
     const list = (answer orelse return).slice();
     const same = m.anticheat.heard and list.len == m.anticheat.items.len and for (list, m.anticheat.items) |x, y| {
         if (!std.mem.eql(u8, x.file.slice(), y.file.slice())) break false;

@@ -26,7 +26,7 @@ pub fn show(p: Page, page: Ui.View) !void {
     const bar = ui.with(.{ .spacing = 6 }).flow();
     for ([_]Plugins.Show{ .yours, .installed, .updates, .all }, [_][]const u8{ "FOR YOUR GAMES", "INSTALLED", "UPDATES", "ALL" }) |show_, label| {
         var count: usize = 0;
-        for (l.all.items) |*one| count += @intFromBool(!one.builtin and !one.essential and switch (show_) {
+        for (l.all.items) |*one| count += @intFromBool(!one.builtin and switch (show_) {
             .yours => one.yours > 0 or one.installed.optional() != null,
             .installed => one.installed.optional() != null,
             .updates => Plugins.hasUpdate(one),
@@ -49,7 +49,7 @@ pub fn show(p: Page, page: Ui.View) !void {
 
     const rest = try l.picked(p.a, true);
     if (rest.len == 0) return;
-    const fold = ui.box().with(.{ .folded = true, .spacing = 12 }).section(.from("ESSENTIALS AND BUILT-INS"));
+    const fold = ui.box().with(.{ .folded = true, .spacing = 12 }).section(.from("BUILT-INS"));
     for (rest) |one| try card(p, fold, one);
 }
 

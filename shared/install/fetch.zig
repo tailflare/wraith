@@ -12,7 +12,7 @@ pub const Progress = struct {
     ctx: ?*anyopaque = null,
     func: *const fn (ctx: ?*anyopaque, done: u64, total: u64) void = ignore,
 
-    fn ignore(_: ?*anyopaque, _: u64, _: u64) void {}
+    pub fn ignore(_: ?*anyopaque, _: u64, _: u64) void {}
 };
 
 /// All of what's at `url`, in `a`.

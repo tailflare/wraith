@@ -282,18 +282,31 @@ pub const Found = struct {
 };
 
 /// The plugins in `dir`: itself, or each folder in it. Empty if it doesn't exist. Allocated in `a`.
-/// If `built`, a project that `wraith build` has built is its `dist`.
+/// If `built`, it's a dev folder: a project that `wraith build` has built is its `dist`, and they're found at any depth.
 pub fn scan(a: std.mem.Allocator, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
     if (try readIn(a, io, dir, built)) |f| return out.append(a, f);
+    try scanIn(a, io, dir, built, out);
+}
+
+fn scanIn(a: std.mem.Allocator, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
     var d = std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return;
     defer d.close(io);
     var it = d.iterate();
     while (it.next(io) catch null) |e| {
         // Unfinished ones start with a dot
         if (e.kind != .directory or e.name[0] == '.') continue;
+        if (built and isBuildFolder(e.name)) continue;
         const sub = try std.fs.path.join(a, &.{ dir, e.name });
-        if (try readIn(a, io, sub, built)) |f| try out.append(a, f);
+        if (try readIn(a, io, sub, built)) |f| {
+            try out.append(a, f);
+        } else if (built) try scanIn(a, io, sub, built, out);
     }
+}
+
+/// What tools make, which has no plugins of its own.
+fn isBuildFolder(name: []const u8) bool {
+    for ([_][]const u8{ "node_modules", "zig-out", "zig-pkg", "target", "obj", "bin" }) |x| if (std.ascii.eqlIgnoreCase(name, x)) return true;
+    return false;
 }
 
 /// The plugin in `dir`, or in its `dist` if `built` and it has one.
@@ -475,6 +488,16 @@ test "plugins found in a folder, or the folder itself" {
         found.clearRetainingCapacity();
         try scan(a, io, try std.fs.path.join(a, &.{ top, "one" }), built, &found);
         try testing.expectEqualStrings(if (built) "dist" else "one", std.fs.path.basename(found.items[0].folder));
+    }
+
+    // A dev folder's are found at any depth, but in what tools make
+    for ([_][]const u8{ "games/three", "zig-out/four" }) |dir| for ([_][]const u8{ "skry.json", file_name }) |name| {
+        try tmp.dir.copyFile(try std.fs.path.join(a, &.{ "one", name }), tmp.dir, try std.fs.path.join(a, &.{ dir, name }), io, .{ .make_path = true });
+    };
+    for ([_]bool{ false, true }) |built| {
+        found.clearRetainingCapacity();
+        try scan(a, io, top, built, &found);
+        try testing.expectEqual(@as(usize, if (built) 3 else 2), found.items.len);
     }
 
     // Nothing in a folder that doesn't exist

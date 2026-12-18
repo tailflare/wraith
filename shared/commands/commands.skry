@@ -108,14 +108,45 @@ struct Startup {
     on: bool,
 }
 
+/// The launcher's settings for all of Wraith on this PC.
+struct Machine {
+    theme: Wraith.Theme,
+    cli: Cli,
+    startup: Startup,
+    dev: []DevFolder,
+
+    /// Whether dev plugins reload as they're rebuilt.
+    devReloads: bool,
+}
+
+/// Which parts have changed since the `change` given to `changes`. All of them for 0.
+struct Changes {
+    /// Different each time any part changes.
+    change: u64,
+
+    /// As `sessions`, and each game's plugins.
+    sessions: bool,
+
+    /// As `attachable` and `anticheat`.
+    running: bool,
+
+    /// As `games`.
+    games: bool,
+
+    /// Installed plugins, as `available`.
+    plugins: bool,
+
+    pluginWork: bool,
+    updates: bool,
+    account: bool,
+    machine: bool,
+}
+
 /// What an update's doing.
 enum UpdateStep { idle, checking, downloading, installing, restarting }
 
 /// Wraith's version, and updating it.
 struct Updates {
-    /// Different each time any of it changes.
-    change: u64,
-
     version: string,
 
     /// Not a dev build, which nothing updates.
@@ -142,14 +173,16 @@ trait Daemon {
     /// Answers as the daemon stops, so a launcher quits with it, or starts again as the new version.
     async fn stopping() Ending;
 
-    /// Answers once it's changed from `change`, or at once if that's 0.
-    async fn updates(change: u64) Updates;
+    /// Answers once anything's changed since `change`, saying what, or at once if that's 0.
+    async fn changes(change: u64) Changes;
+
+    async fn updates() Updates;
 
     /// Looks for a newer version, which it also does daily.
     async fn checkUpdates() BootError!void;
 
     /// Installs the newest version and answers, then restarts.
-    async fn update() BootError!void;
+    async fn updateWraith() BootError!void;
 
     /// Every game running Wraith.
     async fn sessions() []Link.Session;
@@ -179,19 +212,16 @@ trait Daemon {
     async fn unload(pid: u32) BootError!void;
 
     /// Detaches and attaches the newest build.
-    async fn reload(pid: u32) BootError!void;
+    async fn reloadWraith(pid: u32) BootError!void;
 
     /// A running game's plugins.
     async fn plugins(pid: u32) BootError![]Wraith.PluginInfo;
 
-    /// A plugin off or on in a running game, at once and for next time.
-    async fn setPlugin(pid: u32, id: string, on: bool) BootError!void;
+    /// Turns plugin `id` on or off in game `game`, saved for next time and at once where it's running.
+    async fn setPlugin(game: string, id: string, on: bool) BootError!void;
 
     /// Starts plugin `id`, or every plugin, in a running game again from its newest files, with what needs it.
     async fn reloadPlugins(pid: u32, id: ?string) BootError!void;
-
-    /// Turns plugin `id` on or off in game `game` from its next start.
-    async fn setGamePlugin(game: string, id: string, on: bool) BootError!void;
 
     /// Of the log in a running game, or the daemon's own with no `pid`, as `Wraith.Log.since`.
     async fn readLog(pid: ?u32, from: u64) BootError!Wraith.LogPage;
@@ -232,29 +262,22 @@ trait Daemon {
     /// From Steam's library cache. Null if there isn't one.
     async fn picture(id: string, shape: Shape) BootError!?Picture;
 
-    async fn cli() Cli;
+    async fn machine() Machine;
 
     /// Its folder put on the player's PATH, or taken off. New terminals see the change.
     async fn setCli(on: bool) BootError!Cli;
 
-    async fn startup() Startup;
-
     /// The launcher put in the player's Run key, or taken out.
     async fn setStartup(on: bool) BootError!Startup;
-
-    /// The player's, for all of Wraith.
-    async fn theme() Wraith.Theme;
 
     /// Every game running Wraith is told.
     async fn setTheme(theme: Wraith.Theme) BootError!void;
 
     /// Dev folders. Each call gives the list after its change.
-    async fn devList() []DevFolder;
     async fn devAdd(folder: string) BootError![]DevFolder;
     async fn devRemove(folder: string) BootError![]DevFolder;
 
     /// Whether dev plugins reload as they're rebuilt.
-    async fn devReloads() bool;
     async fn setDevReloads(on: bool) BootError!void;
 
     /// Whether dev plugin `id` reloads as it's rebuilt.
@@ -275,8 +298,7 @@ trait Daemon {
     /// Updates plugin `id` from the catalog, or every plugin it installed.
     async fn updatePlugins(id: ?string) BootError![]Wraith.PluginChange;
 
-    /// Answers once it's changed from `change`, or at once if that's 0.
-    async fn account(change: u64) Account;
+    async fn account() Account;
 
     /// Opens the site in the browser to sign in. It comes back with a `wraith://connect` link, for `connect`.
     async fn signIn() BootError!void;
@@ -286,13 +308,13 @@ trait Daemon {
 
     /// Forgets this PC's sign in, here and on the site.
     async fn signOut() BootError!void;
+
+    /// What's being done to plugins. Playing a game checks its plugins first.
+    async fn pluginWork() Wraith.PluginWork;
 }
 
 /// Who's signed in on this PC.
 struct Account {
-    /// Different each time any of it changes.
-    change: u64,
-
     /// Their name on the site. Null for a guest.
     name: ?string,
 

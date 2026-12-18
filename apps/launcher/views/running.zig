@@ -21,7 +21,7 @@ pub fn show(p: Page, page: Ui.View) !void {
     if (without.len > 0) head.tag(try p.print("NOT ATTACHED {d}", .{without.len}));
     head.gap();
     head.toggle(.from("Open a console with the log"), m.prefs.saved.runningConsole, .init(m, setConsole));
-    head.button(.from("REFRESH"), .init(m, Model.askSessions));
+    head.button(.from("REFRESH"), .init(m, Model.refreshRunning));
 
     try joined(p, p.box(ui, "ATTACHED"));
     if (without.len > 0) try others(p, p.box(ui, "NOT ATTACHED"), without);

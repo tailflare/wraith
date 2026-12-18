@@ -200,6 +200,15 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
         pub fn uninstall(_: *@This(), _: skry.String) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
             return .none;
         }
+        pub fn pluginWork(_: *@This()) Skry.Promise(W.PluginWork) {
+            return .none;
+        }
+        pub fn pluginChanges(_: *@This(), _: u64) Skry.Promise(W.PluginsChanged) {
+            return .none;
+        }
+        pub fn pluginsChanged(_: *@This()) Skry.Done {
+            return .none;
+        }
 
         pub fn join(_: *@This(), _: L.Session) Skry.Promise(L.Joined) {
             return .none;

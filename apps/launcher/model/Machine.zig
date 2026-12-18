@@ -26,17 +26,19 @@ pub fn deinit(x: *Machine) void {
     x.folders.clear();
 }
 
+/// As the daemon has them now. Asked again each time they change.
 pub fn load(x: *Machine) void {
     const d = x.m.daemon orelse return;
-    _ = x.m.calls.ask(d.theme(), x, heardTheme);
-    _ = x.m.calls.ask(d.startup(), x, heardStartup);
-    _ = x.m.calls.ask(d.cli(), x, heardCli);
-    _ = x.m.calls.ask(d.devList(), x, heardFolders);
-    _ = x.m.calls.ask(d.devReloads(), x, heardReloads);
+    x.m.calls.askQuietly(d.machine(), x, heard);
 }
 
-fn heardReloads(x: *Machine, answer: ?bool) void {
-    x.reloads = answer orelse return;
+fn heard(x: *Machine, answer: ?C.Machine) void {
+    const now = answer orelse return;
+    x.showTheme(now.theme);
+    x.startup.set(x.m.a, x.m.unit, &.{now.startup});
+    x.cli.set(x.m.a, x.m.unit, &.{now.cli});
+    x.folders.set(x.m.a, x.m.unit, now.dev.slice());
+    x.reloads = now.devReloads;
     x.m.changed();
 }
 
@@ -47,7 +49,7 @@ pub fn setReloads(x: *Machine, on: bool) void {
 }
 
 fn savedReloads(x: *Machine, answer: ?void) void {
-    if (answer == null) _ = x.m.calls.ask((x.m.daemon orelse return).devReloads(), x, heardReloads);
+    if (answer == null) x.load();
 }
 
 pub fn setPluginReloads(x: *Machine, id: []const u8, on: bool) void {
@@ -59,10 +61,6 @@ pub fn setPluginReloads(x: *Machine, id: []const u8, on: bool) void {
 pub fn useInstalled(x: *Machine, id: []const u8, on: bool) void {
     const d = x.m.daemon orelse return;
     _ = x.m.calls.ask(d.useInstalled(.from(id), on), x, heardFolders);
-}
-
-fn heardTheme(x: *Machine, answer: ?W.Theme) void {
-    x.showTheme(answer orelse return);
 }
 
 fn showTheme(x: *Machine, theme: W.Theme) void {
@@ -90,7 +88,7 @@ fn heardCli(x: *Machine, answer: ?C.Cli) void {
     x.m.changed();
 }
 
-fn heardFolders(x: *Machine, answer: ?Calls.Answer(@TypeOf(C.Daemon.devList(undefined)))) void {
+fn heardFolders(x: *Machine, answer: ?Calls.Answer(@TypeOf(C.Daemon.devAdd(undefined, undefined)))) void {
     x.folders.set(x.m.a, x.m.unit, (answer orelse return).slice());
     x.m.changed();
 }

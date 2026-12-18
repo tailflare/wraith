@@ -12,7 +12,6 @@ m: *Model,
 
 /// The daemon's last answer, one at most.
 now: Cached(C.Updates, "Wraith.Commands.Updates") = .{},
-watching: bool = false,
 
 /// This launcher asked for an update that isn't over.
 asked: bool = false,
@@ -33,11 +32,6 @@ pub fn deinit(u: *Updates) void {
     u.now.clear();
 }
 
-pub fn joined(u: *Updates) void {
-    u.watching = false;
-    u.watch();
-}
-
 /// The daemon's last answer.
 pub fn info(u: *const Updates) ?*const C.Updates {
     return if (u.now.items.len == 1) &u.now.items[0] else null;
@@ -55,20 +49,16 @@ pub fn offered(u: *const Updates) ?[]const u8 {
     return if (x.step == .idle and x.canUpdate) x.newest.optional() else null;
 }
 
-fn watch(u: *Updates) void {
+/// Asks for them, as they've changed.
+pub fn ask(u: *Updates) void {
     const d = u.m.daemon orelse return;
-    if (u.watching) return;
-    u.watching = true;
-    u.m.calls.askQuietly(d.updates(if (u.info()) |x| x.change else 0), u, heard);
+    u.m.calls.askQuietly(d.updates(), u, heard);
 }
 
 fn heard(u: *Updates, answer: ?C.Updates) void {
-    u.watching = false;
-    // Not again till it's back
     const x = answer orelse return;
     u.now.set(u.m.a, u.m.unit, &.{x});
     u.m.changed();
-    u.watch();
 }
 
 /// From any thread.
@@ -109,7 +99,7 @@ pub fn update(u: *Updates) void {
     const d = u.m.daemon orelse return;
     if (u.asked) return;
     u.asked = true;
-    _ = u.m.calls.ask(d.update(), u, updated);
+    _ = u.m.calls.ask(d.updateWraith(), u, updated);
     u.m.changed();
 }
 

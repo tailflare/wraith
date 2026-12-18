@@ -491,13 +491,17 @@ test "a plugin for other games is off, and starts as this is picked as one" {
     {
         defer skry_rt.letGo();
         const infos = (try rt.await(io, control.list())).slice();
-        try testing.expect(!infos[0].off);
+        try testing.expect(!infos[0].off and !infos[0].fits);
         try testing.expectEqualStrings("it's for other games: Kai, Kuro", infos[0].problem.slice());
     }
 
     try h.player.targets.pick("Trails", "Kuro");
     plugins.idle();
     try testing.expectEqual(.running, e.state);
+    {
+        defer skry_rt.letGo();
+        try testing.expect((try rt.await(io, control.list())).slice()[0].fits);
+    }
     try testing.expectEqual(1, h.times("started"));
 
     // It starts again for another, and stops once it's none

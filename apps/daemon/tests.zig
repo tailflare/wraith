@@ -249,27 +249,23 @@ test "an update's installed, told to who watches, and the daemon ends for the ne
     defer launcher.close();
     const daemon = try launcher.client(C.Daemon, "Wraith.Commands.Daemon");
     try launcher.line.start();
-    // Once it's looked by itself, as it does at first: checking, then idle again
-    var first = try rt.await(launcher.io(), daemon.updates(0));
-    while (first.change < 3) first = try rt.await(launcher.io(), daemon.updates(first.change));
+    // Nothing newer, told of as it's looked
+    const seen = (try rt.await(launcher.io(), daemon.changes(0))).change;
+    try (try rt.await(launcher.io(), daemon.checkUpdates())).check();
+    try testing.expect((try rt.await(launcher.io(), daemon.changes(seen))).updates);
+    const first = try rt.await(launcher.io(), daemon.updates());
     try testing.expectEqualStrings("1.0.0", first.version.slice());
     try testing.expect(first.canUpdate and first.newest.optional() == null);
-
-    // Nothing newer
-    const watched = daemon.updates(first.change);
-    try testing.expect(!watched.settled());
-    try (try rt.await(launcher.io(), daemon.checkUpdates())).check();
-    try testing.expect((try rt.await(launcher.io(), watched)).change > first.change);
-    try testing.expectError(error.Failed, (try rt.await(launcher.io(), daemon.update())).check());
+    try testing.expectError(error.Failed, (try rt.await(launcher.io(), daemon.updateWraith())).check());
     try testing.expectEqualStrings("Wraith 1.0.0 is the newest", rt.explanation(launcher.runtime, error.Failed));
 
     try site.publish("1.1.0");
     try (try rt.await(launcher.io(), daemon.checkUpdates())).check();
-    const offered = try rt.await(launcher.io(), daemon.updates(0));
+    const offered = try rt.await(launcher.io(), daemon.updates());
     try testing.expectEqualStrings("1.1.0", offered.newest.slice());
     try testing.expectEqual(.idle, offered.step);
     const ending = daemon.stopping();
-    try (try rt.await(launcher.io(), daemon.update())).check();
+    try (try rt.await(launcher.io(), daemon.updateWraith())).check();
     try testing.expectEqual(.updating, try rt.await(launcher.io(), ending));
     try testing.expectEqualStrings("1.1.0", (try install.version(a, io)).?);
     r.thread.?.join();
@@ -319,7 +315,7 @@ test "dev folders" {
     const added = try (try rt.await(c.io(), daemon.devAdd(.from(folder)))).get();
     try testing.expectEqual(1, added.len);
     try testing.expectEqualStrings("example.mine", added.slice()[0].plugins.slice()[0].id.slice());
-    try testing.expectEqual(1, (try rt.await(c.io(), daemon.devList())).len);
+    try testing.expectEqual(1, (try rt.await(c.io(), daemon.machine())).dev.len);
     try testing.expectEqual(0, (try (try rt.await(c.io(), daemon.devRemove(.from(folder)))).get()).len);
 }
 
@@ -519,9 +515,11 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try testing.expectEqualStrings("example.one", listed.slice()[0].id.slice());
     try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.plugins(99))).get());
 
-    try testing.expectEqual(.neon, try rt.await(cli.io(), daemon.theme()));
+    try testing.expectEqual(.neon, (try rt.await(cli.io(), daemon.machine())).theme);
+    const seen = (try rt.await(cli.io(), daemon.changes(0))).change;
     try (try rt.await(cli.io(), daemon.setTheme(.ember))).check();
-    try testing.expectEqual(.ember, try rt.await(cli.io(), daemon.theme()));
+    try testing.expect((try rt.await(cli.io(), daemon.changes(seen))).machine);
+    try testing.expectEqual(.ember, (try rt.await(cli.io(), daemon.machine())).theme);
     for (0..500) |_| {
         if (fake_runtime.theme.load(.acquire) == .ember) break;
         os.thread.sleepMs(10);
@@ -550,7 +548,7 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try r.daemon.settings.addDev(twin);
     r.daemon.reload();
     try waitFor(&fake_runtime.plugins, 2);
-    const twins = try rt.await(cli.io(), daemon.devList());
+    const twins = (try rt.await(cli.io(), daemon.machine())).dev;
     try testing.expect(twins.slice()[0].plugins.slice()[0].problem.optional() != null);
     try r.daemon.settings.removeDev(twin);
 
@@ -582,9 +580,12 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.resetTimings(99))).check());
     try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.dump(99, .from("C:\\example.dmp")))).check());
 
-    try (try rt.await(cli.io(), daemon.setPlugin(1234, .from("example.one"), false))).check();
+    try (try rt.await(cli.io(), daemon.setPlugin(.from("example-game"), .from("example.one"), false))).check();
     try testing.expectEqualStrings("example.one", fake.set_id[0..fake.set_len.load(.acquire)]);
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.setPlugin(1234, .from("example.two"), false))).check());
+    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.setPlugin(.from("example-game"), .from("example.two"), false))).check());
+    // Not running, so only saved
+    try (try rt.await(cli.io(), daemon.setPlugin(.from("example-other"), .from("example.one"), false))).check();
+    try testing.expectEqual(1, (try r.daemon.settings.offIn(arena.allocator(), "example-other")).len);
 }
 
 test "a dev plugin reloads as it's rebuilt, unless it's set not to" {
@@ -694,7 +695,7 @@ test "into a game and out again, at each bitness built" {
         try (try rt.await(cli.io(), daemon.unload(game.pid))).check();
         try waitSessions(&cli, daemon, 0);
         try testing.expectError(error.NotOurs, (try rt.await(cli.io(), daemon.unload(game.pid))).check());
-        try testing.expectError(error.NotOurs, (try rt.await(cli.io(), daemon.reload(game.pid))).check());
+        try testing.expectError(error.NotOurs, (try rt.await(cli.io(), daemon.reloadWraith(game.pid))).check());
     }
     try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.inject(.from("no-such-game.example"), false))).get());
 
@@ -844,7 +845,7 @@ test "a reload goes on from where it was: a game told it's fullscreen still is" 
         try waitSession(&cli, daemon, in.pid);
         try testing.expect(titled("fullscreen", in.pid));
         for (0..2) |_| {
-            try (try rt.await(cli.io(), daemon.reload(in.pid))).check();
+            try (try rt.await(cli.io(), daemon.reloadWraith(in.pid))).check();
             // A few frames on, so it isn't from before
             os.thread.sleepMs(200);
             try testing.expect(titled("fullscreen", in.pid));
@@ -852,7 +853,7 @@ test "a reload goes on from where it was: a game told it's fullscreen still is" 
         // Nothing says otherwise, so it's the real one
         try (try rt.await(cli.io(), daemon.unload(in.pid))).check();
         try testing.expect(titled("windowed", in.pid));
-        try testing.expectError(error.NotOurs, (try rt.await(cli.io(), daemon.reload(in.pid))).check());
+        try testing.expectError(error.NotOurs, (try rt.await(cli.io(), daemon.reloadWraith(in.pid))).check());
     }
 }
 
@@ -1074,10 +1075,9 @@ test "installed games played, unless they've anti-cheat" {
     // Only Steam games have pictures so far
     try testing.expectEqual(null, (try (try rt.await(cli.io(), daemon.picture(.from(id), .tall))).get()).get());
     try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.picture(.from("example-none"), .wide))).get());
-    const on_path = try rt.await(cli.io(), daemon.cli());
-    try testing.expect(std.fs.path.isAbsolute(on_path.dir.slice()));
-    const startup = try rt.await(cli.io(), daemon.startup());
-    try testing.expectStringEndsWith(startup.command.slice(), "wraith-launcher.exe\" --tray");
+    const machine = try rt.await(cli.io(), daemon.machine());
+    try testing.expect(std.fs.path.isAbsolute(machine.cli.dir.slice()));
+    try testing.expectStringEndsWith(machine.startup.command.slice(), "wraith-launcher.exe\" --tray");
 
     const in = try (try rt.await(cli.io(), daemon.play(.from(id), .empty, false, false))).get();
     defer _ = os.process.kill(in.pid);

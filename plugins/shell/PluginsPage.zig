@@ -14,7 +14,7 @@ const PluginsPage = @This();
 
 pub const options: W.PanelOptions = .{ .key = .from("plugins"), .title = .from("Plugins"), .icon = .from("puzzle"), .size = .{ .width = 760, .height = 540 }, .least = .{ .width = 480, .height = 260 }, .order = 15 };
 
-/// How often the list is asked for while it's open, in seconds.
+/// How long till it watches again after the daemon couldn't be reached, in seconds.
 const every = 2;
 
 a: std.mem.Allocator,
@@ -40,10 +40,22 @@ asking_listed: Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginListi
 changing: Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) = .none,
 setting: Skry.Promise(W.PluginError) = .none,
 reloading: Skry.Promise(W.PluginError) = .none,
+asking_work: Skry.Promise(W.PluginWork) = .none,
+watching: Skry.Promise(W.PluginsChanged) = .none,
+
+/// The last `changes` answer, and when to watch again if it failed.
+seen: u64 = 0,
+retry_at: f64 = 0,
+
+/// What's changed since it was last asked for, asked for once nothing for it is.
+wanted: struct { running: bool = true, listed: bool = true, work: bool = true } = .{},
+
+/// What the daemon's doing to plugins, whoever asked. Its text is `work_text`'s.
+work: W.PluginWork = .{ .doing = .nothing, .id = .empty, .title = .empty, .done = 0, .total = 0 },
+work_text: std.ArrayList(u8) = .empty,
 
 /// The plugin `changing` is about, or empty for every update.
 busy: std.ArrayList(u8) = .empty,
-asked: f64 = -every,
 
 fn Copy(comptime T: type) type {
     return struct {
@@ -71,7 +83,8 @@ pub fn init(a: std.mem.Allocator, api: W.Api) PluginsPage {
 }
 
 pub fn deinit(p: *PluginsPage) void {
-    inline for (.{ &p.asking_running, &p.asking_listed, &p.changing, &p.setting, &p.reloading }) |x| if (x.table != null) x.drop();
+    inline for (.{ &p.asking_running, &p.asking_listed, &p.changing, &p.setting, &p.reloading, &p.asking_work, &p.watching }) |x| if (x.table != null) x.drop();
+    p.work_text.deinit(p.a);
     p.running.clear();
     p.listed.clear();
     p.picked.deinit(p.a);
@@ -82,14 +95,27 @@ pub fn deinit(p: *PluginsPage) void {
 
 /// Each frame. Whether it should be built again, for an answer or to ask again.
 pub fn isStale(p: *const PluginsPage) bool {
-    inline for (.{ p.asking_running, p.asking_listed, p.changing, p.setting, p.reloading }) |x| if (x.table != null and x.settled()) return true;
-    return p.api.time().real() - p.asked >= every;
+    inline for (.{ p.asking_running, p.asking_listed, p.changing, p.setting, p.reloading, p.asking_work, p.watching }) |x| if (x.table != null and x.settled()) return true;
+    if ((p.wanted.running and p.asking_running.table == null) or (p.wanted.listed and p.asking_listed.table == null) or (p.wanted.work and p.asking_work.table == null)) return true;
+    return p.watching.table == null and p.api.time().real() >= p.retry_at;
 }
 
+/// Asks for what's wanted that isn't being asked for.
 fn ask(p: *PluginsPage) void {
-    p.asked = p.api.time().real();
-    if (p.asking_running.table == null) p.asking_running = p.api.plugins().list();
-    if (p.asking_listed.table == null) p.asking_listed = p.api.plugins().available();
+    const plugins = p.api.plugins();
+    if (p.wanted.running and p.asking_running.table == null) {
+        p.wanted.running = false;
+        p.asking_running = plugins.list();
+    }
+    if (p.wanted.listed and p.asking_listed.table == null) {
+        p.wanted.listed = false;
+        p.asking_listed = plugins.available();
+    }
+    if (p.wanted.work and p.asking_work.table == null) {
+        p.wanted.work = false;
+        p.asking_work = plugins.work();
+    }
+    if (p.watching.table == null and p.api.time().real() >= p.retry_at) p.watching = plugins.changes(p.seen);
 }
 
 /// Takes any answers, then asks again if it's time.
@@ -126,7 +152,7 @@ fn hear(p: *PluginsPage) void {
         defer x.drop();
         var out: W.PluginError = undefined;
         if (x.take(&out).check()) |_| out.check() catch |err| p.failed(err) else |err| p.failed(err);
-        p.asked = -every;
+        p.wanted.running = true;
     }
     if (p.reloading.table != null and p.reloading.settled()) {
         const x = p.reloading;
@@ -134,14 +160,69 @@ fn hear(p: *PluginsPage) void {
         defer x.drop();
         var out: W.PluginError = undefined;
         if (x.take(&out).check()) |_| out.check() catch |err| p.failed(err) else |err| p.failed(err);
-        p.asked = -every;
+        p.wanted.running = true;
     }
-    if (p.api.time().real() - p.asked >= every) p.ask();
+    if (p.asking_work.table != null and p.asking_work.settled()) {
+        const x = p.asking_work;
+        p.asking_work = .none;
+        defer x.drop();
+        var out: W.PluginWork = undefined;
+        if (x.take(&out).check()) |_| p.heardWork(out) else |_| {}
+    }
+    if (p.watching.table != null and p.watching.settled()) {
+        const x = p.watching;
+        p.watching = .none;
+        defer x.drop();
+        var out: W.PluginsChanged = undefined;
+        if (x.take(&out).check()) |_| {
+            p.seen = out.change;
+            p.wanted.running = p.wanted.running or out.list;
+            p.wanted.listed = p.wanted.listed or out.available;
+            p.wanted.work = p.wanted.work or out.work;
+        } else |_| {
+            // Without the daemon, its own list's still asked for now and then
+            p.retry_at = p.api.time().real() + every;
+            p.wanted.running = true;
+        }
+    }
+    p.ask();
+}
+
+/// Copies `w`'s text.
+fn heardWork(p: *PluginsPage, w: W.PluginWork) void {
+    p.work_text.clearRetainingCapacity();
+    p.work_text.appendSlice(p.a, w.id.slice()) catch return;
+    p.work_text.appendSlice(p.a, w.title.slice()) catch return;
+    p.work = w;
+    p.work.id = .from(p.work_text.items[0..w.id.len]);
+    p.work.title = .from(p.work_text.items[w.id.len..]);
+}
+
+/// What the daemon's doing, over the window, if it's installing, updating or uninstalling.
+fn showWork(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
+    const w = &p.work;
+    const verb = switch (w.doing) {
+        .nothing, .checking => return,
+        .installing => "Installing",
+        .updating => "Updating",
+        .uninstalling => "Uninstalling",
+        _ => "Changing",
+    };
+    const name = if (w.title.len > 0) w.title.slice() else if (w.id.len > 0) p.titleOf(w.id.slice()) else "plugins";
+    const box = ui.with(.{ .spacing = 6 }).box();
+    if (w.total > 0) {
+        box.text(.from(try std.fmt.allocPrint(a, "{s} {s}, {d}% of {d:.1} MB", .{ verb, name, w.done * 100 / w.total, @as(f64, @floatFromInt(w.total)) / 1e6 })));
+        box.bar(.from(@as(f32, @floatFromInt(w.done)) / @as(f32, @floatFromInt(w.total))));
+    } else {
+        box.text(.from(try std.fmt.allocPrint(a, "{s} {s}", .{ verb, name })));
+        box.bar(.none);
+    }
 }
 
 fn done(p: *PluginsPage) void {
     p.busy.clearRetainingCapacity();
-    p.asked = -every;
+    p.wanted.running = true;
+    p.wanted.listed = true;
 }
 
 fn told(p: *PluginsPage, changes: []const W.PluginChange) void {
@@ -204,6 +285,7 @@ pub fn build(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
     for (p.listed.items) |*l| more += @intFromBool(isMore(l));
     const labels = [_]skry.String{ .from("In this game"), if (more > 0) .from(try std.fmt.allocPrint(a, "Get more · {d}", .{more})) else .from("Get more") };
     ui.tabs(.from(&labels), p.tab, .init(p, setTab));
+    try p.showWork(a, ui);
     if (p.tab == 0) try p.here(a, ui) else try p.getMore(a, ui);
 }
 
@@ -221,16 +303,35 @@ fn here(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
     if (updates > 0) top.with(.{ .tone = .main, .enabled = !p.isWorking() }).button(.from(try std.fmt.allocPrint(a, "UPDATE ALL · {d}", .{updates})), try handlers.press(a, update, .{ p, "" }));
     const sides = ui.sides(0.5);
     const list = sides.scroll(0).with(.{ .spacing = 8 }).column();
-    for (p.running.items) |*one| if (!p.isSet(one) or one.off) try p.row(a, list, one);
-    var fixed: usize = 0;
-    for (p.running.items) |*one| fixed += @intFromBool(p.isSet(one) and !one.off);
-    if (fixed > 0) {
-        const fold = list.with(.{ .folded = true, .spacing = 8 }).section(.from("ESSENTIALS AND BUILT-INS"));
-        for (p.running.items) |*one| if (p.isSet(one) and !one.off) try p.row(a, fold, one);
+    // Built-ins that are off show with the rest, so they're found again. Essentials first, those others need last
+    var shown: std.ArrayList(*const W.PluginInfo) = .empty;
+    for (p.running.items) |*one| if (one.fits and (one.source != .builtin or one.off)) try shown.append(a, one);
+    std.mem.sort(*const W.PluginInfo, shown.items, p, struct {
+        fn less(q: *const PluginsPage, x: *const W.PluginInfo, y: *const W.PluginInfo) bool {
+            return q.rank(x) < q.rank(y);
+        }
+    }.less);
+    for (shown.items) |one| try p.row(a, list, one);
+    var others: usize = 0;
+    for (p.running.items) |*one| others += @intFromBool(!one.fits);
+    if (others > 0) {
+        const fold = list.with(.{ .folded = true, .spacing = 8 }).section(.from("FOR OTHER GAMES"));
+        for (p.running.items) |*one| if (!one.fits) try p.row(a, fold, one);
+    }
+    var builtins: usize = 0;
+    for (p.running.items) |*one| builtins += @intFromBool(one.source == .builtin and !one.off);
+    if (builtins > 0) {
+        const fold = list.with(.{ .folded = true, .spacing = 8 }).section(.from("BUILT-INS"));
+        for (p.running.items) |*one| if (one.source == .builtin and !one.off) try p.row(a, fold, one);
     }
     const right = sides.scroll(0).with(.{ .spacing = 12 }).column();
     const one = p.infoOf(p.picked.items) orelse return right.with(.{ .tone = .quiet }).text(.from("Pick a plugin."));
     try p.detail(a, right, one);
+}
+
+fn rank(p: *const PluginsPage, one: *const W.PluginInfo) u2 {
+    const essential = if (p.listingOf(one.id.slice())) |l| l.essential else false;
+    return if (essential) 0 else if (one.neededBy.len > 0) 2 else 1;
 }
 
 /// Built-ins and essentials, which are only turned off after a warning.

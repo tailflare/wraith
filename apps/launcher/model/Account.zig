@@ -14,7 +14,6 @@ m: *Model,
 
 /// The daemon's last answer, one at most.
 now: Cached(C.Account, "Wraith.Commands.Account") = .{},
-watching: bool = false,
 
 /// Guards `picture`, which the window's thread draws.
 lock: os.sync.Mutex = .{},
@@ -40,8 +39,6 @@ pub fn deinit(acc: *Account) void {
 }
 
 pub fn joined(acc: *Account) void {
-    acc.watching = false;
-    acc.watch();
     acc.giveCode();
 }
 
@@ -50,21 +47,17 @@ pub fn info(acc: *const Account) ?*const C.Account {
     return if (acc.now.items.len == 1) &acc.now.items[0] else null;
 }
 
-fn watch(acc: *Account) void {
+/// Asks for it, as it's changed.
+pub fn ask(acc: *Account) void {
     const d = acc.m.daemon orelse return;
-    if (acc.watching) return;
-    acc.watching = true;
-    acc.m.calls.askQuietly(d.account(if (acc.info()) |x| x.change else 0), acc, heard);
+    acc.m.calls.askQuietly(d.account(), acc, heard);
 }
 
 fn heard(acc: *Account, answer: ?C.Account) void {
-    acc.watching = false;
-    // Not again till it's back
     const x = answer orelse return;
     acc.now.set(acc.m.a, acc.m.unit, &.{x});
     acc.see(if (x.picture.get()) |p| p.data.slice() else "");
     acc.m.changed();
-    acc.watch();
 }
 
 /// Makes `picture` from `data`, unless it's what it was made from. Empty for none.

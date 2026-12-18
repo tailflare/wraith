@@ -159,6 +159,7 @@ pub fn start(init: *const L.Init) !*Runtime {
         _ = c.destroy();
     };
     r.plugins.on_set = .{ .context = r, .call = saveOff };
+    r.plugins.on_listed = .{ .context = r, .call = tellListed };
     if (init.console) r.openConsole();
     errdefer if (r.console) |c| c.close();
     try r.main.start(&r.fibers, r, run);
@@ -400,6 +401,13 @@ fn saveOff(context: *anyopaque, id: []const u8, on: bool) void {
     const r: *Runtime = @ptrCast(@alignCast(context));
     if (r.line == null) return;
     r.daemon.setPlugin(.from(id), on).drop();
+}
+
+/// Tells the daemon the game's plugins have changed, for whoever shows them.
+fn tellListed(context: *anyopaque) void {
+    const r: *Runtime = @ptrCast(@alignCast(context));
+    if (r.line == null) return;
+    r.daemon.pluginsChanged().drop();
 }
 
 fn print(r: *Runtime, level: W.Level, comptime fmt: []const u8, args: anytype) void {

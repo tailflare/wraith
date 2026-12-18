@@ -12,11 +12,19 @@ const Plugins = @This();
 m: *Model,
 all: Cached(W.PluginListing, "Wraith.PluginListing") = .{},
 asking: bool = false,
+
+/// It's changed since the ask in flight, so it's asked again.
+again: bool = false,
 show: Show = .yours,
 find: std.ArrayList(u8) = .empty,
 
-/// What's being done to plugins, shown over the window until the list shows it.
+/// What this launcher asked to be done to plugins, shown over the window until the list shows it.
 busy: std.ArrayList(Work) = .empty,
+
+/// What the daemon's doing to plugins, for anyone, one at most.
+work: Cached(W.PluginWork, "Wraith.PluginWork") = .{},
+asking_work: bool = false,
+work_again: bool = false,
 
 /// How many times the list's been asked for.
 asks: u64 = 0,
@@ -35,12 +43,23 @@ pub const Show = enum { yours, installed, updates, all };
 pub const Work = struct {
     /// "" for every update.
     id: []const u8,
-    kind: Kind,
+    doing: W.PluginDoing,
 
     /// The ask whose answer shows it, or 0 while the daemon does it.
     until: u64 = 0,
+};
 
-    pub const Kind = enum { install, update, uninstall };
+/// What the window shows being done.
+pub const Shown = struct {
+    doing: W.PluginDoing,
+
+    /// "" for several.
+    id: []const u8,
+
+    /// "" if it's not known.
+    title: []const u8 = "",
+    done: u64 = 0,
+    total: u64 = 0,
 };
 
 pub fn deinit(p: *Plugins) void {
@@ -51,16 +70,48 @@ pub fn deinit(p: *Plugins) void {
     p.offer_version.deinit(p.m.a);
     for (p.busy.items) |w| p.m.a.free(w.id);
     p.busy.deinit(p.m.a);
+    p.work.clear();
 }
 
 pub fn joined(p: *Plugins) void {
     p.asking = false;
-    p.ask();
+    p.again = false;
+    p.asking_work = false;
+    p.work_again = false;
+}
+
+/// What the daemon said it's doing last.
+pub fn daemonWork(p: *const Plugins) ?*const W.PluginWork {
+    return if (p.work.items.len == 1) &p.work.items[0] else null;
+}
+
+pub fn askWork(p: *Plugins) void {
+    const d = p.m.daemon orelse return;
+    if (p.asking_work) {
+        p.work_again = true;
+        return;
+    }
+    p.asking_work = true;
+    p.m.calls.askQuietly(d.pluginWork(), p, heardWork);
+}
+
+fn heardWork(p: *Plugins, answer: ?W.PluginWork) void {
+    p.asking_work = false;
+    if (answer) |w| {
+        p.work.set(p.m.a, p.m.unit, &.{w});
+        p.m.changed();
+    }
+    if (!p.work_again) return;
+    p.work_again = false;
+    p.askWork();
 }
 
 pub fn ask(p: *Plugins) void {
     const d = p.m.daemon orelse return;
-    if (p.asking) return;
+    if (p.asking) {
+        p.again = true;
+        return;
+    }
     p.asking = true;
     p.asks += 1;
     p.m.calls.askQuietly(d.available(.from(null)), Asked{ .p = p, .n = p.asks }, heard);
@@ -84,11 +135,20 @@ fn heard(asked: Asked, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefine
         _ = p.busy.orderedRemove(i);
     }
     p.m.changed();
+    if (!p.again or p.asking) return;
+    p.again = false;
+    p.ask();
 }
 
-/// What the window's blocked by, if anything.
-pub fn working(p: *const Plugins) ?Work {
-    return if (p.busy.items.len > 0) p.busy.items[0] else null;
+/// What the window's blocked by, if anything: what the daemon's doing, or what this launcher asked for till the list shows it.
+pub fn working(p: *const Plugins) ?Shown {
+    if (p.daemonWork()) |w| switch (w.doing) {
+        // Playing shows it on its button
+        .nothing, .checking => {},
+        else => return .{ .doing = w.doing, .id = w.id.slice(), .title = w.title.slice(), .done = w.done, .total = w.total },
+    };
+    const b = if (p.busy.items.len > 0) p.busy.items[0] else return null;
+    return .{ .doing = b.doing, .id = b.id };
 }
 
 pub fn listingOf(p: *const Plugins, id: []const u8) ?*const W.PluginListing {
@@ -121,12 +181,12 @@ pub fn setFind(p: *Plugins, text: []const u8) void {
     p.m.changed();
 }
 
-/// Those `show` and `find` pick, built-ins and essentials apart.
-pub fn picked(p: *const Plugins, a: std.mem.Allocator, essentials: bool) error{OutOfMemory}![]const *const W.PluginListing {
+/// Those `show` and `find` pick, built-ins apart.
+pub fn picked(p: *const Plugins, a: std.mem.Allocator, builtins: bool) error{OutOfMemory}![]const *const W.PluginListing {
     var out: std.ArrayList(*const W.PluginListing) = .empty;
     for (p.all.items) |*l| {
-        if ((l.builtin or l.essential) != essentials) continue;
-        if (!essentials and !switch (p.show) {
+        if (l.builtin != builtins) continue;
+        if (!builtins and !switch (p.show) {
             .yours => l.yours > 0 or l.installed.optional() != null,
             .installed => l.installed.optional() != null,
             .updates => hasUpdate(l),
@@ -135,7 +195,17 @@ pub fn picked(p: *const Plugins, a: std.mem.Allocator, essentials: bool) error{O
         if (p.find.items.len > 0 and !matches(l, p.find.items)) continue;
         try out.append(a, l);
     }
+    std.mem.sort(*const W.PluginListing, out.items, {}, struct {
+        fn less(_: void, x: *const W.PluginListing, y: *const W.PluginListing) bool {
+            return rank(x.essential, x.neededBy.len) < rank(y.essential, y.neededBy.len);
+        }
+    }.less);
     return out.items;
+}
+
+/// Where a plugin's listed: essentials first, those others need last.
+pub fn rank(essential: bool, needed_by: usize) u2 {
+    return if (essential) 0 else if (needed_by > 0) 2 else 1;
 }
 
 fn matches(l: *const W.PluginListing, text: []const u8) bool {
@@ -155,10 +225,10 @@ const Busy = struct {
     p: *Plugins,
     id: []const u8,
 
-    fn start(p: *Plugins, id: []const u8, kind: Work.Kind) ?Busy {
+    fn start(p: *Plugins, id: []const u8, doing: W.PluginDoing) ?Busy {
         if (p.isBusy(id)) return null;
         const copy = p.m.a.dupe(u8, id) catch return null;
-        p.busy.append(p.m.a, .{ .id = copy, .kind = kind }) catch {
+        p.busy.append(p.m.a, .{ .id = copy, .doing = doing }) catch {
             p.m.a.free(copy);
             return null;
         };
@@ -185,14 +255,14 @@ const Busy = struct {
 
 pub fn install(p: *Plugins, id: []const u8) void {
     const d = p.m.daemon orelse return;
-    const b = Busy.start(p, id, .install) orelse return;
+    const b = Busy.start(p, id, .installing) orelse return;
     _ = p.m.calls.ask(d.installPlugin(.from(b.id), .from(null)), b, Busy.changed);
 }
 
 /// Plugin `id`, or every one with "".
 pub fn update(p: *Plugins, id: []const u8) void {
     const d = p.m.daemon orelse return;
-    const b = Busy.start(p, id, .update) orelse return;
+    const b = Busy.start(p, id, .updating) orelse return;
     _ = p.m.calls.ask(d.updatePlugins(.from(if (id.len == 0) null else b.id)), b, Busy.changed);
 }
 
@@ -232,7 +302,7 @@ pub fn follow(p: *Plugins, link: []const u8) bool {
 
 pub fn installOffered(p: *Plugins) void {
     const d = p.m.daemon orelse return;
-    const b = Busy.start(p, p.offer.items, .install) orelse return;
+    const b = Busy.start(p, p.offer.items, .installing) orelse return;
     const version: ?[]const u8 = if (p.offer_version.items.len > 0) p.offer_version.items else null;
     _ = p.m.calls.ask(d.installPlugin(.from(b.id), .from(version)), b, Busy.changed);
 }
@@ -267,6 +337,6 @@ pub fn unwarn(p: *Plugins) void {
 pub fn uninstall(p: *Plugins, id: []const u8) void {
     p.warning.clearRetainingCapacity();
     const d = p.m.daemon orelse return;
-    const b = Busy.start(p, id, .uninstall) orelse return;
+    const b = Busy.start(p, id, .uninstalling) orelse return;
     _ = p.m.calls.ask(d.uninstallPlugin(.from(b.id)), b, Busy.changed);
 }

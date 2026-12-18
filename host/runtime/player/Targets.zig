@@ -33,8 +33,8 @@ listener: ?Listener = null,
 /// For what follows.
 lock: os.sync.Mutex = .{},
 
-/// Plugins', which outlast this.
-offered: std.ArrayList(games.Set) = .empty,
+/// Each plugin's, till it's withdrawn.
+offered: std.ArrayList([]const games.Set) = .empty,
 now: Found,
 
 pub const Listener = struct {
@@ -81,13 +81,27 @@ pub fn deinit(t: *Targets) void {
     t.now.arena.deinit();
 }
 
-/// A plugin's, which outlast this.
+/// A plugin's, used till they're withdrawn.
 pub fn offer(t: *Targets, sets: []const games.Set) error{OutOfMemory}!void {
     if (sets.len == 0) return;
     {
         t.lock.lock();
         defer t.lock.unlock();
-        try t.offered.appendSlice(t.a, sets);
+        try t.offered.append(t.a, sets);
+    }
+    t.find();
+}
+
+/// Those `offer` was given, before they're freed.
+pub fn withdraw(t: *Targets, sets: []const games.Set) void {
+    if (sets.len == 0) return;
+    {
+        t.lock.lock();
+        defer t.lock.unlock();
+        for (t.offered.items, 0..) |x, i| if (x.ptr == sets.ptr) {
+            _ = t.offered.orderedRemove(i);
+            break;
+        };
     }
     t.find();
 }
@@ -129,14 +143,15 @@ fn read(t: *Targets) error{OutOfMemory}!bool {
     const a = next.arena.allocator();
     const picks = try t.picksIn(a);
     var all: std.ArrayList(games.Set) = .empty;
-    try all.appendSlice(a, t.offered.items);
+    for (t.offered.items) |sets| try all.appendSlice(a, sets);
+    const offered = all.items.len;
     for (try t.project.list(a, "", "")) |file| {
         if (!hasSkry(file)) continue;
         try all.appendSlice(a, try games.in(a, t.project.read(a, file) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else continue));
     }
     var out: std.ArrayList(Set) = .empty;
     for (all.items, 0..) |set, i| {
-        const mine = i >= t.offered.items.len;
+        const mine = i >= offered;
         for (out.items) |*x| {
             if (!std.mem.eql(u8, x.name, set.name)) continue;
             x.in_project = x.in_project or mine;

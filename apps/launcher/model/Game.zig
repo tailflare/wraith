@@ -1,7 +1,6 @@
 //! The game page's state: its plugins, and any proxy beside it.
 
 const std = @import("std");
-const os = @import("lib_os");
 const W = @import("wraith").Wraith;
 const C = @import("shared_commands").Commands;
 const Calls = @import("Calls.zig");
@@ -17,12 +16,15 @@ m: *Model,
 pid: u32 = 0,
 plugins: Cached(W.PluginInfo, "Wraith.PluginInfo") = .{},
 asking: bool = false,
-polled: u64 = 0,
+
+/// They've changed since the ask in flight, so they're asked again.
+again: bool = false,
 
 /// The plugins to pick from for it, and which game they're for.
 listed: Cached(W.PluginListing, "Wraith.PluginListing") = .{},
 listed_for: std.ArrayList(u8) = .empty,
 asking_listed: bool = false,
+listed_again: bool = false,
 
 /// The plugin asking whether to turn it off, or empty.
 warning: std.ArrayList(u8) = .empty,
@@ -67,21 +69,34 @@ pub fn step(g: *Game) void {
         g.pid = pid;
         g.plugins.clear();
         g.asking = false;
-        g.polled = 0;
+        g.again = false;
+        g.askPlugins();
     }
-    if (pid != 0 and !g.asking and os.time.nanos() -| g.polled >= 2 * std.time.ns_per_s) g.askPlugins();
     const exe = g.exeOf(i) orelse "";
     if (std.mem.eql(u8, exe, g.exe.items)) return;
     g.m.write(&g.exe, exe);
     g.askProxy();
 }
 
+/// The daemon's connected again, so nothing's asked for.
+pub fn joined(g: *Game) void {
+    g.asking = false;
+    g.again = false;
+    g.asking_listed = false;
+    g.listed_again = false;
+}
+
 const Of = struct { g: *Game, pid: u32 };
 
-fn askPlugins(g: *Game) void {
+/// The running game's, if there is one.
+pub fn askPlugins(g: *Game) void {
     const d = g.m.daemon orelse return;
+    if (g.pid == 0) return;
+    if (g.asking) {
+        g.again = true;
+        return;
+    }
     g.asking = true;
-    g.polled = os.time.nanos();
     g.m.calls.askQuietly(d.plugins(g.pid), Of{ .g = g, .pid = g.pid }, heardPlugins);
 }
 
@@ -89,15 +104,24 @@ fn heardPlugins(of: Of, answer: ?Calls.Answer(@TypeOf(C.Daemon.plugins(undefined
     const g = of.g;
     if (of.pid != g.pid) return;
     g.asking = false;
-    g.plugins.set(g.m.a, g.m.unit, (answer orelse return).slice());
-    g.m.changed();
+    if (answer) |x| {
+        g.plugins.set(g.m.a, g.m.unit, x.slice());
+        g.m.changed();
+    }
+    if (!g.again) return;
+    g.again = false;
+    g.askPlugins();
 }
 
 const For = struct { g: *Game, game: []const u8 };
 
 pub fn askListed(g: *Game) void {
     const d = g.m.daemon orelse return;
-    if (g.asking_listed or g.listed_for.items.len == 0) return;
+    if (g.listed_for.items.len == 0) return;
+    if (g.asking_listed) {
+        g.listed_again = true;
+        return;
+    }
     g.asking_listed = true;
     const game = g.m.a.dupe(u8, g.listed_for.items) catch return;
     g.m.calls.askQuietly(d.available(.from(game)), For{ .g = g, .game = game }, heardListed);
@@ -107,7 +131,9 @@ fn heardListed(f: For, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefine
     const g = f.g;
     defer g.m.a.free(f.game);
     g.asking_listed = false;
-    if (!std.mem.eql(u8, f.game, g.listed_for.items)) return g.askListed();
+    const again = g.listed_again or !std.mem.eql(u8, f.game, g.listed_for.items);
+    g.listed_again = false;
+    if (again) return g.askListed();
     g.listed.set(g.m.a, g.m.unit, (answer orelse return).slice());
     g.m.changed();
 }
@@ -116,13 +142,11 @@ fn heardListed(f: For, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefine
 pub fn setPlugin(g: *Game, id: []const u8, on: bool) void {
     const d = g.m.daemon orelse return;
     g.warning.clearRetainingCapacity();
-    if (g.pid != 0) {
-        _ = g.m.calls.ask(d.setPlugin(g.pid, .from(id), on), g, heardSet);
-    } else _ = g.m.calls.ask(d.setGamePlugin(.from(g.listed_for.items), .from(id), on), g, heardSet);
+    _ = g.m.calls.ask(d.setPlugin(.from(g.listed_for.items), .from(id), on), g, heardSet);
 }
 
 fn heardSet(g: *Game, _: ?void) void {
-    g.polled = 0;
+    g.askPlugins();
     g.askListed();
 }
 

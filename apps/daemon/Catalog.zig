@@ -52,6 +52,7 @@ fn placeOf(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }!in
         .plugins = try d.options.roots.plugins(a),
         .downloads = try std.fs.path.join(a, &.{ try d.options.roots.catalog(a), "downloads" }),
         .builtins = builtins.items,
+        .report = d.work.report(),
     };
 }
 
@@ -235,6 +236,11 @@ fn change(d: *Daemon, a: std.mem.Allocator, what: Change) (Error || error{OutOfM
     const io = d.io();
     d.changing_plugins.lock(io) catch return error.Failed;
     defer d.changing_plugins.unlock(io);
+    switch (what) {
+        .install => |x| d.work.begin(.installing, x[0], ""),
+        .update => |one| d.work.begin(.updating, one orelse "", ""),
+    }
+    defer d.work.end();
     var why: Why = .{ .a = a };
     const c = get(d, a, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else refuse(d, &why);
     const place = placeOf(d, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
@@ -243,7 +249,10 @@ fn change(d: *Daemon, a: std.mem.Allocator, what: Change) (Error || error{OutOfM
         .update => |one| update(a, io, &c, place, one, &why),
     } catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else refuse(d, &why);
     for (done) |x| log.info("{s} {s}{s}{s}", .{ x.id, x.version orelse "taken out", if (x.was != null) ", was " else "", x.was orelse "" });
-    if (done.len > 0) d.reload();
+    if (done.len > 0) {
+        d.reload();
+        d.changes.mark(.plugins);
+    }
     return done;
 }
 
@@ -275,11 +284,14 @@ fn uninstall(d: *Daemon, a: std.mem.Allocator, id: []const u8) (Error || error{O
     const io = d.io();
     d.changing_plugins.lock(io) catch return error.Failed;
     defer d.changing_plugins.unlock(io);
+    d.work.begin(.uninstalling, id, "");
+    defer d.work.end();
     var why: Why = .{ .a = a };
     const place = placeOf(d, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
     const done = installs.remove(a, io, place, id, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else refuse(d, &why);
     for (done) |x| log.info("{s} uninstalled", .{x.id});
     d.reload();
+    d.changes.mark(.plugins);
     return done;
 }
 
@@ -338,6 +350,8 @@ pub fn keep(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     const io = d.io();
     d.changing_plugins.lock(io) catch return;
     defer d.changing_plugins.unlock(io);
+    d.work.begin(.checking, "", "");
+    defer d.work.end();
     var why: Why = .{ .a = a };
     const c = get(d, a, &why) catch {
         log.info("can't keep {s}'s plugins current: {s}", .{ install.id.slice(), why.text });
@@ -347,5 +361,8 @@ pub fn keep(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     const kept = installs.keep(a, io, &c, place, hereOf(a, &c, install, exe) catch return, true) catch return;
     for (kept.changes) |x| log.info("{s} {s}{s}{s}, for {s}", .{ x.id, x.version orelse "taken out", if (x.was != null) ", was " else "", x.was orelse "", install.id.slice() });
     for (kept.problems) |p| log.warn("{s}", .{p});
-    if (kept.changes.len > 0) d.reload();
+    if (kept.changes.len > 0) {
+        d.reload();
+        d.changes.mark(.plugins);
+    }
 }
