@@ -107,11 +107,16 @@ pub const Harness = struct {
 
     /// A folder for the fake at `code`. One depending on another sees what that declares.
     pub fn fake(h: *Harness, name: []const u8, id: []const u8, code: []const u8, depends: []const u8) ![]const u8 {
+        return h.fakeWith(name, id, code, depends, "");
+    }
+
+    /// `fake`, with more of its `Wraith.Plugin`'s fields, like `supersedes: { "example.base" }`.
+    pub fn fakeWith(h: *Harness, name: []const u8, id: []const u8, code: []const u8, depends: []const u8, more: []const u8) ![]const u8 {
         const a = h.arena.allocator();
         const path = std.json.fmt(try std.Io.Dir.cwd().realPathFileAlloc(io, code, a), .{});
         return h.folder(name, id, try std.fmt.allocPrint(a,
-            \\title: "Example", native: {{ x64: {f}, x86: {f} }}, depends: {{ {s} }}
-        , .{ path, path, depends }), if (depends.len == 0) "tests/plugins/skry" else null);
+            \\title: "Example", native: {{ x64: {f}, x86: {f} }}, depends: {{ {s} }}{s}{s}
+        , .{ path, path, depends, if (more.len > 0) ", " else "", more }), if (depends.len == 0) "tests/plugins/skry" else null);
     }
 
     /// A built-in plugin as it ships, its `.skry` and `code` beside it.
@@ -285,6 +290,43 @@ test "a plugin turned off stops with those needing it, and starts again once on"
     try testing.expectEqual(1, infos[0].neededBy.len);
     try testing.expectEqualStrings("example.top", infos[0].neededBy.slice()[0].slice());
     try testing.expectError(error.NotFound, (try rt.await(io, control.set(.from("example.missing"), true))).check());
+
+    plugins.stop();
+    plugins.idle();
+    try testing.expect(plugins.settled);
+}
+
+test "a plugin that supersedes another stops it and starts in its place, and two naming each other both run" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const plugins = &h.plugins;
+
+    try plugins.read(io, try h.fake("base", "example.base", fakes.c, ""), .{});
+    try plugins.read(io, try h.fakeWith("fix", "example.fix", fakes.zig, "", "supersedes: { \"example.base\" }"), .{ .off = true });
+    try plugins.read(io, try h.fakeWith("left", "example.left", fakes.cpp, "", "supersedes: { \"example.right\" }"), .{});
+    try plugins.read(io, try h.fakeWith("right", "example.right", fakes.c, "", "supersedes: { \"example.left\" }"), .{});
+    try plugins.start();
+    plugins.idle();
+    try testing.expectEqual(.running, plugins.named("example.base").?.state);
+    try testing.expectEqual(.running, plugins.named("example.left").?.state);
+    try testing.expectEqual(.running, plugins.named("example.right").?.state);
+
+    try testing.expect(plugins.set("example.fix", true));
+    plugins.idle();
+    try testing.expectEqual(.off, plugins.named("example.base").?.state);
+    try testing.expectEqual(.running, plugins.named("example.fix").?.state);
+    {
+        const control: @import("wraith").Wraith.Plugins = .from(&plugins.control);
+        defer skry_rt.letGo();
+        for ((try rt.await(io, control.list())).slice()) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("example.fix supersedes it", info.problem.optional().?);
+    }
+
+    // Turned off, what it stood in for runs again
+    try testing.expect(plugins.set("example.fix", false));
+    plugins.idle();
+    try testing.expectEqual(.running, plugins.named("example.base").?.state);
 
     plugins.stop();
     plugins.idle();

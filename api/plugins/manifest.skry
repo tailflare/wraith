@@ -38,6 +38,9 @@ struct Plugin {
 
     /// The version of Wraith it builds against, like `0.2.0`, whose SDK `wraith sdk` uses. Empty for the installed one.
     wraith: string = "",
+
+    /// Plugins it replaces wherever it runs, like `unity` for a Unity game the Unity plugin breaks. Not ones it depends on. Two that name each other both run.
+    supersedes: []string = {},
 }
 
 /// The game's exes, like `game.exe`. Only needed with a `GameId` for copies outside stores, or to tell several games apart.

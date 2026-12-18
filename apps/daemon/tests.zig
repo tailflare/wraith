@@ -12,6 +12,7 @@ const rt = @import("skry_rt_zig");
 const Daemon = @import("Daemon.zig");
 const Settings = @import("Settings.zig");
 const installing = @import("shared_install");
+const plugins = @import("shared_plugins");
 const boot = @import("boot.zig");
 const test_boot = @import("test_boot");
 const devices = @import("lib_devices");
@@ -36,7 +37,10 @@ const Running = struct {
     buf: [64]u8 = undefined,
     log_level: std.log.Level,
 
-    fn start(r: *Running, comptime what: []const u8, options: struct { idle_ms: u32 = 30_000, tick_ms: u32 = 1000, run: bool = true, bin: ?[]const u8 = null, install: ?installing.Install = null, source: installing.releases.Source = .{} }) !void {
+    /// A catalog that isn't there, unless a test gives one.
+    no_catalog: []u8 = &.{},
+
+    fn start(r: *Running, comptime what: []const u8, options: struct { idle_ms: u32 = 30_000, tick_ms: u32 = 1000, run: bool = true, bin: ?[]const u8 = null, install: ?installing.Install = null, source: installing.releases.Source = .{}, catalog: ?@import("shared_catalog").Source = null }) !void {
         // It warns of what the tests have go wrong
         r.log_level = testing.log_level;
         testing.log_level = .err;
@@ -45,7 +49,9 @@ const Running = struct {
         errdefer r.tmp.cleanup();
         r.home = try r.tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
         errdefer testing.allocator.free(r.home);
-        r.daemon = try .create(testing.allocator, .{ .name = testName(&r.buf, what), .roots = .in(r.home), .bin = options.bin orelse r.home, .idle_ms = options.idle_ms, .tick_ms = options.tick_ms, .install = options.install, .source = options.source, .stores = false });
+        r.no_catalog = try std.fs.path.join(testing.allocator, &.{ r.home, "no-catalog" });
+        errdefer testing.allocator.free(r.no_catalog);
+        r.daemon = try .create(testing.allocator, .{ .name = testName(&r.buf, what), .roots = .in(r.home), .bin = options.bin orelse r.home, .idle_ms = options.idle_ms, .tick_ms = options.tick_ms, .install = options.install, .source = options.source, .catalog = options.catalog orelse .{ .url = r.no_catalog }, .stores = false });
         r.thread = if (options.run) try std.Thread.spawn(.{}, Daemon.run, .{r.daemon}) else null;
     }
 
@@ -54,6 +60,7 @@ const Running = struct {
         if (r.thread) |t| t.join();
         r.daemon.destroy();
         testing.log_level = r.log_level;
+        testing.allocator.free(r.no_catalog);
         testing.allocator.free(r.home);
         r.tmp.cleanup();
     }
@@ -301,6 +308,54 @@ test "dev folders" {
     try testing.expectEqualStrings("example.mine", added.slice()[0].plugins.slice()[0].slice());
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.devList())).len);
     try testing.expectEqual(0, (try (try rt.await(c.io(), daemon.devRemove(.from(folder)))).get()).len);
+}
+
+test "plugins installed from the catalog, listed, updated and uninstalled" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const pair = installing.keys.generate(io);
+    var why: []const u8 = "";
+    const files = [_]@import("lib_files").File{
+        .{ .path = "plugin.skry", .data = "namespace Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\" };" },
+        .{ .path = "skry.json", .data = "{ \"name\": \"Tools\", \"version\": \"1.0\" }" },
+    };
+    const bytes = try plugins.Package.pack(a, &files, &why);
+    try tmp.dir.writeFile(io, .{ .sub_path = "tools-1.0.wrp", .data = bytes });
+    var sha: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
+    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":false,\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"revoked\":[]}}", .{ try plugins.Package.describe(a, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
+    for ([_][2][]const u8{ .{ "plugins.json", index }, .{ "games.json", "{}" } }) |f| {
+        try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+        try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.sig", .{f[0]}), .data = &try installing.keys.sign(f[1], &pair.secret) });
+    }
+
+    var r: Running = undefined;
+    // Not its home, where plugins are installed
+    try r.start("catalog", .{ .catalog = .{ .url = top, .key = &pair.public }, .bin = try std.fs.path.join(a, &.{ top, "bin" }) });
+    defer r.finish();
+    var c: Client = undefined;
+    try c.connect(r.name(), try commands.unit(testing.allocator));
+    defer c.close();
+    const daemon = try c.client(C.Daemon, "Wraith.Commands.Daemon");
+    try c.line.start();
+
+    const listed = try (try rt.await(c.io(), daemon.available(.from(null)))).get();
+    try testing.expectEqual(1, listed.len);
+    try testing.expectEqual(null, listed.slice()[0].installed.optional());
+    const added = try (try rt.await(c.io(), daemon.installPlugin(.from("tools"), .from(null)))).get();
+    try testing.expectEqual(1, added.len);
+    try testing.expectEqualStrings("1.0", added.slice()[0].version.optional().?);
+    try testing.expectEqualStrings("1.0", (try (try rt.await(c.io(), daemon.available(.from(null)))).get()).slice()[0].installed.optional().?);
+    try testing.expectEqual(0, (try (try rt.await(c.io(), daemon.updatePlugins(.from(null)))).get()).len);
+    try testing.expectError(error.Failed, (try rt.await(c.io(), daemon.installPlugin(.from("missing"), .from(null)))).get());
+    try testing.expectEqualStrings("missing isn't in the catalog", rt.explanation(c.runtime, error.Failed));
+    try (try rt.await(c.io(), daemon.uninstallPlugin(.from("tools")))).check();
+    try testing.expectError(error.Failed, (try rt.await(c.io(), daemon.uninstallPlugin(.from("tools")))).check());
 }
 
 /// A game's runtime, as it hears of the theme.

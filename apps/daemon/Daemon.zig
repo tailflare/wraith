@@ -23,6 +23,7 @@ const Shaders = @import("Shaders.zig");
 const Helpers = @import("Helpers.zig");
 const Roots = core.Roots;
 const Updates = @import("Updates.zig");
+const Catalog = @import("Catalog.zig");
 const installing = @import("shared_install");
 const desktop = installing.desktop;
 const proxies = @import("proxies.zig");
@@ -62,6 +63,9 @@ logged: Log,
 
 /// Boots, unloads and calls into games under way.
 group: std.Io.Group = .init,
+
+/// Held while plugins are installed, updated or taken out, one change at a time.
+changing_plugins: std.Io.Mutex = .init,
 
 /// Set as it closes, ending waits for games to start.
 stopping: os.atomic.Value(bool) = .init(false),
@@ -110,6 +114,9 @@ pub const Options = struct {
 
     /// Where it updates from.
     source: installing.releases.Source = .{},
+
+    /// Where plugins come from.
+    catalog: @import("shared_catalog").Source = .{},
 
     /// It exits after this long with no clients.
     idle_ms: u32 = 30_000,
@@ -602,7 +609,7 @@ fn runningGames(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected
 }
 
 /// The installed game `id`. Doesn't log missing ones, as the launcher asks for any game's picture.
-fn installOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) boot.Error!W.Install {
+pub fn installOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) boot.Error!W.Install {
     for (d.look(a) catch return error.Failed) |i| if (std.mem.eql(u8, i.id.slice(), id)) return i;
     return rt.explain(d.runtime, error.NotFound, "no game {s} is installed", .{id});
 }
@@ -667,6 +674,7 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver) boot.Error!?Played {
     const a = p.arena.allocator();
     const install = try d.playable(a, p);
     const plan = stores.withPick(install.launch, p.exe);
+    Catalog.keep(d, install, plan.gameExe.optional());
     if (plan.gameExe.optional()) |exe| if (d.proxyBeside(a, exe)) |_| {
         const in = try d.startProxied(a, exe, plan.start, &.{}, p.console, .{ .daemon = d, .resolver = resolver }) orelse return null;
         return .{ .in = in };
@@ -1380,6 +1388,40 @@ const Served = struct {
     pub fn devRemove(s: *Served, folder: skry.String) Dev {
         return s.daemon.devChange(folder.slice(), false);
     }
+
+    pub fn available(s: *Served, game: skry.String) Skry.Promise(Catalog.Available) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Available)) catch return .none;
+        const copy = if (game.optional()) |g| rt.holding(&pair.resolver).dupe(u8, g) catch return failed(pair) else null;
+        d.group.concurrent(d.io(), Catalog.availableLater, .{ d, copy, pair.resolver }) catch Catalog.availableLater(d, copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn installPlugin(s: *Served, id: skry.String, version: skry.String) Skry.Promise(Catalog.Changed) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
+        const a = rt.holding(&pair.resolver);
+        const id_copy = a.dupe(u8, id.slice()) catch return failed(pair);
+        const version_copy = if (version.optional()) |v| a.dupe(u8, v) catch return failed(pair) else null;
+        d.group.concurrent(d.io(), Catalog.installLater, .{ d, id_copy, version_copy, pair.resolver }) catch Catalog.installLater(d, id_copy, version_copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn uninstallPlugin(s: *Served, id: skry.String) Ended {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Ended) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
+        d.group.concurrent(d.io(), Catalog.uninstallLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallLater(d, copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn updatePlugins(s: *Served, id: skry.String) Skry.Promise(Catalog.Changed) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
+        const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
+        d.group.concurrent(d.io(), Catalog.updateLater, .{ d, copy, pair.resolver }) catch Catalog.updateLater(d, copy, pair.resolver);
+        return pair.promise;
+    }
 };
 
 test {
@@ -1391,4 +1433,5 @@ test {
     _ = proxies;
     _ = boot;
     _ = Watch;
+    _ = Catalog;
 }

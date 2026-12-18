@@ -71,7 +71,10 @@ const usage_text =
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
     \\  path [on|off]              Add wraith to your PATH
     \\  startup [on|off]           Start Wraith with Windows
-    \\  update                     Install Wraith's newest version
+    \\  available [--game <id>]    List the plugins you can install, or those for a game
+    \\  install <id>[@<version>]   Install a plugin and what it needs
+    \\  uninstall <id>             Uninstall a plugin you installed
+    \\  update [<id>]              Update a plugin, or your plugins and then Wraith
     \\  stop                       Stop Wraith and detach from all games
     \\  --version
     \\  --zig-version              The Zig Wraith was built with
@@ -222,6 +225,9 @@ const commands: std.StaticStringMap(Command) = .initComptime(.{
     .{ "startup", startup },
     .{ "stop", stop },
     .{ "update", update },
+    .{ "available", available },
+    .{ "install", installPlugin },
+    .{ "uninstall", uninstallPlugin },
 });
 
 fn pidArg(args: []const []const u8, i: usize) error{Usage}!u32 {
@@ -491,8 +497,50 @@ fn dev(c: Cli, args: []const []const u8) !void {
     }
 }
 
+fn available(c: Cli, args: []const []const u8) !void {
+    const game: ?[]const u8 = if (args.len == 2 and std.mem.eql(u8, args[0], "--game")) args[1] else if (args.len == 0) null else return error.Usage;
+    const list = try (try c.await(c.daemon.available(.from(game)))).get();
+    if (list.len == 0) return c.out.writeAll("None.\n");
+    for (list.slice()) |p| {
+        try c.out.print("{s} {s}  {s}", .{ p.id.slice(), p.version.slice(), p.title.slice() });
+        if (p.installed.optional()) |v| try c.out.print("  (installed: {s})", .{v});
+        if (p.essential) try c.out.writeAll("  (essential)");
+        try c.out.writeByte('\n');
+    }
+}
+
+fn installPlugin(c: Cli, args: []const []const u8) !void {
+    if (args.len != 1) return error.Usage;
+    const at = std.mem.findScalar(u8, args[0], '@');
+    const id = if (at) |i| args[0][0..i] else args[0];
+    const version: ?[]const u8 = if (at) |i| args[0][i + 1 ..] else null;
+    const changes = try (try c.await(c.daemon.installPlugin(.from(id), .from(version)))).get();
+    if (changes.len == 0) return c.out.print("{s} is installed already.\n", .{id});
+    try printChanges(c, changes.slice());
+}
+
+fn uninstallPlugin(c: Cli, args: []const []const u8) !void {
+    if (args.len != 1) return error.Usage;
+    try (try c.await(c.daemon.uninstallPlugin(.from(args[0])))).check();
+    try c.out.print("Uninstalled {s}.\n", .{args[0]});
+}
+
+fn printChanges(c: Cli, changes: []const C.PluginChange) !void {
+    for (changes) |x| {
+        if (x.version.optional()) |v| {
+            if (x.was.optional()) |was| try c.out.print("Updated {s} from {s} to {s}.\n", .{ x.id.slice(), was, v }) else try c.out.print("Installed {s} {s}.\n", .{ x.id.slice(), v });
+        } else try c.out.print("Took out {s}.\n", .{x.id.slice()});
+    }
+}
+
 fn update(c: Cli, args: []const []const u8) !void {
-    if (args.len != 0) return error.Usage;
+    if (args.len > 1) return error.Usage;
+    const changes = try (try c.await(c.daemon.updatePlugins(.from(if (args.len == 1) args[0] else null)))).get();
+    try printChanges(c, changes.slice());
+    if (args.len == 1) {
+        if (changes.len == 0) try c.out.print("{s} is the newest.\n", .{args[0]});
+        return;
+    }
     try (try c.await(c.daemon.checkUpdates())).check();
     const now = try c.await(c.daemon.updates(0));
     const newest = try c.arena.dupe(u8, now.newest.optional() orelse return c.out.print("Wraith {s} is the newest.\n", .{now.version.slice()}));

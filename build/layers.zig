@@ -159,6 +159,9 @@ pub const Shared = struct {
     /// Wraith's install: its versions, its releases, and what Windows knows of it.
     install: *Module,
 
+    /// The site's catalog: the plugins Wraith gets from it, and every game's ids.
+    catalog: *Module,
+
     /// Which of its versions is in use, on std alone.
     install_current: *Module,
 
@@ -197,12 +200,15 @@ pub const Shared = struct {
         const resources = t.module("shared/resources/root.zig", .{});
         const tweaks = t.module("shared/tweaks/Tweaks.zig", .{ .lib_memory = lib.memory, .wraith = api });
         const settings = t.module("shared/settings/Settings.zig", .{ .lib_view = lib.view, .wraith = api, .wraith_ui = lib.ui_types });
+        const plugins = t.module("shared/plugins/root.zig", .{ .lib_files = lib.files, .shared_api = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang });
+        const install = t.module("shared/install/root.zig", .{ .lib_os = lib.os, .lib_files = lib.files, .build_info = build_info, .wraith = api });
+        const games = t.module("shared/games/root.zig", .{ .lib_os = lib.os, .wraith = api });
         return .{
             .crash = crash,
             .resources = resources,
             .api = unit,
-            .games = t.module("shared/games/root.zig", .{ .lib_os = lib.os, .wraith = api }),
-            .plugins = t.module("shared/plugins/root.zig", .{ .lib_files = lib.files, .shared_api = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang }),
+            .games = games,
+            .plugins = plugins,
             .log_lines = t.module("shared/log/lines.zig", .{ .wraith = api, .wraith_ui = lib.ui_types }),
             .screenshots = t.module("shared/screenshots/names.zig", .{ .wraith = api }),
             .log = t.module("shared/log/Log.zig", .{ .lib_os = lib.os, .shared_crash = crash, .wraith = api }),
@@ -210,8 +216,9 @@ pub const Shared = struct {
             .tweaks = tweaks,
             .settings = settings,
             .themes = t.module("shared/themes/Themes.zig", .{ .shared_resources = resources, .wraith = api, .lib_ui = lib.ui }),
-            .install = t.module("shared/install/root.zig", .{ .lib_os = lib.os, .lib_files = lib.files, .build_info = build_info, .wraith = api }),
+            .install = install,
             .install_current = t.module("shared/install/current.zig", .{}),
+            .catalog = t.module("shared/catalog/root.zig", .{ .lib_files = lib.files, .build_info = build_info, .wraith = api, .shared_install = install, .shared_plugins = plugins, .shared_games = games }),
             .updating = t.module("shared/updating/root.zig", .{ .lib_ui = lib.ui, .lib_gpu = lib.gpu, .lib_math = lib.math }),
             .licenses = common.licensesModule(t.b),
             .about = t.module("shared/about/root.zig", .{ .lib_os = lib.os, .lib_ui = lib.ui, .lib_window = lib.window, .lib_view = lib.view, .wraith_ui = lib.ui_types, .shared_licenses = common.licensesModule(t.b) }),
@@ -223,8 +230,8 @@ pub const Shared = struct {
         };
     }
 
-    pub fn all(s: Shared) [18]*Module {
-        return .{ s.resources, s.shaders, s.crash, s.log, s.log_lines, s.screenshots, s.api, s.games, s.plugins, s.builtin, s.tweaks, s.settings, s.themes, s.install, s.updating, s.core, s.link, s.commands };
+    pub fn all(s: Shared) [19]*Module {
+        return .{ s.resources, s.shaders, s.crash, s.log, s.log_lines, s.screenshots, s.api, s.games, s.plugins, s.builtin, s.tweaks, s.settings, s.themes, s.install, s.catalog, s.updating, s.core, s.link, s.commands };
     }
 };
 
@@ -451,6 +458,7 @@ pub const Layers = struct {
             .shared_resources = l.shared.resources,
             .shared_core = l.shared.core,
             .shared_install = l.shared.install,
+            .shared_catalog = l.shared.catalog,
             .shared_log = l.shared.log,
             .shared_link = l.shared.link,
             .shared_commands = l.shared.commands,

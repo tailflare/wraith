@@ -438,10 +438,10 @@ pub fn running(p: *Plugins, e: *const Entry) bool {
     return e.state == .running;
 }
 
-/// Not stopping, not off, for this game, and nothing it needs isn't.
+/// Not stopping, not off, for this game, not superseded, and nothing it needs isn't.
 fn wanted(p: *const Plugins, i: usize) bool {
     const e = p.list.items[i];
-    if (p.stopping or e.off or !p.fits(e)) return false;
+    if (p.stopping or e.off or !p.fits(e) or p.standIn(e) != null) return false;
     for (e.needs) |at| if (!p.wanted(at)) return false;
     return true;
 }
@@ -453,9 +453,25 @@ fn fits(p: *const Plugins, e: *const Entry) bool {
     return e.state == .found or e.state == .off or e.state == .stopped or e.game == now;
 }
 
-/// Why it's off in this game, in `a`, if it's for other games.
+/// One on for this game that supersedes `e`, if `e` doesn't name it back.
+fn standIn(p: *const Plugins, e: *const Entry) ?*const Entry {
+    for (p.list.items) |o| {
+        if (o == e or o.off or !p.fits(o) or o.state == .failed or o.state == .skipped) continue;
+        if (replaces(o, e)) return o;
+    }
+    return null;
+}
+
+/// Whether `by` supersedes `e`, and `e` doesn't supersede it back.
+fn replaces(by: *const Entry, e: *const Entry) bool {
+    return folders.supersedes(by.definition.plugin, e.id()) and !folders.supersedes(e.definition.plugin, by.id());
+}
+
+/// Why it's off in this game, in `a`, if it's superseded or for other games.
 fn misfit(p: *const Plugins, a: std.mem.Allocator, e: *const Entry) error{OutOfMemory}!?[]const u8 {
-    if (e.off or p.host.player.targets.mark(e.definition.games) != null) return null;
+    if (e.off) return null;
+    if (p.standIn(e)) |by| return try std.fmt.allocPrint(a, "{s} supersedes it", .{by.id()});
+    if (p.host.player.targets.mark(e.definition.games) != null) return null;
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, "it's for other games:");
     for (e.definition.games, 0..) |family, i| for (family.tags, 0..) |tag, k| try out.print(a, "{s} {s}", .{ if (i + k > 0) "," else "", tag.name });
@@ -711,6 +727,8 @@ fn advance(p: *Plugins, e: *Entry) bool {
         else => return false,
     }
     if (e == p.project and p.coming()) return false;
+    // What it supersedes stops first
+    for (p.list.items) |o| if (o != e and replaces(e, o) and (o.state == .running or busy(o.state))) return false;
     for (e.needs) |at| switch (p.list.items[at].state) {
         .running => {},
         .skipped, .failed => {

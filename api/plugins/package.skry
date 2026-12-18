@@ -40,3 +40,35 @@ struct PackedFile {
     /// Its SHA-256, in lowercase hex.
     sha256: string,
 }
+
+/// The site's `catalog/plugins.json`: each published plugin and its releases. `plugins.json.sig` beside it signs it with the hub index key.
+struct PluginIndex {
+    plugins: []IndexedPlugin,
+
+    /// The SHA-256 of each release taken down, which Wraith takes out where it's installed.
+    revoked: []string,
+}
+
+struct IndexedPlugin {
+    id: string,
+
+    /// Got by itself, and kept current, for the games it's for.
+    essential: bool,
+
+    /// The newest first.
+    releases: []IndexedRelease,
+}
+
+struct IndexedRelease {
+    manifest: PluginManifest,
+
+    /// Where its `.wrp` is downloaded from.
+    file: string,
+    size: u64,
+
+    /// Its SHA-256, in lowercase hex.
+    sha256: string,
+
+    /// When it was published, like `2026-12-18T05:53:40Z`.
+    date: string,
+}

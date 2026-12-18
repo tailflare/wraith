@@ -63,6 +63,11 @@ pub fn sdks(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "sdk" });
 }
 
+/// Local: the last good copy of the site's catalog, and the plugins downloaded from it.
+pub fn catalog(r: Roots, a: std.mem.Allocator) Error![]u8 {
+    return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "catalog" });
+}
+
 /// Local: where sigs were found in one game.
 pub fn gameSigs(r: Roots, a: std.mem.Allocator, install: []const u8) Error![]u8 {
     return ofGame(a, r.local, "cache", install, ".sigs");
@@ -132,6 +137,7 @@ test Roots {
     try std.testing.expectEqualStrings("L:\\cache\\wraith\\games\\steam.1.sigs", try r.gameSigs(a, "steam.1"));
     try std.testing.expectEqualStrings("R:\\projects\\steam.1", try r.project(a, "steam.1"));
     try std.testing.expectEqualStrings("R:\\plugins", try r.plugins(a));
+    try std.testing.expectEqualStrings("L:\\cache\\wraith\\catalog", try r.catalog(a));
     try std.testing.expectEqualStrings("L:\\crashes\\example", try r.crashes(a, "example"));
     try std.testing.expectEqualStrings("L:\\searches", try r.searches(a));
     try std.testing.expectEqualStrings("L:\\machine\\games.zon", try r.addedGames(a));

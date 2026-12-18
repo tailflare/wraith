@@ -334,11 +334,22 @@ fn roundTrip(code: []const u8, mode: disasm.Addresses) !void {
 
 fn isJunkBranch(bytes: []const u8, text: []const u8) bool {
     const branch = text[0] == 'j' or std.mem.startsWith(u8, text, "loop") or std.mem.startsWith(u8, text, "call");
+    // Only a rel8, so a prefix can put the target out of reach once it's encoded without it
+    const short_only = std.mem.startsWith(u8, text, "loop") or std.mem.startsWith(u8, text, "jecxz") or std.mem.startsWith(u8, text, "jcxz") or std.mem.startsWith(u8, text, "jrcxz");
     for (bytes) |b| switch (b) {
         0x67 => return true,
-        0x66 => if (branch) return true,
-        0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0xF0, 0xF2, 0xF3 => {},
+        0x66, 0xF0, 0xF2, 0xF3 => if (branch) return true,
+        0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65 => if (short_only) return true,
         else => return false,
     };
     return false;
+}
+
+test isJunkBranch {
+    // From an ntdll's data: a rep prefix on a jecxz to the end of its reach
+    try testing.expect(isJunkBranch(&.{ 0xF3, 0xE3, 0x7F }, "jecxz 0x777fea46"));
+    try testing.expect(isJunkBranch(&.{ 0x3E, 0xE2, 0x7F }, "loop 0x1000"));
+    // A branch hint on a jcc is real code
+    try testing.expect(!isJunkBranch(&.{ 0x3E, 0x74, 0x10 }, "je 0x1000"));
+    try testing.expect(!isJunkBranch(&.{ 0xE3, 0x10 }, "jecxz 0x1000"));
 }

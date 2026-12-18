@@ -8,6 +8,7 @@ const W = @import("wraith").Wraith;
 
 pub const games = @import("games.zig");
 pub const Manifest = @import("Manifest.zig");
+pub const Index = @import("Index.zig");
 pub const Package = @import("Package.zig");
 
 /// In each plugin's folder, which is a Skry library, beside its `skry.json`.
@@ -74,6 +75,9 @@ pub const Problem = union(enum) {
     /// A script whose name doesn't end with a language.
     no_language: []const u8,
 
+    /// One it supersedes that it depends on, or is itself.
+    supersedes_needed: []const u8,
+
     pub fn format(p: Problem, w: *std.Io.Writer) std.Io.Writer.Error!void {
         switch (p) {
             .text => |t| try w.writeAll(t),
@@ -91,6 +95,7 @@ pub const Problem = union(enum) {
             .twice => |n| try w.print(file_name ++ ": \"{s}\" is declared twice", .{n}),
             .no_parent => |n| try w.print(file_name ++ ": \"{s}\" needs the feature it's part of declared too", .{n}),
             .no_language => |s| try w.print(file_name ++ ": \"{s}\" needs a language at the end, like main.lua", .{s}),
+            .supersedes_needed => |id| try w.print(file_name ++ ": it can't supersede \"{s}\", itself or one it depends on", .{id}),
         }
     }
 };
@@ -214,7 +219,23 @@ fn check(d: Definition) ?Problem {
     if (p.native.get()) |n| if (n.x64.optional() == null and n.x86.optional() == null) return .no_code;
     if (p.dotnet.get()) |n| if (n.x64.optional() == null and n.x86.optional() == null) return .no_code;
     for (p.scripts.slice()) |s| if (!isSkry(s.slice()) and languageOf(s.slice()).len == 0) return .{ .no_language = s.slice() };
+    for (p.supersedes.slice()) |x| {
+        if (!isId(x.slice())) return .{ .bad_id = x.slice() };
+        if (std.mem.eql(u8, x.slice(), d.id) or dependsOn(p, x.slice())) return .{ .supersedes_needed = x.slice() };
+    }
     return if (p.native.get() != null and p.dotnet.get() != null) .two_codes else null;
+}
+
+/// Whether `p` lists `id` in its `depends`.
+pub fn dependsOn(p: *const W.Plugin, id: []const u8) bool {
+    for (p.depends.slice()) |x| if (std.mem.eql(u8, x.id.slice(), id)) return true;
+    return false;
+}
+
+/// Whether `p` lists `id` in its `supersedes`.
+pub fn supersedes(p: *const W.Plugin, id: []const u8) bool {
+    for (p.supersedes.slice()) |x| if (std.mem.eql(u8, x.slice(), id)) return true;
+    return false;
 }
 
 /// What a plugin that `runs` .NET plugins says it runs.
@@ -391,6 +412,8 @@ test "what's wrong with a plugin" {
     try expectProblem("N", "x", whole, "\"x\" isn't a valid version. Use one like 1.2.0");
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", depends: { { id: \"No\" } } };", "plugin.skry: \"No\" isn't a valid id. Use one like example.tools");
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", native: {} };", "plugin.skry: its code has no library");
+    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", depends: { { id: \"unity\" } }, supersedes: { \"unity\" } };", "plugin.skry: it can't supersede \"unity\", itself or one it depends on");
+    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", supersedes: { \"n\" } };", "plugin.skry: it can't supersede \"n\", itself or one it depends on");
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has both native and dotnet");
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", scripts: { \"a.wrs\", \"main\" } };", "plugin.skry: \"main\" needs a language at the end, like main.lua");
     inline for (.{ "posing", "Wraith.Studio.Posing" }) |name| try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", features: { \"" ++ name ++ "\" } };", "plugin.skry: \"" ++ name ++ "\" isn't a feature. Use a plugin's id and the feature's, like wraith.studio.posing");
@@ -452,5 +475,6 @@ test "plugins found in a folder, or the folder itself" {
 test {
     _ = games;
     _ = Manifest;
+    _ = Index;
     _ = Package;
 }

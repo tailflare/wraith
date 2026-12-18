@@ -227,4 +227,43 @@ trait Daemon {
     async fn devList() []DevFolder;
     async fn devAdd(folder: string) BootError![]DevFolder;
     async fn devRemove(folder: string) BootError![]DevFolder;
+
+    /// The catalog's plugins this Wraith loads, or only those for game `id`, with what's installed of each.
+    async fn available(game: ?string) BootError![]CatalogPlugin;
+
+    /// A plugin from the catalog, at `version` or its newest, after what it depends on.
+    async fn installPlugin(id: string, version: ?string) BootError![]PluginChange;
+
+    /// A plugin the catalog installed. Not an essential, which can only be turned off.
+    async fn uninstallPlugin(id: string) BootError!void;
+
+    /// Updates plugin `id` from the catalog, or every plugin it installed.
+    async fn updatePlugins(id: ?string) BootError![]PluginChange;
+}
+
+/// A plugin in the site's catalog.
+struct CatalogPlugin {
+    id: string,
+    title: string,
+    summary: ?string,
+
+    /// Its newest this Wraith loads.
+    version: string,
+
+    /// Its version that's installed, if it is.
+    installed: ?string,
+
+    /// Got by itself for the games it's for.
+    essential: bool,
+}
+
+/// What installing or updating did to one plugin.
+struct PluginChange {
+    id: string,
+
+    /// Null if it was taken out.
+    version: ?string,
+
+    /// Null if it's new.
+    was: ?string,
 }

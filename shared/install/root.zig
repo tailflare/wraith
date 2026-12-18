@@ -6,6 +6,7 @@ pub const Install = @import("Install.zig");
 pub const releases = @import("releases.zig");
 pub const pack = @import("pack.zig").pack;
 pub const keys = @import("keys.zig");
+pub const fetch = @import("fetch.zig");
 pub const desktop = @import("desktop.zig");
 pub const Why = @import("Why.zig");
 pub const FakeSite = @import("fake.zig");

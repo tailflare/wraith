@@ -152,8 +152,12 @@ jobs:
         run: |
           $v = $env:VERSION
           $types = @{ ".zip" = "application/zip"; ".json" = "application/json"; ".sig" = "text/plain"; ".exe" = "application/vnd.microsoft.portable-executable" }
-          foreach ($f in Get-ChildItem "zig-out\release\$v") {
-            aws s3 cp $f.FullName "s3://$env:BUCKET/wraith/$v/$($f.Name)" --endpoint-url $env:R2_ENDPOINT --content-type $types[$f.Extension] --cache-control "public, max-age=31536000, immutable"
+          $root = (Resolve-Path "zig-out\release\$v").Path
+          foreach ($f in Get-ChildItem $root -Recurse -File) {
+            $path = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
+            $type = $types[$f.Extension]
+            if (-not $type) { echo "No content type for $path"; exit 1 }
+            aws s3 cp $f.FullName "s3://$env:BUCKET/wraith/$v/$path" --endpoint-url $env:R2_ENDPOINT --content-type $type --cache-control "public, max-age=31536000, immutable"
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
 
@@ -172,7 +176,9 @@ jobs:
         run: |
           pre=""
           [[ $VERSION == *-* ]] && pre="--prerelease"
-          gh release create "v$VERSION" zig-out/release/$VERSION/* zig-out/vscode/*.vsix --title "Wraith $VERSION" --generate-notes --verify-tag $pre
+          # Release assets can't be folders, so plugins/ goes only to the site
+          mapfile -t files < <(find "zig-out/release/$VERSION" -maxdepth 1 -type f)
+          gh release create "v$VERSION" "${files[@]}" zig-out/vscode/*.vsix --title "Wraith $VERSION" --generate-notes --verify-tag $pre
 
       - name: publish
         shell: pwsh
