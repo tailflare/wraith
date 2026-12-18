@@ -16,6 +16,7 @@ const Logs = @import("Logs.zig");
 const Machine = @import("Machine.zig");
 const Picking = @import("Picking.zig");
 const Play = @import("Play.zig");
+const Plugins = @import("Plugins.zig");
 const Prefs = @import("Prefs.zig");
 const Processes = @import("Processes.zig");
 const Running = @import("Running.zig");
@@ -69,6 +70,7 @@ covers: Covers,
 prefs: Prefs,
 library: Library,
 game: Game,
+plugins: Plugins,
 play: Play,
 running: Running,
 processes: Processes,
@@ -83,7 +85,7 @@ lock: os.sync.Mutex = .{},
 wanted: ?Screen = null,
 wanted_id: std.ArrayList(u8) = .empty,
 
-pub const Screen = enum { library, running, develop, settings, about, game };
+pub const Screen = enum { library, running, plugins, develop, settings, about, game };
 
 const Picked = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque, path: []const u8) void };
 
@@ -125,6 +127,7 @@ pub fn init(m: *Model, a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, un
         .prefs = .init(a, io, prefs_path),
         .library = .{ .m = m },
         .game = .{ .m = m },
+        .plugins = .{ .m = m },
         .play = .{ .m = m },
         .running = .{ .m = m },
         .processes = .{ .m = m },
@@ -145,6 +148,7 @@ pub fn deinit(m: *Model) void {
     m.prefs.deinit();
     m.library.deinit();
     m.game.deinit();
+    m.plugins.deinit();
     m.play.deinit();
     m.running.deinit();
     m.processes.deinit();
@@ -162,6 +166,9 @@ pub fn joined(m: *Model, daemon: C.Daemon) void {
     m.polled = 0;
     m.calls.askQuietly(daemon.stopping(), m, stopping);
     m.askGames();
+    m.plugins.joined();
+    m.game.asking_listed = false;
+    m.game.askListed();
     m.machine.load();
     m.logs.joined();
     m.updates.joined();
@@ -332,6 +339,11 @@ fn moveOn(m: *Model) void {
         m.screen = m.wanted orelse return;
         m.wanted = null;
         m.write(&m.game_id, m.wanted_id.items);
+    }
+    switch (m.screen) {
+        .plugins => m.plugins.ask(),
+        .game => m.game.askListed(),
+        else => {},
     }
     m.front.moved(m.front.ctx);
     m.changed();

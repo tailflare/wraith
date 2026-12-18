@@ -38,6 +38,7 @@ fn module(l: Layers) *std.Build.Module {
     m.addImport("lib_view", l.lib.view);
     m.addImport("shared_log_lines", l.shared.log_lines);
     m.addImport("shared_screenshots", l.shared.screenshots);
+    m.addImport("shared_games", l.shared.games);
     m.addImport("wraith_ui", l.lib.ui_types);
     // For its screenshots' settings
     m.addImport("wraith_shell", l.generated(l.v.shell));

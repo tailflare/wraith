@@ -199,7 +199,7 @@ fn exportIt(f: *File) void {
 
 fn installIt(f: *File) void {
     f.problem.clear();
-    f.installing = f.shared.api.plugins().install(.from(f.path.get()));
+    f.installing = f.shared.api.plugins().installPackage(.from(f.path.get()));
 }
 
 fn merge(f: *File) void {

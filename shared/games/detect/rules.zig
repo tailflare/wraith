@@ -22,7 +22,7 @@ pub fn labelOf(e: Engine) []const u8 {
         .love => "LÖVE",
         .nwjs => "NW.js",
         .electron => "Electron",
-        else => unreachable,
+        else => "Another engine",
     };
 }
 

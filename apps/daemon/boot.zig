@@ -4,6 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const inject = @import("inject.zig");
 const Watch = @import("Watch.zig");
+const Copies = @import("Copies.zig");
 const L = @import("shared_link").Link;
 const C = @import("shared_commands").Commands;
 const W = @import("wraith").Wraith;
@@ -51,6 +52,9 @@ pub const Loader = struct {
     bin: []const u8,
     pipe: []const u8,
 
+    /// What games load the runtime from, so it can be built again while they run.
+    copies: *Copies,
+
     /// Loads the runtime into `pid` and starts it. Unloads a running one first.
     pub fn load(l: Loader, pid: u32, how: How, console: bool) Error!C.Injected {
         const p = inject.Process.open(pid) catch |err| return mapped(err);
@@ -81,13 +85,21 @@ pub const Loader = struct {
         if ((std.unicode.calcUtf16LeLen(l.pipe) catch return error.Failed) >= init.pipe.len) return error.Failed;
         _ = std.unicode.utf8ToUtf16Le(&init.pipe, l.pipe) catch return error.Failed;
 
-        const path = std.fs.path.join(gpa, &.{ l.bin, name }) catch return error.Failed;
+        const stem = name[0 .. name.len - ".dll".len];
+        const pdb = std.fmt.allocPrint(gpa, "{s}.pdb", .{stem}) catch return error.Failed;
+        defer gpa.free(pdb);
+        const copy = l.copies.of(l.bin, &.{ name, pdb }, stem) catch |err| {
+            log.warn("can't copy the runtime from {s}: {t}", .{ l.bin, err });
+            return error.Failed;
+        };
+        const path = std.fs.path.join(gpa, &.{ copy, name }) catch return error.Failed;
         defer gpa.free(path);
         (switch (how) {
             .running, .held => p.load(gpa, path),
             .starting => p.loadStarting(gpa, path),
         }) catch |err| return mapped(err);
-        const base = (p.findModule(name) catch |err| return mapped(err)) orelse return error.Failed;
+        // Not by name, as a proxy may have loaded another
+        const base = (p.findModuleAt(path) catch |err| return mapped(err)) orelse return error.Failed;
         const start = p.findExport(gpa, base, std.mem.span(L.initExport)) catch |err| return mapped(err);
         const at = p.put(std.mem.asBytes(&init)) catch |err| return mapped(err);
         // It copies its argument before returning

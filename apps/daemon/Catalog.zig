@@ -60,13 +60,13 @@ fn refuse(d: *Daemon, why: *const Why) Error {
     return d.refuse(error.Failed, "{s}", .{why.text});
 }
 
-fn changesOf(a: std.mem.Allocator, from: []const installs.Change) error{OutOfMemory}!skry.Slice(C.PluginChange) {
-    const out = try a.alloc(C.PluginChange, from.len);
+fn changesOf(a: std.mem.Allocator, from: []const installs.Change) error{OutOfMemory}!skry.Slice(W.PluginChange) {
+    const out = try a.alloc(W.PluginChange, from.len);
     for (from, out) |x, *o| o.* = .{ .id = .from(try a.dupe(u8, x.id)), .version = .from(if (x.version) |v| try a.dupe(u8, v) else null), .was = .from(if (x.was) |v| try a.dupe(u8, v) else null) };
     return .from(out);
 }
 
-pub const Available = skry.Result(C.BootError, skry.Slice(C.CatalogPlugin));
+pub const Available = skry.Result(C.BootError, skry.Slice(W.PluginListing));
 
 pub fn availableLater(d: *Daemon, game: ?[]const u8, resolver: rt.Resolver) void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
@@ -77,33 +77,119 @@ pub fn availableLater(d: *Daemon, game: ?[]const u8, resolver: rt.Resolver) void
     }));
 }
 
-fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?[]const u8) (Error || error{OutOfMemory})!skry.Slice(C.CatalogPlugin) {
+/// The catalog's plugins this Wraith loads, then those installed without it, then built-ins, all for `game` if
+/// given. Without the catalog, only the last two.
+fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?[]const u8) (Error || error{OutOfMemory})!skry.Slice(W.PluginListing) {
     var why: Why = .{ .a = a };
-    const c = get(d, a, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else refuse(d, &why);
-    const here: ?Here = if (game) |id| try hereOf(a, &c, try d.installOf(a, id), null) else null;
+    const got: ?catalog.Catalog = get(d, a, &why) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => blk: {
+            log.info("listing plugins without the catalog: {s}", .{why.text});
+            break :blk null;
+        },
+    };
+    const empty: catalog.Catalog = .{ .plugins = .{ .plugins = .empty, .revoked = .empty }, .games = "" };
+    const c = if (got) |*x| x else &empty;
+    const here: ?Here = if (game) |id| try hereOf(a, c, try d.installOf(a, id), null) else null;
+    const yours = try heresOf(d, a, c);
+    const off: []const []const u8 = if (game) |id| try d.settings.offIn(a, id) else &.{};
     const place = placeOf(d, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
     const have = try installs.installed(a, d.io(), place.plugins);
-    var out: std.ArrayList(C.CatalogPlugin) = .empty;
+    var local: std.ArrayList(plugins.Found) = .empty;
+    try plugins.scan(a, d.io(), place.plugins, false, &local);
+    var built: std.ArrayList(plugins.Found) = .empty;
+    try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &built);
+
+    var out: std.ArrayList(W.PluginListing) = .empty;
     for (c.plugins.plugins.slice()) |*p| {
+        // Listed with the built-ins below
+        if (contains(place.builtins, p.id.slice())) continue;
         const r = plugins.Index.pick(p, null) orelse continue;
-        if (here) |h| if (try catalog.essentials.fit(a, &r.manifest, h) == null) continue;
         const m = &r.manifest;
-        const installed: ?[]const u8 = for (have) |i| {
-            if (std.mem.eql(u8, i.id, p.id.slice())) break try out_a.dupe(u8, i.version);
+        if (here) |h| if (try catalog.essentials.fit(a, m, h) == null) continue;
+        const installed = for (have) |i| {
+            if (std.mem.eql(u8, i.id, p.id.slice())) break i;
         } else null;
+        var count: u32 = 0;
+        for (yours) |h| count += @intFromBool(try catalog.essentials.fit(a, m, h) != null);
+        var games: std.ArrayList(skry.String) = .empty;
+        var engines: std.ArrayList(W.GameEngine) = .empty;
+        for (m.games.slice()) |g| if (g.engine.get()) |e| try engines.append(out_a, e) else try games.append(out_a, .from(try out_a.dupe(u8, g.name.slice())));
         try out.append(out_a, .{
             .id = .from(try out_a.dupe(u8, p.id.slice())),
             .title = .from(try out_a.dupe(u8, m.plugin.title.slice())),
-            .summary = .from(if (m.plugin.summary.optional()) |s| try out_a.dupe(u8, s) else null),
+            .summary = .from(try dupeOpt(out_a, m.plugin.summary.optional())),
+            .author = .from(try dupeOpt(out_a, m.plugin.author.optional())),
             .version = .from(try out_a.dupe(u8, m.version.slice())),
-            .installed = .from(installed),
+            .installed = .from(if (installed) |i| try out_a.dupe(u8, i.version) else null),
+            .builtin = false,
+            .byHand = if (installed) |i| i.record == null else false,
             .essential = p.essential,
+            .games = .from(games.items),
+            .engines = .from(engines.items),
+            .yours = count,
+            .page = .from(try std.fmt.allocPrint(out_a, "{s}/plugins/{s}", .{ d.options.catalog.site, p.id.slice() })),
+            .off = contains(off, p.id.slice()),
         });
     }
+    for ([_][]const plugins.Found{ local.items, built.items }, [_]bool{ false, true }) |found, builtin| for (found) |f| {
+        const def = switch (f.read) {
+            .ok => |x| x,
+            .bad => continue,
+        };
+        // The catalog's, listed above
+        if (!builtin and plugins.Index.find(&c.plugins, def.id) != null) continue;
+        if (here) |h| if (!fits(def.games, h)) continue;
+        var count: u32 = 0;
+        for (yours) |h| count += @intFromBool(fits(def.games, h));
+        var games: std.ArrayList(skry.String) = .empty;
+        var engines: std.ArrayList(W.GameEngine) = .empty;
+        for (def.games) |set| for (set.tags) |t| if (t.engine) |e| try engines.append(out_a, e) else try games.append(out_a, .from(try out_a.dupe(u8, set.name)));
+        try out.append(out_a, .{
+            .id = .from(try out_a.dupe(u8, def.id)),
+            .title = .from(try out_a.dupe(u8, def.plugin.title.slice())),
+            .summary = .from(try dupeOpt(out_a, def.plugin.summary.optional())),
+            .author = .from(try dupeOpt(out_a, def.plugin.author.optional())),
+            .version = .from(try out_a.dupe(u8, def.version)),
+            .installed = .from(try out_a.dupe(u8, def.version)),
+            .builtin = builtin,
+            .byHand = !builtin,
+            .essential = false,
+            .games = .from(games.items),
+            .engines = .from(engines.items),
+            .yours = count,
+            .page = .from(null),
+            .off = contains(off, def.id),
+        });
+    };
     return .from(out.items);
 }
 
-pub const Changed = skry.Result(C.BootError, skry.Slice(C.PluginChange));
+fn contains(list: []const []const u8, id: []const u8) bool {
+    for (list) |x| if (std.mem.eql(u8, x, id)) return true;
+    return false;
+}
+
+fn dupeOpt(a: std.mem.Allocator, s: ?[]const u8) error{OutOfMemory}!?[]const u8 {
+    return if (s) |x| try a.dupe(u8, x) else null;
+}
+
+/// Whether a plugin declaring `sets` is for the game at `here`. One declaring none is for every game.
+fn fits(sets: []const plugins.games.Set, here: Here) bool {
+    if (sets.len == 0) return true;
+    for (sets) |set| for (set.tags) |t| if (t.is(here)) return true;
+    return false;
+}
+
+/// Each of the player's games, as plugins tell them.
+fn heresOf(d: *Daemon, a: std.mem.Allocator, c: *const catalog.Catalog) error{OutOfMemory}![]Here {
+    const games = try d.knownGames(a);
+    const out = try a.alloc(Here, games.len);
+    for (games, out) |g, *h| h.* = try hereOf(a, c, g, null);
+    return out;
+}
+
+pub const Changed = skry.Result(C.BootError, skry.Slice(W.PluginChange));
 
 pub fn installLater(d: *Daemon, id: []const u8, version: ?[]const u8, resolver: rt.Resolver) void {
     changeLater(d, .{ .install = .{ id, version } }, resolver);
@@ -142,6 +228,7 @@ fn change(d: *Daemon, a: std.mem.Allocator, what: Change) (Error || error{OutOfM
         .update => |one| update(a, io, &c, place, one, &why),
     } catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else refuse(d, &why);
     for (done) |x| log.info("{s} {s}{s}{s}", .{ x.id, x.version orelse "taken out", if (x.was != null) ", was " else "", x.was orelse "" });
+    if (done.len > 0) d.reload();
     return done;
 }
 
@@ -173,6 +260,50 @@ fn uninstall(d: *Daemon, a: std.mem.Allocator, id: []const u8) Error!void {
     const place = placeOf(d, a) catch return error.Failed;
     installs.remove(a, io, place, id, &why) catch |err| return if (err == error.OutOfMemory) error.Failed else refuse(d, &why);
     log.info("{s} uninstalled", .{id});
+    d.reload();
+}
+
+/// What a game's runtime gets, as `Wraith.CatalogError`.
+fn asCatalog(err: Error) W.CatalogError.Error {
+    return if (err == error.NotFound) error.NotFound else error.Failed;
+}
+
+pub const GameAvailable = skry.Result(W.CatalogError, skry.Slice(W.PluginListing));
+
+pub fn availableForLater(d: *Daemon, game: []const u8, resolver: rt.Resolver) void {
+    var arena: std.heap.ArenaAllocator = .init(d.gpa);
+    defer arena.deinit();
+    rt.resolve(resolver, GameAvailable.from(available(d, arena.allocator(), rt.holding(&resolver), game) catch |err| switch (err) {
+        error.OutOfMemory => return resolver.fail(.internal),
+        else => |e| asCatalog(e),
+    }));
+}
+
+pub const GameChanged = skry.Result(W.CatalogError, skry.Slice(W.PluginChange));
+
+pub fn installForLater(d: *Daemon, id: []const u8, resolver: rt.Resolver) void {
+    changeForLater(d, .{ .install = .{ id, null } }, resolver);
+}
+
+pub fn updateForLater(d: *Daemon, id: ?[]const u8, resolver: rt.Resolver) void {
+    changeForLater(d, .{ .update = id }, resolver);
+}
+
+fn changeForLater(d: *Daemon, what: Change, resolver: rt.Resolver) void {
+    var arena: std.heap.ArenaAllocator = .init(d.gpa);
+    defer arena.deinit();
+    const done = change(d, arena.allocator(), what) catch |err| switch (err) {
+        error.OutOfMemory => return resolver.fail(.internal),
+        else => |e| return rt.resolve(resolver, GameChanged.from(asCatalog(e))),
+    };
+    rt.resolve(resolver, GameChanged.from(changesOf(rt.holding(&resolver), done) catch return resolver.fail(.internal)));
+}
+
+pub fn uninstallForLater(d: *Daemon, id: []const u8, resolver: rt.Resolver) void {
+    var arena: std.heap.ArenaAllocator = .init(d.gpa);
+    defer arena.deinit();
+    uninstall(d, arena.allocator(), id) catch |err| return rt.resolve(resolver, W.CatalogError.from(asCatalog(err)));
+    rt.resolve(resolver, W.CatalogError.from(@as(W.CatalogError.Error!void, {})));
 }
 
 /// Before `install` is played from `exe`: its essentials got or updated, taken down releases taken out, and its
@@ -193,4 +324,5 @@ pub fn keep(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     const kept = installs.keep(a, io, &c, place, hereOf(a, &c, install, exe) catch return, true) catch return;
     for (kept.changes) |x| log.info("{s} {s}{s}{s}, for {s}", .{ x.id, x.version orelse "taken out", if (x.was != null) ", was " else "", x.was orelse "", install.id.slice() });
     for (kept.problems) |p| log.warn("{s}", .{p});
+    if (kept.changes.len > 0) d.reload();
 }

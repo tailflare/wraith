@@ -1,4 +1,4 @@
-//! The runtime's or daemon's log, in memory. Old entries are dropped past a limit.
+//! The runtime's or daemon's log, in memory, where old entries are dropped past a limit, and once opened in a file.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,6 +6,8 @@ const crash = @import("shared_crash");
 const W = @import("wraith").Wraith;
 
 const Log = @This();
+
+pub const File = @import("File.zig");
 
 a: std.mem.Allocator,
 lock: os.atomic.SpinLock = .{},
@@ -23,6 +25,9 @@ recent: crash.Recent = .{},
 
 /// Set as each entry's written.
 listener: ?*os.sync.Signal = null,
+
+/// Where each entry's written too, once opened.
+file: ?*File = null,
 
 pub const Entry = struct {
     level: W.Level,
@@ -50,6 +55,7 @@ pub fn init(a: std.mem.Allocator) Log {
 }
 
 pub fn deinit(l: *Log) void {
+    l.closeFile();
     while (l.entries.popFront()) |e| e.free(l.a);
     l.entries.deinit(l.a);
 }
@@ -63,6 +69,7 @@ pub fn write(l: *Log, level: W.Level, scope: []const u8, message: []const u8) vo
     const e: Entry = .{ .level = level, .at = os.time.unix(), .scope = s, .message = m };
     l.entries.pushBack(l.a, e) catch return e.free(l.a);
     l.recent.add(std.enums.tagName(W.Level, level) orelse "?", s, m);
+    if (l.file) |f| f.write(level, e.at, s, m);
     l.size += e.bytes();
     l.trim();
     if (l.listener) |w| w.set();
@@ -84,6 +91,38 @@ fn trim(l: *Log) void {
         l.gone += 1;
         e.free(l.a);
     }
+}
+
+/// Writes to `name` in `dir` from now on, after `heading` and the entries so far.
+pub fn openFile(l: *Log, dir: []const u8, name: []const u8, heading: []const u8) File.Error!void {
+    const f = try File.open(l.a, dir, name);
+    const t = os.time.local();
+    const line = std.fmt.allocPrint(l.a, "--- {s}, {d}-{d:0>2}-{d:0>2} ---\n", .{ heading, t.year, t.month, t.day }) catch null;
+    defer if (line) |text| l.a.free(text);
+    if (line) |text| f.writeRaw(text);
+    const old = old: {
+        l.lock.lock();
+        defer l.lock.unlock();
+        // Under the lock, so none come between those and what's new
+        for (0..l.entries.len) |i| {
+            const e = l.entries.at(i);
+            f.write(e.level, e.at, e.scope, e.message);
+        }
+        defer l.file = f;
+        break :old l.file;
+    };
+    if (old) |o| o.close();
+}
+
+/// Writes what's queued and stops writing to it.
+pub fn closeFile(l: *Log) void {
+    const f = f: {
+        l.lock.lock();
+        defer l.lock.unlock();
+        defer l.file = null;
+        break :f l.file orelse return;
+    };
+    f.close();
 }
 
 pub fn setLimit(l: *Log, bytes: u64) void {
@@ -150,6 +189,10 @@ pub fn listen(l: *Log, wake: ?*os.sync.Signal) void {
 /// How many `since` gives at once, fewer once they have this much text.
 pub const page = 512;
 const page_text = 64 << 10;
+
+test {
+    _ = File;
+}
 
 test "what isn't UTF-8 is read as it can be" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);

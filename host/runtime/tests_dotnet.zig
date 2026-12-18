@@ -45,5 +45,6 @@ fn withDotnet(a: std.mem.Allocator) !About {
     const bin = std.fs.path.dirname(std.fs.path.dirname(std.fs.path.dirname(exe).?).?).?;
     var about: About = try .init(a);
     about.said.runtime = .from(try std.fs.path.join(a, &.{ bin, "wraith.dll" }));
+    about.said.bin = .from(bin);
     return about;
 }

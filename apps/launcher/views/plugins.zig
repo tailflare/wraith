@@ -1,0 +1,104 @@
+//! Plugins to install, update and uninstall, for every game.
+
+const std = @import("std");
+const os = @import("lib_os");
+const kit = @import("lib_ui");
+const W = @import("wraith").Wraith;
+const engines = @import("shared_games").detect.rules;
+const Model = @import("../model/Model.zig");
+const Plugins = @import("../model/Plugins.zig");
+const Page = @import("Page.zig");
+
+const Ui = kit.Ui;
+const Str = kit.String;
+
+pub fn show(p: Page, page: Ui.View) !void {
+    const m = p.m;
+    const l = &m.plugins;
+    const ui, const head = p.titled(page, "PLUGINS");
+    head.gap();
+    head.button(.from("ON THE SITE"), try p.press(follow, .{ m, try std.fmt.allocPrint(p.a, "{s}/plugins", .{site(l)}) }));
+    const updates = l.updates();
+    if (updates > 0) head.with(.{ .tone = .main, .enabled = !l.isBusy("") }).button(try p.print("UPDATE ALL · {d}", .{updates}), try p.press(Plugins.update, .{ l, "" }));
+
+    const bar = ui.with(.{ .spacing = 6 }).flow();
+    for ([_]Plugins.Show{ .yours, .installed, .updates, .all }, [_][]const u8{ "FOR YOUR GAMES", "INSTALLED", "UPDATES", "ALL" }) |show_, label| {
+        var count: usize = 0;
+        for (l.all.items) |*one| count += @intFromBool(!one.builtin and !one.essential and switch (show_) {
+            .yours => one.yours > 0 or one.installed.optional() != null,
+            .installed => one.installed.optional() != null,
+            .updates => Plugins.hasUpdate(one),
+            .all => true,
+        });
+        bar.with(.{ .size = .small, .on = l.show == show_ }).button(try p.print("{s} {d}", .{ label, count }), try p.press(Plugins.setShow, .{ l, show_ }));
+    }
+    bar.gap();
+    bar.with(.{ .width = 260 }).field(.from("Find a plugin"), .from(l.find.items), try p.typed(Plugins.setFind, .{l}), .none, .none);
+
+    if (!l.all.heard) return p.note(ui, "Loading…");
+    const shown = try l.picked(p.a, false);
+    if (shown.len == 0) p.note(ui, if (l.find.items.len > 0) "No matches." else switch (l.show) {
+        .yours => "None for your games.",
+        .installed => "None installed.",
+        .updates => "All up to date.",
+        .all => "None.",
+    });
+    for (shown) |one| try card(p, ui, one);
+
+    const rest = try l.picked(p.a, true);
+    if (rest.len == 0) return;
+    const fold = ui.box().with(.{ .folded = true, .spacing = 12 }).section(.from("ESSENTIALS AND BUILT-INS"));
+    for (rest) |one| try card(p, fold, one);
+}
+
+fn site(l: *const Plugins) []const u8 {
+    for (l.all.items) |*one| if (one.page.optional()) |page| return page[0 .. std.mem.lastIndexOf(u8, page, "/plugins/") orelse page.len];
+    return "https://wraith.io";
+}
+
+fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
+    const l = &p.m.plugins;
+    const id = try p.a.dupe(u8, one.id.slice());
+    const c = ui.with(.{ .key = one.id, .tone = if (one.installed.optional() != null) .main else .plain, .spacing = 8 }).card();
+    const top = c.with(.{ .spacing = 14 }).row();
+    const name = top.with(.{ .grow = 1, .spacing = 2 }).column();
+    name.heading(one.title);
+    name.with(.{ .size = .small, .tone = .quiet }).text(if (one.author.optional()) |by| try p.print("by {s} · {s}", .{ by, one.version.slice() }) else one.version);
+    try chips(p, top.with(.{ .spacing = 6 }).flow(), one);
+    if (one.summary.optional()) |summary| c.text(.from(summary));
+
+    const foot = c.with(.{ .spacing = 10 }).row();
+    foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text(try forWhat(p, one));
+    const busy = l.isBusy(id);
+    if (busy) return foot.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…"));
+    if (Plugins.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.version.slice()}), try p.press(Plugins.update, .{ l, id }));
+    if (one.installed.optional() == null and !one.builtin) foot.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ l, id }));
+    if (one.installed.optional() != null and !one.builtin and !one.byHand and !one.essential) foot.with(.{ .tone = .danger }).button(.from("UNINSTALL"), try p.press(Plugins.uninstall, .{ l, id }));
+    if (one.page.optional()) |page| foot.button(.from("ON THE SITE"), try p.press(follow, .{ p.m, try p.a.dupe(u8, page) }));
+}
+
+fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
+    if (one.essential) ui.with(.{ .size = .small, .tone = .warning }).tag(.from("ESSENTIAL"));
+    if (one.builtin) ui.with(.{ .size = .small, .tone = .second }).tag(.from("BUILT-IN"));
+    if (Plugins.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.version.slice()}));
+    if (one.byHand) ui.with(.{ .size = .small }).tag(.from("BY HAND")) else if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag(.from("INSTALLED"));
+}
+
+/// The games it's for, or its engines and how many of the player's games those are.
+fn forWhat(p: Page, one: *const W.PluginListing) !Str {
+    var out: std.ArrayList(u8) = .empty;
+    for (one.games.slice()) |g| try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", g.slice() });
+    for (one.engines.slice()) |e| try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", engines.labelOf(e) });
+    if (one.engines.slice().len > 0) try out.appendSlice(p.a, " games");
+    if (out.items.len == 0) try out.appendSlice(p.a, "Any game");
+    if (one.games.slice().len == 0 and one.yours > 0) try out.print(p.a, " · {d} of yours", .{one.yours});
+    return .from(out.items);
+}
+
+fn follow(m: *Model, url: []const u8) void {
+    os.process.open(m.a, url) catch |err| {
+        const why = std.fmt.allocPrint(m.a, "{s} can't be opened: {t}", .{ url, err }) catch return m.say("A link can't be opened.");
+        defer m.a.free(why);
+        m.say(why);
+    };
+}

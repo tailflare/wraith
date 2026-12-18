@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const build_info = @import("build_info");
 const os = @import("lib_os");
 const usage = @import("lib_usage");
 const lib_imgui = @import("lib_imgui");
@@ -144,7 +145,7 @@ pub fn start(init: *const L.Init) !*Runtime {
     crash.install(&r.log.recent, &r.unit);
     errdefer crash.uninstall();
     // A daemon with its own pipe says where when joining
-    if (pipe.len == 0) r.reportIn(core.Roots.ofUser(r.found.allocator()) catch null);
+    if (pipe.len == 0) r.reportIn(core.Roots.ofUser(r.found.allocator()) catch null, r.about.said.bin.slice());
     r.display.init(.{ .graphics = usage.heap.named("graphics"), .audio = usage.heap.named("audio"), .input = usage.heap.named("input"), .windows = usage.heap.named("windows"), .overlay = usage.heap.named("overlay") }, &r.fibers);
     try r.display.graphics.declare(&r.api.unit, r.api.variant);
     r.scene.follow(&r.display.graphics.phases);
@@ -274,12 +275,12 @@ fn join(r: *Runtime) !void {
     if (found.console) r.openConsole();
     r.takeTheme(found.theme);
     const roots: core.Roots = .{ .roaming = found.roaming.slice(), .local = found.local.slice() };
-    r.reportIn(roots);
-    try r.setRoots(roots, &install);
+    try r.setRoots(roots, &install, found.bin.slice());
+    r.reportIn(roots, r.about.said.bin.slice());
     try r.player.project.begin(try roots.project(a, install.id.slice()), install.name.optional() orelse std.fs.path.stem(exe));
     r.openSigs(try roots.gameSigs(a, install.id.slice())) catch |err| r.print(.warn, "can't save the signature cache: {t}", .{err});
     r.assets.names.open(&r.fibers, try roots.gameNames(a, install.id.slice())) catch |err| r.print(.warn, "can't save asset names: {t}", .{err});
-    for (found.plugins.slice()) |f| try r.plugins.read(io, f.folder.slice(), .{ .source = f.source, .off = f.off });
+    for (found.plugins.slice()) |f| try r.plugins.read(io, f.folder.slice(), .{ .source = f.source, .off = f.off, .from = f.from.slice() });
     r.print(.info, "attached to {s}, with {d} plugin{s}", .{ install.name.optional() orelse install.id.slice(), found.plugins.len, if (found.plugins.len == 1) "" else "s" });
 }
 
@@ -298,6 +299,20 @@ fn hereOf(a: std.mem.Allocator, exe: []const u8, install: *const W.Install) !@im
 pub fn setTheme(r: *Runtime, theme: W.Theme) wraith.Skry.Done {
     r.takeTheme(theme);
     return rt.settled(r.runtime, wraith.Skry.Done, {}) catch .none;
+}
+
+/// For the daemon, on its line's thread: the game's plugins changed. Answers once that's in effect.
+pub fn setPlugins(r: *Runtime, found: wraith.skry.Slice(L.Found)) wraith.Skry.Done {
+    const pair = rt.make(r.runtime, wraith.Skry.Done) catch return .none;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const list = arena.allocator().alloc(Plugins.Found, found.len) catch {
+        pair.resolver.fail(.internal);
+        return pair.promise;
+    };
+    for (found.slice(), list) |f, *o| o.* = .{ .folder = f.folder.slice(), .read = .{ .source = f.source, .off = f.off, .from = f.from.slice(), .restart = f.restart, .replaces = f.replaces.get() } };
+    r.plugins.change(r.fibers.io(), list, pair.resolver) catch pair.resolver.fail(.internal);
+    return pair.promise;
 }
 
 /// For the daemon, on its line's thread.
@@ -329,18 +344,33 @@ fn takeTheme(r: *Runtime, theme: W.Theme) void {
 }
 
 /// Sets the settings folders and game details, before any plugins exist.
-fn setRoots(r: *Runtime, roots: core.Roots, install: *const W.Install) !void {
+fn setRoots(r: *Runtime, roots: core.Roots, install: *const W.Install, bin: []const u8) !void {
     const a = r.found.allocator();
     const copy = try r.unit.copyOf("Wraith.Install", install, a);
     const in: *const W.Install = @ptrCast(@alignCast(copy.value.ptr));
     const lasting: core.Roots = .{ .roaming = try a.dupe(u8, roots.roaming), .local = try a.dupe(u8, roots.local) };
-    try r.about.joined(a, in.*, lasting);
+    try r.about.joined(a, in.*, lasting, try a.dupe(u8, bin));
     try r.player.chosen.begin(lasting, in.id.slice());
 }
 
-fn reportIn(r: *Runtime, roots: ?core.Roots) void {
-    const in = roots orelse return r.print(.warn, "crashes won't be reported, no folder for them", .{});
-    crash.reportIn(gpa, in, r.about.said.exe.slice()) catch |err| r.print(.warn, "crashes won't be reported: {t}", .{err});
+/// Where crashes are reported and the log's written, once it's known.
+fn reportIn(r: *Runtime, roots: ?core.Roots, bin: []const u8) void {
+    const in = roots orelse return r.print(.warn, "crashes won't be reported or logged, no folder for them", .{});
+    if (r.log.file == null) r.logIn(in) catch |err| r.print(.warn, "can't write the log to a file: {t}", .{err});
+    crash.reportIn(gpa, in, r.about.said.exe.slice(), bin) catch |err| r.print(.warn, "crashes won't be reported: {t}", .{err});
+}
+
+/// `<exe>-<pid>.log` in `Roots.logs`, by the exe's name, as the game isn't known yet.
+fn logIn(r: *Runtime, roots: core.Roots) !void {
+    const exe = r.about.said.exe.slice();
+    const pid = std.os.windows.GetCurrentProcessId();
+    const dir = try roots.logs(gpa, std.fs.path.stem(exe));
+    defer gpa.free(dir);
+    const name = try std.fmt.allocPrint(gpa, "{s}-{d}.log", .{ std.fs.path.stem(exe), pid });
+    defer gpa.free(name);
+    const heading = try std.fmt.allocPrint(gpa, "{s} (pid {d}), Wraith {s}", .{ std.fs.path.basename(exe), pid, build_info.version });
+    defer gpa.free(heading);
+    try r.log.openFile(dir, name, heading);
 }
 
 fn openSigs(r: *Runtime, path: []const u8) !void {
@@ -385,6 +415,31 @@ var current: ?*Runtime = null;
 var stuck = false;
 var current_lock: os.sync.Mutex = .{};
 
+/// Named for the game, so another copy of the runtime loaded from elsewhere, whose globals are its own, sees it's in.
+var marker: ?os.sys.Win32.Foundation.HANDLE = null;
+
+/// False if a runtime's in this game already.
+fn mark() bool {
+    const sys = os.sys;
+    var name: [64]u8 = undefined;
+    const text = std.fmt.bufPrint(&name, "Local\\Wraith.Runtime.{d}", .{sys.Win32.System.Threading.GetCurrentProcessId()}) catch unreachable;
+    var wide: [64:0]u16 = undefined;
+    wide[std.unicode.utf8ToUtf16Le(&wide, text) catch unreachable] = 0;
+    // Without one, the globals still keep this copy to one
+    const event = sys.opt(sys.Win32.System.Threading.CreateEventW(null, sys.of(true), sys.of(false), &wide)) orelse return true;
+    if (sys.Win32.Foundation.GetLastError() == .ERROR_ALREADY_EXISTS) {
+        _ = sys.Win32.Foundation.CloseHandle(event);
+        return false;
+    }
+    marker = event;
+    return true;
+}
+
+fn unmark() void {
+    if (marker) |m| _ = os.sys.Win32.Foundation.CloseHandle(m);
+    marker = null;
+}
+
 /// `wraith_init`, on a thread made by the loader. Copies its argument, starts and returns.
 pub fn wraithInit(arg: ?*anyopaque) callconv(.winapi) u32 {
     const init: *const L.Init = @ptrCast(@alignCast(arg orelse return 2));
@@ -400,11 +455,11 @@ const Beginning = struct {
     fn run(b: *Beginning) void {
         current_lock.lock();
         defer current_lock.unlock();
-        if (current != null or stuck) {
+        if (current != null or stuck or !mark()) {
             b.code = L.alreadyIn;
             return;
         }
-        current = start(b.init) catch return;
+        current = start(b.init) catch return unmark();
         b.code = 0;
     }
 };
@@ -431,6 +486,7 @@ const Ending = struct {
             e.left = std.math.maxInt(u32);
             return;
         }
+        unmark();
         // No slot's end left pointing into code about to go
         skry_rt.releaseAll();
         e.left = std.math.lossyCast(u32, usage.heap.liveBytes());

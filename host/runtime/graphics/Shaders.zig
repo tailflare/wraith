@@ -187,11 +187,29 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
             return rt.settled(d.runtime, Skry.Promise(Compiled), .from(W.ShaderCompiled{ .bytecode = .from("bytes"), .messages = .from(&.{}), .registers = .from(&.{}) })) catch .none;
         }
 
+        // Not asked here
+        pub fn available(_: *@This()) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginListing))) {
+            return .none;
+        }
+        pub fn install(_: *@This(), _: skry.String) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
+            return .none;
+        }
+        pub fn update(_: *@This(), _: skry.String) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
+            return .none;
+        }
+        pub fn uninstall(_: *@This(), _: skry.String) Skry.Promise(W.CatalogError) {
+            return .none;
+        }
+
         pub fn join(_: *@This(), _: L.Session) Skry.Promise(L.Joined) {
             return .none;
         }
 
         pub fn setPlugin(_: *@This(), _: skry.String, _: bool) Skry.Done {
+            return .none;
+        }
+
+        pub fn reloadPlugins(_: *@This(), _: skry.String) Skry.Promise(W.PluginError) {
             return .none;
         }
     };

@@ -333,6 +333,52 @@ test "a plugin that supersedes another stops it and starts in its place, and two
     try testing.expect(plugins.settled);
 }
 
+test "the daemon's new list starts what's new, stops what's gone, and moves one to its new folder after what needs it" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const plugins = &h.plugins;
+
+    try plugins.read(io, try h.fake("base", "example.base", fakes.c, ""), .{});
+    const top = try h.fake("top", "example.top", fakes.zig, "{ id: \"example.base\" }");
+    try plugins.read(io, top, .{});
+    try plugins.read(io, try h.fake("other", "example.other", fakes.cpp, ""), .{});
+    try plugins.start();
+    plugins.idle();
+    for (plugins.list.items) |e| try testing.expectEqual(.running, e.state);
+
+    const moved = try h.fake("base-2", "example.base", fakes.c, "");
+    const new = try h.fake("new", "example.new", fakes.cpp, "");
+    const pair = try rt.make(h.runtime, Skry.Done);
+    try plugins.change(io, &.{ .{ .folder = moved, .read = .{ .from = "C:\\example\\base" } }, .{ .folder = top, .read = .{} }, .{ .folder = new, .read = .{} } }, pair.resolver);
+    plugins.idle();
+    try rt.await(io, pair.promise);
+    try testing.expectEqual(null, plugins.named("example.other"));
+    const base = plugins.named("example.base").?;
+    try testing.expectEqualStrings(moved, base.folder);
+    try testing.expectEqualStrings("C:\\example\\base", base.from);
+    try testing.expectEqual(3, plugins.list.items.len - 1);
+    for (plugins.list.items) |e| if (e != plugins.project) try testing.expectEqual(.running, e.state);
+    try testing.expectEqual(1, h.times("example.other was taken out"));
+
+    // Told to start again where it is, it does, with what needs it
+    const again = try rt.make(h.runtime, Skry.Done);
+    try plugins.change(io, &.{ .{ .folder = moved, .read = .{ .from = "C:\\example\\base", .restart = true, .replaces = .installed } }, .{ .folder = top, .read = .{} }, .{ .folder = new, .read = .{} } }, again.resolver);
+    plugins.idle();
+    try rt.await(io, again.promise);
+    var moves: usize = 0;
+    var i: usize = 0;
+    while (h.log.at(i)) |e| : (i += 1) moves += @intFromBool(std.mem.startsWith(u8, e.message, "example.base ") and std.mem.endsWith(u8, e.message, " is from C:\\example\\base now"));
+    try testing.expectEqual(2, moves);
+    try testing.expectEqual(.installed, plugins.named("example.base").?.replaces.?);
+    for (plugins.list.items) |e| if (e != plugins.project) try testing.expectEqual(.running, e.state);
+
+    plugins.stop();
+    plugins.idle();
+    try testing.expect(plugins.settled);
+}
+
 test "a package is read, with why one can't be or isn't installed" {
     var h: Harness = undefined;
     try h.init(2);
@@ -359,7 +405,11 @@ test "a package is read, with why one can't be or isn't installed" {
     try testing.expectEqualStrings("1.2", (try (try rt.await(io, control.readPackage(.from(again)))).get()).version.slice());
     try testing.expectError(error.NotAPlugin, (try rt.await(io, control.writePackage(.from(again), .empty))).check());
     // There's no game, so nowhere for it
-    try testing.expectError(error.Failed, (try rt.await(io, control.install(.from(path)))).check());
+    try testing.expectError(error.Failed, (try rt.await(io, control.installPackage(.from(path)))).check());
+    // Nor a daemon for the catalog's
+    try testing.expectError(error.Failed, (try rt.await(io, control.available())).get());
+    try testing.expectEqualStrings("Wraith's daemon can't be reached", rt.explanation(h.runtime, error.Failed));
+    try testing.expectError(error.Failed, (try rt.await(io, control.reload(.from(null)))).check());
 }
 
 test "one that never starts holds up no other, and gives up as it's turned off or they stop" {

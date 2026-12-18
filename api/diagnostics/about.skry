@@ -20,4 +20,7 @@ struct About {
     roaming: string,
     local: string,
     devPlugins: string,
+
+    /// Wraith's folder, with its helpers, .NET and built-in plugins. `runtime` is a copy, elsewhere, if the daemon loaded it.
+    bin: string,
 }

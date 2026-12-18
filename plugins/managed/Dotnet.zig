@@ -130,9 +130,10 @@ fn beside(d: *Dotnet) Error![]u8 {
     return std.fs.path.join(d.gpa, &.{ std.fs.path.dirname(dll) orelse ".", config_name });
 }
 
-/// Wraith's .NET, in `dotnet\x64` or `x86` next to its DLL. Null if it's missing, like in some tests.
+/// Wraith's .NET, in `dotnet\x64` or `x86` in its folder. Null if it's missing, like in some tests.
 fn folder(d: *Dotnet) error{OutOfMemory}!?[]u8 {
-    const dir = std.fs.path.dirname(d.api.about().runtime.slice()) orelse return null;
+    const dir = d.api.about().bin.slice();
+    if (dir.len == 0) return null;
     return try std.fmt.allocPrint(d.gpa, "{s}\\dotnet\\{s}", .{ dir, if (builtin.cpu.arch == .x86) "x86" else "x64" });
 }
 

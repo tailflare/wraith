@@ -47,12 +47,21 @@ pub fn main(init: std.process.Init) !void {
         else => |e| return e,
     };
     Log.for_std.store(&daemon.logged, .release);
+    openLog(a, daemon) catch |err| std.log.scoped(.daemon).warn("can't write the log to a file: {t}", .{err});
     std.log.scoped(.daemon).info("Wraith {s} started", .{build_info.version});
     daemon.run();
     const moving = a.dupe(Daemon.Moving, daemon.moving.items) catch &.{};
     Log.for_std.store(null, .release);
     daemon.destroy();
     if (install) |i| try moveGames(a, init.io, i, moving);
+}
+
+/// `wraith-daemon-<pid>.log` in `Roots.logs`.
+fn openLog(a: std.mem.Allocator, daemon: *Daemon) !void {
+    const pid = std.os.windows.GetCurrentProcessId();
+    const name = try std.fmt.allocPrint(a, "wraith-daemon-{d}.log", .{pid});
+    const heading = try std.fmt.allocPrint(a, "wraith-daemon (pid {d})", .{pid});
+    try daemon.logged.openFile(try daemon.options.roots.logs(a, null), name, heading);
 }
 
 /// Games onto the version that's just been installed, whose first call starts its daemon.

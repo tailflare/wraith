@@ -1,4 +1,4 @@
-//! The player's UI besides the bar: tweaks, settings, log and about windows, screenshots, muting, and the developer bar's stats.
+//! The player's UI besides the bar: tweaks, plugins, settings, log and about windows, screenshots, muting, and the developer bar's stats.
 
 const std = @import("std");
 const builtin = @import("shared_builtin");
@@ -12,6 +12,7 @@ const Looks = @import("Looks.zig");
 const Muting = @import("Muting.zig");
 const Page = @import("Page.zig").Page;
 const PlayerTweaks = @import("PlayerTweaks.zig");
+const PluginsPage = @import("PluginsPage.zig");
 const Screenshots = @import("Screenshots.zig");
 const SettingsPage = @import("SettingsPage.zig");
 const TweaksPage = @import("TweaksPage.zig");
@@ -33,6 +34,7 @@ const Shell = struct {
 
     // Its windows, each until it's closed
     tweaks_page: ?*Page(TweaksPage) = null,
+    plugins_page: ?*Page(PluginsPage) = null,
     settings_page: ?*Page(SettingsPage) = null,
     log_page: ?*Page(Log) = null,
     licenses_page: ?*Page(LicensesPage) = null,
@@ -79,6 +81,7 @@ const Shell = struct {
         s.follow(ours.get());
         s.followOverlay(wraiths.get());
         s.tweaks_page = try .open(a, api, TweaksPage.options, .init(a, api));
+        s.plugins_page = try .open(a, api, PluginsPage.options, .init(a, api));
         s.settings_page = try .open(a, api, SettingsPage.options, .{ .settings = .init(a, api, null) });
         s.log_page = try .open(a, api, Log.options, .{ .log = api.log(), .arena = .init(a) });
         s.licenses_page = try .open(a, api, LicensesPage.options, .{ .api = api });
@@ -109,6 +112,8 @@ const Shell = struct {
     fn lookAgain(s: *Shell) void {
         const p = s.tweaks_page.?;
         if (p.panel.isOpen() and p.of.isStale()) p.panel.changed();
+        const plugins = s.plugins_page.?;
+        if (plugins.panel.isOpen() and plugins.of.isStale()) plugins.panel.changed();
     }
 
     fn settingsChanged(s: *Shell) void {
@@ -145,7 +150,7 @@ const Shell = struct {
             x.* = .none;
         }
         // About's buttons open the log and licences
-        inline for (.{ &s.about_page, &s.licenses_page, &s.log_page, &s.settings_page, &s.tweaks_page }) |page| {
+        inline for (.{ &s.about_page, &s.licenses_page, &s.log_page, &s.settings_page, &s.plugins_page, &s.tweaks_page }) |page| {
             if (page.*) |p| p.close();
             page.* = null;
         }

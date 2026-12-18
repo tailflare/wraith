@@ -12,6 +12,7 @@ const Api = @import("shared_api");
 const Fibers = @import("host_fibers").Fibers;
 const Manifest = @import("player/Manifest.zig");
 const Packages = @import("Packages.zig");
+const Link = @import("shared_link").Link;
 const Plugin = @import("Plugin.zig");
 const Answers = @import("game/Answers.zig");
 const ScriptFile = @import("ScriptFile.zig");
@@ -59,6 +60,12 @@ settled: bool = true,
 /// Reads and installs them.
 packages: Fibers.Group = .{},
 
+/// New ones from the daemon's last list, added once nothing's starting or stopping. Under the lock.
+added: std.ArrayList(*Entry) = .empty,
+
+/// Who's told once the daemon's last lists are in effect. Under the lock.
+changed_answers: std.ArrayList(rt.Resolver) = .empty,
+
 /// Held for entries' states, never while a plugin's code runs or a task waits.
 lock: os.sync.Mutex = .{},
 
@@ -82,7 +89,10 @@ pub const Hook = struct {
 
 pub const Entry = struct {
     arena: std.heap.ArenaAllocator,
+
+    /// Where it's read from, a copy if it has code, and where it's installed or built.
     folder: []const u8,
+    from: []const u8,
     definition: folders.Definition,
 
     skry: PluginSkry,
@@ -93,6 +103,9 @@ pub const Entry = struct {
 
     /// What `on_set` last heard.
     saved_off: bool,
+
+    /// The copy a dev build loads in place of.
+    replaces: ?W.PluginSource = null,
 
     /// Its dependencies, as indexes in `list`.
     needs: []const u32 = &.{},
@@ -123,6 +136,19 @@ pub const Entry = struct {
     /// What files and consoles last heard it's doing.
     heard: struct { state: State, wanted: bool } = .{ .state = .found, .wanted = false },
 
+    /// What the daemon's last list has for it. Under the lock.
+    next: Next = .stays,
+
+    pub const Next = union(enum) {
+        stays,
+
+        /// It's not on the list, so it stops and goes.
+        goes,
+
+        /// It's at a new folder, which this entry has read, so it stops and starts again from there.
+        moves: *Entry,
+    };
+
     pub fn id(e: *const Entry) []const u8 {
         return e.definition.id;
     }
@@ -144,7 +170,7 @@ pub fn init(p: *Plugins, runtime: rt.Runtime, host: Plugin.Host) error{OutOfMemo
     const m = try arena.allocator().create(W.Plugin);
     m.* = .{ .title = .from(project_title) };
     const id = ScriptFile.Place.project;
-    e.* = .{ .arena = arena, .folder = "", .definition = .{ .id = id, .name = id, .version = "", .plugin = m }, .skry = .{ .id = id, .targets = &host.player.targets }, .source = .dev, .off = false, .saved_off = false };
+    e.* = .{ .arena = arena, .folder = "", .from = "", .definition = .{ .id = id, .name = id, .version = "", .plugin = m }, .skry = .{ .id = id, .targets = &host.player.targets }, .source = .dev, .off = false, .saved_off = false };
     try p.list.append(p.a, e);
     p.project = e;
     p.checks = .{ .plugins = p };
@@ -172,44 +198,184 @@ pub fn deinit(p: *Plugins) void {
     for (p.list.items) |e| {
         e.task.wait(p.host.fibers);
         std.debug.assert(e.plugin == null);
-        e.skry.deinit();
-        e.arena.deinit();
-        p.a.destroy(e);
+        if (e.next == .moves) p.drop(e.next.moves);
+        p.drop(e);
     }
     p.list.deinit(p.a);
+    for (p.added.items) |e| p.drop(e);
+    p.added.deinit(p.a);
+    for (p.changed_answers.items) |r| r.fail(.gone);
+    p.changed_answers.deinit(p.a);
+}
+
+/// An entry that isn't running, and isn't in `list`.
+fn drop(p: *Plugins, e: *Entry) void {
+    e.skry.deinit();
+    e.arena.deinit();
+    p.a.destroy(e);
 }
 
 pub const Read = struct {
     source: W.PluginSource = .dev,
     off: bool = false,
+
+    /// Where it's installed or built, if `folder` is a copy.
+    from: ?[]const u8 = null,
+
+    /// Started again even if it's where it was.
+    restart: bool = false,
+
+    /// The copy a dev build loads in place of.
+    replaces: ?W.PluginSource = null,
 };
 
 /// Reads the plugin in `folder`, if there is one. Skips it if its id is taken.
 pub fn read(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Allocator.Error!void {
+    const e = try p.entryOf(io, folder, how) orelse return;
+    for (p.list.items) |x| if (std.mem.eql(u8, x.id(), e.id())) {
+        p.print(.warn, "{s}: {s} is already at {s}", .{ e.from, e.id(), x.from });
+        return p.drop(e);
+    };
+    errdefer p.drop(e);
+    try p.host.player.targets.offer(e.definition.games);
+    try p.list.append(p.a, e);
+}
+
+/// An entry for the plugin in `folder`, not yet in `list`. Null if there's none or it's wrong, which is logged.
+fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Allocator.Error!?*Entry {
     var arena: std.heap.ArenaAllocator = .init(p.a);
     errdefer arena.deinit();
     const a = arena.allocator();
+    const from = how.from orelse folder;
     const r = try folders.read(a, io, folder) orelse {
-        p.print(.err, "{s}: no {s}", .{ folder, folders.file_name });
-        return arena.deinit();
+        p.print(.err, "{s}: no {s}", .{ from, folders.file_name });
+        arena.deinit();
+        return null;
     };
     const definition = switch (r) {
         .ok => |d| d,
         .bad => |problem| {
-            p.print(.err, "{s}: {f}", .{ folder, problem });
-            return arena.deinit();
+            p.print(.err, "{s}: {f}", .{ from, problem });
+            arena.deinit();
+            return null;
         },
     };
-    for (p.list.items) |e| if (std.mem.eql(u8, e.id(), definition.id)) {
-        p.print(.warn, "{s}: {s} is already at {s}", .{ folder, e.id(), e.folder });
-        return arena.deinit();
-    };
     const e = try p.a.create(Entry);
-    errdefer p.a.destroy(e);
-    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .definition = definition, .skry = .{ .id = definition.id, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off };
-    try p.host.player.targets.offer(definition.games);
-    try p.list.append(p.a, e);
+    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .from = try a.dupe(u8, from), .definition = definition, .skry = .{ .id = definition.id, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off, .replaces = how.replaces };
     e.arena = arena;
+    return e;
+}
+
+/// A plugin folder from the daemon, as `Read` has it.
+pub const Found = struct { folder: []const u8, read: Read };
+
+/// The daemon's new list for this game. What's new is read and starts. What's gone, or at a new folder, stops after
+/// what needs it, then goes or starts again from there. `answer`, if given, is resolved once that's in effect.
+pub fn change(p: *Plugins, io: std.Io, found: []const Found, answer: ?rt.Resolver) std.mem.Allocator.Error!void {
+    var fresh: std.ArrayList(*Entry) = .empty;
+    defer fresh.deinit(p.a);
+    errdefer for (fresh.items) |e| p.drop(e);
+    for (found) |f| {
+        // One where it was stays as it is, unless it's to start again
+        if (!f.read.restart and p.isAt(f.folder)) continue;
+        try fresh.append(p.a, try p.entryOf(io, f.folder, f.read) orelse continue);
+    }
+    p.lock.lock();
+    defer p.lock.unlock();
+    try p.changed_answers.ensureUnusedCapacity(p.a, 1);
+    for (p.list.items) |e| if (e != p.project) {
+        if (e.next == .moves) p.drop(e.next.moves);
+        e.next = for (found) |f| {
+            if (!std.mem.eql(u8, f.folder, e.folder)) continue;
+            e.replaces = f.read.replaces;
+            break .stays;
+        } else .goes;
+    };
+    for (p.added.items) |e| p.drop(e);
+    p.added.clearRetainingCapacity();
+    while (fresh.pop()) |n| {
+        if (p.named(n.id())) |e| {
+            if (e == p.project or e.next == .moves) {
+                p.drop(n);
+                continue;
+            }
+            e.next = .{ .moves = n };
+            continue;
+        }
+        const twice = for (p.added.items) |x| {
+            if (std.mem.eql(u8, x.id(), n.id())) break true;
+        } else false;
+        if (twice) {
+            p.drop(n);
+            continue;
+        }
+        p.added.append(p.a, n) catch |err| {
+            p.drop(n);
+            return err;
+        };
+    }
+    if (answer) |r| p.changed_answers.appendAssumeCapacity(r);
+    p.wake.set();
+}
+
+/// Whether one's read from `folder`. Takes the lock.
+fn isAt(p: *Plugins, folder: []const u8) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    for (p.list.items) |e| if (std.mem.eql(u8, e.folder, folder)) return true;
+    return false;
+}
+
+/// Whether the daemon's last list hasn't taken effect yet. Under the lock.
+fn changing(p: *const Plugins) bool {
+    if (p.added.items.len > 0 or p.changed_answers.items.len > 0) return true;
+    for (p.list.items) |e| if (e.next != .stays) return true;
+    return false;
+}
+
+/// Puts the daemon's last list in effect, once those it changes have stopped. Under the lock.
+fn apply(p: *Plugins) std.mem.Allocator.Error!void {
+    var i: usize = 0;
+    while (i < p.list.items.len) {
+        const e = p.list.items[i];
+        switch (e.next) {
+            .stays => i += 1,
+            .goes => {
+                _ = p.list.orderedRemove(i);
+                p.print(.info, "{s} was taken out", .{e.id()});
+                p.drop(e);
+            },
+            .moves => |n| {
+                e.skry.deinit();
+                e.arena.deinit();
+                e.* = .{ .arena = n.arena, .folder = n.folder, .from = n.from, .definition = n.definition, .skry = n.skry, .source = n.source, .off = e.off, .saved_off = e.saved_off, .replaces = n.replaces };
+                p.a.destroy(n);
+                p.print(.info, "{s} {s} is from {s} now", .{ e.id(), e.definition.version, e.from });
+                try p.host.player.targets.offer(e.definition.games);
+                i += 1;
+            },
+        }
+    }
+    try p.list.ensureUnusedCapacity(p.a, p.added.items.len);
+    for (p.added.items) |e| {
+        try p.host.player.targets.offer(e.definition.games);
+        p.list.appendAssumeCapacity(e);
+    }
+    p.added.clearRetainingCapacity();
+    for (p.list.items) |e| {
+        if (e == p.project or e.state == .running) continue;
+        // What it needed may be here now
+        if (e.state == .skipped) {
+            e.state = .found;
+            e.problem = null;
+        }
+        // Its checks may have read folders that changed
+        e.skry.deinit();
+        e.skry = .{ .id = e.id(), .targets = &p.host.player.targets };
+    }
+    try p.order();
+    for (p.changed_answers.items) |r| rt.resolve(r, {});
+    p.changed_answers.clearRetainingCapacity();
 }
 
 /// Sorts them by dependencies, then starts the ready ones.
@@ -370,6 +536,10 @@ pub fn step(p: *Plugins) void {
                 const did = if (p.wanted(i)) p.advance(e) else p.retire(i);
                 moved = did or moved;
             }
+            if (!moved and p.changing() and !p.pending()) {
+                p.apply() catch p.print(.err, "out of memory to change the plugins", .{});
+                moved = true;
+            }
         }
         for (p.list.items, 0..) |e, i| {
             const now: @TypeOf(e.heard) = .{ .state = e.state, .wanted = p.wanted(i) };
@@ -441,7 +611,7 @@ pub fn running(p: *Plugins, e: *const Entry) bool {
 /// Not stopping, not off, for this game, not superseded, and nothing it needs isn't.
 fn wanted(p: *const Plugins, i: usize) bool {
     const e = p.list.items[i];
-    if (p.stopping or e.off or !p.fits(e) or p.standIn(e) != null) return false;
+    if (p.stopping or e.off or e.next != .stays or !p.fits(e) or p.standIn(e) != null) return false;
     for (e.needs) |at| if (!p.wanted(at)) return false;
     return true;
 }
@@ -816,12 +986,13 @@ pub fn infos(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.Plug
             .id = .from(try a.dupe(u8, e.id())),
             .title = .from(try a.dupe(u8, e.definition.plugin.title.slice())),
             .version = .from(try a.dupe(u8, e.definition.version)),
-            .folder = .from(try a.dupe(u8, e.folder)),
+            .folder = .from(try a.dupe(u8, e.from)),
             .source = e.source,
             .state = e.state,
             .off = e.off,
             .problem = .from(if (e.problem) |why| try a.dupe(u8, why) else try p.misfit(a, e)),
             .neededBy = .from(by.items),
+            .replaces = .from(e.replaces),
         };
     }
     return out;
@@ -1034,8 +1205,49 @@ pub const Control = struct {
         return Packages.start(c.plugins, Packages.Result, path.slice());
     }
 
-    pub fn install(c: *Control, path: skry.String) wraith.Skry.Promise(W.PackageError) {
+    pub fn installPackage(c: *Control, path: skry.String) wraith.Skry.Promise(W.PackageError) {
         return Packages.start(c.plugins, W.PackageError, path.slice());
+    }
+
+    pub const Listed = skry.Result(W.CatalogError, skry.Slice(W.PluginListing));
+    pub const Changed = skry.Result(W.CatalogError, skry.Slice(W.PluginChange));
+
+    // The catalog's, through the daemon
+
+    pub fn available(c: *Control) wraith.Skry.Promise(Listed) {
+        const d = c.daemon() orelse return c.noDaemon(Listed);
+        return d.available();
+    }
+
+    pub fn install(c: *Control, id: skry.String) wraith.Skry.Promise(Changed) {
+        const d = c.daemon() orelse return c.noDaemon(Changed);
+        return d.install(id);
+    }
+
+    pub fn update(c: *Control, id: skry.String) wraith.Skry.Promise(Changed) {
+        const d = c.daemon() orelse return c.noDaemon(Changed);
+        return d.update(id);
+    }
+
+    pub fn uninstall(c: *Control, id: skry.String) wraith.Skry.Promise(W.CatalogError) {
+        const d = c.daemon() orelse return c.noDaemon(W.CatalogError);
+        return d.uninstall(id);
+    }
+
+    /// The daemon gives the game its plugins again, with these to start again.
+    pub fn reload(c: *Control, id: skry.String) wraith.Skry.Promise(W.PluginError) {
+        const d = c.daemon() orelse return c.noDaemon(W.PluginError);
+        return d.reloadPlugins(id);
+    }
+
+    fn daemon(c: *Control) ?*const Link.Daemon {
+        const d = c.plugins.host.daemon orelse return null;
+        return if (d.table == null) null else d;
+    }
+
+    fn noDaemon(c: *Control, comptime R: type) wraith.Skry.Promise(R) {
+        const r = c.plugins.runtime;
+        return rt.settled(r, wraith.Skry.Promise(R), R.from(rt.explain(r, error.Failed, "Wraith's daemon can't be reached", .{}))) catch .none;
     }
 };
 

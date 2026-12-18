@@ -67,11 +67,21 @@ struct Session {
 
 /// A plugin folder for a game, as the daemon picks it.
 struct Found {
+    /// Where it's read from: a copy, if it has code, so where it's installed or built isn't held.
     folder: string,
+
+    /// Where it's installed or built.
+    from: string,
     source: Wraith.PluginSource,
 
     /// Turned off in this game by the player.
     off: bool,
+
+    /// Started again even if it's where it was.
+    restart: bool,
+
+    /// The copy a dev build loads in place of.
+    replaces: ?Wraith.PluginSource,
 }
 
 /// What a runtime's told as it joins.
@@ -88,6 +98,9 @@ struct Joined {
 
     /// The player's theme, until `Runtime.setTheme`.
     theme: Wraith.Theme,
+
+    /// Wraith's folder, with its helpers and .NET. The runtime is loaded from a copy.
+    bin: string,
 }
 
 /// Served by the runtime.
@@ -100,6 +113,9 @@ trait Runtime {
 
     /// Reads a shader file for `plugin` as the game has it: a full path, or one in a library, like `Acme/Noise.slang` or `Acme/Noise/blur.slang`.
     async fn readShader(path: string, plugin: string) Wraith.FilesError![]const u8;
+
+    /// The game's plugins changed, as one was installed, updated or taken out. Answers once those that went or changed have stopped, and the new ones are read.
+    async fn setPlugins(plugins: []Found) void;
 }
 
 /// Served by the daemon to each runtime, which serves `Wraith.PluginControl` and `Wraith.Usage` back.
@@ -109,6 +125,15 @@ trait Daemon {
 
     /// Turns a plugin on or off in its game, and saves that.
     async fn setPlugin(id: string, on: bool) void;
+
+    /// Gives its game its plugins again, with `id`, or every one, started again.
+    async fn reloadPlugins(id: ?string) Wraith.PluginError!void;
+
+    /// As `Wraith.Plugins`, for its game.
+    async fn available() Wraith.CatalogError![]Wraith.PluginListing;
+    async fn install(id: string) Wraith.CatalogError![]Wraith.PluginChange;
+    async fn update(id: ?string) Wraith.CatalogError![]Wraith.PluginChange;
+    async fn uninstall(id: string) Wraith.CatalogError!void;
 
     /// Like `Wraith.Shaders.compile` for `plugin`. `file` has to be a full path and `target` has to be set.
     async fn compileShader(source: Wraith.ShaderSource, plugin: string) Wraith.ShaderError!Wraith.ShaderCompiled;

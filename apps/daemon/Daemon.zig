@@ -24,6 +24,8 @@ const Helpers = @import("Helpers.zig");
 const Roots = core.Roots;
 const Updates = @import("Updates.zig");
 const Catalog = @import("Catalog.zig");
+const DevWatch = @import("DevWatch.zig");
+const Copies = @import("Copies.zig");
 const installing = @import("shared_install");
 const desktop = installing.desktop;
 const proxies = @import("proxies.zig");
@@ -66,6 +68,12 @@ group: std.Io.Group = .init,
 
 /// Held while plugins are installed, updated or taken out, one change at a time.
 changing_plugins: std.Io.Mutex = .init,
+
+/// What games load plugins and the runtime from.
+copies: Copies,
+
+/// Reloads dev plugins as they're rebuilt.
+dev_watch: DevWatch,
 
 /// Set as it closes, ending waits for games to start.
 stopping: os.atomic.Value(bool) = .init(false),
@@ -153,6 +161,12 @@ const Conn = struct {
     /// Its stopper's settled, so the stop waits for it to go.
     told: bool = false,
 
+    /// The plugin folders its runtime was given, so their copies stay, under the daemon's lock. Ours.
+    given: std.ArrayList([]const u8) = .empty,
+
+    /// How many times it's been given new plugins, so an older answer leaves `given` be.
+    regiven: u32 = 0,
+
     served: Served,
 
     const Watcher = struct { from: u64, resolver: rt.Resolver };
@@ -176,9 +190,15 @@ const Conn = struct {
         }
         log.info("{s} is running Wraith, {d}", .{ nameOf(&session), session.pid });
         d.playedNow(session.install.id.slice());
-        const found = d.pick(rt.holding(&pair.resolver), session.install.id.slice()) catch return failed(pair);
+        const found = d.pick(rt.holding(&pair.resolver), session.install.id.slice(), .none) catch return failed(pair);
+        {
+            d.lock.lock();
+            defer d.lock.unlock();
+            d.takeBack(c);
+            for (found) |f| d.give(c, f.folder.slice()) catch return failed(pair);
+        }
         const theme = d.settings.theme() catch return failed(pair);
-        rt.resolve(pair.resolver, L.Joined{ .plugins = .from(found), .console = console, .theme = theme, .roaming = .from(d.options.roots.roaming), .local = .from(d.options.roots.local) });
+        rt.resolve(pair.resolver, L.Joined{ .plugins = .from(found), .console = console, .theme = theme, .roaming = .from(d.options.roots.roaming), .local = .from(d.options.roots.local), .bin = .from(d.options.bin) });
         return pair.promise;
     }
 
@@ -190,6 +210,55 @@ const Conn = struct {
         defer if (game) |g| d.gpa.free(g);
         d.settings.setOff(game orelse return rt.failed(d.runtime, Skry.Done, .internal) catch .none, id.slice(), !on) catch return rt.failed(d.runtime, Skry.Done, .internal) catch .none;
         return rt.settled(d.runtime, Skry.Done, {}) catch .none;
+    }
+
+    pub fn reloadPlugins(c: *Conn, id: skry.String) Skry.Promise(W.PluginError) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(W.PluginError)) catch return .none;
+        const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
+        d.group.concurrent(d.io(), reloadFor, .{ d, c.id, copy, pair.resolver, false }) catch reloadFor(d, c.id, copy, pair.resolver, false);
+        return pair.promise;
+    }
+
+    /// Its game's id, or null if it hasn't joined.
+    fn gameOf(c: *Conn, a: std.mem.Allocator) ?[]const u8 {
+        const d = c.daemon;
+        d.lock.lock();
+        defer d.lock.unlock();
+        const s = c.sessionOf() orelse return null;
+        return a.dupe(u8, s.install.id.slice()) catch null;
+    }
+
+    pub fn available(c: *Conn) Skry.Promise(Catalog.GameAvailable) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameAvailable)) catch return .none;
+        const game = c.gameOf(rt.holding(&pair.resolver)) orelse return failed(pair);
+        d.group.concurrent(d.io(), Catalog.availableForLater, .{ d, game, pair.resolver }) catch Catalog.availableForLater(d, game, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn install(c: *Conn, id: skry.String) Skry.Promise(Catalog.GameChanged) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
+        d.group.concurrent(d.io(), Catalog.installForLater, .{ d, copy, pair.resolver }) catch Catalog.installForLater(d, copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn update(c: *Conn, id: skry.String) Skry.Promise(Catalog.GameChanged) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
+        const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
+        d.group.concurrent(d.io(), Catalog.updateForLater, .{ d, copy, pair.resolver }) catch Catalog.updateForLater(d, copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn uninstall(c: *Conn, id: skry.String) Skry.Promise(W.CatalogError) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(W.CatalogError)) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
+        d.group.concurrent(d.io(), Catalog.uninstallForLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallForLater(d, copy, pair.resolver);
+        return pair.promise;
     }
 
     const Compiled = skry.Result(W.ShaderError, W.ShaderCompiled);
@@ -242,7 +311,7 @@ const GameFiles = struct {
 pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     const d = try gpa.create(Daemon);
     errdefer gpa.destroy(d);
-    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .logged = .init(gpa) };
+    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
     errdefer d.logged.deinit();
     errdefer d.threaded.deinit();
     d.unit = try commands.unit(gpa);
@@ -264,12 +333,20 @@ pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     d.updates = try .init(d);
     errdefer d.updates.deinit();
     d.server = try .init(gpa, options.name, .{ .first = true });
+    errdefer d.server.deinit();
+    // Once it's the only daemon, as it clears what others left
+    const loaded = try options.roots.loaded(gpa);
+    defer gpa.free(loaded);
+    d.copies = try .init(gpa, d.io(), loaded);
+    d.dev_watch = .init(d);
+    d.group.concurrent(d.io(), DevWatch.run, .{&d.dev_watch}) catch log.warn("dev plugins won't reload as they're rebuilt, as there's no thread for it", .{});
     return d;
 }
 
 /// Closes every client, waits for running work and frees the pipe's name.
 pub fn destroy(d: *Daemon) void {
     d.stopping.store(true, .release);
+    d.dev_watch.stop();
     d.updates.close();
     d.helpers.close();
     // Running work still uses them
@@ -280,12 +357,14 @@ pub fn destroy(d: *Daemon) void {
     for (conns.items) |c| d.free(c);
     conns.deinit(d.gpa);
     d.group.await(d.io()) catch {};
+    d.dev_watch.deinit();
     d.helpers.deinit();
     d.updates.deinit();
     d.moving.deinit(d.gpa);
     d.consoles.deinit(d.gpa);
     d.proxied_consoles.deinit(d.gpa);
     if (d.found) |*f| f.arena.deinit();
+    d.copies.deinit();
     d.server.deinit();
     d.runtime.drop();
     d.unit.deinit();
@@ -399,7 +478,121 @@ fn free(d: *Daemon, c: *Conn) void {
     if (c.stopper) |r| rt.resolve(r, C.Ending.stopped);
     if (c.watcher) |w| w.resolver.fail(.gone);
     if (c.session) |*s| s.deinit();
+    d.takeBack(c);
+    c.given.deinit(d.gpa);
     d.gpa.destroy(c);
+    d.sweep();
+}
+
+/// Adds `folder` to what `c`'s runtime was given. Under the lock.
+fn give(d: *Daemon, c: *Conn, folder: []const u8) error{OutOfMemory}!void {
+    const copy = try d.gpa.dupe(u8, folder);
+    errdefer d.gpa.free(copy);
+    try c.given.append(d.gpa, copy);
+}
+
+fn takeBack(d: *Daemon, c: *Conn) void {
+    for (c.given.items) |f| d.gpa.free(f);
+    c.given.clearRetainingCapacity();
+}
+
+/// Takes out the copies no game was given.
+fn sweep(d: *Daemon) void {
+    d.lock.lock();
+    defer d.lock.unlock();
+    var used: std.ArrayList([]const u8) = .empty;
+    defer used.deinit(d.gpa);
+    for (d.conns.items) |c| used.appendSlice(d.gpa, c.given.items) catch return;
+    d.copies.sweep(used.items);
+}
+
+/// Gives each game its plugins again, as they've changed. Once one has them, the copies it let go of are taken out.
+pub fn reload(d: *Daemon) void {
+    _ = d.reloadWith(.none, null);
+}
+
+/// As `reload`, starting what `again` says again, in the game `only` connects, or every game. Whether a game has
+/// any of them.
+pub fn reloadWith(d: *Daemon, again: Restart, only: ?u64) bool {
+    var named = false;
+    var arena: std.heap.ArenaAllocator = .init(d.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var games: std.ArrayList(struct { conn: u64, game: []const u8 }) = .empty;
+    {
+        d.lock.lock();
+        defer d.lock.unlock();
+        for (d.conns.items) |c| if (only == null or only == c.id) if (c.sessionOf()) |s| games.append(a, .{ .conn = c.id, .game = a.dupe(u8, s.install.id.slice()) catch return named }) catch return named;
+    }
+    for (games.items) |g| {
+        const found = d.pick(a, g.game, again) catch return named;
+        for (found) |f| named = named or f.restart;
+        const folders = d.gpa.alloc([]const u8, found.len) catch return named;
+        var done: usize = 0;
+        for (found, folders) |f, *o| {
+            o.* = d.gpa.dupe(u8, f.folder.slice()) catch break;
+            done += 1;
+        }
+        if (done < found.len) {
+            freeAll(d.gpa, folders[0..done]);
+            d.gpa.free(folders);
+            return named;
+        }
+        d.lock.lock();
+        const asked: ?struct { Skry.Done, u32 } = for (d.conns.items) |c| {
+            if (c.id != g.conn) continue;
+            // Both lists are held till it answers
+            for (folders) |f| d.give(c, f) catch {};
+            c.regiven += 1;
+            break .{ c.runtime.setPlugins(.from(found)), c.regiven };
+        } else null;
+        d.lock.unlock();
+        const x = asked orelse {
+            freeAll(d.gpa, folders);
+            d.gpa.free(folders);
+            continue;
+        };
+        d.group.concurrent(d.io(), reloaded, .{ d, g.conn, x[1], x[0], folders }) catch reloaded(d, g.conn, x[1], x[0], folders);
+    }
+    return named;
+}
+
+/// Reloads the game `conn` connects, starting `id`, or every plugin, again. Settles `resolver` as a `C.BootError` if
+/// `for_commands`, or else a `W.PluginError`.
+fn reloadFor(d: *Daemon, conn: u64, id: ?[]const u8, resolver: rt.Resolver, for_commands: bool) void {
+    const one: [1][]const u8 = .{id orelse ""};
+    const named = d.reloadWith(if (id != null) .{ .some = &one } else .all, conn);
+    const result: error{NotFound}!void = if (named or id == null) {} else d.refuse(error.NotFound, "{s} isn't in that game", .{id.?});
+    if (for_commands) rt.resolve(resolver, C.BootError.from(result)) else rt.resolve(resolver, W.PluginError.from(result));
+}
+
+fn reloaded(d: *Daemon, conn: u64, regiven: u32, asked: Skry.Done, folders: []const []const u8) void {
+    defer skry_rt.letGo();
+    defer {
+        freeAll(d.gpa, folders);
+        d.gpa.free(folders);
+    }
+    const answered = if (rt.await(d.io(), asked)) |_| true else |_| false;
+    {
+        d.lock.lock();
+        defer d.lock.unlock();
+        for (d.conns.items) |c| if (c.id == conn) {
+            const s = c.sessionOf() orelse break;
+            if (!answered) {
+                log.warn("{s} couldn't be given its new plugins", .{nameOf(s)});
+                break;
+            }
+            if (c.regiven != regiven) break;
+            d.takeBack(c);
+            for (folders) |f| d.give(c, f) catch {};
+            break;
+        };
+    }
+    d.sweep();
+}
+
+fn freeAll(gpa: std.mem.Allocator, list: []const []const u8) void {
+    for (list) |x| gpa.free(x);
 }
 
 /// Launchers told to quit that are still connected.
@@ -415,30 +608,130 @@ pub fn stop(d: *Daemon) void {
     d.server.stop();
 }
 
-/// The plugin folders for `game`: dev folders, then built-ins, then installed. The first with an id wins.
-fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8) error{OutOfMemory}![]L.Found {
+/// Which plugins a reload starts again even if they're where they were.
+pub const Restart = union(enum) {
+    none,
+    all,
+    some: []const []const u8,
+
+    fn has(r: Restart, id: []const u8) bool {
+        return switch (r) {
+            .none => false,
+            .all => true,
+            .some => |ids| contains(ids, id),
+        };
+    }
+};
+
+/// A plugin build in the dev folders.
+const DevBuild = struct {
+    found: plugins.Found,
+    id: ?[]const u8,
+
+    /// Its dev folder, as `Settings.devFolders` lists them.
+    in: usize,
+
+    /// Another build of the same id, so neither loads.
+    twin: ?usize = null,
+};
+
+/// Every build in the dev folders, in their order.
+fn devBuilds(d: *Daemon, a: std.mem.Allocator, folders: []const []const u8) error{OutOfMemory}![]DevBuild {
+    var found: std.ArrayList(plugins.Found) = .empty;
+    var in: std.ArrayList(usize) = .empty;
+    for (folders, 0..) |folder, i| {
+        try plugins.scan(a, d.io(), folder, true, &found);
+        while (in.items.len < found.items.len) try in.append(a, i);
+    }
+    const out = try a.alloc(DevBuild, found.items.len);
+    for (found.items, in.items, out) |f, i, *o| o.* = .{ .found = f, .id = if (f.read == .ok) f.read.ok.id else null, .in = i };
+    for (out, 0..) |*b, i| if (b.id) |id| for (out, 0..) |other, j| {
+        if (i != j and other.id != null and std.mem.eql(u8, other.id.?, id)) b.twin = j;
+    };
+    return out;
+}
+
+/// The built-ins, then what's installed.
+const Others = struct {
+    found: []const plugins.Found,
+    builtins: usize,
+
+    fn of(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!Others {
+        var found: std.ArrayList(plugins.Found) = .empty;
+        try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
+        const builtins = found.items.len;
+        try plugins.scan(a, d.io(), try d.options.roots.plugins(a), false, &found);
+        return .{ .found = found.items, .builtins = builtins };
+    }
+
+    /// Where the first with `id` is from, if any is.
+    fn sourceOf(o: Others, id: []const u8) ?W.PluginSource {
+        for (o.found, 0..) |f, i| if (f.read == .ok and std.mem.eql(u8, f.read.ok.id, id)) return if (i < o.builtins) .builtin else .installed;
+        return null;
+    }
+};
+
+/// The plugin folders for `game`: dev builds, then built-ins, then installed. The first with an id wins, but for two
+/// dev builds of one id, neither of which loads, and one whose installed or built-in copy the player picked.
+fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, again: Restart) error{OutOfMemory}![]L.Found {
     var out: std.ArrayList(L.Found) = .empty;
     var ids: std.ArrayList([]const u8) = .empty;
-    var found: std.ArrayList(plugins.Found) = .empty;
     const off = try d.settings.offIn(a, game);
-    for (try d.settings.devFolders(a)) |folder| try plugins.scan(a, d.io(), folder, true, &found);
-    const dev = found.items.len;
-    try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
-    const builtin_end = found.items.len;
-    try plugins.scan(a, d.io(), try d.options.roots.plugins(a), false, &found);
-    for (found.items, 0..) |f, i| {
+    const how = try d.settings.dev(a);
+    const others: Others = try .of(d, a);
+    const builds = try d.devBuilds(a, try d.settings.devFolders(a));
+    for (builds, 0..) |b, i| {
+        const id = b.id orelse {
+            try out.append(a, .{ .folder = .from(b.found.folder), .from = .from(b.found.folder), .source = .dev, .off = false, .restart = false, .replaces = .from(null) });
+            continue;
+        };
+        if (b.twin) |j| {
+            if (i < j) log.warn("{s} is in two dev folders, {s} and {s}, so neither loads", .{ id, b.found.folder, builds[j].found.folder });
+            continue;
+        }
+        const replaces = others.sourceOf(id);
+        if (replaces != null and Settings.indexOf(how.use_installed, id) != null) continue;
+        try ids.append(a, id);
+        try out.append(a, .{
+            .folder = .from(d.copyOf(b.found, again.has(id) or how.reloadsOf(id))),
+            .from = .from(b.found.folder),
+            .source = .dev,
+            .off = Settings.indexOf(off, id) != null,
+            .restart = again.has(id),
+            .replaces = .from(replaces),
+        });
+    }
+    for (others.found, 0..) |f, i| {
         const id: ?[]const u8 = if (f.read == .ok) f.read.ok.id else null;
         if (id) |x| {
-            if (i >= dev and contains(ids.items, x)) continue;
+            if (contains(ids.items, x)) continue;
             try ids.append(a, x);
         }
         try out.append(a, .{
-            .folder = .from(f.folder),
-            .source = if (i < dev) .dev else if (i < builtin_end) .builtin else .installed,
+            .folder = .from(d.copyOf(f, true)),
+            .from = .from(f.folder),
+            .source = if (i < others.builtins) .builtin else .installed,
             .off = if (id) |x| Settings.indexOf(off, x) != null else false,
+            .restart = if (id) |x| again.has(x) else false,
+            .replaces = .from(null),
         });
     }
     return out.items;
+}
+
+/// Where a game reads `f` from: a copy if it has code, which would be held, else where it is. Unless `fresh`, the
+/// last copy made, so a new build waits.
+fn copyOf(d: *Daemon, f: plugins.Found, fresh: bool) []const u8 {
+    const def = switch (f.read) {
+        .ok => |x| x,
+        .bad => return f.folder,
+    };
+    if (def.plugin.native.get() == null and def.plugin.dotnet.get() == null) return f.folder;
+    if (!fresh) if (d.copies.last(f.folder)) |path| return path;
+    return d.copies.of(f.folder, &.{}, def.id) catch |err| {
+        log.warn("can't copy {s}, so it's loaded from where it is: {t}", .{ f.folder, err });
+        return f.folder;
+    };
 }
 
 fn contains(list: []const []const u8, item: []const u8) bool {
@@ -449,17 +742,34 @@ fn contains(list: []const []const u8, item: []const u8) bool {
 /// Every dev folder, with its plugins and any problems.
 fn devFolders(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]C.DevFolder {
     const folders = try d.settings.devFolders(a);
+    const how = try d.settings.dev(a);
+    const others: Others = try .of(d, a);
+    const builds = try d.devBuilds(a, folders);
     const out = try a.alloc(C.DevFolder, folders.len);
-    for (folders, out) |folder, *o| {
-        var found: std.ArrayList(plugins.Found) = .empty;
-        try plugins.scan(a, d.io(), folder, true, &found);
-        var ids: std.ArrayList(skry.String) = .empty;
+    for (folders, out, 0..) |folder, *o, i| {
+        var list: std.ArrayList(C.DevPlugin) = .empty;
         var problems: std.ArrayList(skry.String) = .empty;
-        for (found.items) |f| switch (f.read) {
-            .ok => |x| try ids.append(a, .from(x.id)),
-            .bad => |p| try problems.append(a, .from(try std.fmt.allocPrint(a, "{s}: {f}", .{ f.folder, p }))),
-        };
-        o.* = .{ .folder = .from(folder), .plugins = .from(ids.items), .problems = .from(problems.items) };
+        for (builds) |b| {
+            if (b.in != i) continue;
+            const def = switch (b.found.read) {
+                .ok => |x| x,
+                .bad => |p| {
+                    try problems.append(a, .from(try std.fmt.allocPrint(a, "{s}: {f}", .{ b.found.folder, p })));
+                    continue;
+                },
+            };
+            const replaces = others.sourceOf(def.id);
+            try list.append(a, .{
+                .id = .from(def.id),
+                .title = def.plugin.title,
+                .folder = .from(b.found.folder),
+                .reloads = how.reloadsOf(def.id),
+                .replaces = .from(replaces),
+                .usesInstalled = replaces != null and Settings.indexOf(how.use_installed, def.id) != null,
+                .problem = .from(if (b.twin) |j| try std.fmt.allocPrint(a, "Also in {s}, so neither loads", .{builds[j].found.folder}) else null),
+            });
+        }
+        o.* = .{ .folder = .from(folder), .plugins = .from(list.items), .problems = .from(problems.items) };
     }
     return out;
 }
@@ -543,7 +853,7 @@ fn whereWraithIs(d: *Daemon) []const u8 {
 }
 
 fn loader(d: *Daemon) boot.Loader {
-    return .{ .gpa = d.gpa, .bin = d.options.bin, .pipe = d.options.name };
+    return .{ .gpa = d.gpa, .bin = d.options.bin, .pipe = d.options.name, .copies = &d.copies };
 }
 
 /// Into the game `target` names.
@@ -579,6 +889,12 @@ fn places(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!stores.Places {
 /// Every game installed, looked for now.
 fn look(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]W.Install {
     const list = try stores.discover(a, d.io(), try d.places(a));
+    try d.remember(list);
+    return list;
+}
+
+/// `list` as `found`.
+fn remember(d: *Daemon, list: []const W.Install) error{ OutOfMemory, Unexpected }!void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     errdefer arena.deinit();
     const games = d.unit.copiesOf("Wraith.Install", W.Install, list, arena.allocator()) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
@@ -586,7 +902,16 @@ fn look(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]W.I
     defer d.found_lock.unlock();
     if (d.found) |*f| f.arena.deinit();
     d.found = .{ .arena = arena, .games = games };
-    return list;
+}
+
+/// The player's games, with their engines if the launcher's asked for them since they changed.
+pub fn knownGames(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]const W.Install {
+    {
+        d.found_lock.lock();
+        defer d.found_lock.unlock();
+        if (d.found) |f| return d.unit.copiesOf("Wraith.Install", W.Install, f.games, a) catch error.OutOfMemory;
+    }
+    return d.look(a) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else &.{};
 }
 
 /// Call when installs change.
@@ -790,6 +1115,20 @@ fn proxyFailed(d: *Daemon, err: boot.Error, exe: []const u8) boot.Error {
     };
 }
 
+/// Saves `change`, then gives running games their plugins again, as which copy loads may have changed.
+fn devSet(d: *Daemon, change: Settings.DevChange) Served.Dev {
+    const R = skry.Result(C.BootError, skry.Slice(C.DevFolder));
+    const pair = rt.make(d.runtime, Served.Dev) catch return .none;
+    d.settings.setDev(change) catch |err| {
+        rt.resolve(pair.resolver, R.from(d.refuse(error.Failed, "can't save the dev settings: {t}", .{err})));
+        return pair.promise;
+    };
+    if (change == .use_installed) d.group.concurrent(d.io(), reload, .{d}) catch d.reload();
+    const list = d.devFolders(rt.holding(&pair.resolver)) catch return failed(pair);
+    rt.resolve(pair.resolver, R.from(skry.Slice(C.DevFolder).from(list)));
+    return pair.promise;
+}
+
 fn devChange(d: *Daemon, folder: []const u8, add_it: bool) Served.Dev {
     const R = skry.Result(C.BootError, skry.Slice(C.DevFolder));
     const pair = rt.make(d.runtime, Served.Dev) catch return .none;
@@ -801,6 +1140,8 @@ fn devChange(d: *Daemon, folder: []const u8, add_it: bool) Served.Dev {
         rt.resolve(pair.resolver, R.from(d.refuse(error.Failed, "can't save the dev folders: {t}", .{err})));
         return pair.promise;
     };
+    d.dev_watch.again();
+    d.group.concurrent(d.io(), reload, .{d}) catch d.reload();
     const list = d.devFolders(rt.holding(&pair.resolver)) catch return failed(pair);
     rt.resolve(pair.resolver, R.from(skry.Slice(C.DevFolder).from(list)));
     return pair.promise;
@@ -1106,6 +1447,27 @@ const Served = struct {
         rt.resolve(resolver, C.BootError.from(if (result.check()) |_| {} else |_| error.NotFound));
     }
 
+    pub fn reloadPlugins(s: *Served, pid: u32, id: skry.String) Ended {
+        const d = s.daemon;
+        d.lock.lock();
+        const conn = if (d.connOf(pid)) |c| c.id else null;
+        d.lock.unlock();
+        const pair = rt.make(d.runtime, Ended) catch return .none;
+        const of = conn orelse {
+            rt.resolve(pair.resolver, C.BootError.from(d.refuse(error.NotFound, "Wraith isn't in {d}", .{pid})));
+            return pair.promise;
+        };
+        const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
+        d.group.concurrent(d.io(), reloadFor, .{ d, of, copy, pair.resolver, true }) catch reloadFor(d, of, copy, pair.resolver, true);
+        return pair.promise;
+    }
+
+    pub fn setGamePlugin(s: *Served, game: skry.String, id: skry.String, on: bool) Ended {
+        const d = s.daemon;
+        const ended = C.BootError.from(if (d.settings.setOff(game.slice(), id.slice(), !on)) |_| {} else |err| d.refuse(error.Failed, "can't turn {s} {s} in {s}: {t}", .{ id.slice(), if (on) "on" else "off", game.slice(), err }));
+        return rt.settled(d.runtime, Ended, ended) catch .none;
+    }
+
     pub fn dump(s: *Served, pid: u32, path: skry.String) Ended {
         const d = s.daemon;
         const copy = d.gpa.dupe(u8, path.slice()) catch return rt.failed(d.runtime, Ended, .internal) catch .none;
@@ -1187,6 +1549,7 @@ const Served = struct {
         var reads: std.Io.Group = .init;
         for (list) |*i| reads.concurrent(d.io(), inspect, .{ d, a, i }) catch inspect(d, a, i);
         reads.await(d.io()) catch return resolver.fail(.cancelled);
+        d.remember(list) catch {};
         rt.resolve(resolver, skry.Slice(W.Install).from(d.unit.copiesOf("Wraith.Install", W.Install, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
     }
 
@@ -1387,6 +1750,28 @@ const Served = struct {
 
     pub fn devRemove(s: *Served, folder: skry.String) Dev {
         return s.daemon.devChange(folder.slice(), false);
+    }
+
+    pub fn devReloads(s: *Served) Skry.Promise(bool) {
+        const d = s.daemon;
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const how = d.settings.dev(arena.allocator()) catch return rt.failed(d.runtime, Skry.Promise(bool), .internal) catch .none;
+        return rt.settled(d.runtime, Skry.Promise(bool), how.reloads) catch .none;
+    }
+
+    pub fn setDevReloads(s: *Served, on: bool) Ended {
+        const d = s.daemon;
+        const ended = C.BootError.from(if (d.settings.setDev(.{ .reloads = on })) |_| {} else |err| d.refuse(error.Failed, "can't save the dev settings: {t}", .{err}));
+        return rt.settled(d.runtime, Ended, ended) catch .none;
+    }
+
+    pub fn setDevPluginReloads(s: *Served, id: skry.String, on: bool) Dev {
+        return s.daemon.devSet(.{ .plugin_reloads = .{ id.slice(), on } });
+    }
+
+    pub fn useInstalled(s: *Served, id: skry.String, on: bool) Dev {
+        return s.daemon.devSet(.{ .use_installed = .{ id.slice(), on } });
     }
 
     pub fn available(s: *Served, game: skry.String) Skry.Promise(Catalog.Available) {

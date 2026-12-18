@@ -7,6 +7,7 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const Packages = @import("Packages.zig");
 const Plugin = @import("Plugin.zig");
+const Plugins = @import("Plugins.zig");
 const Things = @import("Things.zig");
 
 const Provided = @This();
@@ -70,6 +71,26 @@ pub fn readPackage(p: *Provided, path: skry.String) Skry.Promise(Packages.Result
     return p.plugin.host.plugins.readPackage(path);
 }
 
-pub fn install(p: *Provided, path: skry.String) Skry.Promise(W.PackageError) {
-    return p.plugin.host.plugins.install(path);
+pub fn installPackage(p: *Provided, path: skry.String) Skry.Promise(W.PackageError) {
+    return p.plugin.host.plugins.installPackage(path);
+}
+
+pub fn available(p: *Provided) Skry.Promise(Plugins.Control.Listed) {
+    return p.plugin.host.plugins.available();
+}
+
+pub fn install(p: *Provided, id: skry.String) Skry.Promise(Plugins.Control.Changed) {
+    return p.plugin.host.plugins.install(id);
+}
+
+pub fn update(p: *Provided, id: skry.String) Skry.Promise(Plugins.Control.Changed) {
+    return p.plugin.host.plugins.update(id);
+}
+
+pub fn uninstall(p: *Provided, id: skry.String) Skry.Promise(W.CatalogError) {
+    return p.plugin.host.plugins.uninstall(id);
+}
+
+pub fn reload(p: *Provided, id: skry.String) Skry.Promise(W.PluginError) {
+    return p.plugin.host.plugins.reload(id);
 }

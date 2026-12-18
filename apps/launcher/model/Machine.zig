@@ -1,4 +1,5 @@
-//! Settings the daemon keeps: the theme, starting with Windows, the `wraith` command on PATH and dev folders.
+//! Settings the daemon keeps: the theme, starting with Windows, the `wraith` command on PATH, dev folders and how
+//! their plugins load.
 
 const std = @import("std");
 const C = @import("shared_commands").Commands;
@@ -16,6 +17,9 @@ startup: Cached(C.Startup, "Wraith.Commands.Startup") = .{},
 cli: Cached(C.Cli, "Wraith.Commands.Cli") = .{},
 folders: Cached(C.DevFolder, "Wraith.Commands.DevFolder") = .{},
 
+/// Dev plugins reload as they're rebuilt, once known.
+reloads: ?bool = null,
+
 pub fn deinit(x: *Machine) void {
     x.startup.clear();
     x.cli.clear();
@@ -28,6 +32,33 @@ pub fn load(x: *Machine) void {
     _ = x.m.calls.ask(d.startup(), x, heardStartup);
     _ = x.m.calls.ask(d.cli(), x, heardCli);
     _ = x.m.calls.ask(d.devList(), x, heardFolders);
+    _ = x.m.calls.ask(d.devReloads(), x, heardReloads);
+}
+
+fn heardReloads(x: *Machine, answer: ?bool) void {
+    x.reloads = answer orelse return;
+    x.m.changed();
+}
+
+pub fn setReloads(x: *Machine, on: bool) void {
+    const d = x.m.daemon orelse return;
+    x.reloads = on;
+    _ = x.m.calls.ask(d.setDevReloads(on), x, savedReloads);
+}
+
+fn savedReloads(x: *Machine, answer: ?void) void {
+    if (answer == null) _ = x.m.calls.ask((x.m.daemon orelse return).devReloads(), x, heardReloads);
+}
+
+pub fn setPluginReloads(x: *Machine, id: []const u8, on: bool) void {
+    const d = x.m.daemon orelse return;
+    _ = x.m.calls.ask(d.setDevPluginReloads(.from(id), on), x, heardFolders);
+}
+
+/// Loads the installed or built-in copy of `id` in place of its dev build, or not.
+pub fn useInstalled(x: *Machine, id: []const u8, on: bool) void {
+    const d = x.m.daemon orelse return;
+    _ = x.m.calls.ask(d.useInstalled(.from(id), on), x, heardFolders);
 }
 
 fn heardTheme(x: *Machine, answer: ?W.Theme) void {
@@ -91,6 +122,9 @@ pub fn removeFolder(x: *Machine, folder: []const u8) void {
 /// How many plugins in the folders can't load.
 pub fn problems(x: *const Machine) usize {
     var n: usize = 0;
-    for (x.folders.items) |f| n += f.problems.slice().len;
+    for (x.folders.items) |f| {
+        n += f.problems.slice().len;
+        for (f.plugins.slice()) |one| n += @intFromBool(one.problem.optional() != null);
+    }
     return n;
 }

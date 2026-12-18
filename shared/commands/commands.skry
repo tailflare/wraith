@@ -45,12 +45,31 @@ struct Attachable {
     exe: string,
 }
 
+/// A plugin in a dev folder.
+struct DevPlugin {
+    id: string,
+    title: string,
+
+    /// Where it's read from, its `dist` if it has one.
+    folder: string,
+
+    /// Reloads as it's rebuilt, if dev plugins do.
+    reloads: bool,
+
+    /// The copy it loads in place of.
+    replaces: ?Wraith.PluginSource,
+
+    /// That copy loads in its place, as the player picked.
+    usesInstalled: bool,
+
+    /// Why it can't load.
+    problem: ?string,
+}
+
 /// A folder of plugins in development, and its contents.
 struct DevFolder {
     folder: string,
-
-    /// The ids of its plugins.
-    plugins: []string,
+    plugins: []DevPlugin,
 
     /// Why some can't load.
     problems: []string,
@@ -168,6 +187,12 @@ trait Daemon {
     /// A plugin off or on in a running game, at once and for next time.
     async fn setPlugin(pid: u32, id: string, on: bool) BootError!void;
 
+    /// Starts plugin `id`, or every plugin, in a running game again from its newest files, with what needs it.
+    async fn reloadPlugins(pid: u32, id: ?string) BootError!void;
+
+    /// Turns plugin `id` on or off in game `game` from its next start.
+    async fn setGamePlugin(game: string, id: string, on: bool) BootError!void;
+
     /// Of the log in a running game, or the daemon's own with no `pid`, as `Wraith.Log.since`.
     async fn readLog(pid: ?u32, from: u64) BootError!Wraith.LogPage;
 
@@ -228,42 +253,26 @@ trait Daemon {
     async fn devAdd(folder: string) BootError![]DevFolder;
     async fn devRemove(folder: string) BootError![]DevFolder;
 
-    /// The catalog's plugins this Wraith loads, or only those for game `id`, with what's installed of each.
-    async fn available(game: ?string) BootError![]CatalogPlugin;
+    /// Whether dev plugins reload as they're rebuilt.
+    async fn devReloads() bool;
+    async fn setDevReloads(on: bool) BootError!void;
+
+    /// Whether dev plugin `id` reloads as it's rebuilt.
+    async fn setDevPluginReloads(id: string, on: bool) BootError![]DevFolder;
+
+    /// Whether the installed or built-in copy of `id` loads in place of its dev build.
+    async fn useInstalled(id: string, on: bool) BootError![]DevFolder;
+
+    /// The catalog's plugins this Wraith loads, built-ins and those installed without it, or only those for game `id`.
+    async fn available(game: ?string) BootError![]Wraith.PluginListing;
 
     /// A plugin from the catalog, at `version` or its newest, after what it depends on.
-    async fn installPlugin(id: string, version: ?string) BootError![]PluginChange;
+    async fn installPlugin(id: string, version: ?string) BootError![]Wraith.PluginChange;
 
     /// A plugin the catalog installed. Not an essential, which can only be turned off.
     async fn uninstallPlugin(id: string) BootError!void;
 
     /// Updates plugin `id` from the catalog, or every plugin it installed.
-    async fn updatePlugins(id: ?string) BootError![]PluginChange;
+    async fn updatePlugins(id: ?string) BootError![]Wraith.PluginChange;
 }
 
-/// A plugin in the site's catalog.
-struct CatalogPlugin {
-    id: string,
-    title: string,
-    summary: ?string,
-
-    /// Its newest this Wraith loads.
-    version: string,
-
-    /// Its version that's installed, if it is.
-    installed: ?string,
-
-    /// Got by itself for the games it's for.
-    essential: bool,
-}
-
-/// What installing or updating did to one plugin.
-struct PluginChange {
-    id: string,
-
-    /// Null if it was taken out.
-    version: ?string,
-
-    /// Null if it's new.
-    was: ?string,
-}

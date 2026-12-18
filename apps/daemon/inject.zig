@@ -49,10 +49,19 @@ pub const Process = struct {
 
     /// A module's base by file name, any case, 32-bit ones too. Null if it isn't loaded.
     pub fn findModule(p: Process, name: []const u8) Error!?usize {
+        return p.findBy(name, .name);
+    }
+
+    /// A module's base by its full path, any case, as two of one name can be loaded from different folders.
+    pub fn findModuleAt(p: Process, path: []const u8) Error!?usize {
+        return p.findBy(path, .path);
+    }
+
+    fn findBy(p: Process, name: []const u8, by: By) Error!?usize {
         // A process just started can't list them for a moment
         for (0..50) |i| {
             if (i != 0) os.thread.sleepMs(10);
-            return p.findModuleNow(name) catch |err| switch (err) {
+            return p.findModuleNow(name, by) catch |err| switch (err) {
                 error.TimedOut => continue,
                 else => return err,
             };
@@ -60,7 +69,9 @@ pub const Process = struct {
         return error.Failed;
     }
 
-    fn findModuleNow(p: Process, name: []const u8) Error!?usize {
+    const By = enum { name, path };
+
+    fn findModuleNow(p: Process, name: []const u8, by: By) Error!?usize {
         const snap = ToolHelp.CreateToolhelp32Snapshot(.{ .TH32CS_SNAPMODULE = true, .TH32CS_SNAPMODULE32 = true }, p.pid);
         if (@backingInt(snap) == @backingInt(F.INVALID_HANDLE_VALUE)) return error.TimedOut;
         defer _ = F.CloseHandle(snap);
@@ -68,7 +79,10 @@ pub const Process = struct {
         var ok = sys.ok(ToolHelp.Module32FirstW(snap, &e));
         if (!ok) return error.TimedOut;
         while (ok) : (ok = sys.ok(ToolHelp.Module32NextW(snap, &e))) {
-            if (nameEquals(&e.szModule, name)) return @intFromPtr(e.modBaseAddr);
+            if (nameEquals(switch (by) {
+                .name => &e.szModule,
+                .path => &e.szExePath,
+            }, name)) return @intFromPtr(e.modBaseAddr);
         }
         return null;
     }
@@ -169,7 +183,7 @@ pub const Process = struct {
         var waited: u32 = 0;
         while (true) : (waited += 1) {
             if (p.exited()) return error.Exited;
-            if ((p.findModuleNow(name) catch null) != null) return;
+            if ((p.findModuleNow(name, .name) catch null) != null) return;
             if (waited >= ready_ms) return error.TimedOut;
             os.thread.sleepMs(1);
         }
@@ -196,7 +210,7 @@ pub const Process = struct {
             try p.pause();
             paused = true;
             // Up once kernel32's listed
-            if ((p.findModuleNow("kernel32.dll") catch null) != null) break;
+            if ((p.findModuleNow("kernel32.dll", .name) catch null) != null) break;
             p.unpause();
             paused = false;
             if (waited >= ready_ms) return error.TimedOut;
@@ -320,11 +334,20 @@ fn archOf(handle: F.HANDLE) Error!Arch {
     };
 }
 
+/// ASCII in any case, the rest as it is.
 fn nameEquals(wide: []const u16, name: []const u8) bool {
-    const w = std.mem.sliceTo(wide, 0);
-    if (w.len != name.len) return false;
-    for (w, name) |c, n| if (c > 0x7F or std.ascii.toLower(@intCast(c)) != std.ascii.toLower(n)) return false;
-    return true;
+    var w = std.unicode.Utf16LeIterator.init(std.mem.sliceTo(wide, 0));
+    var n = (std.unicode.Utf8View.init(name) catch return false).iterator();
+    while (true) {
+        const x = w.nextCodepoint() catch return false;
+        const y = n.nextCodepoint();
+        if (x == null or y == null) return x == null and y == null;
+        if (lower(x.?) != lower(y.?)) return false;
+    }
+}
+
+fn lower(c: u21) u21 {
+    return if (c < 0x80) std.ascii.toLower(@intCast(c)) else c;
 }
 
 /// Allows x86 stdcall names like `name@8`, or MSVC's `_name@8`.

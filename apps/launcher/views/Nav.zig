@@ -38,6 +38,9 @@ const Shown = struct {
     /// How many games are running without Wraith.
     without: usize = 0,
 
+    /// How many plugins have updates.
+    updates: usize = 0,
+
     /// How many dev plugins can't load, if shown.
     problems: ?usize = null,
     version: []const u8 = "",
@@ -73,7 +76,7 @@ pub fn deinit(n: *Nav) void {
 /// What the model knows has changed.
 pub fn tell(n: *Nav) void {
     const m = n.m;
-    var next: Shown = .{ .arena = .init(n.a), .up = m.daemon != null, .screen = m.screen, .sessions = m.sessions.items.len, .problems = if (m.prefs.saved.showDevelop) m.machine.problems() else null };
+    var next: Shown = .{ .arena = .init(n.a), .up = m.daemon != null, .screen = m.screen, .sessions = m.sessions.items.len, .updates = m.plugins.updates(), .problems = if (m.prefs.saved.showDevelop) m.machine.problems() else null };
     next.without = if (m.without(next.arena.allocator())) |list| list.len else |_| 0;
     next.recent = recentOf(next.arena.allocator(), m) catch &.{};
     if (m.updates.info()) |x| next.version = next.arena.allocator().dupe(u8, x.version.slice()) catch "";
@@ -129,10 +132,11 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     defer n.lock.unlock();
     var buf: [2][32]u8 = undefined;
     var y = r.y + 96;
-    for ([_]Model.Screen{ .library, .running, .develop }, [_][:0]const u8{ "LIBRARY", "RUNNING", "DEVELOP" }) |screen, label| {
+    for ([_]Model.Screen{ .library, .running, .plugins, .develop }, [_][:0]const u8{ "LIBRARY", "RUNNING", "PLUGINS", "DEVELOP" }) |screen, label| {
         if (screen == .develop and n.shown.problems == null) continue;
         const count = switch (screen) {
             .running => n.shown.sessions,
+            .plugins => n.shown.updates,
             .develop => n.shown.problems.?,
             else => 0,
         };

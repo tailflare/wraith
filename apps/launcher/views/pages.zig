@@ -8,6 +8,7 @@ const develop = @import("develop.zig");
 const exes = @import("exes.zig");
 const game = @import("game.zig");
 const library = @import("library.zig");
+const plugins = @import("plugins.zig");
 const processes = @import("processes.zig");
 const running = @import("running.zig");
 const settings = @import("settings.zig");
@@ -20,6 +21,7 @@ pub fn show(p: Page, ui: kit.Ui.View) !void {
     try switch (m.screen) {
         .library => library.show(p, body),
         .running => running.show(p, body),
+        .plugins => plugins.show(p, body),
         .develop => develop.show(p, body),
         .settings => settings.show(p, body),
         .about => about.show(p, body),

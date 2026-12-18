@@ -46,8 +46,11 @@ const usage_text =
     \\                             Can be version, winmm, dinput8, dsound or winhttp
     \\  unload <pid>               Detach from a game
     \\  reload <pid>               Detach and attach again with the latest build
-    \\  plugins <pid>              List a game's plugins
-    \\  plugin <pid> <id> on|off   Turn a plugin on or off
+    \\  plugins <pid> [reload]     List a game's plugins, or start them all again from
+    \\                             their newest files
+    \\  plugin <pid> <id> on|off|reload
+    \\                             Turn a plugin on or off, or start it again from its
+    \\                             newest files, with what needs it
     \\  usage <pid> [--reset]      Show memory and timings, or reset the timings
     \\  dump <pid> <file.dmp>      Save a minidump of any process
     \\  code sig [--min <n>] [--max <n>] [--fixed <n>] <exe> <address>...
@@ -69,6 +72,9 @@ const usage_text =
     \\                             Pack a plugin and upload it to the site. Only from GitHub
     \\                             Actions so far, with id-token: write
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
+    \\  dev reload [<id>] on|off   Whether dev plugins, or one, reload as they're rebuilt
+    \\  dev use <id> installed|dev Load a plugin's installed or built-in copy in place of
+    \\                             its dev build, or the dev build again
     \\  path [on|off]              Add wraith to your PATH
     \\  startup [on|off]           Start Wraith with Windows
     \\  available [--game <id>]    List the plugins you can install, or those for a game
@@ -404,6 +410,10 @@ fn dump(c: Cli, args: []const []const u8) !void {
 }
 
 fn plugins(c: Cli, args: []const []const u8) !void {
+    if (args.len == 2 and std.mem.eql(u8, args[1], "reload")) {
+        try (try c.await(c.daemon.reloadPlugins(try pidArg(args, 0), .from(null)))).check();
+        return c.out.writeAll("Reloading every plugin.\n");
+    }
     if (args.len != 1) return error.Usage;
     const list = try (try c.await(c.daemon.plugins(try pidArg(args, 0)))).get();
     for (list.slice()) |p| {
@@ -457,6 +467,10 @@ fn ms(ns: u64) f64 {
 
 fn plugin(c: Cli, args: []const []const u8) !void {
     if (args.len != 3) return error.Usage;
+    if (std.mem.eql(u8, args[2], "reload")) {
+        try (try c.await(c.daemon.reloadPlugins(try pidArg(args, 0), .from(args[1])))).check();
+        return c.out.print("Reloading {s}.\n", .{args[1]});
+    }
     const on = if (std.mem.eql(u8, args[2], "on")) true else if (std.mem.eql(u8, args[2], "off")) false else return error.Usage;
     try (try c.await(c.daemon.setPlugin(try pidArg(args, 0), .from(args[1]), on))).check();
     try c.out.print("{s} {s}.\n", .{ args[1], if (on) "on" else "off" });
@@ -481,8 +495,17 @@ fn startup(c: Cli, args: []const []const u8) !void {
 }
 
 fn dev(c: Cli, args: []const []const u8) !void {
+    if (args.len == 2 and std.mem.eql(u8, args[0], "reload")) {
+        const on = (try onOff(args[1..])).?;
+        try (try c.await(c.daemon.setDevReloads(on))).check();
+        return c.out.print("Dev plugins {s} as they're rebuilt.\n", .{if (on) "reload" else "don't reload"});
+    }
     const list = if (args.len == 0)
         try c.await(c.daemon.devList())
+    else if (args.len == 3 and std.mem.eql(u8, args[0], "reload"))
+        try (try c.await(c.daemon.setDevPluginReloads(.from(args[1]), (try onOff(args[2..])).?))).get()
+    else if (args.len == 3 and std.mem.eql(u8, args[0], "use") and (std.mem.eql(u8, args[2], "installed") or std.mem.eql(u8, args[2], "dev")))
+        try (try c.await(c.daemon.useInstalled(.from(args[1]), std.mem.eql(u8, args[2], "installed")))).get()
     else if (args.len == 2 and std.mem.eql(u8, args[0], "add"))
         try (try c.await(c.daemon.devAdd(.from(args[1])))).get()
     else if (args.len == 2 and std.mem.eql(u8, args[0], "remove"))
@@ -490,9 +513,13 @@ fn dev(c: Cli, args: []const []const u8) !void {
     else
         return error.Usage;
     if (list.len == 0) return c.out.writeAll("No dev folders.\n");
+    if (!try c.await(c.daemon.devReloads())) try c.out.writeAll("Dev plugins don't reload as they're rebuilt.\n");
     for (list.slice()) |f| {
         try c.out.print("{s}\n", .{f.folder.slice()});
-        for (f.plugins.slice()) |id| try c.out.print("    {s}\n", .{id.slice()});
+        for (f.plugins.slice()) |x| {
+            try c.out.print("    {s}{s}{s}\n", .{ x.id.slice(), if (x.usesInstalled) "  (its installed copy loads)" else if (x.replaces.get()) |r| if (r == .builtin) "  (in place of the built-in)" else "  (in place of the installed copy)" else "", if (x.reloads) "" else "  (doesn't reload)" });
+            if (x.problem.optional()) |why| try c.out.print("      {s}\n", .{why});
+        }
         for (f.problems.slice()) |why| try c.out.print("    {s}\n", .{why.slice()});
     }
 }
@@ -505,6 +532,7 @@ fn available(c: Cli, args: []const []const u8) !void {
         try c.out.print("{s} {s}  {s}", .{ p.id.slice(), p.version.slice(), p.title.slice() });
         if (p.installed.optional()) |v| try c.out.print("  (installed: {s})", .{v});
         if (p.essential) try c.out.writeAll("  (essential)");
+        if (p.builtin) try c.out.writeAll("  (built in)") else if (p.byHand) try c.out.writeAll("  (by hand)");
         try c.out.writeByte('\n');
     }
 }
@@ -525,11 +553,11 @@ fn uninstallPlugin(c: Cli, args: []const []const u8) !void {
     try c.out.print("Uninstalled {s}.\n", .{args[0]});
 }
 
-fn printChanges(c: Cli, changes: []const C.PluginChange) !void {
+fn printChanges(c: Cli, changes: []const W.PluginChange) !void {
     for (changes) |x| {
         if (x.version.optional()) |v| {
             if (x.was.optional()) |was| try c.out.print("Updated {s} from {s} to {s}.\n", .{ x.id.slice(), was, v }) else try c.out.print("Installed {s} {s}.\n", .{ x.id.slice(), v });
-        } else try c.out.print("Took out {s}.\n", .{x.id.slice()});
+        } else try c.out.print("Uninstalled {s}.\n", .{x.id.slice()});
     }
 }
 

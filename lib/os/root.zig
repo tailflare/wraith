@@ -26,6 +26,7 @@ pub const Console = @import("Console.zig");
 pub const version = @import("version.zig");
 pub const drivers = @import("drivers.zig");
 pub const dump = @import("dump.zig");
+pub const Watch = @import("Watch.zig");
 
 /// `lib_atomic`, for what takes `lib_os` alone.
 pub const atomic = @import("lib_atomic");
@@ -54,4 +55,5 @@ test {
     _ = version;
     _ = drivers;
     _ = dump;
+    _ = Watch;
 }

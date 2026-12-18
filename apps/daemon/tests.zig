@@ -143,7 +143,20 @@ const FakePlugins = struct {
         f.set_len.store(id.len, .release);
         return rt.settled(f.runtime, Skry.Promise(W.PluginError), @fromBackingInt(@intCast(0))) catch .none;
     }
+
+    pub fn reload(f: *FakePlugins, _: skry.String) Skry.Promise(W.PluginError) {
+        return rt.settled(f.runtime, Skry.Promise(W.PluginError), @fromBackingInt(@intCast(0))) catch .none;
+    }
 };
+
+/// Waits until `x` is `want`.
+fn waitFor(x: *const os.atomic.Value(u32), want: u32) !void {
+    for (0..500) |_| {
+        if (x.load(.acquire) == want) return;
+        os.thread.sleepMs(10);
+    }
+    return error.NotHeard;
+}
 
 test "one daemon per pipe" {
     var r: Running = undefined;
@@ -305,7 +318,7 @@ test "dev folders" {
     try testing.expectEqualStrings("not\\full isn't the full path of a folder", rt.explanation(c.runtime, error.NotFound));
     const added = try (try rt.await(c.io(), daemon.devAdd(.from(folder)))).get();
     try testing.expectEqual(1, added.len);
-    try testing.expectEqualStrings("example.mine", added.slice()[0].plugins.slice()[0].slice());
+    try testing.expectEqualStrings("example.mine", added.slice()[0].plugins.slice()[0].id.slice());
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.devList())).len);
     try testing.expectEqual(0, (try (try rt.await(c.io(), daemon.devRemove(.from(folder)))).get()).len);
 }
@@ -334,6 +347,11 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.sig", .{f[0]}), .data = &try installing.keys.sign(f[1], &pair.secret) });
     }
 
+    // One that comes with Wraith
+    try tmp.dir.createDirPath(io, "bin/plugins/shell");
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/plugins/shell/skry.json", .data = "{ \"name\": \"wraith.shell\", \"version\": \"1.0.0\", \"libraries\": { \"Wraith\": {}, \"SkryRt\": {} } }" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/plugins/shell/plugin.skry", .data = "namespace wraith.shell;\nconst plugin: Wraith.Plugin = { title: \"Shell\" };" });
+
     var r: Running = undefined;
     // Not its home, where plugins are installed
     try r.start("catalog", .{ .catalog = .{ .url = top, .key = &pair.public }, .bin = try std.fs.path.join(a, &.{ top, "bin" }) });
@@ -344,9 +362,18 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     const daemon = try c.client(C.Daemon, "Wraith.Commands.Daemon");
     try c.line.start();
 
+    // One put there by hand
+    const mine = try r.plugin("plugins\\mine", "example.mine");
+    defer testing.allocator.free(mine);
+
     const listed = try (try rt.await(c.io(), daemon.available(.from(null)))).get();
-    try testing.expectEqual(1, listed.len);
+    try testing.expectEqual(3, listed.len);
     try testing.expectEqual(null, listed.slice()[0].installed.optional());
+    try testing.expect(std.mem.endsWith(u8, listed.slice()[0].page.optional().?, "/plugins/tools"));
+    try testing.expectEqualStrings("example.mine", listed.slice()[1].id.slice());
+    try testing.expect(listed.slice()[1].byHand and !listed.slice()[1].builtin);
+    try testing.expectEqualStrings("wraith.shell", listed.slice()[2].id.slice());
+    try testing.expect(listed.slice()[2].builtin and !listed.slice()[2].byHand);
     const added = try (try rt.await(c.io(), daemon.installPlugin(.from("tools"), .from(null)))).get();
     try testing.expectEqual(1, added.len);
     try testing.expectEqualStrings("1.0", added.slice()[0].version.optional().?);
@@ -364,6 +391,15 @@ const FakeRuntime = struct {
     theme: os.atomic.Value(W.Theme) = .init(.neon),
     entries: [1]W.LogEntry = .{.{ .level = .warn, .at = 5, .scope = .from("example.one"), .message = .from("hello") }},
 
+    /// How many plugins it was given last, once it's given new ones.
+    plugins: os.atomic.Value(u32) = .init(0),
+
+    /// How many of the last were dev builds in place of other copies.
+    replaced: os.atomic.Value(u32) = .init(0),
+
+    /// How many it's been told to start again, in every list.
+    restarted: os.atomic.Value(u32) = .init(0),
+
     pub fn setTheme(f: *FakeRuntime, theme: W.Theme) Skry.Done {
         f.theme.store(theme, .release);
         return rt.settled(f.runtime, Skry.Done, {}) catch .none;
@@ -375,6 +411,17 @@ const FakeRuntime = struct {
 
     pub fn readShader(_: *FakeRuntime, _: skry.String, _: skry.String) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(u8))) {
         return .none;
+    }
+
+    pub fn setPlugins(f: *FakeRuntime, found: skry.Slice(L.Found)) Skry.Done {
+        var replaced: u32 = 0;
+        for (found.slice()) |x| {
+            replaced += @intFromBool(x.replaces.get() != null);
+            if (x.restart) _ = f.restarted.fetchAdd(1, .acq_rel);
+        }
+        f.replaced.store(replaced, .release);
+        f.plugins.store(@intCast(found.len), .release);
+        return rt.settled(f.runtime, Skry.Done, {}) catch .none;
     }
 };
 
@@ -478,6 +525,42 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
         os.thread.sleepMs(10);
     } else return error.NotHeard;
 
+    // Given its plugins again, as they changed, with one more
+    const other = try r.plugin("plugins\\tools", "wraith.tools");
+    defer testing.allocator.free(other);
+    r.daemon.reload();
+    try waitFor(&fake_runtime.plugins, 3);
+
+    // A dev build of a built-in loads in its place, unless the player picks the built-in
+    const shell = try r.plugin("dev2\\shell", "wraith.shell");
+    defer testing.allocator.free(shell);
+    try r.daemon.settings.addDev(shell);
+    r.daemon.reload();
+    try waitFor(&fake_runtime.replaced, 1);
+    try testing.expectEqual(3, fake_runtime.plugins.load(.acquire));
+    const picked = try (try rt.await(cli.io(), daemon.useInstalled(.from("wraith.shell"), true))).get();
+    try testing.expect(picked.slice()[1].plugins.slice()[0].usesInstalled);
+    try waitFor(&fake_runtime.replaced, 0);
+
+    // Two dev builds of one id are an error, so neither loads
+    const twin = try r.plugin("dev3\\mine", "example.mine");
+    defer testing.allocator.free(twin);
+    try r.daemon.settings.addDev(twin);
+    r.daemon.reload();
+    try waitFor(&fake_runtime.plugins, 2);
+    const twins = try rt.await(cli.io(), daemon.devList());
+    try testing.expect(twins.slice()[0].plugins.slice()[0].problem.optional() != null);
+    try r.daemon.settings.removeDev(twin);
+
+    // Reloaded by hand, from the game or the CLI
+    const before = fake_runtime.restarted.load(.acquire);
+    try (try rt.await(game.io(), joined.reloadPlugins(.from("wraith.tools")))).check();
+    try waitFor(&fake_runtime.restarted, before + 1);
+    try (try rt.await(cli.io(), daemon.reloadPlugins(1234, .from(null)))).check();
+    try waitFor(&fake_runtime.restarted, before + 4);
+    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.reloadPlugins(1234, .from("example.nope")))).check());
+    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.reloadPlugins(99, .from(null)))).check());
+
     const page = try (try rt.await(cli.io(), daemon.readLog(.from(1234), 0))).get();
     try testing.expectEqual(1, page.next);
     try testing.expectEqual(.warn, page.entries.slice()[0].level);
@@ -500,6 +583,50 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try (try rt.await(cli.io(), daemon.setPlugin(1234, .from("example.one"), false))).check();
     try testing.expectEqualStrings("example.one", fake.set_id[0..fake.set_len.load(.acquire)]);
     try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.setPlugin(1234, .from("example.two"), false))).check());
+}
+
+test "a dev plugin reloads as it's rebuilt, unless it's set not to" {
+    var r: Running = undefined;
+    try r.start("rebuilt", .{});
+    defer r.finish();
+    const mine = try r.plugin("dev\\mine", "example.mine");
+    defer testing.allocator.free(mine);
+
+    var cli: Client = undefined;
+    try cli.connect(r.name(), try commands.unit(testing.allocator));
+    defer cli.close();
+    const daemon = try cli.client(C.Daemon, "Wraith.Commands.Daemon");
+    try cli.line.start();
+    _ = try (try rt.await(cli.io(), daemon.devAdd(.from(mine)))).get();
+
+    var game: Client = undefined;
+    try game.connect(r.name(), try link.unit(testing.allocator));
+    defer game.close();
+    var fake: FakePlugins = .{ .runtime = game.runtime };
+    try game.serve("Wraith.PluginControl", W.PluginControl.from(&fake));
+    var used: FakeUsage = .{ .runtime = game.runtime };
+    var fake_runtime: FakeRuntime = .{ .runtime = game.runtime };
+    try game.serve("Wraith.Link.Runtime", L.Runtime.from(&fake_runtime));
+    try game.serve("Wraith.Usage", W.Usage.from(&used));
+    const joined = try game.client(L.Daemon, "Wraith.Link.Daemon");
+    try game.line.start();
+    _ = try rt.await(game.io(), joined.join(.{ .pid = 1234, .exe = .from("C:\\example\\game.exe"), .arch = .x64, .version = .from("0.0.0"), .install = .{ .id = .from("example-game") } }));
+
+    // Built again, perhaps before the watch had seen it first, so again till it's heard
+    for (0..10) |i| {
+        try r.write("dev\\mine", "plugin.skry", "namespace example.mine;\nconst plugin: Wraith.Plugin = {{ title: \"T{d}\" }};", .{i});
+        for (0..100) |_| {
+            if (fake_runtime.restarted.load(.acquire) > 0) break;
+            os.thread.sleepMs(20);
+        } else continue;
+        break;
+    } else return error.NotHeard;
+
+    _ = try (try rt.await(cli.io(), daemon.setDevPluginReloads(.from("example.mine"), false))).get();
+    const before = fake_runtime.restarted.load(.acquire);
+    try r.write("dev\\mine", "plugin.skry", "namespace example.mine;\nconst plugin: Wraith.Plugin = {{ title: \"Still\" }};", .{});
+    os.thread.sleepMs(1500);
+    try testing.expectEqual(before, fake_runtime.restarted.load(.acquire));
 }
 
 /// The fake game at `arch`, if it's built.
@@ -1026,6 +1153,10 @@ const Asking = struct {
     }
 
     pub fn setTheme(x: *Asking, _: W.Theme) Skry.Done {
+        return rt.settled(x.c.runtime, Skry.Done, {}) catch .none;
+    }
+
+    pub fn setPlugins(x: *Asking, _: skry.Slice(L.Found)) Skry.Done {
         return rt.settled(x.c.runtime, Skry.Done, {}) catch .none;
     }
 

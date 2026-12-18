@@ -55,16 +55,14 @@ pub fn install(recent: *const shared.Recent, unit: *const core.Unit) void {
     seen.start() catch |err| log.warn("can't log faults the game handles itself: {t}", .{err});
 }
 
-/// Where this game's go, by its exe's name, as they can come before it's known which game it is.
-pub fn reportIn(a: std.mem.Allocator, roots: core.Roots, exe: []const u8) !void {
+/// Where this game's go, by its exe's name, as they can come before it's known which game it is. `bin` has the helper.
+pub fn reportIn(a: std.mem.Allocator, roots: core.Roots, exe: []const u8, bin: []const u8) !void {
     const dir = try roots.crashes(a, std.fs.path.stem(exe));
     defer a.free(dir);
     const base = try shared.baseAlloc(a, dir, exe, std.os.windows.GetCurrentProcessId());
     defer a.free(base);
-    const dll = try (os.Library.containing(@ptrCast(&install)) orelse return error.NoPath).pathAlloc(a);
-    defer a.free(dll);
     const name = if (builtin.cpu.arch == .x86) "wraith-helper_x86.exe" else "wraith-helper_x64.exe";
-    const helper = try std.fs.path.join(a, &.{ std.fs.path.dirname(dll) orelse return error.NoPath, "utils", name });
+    const helper = try std.fs.path.join(a, &.{ bin, "utils", name });
     defer a.free(helper);
     if (!take()) return;
     defer state.store(.idle, .release);

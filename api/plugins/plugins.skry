@@ -38,9 +38,67 @@ struct PluginInfo {
 
     /// Ids of active plugins that need it, which stop when it's turned off.
     neededBy: []string,
+
+    /// The copy a dev build loads in place of.
+    replaces: ?PluginSource,
 }
 
-error PluginError { NotFound }
+/// `Failed`: Wraith's daemon can't be reached.
+error PluginError { NotFound, Failed }
+
+/// A plugin where players pick them: from the catalog, built in, or installed without it.
+struct PluginListing {
+    id: string,
+    title: string,
+    summary: ?string,
+    author: ?string,
+
+    /// Its newest in the catalog this Wraith loads, or the installed one if it isn't there.
+    version: string,
+
+    /// Its installed version, if it is.
+    installed: ?string,
+    builtin: bool,
+
+    /// Installed without the catalog, so never updated.
+    byHand: bool,
+
+    /// Got by itself for the games it's for, and only turned off.
+    essential: bool,
+
+    /// The names of the games it's for, or none if it's for engines or any game.
+    games: []string,
+
+    /// The engines it's for.
+    engines: []GameEngine,
+
+    /// How many of the player's games it's for.
+    yours: u32,
+
+    /// Its page on the site, if it's in the catalog.
+    page: ?string,
+
+    /// Turned off in the game asked for.
+    off: bool,
+}
+
+/// What installing or updating did to one plugin.
+struct PluginChange {
+    id: string,
+
+    /// Null if it was uninstalled.
+    version: ?string,
+
+    /// Null if it's new.
+    was: ?string,
+}
+
+/// The explanation says more.
+error CatalogError {
+    /// Not in the catalog, or not installed.
+    NotFound,
+    Failed,
+}
 
 /// A plugin in one `.wrp` file, which is a zip of its folder with a `plugin.json`.
 struct PluginPackage {
@@ -73,6 +131,9 @@ trait PluginControl {
 
     /// Turns it on or off in this game, and saves that. It and anything that needs it stops or starts right away.
     async fn set(id: string, on: bool) PluginError!void;
+
+    /// Starts `id`, or every plugin, again from its newest files, with what needs it.
+    async fn reload(id: ?string) PluginError!void;
 }
 
 /// What a plugin gets: the plugins in its game, as anyone may control them, and packages of them.
@@ -90,5 +151,17 @@ trait Plugins: PluginControl {
     async fn readPackage(path: string) PackageError!PluginPackage;
 
     /// Installs the `.wrp` at `path`, replacing any with the same id. Loads the next time a game starts.
-    async fn install(path: string) PackageError!void;
+    async fn installPackage(path: string) PackageError!void;
+
+    /// The plugins for this game: the catalog's, built-ins and those installed without it.
+    async fn available() CatalogError![]PluginListing;
+
+    /// Installs `id` from the catalog at its newest, after what it depends on. Running games start it.
+    async fn install(id: string) CatalogError![]PluginChange;
+
+    /// Updates `id` from the catalog, or every plugin it installed. Running games restart them.
+    async fn update(id: ?string) CatalogError![]PluginChange;
+
+    /// Uninstalls `id`, if the catalog installed it and it isn't an essential.
+    async fn uninstall(id: string) CatalogError!void;
 }

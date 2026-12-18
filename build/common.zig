@@ -224,6 +224,9 @@ pub const Info = struct {
     /// What signs it, the hub index key's public half. The site has the secret one, as `INDEX_KEY`.
     catalog_key: []const u8 = "9e0facce6333fdb24317161e61026a8cbc7b3b3286c125783ee3d64157ca977c",
 
+    /// The site, for links to its pages.
+    site: []const u8 = "https://wraith.io",
+
     pub fn read(b: *std.Build) Info {
         var i: Info = .{};
         if (b.option([]const u8, "version", "The version being built, 0.0.0 if it isn't a release")) |v| i.version = v;
@@ -231,6 +234,7 @@ pub const Info = struct {
         if (b.option([]const u8, "releases-key", "The public key its releases are signed with")) |v| i.releases_key = v;
         if (b.option([]const u8, "catalog", "Where plugins come from, as a URL or a folder")) |v| i.catalog = v;
         if (b.option([]const u8, "catalog-key", "The public key the catalog is signed with")) |v| i.catalog_key = v;
+        if (b.option([]const u8, "site", "The site, for links to its pages")) |v| i.site = v;
         return i;
     }
 };
@@ -243,6 +247,7 @@ pub fn buildInfo(t: T) *Module {
     options.addOption([]const u8, "releases_key", info.releases_key);
     options.addOption([]const u8, "catalog", info.catalog);
     options.addOption([]const u8, "catalog_key", info.catalog_key);
+    options.addOption([]const u8, "site", info.site);
     options.addOption(bool, "release", t.release);
     return options.createModule();
 }

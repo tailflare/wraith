@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const os = @import("lib_os");
-const build_info = @import("build_info");
 
 const Roots = @This();
 
@@ -11,10 +10,10 @@ local: []const u8,
 
 const Error = error{OutOfMemory};
 
-/// A dev build's are its own, so it never touches the installed Wraith's.
-const name = if (build_info.release) "Wraith" else "Wraith-dev";
+/// A dev build's too, so it has the player's games and plugins. Its daemon has its own pipe, so both can run.
+const name = "Wraith";
 
-/// `%APPDATA%\Wraith` and `%LOCALAPPDATA%\Wraith`, or `Wraith-dev` for a dev build.
+/// `%APPDATA%\Wraith` and `%LOCALAPPDATA%\Wraith`.
 pub fn ofUser(arena: std.mem.Allocator) error{ OutOfMemory, Unexpected }!Roots {
     return .{ .roaming = try under(arena, "APPDATA"), .local = try under(arena, "LOCALAPPDATA") };
 }
@@ -68,6 +67,11 @@ pub fn catalog(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "catalog" });
 }
 
+/// Local: the copies of plugins and the runtime that games load, a folder for each run of the daemon.
+pub fn loaded(r: Roots, a: std.mem.Allocator) Error![]u8 {
+    return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "loaded" });
+}
+
 /// Local: where sigs were found in one game.
 pub fn gameSigs(r: Roots, a: std.mem.Allocator, install: []const u8) Error![]u8 {
     return ofGame(a, r.local, "cache", install, ".sigs");
@@ -104,6 +108,11 @@ pub fn crashes(r: Roots, a: std.mem.Allocator, exe: []const u8) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "crashes", exe });
 }
 
+/// Local: logs of games with this exe name, without the extension, or of Wraith's own programs with null.
+pub fn logs(r: Roots, a: std.mem.Allocator, exe: ?[]const u8) Error![]u8 {
+    return std.fs.path.join(a, if (exe) |e| &.{ r.local, "logs", "games", e } else &.{ r.local, "logs", "wraith" });
+}
+
 /// Local: what searches find, while they're open.
 pub fn searches(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "searches" });
@@ -138,7 +147,10 @@ test Roots {
     try std.testing.expectEqualStrings("R:\\projects\\steam.1", try r.project(a, "steam.1"));
     try std.testing.expectEqualStrings("R:\\plugins", try r.plugins(a));
     try std.testing.expectEqualStrings("L:\\cache\\wraith\\catalog", try r.catalog(a));
+    try std.testing.expectEqualStrings("L:\\cache\\wraith\\loaded", try r.loaded(a));
     try std.testing.expectEqualStrings("L:\\crashes\\example", try r.crashes(a, "example"));
+    try std.testing.expectEqualStrings("L:\\logs\\games\\example", try r.logs(a, "example"));
+    try std.testing.expectEqualStrings("L:\\logs\\wraith", try r.logs(a, null));
     try std.testing.expectEqualStrings("L:\\searches", try r.searches(a));
     try std.testing.expectEqualStrings("L:\\machine\\games.zon", try r.addedGames(a));
     const user: Roots = try .ofUser(a);

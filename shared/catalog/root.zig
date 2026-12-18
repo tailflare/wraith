@@ -26,6 +26,9 @@ pub const Source = struct {
 
     /// Public.
     key: []const u8 = build_info.catalog_key,
+
+    /// The site, for links to plugins' pages.
+    site: []const u8 = build_info.site,
 };
 
 pub const Catalog = struct {

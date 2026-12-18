@@ -1,4 +1,4 @@
-//! The daemon's saved settings: theme, dev folders, and each game's disabled plugins and last played time. Any thread.
+//! The daemon's saved settings: theme, dev folders and how their plugins load, and each game's disabled plugins and last played time. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,6 +20,27 @@ pub const Error = error{ OutOfMemory, Unwritable };
 const Wide = struct {
     /// Its name in `Wraith.Theme`.
     theme: []const u8 = "",
+
+    /// Dev plugins reload as they're rebuilt.
+    devReloads: bool = true,
+
+    /// The ids of dev plugins that don't.
+    devNotReloaded: []const []const u8 = &.{},
+
+    /// The ids of plugins whose installed or built-in copy loads in place of their dev build.
+    useInstalled: []const []const u8 = &.{},
+};
+
+/// How dev plugins load.
+pub const Dev = struct {
+    reloads: bool,
+    not_reloaded: []const []const u8,
+    use_installed: []const []const u8,
+
+    /// Whether dev plugin `id` reloads as it's rebuilt.
+    pub fn reloadsOf(d: Dev, id: []const u8) bool {
+        return d.reloads and indexOf(d.not_reloaded, id) == null;
+    }
 };
 
 /// A game's `settings`.
@@ -50,7 +71,47 @@ pub fn setTheme(s: *Settings, to: W.Theme) Error!void {
     const a = arena.allocator();
     s.lock.lock();
     defer s.lock.unlock();
-    try s.write(a, try s.roots.settings(a), Wide{ .theme = std.enums.tagName(W.Theme, to) orelse return });
+    const path = try s.roots.settings(a);
+    var wide = try s.read(Wide, a, path);
+    wide.theme = std.enums.tagName(W.Theme, to) orelse return;
+    try s.write(a, path, wide);
+}
+
+/// How dev plugins load, in `a`.
+pub fn dev(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}!Dev {
+    s.lock.lock();
+    defer s.lock.unlock();
+    const wide = try s.read(Wide, a, try s.roots.settings(a));
+    return .{ .reloads = wide.devReloads, .not_reloaded = wide.devNotReloaded, .use_installed = wide.useInstalled };
+}
+
+pub const DevChange = union(enum) {
+    reloads: bool,
+    plugin_reloads: struct { []const u8, bool },
+    use_installed: struct { []const u8, bool },
+};
+
+pub fn setDev(s: *Settings, change: DevChange) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const path = try s.roots.settings(a);
+    var wide = try s.read(Wide, a, path);
+    switch (change) {
+        .reloads => |on| wide.devReloads = on,
+        .plugin_reloads => |x| wide.devNotReloaded = try listed(a, wide.devNotReloaded, x[0], !x[1]),
+        .use_installed => |x| wide.useInstalled = try listed(a, wide.useInstalled, x[0], x[1]),
+    }
+    try s.write(a, path, wide);
+}
+
+/// `list` with `item` in it or not.
+fn listed(a: std.mem.Allocator, list: []const []const u8, item: []const u8, in: bool) error{OutOfMemory}![]const []const u8 {
+    const at = indexOf(list, item);
+    if ((at != null) == in) return list;
+    return if (at) |i| without(a, list, i) else with(a, list, item);
 }
 
 /// The dev folders, in `a`.
@@ -206,12 +267,19 @@ test "kept between runs" {
         try s.setOff("steam.1", "example.b", true);
         try s.setOff("steam.1", "example.a", false);
         try s.played("steam.1");
+        try s.setDev(.{ .plugin_reloads = .{ "example.a", false } });
+        try s.setDev(.{ .use_installed = .{ "example.b", true } });
+        try s.setDev(.{ .reloads = false });
     }
     var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
     try testing.expectEqual(.ember, try s.theme());
-    const dev = try s.devFolders(a);
-    try testing.expectEqual(1, dev.len);
-    try testing.expectEqualStrings("C:\\dev\\one", dev[0]);
+    const how = try s.dev(a);
+    try testing.expect(!how.reloads and !how.reloadsOf("example.c"));
+    try testing.expectEqualStrings("example.a", how.not_reloaded[0]);
+    try testing.expectEqualStrings("example.b", how.use_installed[0]);
+    const folders = try s.devFolders(a);
+    try testing.expectEqual(1, folders.len);
+    try testing.expectEqualStrings("C:\\dev\\one", folders[0]);
     const off = try s.offIn(a, "steam.1");
     try testing.expectEqual(1, off.len);
     try testing.expectEqualStrings("example.b", off[0]);
