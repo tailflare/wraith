@@ -3,7 +3,8 @@ name: release
 # Run it by hand from the Actions tab. It doesn't wait for CI, so check that passes. Pick the next patch, minor or
 # major, or manual with a version like 0.1.0 or 0.1.0-alpha.1 (no "v"). It builds `zig build dist` from scratch with that version,
 # packs it with `wraith-package`, uploads it to repo.wraith.io on Cloudflare R2, tags the commit `v<version>` and
-# makes a GitHub release. Nothing's committed, so main stays at 0.0.0.
+# makes a GitHub release with the VS Code extension too, which then goes to the Marketplace unless it's a prerelease.
+# Nothing's committed, so main stays at 0.0.0.
 #
 #   wraith/<version>/framework-<version>.zip        what an install has in versions\<version>
 #   wraith/<version>/symbols-<version>.zip          its .pdb files, at the same paths
@@ -16,7 +17,8 @@ name: release
 #   wraith/wraith-setup.exe                         the newest's setup, for the site's download
 #
 # Needs the R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY secrets, from an R2 token that can write to
-# the bucket, and WRAITH_RELEASE_KEY, the secret half of build/common.zig's `releases_key`.
+# the bucket, and WRAITH_RELEASE_KEY, the secret half of build/common.zig's `releases_key`. The Marketplace needs no
+# token: the `tailflare` publisher's Trusted Publishing has a policy for this repo and release.yml.
 
 on:
   workflow_dispatch:
@@ -39,6 +41,8 @@ on:
 permissions:
   # Pushes the tag and makes the release
   contents: write
+  # The OIDC token the VS Code Marketplace's trusted publishing takes
+  id-token: write
 
 concurrency:
   group: release
@@ -112,6 +116,10 @@ jobs:
         shell: pwsh
         run: zig build dist -Drelease -Doptimize=fast "-Dversion=$env:VERSION" --summary line
 
+      - name: build the VS Code extension
+        shell: pwsh
+        run: zig build vscode "-Dversion=$env:VERSION" --summary line
+
       - name: check what was built
         shell: pwsh
         run: |
@@ -164,7 +172,7 @@ jobs:
         run: |
           pre=""
           [[ $VERSION == *-* ]] && pre="--prerelease"
-          gh release create "v$VERSION" zig-out/release/$VERSION/* --title "Wraith $VERSION" --generate-notes --verify-tag $pre
+          gh release create "v$VERSION" zig-out/release/$VERSION/* zig-out/vscode/*.vsix --title "Wraith $VERSION" --generate-notes --verify-tag $pre
 
       - name: publish
         shell: pwsh
@@ -182,4 +190,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           aws s3 cp zig-out\release\latest.json "s3://$env:BUCKET/wraith/latest.json" --endpoint-url $env:R2_ENDPOINT `
             --content-type application/json --cache-control no-cache
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # The Marketplace takes no prereleases like 1.2.3-alpha.1
+      - name: publish the VS Code extension
+        if: ${{ !contains(env.VERSION, '-') }}
+        shell: pwsh
+        run: |
+          npx --yes @vscode/vsce publish --oidc --packagePath "zig-out\vscode\wraith-tools-$env:VERSION.vsix"
           if ($LASTEXITCODE -ne 0) { exit 1 }

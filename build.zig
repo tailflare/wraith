@@ -5,6 +5,7 @@
 //! - `build/launcher.zig`: the launcher.
 //! - `build/setup.zig`: setup, the `wraith` command it puts on PATH, and `wraith-package`.
 //! - `build/sdk.zig`: the SDK plugins build against.
+//! - `build/vscode.zig`: the VS Code extension.
 //! - `installInGame`: the runtime, helper and proxies, for x64 and x86.
 
 const std = @import("std");
@@ -18,6 +19,7 @@ const js = @import("build/js.zig");
 const launcher = @import("build/launcher.zig");
 const setup = @import("build/setup.zig");
 const sdk = @import("build/sdk.zig");
+const vscode = @import("build/vscode.zig");
 
 const T = common.T;
 const Tests = common.Tests;
@@ -30,6 +32,7 @@ pub fn build(b: *std.Build) void {
     const tests: Tests = .init(b);
     _ = b.step("dist", "Build the release's folders into zig-out/dist, and wraith-package into zig-out/tools");
     _ = b.step("stop", "Stop the daemon and launchers and detach from games. zig build does this first");
+    vscode.add(b);
 
     var v = Skry.init(b) orelse return;
     v.addShaders(tests);

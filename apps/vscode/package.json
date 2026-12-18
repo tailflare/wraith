@@ -1,0 +1,59 @@
+{
+  "name": "wraith-tools",
+  "displayName": "Wraith Tools",
+  "description": "Highlighting for Skry and Wraith scripts",
+  "version": "0.0.0",
+  "publisher": "tailflare",
+  "icon": "icon.png",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tailflare/wraith",
+    "directory": "apps/vscode"
+  },
+  "homepage": "https://wraith.io/docs/",
+  "files": [
+    "icon.png",
+    "LICENSE",
+    "README.md",
+    "language-configuration.json",
+    "syntaxes"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "wraith",
+    "skry",
+    "game modding",
+    "reverse engineering"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "skry",
+        "aliases": [
+          "Skry",
+          "skry",
+          "Wraith script",
+          "wrs"
+        ],
+        "extensions": [
+          ".skry",
+          ".wrs"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "skry",
+        "scopeName": "source.skry",
+        "path": "./syntaxes/skry.tmLanguage.json"
+      }
+    ]
+  }
+}
