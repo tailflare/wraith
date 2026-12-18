@@ -1,7 +1,7 @@
 namespace Wraith;
 
 /// How fast it runs.
-[Component(state), AppliedByOne, Needs(SpeedRange), Icon("gauge"), Feature("Game speed", "Slow down, speed up or pause the game.")]
+[Component(state), AppliedByOne, Needs(SpeedRange), Icon("gauge")]
 struct Speed {
     /// As a part of normal.
     [Range(0, 10), Step(0.05)] simulation: f32 = 1,

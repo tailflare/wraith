@@ -3,7 +3,7 @@ namespace Wraith;
 // What the game itself can have
 
 /// Hides the game's own UI.
-[Component(state), Label("Hide HUD"), Icon("eye-off"), Feature("Hide the HUD", "Hide the game's own UI.")]
+[Component(state), Label("Hide HUD"), Icon("eye-off")]
 struct HideHud {}
 
 enum Axis { x, y, z, minusX, minusY, minusZ }

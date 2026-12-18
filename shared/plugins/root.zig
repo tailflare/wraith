@@ -7,7 +7,6 @@ const Api = @import("shared_api");
 const W = @import("wraith").Wraith;
 
 pub const games = @import("games.zig");
-pub const features = @import("features.zig");
 pub const Manifest = @import("Manifest.zig");
 pub const Package = @import("Package.zig");
 
@@ -33,9 +32,6 @@ pub const Definition = struct {
     name: []const u8,
     version: []const u8,
     plugin: *const W.Plugin,
-
-    /// For all its games. Each game can add its own.
-    listed: features.Listed = .{},
 
     /// The games in `plugin.skry`, or none for every game.
     games: []const games.Set = &.{},
@@ -64,8 +60,16 @@ pub const Problem = union(enum) {
     /// It has both native code and .NET's.
     two_codes,
 
-    /// An entry in its `Features` or `Without` that isn't a valid feature, as written.
+    /// A listed feature that isn't a plugin's id and a feature's.
     not_feature: []const u8,
+
+    /// One of its own features it lists but doesn't declare, in full.
+    not_declared: []const u8,
+
+    /// A declared feature's id that's invalid, used twice, or a sub-feature of one it doesn't declare.
+    bad_feature: []const u8,
+    twice: []const u8,
+    no_parent: []const u8,
 
     /// A script whose name doesn't end with a language.
     no_language: []const u8,
@@ -81,7 +85,11 @@ pub const Problem = union(enum) {
             .bad_version => |v| try w.print("\"{s}\" isn't a valid version. Use one like 1.2.0", .{v}),
             .no_code => try w.writeAll(file_name ++ ": its code has no library"),
             .two_codes => try w.writeAll(file_name ++ ": it has both native and dotnet"),
-            .not_feature => |n| try w.print(file_name ++ ": \"{s}\" isn't a feature. Use the full name, like Wraith.HideHud", .{n}),
+            .not_feature => |n| try w.print(file_name ++ ": \"{s}\" isn't a feature. Use a plugin's id and the feature's, like wraith.studio.posing", .{n}),
+            .not_declared => |n| try w.print(file_name ++ ": \"{s}\" isn't in its declares", .{n}),
+            .bad_feature => |n| try w.print(file_name ++ ": \"{s}\" isn't a valid feature id. Use one like posing or posing.ik", .{n}),
+            .twice => |n| try w.print(file_name ++ ": \"{s}\" is declared twice", .{n}),
+            .no_parent => |n| try w.print(file_name ++ ": \"{s}\" needs the feature it's part of declared too", .{n}),
             .no_language => |s| try w.print(file_name ++ ": \"{s}\" needs a language at the end, like main.lua", .{s}),
         }
     }
@@ -136,36 +144,43 @@ pub fn parse(a: std.mem.Allocator, name: []const u8, version: ?[]const u8, text:
         else => return .{ .bad = .{ .text = try std.fmt.allocPrint(a, file_name ++ ": {t}", .{err}) } },
     };
     const id = try std.ascii.allocLowerString(a, name);
-    const ast = lang.parse(x, text, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else unreachable;
-    const names: features.Names = try .of(x, &unit, ast.items);
-    const d: Definition = .{ .id = id, .name = try a.dupe(u8, name), .version = version orelse return .{ .bad = .no_version }, .plugin = @ptrCast(@alignCast(value.ptr)), .listed = try listedIn(a, ast.items, names), .games = try games.named(a, text, names) };
+    const d: Definition = .{ .id = id, .name = try a.dupe(u8, name), .version = version orelse return .{ .bad = .no_version }, .plugin = @ptrCast(@alignCast(value.ptr)), .games = try games.in(a, text) };
     if (!isId(id)) return .{ .bad = .{ .bad_name = name } };
     if (check(d)) |p| return .{ .bad = p };
-    if (notFeature(&unit, d.listed)) |n| return .{ .bad = .{ .not_feature = n } };
-    for (d.games) |g| for (g.tags) |t| if (notFeature(&unit, t.listed)) |n| return .{ .bad = .{ .not_feature = n } };
+    if (checkFeatures(d)) |p| return .{ .bad = p };
     return .{ .ok = d };
 }
 
-/// What the first constant that lists any does, which only a plugin's has a use for.
-fn listedIn(a: std.mem.Allocator, items: []const lang.Ast.Item, names: features.Names) error{OutOfMemory}!features.Listed {
-    for (items) |item| {
-        const found = switch (item.kind) {
-            .namespace => |n| try listedIn(a, n.items orelse continue, names),
-            .constant => try features.Listed.in(a, item.attributes, names),
-            else => continue,
-        };
-        if (!found.isEmpty()) return found;
+fn checkFeatures(d: Definition) ?Problem {
+    const declares = d.plugin.declares.slice();
+    for (declares, 0..) |f, i| {
+        const id = f.id.slice();
+        if (!isId(id)) return .{ .bad_feature = id };
+        for (declares[0..i]) |before| if (std.mem.eql(u8, before.id.slice(), id)) return .{ .twice = id };
+        const parent = id[0 .. std.mem.findScalarLast(u8, id, '.') orelse continue];
+        for (declares) |p| {
+            if (std.mem.eql(u8, p.id.slice(), parent)) break;
+        } else return .{ .no_parent = id };
     }
-    return .{};
+    for (d.plugin.features.slice()) |name| if (wrongFeature(d, name.slice())) |p| return p;
+    for (d.plugin.without.slice()) |name| if (wrongFeature(d, name.slice())) |p| return p;
+    for (d.games) |g| for (g.tags) |t| for ([_][]const []const u8{ t.features, t.without }) |list| for (list) |name| if (wrongFeature(d, name)) |p| return p;
+    return null;
 }
 
-/// The first that isn't a full name, or is something else of Wraith's. Other plugins' names aren't checked.
-fn notFeature(unit: *const lang.Unit, l: features.Listed) ?[]const u8 {
-    for ([_][]const []const u8{ l.features, l.without }) |list| for (list) |name| {
-        if (std.mem.findScalar(u8, name, '.') == null) return name;
-        if (unit.find(name)) |found| if (unit.attribute(unit.decl(found).attributes, "Wraith.Feature") == null) return name;
-    };
-    return null;
+/// Only its own are checked, as others' aren't here. One its dependencies could have isn't its own.
+fn wrongFeature(d: Definition, name: []const u8) ?Problem {
+    if (!isId(name) or std.mem.findScalar(u8, name, '.') == null) return .{ .not_feature = name };
+    const feature = featureIn(d.id, name) orelse return null;
+    for (d.plugin.declares.slice()) |f| if (std.mem.eql(u8, f.id.slice(), feature)) return null;
+    for (d.plugin.depends.slice()) |x| if (featureIn(x.id.slice(), name) != null) return null;
+    return .{ .not_declared = name };
+}
+
+/// The feature's id in `name`, if it's the plugin `id`'s.
+pub fn featureIn(id: []const u8, name: []const u8) ?[]const u8 {
+    if (name.len <= id.len + 1 or name[id.len] != '.' or !std.mem.startsWith(u8, name, id)) return null;
+    return name[id.len + 1 ..];
 }
 
 /// A variant of `unit`'s on this platform.
@@ -277,6 +292,11 @@ pub fn isId(id: []const u8) bool {
     return words > 0 and separators == words - 1 and id[0] != '.' and id[0] != '-';
 }
 
+/// One anyone can publish, with no dots. Only the built-ins have them, as they're part of Wraith, like `wraith.studio`.
+pub fn isPublic(id: []const u8) bool {
+    return isId(id) and std.mem.findScalar(u8, id, '.') == null;
+}
+
 /// `1.2.0`, or `1.2` or `1`: up to three numbers joined by dots.
 pub fn isVersion(text: []const u8) bool {
     var it = std.mem.splitScalar(u8, text, '.');
@@ -314,6 +334,7 @@ test "versions" {
 
 test "ids" {
     try testing.expect(isId("example.tools") and isId("example.free-cam2") and isId("x"));
+    try testing.expect(isPublic("example-tools") and !isPublic("example.tools") and !isPublic("Example"));
     for ([_][]const u8{ "", "Example", ".x", "x.", "x..y", "x-.y", "x y", "x_y" }) |id| {
         if (isId(id)) return error.TestUnexpectedResult;
     }
@@ -334,13 +355,14 @@ test "what a plugin says it is" {
     const r = try parse(arena.allocator(), "Example.Tools", "1.2",
         \\namespace Example.Tools;
         \\use Wraith;
-        \\[Features(HideHud, Wraith.Speed, Example.Other.Thing)]
         \\const plugin: Plugin = {
         \\    title: "Tools",
         \\    native: { x64: "tools.dll", unloads: false },
         \\    depends: { { id: "example.base", min: "1.0" }, { id: "example.other" } },
+        \\    features: { "example.tools.paint", "example.tools.paint.fill", "example.other.thing" },
+        \\    declares: { { id: "paint", title: "Paint", summary: "Paint it.", icon: "brush" }, { id: "paint.fill", title: "Fill", summary: "" } },
         \\};
-        \\targets Game { [Exes("first.exe")] First: linux-x64, [Exes({ "second.exe", "third.exe" })] Second: linux-x64, [Without(Speed)] Third: linux-x64 }
+        \\targets Game { [Exes("first.exe")] First: linux-x64, [Exes({ "second.exe", "third.exe" })] Second: linux-x64, [Without("example.tools.paint.fill")] Third: linux-x64 }
     );
     if (r == .bad) std.debug.print("{f}\n", .{r.bad});
     const d = r.ok;
@@ -352,8 +374,9 @@ test "what a plugin says it is" {
     try testing.expectEqualStrings("1.0", d.plugin.depends.slice()[0].min.slice());
     try testing.expectEqualStrings("Game", d.games[0].name);
     try testing.expectEqualStrings("third.exe", d.games[0].tags[1].exes[1]);
-    for ([_][]const u8{ "Wraith.HideHud", "Wraith.Speed", "Example.Other.Thing" }, d.listed.features) |name, found| try testing.expectEqualStrings(name, found);
-    try testing.expectEqualStrings("Wraith.Speed", d.games[0].tags[2].listed.without[0]);
+    try testing.expectEqualStrings("example.other.thing", d.plugin.features.slice()[2].slice());
+    try testing.expectEqualStrings("brush", d.plugin.declares.slice()[0].icon.slice());
+    try testing.expectEqualStrings("example.tools.paint.fill", d.games[0].tags[2].without[0]);
 }
 
 test "what's wrong with a plugin" {
@@ -370,7 +393,13 @@ test "what's wrong with a plugin" {
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", native: {} };", "plugin.skry: its code has no library");
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has both native and dotnet");
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", scripts: { \"a.wrs\", \"main\" } };", "plugin.skry: \"main\" needs a language at the end, like main.lua");
-    inline for (.{ "Posing", "Wraith.Axis" }) |name| try expectProblem("N", "1", start ++ "[Features(" ++ name ++ ")] const a: Plugin = { title: \"T\" };", "plugin.skry: \"" ++ name ++ "\" isn't a feature. Use the full name, like Wraith.HideHud");
+    inline for (.{ "posing", "Wraith.Studio.Posing" }) |name| try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", features: { \"" ++ name ++ "\" } };", "plugin.skry: \"" ++ name ++ "\" isn't a feature. Use a plugin's id and the feature's, like wraith.studio.posing");
+    try expectProblem("N", "1", start ++ "targets G { [Without(\"x\")] T }\nconst a: Plugin = { title: \"T\" };", "plugin.skry: \"x\" isn't a feature. Use a plugin's id and the feature's, like wraith.studio.posing");
+    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", without: { \"n.paint\" } };", "plugin.skry: \"n.paint\" isn't in its declares");
+    const one = "{ id: \"paint\", title: \"P\", summary: \"\" }";
+    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", declares: { { id: \"Paint\", title: \"P\", summary: \"\" } } };", "plugin.skry: \"Paint\" isn't a valid feature id. Use one like posing or posing.ik");
+    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", declares: { " ++ one ++ ", " ++ one ++ " } };", "plugin.skry: \"paint\" is declared twice");
+    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", declares: { { id: \"paint.fill\", title: \"P\", summary: \"\" } } };", "plugin.skry: \"paint.fill\" needs the feature it's part of declared too");
 }
 
 test "plugins found in a folder, or the folder itself" {
@@ -422,7 +451,6 @@ test "plugins found in a folder, or the folder itself" {
 
 test {
     _ = games;
-    _ = features;
     _ = Manifest;
     _ = Package;
 }

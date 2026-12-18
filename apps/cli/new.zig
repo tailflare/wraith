@@ -29,12 +29,11 @@ pub fn run(s: Sdk, args: []const []const u8) !bool {
     }
     const name = positional.items[1];
     const id = try std.ascii.allocLowerString(s.a, name);
-    if (!plugins.isId(id) or !isName(name)) {
-        try s.wrong.print("\"{s}\" isn't a valid name. Use one like Example.Tools\n", .{name});
+    if (!plugins.isPublic(id) or !isName(name)) {
+        try s.wrong.print("\"{s}\" isn't a valid name. Use one like ExampleTools\n", .{name});
         return false;
     }
-    const module = try s.a.dupe(u8, id);
-    std.mem.replaceScalar(u8, module, '.', '_');
+    const module = id;
     const folder = try std.Io.Dir.cwd().realPathFileAlloc(s.io, ".", s.a);
     const to = if (positional.items.len == 3) positional.items[2] else id;
     const whole = if (std.fs.path.isAbsolute(to)) to else try std.fs.path.join(s.a, &.{ folder, to });
@@ -72,13 +71,10 @@ pub fn run(s: Sdk, args: []const []const u8) !bool {
     }
 }
 
-/// Dotted words, each starting with a letter, as a Skry namespace is.
+/// A word starting with a letter, as a Skry name is.
 fn isName(name: []const u8) bool {
-    var words = std.mem.splitScalar(u8, name, '.');
-    while (words.next()) |w| {
-        if (w.len == 0 or !std.ascii.isAlphabetic(w[0])) return false;
-        for (w) |c| if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
-    }
+    if (name.len == 0 or !std.ascii.isAlphabetic(name[0])) return false;
+    for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
     return true;
 }
 

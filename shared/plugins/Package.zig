@@ -19,14 +19,19 @@ pub const Error = error{ OutOfMemory, NotFound, NotAPlugin, Failed };
 
 /// Packs a plugin's folder into a `.wrp`. `a` should be an arena. `why` has the problem, if any.
 pub fn pack(a: Allocator, files: []const File, why: *[]const u8) Error![]const u8 {
-    const p = try of(a, try others(a, files), why);
-    const text = Manifest.write(a, &p.definition, p.files) catch |err| {
+    const first = [_]File{.{ .path = Manifest.file_name, .data = try describe(a, files, null, why) }};
+    return lib_files.zip.write(a, try std.mem.concat(a, File, &.{ &first, try others(a, files) }), .stored);
+}
+
+/// The `Manifest` `pack` puts in a package of `files`, as `version` if it's given. `a` should be an arena.
+pub fn describe(a: Allocator, files: []const File, version: ?[]const u8, why: *[]const u8) Error![]const u8 {
+    var p = try of(a, try others(a, files), why);
+    if (version) |v| p.definition.version = v;
+    return Manifest.write(a, &p.definition, p.files) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         why.* = "its " ++ Manifest.file_name ++ " can't be written";
         return error.Failed;
     };
-    const first = [_]File{.{ .path = Manifest.file_name, .data = text }};
-    return lib_files.zip.write(a, try std.mem.concat(a, File, &.{ &first, p.files }), .stored);
 }
 
 /// `all` without a manifest.
@@ -214,13 +219,18 @@ test "one says what it has, and isn't read if it's been changed since" {
             .path = "plugin.skry",
             .data =
             \\namespace Example.Tools;
-            \\[Wraith.Features(Wraith.HideHud, Example.Tools.Paint)]
-            \\const plugin: Wraith.Plugin = { title: "Tools", summary: "S", depends: { { id: "example.base", min: "1.0" } } };
-            \\targets Games { [Wraith.GameId("steam-1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without(Wraith.HideHud)] Made }
+            \\const plugin: Wraith.Plugin = {
+            \\    title: "Tools",
+            \\    summary: "S",
+            \\    depends: { { id: "example.base", min: "1.0" } },
+            \\    features: { "wraith.shell.hide-hud", "example.tools.paint" },
+            \\    declares: { { id: "paint", title: "Paint", summary: "Colours." } },
+            \\};
+            \\targets Games { [Wraith.GameId("steam-1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without("wraith.shell.hide-hud")] Made }
             ,
         },
         .{ .path = "skry.json", .data = "{ \"name\": \"Example.Tools\", \"version\": \"1.0\" }" },
-        .{ .path = "paint.skry", .data = "namespace Example.Tools; [Feature(\"Paint\", \"Colours.\")] struct Paint {}" },
+        .{ .path = "paint.skry", .data = "namespace Example.Tools; struct Paint {}" },
         // A leftover one is replaced
         .{ .path = "plugin.json", .data = "{}" },
     };
@@ -233,14 +243,14 @@ test "one says what it has, and isn't read if it's been changed since" {
     const m = (try Manifest.read(a, text)).?;
     try testing.expectEqualStrings("Example.Tools", m.name.slice());
     try testing.expectEqualStrings("example.base", m.plugin.depends.slice()[0].id.slice());
-    try testing.expectEqualStrings("Example.Tools.Paint", m.features.slice()[1].slice());
-    try testing.expectEqualStrings("Colours.", m.declares.slice()[0].summary.slice());
+    try testing.expectEqualStrings("example.tools.paint", m.plugin.features.slice()[1].slice());
+    try testing.expectEqualStrings("Colours.", m.plugin.declares.slice()[0].summary.slice());
     const games = m.games.slice();
     try testing.expectEqualStrings("steam-1", games[0].ids.slice()[0].slice());
     try testing.expectEqualStrings("windows-x64", games[0].platforms.slice()[0].slice());
     try testing.expectEqual(W.GameEngine.unity, games[1].engine.get().?);
     try testing.expectEqual(0, games[1].platforms.len);
-    try testing.expectEqualStrings("Wraith.HideHud", games[1].without.slice()[0].slice());
+    try testing.expectEqualStrings("wraith.shell.hide-hud", games[1].without.slice()[0].slice());
     try testing.expectEqual(3, (try read(a, io, path, &why)).files.len);
 
     const changed = try a.dupe(File, all);
@@ -253,4 +263,19 @@ test "one says what it has, and isn't read if it's been changed since" {
         try testing.expectError(error.NotAPlugin, read(a, io, path, &why));
         try testing.expect(std.mem.find(u8, why, said) != null);
     }
+}
+
+test "what ships with Wraith is described as Wraith's version" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var why: []const u8 = "";
+    const has = [_]File{
+        .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", native: { x64: \"tools_x64.dll\" } };" },
+        .{ .path = "skry.json", .data = "{ \"name\": \"Example.Tools\", \"version\": \"0.0.0\" }" },
+        .{ .path = "tools_x64.dll", .data = "MZ" },
+    };
+    const m = (try Manifest.read(a, try describe(a, &has, "1.2.3", &why))).?;
+    try testing.expectEqualStrings("1.2.3", m.version.slice());
+    try testing.expectEqual(3, m.files.len);
 }

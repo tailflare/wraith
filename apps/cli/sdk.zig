@@ -41,6 +41,11 @@ pub fn run(s: Sdk, args: []const []const u8, building: bool) !bool {
     var good = true;
     for (found) |f| switch (f.read) {
         .ok => |d| {
+            if (!plugins.isPublic(d.id)) {
+                try s.wrong.print("{s}: \"{s}\" can't have a dot, as only Wraith's own plugins can. Use one like ExampleTools\n", .{ f.folder, d.name });
+                good = false;
+                continue;
+            }
             if (!try s.generate(f.folder, d) or (building and !try s.build(f.folder, d, debug))) good = false;
         },
         .bad => |p| {
@@ -71,6 +76,7 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
     const sdk_count = given.items.len;
     var seen: std.ArrayList([]const u8) = .empty;
     if (!try s.depend(folder, d, &given, &seen)) return false;
+    if (!try s.checkFeatures(folder, d)) return false;
     try given.append(s.a, .{ .name = d.name, .dir = folder });
     const Made = struct { library: ?[]const u8, path: []const u8, as: lang.As, all: bool = false };
     var made: std.ArrayList(Made) = .empty;
@@ -155,6 +161,37 @@ fn depend(s: Sdk, project: []const u8, d: plugins.Definition, given: *std.ArrayL
     return true;
 }
 
+/// Each feature `d` lists from a built-in or a plugin it depends on must be declared there. Others' aren't here to check.
+fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition) !bool {
+    var known: std.ArrayList(plugins.Definition) = .empty;
+    for (try s.projectsIn(try s.builtins())) |f| if (f.read == .ok) try known.append(s.a, f.read.ok);
+    for (d.plugin.depends.slice()) |x| if (try s.find(project, x.id.slice(), x.min.optional())) |f| try known.append(s.a, f.read.ok);
+    var names: std.ArrayList([]const u8) = .empty;
+    for ([_]@TypeOf(d.plugin.features){ d.plugin.features, d.plugin.without }) |list| for (list.slice()) |name| try names.append(s.a, name.slice());
+    for (d.games) |g| for (g.tags) |t| {
+        try names.appendSlice(s.a, t.features);
+        try names.appendSlice(s.a, t.without);
+    };
+    var good = true;
+    for (names.items) |name| for (known.items) |k| {
+        const feature = plugins.featureIn(k.id, name) orelse continue;
+        for (k.plugin.declares.slice()) |f| {
+            if (std.mem.eql(u8, f.id.slice(), feature)) break;
+        } else {
+            try s.wrong.print("{s}: {s} doesn't declare {s}\n", .{ project, k.id, feature });
+            good = false;
+        }
+        break;
+    };
+    return good;
+}
+
+/// Where the plugins that come with Wraith are.
+fn builtins(s: Sdk) ![]const u8 {
+    const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, s.a)) orelse ".";
+    return std.fs.path.join(s.a, &.{ bin, "plugins" });
+}
+
 fn isGiven(given: []const lang.library.Given, id: []const u8) bool {
     for (given) |g| if (std.ascii.eqlIgnoreCase(g.name, id)) return true;
     return false;
@@ -169,8 +206,7 @@ fn find(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8) !?plugins
         try places.append(s.a, up);
         break;
     }
-    const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, s.a)) orelse ".";
-    try places.append(s.a, try std.fs.path.join(s.a, &.{ bin, "plugins" }));
+    try places.append(s.a, try s.builtins());
     var older: ?[]const u8 = null;
     for (places.items) |place| for (try s.projectsIn(place)) |f| switch (f.read) {
         .ok => |d| if (std.mem.eql(u8, d.id, id)) {

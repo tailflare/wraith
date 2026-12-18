@@ -15,13 +15,6 @@ struct PluginManifest {
     /// The games it's for, or every game if there are none.
     games: []PluginGame,
 
-    /// Full names, also in `games`.
-    features: []string,
-    without: []string,
-
-    /// Features it declares.
-    declares: []PluginFeature,
-
     /// All but this one.
     files: []PackedFile,
 }
@@ -38,15 +31,6 @@ struct PluginGame {
     engine: ?GameEngine,
     features: []string,
     without: []string,
-}
-
-struct PluginFeature {
-    name: string,
-    title: string,
-    summary: string,
-
-    /// From its `Icon`, or empty.
-    icon: string,
 }
 
 struct PackedFile {

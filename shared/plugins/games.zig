@@ -3,7 +3,6 @@
 const std = @import("std");
 const lang = @import("skry_lang");
 const W = @import("wraith").Wraith;
-const features = @import("features.zig");
 const Ast = lang.Ast;
 const Allocator = std.mem.Allocator;
 
@@ -25,7 +24,10 @@ pub const Tag = struct {
 
     /// Every game using this engine.
     engine: ?W.GameEngine = null,
-    listed: features.Listed = .{},
+
+    /// What its `Features` and `Without` list, for this game only.
+    features: []const []const u8 = &.{},
+    without: []const []const u8 = &.{},
 
     /// The most certain source it gives, or null if it doesn't say.
     pub fn by(t: Tag) ?By {
@@ -56,11 +58,6 @@ pub const Here = struct {
 
 /// The games `source` declares, in `a`, an arena. None if it doesn't parse.
 pub fn in(a: Allocator, source: []const u8) error{OutOfMemory}![]const Set {
-    return named(a, source, .{});
-}
-
-/// As `in`, with their features' names in full by `names`.
-pub fn named(a: Allocator, source: []const u8, names: features.Names) error{OutOfMemory}![]const Set {
     if (std.mem.indexOf(u8, source, "targets") == null) return &.{};
     var arena: std.heap.ArenaAllocator = .init(a);
     defer arena.deinit();
@@ -69,16 +66,16 @@ pub fn named(a: Allocator, source: []const u8, names: features.Names) error{OutO
         else => return &.{},
     };
     var out: std.ArrayList(Set) = .empty;
-    try collect(a, ast.items, names, &out);
+    try collect(a, ast.items, &out);
     return out.items;
 }
 
-fn collect(a: Allocator, items: []const Ast.Item, names: features.Names, out: *std.ArrayList(Set)) error{OutOfMemory}!void {
+fn collect(a: Allocator, items: []const Ast.Item, out: *std.ArrayList(Set)) error{OutOfMemory}!void {
     for (items) |item| switch (item.kind) {
-        .namespace => |n| try collect(a, n.items orelse continue, names, out),
+        .namespace => |n| try collect(a, n.items orelse continue, out),
         .targets => |t| {
             const tags = try a.alloc(Tag, t.tags.len);
-            for (t.tags, tags) |from, *to| to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .exes = try textsOf(a, from.attributes, "Exes"), .ids = try textsOf(a, from.attributes, "GameId"), .engine = engineOf(from.attributes), .listed = try .in(a, from.attributes, names) };
+            for (t.tags, tags) |from, *to| to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .exes = try textsOf(a, from.attributes, "Exes"), .ids = try textsOf(a, from.attributes, "GameId"), .engine = engineOf(from.attributes), .features = try textsOf(a, from.attributes, "Features"), .without = try textsOf(a, from.attributes, "Without") };
             try out.append(a, .{ .name = try a.dupe(u8, t.name), .tags = tags });
         },
         else => {},
@@ -168,7 +165,7 @@ test "a tag's game, by its exe, else its id, else its engine" {
         \\targets G {
         \\    [GameId("steam-1"), Exes("a.exe")] Exe,
         \\    [Wraith.GameId({ "steam-1", "gog-2" })] Id,
-        \\    [Engine(unity), Without(A.B)] Made,
+        \\    [Engine(unity), Without("example.b")] Made,
         \\    [Engine(nothing)] Unknown,
         \\}
     ))[0].tags;
@@ -176,6 +173,6 @@ test "a tag's game, by its exe, else its id, else its engine" {
     try testing.expect(!tags[0].is(here) and tags[0].is(.{ .exe = "a.exe" }));
     try testing.expect(tags[1].is(here) and !tags[1].is(.{ .ids = &.{"steam-2"} }));
     try testing.expect(tags[2].is(here) and !tags[2].is(.{ .engine = .unreal }) and !tags[2].is(.{}));
-    try testing.expectEqualStrings("A.B", tags[2].listed.without[0]);
+    try testing.expectEqualStrings("example.b", tags[2].without[0]);
     try testing.expect(tags[3].by() == null and !tags[3].is(.{}));
 }

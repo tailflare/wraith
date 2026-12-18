@@ -49,14 +49,10 @@ fn of(a: Allocator, d: *const plugins.Definition, files: []const File) error{Out
             .exes = try texts(a, tag.exes),
             .ids = try texts(a, tag.ids),
             .engine = .from(tag.engine),
-            .features = try texts(a, tag.listed.features),
-            .without = try texts(a, tag.listed.without),
+            .features = try texts(a, tag.features),
+            .without = try texts(a, tag.without),
         });
     };
-    var found: std.ArrayList(plugins.features.Feature) = .empty;
-    for (files) |f| if (plugins.isSkry(f.path)) try plugins.features.declared(a, f.data, &found);
-    const declares = try a.alloc(W.PluginFeature, found.items.len);
-    for (found.items, declares) |from, *to| to.* = .{ .name = .from(from.name), .title = .from(from.title), .summary = .from(from.summary), .icon = .from(from.icon) };
     const listed = try a.alloc(W.PackedFile, files.len);
     for (files, listed) |f, *to| to.* = .{ .path = .from(f.path), .size = f.data.len, .sha256 = .from(try a.dupe(u8, &hashOf(f.data))) };
     return .{
@@ -66,9 +62,6 @@ fn of(a: Allocator, d: *const plugins.Definition, files: []const File) error{Out
         .apiLevel = W.api_level,
         .plugin = d.plugin.*,
         .games = .from(games.items),
-        .features = try texts(a, d.listed.features),
-        .without = try texts(a, d.listed.without),
-        .declares = .from(declares),
         .files = .from(listed),
     };
 }

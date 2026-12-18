@@ -27,6 +27,15 @@ struct Plugin {
     /// Plugins that start before it and stop after it.
     depends: []Dependency = {},
 
+    /// Features it gives, by the id of the plugin that declares each and its own, like `wraith.studio.posing`. One gives its sub-features too.
+    features: []string = {},
+
+    /// Features its games don't have, even if a plugin for the engine says so.
+    without: []string = {},
+
+    /// Features any plugin can give.
+    declares: []Feature = {},
+
     /// The version of Wraith it builds against, like `0.2.0`, whose SDK `wraith sdk` uses. Empty for the installed one.
     wraith: string = "",
 }
@@ -63,17 +72,24 @@ enum GameEngine {
     electron,
 }
 
-/// A feature players look for, like posing. Any plugin can declare one or list it in `Features`.
-[On(struct, trait)]
-attribute Feature { title: string, summary: string }
+/// The plugin's `features`, for this game only.
+[On(tag)]
+attribute Features { features: []string }
 
-/// The features a plugin adds, by full name, like `Wraith.HideHud`. On a tag, only for that game. Just for display.
-[On(const, tag)]
-attribute Features { features: []expr }
+/// The plugin's `without`, for this game only.
+[On(tag)]
+attribute Without { features: []string }
 
-/// Features its games don't have, even if a plugin for the engine says so.
-[On(const, tag)]
-attribute Without { features: []expr }
+/// A feature players look for, like posing. Only for the site and the launcher.
+struct Feature {
+    /// Like `posing`, or `posing.ik` for one of its sub-features.
+    id: string,
+    title: string,
+    summary: string,
+
+    /// Its icon, by name, like `bone`.
+    icon: string = "",
+}
 
 struct Dependency {
     id: string,
