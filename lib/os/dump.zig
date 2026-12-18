@@ -3,6 +3,7 @@
 const std = @import("std");
 const sys = @import("sys.zig");
 const module = @import("module.zig");
+const processes = @import("process.zig");
 const F = sys.Win32.Foundation;
 const Debug = sys.Win32.System.Diagnostics.Debug;
 const FileSystem = sys.Win32.Storage.FileSystem;
@@ -38,16 +39,21 @@ pub fn write(a: std.mem.Allocator, process: F.HANDLE, pid: u32, path: []const u8
     if (!sys.ok(dump(process, pid, file, kind, if (at != null) &info else null, null, null))) return error.DumpFailed;
 }
 
-test "a process, here this one" {
+test "another process" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
     defer a.free(dir);
-    const path = try std.fs.path.join(a, &.{ dir, "self.dmp" });
+    const path = try std.fs.path.join(a, &.{ dir, "other.dmp" });
     defer a.free(path);
-    try writeOf(a, Threading.GetCurrentProcessId(), path);
-    const bytes = try tmp.dir.readFileAlloc(std.testing.io, "self.dmp", a, .unlimited);
+    const cmd = (try processes.envAlloc(a, "ComSpec")).?;
+    defer a.free(cmd);
+    const other = try processes.spawn(a, cmd, &.{ "/c", "pause" }, .{ .detached = true, .cwd = "C:\\" });
+    defer other.close();
+    defer other.kill();
+    try writeOf(a, other.pid, path);
+    const bytes = try tmp.dir.readFileAlloc(std.testing.io, "other.dmp", a, .unlimited);
     defer a.free(bytes);
     try std.testing.expectEqualStrings("MDMP", bytes[0..4]);
 }
