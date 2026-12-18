@@ -185,9 +185,10 @@ fn depend(s: Sdk, project: []const u8, d: plugins.Definition, given: *std.ArrayL
     return true;
 }
 
-/// Each feature `d` lists from a built-in or a plugin it depends on must be declared there. Others' aren't here to check.
+/// Each feature `d` lists from Wraith, a built-in or a plugin it depends on must be declared there. Others' aren't here to check.
 fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition) !bool {
     var known: std.ArrayList(plugins.Definition) = .empty;
+    try known.append(s.a, plugins.wraith(build_info.version));
     for (try s.projectsIn(try s.builtins())) |f| if (f.read == .ok) try known.append(s.a, f.read.ok);
     for (d.plugin.depends.slice()) |x| if (try s.find(project, x.id.slice(), x.min.optional())) |f| try known.append(s.a, f.read.ok);
     var names: std.ArrayList([]const u8) = .empty;
@@ -197,16 +198,21 @@ fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition) !bool {
         try names.appendSlice(s.a, t.without);
     };
     var good = true;
-    for (names.items) |name| for (known.items) |k| {
-        const feature = plugins.featureIn(k.id, name) orelse continue;
+    for (names.items) |name| {
+        // The longest id it starts with, as wraith.studio.posing is Studio's, not Wraith's
+        var owner: ?plugins.Definition = null;
+        for (known.items) |k| if (plugins.featureIn(k.id, name) != null and (owner == null or k.id.len > owner.?.id.len)) {
+            owner = k;
+        };
+        const k = owner orelse continue;
+        const feature = plugins.featureIn(k.id, name).?;
         for (k.plugin.declares.slice()) |f| {
             if (std.mem.eql(u8, f.id.slice(), feature)) break;
         } else {
             try s.wrong.print("{s}: {s} doesn't declare {s}\n", .{ project, k.id, feature });
             good = false;
         }
-        break;
-    };
+    }
     return good;
 }
 

@@ -67,6 +67,11 @@ pub fn catalog(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "catalog" });
 }
 
+/// Local: the picture of whoever's signed in, named as the site names it.
+pub fn account(r: Roots, a: std.mem.Allocator) Error![]u8 {
+    return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "account" });
+}
+
 /// Local: the copies of plugins and the runtime that games load, a folder for each run of the daemon.
 pub fn loaded(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "loaded" });

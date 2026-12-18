@@ -53,6 +53,8 @@ pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8,
     try p.write(&.{ version, releases.signature_name }, &signature);
     try p.write(&.{ version, setup_name }, setup);
     for (builtins) |b| try p.write(&.{ version, "plugins", try std.fmt.allocPrint(a, "{s}.json", .{b.id}) }, b.manifest);
+    // Wraith's own, for the features it declares
+    for (read[2]) |f| if (std.mem.eql(u8, f.path, wraith_path)) try p.write(&.{ version, "plugins", "wraith.json" }, f.data);
 
     // What points at the newest
     try p.write(&.{releases.latest_name}, try std.json.Stringify.valueAlloc(a, releases.Latest{ .version = version }, .{}));
@@ -60,6 +62,7 @@ pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8,
 }
 
 const plugins_path = "bin/plugins/";
+const wraith_path = "plugins/wraith.json";
 
 const Builtin = struct { id: []const u8, manifest: []const u8 };
 

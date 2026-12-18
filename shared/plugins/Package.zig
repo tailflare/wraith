@@ -237,10 +237,10 @@ test "one says what it has, and isn't read if it's been changed since" {
             \\    title: "Tools",
             \\    summary: "S",
             \\    depends: { { id: "example.base", min: "1.0" } },
-            \\    features: { "wraith.shell.hide-hud", "example.tools.paint" },
+            \\    features: { "wraith.hide-hud", "example.tools.paint" },
             \\    declares: { { id: "paint", title: "Paint", summary: "Colours." } },
             \\};
-            \\targets Games { [Wraith.GameId("steam.1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without("wraith.shell.hide-hud")] Made }
+            \\targets Games { [Wraith.GameId("steam.1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without("wraith.hide-hud")] Made }
             ,
         },
         .{ .path = "skry.json", .data = "{ \"name\": \"Example.Tools\", \"version\": \"1.0\" }" },
@@ -266,7 +266,7 @@ test "one says what it has, and isn't read if it's been changed since" {
     try testing.expectEqualStrings("windows-x64", games[0].platforms.slice()[0].slice());
     try testing.expectEqual(W.GameEngine.unity, games[1].engine.get().?);
     try testing.expectEqual(0, games[1].platforms.len);
-    try testing.expectEqualStrings("wraith.shell.hide-hud", games[1].without.slice()[0].slice());
+    try testing.expectEqualStrings("wraith.hide-hud", games[1].without.slice()[0].slice());
     try testing.expectEqual(3, (try read(a, io, path, &why)).files.len);
 
     const changed = try a.dupe(File, all);

@@ -5,11 +5,4 @@ const plugin: Wraith.Plugin = {
     summary: "Look inside the game and change it.",
     author: "Wraith",
     native: { x64: "wraith-workbench_x64.dll", x86: "wraith-workbench_x86.dll" },
-
-    // What a game's plugin can give its Assets
-    declares: {
-        { id: "archives", title: "Game archives", summary: "Browse the files in the game's archives.", icon: "archive" },
-        { id: "activity", title: "File activity", summary: "See which files the game loads.", icon: "activity" },
-        { id: "textures", title: "Textures", summary: "Open the game's textures.", icon: "image" },
-    },
 };

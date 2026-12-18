@@ -110,7 +110,7 @@ fn put(c: *Calls, p: anytype, ctx: anytype, comptime then: anytype, quiet: bool)
         }
 
         fn of(x: *Call) *@This() {
-            return @fieldParentPtr("call", x);
+            return @alignCast(@fieldParentPtr("call", x));
         }
     };
     if (p.table == null) {

@@ -88,7 +88,7 @@ wanted: ?Screen = null,
 wanted_id: std.ArrayList(u8) = .empty,
 wanted_link: std.ArrayList(u8) = .empty,
 
-pub const Screen = enum { library, running, plugins, develop, settings, about, game };
+pub const Screen = enum { library, running, plugins, develop, settings, about, account, game };
 
 const Picked = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque, path: []const u8) void };
 

@@ -59,6 +59,14 @@ const Shown = struct {
 
     /// The account's page on the site, empty till it's known.
     page: []const u8 = "",
+
+    /// Their picture, held till the next `tell`.
+    picture: ?*gpu.Image = null,
+
+    fn deinit(s: *Shown) void {
+        if (s.picture) |p| p.release();
+        s.arena.deinit();
+    }
 };
 
 const Recent = struct {
@@ -77,7 +85,7 @@ pub fn init(a: std.mem.Allocator, m: *Model) !Nav {
 }
 
 pub fn deinit(n: *Nav) void {
-    n.shown.arena.deinit();
+    n.shown.deinit();
     n.logo.release();
 }
 
@@ -96,11 +104,12 @@ pub fn tell(n: *Nav) void {
         next.signing_in = x.signingIn;
         next.problem = if (x.problem.optional()) |v| a.dupe(u8, v) catch null else null;
         next.page = a.dupe(u8, x.page.slice()) catch "";
+        next.picture = m.account.look();
     }
     n.lock.lock();
     std.mem.swap(Shown, &n.shown, &next);
     n.lock.unlock();
-    next.arena.deinit();
+    next.deinit();
 }
 
 fn namesOf(a: std.mem.Allocator, all: []const W.Detected) ![]const u8 {
@@ -210,13 +219,15 @@ fn account(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     const t = &ui.theme.colors;
     const p = ui.p;
     const shown = &n.shown;
-    const s = ui.item("account", r, false);
+    const s = ui.item("account", r, shown.screen == .account);
     p.fill(r, fade(t.second, 0.06 + 0.08 * s.hover));
     p.outline(.rect(r), t.line, 1);
     const pic: Rect = .{ .x = r.x + 8, .y = r.y + 8, .w = r.h - 16, .h = r.h - 16 };
     const shape: paint.Shape = .cut(pic, 6, 6);
-    p.fillShape(shape, if (shown.name != null) fade(t.accent, 0.25) else fade(t.dim, 0.25));
-    ui.icon(pic, 18, if (shown.name != null) t.accent else t.dim, kit.icon.named("user"));
+    if (shown.picture) |image| ui.picture(p, .{ .image = image }, shape.slice(), pic, 0xFFFFFFFF, false) else {
+        p.fillShape(shape, if (shown.name != null) fade(t.accent, 0.25) else fade(t.dim, 0.25));
+        ui.icon(pic, 18, if (shown.name != null) t.accent else t.dim, kit.icon.named("user"));
+    }
     const x = pic.right() + 10;
     const room = r.right() - 10 - x;
     const name = ui.body(16);
@@ -225,11 +236,9 @@ fn account(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     const top = r.y + (r.h - name.height() - note.height()) / 2;
     p.textWithin(name, x, top, room, shown.name orelse "Guest");
     p.textWithin(note, x, top + name.height(), room, under);
-    if ((s.entered orelse 0) > 0.3) ui.tip(if (shown.problem) |why| why else if (shown.name != null) "Open your account on the site" else "Sign in on the site");
+    if ((s.entered orelse 0) > 0.3) ui.tip(if (shown.problem) |why| why else if (shown.name != null) "Your account" else "Sign in on the site");
     if (!s.clicked) return;
-    if (shown.name != null) {
-        if (shown.page.len > 0) os.process.open(n.a, shown.page) catch {};
-    } else n.m.account.wantSignIn();
+    if (shown.name != null) n.m.go(.account, "") else n.m.account.wantSignIn();
 }
 
 /// A square icon to click, with what it's for on hover. Whether it's clicked.

@@ -304,5 +304,8 @@ struct Account {
 
     /// The account's page on the site.
     page: string,
+
+    /// Their picture on the site, if they have one.
+    picture: ?Picture,
 }
 

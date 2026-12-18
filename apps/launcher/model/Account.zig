@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
+const Image = @import("lib_gpu").Image;
 const C = @import("shared_commands").Commands;
 const Model = @import("Model.zig");
 const Cached = @import("cached.zig").Cached;
@@ -15,6 +16,15 @@ m: *Model,
 now: Cached(C.Account, "Wraith.Commands.Account") = .{},
 watching: bool = false,
 
+/// Guards `picture`, which the window's thread draws.
+lock: os.sync.Mutex = .{},
+
+/// Their picture, made from `now`'s when it changes.
+picture: ?*Image = null,
+
+/// What `picture` was made from.
+picture_data: std.ArrayList(u8) = .empty,
+
 /// A code a link brought that the daemon hasn't been given yet.
 code: std.ArrayList(u8) = .empty,
 
@@ -25,6 +35,8 @@ sign_out_wanted: os.atomic.Value(bool) = .init(false),
 pub fn deinit(acc: *Account) void {
     acc.now.clear();
     acc.code.deinit(acc.m.a);
+    if (acc.picture) |p| p.release();
+    acc.picture_data.deinit(acc.m.a);
 }
 
 pub fn joined(acc: *Account) void {
@@ -50,8 +62,30 @@ fn heard(acc: *Account, answer: ?C.Account) void {
     // Not again till it's back
     const x = answer orelse return;
     acc.now.set(acc.m.a, acc.m.unit, &.{x});
+    acc.see(if (x.picture.get()) |p| p.data.slice() else "");
     acc.m.changed();
     acc.watch();
+}
+
+/// Makes `picture` from `data`, unless it's what it was made from. Empty for none.
+fn see(acc: *Account, data: []const u8) void {
+    if (std.mem.eql(u8, data, acc.picture_data.items)) return;
+    acc.m.write(&acc.picture_data, data);
+    // Drawn at most 96 points, on any display
+    const next = if (data.len > 0) Image.read(acc.m.a, data, .{ .width = 256, .height = 256 }) catch null else null;
+    acc.lock.lock();
+    const old = acc.picture;
+    acc.picture = next;
+    acc.lock.unlock();
+    if (old) |p| p.release();
+}
+
+/// Their picture, or null, from any thread. The caller releases it.
+pub fn look(acc: *Account) ?*Image {
+    acc.lock.lock();
+    defer acc.lock.unlock();
+    if (acc.picture) |p| p.retain();
+    return acc.picture;
 }
 
 /// The code in a `wraith://connect?code=` link, or null if it isn't one.

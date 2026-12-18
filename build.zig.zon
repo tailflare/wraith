@@ -5,12 +5,12 @@
     .minimum_zig_version = "0.18.0-dev.1831+81d360e8c",
     .dependencies = .{
         .skry = .{
-            .url = "git+https://github.com/tailflare/skry#d747814e13720adcc41f77a048f06385d03fa797",
-            .hash = "skry-0.0.0-wA-IBUZRFAAejNC_tn2Vb2hUPkZsYOvgo_GwZJKGf-1T",
+            .url = "git+https://github.com/tailflare/skry#52685ac80d54ca89ab0691547a7bd3386c5dba1a",
+            .hash = "skry-0.0.0-wA-IBRBeFAAukmTi9vmmetvEcJj3Bv7F1FCJm1PAZTz6",
         },
         .skry_libs = .{
-            .url = "git+https://github.com/tailflare/skry-libs#6b0b2d63b31b2d97438554d0c75201b19cbc140b",
-            .hash = "skry_libs-0.0.0-Xb7Xp3WplgB0GXOrrGBqgiK5LmNZk7xn95fM_vwfu-yc",
+            .url = "git+https://github.com/tailflare/skry-libs#bc5e4252e4697441eebc547572fcdf69e4156bae",
+            .hash = "skry_libs-0.0.0-Xb7Xp3WplgAj6uCLF5cUSpBOGDhSdUdndX5hyiKWuAzP",
         },
         .texzel = .{
             .url = "git+https://github.com/tailflare/texzel#092442508a79d2d6b3740825d353b8c6ff3c8eb3",

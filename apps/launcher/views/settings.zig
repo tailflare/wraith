@@ -3,7 +3,6 @@
 const std = @import("std");
 const kit = @import("lib_ui");
 const W = @import("wraith").Wraith;
-const Account = @import("../model/Account.zig");
 const Machine = @import("../model/Machine.zig");
 const Model = @import("../model/Model.zig");
 const Prefs = @import("../model/Prefs.zig");
@@ -14,17 +13,6 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
     const saved = &m.prefs.saved;
     const ui, _ = p.titled(page, "SETTINGS");
     const parts = ui.with(.{ .spacing = 20 }).grid(380);
-
-    const you = p.box(parts, "ACCOUNT");
-    const info = m.account.info();
-    if (info) |x| if (x.name.optional()) |name| {
-        you.text(try p.print("Signed in as {s} on this PC.", .{name}));
-        you.with(.{ .tone = .danger }).button(.from("SIGN OUT"), .init(&m.account, Account.wantSignOut));
-    } else {
-        you.text(.from("Sign in for your library on every PC, following and publishing."));
-        you.with(.{ .tone = .main }).button(.from("SIGN IN"), .init(&m.account, Account.wantSignIn));
-    };
-    if (info) |x| if (x.problem.optional()) |why| you.with(.{ .tone = .danger }).text(.from(why));
 
     const look = p.box(parts, "LOOK");
     const themes = std.enums.values(W.Theme);

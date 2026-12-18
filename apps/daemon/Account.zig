@@ -6,6 +6,7 @@
 const std = @import("std");
 const os = @import("lib_os");
 const rt = @import("skry_rt_zig");
+const files = @import("lib_files");
 const installing = @import("shared_install");
 const C = @import("shared_commands").Commands;
 const Daemon = @import("Daemon.zig");
@@ -40,6 +41,15 @@ problem: ?[]u8 = null,
 /// The sign in the browser's open for.
 pending: ?Pending = null,
 
+/// Their picture, also in `Roots.account`.
+picture: ?Picture = null,
+
+const Picture = struct {
+    /// As the site names it, like `<sha256>.png`.
+    name: []u8,
+    data: []u8,
+};
+
 const Pending = struct {
     /// Random, in hex. The site has its SHA-256.
     secret: [64]u8,
@@ -53,8 +63,21 @@ pub fn init(d: *Daemon) error{OutOfMemory}!Account {
     if (os.credentials.read(d.gpa, target) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null) |saved| {
         d.gpa.free(saved.secret);
         acc.name = saved.user;
+        acc.picture = try savedPicture(d);
     }
     return acc;
+}
+
+/// The one in `Roots.account`, if there is one.
+fn savedPicture(d: *Daemon) error{OutOfMemory}!?Picture {
+    var arena: std.heap.ArenaAllocator = .init(d.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const there = files.read(a, d.io(), try d.options.roots.account(a)) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    if (there.len == 0) return null;
+    const name = try d.gpa.dupe(u8, there[0].path);
+    errdefer d.gpa.free(name);
+    return .{ .name = name, .data = try d.gpa.dupe(u8, there[0].data) };
 }
 
 /// Ends what's under way.
@@ -65,6 +88,7 @@ pub fn close(acc: *Account) void {
 pub fn deinit(acc: *Account) void {
     if (acc.name) |n| acc.daemon.gpa.free(n);
     if (acc.problem) |p| acc.daemon.gpa.free(p);
+    acc.setPicture(null);
 }
 
 /// On the daemon's thread, about once a second. Asks the site whose the token is, and ends a sign in the browser
@@ -107,6 +131,10 @@ pub fn answer(acc: *Account, resolver: rt.Resolver) void {
             .signingIn = if (acc.pending) |p| os.time.nanos() -| p.at < pending_ns else false,
             .problem = .from(if (acc.problem) |p| a.dupe(u8, p) catch return resolver.fail(.internal) else null),
             .page = .from(std.fmt.allocPrint(a, "{s}/account", .{acc.daemon.options.catalog.site}) catch return resolver.fail(.internal)),
+            .picture = .from(if (acc.picture) |p| C.Picture{
+                .type = .from(if (std.mem.endsWith(u8, p.name, ".png")) "image/png" else "image/jpeg"),
+                .data = .from(a.dupe(u8, p.data) catch return resolver.fail(.internal)),
+            } else null),
         };
     };
     rt.resolve(resolver, now);
@@ -188,7 +216,7 @@ fn connect(acc: *Account, code: []const u8) C.BootError.Error!void {
         acc.set(failPending, .{why.text});
         return error.Failed;
     };
-    const Got = struct { token: []const u8 = "", name: []const u8 = "", @"error": []const u8 = "" };
+    const Got = struct { token: []const u8 = "", name: []const u8 = "", avatar: ?[]const u8 = null, @"error": []const u8 = "" };
     const got = std.json.parseFromSliceLeaky(Got, a, said.text, .{ .ignore_unknown_fields = true }) catch Got{};
     if (said.status != 200 or got.token.len == 0) {
         log.warn("signing in failed: the site answered {d} with {d} bytes", .{ said.status, said.text.len });
@@ -203,6 +231,45 @@ fn connect(acc: *Account, code: []const u8) C.BootError.Error!void {
     };
     log.info("signed in as {s}", .{got.name});
     acc.set(signedIn, .{got.name});
+    acc.takePicture(a, got.avatar);
+}
+
+/// Makes the picture `url`'s, or none, here and in `Roots.account`.
+fn takePicture(acc: *Account, a: std.mem.Allocator, url: ?[]const u8) void {
+    const d = acc.daemon;
+    const folder = d.options.roots.account(a) catch return;
+    const u = url orelse {
+        files.write(a, d.io(), folder, &.{}) catch |err| log.warn("can't delete the account's picture: {t}", .{err});
+        return acc.set(setPicture, .{null});
+    };
+    const name = u[if (std.mem.findScalarLast(u8, u, '/')) |i| i + 1 else 0..];
+    const same = same: {
+        acc.lock.lock();
+        defer acc.lock.unlock();
+        break :same if (acc.picture) |p| std.mem.eql(u8, p.name, name) else false;
+    };
+    if (same) return;
+    var why: Why = .{ .a = a };
+    const data = installing.fetch.text(a, d.io(), u, &why) catch {
+        log.warn("can't get the account's picture: {s}", .{why.text});
+        return;
+    };
+    files.write(a, d.io(), folder, &.{.{ .path = name, .data = data }}) catch |err| log.warn("can't save the account's picture: {t}", .{err});
+    acc.set(setPicture, .{Picture{ .name = @constCast(name), .data = @constCast(data) }});
+}
+
+/// Takes a copy of `picture`.
+fn setPicture(acc: *Account, picture: ?Picture) void {
+    const gpa = acc.daemon.gpa;
+    if (acc.picture) |p| {
+        gpa.free(p.name);
+        gpa.free(p.data);
+    }
+    acc.picture = null;
+    const p = picture orelse return;
+    const name = gpa.dupe(u8, p.name) catch return;
+    const data = gpa.dupe(u8, p.data) catch return gpa.free(name);
+    acc.picture = .{ .name = name, .data = data };
 }
 
 fn signedIn(acc: *Account, name: []const u8) void {
@@ -231,6 +298,7 @@ fn signOut(acc: *Account) C.BootError.Error!void {
         } else |_| log.warn("can't tell the site to forget this PC: {s}", .{why.text});
         os.credentials.delete(a, target) catch return error.Failed;
     }
+    acc.takePicture(a, null);
     acc.set(signedOut, .{});
 }
 
@@ -250,11 +318,13 @@ fn check(acc: *Account) void {
     };
     switch (said.status) {
         200 => {
-            const Got = struct { name: []const u8 = "" };
-            const got = std.json.parseFromSliceLeaky(Got, a, said.text, .{ .ignore_unknown_fields = true }) catch Got{};
-            if (got.name.len == 0 or std.mem.eql(u8, got.name, saved.user)) return;
-            os.credentials.write(a, target, got.name, saved.secret) catch return;
-            acc.set(renamed, .{got.name});
+            const Got = struct { name: []const u8 = "", avatar: ?[]const u8 = null };
+            const got = std.json.parseFromSliceLeaky(Got, a, said.text, .{ .ignore_unknown_fields = true }) catch return;
+            if (got.name.len > 0 and !std.mem.eql(u8, got.name, saved.user)) {
+                os.credentials.write(a, target, got.name, saved.secret) catch return;
+                acc.set(renamed, .{got.name});
+            }
+            acc.takePicture(a, got.avatar);
         },
         401 => {
             // Unless a sign in since saved another
@@ -262,6 +332,7 @@ fn check(acc: *Account) void {
             if (!std.mem.eql(u8, now.secret, saved.secret)) return;
             os.credentials.delete(a, target) catch return;
             log.info("the site signed this PC out", .{});
+            acc.takePicture(a, null);
             acc.set(signedOutThere, .{});
         },
         else => log.warn("the site answered {d} to who's signed in", .{said.status}),

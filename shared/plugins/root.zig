@@ -38,6 +38,11 @@ pub const Definition = struct {
     games: []const games.Set = &.{},
 };
 
+/// Wraith itself at `version`, as `api/plugin.skry` declares it.
+pub fn wraith(version: []const u8) Definition {
+    return .{ .id = "wraith", .name = "Wraith", .version = version, .plugin = &W.plugin };
+}
+
 /// Why a plugin can't be used.
 pub const Problem = union(enum) {
     /// Why its files can't be read, or where they're wrong.
@@ -398,6 +403,12 @@ test "what a plugin says it is" {
     try testing.expectEqualStrings("example.other.thing", d.plugin.features.slice()[2].slice());
     try testing.expectEqualStrings("brush", d.plugin.declares.slice()[0].icon.slice());
     try testing.expectEqualStrings("example.tools.paint.fill", d.games[0].tags[2].without[0]);
+}
+
+test "Wraith's own features" {
+    const d = wraith("1.0.0");
+    try testing.expect(check(d) == null and checkFeatures(d) == null);
+    try testing.expect(d.plugin.declares.slice().len > 0);
 }
 
 test "what's wrong with a plugin" {
