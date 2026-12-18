@@ -8,6 +8,7 @@ const stores = @import("shared_games").stores;
 const plugins = @import("shared_plugins");
 const lib_files = @import("lib_files");
 const Sdk = @import("sdk.zig");
+const resources = @import("shared_resources");
 
 /// `zig <Name> [<folder>] [--game <id>]`. False if it couldn't, having said why.
 pub fn run(s: Sdk, args: []const []const u8) !bool {
@@ -53,6 +54,7 @@ pub fn run(s: Sdk, args: []const []const u8) !bool {
         .{ .path = "build.zig", .data = build_zig },
         .{ .path = "build.zig.zon", .data = try std.fmt.allocPrint(s.a, build_zig_zon, .{ module, (@as(u64, std.hash.Crc32.hash(module)) << 32) | random, builtin.zig_version_string }) },
         .{ .path = "src/root.zig", .data = try std.fmt.allocPrint(s.a, root_zig, .{ name, name }) },
+        .{ .path = "LICENSE", .data = resources.agpl_txt },
     }) catch |err| {
         try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
         return false;
@@ -119,10 +121,7 @@ fn nameOf(a: std.mem.Allocator, title: []const u8) error{OutOfMemory}![]const u8
 const skry_json =
     \\{{
     \\  "name": "{s}",
-    \\  "version": "0.1.0",
-    \\  "libraries": {{
-    \\    "Wraith": {{}}
-    \\  }}
+    \\  "version": "0.0.0"
     \\}}
     \\
 ;
@@ -153,13 +152,13 @@ const build_zig =
 const build_zig_zon =
     \\.{{
     \\    .name = .{s},
-    \\    .version = "0.1.0",
+    \\    .version = "0.0.0",
     \\    .fingerprint = 0x{x},
     \\    .minimum_zig_version = "{s}",
     \\    .dependencies = .{{
     \\        .wraith = .{{ .path = ".wraith/zig" }},
     \\    }},
-    \\    .paths = .{{ "build.zig", "build.zig.zon", "src" }},
+    \\    .paths = .{{ "build.zig", "build.zig.zon", "skry.json", "plugin.skry", "src", "LICENSE" }},
     \\}}
     \\
 ;

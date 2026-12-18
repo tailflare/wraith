@@ -21,7 +21,8 @@ wrong: *std.Io.Writer,
 /// The Skry libraries in each SDK's `skry` folder, each given to every library generated.
 const libraries = [_][]const u8{ "SkryRt", "Wraith.Math", "Wraith.Ui", "Wraith" };
 
-/// Does each plugin in the folder given, or the current one: itself, or each folder in it. False if any failed, having said why.
+/// Does each plugin in the folder given, or the current one: itself, each folder in it, or each in those, as a repo has
+/// them in `libraries`, `games` and `engines`. False if any failed, having said why.
 pub fn run(s: Sdk, args: []const []const u8, building: bool) !bool {
     var debug = false;
     var given: ?[]const u8 = null;
@@ -32,14 +33,13 @@ pub fn run(s: Sdk, args: []const []const u8, building: bool) !bool {
         try s.wrong.print("{s} can't be read: {t}\n", .{ given orelse ".", err });
         return false;
     };
-    var found: std.ArrayList(plugins.Found) = .empty;
-    try plugins.scan(s.a, s.io, folder, false, &found);
-    if (found.items.len == 0) {
+    const found = try s.projectsIn(folder);
+    if (found.len == 0) {
         try s.wrong.print("{s} has no " ++ plugins.file_name ++ ", nor any folder in it\n", .{folder});
         return false;
     }
     var good = true;
-    for (found.items) |f| switch (f.read) {
+    for (found) |f| switch (f.read) {
         .ok => |d| {
             if (!try s.generate(f.folder, d) or (building and !try s.build(f.folder, d, debug))) good = false;
         },
@@ -66,24 +66,36 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
     // Made, so nobody commits it
     try write(s.io, cwd, try std.fs.path.join(s.a, &.{ folder, ".wraith", ".gitignore" }), "*\n");
 
-    var given: [libraries.len]lang.library.Given = undefined;
-    for (libraries, &given) |name, *g| g.* = .{ .name = name, .dir = try std.fs.path.join(s.a, &.{ sdk, "skry", name }) };
-    const module = try s.a.dupe(u8, d.id);
-    std.mem.replaceScalar(u8, module, '.', '_');
-    const made = [_]struct { ?[]const u8, []const u8, lang.As }{
-        .{ null, "skry.zig", .{ .zig = .{ .skry = true } } },
-        .{ given[0].dir, "skryrt.zig", .{ .zig = .{} } },
-        .{ given[1].dir, "wraith_math.zig", .{ .zig = .{ .types = &.{.{ .name = "Wraith.Math", .is = "lib_math" }} } } },
-        .{ given[2].dir, "wraith_ui.zig", .{ .zig = .{} } },
-        .{ given[3].dir, "wraith.zig", .{ .zig = .{} } },
-        .{ folder, try std.fmt.allocPrint(s.a, "{s}.zig", .{module}), .{ .zig = .{} } },
-    };
-    for (made) |m| {
+    var given: std.ArrayList(lang.library.Given) = .empty;
+    for (libraries) |name| try given.append(s.a, .{ .name = name, .dir = try std.fs.path.join(s.a, &.{ sdk, "skry", name }) });
+    const sdk_count = given.items.len;
+    var seen: std.ArrayList([]const u8) = .empty;
+    if (!try s.depend(folder, d, &given, &seen)) return false;
+    try given.append(s.a, .{ .name = d.name, .dir = folder });
+    const Made = struct { library: ?[]const u8, path: []const u8, as: lang.As, all: bool = false };
+    var made: std.ArrayList(Made) = .empty;
+    try made.appendSlice(s.a, &.{
+        .{ .library = null, .path = "skry.zig", .as = .{ .zig = .{ .skry = true } } },
+        .{ .library = given.items[0].dir, .path = "skryrt.zig", .as = .{ .zig = .{} } },
+        .{ .library = given.items[1].dir, .path = "wraith_math.zig", .as = .{ .zig = .{ .types = &.{.{ .name = "Wraith.Math", .is = "lib_math" }} } } },
+        .{ .library = given.items[2].dir, .path = "wraith_ui.zig", .as = .{ .zig = .{} } },
+        .{ .library = given.items[3].dir, .path = "wraith.zig", .as = .{ .zig = .{} } },
+    });
+    // Each plugin's, those it depends on first. They can use any of those, as `depends` says, not `skry.json`
+    var modules: std.ArrayList(u8) = .empty;
+    for (given.items[sdk_count..]) |g| {
+        const module = try lang.library.fileName(s.a, g.name);
+        try made.append(s.a, .{ .library = g.dir, .path = try std.fmt.allocPrint(s.a, "{s}.zig", .{module}), .as = .{ .zig = .{} }, .all = true });
+        try modules.print(s.a, "{s}\"{s}\"", .{ if (modules.items.len > 0) ", " else "", module });
+    }
+    for (made.items, 0..) |m, i| {
         var problems: std.ArrayList(lang.Problem) = .empty;
-        lang.run(s.a, s.io, .{ .library = m[0], .libraries = &given, .outputs = &.{.{ .path = m[1], .as = m[2] }}, .dir = dir }, &problems) catch |err| switch (err) {
+        // Only those before it, so a dependency doesn't take the plugin as one of its own
+        const libs = if (m.all) given.items[0 .. sdk_count + i - 5] else given.items[0..sdk_count];
+        lang.run(s.a, s.io, .{ .library = m.library, .libraries = libs, .uses_all = m.all, .outputs = &.{.{ .path = m.path, .as = m.as }}, .dir = dir }, &problems) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => {
-                if (problems.items.len == 0) try s.wrong.print("can't write {s}: {t}\n", .{ m[1], err });
+                if (problems.items.len == 0) try s.wrong.print("can't write {s}: {t}\n", .{ m.path, err });
                 for (problems.items) |p| if (p.path) |file|
                     try s.wrong.print("{s}:{d}:{d}: {s}\n", .{ file, p.line, p.column, p.message })
                 else
@@ -101,14 +113,74 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
     }
     const native = d.plugin.native.get();
     try write(s.io, dir, "build.zig", try std.fmt.allocPrint(s.a, build_zig, .{
-        module,
+        modules.items,
         try nativeName(s.a, if (native) |n| n.x64.optional() else null),
         try nativeName(s.a, if (native) |n| n.x86.optional() else null),
-        module,
     }));
     try write(s.io, dir, "build.zig.zon", try std.fmt.allocPrint(s.a, build_zig_zon, .{ fingerprint, builtin.zig_version_string }));
     try s.out.print("{s}\n", .{to});
     return true;
+}
+
+/// The plugins in `folder`: itself, each folder in it, or each in those.
+fn projectsIn(s: Sdk, folder: []const u8) ![]const plugins.Found {
+    var found: std.ArrayList(plugins.Found) = .empty;
+    try plugins.scan(s.a, s.io, folder, false, &found);
+    if (found.items.len > 0) return found.items;
+    var dir = std.Io.Dir.cwd().openDir(s.io, folder, .{ .iterate = true }) catch return found.items;
+    defer dir.close(s.io);
+    var it = dir.iterate();
+    while (try it.next(s.io)) |e| if (e.kind == .directory and e.name[0] != '.') try plugins.scan(s.a, s.io, try std.fs.path.join(s.a, &.{ folder, e.name }), false, &found);
+    return found.items;
+}
+
+/// Adds the plugins `d` depends on to `given`, each after those it depends on. `seen` has the ids being looked at.
+fn depend(s: Sdk, project: []const u8, d: plugins.Definition, given: *std.ArrayList(lang.library.Given), seen: *std.ArrayList([]const u8)) !bool {
+    for (d.plugin.depends.slice()) |x| {
+        const id = x.id.slice();
+        const was_seen = for (seen.items) |was| {
+            if (std.mem.eql(u8, was, id)) break true;
+        } else false;
+        if (was_seen) {
+            if (isGiven(given.items, id)) continue;
+            try s.wrong.print("{s} depends on itself, through what it depends on\n", .{id});
+            return false;
+        }
+        try seen.append(s.a, id);
+        const found = try s.find(project, id, x.min.optional()) orelse return false;
+        if (!try s.depend(project, found.read.ok, given, seen)) return false;
+        try given.append(s.a, .{ .name = found.read.ok.name, .dir = found.folder });
+        try s.out.print("{s} {s} from {s}\n", .{ found.read.ok.name, found.read.ok.version, found.folder });
+    }
+    return true;
+}
+
+fn isGiven(given: []const lang.library.Given, id: []const u8) bool {
+    for (given) |g| if (std.ascii.eqlIgnoreCase(g.name, id)) return true;
+    return false;
+}
+
+/// Plugin `id`, new enough: the first in `project`'s repo, the folder above it with a `.git`, then beside `wraith.exe`.
+fn find(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8) !?plugins.Found {
+    var places: std.ArrayList([]const u8) = .empty;
+    var at: []const u8 = project;
+    while (std.fs.path.dirname(at)) |up| : (at = up) {
+        std.Io.Dir.cwd().access(s.io, try std.fs.path.join(s.a, &.{ up, ".git" }), .{}) catch continue;
+        try places.append(s.a, up);
+        break;
+    }
+    const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, s.a)) orelse ".";
+    try places.append(s.a, try std.fs.path.join(s.a, &.{ bin, "plugins" }));
+    var older: ?[]const u8 = null;
+    for (places.items) |place| for (try s.projectsIn(place)) |f| switch (f.read) {
+        .ok => |d| if (std.mem.eql(u8, d.id, id)) {
+            if (min == null or std.mem.eql(u8, d.version, "0.0.0") or !plugins.older(d.version, min.?)) return f;
+            older = d.version;
+        },
+        .bad => {},
+    };
+    if (older) |v| try s.wrong.print("{s} needs {s} {s} or newer, but only found {s}\n", .{ project, id, min.?, v }) else try s.wrong.print("{s} depends on {s}, which isn't in its repo or beside wraith.exe\n", .{ project, id });
+    return null;
 }
 
 /// Runs `zig build` into `.wraith/out`, then makes `dist` what was built and the plugin's other files.
@@ -156,9 +228,7 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
     for (d.plugin.scripts.slice()) |script| try names.append(s.a, script.slice());
     var dir = try cwd.openDir(s.io, folder, .{ .iterate = true });
     defer dir.close(s.io);
-    var it = dir.iterate();
-    // Only its own: a folder's `.skry` belongs to something else
-    while (try it.next(s.io)) |e| if (e.kind == .file and plugins.isSkry(e.name)) try names.append(s.a, try s.a.dupe(u8, e.name));
+    try s.skryIn(dir, "", &names);
     const optional = [_][]const u8{ "README.md", "CHANGELOG.md", "LICENSE" };
     for (names.items) |name| try files.append(s.a, .{ .path = name, .data = dir.readFileAlloc(s.io, name, s.a, .unlimited) catch |err| {
         try s.wrong.print("{s}: can't read {s}: {t}\n", .{ folder, name, err });
@@ -175,6 +245,26 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
     };
     try s.out.print("{s}\n", .{dist});
     return true;
+}
+
+/// The paths of the `.skry` in `dir`, under `prefix`, as Skry finds them: in folders without a `skry.json` of their
+/// own, and not hidden ones like `.wraith`.
+fn skryIn(s: Sdk, dir: std.Io.Dir, prefix: []const u8, out: *std.ArrayList([]const u8)) !void {
+    var it = dir.iterate();
+    while (try it.next(s.io)) |e| {
+        if (e.name[0] == '.') continue;
+        const path = if (prefix.len > 0) try std.fmt.allocPrint(s.a, "{s}/{s}", .{ prefix, e.name }) else try s.a.dupe(u8, e.name);
+        switch (e.kind) {
+            .file => if (plugins.isSkry(e.name)) try out.append(s.a, path),
+            .directory => {
+                var inner = try dir.openDir(s.io, e.name, .{ .iterate = true });
+                defer inner.close(s.io);
+                if (inner.access(s.io, "skry.json", .{})) |_| continue else |_| {}
+                try s.skryIn(inner, path, out);
+            },
+            else => {},
+        }
+    }
 }
 
 /// Says if the Zig `folder` builds with isn't the one Wraith was built with, as a plugin's should be.
@@ -276,8 +366,11 @@ const build_zig =
     \\
     \\const std = @import("std");
     \\
+    \\/// The plugin's own library, last, and those it depends on, each after those it depends on.
+    \\const libraries = [_][]const u8{{ {s} }};
+    \\
     \\/// What its code imports.
-    \\const modules = [_][]const u8{{ "skry", "skryrt", "skry_rt_zig", "wraith_math", "wraith_ui", "wraith", "{s}" }};
+    \\const modules = [_][]const u8{{ "skry", "skryrt", "skry_rt_zig", "wraith_math", "wraith_ui", "wraith" }} ++ libraries;
     \\
     \\/// The libraries `plugin.skry`'s `native` names, without `.dll`.
     \\const native: struct {{ x64: ?[]const u8, x86: ?[]const u8 }} = .{{ .x64 = {s}, .x86 = {s} }};
@@ -313,7 +406,12 @@ const build_zig =
     \\    const ui = generated(b, "wraith_ui", &.{{ .{{ .name = "skry", .module = skry }}, .{{ .name = "wraith_math", .module = math }} }});
     \\    const uses = [_]std.Build.Module.Import{{ .{{ .name = "skry", .module = skry }}, .{{ .name = "skryrt", .module = skryrt }}, .{{ .name = "wraith_math", .module = math }}, .{{ .name = "wraith_ui", .module = ui }} }};
     \\    const wraith = generated(b, "wraith", &uses);
-    \\    _ = generated(b, "{s}", &(uses ++ [_]std.Build.Module.Import{{.{{ .name = "wraith", .module = wraith }}}}));
+    \\    var imports: std.ArrayList(std.Build.Module.Import) = .empty;
+    \\    imports.appendSlice(b.allocator, &(uses ++ [_]std.Build.Module.Import{{.{{ .name = "wraith", .module = wraith }}}})) catch @panic("out of memory");
+    \\    for (libraries) |name| {{
+    \\        const module = generated(b, name, b.allocator.dupe(std.Build.Module.Import, imports.items) catch @panic("out of memory"));
+    \\        imports.append(b.allocator, .{{ .name = name, .module = module }}) catch @panic("out of memory");
+    \\    }}
     \\}}
     \\
     \\fn generated(b: *std.Build, name: []const u8, imports: []const std.Build.Module.Import) *std.Build.Module {{

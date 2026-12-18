@@ -20,6 +20,12 @@ asked: bool = false,
 /// The player asked for one, from the window's thread.
 wanted: os.atomic.Value(bool) = .init(false),
 
+/// The player asked the daemon to look now, from the window's thread.
+check_wanted: os.atomic.Value(bool) = .init(false),
+
+/// A look the player asked for isn't over.
+checking: bool = false,
+
 pub fn deinit(u: *Updates) void {
     u.now.clear();
 }
@@ -71,6 +77,27 @@ pub fn want(u: *Updates) void {
 /// On each of the model's steps while the daemon's there.
 pub fn step(u: *Updates) void {
     if (u.wanted.swap(false, .acq_rel)) u.update();
+    if (u.check_wanted.swap(false, .acq_rel)) u.check();
+}
+
+/// From any thread.
+pub fn wantCheck(u: *Updates) void {
+    u.check_wanted.store(true, .release);
+    Model.bell.set();
+}
+
+/// The daemon looks for a newer one now, whenever it last did. What it finds comes as it's watched.
+fn check(u: *Updates) void {
+    const d = u.m.daemon orelse return;
+    if (u.checking) return;
+    u.checking = true;
+    _ = u.m.calls.ask(d.checkUpdates(), u, checked);
+    u.m.changed();
+}
+
+fn checked(u: *Updates, _: ?void) void {
+    u.checking = false;
+    u.m.changed();
 }
 
 /// The newest installed, and games moved onto it.

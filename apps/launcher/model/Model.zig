@@ -299,6 +299,10 @@ pub fn say(m: *Model, why: []const u8) void {
     m.front.say(m.front.ctx, why);
 }
 
+pub fn checkUpdates(m: *Model) void {
+    m.updates.wantCheck();
+}
+
 pub fn showLicenses(m: *Model) void {
     m.front.licenses(m.front.ctx);
 }

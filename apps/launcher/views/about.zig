@@ -1,4 +1,4 @@
-//! The about page: the logo, Wraith's version, where to read more, and the licences.
+//! The about page: the logo, Wraith's version, where to read more, a check for updates and the licences.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -31,6 +31,7 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
     }
     const last = in.row();
     last.gap();
+    last.button(.from(if (m.updates.checking) "Checking for updates" else "Check for updates"), .init(m, Model.checkUpdates));
     last.button(.from("Licences"), .init(m, Model.showLicenses));
     last.gap();
     in.canvas(about.whose_height, .from(about.whose));

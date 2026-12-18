@@ -1,9 +1,12 @@
-//! Wraith's logo, for whatever shows it: the console, windows, the CLI.
+//! Wraith's logo, for whatever shows it: the console, windows, the CLI. And the AGPL, for plugins.
 
 const std = @import("std");
 
 /// Text, ending in a newline.
 pub const logo_txt = @embedFile("logo.txt");
+
+/// The AGPL's text, which `wraith new` gives a plugin. The same as the repo's `LICENSE`.
+pub const agpl_txt = @embedFile("agpl.txt");
 
 /// 512 by 512.
 pub const logo_png = @embedFile("logo.png");
