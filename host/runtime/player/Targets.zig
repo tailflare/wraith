@@ -159,24 +159,23 @@ fn read(t: *Targets) error{OutOfMemory}!bool {
 fn of(t: *const Targets, a: Allocator, set: games.Set, picked: ?[]const u8, in_project: bool) error{OutOfMemory}!Set {
     var tags: std.ArrayList([]const u8) = .empty;
     var found: ?[]const u8 = null;
-    var found_by: games.By = .engine;
+    var found_by: games.Match = .engine;
     var several = false;
     var last: ?games.Tag = null;
     for (set.tags) |tag| {
         if (!tag.platforms.contains(dyn.platform.?)) continue;
         try tags.append(a, try a.dupe(u8, tag.name));
         last = tag;
-        if (!tag.is(t.here)) continue;
-        const by = tag.by().?;
+        const by = tag.match(t.here) orelse continue;
         if (found != null and @backingInt(by) > @backingInt(found_by)) continue;
         several = found != null and by == found_by;
         found = tags.getLast();
         found_by = by;
     }
-    // Two as sure are for the player
+    // Two as good are for the player
     if (several) found = null;
-    // If it has `Exes` that don't match, it isn't this game
-    if (found == null and tags.items.len == 1 and last.?.by() == null) found = tags.items[0];
+    // One that names nothing is this game's, but not one naming another
+    if (found == null and tags.items.len == 1 and last.?.namesNothing()) found = tags.items[0];
     const pick_ = if (picked) |p| named(tags.items, p) else null;
     return .{ .name = try a.dupe(u8, set.name), .tags = tags.items, .found = found, .current = pick_ orelse found, .in_project = in_project };
 }
@@ -320,7 +319,7 @@ test "a family's game is the one picked, else the one found, and the project's a
     try testing.expectEqual(null, try t.current(a, "Far"));
     try t.pick("Far", "There");
     try testing.expectEqualStrings("There", (try t.current(a, "Far")).?);
-    // By the store's id or the engine, the surest first
+    // By the store's id, else the engine
     t.here = .{ .exe = "x.exe", .ids = &.{"steam.2"}, .engine = .unity };
     try h.player.project.write("c.skry", "targets Ids { [GameId(\"steam.1\")] First, [Engine(unity)] Made, [GameId(\"steam.2\")] Second }\ntargets Same { [GameId(\"steam.2\")] A, [GameId(\"steam.2\")] B }\ntargets Unreal { [Engine(unreal)] Any }");
     try testing.expectEqualStrings("Second", (try t.current(a, "Ids")).?);

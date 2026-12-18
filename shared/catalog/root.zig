@@ -1,4 +1,5 @@
-//! The site's catalog: `plugins.json`, the plugins Wraith gets, and `games.json`, every id a game goes by.
+//! The site's catalog: `plugins.json`, the plugins Wraith gets, and `games.json`, every game's pictures and every id
+//! it goes by.
 //! Each is signed by a `.sig` beside it. The last good copies are saved, so being offline doesn't stop anything.
 
 const std = @import("std");
@@ -34,7 +35,7 @@ pub const Source = struct {
 pub const Catalog = struct {
     plugins: W.PluginIndex,
 
-    /// `games.json`, for `idsOf`.
+    /// `games.json`, for `idsOf` and `pictureOf`.
     games: []const u8,
 
     /// Why the saved copy is used instead of the site's, if it is.
@@ -44,7 +45,32 @@ pub const Catalog = struct {
     pub fn idsOf(c: Catalog, a: std.mem.Allocator, id: []const u8) error{OutOfMemory}![]const []const u8 {
         return games.stores.catalog.idsOf(a, c.games, id);
     }
+
+    /// Where install `id`'s picture of that shape is under the catalog, if it has one.
+    pub fn pictureOf(c: Catalog, a: std.mem.Allocator, id: []const u8, shape: games.stores.catalog.Shape) error{OutOfMemory}!?[]const u8 {
+        return games.stores.catalog.pictureOf(a, c.games, id, shape);
+    }
 };
+
+/// The picture at `path` under the catalog, from `pictureOf`, saved in `folder` the first time. Each is named by its
+/// SHA-256, which is checked, so the signed `games.json` vouches for it too.
+pub fn picture(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const u8, path: []const u8, why: *Why) Error![]const u8 {
+    const saved = try std.fs.path.join(a, &.{ folder, path });
+    if (install.fetch.text(a, io, saved, why)) |data| return data else |err| if (err == error.OutOfMemory) return err;
+    const url = try std.mem.join(a, "/", &.{ source.url, path });
+    const data = try install.fetch.text(a, io, url, why);
+    var sum: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(data, &sum, .{});
+    const want = std.fs.path.stem(path);
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(sum, .lower), want)) return why.fail("{s} isn't the picture games.json names", .{url});
+    files.writeOne(a, io, saved, data) catch |err| return why.fail("can't write {s}: {t}", .{ saved, err });
+    return data;
+}
+
+/// The copy saved in `folder` last, without asking the site.
+pub fn getSaved(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
+    return read(a, io, folder, source.key, why);
+}
 
 /// The site's, saved in `folder` once it's checked, or the copy saved there last if the site's can't be had.
 /// `a` is an arena.
@@ -109,7 +135,8 @@ const plugins_json =
     \\{"plugins":[{"id":"tools","essential":false,"releases":[{"manifest":{"id":"tools","name":"Tools","version":"1.0.0","apiLevel":1,"plugin":{"title":"Tools","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},"file":"https://example.com/tools-1.0.0.wrp","size":3,"sha256":"aa","date":"2026-12-18T00:00:00Z"}]}],"revoked":[]}
 ;
 const games_json =
-    \\{"steam.1":"example-game","example-game":"example-game","old-example":"example-game"}
+    \\{"games":{"example-game":{"wide":"pictures/2cea274d0bedc39ec4ab6ba9e59ec889e3ed6fb56a1cf088a64d9b383378dc97.jpg"}},
+    \\"ids":{"steam.1":"example-game","example-game":"example-game","old-example":"example-game"}}
 ;
 
 fn publish(io: std.Io, dir: std.Io.Dir, secret: []const u8, name: []const u8, text: []const u8) !void {
@@ -158,4 +185,29 @@ test "the site's is checked and saved, the saved copy used when the site can't b
     // And with nothing good saved, it fails with why the site's wasn't used
     try testing.expectError(error.Failed, get(a, io, source, try std.fs.path.join(a, &.{ top, "empty" }), &why));
     try testing.expect(std.mem.indexOf(u8, why.text, "isn't signed") != null);
+}
+
+test "a game's picture is checked and saved, then read from where it's saved" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const source: Source = .{ .url = try std.fs.path.join(a, &.{ top, "site" }), .key = "" };
+    const c: Catalog = .{ .plugins = .{ .plugins = .empty, .revoked = .empty }, .games = games_json };
+    const path = (try c.pictureOf(a, "steam.1", .wide)).?;
+    try testing.expectEqual(null, try c.pictureOf(a, "steam.1", .tall));
+    // The SHA-256 of "picture"
+    try tmp.dir.createDirPath(io, "site/pictures");
+    try tmp.dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ "site", path }), .data = "picture" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "site/pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", .data = "other" });
+    const folder = try std.fs.path.join(a, &.{ top, "saved" });
+    var why: Why = .{ .a = a };
+
+    try testing.expectEqualStrings("picture", try picture(a, io, source, folder, path, &why));
+    try tmp.dir.deleteTree(io, "site");
+    try testing.expectEqualStrings("picture", try picture(a, io, source, folder, path, &why));
+    try testing.expectError(error.Failed, picture(a, io, source, folder, "pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", &why));
 }

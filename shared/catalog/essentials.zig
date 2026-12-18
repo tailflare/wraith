@@ -17,8 +17,8 @@ pub fn fit(a: std.mem.Allocator, m: *const W.PluginManifest, here: Here) error{O
     var by_engine = false;
     for (m.games.slice()) |*g| {
         const tag: plugins.games.Tag = .{ .name = g.name.slice(), .platforms = .full, .exes = try texts(a, g.exes.slice()), .ids = try texts(a, g.ids.slice()), .engine = g.engine.get() };
-        if (!tag.is(here)) continue;
-        if (tag.by() != .engine) return .game;
+        const by = tag.match(here) orelse continue;
+        if (by != .engine) return .game;
         by_engine = true;
     }
     return if (by_engine) .engine else null;

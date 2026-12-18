@@ -29,24 +29,29 @@ pub const Tag = struct {
     features: []const []const u8 = &.{},
     without: []const []const u8 = &.{},
 
-    /// The most certain source it gives, or null if it doesn't say.
-    pub fn by(t: Tag) ?By {
-        return if (t.exes.len > 0) .exe else if (t.ids.len > 0) .id else if (t.engine != null) .engine else null;
+    /// Whether it names nothing to tell its game by.
+    pub fn namesNothing(t: Tag) bool {
+        return t.exes.len == 0 and t.ids.len == 0 and t.engine == null;
     }
 
-    /// Only by the surest, as a game's exes can be tags of their own that share its id.
+    /// How it matches the game at `here`, or null if it doesn't. A store id is what counts. An exe tells apart a
+    /// game's tags that share an id, and matches by itself only a copy no id matches.
+    pub fn match(t: Tag, here: Here) ?Match {
+        const exe = here.exe.len > 0 and for (t.exes) |x| {
+            if (std.ascii.eqlIgnoreCase(x, here.exe)) break true;
+        } else false;
+        for (t.ids) |x| for (here.ids) |id| if (std.ascii.eqlIgnoreCase(x, id)) return if (exe) .id_and_exe else .id;
+        if (exe) return .exe;
+        return if (t.engine != null and t.engine == here.engine) .engine else null;
+    }
+
     pub fn is(t: Tag, here: Here) bool {
-        switch (t.by() orelse return false) {
-            .exe => for (t.exes) |x| if (std.ascii.eqlIgnoreCase(x, here.exe)) return true,
-            .id => for (t.ids) |x| for (here.ids) |id| if (std.ascii.eqlIgnoreCase(x, id)) return true,
-            .engine => return t.engine == here.engine,
-        }
-        return false;
+        return t.match(here) != null;
     }
 };
 
-/// The surest first.
-pub const By = enum { exe, id, engine };
+/// How a tag matches a game, the best first.
+pub const Match = enum { id_and_exe, id, exe, engine };
 
 /// The running game.
 pub const Here = struct {
@@ -158,7 +163,7 @@ test "families in a file, with what else is in it unknown, and none in one that'
     try testing.expect(std.mem.indexOf(u8, rest, "static s: Unknown;") != null);
 }
 
-test "a tag's game, by its exe, else its id, else its engine" {
+test "a tag's game, by its id, else its exe, else its engine" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const tags = (try in(arena.allocator(),
@@ -170,9 +175,14 @@ test "a tag's game, by its exe, else its id, else its engine" {
         \\}
     ))[0].tags;
     const here: Here = .{ .exe = "b.exe", .ids = &.{ "steam.1", "x" }, .engine = .unity };
-    try testing.expect(!tags[0].is(here) and tags[0].is(.{ .exe = "a.exe" }));
-    try testing.expect(tags[1].is(here) and !tags[1].is(.{ .ids = &.{"steam.2"} }));
-    try testing.expect(tags[2].is(here) and !tags[2].is(.{ .engine = .unreal }) and !tags[2].is(.{}));
+    try testing.expectEqual(.id, tags[0].match(here));
+    try testing.expectEqual(.id_and_exe, tags[0].match(.{ .exe = "A.exe", .ids = &.{"steam.1"} }));
+    try testing.expectEqual(.exe, tags[0].match(.{ .exe = "a.exe", .ids = &.{"steam.2"} }));
+    try testing.expectEqual(null, tags[0].match(.{ .exe = "b.exe", .ids = &.{"steam.2"} }));
+    try testing.expectEqual(.id, tags[1].match(here));
+    try testing.expect(!tags[1].is(.{ .ids = &.{"steam.2"} }));
+    try testing.expectEqual(.engine, tags[2].match(here));
+    try testing.expect(!tags[2].is(.{ .engine = .unreal }) and !tags[2].is(.{}));
     try testing.expectEqualStrings("example.b", tags[2].without[0]);
-    try testing.expect(tags[3].by() == null and !tags[3].is(.{}));
+    try testing.expect(tags[3].namesNothing() and !tags[3].is(.{}));
 }

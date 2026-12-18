@@ -939,14 +939,44 @@ pub fn installOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) boot.Error!W.
     return rt.explain(d.runtime, error.NotFound, "no game {s} is installed", .{id});
 }
 
-/// `install`'s picture from Steam's library cache, if it's a Steam game and Steam has one.
+/// `install`'s picture from Steam's library cache, else the site's, saved the first time.
 fn pictureOf(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shape) error{OutOfMemory}!?C.Picture {
+    if (try d.steamPicture(a, install, shape)) |p| return p;
+    return d.catalogPicture(a, install, shape);
+}
+
+/// From Steam's library cache, if it's a Steam game and Steam has one.
+fn steamPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shape) error{OutOfMemory}!?C.Picture {
     const appid = steamAppId(install) orelse return null;
     const where = try d.places(a);
     const root = where.steam orelse return null;
     const path = (stores.steamArt(a, d.io(), root, appid, if (shape == .tall) .tall else .wide) catch return null) orelse return null;
     const data = (try stores.files.read(a, d.io(), path)) orelse return null;
     return .{ .type = .from("image/jpeg"), .data = .from(data) };
+}
+
+/// The site's, from the catalog saved last, or the site's if none is.
+fn catalogPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shape) error{OutOfMemory}!?C.Picture {
+    const catalog = @import("shared_catalog");
+    const folder = d.options.roots.catalog(a) catch return null;
+    var why: installing.Why = .{ .a = a };
+    const c = catalog.getSaved(a, d.io(), d.options.catalog, folder, &why) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => catalog.get(a, d.io(), d.options.catalog, folder, &why) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        },
+    };
+    const which: stores.catalog.Shape = if (shape == .tall) .tall else .wide;
+    const path = try c.pictureOf(a, install.id.slice(), which) orelse return null;
+    const data = catalog.picture(a, d.io(), d.options.catalog, folder, path, &why) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            log.info("no picture for {s}: {s}", .{ install.id.slice(), why.text });
+            return null;
+        },
+    };
+    return .{ .type = .from(stores.catalog.typeOf(path).?), .data = .from(@constCast(data)) };
 }
 
 /// A Steam install's app id, from its id or its store link.
