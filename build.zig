@@ -47,6 +47,9 @@ pub fn build(b: *std.Build) void {
         const folder = b.fmt("plugins/{s}", .{id});
         const to = b.fmt("bin/plugins/{s}", .{id});
         common.shipFile(b, b.path(b.fmt("{s}/skry.json", .{folder})), to);
+        // For the site's reference, beside Wraith's
+        const api, const api_file = v.pluginJson(folder);
+        common.distStep(b).dependOn(&b.addInstallFileWithDir(api, .{ .custom = "dist/docs/api" }, api_file).step);
         // Skip folders that belong to something else
         for (common.filesIn(b, folder, ".skry")) |file| if (std.fs.path.dirname(file) == null) {
             common.shipFile(b, b.path(b.fmt("{s}/{s}", .{ folder, file })), to);

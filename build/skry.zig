@@ -50,6 +50,9 @@ pub const Skry = struct {
     /// And as Skry's JSON, with the libraries it uses, for the site's reference.
     api_json: LazyPath,
 
+    /// What a built-in plugin's `.skry` uses.
+    with_api: []const skry_build.Library,
+
     /// `SkryRt`'s folder, with its `.skry`.
     rt: LazyPath,
 
@@ -129,6 +132,7 @@ pub const Skry = struct {
             .ui = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_ui.zig", .library = ui.dir, .libraries = only_math }),
             .api = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith.zig", .library = b.path("api"), .libraries = uses }),
             .api_json = skry_build.generate(b, tool, .{ .as = .json, .name = "Wraith.json", .library = b.path("api"), .libraries = uses }),
+            .with_api = with_api,
             .rt = rt,
             .sources = sourcesOf(b, dep),
             .link = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_link.zig", .library = b.path("shared/link"), .libraries = uses }),
@@ -197,6 +201,20 @@ pub const Skry = struct {
     }
 
     /// `skry_lang` and `skry_dyn` for `t`, for units, and calls and objects at run time.
+    /// A built-in plugin's declarations as Skry's JSON, naming what it uses, for the site's reference, and its file
+    /// name, its library's, like `Wraith.Studio.json`.
+    pub fn pluginJson(v: Skry, folder: []const u8) struct { LazyPath, []const u8 } {
+        const b = v.b;
+        const manifest = b.fmt("{s}/skry.json", .{folder});
+        b.dependOnFileContents(b.path(manifest));
+        const root = b.package.root;
+        const path = if (root.sub_path.len == 0) manifest else b.pathJoin(&.{ root.sub_path, manifest });
+        const text = root.root_dir.handle.readFileAlloc(b.graph.io, path, b.allocator, .unlimited) catch |err| std.debug.panic("{s}: {t}", .{ manifest, err });
+        const name = (std.json.parseFromSliceLeaky(struct { name: []const u8 }, b.allocator, text, .{ .ignore_unknown_fields = true }) catch |err| std.debug.panic("{s}: {t}", .{ manifest, err })).name;
+        const file = b.fmt("{s}.json", .{name});
+        return .{ skry_build.generate(b, v.tool, .{ .as = .json, .name = file, .library = b.path(folder), .libraries = v.with_api, .json_libraries = false }), file };
+    }
+
     pub fn dyn(_: Skry, t: T) struct { lang: *Module, dyn: *Module } {
         const d = t.b.createNamespace().dependency("skry", .{ .target = t.target, .optimize = t.optimize });
         return .{ .lang = d.module("skry_lang"), .dyn = d.module("skry_dyn") };
