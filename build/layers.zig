@@ -405,13 +405,7 @@ pub const Layers = struct {
         });
         if (std.mem.eql(u8, id, "lua")) return l.t.module(path, .{ .lib_atomic = l.lib.atomic, .shared_script = l.script(), .lua = native.lua(l.t) });
         if (std.mem.eql(u8, id, "js")) return l.t.module(path, .{ .lib_atomic = l.lib.atomic, .shared_script = l.script(), .quickjs = native.quickjs(l.t) });
-        if (std.mem.eql(u8, id, "granite")) return l.t.module(path, .{ .wraith = l.api, .granite = l.generated(l.v.granite), .skry_rt_zig = l.rt.zig });
-        const game = l.plugin(path);
-        game.addImport("skry_rt_zig", l.rt.zig);
-        game.addImport("wraith_math", l.lib.math_types);
-        game.addImport("granite", l.generated(l.v.granite));
-        game.addImport(id, l.generated(if (std.mem.eql(u8, id, "granblue_relink")) l.v.granblue_relink else l.v.baldurs_gate_3));
-        return game;
+        std.debug.panic("plugins/{s} isn't a built-in", .{id});
     }
 
     /// A library's generated Zig, on the API.

@@ -40,7 +40,7 @@ pub fn build(b: *std.Build) void {
     tests.add(&layers.shared.all());
 
     var shipped: std.ArrayList([]const u8) = .empty;
-    for (builtins ++ game_builtins) |id| {
+    for (builtins) |id| {
         const folder = b.fmt("plugins/{s}", .{id});
         const to = b.fmt("bin/plugins/{s}", .{id});
         common.shipFile(b, b.path(b.fmt("{s}/skry.json", .{folder})), to);
@@ -112,10 +112,7 @@ fn typesTool(t: T, v: Skry, id: []const u8) *std.Build.Step.Compile {
 }
 
 /// Plugins that ship with Wraith, each in `plugins/<id>`, its code `wraith-<id>_<arch>.dll`.
-const builtins = [_][]const u8{ "shell", "studio", "workbench", "managed", "lua", "js", "granite" };
-
-/// Built-in plugins for one game each, x64 only. They'll move to their own repo.
-const game_builtins = [_][]const u8{ "granblue_relink", "baldurs_gate_3" };
+const builtins = [_][]const u8{ "shell", "studio", "workbench", "managed", "lua", "js" };
 
 /// An app into `bin`, and its tests, giving their module.
 const App = struct { exe: *std.Build.Step.Compile, tested: *std.Build.Module };
@@ -190,12 +187,6 @@ fn installInGame(l: Layers, tests: Tests, boot: Boot) void {
         built.* = plugin;
         tests.add(&.{l.builtin(id)});
     }
-    if (l.t.target.result.cpu.arch == .x86_64) for (game_builtins) |id| {
-        const plugin = l.t.library(b.fmt("wraith-{s}_{s}", .{ id, arch }), l.builtin(id));
-        common.addResources(b, plugin, b.fmt("Wraith {s}", .{id}), null);
-        common.ship(b, plugin, b.fmt("bin/plugins/{s}", .{id}));
-        tests.add(&.{l.builtin(id)});
-    };
 
     const fake = l.plugin("tests/plugins/fake.zig");
     fake.addImport("wraith_tests_plugins", l.generated(l.v.example.zig));
@@ -246,7 +237,6 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
     const v = l.v;
     const options = b.addOptions();
     for (builtins, plugins) |id, p| options.addOptionPath(id, p.getEmittedBin());
-    if (l.t.target.result.cpu.arch == .x86_64) for (game_builtins) |id| options.addOptionPath(id, l.t.library(b.fmt("wraith-{s}_{s}", .{ id, l.t.arch() }), l.builtin(id)).getEmittedBin());
     options.addOptionPath("zig", zig.getEmittedBin());
 
     // Found by name, so it needs its own folder

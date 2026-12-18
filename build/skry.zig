@@ -74,15 +74,6 @@ pub const Skry = struct {
     studio: LazyPath,
     workbench: LazyPath,
 
-    /// What the Granite plugin provides.
-    granite: LazyPath,
-
-    /// What the Granblue plugin finds in its game.
-    granblue_relink: LazyPath,
-
-    /// And the Baldur's Gate one.
-    baldurs_gate_3: LazyPath,
-
     /// What `plugins/managed` asks of its helper in a game's .NET, for both ends.
     clr: struct { zig: LazyPath, cs: LazyPath },
 
@@ -152,9 +143,6 @@ pub const Skry = struct {
             .shell = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_shell.zig", .library = b.path("plugins/shell"), .libraries = with_api }),
             .studio = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_studio.zig", .library = b.path("plugins/studio"), .libraries = with_api }),
             .workbench = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_workbench.zig", .library = b.path("plugins/workbench"), .libraries = with_api }),
-            .granite = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "granite.zig", .library = b.path("plugins/granite"), .libraries = with_api }),
-            .granblue_relink = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "granblue_relink.zig", .library = b.path("plugins/granblue_relink"), .libraries = with_api }),
-            .baldurs_gate_3 = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "baldurs_gate_3.zig", .library = b.path("plugins/baldurs_gate_3"), .libraries = with_api }),
             .clr = .{
                 .zig = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_managed_clr.zig", .library = b.path("plugins/managed/clr") }),
                 .cs = skry_build.generate(b, tool, .{ .as = .{ .cs = .{} }, .name = "wraith_managed_clr.cs", .library = b.path("plugins/managed/clr") }),
