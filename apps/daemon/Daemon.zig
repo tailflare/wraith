@@ -680,9 +680,10 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, again: Restart) erro
     const how = try d.settings.dev(a);
     const others: Others = try .of(d, a);
     const builds = try d.devBuilds(a, try d.settings.devFolders(a));
+    const index = try Catalog.savedIndex(d, a);
     for (builds, 0..) |b, i| {
         const id = b.id orelse {
-            try out.append(a, .{ .folder = .from(b.found.folder), .from = .from(b.found.folder), .source = .dev, .off = false, .restart = false, .replaces = .from(null) });
+            try out.append(a, .{ .folder = .from(b.found.folder), .from = .from(b.found.folder), .source = .dev, .off = false, .restart = false, .replaces = .from(null), .disabled = .from(null) });
             continue;
         };
         if (b.twin) |j| {
@@ -699,6 +700,7 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, again: Restart) erro
             .off = Settings.indexOf(off, id) != null,
             .restart = again.has(id),
             .replaces = .from(replaces),
+            .disabled = .from(null),
         });
     }
     for (others.found, 0..) |f, i| {
@@ -714,6 +716,7 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, again: Restart) erro
             .off = if (id) |x| Settings.indexOf(off, x) != null else false,
             .restart = if (id) |x| again.has(x) else false,
             .replaces = .from(null),
+            .disabled = .from(if (i < others.builtins) null else try Catalog.disabledWhy(d, a, if (index) |*x| x else null, f.folder)),
         });
     }
     return out.items;

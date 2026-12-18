@@ -107,6 +107,9 @@ pub const Entry = struct {
     /// The copy a dev build loads in place of.
     replaces: ?W.PluginSource = null,
 
+    /// Why the site turned this version off, so it doesn't start, if it did. In `arena`.
+    disabled: ?[]const u8 = null,
+
     /// Its dependencies, as indexes in `list`.
     needs: []const u32 = &.{},
 
@@ -227,6 +230,9 @@ pub const Read = struct {
 
     /// The copy a dev build loads in place of.
     replaces: ?W.PluginSource = null,
+
+    /// Why the site turned this version off, if it did.
+    disabled: ?[]const u8 = null,
 };
 
 /// Reads the plugin in `folder`, if there is one. Skips it if its id is taken.
@@ -261,7 +267,7 @@ fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Alloc
         },
     };
     const e = try p.a.create(Entry);
-    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .from = try a.dupe(u8, from), .definition = definition, .skry = .{ .id = definition.id, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off, .replaces = how.replaces };
+    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .from = try a.dupe(u8, from), .definition = definition, .skry = .{ .id = definition.id, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off, .replaces = how.replaces, .disabled = if (how.disabled) |why| try a.dupe(u8, why) else null };
     e.arena = arena;
     return e;
 }
@@ -288,6 +294,7 @@ pub fn change(p: *Plugins, io: std.Io, found: []const Found, answer: ?rt.Resolve
         e.next = for (found) |f| {
             if (!std.mem.eql(u8, f.folder, e.folder)) continue;
             e.replaces = f.read.replaces;
+            try redisable(e, f.read.disabled);
             break .stays;
         } else .goes;
     };
@@ -316,6 +323,16 @@ pub fn change(p: *Plugins, io: std.Io, found: []const Found, answer: ?rt.Resolve
     }
     if (answer) |r| p.changed_answers.appendAssumeCapacity(r);
     p.wake.set();
+}
+
+/// Takes the site's word on `e`, copying a new reason into its arena. Under the lock.
+fn redisable(e: *Entry, why: ?[]const u8) std.mem.Allocator.Error!void {
+    const now = why orelse {
+        e.disabled = null;
+        return;
+    };
+    if (e.disabled) |was| if (std.mem.eql(u8, was, now)) return;
+    e.disabled = try e.arena.allocator().dupe(u8, now);
 }
 
 /// Whether one's read from `folder`. Takes the lock.
@@ -348,7 +365,7 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
             .moves => |n| {
                 e.skry.deinit();
                 e.arena.deinit();
-                e.* = .{ .arena = n.arena, .folder = n.folder, .from = n.from, .definition = n.definition, .skry = n.skry, .source = n.source, .off = e.off, .saved_off = e.saved_off, .replaces = n.replaces };
+                e.* = .{ .arena = n.arena, .folder = n.folder, .from = n.from, .definition = n.definition, .skry = n.skry, .source = n.source, .off = e.off, .saved_off = e.saved_off, .replaces = n.replaces, .disabled = n.disabled };
                 p.a.destroy(n);
                 p.print(.info, "{s} {s} is from {s} now", .{ e.id(), e.definition.version, e.from });
                 try p.host.player.targets.offer(e.definition.games);
@@ -611,7 +628,7 @@ pub fn running(p: *Plugins, e: *const Entry) bool {
 /// Not stopping, not off, for this game, not superseded, and nothing it needs isn't.
 fn wanted(p: *const Plugins, i: usize) bool {
     const e = p.list.items[i];
-    if (p.stopping or e.off or e.next != .stays or !p.fits(e) or p.standIn(e) != null) return false;
+    if (p.stopping or e.off or e.disabled != null or e.next != .stays or !p.fits(e) or p.standIn(e) != null) return false;
     for (e.needs) |at| if (!p.wanted(at)) return false;
     return true;
 }
@@ -626,7 +643,7 @@ fn fits(p: *const Plugins, e: *const Entry) bool {
 /// One on for this game that supersedes `e`, if `e` doesn't name it back.
 fn standIn(p: *const Plugins, e: *const Entry) ?*const Entry {
     for (p.list.items) |o| {
-        if (o == e or o.off or !p.fits(o) or o.state == .failed or o.state == .skipped) continue;
+        if (o == e or o.off or o.disabled != null or !p.fits(o) or o.state == .failed or o.state == .skipped) continue;
         if (replaces(o, e)) return o;
     }
     return null;
@@ -637,8 +654,9 @@ fn replaces(by: *const Entry, e: *const Entry) bool {
     return folders.supersedes(by.definition.plugin, e.id()) and !folders.supersedes(e.definition.plugin, by.id());
 }
 
-/// Why it's off in this game, in `a`, if it's superseded or for other games.
+/// Why it's off in this game, in `a`, if the site turned it off, it's superseded or it's for other games.
 fn misfit(p: *const Plugins, a: std.mem.Allocator, e: *const Entry) error{OutOfMemory}!?[]const u8 {
+    if (e.disabled) |why| return try std.fmt.allocPrint(a, "Turned off on the site: {s}", .{why});
     if (e.off) return null;
     if (p.standIn(e)) |by| return try std.fmt.allocPrint(a, "{s} supersedes it", .{by.id()});
     if (p.host.player.targets.mark(e.definition.games) != null) return null;

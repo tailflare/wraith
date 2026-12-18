@@ -66,7 +66,7 @@ pub fn indexJson(a: std.mem.Allocator, all: []const [4][]const u8) error{OutOfMe
             \\{{"id":"{0s}","essential":{1s},"releases":[{{"manifest":{{"id":"{0s}","name":"{0s}","version":"1.0.0","apiLevel":{4d},"plugin":{{"title":"{0s}","summary":null,"author":null,"native":null,"dotnet":null,"supersedes":[{3s}]}},"games":[{2s}],"files":[]}},"file":"{0s}-1.0.0.wrp","size":0,"sha256":"","date":"2026-12-18T00:00:00Z"}}]}}
         , .{ p[0], p[1], p[2], p[3], W.api_level });
     }
-    try out.appendSlice(a, "],\"revoked\":[]}");
+    try out.appendSlice(a, "],\"disabled\":[],\"pulled\":[]}");
     return out.items;
 }
 

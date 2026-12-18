@@ -143,6 +143,7 @@ fn rowsOf(p: Page) ![]const Row {
             .on = !one.off,
             .kind = if (one.builtin) .builtin else if (one.essential) .essential else if (one.byHand) .by_hand else .installed,
             .summary = one.summary.optional(),
+            .problem = if (one.disabled.optional()) |why| try std.fmt.allocPrint(p.a, "Turned off on the site: {s}", .{why}) else null,
             .needed_by = try titlesOf(p, game, one.neededBy.slice()),
         });
     }

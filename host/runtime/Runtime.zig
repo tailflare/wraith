@@ -310,7 +310,7 @@ pub fn setPlugins(r: *Runtime, found: wraith.skry.Slice(L.Found)) wraith.Skry.Do
         pair.resolver.fail(.internal);
         return pair.promise;
     };
-    for (found.slice(), list) |f, *o| o.* = .{ .folder = f.folder.slice(), .read = .{ .source = f.source, .off = f.off, .from = f.from.slice(), .restart = f.restart, .replaces = f.replaces.get() } };
+    for (found.slice(), list) |f, *o| o.* = .{ .folder = f.folder.slice(), .read = .{ .source = f.source, .off = f.off, .from = f.from.slice(), .restart = f.restart, .replaces = f.replaces.get(), .disabled = f.disabled.optional() } };
     r.plugins.change(r.fibers.io(), list, pair.resolver) catch pair.resolver.fail(.internal);
     return pair.promise;
 }

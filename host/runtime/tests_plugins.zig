@@ -374,6 +374,23 @@ test "the daemon's new list starts what's new, stops what's gone, and moves one 
     try testing.expectEqual(.installed, plugins.named("example.base").?.replaces.?);
     for (plugins.list.items) |e| if (e != plugins.project) try testing.expectEqual(.running, e.state);
 
+    // Turned off on the site where it is, it stops with what needs it, saying why, then starts again when it isn't
+    for ([_]?[]const u8{ "Broken by a patch", null }) |why| {
+        const told = try rt.make(h.runtime, Skry.Done);
+        try plugins.change(io, &.{ .{ .folder = moved, .read = .{ .from = "C:\\example\\base", .replaces = .installed, .disabled = why } }, .{ .folder = top, .read = .{} }, .{ .folder = new, .read = .{} } }, told.resolver);
+        plugins.idle();
+        try rt.await(io, told.promise);
+        const running: W.PluginState = if (why == null) .running else .off;
+        try testing.expectEqual(running, plugins.named("example.base").?.state);
+        try testing.expectEqual(running, plugins.named("example.top").?.state);
+        try testing.expectEqual(.running, plugins.named("example.new").?.state);
+        if (why != null) {
+            const control: W.Plugins = .from(&plugins.control);
+            defer skry_rt.letGo();
+            for ((try rt.await(io, control.list())).slice()) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("Turned off on the site: Broken by a patch", info.problem.optional().?);
+        }
+    }
+
     plugins.stop();
     plugins.idle();
     try testing.expect(plugins.settled);

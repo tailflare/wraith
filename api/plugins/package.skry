@@ -45,8 +45,20 @@ struct PackedFile {
 struct PluginIndex {
     plugins: []IndexedPlugin,
 
-    /// The SHA-256 of each release taken down, which Wraith takes out where it's installed.
-    revoked: []string,
+    /// Releases taken down whose copies stay but don't load, like one a game's patch broke.
+    disabled: []TakenDown,
+
+    /// Releases taken down whose copies Wraith takes out, like one that isn't safe.
+    pulled: []TakenDown,
+}
+
+/// A release taken down, by its file.
+struct TakenDown {
+    /// Its SHA-256, in lowercase hex.
+    sha256: string,
+
+    /// Why, for players.
+    why: string,
 }
 
 struct IndexedPlugin {

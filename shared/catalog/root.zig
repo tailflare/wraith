@@ -132,7 +132,7 @@ test {
 }
 
 const plugins_json =
-    \\{"plugins":[{"id":"tools","essential":false,"releases":[{"manifest":{"id":"tools","name":"Tools","version":"1.0.0","apiLevel":1,"plugin":{"title":"Tools","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},"file":"https://example.com/tools-1.0.0.wrp","size":3,"sha256":"aa","date":"2026-12-18T00:00:00Z"}]}],"revoked":[]}
+    \\{"plugins":[{"id":"tools","essential":false,"releases":[{"manifest":{"id":"tools","name":"Tools","version":"1.0.0","apiLevel":1,"plugin":{"title":"Tools","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},"file":"https://example.com/tools-1.0.0.wrp","size":3,"sha256":"aa","date":"2026-12-18T00:00:00Z"}]}],"disabled":[],"pulled":[]}
 ;
 const games_json =
     \\{"games":{"example-game":{"wide":"pictures/2cea274d0bedc39ec4ab6ba9e59ec889e3ed6fb56a1cf088a64d9b383378dc97.jpg"}},
@@ -196,7 +196,7 @@ test "a game's picture is checked and saved, then read from where it's saved" {
     defer tmp.cleanup();
     const top = try tmp.dir.realPathFileAlloc(io, ".", a);
     const source: Source = .{ .url = try std.fs.path.join(a, &.{ top, "site" }), .key = "" };
-    const c: Catalog = .{ .plugins = .{ .plugins = .empty, .revoked = .empty }, .games = games_json };
+    const c: Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = games_json };
     const path = (try c.pictureOf(a, "steam.1", .wide)).?;
     try testing.expectEqual(null, try c.pictureOf(a, "steam.1", .tall));
     // The SHA-256 of "picture"

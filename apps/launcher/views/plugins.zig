@@ -66,6 +66,7 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     name.with(.{ .size = .small, .tone = .quiet }).text(if (one.author.optional()) |by| try p.print("by {s} · {s}", .{ by, one.version.slice() }) else one.version);
     try chips(p, top.with(.{ .spacing = 6 }).flow(), one);
     if (one.summary.optional()) |summary| c.text(.from(summary));
+    if (one.disabled.optional()) |why| c.with(.{ .tone = .danger }).text(try p.print("Turned off on the site: {s}", .{why}));
 
     const foot = c.with(.{ .spacing = 10 }).row();
     foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text(try forWhat(p, one));

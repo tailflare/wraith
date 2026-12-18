@@ -39,15 +39,24 @@ pub fn pick(p: *const W.IndexedPlugin, version: ?[]const u8) ?*const W.IndexedRe
     return best;
 }
 
-/// Whether the release with this SHA-256 was taken down.
-pub fn isRevoked(index: *const W.PluginIndex, sha256: []const u8) bool {
-    for (index.revoked.slice()) |s| if (std.ascii.eqlIgnoreCase(s.slice(), sha256)) return true;
-    return false;
+/// The release with this SHA-256 if it was taken down so it doesn't load.
+pub fn disabled(index: *const W.PluginIndex, sha256: []const u8) ?*const W.TakenDown {
+    return takenDown(index.disabled.slice(), sha256);
+}
+
+/// The release with this SHA-256 if it was taken down so it's taken out.
+pub fn pulled(index: *const W.PluginIndex, sha256: []const u8) ?*const W.TakenDown {
+    return takenDown(index.pulled.slice(), sha256);
+}
+
+fn takenDown(list: []const W.TakenDown, sha256: []const u8) ?*const W.TakenDown {
+    for (list) |*t| if (std.ascii.eqlIgnoreCase(t.sha256.slice(), sha256)) return t;
+    return null;
 }
 
 const testing = std.testing;
 
-test "read, picked by API level and version, and what's revoked" {
+test "read, picked by API level and version, and what's taken down" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -63,13 +72,16 @@ test "read, picked by API level and version, and what's revoked" {
         text = try std.mem.replaceOwned(u8, a, text, "LEVEL", if (std.mem.eql(u8, r[1], "0")) "0" else try std.fmt.allocPrint(a, "{d}", .{W.api_level}));
         try releases.appendSlice(a, text);
     }
-    const text = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":true,\"releases\":[{s}]}}],\"revoked\":[\"DD\"]}}", .{releases.items});
+    const text = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":true,\"releases\":[{s}]}}],\"disabled\":[{{\"sha256\":\"DD\",\"why\":\"Broken by a patch\"}}],\"pulled\":[{{\"sha256\":\"EE\",\"why\":\"Unsafe\"}}]}}", .{releases.items});
     const index = (try read(a, text)) orelse return error.TestUnexpectedResult;
     const p = find(&index, "tools") orelse return error.TestUnexpectedResult;
     try testing.expect(p.essential and find(&index, "other") == null);
     try testing.expectEqualStrings("1.10.0", pick(p, null).?.manifest.version.slice());
     try testing.expectEqualStrings("1.2.0", pick(p, "1.2.0").?.manifest.version.slice());
     try testing.expectEqual(null, pick(p, "3.0.0"));
-    try testing.expect(isRevoked(&index, "dd") and !isRevoked(&index, "aa"));
+    try testing.expectEqualStrings("Broken by a patch", disabled(&index, "dd").?.why.slice());
+    try testing.expect(disabled(&index, "ee") == null and disabled(&index, "aa") == null);
+    try testing.expectEqualStrings("Unsafe", pulled(&index, "ee").?.why.slice());
+    try testing.expect(pulled(&index, "dd") == null);
     try testing.expectEqual(null, try read(a, "{\"plugins\":3}"));
 }

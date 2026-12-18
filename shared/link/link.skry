@@ -82,6 +82,9 @@ struct Found {
 
     /// The copy a dev build loads in place of.
     replaces: ?Wraith.PluginSource,
+
+    /// Why the site turned this version off, so it doesn't load, if it did.
+    disabled: ?string,
 }
 
 /// What a runtime's told as it joins.

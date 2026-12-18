@@ -27,6 +27,21 @@ fn get(d: *Daemon, a: std.mem.Allocator, why: *Why) Why.Error!catalog.Catalog {
     return c;
 }
 
+/// The saved catalog's plugins, to tell what it disabled, or null if none is saved. Never asks the site.
+pub fn savedIndex(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!?W.PluginIndex {
+    var why: Why = .{ .a = a };
+    const folder = d.options.roots.catalog(a) catch return null;
+    const c = catalog.getSaved(a, d.io(), d.options.catalog, folder, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    return c.plugins;
+}
+
+/// Why `index` disabled the copy installed in `folder`, if it did. Only one the catalog installed can be.
+pub fn disabledWhy(d: *Daemon, a: std.mem.Allocator, index: ?*const W.PluginIndex, folder: []const u8) error{OutOfMemory}!?[]const u8 {
+    const in = index orelse return null;
+    const record = try installs.recordIn(a, d.io(), folder) orelse return null;
+    return if (plugins.Index.disabled(in, record.sha256)) |t| t.why.slice() else null;
+}
+
 /// Where plugins go, and Wraith's own, which are left alone.
 fn placeOf(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }!installs.Place {
     var found: std.ArrayList(plugins.Found) = .empty;
@@ -88,7 +103,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             break :blk null;
         },
     };
-    const empty: catalog.Catalog = .{ .plugins = .{ .plugins = .empty, .revoked = .empty }, .games = "" };
+    const empty: catalog.Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = "" };
     const c = if (got) |*x| x else &empty;
     const here: ?Here = if (game) |id| try hereOf(a, c, try d.installOf(a, id), null) else null;
     const yours = try heresOf(d, a, c);
@@ -131,6 +146,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .page = .from(try std.fmt.allocPrint(out_a, "{s}/plugins/{s}", .{ d.options.catalog.site, p.id.slice() })),
             .off = contains(off, p.id.slice()),
             .neededBy = try neededBy(a, out_a, have, p.id.slice()),
+            .disabled = .from(if (installed) |i| if (i.record) |rec| if (plugins.Index.disabled(&c.plugins, rec.sha256)) |t| try out_a.dupe(u8, t.why.slice()) else null else null else null),
         });
     }
     for ([_][]const plugins.Found{ local.items, built.items }, [_]bool{ false, true }) |found, builtin| for (found) |f| {
@@ -162,6 +178,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .page = .from(null),
             .off = contains(off, def.id),
             .neededBy = try neededBy(a, out_a, have, def.id),
+            .disabled = .from(null),
         });
     };
     return .from(out.items);

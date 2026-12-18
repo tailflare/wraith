@@ -83,6 +83,9 @@ struct PluginListing {
 
     /// The installed plugins that depend on it, directly or through others, by id. Uninstalling it uninstalls them.
     neededBy: []string,
+
+    /// Why the site turned off its installed version, which doesn't load, if it did.
+    disabled: ?string,
 }
 
 /// What installing or updating did to one plugin.

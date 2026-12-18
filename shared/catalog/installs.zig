@@ -76,7 +76,8 @@ pub fn installed(a: Allocator, io: std.Io, folder: []const u8) error{OutOfMemory
     return out.items;
 }
 
-fn recordIn(a: Allocator, io: std.Io, folder: []const u8) error{OutOfMemory}!?Record {
+/// What the catalog recorded of the plugin in `folder`, or null if it wasn't installed from it.
+pub fn recordIn(a: Allocator, io: std.Io, folder: []const u8) error{OutOfMemory}!?Record {
     const path = try std.fs.path.join(a, &.{ folder, record_name });
     const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     return std.json.parseFromSliceLeaky(Record, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
@@ -227,8 +228,8 @@ pub const Kept = struct {
     problems: []const []const u8,
 };
 
-/// Before a game is played: gets or updates its essentials, takes out or replaces releases the catalog took down,
-/// and, if `all`, updates its other plugins from the catalog. What's put there by hand is left alone, and what can't
+/// Before a game is played: gets or updates its essentials, takes out or replaces releases the catalog pulled,
+/// updates those it disabled if there's a newer one, and, if `all`, updates its other plugins from the catalog. What's put there by hand is left alone, and what can't
 /// be done is skipped, so it never stops the game.
 pub fn keep(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, here: plugins.games.Here, all: bool) error{OutOfMemory}!Kept {
     var changes: std.ArrayList(Change) = .empty;
@@ -247,15 +248,15 @@ pub fn keep(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, h
     }
     for (try installed(a, io, place.plugins)) |*have| {
         const record = have.record orelse continue;
-        const revoked = Index.isRevoked(&c.plugins, record.sha256);
-        if (!revoked) {
-            if (!all or !fits(have, here)) continue;
+        const pulled = Index.pulled(&c.plugins, record.sha256) != null;
+        if (!pulled) {
+            if (!(all or Index.disabled(&c.plugins, record.sha256) != null) or !fits(have, here)) continue;
             const newest = Index.pick(Index.find(&c.plugins, have.id) orelse continue, null) orelse continue;
             if (!plugins.older(have.version, newest.manifest.version.slice())) continue;
         }
         const done = add(a, io, c, place, have.id, null, record.essential, &why) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
-            if (revoked) {
+            if (pulled) {
                 // Nothing to replace it with
                 takeOut(a, io, have, &why) catch |e| if (e == error.OutOfMemory) return error.OutOfMemory;
                 try changes.append(a, .{ .id = have.id, .version = null, .was = have.version });
@@ -282,7 +283,8 @@ const Site = struct {
     io: std.Io,
     top: []const u8,
     releases: std.ArrayList(u8) = .empty,
-    revoked: []const u8 = "",
+    disabled: []const u8 = "",
+    pulled: []const u8 = "",
 
     /// Packs a plugin called `name` and lists it, with `more` of its `Wraith.Plugin` and its `targets`.
     fn publish(s: *Site, name: []const u8, version: []const u8, essential: bool, more: []const u8, targets: []const u8) ![]const u8 {
@@ -305,7 +307,7 @@ const Site = struct {
     }
 
     fn catalogOf(s: *Site) !catalog.Catalog {
-        const text = try std.fmt.allocPrint(s.a, "{{\"plugins\":[{s}],\"revoked\":[{s}]}}", .{ s.releases.items, s.revoked });
+        const text = try std.fmt.allocPrint(s.a, "{{\"plugins\":[{s}],\"disabled\":[{s}],\"pulled\":[{s}]}}", .{ s.releases.items, s.disabled, s.pulled });
         return .{ .plugins = (try Index.read(s.a, text)).?, .games = "{}" };
     }
 };
@@ -364,11 +366,22 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     try testing.expectEqual(1, (try keep(a, io, &c, place, here, true)).changes.len);
     try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "tools")).?);
 
-    // Taken down, with nothing to replace it
+    // Turned off, so it's updated even when the rest aren't
+    site.releases.clearRetainingCapacity();
+    _ = try site.publish("Base", "1.0", false, "", "");
+    _ = try site.publish("Tools", "1.2", false, "", "");
+    _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+    site.disabled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Broken by a patch\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "tools" }))).?.sha256});
+    c = try site.catalogOf();
+    try testing.expectEqual(1, (try keep(a, io, &c, place, here, false)).changes.len);
+    try testing.expectEqualStrings("1.2", (try versionOf(a, io, place, "tools")).?);
+    site.disabled = "";
+
+    // Pulled, with nothing to replace it
     site.releases.clearRetainingCapacity();
     _ = try site.publish("Base", "1.0", false, "", "");
     _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    site.revoked = try std.fmt.allocPrint(a, "\"{s}\"", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "tools" }))).?.sha256});
+    site.pulled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Unsafe\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "tools" }))).?.sha256});
     c = try site.catalogOf();
     const gone = try keep(a, io, &c, place, here, false);
     try testing.expectEqual(1, gone.changes.len);
