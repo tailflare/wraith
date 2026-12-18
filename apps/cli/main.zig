@@ -81,6 +81,9 @@ const usage_text =
     \\  install <id>[@<version>]   Install a plugin and what it needs
     \\  uninstall <id>             Uninstall a plugin you installed, and what needs it
     \\  update [<id>]              Update a plugin, or your plugins and then Wraith
+    \\  account                    Who's signed in on this PC
+    \\  sign-in                    Sign in on the site, in the browser
+    \\  sign-out                   Sign this PC out, here and on the site
     \\  stop                       Stop Wraith and detach from all games
     \\  --version
     \\  --zig-version              The Zig Wraith was built with
@@ -234,6 +237,9 @@ const commands: std.StaticStringMap(Command) = .initComptime(.{
     .{ "available", available },
     .{ "install", installPlugin },
     .{ "uninstall", uninstallPlugin },
+    .{ "account", account },
+    .{ "sign-in", signIn },
+    .{ "sign-out", signOut },
 });
 
 fn pidArg(args: []const []const u8, i: usize) error{Usage}!u32 {
@@ -577,6 +583,29 @@ fn update(c: Cli, args: []const []const u8) !void {
     // Gone, so what's run next is the new one
     if (c.daemon_pid) |pid| _ = os.process.exitsWithin(pid, 30_000);
     try c.out.print("Updated to Wraith {s}.\n", .{newest});
+}
+
+fn account(c: Cli, args: []const []const u8) !void {
+    if (args.len != 0) return error.Usage;
+    const now = try c.await(c.daemon.account(0));
+    if (now.name.optional()) |name| try c.out.print("Signed in as {s}.\n", .{name}) else try c.out.writeAll("Not signed in.\n");
+}
+
+fn signIn(c: Cli, args: []const []const u8) !void {
+    if (args.len != 0) return error.Usage;
+    try (try c.await(c.daemon.signIn())).check();
+    try c.out.writeAll("Finish signing in in the browser.\n");
+    try c.out.flush();
+    var now = try c.await(c.daemon.account(0));
+    while (now.signingIn) now = try c.await(c.daemon.account(now.change));
+    if (now.problem.optional()) |why| return rt.explain(c.runtime, error.Failed, "{s}", .{why});
+    if (now.name.optional()) |name| try c.out.print("Signed in as {s}.\n", .{name}) else return rt.explain(c.runtime, error.Failed, "the sign in took too long", .{});
+}
+
+fn signOut(c: Cli, args: []const []const u8) !void {
+    if (args.len != 0) return error.Usage;
+    try (try c.await(c.daemon.signOut())).check();
+    try c.out.writeAll("Signed out.\n");
 }
 
 fn stop(c: Cli, args: []const []const u8) !void {

@@ -61,7 +61,11 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
 
     ui.with(.{ .size = .big }).title(try p.upper(words.nameOf(g)));
     const when = if (s) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (without) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (g.lastPlayed.get()) |at| try std.fmt.allocPrint(p.a, "Last played {s}", .{try words.ago(p.a, at)}) else "Never played";
-    ui.with(.{ .size = .big }).text(if (g.build.optional()) |build| try p.print("{s} · build {s}", .{ when, build }) else .from(when));
+    var line: std.ArrayList(u8) = .empty;
+    try line.appendSlice(p.a, when);
+    if (g.build.optional()) |build| try line.print(p.a, " · build {s}", .{build});
+    if (s == null) try changesSaid(p, &line);
+    ui.with(.{ .size = .big }).text(.from(line.items));
 
     const acts = ui.with(.{ .spacing = 12 }).flow();
     const main = acts.with(.{ .size = .big, .tone = .main, .enabled = m.play.starting == null and m.running.busy == 0 });
@@ -218,6 +222,7 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
     head.with(.{ .grow = 1 }).heading(.from(r.title));
     const tags = head.with(.{ .spacing = 6 }).flow();
     tags.with(.{ .size = .small }).tag(.from(r.version));
+    if (listingOf(game, r.id)) |l| if (Plugins.hasUpdate(l) and !l.off) tags.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{l.manifest.version.slice()}));
     switch (r.kind) {
         .dev => {
             tags.with(.{ .size = .small, .tone = .warning }).tag(.from("DEV FOLDER"));
@@ -269,17 +274,38 @@ fn askOff(game: *Game, id: []const u8, on: bool) void {
     game.warn(id);
 }
 
-/// What updates as the game starts.
+/// What's installed or updated as the game starts.
 fn updates(p: Page, ui: Ui.View) !void {
     var any = false;
-    for (p.m.game.listed.items) |*l| any = any or (Plugins.hasUpdate(l) and !l.off);
+    for (p.m.game.listed.items) |*l| any = any or startsWith(l);
     if (!any) return;
     const box = p.box(ui, "WHEN YOU PLAY");
-    for (p.m.game.listed.items) |*l| if (Plugins.hasUpdate(l) and !l.off) {
+    for (p.m.game.listed.items) |*l| if (startsWith(l)) {
         const line = box.row();
         line.with(.{ .grow = 1 }).text(l.manifest.plugin.title);
-        line.with(.{ .size = .small, .tone = .main }).text(try p.print("{s} → {s}", .{ l.installed.optional().?, l.manifest.version.slice() }));
+        const version = l.manifest.version.slice();
+        line.with(.{ .size = .small, .tone = .main }).text(if (l.installed.optional()) |was| try p.print("{s} → {s}", .{ was, version }) else try p.print("Installs {s}", .{version}));
     };
+}
+
+/// Like " · 1 to install, 2 updates when you play".
+fn changesSaid(p: Page, out: *std.ArrayList(u8)) !void {
+    var installs: usize = 0;
+    var updated: usize = 0;
+    for (p.m.game.listed.items) |*l| if (startsWith(l)) {
+        if (l.installed.optional() == null) installs += 1 else updated += 1;
+    };
+    if (installs + updated == 0) return;
+    try out.appendSlice(p.a, " · ");
+    if (installs > 0) try out.print(p.a, "{d} to install", .{installs});
+    if (installs > 0 and updated > 0) try out.appendSlice(p.a, ", ");
+    if (updated > 0) try out.print(p.a, "{d} {s}", .{ updated, if (updated == 1) "update" else "updates" });
+    try out.appendSlice(p.a, " when you play");
+}
+
+/// An essential that isn't installed, or an update to one that's on.
+fn startsWith(l: *const W.PluginListing) bool {
+    return (l.essential and l.installed.optional() == null) or (Plugins.hasUpdate(l) and !l.off);
 }
 
 fn details(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) !void {

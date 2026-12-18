@@ -12,6 +12,7 @@ const plugins = @import("plugins.zig");
 const processes = @import("processes.zig");
 const running = @import("running.zig");
 const settings = @import("settings.zig");
+const working = @import("working.zig");
 
 pub fn show(p: Page, ui: kit.Ui.View) !void {
     const m = p.m;
@@ -33,4 +34,5 @@ pub fn show(p: Page, ui: kit.Ui.View) !void {
         .anticheat => |*g| try anticheat.show(p, ui, g),
         .exe => |*e| try exes.show(p, ui, e),
     }
+    if (m.plugins.working()) |w| try working.show(p, ui, w);
 }

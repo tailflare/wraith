@@ -9,8 +9,8 @@
             .hash = "skry-0.0.0-wA-IBUZRFAAejNC_tn2Vb2hUPkZsYOvgo_GwZJKGf-1T",
         },
         .skry_libs = .{
-            .url = "git+https://github.com/tailflare/skry-libs#b4d969f6b5329938c8fa55c61ce07ff55aa9e580",
-            .hash = "skry_libs-0.0.0-Xb7Xp23TlQDdzcGIHZEg7HPFXRwt-h8cG3WyE9kDIjjv",
+            .url = "git+https://github.com/tailflare/skry-libs#6b0b2d63b31b2d97438554d0c75201b19cbc140b",
+            .hash = "skry_libs-0.0.0-Xb7Xp3WplgB0GXOrrGBqgiK5LmNZk7xn95fM_vwfu-yc",
         },
         .texzel = .{
             .url = "git+https://github.com/tailflare/texzel#092442508a79d2d6b3740825d353b8c6ff3c8eb3",

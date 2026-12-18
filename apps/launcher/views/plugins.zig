@@ -139,25 +139,27 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     try uninstallWarning(p, c, one);
 }
 
-/// UNINSTALL, if it can be, asking first when others need it.
+/// UNINSTALL, if it can be, asking first when others need it or it's essential.
 pub fn uninstallButton(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
-    if (one.installed.optional() == null or one.builtin or one.byHand or one.essential) return;
+    if (one.installed.optional() == null or one.builtin or one.byHand) return;
     const l = &p.m.plugins;
     const id = try p.a.dupe(u8, one.id.slice());
-    const needed = one.neededBy.slice().len > 0;
-    ui.with(.{ .tone = .danger, .on = std.mem.eql(u8, l.warning.items, id) }).button(.from(if (needed) "UNINSTALL…" else "UNINSTALL"), if (needed) try p.press(Plugins.warn, .{ l, id }) else try p.press(Plugins.uninstall, .{ l, id }));
+    const ask = one.neededBy.slice().len > 0 or one.essential;
+    ui.with(.{ .tone = .danger, .on = std.mem.eql(u8, l.warning.items, id) }).button(.from(if (ask) "UNINSTALL…" else "UNINSTALL"), if (ask) try p.press(Plugins.warn, .{ l, id }) else try p.press(Plugins.uninstall, .{ l, id }));
 }
 
-/// What else uninstalling it takes, if `uninstallButton` asked.
+/// What uninstalling it means, if `uninstallButton` asked.
 pub fn uninstallWarning(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     const l = &p.m.plugins;
     if (!std.mem.eql(u8, l.warning.items, one.id.slice())) return;
     const id = try p.a.dupe(u8, one.id.slice());
     const box = ui.with(.{ .tone = .warning, .spacing = 10 }).card();
-    box.text(try neededSaid(p, one));
+    const by = one.neededBy.slice().len;
+    if (one.essential) box.text(try p.print("Wraith needs {s}, so it's installed again the next time you play a game it's for.", .{one.manifest.plugin.title.slice()}));
+    if (by > 0) box.text(try neededSaid(p, one));
     const acts = box.with(.{ .spacing = 10 }).row();
-    acts.with(.{ .tone = .danger }).button(.from(if (one.neededBy.slice().len == 1) "UNINSTALL BOTH" else "UNINSTALL ALL"), try p.press(Plugins.uninstall, .{ l, id }));
-    acts.button(.from("KEEP THEM"), .init(l, Plugins.unwarn));
+    acts.with(.{ .tone = .danger }).button(.from(if (by == 0) "UNINSTALL ANYWAY" else if (by == 1) "UNINSTALL BOTH" else "UNINSTALL ALL"), try p.press(Plugins.uninstall, .{ l, id }));
+    acts.button(.from(if (by == 0) "KEEP IT" else "KEEP THEM"), .init(l, Plugins.unwarn));
 }
 
 /// Like "Granblue Relink relies on Granite and won't start without it, so it's uninstalled too."

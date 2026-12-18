@@ -26,6 +26,9 @@ check_wanted: os.atomic.Value(bool) = .init(false),
 /// A look the player asked for isn't over.
 checking: bool = false,
 
+/// A look the player asked for is over.
+looked: bool = false,
+
 pub fn deinit(u: *Updates) void {
     u.now.clear();
 }
@@ -95,8 +98,9 @@ fn check(u: *Updates) void {
     u.m.changed();
 }
 
-fn checked(u: *Updates, _: ?void) void {
+fn checked(u: *Updates, answer: ?void) void {
     u.checking = false;
+    u.looked = answer != null;
     u.m.changed();
 }
 

@@ -269,10 +269,40 @@ trait Daemon {
     /// A plugin from the catalog, at `version` or its newest, after what it depends on.
     async fn installPlugin(id: string, version: ?string) BootError![]Wraith.PluginChange;
 
-    /// A plugin the catalog installed, with every installed plugin that depends on it. Not an essential, which can only be turned off.
+    /// A plugin the catalog installed, with every installed plugin that depends on it. An essential's installed again when a game it's for is played.
     async fn uninstallPlugin(id: string) BootError![]Wraith.PluginChange;
 
     /// Updates plugin `id` from the catalog, or every plugin it installed.
     async fn updatePlugins(id: ?string) BootError![]Wraith.PluginChange;
+
+    /// Answers once it's changed from `change`, or at once if that's 0.
+    async fn account(change: u64) Account;
+
+    /// Opens the site in the browser to sign in. It comes back with a `wraith://connect` link, for `connect`.
+    async fn signIn() BootError!void;
+
+    /// Signs in with the code a `wraith://connect` link has, if it's for the sign in this daemon started.
+    async fn connect(code: string) BootError!void;
+
+    /// Forgets this PC's sign in, here and on the site.
+    async fn signOut() BootError!void;
+}
+
+/// Who's signed in on this PC.
+struct Account {
+    /// Different each time any of it changes.
+    change: u64,
+
+    /// Their name on the site. Null for a guest.
+    name: ?string,
+
+    /// The browser's open to sign in, and hasn't come back.
+    signingIn: bool,
+
+    /// Why the last sign in or out didn't work, if it didn't.
+    problem: ?string,
+
+    /// The account's page on the site.
+    page: string,
 }
 

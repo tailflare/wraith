@@ -23,6 +23,30 @@ pub fn text(a: std.mem.Allocator, io: std.Io, url: []const u8, why: *Why) Error!
     return body.reader.allocRemaining(a, .unlimited) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s} stopped downloading", .{url});
 }
 
+/// What a site answered a `post` with.
+pub const Answer = struct { status: u16, text: []const u8 };
+
+/// Sends `json` to `url`, with `token` as a bearer token if there's one, and gives what it answered, whatever its
+/// status, in `a`.
+pub fn post(a: std.mem.Allocator, io: std.Io, url: []const u8, json: []const u8, token: ?[]const u8, why: *Why) Error!Answer {
+    var client: std.http.Client = .{ .allocator = a, .io = io };
+    defer client.deinit();
+    const uri = std.Uri.parse(url) catch return why.fail("{s} isn't a URL", .{url});
+    const bearer = if (token) |t| try std.fmt.allocPrint(a, "Bearer {s}", .{t}) else null;
+    var request = client.request(.POST, uri, .{ .headers = .{
+        .content_type = .{ .override = "application/json" },
+        .authorization = if (bearer) |b| .{ .override = b } else .default,
+        .accept_encoding = .{ .override = "identity" },
+    } }) catch |err| return Body.unreached(url, err, why);
+    defer request.deinit();
+    request.sendBodyComplete(try a.dupe(u8, json)) catch |err| return Body.unreached(url, err, why);
+    var redirects: [8 << 10]u8 = undefined;
+    var response = request.receiveHead(&redirects) catch |err| return Body.unreached(url, err, why);
+    var buf: [16 << 10]u8 = undefined;
+    const said = response.reader(&buf).allocRemaining(a, .unlimited) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s} stopped answering", .{url});
+    return .{ .status = @backingInt(response.head.status), .text = said };
+}
+
 /// What's at `url` into `to`, which is deleted unless it's `size` bytes with this `sha256`, in hex.
 pub fn download(a: std.mem.Allocator, io: std.Io, url: []const u8, size: u64, sha256: []const u8, to: []const u8, progress: Progress, why: *Why) Error!void {
     const cwd = std.Io.Dir.cwd();

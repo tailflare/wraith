@@ -51,6 +51,14 @@ const Shown = struct {
     /// The names of anti-cheat running on the PC, or empty.
     anticheat: []const u8 = "",
     recent: []const Recent = &.{},
+
+    /// Who's signed in, null for a guest.
+    name: ?[]const u8 = null,
+    signing_in: bool = false,
+    problem: ?[]const u8 = null,
+
+    /// The account's page on the site, empty till it's known.
+    page: []const u8 = "",
 };
 
 const Recent = struct {
@@ -82,6 +90,13 @@ pub fn tell(n: *Nav) void {
     if (m.updates.info()) |x| next.version = next.arena.allocator().dupe(u8, x.version.slice()) catch "";
     if (m.updates.offered()) |v| next.newest = next.arena.allocator().dupe(u8, v) catch null;
     next.anticheat = namesOf(next.arena.allocator(), m.anticheat.items) catch "";
+    if (m.account.info()) |x| {
+        const a = next.arena.allocator();
+        next.name = if (x.name.optional()) |v| a.dupe(u8, v) catch null else null;
+        next.signing_in = x.signingIn;
+        next.problem = if (x.problem.optional()) |v| a.dupe(u8, v) catch null else null;
+        next.page = a.dupe(u8, x.page.slice()) catch "";
+    }
     n.lock.lock();
     std.mem.swap(Shown, &n.shown, &next);
     n.lock.unlock();
@@ -150,18 +165,20 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     }
 
     const icons: Rect = .{ .x = r.x + 18, .y = r.bottom() - 82, .w = r.w - 36, .h = 36 };
+    const you: Rect = .{ .x = icons.x, .y = icons.y - 8 - 12 - 48, .w = icons.w, .h = 48 };
     y += 22;
     if (n.shown.recent.len > 0) _ = p.text(ui.display(11, 3).in(t.dim), r.x + 18, y, "RECENT");
     y += 20;
     for (n.shown.recent, 0..) |*one, i| {
         // As many as fit
-        if (y + 40 > icons.y - 16) break;
+        if (y + 40 > you.y - 16) break;
         c.ImGui_PushIDInt(@intCast(i));
         defer c.ImGui_PopID();
         if (recent(ui, .{ .x = r.x + 18, .y = y, .w = r.w - 36, .h = 40 }, one)) n.m.open(one.id);
         y += 46;
     }
 
+    n.account(ui, you);
     p.fill(.{ .x = icons.x, .y = icons.y - 8, .w = icons.w, .h = 1 }, t.line);
     var at: Rect = .{ .x = icons.x, .y = icons.y, .w = icons.h, .h = icons.h };
     if (iconButton(ui, "settings", at, kit.icon.named("settings"), t.text, n.shown.screen == .settings, "Settings")) n.m.go(.settings, "");
@@ -186,6 +203,33 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
         if (iconButton(ui, "update", at, kit.icon.named("circle-arrow-up"), t.accent, false, said)) n.m.updates.want();
     }
     madeBy(ui, .{ .x = r.x, .y = icons.bottom() + 12, .w = r.w, .h = 18 }, n.shown.version);
+}
+
+/// Who's signed in, with a picture and their name, or Guest. Click to sign in, or for the account's page.
+fn account(n: *Nav, ui: *kit.Widgets, r: Rect) void {
+    const t = &ui.theme.colors;
+    const p = ui.p;
+    const shown = &n.shown;
+    const s = ui.item("account", r, false);
+    p.fill(r, fade(t.second, 0.06 + 0.08 * s.hover));
+    p.outline(.rect(r), t.line, 1);
+    const pic: Rect = .{ .x = r.x + 8, .y = r.y + 8, .w = r.h - 16, .h = r.h - 16 };
+    const shape: paint.Shape = .cut(pic, 6, 6);
+    p.fillShape(shape, if (shown.name != null) fade(t.accent, 0.25) else fade(t.dim, 0.25));
+    ui.icon(pic, 18, if (shown.name != null) t.accent else t.dim, kit.icon.named("user"));
+    const x = pic.right() + 10;
+    const room = r.right() - 10 - x;
+    const name = ui.body(16);
+    const note = ui.body(12).in(if (shown.problem != null) t.danger else t.dim);
+    const under = if (shown.problem) |why| why else if (shown.signing_in) "Finish in the browser" else if (shown.name != null) "Your account" else "Sign in";
+    const top = r.y + (r.h - name.height() - note.height()) / 2;
+    p.textWithin(name, x, top, room, shown.name orelse "Guest");
+    p.textWithin(note, x, top + name.height(), room, under);
+    if ((s.entered orelse 0) > 0.3) ui.tip(if (shown.problem) |why| why else if (shown.name != null) "Open your account on the site" else "Sign in on the site");
+    if (!s.clicked) return;
+    if (shown.name != null) {
+        if (shown.page.len > 0) os.process.open(n.a, shown.page) catch {};
+    } else n.m.account.wantSignIn();
 }
 
 /// A square icon to click, with what it's for on hover. Whether it's clicked.

@@ -258,8 +258,8 @@ trait View {
     /// As `split`, with the first at the left of the second.
     fn sides(part: f32) View;
 
-    /// A dialog over everything, shown while it's built. `closed` is called by its close button and Escape. Set its width with `With.width`. Without a title it's a plain box near the top that also closes on a click elsewhere.
-    fn dialog(title: string, closed: fn() void) View;
+    /// A dialog over everything, shown while it's built. `closed` is called by its close button and Escape. Set its width with `With.width`. Without a title it's a plain box near the top that also closes on a click elsewhere. Without `closed` it has no close button and nothing closes it, for work that has to finish first.
+    fn dialog(title: string, closed: ?fn() void) View;
 
     // To look at
 
@@ -279,8 +279,8 @@ trait View {
     /// Headings, paragraphs, bullets, tables, code blocks and links, enough for readmes and licences. A link's address goes to `opened`.
     fn markdown(text: string, opened: fn(url: string) void) void;
 
-    /// How much of something there is, from 0 to 1.
-    fn bar(part: f32) void;
+    /// How much of something there is, from 0 to 1. Without it a part moves across, for work whose length isn't known.
+    fn bar(part: ?f32) void;
 
     /// A gap.
     fn gap() void;

@@ -15,8 +15,11 @@ asking: bool = false,
 show: Show = .yours,
 find: std.ArrayList(u8) = .empty,
 
-/// The ids being installed, updated or uninstalled, with "" for every update.
-busy: std.ArrayList([]const u8) = .empty,
+/// What's being done to plugins, shown over the window until the list shows it.
+busy: std.ArrayList(Work) = .empty,
+
+/// How many times the list's been asked for.
+asks: u64 = 0,
 
 /// The plugin asking whether to uninstall it and those that need it, or empty.
 warning: std.ArrayList(u8) = .empty,
@@ -29,13 +32,24 @@ offer_version: std.ArrayList(u8) = .empty,
 
 pub const Show = enum { yours, installed, updates, all };
 
+pub const Work = struct {
+    /// "" for every update.
+    id: []const u8,
+    kind: Kind,
+
+    /// The ask whose answer shows it, or 0 while the daemon does it.
+    until: u64 = 0,
+
+    pub const Kind = enum { install, update, uninstall };
+};
+
 pub fn deinit(p: *Plugins) void {
     p.all.clear();
     p.find.deinit(p.m.a);
     p.warning.deinit(p.m.a);
     p.offer.deinit(p.m.a);
     p.offer_version.deinit(p.m.a);
-    for (p.busy.items) |id| p.m.a.free(id);
+    for (p.busy.items) |w| p.m.a.free(w.id);
     p.busy.deinit(p.m.a);
 }
 
@@ -48,13 +62,33 @@ pub fn ask(p: *Plugins) void {
     const d = p.m.daemon orelse return;
     if (p.asking) return;
     p.asking = true;
-    p.m.calls.askQuietly(d.available(.from(null)), p, heard);
+    p.asks += 1;
+    p.m.calls.askQuietly(d.available(.from(null)), Asked{ .p = p, .n = p.asks }, heard);
 }
 
-fn heard(p: *Plugins, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefined, undefined)))) void {
-    p.asking = false;
-    p.all.set(p.m.a, p.m.unit, (answer orelse return).slice());
+const Asked = struct { p: *Plugins, n: u64 };
+
+fn heard(asked: Asked, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefined, undefined)))) void {
+    const p = asked.p;
+    if (asked.n == p.asks) p.asking = false;
+    if (answer) |x| p.all.set(p.m.a, p.m.unit, x.slice());
+    // Done, as the list shows it, or the daemon's gone and it never will
+    var i: usize = 0;
+    while (i < p.busy.items.len) {
+        const w = p.busy.items[i];
+        if (w.until == 0 or w.until > asked.n) {
+            i += 1;
+            continue;
+        }
+        p.m.a.free(w.id);
+        _ = p.busy.orderedRemove(i);
+    }
     p.m.changed();
+}
+
+/// What the window's blocked by, if anything.
+pub fn working(p: *const Plugins) ?Work {
+    return if (p.busy.items.len > 0) p.busy.items[0] else null;
 }
 
 pub fn listingOf(p: *const Plugins, id: []const u8) ?*const W.PluginListing {
@@ -113,7 +147,7 @@ fn matches(l: *const W.PluginListing, text: []const u8) bool {
 }
 
 pub fn isBusy(p: *const Plugins, id: []const u8) bool {
-    for (p.busy.items) |x| if (std.mem.eql(u8, x, id) or x.len == 0) return true;
+    for (p.busy.items) |w| if (std.mem.eql(u8, w.id, id) or w.id.len == 0) return true;
     return false;
 }
 
@@ -121,10 +155,10 @@ const Busy = struct {
     p: *Plugins,
     id: []const u8,
 
-    fn start(p: *Plugins, id: []const u8) ?Busy {
+    fn start(p: *Plugins, id: []const u8, kind: Work.Kind) ?Busy {
         if (p.isBusy(id)) return null;
         const copy = p.m.a.dupe(u8, id) catch return null;
-        p.busy.append(p.m.a, copy) catch {
+        p.busy.append(p.m.a, .{ .id = copy, .kind = kind }) catch {
             p.m.a.free(copy);
             return null;
         };
@@ -132,13 +166,12 @@ const Busy = struct {
         return .{ .p = p, .id = copy };
     }
 
+    /// The daemon's done. It ends with the next list.
     fn end(b: Busy) void {
         const p = b.p;
-        for (p.busy.items, 0..) |x, i| if (x.ptr == b.id.ptr) {
-            _ = p.busy.orderedRemove(i);
-            break;
+        for (p.busy.items) |*w| if (w.id.ptr == b.id.ptr) {
+            w.until = p.asks + 1;
         };
-        p.m.a.free(b.id);
         p.asking = false;
         p.ask();
         p.m.game.askListed();
@@ -152,14 +185,14 @@ const Busy = struct {
 
 pub fn install(p: *Plugins, id: []const u8) void {
     const d = p.m.daemon orelse return;
-    const b = Busy.start(p, id) orelse return;
+    const b = Busy.start(p, id, .install) orelse return;
     _ = p.m.calls.ask(d.installPlugin(.from(b.id), .from(null)), b, Busy.changed);
 }
 
 /// Plugin `id`, or every one with "".
 pub fn update(p: *Plugins, id: []const u8) void {
     const d = p.m.daemon orelse return;
-    const b = Busy.start(p, id) orelse return;
+    const b = Busy.start(p, id, .update) orelse return;
     _ = p.m.calls.ask(d.updatePlugins(.from(if (id.len == 0) null else b.id)), b, Busy.changed);
 }
 
@@ -199,7 +232,7 @@ pub fn follow(p: *Plugins, link: []const u8) bool {
 
 pub fn installOffered(p: *Plugins) void {
     const d = p.m.daemon orelse return;
-    const b = Busy.start(p, p.offer.items) orelse return;
+    const b = Busy.start(p, p.offer.items, .install) orelse return;
     const version: ?[]const u8 = if (p.offer_version.items.len > 0) p.offer_version.items else null;
     _ = p.m.calls.ask(d.installPlugin(.from(b.id), .from(version)), b, Busy.changed);
 }
@@ -234,6 +267,6 @@ pub fn unwarn(p: *Plugins) void {
 pub fn uninstall(p: *Plugins, id: []const u8) void {
     p.warning.clearRetainingCapacity();
     const d = p.m.daemon orelse return;
-    const b = Busy.start(p, id) orelse return;
+    const b = Busy.start(p, id, .uninstall) orelse return;
     _ = p.m.calls.ask(d.uninstallPlugin(.from(b.id)), b, Busy.changed);
 }

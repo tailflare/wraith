@@ -24,7 +24,7 @@ pub fn dialog(x: *Painting, n: *Node) void {
     const id = std.fmt.bufPrintSentinel(&name, "dialog {x}", .{n.id ^ @intFromPtr(x.p)}, 0) catch unreachable;
     const wide = Dialog.room(if (n.width > 0) n.width else 560);
     const high = @ceil((Layout{ .l = x.l, .w = x.w }).down(n, 0, 0, wide));
-    const d: Dialog = .open(x.w, id, &k.shown, .{ .title = n.what.dialog.title, .alarm = n.tone == .danger, .wide = wide, .high = high });
+    const d: Dialog = .open(x.w, id, &k.shown, .{ .title = n.what.dialog.title, .alarm = n.tone == .danger, .closable = n.what.dialog.closed.table != null, .wide = wide, .high = high });
     defer d.close(x.w);
     c.ImGui_PushIDInt(@bitCast(@as(u32, @truncate(n.id))));
     defer c.ImGui_PopID();

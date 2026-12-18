@@ -23,6 +23,7 @@ const Shaders = @import("Shaders.zig");
 const Helpers = @import("Helpers.zig");
 const Roots = core.Roots;
 const Updates = @import("Updates.zig");
+const Account = @import("Account.zig");
 const Catalog = @import("Catalog.zig");
 const DevWatch = @import("DevWatch.zig");
 const Copies = @import("Copies.zig");
@@ -59,6 +60,7 @@ settings: Settings,
 helpers: Helpers,
 shaders: Shaders,
 updates: Updates,
+account: Account,
 
 /// What the launcher shows as Wraith's log, once `main` has `std.log` write there.
 logged: Log,
@@ -157,6 +159,9 @@ const Conn = struct {
 
     /// `updates`'s, settled as they change, under the daemon's lock.
     watcher: ?Watcher = null,
+
+    /// `account`'s, settled as it changes, under the daemon's lock.
+    account_watcher: ?Watcher = null,
 
     /// Its stopper's settled, so the stop waits for it to go.
     told: bool = false,
@@ -311,7 +316,7 @@ const GameFiles = struct {
 pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     const d = try gpa.create(Daemon);
     errdefer gpa.destroy(d);
-    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
+    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .account = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
     errdefer d.logged.deinit();
     errdefer d.threaded.deinit();
     d.unit = try commands.unit(gpa);
@@ -332,6 +337,8 @@ pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     };
     d.updates = try .init(d);
     errdefer d.updates.deinit();
+    d.account = try .init(d);
+    errdefer d.account.deinit();
     d.server = try .init(gpa, options.name, .{ .first = true });
     errdefer d.server.deinit();
     // Once it's the only daemon, as it clears what others left
@@ -348,6 +355,7 @@ pub fn destroy(d: *Daemon) void {
     d.stopping.store(true, .release);
     d.dev_watch.stop();
     d.updates.close();
+    d.account.close();
     d.helpers.close();
     // Running work still uses them
     d.lock.lock();
@@ -360,6 +368,7 @@ pub fn destroy(d: *Daemon) void {
     d.dev_watch.deinit();
     d.helpers.deinit();
     d.updates.deinit();
+    d.account.deinit();
     d.moving.deinit(d.gpa);
     d.consoles.deinit(d.gpa);
     d.proxied_consoles.deinit(d.gpa);
@@ -385,6 +394,7 @@ pub fn run(d: *Daemon) void {
             error.TimedOut => {
                 idle = if (d.reap() == 0) idle + d.options.tick_ms else 0;
                 d.updates.tick();
+                d.account.tick();
                 if (idle >= d.options.idle_ms) return;
                 continue;
             },
@@ -477,6 +487,7 @@ fn free(d: *Daemon, c: *Conn) void {
     // Its call has already given up, so this only frees it
     if (c.stopper) |r| rt.resolve(r, C.Ending.stopped);
     if (c.watcher) |w| w.resolver.fail(.gone);
+    if (c.account_watcher) |w| w.resolver.fail(.gone);
     if (c.session) |*s| s.deinit();
     d.takeBack(c);
     c.given.deinit(d.gpa);
@@ -808,6 +819,17 @@ pub fn tellUpdates(d: *Daemon) void {
         if (w.from == d.updates.changeNow()) continue;
         c.watcher = null;
         d.updates.answer(w.resolver);
+    };
+}
+
+/// Tells who's watching that who's signed in has changed.
+pub fn tellAccount(d: *Daemon) void {
+    d.lock.lock();
+    defer d.lock.unlock();
+    for (d.conns.items) |c| if (c.account_watcher) |w| {
+        if (w.from == d.account.changeNow()) continue;
+        c.account_watcher = null;
+        d.account.answer(w.resolver);
     };
 }
 
@@ -1839,6 +1861,33 @@ const Served = struct {
         const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
         d.group.concurrent(d.io(), Catalog.updateLater, .{ d, copy, pair.resolver }) catch Catalog.updateLater(d, copy, pair.resolver);
         return pair.promise;
+    }
+
+    pub fn account(s: *Served, change: u64) Skry.Promise(C.Account) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(C.Account)) catch return .none;
+        d.lock.lock();
+        defer d.lock.unlock();
+        if (s.conn.account_watcher) |old| old.resolver.fail(.gone);
+        s.conn.account_watcher = null;
+        if (change == d.account.changeNow()) s.conn.account_watcher = .{ .from = change, .resolver = pair.resolver } else d.account.answer(pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn signIn(s: *Served) Ended {
+        return s.daemon.laterIn(&s.daemon.account.group, Ended, Account.signInLater, .{&s.daemon.account});
+    }
+
+    pub fn connect(s: *Served, code: skry.String) Ended {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Ended) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, code.slice()) catch return failed(pair);
+        d.account.group.concurrent(d.io(), Account.connectLater, .{ &d.account, copy, pair.resolver }) catch Account.connectLater(&d.account, copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn signOut(s: *Served) Ended {
+        return s.daemon.laterIn(&s.daemon.account.group, Ended, Account.signOutLater, .{&s.daemon.account});
     }
 };
 

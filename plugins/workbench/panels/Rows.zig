@@ -195,7 +195,7 @@ pub fn Rows(comptime Row: type) type {
             defer _ = s.said.reset(.retain_capacity);
             for (0..s.columns.len) |column| {
                 if (@hasDecl(Row, "part")) if (row.part(column)) |part| {
-                    ui.with(.{ .grow = 1 }).bar(part);
+                    ui.with(.{ .grow = 1 }).bar(.from(part));
                     continue;
                 };
                 if (@hasDecl(Row, "put")) if (row.put(column, ui)) continue;

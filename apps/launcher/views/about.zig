@@ -4,6 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const kit = @import("lib_ui");
 const Model = @import("../model/Model.zig");
+const Updates = @import("../model/Updates.zig");
 const Page = @import("Page.zig");
 
 const about = @import("lib_view").about;
@@ -31,7 +32,11 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
     }
     const last = in.row();
     last.gap();
-    last.button(.from(if (m.updates.checking) "Checking for updates" else "Check for updates"), .init(m, Model.checkUpdates));
+    if (m.updates.offered()) |newest| {
+        last.with(.{ .tone = .main }).button(try p.print("Update to {s}", .{newest}), .init(&m.updates, Updates.want));
+    } else {
+        last.button(.from(if (m.updates.checking) "Checking for updates" else if (m.updates.looked) "Up to date, check again" else "Check for updates"), .init(m, Model.checkUpdates));
+    }
     last.button(.from("Licences"), .init(m, Model.showLicenses));
     last.gap();
     in.canvas(about.whose_height, .from(about.whose));

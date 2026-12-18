@@ -22,6 +22,9 @@ pub const Options = struct {
     title: []const u8,
     alarm: bool = false,
 
+    /// With a close button, and Escape closes it.
+    closable: bool = true,
+
     /// The width of its contents, from `room`, and their height.
     wide: f32,
     high: f32,
@@ -54,8 +57,8 @@ pub fn open(w: *Widgets, name: [*:0]const u8, shown: *f32, o: Options) Dialog {
     const mark = w.p.mark();
     w.p.fill(all, paint.fade(w.theme.colors.bg, 0.8));
     w.dialog(r, bar_h, o.alarm, o.title);
-    const closed = w.button("close", .{ .x = r.right() - 42, .y = r.y + 8, .w = 30, .h = 26 }, .plain, "×");
-    const left = c.ImGui_IsWindowFocused(c.ImGuiFocusedFlags_RootAndChildWindows) and !c.ImGui_GetIO().*.WantTextInput and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Escape, false);
+    const closed = o.closable and w.button("close", .{ .x = r.right() - 42, .y = r.y + 8, .w = 30, .h = 26 }, .plain, "×");
+    const left = o.closable and c.ImGui_IsWindowFocused(c.ImGuiFocusedFlags_RootAndChildWindows) and !c.ImGui_GetIO().*.WantTextInput and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Escape, false);
     if (alpha < 1) w.p.dim(mark, alpha);
     return .{
         .inside = .{ .x = r.x + edge, .y = r.y + bar_h + edge, .w = r.w - edge, .h = r.h - bar_h - 2 * edge },

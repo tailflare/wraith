@@ -184,7 +184,8 @@ pub fn needing(a: Allocator, all: []const Installed, id: []const u8) error{OutOf
     }
 }
 
-/// Takes out `id` and every plugin that depends on it, if they came from the catalog and none is an essential.
+/// Takes out `id` and every plugin that depends on it, if they came from the catalog. An essential's got again as a game it's
+/// for is played.
 pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why) Error![]Change {
     if (isBuiltin(place, id)) return why.fail("{s} comes with Wraith, so it can only be turned off", .{id});
     const all = try installed(a, io, place.plugins);
@@ -206,8 +207,7 @@ pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why)
 }
 
 fn removable(have: *const Installed, why: *Why) Error!void {
-    const record = have.record orelse return why.fail("{s} wasn't installed from the catalog. Delete {s} to take it out", .{ have.id, have.folder });
-    if (record.essential) return why.fail("{s} is essential, so it can only be turned off", .{have.id});
+    _ = have.record orelse return why.fail("{s} wasn't installed from the catalog. Delete {s} to take it out", .{ have.id, have.folder });
 }
 
 fn takeOut(a: Allocator, io: std.Io, have: *const Installed, why: *Why) Error!void {
@@ -347,14 +347,15 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/skry.json", .data = "{ \"name\": \"Mine\", \"version\": \"1.0\" }" });
     try testing.expectError(error.Failed, remove(a, io, place, "mine", &why));
 
-    // A Unity game gets its essential, which can only be turned off
+    // A Unity game gets its essential, and again once it's uninstalled
     const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = .unity };
     const kept = try keep(a, io, &c, place, here, false);
     try testing.expectEqual(0, kept.problems.len);
     try testing.expectEqual(1, kept.changes.len);
     try testing.expectEqualStrings("unity", kept.changes[0].id);
-    try testing.expectError(error.Failed, remove(a, io, place, "unity", &why));
-    try testing.expectEqualStrings("unity is essential, so it can only be turned off", why.text);
+    try testing.expectEqual(1, (try remove(a, io, place, "unity", &why)).len);
+    try testing.expectEqual(null, try versionOf(a, io, place, "unity"));
+    try testing.expectEqual(1, (try keep(a, io, &c, place, here, false)).changes.len);
 
     // Updated, with everything else, only when told to
     site.releases.clearRetainingCapacity();

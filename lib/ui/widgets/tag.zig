@@ -9,9 +9,15 @@ const Style = paint.Style;
 const fade = paint.fade;
 
 /// How much of something's done, from 0 to 1.
-pub fn progress(w: *const Widgets, r: Rect, part: f32) void {
+/// How far something is, or a part going across while that isn't known.
+pub fn progress(w: *const Widgets, r: Rect, part: ?f32) void {
     w.p.fill(r, w.theme.colors.well);
-    w.p.fill(.{ .x = r.x, .y = r.y, .w = @round(r.w * part), .h = r.h }, w.theme.colors.accent);
+    const filled: Rect = if (part) |x| .{ .x = r.x, .y = r.y, .w = @round(r.w * x), .h = r.h } else moving: {
+        const at: f32 = @floatCast(@mod(w.time, 1.6) / 1.6);
+        const one: Rect = .{ .x = r.x + r.w * (1.3 * at - 0.3), .y = r.y, .w = r.w * 0.3, .h = r.h };
+        break :moving one.overlap(r);
+    };
+    if (filled.w > 0) w.p.fill(filled, w.theme.colors.accent);
 }
 
 pub const progress_h = 6;

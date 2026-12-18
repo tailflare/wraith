@@ -336,8 +336,8 @@ pub fn tabs(v: *Builder, labels: skry.ConstSlice(skry.String), picked: u32, chan
     _ = v.add(.{ .tabs = .{ .labels = v.copies(labels), .picked = picked, .changed = v.dropLater(changed) } });
 }
 
-pub fn bar(v: *Builder, part: f32) void {
-    _ = v.add(.{ .bar = std.math.clamp(part, 0, 1) });
+pub fn bar(v: *Builder, part: Given("bar", 1)) void {
+    _ = v.add(.{ .bar = if (part.get()) |x| std.math.clamp(x, 0, 1) else null });
 }
 
 pub fn command(v: *Builder, label: skry.String, keys: skry.ConstSlice(Ui.Chord), run: Given("command", 3)) void {

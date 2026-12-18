@@ -1,4 +1,4 @@
-//! OS helpers on skry-libs' Win32: libraries, COM, time, locks, threads, fibers, memory, modules, pipes, paths, the registry, processes and more.
+//! OS helpers on skry-libs' Win32: libraries, COM, time, locks, threads, fibers, memory, modules, pipes, paths, the registry, Credential Manager, processes and more.
 
 pub const sys = @import("sys.zig");
 pub const Library = @import("Library.zig");
@@ -19,6 +19,8 @@ pub const user = @import("user.zig");
 pub const pipe = @import("pipe.zig");
 pub const path = @import("path.zig");
 pub const registry = @import("registry.zig");
+pub const credentials = @import("credentials.zig");
+pub const pc = @import("pc.zig");
 pub const shell = @import("shell.zig");
 pub const clipboard = @import("clipboard.zig");
 pub const process = @import("process.zig");
@@ -49,6 +51,8 @@ test {
     _ = pipe;
     _ = path;
     _ = registry;
+    _ = credentials;
+    _ = pc;
     _ = shell;
     _ = process;
     _ = Console;

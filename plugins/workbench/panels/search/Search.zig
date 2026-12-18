@@ -132,7 +132,7 @@ pub fn build(p: *Search, a: std.mem.Allocator, ui: Ui.View) !void {
     try p.what(a, top.with(.{ .spacing = 6 }).flow());
     p.which(top.with(.{ .spacing = 12 }).flow());
     p.does(a, top.with(.{ .spacing = 6 }).flow());
-    if (f.running()) top.bar(f.state.progress);
+    if (f.running()) top.bar(.from(f.state.progress));
     if (f.problem.get().len > 0) top.with(.{ .tone = .danger }).text(.from(f.problem.get()));
     if (f.state.count > most) top.with(.{ .size = .small, .tone = .quiet }).text(.from("Showing the first 10,000"));
     // Each value is read when it's drawn

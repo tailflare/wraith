@@ -21,6 +21,7 @@ const Prefs = @import("Prefs.zig");
 const Processes = @import("Processes.zig");
 const Running = @import("Running.zig");
 const Updates = @import("Updates.zig");
+const Account = @import("Account.zig");
 const Cached = @import("cached.zig").Cached;
 
 const W = wraith.Wraith;
@@ -77,6 +78,7 @@ processes: Processes,
 machine: Machine,
 logs: Logs,
 updates: Updates,
+account: Account,
 picking: ?*Picking = null,
 picked: Picked = undefined,
 
@@ -135,6 +137,7 @@ pub fn init(m: *Model, a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, un
         .machine = .{ .m = m },
         .logs = .{ .m = m },
         .updates = .{ .m = m },
+        .account = .{ .m = m },
     };
 }
 
@@ -156,6 +159,7 @@ pub fn deinit(m: *Model) void {
     m.machine.deinit();
     m.logs.deinit();
     m.updates.deinit();
+    m.account.deinit();
     m.game_id.deinit(m.a);
     m.wanted_id.deinit(m.a);
     m.wanted_link.deinit(m.a);
@@ -174,6 +178,7 @@ pub fn joined(m: *Model, daemon: C.Daemon) void {
     m.machine.load();
     m.logs.joined();
     m.updates.joined();
+    m.account.joined();
     m.changed();
 }
 
@@ -200,6 +205,7 @@ pub fn step(m: *Model) bool {
         m.game.step();
         m.logs.step();
         m.updates.step();
+        m.account.step();
         m.fetch();
     }
     const more = m.calls.step();
@@ -330,11 +336,11 @@ pub fn go(m: *Model, to: Screen, id: []const u8) void {
     bell.set();
 }
 
-/// A `wraith://` link, which opens its screen. Any thread.
+/// A `wraith://` link, which opens its screen, or signs in. Any thread.
 pub fn follow(m: *Model, link: []const u8) void {
     m.lock.lock();
     defer m.lock.unlock();
-    m.wanted = .plugins;
+    m.wanted = if (Account.codeOf(link) != null) m.wanted orelse m.screen else .plugins;
     m.write(&m.wanted_link, link);
     bell.set();
 }
@@ -351,7 +357,7 @@ fn moveOn(m: *Model) void {
         m.screen = m.wanted orelse return;
         m.wanted = null;
         m.write(&m.game_id, m.wanted_id.items);
-        if (m.wanted_link.items.len > 0) known = m.plugins.follow(m.wanted_link.items);
+        if (m.wanted_link.items.len > 0) known = m.account.follow(m.wanted_link.items) or m.plugins.follow(m.wanted_link.items);
         m.wanted_link.clearRetainingCapacity();
     }
     if (!known) m.say("That link isn't one Wraith knows.");

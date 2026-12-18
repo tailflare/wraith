@@ -299,7 +299,7 @@ pub fn markdown(r: *Relay, said: skry.String, opened: Given("markdown", 2)) void
     r.ui.markdown(said, r.held(opened));
 }
 
-pub fn bar(r: *Relay, part: f32) void {
+pub fn bar(r: *Relay, part: Given("bar", 1)) void {
     r.ui.bar(part);
 }
 
