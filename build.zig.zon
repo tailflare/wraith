@@ -13,8 +13,8 @@
             .hash = "skry_libs-0.0.0-Xb7Xp3WplgAj6uCLF5cUSpBOGDhSdUdndX5hyiKWuAzP",
         },
         .texzel = .{
-            .url = "git+https://github.com/tailflare/texzel#092442508a79d2d6b3740825d353b8c6ff3c8eb3",
-            .hash = "texzel-0.0.0-3wtYWAbxYAF_CaIMT_IeSATS6A3Js0zlqiSf4alZHdJH",
+            .url = "git+https://github.com/tailflare/texzel#1272f6f02b2e9423a550fbf94a6eac0b2dd63976",
+            .hash = "texzel-0.0.0-3wtYWN__YAEpYmHhsCb_aWXAadHxGJs6l2xrs5ry83LS",
         },
         .zydis = .{
             .url = "git+https://github.com/zyantific/zydis#4b31c345c9ada8c34d0a7a1d789c0f08f844d851",

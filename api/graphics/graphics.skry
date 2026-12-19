@@ -189,6 +189,9 @@ struct GameTexture {
     format: u32 = 0,
     size: Math.Size = { width: 0, height: 0 },
     levels: u32 = 1,
+
+    /// Only this part of its first level, like a sprite in an atlas. Decoded unless it's on block edges.
+    region: ?Math.Rect = null,
 }
 
 /// The game's graphics device, for drawing on its frames and making textures on it.

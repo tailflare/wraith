@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const texzel = @import("texzel");
+const math = @import("lib_math");
 
 const core = texzel.core;
 const Allocator = std.mem.Allocator;
@@ -239,6 +240,44 @@ pub fn edited(a: Allocator, io: ?std.Io, image: Image, edit: Edit) Error!Image {
     return .{ .width = size.width, .height = size.height, .format = format, .levels = levels, .space = if (image.isHdr()) .scrgb else .srgb, .white = image.white, .pixels = try bytes.toOwnedSlice(a) };
 }
 
+/// The first level's `rect`, from its top left, kept in the image's bounds, allocated with `a`. Its own format when it's on block edges,
+/// else as `edited` gives it.
+pub fn cropped(a: Allocator, io: ?std.Io, image: Image, rect: math.Rect) Error!Image {
+    try image.check();
+    const x = @min(@as(u32, @intCast(@max(rect.x, 0))), image.width);
+    const y = @min(@as(u32, @intCast(@max(rect.y, 0))), image.height);
+    const width = @min(rect.width, image.width - x);
+    const height = @min(rect.height, image.height - y);
+    if (width == 0 or height == 0) return error.Unsupported;
+    var out = image;
+    out.width = width;
+    out.height = height;
+    out.levels = 1;
+    const region: texzel.core.region.Region = .{ .x = x, .y = y, .width = width, .height = height };
+    const dims: texzel.core.Dimensions = .{ .width = image.width, .height = image.height };
+    if (texzel.core.region.fitsBlocks(image.format, dims, region)) {
+        const pixels = try a.alloc(u8, texzel.core.region.size(image.format, region));
+        errdefer a.free(pixels);
+        texzel.core.region.copy(image.format, dims, image.level(0), region, pixels) catch return error.Unsupported;
+        out.pixels = pixels;
+        return out;
+    }
+    const raw = try image.float(a, io, 0);
+    defer raw.deinit();
+    if (image.space == .hdr10) toScrgb(raw.data);
+    const floats = image.isHdr() or texzel.Transfer.of(image.format) == .linear;
+    out.format = if (floats) .r16g16b16a16_sfloat else .r8g8b8a8_unorm;
+    out.space = if (image.isHdr()) .scrgb else .srgb;
+    const part = try Raw.init(a, .{ .width = width, .height = height, .depth = 1 });
+    defer part.deinit();
+    for (0..height) |r| @memcpy(part.data[r * width ..][0..width], raw.data[(y + r) * image.width + x ..][0..width]);
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(a);
+    try append(a, io, &bytes, part, out.format);
+    out.pixels = try bytes.toOwnedSlice(a);
+    return out;
+}
+
 /// The channel that's on, or null unless it's the only one.
 fn alone(channels: [4]bool) ?usize {
     var on: usize = 0;
@@ -422,6 +461,32 @@ test "one level, upside down, brighter, and by channel" {
     const is = try edited(a, null, hdr, .{ .exposure = -1 });
     defer a.free(is.pixels);
     try testing.expectEqual([4]f16{ 2, 0.5, 0.25, 1 }, @as([4]f16, @bitCast(is.pixels[0..8].*)));
+}
+
+test "a crop keeps its format on block edges, and is decoded off them" {
+    const a = testing.allocator;
+    var texels: [4 * 3]u32 = undefined;
+    for (&texels, 0..) |*t, i| t.* = @intCast(i);
+    const image: Image = .{ .width = 4, .height = 3, .format = .r8g8b8a8_unorm, .levels = 1, .pixels = std.mem.sliceAsBytes(&texels) };
+    const part = try cropped(a, null, image, .{ .x = 1, .y = 1, .width = 9, .height = 1 });
+    defer a.free(part.pixels);
+    try testing.expectEqual(3, part.width);
+    try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(texels[5..8]), part.pixels);
+    try testing.expectError(error.Unsupported, cropped(a, null, image, .{ .x = 4, .y = 0, .width = 1, .height = 1 }));
+
+    // Two by one blocks of BC1, the second all one colour
+    var blocks: [16]u8 = @splat(0);
+    blocks[8..12].* = .{ 0xff, 0xff, 0xff, 0xff };
+    const bc: Image = .{ .width = 8, .height = 4, .format = .bc1_rgba_unorm, .pixels = &blocks };
+    const aligned = try cropped(a, null, bc, .{ .x = 4, .y = 0, .width = 4, .height = 4 });
+    defer a.free(aligned.pixels);
+    try testing.expectEqual(.bc1_rgba_unorm, aligned.format);
+    try testing.expectEqualSlices(u8, blocks[8..], aligned.pixels);
+    const off = try cropped(a, null, bc, .{ .x = 5, .y = 1, .width = 2, .height = 2 });
+    defer a.free(off.pixels);
+    try testing.expectEqual(.r8g8b8a8_unorm, off.format);
+    try testing.expectEqual(2 * 2 * 4, off.pixels.len);
+    try testing.expectEqual(255, off.pixels[0]);
 }
 
 test "pixels that aren't as many as its size says are refused" {

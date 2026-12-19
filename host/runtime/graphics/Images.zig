@@ -379,7 +379,21 @@ fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.I
             else => .srgb,
         },
     };
-    return Image.create(things, what, c.pixels) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
+    const region = texture.region.get() orelse return Image.create(things, what, c.pixels) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
+    defer gpa.free(c.pixels);
+    const whole = known(what, c.pixels) catch return rt.explain(r, error.Unsupported, "can't read this texture", .{});
+    const part = images.cropped(gpa, things.tasks.fibers.io(), whole, region) catch |err| return switch (err) {
+        error.Unsupported => rt.explain(r, error.Unsupported, "the region is outside the texture, or its format can't be cropped", .{}),
+        else => rt.explain(r, error.Failed, "cropping it failed: {t}", .{err}),
+    };
+    const made_what: W.ImageInfo = .{
+        .size = .{ .width = part.width, .height = part.height },
+        .format = numberOf(part.format).?,
+        .levels = 1,
+        .colorSpace = what.colorSpace,
+        .sdrWhite = what.sdrWhite,
+    };
+    return Image.create(things, made_what, part.pixels) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
 }
 
 /// In a draw phase.

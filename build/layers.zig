@@ -102,7 +102,7 @@ pub const Lib = struct {
             .vulkan = vulkan,
             .devices = devices,
             .gpu = gpu,
-            .images = t.module("lib/images/root.zig", .{ .texzel = texzel }),
+            .images = t.module("lib/images/root.zig", .{ .texzel = texzel, .lib_math = math }),
             .ui = t.module("lib/ui/root.zig", .{ .lib_imgui = imgui, .lib_memory = memory, .lib_gpu = gpu, .lib_os = os, .lib_window = window, .lib_math = math, .lib_view = view, .wraith_ui = ui_types }),
             .view = view,
             .ui_types = ui_types,
