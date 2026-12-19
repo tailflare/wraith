@@ -23,6 +23,9 @@ const word = @sizeOf(usize);
 pub const kind: W.ManagedKind = .il2cpp;
 pub const modules = [_][]const u8{"GameAssembly.dll"};
 
+/// What the game calls as it shuts its runtime down, with the pointers it takes.
+pub const shutdown = .{ .name = "il2cpp_shutdown", .args = 0 };
+
 /// An object's first word is its class.
 pub const header_is_vtable = false;
 pub const layout = t.unity_layout;

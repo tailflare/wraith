@@ -30,6 +30,9 @@ pub const kind: W.ManagedKind = .mono;
 /// Its DLL's names, newest first.
 pub const modules = [_][]const u8{ "mono-2.0-bdwgc.dll", "mono-2.0-sgen.dll", "mono-2.0-boehm.dll", "mono.dll" };
 
+/// What the game calls as it shuts its runtime down, with the pointers it takes.
+pub const shutdown = .{ .name = "mono_jit_cleanup", .args = 1 };
+
 /// An object starts with its vtable, which starts with its class.
 pub const header_is_vtable = true;
 pub const layout = t.unity_layout;

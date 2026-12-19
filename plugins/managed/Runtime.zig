@@ -83,6 +83,12 @@ pub fn Runtime(comptime B: type) type {
         loaded: std.hash_map.Auto(usize, void) = .empty,
         holds: std.DoublyLinkedList = .{},
 
+        /// The game's shutting its runtime down, so nothing more calls in.
+        ended: os.atomic.Value(bool) = .init(false),
+
+        /// Calls running, on any thread.
+        calls: os.atomic.Value(u32) = .init(0),
+
         const Self = @This();
         pub const Backend = B;
         pub const V = values.Values(Self);
@@ -110,11 +116,20 @@ pub fn Runtime(comptime B: type) type {
 
         /// Runs `work(r, a, args...)` on this thread, attached to the runtime. `a` lasts until the thread's next call.
         pub fn run(r: *Self, comptime work: anytype, args: anytype) @typeInfo(@TypeOf(work)).@"fn".return_type.? {
+            _ = r.calls.fetchAdd(1, .seq_cst);
+            defer _ = r.calls.fetchSub(1, .release);
+            if (r.ended.load(.seq_cst)) return error.NotRunning;
             const thread, const a = r.threads.enter() catch return error.Failed;
             defer thread.depth -= 1;
             const told = if (r.b.attachedHere()) null else r.b.attach() orelse return error.NotRunning;
             defer if (told) |x| r.b.detach(x);
             return @call(.auto, work, .{ r, a } ++ args);
+        }
+
+        /// As the game shuts the runtime down: calls from here on fail, and this waits for those running.
+        pub fn end(r: *Self) void {
+            r.ended.store(true, .seq_cst);
+            while (r.calls.load(.acquire) != 0) os.thread.sleepMs(1);
         }
 
         pub fn fail(r: *Self, err: Error, comptime fmt: []const u8, args: anytype) Error {

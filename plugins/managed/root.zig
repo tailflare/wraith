@@ -73,14 +73,14 @@ const Plugin = struct {
     fn serve(p: *Plugin, comptime B: type, module: []const u8) void {
         if (B == CoreClr) {
             const b = p.joined() orelse return;
-            return p.offer(B, b, b.label());
+            return p.offer(B, b, b.label(), "");
         }
         var missing: []const u8 = "";
         const label = B.label(module);
         const b = B.load(p.api.memory(), module, &missing) catch return std.log.err("the game's {s} has no {s}, so its C# can't be read", .{ label, missing });
         while (!b.started()) if (!p.sleep(look_ms)) return;
         if (!p.sleep(settle_ms)) return;
-        p.offer(B, b, label);
+        p.offer(B, b, label, module);
     }
 
     /// The game's .NET, once it's started. Null if the plugin is stopping, or if it failed, which is logged.
@@ -94,14 +94,16 @@ const Plugin = struct {
         return CoreClr.init(p.heaps.get(.main), p.api, reflector) catch null;
     }
 
-    /// Offers the runtime until the plugin stops.
-    fn offer(p: *Plugin, comptime B: type, b: B, label: []const u8) void {
+    /// Offers the runtime, in `module`, until the plugin stops.
+    fn offer(p: *Plugin, comptime B: type, b: B, label: []const u8, module: []const u8) void {
         var r: Runtime(B) = .init(b, p.heaps.get(.main), p.api, label);
         defer r.deinit();
         var counted = r.count() catch 0;
         const offered = p.api.managed().offer(.from(&r));
         if (offered.table == null) return;
         defer offered.drop();
+        const ending = if (@hasDecl(B, "shutdown")) Ending(Runtime(B)).hook(p.api, &r, module) else W.Hook.none;
+        defer if (ending.table != null) ending.drop();
         var source: Source(Runtime(B)) = .{ .r = &r };
         const types = p.api.types().offer(.from(&source));
         defer if (types.table != null) types.drop();
@@ -128,6 +130,45 @@ const Plugin = struct {
         return p.api.tasks().sleep(ms * std.time.ns_per_ms);
     }
 };
+
+/// Ends `R` as the game shuts its runtime down, before the game does, as a thread attaching after that is thrown at.
+fn Ending(comptime R: type) type {
+    const shutdown = R.Backend.shutdown;
+    return struct {
+        /// There before the detour's first call.
+        var runtime: *R = undefined;
+        var original: usize = 0;
+
+        fn hook(api: W.Api, r: *R, module: []const u8) W.Hook {
+            runtime = r;
+            const at = api.memory().exported(.from(module), .from(shutdown.name)).get() catch return .none;
+            const detour = switch (shutdown.args) {
+                0 => @intFromPtr(&none),
+                1 => @intFromPtr(&one),
+                else => unreachable,
+            };
+            return api.hooks().add(at, detour, .{ .original = &original, .direct = true }).get() catch |err| {
+                std.log.warn("can't hook {s}, so calls as the game exits can crash it: {s}", .{ shutdown.name, rt.explanation(api.runtime(), err) });
+                return .none;
+            };
+        }
+
+        fn none() callconv(.c) void {
+            ended();
+            @as(*const fn () callconv(.c) void, @ptrFromInt(original))();
+        }
+
+        fn one(x: usize) callconv(.c) void {
+            ended();
+            @as(*const fn (usize) callconv(.c) void, @ptrFromInt(original))(x);
+        }
+
+        fn ended() void {
+            std.log.info("the game's shutting its C# down", .{});
+            runtime.end();
+        }
+    };
+}
 
 var plugin: Plugin = .{};
 
