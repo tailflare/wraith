@@ -50,7 +50,7 @@ const Whole = struct {
 
     fn privateOf(w: *const Whole, name: []const u8) ?*const Unit.Decl {
         const file = w.file orelse return null;
-        for (w.unit.decls) |*d| if (d.private and d.source.file == file and std.mem.eql(u8, d.name, name)) return d;
+        for (w.unit.decls) |*d| if (d.visibility == .private and d.source.file == file and std.mem.eql(u8, d.name, name)) return d;
         return null;
     }
 
@@ -189,7 +189,7 @@ const Whole = struct {
         for (s.params, params) |p, *to| {
             var one = row(.field, p.name, null);
             try w.hold(a, p.type, &one);
-            to.* = .{ .name = one.name, .type = one.type, .holds = .other, .opens = .empty, .pointer = false };
+            to.* = .{ .name = one.name, .type = one.type, .holds = .other, .opens = .empty, .pointer = false, .size = one.size };
             describe(to, one);
         }
         r.params = .from(params);
@@ -334,7 +334,7 @@ pub fn located(a: Allocator, unit: *const Unit, variant: usize, s: Unit.Signatur
     to.params = r.params;
     var gives = Whole.row(.field, "", null);
     try w.hold(a, s.ret, &gives);
-    to.result = .{ .name = .empty, .type = gives.type, .holds = .other, .opens = .empty, .pointer = false };
+    to.result = .{ .name = .empty, .type = gives.type, .holds = .other, .opens = .empty, .pointer = false, .size = gives.size };
     Whole.describe(&to.result, gives);
 }
 
@@ -357,7 +357,7 @@ const Which = union(enum) {
         return switch (w) {
             .own => u.libraryOf(id) == null,
             .libraries => !u.isSkry(id),
-            .private => |file| u.decl(id).private and u.decl(id).source.file == file,
+            .private => |file| u.decl(id).visibility == .private and u.decl(id).source.file == file,
         };
     }
 };

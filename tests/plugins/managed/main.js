@@ -39,6 +39,8 @@ assert(types.address(kind, "Game.Player:count") === types.address("example.scrip
 
 // Where things are
 assert(C.kills === 7 && C.deltaTime() === 0.25, "statics");
+assert(C.healthOffset === named(game.fields("Game.Player"), "health").offset, "offset");
+raises("can't find CSharp.nothingOffset", () => C.nothingOffset);
 C.count = 4;
 assert(C.count === 4, "count");
 

@@ -157,7 +157,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
                 .located => |i| {
                     const at = x.attributes[i];
                     const scheme = core.unit.decl(at.decl).name;
-                    if (std.mem.eql(u8, scheme, "Wraith.Managed")) return find(cx, x.name);
+                    if (std.mem.eql(u8, scheme, "Wraith.Managed") or std.mem.eql(u8, scheme, "Wraith.ManagedOffset")) return find(cx, x.name);
                     if (!std.mem.eql(u8, scheme, "Wraith.At")) return cx.fail("{s} needs {s}, which {s} can't use", .{ x.name, scheme, L.name });
                     if (!core.named.contains(d)) {
                         const text = (at.arg(0, core.variant) orelse return cx.fail("{s} isn't on this platform", .{x.name})).string;

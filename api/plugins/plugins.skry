@@ -183,8 +183,11 @@ struct Located {
 
 /// Finds the declarations with one of a plugin's `[Locates]` attributes, the first time each is called, on that thread.
 trait DeclFinder {
-    /// The address of `found`, called exactly as declared, or 0. `where` points at the attribute's values, as its generated struct.
-    fn locate(found: Located, where: *const void) usize;
+    /// Where `found` is, 0 if nowhere, or null to be asked again. `where` is the attribute's values.
+    fn locate(found: Located, where: *const void) ?usize;
+
+    /// `plugin`'s code is going, so what was made for it can go too.
+    fn forget(plugin: string) void;
 }
 
 /// What a plugin gets: the plugins in its game, as anyone may control them, and packages of them.

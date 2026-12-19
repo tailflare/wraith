@@ -201,7 +201,11 @@ fn setMember(t: *Text, item: *const Ast.Item, name: []const u8, value: []const u
 
 fn addStruct(t: *Text, item: *const Ast.Item, name: []const u8, size: u32) Error!W.SyntaxEdit {
     const margin = marginAt(t.source, item.at);
-    const word = if (item.private) |private| (if (private) "private " else "public ") else "";
+    const word: []const u8 = if (item.visibility) |v| switch (v) {
+        .public => "public ",
+        .internal => "internal ",
+        .private => "private ",
+    } else "";
     return t.putting(.{ .start = item.end, .end = item.end }, try t.print("\n\n{s}[Size(0x{X})] {s}struct {s} {{}}", .{ margin, size, word, trimmed(name) }));
 }
 

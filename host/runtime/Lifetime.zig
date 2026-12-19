@@ -203,6 +203,7 @@ fn offFiber(context: *anyopaque, call: skry_rt.Guards.Call) void {
 pub fn setLocators(l: *Lifetime, library: anytype) void {
     if (library.find(*const @TypeOf(W.At.setLocator), W.At.set_locator_symbol)) |set| set(&l.game, Game.locate);
     if (library.find(*const @TypeOf(W.Managed.setLocator), W.Managed.set_locator_symbol)) |set| set(&l.managed, PluginManaged.locate);
+    if (library.find(*const @TypeOf(W.ManagedOffset.setLocator), W.ManagedOffset.set_locator_symbol)) |set| set(&l.managed, PluginManaged.locateOffset);
     Locating.ask(l.provided.plugin, library, &l.asked);
 }
 

@@ -111,8 +111,23 @@ fn find(s: *ScriptSource, name: []const u8) W.ScriptFileError.Error!usize {
         const uses = &s.files.uses;
         return (if (s.running) |r| uses.find(r, d, a, &why) else uses.peek(s.checked, d, s.plugin, a, &why)) catch rt.explain(s.runtime, error.NotFound, "{s}", .{why});
     }
+    if (s.offsetField(name)) |field| {
+        const at = s.managed.offsetAt(field) orelse return rt.explain(s.runtime, error.NotFound, "can't find {s} till the game's C# is running", .{name});
+        return if (at == 0) rt.explain(s.runtime, error.NotFound, "can't find {s}. Check the log", .{name}) else at;
+    }
     const at = s.managed.standIn(name);
     return if (at == 0) rt.explain(s.runtime, error.NotFound, "can't find {s}. Check the log", .{name}) else at;
+}
+
+/// The field static `name`'s `ManagedOffset` names, if it has one.
+fn offsetField(s: *const ScriptSource, name: []const u8) ?[]const u8 {
+    const seen = s.checked.seen() orelse return null;
+    const u = seen.unit;
+    const d = u.decl(u.find(name) orelse return null);
+    if (d.kind != .static or d.kind.static.found != .located) return null;
+    const at = &d.attributes[d.kind.static.found.located];
+    if (!std.mem.eql(u8, u.decl(at.decl).name, "Wraith.ManagedOffset")) return null;
+    return (at.arg(0, seen.variant) orelse return null).string;
 }
 
 /// The address of `name`, if another of its plugin's files defines it.

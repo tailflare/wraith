@@ -13,6 +13,11 @@ struct Player { header: [2]usize, health: i32, speed: f32 }
 [At("Game.Player.Stats:kills")] static kills: i32;
 [At("UnityEngine.Time::get_deltaTime")] fn deltaTime() f32;
 
+[ManagedOffset("Game.Player::health")] static healthOffset: u32;
+
+/// Not there.
+[ManagedOffset("Game.Player::nothing")] static nothingOffset: u32;
+
 [Managed("Game.Player:Spawn")] fn spawn(health: i32) ManagedError!*Player;
 [Managed("Game.Player:.ctor")] fn named(name: string) ManagedError!*Player;
 [Managed("Game.Boss:.ctor")] fn boss() *Player;

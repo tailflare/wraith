@@ -171,7 +171,7 @@ fn checkPublic(x: *ProjectCheck, a: Allocator, sources: *PluginSkry.Sources, all
 /// Updates the private declarations of the main file in `checked`.
 fn givePrivate(x: *ProjectCheck, a: Allocator, path: []const u8, checked: *PluginSkry.Checked, to: *?*Types.Source) error{OutOfMemory}!void {
     for (checked.unit.?.decls) |*d| {
-        if (d.private and d.source.file == checked.file().?) break;
+        if (d.visibility == .private and d.source.file == checked.file().?) break;
     } else {
         if (to.*) |t| x.plugins.host.types.remove(t);
         to.* = null;

@@ -92,8 +92,10 @@ fn openTo(c: *Cast) !void {
             const one = for (c.all) |*x| {
                 if (x.entity == at) break x;
             } else break;
-            if (one.parent == W.game_entity or one.parent == at) {
-                try c.opened.put(c.a, keyOf(c.groupOf(at)), {});
+            // A camera or character is at the top of its group
+            const group = c.groupOf(at);
+            if (group != .things or one.parent == W.game_entity or one.parent == at) {
+                try c.opened.put(c.a, keyOf(group), {});
                 break;
             }
             at = one.parent;
@@ -150,7 +152,13 @@ fn put(c: *Cast) !void {
         const is_open = c.isSearching() or c.opened.contains(keyOf(g));
         try c.add(.{ .group = g }, keyOf(g), .{ .folds = !c.isSearching(), .open = is_open });
         var any = false;
-        for (top.items) |i| if (c.groupOf(c.all[i].entity) == g) {
+        // Cameras and characters wherever they are, and things from the top
+        if (g == .things) {
+            for (top.items) |i| if (c.groupOf(c.all[i].entity) == g) {
+                any = true;
+                if (is_open) try c.entity(i, 1);
+            };
+        } else for (c.all, 0..) |*one, i| if (one.entity != W.game_entity and c.groupOf(one.entity) == g) {
             any = true;
             if (is_open) try c.entity(i, 1);
         };
@@ -170,7 +178,7 @@ fn cut(c: *Cast, n: usize) void {
     c.shapes.items.len = n;
 }
 
-/// Adds one, then its children. While searching, only if any of them match.
+/// Adds one, then its children but cameras and characters, which are in their groups. While searching, only if any of them match.
 fn entity(c: *Cast, i: usize, depth: u32) !void {
     const one = &c.all[i];
     const key = @backingInt(one.entity);
@@ -178,7 +186,7 @@ fn entity(c: *Cast, i: usize, depth: u32) !void {
     const in = c.under.get(one.entity);
     const is_open = c.isSearching() or c.opened.contains(key);
     try c.add(.{ .entity = one }, key, .{ .depth = depth, .folds = in != null and !c.isSearching(), .open = is_open });
-    if (is_open) if (in) |all| for (all.items) |x| try c.entity(x, depth + 1);
+    if (is_open) if (in) |all| for (all.items) |x| if (c.groupOf(c.all[x].entity) == .things) try c.entity(x, depth + 1);
     if (c.isSearching() and c.rows.items.len == first + 1 and !c.matches(one)) c.cut(first);
 }
 
@@ -304,7 +312,7 @@ fn litNow(c: *Cast) []const u64 {
             const one = for (c.all) |*x| {
                 if (@backingInt(x.entity) == at) break x;
             } else break;
-            if (one.parent == W.game_entity or one.parent == one.entity) break;
+            if (c.groupOf(one.entity) != .things or one.parent == W.game_entity or one.parent == one.entity) break;
             at = @backingInt(one.parent);
             if (std.mem.findScalar(u64, c.lit.items, at) == null) c.lit.append(c.a, at) catch break;
         }

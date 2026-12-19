@@ -39,6 +39,9 @@ stubs: dyn.Stubs = .{},
 /// Where its generated code has them.
 slots: std.ArrayList(*usize) = .empty,
 
+/// Each `ManagedOffset` field's offset, by its name, where its generated code reads it.
+offsets: std.hash_map.String(*u32) = .empty,
+
 /// A slot's value for something that wasn't found.
 const missing = 1;
 
@@ -63,6 +66,12 @@ pub fn deinit(p: *PluginManaged) void {
     while (it.next()) |s| s.*.destroy();
     p.stand_ins.deinit(a);
     p.stubs.deinit(a);
+    var offsets = p.offsets.iterator();
+    while (offsets.next()) |e| {
+        a.free(e.key_ptr.*);
+        a.destroy(e.value_ptr.*);
+    }
+    p.offsets.deinit(a);
 }
 
 pub fn say(p: *PluginManaged, level: W.Level, comptime fmt: []const u8, args: anytype) void {
@@ -78,6 +87,73 @@ pub fn locate(context: ?*anyopaque, name: [*:0]const u8, _: *const W.Managed, sl
     if (std.mem.indexOfScalar(*usize, p.slots.items, slot) == null) p.slots.append(p.game.a, slot) catch return at;
     atomic.store(usize, slot, if (at == 0) missing else at, .monotonic);
     return at;
+}
+
+/// Finds a `ManagedOffset` static for its generated code. Any thread.
+pub fn locateOffset(context: ?*anyopaque, _: [*:0]const u8, where: *const W.ManagedOffset, slot: *usize) callconv(.c) usize {
+    const p: *PluginManaged = @ptrCast(@alignCast(context.?));
+    const at = p.offsetAt(where.field.slice()) orelse return 0;
+    p.lock.lock();
+    defer p.lock.unlock();
+    if (std.mem.indexOfScalar(*usize, p.slots.items, slot) == null) p.slots.append(p.game.a, slot) catch return at;
+    atomic.store(usize, slot, if (at == 0) missing else at, .monotonic);
+    return at;
+}
+
+/// Where the offset of `field`, like `Game.Player::health`, is kept. Null while the game's C# isn't running, and 0 and
+/// logs why if it can't.
+pub fn offsetAt(p: *PluginManaged, field: []const u8) ?usize {
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        if (p.offsets.get(field)) |o| return @intFromPtr(o);
+    }
+    const split = std.mem.indexOf(u8, field, "::") orelse {
+        p.say(.err, "{s} isn't named like Game.Player::health", .{field});
+        return 0;
+    };
+    const runtime = p.gameRuntime() orelse return null;
+    const fields = runtime.fields(.from(field[0..split])).get() catch |err| {
+        if (err == error.NotRunning) return null;
+        // Missing is the plugin's to handle, as some versions have it and some don't
+        p.say(if (err == error.NotFound) .debug else .err, "can't find {s}: {t}", .{ field, err });
+        return 0;
+    };
+    const name = field[split + 2 ..];
+    const offset = for (fields.slice()) |f| {
+        if (std.mem.eql(u8, f.name.slice(), name)) break f.offset.get() orelse {
+            p.say(.err, "{s} is static, so it isn't in its objects", .{field});
+            return 0;
+        };
+    } else {
+        p.say(.debug, "can't find {s}", .{field});
+        return 0;
+    };
+    p.lock.lock();
+    defer p.lock.unlock();
+    const a = p.game.a;
+    const got = p.offsets.getOrPut(a, field) catch return 0;
+    if (got.found_existing) return @intFromPtr(got.value_ptr.*);
+    const kept = a.create(u32) catch {
+        _ = p.offsets.remove(field);
+        return 0;
+    };
+    got.key_ptr.* = a.dupe(u8, field) catch {
+        a.destroy(kept);
+        _ = p.offsets.remove(field);
+        return 0;
+    };
+    kept.* = offset;
+    got.value_ptr.* = kept;
+    return @intFromPtr(kept);
+}
+
+/// The game's own C# runtime, if it's running.
+fn gameRuntime(p: *PluginManaged) ?*Seen {
+    const a = Answers.fresh() catch return null;
+    const slots = p.registry().all(a) catch return null;
+    for (slots) |s| if (s.info.game) return p.seenOf(s) catch null;
+    return null;
 }
 
 /// The address of the stand-in for function `name`. 0 and logs why if it can't.

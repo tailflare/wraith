@@ -258,7 +258,7 @@ pub const Sources = struct {
         for (s.files) |*f| if (!f.is_broken and f != whole) {
             const in = f.input(false);
             // One with nothing for the others is nothing to them, wrong or not
-            if (!f.is_private or try lang.hasPublic(a, in)) try out.append(a, in);
+            if (!f.is_private or try lang.hasShared(a, in)) try out.append(a, in);
         };
         if (whole) |w| try out.append(a, w.input(true));
         return out.items;

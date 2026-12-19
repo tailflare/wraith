@@ -593,6 +593,10 @@ const Finding = struct {
     decl: []const u8 = "",
     param: []const u8 = "",
     name: []const u8 = "",
+    forgot: []const u8 = "",
+
+    /// Till it is, it can't tell.
+    ready: bool = true,
 
     /// What the generated code hands Wraith for `setLocator`, as a library would export it.
     var context: ?*anyopaque = null;
@@ -611,15 +615,28 @@ const Finding = struct {
         }
     };
 
-    pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) usize {
-        f.decl = f.a.dupe(u8, found.decl.slice()) catch return 0;
-        f.param = f.a.dupe(u8, found.params.slice()[0].type.slice()) catch return 0;
+    pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) skry.Opt(usize) {
+        if (!f.ready) return .none;
+        return .from(@as(usize, f.make(found, where) catch 0));
+    }
+
+    fn make(f: *Finding, found: W.Located, where: *const anyopaque) !usize {
+        f.decl = try f.a.dupe(u8, found.decl.slice());
+        f.param = try f.a.dupe(u8, found.params.slice()[0].type.slice());
         f.name = @as(*const Where, @ptrCast(@alignCast(where))).name.slice();
         const types = f.api.types();
         const params = [_]skry.String{.from("i32")};
-        f.caller = types.caller(found.plugin, .from(&params), .from("i32")).get() catch return 0;
-        f.stub = types.stub(found.plugin, found.decl, .init(f, handle)).get() catch return 0;
+        f.caller = try types.caller(found.plugin, .from(&params), .from("i32")).get();
+        f.stub = try types.stub(found.plugin, found.decl, .init(f, handle)).get();
         return f.stub.address();
+    }
+
+    pub fn forget(f: *Finding, plugin: skry.String) void {
+        f.forgot = f.a.dupe(u8, plugin.slice()) catch "";
+        f.stub.drop();
+        f.caller.drop();
+        f.stub = .none;
+        f.caller = .none;
     }
 
     fn handle(f: *Finding, args: skry.ConstSlice(*anyopaque), result: *anyopaque) void {
@@ -650,13 +667,25 @@ test "a plugin finds its own Locates attribute for those using it, with native c
 
     var finding: Finding = .{ .a = h.arena.allocator(), .api = .from(&base.lifetime.handed) };
     const api: W.Api = .from(&top.lifetime.handed);
-    // Only the plugin declaring it finds it
-    try testing.expectEqual(null, api.plugins().locate(.from("example.base.Find"), .from(&finding)).table);
-    const held = W.Api.from(&base.lifetime.handed).plugins().locate(.from("example.base.Find"), .from(&finding));
-    try testing.expect(held.table != null);
-
+    const by: W.DeclFinder = .from(&finding);
     var slot: usize = 0;
     const where: Finding.Where = .{ .name = .from("one") };
+    // Missed while nothing finds it, and looked for again once something does
+    try testing.expectEqual(0, Finding.located.?(Finding.context, "example.top.found", &where, &slot));
+    try testing.expectEqual(1, slot);
+    // Only the plugin declaring it finds it
+    try testing.expectEqual(null, api.plugins().locate(.from("example.base.Find"), by).table);
+    try testing.expectEqual(1, slot);
+    const held = W.Api.from(&base.lifetime.handed).plugins().locate(.from("example.base.Find"), by);
+    try testing.expect(held.table != null);
+    try testing.expectEqual(0, slot);
+
+    // Till it can tell, it's asked again each time
+    finding.ready = false;
+    try testing.expectEqual(0, Finding.located.?(Finding.context, "example.top.found", &where, &slot));
+    try testing.expectEqual(0, slot);
+    finding.ready = true;
+
     const at = Finding.located.?(Finding.context, "example.top.found", &where, &slot);
     try testing.expect(at != 0);
     try testing.expectEqual(at, slot);
@@ -668,6 +697,16 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     // Found again once it's dropped
     held.drop();
     try testing.expectEqual(0, slot);
+    finding.stub.drop();
+    finding.caller.drop();
+
+    // Told once the code it found for goes
+    const again = W.Api.from(&base.lifetime.handed).plugins().locate(.from("example.base.Find"), by);
+    try testing.expect(Finding.located.?(Finding.context, "example.top.found", &where, &slot) != 0);
+    Locating.forget(top, &top.lifetime.asked);
+    try testing.expectEqual(0, slot);
+    try testing.expectEqualStrings("example.top", finding.forgot);
+    again.drop();
     plugins.stop();
     plugins.idle();
 }

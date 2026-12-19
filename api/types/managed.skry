@@ -8,6 +8,12 @@ namespace Wraith;
 [Locates, On(fn)]
 attribute Managed { method: string }
 
+/// Where a C# field is in its class's objects, header included, as a `u32` static. Looked for again while the game's C# isn't running.
+///
+///     [ManagedOffset("Game.Player::health")] static healthOffset: u32;
+[Locates, On(static)]
+attribute ManagedOffset { field: string }
+
 /// The explanation has the details, like what the method threw.
 error ManagedError {
     /// There's no runtime, or it stopped.
