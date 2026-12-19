@@ -332,6 +332,10 @@ const Source = struct {
         if (!s.is_over.load(.acquire)) s.assets.finished(s.source, use, outcome);
     }
 
+    pub fn remove(s: *Source, keys: skry.ConstSlice(u64)) void {
+        if (!s.is_over.load(.acquire)) s.assets.remove(s.source, keys.slice());
+    }
+
     pub fn drop(s: *Source) void {
         s.thing.drop();
     }
@@ -407,16 +411,21 @@ fn pathOf(text: []const u8) W.AssetId {
 }
 
 fn useOf(ids: []const W.AssetId, outcome: W.AssetOutcome) W.AssetUse {
-    return .{ .kind = .file, .ids = .from(ids), .type = .empty, .from = .empty, .outcome = outcome };
+    return .{ .kind = .file, .ids = .from(ids), .type = .empty, .from = .empty, .outcome = outcome, .key = keyOf(ids) };
 }
 
 fn entryOf(ids: []const W.AssetId, from: []const u8, size: u64) W.AssetEntry {
-    return .{ .kind = .file, .ids = .from(ids), .type = .empty, .from = .from(from), .size = .from(size) };
+    return .{ .kind = .file, .ids = .from(ids), .type = .empty, .from = .from(from), .size = .from(size), .key = keyOf(ids) };
+}
+
+/// From the first id, as these tests' sources key them.
+fn keyOf(ids: []const W.AssetId) u64 {
+    return if (ids[0].kind == .hash) ids[0].value else std.hash.Wyhash.hash(0, ids[0].text.slice());
 }
 
 const everything: W.AssetQuery = .{ .folder = .empty, .text = .empty, .without = .empty };
 
-test "what a source says is remembered, as one asset by its first id, and after its plugin's gone" {
+test "what a source says is remembered, as one asset by its key, and after its plugin's gone" {
     var t: Test = undefined;
     try t.init();
     defer t.deinit();
@@ -553,6 +562,41 @@ test "what there is is found by folder, by text and by use, and goes in its fold
     q = everything;
     q.text = .from("c.mesh");
     try t.expectFound("model/pl/c.mesh, model/pl/c.mesh, ", q);
+}
+
+test "a listing replaces what its key had, and a removed one is gone till it's listed or used again" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const p = &t.plugins[0];
+    const files = p.addSource(.from("Files"), .{}, .none);
+    defer files.drop();
+    var one = entryOf(&.{pathOf("a/one.tex")}, "", 1);
+    one.key = 5;
+    one.type = .from("Texture2D");
+    var other = entryOf(&.{pathOf("a/other.tex")}, "", 2);
+    other.key = 6;
+    files.list(.from(&[_]W.AssetEntry{ one, other }));
+    one.ids = .from(&[_]W.AssetId{ hashOf(1), pathOf("b/one.tex") });
+    files.list(.from(&[_]W.AssetEntry{one}));
+    try t.expectFound("b/one.tex, a/other.tex, ", everything);
+    try testing.expectEqual(5, p.get(.from(&[_]u32{0})).slice()[0].key);
+
+    // A use's type doesn't replace a listed one
+    var as_object = useOf(&.{pathOf("b/one.tex")}, .loaded);
+    as_object.key = 5;
+    as_object.type = .from("Object");
+    _ = files.used(as_object);
+    try testing.expectEqualStrings("Texture2D", p.get(.from(&[_]u32{0})).slice()[0].type.slice());
+
+    files.remove(.from(&[_]u64{ 6, 9 }));
+    try t.expectFound("b/one.tex, ", everything);
+    try t.expectFolders("b 1, ", "", false);
+    try testing.expectEqual(0, p.get(.from(&[_]u32{1})).len);
+    var use = useOf(&.{pathOf("a/other.tex")}, .loaded);
+    use.key = 6;
+    _ = files.used(use);
+    try t.expectFound("b/one.tex, a/other.tex, ", everything);
 }
 
 const Letters = struct {

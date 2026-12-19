@@ -52,7 +52,7 @@ enum AssetOutcome {
 struct AssetUse {
     kind: AssetKind,
 
-    /// Every known way to request it. The first is unique within its source.
+    /// Every known way to request it. Others can share them.
     ids: []const AssetId,
 
     /// The game's name for it, like `Texture2D`. Empty if unknown.
@@ -64,19 +64,24 @@ struct AssetUse {
 
     /// The game only checked whether it exists, or its details.
     onlyChecked: bool = false,
+
+    /// The source's number for it. The same key is the same asset.
+    key: u64,
 }
 
 /// One there is, for `AssetSource.list`.
 struct AssetEntry {
     kind: AssetKind,
 
-    /// Like `AssetUse.ids`, starting with the one it's used by.
     ids: []const AssetId,
     type: string,
     from: string,
 
     /// In bytes, if it's known.
     size: ?u64,
+
+    /// Like `AssetUse.key`.
+    key: u64,
 }
 
 error AssetError {
@@ -95,7 +100,7 @@ struct AssetSourceOptions {
 
 /// How a game's plugin reports assets and their use. Any thread, including in hooks.
 trait AssetSource: Skry.Owned {
-    /// Lists assets, in batches of any size. Ones already listed are updated.
+    /// Lists assets, in batches of any size. Listing a known key replaces it.
     fn list(entries: []const AssetEntry) void;
 
     /// Call when the game requests one. Returns the id for `finished`, for `asked`.
@@ -103,6 +108,9 @@ trait AssetSource: Skry.Owned {
 
     /// Call with the result of one that was `asked`.
     fn finished(use: u64, outcome: AssetOutcome) void;
+
+    /// Removes these keys. Listing or using one again brings it back.
+    fn remove(keys: []const u64) void;
 }
 
 /// How an asset's name is known.
@@ -154,6 +162,9 @@ struct Asset {
 
     /// A plugin handles this type, so `open` works.
     isHandled: bool,
+
+    /// Its source's key, for a handler to find its own record.
+    key: u64,
 }
 
 /// A request for an asset. Repeats right after add to it, except for `asked`.
@@ -296,7 +307,7 @@ trait Assets {
     /// The `Asset.number` of each that fits, in order. It can be hundreds of thousands.
     async fn find(query: AssetQuery) []const u32;
 
-    /// The current details of each. Missing ones are left out.
+    /// The current details of each. Missing and removed ones are left out.
     fn get(numbers: []const u32) []const Asset;
 
     /// The folders directly in `path`, by name. Empty for the top level. Doesn't count types in `without`.

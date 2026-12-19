@@ -25,8 +25,8 @@ const unknown_size = std.math.maxInt(u64);
 a: Allocator,
 lock: os.sync.Mutex = .{},
 
-/// By a hash of its source and its first id.
-all: std.array_hash_map.Auto(u64, Asset) = .empty,
+/// By its source and its key.
+all: std.array_hash_map.Auto(Key, Asset) = .empty,
 uses: std.ArrayList(Use) = .empty,
 sources: std.ArrayList(Source) = .empty,
 
@@ -70,6 +70,8 @@ pub const Reader = struct {
     pub const Read = @typeInfo(@TypeOf(W.Assets.addSource)).@"fn".param_types[3].?;
 };
 
+const Key = struct { source: u16, key: u64 };
+
 const Asset = struct {
     ids: []const W.AssetId,
     size: u64 = unknown_size,
@@ -87,6 +89,9 @@ const Asset = struct {
     source: u16,
     kind: W.AssetKind,
     listed: bool = false,
+
+    /// Its source removed it.
+    removed: bool = false,
     naming: W.AssetNaming,
 };
 
@@ -217,7 +222,9 @@ pub fn handlerOf(x: *Assets, number: u32) ?*Handler {
     x.lock.lock();
     defer x.lock.unlock();
     if (number >= x.all.count()) return null;
-    const h = x.handles(&x.all.values()[number]) orelse return null;
+    const k = &x.all.values()[number];
+    if (k.removed) return null;
+    const h = x.handles(k) orelse return null;
     h.thing.ref();
     return h;
 }
@@ -251,6 +258,7 @@ pub fn readable(x: *Assets, a: Allocator, number: u32) error{ OutOfMemory, NotFo
     defer x.lock.unlock();
     if (number >= x.all.count()) return error.NotFound;
     const k = &x.all.values()[number];
+    if (k.removed) return error.NotFound;
     const reader = x.sources.items[k.source].reader orelse return error.Unsupported;
     const ids = try a.dupe(W.AssetId, k.ids);
     reader.thing.ref();
@@ -264,11 +272,23 @@ pub fn list(x: *Assets, source: u16, entries: []const W.AssetEntry) error{OutOfM
     for (entries) |*e| {
         const ids = e.ids.slice();
         if (ids.len == 0) continue;
-        const i = try x.placeOf(source, e.kind, ids, .listed, e.type.slice(), e.from.slice());
+        const i = try x.placeOf(.{ .source = source, .key = e.key }, e.kind, ids, .listed, e.type.slice(), e.from.slice(), true);
         const k = &x.all.values()[i];
         k.listed = true;
         k.size = e.size.get() orelse unknown_size;
         try x.settle(k);
+    }
+}
+
+/// Hides them until they're listed or used again. Their use counts stay.
+pub fn remove(x: *Assets, source: u16, keys: []const u64) void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    defer x.moved();
+    for (keys) |key| {
+        const k = x.all.getPtr(.{ .source = source, .key = key }) orelse continue;
+        k.removed = true;
+        x.settle(k) catch {};
     }
 }
 
@@ -279,7 +299,7 @@ pub fn used(x: *Assets, source: u16, use: W.AssetUse) u64 {
     x.lock.lock();
     defer x.lock.unlock();
     defer x.moved();
-    const i = x.placeOf(source, use.kind, ids, .used, use.type.slice(), use.from.slice()) catch return 0;
+    const i = x.placeOf(.{ .source = source, .key = use.key }, use.kind, ids, .used, use.type.slice(), use.from.slice(), false) catch return 0;
     const k = &x.all.values()[i];
     if (k.use == none) {
         x.uses.append(x.a, .{}) catch return 0;
@@ -347,26 +367,42 @@ fn moved(x: *Assets) void {
 
 // Under the lock
 
-/// The index of the asset with these ids, adding it if new. Also learns its name.
-fn placeOf(x: *Assets, source: u16, kind: W.AssetKind, ids: []const W.AssetId, how: W.AssetNaming, type_: []const u8, from: []const u8) error{OutOfMemory}!u32 {
-    var h: std.hash.Wyhash = .init(source);
-    Names.hashId(&h, ids[0]);
-    const key = h.final();
-    const saves = x.sources.items[source].saves_names and !isName(ids[0]);
+/// The asset with this key, added if new and back if removed. A listing replaces, a use only adds.
+fn placeOf(x: *Assets, key: Key, kind: W.AssetKind, ids: []const W.AssetId, how: W.AssetNaming, type_: []const u8, from: []const u8, replaces: bool) error{OutOfMemory}!u32 {
+    const saves = x.sources.items[key.source].saves_names and !isName(ids[0]);
     const type_at = try x.words.number(type_);
     const from_at = try x.words.number(from);
     if (x.all.getIndex(key)) |i| {
         const k = &x.all.values()[i];
+        k.removed = false;
+        if (replaces) {
+            const named = try x.withName(ids, how, saves);
+            k.ids = named.ids;
+            k.naming = named.naming;
+            k.kind = kind;
+            k.type = type_at;
+            k.from = from_at;
+            return @intCast(i);
+        }
         if (k.naming != .listed and nameOf(ids) != null) k.naming = how;
         // A new id, like the path of one known by its hash
         if (ids.len > k.ids.len) {
             k.ids = try x.copyOf(ids);
             if (saves) if (nameOf(ids)) |name| try x.names.learn(ids[0], name);
         }
-        if (type_at != 0) k.type = type_at;
-        if (from_at != 0) k.from = from_at;
+        // A use's type is what it was loaded as, like `Object`, not what it is
+        if (k.type == 0) k.type = type_at;
+        if (k.from == 0) k.from = from_at;
         return @intCast(i);
     }
+    const named = try x.withName(ids, how, saves);
+    try x.all.ensureUnusedCapacity(x.a, 1);
+    x.all.putAssumeCapacityNoClobber(key, .{ .ids = named.ids, .type = type_at, .from = from_at, .source = key.source, .kind = kind, .naming = named.naming });
+    return @intCast(x.all.count() - 1);
+}
+
+/// Copies `ids`, adding a learned name if they have none.
+fn withName(x: *Assets, ids: []const W.AssetId, how: W.AssetNaming, saves: bool) error{OutOfMemory}!struct { ids: []const W.AssetId, naming: W.AssetNaming } {
     var both: [2]W.AssetId = .{ ids[0], undefined };
     var all = ids;
     var naming: W.AssetNaming = if (nameOf(ids) != null) how else .unnamed;
@@ -379,9 +415,7 @@ fn placeOf(x: *Assets, source: u16, kind: W.AssetKind, ids: []const W.AssetId, h
             all = &both;
         };
     }
-    try x.all.ensureUnusedCapacity(x.a, 1);
-    x.all.putAssumeCapacityNoClobber(key, .{ .ids = try x.copyOf(all), .type = type_at, .from = from_at, .source = source, .kind = kind, .naming = naming });
-    return @intCast(x.all.count() - 1);
+    return .{ .ids = try x.copyOf(all), .naming = naming };
 }
 
 /// All of them if null. Leaves the rest if out of memory.
@@ -503,6 +537,7 @@ fn typesNamed(x: *const Assets, a: Allocator, names: []const skry.String) error{
 
 /// Not one that was only looked for, and wasn't.
 fn isThere(x: *const Assets, k: *const Asset) bool {
+    if (k.removed) return false;
     if (k.listed or k.use == none) return k.listed;
     const u = &x.uses.items[k.use];
     return !u.missing or u.loads > 0;
@@ -562,6 +597,7 @@ pub fn find(x: *Assets, a: Allocator, q: W.AssetQuery) error{OutOfMemory}![]u32 
         const all = x.all.values();
         const end = @min(at + stride, all.len);
         for (all[at..end], at..) |*k, i| {
+            if (k.removed) continue;
             const u: Use = if (k.use == none) .{} else x.uses.items[k.use];
             switch (q.show) {
                 .used => if (u.asks == 0 or k.place == .nowhere) continue,
@@ -692,6 +728,7 @@ pub fn get(x: *Assets, a: Allocator, numbers: []const u32) error{OutOfMemory}![]
     for (numbers) |n| {
         if (n >= x.all.count()) continue;
         const k = &x.all.values()[n];
+        if (k.removed) continue;
         const u: Use = if (k.use == none) .{} else x.uses.items[k.use];
         const s = &x.sources.items[k.source];
         out.appendAssumeCapacity(.{
@@ -712,6 +749,7 @@ pub fn get(x: *Assets, a: Allocator, numbers: []const u32) error{OutOfMemory}![]
             .isMissing = u.missing,
             .isReadable = s.reader != null,
             .isHandled = x.handles(k) != null,
+            .key = x.all.keys()[n].key,
         });
     }
     return out.items;
