@@ -108,6 +108,9 @@ struct TypeParam {
 
     /// Bytes it takes, or 0 if that isn't known.
     size: u32 = 0,
+
+    /// For text and lists, how their items are laid out.
+    items: ?TypeItems = null,
 }
 
 /// A field, an enum's member, or a type's static or function.

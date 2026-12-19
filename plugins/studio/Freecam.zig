@@ -37,6 +37,7 @@ const Held = enum { forward, back, left, right, up, down, faster, slower, turnLe
 api: W.Api,
 a: std.mem.Allocator,
 active: W.Components(W.ActiveCamera) = .none,
+instead: W.Components(W.ActiveCameraOverride) = .none,
 cameras: W.Components(W.Camera) = .none,
 places: W.Components(W.Transform) = .none,
 boxes: W.Components(W.Bounds) = .none,
@@ -171,6 +172,7 @@ const group = "Wraith.Studio.CameraKeys.";
 pub fn start(c: *Freecam) !void {
     const scene = c.api.scene();
     c.active = scene.components(W.ActiveCamera);
+    c.instead = scene.components(W.ActiveCameraOverride);
     c.cameras = scene.components(W.Camera);
     c.places = scene.components(W.Transform);
     c.boxes = scene.components(W.Bounds);
@@ -434,7 +436,7 @@ pub fn activeCamera(c: *const Freecam) ?W.EntityId {
 
 /// Whether anything here can move it.
 pub fn isPossible(c: *const Freecam) bool {
-    return c.overrides.isApplied();
+    return c.overrides.applied() == .yes;
 }
 
 fn follow(c: *Freecam, to: Studio.Flying) void {
@@ -728,6 +730,7 @@ fn giveAllBack(c: *Freecam) void {
 
 /// The one the game's seen from.
 pub fn activeNow(c: *const Freecam, v: W.SceneView) ?W.EntityId {
+    if (c.instead.read(v, W.game_entity)) |x| return x.camera;
     return (c.active.read(v, W.game_entity) orelse return null).camera;
 }
 

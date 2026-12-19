@@ -79,6 +79,14 @@ struct AddOptions {
     readOnly: bool = false,
 }
 
+enum Applied {
+    no,
+
+    /// This game doesn't have it.
+    unneeded,
+    yes,
+}
+
 /// Every entity's `T`. Any thread, except for raw ones.
 trait Components<T> {
     /// The current value, or null. Live components are only read while in use, so the first read can be null.
@@ -99,8 +107,8 @@ trait Components<T> {
     /// Applies state to the game. Runs `work` for each existing value, then on changes, with null when removed. With `AppliedByOne` only the newest runs.
     fn apply(work: fn(entity: EntityId, value: ?T) SceneError!void) ?Skry.Owned;
 
-    /// Whether anything applies it.
-    fn isApplied() bool;
+    /// Whether anything applies it, or the newest says this game doesn't need it.
+    fn applied() Applied;
 
     /// Whether it can be set on `entity`. State always can, and the game's if its map has a `write`.
     fn canSet(entity: EntityId) bool;
@@ -130,6 +138,9 @@ trait Components<T> {
 
     /// Written to the game now, on this thread, as safe as `raw` is.
     fn setRaw(entity: EntityId, value: T) SceneError!void;
+
+    /// Says this game has nothing to apply it to, like blend shapes in some, until dropped. The newest of these and `apply` counts.
+    fn unneeded() ?Skry.Owned;
 }
 
 /// Overrides one entity's state. The newest with a value is used. Any thread.
@@ -171,7 +182,7 @@ struct ComponentInfo {
     label: string,
     help: string,
     kind: ComponentKind,
-    isApplied: bool,
+    applied: Applied,
 
     /// State always can, and the game's if its map has a `write`.
     canSet: bool,
@@ -383,4 +394,7 @@ trait Scene {
     ///
     ///     scene.make("Game.Enemy", "il2cpp", "Game.Enemy", readEnemy, null);
     fn make(name: string, source: string, type: string, read: fn(entity: EntityId, into: *void) bool, write: ?fn(entity: EntityId, from: *const void) SceneError!void) SceneError!MadeComponent;
+
+    /// Applies the entity's `BlendShapesOverride` to `weights`. False if nothing changes. Any thread.
+    fn blend(entity: EntityId, weights: []f32) bool;
 }

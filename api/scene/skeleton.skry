@@ -13,6 +13,12 @@ struct Bone {
 
     /// The parent's bone that this one follows, like the body bones a face shares. Null for its own.
     [Hidden] copies: ?PartId = null,
+
+    /// Where it rests relative to its parent, as its mesh was bound. Null if the game doesn't say.
+    [Hidden] rest: ?Math.Mat4 = null,
+
+    /// The entity that is this bone, in games with one for each.
+    [Hidden] entity: ?EntityId = null,
 }
 
 /// The bones it's posed with.

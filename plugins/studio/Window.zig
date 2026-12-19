@@ -10,6 +10,7 @@ const Freecam = @import("Freecam.zig");
 const Details = @import("Details.zig");
 const Handles = @import("Handles.zig");
 const Marks = @import("Marks.zig");
+const Notices = @import("Notices.zig");
 const Picture = @import("Picture.zig");
 const Speed = @import("Speed.zig");
 const SettingsPage = @import("shared_settings");
@@ -43,6 +44,7 @@ lock: std.Io.Mutex = .init,
 made: bool = false,
 cast: Cast = undefined,
 picture: Picture = undefined,
+notices: Notices = undefined,
 details: Details = undefined,
 speed_panel: W.DockPanel = .none,
 settings_page: SettingsPage = undefined,
@@ -139,9 +141,11 @@ fn frame(w: *Window, seen: bool) void {
     const new_settings = if (w.shown) |was| was.settings != shown.settings else true;
     if (new_settings) {
         w.commands.keys.read(w.api);
+        w.notices.read();
         for ([_]W.DockPanel{ w.cast.panel, w.details.panel, w.settings_panel }) |one| if (one.table != null) one.changed();
     }
-    const is_same = if (w.shown) |was| std.meta.eql(was, shown) else false;
+    const noticed = w.notices.follow();
+    const is_same = if (w.shown) |was| std.meta.eql(was, shown) and !noticed else false;
     if (!is_same and w.picture.panel.table != null) w.picture.panel.changed();
     if (!is_same and w.details.is_cameras and w.details.panel.table != null) w.details.panel.changed();
     w.shown = shown;
@@ -152,7 +156,9 @@ fn frame(w: *Window, seen: bool) void {
 fn make(w: *Window) void {
     w.commands.picker = w.freecam.picker;
     w.cast.open(w.a, w.api, w.tool, w.freecam.picker, &w.commands);
-    w.picture.open(w.api, w.tool, w.freecam, w.camera, &w.commands, w.marks, w.handles);
+    w.notices = .{ .api = w.api };
+    w.notices.read();
+    w.picture.open(w.api, w.tool, w.freecam, w.camera, &w.commands, w.marks, w.handles, &w.notices);
     w.details.open(w.a, w.api, w.tool, w.freecam.picker, &w.cast, w.camera, &w.commands, w.speed, w.steps, w.marks);
     w.speed_panel = w.tool.add(.{ .key = .from("speed"), .title = .from("Speed"), .icon = .from("gauge") }, .init(w.speed, Speed.build));
     w.settings_page = .init(w.a, w.api, "wraith.studio");
@@ -184,6 +190,7 @@ fn bar(w: *Window, ui: Ui.View) void {
     w.tool.panels(menu);
     menu.line();
     menu.command(.from("Reset layout"), .empty, .init(w, putBack));
+    menu.with(.{ .key = .from("notices"), .enabled = w.notices.isAnyClosed() }).command(.from("Show hidden notices"), .empty, .init(&w.notices, Notices.showAll));
     menu.command(.from("Close"), .empty, .init(w, hide));
     row.with(.{ .key = .from("left"), .grow = 1 }).text(.empty);
     row.with(.{ .key = .from("on game"), .size = .small, .icon = .from("eye"), .on = w.marks.on_game.load(.acquire), .tip = .from("Draw the same markers over the game") }).button(.from("Show in game"), .init(w, toggleOnGame));

@@ -9,6 +9,7 @@ const Commands = @import("Commands.zig");
 const Freecam = @import("Freecam.zig");
 const Handles = @import("Handles.zig");
 const Marks = @import("Marks.zig");
+const Notices = @import("Notices.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
 const W = wraith.Wraith;
@@ -21,6 +22,7 @@ camera: *Camera,
 commands: *Commands,
 marks: *Marks,
 handles: *Handles,
+notices: *Notices,
 tool: W.Tool,
 panel: W.DockPanel,
 
@@ -33,8 +35,8 @@ held: W.HeldMouse = .none,
 /// When it's still again after the wheel moved it with no button held, by `Time.real`.
 scrolls_till: ?f64 = null,
 
-pub fn open(p: *Picture, api: W.Api, tool: W.Tool, freecam: *Freecam, camera: *Camera, commands: *Commands, marks: *Marks, handles: *Handles) void {
-    p.* = .{ .api = api, .freecam = freecam, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .tool = tool, .panel = tool.add(.{ .key = .from("picture"), .title = .from("Game"), .icon = .from("monitor") }, .init(p, build)) };
+pub fn open(p: *Picture, api: W.Api, tool: W.Tool, freecam: *Freecam, camera: *Camera, commands: *Commands, marks: *Marks, handles: *Handles, notices: *Notices) void {
+    p.* = .{ .api = api, .freecam = freecam, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .notices = notices, .tool = tool, .panel = tool.add(.{ .key = .from("picture"), .title = .from("Game"), .icon = .from("monitor") }, .init(p, build)) };
 }
 
 /// Once nothing's drawn any more.
@@ -56,7 +58,9 @@ fn build(p: *Picture, all: Ui.View) void {
     // So the corners' contents don't cover the camera's line
     const ui = both.with(.{ .key = .from("picture"), .spacing = 0 }).column();
     ui.canvas(0, .init(p, draw));
-    p.tools(ui.with(.{ .key = .from("tools"), .spacing = 2 }).over(.topLeft));
+    const corner = ui.with(.{ .key = .from("tools"), .spacing = 2 }).over(.topLeft);
+    p.tools(corner);
+    p.notices.build(corner);
     const seen = ui.with(.{ .key = .from("seen") }).over(.topRight).row();
     seen.with(.{ .key = .from("fps") }).live(1, .init(p, rate));
     if (p.live.table != null) p.live.drawings(seen.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu(.from("Shown")));

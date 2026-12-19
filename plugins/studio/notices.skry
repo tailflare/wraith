@@ -1,0 +1,10 @@
+namespace Wraith.Studio;
+
+/// What the picture no longer says this game can't do.
+[Saved, Hidden, Scope(game)]
+struct ClosedNotices {
+    camera: bool = false,
+    posing: bool = false,
+    blendShapes: bool = false,
+    speed: bool = false,
+}

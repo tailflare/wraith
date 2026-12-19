@@ -402,10 +402,10 @@ test "one applies it at a time, the newest, and each hears it's gone before the 
     var first: Applier = .{ .heard = &heard, .name = "a" };
     var second: Applier = .{ .heard = &heard, .name = "b" };
     try mine.set(game, .{ .scale = 2 }).check();
-    try testing.expect(!mine.isApplied());
+    try testing.expectEqual(W.Applied.no, mine.applied());
     const held = mine.apply(.init(&first, Applier.pace));
     try heard.is("a2 ");
-    try testing.expect(theirs.isApplied());
+    try testing.expectEqual(W.Applied.yes, theirs.applied());
     _ = theirs.apply(.init(&second, Applier.pace));
     try heard.is("a2 a- b2 ");
     try theirs.set(game, .{ .scale = 3 }).check();
@@ -417,12 +417,32 @@ test "one applies it at a time, the newest, and each hears it's gone before the 
     first.fails = true;
     held.drop();
     try heard.is("a2 a- b2 b3 b- a3 a- ");
-    try testing.expect(!mine.isApplied());
+    try testing.expectEqual(W.Applied.no, mine.applied());
     for (0..1000) |_| {
         if (t.h.log.at(0) != null) break;
         os.thread.sleepMs(2);
     }
     try testing.expectEqualStrings("can't apply Example.Pace: Failed", t.h.log.at(0).?.message);
+}
+
+test "the newest saying it's unneeded takes the place of what applies it, until it's dropped" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const mine = t.components(Pace, 0, "Example.Pace");
+    const theirs = t.components(Pace, 1, "Example.Pace");
+    var heard: Heard = .{};
+    var first: Applier = .{ .heard = &heard, .name = "a" };
+    try mine.set(game, .{ .scale = 2 }).check();
+    const held = mine.apply(.init(&first, Applier.pace));
+    defer held.drop();
+    try heard.is("a2 ");
+    const unneeded = theirs.unneeded();
+    try testing.expectEqual(W.Applied.unneeded, mine.applied());
+    try heard.is("a2 a- ");
+    unneeded.drop();
+    try testing.expectEqual(W.Applied.yes, mine.applied());
+    try heard.is("a2 a- a2 ");
 }
 
 test "what's driven is over what's set, the newest first, and that's back as it's dropped" {
@@ -522,6 +542,44 @@ test "a world's active camera is the newest pushed in it, till it's dropped or i
     try testing.expect(t.now(W.ActiveCamera, active, game) == null);
 }
 
+test "world drawings see from the camera its world's override names, while the active one stays the game's" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const active = t.components(W.ActiveCamera, 0, "Wraith.ActiveCamera");
+    const instead = t.components(W.ActiveCameraOverride, 0, "Wraith.ActiveCameraOverride");
+    const Lens = struct {
+        scene: W.Scene,
+
+        fn read(l: *@This(), entity: W.EntityId, into: *W.Camera) bool {
+            into.fov = @floatFromInt((at(Actor, l.scene, entity) orelse return false).id);
+            return true;
+        }
+    };
+    var reader: Reader = undefined;
+    reader.start(&t);
+    var lens: Lens = .{ .scene = reader.scene };
+    const views = t.components(W.Camera, 0, "Wraith.Camera");
+    _ = views.map(.init(&lens, Lens.read), .none);
+    var ends: [2]Actor = .{ .{ .id = 2 }, .{ .id = 3 } };
+    var cameras: [2]W.EntityId = undefined;
+    for (&cameras, &ends) |*c, *x| {
+        c.* = try reader.add(x);
+        try views.add(c.*, .{}).check();
+    }
+    const pushed = t.all(0).pushActiveCamera(cameras[0]);
+    defer pushed.drop();
+    try instead.set(game, .{ .camera = cameras[1] }).check();
+    // Read once to be wanted
+    _ = t.scene.camera();
+    t.scene.tick();
+    try testing.expectEqual(3, t.scene.camera().?.fov);
+    try testing.expectEqual(cameras[0], t.now(W.ActiveCamera, active, game).?.camera);
+    try instead.remove(game).check();
+    t.scene.tick();
+    try testing.expectEqual(2, t.scene.camera().?.fov);
+}
+
 test "it's edited as it's shown, and what one plugin does is undone a step at a time" {
     var t: Test = undefined;
     try t.init();
@@ -532,14 +590,17 @@ test "it's edited as it's shown, and what one plugin does is undone a step at a 
     {
         // Wraith's own first, then both plugins', once each
         const kinds = t.view().kinds().slice();
-        try testing.expectEqual(8, kinds.len);
-        try testing.expectEqualStrings("Wraith.CameraOverride", kinds[0].name.slice());
-        try testing.expectEqualStrings("Wraith.SkeletonOverride", kinds[1].name.slice());
-        try testing.expectEqualStrings("Wraith.Speed", kinds[2].name.slice());
-        try testing.expectEqualStrings("Wraith.HideHud", kinds[3].name.slice());
-        try testing.expectEqualStrings("Hide HUD", kinds[3].label.slice());
-        try testing.expectEqualStrings("What it's like out.", kinds[4].help.slice());
-        try testing.expectEqualStrings("calm", kinds[4].values.slice()[2].value.get().?.text.slice());
+        try testing.expectEqual(11, kinds.len);
+        try testing.expectEqualStrings("Wraith.BlendShapesOverride", kinds[0].name.slice());
+        try testing.expectEqualStrings("Wraith.CameraOverride", kinds[1].name.slice());
+        try testing.expectEqualStrings("Wraith.AddedCameras", kinds[2].name.slice());
+        try testing.expectEqualStrings("Wraith.ActiveCameraOverride", kinds[3].name.slice());
+        try testing.expectEqualStrings("Wraith.SkeletonOverride", kinds[4].name.slice());
+        try testing.expectEqualStrings("Wraith.Speed", kinds[5].name.slice());
+        try testing.expectEqualStrings("Wraith.HideHud", kinds[6].name.slice());
+        try testing.expectEqualStrings("Hide HUD", kinds[6].label.slice());
+        try testing.expectEqualStrings("What it's like out.", kinds[7].help.slice());
+        try testing.expectEqualStrings("calm", kinds[7].values.slice()[2].value.get().?.text.slice());
     }
     try s.add(game, weather).check();
     try s.set(game, weather, wind, .of(.{ .number = 0.75 })).check();

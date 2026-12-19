@@ -132,8 +132,20 @@ fn take(c: *Cast, v: W.SceneView) !void {
     for ([_]Group{ .cameras, .characters }, [_][]const u8{ "Wraith.Camera", "Wraith.Character" }) |g, name| {
         for (v.having(.from(name)).slice()) |one| try c.groups.put(a, one, g);
     }
-    for (c.all, 0..) |*one, i| if (one.parent != one.entity) {
-        const in = try c.under.getOrPut(a, one.parent);
+    // Bones that are entities aren't shown, but what's on them is, under what they're on
+    var bones: std.hash_map.Auto(W.EntityId, void) = .empty;
+    const scene = c.api.scene();
+    for (v.having(.from("Wraith.Skeleton")).slice()) |one| if (scene.components(W.Skeleton).read(v, one)) |s| for (s.bones.slice()) |b| if (b.entity.get()) |e| try bones.put(a, e, {});
+    var parents: std.hash_map.Auto(W.EntityId, W.EntityId) = .empty;
+    if (bones.count() > 0) for (c.all) |*one| try parents.put(a, one.entity, one.parent);
+    for (c.all, 0..) |*one, i| if (one.parent != one.entity and !bones.contains(one.entity)) {
+        var up = one.parent;
+        while (bones.contains(up)) {
+            const next = parents.get(up) orelse break;
+            if (next == up) break;
+            up = next;
+        }
+        const in = try c.under.getOrPut(a, up);
         if (!in.found_existing) in.value_ptr.* = .empty;
         try in.value_ptr.append(a, i);
     };

@@ -31,6 +31,7 @@ const Time = @import("../time/Time.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const math = @import("lib_math");
+const blending = @import("blending.zig");
 const posing = @import("posing.zig");
 const ik = @import("ik.zig");
 const Vec3 = math.Vec3;
@@ -49,7 +50,7 @@ listed: os.atomic.Value(u64) = .init(1),
 /// Rung as an applier's applied all there is.
 bell: Bell,
 
-/// Pushed cameras. World drawings use the newest, and each world's `ActiveCamera` is its newest.
+/// Pushed cameras. Each world's `ActiveCamera` is its newest, and world drawings use the newest's world's shown one.
 cameras: Things.Newest(W.EntityId, unheard),
 
 /// Guards everything below. Never calls a plugin while held.
@@ -115,15 +116,21 @@ world: *const Component = undefined,
 speed: *const Component = undefined,
 speed_range: *const Component = undefined,
 active_camera: *const Component = undefined,
+active_camera_override: *const Component = undefined,
 skeleton: *const Component = undefined,
 skeleton_override: *const Component = undefined,
+blend_shapes: *const Component = undefined,
+blend_shapes_override: *const Component = undefined,
 names: *Kind = undefined,
 worlds: *Kind = undefined,
 speeds: *Kind = undefined,
 speed_ranges: *Kind = undefined,
 active_cameras: *Kind = undefined,
+active_camera_overrides: *Kind = undefined,
 skeletons: *Kind = undefined,
 skeleton_overrides: *Kind = undefined,
+blend_shape_sets: *Kind = undefined,
+blend_shapes_overrides: *Kind = undefined,
 
 /// The game's last pose for entities with IK, for `bakeIk`. Guarded by the lock.
 unposed: std.array_hash_map.Auto(W.EntityId, std.ArrayList(math.Mat4)) = .empty,
@@ -246,6 +253,11 @@ pub const Kind = struct {
             if (!h.leaving) return h;
         }
         return null;
+    }
+
+    pub fn applied(k: *const Kind) W.Applied {
+        const h = k.applier() orelse return .no;
+        return if (h.heard == null) .unneeded else .yes;
     }
 
     /// A copy of `x`, a `c`, from the pool.
@@ -389,6 +401,10 @@ pub fn init(s: *Scene, a: Allocator, fibers: *Fibers, log: *Log, unit: *const Un
             s.active_camera = c;
             s.active_cameras = k;
         }
+        if (std.mem.eql(u8, c.name, "Wraith.ActiveCameraOverride")) {
+            s.active_camera_override = c;
+            s.active_camera_overrides = k;
+        }
         if (std.mem.eql(u8, c.name, "Wraith.Skeleton")) {
             s.skeleton = c;
             s.skeletons = k;
@@ -396,6 +412,14 @@ pub fn init(s: *Scene, a: Allocator, fibers: *Fibers, log: *Log, unit: *const Un
         if (std.mem.eql(u8, c.name, "Wraith.SkeletonOverride")) {
             s.skeleton_override = c;
             s.skeleton_overrides = k;
+        }
+        if (std.mem.eql(u8, c.name, "Wraith.BlendShapes")) {
+            s.blend_shapes = c;
+            s.blend_shape_sets = k;
+        }
+        if (std.mem.eql(u8, c.name, "Wraith.BlendShapesOverride")) {
+            s.blend_shapes_override = c;
+            s.blend_shapes_overrides = k;
         }
     }
 }
@@ -1198,14 +1222,17 @@ fn settleCamera(s: *Scene, world: W.EntityId) error{OutOfMemory}!void {
     try s.give(k, world, made);
 }
 
-/// The newest pushed camera's view after the last game update. Read again on the next.
+/// The view of the camera the newest pushed one's world shows after the last game update. Read again on the next.
 pub fn camera(s: *Scene) ?W.Camera {
-    const active = s.cameras.get() orelse return null;
+    const pushed = s.cameras.get() orelse return null;
     s.lock.lock();
     defer s.lock.unlock();
     const k = s.kinds.get("Wraith.Camera") orelse return null;
     const c = k.newest() orelse return null;
-    const one = k.live.read(active) orelse return null;
+    const instead: ?W.EntityId = if (s.active_camera_overrides.values.get(s.worldEntity(pushed))) |x| (if (x.entities.len > 0) x.entities[0] else null) else null;
+    // Both are read, so either's there as soon as it's shown
+    const game_one = k.live.read(pushed);
+    const one = (if (instead) |e| k.live.read(e) else null) orelse game_one orelse return null;
     var arena: std.heap.ArenaAllocator = .init(s.a);
     defer arena.deinit();
     return @as(*const W.Camera, @ptrCast(@alignCast((Stored.converted(arena.allocator(), one.value, c) catch return null).ptr))).*;
@@ -1219,6 +1246,24 @@ pub fn pose(s: *Scene, a: Allocator, entity: W.EntityId, bones: []math.Mat4) err
     if (chains.len > 0) try s.keepUnposed(entity, bones);
     const is_edited = try posing.apply(a, posed.bones, posed.override.bones.slice(), bones);
     return try ik.apply(a, posed.bones, chains, bones, null) or is_edited;
+}
+
+/// Like `Wraith.Scene.blend`. Temporary memory comes from `a`.
+pub fn blend(s: *Scene, a: Allocator, entity: W.EntityId, weights: []f32) error{OutOfMemory}!bool {
+    const shapes, const override = held: {
+        s.lock.lock();
+        defer s.lock.unlock();
+        const override = s.blend_shapes_overrides.values.get(entity) orelse return false;
+        const shapes = s.blend_shape_sets.values.get(entity) orelse return false;
+        override.ref();
+        shapes.ref();
+        break :held .{ shapes, override };
+    };
+    defer shapes.unref();
+    defer override.unref();
+    const shapes_now: *const W.BlendShapes = @ptrCast(@alignCast((try shapes.as(a, s.blend_shapes)).ptr));
+    const override_now: *const W.BlendShapesOverride = @ptrCast(@alignCast((try override.as(a, s.blend_shapes_override)).ptr));
+    return blending.apply(shapes_now.shapes.slice(), override_now.shapes.slice(), weights);
 }
 
 /// As `Wraith.Scene.bakeIk`, in `a`.
@@ -1574,7 +1619,7 @@ pub fn toAdd(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.ComponentInfo
     var out: std.ArrayList(W.ComponentInfo) = .empty;
     s.lock.lock();
     defer s.lock.unlock();
-    for (s.kinds.values()) |k| if (k.newest()) |c| if (c.kind == .state) try out.append(a, try c.info(a, try c.start(a), k.applier() != null, true, 0));
+    for (s.kinds.values()) |k| if (k.newest()) |c| if (c.kind == .state) try out.append(a, try c.info(a, try c.start(a), k.applied(), true, 0));
     return out.items;
 }
 
@@ -1693,10 +1738,10 @@ pub fn components(s: *Scene, a: Allocator, entity: W.EntityId) Error![]const W.C
     if (!s.tree.has(entity)) return error.NotFound;
     for (s.kinds.values()) |k| if (k.newest()) |c| {
         if (c.kind == .live) {
-            if (k.live.read(entity)) |e| try out.append(a, try c.info(a, try Stored.converted(a, e.value, c), false, s.isWritten(k, entity), e.generation));
+            if (k.live.read(entity)) |e| try out.append(a, try c.info(a, try Stored.converted(a, e.value, c), .no, s.isWritten(k, entity), e.generation));
             continue;
         }
-        if (k.values.found(entity)) |e| try out.append(a, try c.info(a, try e.stored.as(a, c), k.applier() != null, c.kind == .state or s.isWritten(k, entity), e.generation));
+        if (k.values.found(entity)) |e| try out.append(a, try c.info(a, try e.stored.as(a, c), k.applied(), c.kind == .state or s.isWritten(k, entity), e.generation));
     };
     return out.items;
 }
@@ -1948,6 +1993,7 @@ test {
     _ = Stored;
     _ = Difference;
     _ = Tree;
+    _ = blending;
     _ = posing;
     _ = @import("tests.zig");
 }

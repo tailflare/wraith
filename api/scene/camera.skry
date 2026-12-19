@@ -29,6 +29,27 @@ struct CameraOverride {
     [Label("Field of view"), Unit(" rad")] fov: ?f32,
 }
 
-/// The active camera.
+/// The camera the game has active, whatever `ActiveCameraOverride` says.
 [Component(cached), Icon("video")]
 struct ActiveCamera { [Has(Camera)] camera: EntityId }
+
+struct NewCamera {
+    /// Keeps it the same camera as the list changes. The next free one.
+    [Hidden] key: u32,
+    name: string = "Camera",
+
+    /// Whose settings it starts with. A fresh one if null.
+    [Has(Camera)] like: ?EntityId = null,
+}
+
+/// Cameras added to the game, made by the plugin that applies it. Each goes as it leaves the list.
+[Component(state), AppliedByOne, Needs(World), Label("Added cameras"), Icon("video")]
+struct AddedCameras { cameras: []const NewCamera }
+
+/// A camera made for `AddedCameras`, by its entry's key.
+[Component(cached), Icon("video")]
+struct AddedCamera { [Hidden] key: u32 }
+
+/// The camera the game renders with instead of its own.
+[Component(state), AppliedByOne, Needs(World), Label("Active camera override"), Icon("video")]
+struct ActiveCameraOverride { [Has(Camera)] camera: EntityId }

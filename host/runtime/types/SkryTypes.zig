@@ -189,7 +189,7 @@ const Whole = struct {
         for (s.params, params) |p, *to| {
             var one = row(.field, p.name, null);
             try w.hold(a, p.type, &one);
-            to.* = .{ .name = one.name, .type = one.type, .holds = .other, .opens = .empty, .pointer = false, .size = one.size };
+            to.* = .{ .name = one.name, .type = one.type, .holds = .other, .opens = .empty, .pointer = false, .size = one.size, .items = one.items };
             describe(to, one);
         }
         r.params = .from(params);
@@ -334,7 +334,7 @@ pub fn located(a: Allocator, unit: *const Unit, variant: usize, s: Unit.Signatur
     to.params = r.params;
     var gives = Whole.row(.field, "", null);
     try w.hold(a, s.ret, &gives);
-    to.result = .{ .name = .empty, .type = gives.type, .holds = .other, .opens = .empty, .pointer = false, .size = gives.size };
+    to.result = .{ .name = .empty, .type = gives.type, .holds = .other, .opens = .empty, .pointer = false, .size = gives.size, .items = gives.items };
     Whole.describe(&to.result, gives);
 }
 

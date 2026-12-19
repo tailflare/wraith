@@ -37,7 +37,7 @@ pub fn fingerprint(p: *const Inspector) u64 {
     h.update(e.problem.get());
     for (e.components) |*x| {
         h.update(x.name.slice());
-        std.hash.autoHash(&h, .{ x.isApplied, x.canSet, e.missing(x) != null, e.isHidden(x.name.slice()) });
+        std.hash.autoHash(&h, .{ x.applied, x.canSet, e.missing(x) != null, e.isHidden(x.name.slice()) });
     }
     return h.final();
 }
@@ -71,8 +71,8 @@ fn component(p: *Inspector, a: std.mem.Allocator, ui: Ui.View, x: *const W.Compo
         tools.with(.{ .key = .from("space"), .grow = 1 }).text(.empty);
         tools.with(.{ .tone = .quiet, .icon = .from("x"), .tip = .from("Remove. None of it has this") }).button(.empty, .init(one, Component.remove));
     }
-    if (is_state and !x.isApplied) {
-        in.with(.{ .key = .from("note"), .tone = .quiet }).text(.from("Not used by any plugin in this game."));
+    if (is_state and x.applied != .yes) {
+        in.with(.{ .key = .from("note"), .tone = .quiet }).text(.from(if (x.applied == .unneeded) "Not needed in this game." else "Not used by any plugin in this game."));
     } else if (e.missing(x)) |what| in.with(.{ .key = .from("note"), .tone = .warning }).text(.from(try std.fmt.allocPrint(a, "Needs {s}, which is missing.", .{what})));
     e.api.show(in, .from(e.picks.items), x.name, .init(one, Component.changed));
 }

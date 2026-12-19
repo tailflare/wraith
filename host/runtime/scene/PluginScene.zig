@@ -108,7 +108,7 @@ pub const Handle = struct {
         .remove = tableRemove,
         .drive = tableDrive,
         .apply = tableApply,
-        .isApplied = tableIsApplied,
+        .applied = tableApplied,
         .canSet = tableCanSet,
         .map = tableMap,
         .add = tableAdd,
@@ -116,6 +116,7 @@ pub const Handle = struct {
         .addPart = tableAddPart,
         .raw = tableRaw,
         .setRaw = tableSetRaw,
+        .unneeded = tableUnneeded,
     };
 
     fn given(self: ?*anyopaque) *Handle {
@@ -169,11 +170,19 @@ pub const Handle = struct {
     }
 
     fn tableApply(self: ?*anyopaque, work: Apply) callconv(.c) Skry.Owned {
-        return given(self).applied(work);
+        return given(self).apply(work);
     }
 
-    fn tableIsApplied(self: ?*anyopaque) callconv(.c) bool {
-        return given(self).isApplied();
+    fn tableApplied(self: ?*anyopaque) callconv(.c) W.Applied {
+        return given(self).applied();
+    }
+
+    fn tableUnneeded(self: ?*anyopaque) callconv(.c) Skry.Owned {
+        const h = given(self);
+        return Applier.unneeded(h) catch |err| {
+            if (err == error.OutOfMemory) h.of.say("out of memory to say {s} isn't needed", .{h.component.name});
+            return .none;
+        };
     }
 
     fn tableCanSet(self: ?*anyopaque, entity: W.EntityId) callconv(.c) bool {
@@ -295,7 +304,7 @@ pub const Handle = struct {
         return h.of.scene.set(h.kind, entity, null, h.of.pending);
     }
 
-    fn applied(h: *Handle, f: Apply) Skry.Owned {
+    fn apply(h: *Handle, f: Apply) Skry.Owned {
         return Applier.create(h, f) catch |err| {
             if (err == error.OutOfMemory) h.of.say("out of memory to apply {s}", .{h.component.name});
             f.drop();
@@ -367,11 +376,11 @@ pub const Handle = struct {
         return id orelse none;
     }
 
-    fn isApplied(h: *Handle) bool {
+    fn applied(h: *Handle) W.Applied {
         const s = h.of.scene;
         s.lock.lock();
         defer s.lock.unlock();
-        return h.kind.applier() != null;
+        return h.kind.applied();
     }
 };
 
@@ -383,7 +392,7 @@ const nothing: Components.Table = .{
     .remove = Nothing.remove,
     .drive = Nothing.drive,
     .apply = Nothing.apply,
-    .isApplied = Nothing.isApplied,
+    .applied = Nothing.applied,
     .canSet = Nothing.canSet,
     .map = Nothing.map,
     .add = Nothing.add,
@@ -391,6 +400,7 @@ const nothing: Components.Table = .{
     .addPart = Nothing.addPart,
     .raw = Nothing.raw,
     .setRaw = Nothing.set,
+    .unneeded = Nothing.unneeded,
 };
 
 /// Its data pointer is the `PluginScene`.
@@ -425,8 +435,12 @@ const Nothing = struct {
         return .none;
     }
 
-    fn isApplied(_: ?*anyopaque) callconv(.c) bool {
-        return false;
+    fn applied(_: ?*anyopaque) callconv(.c) W.Applied {
+        return .no;
+    }
+
+    fn unneeded(_: ?*anyopaque) callconv(.c) Skry.Owned {
+        return .none;
     }
 
     fn canSet(_: ?*anyopaque, _: W.EntityId) callconv(.c) bool {
@@ -705,6 +719,13 @@ pub fn pose(p: *PluginScene, entity: W.EntityId, bones: skry.Slice(Mat4)) bool {
     const aside = Answers.setAside();
     defer Answers.restore(aside);
     return p.scene.pose(Answers.fresh() catch return false, entity, bones.slice()) catch false;
+}
+
+pub fn blend(p: *PluginScene, entity: W.EntityId, weights: skry.Slice(f32)) bool {
+    // It may be inside a reader called for one of this task's answers
+    const aside = Answers.setAside();
+    defer Answers.restore(aside);
+    return p.scene.blend(Answers.fresh() catch return false, entity, weights.slice()) catch false;
 }
 
 pub fn bakeIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) skry.Result(W.SceneError, skry.ConstSlice(W.BoneOverride)) {

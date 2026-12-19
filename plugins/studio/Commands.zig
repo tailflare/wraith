@@ -27,6 +27,9 @@ keys: Keys(Settings.PictureKeys),
 /// The last answer.
 now: Now = .{},
 
+/// An added camera to pick once it's made, by its key.
+waiting: ?u32 = null,
+
 /// Who the picks are of, each once, kept between looks so they don't allocate.
 tops: std.ArrayList(W.EntityId) = .empty,
 
@@ -39,11 +42,27 @@ pub const Now = struct {
     /// Just the camera the game's seen from.
     active: bool = false,
 
+    /// Just a camera that can be shown in place of the active one.
+    can_show: bool = false,
+
+    /// Another camera's shown in place of the game's.
+    instead: bool = false,
+
+    /// Cameras can be added, and the one picked copied.
+    can_add: bool = false,
+    can_copy: bool = false,
+
+    /// Just a camera that was added.
+    added: bool = false,
+
     can_freeze: bool = false,
     frozen: bool = false,
 
     /// Whether any bone of its entity is posed.
     posed: bool = false,
+
+    /// Some bone of it has a rest pose.
+    can_rest: bool = false,
 
     /// Any of it is on something else.
     above: bool = false,
@@ -78,6 +97,14 @@ fn read(x: *Commands) !Now {
         if (above(scene, v, pick) != null) now.above = true;
     }
     now.active = picks.len == 1 and active == picks[0].entity;
+    const shows = scene.components(W.ActiveCameraOverride);
+    now.instead = shows.read(v, W.game_entity) != null;
+    const one_camera = picks.len == 1 and scene.components(W.Camera).read(v, picks[0].entity) != null;
+    now.can_show = one_camera and !now.active and shows.applied() == .yes;
+    now.can_add = scene.components(W.AddedCameras).applied() == .yes;
+    now.can_copy = now.can_add and one_camera;
+    now.added = picks.len == 1 and scene.components(W.AddedCamera).read(v, picks[0].entity) != null;
+    if (x.waiting) |key| x.pickAdded(scene, v, key);
     const tops = try x.topsOf(scene, v, picks);
     const frozen = x.speed.frozen(v, tops);
     now.can_freeze = frozen.can;
@@ -85,6 +112,13 @@ fn read(x: *Commands) !Now {
     for (v.having(.from("Wraith.SkeletonOverride")).slice()) |one| {
         if (pose.isPosed(scene, v, one) and std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) != null) now.posed = true;
     }
+    if (scene.components(W.SkeletonOverride).applied() == .yes) for (v.having(.from("Wraith.Skeleton")).slice()) |one| {
+        if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
+        for (pose.bonesOf(scene, v, one)) |b| if (b.parent.get() != null and b.rest.get() != null) {
+            now.can_rest = true;
+            break;
+        };
+    };
     return now;
 }
 
@@ -100,6 +134,13 @@ pub fn put(x: *Commands, ui: Ui.View) void {
         ui.line();
         ui.with(.{ .key = .from("parent"), .enabled = now.above }).command(.from("Select parent"), .empty, .init(x, pickParents));
     }
+    if (!now.active) ui.with(.{ .key = .from("show"), .enabled = now.can_show }).command(.from("Show this camera"), .empty, .init(x, show));
+    if (now.instead) ui.with(.{ .key = .from("unshow") }).command(.from("Show the game's camera"), .empty, .init(x, showGames));
+    ui.line();
+    ui.with(.{ .key = .from("add"), .enabled = now.can_add }).command(.from("Add camera"), .empty, .init(x, addCamera));
+    ui.with(.{ .key = .from("copy"), .enabled = now.can_copy }).command(.from("Add a copy of this camera"), .empty, .init(x, addCopy));
+    if (now.added) ui.with(.{ .key = .from("unadd") }).command(.from("Remove camera"), .empty, .init(x, removeCamera));
+    ui.line();
     ui.with(.{ .key = .from("clear"), .enabled = now.any }).command(.from("Deselect"), .empty, .init(x, clear));
     if (now.active) return;
     ui.line();
@@ -148,6 +189,29 @@ pub fn resetPose(x: *Commands) void {
     x.steps.did("Reset pose");
 }
 
+/// Each bone of the selected where it rests, but for roots, which stay where they are.
+pub fn restPose(x: *Commands) void {
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return;
+    defer v.drop();
+    const tops = x.topsOf(scene, v, x.picker.all().slice()) catch return;
+    var edits: std.ArrayList(W.BoneOverride) = .empty;
+    defer edits.deinit(x.a);
+    for (v.having(.from("Wraith.Skeleton")).slice()) |one| {
+        if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
+        edits.clearRetainingCapacity();
+        for (pose.bonesOf(scene, v, one)) |b| {
+            if (b.parent.get() == null) continue;
+            const t = pose.transformOf(b.rest.get() orelse continue);
+            edits.append(x.a, .{ .bone = b.id, .mode = .instead, .position = .from(t.position), .rotation = .from(t.rotation), .scale = .from(t.scale) }) catch return;
+        }
+        if (edits.items.len == 0) continue;
+        pose.set(scene, one, edits.items, pose.chainsOf(scene, v, one)) catch |err| std.log.warn("can't pose it: {t}", .{err});
+    }
+    x.steps.did("Rest pose");
+}
+
 /// Who they're of, each once, in `tops`, till the next call.
 fn topsOf(x: *Commands, scene: W.Scene, v: W.SceneView, picks: []const W.Pick) ![]const W.EntityId {
     x.tops.clearRetainingCapacity();
@@ -156,6 +220,77 @@ fn topsOf(x: *Commands, scene: W.Scene, v: W.SceneView, picks: []const W.Pick) !
         if (std.mem.findScalar(W.EntityId, x.tops.items, top) == null) try x.tops.append(x.a, top);
     }
     return x.tops.items;
+}
+
+/// In place of the game's.
+pub fn show(x: *Commands) void {
+    const picks = x.picker.all().slice();
+    if (picks.len != 1) return;
+    x.api.scene().components(W.ActiveCameraOverride).set(W.game_entity, .{ .camera = picks[0].entity }).check() catch {};
+}
+
+pub fn showGames(x: *Commands) void {
+    x.api.scene().components(W.ActiveCameraOverride).remove(W.game_entity).check() catch {};
+}
+
+/// Where the active camera is.
+pub fn addCamera(x: *Commands) void {
+    x.add(null);
+}
+
+pub fn addCopy(x: *Commands) void {
+    const picks = x.picker.all().slice();
+    if (picks.len == 1) x.add(picks[0].entity);
+}
+
+fn add(x: *Commands, like: ?W.EntityId) void {
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return;
+    defer v.drop();
+    const list = scene.components(W.AddedCameras);
+    const now: []const W.NewCamera = if (list.read(v, W.game_entity)) |l| l.cameras.slice() else &.{};
+    var key: u32 = 1;
+    for (now) |c| key = @max(key, c.key + 1);
+    const name = std.fmt.allocPrint(x.a, "Camera {d}", .{key}) catch return;
+    defer x.a.free(name);
+    const all = x.a.alloc(W.NewCamera, now.len + 1) catch return;
+    defer x.a.free(all);
+    @memcpy(all[0..now.len], now);
+    all[now.len] = .{ .key = key, .name = .from(name), .like = if (like) |e| .from(e) else .none };
+    list.set(W.game_entity, .{ .cameras = .from(@as([]const W.NewCamera, all)) }).check() catch return;
+    x.waiting = key;
+    x.steps.did("Add camera");
+}
+
+pub fn removeCamera(x: *Commands) void {
+    const picks = x.picker.all().slice();
+    if (picks.len != 1) return;
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return;
+    defer v.drop();
+    const gone = (scene.components(W.AddedCamera).read(v, picks[0].entity) orelse return).key;
+    const list = scene.components(W.AddedCameras);
+    const now: []const W.NewCamera = if (list.read(v, W.game_entity)) |l| l.cameras.slice() else return;
+    var left: std.ArrayList(W.NewCamera) = .empty;
+    defer left.deinit(x.a);
+    for (now) |c| if (c.key != gone) left.append(x.a, c) catch return;
+    if (left.items.len == 0) list.remove(W.game_entity).check() catch return else list.set(W.game_entity, .{ .cameras = .from(@as([]const W.NewCamera, left.items)) }).check() catch return;
+    x.picker.set(.empty);
+    x.steps.did("Remove camera");
+}
+
+/// Picks the camera added for `key`, once it's there.
+fn pickAdded(x: *Commands, scene: W.Scene, v: W.SceneView, key: u32) void {
+    const added = scene.components(W.AddedCamera);
+    for (v.having(.from("Wraith.AddedCamera")).slice()) |e| {
+        const one = added.read(v, e) orelse continue;
+        if (one.key != key) continue;
+        x.waiting = null;
+        x.picker.set(.from(@as([]const W.Pick, &.{.{ .entity = e }})));
+        return;
+    }
 }
 
 pub fn clear(x: *Commands) void {

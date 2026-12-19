@@ -21,7 +21,7 @@ pub fn init(a: std.mem.Allocator, api: W.Api, steps: *Steps) Speed {
 
 /// Whether any of `entities` can be frozen, and whether all of them are.
 pub fn frozen(s: *Speed, v: W.SceneView, entities: []const W.EntityId) struct { can: bool, is: bool } {
-    if (!s.speeds.isApplied()) return .{ .can = false, .is = false };
+    if (s.speeds.applied() != .yes) return .{ .can = false, .is = false };
     var can = false;
     var is = true;
     for (entities) |one| {
@@ -87,7 +87,7 @@ const Row = struct {
         if (s.speeds.read(v, last)) |speed| now.speed = speed.*;
         const range = s.ranges.read(v, last) orelse return now;
         now.range = range.*;
-        now.can = s.speeds.isApplied();
+        now.can = s.speeds.applied() == .yes;
         return now;
     }
 

@@ -9,6 +9,7 @@ const Commands = @import("Commands.zig");
 const Ik = @import("Ik.zig");
 const Marks = @import("Marks.zig");
 const Numbers = @import("Numbers.zig");
+const Shapes = @import("Shapes.zig");
 const pose = @import("pose.zig");
 const Speed = @import("Speed.zig");
 const Steps = @import("Steps.zig");
@@ -32,6 +33,7 @@ steps: *Steps,
 marks: *Marks,
 bones: Bones,
 ik: Ik,
+shapes: Shapes,
 sections: W.Details,
 panel: W.DockPanel = .none,
 tab: Tab = .bones,
@@ -49,10 +51,10 @@ what: []const u8 = "",
 is_cameras: bool = false,
 shown: ?u64 = null,
 
-const Tab = enum(u32) { bones, ik, more };
+const Tab = enum(u32) { bones, ik, shapes, more };
 
 pub fn open(p: *Details, a: std.mem.Allocator, api: W.Api, tool: W.Tool, picker: W.Picker, cast: *const Cast, camera: *Camera, commands: *Commands, speed: *Speed, steps: *Steps, marks: *Marks) void {
-    p.* = .{ .a = a, .api = api, .picker = picker, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .marks = marks, .bones = .init(a, api, marks, picker), .ik = .init(a, api, picker, steps), .sections = api.details(.from(name)), .arena = .init(a) };
+    p.* = .{ .a = a, .api = api, .picker = picker, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .marks = marks, .bones = .init(a, api, marks, picker), .ik = .init(a, api, picker, steps), .shapes = .init(a, api, picker, steps), .sections = api.details(.from(name)), .arena = .init(a) };
     p.panel = tool.add(.{ .key = .from("details"), .title = .from("Details"), .icon = .from("sliders-horizontal") }, .init(p, build));
     p.bones.panel = p.panel;
 }
@@ -61,6 +63,7 @@ pub fn close(p: *Details) void {
     if (p.panel.table != null) p.panel.drop();
     p.bones.deinit();
     p.ik.deinit();
+    p.shapes.deinit();
     p.arena.deinit();
 }
 
@@ -147,10 +150,11 @@ fn build(p: *Details, in: Ui.View) void {
         return p.sections.show(rest, .from(p.picks));
     }
     p.speed.line(top.with(.{ .key = .from("speed") }), p.tops);
-    ui.tabs(.from(&[_]skry.String{ .from("Bones"), .from("IK"), .from("More") }), @backingInt(p.tab), .init(p, setTab));
+    ui.tabs(.from(&[_]skry.String{ .from("Bones"), .from("IK"), .from("Shapes"), .from("More") }), @backingInt(p.tab), .init(p, setTab));
     switch (p.tab) {
         .bones => p.bones.build(ui.with(.{ .key = .from("bones"), .spacing = 8 }).column()),
         .ik => ui.with(.{ .key = .from("ik") }).scroll(0).live(1, .init(&p.ik, Ik.build)),
+        .shapes => ui.with(.{ .key = .from("shapes") }).scroll(0).live(1, .init(&p.shapes, Shapes.build)),
         .more => {
             const more = ui.with(.{ .key = .from("more") }).scroll(0);
             if (p.sections.generation(.from(p.picks)) == p.sections.generation(.empty)) return more.with(.{ .tone = .quiet }).text(.from(if (p.picks.len == 0) "Nothing selected." else "Nothing else to change."));

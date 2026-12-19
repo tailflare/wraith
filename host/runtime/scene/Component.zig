@@ -253,7 +253,7 @@ pub fn edited(c: *const Component, a: Allocator, x: dyn.Value, name: []const u8,
 }
 
 /// `now`, a value of it, for showing and editing. All in `a`.
-pub fn info(c: *const Component, a: Allocator, now: dyn.Value, is_applied: bool, can_set: bool, generation: u64) error{OutOfMemory}!W.ComponentInfo {
+pub fn info(c: *const Component, a: Allocator, now: dyn.Value, applied: W.Applied, can_set: bool, generation: u64) error{OutOfMemory}!W.ComponentInfo {
     const first = try c.start(a);
     var values: std.ArrayList(W.SettingInfo) = .empty;
     for (c.leaves) |*l| {
@@ -268,7 +268,7 @@ pub fn info(c: *const Component, a: Allocator, now: dyn.Value, is_applied: bool,
         .label = try Field.copied(a, c.label),
         .help = try Field.copied(a, c.help),
         .kind = c.kind,
-        .isApplied = is_applied,
+        .applied = applied,
         .canSet = can_set,
         .has = try Field.listed(a, c.has),
         .values = .from(values.items),

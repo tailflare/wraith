@@ -115,7 +115,11 @@ fn gather(x: *Ik) !void {
 fn describe(x: *Ik, in: Ui.View) !void {
     try x.gather();
     const ui = in.with(.{ .spacing = 6 }).column();
-    if (!x.api.scene().components(W.SkeletonOverride).isApplied()) return ui.with(.{ .tone = .quiet }).text(.from("Posing isn't supported in this game."));
+    switch (x.api.scene().components(W.SkeletonOverride).applied()) {
+        .yes => {},
+        .unneeded => return ui.with(.{ .tone = .quiet }).text(.from("This game has nothing to pose.")),
+        else => return ui.with(.{ .tone = .quiet }).text(.from("Posing isn't supported in this game.")),
+    }
     if (x.all.len == 0) ui.with(.{ .tone = .quiet }).text(.from("No IK yet. Add some to pose a limb by dragging its end."));
     for (x.all, 0..) |*one, i| {
         const is_chosen = std.mem.findScalar(*Chained, x.chosen, one) != null;

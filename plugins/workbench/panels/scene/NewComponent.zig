@@ -77,10 +77,10 @@ fn row(n: *NewComponent, ui: Ui.View, i: u64) void {
     if (i >= n.rows.len) return;
     const is = n.rows[@intCast(i)];
     const missing = n.entities.missing(is);
-    const says = if (!is.isApplied) "Not used by any plugin in this game." else if (missing) |what| units.say(n.a, "Missing {s}.", .{what}) else is.help.slice();
+    const says = if (is.applied == .unneeded) "Not needed in this game." else if (is.applied != .yes) "Not used by any plugin in this game." else if (missing) |what| units.say(n.a, "Missing {s}.", .{what}) else is.help.slice();
     const in = ui.with(.{ .grow = 1, .spacing = 1 }).column();
     in.with(.{ .cut = true }).text(is.label);
-    in.with(.{ .cut = true, .size = .small, .tone = if (is.isApplied and missing != null) .warning else .quiet }).text(.from(says));
+    in.with(.{ .cut = true, .size = .small, .tone = if (is.applied == .yes and missing != null) .warning else .quiet }).text(.from(says));
 }
 
 fn typed(n: *NewComponent, text: skry.String) void {
@@ -123,7 +123,7 @@ fn found(n: *const NewComponent, a: std.mem.Allocator) ![]const *const W.Compone
     for (n.entities.kinds) |*k| {
         if (n.entities.has(k.name.slice())) continue;
         const fits = lib_view.ranking.of(k.label.slice(), text) orelse lib_view.ranking.of(k.name.slice(), text) orelse continue;
-        try rows.append(a, .{ .rank = fits * 2 + @intFromBool(!k.isApplied or n.entities.missing(k) != null), .is = k });
+        try rows.append(a, .{ .rank = fits * 2 + @intFromBool(k.applied != .yes or n.entities.missing(k) != null), .is = k });
     }
     std.mem.sort(Row, rows.items, {}, Row.before);
     const out = try a.alloc(*const W.ComponentInfo, rows.items.len);

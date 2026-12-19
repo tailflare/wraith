@@ -89,6 +89,7 @@ fn describe(x: *Numbers, ui: Ui.View) !void {
     const who = ui.with(.{ .key = .from("who"), .tone = if (is_any) .plain else .quiet }).subject(.from(p.who));
     if (!p.is_cameras) who.with(.{ .key = .from("freeze"), .enabled = now.can_freeze, .on = now.frozen, .icon = .from("snowflake"), .tip = .from(if (now.frozen) "Unfreeze" else "Freeze in place") }).button(.empty, .init(p.commands, Commands.freeze));
     if (!p.is_cameras) who.with(.{ .key = .from("all back"), .enabled = now.posed, .icon = .from("rotate-ccw"), .tip = .from("Reset every bone") }).button(.empty, .init(p.commands, Commands.resetPose));
+    if (!p.is_cameras) who.with(.{ .key = .from("rest"), .enabled = now.can_rest, .icon = .from("person-standing"), .tip = .from("Rest pose") }).button(.empty, .init(p.commands, Commands.restPose));
     const what = ui.with(.{ .key = .from("what"), .size = .small, .tone = if (is_any) .plain else .quiet }).subject(.from(p.what));
     if (!p.is_cameras) what.with(.{ .key = .from("parent"), .enabled = now.above, .icon = .from("corner-left-up"), .tip = .from("Select parent") }).button(.empty, .init(p.commands, Commands.pickParents));
     if (!p.is_cameras) what.with(.{ .key = .from("focus"), .enabled = is_any, .icon = .from("locate"), .tip = .from("Orbit (F)") }).button(.empty, .init(p.commands, Commands.focus));
@@ -96,7 +97,7 @@ fn describe(x: *Numbers, ui: Ui.View) !void {
 
     // They have lines of their own
     if (p.is_cameras) return;
-    const can_pose = scene.components(W.SkeletonOverride).isApplied();
+    const can_pose = scene.components(W.SkeletonOverride).applied() == .yes;
     var enabled = x.things.items.len > 0;
     var bones: usize = 0;
     for (x.things.items) |*one| {

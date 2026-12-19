@@ -237,7 +237,7 @@ fn holdPole(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId, 
 
 /// How its parent is turned, or null if it can't be moved.
 fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held) !?Quat {
-    if (!scene.components(W.SkeletonOverride).isApplied()) return null;
+    if (scene.components(W.SkeletonOverride).applied() != .yes) return null;
     const bones = pose.bonesOf(scene, view, x.entity);
     const worlds = pose.worldsOf(scene, view, x.entity);
     if (worlds.len != bones.len) return null;

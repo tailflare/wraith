@@ -16,7 +16,9 @@ thing: Things.Thing,
 scene: *Scene,
 kind: *Scene.Kind,
 by_one: bool,
-heard: Things.Callback(Heard),
+
+/// Null for one that says the game doesn't need it, which only takes the place of those before.
+heard: ?Things.Callback(Heard),
 
 // Under the scene's lock
 
@@ -65,15 +67,30 @@ pub fn create(handle: *const PluginScene.Handle, function: PluginScene.Apply) er
     errdefer s.a.destroy(h);
     // Its holder's reference, and that of the kind's list
     h.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = s, .kind = handle.kind, .by_one = handle.component.by_one, .heard = .init(things, .{ .function = function, .handle = handle }) };
-    errdefer h.heard.forget();
+    errdefer h.heard.?.forget();
+    try h.join();
+    return .from(h);
+}
+
+/// Says the game doesn't need it, as the newest.
+pub fn unneeded(handle: *const PluginScene.Handle) error{ OutOfMemory, Closing }!Skry.Owned {
+    const s = handle.of.scene;
+    const h = try s.a.create(Applier);
+    errdefer s.a.destroy(h);
+    h.* = .{ .thing = .{ .things = handle.of.things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = s, .kind = handle.kind, .by_one = handle.component.by_one, .heard = null };
+    try h.join();
+    return .from(h);
+}
+
+fn join(h: *Applier) error{ OutOfMemory, Closing }!void {
+    const s = h.scene;
     s.lock.lock();
     defer s.lock.unlock();
     try h.kind.appliers.ensureUnusedCapacity(s.a, 1);
-    try things.add(&h.thing);
+    try h.thing.things.add(&h.thing);
     h.kind.appliers.appendAssumeCapacity(h);
     s.moved();
     h.kind.tell();
-    return .from(h);
 }
 
 pub fn drop(h: *Applier) void {
@@ -90,6 +107,7 @@ const News = struct { entity: W.EntityId, now: ?*Stored };
 
 /// The next change to report. Call with the lock held.
 fn news(h: *const Applier) ?News {
+    if (h.heard == null) return null;
     const is_its = !h.leaving and (!h.by_one or h.kind.applier() == h);
     for (h.known.keys()) |entity| if (!is_its or !h.kind.values.contains(entity)) return .{ .entity = entity, .now = null };
     if (!is_its) return null;
@@ -111,7 +129,7 @@ pub fn tell(h: *Applier) void {
 fn run(h: *Applier) void {
     defer h.thing.unref();
     while (h.next()) |x| {
-        h.heard.call(.{ h, x.entity, x.now });
+        h.heard.?.call(.{ h, x.entity, x.now });
         if (x.now == null) h.forget(x.entity);
     }
     h.scene.bell.ring();
@@ -163,7 +181,7 @@ fn isDone(h: *Applier) bool {
 
 /// Nothing of the plugin's is touched after.
 fn finish(h: *Applier) void {
-    h.heard.end();
+    if (h.heard) |*x| x.end();
     h.thing.unref();
 }
 
