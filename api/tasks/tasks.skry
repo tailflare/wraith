@@ -1,7 +1,7 @@
 namespace Wraith;
 
 error PhaseError {
-    /// In a callback, a hook or C# code, which can't move threads. Spawn a task, or use the async version.
+    /// In a callback, a hook, C# code or off fibers, which can't move threads. Use `within`, spawn a task, or use the async version.
     CantMove,
 
     /// The phase never runs, or the game hasn't drawn a frame or has no window yet.
@@ -44,6 +44,7 @@ trait Tasks {
     [Parks] fn timeout(work: fn() void, ms: u32) TimeoutError!void;
 
     /// Moves this task to the next `T`, before its callbacks, like `DrawUi` to draw or `Update` for the engine. Waiting there lets the game continue.
+    /// `CantMove` if the plugin's off fibers: use `within`.
     [Parks] fn enter<T: struct>(when: When) PhaseError!void;
 
     /// Moves this task to the game window's thread. Waiting there lets the game continue.
@@ -71,6 +72,11 @@ trait Tasks {
 
     /// Whether this task's waits ignore being cancelled. Returns the previous setting.
     fn protect(on: bool) bool;
+
+    /// Runs `work` at the next `T`, at `when`, on its thread, and waits for it. Works in a task, a callback or off fibers.
+    ///
+    ///     tasks.within(Update, .after, read)
+    [Parks] fn within<T: struct>(when: When, work: fn() void) PhaseError!void;
 }
 
 /// Tasks to wait for together. Dropping it cancels them and waits.

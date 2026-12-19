@@ -549,12 +549,15 @@ fn finishes(p: *Phases, l: *Loop, next_starts: bool) bool {
 
 /// Parks this task until `m`, in `e`, next runs.
 pub fn enter(p: *Phases, fibers: *Fibers, e: *Phase, m: *Moment) W.PhaseError.Error!void {
-    {
-        p.lock.lock();
-        defer p.lock.unlock();
-        if (!e.lives or e.loop.thread.load(.acquire) == 0) return error.NoFrames;
-    }
+    if (!p.runs(e)) return error.NoFrames;
     return hop(p.a, fibers, &m.tasks);
+}
+
+/// Whether something runs `e`, and its loop has started.
+pub fn runs(p: *Phases, e: *Phase) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return e.lives and e.loop.thread.load(.acquire) != 0;
 }
 
 /// Carries this task on in `place`, or on a worker for null.

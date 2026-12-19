@@ -321,14 +321,14 @@ pub fn sleepAsync(t: *Tasks, ns: i64) Skry.Promise(bool) {
 }
 
 pub fn timeout(t: *Tasks, work: Work, ms: u32) W.TimeoutError {
-    return .from(t.within(work, ms));
+    return .from(t.limited(work, ms));
 }
 
 pub fn timeoutAsync(t: *Tasks, work: Work, ms: u32) Skry.Promise(W.TimeoutError) {
     return parks.later(t, timeout, .{ t, work, ms });
 }
 
-fn within(t: *Tasks, work: Work, ms: u32) W.TimeoutError.Error!void {
+fn limited(t: *Tasks, work: Work, ms: u32) W.TimeoutError.Error!void {
     const g = Group.create(t) orelse {
         work.drop();
         return error.Cancelled;
@@ -368,6 +368,12 @@ const Limit = struct {
 };
 
 pub fn enter(t: *Tasks, T: Skry.TypeId, when: W.When) W.PhaseError {
+    if (!t.on_fibers) return t.offFibers();
+    return t.enterHere(T, when);
+}
+
+/// `enter`, in a task of Wraith's even off fibers.
+fn enterHere(t: *Tasks, T: Skry.TypeId, when: W.When) W.PhaseError {
     const things = t.things orelse return .NoFrames;
     const x = @as(*PluginPhases, @ptrCast(things)).phase(T) orelse return .NoFrames;
     const m = x.moment(when) orelse return .NoFrames;
@@ -375,10 +381,15 @@ pub fn enter(t: *Tasks, T: Skry.TypeId, when: W.When) W.PhaseError {
 }
 
 pub fn enterAsync(t: *Tasks, T: Skry.TypeId, when: W.When) Skry.Promise(W.PhaseError) {
-    return parks.later(t, enter, .{ t, T, when });
+    return parks.later(t, enterHere, .{ t, T, when });
 }
 
 pub fn toWindow(t: *Tasks) W.PhaseError {
+    if (!t.on_fibers) return t.offFibers();
+    return t.toWindowHere();
+}
+
+fn toWindowHere(t: *Tasks) W.PhaseError {
     const things = t.things orelse return .NoFrames;
     const to = &things.display.input.window_thread;
     if (!to.there()) return .NoFrames;
@@ -386,16 +397,127 @@ pub fn toWindow(t: *Tasks) W.PhaseError {
 }
 
 pub fn toWindowAsync(t: *Tasks) Skry.Promise(W.PhaseError) {
-    return parks.later(t, toWindow, .{t});
+    return parks.later(t, toWindowHere, .{t});
 }
 
 pub fn toWorker(t: *Tasks) W.PhaseError {
+    if (!t.on_fibers) return t.offFibers();
+    return t.toWorkerHere();
+}
+
+fn toWorkerHere(t: *Tasks) W.PhaseError {
     return .from(Phases.hop(t.a, t.fibers, null));
 }
 
 pub fn toWorkerAsync(t: *Tasks) Skry.Promise(W.PhaseError) {
-    return parks.later(t, toWorker, .{t});
+    return parks.later(t, toWorkerHere, .{t});
 }
+
+fn offFibers(t: *Tasks) W.PhaseError {
+    skry_rt.explain.explain(t.a, "CantMove", "this plugin's code is off fibers, so its tasks can't move. Use within instead");
+    return .CantMove;
+}
+
+pub fn within(t: *Tasks, T: Skry.TypeId, when: W.When, work: Work) W.PhaseError {
+    return .from(t.runWithin(T, when, work));
+}
+
+pub fn withinAsync(t: *Tasks, T: Skry.TypeId, when: W.When, work: Work) Skry.Promise(W.PhaseError) {
+    return parks.later(t, within, .{ t, T, when, work });
+}
+
+fn runWithin(t: *Tasks, T: Skry.TypeId, when: W.When, work: Work) W.PhaseError.Error!void {
+    const things = t.things orelse {
+        work.drop();
+        return error.NoFrames;
+    };
+    const p = &things.display.graphics.phases;
+    const e = @as(*PluginPhases, @ptrCast(things)).phase(T) orelse {
+        work.drop();
+        return error.NoFrames;
+    };
+    const m = e.moment(when) orelse {
+        work.drop();
+        return error.NoFrames;
+    };
+    if (!p.runs(e)) {
+        work.drop();
+        return error.NoFrames;
+    }
+    // A task on fibers goes there and back, which blocks no thread
+    if (t.on_fibers) if (t.fibers.placeOf()) |back| {
+        defer work.drop();
+        try p.enter(t.fibers, e, m);
+        work.call(.{});
+        return Phases.hop(t.a, t.fibers, back) catch {};
+    } else |_| {};
+    if (e.loop.isHere()) {
+        work.drop();
+        skry_rt.explain.explain(t.a, "CantMove", "this is that phase's own thread, which would wait for itself");
+        return error.CantMove;
+    }
+    return Within.post(t, things, e, when, work);
+}
+
+/// Work posted to a phase by `within`, while its caller waits.
+const Within = struct {
+    tasks: *Tasks,
+    work: Work,
+
+    /// The caller's and the posted call's.
+    refs: atomic.Value(u32) = .init(2),
+
+    /// As `State`, a futex.
+    state: atomic.Value(u32) = .init(@backingInt(State.posted)),
+
+    const State = enum(u32) { posted, running, ran, dropped, abandoned };
+
+    fn post(t: *Tasks, things: *Things, e: *Phases.Phase, when: W.When, work: Work) W.PhaseError.Error!void {
+        const w = t.a.create(Within) catch {
+            work.drop();
+            return error.Cancelled;
+        };
+        w.* = .{ .tasks = t, .work = work };
+        _ = Phases.Call.create(things, e, when, .owned(w, runWork, dropped), true) catch {
+            work.drop();
+            t.a.destroy(w);
+            return error.Cancelled;
+        };
+        defer w.unref();
+        while (true) switch (@as(State, @fromBackingInt(@intCast(w.state.load(.acquire))))) {
+            .ran => return,
+            .dropped, .abandoned => return error.Cancelled,
+            .running => t.fibers.futexWait(&w.state.raw, @backingInt(State.running), false, null) catch unreachable,
+            .posted => t.fibers.futexWait(&w.state.raw, @backingInt(State.posted), true, null) catch {
+                // Running work has to finish first, as it may use the caller's stack
+                if (w.state.cmpxchgStrong(@backingInt(State.posted), @backingInt(State.abandoned), .acq_rel, .acquire) == null) return error.Cancelled;
+            },
+        };
+    }
+
+    fn runWork(w: *Within) void {
+        if (w.state.cmpxchgStrong(@backingInt(State.posted), @backingInt(State.running), .acq_rel, .acquire) != null) return;
+        w.work.call(.{});
+        w.set(.ran);
+    }
+
+    fn dropped(w: *Within) void {
+        _ = w.state.cmpxchgStrong(@backingInt(State.posted), @backingInt(State.dropped), .acq_rel, .acquire);
+        w.tasks.fibers.futexWake(&w.state.raw, std.math.maxInt(u32));
+        w.unref();
+    }
+
+    fn set(w: *Within, to: State) void {
+        w.state.store(@backingInt(to), .release);
+        w.tasks.fibers.futexWake(&w.state.raw, std.math.maxInt(u32));
+    }
+
+    fn unref(w: *Within) void {
+        if (w.refs.fetchSub(1, .acq_rel) != 1) return;
+        w.work.drop();
+        w.tasks.a.destroy(w);
+    }
+};
 
 pub fn isOnWindow(t: *Tasks) bool {
     const things = t.things orelse return false;

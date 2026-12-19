@@ -441,6 +441,53 @@ const Entering = struct {
     }
 };
 
+/// A task that runs work within a phase.
+const Within = struct {
+    tasks: W.Tasks,
+    thread: u32 = 0,
+    result: anyerror!void = {},
+    done: os.atomic.Value(bool) = .init(false),
+
+    fn run(w: *Within) void {
+        w.result = w.tasks.within(W.DrawUi, .before, .init(w, inside)).check();
+        w.done.store(true, .release);
+    }
+
+    fn inside(w: *Within) void {
+        w.thread = os.thread.currentId();
+    }
+};
+
+test "work runs within a phase and is waited for, and is let go as its plugin unloads, on fibers or threads" {
+    for ([_]bool{ true, false }) |on_fibers| {
+        var h: Harness = undefined;
+        try h.init(on_fibers);
+        defer h.deinit();
+        const tasks: W.Tasks = .from(&h.plugins[0].tasks);
+        defer Tasks.letGo();
+        h.present();
+        var x: Within = .{ .tasks = tasks };
+        try testing.expect(tasks.spawn(.init(&x, Within.run)));
+        while (!x.done.load(.acquire)) {
+            h.present();
+            os.thread.sleepMs(1);
+        }
+        try x.result;
+        try testing.expectEqual(os.thread.currentId(), x.thread);
+        // This is the phase's own thread
+        try testing.expectError(error.CantMove, tasks.within(W.DrawUi, .before, .init(&x, Within.inside)).check());
+        if (!on_fibers) try testing.expectError(error.CantMove, tasks.enter(W.DrawUi, .before).check());
+
+        x = .{ .tasks = tasks };
+        try testing.expect(tasks.spawn(.init(&x, Within.run)));
+        os.thread.sleepMs(10);
+        h.plugins[0].unload();
+        while (!x.done.load(.acquire)) os.thread.sleepMs(1);
+        try testing.expectError(error.Cancelled, x.result);
+        try testing.expectEqual(0, x.thread);
+    }
+}
+
 /// A callback that waits until its plugin unloads.
 const Waiting = struct {
     tasks: W.Tasks,
