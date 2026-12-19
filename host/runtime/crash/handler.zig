@@ -12,6 +12,8 @@ const seen = @import("seen.zig");
 const reporter = @import("reporter.zig");
 
 const Debug = os.sys.Win32.System.Diagnostics.Debug;
+const Threading = os.sys.Win32.System.Threading;
+const HANDLE = os.sys.Win32.Foundation.HANDLE;
 const log = std.log.scoped(.crash);
 
 const State = enum(u8) { off, idle, busy };
@@ -46,12 +48,58 @@ const keeping = struct {
     }
 };
 
+/// The game ending itself with a code other than 0, like `abort` does with 3, reported as a crash first, as nothing else sees it.
+/// `ExitProcess` calls it first with no process, to end the other threads, so it's reported then, while ours still run.
+const exits = struct {
+    var on: ?*hook.Hook = null;
+    var original: usize = 0;
+
+    /// Once, as the reporting thread is gone after.
+    var reported: os.atomic.Value(bool) = .init(false);
+
+    fn start() !void {
+        const ntdll = os.module.findBase("ntdll.dll") orelse return error.NoNtdll;
+        const at = os.module.findExport(ntdll, "NtTerminateProcess") orelse return error.NoExport;
+        reported.store(false, .release);
+        on = try hook.Hook.createFn(at, @intFromPtr(&detour), .{ .direct = true, .original = &original, .by = .{ .name = "Wraith" } });
+    }
+
+    fn stop() void {
+        if (on) |h| _ = h.destroy();
+        on = null;
+    }
+
+    fn detour(process: HANDLE, code: i32) callconv(.winapi) i32 {
+        if (code != 0 and (os.sys.isNull(process) or Threading.GetProcessId(process) == Threading.GetCurrentProcessId())) ending(@bitCast(code));
+        return @as(*const fn (HANDLE, i32) callconv(.winapi) i32, @ptrFromInt(original))(process, code);
+    }
+
+    /// Reported where it's called from, unless it's Wraith ending the game after a crash.
+    fn ending(code: u32) void {
+        const me = os.thread.currentId();
+        if (reporting.load(.acquire) == me or reporter.isOn(me) or reported.swap(true, .acq_rel) or !take()) return;
+        defer state.store(.idle, .release);
+        reporting.store(me, .release);
+        defer reporting.store(0, .release);
+        var context: Debug.CONTEXT align(16) = std.mem.zeroes(Debug.CONTEXT);
+        Debug.RtlCaptureContext(&context);
+        var record: Debug.EXCEPTION_RECORD = std.mem.zeroes(Debug.EXCEPTION_RECORD);
+        record.ExceptionCode = @fromBackingInt(@bitCast(shared.ended_code));
+        record.ExceptionFlags = 1;
+        record.NumberParameters = 1;
+        record.ExceptionInformation[0] = code;
+        var info: Debug.EXCEPTION_POINTERS = .{ .ExceptionRecord = &record, .ContextRecord = &context };
+        _ = reporter.report(me, &info);
+    }
+};
+
 /// `recent` and `unit`, for `shared_link`, must last until `uninstall`. Nothing is reported until `reportIn`.
 pub fn install(recent: *const shared.Recent, unit: *const core.Unit) void {
     reporter.start(recent, unit) catch |err| log.warn("crashes won't be reported: {t}", .{err});
     next.store(@intFromPtr(Debug.SetUnhandledExceptionFilter(filtered)), .release);
     state.store(.idle, .release);
     keeping.start() catch |err| log.warn("crashes may skip Wraith if the game sets its own handler: {t}", .{err});
+    exits.start() catch |err| log.warn("the game ending itself won't be reported: {t}", .{err});
     seen.start() catch |err| log.warn("can't log faults the game handles itself: {t}", .{err});
 }
 
@@ -79,6 +127,7 @@ pub fn setTheme(theme: wraith.Wraith.Theme) void {
 /// One being reported is finished first.
 pub fn uninstall() void {
     seen.stop();
+    exits.stop();
     // In this order, as removing ours uses functions that are hooked
     keeping.stop();
     _ = Debug.SetUnhandledExceptionFilter(@ptrFromInt(next.load(.acquire)));

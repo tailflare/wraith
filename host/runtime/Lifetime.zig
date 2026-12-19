@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
+const crash = @import("shared_crash");
 const usage = @import("lib_usage");
 const jobs = @import("jobs.zig");
 const wraith = @import("wraith");
@@ -478,5 +479,9 @@ const Handed = struct {
 
     pub fn runtime(h: *Handed) rt.Runtime {
         return h.lifetime.plugin.runtime;
+    }
+
+    pub fn panic(_: *Handed, message: skry.String) void {
+        crash.panic.call(message.slice(), null);
     }
 };

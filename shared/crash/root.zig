@@ -67,6 +67,9 @@ pub const What = struct {
     continuable: bool,
     fault: ?Fault = null,
 
+    /// What the game ended itself with.
+    exit: ?usize = null,
+
     pub const Fault = struct {
         /// Like `reading`.
         access: []const u8,
@@ -87,6 +90,7 @@ pub const What = struct {
             },
             .address = info[1],
         };
+        if (code == ended_code and record.NumberParameters >= 1) what.exit = info[0];
         return what;
     }
 
@@ -94,6 +98,7 @@ pub const What = struct {
     pub fn format(w: What, to: *std.Io.Writer) std.Io.Writer.Error!void {
         try to.writeAll(w.name);
         if (w.fault) |f| try to.print(" {s} 0x{x}", .{ f.access, f.address });
+        if (w.exit) |code| try to.print(" with code {d}", .{code});
         if (std.mem.eql(u8, w.name, unknown)) try to.print(" 0x{X:0>8}", .{w.code});
     }
 
@@ -117,10 +122,14 @@ pub const What = struct {
             0xE06D7363 => "unhandled C++ exception",
             0xE0434352 => "unhandled C# exception",
             panic_code => "panic in Wraith",
+            ended_code => "the game ended itself",
             else => unknown,
         };
     }
 };
+
+/// What the game ending itself with a code other than 0 is reported as, with the code.
+pub const ended_code: u32 = 0xE057_4558;
 
 /// The exception a panic's raised as, with its message's address and length.
 pub const panic_code: u32 = 0xE057_5250;

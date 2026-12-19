@@ -124,4 +124,7 @@ trait Api {
 
     /// Wraith's `SkryRt.Runtime`, for promises, owners, blobs and handles.
     fn runtime() SkryRt.Runtime;
+
+    /// Crashes the game with a report that says `message`, for a plugin's panics. Never returns.
+    fn panic(message: string) void;
 }
