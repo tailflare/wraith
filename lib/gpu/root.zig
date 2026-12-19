@@ -337,6 +337,149 @@ pub const CaptureError = Error || error{
     Unsupported,
 };
 
+/// A texture of someone else's, like a game's, as its engine has it.
+pub const Texture2D = struct {
+    /// An `ID3D11Texture2D`, `ID3D12Resource` or `IDirect3DTexture9`, a GL texture name, or a `VkImage`.
+    handle: u64,
+
+    /// D3D12's resource state or Vulkan's image layout between frames. 0 for shader read.
+    state: u32 = 0,
+
+    /// Vulkan's can't be asked, so its `VkFormat`, size and levels.
+    format: u32 = 0,
+    width: u32 = 0,
+    height: u32 = 0,
+    levels: u32 = 1,
+};
+
+/// A texture read back, every level, in its own format.
+pub const Read = struct {
+    width: u32,
+    height: u32,
+    levels: u32,
+    format: Format,
+
+    /// The biggest level first, each from its top left with no gaps.
+    pixels: []u8,
+};
+
+/// How a format keeps its texels: `side` by `side` of them in `bytes`.
+pub const Block = struct { side: u32, bytes: u32 };
+
+/// Null for one that isn't read back.
+pub fn blockOf(format: Format) ?Block {
+    return switch (format) {
+        .DXGI_FORMAT_R8G8B8A8_UNORM, .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, .DXGI_FORMAT_B8G8R8A8_UNORM, .DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, .DXGI_FORMAT_R10G10B10A2_UNORM => .{ .side = 1, .bytes = 4 },
+        .DXGI_FORMAT_R16G16B16A16_FLOAT => .{ .side = 1, .bytes = 8 },
+        .DXGI_FORMAT_R32G32B32A32_FLOAT => .{ .side = 1, .bytes = 16 },
+        .DXGI_FORMAT_BC1_UNORM, .DXGI_FORMAT_BC1_UNORM_SRGB, .DXGI_FORMAT_BC4_UNORM => .{ .side = 4, .bytes = 8 },
+        .DXGI_FORMAT_BC2_UNORM, .DXGI_FORMAT_BC3_UNORM, .DXGI_FORMAT_BC3_UNORM_SRGB, .DXGI_FORMAT_BC5_UNORM, .DXGI_FORMAT_BC6H_UF16, .DXGI_FORMAT_BC7_UNORM, .DXGI_FORMAT_BC7_UNORM_SRGB => .{ .side = 4, .bytes = 16 },
+        else => null,
+    };
+}
+
+/// A typeless format as its plain one, as engines like Unity make them so a view can be sRGB or not.
+pub fn typed(format: Format) Format {
+    return switch (format) {
+        .DXGI_FORMAT_R32G32B32A32_TYPELESS => .DXGI_FORMAT_R32G32B32A32_FLOAT,
+        .DXGI_FORMAT_R16G16B16A16_TYPELESS => .DXGI_FORMAT_R16G16B16A16_FLOAT,
+        .DXGI_FORMAT_R10G10B10A2_TYPELESS => .DXGI_FORMAT_R10G10B10A2_UNORM,
+        .DXGI_FORMAT_R8G8B8A8_TYPELESS => .DXGI_FORMAT_R8G8B8A8_UNORM,
+        .DXGI_FORMAT_B8G8R8A8_TYPELESS => .DXGI_FORMAT_B8G8R8A8_UNORM,
+        .DXGI_FORMAT_BC1_TYPELESS => .DXGI_FORMAT_BC1_UNORM,
+        .DXGI_FORMAT_BC2_TYPELESS => .DXGI_FORMAT_BC2_UNORM,
+        .DXGI_FORMAT_BC3_TYPELESS => .DXGI_FORMAT_BC3_UNORM,
+        .DXGI_FORMAT_BC4_TYPELESS => .DXGI_FORMAT_BC4_UNORM,
+        .DXGI_FORMAT_BC5_TYPELESS => .DXGI_FORMAT_BC5_UNORM,
+        .DXGI_FORMAT_BC6H_TYPELESS => .DXGI_FORMAT_BC6H_UF16,
+        .DXGI_FORMAT_BC7_TYPELESS => .DXGI_FORMAT_BC7_UNORM,
+        else => format,
+    };
+}
+
+/// A `Read` filled a level at a time.
+pub const Levels = struct {
+    read: Read,
+    block: Block,
+
+    /// Where the next level goes.
+    at: usize = 0,
+
+    pub fn init(a: std.mem.Allocator, format: Format, width: u32, height: u32, levels: u32) CaptureError!Levels {
+        const block = blockOf(format) orelse return error.Unsupported;
+        if (width == 0 or height == 0 or levels == 0 or levels > 32) return error.Unsupported;
+        var all: usize = 0;
+        for (0..levels) |l| all += size(block, width, height, @intCast(l)).bytes();
+        return .{ .read = .{ .width = width, .height = height, .levels = levels, .format = format, .pixels = try a.alloc(u8, all) }, .block = block };
+    }
+
+    /// Level `l`'s rows of blocks, and how long each is.
+    pub const Shape = struct {
+        row: usize,
+        rows: u32,
+
+        fn bytes(s: Shape) usize {
+            return s.row * s.rows;
+        }
+    };
+
+    fn size(block: Block, width: u32, height: u32, l: u5) Shape {
+        const w = @max(width >> l, 1);
+        const h = @max(height >> l, 1);
+        return .{ .row = @as(usize, (w + block.side - 1) / block.side) * block.bytes, .rows = (h + block.side - 1) / block.side };
+    }
+
+    pub fn shape(x: *const Levels, l: u32) Shape {
+        return size(x.block, x.read.width, x.read.height, @intCast(l));
+    }
+
+    /// The next level, its rows of blocks `pitch` bytes apart.
+    pub fn add(x: *Levels, from: [*]const u8, pitch: usize, l: u32) void {
+        const s = x.shape(l);
+        for (0..s.rows) |y| @memcpy(x.read.pixels[x.at + y * s.row ..][0..s.row], from[y * pitch ..][0..s.row]);
+        x.at += s.bytes();
+    }
+
+    /// Where the next level goes, for what writes it packed.
+    pub fn place(x: *Levels, l: u32) []u8 {
+        const room = x.read.pixels[x.at..][0..x.shape(l).bytes()];
+        x.at += room.len;
+        return room;
+    }
+
+    pub fn deinit(x: *Levels, a: std.mem.Allocator) void {
+        a.free(x.read.pixels);
+    }
+};
+
+/// Reads back every level of `texture`, allocated with `a`. `on` and `chain` are as in `Guest`. Runs on the render thread and waits for the GPU.
+pub fn read(a: std.mem.Allocator, on: anytype, texture: Texture2D, chain: Chain) CaptureError!Read {
+    return switch (on) {
+        .d3d8, .d3d10 => error.Unsupported,
+        .d3d9 => |handles| d3d9.readTexture(a, handles, texture),
+        .d3d11 => |handles| d3d11.readTexture(a, handles, texture),
+        .d3d12 => |handles| d3d12.readTexture(a, handles, texture),
+        .opengl => opengl.readTexture(a, texture),
+        .vulkan => |handles| vulkan.readTexture(a, handles, texture, chain),
+    };
+}
+
+test "levels are packed as their blocks are" {
+    const a = std.testing.allocator;
+    var x: Levels = try .init(a, .DXGI_FORMAT_BC1_UNORM, 10, 4, 3);
+    defer x.deinit(a);
+    // 3 by 1 blocks, then 2 by 1, then 1 by 1, of 8 bytes
+    try std.testing.expectEqual(48, x.read.pixels.len);
+    const rows: [2][32]u8 = .{ @splat(1), @splat(2) };
+    x.add(@ptrCast(&rows), 32, 0);
+    try std.testing.expectEqualSlices(u8, &@as([24]u8, @splat(1)), x.read.pixels[0..24]);
+    x.add(@ptrCast(&rows), 32, 1);
+    x.add(@ptrCast(&rows), 32, 2);
+    try std.testing.expectEqual(48, x.at);
+    try std.testing.expectEqual(Format.DXGI_FORMAT_BC1_UNORM, typed(.DXGI_FORMAT_BC1_TYPELESS));
+    try std.testing.expectError(error.Unsupported, Levels.init(a, .DXGI_FORMAT_R8_UNORM, 4, 4, 1));
+}
+
 /// Reads back the frame about to be shown, `size` pixels, allocated with `a`. `on` and `chain` are as in `Guest`. Runs on the render thread and waits for the GPU.
 pub fn capture(a: std.mem.Allocator, on: anytype, size: [2]u32, chain: Chain) CaptureError!Captured {
     return switch (on) {

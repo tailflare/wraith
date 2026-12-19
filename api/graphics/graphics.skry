@@ -177,6 +177,20 @@ trait Renderer: Skry.Owned {
     fn detach() void;
 }
 
+/// One of the game's 2D textures, for `Graphics.read`.
+struct GameTexture {
+    /// An `ID3D11Resource`, `ID3D12Resource` or `IDirect3DTexture9`, a GL texture name, or a `VkImage`.
+    handle: u64,
+
+    /// D3D12's resource state or Vulkan's image layout between frames. 0 for shader read.
+    state: u32 = 0,
+
+    /// Vulkan's can't be asked, so its `VkFormat`, size and levels.
+    format: u32 = 0,
+    size: Math.Size = { width: 0, height: 0 },
+    levels: u32 = 1,
+}
+
 /// The game's graphics device, for drawing on its frames and making textures on it.
 trait Graphics {
     /// Adds a renderer. Dropping the result detaches it at the next frame. Null when the plugin is unloading.
@@ -205,4 +219,7 @@ trait Graphics {
 
     /// A live view of the game for a tool's window. `key` saves what the player shows over it. Any thread.
     fn live(key: string) ?LivePicture;
+
+    /// Reads a texture back on the next frame, every level in its own format, BCn included. Any thread.
+    async fn read(texture: GameTexture) CaptureError!Image;
 }

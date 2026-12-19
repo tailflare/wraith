@@ -423,6 +423,56 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
     return .copy(a, @ptrCast(out), pitch, width, what.Height, what.Format, false);
 }
 
+/// See `root.read`. Every level of its first slice, by our own list on the game's queue, in the state it says it's in between frames.
+pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D) root.CaptureError!root.Read {
+    const device: *D.ID3D12Device = @ptrFromInt(handles.device);
+    const theirs: *D.ID3D12CommandQueue = @ptrFromInt(handles.queue);
+    if (texture.handle == 0) return error.Failed;
+    const source = com.query(D.ID3D12Resource, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Unsupported)) orelse return error.Unsupported;
+    defer com.release(source);
+    var what = source.GetDesc();
+    if (what.Dimension != .D3D12_RESOURCE_DIMENSION_TEXTURE2D or what.SampleDesc.Count > 1) return error.Unsupported;
+    const count: u32 = what.MipLevels;
+    var levels: root.Levels = try .init(a, root.typed(what.Format), @intCast(what.Width), what.Height, count);
+    errdefer levels.deinit(a);
+    const footprints = try a.alloc(D.D3D12_PLACED_SUBRESOURCE_FOOTPRINT, count);
+    defer a.free(footprints);
+    var total: u64 = 0;
+    device.GetCopyableFootprints(&what, 0, count, 0, &footprints[0], null, null, &total);
+
+    var heap: D.D3D12_HEAP_PROPERTIES = .{ .Type = .D3D12_HEAP_TYPE_READBACK };
+    var desc: D.D3D12_RESOURCE_DESC = .{ .Dimension = .D3D12_RESOURCE_DIMENSION_BUFFER, .Width = total, .Height = 1, .DepthOrArraySize = 1, .MipLevels = 1, .SampleDesc = .{ .Count = 1 }, .Layout = .D3D12_TEXTURE_LAYOUT_ROW_MAJOR };
+    var out: *anyopaque = undefined;
+    try check(device.CreateCommittedResource(&heap, .{}, &desc, .{ .D3D12_RESOURCE_STATE_COPY_DEST = true }, null, @constCast(&D.ID3D12Resource.IID), &out));
+    const buffer: *D.ID3D12Resource = @ptrCast(@alignCast(out));
+    defer com.release(buffer);
+
+    const allocator = try made(D.ID3D12CommandAllocator, D.ID3D12Device.CreateCommandAllocator, .{ device, .D3D12_COMMAND_LIST_TYPE_DIRECT });
+    defer com.release(allocator);
+    const list = try made(D.ID3D12GraphicsCommandList, D.ID3D12Device.CreateCommandList, .{ device, 0, .D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, null });
+    defer com.release(list);
+    // Shader resource, as Unity leaves textures, unless it's said
+    const between: D.D3D12_RESOURCE_STATES = @bitCast(if (texture.state == 0) @as(u32, 0xC0) else texture.state);
+    Guest.transition(list, source, between, .{ .D3D12_RESOURCE_STATE_COPY_SOURCE = true });
+    for (footprints, 0..) |f, l| {
+        var from: D.D3D12_TEXTURE_COPY_LOCATION = .{ .pResource = source, .Type = .D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .Anonymous = .{ .SubresourceIndex = @intCast(l) } };
+        var to: D.D3D12_TEXTURE_COPY_LOCATION = .{ .pResource = buffer, .Type = .D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .Anonymous = .{ .PlacedFootprint = f } };
+        list.CopyTextureRegion(&to, 0, 0, 0, &from, null);
+    }
+    Guest.transition(list, source, .{ .D3D12_RESOURCE_STATE_COPY_SOURCE = true }, between);
+    try check(list.Close());
+    var queue: Queue = try .init(device, theirs);
+    com.addRef(theirs);
+    defer queue.deinit();
+    queue.wait(try queue.submit(list));
+
+    try check(buffer.Map(0, null, &out));
+    defer buffer.Unmap(0, null);
+    const bytes: [*]const u8 = @ptrCast(out);
+    for (footprints, 0..) |f, l| levels.add(bytes + @as(usize, @intCast(f.Offset)), f.Footprint.RowPitch, @intCast(l));
+    return levels.read;
+}
+
 /// The game's frames in textures our device can open, copied by our own list on the game's queue.
 pub const Shared = struct {
     device: *D.ID3D12Device,

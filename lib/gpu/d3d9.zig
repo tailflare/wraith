@@ -554,6 +554,77 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
     return read(a, @ptrCast(locked.pBits.?), @intCast(locked.Pitch), desc.Width, desc.Height, desc.Format);
 }
 
+/// See `root.read`. Managed and system memory ones lock as they are, and default pool ones go to system memory first,
+/// through a render target if they aren't one. Compressed ones in the default pool can't be.
+pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D) root.CaptureError!root.Read {
+    const device: *D.IDirect3DDevice9 = @ptrFromInt(handles.device);
+    if (texture.handle == 0) return error.Failed;
+    const source = com.query(D.IDirect3DTexture9, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Unsupported)) orelse return error.Unsupported;
+    defer com.release(source);
+    const count = source.GetLevelCount();
+    var levels: ?root.Levels = null;
+    errdefer if (levels) |*x| x.deinit(a);
+    for (0..count) |l| {
+        var level: *D.IDirect3DSurface9 = undefined;
+        try check(source.GetSurfaceLevel(@intCast(l), &level));
+        defer com.release(level);
+        var desc: D.D3DSURFACE_DESC = .{};
+        try check(level.GetDesc(&desc));
+        const format, const unused_alpha = formatOf(desc.Format) orelse return error.Unsupported;
+        if (levels == null) levels = try .init(a, format, desc.Width, desc.Height, count);
+        var system: ?*D.IDirect3DSurface9 = null;
+        defer if (system) |s| com.release(s);
+        if (desc.Pool == .D3DPOOL_DEFAULT) {
+            var made: *D.IDirect3DSurface9 = undefined;
+            try check(device.CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, .D3DPOOL_SYSTEMMEM, &made, null));
+            system = made;
+            var target: ?*D.IDirect3DSurface9 = null;
+            defer if (target) |t| com.release(t);
+            if (desc.Usage & @as(u32, @bitCast(D.D3DUSAGE_RENDERTARGET)) == 0) {
+                var one: *D.IDirect3DSurface9 = undefined;
+                try check(device.CreateRenderTarget(desc.Width, desc.Height, desc.Format, .D3DMULTISAMPLE_NONE, 0, sys.of(false), &one, null));
+                target = one;
+                try check(device.StretchRect(level, null, one, null, .D3DTEXF_NONE));
+            }
+            try check(device.GetRenderTargetData(target orelse level, made));
+        }
+        const surface = system orelse level;
+        var locked: D.D3DLOCKED_RECT = .{};
+        try check(surface.LockRect(&locked, null, D.D3DLOCK_READONLY));
+        defer _ = surface.UnlockRect();
+        const x = &levels.?;
+        const at = x.at;
+        x.add(@ptrCast(locked.pBits.?), @intCast(locked.Pitch), @intCast(l));
+        if (unused_alpha) for (std.mem.bytesAsSlice([4]u8, x.read.pixels[at..x.at])) |*p| {
+            p[3] = 0xFF;
+        };
+    }
+    return (levels orelse return error.Unsupported).read;
+}
+
+/// What a texture's format is as DXGI has it, and whether its alpha is left over, as `X8R8G8B8`'s is.
+fn formatOf(format: D.D3DFORMAT) ?struct { root.Format, bool } {
+    const fourcc = struct {
+        fn of(comptime s: *const [4]u8) i32 {
+            return @bitCast(std.mem.readInt(u32, s, .little));
+        }
+    }.of;
+    return switch (@backingInt(format)) {
+        21 => .{ .DXGI_FORMAT_B8G8R8A8_UNORM, false },
+        22 => .{ .DXGI_FORMAT_B8G8R8A8_UNORM, true },
+        31 => .{ .DXGI_FORMAT_R10G10B10A2_UNORM, false },
+        32 => .{ .DXGI_FORMAT_R8G8B8A8_UNORM, false },
+        113 => .{ .DXGI_FORMAT_R16G16B16A16_FLOAT, false },
+        116 => .{ .DXGI_FORMAT_R32G32B32A32_FLOAT, false },
+        fourcc("DXT1") => .{ .DXGI_FORMAT_BC1_UNORM, false },
+        fourcc("DXT2"), fourcc("DXT3") => .{ .DXGI_FORMAT_BC2_UNORM, false },
+        fourcc("DXT4"), fourcc("DXT5") => .{ .DXGI_FORMAT_BC3_UNORM, false },
+        fourcc("ATI1"), fourcc("BC4U") => .{ .DXGI_FORMAT_BC4_UNORM, false },
+        fourcc("ATI2"), fourcc("BC5U") => .{ .DXGI_FORMAT_BC5_UNORM, false },
+        else => null,
+    };
+}
+
 /// Rows `pitch` bytes apart of what D3D8 and 9 have frames in.
 pub fn read(a: std.mem.Allocator, from: [*]const u8, pitch: usize, width: u32, height: u32, format: D.D3DFORMAT) root.CaptureError!root.Captured {
     switch (format) {

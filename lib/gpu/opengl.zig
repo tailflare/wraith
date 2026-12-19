@@ -206,6 +206,131 @@ pub fn capture(a: std.mem.Allocator, handles: anytype, size: [2]u32) root.Captur
     return .copy(a, up.ptr, pitch, size[0], size[1], .DXGI_FORMAT_R8G8B8A8_UNORM, true);
 }
 
+/// See `root.read`. In the game's context, which is current as it presents, as a texture name means nothing in ours. Puts back
+/// what it changes. Compressed ones as they are, float ones as halves and the rest as 8 bits.
+pub fn readTexture(a: std.mem.Allocator, texture: root.Texture2D) root.CaptureError!root.Read {
+    if (sys.opt(gl("wglGetCurrentContext").?()) == null) return error.Failed;
+    const name: u32 = @intCast(texture.handle);
+    // Only ours count after this
+    for (0..16) |_| if (gl("glGetError").?() == 0) break;
+    if (name == 0 or gl("glIsTexture").?(name) == 0) return error.Unsupported;
+    const saved: Saved = .take();
+    defer saved.restore();
+    gl("glBindTexture").?(Gl.GL_TEXTURE_2D, name);
+    // Made for another target
+    if (gl("glGetError").?() != 0) return error.Unsupported;
+    const width = Saved.parameter(0, Gl.GL_TEXTURE_WIDTH);
+    const height = Saved.parameter(0, Gl.GL_TEXTURE_HEIGHT);
+    const internal = Saved.parameter(0, GL_TEXTURE_INTERNAL_FORMAT);
+    if (gl("glGetError").?() != 0 or width == 0 or height == 0) return error.Unsupported;
+    // OpenGL 1.3's, so Windows' own 1.1 says it's a bad enum
+    const compressed = Saved.parameter(0, GL_TEXTURE_COMPRESSED) != 0 and gl("glGetError").?() == 0;
+    for (0..16) |_| if (gl("glGetError").?() == 0) break;
+    const as: ReadAs = if (compressed) .{ .format = compressedOf(internal) orelse return error.Unsupported } else .of(internal);
+    const get_compressed = extension(GetCompressedTexImage, "glGetCompressedTexImage");
+    if (compressed and get_compressed == null) return error.Unsupported;
+    // Each half the last, for as long as it has them
+    var count: u32 = 1;
+    while (count < 32 and Saved.parameter(count, Gl.GL_TEXTURE_WIDTH) == @max(width >> @intCast(count), 1)) count += 1;
+    _ = gl("glGetError").?();
+    var levels: root.Levels = try .init(a, as.format, width, height, count);
+    errdefer levels.deinit(a);
+    for (0..count) |l| {
+        const room = levels.place(@intCast(l));
+        if (compressed) get_compressed.?(Gl.GL_TEXTURE_2D, @intCast(l), room.ptr) else gl("glGetTexImage").?(Gl.GL_TEXTURE_2D, @intCast(l), Gl.GL_RGBA, as.pixel, room.ptr);
+    }
+    if (gl("glGetError").?() != 0) return error.Failed;
+    return levels.read;
+}
+
+const GetCompressedTexImage = *const fn (target: u32, level: i32, pixels: *anyopaque) callconv(.winapi) void;
+const BindBuffer = *const fn (target: u32, buffer: u32) callconv(.winapi) void;
+const GL_TEXTURE_INTERNAL_FORMAT = 0x1003;
+const GL_TEXTURE_COMPRESSED = 0x86A1;
+const GL_HALF_FLOAT = 0x140B;
+const GL_PIXEL_PACK_BUFFER = 0x88EB;
+const GL_PIXEL_PACK_BUFFER_BINDING = 0x88ED;
+const GL_PACK_ROW_LENGTH = 0x0D02;
+const GL_PACK_SKIP_ROWS = 0x0D03;
+const GL_PACK_SKIP_PIXELS = 0x0D04;
+const GL_PACK_ALIGNMENT = 0x0D05;
+const GL_TEXTURE_BINDING_2D = 0x8069;
+
+/// The game's state a read touches, set for reading packed rows into memory.
+const Saved = struct {
+    texture: i32,
+    pack: [4]i32,
+
+    /// 0 if there's no pixel buffer, before OpenGL 2.1.
+    pack_buffer: i32 = 0,
+
+    const packing = [_]u32{ GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS, GL_PACK_ALIGNMENT };
+
+    fn integer(name: u32) i32 {
+        var out: i32 = 0;
+        gl("glGetIntegerv").?(name, &out);
+        return out;
+    }
+
+    /// Of the bound texture's level `l`, 0 if it has none.
+    fn parameter(l: u32, name: u32) u32 {
+        var out: i32 = 0;
+        gl("glGetTexLevelParameteriv").?(Gl.GL_TEXTURE_2D, @intCast(l), name, &out);
+        return @bitCast(out);
+    }
+
+    fn take() Saved {
+        var s: Saved = .{ .texture = integer(GL_TEXTURE_BINDING_2D), .pack = undefined };
+        for (packing, &s.pack) |name, *value| value.* = integer(name);
+        for (packing) |name| gl("glPixelStorei").?(name, if (name == GL_PACK_ALIGNMENT) 1 else 0);
+        if (extension(BindBuffer, "glBindBuffer")) |bind| {
+            s.pack_buffer = integer(GL_PIXEL_PACK_BUFFER_BINDING);
+            bind(GL_PIXEL_PACK_BUFFER, 0);
+        }
+        return s;
+    }
+
+    fn restore(s: Saved) void {
+        gl("glBindTexture").?(Gl.GL_TEXTURE_2D, @bitCast(s.texture));
+        for (packing, s.pack) |name, value| gl("glPixelStorei").?(name, value);
+        if (extension(BindBuffer, "glBindBuffer")) |bind| bind(GL_PIXEL_PACK_BUFFER, @bitCast(s.pack_buffer));
+    }
+};
+
+/// What an uncompressed texture's read as.
+const ReadAs = struct {
+    format: root.Format,
+
+    /// What each channel's read as.
+    pixel: u32 = Gl.GL_UNSIGNED_BYTE,
+
+    fn of(internal: u32) ReadAs {
+        return switch (internal) {
+            // RGBA, RGB, R and RG of 16 and 32 bit floats, R11G11B10 and RGB9E5
+            0x881A, 0x881B, 0x8814, 0x8815, 0x822D, 0x822E, 0x822F, 0x8230, 0x8C3A, 0x8C3D => .{ .format = .DXGI_FORMAT_R16G16B16A16_FLOAT, .pixel = GL_HALF_FLOAT },
+            0x8C41, 0x8C43 => .{ .format = .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB },
+            else => .{ .format = .DXGI_FORMAT_R8G8B8A8_UNORM },
+        };
+    }
+};
+
+/// A compressed internal format as DXGI has it, of those read back.
+fn compressedOf(internal: u32) ?root.Format {
+    return switch (internal) {
+        0x83F0, 0x83F1 => .DXGI_FORMAT_BC1_UNORM,
+        0x8C4C, 0x8C4D => .DXGI_FORMAT_BC1_UNORM_SRGB,
+        0x83F2 => .DXGI_FORMAT_BC2_UNORM,
+        0x83F3 => .DXGI_FORMAT_BC3_UNORM,
+        0x8C4F => .DXGI_FORMAT_BC3_UNORM_SRGB,
+        0x8DBB => .DXGI_FORMAT_BC4_UNORM,
+        0x8DBD => .DXGI_FORMAT_BC5_UNORM,
+        0x8E8F => .DXGI_FORMAT_BC6H_UF16,
+        0x8E8C => .DXGI_FORMAT_BC7_UNORM,
+        0x8E8D => .DXGI_FORMAT_BC7_UNORM_SRGB,
+        else => null,
+    };
+}
+
 /// The game's frames in textures our device can open. OpenGL can't share its own, so frames are drawn to a D3D11 texture through `WGL_NV_DX_interop2`.
 pub const Shared = struct {
     /// Ours, which shares a pixel format with the game's window.

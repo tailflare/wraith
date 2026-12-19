@@ -577,6 +577,37 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
     return .copy(a, @ptrCast(m.pData.?), m.RowPitch, desc.Width, desc.Height, desc.Format, false);
 }
 
+/// See `root.read`. Its first slice, if it's an array, through one staging copy.
+pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D) root.CaptureError!root.Read {
+    const device: *D.ID3D11Device = @ptrFromInt(handles.device);
+    const context: *D.ID3D11DeviceContext = @ptrFromInt(handles.context);
+    if (texture.handle == 0) return error.Failed;
+    // Unity gives an `ID3D11Resource`
+    const source = com.query(D.ID3D11Texture2D, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Unsupported)) orelse return error.Unsupported;
+    defer com.release(source);
+    var desc: D.D3D11_TEXTURE2D_DESC = .{};
+    source.GetDesc(&desc);
+    if (desc.SampleDesc.Count > 1) return error.Unsupported;
+    var levels: root.Levels = try .init(a, root.typed(desc.Format), desc.Width, desc.Height, desc.MipLevels);
+    errdefer levels.deinit(a);
+    desc.ArraySize = 1;
+    desc.Usage = .D3D11_USAGE_STAGING;
+    desc.BindFlags = .{};
+    desc.CPUAccessFlags = .{ .D3D11_CPU_ACCESS_READ = true };
+    desc.MiscFlags = .{};
+    var staging: *D.ID3D11Texture2D = undefined;
+    try check(device.CreateTexture2D(&desc, null, &staging));
+    defer com.release(staging);
+    for (0..desc.MipLevels) |l| context.CopySubresourceRegion(@ptrCast(staging), @intCast(l), 0, 0, 0, @ptrCast(source), @intCast(l), null);
+    for (0..desc.MipLevels) |l| {
+        var m: D.D3D11_MAPPED_SUBRESOURCE = .{};
+        try check(context.Map(@ptrCast(staging), @intCast(l), .D3D11_MAP_READ, 0, &m));
+        defer context.Unmap(@ptrCast(staging), @intCast(l));
+        levels.add(@ptrCast(m.pData.?), m.RowPitch, @intCast(l));
+    }
+    return levels.read;
+}
+
 /// Shares the game's frames with `Live`, on the game's device. Runs on its render thread before present.
 pub const Shared = struct {
     on: Device,

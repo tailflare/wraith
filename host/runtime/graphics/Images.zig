@@ -330,6 +330,72 @@ fn readBack(g: *Graphics, frame: ?W.Frame) (gpu.CaptureError || error{NoFrames})
     return gpu.capture(gpa, device, .{ f.size.width, f.size.height }, .{ .ctx = g, .pass = passOn });
 }
 
+/// One of the game's textures, read back on its render thread by a task of the plugin's.
+pub fn read(things: *Things, texture: W.GameTexture) Skry.Promise(Captured) {
+    const C = struct {
+        things: *Things,
+        resolver: rt.Resolver,
+        texture: W.GameTexture,
+
+        fn run(c: @This()) void {
+            const given: Captured = .from(readTexture(c.things, c.texture) catch |err| return rt.resolve(c.resolver, Captured.from(err)));
+            // Not in use any more
+            if (c.resolver.cancelled()) jobs.drop(Captured, given);
+            rt.resolve(c.resolver, given);
+        }
+    };
+    const pair = rt.make(things.tasks.runtime, Skry.Promise(Captured)) catch return .none;
+    pair.resolver.carry_on(things.tasks.queue());
+    if (!things.tasks.serve(C{ .things = things, .resolver = pair.resolver, .texture = texture }, C.run)) pair.resolver.fail(.gone);
+    return pair.promise;
+}
+
+fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.Image {
+    const g = &things.display.graphics;
+    const r = things.tasks.runtime;
+    const fibers = things.tasks.fibers;
+    const phase = g.phases.find("Wraith.DrawUi");
+    if (phase != .phase) return rt.explain(r, error.NoFrames, "no phases to read in", .{});
+    g.phases.enter(fibers, phase.phase, phase.phase.moment(.before).?) catch |err| return switch (err) {
+        error.NoFrames => rt.explain(r, error.NoFrames, "the game hasn't drawn a frame yet", .{}),
+        else => rt.explain(r, error.Failed, "{t}", .{err}),
+    };
+    const given = readOn(g, g.currentFrame(), texture);
+    // The rest isn't the game's to wait for
+    Phases.hop(g.a, fibers, null) catch {};
+    const c = given catch |err| return switch (err) {
+        error.NoFrames => rt.explain(r, error.NoFrames, "the game isn't drawing", .{}),
+        error.Unsupported => rt.explain(r, error.Unsupported, "can't read this texture", .{}),
+        error.DeviceLost => rt.explain(r, error.Failed, "the game's graphics device is lost", .{}),
+        error.OutOfMemory => rt.explain(r, error.Failed, "out of memory", .{}),
+        error.Failed => rt.explain(r, error.Failed, "reading the texture failed", .{}),
+    };
+    const what: W.ImageInfo = .{
+        .size = .{ .width = c.width, .height = c.height },
+        .format = @fromBackingInt(@intCast(@backingInt(c.format))),
+        .levels = c.levels,
+        .colorSpace = switch (c.format) {
+            .DXGI_FORMAT_R16G16B16A16_FLOAT, .DXGI_FORMAT_R32G32B32A32_FLOAT, .DXGI_FORMAT_BC6H_UF16 => .scrgb,
+            else => .srgb,
+        },
+    };
+    return Image.create(things, what, c.pixels) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
+}
+
+/// In a draw phase.
+fn readOn(g: *Graphics, frame: ?W.Frame, texture: W.GameTexture) (gpu.CaptureError || error{NoFrames})!gpu.Read {
+    const f = frame orelse return error.NoFrames;
+    const device = f.device.get() orelse return error.NoFrames;
+    return gpu.read(gpa, device, .{
+        .handle = texture.handle,
+        .state = texture.state,
+        .format = texture.format,
+        .width = texture.size.width,
+        .height = texture.size.height,
+        .levels = texture.levels,
+    }, .{ .ctx = g, .pass = passOn });
+}
+
 /// `gpu.Chain`'s. `ctx` is the `Graphics`.
 pub fn passOn(ctx: *anyopaque, signal: u64) ?[]const u64 {
     const g: *Graphics = @ptrCast(@alignCast(ctx));
@@ -378,4 +444,5 @@ test "pixels become an image, files of it and back, and one nobody drops goes wi
     try testing.expectError(error.Unreadable, all.make(what, .from(bytes[0..4])).get());
     try testing.expectError(error.Unsupported, (try rt.await(io, all.decode(.from("nothing"), .from(null)))).get());
     try testing.expectError(error.NoFrames, (try rt.await(io, capture(&h.plugins[0].things, true))).get());
+    try testing.expectError(error.NoFrames, (try rt.await(io, read(&h.plugins[0].things, .{ .handle = 1 }))).get());
 }

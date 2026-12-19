@@ -68,4 +68,8 @@ pub const Drawing = opaque {
     pub fn live(d: *Drawing, key: skry.String) W.LivePicture {
         return LivePicture.create(d.things(), key.slice()) catch .none;
     }
+
+    pub fn read(d: *Drawing, texture: W.GameTexture) Skry.Promise(Images.Captured) {
+        return Images.read(d.things(), texture);
+    }
 };

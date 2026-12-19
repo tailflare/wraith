@@ -600,6 +600,84 @@ pub fn capture(a: std.mem.Allocator, handles: anytype, size: [2]u32, chain: root
     return c;
 }
 
+/// See `root.read`. Every level, copied to a buffer packed as `root.Levels` is, in the layout it says it's in between frames.
+pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, chain: root.Chain) root.CaptureError!root.Read {
+    if (texture.handle == 0) return error.Failed;
+    var levels: root.Levels = try .init(a, formatOf(texture.format) orelse return error.Unsupported, texture.width, texture.height, texture.levels);
+    errdefer levels.deinit(a);
+    var g: Guest = try .bare(a, handles, chain);
+    defer g.deinit();
+    var buffer: Buffer = try .init(&g, levels.read.pixels.len, .{ .VK_BUFFER_USAGE_TRANSFER_DST_BIT = true });
+    defer buffer.deinit(&g);
+    const parts = try a.alloc(Vk.VkBufferImageCopy, texture.levels);
+    defer a.free(parts);
+    var offset: usize = 0;
+    for (parts, 0..) |*p, l| {
+        const level: u5 = @intCast(l);
+        p.* = .{
+            .bufferOffset = offset,
+            .imageSubresource = .{ .aspectMask = color, .mipLevel = @intCast(l), .layerCount = 1 },
+            .imageExtent = .{ .width = @max(texture.width >> level, 1), .height = @max(texture.height >> level, 1), .depth = 1 },
+        };
+        const shape = levels.shape(@intCast(l));
+        offset += shape.row * shape.rows;
+    }
+
+    const s = &g.upload;
+    try g.begin(s);
+    const transfer: Vk.VkPipelineStageFlags = .{ .VK_PIPELINE_STAGE_TRANSFER_BIT = true };
+    const all: Vk.VkAccessFlags = .{ .VK_ACCESS_MEMORY_READ_BIT = true, .VK_ACCESS_MEMORY_WRITE_BIT = true };
+    // Shader read only, as Unity leaves textures, unless it's said
+    const between: Vk.VkImageLayout = @fromBackingInt(@intCast(if (texture.state == 0) 5 else texture.state));
+    var barrier: Vk.VkImageMemoryBarrier = .{
+        .srcAccessMask = all,
+        .dstAccessMask = .{ .VK_ACCESS_TRANSFER_READ_BIT = true },
+        .oldLayout = between,
+        .newLayout = .VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        .srcQueueFamilyIndex = Vk.VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = Vk.VK_QUEUE_FAMILY_IGNORED,
+        .image = @fromBackingInt(texture.handle),
+        .subresourceRange = .{ .aspectMask = color, .levelCount = texture.levels, .layerCount = 1 },
+    };
+    const every: Vk.VkPipelineStageFlags = .{ .VK_PIPELINE_STAGE_ALL_COMMANDS_BIT = true };
+    g.fns.vkCmdPipelineBarrier(s.commands, every, transfer, .{}, 0, null, 0, null, 1, &barrier);
+    g.fns.vkCmdCopyImageToBuffer(s.commands, barrier.image, .VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.buffer, @intCast(parts.len), &parts[0]);
+    std.mem.swap(Vk.VkImageLayout, &barrier.oldLayout, &barrier.newLayout);
+    barrier.srcAccessMask = .{};
+    barrier.dstAccessMask = all;
+    var written: Vk.VkMemoryBarrier = .{ .srcAccessMask = .{ .VK_ACCESS_TRANSFER_WRITE_BIT = true }, .dstAccessMask = .{ .VK_ACCESS_HOST_READ_BIT = true } };
+    g.fns.vkCmdPipelineBarrier(s.commands, transfer, .{ .VK_PIPELINE_STAGE_ALL_COMMANDS_BIT = true, .VK_PIPELINE_STAGE_HOST_BIT = true }, .{}, 1, &written, 0, null, 1, &barrier);
+    const waits = chain.pass(chain.ctx, 0) orelse &.{};
+    try g.submit(s, waits, waits);
+    try g.wait(s);
+    @memcpy(levels.read.pixels, @as([*]const u8, @ptrCast(buffer.at.?))[0..levels.read.pixels.len]);
+    return levels.read;
+}
+
+/// A `VkFormat` as DXGI has it, of those read back.
+fn formatOf(format: u32) ?root.Format {
+    return switch (format) {
+        37 => .DXGI_FORMAT_R8G8B8A8_UNORM,
+        43 => .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+        44 => .DXGI_FORMAT_B8G8R8A8_UNORM,
+        50 => .DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+        64 => .DXGI_FORMAT_R10G10B10A2_UNORM,
+        97 => .DXGI_FORMAT_R16G16B16A16_FLOAT,
+        109 => .DXGI_FORMAT_R32G32B32A32_FLOAT,
+        131, 133 => .DXGI_FORMAT_BC1_UNORM,
+        132, 134 => .DXGI_FORMAT_BC1_UNORM_SRGB,
+        135 => .DXGI_FORMAT_BC2_UNORM,
+        137 => .DXGI_FORMAT_BC3_UNORM,
+        138 => .DXGI_FORMAT_BC3_UNORM_SRGB,
+        139 => .DXGI_FORMAT_BC4_UNORM,
+        141 => .DXGI_FORMAT_BC5_UNORM,
+        143 => .DXGI_FORMAT_BC6H_UF16,
+        145 => .DXGI_FORMAT_BC7_UNORM,
+        146 => .DXGI_FORMAT_BC7_UNORM_SRGB,
+        else => null,
+    };
+}
+
 /// A `Live`'s textures, for games whose device can open D3D11 ones. Made on our own device and opened on theirs.
 pub const Shared = struct {
     on: d3d11.Device,
