@@ -97,7 +97,7 @@ pub fn close(w: *Window) void {
 }
 
 pub fn destroy(w: *Window) void {
-    w.commands.keys.deinit();
+    w.commands.deinit();
     w.a.destroy(w);
 }
 

@@ -5,7 +5,6 @@ const wraith = @import("wraith");
 const Keys = @import("shared_settings").Keys;
 const Settings = @import("wraith_studio").Wraith.Studio;
 const Camera = @import("Camera.zig");
-const Details = @import("Details.zig");
 const Freecam = @import("Freecam.zig");
 const pose = @import("pose.zig");
 const Speed = @import("Speed.zig");
@@ -27,6 +26,9 @@ keys: Keys(Settings.PictureKeys),
 
 /// The last answer.
 now: Now = .{},
+
+/// Who the picks are of, each once, kept between looks so they don't allocate.
+tops: std.ArrayList(W.EntityId) = .empty,
 
 pub const Now = struct {
     any: bool = false,
@@ -50,6 +52,11 @@ pub const Now = struct {
     orbits: bool = false,
 };
 
+pub fn deinit(x: *Commands) void {
+    x.tops.deinit(x.a);
+    x.keys.deinit();
+}
+
 /// Reads it again. True if it's changed.
 pub fn look(x: *Commands) bool {
     const was = x.now;
@@ -71,8 +78,7 @@ fn read(x: *Commands) !Now {
         if (above(scene, v, pick) != null) now.above = true;
     }
     now.active = picks.len == 1 and active == picks[0].entity;
-    const tops = try topsOf(x.a, scene, v, picks);
-    defer x.a.free(tops);
+    const tops = try x.topsOf(scene, v, picks);
     const frozen = x.speed.frozen(v, tops);
     now.can_freeze = frozen.can;
     now.frozen = frozen.is;
@@ -80,14 +86,6 @@ fn read(x: *Commands) !Now {
         if (pose.isPosed(scene, v, one) and std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) != null) now.posed = true;
     }
     return now;
-}
-
-/// Who they're of, each once, in `a`.
-fn topsOf(a: std.mem.Allocator, scene: W.Scene, v: W.SceneView, picks: []const W.Pick) ![]const W.EntityId {
-    const tops = try a.alloc(W.Pick, picks.len);
-    defer a.free(tops);
-    for (tops, picks) |*top, pick| top.* = .{ .entity = pose.topOf(scene, v, pick.entity) };
-    return Details.entitiesOf(a, tops);
 }
 
 /// Adds all of them, for a panel that shows the selection.
@@ -133,8 +131,7 @@ pub fn freeze(x: *Commands) void {
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
-    const tops = topsOf(x.a, scene, v, x.picker.all().slice()) catch return;
-    defer x.a.free(tops);
+    const tops = x.topsOf(scene, v, x.picker.all().slice()) catch return;
     x.speed.freeze(v, tops, !x.now.frozen);
 }
 
@@ -143,13 +140,22 @@ pub fn resetPose(x: *Commands) void {
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
-    const tops = topsOf(x.a, scene, v, x.picker.all().slice()) catch return;
-    defer x.a.free(tops);
+    const tops = x.topsOf(scene, v, x.picker.all().slice()) catch return;
     for (v.having(.from("Wraith.SkeletonOverride")).slice()) |one| {
         if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
         pose.set(scene, one, &.{}, &.{}) catch |err| std.log.warn("can't restore it: {t}", .{err});
     }
     x.steps.did("Reset pose");
+}
+
+/// Who they're of, each once, in `tops`, till the next call.
+fn topsOf(x: *Commands, scene: W.Scene, v: W.SceneView, picks: []const W.Pick) ![]const W.EntityId {
+    x.tops.clearRetainingCapacity();
+    for (picks) |pick| {
+        const top = pose.topOf(scene, v, pick.entity);
+        if (std.mem.findScalar(W.EntityId, x.tops.items, top) == null) try x.tops.append(x.a, top);
+    }
+    return x.tops.items;
 }
 
 pub fn clear(x: *Commands) void {
