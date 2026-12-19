@@ -810,11 +810,12 @@ fn loadIn(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) std.me
     return .{ path, Plugin.load(p.host, o) };
 }
 
-/// What `e`'s code sees, with a reference. Null if it's only Wraith's API.
+/// What `e`'s code sees, with a reference. Null if it has no code and declares nothing.
 fn checkedFor(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) PluginSkry.Error!?*PluginSkry.Checked {
     const sources = try p.readSkry(e.id(), a, why);
     defer sources.unref();
-    if (!sources.declares()) return null;
+    const m = e.definition.plugin;
+    if (!sources.declares() and m.native.get() == null and m.dotnet.get() == null) return null;
     const c = try sources.check(null);
     errdefer c.unref();
     // Its `.wrs` files report their problems when they run
