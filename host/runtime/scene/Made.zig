@@ -91,17 +91,32 @@ const Writer = struct {
     /// Each type written as a helper, by its name in `Types`, and what it's called here. Null if it can't be one.
     made: std.StringHashMapUnmanaged(?[]const u8) = .empty,
 
-    /// Each row it can show, as Skry fields.
+    /// Each row it can show, as Skry fields. Of ones that overlap, like a C# explicit layout's, the longest.
     fn fields(w: *Writer, rows: []const W.TypeRow) Error![]const u8 {
-        var out: std.ArrayList(u8) = .empty;
-        var names: std.StringHashMapUnmanaged(void) = .empty;
+        const Field = struct { name: []const u8, type: []const u8, offset: u64, end: u64, shown: bool = false };
+        var all: std.ArrayList(Field) = .empty;
         for (rows) |r| {
             if (r.kind != .field) continue;
             const offset = r.offset.get() orelse continue;
             const t = try w.typeOf(r) orelse continue;
-            const name = try unique(w.a, &names, try identifier(w.a, r.name.slice()));
-            try out.print(w.a, "    [Offset({d})] {s}: {s},\n", .{ offset, name, t });
+            try all.append(w.a, .{ .name = r.name.slice(), .type = t, .offset = offset, .end = @as(u64, offset) + @max(r.size, 1) });
         }
+        const longest = try w.a.alloc(*Field, all.items.len);
+        for (longest, all.items) |*to, *f| to.* = f;
+        std.sort.block(*Field, longest, {}, struct {
+            fn longer(_: void, x: *Field, y: *Field) bool {
+                return x.end - x.offset > y.end - y.offset;
+            }
+        }.longer);
+        for (longest, 0..) |f, i| f.shown = for (longest[0..i]) |x| {
+            if (x.shown and f.offset < x.end and x.offset < f.end) break false;
+        } else true;
+        var out: std.ArrayList(u8) = .empty;
+        var names: std.StringHashMapUnmanaged(void) = .empty;
+        for (all.items) |f| if (f.shown) {
+            const name = try unique(w.a, &names, try identifier(w.a, f.name));
+            try out.print(w.a, "    [Offset({d})] {s}: {s},\n", .{ f.offset, name, f.type });
+        };
         return out.items;
     }
 
@@ -223,4 +238,18 @@ test "names become Skry's" {
     try testing.expectEqualStrings("type_", try identifier(a, "type"));
     try testing.expectEqualStrings("List_1", try identifier(a, "List`1"));
     try testing.expect(isName("Game.Enemy") and !isName("Game.Outer+Inner") and !isName("Game.type") and !isName(""));
+}
+
+test "of fields that overlap, the longest is shown" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Row = struct {
+        fn of(name: []const u8, offset: u32, size: u32) W.TypeRow {
+            return .{ .kind = .field, .name = .from(name), .fullName = .empty, .doc = .empty, .type = .empty, .params = .empty, .offset = .from(offset), .size = size, .holds = .unsigned, .opens = .empty, .pointer = false, .items = .from(null), .bit = 0, .bits = 0, .value = .from(null) };
+        }
+    };
+    var w: Writer = .{ .a = a, .outlines = undefined };
+    const body = try w.fields(&.{ Row.of("r", 0, 1), Row.of("a", 3, 1), Row.of("rgba", 0, 4), Row.of("next", 4, 1) });
+    try testing.expectEqualStrings("    [Offset(0)] rgba: u32,\n    [Offset(4)] next: u8,\n", body);
 }
