@@ -79,6 +79,7 @@ var void_type: Type = .{ .kind = 0x01, .name = "System.Void" };
 var bool_type: Type = .{ .kind = 0x02, .class = &boolean, .name = "System.Boolean" };
 var char_type: Type = .{ .kind = 0x03, .class = &char, .name = "System.Char" };
 var int_type: Type = .{ .kind = 0x08, .class = &int32, .name = "System.Int32" };
+var long_type: Type = .{ .kind = 0x0a, .class = &int64, .name = "System.Int64" };
 var float_type: Type = .{ .kind = 0x0c, .class = &single, .name = "System.Single" };
 var string_type: Type = .{ .kind = 0x0e, .class = &string, .name = "System.String" };
 var object_type: Type = .{ .kind = 0x1c, .class = &object, .name = "System.Object" };
@@ -94,7 +95,7 @@ var spot_type: Type = .{ .kind = 0x11, .class = &spot, .name = "Game.Spot" };
 
 // mscorlib.dll
 
-pub var corlib: Image = .{ .name = "mscorlib.dll", .classes = &.{ &module, &object, &string, &int32, &int64, &single, &double, &boolean, &exception } };
+pub var corlib: Image = .{ .name = "mscorlib.dll", .classes = &.{ &module, &object, &string, &int32, &int64, &single, &double, &boolean, &exception, &runtime_type } };
 var module: Class = .{ .name = "<Module>", .image = &corlib };
 var object: Class = .{ .name = "Object", .namespace = "System", .image = &corlib };
 /// Arrays of some of them.
@@ -104,10 +105,12 @@ var strings: Class = .{ .name = "String[]", .namespace = "System", .image = &cor
 pub var string: Class = .{ .type = &string_type, .array = &strings, .name = "String", .namespace = "System", .image = &corlib, .parent = &object };
 var int32: Class = .{ .type = &int_type, .array = &ints, .name = "Int32", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 4 };
 var single: Class = .{ .name = "Single", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 4 };
-var int64: Class = .{ .name = "Int64", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 8 };
+var int64: Class = .{ .type = &long_type, .name = "Int64", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 8 };
 var double: Class = .{ .name = "Double", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 8 };
 var boolean: Class = .{ .name = "Boolean", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 1 };
 var char: Class = .{ .name = "Char", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 2 };
+/// What a `System.Type` is.
+var runtime_type: Class = .{ .name = "RuntimeType", .namespace = "System", .image = &corlib, .parent = &object };
 var exception: Class = .{ .name = "Exception", .namespace = "System", .image = &corlib, .parent = &object, .size = @sizeOf(Exception), .methods = &.{&get_message} };
 var get_message: Method = .{ .name = "get_Message", .class = &exception, .flags = virtual, .gives = &string_type, .run = struct {
     fn run(this: ?*anyopaque, _: [*]const ?*anyopaque, _: *?*Object) ?*Object {
@@ -148,7 +151,7 @@ var player: Class = .{
     .array = &players,
     .statics = &statics,
     .fields = &.{ &player_count, &player_first, &player_most, &player_health, &player_speed, &player_name, &player_kind, &player_at, &player_rivals },
-    .methods = &.{ &player_new, &player_spawn, &player_heal, &player_heal_by, &player_get_name, &player_fail, &player_move, &player_twice },
+    .methods = &.{ &player_new, &player_spawn, &player_heal, &player_heal_by, &player_get_name, &player_fail, &player_move, &player_twice, &player_handle },
 };
 var player_count: Field = .{ .name = "count", .type = &int_type, .class = &player, .offset = @offsetOf(Statics, "count"), .flags = static };
 var player_first: Field = .{ .name = "first", .type = &player_type, .class = &player, .offset = @offsetOf(Statics, "first"), .flags = static };
@@ -176,6 +179,12 @@ var player_spawn: Method = .{ .name = "Spawn", .class = &player, .flags = static
         const p = make(Player, &player);
         p.health = of(i32, args[0]).*;
         return &p.head;
+    }
+}.run };
+/// A GC handle on it, the game's.
+var player_handle: Method = .{ .name = "Handle", .class = &player, .flags = static, .params = &.{&player_type}, .names = &.{"of"}, .gives = &long_type, .run = struct {
+    fn run(_: ?*anyopaque, args: [*]const ?*anyopaque, _: *?*Object) ?*Object {
+        return boxed(i64, &int64, hold(of(Object, args[0]), true));
     }
 }.run };
 var player_heal: Method = .{
@@ -355,12 +364,18 @@ fn said(s: ?*String) []const u8 {
 var thing: Class = .{ .name = "Thing", .namespace = "Game", .image = &game, .parent = &object, .methods = &.{&thing_think} };
 var thing_think: Method = .{ .name = "Think", .class = &thing, .flags = virtual | abstract };
 
-var time: Class = .{ .name = "Time", .namespace = "UnityEngine", .image = &game, .parent = &object, .methods = &.{ &get_delta_time, &set_layer } };
+var time: Class = .{ .name = "Time", .namespace = "UnityEngine", .image = &game, .parent = &object, .methods = &.{ &get_delta_time, &set_layer, &get_frame_count } };
 pub var get_delta_time: Method = .{ .name = "get_deltaTime", .class = &time, .flags = static, .internal = true, .gives = &float_type, .code = &deltaTime };
 
 pub var set_layer: Method = .{ .name = "setLayer", .class = &time, .flags = static, .internal = true, .params = &.{ &int_type, &float_type }, .names = &.{ "layer", "scale" }, .code = &setLayer };
 
 fn setLayer(_: i32, _: f32) callconv(.c) void {}
+
+pub var get_frame_count: Method = .{ .name = "get_frameCount", .class = &time, .flags = static, .internal = true, .gives = &int_type, .code = &frameCount };
+
+fn frameCount() callconv(.c) usize {
+    return 12;
+}
 
 fn deltaTime() callconv(.c) f32 {
     return 0.25;
@@ -406,6 +421,12 @@ pub fn text(x: []const u8) *String {
     const s: *String = @ptrCast(room(&string, @sizeOf(String) + 2 * x.len + 2));
     s.length = @intCast(std.unicode.wtf8ToWtf16Le(chars(s)[0..x.len], x) catch unreachable);
     return s;
+}
+
+/// Its `System.Type`, a new one each time.
+pub fn typeObject(_: *Type) *Object {
+    known();
+    return room(&runtime_type, header);
 }
 
 pub fn unbox(o: *Object) *anyopaque {

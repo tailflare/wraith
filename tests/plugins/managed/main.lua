@@ -130,6 +130,21 @@ game:invoke("Game.Player:Move", { { object = at }, old })
 
 assert(C.loot({ name = "gems", kind = "flyer", to = { x = 1, y = 2 }, counts = { 1, 1 } }) == "gems 2 2 2" and C.join({ "a", "b" }) == "a b")
 
+-- Types and the game's GC handles, as engines take them
+assert(game:classOf(game:typeObject("Game.Player")) == "System.RuntimeType")
+assert(game:classOfType(game:typeHandle("Game.Player")) == "Game.Player")
+raises("no class Game.Nobody", game.typeHandle, game, "Game.Nobody")
+raises("no type at", game.classOfType, game, 0)
+assert(game:callNative(game:address("UnityEngine.Time::get_frameCount")) == 12)
+raises("no function", game.callNative, game, 0)
+local handle = game:invoke("Game.Player:Handle", { { object = at } }).integer
+assert(game:gcHandleTarget(handle) == at)
+local grip = game:holdGcHandle(handle)
+assert(grip:address() == at)
+grip:drop()
+game:freeGcHandle(handle)
+raises("no GC handle", game.gcHandleTarget, game, 0)
+
 -- One's left for its unloading to let go of
 local hold = game:hold(at)
 assert(hold:address() == at)

@@ -150,4 +150,11 @@ trait Reflector {
 
     /// False if it's still in memory, as something uses it.
     fn unloadPlugin(plugin: usize) bool;
+
+    /// Its `System.Type`.
+    fn typeObject(type: usize) usize;
+
+    /// What one of the game's own GC handles has.
+    fn gcTarget(handle: usize) usize;
+    fn gcFree(handle: usize) void;
 }

@@ -60,6 +60,8 @@ const hold = game.hold(at);
 assert(hold.address() === at, "hold");
 hold.drop();
 game.hold(at);
+assert(game.classOfType(game.typeHandle("Game.Player")) === "Game.Player" && game.classOf(game.typeObject("Game.Player")) === "System.RuntimeType", "types");
+assert(game.callNative(game.address("UnityEngine.Time::get_frameCount")) === 12, "native");
 
 // Called with text, as the workbench does
 assert(named(types.outline(kind, "Game.Player").rows, "Heal").params[0].name === "this", "params");

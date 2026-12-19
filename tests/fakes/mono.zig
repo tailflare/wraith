@@ -145,6 +145,10 @@ export fn mono_class_get_type(c: *Class) ?*Type {
     return c.type;
 }
 
+export fn mono_type_get_object(_: *anyopaque, ty: *Type) ?*Object {
+    return cs.typeObject(ty);
+}
+
 export fn mono_class_get_element_class(c: *Class) ?*Class {
     return c.element;
 }

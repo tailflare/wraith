@@ -332,6 +332,11 @@ pub fn classType(_: *const CoreClr, c: *Class) ?*Type {
     return @ptrCast(c);
 }
 
+/// Its `System.Type`.
+pub fn typeObject(m: *const CoreClr, ty: *Type) ?*Object {
+    return at(Object, m.reflector.typeObject(@intFromPtr(ty)));
+}
+
 pub fn typeClass(m: *const CoreClr, ty: *Type) ?*Class {
     return @ptrCast(m.under(ty));
 }
@@ -537,4 +542,13 @@ pub fn handleTarget(m: *const CoreClr, handle: usize) ?*Object {
 
 pub fn freeHandle(m: *const CoreClr, handle: usize) void {
     m.reflector.release(handle);
+}
+
+/// What one of the game's own GC handles has.
+pub fn gcTarget(m: *const CoreClr, handle: usize) ?*Object {
+    return at(Object, m.reflector.gcTarget(handle));
+}
+
+pub fn gcFree(m: *const CoreClr, handle: usize) void {
+    m.reflector.gcFree(handle);
 }

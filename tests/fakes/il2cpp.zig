@@ -142,6 +142,10 @@ export fn il2cpp_class_get_type(c: *Class) ?*Type {
     return c.type;
 }
 
+export fn il2cpp_type_get_object(ty: *Type) ?*Object {
+    return cs.typeObject(ty);
+}
+
 export fn il2cpp_class_get_element_class(c: *Class) ?*Class {
     return c.element;
 }
@@ -248,6 +252,7 @@ export fn il2cpp_resolve_icall(name: [*:0]const u8) ?*const anyopaque {
     if (is(name, "UnityEngine.Time::get_deltaTime")) return cs.get_delta_time.code;
     if (is(name, "UnityEngine.Time::setLayer(System.Int32,System.Single)")) return cs.set_layer.code;
     if (is(name, "UnityEngine.Time::get_timeScale")) return &timeScale;
+    if (is(name, "UnityEngine.Time::get_frameCount")) return cs.get_frame_count.code;
     return null;
 }
 

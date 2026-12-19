@@ -292,4 +292,14 @@ sealed unsafe class Reflection : Given.Reflector_Impl
     public nuint pluginExport(nuint plugin, Str name) => Plugins.Export(plugin, name.ToString());
 
     public bool unloadPlugin(nuint plugin) => Plugins.Unload(plugin);
+
+    public nuint typeObject(nuint type) => Try(() => Objects.Give(Handles.Type(type)));
+
+    public nuint gcTarget(nuint handle) => Try(() => Objects.Give(GCHandle.FromIntPtr((nint)handle).Target));
+
+    public void gcFree(nuint handle) => Try(() =>
+    {
+        GCHandle.FromIntPtr((nint)handle).Free();
+        return true;
+    });
 }

@@ -19,9 +19,9 @@ static unsafe class Engine
         var table = m.Module.Assembly.GetType($"{module}_BindingsFunctionPointers");
         if (table?.GetField("_functionPtrs", All) is not { IsStatic: true } pointers) return 0;
         if (table.GetNestedType("NativeFunctionPtrs", All) is not { } functions) return 0;
-        // Methods of different classes share names, so identify it by what it uses
+        // Methods of different classes share names, so identify it by what it uses, else by its name alone
         var name = $"{m.Name}_method_ptr";
-        if (Fields(m).FirstOrDefault(x => x.DeclaringType == functions && x.Name == name) is not { } field) return 0;
+        if ((Fields(m).FirstOrDefault(x => x.DeclaringType == functions && x.Name == name) ?? functions.GetField(name, All)) is not { } field) return 0;
         var at = Statics.Place(pointers);
         var first = at == 0 ? 0 : *(nuint*)at;
         // It isn't an object, so has no `MethodTable` first

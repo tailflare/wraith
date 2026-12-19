@@ -189,11 +189,20 @@ const Seen = struct {
     }
 
     pub fn hold(x: *Seen, object: usize) Given("hold") {
+        return x.held("hold", object);
+    }
+
+    pub fn holdGcHandle(x: *Seen, handle: usize) Given("holdGcHandle") {
+        return x.held("holdGcHandle", handle);
+    }
+
+    /// A hold from `method`, let go of as the plugin unloads.
+    fn held(x: *Seen, comptime method: []const u8, of: usize) Given(method) {
         const o = x.slot.enter() orelse return .from(x.explain(error.NotRunning, ""));
         defer o.leave();
         var why: Problem = .init(x.of.game.a);
         defer why.deinit();
-        const inner = o.ask("hold", .{object}, &why) catch |err| return .from(x.explain(err, why.message()));
+        const inner = o.ask(method, .{of}, &why) catch |err| return .from(x.explain(err, why.message()));
         const h = Hold.create(x.of, o, inner) catch {
             o.offFiber(inner, W.ManagedHold.drop);
             return .from(error.Failed);
@@ -223,6 +232,30 @@ const Seen = struct {
 
     pub fn setStatic(x: *Seen, member: skry.String, value: W.ManagedValue) Given("setStatic") {
         return x.ask("setStatic", .{ member, value });
+    }
+
+    pub fn typeObject(x: *Seen, class: skry.String) Given("typeObject") {
+        return x.ask("typeObject", .{class});
+    }
+
+    pub fn typeHandle(x: *Seen, class: skry.String) Given("typeHandle") {
+        return x.ask("typeHandle", .{class});
+    }
+
+    pub fn classOfType(x: *Seen, handle: usize) Given("classOfType") {
+        return x.ask("classOfType", .{handle});
+    }
+
+    pub fn callNative(x: *Seen, function: usize) Given("callNative") {
+        return x.ask("callNative", .{function});
+    }
+
+    pub fn gcHandleTarget(x: *Seen, handle: usize) Given("gcHandleTarget") {
+        return x.ask("gcHandleTarget", .{handle});
+    }
+
+    pub fn freeGcHandle(x: *Seen, handle: usize) Given("freeGcHandle") {
+        return x.ask("freeGcHandle", .{handle});
     }
 };
 

@@ -59,6 +59,7 @@ pub const Api = struct {
     class_is_enum: *const fn (*Class) callconv(.c) bool,
     class_enum_basetype: *const fn (*Class) callconv(.c) ?*Type,
     class_get_type: *const fn (*Class) callconv(.c) ?*Type,
+    type_get_object: *const fn (*Type) callconv(.c) ?*Object,
     class_from_type: *const fn (*Type) callconv(.c) ?*Class,
     field_get_name: *const fn (*Field) callconv(.c) Name,
     field_get_offset: *const fn (*Field) callconv(.c) usize,
@@ -231,6 +232,11 @@ pub fn enumBase(m: *const Il2Cpp, c: *Class) ?*Type {
 
 pub fn classType(m: *const Il2Cpp, c: *Class) ?*Type {
     return m.api.class_get_type(c);
+}
+
+/// Its `System.Type`.
+pub fn typeObject(m: *const Il2Cpp, ty: *Type) ?*Object {
+    return m.api.type_get_object(ty);
 }
 
 pub fn typeClass(m: *const Il2Cpp, ty: *Type) ?*Class {
@@ -455,3 +461,7 @@ pub fn handleTarget(m: *const Il2Cpp, handle: usize) ?*Object {
 pub fn freeHandle(m: *const Il2Cpp, handle: usize) void {
     m.api.gchandle_free(handle);
 }
+
+/// The game's own handles are ours too.
+pub const gcTarget = handleTarget;
+pub const gcFree = freeHandle;

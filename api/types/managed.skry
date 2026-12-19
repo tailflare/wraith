@@ -163,6 +163,27 @@ trait ManagedRuntime {
     /// The value of a static or const, like `Game.Player:count`. Can run its class's static constructor.
     fn getStatic(member: string) ManagedError!ManagedValue;
     fn setStatic(member: string, value: ManagedValue) ManagedError!void;
+
+    /// The `System.Type` of `class`, as `typeof` gives it. The runtime's, so `hold` it to keep it.
+    fn typeObject(class: string) ManagedError!usize;
+
+    /// The runtime's handle for `class`, as `typeof(T).TypeHandle.Value` gives it.
+    fn typeHandle(class: string) ManagedError!usize;
+
+    /// The name of the class a handle from the runtime is for, like one `typeHandle` gives.
+    fn classOfType(handle: usize) ManagedError!string;
+
+    /// Calls `function`, which takes nothing and gives a word, on this thread while it's attached to the runtime.
+    fn callNative(function: usize) ManagedError!usize;
+
+    /// What one of the game's own GC handles has, as `GCHandle.Target` gives it.
+    fn gcHandleTarget(handle: usize) ManagedError!usize;
+
+    /// Holds what one of the game's GC handles has. The handle stays the game's.
+    fn holdGcHandle(handle: usize) ManagedError!ManagedHold;
+
+    /// Frees one of the game's GC handles that was handed over, as some engine calls do.
+    fn freeGcHandle(handle: usize) ManagedError!void;
 }
 
 /// A runtime offered by a plugin. Dropping it waits for running calls.

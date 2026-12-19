@@ -125,6 +125,9 @@ namespace Game
 
         public static int Twice(Player of) => 2 * of.health;
 
+        /// A GC handle on it, the game's.
+        public static long Handle(Player of) => GCHandle.ToIntPtr(GCHandle.Alloc(of)).ToInt64();
+
         public static class Stats
         {
             public static int kills = 7;
@@ -194,6 +197,9 @@ namespace UnityEngine
         public static float get_deltaTime() => Assembly_CSharp_BindingsFunctionPointers._functionPtrs->get_deltaTime_method_ptr();
 
         public static void setLayer(int layer, float scale) => Assembly_CSharp_BindingsFunctionPointers._functionPtrs->setLayer_method_ptr(layer, scale);
+
+        // Its IL doesn't name its field, so it's found by name
+        public static int get_frameCount() => (int)Assembly_CSharp_BindingsFunctionPointers.FrameCount();
     }
 }
 
@@ -203,6 +209,7 @@ static unsafe class Assembly_CSharp_BindingsFunctionPointers
     {
         public delegate* unmanaged[Cdecl]<int, float, void> setLayer_method_ptr;
         public delegate* unmanaged[Cdecl]<float> get_deltaTime_method_ptr;
+        public delegate* unmanaged[Cdecl]<nint> get_frameCount_method_ptr;
     }
 
     internal static NativeFunctionPtrs* _functionPtrs;
@@ -212,11 +219,17 @@ static unsafe class Assembly_CSharp_BindingsFunctionPointers
         _functionPtrs = (NativeFunctionPtrs*)NativeMemory.Alloc((nuint)sizeof(NativeFunctionPtrs));
         _functionPtrs->setLayer_method_ptr = &SetLayer;
         _functionPtrs->get_deltaTime_method_ptr = &DeltaTime;
+        _functionPtrs->get_frameCount_method_ptr = &Frames;
     }
+
+    internal static nint FrameCount() => _functionPtrs->get_frameCount_method_ptr();
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     static void SetLayer(int layer, float scale) { }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     static float DeltaTime() => 0.25f;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    static nint Frames() => 12;
 }

@@ -474,6 +474,74 @@ pub fn Runtime(comptime B: type) type {
             return V.setStatic(r, a, c, f, value);
         }
 
+        pub fn typeObject(r: *Self, class: skry.String) Given("typeObject") {
+            return .from(r.run(typeObjectWork, .{class.slice()}));
+        }
+
+        fn typeObjectWork(r: *Self, a: Allocator, name: []const u8) Error!usize {
+            const ty = try r.typeNamed(a, name);
+            return @intFromPtr(r.b.typeObject(ty) orelse return r.fail(error.Failed, "no System.Type for {s}", .{name}));
+        }
+
+        pub fn typeHandle(r: *Self, class: skry.String) Given("typeHandle") {
+            return .from(r.run(typeHandleWork, .{class.slice()}));
+        }
+
+        fn typeHandleWork(r: *Self, a: Allocator, name: []const u8) Error!usize {
+            return @intFromPtr(try r.typeNamed(a, name));
+        }
+
+        fn typeNamed(r: *Self, a: Allocator, name: []const u8) Error!*t.Type {
+            return r.b.classType(try r.classNamed(a, name)) orelse r.fail(error.NotFound, "{s} has no type", .{name});
+        }
+
+        pub fn classOfType(r: *Self, handle: usize) Given("classOfType") {
+            return .from(r.run(classOfTypeWork, .{handle}));
+        }
+
+        fn classOfTypeWork(r: *Self, a: Allocator, handle: usize) Error!skry.String {
+            // The runtime crashes on what isn't one, and only this much can be checked
+            if (handle == 0 or handle % @sizeOf(usize) != 0 or !r.memory.isReadable(handle, @sizeOf(usize))) return r.fail(error.Unreadable, "no type at 0x{x}", .{handle});
+            const c = r.b.typeClass(@ptrFromInt(handle)) orelse return r.fail(error.NotFound, "no class for the type at 0x{x}", .{handle});
+            return .from(try r.fullName(a, c));
+        }
+
+        pub fn callNative(r: *Self, function: usize) Given("callNative") {
+            return .from(r.run(callNativeWork, .{function}));
+        }
+
+        fn callNativeWork(r: *Self, _: Allocator, function: usize) Error!usize {
+            if (function == 0) return r.fail(error.NotFound, "no function to call", .{});
+            const f: *const fn () callconv(.c) usize = @ptrFromInt(function);
+            return f();
+        }
+
+        pub fn gcHandleTarget(r: *Self, handle: usize) Given("gcHandleTarget") {
+            return .from(r.run(gcTargetWork, .{handle}));
+        }
+
+        fn gcTargetWork(r: *Self, _: Allocator, handle: usize) Error!usize {
+            if (handle == 0) return r.fail(error.NotFound, "no GC handle", .{});
+            return @intFromPtr(r.b.gcTarget(handle) orelse return r.fail(error.NotFound, "GC handle 0x{x} has nothing", .{handle}));
+        }
+
+        pub fn holdGcHandle(r: *Self, handle: usize) Given("holdGcHandle") {
+            return .from(r.run(holdGcWork, .{handle}));
+        }
+
+        fn holdGcWork(r: *Self, a: Allocator, handle: usize) Error!W.ManagedHold {
+            return r.holdWork(a, try r.gcTargetWork(a, handle));
+        }
+
+        pub fn freeGcHandle(r: *Self, handle: usize) Given("freeGcHandle") {
+            return .from(r.run(freeGcWork, .{handle}));
+        }
+
+        fn freeGcWork(r: *Self, _: Allocator, handle: usize) Error!void {
+            if (handle == 0) return r.fail(error.NotFound, "no GC handle", .{});
+            r.b.gcFree(handle);
+        }
+
         pub fn set(r: *Self, object: usize, field: skry.String, value: W.ManagedValue) Given("set") {
             const v = value.get() orelse return .from(r.fail(error.Unsupported, "that isn't a value", .{}));
             return .from(r.run(V.set, .{ object, field.slice(), v }));

@@ -64,6 +64,7 @@ pub const Api = struct {
     class_enum_basetype: *const fn (*Class) callconv(.c) ?*Type,
     class_from_mono_type: *const fn (*Type) callconv(.c) ?*Class,
     class_get_type: *const fn (*Class) callconv(.c) ?*Type,
+    type_get_object: *const fn (*Domain, *Type) callconv(.c) ?*Object,
     class_get_element_class: *const fn (*Class) callconv(.c) ?*Class,
     class_vtable: *const fn (*Domain, *Class) callconv(.c) ?*VTable,
     vtable_get_static_field_data: *const fn (*VTable) callconv(.c) ?*anyopaque,
@@ -259,6 +260,11 @@ pub fn typeClass(m: *const Mono, ty: *Type) ?*Class {
 
 pub fn classType(m: *const Mono, c: *Class) ?*Type {
     return m.api.class_get_type(c);
+}
+
+/// Its `System.Type`.
+pub fn typeObject(m: *const Mono, ty: *Type) ?*Object {
+    return m.api.type_get_object(m.domain() orelse return null, ty);
 }
 
 /// The element type of array type `ty`.
@@ -469,3 +475,7 @@ pub fn freeHandle(m: *const Mono, handle: usize) void {
     if (m.wide()) |w| return w.free(handle);
     m.api.gchandle_free(@truncate(handle));
 }
+
+/// The game's own handles are ours too.
+pub const gcTarget = handleTarget;
+pub const gcFree = freeHandle;
