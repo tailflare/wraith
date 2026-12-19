@@ -60,7 +60,7 @@ pub fn isEmpty(o: *Layers) bool {
 pub fn seen(o: *Layers) ?gpu.Live.Seen {
     const c = o.camera orelse return null;
     const now = c.now(c.context) orelse return null;
-    return .{ .view = now.view, .projection = now.projection };
+    return .{ .view = now.view, .projection = now.projection.mul(now.screen) };
 }
 
 /// The drawings in `layer`, for `draw`, in `a`.

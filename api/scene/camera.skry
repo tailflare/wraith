@@ -13,6 +13,9 @@ struct Camera {
     [Label("Field of view"), Unit(" rad")] fov: f32,
     near: f32,
     far: f32,
+
+    /// Camera clip space to screen (window, viewport, texture etc)
+    screen: Math.Mat4 = {},
 }
 
 /// Overrides the game's camera. Null values stay the game's.
