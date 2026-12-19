@@ -542,13 +542,13 @@ pub const Guest = struct {
 /// What a swapchain's images are read back as, and if red and blue are the other way round.
 fn readAs(format: Vk.VkFormat) ?struct { root.Format, bool } {
     return switch (format) {
-        .VK_FORMAT_R8G8B8A8_UNORM, .VK_FORMAT_A8B8G8R8_UNORM_PACK32 => .{ .DXGI_FORMAT_R8G8B8A8_UNORM, false },
-        .VK_FORMAT_R8G8B8A8_SRGB, .VK_FORMAT_A8B8G8R8_SRGB_PACK32 => .{ .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, false },
-        .VK_FORMAT_B8G8R8A8_UNORM => .{ .DXGI_FORMAT_B8G8R8A8_UNORM, false },
-        .VK_FORMAT_B8G8R8A8_SRGB => .{ .DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, false },
-        .VK_FORMAT_A2B10G10R10_UNORM_PACK32 => .{ .DXGI_FORMAT_R10G10B10A2_UNORM, false },
-        .VK_FORMAT_A2R10G10B10_UNORM_PACK32 => .{ .DXGI_FORMAT_R10G10B10A2_UNORM, true },
-        .VK_FORMAT_R16G16B16A16_SFLOAT => .{ .DXGI_FORMAT_R16G16B16A16_FLOAT, false },
+        .VK_FORMAT_R8G8B8A8_UNORM, .VK_FORMAT_A8B8G8R8_UNORM_PACK32 => .{ .r8g8b8a8_unorm, false },
+        .VK_FORMAT_R8G8B8A8_SRGB, .VK_FORMAT_A8B8G8R8_SRGB_PACK32 => .{ .r8g8b8a8_srgb, false },
+        .VK_FORMAT_B8G8R8A8_UNORM => .{ .b8g8r8a8_unorm, false },
+        .VK_FORMAT_B8G8R8A8_SRGB => .{ .b8g8r8a8_srgb, false },
+        .VK_FORMAT_A2B10G10R10_UNORM_PACK32 => .{ .a2b10g10r10_unorm, false },
+        .VK_FORMAT_A2R10G10B10_UNORM_PACK32 => .{ .a2b10g10r10_unorm, true },
+        .VK_FORMAT_R16G16B16A16_SFLOAT => .{ .r16g16b16a16_sfloat, false },
         else => null,
     };
 }
@@ -601,9 +601,9 @@ pub fn capture(a: std.mem.Allocator, handles: anytype, size: [2]u32, chain: root
 }
 
 /// See `root.read`. Every level, copied to a buffer packed as `root.Levels` is, in the layout it says it's in between frames.
-pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, chain: root.Chain) root.CaptureError!root.Read {
+pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, chain: root.Chain, why: *root.Unsupported) root.CaptureError!root.Read {
     if (texture.handle == 0) return error.Failed;
-    var levels: root.Levels = try .init(a, formatOf(texture.format) orelse return error.Unsupported, texture.width, texture.height, texture.levels);
+    var levels: root.Levels = try .init(a, why, root.Format.fromVulkan(texture.format) orelse return root.unsupported(why, .{ .vulkan = texture.format }), texture.width, texture.height, texture.levels);
     errdefer levels.deinit(a);
     var g: Guest = try .bare(a, handles, chain);
     defer g.deinit();
@@ -652,30 +652,6 @@ pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture
     try g.wait(s);
     @memcpy(levels.read.pixels, @as([*]const u8, @ptrCast(buffer.at.?))[0..levels.read.pixels.len]);
     return levels.read;
-}
-
-/// A `VkFormat` as DXGI has it, of those read back.
-fn formatOf(format: u32) ?root.Format {
-    return switch (format) {
-        37 => .DXGI_FORMAT_R8G8B8A8_UNORM,
-        43 => .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-        44 => .DXGI_FORMAT_B8G8R8A8_UNORM,
-        50 => .DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
-        64 => .DXGI_FORMAT_R10G10B10A2_UNORM,
-        97 => .DXGI_FORMAT_R16G16B16A16_FLOAT,
-        109 => .DXGI_FORMAT_R32G32B32A32_FLOAT,
-        131, 133 => .DXGI_FORMAT_BC1_UNORM,
-        132, 134 => .DXGI_FORMAT_BC1_UNORM_SRGB,
-        135 => .DXGI_FORMAT_BC2_UNORM,
-        137 => .DXGI_FORMAT_BC3_UNORM,
-        138 => .DXGI_FORMAT_BC3_UNORM_SRGB,
-        139 => .DXGI_FORMAT_BC4_UNORM,
-        141 => .DXGI_FORMAT_BC5_UNORM,
-        143 => .DXGI_FORMAT_BC6H_UF16,
-        145 => .DXGI_FORMAT_BC7_UNORM,
-        146 => .DXGI_FORMAT_BC7_UNORM_SRGB,
-        else => null,
-    };
 }
 
 /// A `Live`'s textures, for games whose device can open D3D11 ones. Made on our own device and opened on theirs.
@@ -772,7 +748,7 @@ pub const Shared = struct {
         const on = d3d11.Device.createQuiet() catch return error.Failed;
         errdefer on.release();
         const size = back.with.size;
-        const awaited: Awaited(Opened) = try .init(Make{ .on = on, .g = g, .size = size, .format = dxgi.plain(format) });
+        const awaited: Awaited(Opened) = try .init(Make{ .on = on, .g = g, .size = size, .format = dxgi.plain(root.toDxgi(format) orelse return error.Failed) });
         return .{
             .on = on,
             .g = g,
@@ -791,7 +767,7 @@ pub const Shared = struct {
         on: d3d11.Device,
         g: *Guest,
         size: [2]u32,
-        format: root.Format,
+        format: root.Dxgi,
 
         pub fn texture(m: Make, handle: *usize) Error!Opened {
             const g = m.g;

@@ -1,4 +1,4 @@
-//! Vectors, rotations, 4x4 matrices and screen positions: `Wraith.Math`'s types in Zig, with layouts checked by Skry.
+//! Vectors, rotations, 4x4 matrices and screen positions: `Wraith.Math`'s types, which Skry reflects from here.
 //! `Mat4` is for row vectors, like Direct3D: `p * m`, and `a.mul(b)` is `a`, then `b`. Angles are in radians.
 
 const std = @import("std");

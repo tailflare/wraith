@@ -556,10 +556,10 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
 
 /// See `root.read`. Managed and system memory ones lock as they are, and default pool ones go to system memory first,
 /// through a render target if they aren't one. Compressed ones in the default pool can't be.
-pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D) root.CaptureError!root.Read {
+pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, why: *root.Unsupported) root.CaptureError!root.Read {
     const device: *D.IDirect3DDevice9 = @ptrFromInt(handles.device);
     if (texture.handle == 0) return error.Failed;
-    const source = com.query(D.IDirect3DTexture9, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Unsupported)) orelse return error.Unsupported;
+    const source = com.query(D.IDirect3DTexture9, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return root.unsupported(why, .not_2d))) orelse return root.unsupported(why, .not_2d);
     defer com.release(source);
     const count = source.GetLevelCount();
     var levels: ?root.Levels = null;
@@ -570,8 +570,8 @@ pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture
         defer com.release(level);
         var desc: D.D3DSURFACE_DESC = .{};
         try check(level.GetDesc(&desc));
-        const format, const unused_alpha = formatOf(desc.Format) orelse return error.Unsupported;
-        if (levels == null) levels = try .init(a, format, desc.Width, desc.Height, count);
+        const format, const unused_alpha = formatOf(desc.Format) orelse return root.unsupported(why, .{ .d3d9 = desc.Format });
+        if (levels == null) levels = try .init(a, why, format, desc.Width, desc.Height, count);
         var system: ?*D.IDirect3DSurface9 = null;
         defer if (system) |s| com.release(s);
         if (desc.Pool == .D3DPOOL_DEFAULT) {
@@ -599,10 +599,10 @@ pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture
             p[3] = 0xFF;
         };
     }
-    return (levels orelse return error.Unsupported).read;
+    return (levels orelse return root.unsupported(why, .{ .size = .{ .width = 0, .height = 0, .levels = 0 } })).read;
 }
 
-/// What a texture's format is as DXGI has it, and whether its alpha is left over, as `X8R8G8B8`'s is.
+/// What a texture's format is, and whether its alpha is left over, as `X8R8G8B8`'s is.
 fn formatOf(format: D.D3DFORMAT) ?struct { root.Format, bool } {
     const fourcc = struct {
         fn of(comptime s: *const [4]u8) i32 {
@@ -610,17 +610,17 @@ fn formatOf(format: D.D3DFORMAT) ?struct { root.Format, bool } {
         }
     }.of;
     return switch (@backingInt(format)) {
-        21 => .{ .DXGI_FORMAT_B8G8R8A8_UNORM, false },
-        22 => .{ .DXGI_FORMAT_B8G8R8A8_UNORM, true },
-        31 => .{ .DXGI_FORMAT_R10G10B10A2_UNORM, false },
-        32 => .{ .DXGI_FORMAT_R8G8B8A8_UNORM, false },
-        113 => .{ .DXGI_FORMAT_R16G16B16A16_FLOAT, false },
-        116 => .{ .DXGI_FORMAT_R32G32B32A32_FLOAT, false },
-        fourcc("DXT1") => .{ .DXGI_FORMAT_BC1_UNORM, false },
-        fourcc("DXT2"), fourcc("DXT3") => .{ .DXGI_FORMAT_BC2_UNORM, false },
-        fourcc("DXT4"), fourcc("DXT5") => .{ .DXGI_FORMAT_BC3_UNORM, false },
-        fourcc("ATI1"), fourcc("BC4U") => .{ .DXGI_FORMAT_BC4_UNORM, false },
-        fourcc("ATI2"), fourcc("BC5U") => .{ .DXGI_FORMAT_BC5_UNORM, false },
+        21 => .{ .b8g8r8a8_unorm, false },
+        22 => .{ .b8g8r8a8_unorm, true },
+        31 => .{ .a2b10g10r10_unorm, false },
+        32 => .{ .r8g8b8a8_unorm, false },
+        113 => .{ .r16g16b16a16_sfloat, false },
+        116 => .{ .r32g32b32a32_sfloat, false },
+        fourcc("DXT1") => .{ .bc1_rgba_unorm, false },
+        fourcc("DXT2"), fourcc("DXT3") => .{ .bc2_unorm, false },
+        fourcc("DXT4"), fourcc("DXT5") => .{ .bc3_unorm, false },
+        fourcc("ATI1"), fourcc("BC4U") => .{ .bc4_unorm, false },
+        fourcc("ATI2"), fourcc("BC5U") => .{ .bc5_unorm, false },
         else => null,
     };
 }
@@ -628,21 +628,21 @@ fn formatOf(format: D.D3DFORMAT) ?struct { root.Format, bool } {
 /// Rows `pitch` bytes apart of what D3D8 and 9 have frames in.
 pub fn read(a: std.mem.Allocator, from: [*]const u8, pitch: usize, width: u32, height: u32, format: D.D3DFORMAT) root.CaptureError!root.Captured {
     switch (format) {
-        .D3DFMT_A8R8G8B8, .D3DFMT_X8R8G8B8 => return .copy(a, from, pitch, width, height, .DXGI_FORMAT_B8G8R8A8_UNORM, false),
-        .D3DFMT_A2B10G10R10 => return .copy(a, from, pitch, width, height, .DXGI_FORMAT_R10G10B10A2_UNORM, false),
+        .D3DFMT_A8R8G8B8, .D3DFMT_X8R8G8B8 => return .copy(a, from, pitch, width, height, .b8g8r8a8_unorm, false),
+        .D3DFMT_A2B10G10R10 => return .copy(a, from, pitch, width, height, .a2b10g10r10_unorm, false),
         .D3DFMT_A2R10G10B10 => {
-            const c: root.Captured = try .copy(a, from, pitch, width, height, .DXGI_FORMAT_R10G10B10A2_UNORM, false);
+            const c: root.Captured = try .copy(a, from, pitch, width, height, .a2b10g10r10_unorm, false);
             c.swapTens();
             return c;
         },
-        .D3DFMT_A16B16G16R16F => return .copy(a, from, pitch, width, height, .DXGI_FORMAT_R16G16B16A16_FLOAT, false),
-        .D3DFMT_A32B32G32R32F => return .copy(a, from, pitch, width, height, .DXGI_FORMAT_R32G32B32A32_FLOAT, false),
+        .D3DFMT_A16B16G16R16F => return .copy(a, from, pitch, width, height, .r16g16b16a16_sfloat, false),
+        .D3DFMT_A32B32G32R32F => return .copy(a, from, pitch, width, height, .r32g32b32a32_sfloat, false),
         .D3DFMT_R5G6B5, .D3DFMT_X1R5G5B5, .D3DFMT_A1R5G5B5 => {
             const out = try a.alloc(u8, @as(usize, width) * height * 4);
             for (0..height) |y| for (0..width) |x| {
                 out[(y * width + x) * 4 ..][0..4].* = widened(std.mem.readInt(u16, from[y * pitch + x * 2 ..][0..2], .little), format == .D3DFMT_R5G6B5);
             };
-            return .{ .width = width, .height = height, .format = .DXGI_FORMAT_B8G8R8A8_UNORM, .pixels = out };
+            return .{ .width = width, .height = height, .format = .b8g8r8a8_unorm, .pixels = out };
         },
         else => return error.Unsupported,
     }

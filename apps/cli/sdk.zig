@@ -22,7 +22,7 @@ out: *std.Io.Writer,
 wrong: *std.Io.Writer,
 
 /// The Skry libraries in each SDK's `skry` folder, each given to every library generated.
-const libraries = [_][]const u8{ "SkryRt", "Wraith.Math", "Wraith.Ui", "Wraith" };
+const libraries = [_][]const u8{ "SkryRt", "Wraith.Math", "Wraith.Gpu", "Wraith.Ui", "Wraith" };
 
 pub const Doing = enum { sdk, build, pack, publish };
 
@@ -106,8 +106,9 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
         .{ .library = null, .path = "skry.zig", .as = .{ .zig = .{ .skry = true } } },
         .{ .library = given.items[0].dir, .path = "skryrt.zig", .as = .{ .zig = .{} } },
         .{ .library = given.items[1].dir, .path = "wraith_math.zig", .as = .{ .zig = .{ .types = &.{.{ .name = "Wraith.Math", .is = "lib_math" }} } } },
-        .{ .library = given.items[2].dir, .path = "wraith_ui.zig", .as = .{ .zig = .{} } },
-        .{ .library = given.items[3].dir, .path = "wraith.zig", .as = .{ .zig = .{} } },
+        .{ .library = given.items[2].dir, .path = "wraith_gpu.zig", .as = .{ .zig = .{} } },
+        .{ .library = given.items[3].dir, .path = "wraith_ui.zig", .as = .{ .zig = .{} } },
+        .{ .library = given.items[4].dir, .path = "wraith.zig", .as = .{ .zig = .{} } },
     });
     // Each plugin's, those it depends on first. They can use any of those, as `depends` says, not `skry.json`
     var modules: std.ArrayList(u8) = .empty;
@@ -121,7 +122,7 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
     for (made.items, 0..) |m, i| {
         var problems: std.ArrayList(lang.Problem) = .empty;
         // Only those before it, so a dependency doesn't take the plugin as one of its own
-        const libs = if (m.as == .json) given.items[0 .. given.items.len - 1] else if (m.all) given.items[0 .. sdk_count + i - 5] else given.items[0..sdk_count];
+        const libs = if (m.as == .json) given.items[0 .. given.items.len - 1] else if (m.all) given.items[0 .. sdk_count + i - 6] else given.items[0..sdk_count];
         lang.run(s.a, s.io, .{ .library = m.library, .libraries = libs, .uses_all = m.all, .outputs = &.{.{ .path = m.path, .as = m.as }}, .dir = dir }, &problems) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => {
@@ -504,7 +505,7 @@ const build_zig =
     \\const libraries = [_][]const u8{{ {s} }};
     \\
     \\/// What its code imports.
-    \\const modules = [_][]const u8{{ "skry", "skryrt", "skry_rt_zig", "wraith_math", "wraith_ui", "wraith" }} ++ libraries;
+    \\const modules = [_][]const u8{{ "skry", "skryrt", "skry_rt_zig", "wraith_math", "wraith_gpu", "wraith_ui", "wraith" }} ++ libraries;
     \\
     \\/// The libraries `plugin.skry`'s `native` names, without `.dll`.
     \\const native: struct {{ x64: ?[]const u8, x86: ?[]const u8 }} = .{{ .x64 = {s}, .x86 = {s} }};
@@ -537,8 +538,9 @@ const build_zig =
     \\    const skryrt = generated(b, "skryrt", &.{{.{{ .name = "skry", .module = skry }}}});
     \\    _ = generated(b, "skry_rt_zig", &.{{.{{ .name = "api", .module = skryrt }}}});
     \\    const math = generated(b, "wraith_math", &.{{ .{{ .name = "skry", .module = skry }}, .{{ .name = "lib_math", .module = lib_math }} }});
+    \\    const gpu = generated(b, "wraith_gpu", &.{{.{{ .name = "skry", .module = skry }}}});
     \\    const ui = generated(b, "wraith_ui", &.{{ .{{ .name = "skry", .module = skry }}, .{{ .name = "wraith_math", .module = math }} }});
-    \\    const uses = [_]std.Build.Module.Import{{ .{{ .name = "skry", .module = skry }}, .{{ .name = "skryrt", .module = skryrt }}, .{{ .name = "wraith_math", .module = math }}, .{{ .name = "wraith_ui", .module = ui }} }};
+    \\    const uses = [_]std.Build.Module.Import{{ .{{ .name = "skry", .module = skry }}, .{{ .name = "skryrt", .module = skryrt }}, .{{ .name = "wraith_math", .module = math }}, .{{ .name = "wraith_gpu", .module = gpu }}, .{{ .name = "wraith_ui", .module = ui }} }};
     \\    const wraith = generated(b, "wraith", &uses);
     \\    var imports: std.ArrayList(std.Build.Module.Import) = .empty;
     \\    imports.appendSlice(b.allocator, &(uses ++ [_]std.Build.Module.Import{{.{{ .name = "wraith", .module = wraith }}}})) catch @panic("out of memory");

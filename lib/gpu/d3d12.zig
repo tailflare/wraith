@@ -395,7 +395,8 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
     defer com.release(back);
     const what = back.GetDesc();
     const width: u32 = @intCast(what.Width);
-    const pitch = std.mem.alignForward(u32, width * (root.Captured.bytesOf(what.Format) orelse return error.Unsupported), D.D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+    const format = root.fromDxgi(what.Format) orelse return error.Unsupported;
+    const pitch = std.mem.alignForward(u32, width * (root.Captured.bytesOf(format) orelse return error.Unsupported), D.D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
     var heap: D.D3D12_HEAP_PROPERTIES = .{ .Type = .D3D12_HEAP_TYPE_READBACK };
     var desc: D.D3D12_RESOURCE_DESC = .{ .Dimension = .D3D12_RESOURCE_DIMENSION_BUFFER, .Width = @as(u64, pitch) * what.Height, .Height = 1, .DepthOrArraySize = 1, .MipLevels = 1, .SampleDesc = .{ .Count = 1 }, .Layout = .D3D12_TEXTURE_LAYOUT_ROW_MAJOR };
     var out: *anyopaque = undefined;
@@ -420,20 +421,21 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
 
     try check(buffer.Map(0, null, &out));
     defer buffer.Unmap(0, null);
-    return .copy(a, @ptrCast(out), pitch, width, what.Height, what.Format, false);
+    return .copy(a, @ptrCast(out), pitch, width, what.Height, format, false);
 }
 
 /// See `root.read`. Every level of its first slice, by our own list on the game's queue, in the state it says it's in between frames.
-pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D) root.CaptureError!root.Read {
+pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, why: *root.Unsupported) root.CaptureError!root.Read {
     const device: *D.ID3D12Device = @ptrFromInt(handles.device);
     const theirs: *D.ID3D12CommandQueue = @ptrFromInt(handles.queue);
     if (texture.handle == 0) return error.Failed;
-    const source = com.query(D.ID3D12Resource, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Unsupported)) orelse return error.Unsupported;
+    const source = com.query(D.ID3D12Resource, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return root.unsupported(why, .not_2d))) orelse return root.unsupported(why, .not_2d);
     defer com.release(source);
     var what = source.GetDesc();
-    if (what.Dimension != .D3D12_RESOURCE_DIMENSION_TEXTURE2D or what.SampleDesc.Count > 1) return error.Unsupported;
+    if (what.Dimension != .D3D12_RESOURCE_DIMENSION_TEXTURE2D) return root.unsupported(why, .not_2d);
+    if (what.SampleDesc.Count > 1) return root.unsupported(why, .{ .multisampled = what.SampleDesc.Count });
     const count: u32 = what.MipLevels;
-    var levels: root.Levels = try .init(a, root.typed(what.Format), @intCast(what.Width), what.Height, count);
+    var levels: root.Levels = try .init(a, why, root.fromDxgi(what.Format) orelse return root.unsupported(why, .{ .dxgi = what.Format }), @intCast(what.Width), what.Height, count);
     errdefer levels.deinit(a);
     const footprints = try a.alloc(D.D3D12_PLACED_SUBRESOURCE_FOOTPRINT, count);
     defer a.free(footprints);

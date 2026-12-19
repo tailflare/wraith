@@ -1,29 +1,8 @@
 namespace Wraith;
 
-/// Pixel formats, with the same numbers as DXGI's.
-enum PixelFormat: u32 {
-    rgba32f = 2,
-    rgba16f = 10,
-    rgb10a2 = 24,
-    rgba8 = 28,
-    rgba8Srgb = 29,
-    bc1 = 71,
-    bc1Srgb = 72,
-    bc2 = 74,
-    bc3 = 77,
-    bc3Srgb = 78,
-    bc4 = 80,
-    bc5 = 83,
-    bgra8 = 87,
-    bgra8Srgb = 91,
-    bc6h = 95,
-    bc7 = 98,
-    bc7Srgb = 99,
-}
-
 struct ImageInfo {
     size: Math.Size,
-    format: PixelFormat,
+    format: Gpu.Format,
 
     /// Each half the last.
     levels: u32 = 1,
@@ -80,7 +59,7 @@ trait Image: Skry.Owned {
     fn pixels() []const u8;
 
     /// Converts it to another format. Tone maps HDR if the format can't hold it.
-    async fn convert(to: PixelFormat) ImageError!Image;
+    async fn convert(to: Gpu.Format) ImageError!Image;
 
     /// With every level below the first made from it.
     async fn withLevels() ImageError!Image;
@@ -98,7 +77,7 @@ trait Image: Skry.Owned {
 /// Any thread.
 trait Images {
     /// Decodes `file` to `to`, or its own format by default. Float images are `scrgb`.
-    async fn decode(file: []const u8, to: ?PixelFormat) ImageError!Image;
+    async fn decode(file: []const u8, to: ?Gpu.Format) ImageError!Image;
 
     /// One of `pixels`, which are copied, laid out as `Image.pixels` has them.
     fn make(info: ImageInfo, pixels: []const u8) ImageError!Image;

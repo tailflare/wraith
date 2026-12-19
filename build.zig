@@ -74,7 +74,7 @@ pub fn build(b: *std.Build) void {
     launcher.add(layers, tests);
     setup.add(layers, tests);
     sdk.add(b, v);
-    js.addTests(b, tests, typesTool(.{ .b = b, .target = b.graph.host, .optimize = .safe }, v, "js"));
+    js.addTests(b, tests, typesTool(.{ .b = b, .target = b.graph.host, .optimize = .safe }, v, "js"), v.math_folder, v.gpu_folder);
 
     // The installed `wraith.exe`, so it starts the daemon from beside it
     const run = std.Build.Step.Run.create(b, "run wraith");
@@ -258,6 +258,7 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
     c.addIncludePath(v.api_c.dirname());
     c.addIncludePath(v.rt_c.dirname());
     c.addIncludePath(v.math_c.dirname());
+    c.addIncludePath(v.gpu_c.dirname());
     c.addIncludePath(v.ui_c.dirname());
     c.addIncludePath(v.example.c.dirname());
     options.addOptionPath("c", l.t.library(b.fmt("fake_c_{s}", .{l.t.arch()}), c).getEmittedBin());
@@ -271,6 +272,7 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
     cpp.addIncludePath(v.skry_cpp.dirname());
     cpp.addIncludePath(v.rt_cpp.dirname());
     cpp.addIncludePath(v.math_cpp.dirname());
+    cpp.addIncludePath(v.gpu_cpp.dirname());
     cpp.addIncludePath(v.ui_cpp.dirname());
     cpp.addIncludePath(v.example.cpp.dirname());
     options.addOptionPath("cpp", l.t.library(b.fmt("fake_cpp_{s}", .{l.t.arch()}), cpp).getEmittedBin());
@@ -280,10 +282,11 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
         const skry = rust.crate(l.t, triple, .{ .name = "skry", .root = v.skry_rust });
         const skryrt = rust.crate(l.t, triple, .{ .name = "skryrt", .root = v.rt_rust, .deps = &.{.{ "skry", skry }} });
         const math = rust.crate(l.t, triple, .{ .name = "wraith_math", .root = v.math_rust, .deps = &.{.{ "skry", skry }} });
+        const gpu = rust.crate(l.t, triple, .{ .name = "wraith_gpu", .root = v.gpu_rust, .deps = &.{.{ "skry", skry }} });
         const ui = rust.crate(l.t, triple, .{ .name = "wraith_ui", .root = v.ui_rust, .deps = &.{ .{ "skry", skry }, .{ "wraith_math", math } } });
-        const api = rust.crate(l.t, triple, .{ .name = "wraith", .root = v.api_rust, .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_ui", ui } } });
-        const example = rust.crate(l.t, triple, .{ .name = "wraith_tests_plugins", .root = v.example.rust, .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_ui", ui }, .{ "wraith", api } } });
-        options.addOptionPath("rust", rust.crate(l.t, triple, .{ .name = b.fmt("fake_rust_{s}", .{l.t.arch()}), .root = b.path("tests/plugins/fake.rs"), .kind = "cdylib", .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_ui", ui }, .{ "wraith", api }, .{ "wraith_tests_plugins", example } } }));
+        const api = rust.crate(l.t, triple, .{ .name = "wraith", .root = v.api_rust, .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_gpu", gpu }, .{ "wraith_ui", ui } } });
+        const example = rust.crate(l.t, triple, .{ .name = "wraith_tests_plugins", .root = v.example.rust, .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_gpu", gpu }, .{ "wraith_ui", ui }, .{ "wraith", api } } });
+        options.addOptionPath("rust", rust.crate(l.t, triple, .{ .name = b.fmt("fake_rust_{s}", .{l.t.arch()}), .root = b.path("tests/plugins/fake.rs"), .kind = "cdylib", .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_gpu", gpu }, .{ "wraith_ui", ui }, .{ "wraith", api }, .{ "wraith_tests_plugins", example } } }));
     } else options.addOption([]const u8, "rust", "");
     if (cs.runtimeId(l.t)) |rid| {
         options.addOptionPath("cs", cs.library(l.t, rid, "tests/plugins/cs", "Fake", &fakeCs(v)));
@@ -292,7 +295,7 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
 }
 
 /// What the fake in C# is built with beside its project.
-fn fakeCs(v: Skry) [8]cs.File {
+fn fakeCs(v: Skry) [9]cs.File {
     return .{
         .{ "Fake.cs", v.b.path("tests/plugins/cs/Fake.cs") },
         .{ "Skry.cs", v.skry_cs },
@@ -300,6 +303,7 @@ fn fakeCs(v: Skry) [8]cs.File {
         .{ "skryrt.g.cs", v.rt_cs },
         .{ "SkryRt.cs", v.await_cs },
         .{ "wraith_math.g.cs", v.math_cs },
+        .{ "wraith_gpu.g.cs", v.gpu_cs },
         .{ "wraith_ui.g.cs", v.ui_cs },
         .{ "wraith_tests_plugins.g.cs", v.example.cs },
     };

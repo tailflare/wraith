@@ -61,13 +61,13 @@ const Image = struct {
         return .from(i.bytes);
     }
 
-    pub fn convert(i: *Image, to: W.PixelFormat) Skry.Promise(Made) {
+    pub fn convert(i: *Image, to: gpu.Format) Skry.Promise(Made) {
         return jobs.start(i.thing.things.tasks, Made, &i.thing, .{ i, to }, struct {
-            fn run(x: *Image, as: W.PixelFormat, _: Allocator) Made {
+            fn run(x: *Image, as: gpu.Format, _: Allocator) Made {
                 const things = x.thing.things;
                 const image = known(x.what, x.bytes) catch |err| return .from(explained(things, err));
-                const format = formatOf(as) orelse return .from(explained(things, error.Unsupported));
-                return made(things, images.convert(gpa, things.tasks.fibers.io(), image, format));
+                if (as.info() == null) return .from(explained(things, error.Unsupported));
+                return made(things, images.convert(gpa, things.tasks.fibers.io(), image, as));
             }
         }.run);
     }
@@ -184,10 +184,10 @@ pub fn handOver(given: W.Image, to: *Things) error{ OutOfMemory, Closing, NotOur
 
 /// A plugin's `Things`, as its `Wraith.Images`.
 pub const Api = opaque {
-    pub fn decode(x: *Api, file: skry.ConstSlice(u8), to: skry.Opt(W.PixelFormat)) Skry.Promise(Made) {
+    pub fn decode(x: *Api, file: skry.ConstSlice(u8), to: skry.Opt(gpu.Format)) Skry.Promise(Made) {
         const things: *Things = @ptrCast(@alignCast(x));
         return jobs.start(things.tasks, Made, null, .{ things, file, to }, struct {
-            fn run(t: *Things, bytes: skry.ConstSlice(u8), as: skry.Opt(W.PixelFormat), _: Allocator) Made {
+            fn run(t: *Things, bytes: skry.ConstSlice(u8), as: skry.Opt(gpu.Format), _: Allocator) Made {
                 return decoded(t, bytes.slice(), as.get());
             }
         }.run);
@@ -202,11 +202,10 @@ pub const Api = opaque {
 };
 
 /// The picture in `file`, as the plugin's.
-pub fn decoded(things: *Things, file: []const u8, to: ?W.PixelFormat) Made {
-    const asked: ?images.Format = if (to) |f| formatOf(f) orelse return .from(explained(things, error.Unsupported)) else null;
+pub fn decoded(things: *Things, file: []const u8, to: ?gpu.Format) Made {
+    if (to) |f| if (f.info() == null) return .from(explained(things, error.Unsupported));
     const image = images.decode(gpa, file) catch |err| return .from(explained(things, err));
-    // What the API has no name for loses nothing in floats
-    const want = asked orelse if (numberOf(image.format) == null) .r32g32b32a32_sfloat else image.format;
+    const want = to orelse image.format;
     if (want == image.format) return made(things, image);
     defer gpa.free(image.pixels);
     return made(things, images.convert(gpa, things.tasks.fibers.io(), image, want));
@@ -217,7 +216,7 @@ pub fn known(what: W.ImageInfo, pixels: []const u8) images.Error!images.Image {
     const image: images.Image = .{
         .width = what.size.width,
         .height = what.size.height,
-        .format = formatOf(what.format) orelse return error.Unsupported,
+        .format = if (what.format.info() != null) what.format else return error.Unsupported,
         .levels = what.levels,
         .space = switch (what.colorSpace) {
             .scrgb => .scrgb,
@@ -236,7 +235,7 @@ fn made(things: *Things, given: images.Error!images.Image) Made {
     const image = given catch |err| return .from(explained(things, err));
     const what: W.ImageInfo = .{
         .size = .{ .width = image.width, .height = image.height },
-        .format = numberOf(image.format).?,
+        .format = image.format,
         .levels = image.levels,
         .colorSpace = switch (image.space) {
             .srgb => .srgb,
@@ -246,16 +245,6 @@ fn made(things: *Things, given: images.Error!images.Image) Made {
         .sdrWhite = image.white,
     };
     return .from(Image.create(things, what, image.pixels) catch |err| return .from(explained(things, err)));
-}
-
-fn formatOf(f: W.PixelFormat) ?images.Format {
-    if (std.enums.tagName(W.PixelFormat, f) == null) return null;
-    return .fromDxgi(@fromBackingInt(@intCast(@backingInt(f))));
-}
-
-fn numberOf(f: images.Format) ?W.PixelFormat {
-    const n: W.PixelFormat = @fromBackingInt(@intCast(@backingInt(f.toDxgi() orelse return null)));
-    return if (std.enums.tagName(W.PixelFormat, n) != null) n else null;
 }
 
 fn explained(things: *Things, err: anyerror) Error {
@@ -316,7 +305,7 @@ fn captured(things: *Things, with_overlay: bool) W.CaptureError.Error!W.Image {
     };
     const what: W.ImageInfo = .{
         .size = .{ .width = c.width, .height = c.height },
-        .format = @fromBackingInt(@intCast(@backingInt(c.format))),
+        .format = c.format,
         .colorSpace = frame.?.colorSpace,
         .sdrWhite = frame.?.sdrWhite,
     };
@@ -360,35 +349,36 @@ fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.I
         error.NoFrames => rt.explain(r, error.NoFrames, "the game hasn't drawn a frame yet", .{}),
         else => rt.explain(r, error.Failed, "{t}", .{err}),
     };
-    const given = readOn(g, g.currentFrame(), texture);
+    var why: gpu.Unsupported = .api;
+    const given = readOn(g, g.currentFrame(), texture, &why);
     // The rest isn't the game's to wait for
     Phases.hop(g.a, fibers, null) catch {};
     const c = given catch |err| return switch (err) {
         error.NoFrames => rt.explain(r, error.NoFrames, "the game isn't drawing", .{}),
-        error.Unsupported => rt.explain(r, error.Unsupported, "can't read this texture", .{}),
+        error.Unsupported => rt.explain(r, error.Unsupported, "can't read this texture, as {f}", .{why}),
         error.DeviceLost => rt.explain(r, error.Failed, "the game's graphics device is lost", .{}),
         error.OutOfMemory => rt.explain(r, error.Failed, "out of memory", .{}),
         error.Failed => rt.explain(r, error.Failed, "reading the texture failed", .{}),
     };
     const what: W.ImageInfo = .{
         .size = .{ .width = c.width, .height = c.height },
-        .format = @fromBackingInt(@intCast(@backingInt(c.format))),
+        .format = c.format,
         .levels = c.levels,
         .colorSpace = switch (c.format) {
-            .DXGI_FORMAT_R16G16B16A16_FLOAT, .DXGI_FORMAT_R32G32B32A32_FLOAT, .DXGI_FORMAT_BC6H_UF16 => .scrgb,
+            .r16g16b16a16_sfloat, .r32g32b32a32_sfloat, .bc6h_ufloat => .scrgb,
             else => .srgb,
         },
     };
     const region = texture.region.get() orelse return Image.create(things, what, c.pixels) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
     defer gpa.free(c.pixels);
-    const whole = known(what, c.pixels) catch return rt.explain(r, error.Unsupported, "can't read this texture", .{});
+    const whole = known(what, c.pixels) catch |err| return rt.explain(r, error.Unsupported, "can't crop this texture, as it's {t}, {d} by {d} with {d} levels: {t}", .{ c.format, c.width, c.height, c.levels, err });
     const part = images.cropped(gpa, things.tasks.fibers.io(), whole, region) catch |err| return switch (err) {
         error.Unsupported => rt.explain(r, error.Unsupported, "the region is outside the texture, or its format can't be cropped", .{}),
         else => rt.explain(r, error.Failed, "cropping it failed: {t}", .{err}),
     };
     const made_what: W.ImageInfo = .{
         .size = .{ .width = part.width, .height = part.height },
-        .format = numberOf(part.format).?,
+        .format = part.format,
         .levels = 1,
         .colorSpace = what.colorSpace,
         .sdrWhite = what.sdrWhite,
@@ -397,7 +387,7 @@ fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.I
 }
 
 /// In a draw phase.
-fn readOn(g: *Graphics, frame: ?W.Frame, texture: W.GameTexture) (gpu.CaptureError || error{NoFrames})!gpu.Read {
+fn readOn(g: *Graphics, frame: ?W.Frame, texture: W.GameTexture, why: *gpu.Unsupported) (gpu.CaptureError || error{NoFrames})!gpu.Read {
     const f = frame orelse return error.NoFrames;
     const device = f.device.get() orelse return error.NoFrames;
     return gpu.read(gpa, device, .{
@@ -407,7 +397,7 @@ fn readOn(g: *Graphics, frame: ?W.Frame, texture: W.GameTexture) (gpu.CaptureErr
         .width = texture.size.width,
         .height = texture.size.height,
         .levels = texture.levels,
-    }, .{ .ctx = g, .pass = passOn });
+    }, .{ .ctx = g, .pass = passOn }, why);
 }
 
 /// `gpu.Chain`'s. `ctx` is the `Graphics`.
@@ -429,17 +419,17 @@ test "pixels become an image, files of it and back, and one nobody drops goes wi
     const red = [4]u8{ 255, 0, 0, 255 };
     const pixels: [4][4]u8 = @splat(red);
     const bytes: []const u8 = @ptrCast(&pixels);
-    const what: W.ImageInfo = .{ .size = .{ .width = 2, .height = 2 }, .format = .rgba8 };
+    const what: W.ImageInfo = .{ .size = .{ .width = 2, .height = 2 }, .format = .r8g8b8a8_unorm };
     const image = try all.make(what, .from(bytes)).get();
     defer image.drop();
     try testing.expectEqualSlices(u8, bytes, image.pixels().slice());
-    const swapped = try (try rt.await(io, image.convert(.bgra8))).get();
+    const swapped = try (try rt.await(io, image.convert(.b8g8r8a8_unorm))).get();
     try testing.expectEqual([4]u8{ 0, 0, 255, 255 }, swapped.pixels().slice()[0..4].*);
-    try testing.expectEqual(.bgra8, swapped.info().format);
+    try testing.expectEqual(.b8g8r8a8_unorm, swapped.info().format);
 
     const file = try (try rt.await(io, image.encode(.png))).get();
     defer file.owner.drop();
-    const back = try (try rt.await(io, all.decode(file.bytes, .from(.rgba8)))).get();
+    const back = try (try rt.await(io, all.decode(file.bytes, .from(.r8g8b8a8_unorm)))).get();
     defer back.drop();
     try testing.expectEqualSlices(u8, bytes, back.pixels().slice());
 

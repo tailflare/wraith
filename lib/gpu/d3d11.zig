@@ -574,21 +574,21 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
     var m: D.D3D11_MAPPED_SUBRESOURCE = .{};
     try check(context.Map(@ptrCast(staging), 0, .D3D11_MAP_READ, 0, &m));
     defer context.Unmap(@ptrCast(staging), 0);
-    return .copy(a, @ptrCast(m.pData.?), m.RowPitch, desc.Width, desc.Height, desc.Format, false);
+    return .copy(a, @ptrCast(m.pData.?), m.RowPitch, desc.Width, desc.Height, root.fromDxgi(desc.Format) orelse return error.Unsupported, false);
 }
 
 /// See `root.read`. Its first slice, if it's an array, through one staging copy.
-pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D) root.CaptureError!root.Read {
+pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, why: *root.Unsupported) root.CaptureError!root.Read {
     const device: *D.ID3D11Device = @ptrFromInt(handles.device);
     const context: *D.ID3D11DeviceContext = @ptrFromInt(handles.context);
     if (texture.handle == 0) return error.Failed;
     // Unity gives an `ID3D11Resource`
-    const source = com.query(D.ID3D11Texture2D, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Unsupported)) orelse return error.Unsupported;
+    const source = com.query(D.ID3D11Texture2D, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return root.unsupported(why, .not_2d))) orelse return root.unsupported(why, .not_2d);
     defer com.release(source);
     var desc: D.D3D11_TEXTURE2D_DESC = .{};
     source.GetDesc(&desc);
-    if (desc.SampleDesc.Count > 1) return error.Unsupported;
-    var levels: root.Levels = try .init(a, root.typed(desc.Format), desc.Width, desc.Height, desc.MipLevels);
+    if (desc.SampleDesc.Count > 1) return root.unsupported(why, .{ .multisampled = desc.SampleDesc.Count });
+    var levels: root.Levels = try .init(a, why, root.fromDxgi(desc.Format) orelse return root.unsupported(why, .{ .dxgi = desc.Format }), desc.Width, desc.Height, desc.MipLevels);
     errdefer levels.deinit(a);
     desc.ArraySize = 1;
     desc.Usage = .D3D11_USAGE_STAGING;

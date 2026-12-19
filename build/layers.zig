@@ -46,6 +46,9 @@ pub const Lib = struct {
     /// `Wraith.Math`, generated, as `wraith_math`: `math`'s own types.
     math_types: *Module,
 
+    /// `Wraith.Gpu`, generated, as `wraith_gpu`: texzel's formats.
+    gpu_types: *Module,
+
     /// A test device and swap chain for each graphics API.
     devices: *Module,
 
@@ -84,6 +87,7 @@ pub const Lib = struct {
         // None for the layers that compile them
         if (v.shaders_compiled) |file| gpu.addImport("compiled_shaders", t.moduleAt(file, .{}));
         const math_types = t.moduleAt(v.math, .{ .skry = types, .lib_math = math });
+        const gpu_types = t.moduleAt(v.gpu, .{ .skry = types, .texzel = texzel });
         const ui_types = t.moduleAt(v.ui, .{ .skry = types, .wraith_math = math_types });
         const memory = t.module("lib/memory/root.zig", .{ .lib_atomic = atomic });
         const view = t.module("lib/view/root.zig", .{ .lib_math = math, .wraith_ui = ui_types });
@@ -99,6 +103,7 @@ pub const Lib = struct {
             .math = math,
             .memory = memory,
             .math_types = math_types,
+            .gpu_types = gpu_types,
             .vulkan = vulkan,
             .devices = devices,
             .gpu = gpu,
@@ -256,7 +261,7 @@ pub const Layers = struct {
         const rt = v.runtime(t, types);
         const lib: Lib = .init(t, v, types);
         // Its `SkryRt` is skry_rt's own, so a plugin's `Runtime` is the host's
-        const api = t.moduleAt(v.api, .{ .skry = types, .skryrt = rt.api, .wraith_math = lib.math_types, .wraith_ui = lib.ui_types });
+        const api = t.moduleAt(v.api, .{ .skry = types, .skryrt = rt.api, .wraith_math = lib.math_types, .wraith_gpu = lib.gpu_types, .wraith_ui = lib.ui_types });
         const build_info = common.buildInfo(t);
         return .{ .t = t, .v = v, .types = types, .lib = lib, .shared = .init(t, v, types, api, rt, lib, build_info), .build_info = build_info, .api = api, .rt = rt };
     }
@@ -338,7 +343,7 @@ pub const Layers = struct {
 
     /// A plugin: its generated code alone, the API's and that of the libraries it uses.
     pub fn plugin(l: Layers, path: []const u8) *Module {
-        return l.t.module(path, .{ .wraith = l.api, .wraith_math = l.lib.math_types, .wraith_ui = l.lib.ui_types, .skryrt = l.rt.api });
+        return l.t.module(path, .{ .wraith = l.api, .wraith_math = l.lib.math_types, .wraith_gpu = l.lib.gpu_types, .wraith_ui = l.lib.ui_types, .skryrt = l.rt.api });
     }
 
     /// `shared/script`: what script languages share, over the API a plugin has.
@@ -397,6 +402,7 @@ pub const Layers = struct {
             .wraith = l.api,
             .wraith_ui = l.lib.ui_types,
             .wraith_math = l.lib.math_types,
+            .wraith_gpu = l.lib.gpu_types,
             .wraith_workbench = l.generated(l.v.workbench),
             .skry_rt_zig = l.rt.zig,
         }));
@@ -417,7 +423,7 @@ pub const Layers = struct {
 
     /// A library's generated Zig, on the API.
     pub fn generated(l: Layers, zig: std.Build.LazyPath) *Module {
-        return l.t.moduleAt(zig, .{ .skry = l.types, .wraith = l.api, .wraith_math = l.lib.math_types, .wraith_ui = l.lib.ui_types, .skryrt = l.rt.api });
+        return l.t.moduleAt(zig, .{ .skry = l.types, .wraith = l.api, .wraith_math = l.lib.math_types, .wraith_gpu = l.lib.gpu_types, .wraith_ui = l.lib.ui_types, .skryrt = l.rt.api });
     }
 
     /// `apps/helper`.

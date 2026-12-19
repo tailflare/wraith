@@ -10,6 +10,7 @@ const Shared = @import("../../Shared.zig");
 const Text = lib_view.Text;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Gpu = @import("wraith_gpu").Wraith.Gpu;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -225,7 +226,7 @@ fn rangesOf(image: W.Image) Ranges {
     const info = image.info();
     // Skips its smaller levels
     const n = @as(usize, info.size.width) * info.size.height;
-    return if (info.format == .rgba8) rangesIn([4]u8, @ptrCast(pixels[0 .. n * 4]), 255) else rangesIn([4]f16, @ptrCast(@alignCast(pixels[0 .. n * 8])), 1);
+    return if (info.format == .r8g8b8a8_unorm) rangesIn([4]u8, @ptrCast(pixels[0 .. n * 4]), 255) else rangesIn([4]f16, @ptrCast(@alignCast(pixels[0 .. n * 8])), 1);
 }
 
 fn rangesIn(comptime P: type, pixels: []const P, whole: f32) Ranges {
@@ -384,7 +385,7 @@ fn zoomed(pan: Vec2, at: Vec2, by: f32) Vec2 {
 fn pixelAt(image: W.Image, info: W.ImageInfo, i: usize) [4]f32 {
     const pixels = image.pixels().slice();
     var out: [4]f32 = undefined;
-    if (info.format == .rgba8) {
+    if (info.format == .r8g8b8a8_unorm) {
         for (&out, pixels[i * 4 ..][0..4]) |*o, v| o.* = @as(f32, @floatFromInt(v)) / 255;
     } else for (&out, @as([4]f16, @bitCast(pixels[i * 8 ..][0..8].*))) |*o, v| o.* = v;
     return out;
@@ -429,7 +430,7 @@ pub fn inspect(t: *Texture, a: std.mem.Allocator, f: Facts) void {
     const info = t.image.info();
     const is = f.head("picture", "Picture");
     is.say("Size", .plain, units.say(a, "{d} x {d}", .{ info.size.width, info.size.height }));
-    is.say("Format", .plain, units.say(a, "{s} (DXGI {d})", .{ formatName(a, info.format), @backingInt(info.format) }));
+    is.say("Format", .plain, formatName(a, info.format));
     is.say("Mips", .plain, units.count(a, info.levels));
     is.say("In memory", .plain, units.size(a, t.image.pixels().slice().len));
     is.say("sRGB", .plain, if (isSrgb(info.format)) "yes" else "no");
@@ -439,16 +440,22 @@ pub fn inspect(t: *Texture, a: std.mem.Allocator, f: Facts) void {
     for ([_][]const u8{ "Red", "Green", "Blue", "Alpha" }, t.ranges) |label, range| r.say(label, .plain, if (range[0] == range[1]) units.say(a, "{d:.3}", .{range[0]}) else units.say(a, "{d:.3} to {d:.3}", .{ range[0], range[1] }));
 }
 
-fn isSrgb(format: W.PixelFormat) bool {
-    return std.mem.endsWith(u8, std.enums.tagName(W.PixelFormat, format) orelse "", "Srgb");
+fn isSrgb(format: Gpu.Format) bool {
+    return std.mem.endsWith(u8, std.enums.tagName(Gpu.Format, format) orelse "", "_srgb");
 }
 
 /// Like `BC7 sRGB`.
-fn formatName(a: std.mem.Allocator, format: W.PixelFormat) []const u8 {
-    const name = std.enums.tagName(W.PixelFormat, format) orelse return "unknown";
-    const srgb = isSrgb(format);
-    const plain = std.ascii.allocUpperString(a, name[0 .. name.len - if (srgb) @as(usize, 4) else 0]) catch return name;
-    return if (srgb) units.say(a, "{s} sRGB", .{plain}) else plain;
+fn formatName(a: std.mem.Allocator, format: Gpu.Format) []const u8 {
+    const name = std.enums.tagName(Gpu.Format, format) orelse return units.say(a, "format {d}", .{@backingInt(format)});
+    var out: std.ArrayList(u8) = .empty;
+    var parts = std.mem.splitScalar(u8, name, '_');
+    while (parts.next()) |part| {
+        if (out.items.len > 0) out.append(a, ' ') catch return name;
+        if (std.mem.eql(u8, part, "srgb")) {
+            out.appendSlice(a, "sRGB") catch return name;
+        } else for (part) |c| out.append(a, std.ascii.toUpper(c)) catch return name;
+    }
+    return out.items;
 }
 
 // Actions
@@ -554,5 +561,5 @@ test isOutdated {
 test formatName {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    for ([_]W.PixelFormat{ .bc7Srgb, .rgba16f, .bc1 }, [_][]const u8{ "BC7 sRGB", "RGBA16F", "BC1" }) |format, name| try testing.expectEqualStrings(name, formatName(arena.allocator(), format));
+    for ([_]Gpu.Format{ .bc7_srgb, .r16g16b16a16_sfloat, .bc1_rgba_unorm, @fromBackingInt(250) }, [_][]const u8{ "BC7 sRGB", "R16G16B16A16 SFLOAT", "BC1 RGBA UNORM", "format 250" }) |format, name| try testing.expectEqualStrings(name, formatName(arena.allocator(), format));
 }

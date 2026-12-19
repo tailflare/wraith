@@ -1,20 +1,20 @@
 namespace Wraith.Math;
 
 /// In whole pixels.
-struct Size { width: u32, height: u32 }
+extern struct Size;
 
 /// In whole pixels.
-struct Point { x: i32, y: i32 }
+extern struct Point;
 
 /// In whole pixels, from its top left.
-struct Rect { x: i32, y: i32, width: u32, height: u32 }
+extern struct Rect;
 
-struct Vec2 { x: f32, y: f32 }
-struct Vec3 { x: f32, y: f32, z: f32 }
-struct Vec4 { x: f32, y: f32, z: f32, w: f32 }
+extern struct Vec2;
+extern struct Vec3;
+extern struct Vec4;
 
 /// A rotation, `w` its real part.
-struct Quat { x: f32 = 0, y: f32 = 0, z: f32 = 0, w: f32 = 1 }
+extern struct Quat;
 
 /// For row vectors, as Direct3D has them, `p * m`: a row after another, the last where it's moved to.
-struct Mat4 { m: [16]f32 = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } }
+extern struct Mat4;

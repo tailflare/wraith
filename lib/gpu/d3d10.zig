@@ -267,7 +267,7 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
     var m: D.D3D10_MAPPED_TEXTURE2D = .{};
     try check(staging.Map(0, .D3D10_MAP_READ, 0, &m));
     defer staging.Unmap(0);
-    return .copy(a, @ptrCast(m.pData.?), m.RowPitch, desc.Width, desc.Height, desc.Format, false);
+    return .copy(a, @ptrCast(m.pData.?), m.RowPitch, desc.Width, desc.Height, root.fromDxgi(desc.Format) orelse return error.Unsupported, false);
 }
 
 /// The game's frames in textures our device can open. D3D10's only have a lock if the game uses a newer DXGI than most do.

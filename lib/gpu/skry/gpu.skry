@@ -1,0 +1,4 @@
+namespace Wraith.Gpu;
+
+/// What pixels are, as texzel numbers them. Its members are filled in from texzel.
+extern enum Format;

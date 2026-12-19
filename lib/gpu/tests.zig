@@ -105,7 +105,7 @@ fn captured(game: *Game, pixels: []const u8, size: [2]u32) !void {
     try testing.expectEqual(size, [2]u32{ c.width, c.height });
     try testing.expectEqual(pixels.len, c.pixels.len);
     const bgra = switch (c.format) {
-        .DXGI_FORMAT_B8G8R8A8_UNORM, .DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => true,
+        .b8g8r8a8_unorm, .b8g8r8a8_srgb => true,
         else => false,
     };
     for (std.mem.bytesAsSlice([4]u8, pixels), std.mem.bytesAsSlice([4]u8, c.pixels)) |want, got| {

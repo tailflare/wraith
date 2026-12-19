@@ -14,7 +14,7 @@ unit: lang.Unit,
 variant: usize,
 
 /// Wraith's API and Skry's runtime, which it uses.
-pub const libraries = [_]lang.library.Given{ sources.SkryRt, sources.Math, sources.Ui, sources.Wraith };
+pub const libraries = [_]lang.library.Given{ sources.SkryRt, sources.Math, sources.Gpu, sources.Ui, sources.Wraith };
 
 pub const Error = error{ OutOfMemory, Unsupported };
 

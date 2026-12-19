@@ -90,7 +90,7 @@ test "text and a picture go on the clipboard and come back" {
     try testing.expectEqualStrings(said, (try c.text().get()).slice());
 
     const pixels = [_]u8{ 255, 0, 0, 255, 0, 0, 255, 128 };
-    try (try rt.await(io, c.setImage(.{ .size = .{ .width = 1, .height = 2 }, .format = .rgba8 }, .from(&pixels)))).check();
+    try (try rt.await(io, c.setImage(.{ .size = .{ .width = 1, .height = 2 }, .format = .r8g8b8a8_unorm }, .from(&pixels)))).check();
     try testing.expectEqual(null, (try c.text().get()).optional());
     const image = try (try rt.await(io, c.image())).get();
     defer image.drop();

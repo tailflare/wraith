@@ -203,37 +203,37 @@ pub fn capture(a: std.mem.Allocator, handles: anytype, size: [2]u32) root.Captur
         gl("glReadPixels").?(0, 0, @intCast(size[0]), @intCast(size[1]), Gl.GL_RGBA, Gl.GL_UNSIGNED_BYTE, up.ptr);
         try Guest.check();
     }
-    return .copy(a, up.ptr, pitch, size[0], size[1], .DXGI_FORMAT_R8G8B8A8_UNORM, true);
+    return .copy(a, up.ptr, pitch, size[0], size[1], .r8g8b8a8_unorm, true);
 }
 
 /// See `root.read`. In the game's context, which is current as it presents, as a texture name means nothing in ours. Puts back
 /// what it changes. Compressed ones as they are, float ones as halves and the rest as 8 bits.
-pub fn readTexture(a: std.mem.Allocator, texture: root.Texture2D) root.CaptureError!root.Read {
+pub fn readTexture(a: std.mem.Allocator, texture: root.Texture2D, why: *root.Unsupported) root.CaptureError!root.Read {
     if (sys.opt(gl("wglGetCurrentContext").?()) == null) return error.Failed;
     const name: u32 = @intCast(texture.handle);
     // Only ours count after this
     for (0..16) |_| if (gl("glGetError").?() == 0) break;
-    if (name == 0 or gl("glIsTexture").?(name) == 0) return error.Unsupported;
+    if (name == 0 or gl("glIsTexture").?(name) == 0) return root.unsupported(why, .not_2d);
     const saved: Saved = .take();
     defer saved.restore();
     gl("glBindTexture").?(Gl.GL_TEXTURE_2D, name);
     // Made for another target
-    if (gl("glGetError").?() != 0) return error.Unsupported;
+    if (gl("glGetError").?() != 0) return root.unsupported(why, .not_2d);
     const width = Saved.parameter(0, Gl.GL_TEXTURE_WIDTH);
     const height = Saved.parameter(0, Gl.GL_TEXTURE_HEIGHT);
     const internal = Saved.parameter(0, GL_TEXTURE_INTERNAL_FORMAT);
-    if (gl("glGetError").?() != 0 or width == 0 or height == 0) return error.Unsupported;
+    if (gl("glGetError").?() != 0 or width == 0 or height == 0) return root.unsupported(why, .{ .size = .{ .width = width, .height = height, .levels = 1 } });
     // OpenGL 1.3's, so Windows' own 1.1 says it's a bad enum
     const compressed = Saved.parameter(0, GL_TEXTURE_COMPRESSED) != 0 and gl("glGetError").?() == 0;
     for (0..16) |_| if (gl("glGetError").?() == 0) break;
-    const as: ReadAs = if (compressed) .{ .format = compressedOf(internal) orelse return error.Unsupported } else .of(internal);
+    const as: ReadAs = if (compressed) .{ .format = compressedOf(internal) orelse return root.unsupported(why, .{ .opengl = internal }) } else .of(internal);
     const get_compressed = extension(GetCompressedTexImage, "glGetCompressedTexImage");
-    if (compressed and get_compressed == null) return error.Unsupported;
+    if (compressed and get_compressed == null) return root.unsupported(why, .compressed);
     // Each half the last, for as long as it has them
     var count: u32 = 1;
     while (count < 32 and Saved.parameter(count, Gl.GL_TEXTURE_WIDTH) == @max(width >> @intCast(count), 1)) count += 1;
     _ = gl("glGetError").?();
-    var levels: root.Levels = try .init(a, as.format, width, height, count);
+    var levels: root.Levels = try .init(a, why, as.format, width, height, count);
     errdefer levels.deinit(a);
     for (0..count) |l| {
         const room = levels.place(@intCast(l));
@@ -307,26 +307,26 @@ const ReadAs = struct {
     fn of(internal: u32) ReadAs {
         return switch (internal) {
             // RGBA, RGB, R and RG of 16 and 32 bit floats, R11G11B10 and RGB9E5
-            0x881A, 0x881B, 0x8814, 0x8815, 0x822D, 0x822E, 0x822F, 0x8230, 0x8C3A, 0x8C3D => .{ .format = .DXGI_FORMAT_R16G16B16A16_FLOAT, .pixel = GL_HALF_FLOAT },
-            0x8C41, 0x8C43 => .{ .format = .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB },
-            else => .{ .format = .DXGI_FORMAT_R8G8B8A8_UNORM },
+            0x881A, 0x881B, 0x8814, 0x8815, 0x822D, 0x822E, 0x822F, 0x8230, 0x8C3A, 0x8C3D => .{ .format = .r16g16b16a16_sfloat, .pixel = GL_HALF_FLOAT },
+            0x8C41, 0x8C43 => .{ .format = .r8g8b8a8_srgb },
+            else => .{ .format = .r8g8b8a8_unorm },
         };
     }
 };
 
-/// A compressed internal format as DXGI has it, of those read back.
+/// A compressed internal format, of those read back.
 fn compressedOf(internal: u32) ?root.Format {
     return switch (internal) {
-        0x83F0, 0x83F1 => .DXGI_FORMAT_BC1_UNORM,
-        0x8C4C, 0x8C4D => .DXGI_FORMAT_BC1_UNORM_SRGB,
-        0x83F2 => .DXGI_FORMAT_BC2_UNORM,
-        0x83F3 => .DXGI_FORMAT_BC3_UNORM,
-        0x8C4F => .DXGI_FORMAT_BC3_UNORM_SRGB,
-        0x8DBB => .DXGI_FORMAT_BC4_UNORM,
-        0x8DBD => .DXGI_FORMAT_BC5_UNORM,
-        0x8E8F => .DXGI_FORMAT_BC6H_UF16,
-        0x8E8C => .DXGI_FORMAT_BC7_UNORM,
-        0x8E8D => .DXGI_FORMAT_BC7_UNORM_SRGB,
+        0x83F0, 0x83F1 => .bc1_rgba_unorm,
+        0x8C4C, 0x8C4D => .bc1_rgba_srgb,
+        0x83F2 => .bc2_unorm,
+        0x83F3 => .bc3_unorm,
+        0x8C4F => .bc3_srgb,
+        0x8DBB => .bc4_unorm,
+        0x8DBD => .bc5_unorm,
+        0x8E8F => .bc6h_ufloat,
+        0x8E8C => .bc7_unorm,
+        0x8E8D => .bc7_srgb,
         else => null,
     };
 }

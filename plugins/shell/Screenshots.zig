@@ -110,7 +110,7 @@ fn save(s: *Screenshots, a: std.mem.Allocator, image: W.Image, folder: []const u
     // Tone mapped once, for both that need it
     const flat = made: {
         errdefer if (with_exr) linear.drop();
-        break :made try (try rt.await(io, image.convert(.bgra8))).get();
+        break :made try (try rt.await(io, image.convert(.b8g8r8a8_unorm))).get();
     };
     defer flat.drop();
     const small = flat.encode(.png);

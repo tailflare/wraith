@@ -41,6 +41,13 @@ pub const Skry = struct {
     /// Vectors, matrices and places on the screen, for the API, `lib` and the UI.
     math: LazyPath,
 
+    /// `lib/math/skry` with `lib_math`'s types, reflected.
+    math_folder: LazyPath,
+
+    /// What pixels are, for the API: `lib/gpu/skry` with the formats texzel has, reflected.
+    gpu_folder: LazyPath,
+    gpu: LazyPath,
+
     /// What plugins and programs draw and build a UI with, over `lib/ui`.
     ui: LazyPath,
 
@@ -98,6 +105,12 @@ pub const Skry = struct {
     math_rust: LazyPath,
     math_cs: LazyPath,
 
+    /// `Wraith.Gpu`, which it uses too.
+    gpu_c: LazyPath,
+    gpu_cpp: LazyPath,
+    gpu_rust: LazyPath,
+    gpu_cs: LazyPath,
+
     /// `Wraith.Ui`, which it uses too.
     ui_c: LazyPath,
     ui_cpp: LazyPath,
@@ -111,13 +124,16 @@ pub const Skry = struct {
         const dep = tools.dependency("skry", .{ .target = b.graph.host, .optimize = .safe });
         const tool = dep.artifact("skry");
         const libs = tools.dependency("skry_libs", .{});
-        const math: skry_build.Library = .{ .name = "Wraith.Math", .dir = b.path(math_dir) };
+        const lib_math = b.createModule(.{ .root_source_file = b.path("lib/math/root.zig"), .target = b.graph.host });
+        const math: skry_build.Library = .{ .name = "Wraith.Math", .dir = withReflected(b, tool, math_dir, .{ .types = math_types, .modules = &.{.{ "lib_math", lib_math }}, .name = math_file }) };
         const ui: skry_build.Library = .{ .name = "Wraith.Ui", .dir = b.path(ui_dir) };
+        const texzel = tools.dependency("texzel", .{ .target = b.graph.host, .optimize = .safe }).module("texzel");
+        const gpu: skry_build.Library = .{ .name = "Wraith.Gpu", .dir = withReflected(b, tool, gpu_dir, .{ .types = &.{.{ "Wraith.Gpu.Format", "texzel.core.Format" }}, .modules = &.{.{ "texzel", texzel }}, .name = gpu_file }) };
         const only_math: []const skry_build.Library = b.allocator.dupe(skry_build.Library, &.{math}) catch @panic("OOM");
-        const uses: []const skry_build.Library = b.allocator.dupe(skry_build.Library, &.{ skry_build.runtimeLibrary(dep), math, ui }) catch @panic("OOM");
+        const uses: []const skry_build.Library = b.allocator.dupe(skry_build.Library, &.{ skry_build.runtimeLibrary(dep), math, gpu, ui }) catch @panic("OOM");
         const rt = dep.path("rt");
         const example = b.path("tests/plugins/skry");
-        const with_api: []const skry_build.Library = b.allocator.dupe(skry_build.Library, &.{ uses[0], math, ui, .{ .name = "Wraith", .dir = b.path("api") } }) catch @panic("OOM");
+        const with_api: []const skry_build.Library = b.allocator.dupe(skry_build.Library, &.{ uses[0], math, gpu, ui, .{ .name = "Wraith", .dir = b.path("api") } }) catch @panic("OOM");
         return .{
             .b = b,
             .tool = tool,
@@ -129,12 +145,15 @@ pub const Skry = struct {
             .shaders = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "shaders.zig", .library = b.path(shaders_dir) }),
             .shaders_slang = skry_build.generate(b, tool, .{ .as = .slang, .name = "shaders.gen.slang", .library = b.path(shaders_dir) }),
             .math = skry_build.generate(b, tool, .{ .as = .{ .zig = .{ .types = &.{.{ "Wraith.Math", "lib_math" }} } }, .name = "wraith_math.zig", .library = math.dir }),
+            .math_folder = math.dir,
+            .gpu_folder = gpu.dir,
+            .gpu = skry_build.generate(b, tool, .{ .as = .{ .zig = .{ .types = &.{.{ "Wraith.Gpu.Format", "texzel.core.Format" }} } }, .name = "wraith_gpu.zig", .library = gpu.dir }),
             .ui = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_ui.zig", .library = ui.dir, .libraries = only_math }),
             .api = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith.zig", .library = b.path("api"), .libraries = uses }),
             .api_json = skry_build.generate(b, tool, .{ .as = .json, .name = "Wraith.json", .library = b.path("api"), .libraries = uses }),
             .with_api = with_api,
             .rt = rt,
-            .sources = sourcesOf(b, dep),
+            .sources = sourcesOf(b, dep, math.dir, gpu.dir),
             .link = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_link.zig", .library = b.path("shared/link"), .libraries = uses }),
             .commands = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_commands.zig", .library = b.path("shared/commands"), .libraries = uses }),
             .api_c = skry_build.generate(b, tool, .{ .as = .{ .c = .{} }, .name = "wraith.h", .library = b.path("api"), .libraries = uses }),
@@ -167,6 +186,10 @@ pub const Skry = struct {
             .math_cpp = skry_build.generate(b, tool, .{ .as = .{ .cpp = .{} }, .name = "wraith_math.hpp", .library = math.dir }),
             .math_rust = skry_build.generate(b, tool, .{ .as = .{ .rust = .{} }, .name = "wraith_math.rs", .library = math.dir }),
             .math_cs = skry_build.generate(b, tool, .{ .as = .{ .cs = .{} }, .name = "wraith_math.cs", .library = math.dir }),
+            .gpu_c = skry_build.generate(b, tool, .{ .as = .{ .c = .{} }, .name = "wraith_gpu.h", .library = gpu.dir }),
+            .gpu_cpp = skry_build.generate(b, tool, .{ .as = .{ .cpp = .{} }, .name = "wraith_gpu.hpp", .library = gpu.dir }),
+            .gpu_rust = skry_build.generate(b, tool, .{ .as = .{ .rust = .{} }, .name = "wraith_gpu.rs", .library = gpu.dir }),
+            .gpu_cs = skry_build.generate(b, tool, .{ .as = .{ .cs = .{} }, .name = "wraith_gpu.cs", .library = gpu.dir }),
             .ui_c = skry_build.generate(b, tool, .{ .as = .{ .c = .{} }, .name = "wraith_ui.h", .library = ui.dir, .libraries = only_math }),
             .ui_cpp = skry_build.generate(b, tool, .{ .as = .{ .cpp = .{} }, .name = "wraith_ui.hpp", .library = ui.dir, .libraries = only_math }),
             .ui_rust = skry_build.generate(b, tool, .{ .as = .{ .rust = .{} }, .name = "wraith_ui.rs", .library = ui.dir, .libraries = only_math }),
@@ -175,16 +198,17 @@ pub const Skry = struct {
     }
 
     /// A module with each library's `.skry` embedded, as `lang.library.Given`s by name.
-    fn sourcesOf(b: *std.Build, dep: *std.Build.Dependency) LazyPath {
+    fn sourcesOf(b: *std.Build, dep: *std.Build.Dependency, math: LazyPath, gpu: LazyPath) LazyPath {
         const out = b.addWriteFiles();
         const Library = struct { name: []const u8, dir: LazyPath, files: []const []const u8, uses: []const u8 };
         var text: std.ArrayList(u8) = .empty;
         text.appendSlice(b.allocator, "const Given = @import(\"skry_lang\").library.Given;\n") catch @panic("OOM");
         for ([_]Library{
             .{ .name = "SkryRt", .dir = dep.path("rt"), .files = &.{"rt.skry"}, .uses = "" },
-            .{ .name = "Wraith.Math", .dir = b.path(math_dir), .files = common.filesIn(b, math_dir, ".skry"), .uses = "" },
+            .{ .name = "Wraith.Math", .dir = math, .files = filesWith(b, math_dir, math_file), .uses = "" },
+            .{ .name = "Wraith.Gpu", .dir = gpu, .files = filesWith(b, gpu_dir, gpu_file), .uses = "" },
             .{ .name = "Wraith.Ui", .dir = b.path(ui_dir), .files = common.filesIn(b, ui_dir, ".skry"), .uses = "\"Wraith.Math\"" },
-            .{ .name = "Wraith", .dir = b.path("api"), .files = common.filesIn(b, "api", ".skry"), .uses = "\"SkryRt\", \"Wraith.Math\", \"Wraith.Ui\"" },
+            .{ .name = "Wraith", .dir = b.path("api"), .files = common.filesIn(b, "api", ".skry"), .uses = "\"SkryRt\", \"Wraith.Math\", \"Wraith.Gpu\", \"Wraith.Ui\"" },
             .{ .name = "Wraith.Link", .dir = b.path("shared/link"), .files = common.filesIn(b, "shared/link", ".skry"), .uses = "\"Wraith\"" },
             .{ .name = "Wraith.Commands", .dir = b.path("shared/commands"), .files = common.filesIn(b, "shared/commands", ".skry"), .uses = "\"Wraith\", \"Wraith.Link\"" },
         }) |l| {
@@ -235,7 +259,35 @@ pub const Skry = struct {
     }
 
     pub const math_dir = "lib/math/skry";
+    const math_file = "types.skry";
+    const gpu_file = "formats.skry";
+
+    /// What `lib/math/skry` declares `extern`, from `lib_math`.
+    const math_types: @FieldType(skry_build.Reflect, "types") = &.{
+        .{ "Wraith.Math.Size", "lib_math.Size" },
+        .{ "Wraith.Math.Point", "lib_math.Point" },
+        .{ "Wraith.Math.Rect", "lib_math.Rect" },
+        .{ "Wraith.Math.Vec2", "lib_math.Vec2" },
+        .{ "Wraith.Math.Vec3", "lib_math.Vec3" },
+        .{ "Wraith.Math.Vec4", "lib_math.Vec4" },
+        .{ "Wraith.Math.Quat", "lib_math.Quat" },
+        .{ "Wraith.Math.Mat4", "lib_math.Mat4" },
+    };
+
+    /// A library's folder: `folder`'s `.skry`, and the types `r` reflects as `r.name`.
+    fn withReflected(b: *std.Build, tool: *std.Build.Step.Compile, folder: []const u8, r: skry_build.Reflect) LazyPath {
+        const out = b.addWriteFiles();
+        _ = out.addCopyDirectory(b.path(folder), "", .{});
+        _ = out.addCopyFile(skry_build.reflect(b, tool, r), r.name);
+        return out.getDirectory();
+    }
+
+    /// `folder`'s `.skry` and `reflected`, the files of a library `withReflected` made.
+    fn filesWith(b: *std.Build, folder: []const u8, reflected: []const u8) []const []const u8 {
+        return std.mem.concat(b.allocator, []const u8, &.{ common.filesIn(b, folder, ".skry"), &.{reflected} }) catch @panic("OOM");
+    }
     pub const ui_dir = "lib/ui/skry";
+    pub const gpu_dir = "lib/gpu/skry";
     const shaders_dir = "lib/gpu/shaders";
 
     /// `zig build shaders`: generates the Slang for `lib/gpu`'s shaders, checked in for editors. A test checks it's up to date.

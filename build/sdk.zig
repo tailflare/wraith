@@ -14,7 +14,8 @@ const LazyPath = std.Build.LazyPath;
 pub fn add(b: *std.Build, v: Skry) void {
     for ([_]struct { []const u8, LazyPath }{
         .{ "Wraith", b.path("api") },
-        .{ "Wraith.Math", b.path(Skry.math_dir) },
+        .{ "Wraith.Math", v.math_folder },
+        .{ "Wraith.Gpu", v.gpu_folder },
         .{ "Wraith.Ui", b.path(Skry.ui_dir) },
         .{ "SkryRt", v.rt },
     }) |library| folder(b, library[1], b.fmt("skry/{s}", .{library[0]}), &.{ ".skry", ".json" });

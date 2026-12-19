@@ -91,7 +91,7 @@ const Display = struct {
             com.release(context);
             com.release(device);
         }
-        var format: root.Format = .DXGI_FORMAT_R16G16B16A16_FLOAT;
+        var format: root.Dxgi = .DXGI_FORMAT_R16G16B16A16_FLOAT;
         var copy: *Dxgi.IDXGIOutputDuplication = undefined;
         try check(out5.DuplicateOutput1(com.unknown(device), 0, 1, &format, &copy));
         const shown = window.display.on(desc.Monitor);

@@ -4,6 +4,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const os = @import("lib_os");
+const texzel = @import("texzel");
 const Shaders = @import("wraith_gpu_shaders").Wraith.Gpu.Shaders;
 
 pub const d3d8 = @import("d3d8.zig");
@@ -19,8 +20,20 @@ pub const Desktop = @import("Desktop.zig");
 
 const x86 = builtin.cpu.arch == .x86;
 
-/// What pixels are, as all of Windows numbers them.
-pub const Format = os.sys.Win32.Graphics.Dxgi.Common.DXGI_FORMAT;
+/// What pixels are.
+pub const Format = texzel.core.Format;
+
+/// What pixels are, as Direct3D numbers them.
+pub const Dxgi = os.sys.Win32.Graphics.Dxgi.Common.DXGI_FORMAT;
+
+/// A typeless one as its plain one, as engines like Unity make them so a view can be sRGB or not.
+pub fn fromDxgi(f: Dxgi) ?Format {
+    return .fromDxgi(@fromBackingInt(@intCast(@backingInt(f))));
+}
+
+pub fn toDxgi(f: Format) ?Dxgi {
+    return @fromBackingInt(@intCast(@backingInt(f.toDxgi() orelse return null)));
+}
 
 pub const Error = error{
     Failed,
@@ -302,22 +315,22 @@ pub const Captured = struct {
     /// What a pixel takes, or null for what a frame's never read back as.
     pub fn bytesOf(format: Format) ?u32 {
         return switch (format) {
-            .DXGI_FORMAT_R8G8B8A8_UNORM, .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, .DXGI_FORMAT_B8G8R8A8_UNORM, .DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, .DXGI_FORMAT_R10G10B10A2_UNORM => 4,
-            .DXGI_FORMAT_R16G16B16A16_FLOAT => 8,
-            .DXGI_FORMAT_R32G32B32A32_FLOAT => 16,
+            .r8g8b8a8_unorm, .r8g8b8a8_srgb, .b8g8r8a8_unorm, .b8g8r8a8_srgb, .a2b10g10r10_unorm => 4,
+            .r16g16b16a16_sfloat => 8,
+            .r32g32b32a32_sfloat => 16,
             else => null,
         };
     }
 
     fn makeOpaque(c: Captured) void {
         switch (c.format) {
-            .DXGI_FORMAT_R16G16B16A16_FLOAT => for (std.mem.bytesAsSlice([4]f16, c.pixels)) |*p| {
+            .r16g16b16a16_sfloat => for (std.mem.bytesAsSlice([4]f16, c.pixels)) |*p| {
                 p[3] = 1;
             },
-            .DXGI_FORMAT_R32G32B32A32_FLOAT => for (std.mem.bytesAsSlice([4]f32, c.pixels)) |*p| {
+            .r32g32b32a32_sfloat => for (std.mem.bytesAsSlice([4]f32, c.pixels)) |*p| {
                 p[3] = 1;
             },
-            .DXGI_FORMAT_R10G10B10A2_UNORM => for (std.mem.bytesAsSlice([4]u8, c.pixels)) |*p| {
+            .a2b10g10r10_unorm => for (std.mem.bytesAsSlice([4]u8, c.pixels)) |*p| {
                 p[3] |= 0xC0;
             },
             else => for (std.mem.bytesAsSlice([4]u8, c.pixels)) |*p| {
@@ -352,6 +365,45 @@ pub const Texture2D = struct {
     levels: u32 = 1,
 };
 
+/// Why `read` gave `Unsupported`, said as `it isn't a 2D texture`.
+pub const Unsupported = union(enum) {
+    /// This graphics API's textures can't be read.
+    api,
+    not_2d,
+
+    /// Its samples.
+    multisampled: u32,
+    size: struct { width: u32, height: u32, levels: u32 },
+
+    /// A format none is read back as, by each API's own.
+    dxgi: Dxgi,
+    d3d9: os.sys.Win32.Graphics.Direct3D9.D3DFORMAT,
+    vulkan: u32,
+    opengl: u32,
+
+    /// Compressed, in an OpenGL that can't read those back.
+    compressed,
+
+    pub fn format(u: Unsupported, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        switch (u) {
+            .api => try w.writeAll("this graphics API's textures can't be read"),
+            .not_2d => try w.writeAll("it isn't a 2D texture"),
+            .multisampled => |n| try w.print("it's multisampled, with {d} samples", .{n}),
+            .size => |s| try w.print("it's {d} by {d} with {d} levels", .{ s.width, s.height, s.levels }),
+            .dxgi => |f| try formatNamed(w, f),
+            .d3d9 => |f| try formatNamed(w, f),
+            .vulkan => |f| try formatNamed(w, @as(@import("vulkan").Vulkan.VkFormat, @fromBackingInt(@bitCast(f)))),
+            .opengl => |f| try w.print("its format, OpenGL's 0x{X}, can't be read", .{f}),
+            .compressed => try w.writeAll("it's compressed, and this OpenGL can't read those"),
+        }
+    }
+
+    fn formatNamed(w: *std.Io.Writer, f: anytype) std.Io.Writer.Error!void {
+        if (std.enums.tagName(@TypeOf(f), f)) |name| return w.print("its format, {s}, can't be read", .{name});
+        try w.print("its format, {d}, can't be read", .{@backingInt(f)});
+    }
+};
+
 /// A texture read back, every level, in its own format.
 pub const Read = struct {
     width: u32,
@@ -363,51 +415,18 @@ pub const Read = struct {
     pixels: []u8,
 };
 
-/// How a format keeps its texels: `side` by `side` of them in `bytes`.
-pub const Block = struct { side: u32, bytes: u32 };
-
-/// Null for one that isn't read back.
-pub fn blockOf(format: Format) ?Block {
-    return switch (format) {
-        .DXGI_FORMAT_R8G8B8A8_UNORM, .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, .DXGI_FORMAT_B8G8R8A8_UNORM, .DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, .DXGI_FORMAT_R10G10B10A2_UNORM => .{ .side = 1, .bytes = 4 },
-        .DXGI_FORMAT_R16G16B16A16_FLOAT => .{ .side = 1, .bytes = 8 },
-        .DXGI_FORMAT_R32G32B32A32_FLOAT => .{ .side = 1, .bytes = 16 },
-        .DXGI_FORMAT_BC1_UNORM, .DXGI_FORMAT_BC1_UNORM_SRGB, .DXGI_FORMAT_BC4_UNORM => .{ .side = 4, .bytes = 8 },
-        .DXGI_FORMAT_BC2_UNORM, .DXGI_FORMAT_BC3_UNORM, .DXGI_FORMAT_BC3_UNORM_SRGB, .DXGI_FORMAT_BC5_UNORM, .DXGI_FORMAT_BC6H_UF16, .DXGI_FORMAT_BC7_UNORM, .DXGI_FORMAT_BC7_UNORM_SRGB => .{ .side = 4, .bytes = 16 },
-        else => null,
-    };
-}
-
-/// A typeless format as its plain one, as engines like Unity make them so a view can be sRGB or not.
-pub fn typed(format: Format) Format {
-    return switch (format) {
-        .DXGI_FORMAT_R32G32B32A32_TYPELESS => .DXGI_FORMAT_R32G32B32A32_FLOAT,
-        .DXGI_FORMAT_R16G16B16A16_TYPELESS => .DXGI_FORMAT_R16G16B16A16_FLOAT,
-        .DXGI_FORMAT_R10G10B10A2_TYPELESS => .DXGI_FORMAT_R10G10B10A2_UNORM,
-        .DXGI_FORMAT_R8G8B8A8_TYPELESS => .DXGI_FORMAT_R8G8B8A8_UNORM,
-        .DXGI_FORMAT_B8G8R8A8_TYPELESS => .DXGI_FORMAT_B8G8R8A8_UNORM,
-        .DXGI_FORMAT_BC1_TYPELESS => .DXGI_FORMAT_BC1_UNORM,
-        .DXGI_FORMAT_BC2_TYPELESS => .DXGI_FORMAT_BC2_UNORM,
-        .DXGI_FORMAT_BC3_TYPELESS => .DXGI_FORMAT_BC3_UNORM,
-        .DXGI_FORMAT_BC4_TYPELESS => .DXGI_FORMAT_BC4_UNORM,
-        .DXGI_FORMAT_BC5_TYPELESS => .DXGI_FORMAT_BC5_UNORM,
-        .DXGI_FORMAT_BC6H_TYPELESS => .DXGI_FORMAT_BC6H_UF16,
-        .DXGI_FORMAT_BC7_TYPELESS => .DXGI_FORMAT_BC7_UNORM,
-        else => format,
-    };
-}
-
 /// A `Read` filled a level at a time.
 pub const Levels = struct {
     read: Read,
-    block: Block,
+    block: texzel.core.format.Block,
 
     /// Where the next level goes.
     at: usize = 0,
 
-    pub fn init(a: std.mem.Allocator, format: Format, width: u32, height: u32, levels: u32) CaptureError!Levels {
-        const block = blockOf(format) orelse return error.Unsupported;
-        if (width == 0 or height == 0 or levels == 0 or levels > 32) return error.Unsupported;
+    /// `format` is one texzel names, as its `fromDxgi` and `fromVulkan` give.
+    pub fn init(a: std.mem.Allocator, why: *Unsupported, format: Format, width: u32, height: u32, levels: u32) CaptureError!Levels {
+        const block = format.block().?;
+        if (width == 0 or height == 0 or levels == 0 or levels > 32) return unsupported(why, .{ .size = .{ .width = width, .height = height, .levels = levels } });
         var all: usize = 0;
         for (0..levels) |l| all += size(block, width, height, @intCast(l)).bytes();
         return .{ .read = .{ .width = width, .height = height, .levels = levels, .format = format, .pixels = try a.alloc(u8, all) }, .block = block };
@@ -423,10 +442,10 @@ pub const Levels = struct {
         }
     };
 
-    fn size(block: Block, width: u32, height: u32, l: u5) Shape {
+    fn size(block: texzel.core.format.Block, width: u32, height: u32, l: u5) Shape {
         const w = @max(width >> l, 1);
         const h = @max(height >> l, 1);
-        return .{ .row = @as(usize, (w + block.side - 1) / block.side) * block.bytes, .rows = (h + block.side - 1) / block.side };
+        return .{ .row = @as(usize, (w + block.width - 1) / block.width) * block.bytes, .rows = (h + block.height - 1) / block.height };
     }
 
     pub fn shape(x: *const Levels, l: u32) Shape {
@@ -453,20 +472,27 @@ pub const Levels = struct {
 };
 
 /// Reads back every level of `texture`, allocated with `a`. `on` and `chain` are as in `Guest`. Runs on the render thread and waits for the GPU.
-pub fn read(a: std.mem.Allocator, on: anytype, texture: Texture2D, chain: Chain) CaptureError!Read {
+pub fn read(a: std.mem.Allocator, on: anytype, texture: Texture2D, chain: Chain, why: *Unsupported) CaptureError!Read {
     return switch (on) {
-        .d3d8, .d3d10 => error.Unsupported,
-        .d3d9 => |handles| d3d9.readTexture(a, handles, texture),
-        .d3d11 => |handles| d3d11.readTexture(a, handles, texture),
-        .d3d12 => |handles| d3d12.readTexture(a, handles, texture),
-        .opengl => opengl.readTexture(a, texture),
-        .vulkan => |handles| vulkan.readTexture(a, handles, texture, chain),
+        .d3d8, .d3d10 => unsupported(why, .api),
+        .d3d9 => |handles| d3d9.readTexture(a, handles, texture, why),
+        .d3d11 => |handles| d3d11.readTexture(a, handles, texture, why),
+        .d3d12 => |handles| d3d12.readTexture(a, handles, texture, why),
+        .opengl => opengl.readTexture(a, texture, why),
+        .vulkan => |handles| vulkan.readTexture(a, handles, texture, chain, why),
     };
+}
+
+/// Says `given` in `why`.
+pub fn unsupported(why: *Unsupported, given: Unsupported) error{Unsupported} {
+    why.* = given;
+    return error.Unsupported;
 }
 
 test "levels are packed as their blocks are" {
     const a = std.testing.allocator;
-    var x: Levels = try .init(a, .DXGI_FORMAT_BC1_UNORM, 10, 4, 3);
+    var why: Unsupported = .api;
+    var x: Levels = try .init(a, &why, .bc1_rgba_unorm, 10, 4, 3);
     defer x.deinit(a);
     // 3 by 1 blocks, then 2 by 1, then 1 by 1, of 8 bytes
     try std.testing.expectEqual(48, x.read.pixels.len);
@@ -476,8 +502,12 @@ test "levels are packed as their blocks are" {
     x.add(@ptrCast(&rows), 32, 1);
     x.add(@ptrCast(&rows), 32, 2);
     try std.testing.expectEqual(48, x.at);
-    try std.testing.expectEqual(Format.DXGI_FORMAT_BC1_UNORM, typed(.DXGI_FORMAT_BC1_TYPELESS));
-    try std.testing.expectError(error.Unsupported, Levels.init(a, .DXGI_FORMAT_R8_UNORM, 4, 4, 1));
+    try std.testing.expectEqual(Format.bc1_rgba_unorm, fromDxgi(.DXGI_FORMAT_BC1_TYPELESS).?);
+    try std.testing.expectEqual(null, fromDxgi(.DXGI_FORMAT_NV12));
+    var said: std.Io.Writer.Allocating = .init(a);
+    defer said.deinit();
+    try said.writer.print("{f}", .{Unsupported{ .dxgi = .DXGI_FORMAT_NV12 }});
+    try std.testing.expectEqualStrings("its format, DXGI_FORMAT_NV12, can't be read", said.written());
 }
 
 /// Reads back the frame about to be shown, `size` pixels, allocated with `a`. `on` and `chain` are as in `Guest`. Runs on the render thread and waits for the GPU.

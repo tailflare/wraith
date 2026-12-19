@@ -611,7 +611,7 @@ const Painter = struct {
     fn open(x: *const Painter, asset: W.Asset, item: u64, layer: u32) skry.Result(W.AssetError, W.Image) {
         if (asset.ids.slice()[0].value == 2) return .from(error.Failed);
         const pixel: [4]u8 = @splat(x.with + @as(u8, @intCast(item * 2 + layer)));
-        return .from(x.images.make(.{ .size = .{ .width = 1, .height = 1 }, .format = .rgba8 }, .from(&pixel)).get() catch return .from(error.Failed));
+        return .from(x.images.make(.{ .size = .{ .width = 1, .height = 1 }, .format = .r8g8b8a8_unorm }, .from(&pixel)).get() catch return .from(error.Failed));
     }
 };
 
