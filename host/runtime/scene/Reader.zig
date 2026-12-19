@@ -173,7 +173,10 @@ pub fn attach(x: *Reader, entity: W.EntityId, read_only: bool) error{OutOfMemory
     }
     errdefer _ = x.attached.swapRemove(entity);
     was.value_ptr.* = .{ .slot = if (x.isLive()) try x.live().slotOf(s.a, entity) else 0, .read_only = read_only };
-    if (x.isLive()) s.moved();
+    if (x.isLive()) {
+        if (!s.livesIn(x.handle.kind, entity, x)) s.heard(x.handle.kind.name, entity, true);
+        s.moved();
+    }
     x.want(entity);
 }
 
@@ -188,6 +191,7 @@ pub fn forget(x: *Reader, entity: W.EntityId) void {
     _ = x.wanted.swapRemove(entity);
     if (x.isLive()) {
         x.live().release(entity);
+        if (!s.livesIn(x.handle.kind, entity, x)) s.heard(x.handle.kind.name, entity, false);
         s.moved();
     } else if (x.gave.swapRemove(entity)) s.take(x.handle.kind, entity);
 }
@@ -369,7 +373,10 @@ fn end(t: *Things.Thing) void {
         x.handle.mapped = null;
         _ = s.readers.orderedRemove(std.mem.findScalar(*Reader, s.readers.items, x).?);
         if (x.isLive()) {
-            for (x.attached.keys()) |e| x.live().release(e);
+            for (x.attached.keys()) |e| {
+                x.live().release(e);
+                if (!s.livesIn(x.handle.kind, e, x)) s.heard(x.handle.kind.name, e, false);
+            }
             if (x.attached.count() > 0) s.moved();
             // The newest frame has what it read
             x.live().clear(s.epoch.load(.acquire));

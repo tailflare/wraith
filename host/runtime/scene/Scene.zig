@@ -21,6 +21,7 @@ const History = @import("../history/History.zig");
 const Live = @import("Live.zig");
 const list = @import("../collections/list.zig");
 const Reader = @import("Reader.zig");
+const Watcher = @import("Watcher.zig");
 const Stored = @import("Stored.zig");
 const Shown = @import("../drawers/Values.zig");
 const copied = @import("../drawers/PluginDrawers.zig").copied;
@@ -85,6 +86,12 @@ last: u64 = @backingInt(W.game_entity),
 
 /// What reads and writes the game's.
 readers: std.ArrayList(*Reader) = .empty,
+
+/// What made components are for, the API's.
+platform: Unit.Platform = undefined,
+
+/// What plugins hear of entities and components coming and going.
+watchers: std.ArrayList(*Watcher) = .empty,
 
 /// Whether cached values need reading, and the tick it's done in, so each is asked once per tick.
 is_asking: os.atomic.Value(bool) = .init(false),
@@ -357,6 +364,7 @@ pub fn init(s: *Scene, a: Allocator, fibers: *Fibers, log: *Log, unit: *const Un
         .waits = usage.timing.find("", .scope, "Scene lock waits") catch null,
     } };
     errdefer s.deinit();
+    s.platform = unit.variants[variant].platform;
     try s.tree.init(a);
     for (try componentsIn(s.arena.allocator(), .{ .unit = unit, .variant = variant }, true)) |*c| {
         try s.declare(c);
@@ -432,7 +440,8 @@ pub fn deinit(s: *Scene) void {
         s.a.destroy(k);
     }
     s.kinds.deinit(s.a);
-    std.debug.assert(s.known.count() == 0 and s.readers.items.len == 0 and s.queries.items.len == 0);
+    std.debug.assert(s.known.count() == 0 and s.readers.items.len == 0 and s.queries.items.len == 0 and s.watchers.items.len == 0);
+    s.watchers.deinit(s.a);
     s.queries.deinit(s.a);
     s.known.deinit(s.a);
     s.handles.deinit(s.a);
@@ -503,6 +512,17 @@ pub fn lockTimed(s: *Scene) void {
 /// Call when the contents change, or which components can be added or applied.
 pub fn moved(s: *Scene) void {
     _ = s.listed.fetchAdd(1, .release);
+}
+
+/// Tells what watches `name`, or entities if it's empty, that `entity` got it or lost it. Under the lock.
+pub fn heard(s: *Scene, name: []const u8, entity: W.EntityId, added: bool) void {
+    for (s.watchers.items) |x| if (std.mem.eql(u8, x.component, name)) x.hear(entity, added);
+}
+
+/// Whether a live reader of `k` other than `except` has `entity`. Under the lock.
+pub fn livesIn(s: *const Scene, k: *const Kind, entity: W.EntityId, except: *const Reader) bool {
+    for (s.readers.items) |r| if (r != except and r.handle.kind == k and r.isLive() and r.attached.contains(entity)) return true;
+    return false;
 }
 
 /// `k`'s has changed, and if `came` an entity has one or hasn't now. Under the lock.
@@ -722,6 +742,7 @@ pub fn addEntity(s: *Scene, things: *const Things, handle: W.GameHandle) error{O
     }
     for (x.waiting.items) |child| if (try s.parentNamed(child) == e) s.putUnder(child, e);
     x.waiting.clearAndFree(s.a);
+    if (x.by.items.len == 1) s.heard("", e, true);
     s.moved();
     return e;
 }
@@ -795,6 +816,7 @@ fn drop(s: *Scene, e: W.EntityId) void {
             x.forget(e);
         }
         s.tree.remove(e);
+        s.heard("", e, false);
         s.moved();
     }
     s.forgetOne(e);
@@ -1133,6 +1155,7 @@ pub fn take(s: *Scene, k: *Kind, entity: W.EntityId) void {
     const was = k.values.get(entity) orelse return;
     s.unrefer(was);
     _ = k.values.remove(entity, s.epoch.load(.acquire));
+    s.heard(k.name, entity, false);
     if (std.mem.eql(u8, k.name, "Wraith.Parent")) s.tree.move(entity, game) catch {};
     s.touch(k, true);
     k.tell();
@@ -1371,6 +1394,7 @@ fn put(s: *Scene, k: *Kind, entity: W.EntityId, to: ?*Stored) error{OutOfMemory}
     const came = try k.values.put(s.a, entity, x, s.stamp, s.epoch.load(.acquire));
     s.refer(x);
     if (was) |y| s.unrefer(y);
+    if (came) s.heard(k.name, entity, true);
     s.touch(k, came);
     k.tell();
 }

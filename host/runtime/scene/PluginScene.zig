@@ -24,6 +24,10 @@ const Drive = @import("Drive.zig");
 const Scene = @import("Scene.zig");
 const Space = @import("Space.zig");
 const Stored = @import("Stored.zig");
+const Made = @import("Made.zig");
+const Watcher = @import("Watcher.zig");
+const Types = @import("../types/Types.zig");
+const Problem = @import("../game/Names.zig").Problem;
 const Unit = lang.Unit;
 const Mat4 = @import("lib_math").Mat4;
 const W = wraith.Wraith;
@@ -58,6 +62,13 @@ pending: *History.Pending,
 
 handles: ByType(PluginScene, Handle) = .{},
 queries: ByType(PluginScene, Query) = .{},
+
+/// For `make`.
+types: ?*Types = null,
+
+/// What `make` made, kept till it's deinited, as what reads them can outlast a drop.
+made: std.ArrayList(*MadeType) = .empty,
+made_lock: os.sync.Mutex = .{},
 
 views: Pool(View),
 
@@ -506,6 +517,8 @@ pub fn deinit(p: *PluginScene) void {
     p.scene.leave(p.things);
     p.queries.deinit(a);
     for (p.declared) |*c| p.scene.undeclare(c);
+    for (p.made.items) |m| m.destroy();
+    p.made.deinit(a);
     p.views.deinit();
     p.handles.deinit(a);
     p.arena.deinit();
@@ -707,6 +720,124 @@ fn bakedIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) W.SceneError.Erro
 
 pub fn pushActiveCamera(p: *PluginScene, camera: W.EntityId) Skry.Owned {
     return .from(p.scene.cameras.say(p.things, camera) catch return .none);
+}
+
+pub fn watch(p: *PluginScene, component: skry.String, added: Watcher.Function, removed: Watcher.Function) Skry.Owned {
+    return Watcher.create(p.scene, p.things, component.slice(), added, removed) catch |err| {
+        if (err == error.OutOfMemory) p.say("out of memory to watch {s}", .{component.slice()});
+        added.drop();
+        removed.drop();
+        return .none;
+    };
+}
+
+/// What `make` takes to read and write.
+const MadeRead = @typeInfo(@TypeOf(W.Scene.make)).@"fn".param_types[4].?;
+const MadeWrite = @typeInfo(@TypeOf(W.Scene.make)).@"fn".param_types[5].?;
+
+pub fn make(p: *PluginScene, name: skry.String, source: skry.String, type_: skry.String, read_: MadeRead, write: MadeWrite) skry.Result(W.SceneError, W.MadeComponent) {
+    const m = p.madeType(name.slice(), source.slice(), type_.slice()) catch |err| {
+        read_.drop();
+        write.drop();
+        return .from(err);
+    };
+    // They're called just as `map`'s are
+    m.mapping = m.handle.map(skry.cast(Read, read_), skry.cast(Write, write));
+    if (m.mapping.table == null) {
+        m.end();
+        return .from(rt.explain(p.things.tasks.runtime, error.Failed, "can't read {s}", .{name.slice()}));
+    }
+    return .from(W.MadeComponent.from(m));
+}
+
+/// A component `make` made, with the unit its type is in.
+const MadeType = struct {
+    of: *PluginScene,
+    arena: std.heap.ArenaAllocator,
+    handle: Handle,
+    mapping: Skry.Owned = .none,
+    declared: bool = false,
+
+    pub fn add(m: *MadeType, entity: W.EntityId) W.SceneError {
+        return .from(m.handle.add(entity, .{}));
+    }
+
+    pub fn remove(m: *MadeType, entity: W.EntityId) W.SceneError {
+        return .from(m.of.said(entity, m.handle.component.name, "", m.handle.remove(entity)));
+    }
+
+    /// It's gone from every entity, and kept till its plugin's gone.
+    pub fn drop(m: *MadeType) void {
+        m.end();
+    }
+
+    fn end(m: *MadeType) void {
+        if (m.mapping.table != null) m.mapping.drop();
+        m.mapping = .none;
+        if (m.declared) m.of.scene.undeclare(&m.handle.component);
+        m.declared = false;
+    }
+
+    fn destroy(m: *MadeType) void {
+        m.end();
+        m.arena.deinit();
+        m.of.scene.a.destroy(m);
+    }
+};
+
+/// Its type in `types` as a component, kept till the plugin's gone. Not mapped yet.
+fn madeType(p: *PluginScene, name: []const u8, source: []const u8, type_: []const u8) Error!*MadeType {
+    const runtime = p.things.tasks.runtime;
+    const types = p.types orelse return rt.explain(runtime, error.Failed, "there are no types to make {s} from", .{name});
+    const gpa = p.scene.a;
+    const m = gpa.create(MadeType) catch return error.Failed;
+    m.* = .{ .of = p, .arena = .init(gpa), .handle = undefined };
+    var kept = false;
+    defer if (!kept) {
+        m.arena.deinit();
+        gpa.destroy(m);
+    };
+    const a = m.arena.allocator();
+    var why: Problem = .init(a);
+    const top = types.outline(a, source, type_, &why) catch |err| return rt.explain(runtime, if (err == error.NotFound) error.NotFound else error.Failed, "can't find {s} in {s}: {s}", .{ type_, source, why.message() });
+    const Outlines = struct {
+        types: *Types,
+        source: []const u8,
+
+        fn outline(context: *anyopaque, scratch: std.mem.Allocator, n: []const u8) anyerror!W.TypeOutline {
+            const o: *@This() = @ptrCast(@alignCast(context));
+            var problem: Problem = .init(scratch);
+            return o.types.outline(scratch, o.source, n, &problem);
+        }
+    };
+    var outlines: Outlines = .{ .types = types, .source = source };
+    var invalid: []const u8 = "";
+    const text = Made.source(a, name, top, .{ .context = &outlines, .outline = Outlines.outline }, &invalid) catch |err| return switch (err) {
+        error.OutOfMemory => error.Failed,
+        error.Invalid => rt.explain(runtime, error.Invalid, "can't make {s}: {s}", .{ name, invalid }),
+    };
+    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    const unit = a.create(Unit) catch return error.Failed;
+    unit.* = lang.check(a, &.{ .{ .path = "wraith.skry", .source = Made.api }, .{ .path = "made.skry", .source = text } }, .{}, &diagnostics) catch |err| return switch (err) {
+        error.OutOfMemory => error.Failed,
+        error.CheckFailed => rt.explain(runtime, error.Invalid, "can't make {s}, as its Skry has a problem: {s}\n{s}", .{ name, if (diagnostics.items.len > 0) diagnostics.items[0].message else "", text }),
+    };
+    const variant = unit.variant(p.scene.platform, &.{}) orelse return rt.explain(runtime, error.Failed, "can't make {s} for this platform", .{name});
+    const t = unit.decl(unit.find(name).?).type.?;
+    const component = (Component.of(a, .{ .unit = unit, .variant = variant }, t) catch return error.Failed).?;
+    m.handle = .{ .of = p, .kind = p.scene.kindNamed(component.name) catch return error.Failed, .component = component };
+    p.scene.declare(&m.handle.component) catch return error.Failed;
+    m.declared = true;
+    {
+        p.made_lock.lock();
+        defer p.made_lock.unlock();
+        p.made.append(gpa, m) catch {
+            m.end();
+            return error.Failed;
+        };
+    }
+    kept = true;
+    return m;
 }
 
 /// Its error, explained.

@@ -312,6 +312,12 @@ struct SceneFigures {
     kinds: []const KindFigures,
 }
 
+/// A component `Scene.make` made. Dropping it removes it from every entity.
+trait MadeComponent: Skry.Owned {
+    fn add(entity: EntityId) SceneError!void;
+    fn remove(entity: EntityId) SceneError!void;
+}
+
 /// Everything in the scene, for showing and editing. Any thread. Changes can be undone once they're in a `History.step`.
 trait Scene {
     /// A view of the current state. Null if out of memory.
@@ -367,4 +373,14 @@ trait Scene {
 
     /// Makes it the `ActiveCamera` of its world. The newest wins, until dropped.
     fn pushActiveCamera(camera: EntityId) ?Skry.Owned;
+
+    /// Runs `added` and `removed` in this plugin's task as entities get or lose `component`, in order. For entities
+    /// themselves if it's empty.
+    fn watch(component: string, added: fn(entity: EntityId) void, removed: fn(entity: EntityId) void) ?Skry.Owned;
+
+    /// A live component named `name`, laid out as `type` of `source` in `Types` is, like a C# class: each field it can
+    /// show at its offset. `read` fills it for an entity, and `write` puts it back.
+    ///
+    ///     scene.make("Game.Enemy", "il2cpp", "Game.Enemy", readEnemy, null);
+    fn make(name: string, source: string, type: string, read: fn(entity: EntityId, into: *void) bool, write: ?fn(entity: EntityId, from: *const void) SceneError!void) SceneError!MadeComponent;
 }

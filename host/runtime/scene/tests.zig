@@ -17,6 +17,9 @@ const PluginHistory = @import("../history/PluginHistory.zig");
 const PluginDetails = @import("PluginDetails.zig");
 const PluginScene = @import("PluginScene.zig");
 const Scene = @import("Scene.zig");
+const Made = @import("Made.zig");
+const Types = @import("../types/Types.zig");
+const lang = @import("skry_lang");
 const PluginTime = @import("../time/PluginTime.zig").PluginTime;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
@@ -1931,4 +1934,88 @@ test "a plugin's own changes are undone as it says, in order with the rest, till
     try testing.expectEqualStrings("can't get Example.Slot with Example.Pointer: it contains a pointer, function or object, which can't be copied", t.h.log.at(t.h.log.entries.len - 1).?.message);
     t.unload(0);
     try testing.expect(t.plugins[1].history.undoes().optional() == null);
+}
+
+/// Hears what a watch says, as + and - with the entity.
+const Ear = struct {
+    heard: Heard = .{},
+
+    fn added(e: *Ear, entity: W.EntityId) void {
+        e.heard.add("+{d}", .{@backingInt(entity)});
+    }
+
+    fn removed(e: *Ear, entity: W.EntityId) void {
+        e.heard.add("-{d}", .{@backingInt(entity)});
+    }
+};
+
+test "a watch hears entities and components come and go, in order, till it's dropped" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var entities: Ear = .{};
+    var healths: Ear = .{};
+    const watching = t.all(0).watch(.from(""), .init(&entities, Ear.added), .init(&entities, Ear.removed));
+    _ = t.all(1).watch(.from("Example.Health"), .init(&healths, Ear.added), .init(&healths, Ear.removed));
+    var b: Bodies = undefined;
+    b.start(&t);
+    var body: Body = .{ .health = 5 };
+    const n = @backingInt(try b.add(&body));
+    var buffer: [64]u8 = undefined;
+    try entities.heard.is(try std.fmt.bufPrint(&buffer, "+{d}", .{n}));
+    try healths.heard.is(try std.fmt.bufPrint(&buffer, "+{d}", .{n}));
+    b.scene.removeEntity(handleOf(&body));
+    try entities.heard.is(try std.fmt.bufPrint(&buffer, "+{d}-{d}", .{ n, n }));
+    try healths.heard.is(try std.fmt.bufPrint(&buffer, "+{d}-{d}", .{ n, n }));
+    watching.drop();
+    var other: Body = .{ .health = 1 };
+    const m = @backingInt(try b.add(&other));
+    try healths.heard.is(try std.fmt.bufPrint(&buffer, "+{d}-{d}+{d}", .{ n, n, m }));
+    try entities.heard.is(try std.fmt.bufPrint(&buffer, "+{d}-{d}", .{ n, n }));
+}
+
+test "what made units have of the API is the API's" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var api: Api = try .init(testing.allocator);
+    defer api.deinit();
+    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    const made = try lang.check(arena.allocator(), &.{.{ .path = "wraith.skry", .source = Made.api }}, .{}, &diagnostics);
+    for ([_][]const u8{ "Wraith.ComponentKind", "Wraith.Component" }) |name|
+        try testing.expectEqual(api.unit.decl(api.unit.find(name).?).hash, made.decl(made.find(name).?).hash);
+}
+
+test "a component made from a type in Types is read like any live one" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var types: Types = undefined;
+    try types.init(testing.allocator, &t.h.fibers, &t.names, &t.api);
+    defer types.deinit();
+    t.plugins[0].scene.types = &types;
+    const scene = t.all(0);
+    var place: W.Transform = .{ .position = .{ .x = 1, .y = 2, .z = 3 }, .rotation = .{ .x = 0, .y = 0, .z = 0, .w = 1 } };
+    const Reading = struct {
+        fn read(from: *W.Transform, _: W.EntityId, into: *anyopaque) bool {
+            @as(*W.Transform, @ptrCast(@alignCast(into))).* = from.*;
+            return true;
+        }
+    };
+    try testing.expectError(error.NotFound, scene.make(.from("Example.Missing"), .from("wraith"), .from("Wraith.NoSuchType"), .init(&place, Reading.read), .none).get());
+    try testing.expectError(error.Invalid, scene.make(.from("Example.not a name"), .from("wraith"), .from("Wraith.Transform"), .init(&place, Reading.read), .none).get());
+    const made = try scene.make(.from("Example.Placed"), .from("wraith"), .from("Wraith.Transform"), .init(&place, Reading.read), .none).get();
+    const e = scene.addEntity(handleOf(&place));
+    try made.add(e).check();
+    // Read from the update after it's wanted
+    _ = try t.view().components(e).get();
+    t.scene.tick();
+    const infos = (try t.view().components(e).get()).slice();
+    try testing.expectEqualStrings("Example.Placed", infos[0].name.slice());
+    for (infos[0].values.slice()) |v| if (std.mem.eql(u8, v.name.slice(), "position.y")) try testing.expectEqual(2, v.value.get().?.number);
+    try testing.expect(for (infos[0].values.slice()) |v| {
+        if (std.mem.eql(u8, v.name.slice(), "rotation.w")) break v.value.get().?.number == 1;
+    } else false);
+    made.drop();
+    try testing.expectEqual(0, (try t.view().components(e).get()).slice().len);
+    scene.removeEntity(handleOf(&place));
 }

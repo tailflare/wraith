@@ -165,7 +165,7 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
         .managed = .{ .game = &l.game, .things = &l.things },
         .tweaks = .{ .game = &l.game, .things = &l.things, .plugin = o.of, .arena = .init(game) },
         .history = .{ .history = h.history, .things = &l.things, .pending = .{ .a = h.history.a } },
-        .scene = .{ .pending = &l.history.pending, .scene = h.scene, .views = .init(h.scene.a), .game = &l.game, .things = &l.things, .arena = .init(game) },
+        .scene = .{ .pending = &l.history.pending, .scene = h.scene, .views = .init(h.scene.a), .game = &l.game, .things = &l.things, .arena = .init(game), .types = h.types },
         .drawers = .{ .things = &l.things },
         .details = .{ .things = &l.things, .scene = &l.scene },
         .lists = .{ .things = &l.things, .a = game },
