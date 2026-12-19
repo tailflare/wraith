@@ -6,6 +6,7 @@ const rt = @import("skry_rt_zig");
 const Answers = @import("../game/Answers.zig");
 const Things = @import("../Things.zig");
 const Types = @import("Types.zig");
+const Calls = @import("Calls.zig");
 const Problem = @import("../game/Names.zig").Problem;
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -15,6 +16,14 @@ const PluginTypes = @This();
 types: *Types,
 things: *Things,
 runtime: rt.Runtime,
+
+/// Its stubs', from `stub`.
+entries: Calls.Entries = .{},
+
+/// Once its things are gone.
+pub fn deinit(p: *PluginTypes) void {
+    p.entries.deinit();
+}
 
 pub fn sources(p: *PluginTypes) skry.ConstSlice(W.TypeSourceState) {
     const a = Answers.fresh() catch return .empty;
@@ -45,6 +54,18 @@ fn ask(p: *PluginTypes, comptime of: anytype, args: anytype) @typeInfo(@TypeOf(o
     const a = Answers.fresh() catch return error.Failed;
     var why: Problem = .init(a);
     return @call(.auto, of, .{ p.types, a } ++ args ++ .{&why}) catch |err| if (why.message().len == 0) err else rt.explain(p.runtime, err, "{s}", .{why.message()});
+}
+
+pub fn stub(p: *PluginTypes, plugin: skry.String, decl: skry.String, to: Calls.To) skry.Result(W.TypeError, W.CallStub) {
+    var why: Problem = .init(Answers.fresh() catch return .from(error.Failed));
+    const s = Calls.Stub.create(p.things, &p.entries, plugin.slice(), decl.slice(), to, &why) catch |err| return .from(rt.explain(p.runtime, err, "{s}", .{why.message()}));
+    return .from(W.CallStub.from(s));
+}
+
+pub fn caller(p: *PluginTypes, plugin: skry.String, params: skry.ConstSlice(skry.String), result: skry.String) skry.Result(W.TypeError, W.Caller) {
+    var why: Problem = .init(Answers.fresh() catch return .from(error.Failed));
+    const c = Calls.Caller.create(p.things, plugin.slice(), params.slice(), result, &why) catch |err| return .from(rt.explain(p.runtime, err, "{s}", .{why.message()}));
+    return .from(W.Caller.from(c));
 }
 
 pub fn offer(p: *PluginTypes, source: W.TypeSource) W.TypeOffer {

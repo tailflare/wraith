@@ -1235,6 +1235,10 @@ pub const Control = struct {
         return .none;
     }
 
+    pub fn locate(_: *Control, _: skry.String, _: W.DeclFinder) wraith.Skry.Owned {
+        return .none;
+    }
+
     pub fn writePackage(c: *Control, path: skry.String, these: skry.ConstSlice(W.FileData)) wraith.Skry.Promise(W.PackageError) {
         return rt.settled(c.plugins.runtime, wraith.Skry.Promise(W.PackageError), W.PackageError.from(Packages.write(c.plugins, path.slice(), these.slice()))) catch .none;
     }

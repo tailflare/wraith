@@ -178,7 +178,11 @@ pub const Text = struct {
                 },
                 .thin => |x| return out.append(t.a, try t.part(item, .type, try t.join(in, x.name))),
                 .alias => |x| return out.append(t.a, try t.part(item, .type, try t.join(in, x.name))),
-                .opaque_ => |x| return out.append(t.a, try t.part(item, .type, try t.join(in, x))),
+                .opaque_ => |x| {
+                    const name = try t.join(in, x.name);
+                    try out.append(t.a, try t.part(item, .type, name));
+                    return t.enter(x.members, name, at, out);
+                },
                 .function => |x| return out.append(t.a, try t.part(item, .function, try t.join(in, x.name))),
                 .field => |x| return out.append(t.a, try t.part(item, .field, try t.join(in, &.{x.name}))),
                 .static => |x| return out.append(t.a, try t.part(item, .variable, try t.join(in, &.{x.name}))),

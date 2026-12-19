@@ -9,6 +9,7 @@ const Packages = @import("Packages.zig");
 const Plugin = @import("Plugin.zig");
 const Plugins = @import("Plugins.zig");
 const Things = @import("Things.zig");
+const Locating = @import("Locating.zig");
 
 const Provided = @This();
 
@@ -37,6 +38,10 @@ fn isNamed(name: []const u8, g: Given) bool {
 pub fn provide(p: *Provided, T: Skry.TypeId, it: Skry.Any) Skry.Owned {
     if (it.table == null) return .none;
     return .from(p.plugin.provided.say(p.things, .{ .of = T, .it = it }) catch return .none);
+}
+
+pub fn locate(p: *Provided, attribute: skry.String, by: W.DeclFinder) Skry.Owned {
+    return .from(Locating.add(p.plugin, p.things, attribute.slice(), by));
 }
 
 pub fn get(p: *Provided, T: Skry.TypeId) Skry.Any {

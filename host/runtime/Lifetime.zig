@@ -35,6 +35,7 @@ const Sessions = @import("Sessions.zig");
 const Tasks = @import("Tasks.zig");
 const Things = @import("Things.zig");
 const PluginManaged = @import("game/PluginManaged.zig");
+const Locating = @import("Locating.zig");
 const Watches = @import("game/Watches.zig");
 const Debugger = @import("game/Debugger.zig");
 const Searches = @import("game/Searches.zig");
@@ -108,6 +109,9 @@ settings: PluginSettings,
 
 /// The plugins in its game.
 provided: Provided,
+
+/// What its code asks plugins it depends on to find.
+asked: std.ArrayList(*Locating.Asked) = .empty,
 
 /// The scripts in its game.
 scripts: Sessions.Api,
@@ -199,11 +203,13 @@ fn offFiber(context: *anyopaque, call: skry_rt.Guards.Call) void {
 pub fn setLocators(l: *Lifetime, library: anytype) void {
     if (library.find(*const @TypeOf(W.At.setLocator), W.At.set_locator_symbol)) |set| set(&l.game, Game.locate);
     if (library.find(*const @TypeOf(W.Managed.setLocator), W.Managed.set_locator_symbol)) |set| set(&l.managed, PluginManaged.locate);
+    Locating.ask(l.provided.plugin, library, &l.asked);
 }
 
 /// Its library's going, and its slots with it.
 pub fn forgetSlots(l: *Lifetime) void {
     l.managed.forgetSlots();
+    Locating.forget(l.provided.plugin, &l.asked);
     l.game.names.removeOwner(&l.game.owner);
 }
 
@@ -233,6 +239,7 @@ pub fn end(l: *Lifetime) bool {
 
 /// Frees the rest, once nothing of it runs.
 pub fn deinit(l: *Lifetime) void {
+    Locating.forget(l.provided.plugin, &l.asked);
     l.managed.deinit();
     l.tweaks.deinit();
     l.scene.deinit();
@@ -242,6 +249,7 @@ pub fn deinit(l: *Lifetime) void {
     l.lists.deinit();
     l.game.deinit();
     l.things.deinit();
+    l.types.deinit();
     l.settings.deinit();
     l.guards.drop();
 }

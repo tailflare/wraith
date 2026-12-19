@@ -169,6 +169,24 @@ trait PluginControl {
     async fn reload(id: ?string) PluginError!void;
 }
 
+/// A declaration found by a plugin's `[Locates]` attribute, in the plugin using it.
+struct Located {
+    plugin: string,
+
+    /// Its full name, like `Game.Player.heal`.
+    decl: string,
+    params: []const TypeParam,
+
+    /// What it returns, with an empty name.
+    result: TypeParam,
+}
+
+/// Finds the declarations with one of a plugin's `[Locates]` attributes, the first time each is called, on that thread.
+trait DeclFinder {
+    /// The address of `found`, called exactly as declared, or 0. `where` points at the attribute's values, as its generated struct.
+    fn locate(found: Located, where: *const void) usize;
+}
+
 /// What a plugin gets: the plugins in its game, as anyone may control them, and packages of them.
 trait Plugins: PluginControl {
     /// Provides `it` to plugins that depend on this one, until dropped. The newest wins.
@@ -203,4 +221,7 @@ trait Plugins: PluginControl {
 
     /// What the daemon's doing to plugins.
     async fn work() PluginWork;
+
+    /// Finds what's declared with `attribute`, one of this plugin's own `[Locates]` attributes, like `Unity.Unity`, in every plugin using it, this one included. Null if it isn't this plugin's, or another finds it. Dropping it forgets what it found, to be found again.
+    fn locate(attribute: string, by: DeclFinder) ?Skry.Owned;
 }

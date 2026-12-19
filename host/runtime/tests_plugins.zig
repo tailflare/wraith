@@ -9,9 +9,11 @@ const fakes = @import("test_plugins");
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
+const skry = wraith.skry;
 const Log = @import("shared_log");
 const Api = @import("shared_api");
 const Plugins = @import("Plugins.zig");
+const Locating = @import("Locating.zig");
 const Game = @import("game/Game.zig");
 const Types = @import("types/Types.zig");
 const Display = @import("Display.zig");
@@ -578,6 +580,94 @@ test "what a plugin provides is had by those needing it, through others too, til
         defer std.testing.log_level = .warn;
         try testing.expectEqual(null, top.get(W.Window).table);
     }
+    plugins.stop();
+    plugins.idle();
+}
+
+/// What a test plugin's `[Locates]` attribute is found by, made at run time.
+const Finding = struct {
+    a: std.mem.Allocator,
+    api: W.Api,
+    stub: W.CallStub = .none,
+    caller: W.Caller = .none,
+    decl: []const u8 = "",
+    param: []const u8 = "",
+    name: []const u8 = "",
+
+    /// What the generated code hands Wraith for `setLocator`, as a library would export it.
+    var context: ?*anyopaque = null;
+    var located: ?*const fn (?*anyopaque, [*:0]const u8, *const anyopaque, *usize) callconv(.c) usize = null;
+
+    const Where = extern struct { name: skry.String };
+
+    fn setLocator(c: ?*anyopaque, l: @TypeOf(located.?)) callconv(.c) void {
+        context = c;
+        located = l;
+    }
+
+    const Library = struct {
+        pub fn find(_: Library, comptime T: type, name: [*:0]const u8) ?T {
+            return if (std.mem.eql(u8, std.mem.span(name), "example_base_Find_set_locator")) &setLocator else null;
+        }
+    };
+
+    pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) usize {
+        f.decl = f.a.dupe(u8, found.decl.slice()) catch return 0;
+        f.param = f.a.dupe(u8, found.params.slice()[0].type.slice()) catch return 0;
+        f.name = @as(*const Where, @ptrCast(@alignCast(where))).name.slice();
+        const types = f.api.types();
+        const params = [_]skry.String{.from("i32")};
+        f.caller = types.caller(found.plugin, .from(&params), .from("i32")).get() catch return 0;
+        f.stub = types.stub(found.plugin, found.decl, .init(f, handle)).get() catch return 0;
+        return f.stub.address();
+    }
+
+    fn handle(f: *Finding, args: skry.ConstSlice(*anyopaque), result: *anyopaque) void {
+        const given: []const *const anyopaque = @ptrCast(args.slice());
+        f.caller.call(@intFromPtr(&addOne), .from(given), result);
+    }
+
+    fn addOne(n: i32) callconv(.c) i32 {
+        return n + 1;
+    }
+};
+
+test "a plugin finds its own Locates attribute for those using it, with native code made at run time" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const plugins = &h.plugins;
+    try plugins.read(io, try h.fake("base", "example.base", fakes.c, ""), .{});
+    try h.write("base", "find.skry", "namespace example.base;\n[Locates, On(fn)] attribute Find { name: string }\n");
+    try plugins.read(io, try h.fake("top", "example.top", fakes.zig, "{ id: \"example.base\" }"), .{});
+    try h.write("top", "top.skry", "namespace example.top;\n[example.base.Find(\"one\")] fn found(n: i32) i32;\n");
+    try plugins.start();
+    plugins.idle();
+    const base = plugins.named("example.base").?.plugin.?;
+    const top = plugins.named("example.top").?.plugin.?;
+    Locating.ask(top, Finding.Library{}, &top.lifetime.asked);
+
+    var finding: Finding = .{ .a = h.arena.allocator(), .api = .from(&base.lifetime.handed) };
+    const api: W.Api = .from(&top.lifetime.handed);
+    // Only the plugin declaring it finds it
+    try testing.expectEqual(null, api.plugins().locate(.from("example.base.Find"), .from(&finding)).table);
+    const held = W.Api.from(&base.lifetime.handed).plugins().locate(.from("example.base.Find"), .from(&finding));
+    try testing.expect(held.table != null);
+
+    var slot: usize = 0;
+    const where: Finding.Where = .{ .name = .from("one") };
+    const at = Finding.located.?(Finding.context, "example.top.found", &where, &slot);
+    try testing.expect(at != 0);
+    try testing.expectEqual(at, slot);
+    try testing.expectEqualStrings("example.top.found", finding.decl);
+    try testing.expectEqualStrings("i32", finding.param);
+    try testing.expectEqualStrings("one", finding.name);
+    try testing.expectEqual(42, @as(*const fn (i32) callconv(.c) i32, @ptrFromInt(at))(41));
+
+    // Found again once it's dropped
+    held.drop();
+    try testing.expectEqual(0, slot);
     plugins.stop();
     plugins.idle();
 }

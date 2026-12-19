@@ -326,6 +326,18 @@ pub fn ofPlugin(a: Allocator, fibers: *Fibers, names: *Names, owner: *const Name
     return .{ .arena = arena, .fibers = fibers, .names = names, .owner = owner, .checked = checked, .whole = .{ .unit = unit, .variant = variant, .list = all, .file = file } };
 }
 
+/// What function `s` takes and gives, as `Wraith.Located` has them, in `a`.
+pub fn located(a: Allocator, unit: *const Unit, variant: usize, s: Unit.Signature, to: *W.Located) OutOfMemory!void {
+    const w: Whole = .{ .unit = unit, .variant = variant, .list = &.{} };
+    var r = Whole.row(.function, "", null);
+    try w.sign(a, s, &r);
+    to.params = r.params;
+    var gives = Whole.row(.field, "", null);
+    try w.hold(a, s.ret, &gives);
+    to.result = .{ .name = .empty, .type = gives.type, .holds = .other, .opens = .empty, .pointer = false };
+    Whole.describe(&to.result, gives);
+}
+
 pub fn deinit(v: *SkryTypes) void {
     v.arena.deinit();
     if (v.checked) |c| c.unref();
