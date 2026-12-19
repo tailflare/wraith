@@ -18,7 +18,7 @@ const press = lib_view.handlers.press;
 
 const Texture = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 const min_zoom = 1.0 / 64.0;
 const max_zoom = 64;
 

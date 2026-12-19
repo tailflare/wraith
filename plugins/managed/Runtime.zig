@@ -1,4 +1,6 @@
-//! `Wraith.ManagedRuntime` over a backend. Calls run on the caller's thread, attached to the runtime only for the call, as the game waits for attached threads on exit.
+//! `Wraith.ManagedRuntime` over a backend. A call from a thread the runtime knows runs there. Any other runs on one
+//! thread of the runtime's, attached only while it has calls, for Mono and IL2CPP: the game waits for their attached
+//! threads on exit, and IL2CPP keeps something of every attach till then.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,6 +14,7 @@ const W = wraith.Wraith;
 const skry = wraith.skry;
 const Allocator = std.mem.Allocator;
 const Error = values.Error;
+const Within = @typeInfo(@TypeOf(W.ManagedRuntime.within)).@"fn".param_types[1].?;
 const Value = values.Value;
 
 /// Memory for call results, per thread and valid until its next call, by thread id.
@@ -62,6 +65,16 @@ const Threads = struct {
     }
 };
 
+/// A call handed to the runtime's thread, on the caller's stack while it waits.
+const Job = struct {
+    node: std.DoublyLinkedList.Node = .{},
+    work: *const fn (*Job) void,
+    done: os.sync.Signal = .{},
+};
+
+/// How long the runtime's thread stays attached without calls, so calls one after another attach once.
+const linger_ms = 100;
+
 /// Over backend `B`, like `Mono`.
 pub fn Runtime(comptime B: type) type {
     return struct {
@@ -79,6 +92,9 @@ pub fn Runtime(comptime B: type) type {
         /// Classes found so far, by name. Classes never go away.
         named: std.hash_map.String(*t.Class) = .empty,
 
+        /// Methods `invoke` picked, by its text and argument count, where only one takes that many.
+        picked: std.hash_map.String(Picked) = .empty,
+
         /// The marks of loaded images, to recognize a class by.
         loaded: std.hash_map.Auto(usize, void) = .empty,
         holds: std.DoublyLinkedList = .{},
@@ -88,6 +104,16 @@ pub fn Runtime(comptime B: type) type {
 
         /// Calls running, on any thread.
         calls: os.atomic.Value(u32) = .init(0),
+
+        /// The runtime's thread and its calls, under `jobs_lock`. Made with the first call it's given.
+        thread: ?os.thread.Thread = null,
+        jobs: std.DoublyLinkedList = .{},
+        jobs_lock: os.sync.Mutex = .{},
+        wake: os.sync.Signal = .{},
+        stopping: os.atomic.Value(bool) = .init(false),
+
+        /// The runtime's thread is attached.
+        attached: os.atomic.Value(bool) = .init(false),
 
         const Self = @This();
         pub const Backend = B;
@@ -104,7 +130,15 @@ pub fn Runtime(comptime B: type) type {
             var names = r.named.keyIterator();
             while (names.next()) |n| r.gpa.free(n.*);
             r.named.deinit(r.gpa);
+            var picks = r.picked.keyIterator();
+            while (picks.next()) |k| r.gpa.free(k.*);
+            r.picked.deinit(r.gpa);
             r.loaded.deinit(r.gpa);
+            if (r.thread) |th| {
+                r.stopping.store(true, .release);
+                r.wake.set();
+                th.join();
+            }
             r.threads.deinit();
             if (@hasDecl(B, "deinit")) r.b.deinit();
         }
@@ -114,22 +148,93 @@ pub fn Runtime(comptime B: type) type {
             while (at) |n| : (at = n.next) r.b.freeHandle(@as(*Hold, @fieldParentPtr("node", n)).handle);
         }
 
-        /// Runs `work(r, a, args...)` on this thread, attached to the runtime. `a` lasts until the thread's next call.
+        /// Runs `work(r, a, args...)` on this thread if it's attached, else on the runtime's, and waits. `a` lasts until
+        /// this thread's next call.
         pub fn run(r: *Self, comptime work: anytype, args: anytype) @typeInfo(@TypeOf(work)).@"fn".return_type.? {
+            const Result = @typeInfo(@TypeOf(work)).@"fn".return_type.?;
             _ = r.calls.fetchAdd(1, .seq_cst);
             defer _ = r.calls.fetchSub(1, .release);
             if (r.ended.load(.seq_cst)) return error.NotRunning;
             const thread, const a = r.threads.enter() catch return error.Failed;
             defer thread.depth -= 1;
-            const told = if (r.b.attachedHere()) null else r.b.attach() orelse return error.NotRunning;
-            defer if (told) |x| r.b.detach(x);
-            return @call(.auto, work, .{ r, a } ++ args);
+            if (r.b.attachedHere()) return @call(.auto, work, .{ r, a } ++ args);
+            // Only runtimes the game shuts down wait for attached threads
+            if (!@hasDecl(B, "shutdown")) {
+                const told = r.b.attach() orelse return error.NotRunning;
+                defer r.b.detach(told);
+                return @call(.auto, work, .{ r, a } ++ args);
+            }
+            const Call = struct {
+                job: Job = .{ .work = go },
+                r: *Self,
+                a: Allocator,
+                args: @TypeOf(args),
+                result: Result = error.NotRunning,
+
+                /// Why it failed, as explanations are each thread's.
+                why: []const u8 = "",
+
+                fn go(j: *Job) void {
+                    const c: *@This() = @alignCast(@fieldParentPtr("job", j));
+                    c.result = @call(.auto, work, .{ c.r, c.a } ++ c.args);
+                    if (c.result) |_| {} else |err| c.why = c.a.dupe(u8, rt.explanation(c.r.runtime, err)) catch "";
+                }
+            };
+            var call: Call = .{ .r = r, .a = a, .args = args };
+            r.post(&call.job) catch return error.Failed;
+            _ = call.job.done.wait(null);
+            if (call.result) |_| {} else |err| if (call.why.len > 0) return rt.explain(r.runtime, err, "{s}", .{call.why});
+            return call.result;
         }
 
-        /// As the game shuts the runtime down: calls from here on fail, and this waits for those running.
+        fn post(r: *Self, job: *Job) error{SystemResources}!void {
+            {
+                r.jobs_lock.lock();
+                defer r.jobs_lock.unlock();
+                if (r.thread == null) r.thread = try os.thread.spawn("Wraith managed", r, serve);
+                r.jobs.append(&job.node);
+            }
+            r.wake.set();
+        }
+
+        fn next(r: *Self) ?*Job {
+            r.jobs_lock.lock();
+            defer r.jobs_lock.unlock();
+            const node = r.jobs.popFirst() orelse return null;
+            return @fieldParentPtr("node", node);
+        }
+
+        /// The runtime's thread: attached for calls, and detached once it's had none for `linger_ms`, the runtime ends or
+        /// the plugin stops.
+        fn serve(r: *Self) void {
+            var held: ?*t.Thread = null;
+            while (true) {
+                if (r.next()) |job| {
+                    if (held == null) {
+                        held = r.b.attach();
+                        r.attached.store(held != null, .release);
+                    }
+                    // Without it, the call fails as not running
+                    if (held != null) job.work(job);
+                    job.done.set();
+                    continue;
+                }
+                if (held != null and !r.ended.load(.acquire) and !r.stopping.load(.acquire) and r.wake.wait(linger_ms)) continue;
+                if (held) |x| r.b.detach(x);
+                held = null;
+                r.attached.store(false, .release);
+                if (r.stopping.load(.acquire)) return;
+                _ = r.wake.wait(null);
+            }
+        }
+
+        /// As the game shuts the runtime down: calls from here on fail, this waits for those running, and the runtime's
+        /// thread detaches.
         pub fn end(r: *Self) void {
             r.ended.store(true, .seq_cst);
             while (r.calls.load(.acquire) != 0) os.thread.sleepMs(1);
+            r.wake.set();
+            while (r.attached.load(.acquire)) os.thread.sleepMs(1);
         }
 
         pub fn fail(r: *Self, err: Error, comptime fmt: []const u8, args: anytype) Error {
@@ -213,6 +318,15 @@ pub fn Runtime(comptime B: type) type {
         }
 
         // `Wraith.ManagedRuntime`
+
+        pub fn within(r: *Self, work: Within) Given("within") {
+            defer work.drop();
+            return .from(r.run(withinWork, .{work}));
+        }
+
+        fn withinWork(_: *Self, _: Allocator, work: Within) Error!void {
+            work.call(.{});
+        }
 
         fn Given(comptime method: []const u8) type {
             return @typeInfo(@TypeOf(@field(W.ManagedRuntime, method))).@"fn".return_type.?;
@@ -390,11 +504,32 @@ pub fn Runtime(comptime B: type) type {
         }
 
         fn invokeWork(r: *Self, a: Allocator, text: []const u8, args: []const W.ManagedValue) Error!Value {
-            const m = try r.member(text);
-            const c = try r.classNamed(a, m.class);
             const given = a.alloc(Value, args.len) catch return error.Failed;
             for (given, args) |*to, x| to.* = x.get() orelse return r.fail(error.Unsupported, "that isn't a value", .{});
-            return V.call(r, a, c, try V.pick(r, a, c, m, given), given);
+            const key = std.fmt.allocPrint(a, "{s}#{d}", .{ text, args.len }) catch return error.Failed;
+            const known = blk: {
+                r.lock.lock();
+                defer r.lock.unlock();
+                break :blk r.picked.get(key);
+            };
+            if (known) |p| return V.call(r, a, p.class, p.method, given);
+            const m = try r.member(text);
+            const c = try r.classNamed(a, m.class);
+            var only_one = false;
+            const method = try V.pick(r, a, c, m, given, &only_one);
+            if (only_one) r.rememberPick(key, .{ .class = c, .method = method });
+            return V.call(r, a, c, method, given);
+        }
+
+        const Picked = struct { class: *t.Class, method: *t.Method };
+
+        /// If out of memory, it's picked again.
+        fn rememberPick(r: *Self, key: []const u8, p: Picked) void {
+            r.lock.lock();
+            defer r.lock.unlock();
+            if (r.picked.contains(key)) return;
+            const copy = r.gpa.dupe(u8, key) catch return;
+            r.picked.put(r.gpa, copy, p) catch r.gpa.free(copy);
         }
 
         pub fn hold(r: *Self, object: usize) Given("hold") {

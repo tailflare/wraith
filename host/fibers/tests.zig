@@ -36,6 +36,26 @@ test "async runs on a worker, and await gives its result" {
     try testing.expect(b.await(io) != threadId());
 }
 
+test "awaited futures are reused, so nothing's allocated once it's warm" {
+    var counting: testing.FailingAllocator = .init(testing.allocator, .{});
+    var f: Fibers = undefined;
+    try f.init(counting.allocator(), .{ .workers = 2 });
+    defer f.deinit();
+    const io = f.io();
+    // So a task's spare while the last finishes
+    for (0..3) |_| {
+        var all: [4]Io.Future(u32) = undefined;
+        for (&all, 0..) |*a, i| a.* = io.async(double, .{@as(u32, @intCast(i))});
+        for (&all) |*a| _ = a.await(io);
+    }
+    const made = counting.allocations;
+    for (0..100) |i| {
+        var a = io.async(double, .{@as(u32, @intCast(i))});
+        try testing.expectEqual(i * 2, a.await(io));
+    }
+    try testing.expectEqual(made, counting.allocations);
+}
+
 const Counting = struct {
     mutex: Io.Mutex = .init,
     count: u32 = 0,
@@ -102,6 +122,38 @@ test "cancelling a future ends its wait, and its defers run" {
     try io.sleep(.fromMilliseconds(20), .awake);
     try testing.expectError(error.Canceled, fut.cancel(io));
     try testing.expect(s.cleaned.load(.acquire));
+}
+
+const Spinning = struct {
+    f: *Fibers,
+    io: Io,
+    stopped: Atomic(bool) = .init(false),
+
+    // Till its task's cancelled
+    fn spin(s: *Spinning) void {
+        while (true) {
+            s.io.checkCancel() catch break;
+            os.thread.sleepMs(1);
+        }
+        s.stopped.store(true, .release);
+    }
+
+    fn run(s: *Spinning) Io.Cancelable!void {
+        s.f.runBlocking(s, spin);
+        if (s.stopped.load(.acquire)) return error.Canceled;
+    }
+};
+
+test "work a task waits on off fibers sees its cancel" {
+    var f: Fibers = undefined;
+    try start(&f, 2);
+    defer f.deinit();
+    const io = f.io();
+    var s: Spinning = .{ .f = &f, .io = io };
+    var fut = io.async(Spinning.run, .{&s});
+    try io.sleep(.fromMilliseconds(20), .awake);
+    try testing.expectError(error.Canceled, fut.cancel(io));
+    try testing.expect(s.stopped.load(.acquire));
 }
 
 test "cancelling a group cancels its members, even ones not started" {

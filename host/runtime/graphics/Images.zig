@@ -295,7 +295,7 @@ fn captured(things: *Things, with_overlay: bool) W.CaptureError.Error!W.Image {
     const frame = g.currentFrame();
     const given = readBack(g, frame);
     // The rest isn't the game's to wait for
-    Phases.hop(g.a, fibers, null) catch {};
+    Phases.hop(fibers, null) catch {};
     const c = given catch |err| return switch (err) {
         error.NoFrames => rt.explain(r, error.NoFrames, "the game isn't drawing", .{}),
         error.Unsupported => rt.explain(r, error.Unsupported, "can't read the game's frames", .{}),
@@ -352,7 +352,7 @@ fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.I
     var why: gpu.Unsupported = .api;
     const given = readOn(g, g.currentFrame(), texture, &why);
     // The rest isn't the game's to wait for
-    Phases.hop(g.a, fibers, null) catch {};
+    Phases.hop(fibers, null) catch {};
     const c = given catch |err| return switch (err) {
         error.NoFrames => rt.explain(r, error.NoFrames, "the game isn't drawing", .{}),
         error.Unsupported => rt.explain(r, error.Unsupported, "can't read this texture, as {f}", .{why}),

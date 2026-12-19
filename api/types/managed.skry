@@ -190,6 +190,10 @@ trait ManagedRuntime {
 
     /// Frees one of the game's GC handles that was handed over, as some engine calls do.
     fn freeGcHandle(handle: usize) ManagedError!void;
+
+    /// Runs `work` on a thread attached to the runtime, and waits for it. Its calls go straight in, so many in a row are
+    /// fast. It's no task, so it can't wait for one. `checkCancel` sees the caller's.
+    fn within(work: fn() void) ManagedError!void;
 }
 
 /// A runtime offered by a plugin. Dropping it waits for running calls.

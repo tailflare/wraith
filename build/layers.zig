@@ -152,6 +152,9 @@ pub const Shared = struct {
     /// What the built-in plugins have in common.
     builtin: *Module,
 
+    /// `sdk/zig`, what Zig plugins get besides generated code.
+    sdk: *Module,
+
     /// A copy of the game's tweaks.
     tweaks: *Module,
 
@@ -208,6 +211,7 @@ pub const Shared = struct {
         const plugins = t.module("shared/plugins/root.zig", .{ .lib_files = lib.files, .shared_api = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang });
         const install = t.module("shared/install/root.zig", .{ .lib_os = lib.os, .lib_files = lib.files, .build_info = build_info, .wraith = api });
         const games = t.module("shared/games/root.zig", .{ .lib_os = lib.os, .wraith = api });
+        const sdk = t.module("sdk/zig/wraith_sdk/root.zig", .{ .wraith = api });
         return .{
             .crash = crash,
             .resources = resources,
@@ -217,7 +221,8 @@ pub const Shared = struct {
             .log_lines = t.module("shared/log/lines.zig", .{ .wraith = api, .wraith_ui = lib.ui_types }),
             .screenshots = t.module("shared/screenshots/names.zig", .{ .wraith = api }),
             .log = t.module("shared/log/Log.zig", .{ .lib_os = lib.os, .shared_crash = crash, .wraith = api }),
-            .builtin = t.module("shared/builtin/root.zig", .{ .shared_crash = crash, .wraith = api }),
+            .builtin = t.module("shared/builtin/root.zig", .{ .shared_crash = crash, .wraith = api, .wraith_sdk = sdk }),
+            .sdk = sdk,
             .tweaks = tweaks,
             .settings = settings,
             .themes = t.module("shared/themes/Themes.zig", .{ .shared_resources = resources, .wraith = api, .lib_ui = lib.ui }),
@@ -268,7 +273,7 @@ pub const Layers = struct {
 
     /// `host/fibers`: tasks as fibers.
     pub fn fibers(l: Layers) *Module {
-        return l.t.module("host/fibers/root.zig", .{ .lib_os = l.lib.os, .lib_usage = l.lib.usage });
+        return l.t.module("host/fibers/root.zig", .{ .lib_os = l.lib.os, .lib_usage = l.lib.usage, .lib_memory = l.lib.memory });
     }
 
     /// `host/asm`, `host/mem`, `host/hook` and `host/debug`.
@@ -328,6 +333,7 @@ pub const Layers = struct {
             .skry_rt = l.rt.rt,
             .skry_rt_zig = l.rt.zig,
             .shared_api = l.shared.api,
+            .wraith_sdk = l.shared.sdk,
             .shared_plugins = l.shared.plugins,
             .shared_core = l.shared.core,
             .shared_crash = l.shared.crash,

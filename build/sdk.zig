@@ -2,7 +2,8 @@
 //! `wraith sdk` makes a project's bindings from it.
 //!
 //! - `skry/<library>/`: the Skry libraries plugins use, Wraith's API among them.
-//! - `zig/`: what Zig plugins need besides: `lib/math`, which they get `Wraith.Math` as, and `skry_rt_zig` to await with.
+//! - `zig/`: what Zig plugins need besides: `lib/math`, which they get `Wraith.Math` as, `skry_rt_zig` to await with, and
+//!   `sdk/zig`: `wraith_sdk/`, the `build.zig` their bindings build with, and `new/`, the project `wraith new` makes.
 
 const std = @import("std");
 const common = @import("common.zig");
@@ -21,6 +22,7 @@ pub fn add(b: *std.Build, v: Skry) void {
     }) |library| folder(b, library[1], b.fmt("skry/{s}", .{library[0]}), &.{ ".skry", ".json" });
     file(b, b.path("lib/math/root.zig"), "zig", "lib_math.zig");
     file(b, v.rt.path(b, "zig/root.zig"), "zig", "skry_rt_zig.zig");
+    folder(b, b.path("sdk/zig"), "zig", &.{ ".zig", ".tmpl" });
 }
 
 /// Into the install's `sdk/`, the framework's, and `dist/sdk`.

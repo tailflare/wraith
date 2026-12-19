@@ -29,6 +29,7 @@ const Plugin = struct {
         p.heaps = .init(given);
         builtin.log_a = p.heaps.get(.main);
         builtin.log = given.log();
+        builtin.tasks = .{ .tasks = given.tasks() };
         return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(p.open())) catch .none;
     }
 

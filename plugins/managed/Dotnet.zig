@@ -11,7 +11,7 @@ const H = @import("wraith_managed_clr").Wraith.Managed.Clr;
 
 const W = wraith.Wraith;
 const skry = wraith.skry;
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 /// How often to look, how long to wait after its DLL loads so we don't race the game's setup, and how long the game has to start it.
 const look_ms = 250;

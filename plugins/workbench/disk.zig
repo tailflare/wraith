@@ -11,7 +11,7 @@ pub const File = struct {
     data: []const u8,
 };
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 /// Nothing's from anywhere, as each path's whole.
 const from: W.FilesFrom = .data;

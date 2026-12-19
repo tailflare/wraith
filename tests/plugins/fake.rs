@@ -220,11 +220,11 @@ impl Drawing {
         unsafe {
             let phases = wraith.phases();
             let tasks = wraith.tasks();
-            if tasks.enter::<DrawUi>(When::before) != PhaseError::default() {
+            if tasks.toPhase::<DrawUi>(When::before) != PhaseError::default() {
                 return;
             }
             let before = phases.isOn::<Render>() && !tasks.isOnWorker();
-            if tasks.enter::<Present>(When::after) != PhaseError::default() {
+            if tasks.toPhase::<Present>(When::after) != PhaseError::default() {
                 return;
             }
             let after = phases.isOn::<Render>();

@@ -58,9 +58,9 @@ static void hop(void *self) {
     (void)self;
     Wraith_Phases phases = Wraith_Api_phases(api);
     Wraith_Tasks tasks = Wraith_Api_tasks(api);
-    if (Wraith_Tasks_enter(tasks, Wraith_DrawUi_skry_type, Wraith_When_before)) return;
+    if (Wraith_Tasks_toPhase(tasks, Wraith_DrawUi_skry_type, Wraith_When_before)) return;
     bool before = Wraith_Phases_isOn(phases, Wraith_Render_skry_type) && !Wraith_Tasks_isOnWorker(tasks);
-    if (Wraith_Tasks_enter(tasks, Wraith_Present_skry_type, Wraith_When_after)) return;
+    if (Wraith_Tasks_toPhase(tasks, Wraith_Present_skry_type, Wraith_When_after)) return;
     bool after = Wraith_Phases_isOn(phases, Wraith_Render_skry_type);
     if (Wraith_Tasks_toWorker(tasks)) return;
     say(before && after && Wraith_Tasks_isOnWorker(tasks) ? "hopped" : "hopped wrong");

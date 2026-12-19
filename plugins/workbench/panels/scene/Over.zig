@@ -14,7 +14,7 @@ const Vec3 = math.Vec3;
 
 const Over = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 a: std.mem.Allocator,
 api: W.Api,

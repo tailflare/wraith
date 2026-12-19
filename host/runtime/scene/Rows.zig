@@ -230,7 +230,7 @@ fn put(x: *Rows, f: *const Shape.Part, seen: *Shape.Seen, row: []u8, e: W.Entity
         .component => |*w| w,
     };
     const c = &w.component;
-    const found: ?dyn.Value = if (w.kind.isLive()) if (w.kind.live.read(e)) |one| one.value else null else if (w.kind.values.get(e)) |one| one.copy.value else null;
+    const found: ?dyn.Value = if (w.kind.isLive()) if (w.kind.live.read(e)) |one| one.value else null else if (w.kind.values.get(e)) |one| one.value else null;
     if (w.optional != null) {
         if (found == null) {
             @memset(at[0..w.whole], 0);

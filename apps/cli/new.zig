@@ -47,14 +47,29 @@ pub fn run(s: Sdk, args: []const []const u8) !bool {
     s.io.random(&fingerprint);
     // Zig refuses 0 and all ones
     const random = std.math.clamp(std.mem.readInt(u32, &fingerprint, .little), 1, 0xfffffffe);
-    lib_files.write(s.a, s.io, whole, &.{
-        .{ .path = "skry.json", .data = try std.fmt.allocPrint(s.a, skry_json, .{name}) },
-        .{ .path = "plugin.skry", .data = try std.fmt.allocPrint(s.a, plugin_skry, .{ name, name, module, module, build_info.version, targets }) },
-        .{ .path = "build.zig", .data = build_zig },
-        .{ .path = "build.zig.zon", .data = try std.fmt.allocPrint(s.a, build_zig_zon, .{ module, (@as(u64, std.hash.Crc32.hash(module)) << 32) | random, builtin.zig_version_string }) },
-        .{ .path = "src/root.zig", .data = try std.fmt.allocPrint(s.a, root_zig, .{ name, name }) },
-        .{ .path = "LICENSE", .data = resources.agpl_txt },
-    }) catch |err| {
+    const sdk = try s.installed() orelse return false;
+    const from = try std.fs.path.join(s.a, &.{ sdk, "zig", "new" });
+    const templates = try lib_files.read(s.a, s.io, from);
+    if (templates.len == 0) {
+        try s.wrong.print("{s} has no zig/new\n", .{sdk});
+        return false;
+    }
+    const filled = [_][2][]const u8{
+        .{ "$Name", name },
+        .{ "$id", module },
+        .{ "$wraith", build_info.version },
+        .{ "$targets", targets },
+        .{ "$fingerprint", try std.fmt.allocPrint(s.a, "0x{x}", .{(@as(u64, std.hash.Crc32.hash(module)) << 32) | random}) },
+        .{ "$zig", builtin.zig_version_string },
+    };
+    var files: std.ArrayList(lib_files.File) = .empty;
+    for (templates) |t| {
+        var data = t.data;
+        for (filled) |f| data = try std.mem.replaceOwned(u8, s.a, data, f[0], f[1]);
+        try files.append(s.a, .{ .path = std.mem.cutSuffix(u8, t.path, ".tmpl") orelse t.path, .data = data });
+    }
+    try files.append(s.a, .{ .path = "LICENSE", .data = resources.agpl_txt });
+    lib_files.write(s.a, s.io, whole, files.items) catch |err| {
         try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
         return false;
     };
@@ -113,82 +128,3 @@ fn nameOf(a: std.mem.Allocator, title: []const u8) error{OutOfMemory}![]const u8
     }
     return if (out.items.len > 0) out.items else "Mine";
 }
-
-const skry_json =
-    \\{{
-    \\  "name": "{s}",
-    \\  "version": "0.0.0"
-    \\}}
-    \\
-;
-
-const plugin_skry =
-    \\namespace {s};
-    \\
-    \\const plugin: Wraith.Plugin = {{
-    \\    title: "{s}",
-    \\    summary: "",
-    \\    author: "",
-    \\    native: {{ x64: "{s}_x64.dll", x86: "{s}_x86.dll" }},
-    \\    wraith: "{s}",
-    \\}};
-    \\{s}
-;
-
-const build_zig =
-    \\const std = @import("std");
-    \\const wraith = @import("wraith");
-    \\
-    \\pub fn build(b: *std.Build) void {
-    \\    _ = wraith.addPlugin(b, .{ .root_source_file = b.path("src/root.zig") });
-    \\}
-    \\
-;
-
-const build_zig_zon =
-    \\.{{
-    \\    .name = .{s},
-    \\    .version = "0.0.0",
-    \\    .fingerprint = 0x{x},
-    \\    .minimum_zig_version = "{s}",
-    \\    .dependencies = .{{
-    \\        .wraith = .{{ .path = ".wraith/zig" }},
-    \\    }},
-    \\    .paths = .{{ "build.zig", "build.zig.zon", "skry.json", "plugin.skry", "src", "LICENSE" }},
-    \\}}
-    \\
-;
-
-const root_zig =
-    \\//! {s}: logs a line as it starts.
-    \\
-    \\const rt = @import("skry_rt_zig");
-    \\const wraith = @import("wraith");
-    \\const W = wraith.Wraith;
-    \\const Skry = wraith.Skry;
-    \\
-    \\const Plugin = struct {{
-    \\    wraith: W.Api = .none,
-    \\
-    \\    pub fn apiLevel(_: *Plugin) u32 {{
-    \\        return W.api_level;
-    \\    }}
-    \\
-    \\    pub fn start(p: *Plugin, given: W.Api) Skry.Promise(W.StartError) {{
-    \\        p.wraith = given;
-    \\        given.log().write(.info, .from("Hello from {s}"));
-    \\        return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(@as(W.StartError.Error!void, {{}}))) catch .none;
-    \\    }}
-    \\
-    \\    pub fn stop(p: *Plugin) Skry.Done {{
-    \\        return rt.settled(p.wraith.runtime(), Skry.Done, {{}}) catch .none;
-    \\    }}
-    \\}};
-    \\
-    \\var plugin: Plugin = .{{}};
-    \\
-    \\export fn wraith_plugin() callconv(.c) W.PluginMain {{
-    \\    return .from(&plugin);
-    \\}}
-    \\
-;

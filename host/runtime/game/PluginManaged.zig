@@ -7,6 +7,7 @@ const rt = @import("skry_rt_zig");
 const dyn = @import("skry_dyn");
 const Answers = @import("Answers.zig");
 const copied = @import("lib_memory").copied;
+const Fibers = @import("host_fibers").Fibers;
 const Game = @import("Game.zig");
 const Managed = @import("Managed.zig");
 const StandIn = @import("StandIn.zig");
@@ -17,6 +18,7 @@ const W = wraith.Wraith;
 const skry = wraith.skry;
 const Error = Managed.Error;
 const Problem = Game.Names.Problem;
+const Within = @typeInfo(@TypeOf(W.ManagedRuntime.within)).@"fn".param_types[1].?;
 
 const PluginManaged = @This();
 
@@ -332,6 +334,23 @@ const Seen = struct {
 
     pub fn freeGcHandle(x: *Seen, handle: usize) Given("freeGcHandle") {
         return x.ask("freeGcHandle", .{handle});
+    }
+
+    /// Its work sees the caller's cancel.
+    pub fn within(x: *Seen, work: Within) Given("within") {
+        defer work.drop();
+        const For = struct {
+            work: Within,
+            task: ?*Fibers.Task,
+
+            fn run(f: *@This()) void {
+                const was = Fibers.workFor(f.task);
+                defer _ = Fibers.workFor(was);
+                f.work.call(.{});
+            }
+        };
+        var on: For = .{ .work = work, .task = x.of.game.tasks.fibers.current() };
+        return x.ask("within", .{Within.init(&on, For.run)});
     }
 };
 

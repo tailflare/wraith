@@ -248,19 +248,19 @@ pub const Kind = struct {
         return null;
     }
 
-    /// A copy of `x`, a `c`, allocated as one block if it's plain.
-    pub fn hold(k: *Kind, a: Allocator, c: *const Component, x: dyn.Value) error{ OutOfMemory, Invalid }!*Stored {
-        return if (c.is_plain) k.pool.make(c, x) else .create(a, c, x);
+    /// A copy of `x`, a `c`, from the pool.
+    pub fn hold(k: *Kind, c: *const Component, x: dyn.Value) error{ OutOfMemory, Invalid }!*Stored {
+        return k.pool.make(c, x);
     }
 
     /// `now` without the change `x`. Temporary memory comes from `a`.
-    fn without(k: *Kind, gpa: Allocator, a: Allocator, c: *const Component, now: *Stored, x: Edited) error{ OutOfMemory, Invalid }!*Stored {
+    fn without(k: *Kind, a: Allocator, c: *const Component, now: *Stored, x: Edited) error{ OutOfMemory, Invalid }!*Stored {
         // It's still as we left it, like during a drag
         if (Stored.same(now, x.to)) {
             x.from.ref();
             return x.from;
         }
-        return k.hold(gpa, c, try x.off(a, c, try now.as(a, c)));
+        return k.hold(c, try x.off(a, c, try now.as(a, c)));
     }
 
     /// Calls every `apply` function that has something new.
@@ -490,7 +490,7 @@ fn kindOf(s: *Scene, name: []const u8) error{OutOfMemory}!*Kind {
     const copy = try s.a.dupe(u8, name);
     errdefer s.a.free(copy);
     const k = try s.a.create(Kind);
-    k.* = .{ .name = copy, .pool = .{ .a = s.a } };
+    k.* = .{ .name = copy, .pool = .init(s.a) };
     s.kinds.putAssumeCapacity(copy, k);
     return k;
 }
@@ -1000,7 +1000,7 @@ pub fn canSet(s: *Scene, k: *const Kind, entity: W.EntityId) bool {
 fn queue(s: *Scene, a: Allocator, k: *Kind, c: *const Component, entity: W.EntityId, was: ?dyn.Value, value: dyn.Value, by: *History.Pending) Error!void {
     if (!s.tree.has(entity)) return error.NotFound;
     if (!s.isWritten(k, entity)) return error.ReadOnly;
-    const to = try k.hold(s.a, c, value);
+    const to = try k.hold(c, value);
     defer to.unref();
     if (was) |x| try s.edited(a, k, c, entity, x, to, by);
     const at = try s.setOf(k, entity);
@@ -1019,13 +1019,13 @@ fn setOf(s: *Scene, k: *Kind, entity: W.EntityId) error{OutOfMemory}!*Set {
 
 /// Records an edit. Leaves out changes the game made itself. Under the lock.
 fn edited(s: *Scene, a: Allocator, k: *Kind, c: *const Component, entity: W.EntityId, was: dyn.Value, to: *Stored, by: *History.Pending) Error!void {
-    const now = try k.hold(s.a, c, was);
+    const now = try k.hold(c, was);
     defer now.unref();
     if (Stored.same(now, to)) return;
     const what: History.What = .{ .system = &s.games, .of = .{ .component = .{ .kind = k, .entity = entity } } };
     const last = by.get(what);
     defer if (last) |x| x.unref();
-    const from = if (last) |x| try k.without(s.a, a, c, now, .{ .from = x.before.?, .to = x.after.? }) else blk: {
+    const from = if (last) |x| try k.without(a, c, now, .{ .from = x.before.?, .to = x.after.? }) else blk: {
         now.ref();
         break :blk now;
     };
@@ -1036,7 +1036,7 @@ fn edited(s: *Scene, a: Allocator, k: *Kind, c: *const Component, entity: W.Enti
     errdefer if (!at.found_existing) {
         _ = k.edits.swapRemove(entity);
     };
-    const start = if (at.found_existing) try k.without(s.a, a, c, now, at.value_ptr.*) else blk: {
+    const start = if (at.found_existing) try k.without(a, c, now, at.value_ptr.*) else blk: {
         now.ref();
         break :blk now;
     };
@@ -1092,8 +1092,10 @@ pub fn ticking(s: *Scene) void {
 
 /// Applies differences to the game's current value.
 fn write(s: *Scene, w: *Reader, entity: W.EntityId, x: *const Set, runtime: rt.Runtime) !void {
-    if (x.by.items.len == 0) return w.write(entity, (x.value orelse return).copy.value, runtime);
-    var arena: std.heap.ArenaAllocator = .init(s.a);
+    if (x.by.items.len == 0) return w.write(entity, (x.value orelse return).value, runtime);
+    var buffer: [2048]u8 align(16) = undefined;
+    var first: std.heap.BufferFirstAllocator = .init(&buffer, s.a);
+    var arena: std.heap.ArenaAllocator = .init(first.allocator());
     defer arena.deinit();
     const a = arena.allocator();
     const c = &w.handle.component;
@@ -1894,7 +1896,9 @@ fn undoGames(x: *History.System, of: History.Of, from: ?*Stored, to: ?*Stored) v
 
 /// Changes the game's value by `x` before its next update, whatever it is then.
 fn nudge(s: *Scene, k: *Kind, entity: W.EntityId, x: Edited) Error!void {
-    var arena: std.heap.ArenaAllocator = .init(s.a);
+    var buffer: [2048]u8 align(16) = undefined;
+    var first: std.heap.BufferFirstAllocator = .init(&buffer, s.a);
+    var arena: std.heap.ArenaAllocator = .init(first.allocator());
     defer arena.deinit();
     const a = arena.allocator();
     s.lock.lock();
@@ -1907,7 +1911,7 @@ fn nudge(s: *Scene, k: *Kind, entity: W.EntityId, x: Edited) Error!void {
     // Take it off the total change too
     const was = k.edits.getPtr(entity);
     const from = if (was) |e| e.from else x.from;
-    const to = if (was) |e| try k.hold(s.a, c, try x.on(a, c, try e.to.as(a, c))) else blk: {
+    const to = if (was) |e| try k.hold(c, try x.on(a, c, try e.to.as(a, c))) else blk: {
         x.to.ref();
         break :blk x.to;
     };

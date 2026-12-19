@@ -38,7 +38,7 @@ pub fn create(handle: *const PluginScene.Handle, entity: W.EntityId) error{ OutO
 /// With null it's as if this weren't there.
 pub fn set(d: *Drive, to: ?*const anyopaque) error{ OutOfMemory, Invalid }!void {
     const s = d.handle.of.scene;
-    const made = if (to) |x| try d.handle.kind.hold(s.a, &d.handle.component, d.handle.at(x)) else null;
+    const made = if (to) |x| try d.handle.kind.hold(&d.handle.component, d.handle.at(x)) else null;
     s.lock.lock();
     defer s.lock.unlock();
     if (d.gone) {

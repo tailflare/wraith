@@ -102,7 +102,7 @@ const dragged = 4;
 /// With more than these by the mouse, only the nearest is meant, and the wheel is the camera's.
 const most_named = 12;
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 pub fn open(m: *Marks) void {
     const overlay = m.api.overlay();

@@ -142,8 +142,14 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
         };
         try write(s.io, dir, name, copy);
     }
+    if (!try s.copyFolder(sdk, dir, "wraith_sdk")) return false;
+    const build_zig = cwd.readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ sdk, "zig", "build.zig" }), s.a, .unlimited) catch |err| {
+        try s.wrong.print("{s} has no zig/build.zig: {t}\n", .{ sdk, err });
+        return false;
+    };
+    try write(s.io, dir, "build.zig", build_zig);
     const native = d.plugin.native.get();
-    try write(s.io, dir, "build.zig", try std.fmt.allocPrint(s.a, build_zig, .{
+    try write(s.io, dir, "project.zig", try std.fmt.allocPrint(s.a, project_zig, .{
         modules.items,
         try nativeName(s.a, if (native) |n| n.x64.optional() else null),
         try nativeName(s.a, if (native) |n| n.x86.optional() else null),
@@ -412,7 +418,7 @@ fn sameZig(s: Sdk, folder: []const u8) !void {
 }
 
 /// This Wraith's SDK, beside its `bin`.
-fn installed(s: Sdk) !?[]const u8 {
+pub fn installed(s: Sdk) !?[]const u8 {
     const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, s.a)) orelse ".";
     const sdk = try std.fs.path.join(s.a, &.{ std.fs.path.dirname(bin) orelse bin, "sdk" });
     if (isSdk(s.io, sdk)) return sdk;
@@ -477,6 +483,23 @@ fn nativeName(a: std.mem.Allocator, dll: ?[]const u8) ![]const u8 {
     return std.fmt.allocPrint(a, "\"{f}\"", .{std.zig.fmtString(std.mem.cutSuffix(u8, name, ".dll") orelse name)});
 }
 
+/// The SDK's `zig/<name>` into `<name>` in `to`. Says what's wrong if it can't.
+fn copyFolder(s: Sdk, sdk: []const u8, to: std.Io.Dir, name: []const u8) !bool {
+    const from_path = try std.fs.path.join(s.a, &.{ sdk, "zig", name });
+    var from = std.Io.Dir.cwd().openDir(s.io, from_path, .{ .iterate = true }) catch |err| {
+        try s.wrong.print("{s} has no zig/{s}: {t}\n", .{ sdk, name, err });
+        return false;
+    };
+    defer from.close(s.io);
+    var into = try to.createDirPathOpen(s.io, name, .{});
+    defer into.close(s.io);
+    var it = from.iterate();
+    while (try it.next(s.io)) |e| if (e.kind == .file) {
+        try write(s.io, into, e.name, try from.readFileAlloc(s.io, e.name, s.a, .unlimited));
+    };
+    return true;
+}
+
 fn write(io: std.Io, dir: std.Io.Dir, path: []const u8, data: []const u8) !void {
     try dir.writeFile(io, .{ .sub_path = path, .data = data });
 }
@@ -496,62 +519,13 @@ const build_zig_zon =
     \\
 ;
 
-const build_zig =
-    \\//! Made by `wraith sdk`, each time it runs. A plugin's `build.zig` calls `addPlugin`, with `const wraith = @import("wraith")`.
-    \\
-    \\const std = @import("std");
+const project_zig =
+    \\//! Made by `wraith sdk`, each time it runs: what `build.zig` builds.
     \\
     \\/// The plugin's own library, last, and those it depends on, each after those it depends on.
-    \\const libraries = [_][]const u8{{ {s} }};
-    \\
-    \\/// What its code imports.
-    \\const modules = [_][]const u8{{ "skry", "skryrt", "skry_rt_zig", "wraith_math", "wraith_gpu", "wraith_ui", "wraith" }} ++ libraries;
+    \\pub const libraries = [_][]const u8{{ {s} }};
     \\
     \\/// The libraries `plugin.skry`'s `native` names, without `.dll`.
-    \\const native: struct {{ x64: ?[]const u8, x86: ?[]const u8 }} = .{{ .x64 = {s}, .x86 = {s} }};
-    \\
-    \\pub const Options = struct {{
-    \\    root_source_file: std.Build.LazyPath,
-    \\}};
-    \\
-    \\/// Each architecture's library, if `native` names one.
-    \\pub const Plugin = struct {{ x64: ?*std.Build.Step.Compile, x86: ?*std.Build.Step.Compile }};
-    \\
-    \\/// Builds and installs a library for each architecture `native` names.
-    \\pub fn addPlugin(b: *std.Build, options: Options) Plugin {{
-    \\    const sdk = b.dependency("wraith", .{{}});
-    \\    const optimize = b.standardOptimizeOption(.{{}});
-    \\    return .{{ .x64 = library(b, sdk, options, optimize, native.x64, .x86_64), .x86 = library(b, sdk, options, optimize, native.x86, .x86) }};
-    \\}}
-    \\
-    \\fn library(b: *std.Build, sdk: *std.Build.Dependency, options: Options, optimize: std.builtin.OptimizeMode, name: ?[]const u8, arch: std.Target.Cpu.Arch) ?*std.Build.Step.Compile {{
-    \\    const root = b.createModule(.{{ .root_source_file = options.root_source_file, .target = b.resolveTargetQuery(.{{ .cpu_arch = arch, .os_tag = .windows }}), .optimize = optimize }});
-    \\    for (modules) |module| root.addImport(module, sdk.module(module));
-    \\    const lib = b.addLibrary(.{{ .name = name orelse return null, .linkage = .dynamic, .root_module = root }});
-    \\    b.installArtifact(lib);
-    \\    return lib;
-    \\}}
-    \\
-    \\pub fn build(b: *std.Build) void {{
-    \\    const skry = b.addModule("skry", .{{ .root_source_file = b.path("skry.zig") }});
-    \\    const lib_math = b.addModule("lib_math", .{{ .root_source_file = b.path("lib_math.zig") }});
-    \\    const skryrt = generated(b, "skryrt", &.{{.{{ .name = "skry", .module = skry }}}});
-    \\    _ = generated(b, "skry_rt_zig", &.{{.{{ .name = "api", .module = skryrt }}}});
-    \\    const math = generated(b, "wraith_math", &.{{ .{{ .name = "skry", .module = skry }}, .{{ .name = "lib_math", .module = lib_math }} }});
-    \\    const gpu = generated(b, "wraith_gpu", &.{{.{{ .name = "skry", .module = skry }}}});
-    \\    const ui = generated(b, "wraith_ui", &.{{ .{{ .name = "skry", .module = skry }}, .{{ .name = "wraith_math", .module = math }} }});
-    \\    const uses = [_]std.Build.Module.Import{{ .{{ .name = "skry", .module = skry }}, .{{ .name = "skryrt", .module = skryrt }}, .{{ .name = "wraith_math", .module = math }}, .{{ .name = "wraith_gpu", .module = gpu }}, .{{ .name = "wraith_ui", .module = ui }} }};
-    \\    const wraith = generated(b, "wraith", &uses);
-    \\    var imports: std.ArrayList(std.Build.Module.Import) = .empty;
-    \\    imports.appendSlice(b.allocator, &(uses ++ [_]std.Build.Module.Import{{.{{ .name = "wraith", .module = wraith }}}})) catch @panic("out of memory");
-    \\    for (libraries) |name| {{
-    \\        const module = generated(b, name, b.allocator.dupe(std.Build.Module.Import, imports.items) catch @panic("out of memory"));
-    \\        imports.append(b.allocator, .{{ .name = name, .module = module }}) catch @panic("out of memory");
-    \\    }}
-    \\}}
-    \\
-    \\fn generated(b: *std.Build, name: []const u8, imports: []const std.Build.Module.Import) *std.Build.Module {{
-    \\    return b.addModule(name, .{{ .root_source_file = b.path(b.fmt("{{s}}.zig", .{{name}})), .imports = imports }});
-    \\}}
+    \\pub const native: struct {{ x64: ?[]const u8, x86: ?[]const u8 }} = .{{ .x64 = {s}, .x86 = {s} }};
     \\
 ;

@@ -213,7 +213,14 @@ pub fn ask(x: *Reader) error{OutOfMemory}!void {
         @memset(x.into.items, 0);
         var had = [1]bool{false};
         x.call(.{ .of = &.{one}, .had = &had, .into = x.into.items.ptr });
-        const made = if (had[0]) Stored.create(s.a, c, x.handle.at(x.into.items.ptr)) catch |err| switch (err) {
+        const value = x.handle.at(x.into.items.ptr);
+        // Unchanged, so nothing's copied, as it's read each update something asks
+        if (had[0]) {
+            s.lock.lock();
+            defer s.lock.unlock();
+            if (x.gave.contains(one)) if (x.handle.kind.values.get(one)) |given| if (given.holds(value)) continue;
+        }
+        const made = if (had[0]) x.handle.kind.hold(c, value) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Invalid => null,
         } else null;

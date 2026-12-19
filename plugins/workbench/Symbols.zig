@@ -7,7 +7,7 @@ const W = @import("wraith").Wraith;
 
 const Symbols = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 const Asking = @TypeOf(@as(W.Usage, undefined).describe(undefined));
 

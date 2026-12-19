@@ -13,8 +13,8 @@ const Error = Value.Error || Allocator.Error;
 /// Each in change `change` of its step, null for none, all of it in `a`.
 pub fn add(a: Allocator, out: *std.ArrayList(W.HistoryDifference), change: u32, before: ?*const Stored, after: ?*const Stored) error{OutOfMemory}!void {
     const w: Walk = .{ .a = a, .out = out, .change = change };
-    const x = if (before) |s| s.copy.value else null;
-    const y = if (after) |s| s.copy.value else null;
+    const x = if (before) |s| s.value else null;
+    const y = if (after) |s| s.value else null;
     // Two versions of a type have other fields
     const is_one = x == null or y == null or Stored.alike(.of(x.?), .of(y.?));
     (if (is_one) w.walk("", x, y) else w.leaf("", x, y)) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;

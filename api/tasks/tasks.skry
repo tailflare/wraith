@@ -29,7 +29,7 @@ trait Tasks {
     /// Runs posted work as tasks, to pass to a promise's `then`.
     fn queue() Skry.Queue;
 
-    /// Runs `work` on a thread where it can block, like for files. Parks this task until it's done.
+    /// Runs `work` on a thread where it can block or be slow.
     [Parks] fn blocking(work: fn() void) void;
 
     /// Finishes after `ms`.
@@ -43,14 +43,14 @@ trait Tasks {
     ///     tasks.timeout(work, 2000)
     [Parks] fn timeout(work: fn() void, ms: u32) TimeoutError!void;
 
-    /// Moves this task to the next `T`, before its callbacks, like `DrawUi` to draw or `Update` for the engine. Waiting there lets the game continue.
-    /// `CantMove` if the plugin's off fibers: use `within`.
-    [Parks] fn enter<T: struct>(when: When) PhaseError!void;
+    /// Carries on during the next `T`, on its thread: call it in a task, or await it.
+    /// `CantMove` off fibers in native code: await it, or use `within`.
+    [Parks] fn toPhase<T: struct>(when: When) PhaseError!void;
 
-    /// Moves this task to the game window's thread. Waiting there lets the game continue.
+    /// Carries on on the game window's thread.
     [Parks] fn toWindow() PhaseError!void;
 
-    /// Carries this task on on a worker.
+    /// Carries on on a worker.
     [Parks] fn toWorker() PhaseError!void;
 
     /// Whether this is the game window's thread, which is Unity's main thread. Only known once the game has drawn.
@@ -64,7 +64,7 @@ trait Tasks {
 
     fn futexWake(word: *u32, most: u32) void;
 
-    /// Whether this task was cancelled. Only returns true once for each time.
+    /// Whether this task, or the one this `blocking` or `within` work is for, was cancelled. True once each time.
     fn checkCancel() bool;
 
     /// Makes the last cancel apply again at the next wait.
@@ -73,10 +73,16 @@ trait Tasks {
     /// Whether this task's waits ignore being cancelled. Returns the previous setting.
     fn protect(on: bool) bool;
 
-    /// Runs `work` at the next `T`, at `when`, on its thread, and waits for it. Works in a task, a callback or off fibers.
+    /// Runs `work` during the next `T`, on its thread, then carries on here.
     ///
     ///     tasks.within(Update, .after, read)
     [Parks] fn within<T: struct>(when: When, work: fn() void) PhaseError!void;
+
+    /// Takes `lock`, suspending this task while another has it, or blocking a thread that isn't a task. False if `cancelable` and this task was cancelled while it waited.
+    [Parks] fn lock(lock: *Lock, cancelable: bool) bool;
+
+    /// Lets the next waiting for `lock` take it. Any thread.
+    fn unlock(lock: *Lock) void;
 }
 
 /// Tasks to wait for together. Dropping it cancels them and waits.
@@ -89,4 +95,9 @@ trait TaskGroup: Skry.Owned {
 
     /// Cancels them and parks until they're done.
     [Parks] fn cancel() void;
+}
+
+/// Kept by whoever it guards, for `Tasks.lock`.
+struct Lock {
+    state: u32 = 0,
 }

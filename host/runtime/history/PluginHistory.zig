@@ -199,7 +199,7 @@ const Handler = struct {
     }
 
     fn bytes(x: ?*Stored) ?*const Skry.AnyValue {
-        return @ptrCast((x orelse return null).copy.value.ptr);
+        return @ptrCast((x orelse return null).value.ptr);
     }
 
     fn isThere(_: *History.System, _: History.Of) bool {

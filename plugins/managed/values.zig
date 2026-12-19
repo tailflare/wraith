@@ -104,7 +104,8 @@ fn unitOf(text: []const u8) ?u16 {
 pub fn Values(comptime R: type) type {
     return struct {
         /// The overload that fits `args` best, or the one with `params` if given. An instance method's object comes first.
-        pub fn pick(r: *R, a: Allocator, class: *t.Class, member: look.Member, args: []const Value) Error!*t.Method {
+        /// The best of `class`'s methods for `args`. `only` says whether it's the one taking that many, so the values don't matter.
+        pub fn pick(r: *R, a: Allocator, class: *t.Class, member: look.Member, args: []const Value, only_one: *bool) Error!*t.Method {
             const b = &r.b;
             const making = std.mem.eql(u8, member.name, ".ctor");
             var best: ?*t.Method = null;
@@ -129,6 +130,7 @@ pub fn Values(comptime R: type) type {
                     best_fit = fit;
                 }
             }
+            only_one.* = counted == 1;
             // Calling it says what doesn't fit
             if (best orelse if (counted == 1) only else null) |m| return m;
             const full = try r.fullName(a, class);

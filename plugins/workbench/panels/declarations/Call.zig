@@ -76,8 +76,8 @@ const Job = struct {
         const tasks = j.api.tasks();
         const moved = switch (j.place) {
             .window => tasks.toWindow(),
-            .game => tasks.enter(W.Update, .before),
-            .render => tasks.enter(W.DrawUi, .before),
+            .game => tasks.toPhase(W.Update, .before),
+            .render => tasks.toPhase(W.DrawUi, .before),
             .worker => tasks.toWorker(),
         };
         moved.check() catch |err| return j.fail(switch (err) {

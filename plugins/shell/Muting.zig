@@ -9,7 +9,7 @@ const Skry = wraith.Skry;
 
 const Muting = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 /// How often the focus is looked at, as a game in the background may not be drawing.
 const look_ns = 100 * std.time.ns_per_ms;

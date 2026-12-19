@@ -18,7 +18,7 @@ lock: std.Io.Mutex = .init,
 path: Text = .{},
 place: ?u32 = null,
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 pub fn deinit(x: *Rewrites) void {
     if (x.handling.table != null) x.handling.drop();

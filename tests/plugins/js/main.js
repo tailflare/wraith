@@ -154,9 +154,9 @@ wraith.phases().after(Wraith.DrawUi, () => {
 async function hop() {
     const phases = wraith.phases();
     const tasks = wraith.tasks();
-    await tasks.enter(Wraith.DrawUi, "before");
+    await tasks.toPhase(Wraith.DrawUi, "before");
     const before = phases.isOn(Wraith.Render) && !tasks.isOnWorker();
-    await tasks.enter(Wraith.Present, "after");
+    await tasks.toPhase(Wraith.Present, "after");
     const after = phases.isOn(Wraith.Render);
     await tasks.toWorker();
     util.assert(await tasks.sleep(1000000));

@@ -77,9 +77,9 @@ const Fake = struct {
     fn hop(f: *Fake) void {
         const phases = f.wraith.phases();
         const tasks = f.wraith.tasks();
-        tasks.enter(W.DrawUi, .before).check() catch return f.wraith.log().write(.err, .from("couldn't enter"));
+        tasks.toPhase(W.DrawUi, .before).check() catch return f.wraith.log().write(.err, .from("couldn't enter"));
         const before = phases.isOn(W.Render) and !tasks.isOnWorker();
-        tasks.enter(W.Present, .after).check() catch return;
+        tasks.toPhase(W.Present, .after).check() catch return;
         const after = phases.isOn(W.Render);
         tasks.toWorker().check() catch return;
         f.wraith.log().write(.info, .from(if (before and after and tasks.isOnWorker()) "hopped" else "hopped wrong"));

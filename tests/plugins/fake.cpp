@@ -67,9 +67,9 @@ struct Fake {
     void hop() {
         auto phases = wraith.phases();
         auto tasks = wraith.tasks();
-        if (tasks.enter<Wraith::DrawUi>(Wraith::When::before) != Wraith::PhaseError{}) return;
+        if (tasks.toPhase<Wraith::DrawUi>(Wraith::When::before) != Wraith::PhaseError{}) return;
         bool before = phases.isOn<Wraith::Render>() && !tasks.isOnWorker();
-        if (tasks.enter<Wraith::Present>(Wraith::When::after) != Wraith::PhaseError{}) return;
+        if (tasks.toPhase<Wraith::Present>(Wraith::When::after) != Wraith::PhaseError{}) return;
         bool after = phases.isOn<Wraith::Render>();
         if (tasks.toWorker() != Wraith::PhaseError{}) return;
         say(before && after && tasks.isOnWorker() ? "hopped" : "hopped wrong");

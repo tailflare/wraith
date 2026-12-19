@@ -3,6 +3,7 @@
 const std = @import("std");
 const os = @import("lib_os");
 const dyn = @import("skry_dyn");
+const memory = @import("lib_memory");
 const lang = @import("skry_lang");
 const Checked = @import("../PluginSkry.zig").Checked;
 const Component = @import("Component.zig");
@@ -16,7 +17,11 @@ const Stored = @This();
 
 a: Allocator,
 refs: os.atomic.Value(u32) = .init(1),
-copy: dyn.copy.Copy,
+
+/// What `value` points at is in it.
+arena: std.heap.ArenaAllocator,
+
+value: dyn.Value,
 
 /// The unit with its type, kept loaded after its plugin. Null for the API's, which always is.
 checked: ?*const Checked,
@@ -36,19 +41,26 @@ pub fn create(a: Allocator, c: *const Component, x: dyn.Value) error{ OutOfMemor
 pub fn createOf(a: Allocator, checked: ?*const Checked, names_entities: bool, x: dyn.Value) error{ OutOfMemory, Invalid }!*Stored {
     const s = try a.create(Stored);
     errdefer a.destroy(s);
-    s.* = .{
-        .a = a,
-        .copy = dyn.copy.copy(a, x, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid,
-        .checked = checked,
-    };
-    errdefer s.copy.deinit();
+    s.* = .{ .a = a, .arena = .init(a), .value = undefined, .checked = null };
+    errdefer s.arena.deinit();
+    var scratch: dyn.copy.Scratch = .{};
+    defer scratch.deinit(a);
+    try s.fill(checked, names_entities, x, &scratch);
+    return s;
+}
+
+/// Copies `x` into its empty arena.
+fn fill(s: *Stored, checked: ?*const Checked, names_entities: bool, x: dyn.Value, scratch: *dyn.copy.Scratch) error{ OutOfMemory, Invalid }!void {
+    const a = s.arena.allocator();
+    s.value = dyn.copy.copyIn(s.a, a, x, .{}, scratch) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
+    s.entities = &.{};
     if (names_entities) {
         var all: std.ArrayList(W.EntityId) = .empty;
-        gather(s.copy.arena.allocator(), s.copy.value, &all) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
+        gather(a, s.value, &all) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
         s.entities = all.items;
     }
-    if (s.checked) |k| k.ref();
-    return s;
+    s.checked = checked;
+    if (checked) |k| k.ref();
 }
 
 fn gather(a: Allocator, x: dyn.Value, all: *std.ArrayList(W.EntityId)) (Allocator.Error || dyn.Value.Error)!void {
@@ -79,76 +91,74 @@ pub fn unref(s: *Stored) void {
 }
 
 fn destroy(s: *Stored) void {
-    s.copy.deinit();
+    s.arena.deinit();
     if (s.checked) |k| k.unref();
     s.a.destroy(s);
 }
 
 /// Whether its type is `c`, from `c`'s own unit.
 pub fn isOf(s: *const Stored, c: *const Component) bool {
-    return s.copy.value.unit == c.unit and s.copy.value.type == c.type and s.copy.value.variant == c.variant;
-}
-
-/// Makes it hold `x`, plain and of its type, while the caller's alone with it.
-pub fn become(s: *Stored, x: dyn.Value) void {
-    const n: usize = @intCast(x.size());
-    @memcpy(s.copy.value.ptr[0..n], x.ptr[0..n]);
+    return s.value.unit == c.unit and s.value.type == c.type and s.value.variant == c.variant;
 }
 
 /// Unused values, for reuse, as ones that are set can change every frame. Any thread.
 pub const Pool = struct {
     a: Allocator,
-    lock: os.sync.Mutex = .{},
-    free: std.ArrayList(*Stored) = .empty,
+    spare: memory.Pool(Stored),
 
-    /// Like `create`, for plain values.
+    /// Guards `scratch`.
+    lock: os.sync.Mutex = .{},
+    scratch: dyn.copy.Scratch = .{},
+
+    pub fn init(a: Allocator) Pool {
+        return .{ .a = a, .spare = .init(a) };
+    }
+
+    /// Like `create`, preferring one of `c` before, as it's probably the same size.
     pub fn make(p: *Pool, c: *const Component, x: dyn.Value) error{ OutOfMemory, Invalid }!*Stored {
-        while (p.take()) |s| {
-            if (!s.isOf(c)) {
-                s.destroy();
-                continue;
+        const s = try p.spare.takeLike(c, struct {
+            fn like(of: *const Component, one: *const Stored) bool {
+                return one.isOf(of);
             }
-            s.refs.store(1, .monotonic);
-            s.become(x);
-            return s;
-        }
-        const s = try create(p.a, c, x);
-        // Its entity list is allocated with it
-        if (!c.names_entities) s.pool = p;
+        }.like);
+        s.a = p.a;
+        s.refs = .init(1);
+        s.checked = null;
+        s.pool = p;
+        errdefer p.spare.give(s);
+        p.lock.lock();
+        defer p.lock.unlock();
+        try s.fill(c.checked, c.names_entities, x, &p.scratch);
         return s;
     }
 
-    fn take(p: *Pool) ?*Stored {
-        p.lock.lock();
-        defer p.lock.unlock();
-        return p.free.pop();
-    }
-
     fn put(p: *Pool, s: *Stored) void {
-        {
-            p.lock.lock();
-            defer p.lock.unlock();
-            if (p.free.append(p.a, s)) |_| return else |_| {}
-        }
-        s.destroy();
+        if (s.checked) |k| k.unref();
+        p.spare.give(s);
     }
 
     pub fn deinit(p: *Pool) void {
-        for (p.free.items) |s| s.destroy();
-        p.free.deinit(p.a);
+        p.spare.deinit();
+        p.scratch.deinit(p.a);
     }
 };
 
 /// Whether two hold the same, or both are none. Two versions of a type never do.
 pub fn same(x: ?*const Stored, y: ?*const Stored) bool {
-    const a = (x orelse return y == null).copy.value;
-    const b = (y orelse return false).copy.value;
+    const a = (x orelse return y == null).value;
+    const b = (y orelse return false).value;
     return a.ptr == b.ptr or (alike(.of(a), .of(b)) and (dyn.equal(a, b) catch false));
+}
+
+/// Whether it holds what `x` is.
+pub fn holds(s: *const Stored, x: dyn.Value) bool {
+    const a = s.value;
+    return alike(.of(a), .of(x)) and (dyn.equal(a, x) catch false);
 }
 
 /// The value as `c`'s type. A different version of the type gets the matching fields, and defaults for the rest.
 pub fn as(s: *const Stored, a: Allocator, c: *const Component) error{OutOfMemory}!dyn.Value {
-    return converted(a, s.copy.value, c);
+    return converted(a, s.value, c);
 }
 
 /// Converts a plugin's `x` to `c`'s type, in `a`, or returns `x` itself if they're the same.

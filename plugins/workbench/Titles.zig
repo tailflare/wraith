@@ -7,7 +7,7 @@ const W = @import("wraith").Wraith;
 
 const Titles = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 api: W.Api,
 a: std.mem.Allocator,

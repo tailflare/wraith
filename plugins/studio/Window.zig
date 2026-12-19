@@ -56,7 +56,7 @@ shown: ?Shown = null,
 
 const Shown = struct { doing: Freecam.Doing, can: bool, orbits: bool, picking: bool, for_orbit: bool, up: bool, gizmo: W.GizmoMode, alignment: Handles.Align, around: bool, snaps: bool, active: ?W.EntityId, settings: u32 };
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 /// Call `destroy` once nothing can `focus` it.
 pub fn create(a: std.mem.Allocator, api: W.Api, freecam: *Freecam, camera: *Camera, speed: *Speed, steps: *Steps, marks: *Marks, handles: *Handles) !*Window {

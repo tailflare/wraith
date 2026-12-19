@@ -550,7 +550,7 @@ fn finishes(p: *Phases, l: *Loop, next_starts: bool) bool {
 /// Parks this task until `m`, in `e`, next runs.
 pub fn enter(p: *Phases, fibers: *Fibers, e: *Phase, m: *Moment) W.PhaseError.Error!void {
     if (!p.runs(e)) return error.NoFrames;
-    return hop(p.a, fibers, &m.tasks);
+    return hop(fibers, &m.tasks);
 }
 
 /// Whether something runs `e`, and its loop has started.
@@ -561,10 +561,10 @@ pub fn runs(p: *Phases, e: *Phase) bool {
 }
 
 /// Carries this task on in `place`, or on a worker for null.
-pub fn hop(a: std.mem.Allocator, fibers: *Fibers, place: ?*Fibers.Place) W.PhaseError.Error!void {
+pub fn hop(fibers: *Fibers, place: ?*Fibers.Place) W.PhaseError.Error!void {
     fibers.hop(place) catch |err| return switch (err) {
         error.NotInTask => cant: {
-            skry_rt.explain.explain(a, "CantMove", "its thread is waiting for this to return. Spawn a task to move instead");
+            skry_rt.explain.explain("CantMove", "its thread is waiting for this to return. Spawn a task to move instead");
             break :cant error.CantMove;
         },
         error.Canceled => error.Cancelled,

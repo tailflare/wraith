@@ -12,7 +12,7 @@ const Allocator = std.mem.Allocator;
 
 const Edits = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 const log = std.log.scoped(.project);
 

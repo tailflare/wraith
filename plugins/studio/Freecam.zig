@@ -18,7 +18,7 @@ const Vec3 = math.Vec3;
 
 const Freecam = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 pub const Doing = enum(u8) {
     /// The game has its camera.

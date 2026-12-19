@@ -172,10 +172,10 @@ sealed class Drawing(Api wraith) : Renderer_Impl
     {
         var phases = wraith.phases();
         var tasks = wraith.tasks();
-        if (await tasks.enterAsync<DrawUi>(When.before) != default) return;
+        if (await tasks.toPhaseAsync<DrawUi>(When.before) != default) return;
         // The tests draw on a worker at times, which off fibers is both
         var before = phases.isOn<Render>();
-        if (await tasks.enterAsync<Present>(When.after) != default) return;
+        if (await tasks.toPhaseAsync<Present>(When.after) != default) return;
         var after = phases.isOn<Render>();
         if (await tasks.toWorkerAsync() != default) return;
         wraith.log().write(Level.info, before && after && tasks.isOnWorker() ? Skry.Str.Of("hopped"u8) : Skry.Str.Of("hopped wrong"u8));

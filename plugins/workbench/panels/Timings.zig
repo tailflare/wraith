@@ -11,7 +11,7 @@ const W = @import("wraith").Wraith;
 
 const Timings = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 view: described.Described(Timings),
 shared: *Shared,

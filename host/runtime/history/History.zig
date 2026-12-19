@@ -179,7 +179,7 @@ const Step = struct {
 
     fn json(a: Allocator, of: *const Stored) error{OutOfMemory}![]const u8 {
         var out: std.Io.Writer.Allocating = .init(a);
-        dyn.json.write(&out.writer, of.copy.value, .{}) catch |err| if (err == error.WriteFailed) return error.OutOfMemory;
+        dyn.json.write(&out.writer, of.value, .{}) catch |err| if (err == error.WriteFailed) return error.OutOfMemory;
         return out.written();
     }
 

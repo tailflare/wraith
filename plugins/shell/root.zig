@@ -61,6 +61,7 @@ const Shell = struct {
         s.heaps = .init(given);
         builtin.log_a = s.heaps.get(.main);
         builtin.log = given.log();
+        builtin.tasks = .{ .tasks = given.tasks() };
         const result: W.StartError.Error!void = if (s.open()) {} else |err| failed: {
             std.log.err("can't start: {t}", .{err});
             s.close();

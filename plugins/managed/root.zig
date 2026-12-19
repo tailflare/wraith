@@ -48,6 +48,7 @@ const Plugin = struct {
         p.heaps = .init(given);
         builtin.log_a = p.heaps.get(.main);
         builtin.log = given.log();
+        builtin.tasks = .{ .tasks = given.tasks() };
         p.dotnet = .{ .gpa = p.heaps.get(.main), .api = given };
         given.loadDotnet(.from(&p.dotnet));
         p.watching = given.tasks().group();

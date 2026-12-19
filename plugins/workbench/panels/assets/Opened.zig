@@ -27,7 +27,7 @@ const skry = wraith.skry;
 
 const Opened = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 const Asking = @TypeOf(@as(W.Assets, undefined).read(0, 0, 0));
 const row_h = cells.row_h;
 

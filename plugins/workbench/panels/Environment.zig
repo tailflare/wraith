@@ -11,7 +11,7 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Environment = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 view: described.Described(Environment),
 shared: *Shared,

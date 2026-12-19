@@ -6,7 +6,7 @@ const W = @import("wraith").Wraith;
 
 const Finding = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 const Asking = @TypeOf(@as(W.Assets, undefined).find(undefined));
 

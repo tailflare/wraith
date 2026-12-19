@@ -27,7 +27,7 @@ count: u64 = 0,
 /// The entry changed by the last undo or redo, until it's shown. 0 if it's gone.
 undone: ?u64 = null,
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 pub fn deinit(x: *Listed) void {
     for (x.handling) |one| if (one.table != null) one.drop();

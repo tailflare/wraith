@@ -15,7 +15,7 @@ const skry = wraith.skry;
 
 const Input = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 view: described.Described(Input),
 shared: *Shared,

@@ -1,0 +1,10 @@
+.{
+    .name = .$id,
+    .version = "0.0.0",
+    .fingerprint = $fingerprint,
+    .minimum_zig_version = "$zig",
+    .dependencies = .{
+        .wraith = .{ .path = ".wraith/zig" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "skry.json", "plugin.skry", "src", "LICENSE" },
+}

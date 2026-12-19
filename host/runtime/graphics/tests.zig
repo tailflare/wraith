@@ -341,15 +341,15 @@ const Hopper = struct {
 
     fn go(h: *Hopper) !void {
         h.on[0] = os.thread.currentId();
-        try h.tasks.enter(W.DrawUi, .before).check();
+        try h.tasks.toPhase(W.DrawUi, .before).check();
         h.on[1] = os.thread.currentId();
-        try h.tasks.enter(W.Present, .after).check();
+        try h.tasks.toPhase(W.Present, .after).check();
         h.on[2] = os.thread.currentId();
         try h.tasks.toWorker().check();
         h.worker = h.tasks.isOnWorker();
         @atomicStore(u32, &h.on[3], os.thread.currentId(), .release);
         // Nothing presents from here, so this waits until it's cancelled
-        try h.tasks.enter(W.DrawUi, .before).check();
+        try h.tasks.toPhase(W.DrawUi, .before).check();
     }
 
     fn wait(h: *Hopper) void {
@@ -434,7 +434,7 @@ const Entering = struct {
 
     fn run(e: *Entering) void {
         for (0..2) |_| {
-            e.result = e.tasks.enter(W.DrawUi, .after).check();
+            e.result = e.tasks.toPhase(W.DrawUi, .after).check();
             e.result catch return;
             _ = @atomicRmw(u32, &e.times, .Add, 1, .acq_rel);
         }
@@ -476,7 +476,7 @@ test "work runs within a phase and is waited for, and is let go as its plugin un
         try testing.expectEqual(os.thread.currentId(), x.thread);
         // This is the phase's own thread
         try testing.expectError(error.CantMove, tasks.within(W.DrawUi, .before, .init(&x, Within.inside)).check());
-        if (!on_fibers) try testing.expectError(error.CantMove, tasks.enter(W.DrawUi, .before).check());
+        if (!on_fibers) try testing.expectError(error.CantMove, tasks.toPhase(W.DrawUi, .before).check());
 
         x = .{ .tasks = tasks };
         try testing.expect(tasks.spawn(.init(&x, Within.run)));

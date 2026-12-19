@@ -39,7 +39,7 @@ undone: ?Where = null,
 
 pub const Where = struct { address: usize, size: usize, is_asm: bool };
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 /// A byte typed later than this after the last one starts a new step.
 const pause = std.time.ns_per_s;

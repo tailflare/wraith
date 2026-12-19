@@ -39,6 +39,7 @@ const Plugin = struct {
         p.heaps = .init(given);
         builtin.log_a = p.heaps.get(.main);
         builtin.log = given.log();
+        builtin.tasks = .{ .tasks = given.tasks() };
         const a = p.heaps.get(.main);
         p.freecam = .{ .api = given, .a = a };
         p.steps = .{ .a = a, .api = given };

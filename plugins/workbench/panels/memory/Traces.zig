@@ -16,7 +16,7 @@ const StringPool = @import("lib_memory").StringPool;
 
 const Traces = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 const log = std.log.scoped(.memory);
 
 const Asked = Skry.Promise(skry.Slice(W.HeapTrace));

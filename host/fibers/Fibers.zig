@@ -8,6 +8,7 @@ const atomic = @import("lib_os").atomic;
 const builtin = @import("builtin");
 const os = @import("lib_os");
 const timing = @import("lib_usage").timing;
+const Ring = @import("lib_memory").Ring;
 
 const Io = std.Io;
 const Alignment = std.mem.Alignment;
@@ -56,9 +57,11 @@ pool_lock: Mutex = .{},
 made: usize = 0,
 last_id: u64 = 0,
 
-/// The last to finish, each over the one `done.len` before it. Under `pool_lock`.
-done: [64]Info = undefined,
-done_count: usize = 0,
+/// The last to finish. Under `pool_lock`.
+done: Ring(Info),
+
+/// Awaited futures for reuse, `64 << i` bytes each. Under `pool_lock`.
+spare_futures: [future_sizes]?*Spare = @splat(null),
 
 pub const Options = struct {
     /// Null for cores − 2, from 2 to 8: we're a guest in someone else's process.
@@ -75,7 +78,9 @@ const bucket_count = 64;
 
 /// Starts the workers. `f` must not move.
 pub fn init(f: *Fibers, gpa: std.mem.Allocator, options: Options) !void {
-    f.* = .{ .gpa = gpa, .threaded = .init(gpa, .{}), .inner = undefined, .options = options, .workers = &.{}, .timers = .{}, .running = try .init() };
+    var done: Ring(Info) = try .init(gpa, 64);
+    errdefer done.deinit(gpa);
+    f.* = .{ .gpa = gpa, .threaded = .init(gpa, .{}), .inner = undefined, .options = options, .workers = &.{}, .timers = .{}, .running = try .init(), .done = done };
     errdefer f.running.deinit();
     f.inner = f.threaded.io();
     errdefer f.threaded.deinit();
@@ -100,9 +105,16 @@ pub fn deinit(f: *Fibers) void {
     while (it) |task| {
         it = task.all_next;
         if (task.has_fiber) task.fiber.deinit();
+        f.gpa.free(task.room);
         f.gpa.destroy(task);
     }
+    for (&f.spare_futures, 0..) |*first, i| while (first.*) |one| {
+        first.* = one.next;
+        const base: [*]align(@alignOf(Future)) u8 = @ptrCast(one);
+        f.gpa.free(base[0 .. @as(usize, 64) << @intCast(i)]);
+    };
     f.running.deinit();
+    f.done.deinit(f.gpa);
     f.threaded.deinit();
 }
 
@@ -287,7 +299,7 @@ pub const Info = struct {
 pub fn list(f: *Fibers, a: std.mem.Allocator, out: *std.ArrayList(Info)) error{OutOfMemory}!void {
     while (true) {
         f.pool_lock.lock();
-        const room = f.made + f.done.len;
+        const room = f.made + f.done.len();
         if (out.capacity < room) {
             f.pool_lock.unlock();
             try out.ensureTotalCapacity(a, room);
@@ -297,7 +309,7 @@ pub fn list(f: *Fibers, a: std.mem.Allocator, out: *std.ArrayList(Info)) error{O
         out.clearRetainingCapacity();
         var it = f.all;
         while (it) |task| : (it = task.all_next) if (task.id.load(.monotonic) != 0) out.appendAssumeCapacity(task.info());
-        for (0..@min(f.done_count, f.done.len)) |i| out.appendAssumeCapacity(f.done[(f.done_count - 1 - i) % f.done.len]);
+        for (0..f.done.len()) |i| out.appendAssumeCapacity(f.done.newest(i).?.*);
         return;
     }
 }
@@ -344,7 +356,7 @@ const Work = struct {
     run: *const fn (work: *Work, task: *Task) void,
 };
 
-const Task = struct {
+pub const Task = struct {
     fiber: os.fiber.Fiber = undefined,
     has_fiber: bool = false,
     fibers: *Fibers,
@@ -363,6 +375,10 @@ const Task = struct {
     bounced: bool = false,
 
     work: ?*Work = null,
+
+    /// Where a group member's `Started` goes, kept for the next use.
+    room: []align(@alignOf(Started)) u8 = &.{},
+
     after: ?After = null,
     cancel: Atomic(Cancel) = .init(.none),
     protection: Io.CancelProtection = .unblocked,
@@ -531,12 +547,11 @@ fn release(f: *Fibers, task: *Task) void {
     f.pool_lock.lock();
     defer f.pool_lock.unlock();
     if (task.id.load(.monotonic) != 0 and !task.here) {
-        const one = &f.done[f.done_count % f.done.len];
-        one.* = task.info();
+        var one = task.info();
         one.state = .done;
         one.thread = 0;
         one.since = os.time.nanos();
-        f.done_count += 1;
+        f.done.add(one);
     }
     task.id.store(0, .release);
     task.work = null;
@@ -698,6 +713,23 @@ pub fn runOnThread(f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)
 
 /// The `Fibers` this worker thread belongs to.
 threadlocal var worker_of: ?*Fibers = null;
+
+/// The task this thread's work is for, whose cancel it sees.
+threadlocal var working_for: ?*Task = null;
+
+/// Sets the task this thread works for, and gives the last.
+pub fn workFor(task: ?*Task) ?*Task {
+    const was = working_for;
+    working_for = task;
+    return was;
+}
+
+/// The running task, or the one this thread works for.
+fn cancelsHere(f: *Fibers) ?*Task {
+    if (f.current()) |task| return task;
+    const task = working_for orelse return null;
+    return if (task.fibers == f) task else null;
+}
 
 /// Whether this is one of its workers, in a task or not, like off-fiber work on one.
 pub fn onWorker(f: *Fibers) bool {
@@ -1103,6 +1135,12 @@ const Timers = struct {
 
 // Futures
 
+/// Spare future sizes, 64 bytes to 1 MB.
+const future_sizes = 15;
+
+/// A future kept for reuse.
+const Spare = struct { next: ?*Spare };
+
 const Future = struct {
     work: Work = .{ .run = run },
     lock: Mutex = .{},
@@ -1121,9 +1159,18 @@ const Future = struct {
     result_offset: usize,
     alloc_len: usize,
 
-    fn create(gpa: std.mem.Allocator, result_len: usize, result_alignment: Alignment, context: []const u8, context_alignment: Alignment, start: *const fn (*const anyopaque, *anyopaque) void) !*Future {
-        const len = @sizeOf(Future) + context_alignment.toByteUnits() + context.len + result_alignment.toByteUnits() + result_len;
-        const bytes = try gpa.alignedAlloc(u8, .of(Future), len);
+    fn create(f: *Fibers, result_len: usize, result_alignment: Alignment, context: []const u8, context_alignment: Alignment, start: *const fn (*const anyopaque, *anyopaque) void) !*Future {
+        const needed = @sizeOf(Future) + context_alignment.toByteUnits() + context.len + result_alignment.toByteUnits() + result_len;
+        const size = sizeOf(needed);
+        const len = if (size) |i| @as(usize, 64) << i else needed;
+        const reused: ?*Spare = if (size) |i| blk: {
+            f.pool_lock.lock();
+            defer f.pool_lock.unlock();
+            const one = f.spare_futures[i] orelse break :blk null;
+            f.spare_futures[i] = one.next;
+            break :blk one;
+        } else null;
+        const bytes: []align(@alignOf(Future)) u8 = if (reused) |one| @as([*]align(@alignOf(Future)) u8, @ptrCast(one))[0..len] else try f.gpa.alignedAlloc(u8, .of(Future), len);
         const base = @intFromPtr(bytes.ptr);
         const context_at = context_alignment.forward(base + @sizeOf(Future));
         const result_at = result_alignment.forward(context_at + context.len);
@@ -1133,9 +1180,25 @@ const Future = struct {
         return fut;
     }
 
-    fn destroy(fut: *Future, gpa: std.mem.Allocator) void {
+    /// To the spares, if it's their size.
+    fn destroy(fut: *Future, f: *Fibers) void {
+        const len = fut.alloc_len;
+        if (sizeOf(len)) |i| if (@as(usize, 64) << i == len) {
+            const one: *Spare = @ptrCast(@alignCast(fut));
+            f.pool_lock.lock();
+            defer f.pool_lock.unlock();
+            one.next = f.spare_futures[i];
+            f.spare_futures[i] = one;
+            return;
+        };
         const base: [*]align(@alignOf(Future)) u8 = @ptrCast(fut);
-        gpa.free(base[0..fut.alloc_len]);
+        f.gpa.free(base[0..len]);
+    }
+
+    /// The spare size that fits `len`.
+    fn sizeOf(len: usize) ?u5 {
+        const bits = std.math.log2_int_ceil(usize, @max(len, 64)) - 6;
+        return if (bits < future_sizes) @intCast(bits) else null;
     }
 
     fn memory(fut: *Future) [*]u8 {
@@ -1164,8 +1227,8 @@ const Future = struct {
 };
 
 fn spawnFuture(f: *Fibers, from: usize, result_len: usize, result_alignment: Alignment, context: []const u8, context_alignment: Alignment, start: *const fn (*const anyopaque, *anyopaque) void) !*Future {
-    const fut = try Future.create(f.gpa, result_len, result_alignment, context, context_alignment, start);
-    errdefer fut.destroy(f.gpa);
+    const fut = try Future.create(f, result_len, result_alignment, context, context_alignment, start);
+    errdefer fut.destroy(f);
     const task = try f.newTask(from);
     task.work = &fut.work;
     fut.task = task;
@@ -1359,14 +1422,11 @@ const Started = struct {
     member: Member,
     start: *const fn (context: *const anyopaque) void,
     context_offset: usize,
-    alloc_len: usize,
 
-    fn run(work: *Work, task: *Task) void {
+    fn run(work: *Work, _: *Task) void {
         const s: *Started = @fieldParentPtr("work", work);
         s.start(@as([*]u8, @ptrCast(s)) + s.context_offset);
         s.member.leave();
-        const base: [*]align(@alignOf(Started)) u8 = @ptrCast(s);
-        task.fibers.gpa.free(base[0..s.alloc_len]);
     }
 };
 
@@ -1383,13 +1443,20 @@ fn groupOf(f: *Fibers, group: *Io.Group) !*Group {
 
 fn spawnMember(f: *Fibers, g: *Group, as: Group.As, context: []const u8, context_alignment: Alignment, start: *const fn (*const anyopaque) void) error{OutOfMemory}!void {
     const len = @sizeOf(Started) + context_alignment.toByteUnits() + context.len;
-    const bytes = try f.gpa.alignedAlloc(u8, .of(Started), len);
-    errdefer f.gpa.free(bytes);
     const task = try f.newTask(as.from);
+    if (task.room.len < len) {
+        const room = f.gpa.alignedAlloc(u8, .of(Started), len) catch |err| {
+            f.release(task);
+            return err;
+        };
+        f.gpa.free(task.room);
+        task.room = room;
+    }
     if (as.meter) |m| task.setMeter(m);
+    const bytes = task.room;
     const base = @intFromPtr(bytes.ptr);
     const s: *Started = @ptrCast(bytes.ptr);
-    s.* = .{ .member = .{ .group = g, .task = task }, .start = start, .context_offset = context_alignment.forward(base + @sizeOf(Started)) - base, .alloc_len = len };
+    s.* = .{ .member = .{ .group = g, .task = task }, .start = start, .context_offset = context_alignment.forward(base + @sizeOf(Started)) - base };
     @memcpy(bytes[s.context_offset..][0..context.len], context);
     task.work = &s.work;
     s.member.join();
@@ -1445,7 +1512,7 @@ const Calls = struct {
         const fut: *Future = @ptrCast(@alignCast(any_future));
         f.awaitDone(fut);
         @memcpy(result, (fut.memory() + fut.result_offset)[0..result.len]);
-        fut.destroy(f.gpa);
+        fut.destroy(f);
     }
 
     pub fn cancel(userdata: ?*anyopaque, any_future: *Io.AnyFuture, result: []u8, _: Alignment) void {
@@ -1454,7 +1521,7 @@ const Calls = struct {
         fut.requestCancel(f);
         while (fut.done.load(.acquire) == 0) f.wait(&fut.done.raw, 0, false, null) catch unreachable;
         @memcpy(result, (fut.memory() + fut.result_offset)[0..result.len]);
-        fut.destroy(f.gpa);
+        fut.destroy(f);
     }
 
     pub fn groupAsync(userdata: ?*anyopaque, group: *Io.Group, context: []const u8, context_alignment: Alignment, start: *const fn (*const anyopaque) void) void {
@@ -1489,7 +1556,7 @@ const Calls = struct {
     }
 
     pub fn recancel(userdata: ?*anyopaque) void {
-        const task = of(userdata).current() orelse return;
+        const task = of(userdata).cancelsHere() orelse return;
         _ = task.cancel.cmpxchgStrong(.acknowledged, .requested, .acq_rel, .monotonic);
     }
 
@@ -1501,7 +1568,7 @@ const Calls = struct {
     }
 
     pub fn checkCancel(userdata: ?*anyopaque) Io.Cancelable!void {
-        const task = of(userdata).current() orelse return;
+        const task = of(userdata).cancelsHere() orelse return;
         return task.checkCancel();
     }
 
@@ -1624,7 +1691,9 @@ const Job = struct {
     fn do(job: *Job) void {
         const outer = timing.here();
         timing.set(job.within);
+        const was = workFor(job.task);
         job.run(job);
+        _ = workFor(was);
         timing.set(outer);
     }
 };

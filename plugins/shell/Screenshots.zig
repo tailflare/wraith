@@ -12,7 +12,7 @@ const names = @import("shared_screenshots");
 const Screenshots = @This();
 
 /// Each one blocks its thread.
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 /// How long the game has to show a frame.
 const frame_ms = 2000;
@@ -83,7 +83,7 @@ fn captured(s: *Screenshots, want: *const Shell.Screenshots) !W.Image {
 
 /// Waits out the frames that may have the HUD still.
 fn letShow(s: *Screenshots) void {
-    for (0..still_shown) |_| s.api.tasks().enter(W.DrawUi, .after).check() catch return;
+    for (0..still_shown) |_| s.api.tasks().toPhase(W.DrawUi, .after).check() catch return;
 }
 
 fn next(s: *Screenshots, want: *const Shell.Screenshots) !W.Image {

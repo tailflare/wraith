@@ -47,7 +47,7 @@ live: atomic.Value(u32) = .init(0),
 closing: atomic.Value(bool) = .init(false),
 
 /// Held for `groups` and `delays`.
-lock: os.sync.Mutex = .{},
+lists_lock: os.sync.Mutex = .{},
 groups: std.DoublyLinkedList = .{},
 delays: std.DoublyLinkedList = .{},
 
@@ -56,8 +56,8 @@ pub fn cancel(t: *Tasks) void {
     t.closing.store(true, .seq_cst);
     t.group_.requestCancel(t.fibers);
     {
-        t.lock.lock();
-        defer t.lock.unlock();
+        t.lists_lock.lock();
+        defer t.lists_lock.unlock();
         var at = t.groups.first;
         while (at) |n| : (at = n.next) Group.of(n).group.requestCancel(t.fibers);
     }
@@ -66,8 +66,8 @@ pub fn cancel(t: *Tasks) void {
 
 /// One that won't ring now, off the list. Any ringing already ends itself.
 fn takeDelay(t: *Tasks) ?*Delay {
-    t.lock.lock();
-    defer t.lock.unlock();
+    t.lists_lock.lock();
+    defer t.lists_lock.unlock();
     while (t.delays.popFirst()) |n| {
         const d = Delay.of(n);
         d.listed = false;
@@ -367,25 +367,25 @@ const Limit = struct {
     }
 };
 
-pub fn enter(t: *Tasks, T: Skry.TypeId, when: W.When) W.PhaseError {
-    if (!t.on_fibers) return t.offFibers();
-    return t.enterHere(T, when);
+pub fn toPhase(t: *Tasks, T: Skry.TypeId, when: W.When) W.PhaseError {
+    if (!t.on_fibers) return offFibers();
+    return t.toPhaseHere(T, when);
 }
 
-/// `enter`, in a task of Wraith's even off fibers.
-fn enterHere(t: *Tasks, T: Skry.TypeId, when: W.When) W.PhaseError {
+/// `toPhase`, in a task of Wraith's even off fibers.
+fn toPhaseHere(t: *Tasks, T: Skry.TypeId, when: W.When) W.PhaseError {
     const things = t.things orelse return .NoFrames;
     const x = @as(*PluginPhases, @ptrCast(things)).phase(T) orelse return .NoFrames;
     const m = x.moment(when) orelse return .NoFrames;
     return .from(things.display.graphics.phases.enter(t.fibers, x, m));
 }
 
-pub fn enterAsync(t: *Tasks, T: Skry.TypeId, when: W.When) Skry.Promise(W.PhaseError) {
-    return parks.later(t, enterHere, .{ t, T, when });
+pub fn toPhaseAsync(t: *Tasks, T: Skry.TypeId, when: W.When) Skry.Promise(W.PhaseError) {
+    return parks.later(t, toPhaseHere, .{ t, T, when });
 }
 
 pub fn toWindow(t: *Tasks) W.PhaseError {
-    if (!t.on_fibers) return t.offFibers();
+    if (!t.on_fibers) return offFibers();
     return t.toWindowHere();
 }
 
@@ -393,7 +393,7 @@ fn toWindowHere(t: *Tasks) W.PhaseError {
     const things = t.things orelse return .NoFrames;
     const to = &things.display.input.window_thread;
     if (!to.there()) return .NoFrames;
-    return .from(Phases.hop(things.display.graphics.a, t.fibers, &to.place));
+    return .from(Phases.hop(t.fibers, &to.place));
 }
 
 pub fn toWindowAsync(t: *Tasks) Skry.Promise(W.PhaseError) {
@@ -401,20 +401,20 @@ pub fn toWindowAsync(t: *Tasks) Skry.Promise(W.PhaseError) {
 }
 
 pub fn toWorker(t: *Tasks) W.PhaseError {
-    if (!t.on_fibers) return t.offFibers();
+    if (!t.on_fibers) return offFibers();
     return t.toWorkerHere();
 }
 
 fn toWorkerHere(t: *Tasks) W.PhaseError {
-    return .from(Phases.hop(t.a, t.fibers, null));
+    return .from(Phases.hop(t.fibers, null));
 }
 
 pub fn toWorkerAsync(t: *Tasks) Skry.Promise(W.PhaseError) {
     return parks.later(t, toWorkerHere, .{t});
 }
 
-fn offFibers(t: *Tasks) W.PhaseError {
-    skry_rt.explain.explain(t.a, "CantMove", "this plugin's code is off fibers, so its tasks can't move. Use within instead");
+fn offFibers() W.PhaseError {
+    skry_rt.explain.explain("CantMove", "this plugin's code is off fibers, so its tasks can't move. Use within instead");
     return .CantMove;
 }
 
@@ -449,11 +449,11 @@ fn runWithin(t: *Tasks, T: Skry.TypeId, when: W.When, work: Work) W.PhaseError.E
         defer work.drop();
         try p.enter(t.fibers, e, m);
         work.call(.{});
-        return Phases.hop(t.a, t.fibers, back) catch {};
+        return Phases.hop(t.fibers, back) catch {};
     } else |_| {};
     if (e.loop.isHere()) {
         work.drop();
-        skry_rt.explain.explain(t.a, "CantMove", "this is that phase's own thread, which would wait for itself");
+        skry_rt.explain.explain("CantMove", "this is that phase's own thread, which would wait for itself");
         return error.CantMove;
     }
     return Within.post(t, things, e, when, work);
@@ -542,6 +542,21 @@ pub fn futexWake(t: *Tasks, word: *u32, most: u32) void {
     t.fibers.futexWake(word, most);
 }
 
+pub fn lock(t: *Tasks, l: *W.Lock, cancelable: bool) bool {
+    // 0 is free, 1 taken, 2 taken with others waiting
+    if (atomic.cmpxchg(u32, &l.state, 0, 1, .acquire, .monotonic) == null) return true;
+    while (atomic.rmw(u32, &l.state, .Xchg, 2, .acquire) != 0) t.fibers.futexWait(&l.state, 2, cancelable, null) catch return false;
+    return true;
+}
+
+pub fn lockAsync(t: *Tasks, l: *W.Lock, cancelable: bool) Skry.Promise(bool) {
+    return parks.later(t, lock, .{ t, l, cancelable });
+}
+
+pub fn unlock(t: *Tasks, l: *W.Lock) void {
+    if (atomic.rmw(u32, &l.state, .Xchg, 0, .release) == 2) t.fibers.futexWake(&l.state, 1);
+}
+
 pub fn checkCancel(t: *Tasks) bool {
     t.fibers.io().checkCancel() catch return true;
     return false;
@@ -583,8 +598,8 @@ const Group = struct {
     fn create(t: *Tasks) ?*Group {
         const g = t.a.create(Group) catch return null;
         g.* = .{ .tasks = t };
-        t.lock.lock();
-        defer t.lock.unlock();
+        t.lists_lock.lock();
+        defer t.lists_lock.unlock();
         if (t.closing.load(.seq_cst)) {
             t.a.destroy(g);
             return null;
@@ -625,8 +640,8 @@ const Group = struct {
         const t = g.tasks;
         g.cancel();
         {
-            t.lock.lock();
-            defer t.lock.unlock();
+            t.lists_lock.lock();
+            defer t.lists_lock.unlock();
             t.groups.remove(&g.node);
         }
         t.a.destroy(g);
@@ -673,8 +688,8 @@ const Delay = struct {
     /// Set and listed together, so it's listed as it rings and `cancel` finds it set.
     fn list(d: *Delay, ms: u32) bool {
         const t = d.tasks;
-        t.lock.lock();
-        defer t.lock.unlock();
+        t.lists_lock.lock();
+        defer t.lists_lock.unlock();
         if (t.closing.load(.seq_cst)) return false;
         t.fibers.setAlarm(&d.alarm, @as(u64, ms) * std.time.ns_per_ms) catch return false;
         t.delays.append(&d.node);
@@ -696,8 +711,8 @@ const Delay = struct {
 
     fn unlist(d: *Delay) void {
         const t = d.tasks;
-        t.lock.lock();
-        defer t.lock.unlock();
+        t.lists_lock.lock();
+        defer t.lists_lock.unlock();
         if (d.listed) t.delays.remove(&d.node);
     }
 
@@ -945,6 +960,125 @@ test "a task waits on a word, and is told it's cancelled once" {
     w.futexWake(&x.doing.word, 1);
     h.tasks.wait();
     try testing.expect(x.protected and x.heard and x.told_again);
+}
+
+/// Takes a lock the test holds, to count once it has it.
+const Locker = struct {
+    doing: Doing,
+    lock: W.Lock = .{},
+    counted: u32 = 0,
+
+    fn run(x: *Locker) void {
+        x.doing.once();
+        if (!x.doing.tasks.lock(&x.lock, false)) return;
+        defer x.doing.tasks.unlock(&x.lock);
+        x.counted += 1;
+    }
+};
+
+test "tasks waiting for a lock free their threads, and each takes it once it's let go" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const w: W.Tasks = .from(&h.tasks);
+    var x: Locker = .{ .doing = .{ .tasks = w } };
+    try testing.expect(w.lock(&x.lock, false));
+    var held = true;
+    // Else what waits for it can't finish
+    defer if (held) w.unlock(&x.lock);
+    // More than there are workers
+    for (0..20) |_| try testing.expect(w.spawn(.init(&x, Locker.run)));
+    try x.doing.reached(20);
+    var other: Doing = .{ .tasks = w };
+    try testing.expect(w.spawn(.init(&other, Doing.once)));
+    try other.reached(1);
+    w.unlock(&x.lock);
+    held = false;
+    for (0..500) |_| {
+        if (w.lock(&x.lock, false)) {
+            defer w.unlock(&x.lock);
+            if (x.counted == 20) break;
+        }
+        os.thread.sleepMs(10);
+    }
+    try testing.expectEqual(20, x.counted);
+}
+
+/// Takes a `std.Io.Mutex` over the SDK's `Io`, which the test holds, to count once it has it.
+const IoLocker = struct {
+    doing: Doing,
+    io: @import("wraith_sdk").Io,
+    lock: std.Io.Mutex = .init,
+    counted: u32 = 0,
+
+    fn run(x: *IoLocker) void {
+        x.doing.once();
+        x.lock.lockUncancelable(x.io.io());
+        defer x.lock.unlock(x.io.io());
+        x.counted += 1;
+    }
+};
+
+test "the SDK's Io suspends tasks waiting on a std.Io.Mutex, so their threads are free" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const w: W.Tasks = .from(&h.tasks);
+    var x: IoLocker = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w } };
+    x.lock.lockUncancelable(x.io.io());
+    var held = true;
+    // Else what waits for it can't finish
+    defer if (held) x.lock.unlock(x.io.io());
+    // More than there are workers
+    for (0..20) |_| try testing.expect(w.spawn(.init(&x, IoLocker.run)));
+    try x.doing.reached(20);
+    var other: Doing = .{ .tasks = w };
+    try testing.expect(w.spawn(.init(&other, Doing.once)));
+    try other.reached(1);
+    x.lock.unlock(x.io.io());
+    held = false;
+    for (0..500) |_| {
+        x.lock.lockUncancelable(x.io.io());
+        const counted = x.counted;
+        x.lock.unlock(x.io.io());
+        if (counted == 20) break;
+        os.thread.sleepMs(10);
+    }
+    try testing.expectEqual(20, x.counted);
+}
+
+/// A file round trip through the SDK's `Io`.
+const IoFiler = struct {
+    doing: Doing,
+    io: @import("wraith_sdk").Io,
+    dir: std.Io.Dir,
+    right: atomic.Value(u32) = .init(0),
+    next: atomic.Value(u32) = .init(0),
+
+    fn run(x: *IoFiler) void {
+        defer x.doing.once();
+        const io = x.io.io();
+        var name_buffer: [32]u8 = undefined;
+        const name = std.fmt.bufPrint(&name_buffer, "{d}.txt", .{x.next.fetchAdd(1, .monotonic)}) catch return;
+        x.dir.writeFile(io, .{ .sub_path = name, .data = name }) catch return;
+        var into: [32]u8 = undefined;
+        const got = x.dir.readFile(io, name, &into) catch return;
+        if (std.mem.eql(u8, got, name)) _ = x.right.fetchAdd(1, .acq_rel);
+    }
+};
+
+test "the SDK's Io reads and writes files from tasks, on threads that can block" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const w: W.Tasks = .from(&h.tasks);
+    var x: IoFiler = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w }, .dir = tmp.dir };
+    // More than there are workers
+    for (0..20) |_| try testing.expect(w.spawn(.init(&x, IoFiler.run)));
+    try x.doing.reached(20);
+    try testing.expectEqual(20, x.right.load(.acquire));
 }
 
 /// Runs in a scope's task and passes the scope on in every way possible.

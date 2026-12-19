@@ -13,7 +13,7 @@ const Quat = math.Quat;
 
 const Handles = @This();
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("shared_builtin").io;
 
 /// What its axes are lined up with.
 pub const Align = enum(u8) {
