@@ -3,6 +3,7 @@
 const std = @import("std");
 const os = @import("lib_os");
 const lang = @import("skry_lang");
+const Pool = @import("lib_memory").Pool;
 const usage = @import("lib_usage");
 const Fibers = @import("host_fibers").Fibers;
 const skry_rt = @import("skry_rt");
@@ -20,6 +21,9 @@ const log = std.log.scoped(.phases);
 
 a: std.mem.Allocator,
 fibers: *Fibers,
+
+/// Calls, reused, as work's posted each frame.
+calls: Pool(Call),
 
 /// For the lists, and all of `Loop` and `Phase` that isn't atomic. Nothing's called with it held.
 lock: os.sync.Mutex = .{},
@@ -170,7 +174,7 @@ pub fn Place(comptime T: type) type {
 pub const Hook = struct { context: *anyopaque, call: *const fn (context: *anyopaque) void };
 
 pub fn init(a: std.mem.Allocator, fibers: *Fibers) Phases {
-    return .{ .a = a, .fibers = fibers };
+    return .{ .a = a, .fibers = fibers, .calls = .init(a) };
 }
 
 /// Once nothing draws or ticks, and no plugin's left.
@@ -193,6 +197,7 @@ pub fn deinit(p: *Phases) void {
         p.a.destroy(l);
     }
     p.loops.deinit(p.a);
+    p.calls.deinit();
 }
 
 // Declarations
@@ -654,14 +659,10 @@ pub const Call = struct {
     /// `work` is still the caller's on an error.
     pub fn create(things: *Things, phase: *Phase, when: W.When, work: Tasks.Work, once: bool) error{ OutOfMemory, Closing }!*Call {
         const p = &things.display.graphics.phases;
-        // Other plugins' show who they're from
-        const name = if (std.mem.cutPrefix(u8, phase.name, "Wraith.")) |x| x else phase.name;
-        const full = if (when == .on) name else try std.fmt.allocPrint(p.a, "{t} {s}", .{ when, name });
-        defer if (when != .on) p.a.free(full);
-        const time = if (once) null else try usage.timing.find(things.id, .phase, full);
+        const time = if (once) null else try timeOf(things, phase, when);
         const at = phase.moment(when).?;
-        const c = try p.a.create(Call);
-        errdefer p.a.destroy(c);
+        const c = try p.calls.take();
+        errdefer p.calls.give(c);
         // Its holder's reference, and the list's
         c.* = .{ .thing = .{ .things = things, .end = leave, .destroy = destroy, .refs = .init(2) }, .phases = p, .at = at, .work = .init(things, work), .time = time };
         errdefer c.work.forget();
@@ -676,6 +677,16 @@ pub const Call = struct {
 
     pub fn drop(c: *Call) void {
         c.thing.drop();
+    }
+
+    /// A callback's timing, by phase.
+    fn timeOf(things: *Things, phase: *Phase, when: W.When) !?*usage.timing.Record {
+        const a = things.display.graphics.phases.a;
+        // Other plugins' show who they're from
+        const name = if (std.mem.cutPrefix(u8, phase.name, "Wraith.")) |x| x else phase.name;
+        const full = if (when == .on) name else try std.fmt.allocPrint(a, "{t} {s}", .{ when, name });
+        defer if (when != .on) a.free(full);
+        return try usage.timing.find(things.id, .phase, full);
     }
 
     fn of(t: *Things.Thing) *Call {
@@ -710,7 +721,7 @@ pub const Call = struct {
 
     fn destroy(t: *Things.Thing) void {
         const c = of(t);
-        c.phases.a.destroy(c);
+        c.phases.calls.give(c);
     }
 };
 
