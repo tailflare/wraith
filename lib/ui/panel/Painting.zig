@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const controls = @import("controls.zig");
 const editors = @import("editors.zig");
 const Laid = @import("Laid.zig");
@@ -55,7 +55,7 @@ tip: ?*const Node = null,
 menu: ?*const Node = null,
 
 /// Paints `n`, whose parent is at `from` on the screen.
-pub fn paint(x: *Painting, n: *Node, from: Vec2) void {
+pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
     const r: Rect = .{ .x = from.x + n.at.x, .y = from.y + n.at.y, .w = n.at.w, .h = n.at.h };
     // A bit past what's visible, so the keyboard can get there
     if (r.bottom() < x.view.y - 400 or r.y > x.view.bottom() + 400) return x.unseen(n);
@@ -82,7 +82,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2) void {
         if (n.tip.len > 0) x.tip = n;
         if ((inner(n).commands and n.what != .menu) or n.what == .editor) x.menu = n;
     }
-    const at: Vec2 = .{ .x = r.x, .y = r.y };
+    const at: Vec2f = .{ .x = r.x, .y = r.y };
     const around = x.within;
     defer x.within = around;
     const place = x.place;
@@ -221,7 +221,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2) void {
         .canvas => |v| {
             var canvas: Canvas = x.w.canvas("canvas", r, .{ .spill = n.spill, .within = if (x.covered) false else x.within });
             defer canvas.close();
-            if (v.draw.table != null) v.draw.call(.{ canvas.draw(), Vec2.init(r.w, r.h) });
+            if (v.draw.table != null) v.draw.call(.{ canvas.draw(), Vec2f.init(r.w, r.h) });
         },
     }
 }
@@ -253,13 +253,13 @@ fn pressed(x: *Painting, n: *const Node, r: Rect, label: [:0]const u8) bool {
     return if (n.size == .small) x.w.filter("button", r, n.on, false, label) else x.w.button("button", r, looks.kind(n), label);
 }
 
-pub fn inside(x: *Painting, n: *const Node, at: Vec2) void {
+pub fn inside(x: *Painting, n: *const Node, at: Vec2f) void {
     if (n.backdrop) |b| {
         const r: Rect = .{ .x = at.x, .y = at.y, .w = n.at.w, .h = n.at.h };
         const mouse = c.ImGui_GetIO().*.MousePos;
         var canvas: Canvas = x.w.canvas("backdrop", r, .{ .spill = b.spill, .within = x.within orelse (x.over and r.has(.{ .x = mouse.x, .y = mouse.y })) });
         defer canvas.close();
-        if (b.what.backdrop.table != null) b.what.backdrop.call(.{ canvas.draw(), Vec2.init(r.w, r.h) });
+        if (b.what.backdrop.table != null) b.what.backdrop.call(.{ canvas.draw(), Vec2f.init(r.w, r.h) });
     }
     if (n.over != null) return x.covers(n, at);
     var it = n.first;
@@ -267,7 +267,7 @@ pub fn inside(x: *Painting, n: *const Node, at: Vec2) void {
 }
 
 /// Floating content is painted last, and takes the mouse where it is.
-fn covers(x: *Painting, n: *const Node, at: Vec2) void {
+fn covers(x: *Painting, n: *const Node, at: Vec2f) void {
     (Layout{ .l = x.l, .w = x.w }).placeOver(n);
     const mouse = c.ImGui_GetIO().*.MousePos;
     const was = .{ x.covered, x.over };
@@ -291,12 +291,12 @@ fn covers(x: *Painting, n: *const Node, at: Vec2) void {
     };
 }
 
-fn placed(n: *const Node, at: Vec2) Rect {
+fn placed(n: *const Node, at: Vec2f) Rect {
     return .{ .x = at.x + n.at.x, .y = at.y + n.at.y, .w = n.at.w, .h = n.at.h };
 }
 
 /// What was being painted on, restored when the scroll area closes.
-const Held = struct { view: Rect, over: bool, s: Widgets.Scrolled, from: Vec2 };
+const Held = struct { view: Rect, over: bool, s: Widgets.Scrolled, from: Vec2f };
 
 /// Paints in `r` until it's closed, scrolled to where the player left it, starting at `from`.
 pub fn open(x: *Painting, id: [*:0]const u8, r: Rect) Held {

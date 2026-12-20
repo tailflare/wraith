@@ -15,7 +15,7 @@ struct Bone {
     [Hidden] copies: ?PartId = null,
 
     /// Where it rests relative to its parent, as its mesh was bound. Null if the game doesn't say.
-    [Hidden] rest: ?Math.Mat4 = null,
+    [Hidden] rest: ?Math.Mat4d = null,
 
     /// The entity that is this bone, in games with one for each.
     [Hidden] entity: ?EntityId = null,
@@ -27,7 +27,7 @@ struct Skeleton { bones: []const Bone }
 
 /// Where each bone of its `Skeleton` is in the game's world, in the same order.
 [Component(live), Needs(Skeleton), Icon("accessibility")]
-struct Pose { bones: Collections.List<Math.Mat4> }
+struct Pose { bones: Collections.List<Math.Mat4d> }
 
 /// Null values stay the game's.
 struct BoneOverride {
@@ -37,9 +37,9 @@ struct BoneOverride {
     /// `onTop` goes on top of the game's. The others replace it, relative to its parent.
     mode: Held = onTop,
 
-    [Length] position: ?Math.Vec3,
-    rotation: ?Math.Quat,
-    scale: ?Math.Vec3,
+    [Length] position: ?Math.Vec3d,
+    rotation: ?Math.Quatd,
+    scale: ?Math.Vec3d,
 }
 
 enum IkSolver {
@@ -77,24 +77,24 @@ struct IkChain {
     bones: u32 = 3,
 
     space: IkSpace = entity,
-    [Length] target: Math.Vec3,
+    [Length] target: Math.Vec3d,
 
     /// The rotation of the tip. Null leaves it alone.
-    rotation: ?Math.Quat,
+    rotation: ?Math.Quatd,
 
     /// Where `twoBone` bends to, like a knee. Null for the way it bends now.
-    [Length] pole: ?Math.Vec3,
+    [Length] pole: ?Math.Vec3d,
 
     /// What `lookAt` points.
     axis: IkAxis = x,
 
     /// How much to apply, from 0 to 1.
-    weight: f32 = 1,
+    weight: f64 = 1,
 
     /// How often `ccd` and `fabrik` try at most, and how close is close enough.
     iterations: u32 = 16,
 
-    [Length] tolerance: f32 = 0.001,
+    [Length] tolerance: f64 = 0.001,
 }
 
 /// Changes to the game's pose, one per bone. Children follow.

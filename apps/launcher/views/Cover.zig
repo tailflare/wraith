@@ -5,7 +5,7 @@ const kit = @import("lib_ui");
 const Covers = @import("../model/Covers.zig");
 const colors = @import("colors.zig");
 const emblems = @import("emblems.zig");
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 
 const Ui = kit.Ui;
 
@@ -36,7 +36,7 @@ pub fn drop(f: *Cover) void {
     f.a.destroy(f);
 }
 
-pub fn draw(f: *Cover, d: Ui.Draw, size: Vec2) void {
+pub fn draw(f: *Cover, d: Ui.Draw, size: Vec2f) void {
     const over = d.hovered();
     const lift = d.ease(1, if (over) 1 else 0, 0.18);
     const near = d.ease(2, if (over) 1 else 0, 0.3);
@@ -44,7 +44,7 @@ pub fn draw(f: *Cover, d: Ui.Draw, size: Vec2) void {
     const jolt: Jolt = if (over) .at(through, d) else .{};
     const top = -4 * lift;
     const cut = 16;
-    const edge = [_]Vec2{ .{ .x = 0, .y = top }, .{ .x = size.x, .y = top }, .{ .x = size.x, .y = top + size.y - cut }, .{ .x = size.x - cut, .y = top + size.y }, .{ .x = 0, .y = top + size.y } };
+    const edge = [_]Vec2f{ .{ .x = 0, .y = top }, .{ .x = size.x, .y = top }, .{ .x = size.x, .y = top + size.y - cut }, .{ .x = size.x - cut, .y = top + size.y }, .{ .x = 0, .y = top + size.y } };
     const accent = d.colors().accent;
     if (lift > 0) d.glow(.from(&edge), colors.fade(accent, 0.45 * lift), 14);
     d.shape(.from(&edge), f.palette.ground);
@@ -57,7 +57,7 @@ pub fn draw(f: *Cover, d: Ui.Draw, size: Vec2) void {
         const from = size.sub(all).scale(0.5).add(jolt.by).add(.{ .x = 0, .y = top });
         d.pictureIn(.from(&edge), .from(i), from, all, jolt.on(0xFFFFFFFF), false);
     } else f.plain(d, size, top, grown, jolt);
-    d.path(.from(&[_]Vec2{ .{ .x = 0.5, .y = top + 0.5 }, .{ .x = size.x - 0.5, .y = top + 0.5 }, .{ .x = size.x - 0.5, .y = top + size.y - cut - 0.2 }, .{ .x = size.x - cut - 0.2, .y = top + size.y - 0.5 }, .{ .x = 0.5, .y = top + size.y - 0.5 } }), colors.mix(if (f.live) accent else if (f.guarded) d.colors().danger else d.colors().line, accent, lift), 1, true);
+    d.path(.from(&[_]Vec2f{ .{ .x = 0.5, .y = top + 0.5 }, .{ .x = size.x - 0.5, .y = top + 0.5 }, .{ .x = size.x - 0.5, .y = top + size.y - cut - 0.2 }, .{ .x = size.x - cut - 0.2, .y = top + size.y - 0.5 }, .{ .x = 0.5, .y = top + size.y - 0.5 } }), colors.mix(if (f.live) accent else if (f.guarded) d.colors().danger else d.colors().line, accent, lift), 1, true);
 
     if (f.live) {
         const s: Ui.TextStyle = .{ .font = .heading, .size = 10, .spacing = 2, .color = d.colors().bg };
@@ -68,8 +68,8 @@ pub fn draw(f: *Cover, d: Ui.Draw, size: Vec2) void {
 }
 
 /// Its emblem and its name, for a game with no picture.
-fn plain(f: *const Cover, d: Ui.Draw, size: Vec2, top: f32, grown: f32, jolt: Jolt) void {
-    const middle: Vec2 = Vec2.add(.{ .x = size.x / 2, .y = top + size.y * 0.12 + 60 }, jolt.by);
+fn plain(f: *const Cover, d: Ui.Draw, size: Vec2f, top: f32, grown: f32, jolt: Jolt) void {
+    const middle: Vec2f = Vec2f.add(.{ .x = size.x / 2, .y = top + size.y * 0.12 + 60 }, jolt.by);
     emblems.draw(d, f.cover.id, middle, 120 * grown, jolt.on(f.palette.sun), f.palette.ground);
 
     const color = colors.fade(if (f.guarded) d.colors().danger else d.colors().second, 0.3);
@@ -81,7 +81,7 @@ fn plain(f: *const Cover, d: Ui.Draw, size: Vec2, top: f32, grown: f32, jolt: Jo
 
     const style: Ui.TextStyle = .{ .font = .title, .size = 16, .spacing = 1, .room = size.x - 24, .fit = .wrap };
     const tall = d.measure(.from(f.name), style).y;
-    const at: Vec2 = .{ .x = 12, .y = top + size.y - 12 - tall };
+    const at: Vec2f = .{ .x = 12, .y = top + size.y - 12 - tall };
     if (jolt.by.x != 0) for ([_]f32{ 1.5, -1.5 }, [_]u32{ d.colors().second, d.colors().accent }) |by, tint| {
         var ghost = style;
         ghost.color = tint;
@@ -92,7 +92,7 @@ fn plain(f: *const Cover, d: Ui.Draw, size: Vec2, top: f32, grown: f32, jolt: Jo
 
 /// What a cover's drawn by as it glitches, in four steps as the mouse comes over it.
 const Jolt = struct {
-    by: Vec2 = .zero,
+    by: Vec2f = .zero,
 
     /// A tint over the whole picture.
     tint: ?u32 = null,

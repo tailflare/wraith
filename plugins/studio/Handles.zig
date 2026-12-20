@@ -9,8 +9,8 @@ const pose = @import("pose.zig");
 const Camera = @import("Camera.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
-const Mat4 = math.Mat4;
-const Quat = math.Quat;
+const Mat4d = math.Mat4d;
+const Quatd = math.Quatd;
 
 const Handles = @This();
 
@@ -71,7 +71,7 @@ const Item = struct {
     /// It's the target of this, which is in `base`.
     chain: ?W.IkChain = null,
 
-    base: Mat4 = .identity,
+    base: Mat4d = .identity,
 
     /// Its pole instead.
     is_pole: bool = false,
@@ -93,15 +93,15 @@ const Item = struct {
 /// How the gizmo holds a bone, for when it's released.
 const Grip = struct {
     /// Where it'd be without its own edit.
-    under: Mat4,
+    under: Mat4d,
 
     /// From where the gizmo was to where it is.
-    rest: Mat4,
+    rest: Mat4d,
 
     edit: W.BoneOverride,
 
     /// At `world`, held from `start`. Null for what can't be undone, like one with no size.
-    fn of(world: Mat4, edit: W.BoneOverride, start: W.Transform) ?Grip {
+    fn of(world: Mat4d, edit: W.BoneOverride, start: W.Transform) ?Grip {
         return .{
             .under = (pose.matrixOf(&edit).inverse() orelse return null).mul(world),
             .rest = world.mul(pose.placed(start).inverse() orelse return null),
@@ -114,7 +114,7 @@ const Grip = struct {
         const local = pose.transformOf(g.rest.mul(pose.placed(at)).mul(g.under.inverse() orelse return null));
         var out = g.edit;
         if (!local.position.approxEql(out.position.get() orelse .zero, 1e-5)) out.position = .from(local.position);
-        const turn: Quat = out.rotation.get() orelse .identity;
+        const turn: Quatd = out.rotation.get() orelse .identity;
         if (@abs(local.rotation.dot(turn)) < 1 - 1e-6) out.rotation = .from(local.rotation);
         if (!local.scale.approxEql(out.scale.get() orelse .one, 1e-4)) out.scale = .from(local.scale);
         return out;
@@ -187,7 +187,7 @@ fn hold(h: *Handles, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) !
     const mode = h.mode.load(.acquire);
     const around = h.around.load(.acquire);
     // They're on these, as long as they all are
-    var on: ?Quat = null;
+    var on: ?Quatd = null;
     var is_alike = true;
     for (try pose.heldOf(h.arena.allocator(), scene, view, picks)) |*x| {
         // Moves with its parent, but a bone also rotates in place, so a finger curls
@@ -205,8 +205,8 @@ fn hold(h: *Handles, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) !
         .pivot = if (around) .middle else .each,
         .axes = switch (h.alignment.load(.acquire)) {
             .local => .none,
-            .world => .from(Quat.identity),
-            .parent => .from(if (is_alike) on orelse Quat.identity else Quat.identity),
+            .world => .from(Quatd.identity),
+            .parent => .from(if (is_alike) on orelse Quatd.identity else Quatd.identity),
         },
         .snaps = h.snaps.load(.acquire),
         .snapMove = if (h.grips.items.len > 0 or h.hasChain()) metre / 100 else metre / 10,
@@ -225,22 +225,22 @@ fn tell(h: *Handles, options: W.GizmoOptions) void {
     h.gizmo.set(options);
 }
 
-fn holdOrbit(h: *Handles, camera: W.EntityId, at: math.Vec3) !void {
+fn holdOrbit(h: *Handles, camera: W.EntityId, at: math.Vec3d) !void {
     try h.items.append(h.a, .{ .entity = camera, .first = 0, .count = 0 });
     try h.places.append(h.a, .{ .position = at, .rotation = .identity, .scale = .one });
     h.is_orbit = true;
-    h.tell(.{ .mode = .move, .axes = .from(Quat.identity), .snaps = h.snaps.load(.acquire), .snapMove = 0.1 });
+    h.tell(.{ .mode = .move, .axes = .from(Quatd.identity), .snaps = h.snaps.load(.acquire), .snapMove = 0.1 });
 }
 
 fn holdPole(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId, chain: W.IkChain) !void {
     const base = pose.baseOf(pose.worldsOf(scene, view, entity), chain.space);
     try h.items.append(h.a, .{ .entity = entity, .first = 0, .count = 0, .chain = chain, .base = base, .is_pole = true });
     try h.places.append(h.a, .{ .position = base.transformPoint(chain.pole.get().?), .rotation = .identity, .scale = .one });
-    h.tell(.{ .mode = .move, .axes = .from(Quat.identity), .snaps = h.snaps.load(.acquire), .snapMove = view.worldOf(entity).unitsPerMetre / 100 });
+    h.tell(.{ .mode = .move, .axes = .from(Quatd.identity), .snaps = h.snaps.load(.acquire), .snapMove = view.worldOf(entity).unitsPerMetre / 100 });
 }
 
 /// How its parent is turned, or null if it can't be moved.
-fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held) !?Quat {
+fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held) !?Quatd {
     if (scene.components(W.SkeletonOverride).applied() != .yes) return null;
     const bones = pose.bonesOf(scene, view, x.entity);
     const worlds = pose.worldsOf(scene, view, x.entity);
@@ -274,7 +274,7 @@ fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held
 }
 
 /// A camera's is the game's.
-fn holdFree(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId) !?Quat {
+fn holdFree(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId) !?Quatd {
     if (Camera.isCamera(view, entity)) return null;
     const at = scene.components(W.Transform).read(view, entity) orelse return null;
     try h.items.append(h.a, .{ .entity = entity, .first = 0, .count = 0 });
@@ -282,7 +282,7 @@ fn holdFree(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId) 
     return h.turnOfParent(scene, view, entity);
 }
 
-fn turnOfParent(_: *const Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId) Quat {
+fn turnOfParent(_: *const Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId) Quatd {
     const parent = scene.components(W.Parent).read(view, entity) orelse return .identity;
     if (parent.bone.get()) |id| if (pose.indexOf(pose.bonesOf(scene, view, parent.entity), id)) |i| {
         const worlds = pose.worldsOf(scene, view, parent.entity);
@@ -334,9 +334,9 @@ fn change(h: *Handles, to: []const W.Transform) !void {
 const testing = std.testing;
 
 test "it's where it's dragged to, with only what's dragged changed, on whatever the game and its own edit have" {
-    const under: Mat4 = .transform(.init(3, -2, 7), .fromAxisAngle(.unit_x, 1.1), .one);
+    const under: Mat4d = .transform(.init(3, -2, 7), .fromAxisAngle(.unit_x, 1.1), .one);
     var edit = pose.unposed(@fromBackingInt(1));
-    edit.rotation = .from(Quat.fromAxisAngle(.unit_z, 0.4));
+    edit.rotation = .from(Quatd.fromAxisAngle(.unit_z, 0.4));
     const world = pose.matrixOf(&edit).mul(under);
     const start = pose.transformOf(world);
     const grip = Grip.of(world, edit, start).?;
@@ -366,9 +366,9 @@ test "it's where it's dragged to, with only what's dragged changed, on whatever 
 }
 
 test "a target's where it's dragged to, in what it goes with" {
-    const base: Mat4 = .transform(.init(5, 0, 2), .fromAxisAngle(.unit_y, 0.9), .one);
-    const turn: Quat = .fromAxisAngle(.unit_x, 0.3);
-    const x: Item = .{ .entity = W.game_entity, .first = 0, .count = 0, .base = base, .chain = .{ .tip = @fromBackingInt(1), .target = .zero, .rotation = .from(Quat.identity), .pole = .none } };
+    const base: Mat4d = .transform(.init(5, 0, 2), .fromAxisAngle(.unit_y, 0.9), .one);
+    const turn: Quatd = .fromAxisAngle(.unit_x, 0.3);
+    const x: Item = .{ .entity = W.game_entity, .first = 0, .count = 0, .base = base, .chain = .{ .tip = @fromBackingInt(1), .target = .zero, .rotation = .from(Quatd.identity), .pole = .none } };
     const c = x.aimed(.{ .position = .init(6, 1, 2), .rotation = turn, .scale = .one }).?;
     try testing.expect(base.transformPoint(c.target).approxEql(.init(6, 1, 2), 1e-4));
     try testing.expect(@abs(c.rotation.get().?.mul(base.rotation()).dot(turn)) > 1 - 1e-5);
@@ -381,9 +381,9 @@ test "a target's where it's dragged to, in what it goes with" {
 
 test "several bones held as one keep how they're placed beside each other" {
     const start: W.Transform = .{ .position = .init(1, 0, 0), .rotation = .identity };
-    const eye: Mat4 = .translation(.init(1, 2, 0));
+    const eye: Mat4d = .translation(.init(1, 2, 0));
     const grip = Grip.of(eye, pose.unposed(@fromBackingInt(1)), start).?;
-    const quarter: Quat = .fromAxisAngle(.unit_z, std.math.pi / 2.0);
+    const quarter: Quatd = .fromAxisAngle(.unit_z, std.math.pi / 2.0);
     const to: W.Transform = .{ .position = start.position, .rotation = quarter };
     const edit = grip.to(to).?;
     const world = pose.matrixOf(&edit).mul(eye);

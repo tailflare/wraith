@@ -8,7 +8,7 @@ const Tweaks = @import("shared_tweaks");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 
 const PlayerTweaks = @This();
 
@@ -27,10 +27,10 @@ bound: u64 = 0,
 drawing: Skry.Owned = .none,
 
 /// Where the list is.
-at: Vec2 = .{ .x = 12, .y = 40 },
+at: Vec2f = .{ .x = 12, .y = 40 },
 
 /// Where it was when pressed.
-from: Vec2 = .{},
+from: Vec2f = .{},
 
 wants: *const Wants,
 
@@ -190,7 +190,7 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
         n += 1;
     };
     if (n == 0) return;
-    const size: Vec2 = .{ .x = @ceil(wide) + 2 * pad + mark_w, .y = n * row_h + 2 * pad };
+    const size: Vec2f = .{ .x = @ceil(wide) + 2 * pad + mark_w, .y = n * row_h + 2 * pad };
     const opened = p.api.bar().isOpen();
     if (opened) {
         const g = d.grabIn(1, p.at, size);
@@ -221,15 +221,15 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
 }
 
 /// In the middle of a row from `at`.
-fn line(d: Ui.Draw, at: Vec2, said: wraith.skry.String, style: Ui.TextStyle) void {
+fn line(d: Ui.Draw, at: Vec2f, said: wraith.skry.String, style: Ui.TextStyle) void {
     _ = d.text(.{ .x = at.x, .y = at.y + @round((row_h - d.measure(said, style).y) / 2) }, said, style);
 }
 
 /// How it's doing: filled while it's on, and pointed if it's only run.
-fn mark(d: Ui.Draw, at: Vec2, t: *const W.TweakInfo) void {
+fn mark(d: Ui.Draw, at: Vec2f, t: *const W.TweakInfo) void {
     const colors = d.colors();
     const color = if (t.state == .failed) colors.danger else if (!t.on) colors.dim else if (t.state == .running) colors.success else colors.warn;
-    if (t.kind == .action) return d.shape(.from(&[_]Vec2{ .{ .x = at.x - 3, .y = at.y - 4 }, .{ .x = at.x + 4, .y = at.y }, .{ .x = at.x - 3, .y = at.y + 4 } }), color);
+    if (t.kind == .action) return d.shape(.from(&[_]Vec2f{ .{ .x = at.x - 3, .y = at.y - 4 }, .{ .x = at.x + 4, .y = at.y }, .{ .x = at.x - 3, .y = at.y + 4 } }), color);
     d.circle(at, 4, color, if (t.on or t.state == .failed) 0 else 1.5);
 }
 

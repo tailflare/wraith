@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("../widgets/Widgets.zig");
 const Rect = paint.Rect;
@@ -103,7 +103,7 @@ fn rest(word: []const u8, one: []const u8) []const u8 {
 }
 
 /// Draws it under the word, or above if there's no room. `word_at` is the word's top left in a line `line_h` high. Returns the clicked one.
-pub fn draw(x: *Completing, w: *Widgets, word: []const u8, word_at: Vec2, line_h: f32) ?usize {
+pub fn draw(x: *Completing, w: *Widgets, word: []const u8, word_at: Vec2f, line_h: f32) ?usize {
     if (!x.shown()) return null;
     const text = w.mono(12);
     const said = w.body(12);

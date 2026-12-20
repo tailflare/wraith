@@ -12,9 +12,10 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = math.Vec2;
-const Vec3 = math.Vec3;
-const Vec4 = math.Vec4;
+const Vec2f = math.Vec2f;
+const Vec3f = math.Vec3f;
+const Vec3d = math.Vec3d;
+const Vec4f = math.Vec4f;
 
 const Layers = @This();
 
@@ -24,7 +25,7 @@ pub const Draw = @typeInfo(@TypeOf(W.Overlay.add)).@"fn".param_types[2].?;
 pub const Place = struct {
     /// The live picture's address, or 0 for the game.
     id: usize = 0,
-    size: Vec2,
+    size: Vec2f,
     seen: gpu.Live.Seen,
 };
 
@@ -102,7 +103,7 @@ pub fn worldsIn(o: *const Layers, out: []u32, ctx: anytype, shows: fn (@TypeOf(c
 }
 
 /// Has one draw on `on`, all of the game, which is `size` big. It may have gone since.
-pub fn draw(o: *Layers, id: u32, on: Ui.Draw, size: Vec2) void {
+pub fn draw(o: *Layers, id: u32, on: Ui.Draw, size: Vec2f) void {
     const x = found: {
         o.lock.lock();
         defer o.lock.unlock();
@@ -211,19 +212,19 @@ pub fn addGizmo(things: *Things, options: W.GizmoOptions, moved: Gizmo.Moved) W.
 /// A `Wraith.WorldDraw` onto a picture.
 pub const World = struct {
     on: Ui.Draw,
-    size: Vec2,
-    from: Vec3,
+    size: Vec2f,
+    from: Vec3d,
 
     /// The camera's right, in the world.
-    right: Vec3,
+    right: Vec3d,
 
-    /// From the world to clip space.
-    through: math.Mat4,
+    /// World to clip space, in f64 for worlds far from their origin.
+    through: math.Mat4d,
 
     /// The smallest clip space `w` that's in front of the camera.
     const front = 1e-3;
 
-    fn init(on: Ui.Draw, size: Vec2, from: gpu.Live.Seen) World {
+    fn init(on: Ui.Draw, size: Vec2f, from: gpu.Live.Seen) World {
         return .{
             .on = on,
             .size = size,
@@ -233,20 +234,20 @@ pub const World = struct {
         };
     }
 
-    fn clipped(w: *const World, at: Vec3) Vec4 {
-        return w.through.transformVec4(at.withW(1));
+    fn clipped(w: *const World, at: Vec3d) Vec4f {
+        return w.through.transformVec4(at.withW(1)).cast(f32);
     }
 
-    fn placed(w: *const World, at: Vec4) Vec2 {
+    fn placed(w: *const World, at: Vec4f) Vec2f {
         return .{ .x = (at.x / at.w + 1) / 2 * w.size.x, .y = (1 - at.y / at.w) / 2 * w.size.y };
     }
 
-    pub fn projected(w: *const World, at: Vec3) ?Vec2 {
+    pub fn projected(w: *const World, at: Vec3d) ?Vec2f {
         const x = w.clipped(at);
         return if (x.w >= front) w.placed(x) else null;
     }
 
-    pub fn line(w: *World, from: Vec3, to: Vec3, color: u32, thickness: f32) void {
+    pub fn line(w: *World, from: Vec3d, to: Vec3d, color: u32, thickness: f32) void {
         var a = w.clipped(from);
         var b = w.clipped(to);
         if (a.w < front and b.w < front) return;
@@ -255,25 +256,25 @@ pub const World = struct {
     }
 
     /// Where the line from `behind` to `ahead` comes in front.
-    fn cut(behind: Vec4, ahead: Vec4) Vec4 {
+    fn cut(behind: Vec4f, ahead: Vec4f) Vec4f {
         var at = behind.lerp(ahead, (front - behind.w) / (ahead.w - behind.w));
         at.w = front;
         return at;
     }
 
-    pub fn lines(w: *World, points: skry.ConstSlice(Vec3), color: u32, thickness: f32) void {
+    pub fn lines(w: *World, points: skry.ConstSlice(Vec3d), color: u32, thickness: f32) void {
         const all = points.slice();
         for (0..all.len / 2) |i| w.line(all[i * 2], all[i * 2 + 1], color, thickness);
     }
 
-    pub fn path(w: *World, points: skry.ConstSlice(Vec3), color: u32, thickness: f32, closed: bool) void {
+    pub fn path(w: *World, points: skry.ConstSlice(Vec3d), color: u32, thickness: f32, closed: bool) void {
         const all = points.slice();
         if (all.len < 2) return;
         for (all[0 .. all.len - 1], all[1..]) |a, b| w.line(a, b, color, thickness);
         if (closed) w.line(all[all.len - 1], all[0], color, thickness);
     }
 
-    pub fn box(w: *World, min: Vec3, max: Vec3, color: u32, thickness: f32) void {
+    pub fn box(w: *World, min: Vec3d, max: Vec3d, color: u32, thickness: f32) void {
         for (0..8) |i| for (0..3) |axis| {
             const bit = @as(usize, 1) << @intCast(axis);
             if (i & bit == 0) w.line(corner(min, max, i), corner(min, max, i | bit), color, thickness);
@@ -281,19 +282,19 @@ pub const World = struct {
     }
 
     /// A bit of `i` for each axis it's at the far end of.
-    fn corner(min: Vec3, max: Vec3, i: usize) Vec3 {
+    fn corner(min: Vec3d, max: Vec3d, i: usize) Vec3d {
         return .init(if (i & 1 != 0) max.x else min.x, if (i & 2 != 0) max.y else min.y, if (i & 4 != 0) max.z else min.z);
     }
 
-    pub fn point(w: *World, at: Vec3, radius: f32, color: u32) void {
+    pub fn point(w: *World, at: Vec3d, radius: f32, color: u32) void {
         w.on.circle(w.projected(at) orelse return, radius, color, 0);
     }
 
-    pub fn text(w: *World, at: Vec3, said: skry.String, style: Ui.TextStyle) void {
+    pub fn text(w: *World, at: Vec3d, said: skry.String, style: Ui.TextStyle) void {
         _ = w.on.text(w.projected(at) orelse return, said, style);
     }
 
-    pub fn skeleton(w: *World, bones: skry.ConstSlice(W.Bone), pose: skry.ConstSlice(math.Mat4), style: W.SkeletonStyle) void {
+    pub fn skeleton(w: *World, bones: skry.ConstSlice(W.Bone), pose: skry.ConstSlice(math.Mat4d), style: W.SkeletonStyle) void {
         const n = @min(bones.len, pose.len);
         const places = pose.slice()[0..n];
         for (bones.slice()[0..n], places) |*bone, *at| {
@@ -307,22 +308,22 @@ pub const World = struct {
         }
     }
 
-    pub fn grab(w: *World, id: u64, at: Vec3, radius: f32) Ui.Grab {
+    pub fn grab(w: *World, id: u64, at: Vec3d, radius: f32) Ui.Grab {
         return w.on.grab(id, w.projected(at) orelse return std.mem.zeroes(Ui.Grab), radius);
     }
 
-    pub fn project(w: *World, at: Vec3) skry.Opt(Vec2) {
+    pub fn project(w: *World, at: Vec3d) skry.Opt(Vec2f) {
         return if (w.projected(at)) |x| .from(x) else .none;
     }
 
-    pub fn eye(w: *World) Vec3 {
+    pub fn eye(w: *World) Vec3d {
         return w.from;
     }
 
-    pub fn ray(w: *World, at: Vec2) W.Ray {
+    pub fn ray(w: *World, at: Vec2f) W.Ray {
         // Any depth between near and far is in front, whichever way depth goes
-        const ahead: Vec4 = .init(at.x / w.size.x * 2 - 1, 1 - at.y / w.size.y * 2, 0.5, 1);
-        const back = w.through.inverse() orelse math.Mat4{};
+        const ahead: math.Vec4d = .init(at.x / w.size.x * 2 - 1, 1 - at.y / w.size.y * 2, 0.5, 1);
+        const back = w.through.inverse() orelse math.Mat4d{};
         const to = back.transformVec4(ahead);
         return .{ .from = w.from, .direction = to.xyz().scale(1 / to.w).sub(w.from).normalize() };
     }
@@ -331,7 +332,7 @@ pub const World = struct {
 test "the world is drawn where it's seen, and not from behind the camera" {
     const testing = std.testing;
     const hand: math.Hand = .right;
-    const view: math.Mat4 = .lookAt(.init(0, 0, 10), .init(0, 0, 0), .init(0, 1, 0), hand);
+    const view: math.Mat4d = .lookAt(.init(0, 0, 10), .init(0, 0, 0), .init(0, 1, 0), hand);
     const w: World = .init(.none, .{ .x = 200, .y = 100 }, .{ .view = view, .projection = .perspective(std.math.pi / 2.0, 2, 0.1, 100, hand) });
     try testing.expect(w.projected(.init(0, 0, 0)).?.approxEql(.{ .x = 100, .y = 50 }, 1e-3));
     // The top of it, moved up as it hides
@@ -340,7 +341,7 @@ test "the world is drawn where it's seen, and not from behind the camera" {
     try testing.expectEqual(null, w.projected(.init(0, 0, 11)));
     try testing.expect(w.from.approxEql(.init(0, 0, 10), 1e-4));
     var same = w;
-    try testing.expect(same.ray(.{ .x = 100, .y = 0 }).direction.approxEql(Vec3.init(0, 1, -1).normalize(), 1e-4));
+    try testing.expect(same.ray(.{ .x = 100, .y = 0 }).direction.approxEql(Vec3d.init(0, 1, -1).normalize(), 1e-4));
     const at = World.cut(w.clipped(.init(0, 0, 20)), w.clipped(.init(0, 0, 0)));
     try testing.expect(at.w == World.front);
 }

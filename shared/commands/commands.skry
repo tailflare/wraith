@@ -29,8 +29,8 @@ struct Process {
     /// What points to a game, or away from one, like `Steam`, `D3D11` or `Browser`.
     clues: []string,
 
-    anticheat: []Wraith.Detected,
-    engine: ?Wraith.Detected,
+    anticheat: []Wraith.AntiCheat,
+    engine: ?Wraith.EngineInfo,
 
     /// The clues add up to a game.
     likely: bool,
@@ -194,7 +194,7 @@ trait Daemon {
     async fn processes(all: bool) []Process;
 
     /// Anti-cheat running on the PC, in its processes and drivers, rather than with one game.
-    async fn anticheat() []Wraith.Detected;
+    async fn anticheat() []Wraith.AntiCheat;
 
     /// Attaches to a process by pid or exe name, or reloads if already attached. `console` opens a console with the log.
     async fn inject(target: string, console: bool) BootError!Injected;

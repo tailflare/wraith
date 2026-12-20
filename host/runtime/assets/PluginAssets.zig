@@ -338,6 +338,10 @@ const Source = struct {
         if (!s.is_over.load(.acquire)) s.assets.remove(s.source, keys.slice());
     }
 
+    pub fn unloaded(s: *Source, keys: skry.ConstSlice(u64)) void {
+        if (!s.is_over.load(.acquire)) s.assets.unloaded(s.source, keys.slice());
+    }
+
     pub fn drop(s: *Source) void {
         s.thing.drop();
     }
@@ -540,6 +544,13 @@ test "what there is is found by folder, by text and by use, and goes in its fold
     try t.expectFound("model/pl/c.mesh, ", q);
     q.show = .missing;
     try t.expectFound("gone/e.tex, ", q);
+    // Loaded till the game frees it, and still listed after
+    q.show = .loaded;
+    try t.expectFound("model/pl/c.mesh, ", q);
+    files.unloaded(.from(&[_]u64{named[0].value}));
+    try t.expectFound("", q);
+    q.show = .used;
+    try t.expectFound("model/pl/c.mesh, ", q);
     const now = (try t.assets.get(t.arena.allocator(), &.{2}))[0];
     try testing.expectEqual(10, now.size.get().?);
     try testing.expectEqualStrings("data.1", now.from.slice());
@@ -599,6 +610,25 @@ test "a listing replaces what its key had, and a removed one is gone till it's l
     use.key = 6;
     _ = files.used(use);
     try t.expectFound("b/one.tex, a/other.tex, ", everything);
+}
+
+test "a listing can say one's loaded, and only unloaded clears it" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const files = t.plugins[0].addSource(.from("Files"), .{}, .none);
+    defer files.drop();
+    var one = entryOf(&.{pathOf("a/one.tex")}, "", 1);
+    one.isLoaded = true;
+    files.list(.from(&[_]W.AssetEntry{one}));
+    var q = everything;
+    q.show = .loaded;
+    try t.expectFound("a/one.tex, ", q);
+    one.isLoaded = false;
+    files.list(.from(&[_]W.AssetEntry{one}));
+    try t.expectFound("a/one.tex, ", q);
+    files.unloaded(.from(&[_]u64{one.key}));
+    try t.expectFound("", q);
 }
 
 const Letters = struct {

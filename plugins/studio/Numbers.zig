@@ -10,8 +10,8 @@ const pose = @import("pose.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const skry = wraith.skry;
-const Quat = math.Quat;
-const Vec3 = math.Vec3;
+const Quatd = math.Quatd;
+const Vec3d = math.Vec3d;
 
 const Numbers = @This();
 

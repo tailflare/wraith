@@ -28,7 +28,10 @@ struct PluginGame {
     platforms: []string,
     exes: []string,
     ids: []string,
-    engine: ?GameEngine,
+
+    /// Like `unity`, or a custom engine's name.
+    engine: ?string,
+
     features: []string,
     without: []string,
 }

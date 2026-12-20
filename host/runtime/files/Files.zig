@@ -33,7 +33,7 @@ id: []const u8,
 folder: ?[]const u8,
 
 /// Null in tests, with nowhere but whole paths and its own folder.
-about: ?*const About,
+about: ?*About,
 
 fn io(f: *const Files) std.Io {
     return f.tasks.fibers.io();

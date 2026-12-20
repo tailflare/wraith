@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
@@ -15,7 +15,7 @@ pub const Scrolled = struct {
     p: paint.Painter,
 
     /// Where its inside starts, as far as the player's scrolled.
-    from: Vec2,
+    from: Vec2f,
 
     /// It scrolls through `high`.
     pub fn close(s: Scrolled, w: *Widgets, high: f32) void {
@@ -23,7 +23,7 @@ pub const Scrolled = struct {
     }
 
     /// It scrolls through `size`.
-    pub fn closeBoth(s: Scrolled, w: *Widgets, size: Vec2) void {
+    pub fn closeBoth(s: Scrolled, w: *Widgets, size: Vec2f) void {
         c.ImGui_SetCursorScreenPos(paint.im(s.from));
         c.ImGui_Dummy(paint.im(size));
         // ImGui outlines one the keyboard's in

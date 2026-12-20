@@ -2,16 +2,16 @@
 
 const std = @import("std");
 const Ui = @import("lib_ui").Ui;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const colors = @import("colors.zig");
 
 /// In a circle of radius 1.
 const Emblem = struct {
     /// Its outline, or all of the circle.
-    outline: ?[]const Vec2 = null,
+    outline: ?[]const Vec2f = null,
 
     /// Shapes cut out of it.
-    holes: []const []const Vec2 = &.{},
+    holes: []const []const Vec2f = &.{},
 
     /// Bands cut across it, from 0 at the top to 1.
     bars: []const [2]f32 = &.{ .{ 0.6, 0.635 }, .{ 0.72, 0.765 }, .{ 0.85, 0.905 } },
@@ -45,33 +45,33 @@ const skull: Emblem = .{
 };
 
 /// Mirrors a shape from its right half, given from the top middle down.
-fn whole(comptime half: []const [2]f32) []const Vec2 {
+fn whole(comptime half: []const [2]f32) []const Vec2f {
     comptime {
-        var out: []const Vec2 = &.{};
-        for (half) |p| out = out ++ .{Vec2{ .x = p[0], .y = p[1] }};
+        var out: []const Vec2f = &.{};
+        for (half) |p| out = out ++ .{Vec2f{ .x = p[0], .y = p[1] }};
         for (0..half.len) |i| {
             const p = half[half.len - 1 - i];
-            if (p[0] != 0) out = out ++ .{Vec2{ .x = -p[0], .y = p[1] }};
+            if (p[0] != 0) out = out ++ .{Vec2f{ .x = -p[0], .y = p[1] }};
         }
         return out;
     }
 }
 
 /// One on the right, and the same on the left.
-fn pair(comptime right: []const [2]f32) []const []const Vec2 {
+fn pair(comptime right: []const [2]f32) []const []const Vec2f {
     comptime {
-        var a: []const Vec2 = &.{};
-        var b: []const Vec2 = &.{};
+        var a: []const Vec2f = &.{};
+        var b: []const Vec2f = &.{};
         for (right) |p| {
-            a = a ++ .{Vec2{ .x = p[0], .y = p[1] }};
-            b = b ++ .{Vec2{ .x = -p[0], .y = p[1] }};
+            a = a ++ .{Vec2f{ .x = p[0], .y = p[1] }};
+            b = b ++ .{Vec2f{ .x = -p[0], .y = p[1] }};
         }
         return &.{ a, b };
     }
 }
 
 /// Draws game `id`'s icon, always the same one, with `ground` in its gaps.
-pub fn draw(d: Ui.Draw, id: []const u8, middle: Vec2, across: f32, color: u32, ground: u32) void {
+pub fn draw(d: Ui.Draw, id: []const u8, middle: Vec2f, across: f32, color: u32, ground: u32) void {
     // Other bits than its colours are by
     const e = all[(colors.hash(id) >> 12) % all.len];
     const radius = across / 2;
@@ -80,7 +80,7 @@ pub fn draw(d: Ui.Draw, id: []const u8, middle: Vec2, across: f32, color: u32, g
     for (e.bars) |bar| d.rect(.{ .x = middle.x - radius - 1, .y = middle.y - radius + across * bar[0] }, .{ .x = across + 2, .y = across * (bar[1] - bar[0]) + 1 }, ground, 0, 0);
 }
 
-fn fill(d: Ui.Draw, points: []const Vec2, middle: Vec2, radius: f32, color: u32) void {
+fn fill(d: Ui.Draw, points: []const Vec2f, middle: Vec2f, radius: f32, color: u32) void {
     const most = comptime most: {
         var n: usize = 0;
         for (all) |e| {
@@ -89,7 +89,7 @@ fn fill(d: Ui.Draw, points: []const Vec2, middle: Vec2, radius: f32, color: u32)
         }
         break :most n;
     };
-    var at: [most]Vec2 = undefined;
+    var at: [most]Vec2f = undefined;
     for (points, at[0..points.len]) |p, *to| to.* = middle.add(p.scale(radius));
     d.shape(.from(at[0..points.len]), color);
 }

@@ -34,7 +34,7 @@ pub const Clipboard = struct {
 };
 
 /// The text caret for an IME, in pixels from the top left of its viewport.
-pub const Caret = struct { viewport: c.ImGuiID, at: math.Vec2, height: f32 };
+pub const Caret = struct { viewport: c.ImGuiID, at: math.Vec2f, height: f32 };
 
 pub const Button = enum(u3) { left, right, middle, x1, x2 };
 
@@ -136,7 +136,7 @@ fn onCaret(_: ?*c.ImGuiContext, viewport: ?*c.ImGuiViewport, data: ?*c.ImGuiPlat
 // The last one sent
 
 /// Where the mouse is, in pixels, or null once it's left.
-pub fn mouse(s: *Surface, at: ?math.Vec2) void {
+pub fn mouse(s: *Surface, at: ?math.Vec2f) void {
     const none = -std.math.floatMax(f32);
     if (at) |p| c.ImGuiIO_AddMousePosEvent(s.io, p.x / s.scale, p.y / s.scale) else c.ImGuiIO_AddMousePosEvent(s.io, none, none);
 }

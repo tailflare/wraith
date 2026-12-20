@@ -7,7 +7,7 @@ const Span = @import("../../places/Span.zig");
 const Transcript = @import("Transcript.zig");
 const Value = @import("Value.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const faded = Code.faded;
 
 const row_h = 18;
@@ -26,7 +26,7 @@ const Drawing = struct {
 };
 
 /// Shows `none` when empty. Returns code that was double clicked, to edit and run again. Lasts until the next block.
-pub fn draw(t: *Transcript, d: Ui.Draw, size: Vec2, none: []const u8) ?[]const u8 {
+pub fn draw(t: *Transcript, d: Ui.Draw, size: Vec2f, none: []const u8) ?[]const u8 {
     if (size.x < 4 * pad or size.y < row_h) return null;
     const g: Drawing = .{ .code = .of(d), .colors = d.colors(), .wide = size.x - Span.wide, .high = size.y };
     t.lay(@trunc(@max(g.wide - 2 * pad - mark_w, 0) / g.code.char)) catch {};
@@ -66,8 +66,8 @@ fn to(t: *Transcript, top: f32, most: f32) void {
 }
 
 fn newest(t: *Transcript, d: Ui.Draw, g: Drawing) void {
-    const size: Vec2 = .{ .x = 84, .y = 24 };
-    const at: Vec2 = .{ .x = g.wide - size.x - 8, .y = g.high - size.y - 8 };
+    const size: Vec2f = .{ .x = 84, .y = 24 };
+    const at: Vec2f = .{ .x = g.wide - size.x - 8, .y = g.high - size.y - 8 };
     const grab = d.grabIn(2, at, size);
     const color = if (grab.hovered) g.colors.accent else g.colors.text;
     d.rect(at, size, g.colors.card, 0, 0);
@@ -90,8 +90,8 @@ fn drawRow(t: *Transcript, g: Drawing, y: f32, i: usize, over: bool) void {
     const b = t.blocks.items[row.block];
     const picked = t.picks.has(t.first + row.block);
     const wrong = b.kind == .raised or (b.kind == .log and b.level == .err);
-    const at: Vec2 = .{ .x = 0, .y = y };
-    const size: Vec2 = .{ .x = g.wide, .y = row_h };
+    const at: Vec2f = .{ .x = 0, .y = y };
+    const size: Vec2f = .{ .x = g.wide, .y = row_h };
     if (picked) d.rect(at, size, colors.selected, 0, 0) else if (wrong) d.rect(at, size, faded(colors.danger, 0.1), 0, 0) else if (b.kind == .code) d.rect(at, size, faded(colors.second, 0.06), 0, 0);
     if (over and !picked) d.rect(at, size, faded(colors.second, 0.08), 0, 0);
     if (picked) d.rect(at, .{ .x = 2, .y = row_h }, colors.accent, 0, 0);

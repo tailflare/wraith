@@ -29,7 +29,7 @@ trait Time {
     fn simulation(entity: EntityId) f64;
 
     /// How fast `entity` runs, where 1 is normal. Includes its parents, and is 0 if any is paused.
-    fn speed(entity: EntityId) f32;
+    fn speed(entity: EntityId) f64;
 
     /// The game's frames.
     fn frames() Frames;
@@ -47,37 +47,37 @@ trait Time {
 /// Frame times over the recent window and since the last reset, in milliseconds unless noted.
 struct FrameStats {
     /// Seconds the window covers: less than `windowLimit` early on or after a reset.
-    window: f32,
+    window: f64,
 
-    windowLimit: f32,
+    windowLimit: f64,
     frames: u32,
 
     /// From the average frame time.
-    fps: f32,
+    fps: f64,
 
-    average: f32,
-    shortest: f32,
-    longest: f32,
-    p50: f32,
-    p95: f32,
-    p99: f32,
+    average: f64,
+    shortest: f64,
+    longest: f64,
+    p50: f64,
+    p95: f64,
+    p99: f64,
 
     /// The fps at the 99th and 99.9th percentile frame times.
-    low1: f32,
+    low1: f64,
 
-    low01: f32,
+    low01: f64,
 
     /// Frames over `hitchFactor` times the median.
     hitches: u32,
 
-    hitchFactor: f32,
+    hitchFactor: f64,
 
     /// Since the game started or the stats were reset.
     totalFrames: u64,
 
-    totalAverage: f32,
-    totalShortest: f32,
-    totalLongest: f32,
+    totalAverage: f64,
+    totalShortest: f64,
+    totalLongest: f64,
 }
 
 /// The game's frames, each a round of `Render`, or a tool's while it's visible. Any thread.
@@ -89,13 +89,13 @@ trait Frames {
     fn stats() FrameStats;
 
     /// Each frame's time in milliseconds, for the same period as `stats`, oldest first.
-    fn times() []const f32;
+    fn times() []const f64;
 
     /// Resets the totals and the period.
     fn reset() void;
 
     /// Sets the `stats` window (0.5 to 60 seconds) and the hitch limit (1.2 to 10 times the median). Shared by everyone.
-    fn tune(window: f32, hitchFactor: f32) void;
+    fn tune(window: f64, hitchFactor: f64) void;
 }
 
 /// Something with its own frames and frame rate.

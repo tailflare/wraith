@@ -5,7 +5,7 @@ const kit = @import("lib_ui");
 const Covers = @import("../model/Covers.zig");
 const colors = @import("colors.zig");
 const emblems = @import("emblems.zig");
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 
 const Ui = kit.Ui;
 const Hero = @This();
@@ -23,8 +23,8 @@ pub fn drop(h: *Hero) void {
     h.a.destroy(h);
 }
 
-pub fn draw(h: *Hero, d: Ui.Draw, size: Vec2) void {
-    const all = [_]Vec2{ .zero, .{ .x = size.x, .y = 0 }, size, .{ .x = 0, .y = size.y } };
+pub fn draw(h: *Hero, d: Ui.Draw, size: Vec2f) void {
+    const all = [_]Vec2f{ .zero, .{ .x = size.x, .y = 0 }, size, .{ .x = 0, .y = size.y } };
     const ground = d.colors().panel;
     d.rect(.zero, size, ground, 0, 0);
     const image = h.cover.look();
@@ -41,7 +41,7 @@ pub fn draw(h: *Hero, d: Ui.Draw, size: Vec2) void {
         floor(d, size);
         emblems.draw(d, h.cover.id, .{ .x = size.x - 185, .y = 135 }, 190, colors.fade(colors.Palette.of(h.cover.id).sun, 0.85), ground);
     }
-    const tube = [_]Vec2{ .{ .x = 0, .y = size.y - 2 }, .{ .x = size.x, .y = size.y - 2 }, size, .{ .x = 0, .y = size.y } };
+    const tube = [_]Vec2f{ .{ .x = 0, .y = size.y - 2 }, .{ .x = size.x, .y = size.y - 2 }, size, .{ .x = 0, .y = size.y } };
     const accent = d.colors().accent;
     const second = d.colors().second;
     d.glow(.from(&tube), colors.fade(second, 0.8), 18);
@@ -49,7 +49,7 @@ pub fn draw(h: *Hero, d: Ui.Draw, size: Vec2) void {
 }
 
 /// A grid going off into the distance.
-fn floor(d: Ui.Draw, size: Vec2) void {
+fn floor(d: Ui.Draw, size: Vec2f) void {
     const far = size.y - 110;
     const middle = size.x / 2;
     const across = colors.fade(colors.floor, 0.3);

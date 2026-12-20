@@ -297,7 +297,7 @@ trait View {
     fn toggle(label: string, on: bool, changed: fn(on: bool) void) void;
 
     /// Dragged, or typed by clicking its value. Typed values can be between its steps.
-    fn slider(label: string, value: f32, range: Range, changed: fn(value: f32) void) void;
+    fn slider(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
 
     /// A number to drag, or type with Ctrl or Shift click. Smaller than a slider. In a row its label goes inside, so keep it to a letter.
     fn number(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
@@ -309,10 +309,10 @@ trait View {
     fn field(label: string, text: string, changed: fn(text: string) void, entered: ?fn(text: string) void, done: ?fn(escaped: bool) void) void;
 
     /// X, Y and Z side by side, as in a `named` row, each a `numbers` of what several things have.
-    fn vectors(values: []const Math.Vec3, range: Range, changed: fn(to: []const Math.Vec3) void) void;
+    fn vectors(values: []const Math.Vec3d, range: Range, changed: fn(to: []const Math.Vec3d) void) void;
 
     /// As `vectors`, of how things are turned: in degrees, around X, then Y, then Z.
-    fn rotations(values: []const Math.Quat, changed: fn(to: []const Math.Quat) void) void;
+    fn rotations(values: []const Math.Quatd, changed: fn(to: []const Math.Quatd) void) void;
 
     /// A small arrow that resets what it's beside. `tip` shows the old value.
     fn reset(tip: string, clicked: fn() void) void;
@@ -363,8 +363,8 @@ trait View {
     fn editor(of: Editor, height: f32) Editing;
 
     /// Drawn by the plugin every visible frame, on the drawing thread. With 0 and no `aspect` it fills the rest of the panel.
-    fn canvas(height: f32, draw: fn(draw: Draw, size: Math.Vec2) void) void;
+    fn canvas(height: f32, draw: fn(draw: Draw, size: Math.Vec2f) void) void;
 
     /// As `canvas`, behind all of the place this is put in.
-    fn backdrop(draw: fn(draw: Draw, size: Math.Vec2) void) void;
+    fn backdrop(draw: fn(draw: Draw, size: Math.Vec2f) void) void;
 }

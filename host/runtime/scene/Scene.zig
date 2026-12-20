@@ -12,6 +12,7 @@ const Field = @import("../settings/Field.zig");
 const Phases = @import("../graphics/Phases.zig");
 const Component = @import("Component.zig");
 const Applier = @import("Applier.zig");
+const Cameras = @import("Cameras.zig");
 const Rows = @import("Rows.zig");
 const Drive = @import("Drive.zig");
 const Difference = @import("Difference.zig");
@@ -32,7 +33,7 @@ const math = @import("lib_math");
 const blending = @import("blending.zig");
 const posing = @import("posing.zig");
 const ik = @import("ik.zig");
-const Vec3 = math.Vec3;
+const Vec3d = math.Vec3d;
 const rt = @import("skry_rt_zig");
 const Unit = lang.Unit;
 const Allocator = std.mem.Allocator;
@@ -47,6 +48,12 @@ listed: os.atomic.Value(u64) = .init(1),
 
 /// Pushed cameras. Each world's `ActiveCamera` is its newest, and world drawings use the newest's world's shown one.
 cameras: Things.Newest(W.EntityId, unheard),
+
+/// The host's cameras, for `drawnAs`, while its plugin runs.
+drawing: os.atomic.Value(?*Cameras) = .init(null),
+
+/// Taken by `undeclare`, so components read without the lock aren't freed.
+declared_lock: os.sync.RwLock = .{},
 
 /// Guards everything below. Never calls a plugin while held.
 lock: os.sync.Mutex = .{},
@@ -142,7 +149,7 @@ animation_clips: *const Component = undefined,
 animation_clip_sets: *Kind = undefined,
 
 /// The game's last pose for entities with IK, for `bakeIk`. Guarded by the lock.
-unposed: std.array_hash_map.Auto(W.EntityId, std.ArrayList(math.Mat4)) = .empty,
+unposed: std.array_hash_map.Auto(W.EntityId, std.ArrayList(math.Mat4d)) = .empty,
 
 /// The `SkeletonOverride` each was last posed with, by generation, so `once` bones go on one time. Guarded by the lock.
 posed_at: std.array_hash_map.Auto(W.EntityId, u64) = .empty,
@@ -569,6 +576,8 @@ pub fn declare(s: *Scene, c: *const Component) error{OutOfMemory}!void {
 }
 
 pub fn undeclare(s: *Scene, c: *const Component) void {
+    s.declared_lock.lock();
+    defer s.declared_lock.unlock();
     s.lock.lock();
     defer s.lock.unlock();
     const k = s.kinds.get(c.name).?;
@@ -1488,6 +1497,12 @@ pub fn camera(s: *Scene) ?W.Camera {
     return @as(*const W.Camera, @ptrCast(@alignCast((Stored.converted(arena.allocator(), one.value, c) catch return null).ptr))).*;
 }
 
+/// Like `Wraith.Scene.drawnAs`.
+pub fn drawnAs(s: *Scene, camera_: W.EntityId, place: W.Transform, lens: W.Camera) ?W.DrawnCamera {
+    const c = s.drawing.load(.acquire) orelse return null;
+    return c.drawnAs(camera_, place, lens);
+}
+
 /// Like `Wraith.Scene.drawnFrom`: its world's `ActiveCameraOverride` if it's that world's active camera.
 pub fn drawnFrom(s: *Scene, camera_: W.EntityId) W.EntityId {
     s.lock.lock();
@@ -1501,7 +1516,7 @@ pub fn drawnFrom(s: *Scene, camera_: W.EntityId) W.EntityId {
 }
 
 /// Like `Wraith.Scene.pose`. Temporary memory comes from `a`.
-pub fn pose(s: *Scene, a: Allocator, entity: W.EntityId, bones: []math.Mat4) error{OutOfMemory}!bool {
+pub fn pose(s: *Scene, a: Allocator, entity: W.EntityId, bones: []math.Mat4d) error{OutOfMemory}!bool {
     const posed = try s.posedOf(a, entity) orelse return false;
     defer posed.drop();
     const chains = posed.override.chains.slice();
@@ -1511,16 +1526,16 @@ pub fn pose(s: *Scene, a: Allocator, entity: W.EntityId, bones: []math.Mat4) err
 }
 
 /// Like `Wraith.Scene.played`. Temporary memory comes from `a`.
-pub fn played(s: *Scene, a: Allocator, entity: W.EntityId, play: W.AnimationPlay) error{OutOfMemory}!f32 {
+pub fn played(s: *Scene, a: Allocator, entity: W.EntityId, play: W.AnimationPlay) error{OutOfMemory}!f64 {
     const since: f64 = if (play.since.get()) |t| s.time.secondsBy(entity, play.source) - t else 0;
-    const at = play.at + @as(f32, @floatCast(since)) * play.rate;
+    const at = play.at + since * play.rate;
     const length = try s.lengthOf(a, entity, play.clip) orelse return at;
     if (length <= 0) return 0;
     return if (play.loops) @mod(at, length) else std.math.clamp(at, 0, length);
 }
 
 /// In seconds. Null if it isn't one of the entity's.
-fn lengthOf(s: *Scene, a: Allocator, entity: W.EntityId, clip: W.PartId) error{OutOfMemory}!?f32 {
+fn lengthOf(s: *Scene, a: Allocator, entity: W.EntityId, clip: W.PartId) error{OutOfMemory}!?f64 {
     const stored = held: {
         s.lock.lock();
         defer s.lock.unlock();
@@ -1535,7 +1550,7 @@ fn lengthOf(s: *Scene, a: Allocator, entity: W.EntityId, clip: W.PartId) error{O
 }
 
 /// Like `Wraith.Scene.blend`. Temporary memory comes from `a`.
-pub fn blend(s: *Scene, a: Allocator, entity: W.EntityId, weights: []f32) error{OutOfMemory}!bool {
+pub fn blend(s: *Scene, a: Allocator, entity: W.EntityId, weights: []f64) error{OutOfMemory}!bool {
     const shapes, const override = held: {
         s.lock.lock();
         defer s.lock.unlock();
@@ -1563,7 +1578,7 @@ pub fn bakeIk(s: *Scene, a: Allocator, entity: W.EntityId, tip: W.PartId) error{
     const worlds = copied: {
         s.lock.lock();
         defer s.lock.unlock();
-        break :copied try a.dupe(math.Mat4, (s.unposed.get(entity) orelse return error.NotFound).items);
+        break :copied try a.dupe(math.Mat4d, (s.unposed.get(entity) orelse return error.NotFound).items);
     };
     if (worlds.len != posed.bones.len) return error.NotFound;
     const edits = posed.override.bones.slice();
@@ -1622,7 +1637,7 @@ fn isNewPose(s: *Scene, entity: W.EntityId, generation: u64) error{OutOfMemory}!
     return if (was) |x| x.value != generation else true;
 }
 
-fn keepUnposed(s: *Scene, entity: W.EntityId, bones: []const math.Mat4) error{OutOfMemory}!void {
+fn keepUnposed(s: *Scene, entity: W.EntityId, bones: []const math.Mat4d) error{OutOfMemory}!void {
     s.lock.lock();
     defer s.lock.unlock();
     if (!s.unposed.contains(entity)) {
@@ -1974,7 +1989,7 @@ pub fn having(s: *Scene, a: Allocator, name: []const u8) error{OutOfMemory}![]co
 
 /// What `ray` is at that has all of `with`, as `SceneView.hit` says. In `a` if types aren't Wraith's.
 pub fn hit(s: *Scene, a: Allocator, ray: W.Ray, with: []const skry.String) error{OutOfMemory}!?W.EntityId {
-    const half: Vec3 = .splat(0.15 * s.worldOf(a, game).unitsPerMetre);
+    const half: math.Vec3d = .splat(0.15 * s.worldOf(a, game).unitsPerMetre);
     s.lock.lock();
     defer s.lock.unlock();
     const places = s.kinds.get("Wraith.Transform") orelse return null;
@@ -1983,7 +1998,7 @@ pub fn hit(s: *Scene, a: Allocator, ray: W.Ray, with: []const skry.String) error
     const boxes = s.kinds.get("Wraith.Bounds");
     if (boxes) |k| k.live.wantAll();
     var best: ?W.EntityId = null;
-    var least = std.math.inf(f32);
+    var least = std.math.inf(f64);
     var all = places.live.each();
     each: while (all.next()) |one| {
         for (with) |name| if (!s.hasOne(one[0], name.slice())) continue :each;
@@ -2001,9 +2016,9 @@ pub fn hit(s: *Scene, a: Allocator, ray: W.Ray, with: []const skry.String) error
 }
 
 /// How far along `ray` it enters `b`. Null if it misses or starts inside.
-fn reach(ray: W.Ray, b: W.Bounds) ?f32 {
-    var in = -std.math.inf(f32);
-    var out = std.math.inf(f32);
+fn reach(ray: W.Ray, b: W.Bounds) ?f64 {
+    var in = -std.math.inf(f64);
+    var out = std.math.inf(f64);
     for (axes(ray.from), axes(ray.direction), axes(b.min), axes(b.max)) |from, by, low, high| {
         if (by == 0) {
             if (from < low or from > high) return null;
@@ -2015,7 +2030,7 @@ fn reach(ray: W.Ray, b: W.Bounds) ?f32 {
     return if (in > 0 and in <= out) in else null;
 }
 
-fn axes(v: Vec3) [3]f32 {
+fn axes(v: anytype) [3]f64 {
     return .{ v.x, v.y, v.z };
 }
 
@@ -2026,33 +2041,39 @@ test "a ray is in what's ahead of it, not behind, beside or around it" {
     try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 0), .direction = .init(0, 0, -1) }, b));
     try testing.expectEqual(null, reach(.{ .from = .init(3, 0, 0), .direction = .init(0, 0, 1) }, b));
     try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 5), .direction = .init(0, 0, 1) }, b));
-    try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 0), .direction = Vec3.init(1, 0, 1).normalize() }, b));
+    try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 0), .direction = Vec3d.init(1, 0, 1).normalize() }, b));
 }
 
 /// `entity`'s components, in `a`. Their values last until the caller's view closes.
 pub fn components(s: *Scene, a: Allocator, entity: W.EntityId) Error![]const W.ComponentInfo {
     const span = usage.timing.begin(s.timed.components);
     defer _ = span.end();
-    var out: std.ArrayList(W.ComponentInfo) = .empty;
-    s.lockTimed();
-    defer s.lock.unlock();
-    if (!s.tree.has(entity)) return error.NotFound;
-    for (s.kinds.values()) |k| if (k.newest()) |c| {
-        if (c.kind == .live) {
-            if (k.live.read(entity)) |e| {
-                var x = try c.info(a, try Stored.converted(a, e.value, c), .no, s.isWritten(k, entity), e.generation);
-                x.held = .from(s.heldOf(k, entity));
-                try out.append(a, x);
+    const Found = struct { c: *const Component, value: dyn.Value, applied: W.Applied, can_set: bool, generation: u64, held: ?W.Held };
+    var found: std.ArrayList(Found) = .empty;
+    // Components stay declared while held, so rows need no scene lock
+    s.declared_lock.lockShared();
+    defer s.declared_lock.unlockShared();
+    {
+        s.lockTimed();
+        defer s.lock.unlock();
+        if (!s.tree.has(entity)) return error.NotFound;
+        for (s.kinds.values()) |k| if (k.newest()) |c| {
+            if (c.kind == .live) {
+                const e = k.live.read(entity) orelse continue;
+                try found.append(a, .{ .c = c, .value = e.value, .applied = .no, .can_set = s.isWritten(k, entity), .generation = e.generation, .held = s.heldOf(k, entity) });
+                continue;
             }
-            continue;
-        }
-        if (k.values.found(entity)) |e| {
-            var x = try c.info(a, try e.stored.as(a, c), k.applied(), c.kind == .state or s.isWritten(k, entity), e.generation);
-            if (c.kind != .state) x.held = .from(s.heldOf(k, entity));
-            try out.append(a, x);
-        }
-    };
-    return out.items;
+            const e = k.values.read(entity) orelse continue;
+            try found.append(a, .{ .c = c, .value = e.stored.value, .applied = k.applied(), .can_set = c.kind == .state or s.isWritten(k, entity), .generation = e.generation, .held = if (c.kind != .state) s.heldOf(k, entity) else null });
+        };
+    }
+    // The view keeps live frames and stored values from being reused
+    const out = try a.alloc(W.ComponentInfo, found.items.len);
+    for (found.items, out) |f, *x| {
+        x.* = try f.c.info(a, try Stored.converted(a, f.value, f.c), f.applied, f.can_set, f.generation);
+        x.held = .from(f.held);
+    }
+    return out;
 }
 
 /// The axes and scale of the entity's world, from its nearest parent or the game.

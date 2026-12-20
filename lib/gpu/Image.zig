@@ -88,7 +88,7 @@ pub fn release(image: *Image) void {
 }
 
 /// The size of the biggest level.
-pub fn size(image: *const Image) math.Vec2 {
+pub fn size(image: *const Image) math.Vec2f {
     return .{ .x = @floatFromInt(image.levels[0].width), .y = @floatFromInt(image.levels[0].height) };
 }
 
@@ -109,7 +109,7 @@ test "kept no bigger than it's drawn, and nothing without the memory" {
     defer testing.allocator.free(file);
     const image = try read(testing.allocator, file, .{ .width = 16, .height = 5 });
     defer image.release();
-    try testing.expectEqual(math.Vec2{ .x = 16, .y = 8 }, image.size());
+    try testing.expectEqual(math.Vec2f{ .x = 16, .y = 8 }, image.size());
     try testing.expectEqual(5, image.levels.len);
     try testing.expectEqual([4]u8{ 255, 0, 0, 255 }, image.levels[1].data[0..4].*);
     try testing.expectError(error.Unreadable, read(testing.allocator, "nothing", null));

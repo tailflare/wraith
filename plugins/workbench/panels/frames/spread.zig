@@ -4,7 +4,7 @@ const std = @import("std");
 const label = @import("label.zig");
 const scale = @import("scale.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = @import("wraith").Wraith;
 
 /// The first also counts everything shorter, and the last everything longer.
@@ -12,11 +12,11 @@ const bars = 16;
 
 const Bins = struct {
     counts: [bars]u32 = @splat(0),
-    from: f32,
-    by: f32,
+    from: f64,
+    by: f64,
 
     /// `least` to `most` has nearly all of them.
-    fn of(times: []const f32, least: f32, most: f32) Bins {
+    fn of(times: []const f64, least: f64, most: f64) Bins {
         const by = scale.step(bars - 2, @max(most - least, 0.1));
         var b: Bins = .{ .from = @floor(least / by) * by, .by = by };
         for (times) |time| b.counts[@min(@as(usize, @floor(@max((time - b.from) / by, 0))), bars - 1)] += 1;
@@ -24,13 +24,13 @@ const Bins = struct {
     }
 
     /// The shortest in the `i`th.
-    fn start(b: Bins, i: usize) f32 {
-        return b.from + b.by * @as(f32, @floatFromInt(i));
+    fn start(b: Bins, i: usize) f64 {
+        return b.from + b.by * @as(f64, @floatFromInt(i));
     }
 };
 
-pub fn draw(d: Ui.Draw, size: Vec2, times: []const f32, stats: W.FrameStats) void {
-    const plot: Vec2 = .{ .x = size.x, .y = size.y - 20 };
+pub fn draw(d: Ui.Draw, size: Vec2f, times: []const f64, stats: W.FrameStats) void {
+    const plot: Vec2f = .{ .x = size.x, .y = size.y - 20 };
     if (stats.frames == 0 or plot.y < 20) return;
     const b: Bins = .of(times, @max(stats.shortest, stats.p50 - 1.5 * (stats.p99 - stats.p50)), stats.p99);
     const most: f32 = @floatFromInt(@max(std.mem.max(u32, &b.counts), 1));
@@ -45,7 +45,7 @@ pub fn draw(d: Ui.Draw, size: Vec2, times: []const f32, stats: W.FrameStats) voi
         // One is still seen
         const high = if (n == 0) 0 else @max(@round(@as(f32, @floatFromInt(n)) / most * plot.y), 2);
         d.rect(.{ .x = x, .y = plot.y - high }, .{ .x = wide, .y = high }, if (under == i) d.colors().text else d.colors().accent, 0, 0);
-        const at: Vec2 = .{ .x = x, .y = plot.y + 4 };
+        const at: Vec2f = .{ .x = x, .y = plot.y + 4 };
         if (i + 1 == bars) {
             _ = label.put(d, .{ .y = at.y }, plot.x, .right, d.colors().dim, std.fmt.bufPrint(&buf, "over {s}", .{scale.say(&number, b.start(i), b.by)}) catch "");
         } else if (i % 5 == 0 and i < 10) {

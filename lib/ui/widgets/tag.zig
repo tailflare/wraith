@@ -1,6 +1,6 @@
 //! Small labels.
 
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
 const Color = paint.Color;
@@ -33,7 +33,7 @@ pub fn tagStyle(w: *const Widgets, small: bool) Style {
 }
 
 /// What a tag of `text` takes.
-pub fn tagSize(w: *const Widgets, small: bool, text: []const u8) Vec2 {
+pub fn tagSize(w: *const Widgets, small: bool, text: []const u8) Vec2f {
     const s = w.tagStyle(small);
     return .{ .x = @ceil(s.width(text)) + if (small) @as(f32, 10) else 16, .y = @round(s.height() + if (small) @as(f32, 6) else 10) };
 }

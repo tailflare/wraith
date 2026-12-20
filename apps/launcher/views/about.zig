@@ -8,7 +8,7 @@ const Updates = @import("../model/Updates.zig");
 const Page = @import("Page.zig");
 
 const about = @import("lib_view").about;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 
 pub fn show(p: Page, page: kit.Ui.View) !void {
     const m = p.m;
@@ -52,6 +52,6 @@ fn follow(m: *Model, l: *const about.Link) void {
 
 const Shown = struct { version: []const u8 };
 
-fn drawLogo(s: *const Shown, d: kit.Ui.Draw, size: Vec2) void {
+fn drawLogo(s: *const Shown, d: kit.Ui.Draw, size: Vec2f) void {
     about.logo(d, size, s.version, @as(f64, @floatFromInt(os.time.nanos())) / std.time.ns_per_s);
 }

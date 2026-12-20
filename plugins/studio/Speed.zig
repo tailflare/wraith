@@ -113,7 +113,7 @@ const Row = struct {
         x.set(.{ .simulation = x.now.speed.simulation, .paused = !x.now.speed.paused });
     }
 
-    fn setSpeed(x: *Row, to: f32) void {
+    fn setSpeed(x: *Row, to: f64) void {
         x.set(.{ .simulation = to, .paused = x.now.speed.paused });
     }
 

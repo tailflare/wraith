@@ -43,7 +43,7 @@ front: usize = 0,
 lost: bool = false,
 
 /// Pixels of the game's frame for each of its window's.
-stretch: math.Vec2 = .{ .x = 1, .y = 1 },
+stretch: math.Vec2f = .{ .x = 1, .y = 1 },
 typing: W.TextBox = .none,
 
 /// Don't move it after this, as callbacks point at it.
@@ -83,7 +83,7 @@ pub fn before(i: *Input, f: *const W.Frame, open_: bool, says: W.GameMouseSaid) 
     };
     const on = open_ or points or shown;
     const mouse = i.windows.mouse();
-    const each: math.Vec2 = .{ .x = f.dpiScale / i.stretch.x, .y = f.dpiScale / i.stretch.y };
+    const each: math.Vec2f = .{ .x = f.dpiScale / i.stretch.x, .y = f.dpiScale / i.stretch.y };
     i.viewports.before(.{ .handle = f.window, .each = each, .one = each.x, .on = !f.fullscreen });
     i.pages.screens = if (i.viewports.on) i.viewports.screens.items else &.{};
     i.follow(f.window);

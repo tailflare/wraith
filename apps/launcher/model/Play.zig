@@ -139,12 +139,12 @@ pub fn giveUp(p: *Play) void {
 // Its anti-cheat
 
 /// Whether to ask before going into a game that has `found`, as it or the PC has anti-cheat.
-pub fn guarded(p: *const Play, found: []const W.Detected) bool {
+pub fn guarded(p: *const Play, found: []const W.AntiCheat) bool {
     return found.len > 0 or p.m.anticheat.items.len > 0;
 }
 
 /// Asks whether to go in though it has `found`, or anti-cheat's running.
-pub fn guard(p: *Play, name: []const u8, found: []const W.Detected, then: Then) void {
+pub fn guard(p: *Play, name: []const u8, found: []const W.AntiCheat, then: Then) void {
     var g: Guarded = .{ .arena = .init(p.m.a), .name = "", .found = &.{}, .running = &.{}, .then = then };
     fill(&g, name, found, p.m.anticheat.items) catch return g.arena.deinit();
     p.close();
@@ -153,7 +153,7 @@ pub fn guard(p: *Play, name: []const u8, found: []const W.Detected, then: Then) 
 }
 
 /// Copies the details, as the originals can change.
-fn fill(g: *Guarded, name: []const u8, found: []const W.Detected, running: []const W.Detected) !void {
+fn fill(g: *Guarded, name: []const u8, found: []const W.AntiCheat, running: []const W.AntiCheat) !void {
     g.name = try g.arena.allocator().dupe(u8, name);
     g.found = try copy(g.arena.allocator(), found);
     g.running = try copy(g.arena.allocator(), running);
@@ -163,7 +163,7 @@ fn fill(g: *Guarded, name: []const u8, found: []const W.Detected, running: []con
     }
 }
 
-fn copy(a: std.mem.Allocator, all: []const W.Detected) ![]const Guarded.Found {
+fn copy(a: std.mem.Allocator, all: []const W.AntiCheat) ![]const Guarded.Found {
     const list = try a.alloc(Guarded.Found, all.len);
     for (all, list) |d, *to| to.* = .{ .label = try a.dupe(u8, d.label.slice()), .file = try a.dupe(u8, d.file.slice()) };
     return list;

@@ -1,7 +1,7 @@
 //! Menus and their shortcuts. A `Source` lists its commands once, and that's used to measure, draw and run them.
 
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const skry = @import("wraith_ui").skry;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const keys_text = @import("lib_view").keys;
@@ -146,11 +146,11 @@ pub fn hear(w: *Widgets, source: Source) void {
 }
 
 /// Shows menu `id` after `ImGui_OpenPopup`, at or near `at`, at least `least` wide. False if it isn't open, or has no commands.
-pub fn show(w: *Widgets, id: [*:0]const u8, at: Vec2, least: f32, source: Source) bool {
+pub fn show(w: *Widgets, id: [*:0]const u8, at: Vec2f, least: f32, source: Source) bool {
     if (!c.ImGui_IsPopupOpen(id, 0)) return false;
     var sized: Menu = .{ .w = w, .doing = .{ .measuring = .{ .wide = least } } };
     source.func(source.ctx, &sized);
-    const size: Vec2 = .{ .x = sized.doing.measuring.wide, .y = sized.doing.measuring.high };
+    const size: Vec2f = .{ .x = sized.doing.measuring.wide, .y = sized.doing.measuring.high };
     const all = Widgets.around();
     const high = @min(size.y, all.h);
     const r: Rect = .{ .x = @max(@min(at.x, all.right() - size.x), all.x), .y = @max(@min(at.y, all.bottom() - high), all.y), .w = size.x, .h = high };
@@ -177,7 +177,7 @@ pub fn show(w: *Widgets, id: [*:0]const u8, at: Vec2, least: f32, source: Source
 }
 
 /// How big `source`'s is, at least `least` wide.
-pub fn measure(w: *Widgets, least: f32, source: Source) Vec2 {
+pub fn measure(w: *Widgets, least: f32, source: Source) Vec2f {
     var m: Menu = .{ .w = w, .doing = .{ .measuring = .{ .wide = least } } };
     source.func(source.ctx, &m);
     return .{ .x = m.doing.measuring.wide, .y = m.doing.measuring.high };

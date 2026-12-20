@@ -16,12 +16,16 @@ pub fn fit(a: std.mem.Allocator, m: *const W.PluginManifest, here: Here) error{O
     if (m.games.len == 0) return .any;
     var by_engine = false;
     for (m.games.slice()) |*g| {
-        const tag: plugins.games.Tag = .{ .name = g.name.slice(), .platforms = .full, .exes = try texts(a, g.exes.slice()), .ids = try texts(a, g.ids.slice()), .engine = g.engine.get() };
-        const by = tag.match(here) orelse continue;
+        const by = (try tagOf(a, g)).match(here) orelse continue;
         if (by != .engine) return .game;
         by_engine = true;
     }
     return if (by_engine) .engine else null;
+}
+
+/// A manifest's game as a tag, without its platforms.
+pub fn tagOf(a: std.mem.Allocator, g: *const W.PluginGame) error{OutOfMemory}!plugins.games.Tag {
+    return .{ .name = g.name.slice(), .platforms = .full, .exes = try texts(a, g.exes.slice()), .ids = try texts(a, g.ids.slice()), .engine = g.engine.optional() };
 }
 
 fn texts(a: std.mem.Allocator, from: anytype) error{OutOfMemory}![]const []const u8 {
@@ -97,7 +101,7 @@ test "a game's essentials: its own and its engine's, not every game's, and not o
             return out.items;
         }
     };
-    try testing.expectEqualStrings("fix left right ", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.1"}, .engine = .unity })));
-    try testing.expectEqualStrings("unity ", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.2"}, .engine = .unity })));
+    try testing.expectEqualStrings("fix left right ", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.1"}, .engine = "unity" })));
+    try testing.expectEqualStrings("unity ", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.2"}, .engine = "unity" })));
     try testing.expectEqualStrings("", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.2"} })));
 }

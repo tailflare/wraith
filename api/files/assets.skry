@@ -82,6 +82,9 @@ struct AssetEntry {
 
     /// Like `AssetUse.key`.
     key: u64,
+
+    /// The game has it loaded already. Listing without it doesn't change that.
+    isLoaded: bool = false,
 }
 
 error AssetError {
@@ -111,6 +114,9 @@ trait AssetSource: Skry.Owned {
 
     /// Removes these keys. Listing or using one again brings it back.
     fn remove(keys: []const u64) void;
+
+    /// Call when the game frees these. They stay listed.
+    fn unloaded(keys: []const u64) void;
 }
 
 /// How an asset's name is known.
@@ -156,6 +162,9 @@ struct Asset {
 
     /// It wasn't there when last asked for.
     isMissing: bool,
+
+    /// The game has it loaded now, as far as its source knows.
+    isLoaded: bool,
 
     /// Whether its source is here to read it.
     isReadable: bool,
@@ -214,6 +223,9 @@ enum AssetShow {
 
     /// Only ones that were requested or checked but don't exist.
     missing,
+
+    /// Only ones the game has loaded now.
+    loaded,
 }
 
 /// A type of asset a plugin handles.

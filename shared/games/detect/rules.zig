@@ -1,8 +1,9 @@
 //! Every table used for detection. Matching ignores case.
 
+const std = @import("std");
 const W = @import("wraith").Wraith;
 
-pub const Engine = W.GameEngine;
+pub const Engine = W.GameEngineKind;
 
 pub fn labelOf(e: Engine) []const u8 {
     return switch (e) {
@@ -24,6 +25,12 @@ pub fn labelOf(e: Engine) []const u8 {
         .electron => "Electron",
         else => "Another engine",
     };
+}
+
+/// A known engine's label by its id, or a custom one's name.
+pub fn labelOfId(id: []const u8) []const u8 {
+    const e = std.meta.stringToEnum(Engine, id) orelse return id;
+    return if (e == .custom) id else labelOf(e);
 }
 
 /// Apps use NW.js and Electron too, so those don't mean it's a game.

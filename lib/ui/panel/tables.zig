@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Layout = @import("Layout.zig");
 const looks = @import("looks.zig");
 const Painting = @import("Painting.zig");
@@ -148,7 +148,7 @@ fn cells(x: *Painting, t: *Table, row: *Node, v: *const Tree.Rowed) void {
     c.ImGui_PushIDInt(@bitCast(@as(u32, @truncate(row.id))));
     defer c.ImGui_PopID();
     const io = c.ImGui_GetIO();
-    const mouse: Vec2 = .{ .x = io.*.MousePos.x, .y = io.*.MousePos.y };
+    const mouse: Vec2f = .{ .x = io.*.MousePos.x, .y = io.*.MousePos.y };
     const under = x.over and t.over == t.row - 1;
     var it = Tree.laid(row.first);
     for (v.columns) |column| {

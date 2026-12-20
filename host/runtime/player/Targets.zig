@@ -335,7 +335,7 @@ test "a family's game is the one picked, else the one found, and the project's a
     try t.pick("Far", "There");
     try testing.expectEqualStrings("There", (try t.current(a, "Far")).?);
     // By the store's id, else the engine
-    t.here = .{ .exe = "x.exe", .ids = &.{"steam.2"}, .engine = .unity };
+    t.here = .{ .exe = "x.exe", .ids = &.{"steam.2"}, .engine = "unity" };
     try h.player.project.write("c.skry", "targets Ids { [GameId(\"steam.1\")] First, [Engine(unity)] Made, [GameId(\"steam.2\")] Second }\ntargets Same { [GameId(\"steam.2\")] A, [GameId(\"steam.2\")] B }\ntargets Unreal { [Engine(unreal)] Any }");
     try testing.expectEqualStrings("Second", (try t.current(a, "Ids")).?);
     try testing.expectEqual(null, try t.current(a, "Same"));

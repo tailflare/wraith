@@ -235,8 +235,13 @@ pub fn layoutIn(bytes: []const u8, mode: Mode) !Layout {
     var out: Layout = .{ .len = z.length };
     out.add(z.raw.disp.offset, z.raw.disp.size);
     for (z.raw.imm) |imm| out.add(imm.offset, imm.size);
+    out.flow = flowOf(z);
+    return out;
+}
+
+fn flowOf(z: *const zydis.ZydisDecodedInstruction) Layout.Flow {
     const category = z.meta.category;
-    out.flow = if (category == zydis.ZYDIS_CATEGORY_CALL)
+    return if (category == zydis.ZYDIS_CATEGORY_CALL)
         .call
     else if (category == zydis.ZYDIS_CATEGORY_UNCOND_BR)
         .jump
@@ -248,7 +253,86 @@ pub fn layoutIn(bytes: []const u8, mode: Mode) !Layout {
         .trap
     else
         .next;
-    return out;
+}
+
+/// One instruction, as `walk` follows it.
+pub const Step = struct {
+    len: u8,
+    flow: Layout.Flow,
+
+    /// A relative jump or call's target.
+    branch: ?usize,
+
+    /// A call through `[reg+slot]`, like a virtual one.
+    slot: ?u32,
+
+    /// A call through a register, as Zydis numbers it.
+    register: ?u32,
+
+    /// A `mov reg, [reg+slot]`, which a call through `reg` may follow.
+    loaded: ?Load,
+
+    /// Whether it touches what the search asks.
+    touches: bool,
+
+    pub const Load = struct { register: u32, slot: u32 };
+};
+
+pub fn stepIn(bytes: []const u8, address: usize, search: W.AccessSearch, mode: Mode) !Step {
+    var d: Decoded = undefined;
+    try disassembleIn(bytes, &d, mode);
+    const r = reference(&d, address);
+    const flow = flowOf(&d.insn);
+    return .{
+        .len = d.insn.length,
+        .flow = flow,
+        .branch = if (r != null and r.?.kind == .branch) wrapped(r.?.target, mode) else null,
+        .slot = if (flow == .call) slotOf(&d) else null,
+        .register = if (flow == .call and d.insn.operand_count > 0 and d.operands[0].type == zydis.ZYDIS_OPERAND_TYPE_REGISTER) @intCast(d.operands[0].unnamed_0.reg.value) else null,
+        .loaded = loadOf(&d),
+        .touches = touches(&d, search),
+    };
+}
+
+fn loadOf(d: *const Decoded) ?Step.Load {
+    if (d.insn.mnemonic != zydis.ZYDIS_MNEMONIC_MOV or d.insn.operand_count < 2) return null;
+    if (d.operands[0].type != zydis.ZYDIS_OPERAND_TYPE_REGISTER) return null;
+    return .{ .register = @intCast(d.operands[0].unnamed_0.reg.value), .slot = slotIn(&d.operands[1]) orelse return null };
+}
+
+/// The offset of a call through `[reg+offset]`, with no index.
+fn slotOf(d: *const Decoded) ?u32 {
+    if (d.insn.operand_count == 0) return null;
+    return slotIn(&d.operands[0]);
+}
+
+fn slotIn(op: *const zydis.ZydisDecodedOperand) ?u32 {
+    if (op.type != zydis.ZYDIS_OPERAND_TYPE_MEMORY) return null;
+    const mem = &op.unnamed_0.mem;
+    if (mem.index != zydis.ZYDIS_REGISTER_NONE or mem.disp.value < 0) return null;
+    switch (mem.base) {
+        zydis.ZYDIS_REGISTER_NONE, zydis.ZYDIS_REGISTER_RIP, zydis.ZYDIS_REGISTER_EIP, zydis.ZYDIS_REGISTER_RSP, zydis.ZYDIS_REGISTER_ESP => return null,
+        else => return std.math.cast(u32, mem.disp.value),
+    }
+}
+
+/// `[reg+offset]` off a register but the stack's, read or written as `search` asks.
+fn touches(d: *const Decoded, search: W.AccessSearch) bool {
+    for (d.operands[0..d.insn.operand_count]) |*op| {
+        if (op.type != zydis.ZYDIS_OPERAND_TYPE_MEMORY) continue;
+        const mem = &op.unnamed_0.mem;
+        if (mem.type != zydis.ZYDIS_MEMOP_TYPE_MEM or mem.disp.value != search.offset) continue;
+        switch (mem.base) {
+            zydis.ZYDIS_REGISTER_NONE, zydis.ZYDIS_REGISTER_RIP, zydis.ZYDIS_REGISTER_EIP => continue,
+            zydis.ZYDIS_REGISTER_RSP, zydis.ZYDIS_REGISTER_ESP, zydis.ZYDIS_REGISTER_RBP, zydis.ZYDIS_REGISTER_EBP => continue,
+            else => {},
+        }
+        if (search.size != 0 and op.size / 8 != search.size) continue;
+        const reads = (op.actions & zydis.ZYDIS_OPERAND_ACTION_MASK_READ) != 0;
+        const writes = (op.actions & zydis.ZYDIS_OPERAND_ACTION_MASK_WRITE) != 0;
+        if ((search.reads and reads) or (search.writes and writes)) return true;
+    }
+    return false;
 }
 
 /// Null if it doesn't point at static memory or a branch target.

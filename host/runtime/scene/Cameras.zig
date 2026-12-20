@@ -9,9 +9,9 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 const Allocator = std.mem.Allocator;
-const Mat4 = math.Mat4;
-const Vec3 = math.Vec3;
-const Quat = math.Quat;
+const Mat4d = math.Mat4d;
+const Vec3d = math.Vec3d;
+const Quatd = math.Quatd;
 
 const log = std.log.scoped(.cameras);
 
@@ -50,32 +50,32 @@ const Made = struct {
     entity: W.EntityId,
     handle: u64,
     name: []const u8,
-    position: Vec3,
-    rotation: Quat,
+    position: math.Vec3d,
+    rotation: Quatd,
 
     /// From top to bottom, in radians.
-    fov: f32,
+    fov: f64,
 
     /// From its world to its view, as the engine has it: the copied one's world, then its view.
-    axes: Mat4,
+    axes: Mat4d,
 
     /// The copied one's, at `copied_fov`.
-    projection: Mat4,
+    projection: Mat4d,
 
-    copied_fov: f32,
-    near: f32,
-    far: f32,
-    screen: Mat4,
+    copied_fov: f64,
+    near: f64,
+    far: f64,
+    screen: Mat4d,
 
     fn camera(m: *const Made) W.Camera {
-        const world = Mat4.transform(m.position, m.rotation, .{ .x = 1, .y = 1, .z = 1 });
+        const world = math.Mat4d.transform(m.position, m.rotation, .one);
         var projection = m.projection;
         if (m.copied_fov > 0 and m.fov > 0) {
             const k = @tan(m.copied_fov / 2) / @tan(m.fov / 2);
             projection.m[0] *= k;
             projection.m[5] *= k;
         }
-        return .{ .view = (world.inverse() orelse Mat4.identity).mul(m.axes), .projection = projection, .fov = m.fov, .near = m.near, .far = m.far, .screen = m.screen };
+        return .{ .view = (world.inverse() orelse math.Mat4d.identity).mul(m.axes), .projection = projection, .fov = m.fov, .near = m.near, .far = m.far, .screen = m.screen };
     }
 };
 
@@ -88,6 +88,7 @@ pub fn start(c: *Cameras, api: W.Api, internal: *Scene) void {
     c.names = .init(c.a);
     c.needs(internal, true) catch return log.err("out of memory for cameras", .{});
     c.queue = api.phases().queue(W.ReadScene, .after);
+    internal.drawing.store(c, .release);
     const s = c.scene;
     c.owned = .{
         s.components(W.Name).map(.init(c, readName), .none, .none),
@@ -113,6 +114,7 @@ fn needs(_: *Cameras, internal: *Scene, on: bool) error{OutOfMemory}!void {
 /// On the host's plugin's task.
 pub fn stop(c: *Cameras) void {
     const internal = c.internal orelse return;
+    internal.drawing.store(null, .release);
     if (c.queue.table != null) c.queue.drop();
     c.queue = .none;
     var i = c.owned.len;
@@ -121,8 +123,9 @@ pub fn stop(c: *Cameras) void {
         if (c.owned[i].table != null) c.owned[i].drop();
     }
     c.owned = @splat(.none);
+    var space: Space = undefined;
     for (c.made.items) |m| {
-        c.scene.removeEntity(.of(.{ .number = m.handle }));
+        c.scene.removeEntity(handleOf(m.handle, &space));
         c.a.free(m.name);
     }
     c.made.deinit(c.a);
@@ -190,6 +193,7 @@ fn has(c: *Cameras, key: u32) bool {
 
 fn removeGone(c: *Cameras, wants: []const Want) void {
     var i: usize = 0;
+    var space: Space = undefined;
     while (true) {
         const gone = gone: {
             c.lock.lock();
@@ -202,9 +206,16 @@ fn removeGone(c: *Cameras, wants: []const Want) void {
             }
             return;
         };
-        c.scene.removeEntity(.of(.{ .number = gone.handle }));
+        c.scene.removeEntity(handleOf(gone.handle, &space));
         c.a.free(gone.name);
     }
+}
+
+const Space = [32]u8;
+
+/// Text, as a number could be one of the game's.
+fn handleOf(n: u64, space: *Space) W.GameHandle {
+    return .of(.{ .text = .from(std.fmt.bufPrint(space, "wraith.camera.{d}", .{n}) catch unreachable) });
 }
 
 /// A copy of `like` or else the active camera, where it is with its edits.
@@ -215,11 +226,12 @@ fn make(c: *Cameras, w: Want) void {
     const place = transforms.edited(from, .none).get() orelse transforms.raw(from).get() orelse return log.warn("{s}'s camera has no place to start from", .{w.name});
     const raw = cameras.raw(from).get() orelse return log.warn("{s}'s camera can't be read", .{w.name});
     const camera = cameras.edited(from, .from(raw)).get() orelse raw;
-    const world = Mat4.transform(place.position, place.rotation, .{ .x = 1, .y = 1, .z = 1 });
+    const world = math.Mat4d.transform(place.position, place.rotation, .one);
     const name = c.a.dupe(u8, w.name) catch return log.err("out of memory for a camera", .{});
     const handle = c.next;
     c.next += 1;
-    const e = c.scene.addEntity(.of(.{ .number = handle }));
+    var space: Space = undefined;
+    const e = c.scene.addEntity(handleOf(handle, &space));
     {
         c.lock.lock();
         defer c.lock.unlock();
@@ -239,11 +251,26 @@ fn make(c: *Cameras, w: Want) void {
             .screen = camera.screen,
         }) catch {
             c.a.free(name);
-            c.scene.removeEntity(.of(.{ .number = handle }));
+            c.scene.removeEntity(handleOf(handle, &space));
             return log.err("out of memory for a camera", .{});
         };
     }
     inline for (.{ W.Name, W.AddedCamera, W.Camera, W.Transform }) |T| c.scene.components(T).add(e, .{}).check() catch {};
+}
+
+/// Like `Wraith.Scene.drawnAs`. Any thread.
+pub fn drawnAs(c: *Cameras, camera: W.EntityId, place: W.Transform, lens: W.Camera) ?W.DrawnCamera {
+    const drawn = c.internal.?.drawnFrom(camera);
+    const transforms = c.scene.components(W.Transform);
+    const cameras = c.scene.components(W.Camera);
+    if (drawn == camera) {
+        const moved = transforms.edited(camera, .from(place)).get();
+        const changed = cameras.edited(camera, .from(lens)).get();
+        if (moved == null and changed == null) return null;
+        return .{ .place = moved orelse place, .lens = changed orelse lens };
+    }
+    const at = transforms.edited(drawn, .none).get() orelse transforms.raw(drawn).get() orelse return null;
+    return .{ .place = at, .lens = cameras.edited(drawn, .none).get() orelse cameras.raw(drawn).get() orelse lens };
 }
 
 fn active(c: *Cameras) ?W.EntityId {

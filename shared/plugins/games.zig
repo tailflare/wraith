@@ -22,8 +22,8 @@ pub const Tag = struct {
     /// Store ids, like `steam.1245620`.
     ids: []const []const u8 = &.{},
 
-    /// Every game using this engine.
-    engine: ?W.GameEngine = null,
+    /// Its game's engine, like `unity`. With no game, every game on it.
+    engine: ?[]const u8 = null,
 
     /// What its `Features` and `Without` list, for this game only.
     features: []const []const u8 = &.{},
@@ -34,6 +34,11 @@ pub const Tag = struct {
         return t.exes.len == 0 and t.ids.len == 0 and t.engine == null;
     }
 
+    /// Whether it's for every game using its engine.
+    pub fn forEngine(t: Tag) bool {
+        return t.engine != null and t.exes.len == 0 and t.ids.len == 0;
+    }
+
     /// How it matches the game at `here`, or null if it doesn't. A store id is what counts. An exe tells apart a
     /// game's tags that share an id, and matches by itself only a copy no id matches.
     pub fn match(t: Tag, here: Here) ?Match {
@@ -42,7 +47,8 @@ pub const Tag = struct {
         } else false;
         for (t.ids) |x| for (here.ids) |id| if (std.ascii.eqlIgnoreCase(x, id)) return if (exe) .id_and_exe else .id;
         if (exe) return .exe;
-        return if (t.engine != null and t.engine == here.engine) .engine else null;
+        if (!t.forEngine()) return null;
+        return if (std.ascii.eqlIgnoreCase(t.engine.?, here.engine orelse return null)) .engine else null;
     }
 
     pub fn is(t: Tag, here: Here) bool {
@@ -58,8 +64,14 @@ pub const Here = struct {
     /// Like `game.exe`.
     exe: []const u8 = "",
     ids: []const []const u8 = &.{},
-    engine: ?W.GameEngine = null,
+    engine: ?[]const u8 = null,
 };
+
+/// The engine a tag naming the game at `here` says it uses.
+pub fn statedEngine(tags: []const Tag, here: Here) ?[]const u8 {
+    for (tags) |t| if (t.engine != null and !t.forEngine() and t.match(here) != null) return t.engine;
+    return null;
+}
 
 /// The games `source` declares, in `a`, an arena. None if it doesn't parse.
 pub fn in(a: Allocator, source: []const u8) error{OutOfMemory}![]const Set {
@@ -80,7 +92,7 @@ fn collect(a: Allocator, items: []const Ast.Item, out: *std.ArrayList(Set)) erro
         .namespace => |n| try collect(a, n.items orelse continue, out),
         .targets => |t| {
             const tags = try a.alloc(Tag, t.tags.len);
-            for (t.tags, tags) |from, *to| to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .exes = try textsOf(a, from.attributes, "Exes"), .ids = try textsOf(a, from.attributes, "GameId"), .engine = engineOf(from.attributes), .features = try textsOf(a, from.attributes, "Features"), .without = try textsOf(a, from.attributes, "Without") };
+            for (t.tags, tags) |from, *to| to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .exes = try textsOf(a, from.attributes, "Exes"), .ids = try textsOf(a, from.attributes, "GameId"), .engine = try engineOf(a, from.attributes), .features = try textsOf(a, from.attributes, "Features"), .without = try textsOf(a, from.attributes, "Without") };
             try out.append(a, .{ .name = try a.dupe(u8, t.name), .tags = tags });
         },
         else => {},
@@ -94,12 +106,25 @@ fn platformsOf(tag: Ast.Targets.Tag) lang.Unit.Platforms {
     return out;
 }
 
-fn engineOf(attributes: []const Ast.Attribute) ?W.GameEngine {
+/// `Engine(unity)` as `unity`, and `Engine({ custom: "FDK" })` as `FDK`.
+fn engineOf(a: Allocator, attributes: []const Ast.Attribute) error{OutOfMemory}!?[]const u8 {
     for (attributes) |x| {
         const args = x.args orelse continue;
-        if (!std.mem.eql(u8, x.name[x.name.len - 1], "Engine") or args.len != 1 or args[0].value.kind != .path) continue;
-        const path = args[0].value.kind.path;
-        return std.meta.stringToEnum(W.GameEngine, path[path.len - 1]);
+        if (!std.mem.eql(u8, x.name[x.name.len - 1], "Engine") or args.len != 1) continue;
+        switch (args[0].value.kind) {
+            .path => |path| {
+                const e = std.meta.stringToEnum(W.GameEngineKind, path[path.len - 1]) orelse return null;
+                return if (e == .custom) null else @tagName(e);
+            },
+            .literal => |list| {
+                if (list.len != 1 or list[0].value.kind != .string) return null;
+                const key = list[0].key orelse return null;
+                if (!std.mem.eql(u8, key[0].name, "custom")) return null;
+                const name = try lang.lex.unescaped(a, list[0].value.kind.string);
+                return if (name.len > 0) name else null;
+            },
+            else => return null,
+        }
     }
     return null;
 }
@@ -172,9 +197,11 @@ test "a tag's game, by its id, else its exe, else its engine" {
         \\    [Wraith.GameId({ "steam.1", "gog.2" })] Id,
         \\    [Engine(unity), Without("example.b")] Made,
         \\    [Engine(nothing)] Unknown,
+        \\    [Engine({ custom: "FDK" })] Fdk,
+        \\    [GameId("steam.3"), Engine({ custom: "FDK" })] Kai,
         \\}
     ))[0].tags;
-    const here: Here = .{ .exe = "b.exe", .ids = &.{ "steam.1", "x" }, .engine = .unity };
+    const here: Here = .{ .exe = "b.exe", .ids = &.{ "steam.1", "x" }, .engine = "unity" };
     try testing.expectEqual(.id, tags[0].match(here));
     try testing.expectEqual(.id_and_exe, tags[0].match(.{ .exe = "A.exe", .ids = &.{"steam.1"} }));
     try testing.expectEqual(.exe, tags[0].match(.{ .exe = "a.exe", .ids = &.{"steam.2"} }));
@@ -182,7 +209,12 @@ test "a tag's game, by its id, else its exe, else its engine" {
     try testing.expectEqual(.id, tags[1].match(here));
     try testing.expect(!tags[1].is(.{ .ids = &.{"steam.2"} }));
     try testing.expectEqual(.engine, tags[2].match(here));
-    try testing.expect(!tags[2].is(.{ .engine = .unreal }) and !tags[2].is(.{}));
+    try testing.expect(!tags[2].is(.{ .engine = "unreal" }) and !tags[2].is(.{}));
     try testing.expectEqualStrings("example.b", tags[2].without[0]);
     try testing.expect(tags[3].namesNothing() and !tags[3].is(.{}));
+    // A tag with no game matches every game on its engine
+    try testing.expectEqualStrings("FDK", statedEngine(tags, .{ .ids = &.{"steam.3"} }).?);
+    try testing.expectEqual(null, statedEngine(tags, .{ .ids = &.{"steam.1"} }));
+    try testing.expectEqual(.engine, tags[4].match(.{ .engine = "fdk" }));
+    try testing.expectEqual(null, tags[5].match(.{ .ids = &.{"steam.4"}, .engine = "FDK" }));
 }

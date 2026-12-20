@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 
 /// Short links on the site, so they can move without a release.
 pub const site = "https://wraith.io";
@@ -13,7 +13,7 @@ pub const Link = struct {
     url: []const u8,
 
     /// A card's, with the mouse on it or not.
-    pub fn draw(l: *const Link, d: Ui.Draw, size: Vec2) void {
+    pub fn draw(l: *const Link, d: Ui.Draw, size: Vec2f) void {
         const color = mix(d.colors().text, d.colors().accent, d.ease(1, if (d.hovered()) 1 else 0, 0.15));
         d.icon(.from(l.icon), .{ .x = size.x / 2, .y = 14 }, 24, color);
         _ = d.text(.{ .x = -8, .y = 34 }, .from(l.label), .{ .size = 14, .color = color, .room = size.x + 16, .@"align" = .center });
@@ -31,7 +31,7 @@ pub const logo_height = 262;
 pub const logo_spill = 24;
 
 /// The ghost bobbing at `seconds`, Wraith's name, and `version`.
-pub fn logo(d: Ui.Draw, size: Vec2, version: []const u8, seconds: f64) void {
+pub fn logo(d: Ui.Draw, size: Vec2f, version: []const u8, seconds: f64) void {
     const bob: f32 = @floatCast(4 * @sin(seconds * std.math.pi * 0.6));
     d.icon(.from("wraith"), .{ .x = size.x / 2, .y = 92 + bob }, 145, d.colors().text);
     middle(d, size, 190, "WRAITH", .{ .font = .title, .size = 36, .spacing = 4, .color = d.colors().accent, .glow = 18, .glowColor = d.colors().second });
@@ -41,14 +41,14 @@ pub fn logo(d: Ui.Draw, size: Vec2, version: []const u8, seconds: f64) void {
 
 pub const what_height = 50;
 
-pub fn what(d: Ui.Draw, size: Vec2) void {
+pub fn what(d: Ui.Draw, size: Vec2f) void {
     middle(d, size, 0, "The overlay, and your plugins and tweaks.", .{ .size = 17, .color = d.colors().text, .fit = .wrap });
 }
 
 pub const whose_height = 44;
 
 /// Its licence, and who made it, with a heart.
-pub fn whose(d: Ui.Draw, size: Vec2) void {
+pub fn whose(d: Ui.Draw, size: Vec2f) void {
     const style: Ui.TextStyle = .{ .color = d.colors().dim };
     middle(d, size, 2, "Open source under the AGPL.", style);
     const heart = 14;
@@ -64,7 +64,7 @@ pub fn whose(d: Ui.Draw, size: Vec2) void {
     _ = d.text(.{ .x = x, .y = y }, .from("by Tailflare"), style);
 }
 
-fn middle(d: Ui.Draw, size: Vec2, y: f32, text: []const u8, style: Ui.TextStyle) void {
+fn middle(d: Ui.Draw, size: Vec2f, y: f32, text: []const u8, style: Ui.TextStyle) void {
     var s = style;
     s.room = size.x;
     s.@"align" = .center;

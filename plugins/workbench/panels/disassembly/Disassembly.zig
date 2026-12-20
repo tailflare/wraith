@@ -21,7 +21,7 @@ const bytes_ = @import("../../places/bytes.zig");
 const units = @import("../../units.zig");
 const Code = @import("../../places/Code.zig");
 const Described = @import("../../Described.zig").Described;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 
 const Disassembly = @This();
 
@@ -225,7 +225,7 @@ fn accesses(p: *const Disassembly) ?usize {
     return if (p.bar.source == .live and s.at == p.picked.first() and (insn.reads or insn.writes)) s.at else null;
 }
 
-fn draw(p: *Disassembly, d: Ui.Draw, all: Vec2) void {
+fn draw(p: *Disassembly, d: Ui.Draw, all: Vec2f) void {
     if (p.top == null) return;
     _ = p.said.reset(.retain_capacity);
     const code: Code = .of(d);

@@ -415,6 +415,7 @@ pub const Harness = struct {
         h.tasks = .{ .a = a, .fibers = &h.fibers, .runtime = h.runtime, .on_fibers = true, .time = try usage.timing.find("example.game", .task, "") };
         h.log = .init(a);
         try h.names.init(a);
+        h.names.wakeOn(&h.fibers);
         h.player.init(a, &h.fibers, &h.log, &h.names);
         h.game = .{ .a = a, .owner = .{ .id = "example.game" }, .log = &h.log, .runtime = h.runtime, .tasks = &h.tasks, .names = &h.names, .player = &h.player };
         h.game.enter();

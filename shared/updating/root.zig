@@ -6,7 +6,7 @@ const gpu = @import("lib_gpu");
 
 const paint = kit.paint;
 const Rect = paint.Rect;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const fade = paint.fade;
 
 /// What the whole screen says.
@@ -71,7 +71,7 @@ pub fn backdrop(ui: *kit.Widgets, r: Rect) void {
 }
 
 /// The ghost, floating at `at`, `side` across.
-pub fn mascot(ui: *kit.Widgets, logo: *gpu.Image, at: Vec2, side: f32) void {
+pub fn mascot(ui: *kit.Widgets, logo: *gpu.Image, at: Vec2f, side: f32) void {
     const t = &ui.theme.colors;
     const p = ui.p;
     const bob: f32 = @floatCast(@sin(@mod(ui.time / 3, 1) * std.math.tau));

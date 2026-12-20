@@ -79,6 +79,8 @@ const exits = struct {
         const me = os.thread.currentId();
         if (reporting.load(.acquire) == me or reporter.isOn(me) or reported.swap(true, .acq_rel) or !take()) return;
         defer state.store(.idle, .release);
+        // What the game caught before, as it's in the report's log
+        seen.flush();
         reporting.store(me, .release);
         defer reporting.store(0, .release);
         var context: Debug.CONTEXT align(16) = std.mem.zeroes(Debug.CONTEXT);

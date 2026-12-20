@@ -147,8 +147,19 @@ pub fn withFolder(arena: std.mem.Allocator, io: std.Io, game: W.Install) Error!W
     try detect.anticheat.ofInstall(arena, io, game.dir.slice(), &anticheat);
     out.anticheat = .from(anticheat.items.items);
     out.engine = .from(try detect.engine.ofInstall(arena, io, game.dir.slice()));
-    out.arch = .from(try archOf(arena, io, game));
+    try unrealExe(arena, io, &out);
+    out.arch = .from(try archOf(arena, io, out));
     return out;
+}
+
+/// An Unreal game's exe is likely its Shipping one, run by the launcher exe.
+fn unrealExe(arena: std.mem.Allocator, io: std.Io, game: *W.Install) error{OutOfMemory}!void {
+    const engine = game.engine.get() orelse return;
+    if (!std.mem.eql(u8, engine.id.slice(), "unreal")) return;
+    const now = game.launch.gameExe.optional();
+    if (now) |exe| if (std.ascii.endsWithIgnoreCase(exe, "-shipping.exe")) return;
+    const starter = now orelse exeOf(game.launch.start);
+    if (try detect.engine.unrealExe(arena, io, game.dir.slice(), starter)) |exe| game.launch.gameExe = .from(exe);
 }
 
 fn archOf(arena: std.mem.Allocator, io: std.Io, game: W.Install) Error!?W.Arch {
@@ -256,8 +267,8 @@ pub fn idOf(arena: std.mem.Allocator, store: Store, key: []const u8) Error![]con
 /// A known game's id is its own, whatever the store.
 fn install(arena: std.mem.Allocator, io: std.Io, f: Found, places: Places) Error!W.Install {
     const k = f.known;
-    var anticheat: []W.Detected = &.{};
-    if (f.anticheat) |a| anticheat = try arena.dupe(W.Detected, &.{.{ .id = .from(@tagName(a)), .label = .from(a.label()), .file = .from("Wraith's list of Steam games") }});
+    var anticheat: []W.AntiCheat = &.{};
+    if (f.anticheat) |a| anticheat = try arena.dupe(W.AntiCheat, &.{.{ .id = .from(@tagName(a)), .label = .from(a.label()), .file = .from("Wraith's list of Steam games") }});
     return .{
         .id = .from(if (k) |g| g.id else try idOf(arena, f.store, f.key)),
         .store = .from(@tagName(f.store)),

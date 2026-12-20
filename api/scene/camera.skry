@@ -4,19 +4,25 @@ namespace Wraith;
 [Component(live, filters: true), Icon("camera")]
 struct Camera {
     /// From world to camera space. Both are exactly the game's.
-    view: Math.Mat4,
+    view: Math.Mat4d,
 
     /// From camera to clip space. Depth direction is the game's.
-    projection: Math.Mat4,
+    projection: Math.Mat4d,
 
     /// From top to bottom, in radians.
-    [Label("Field of view"), Unit(" rad")] fov: f32,
+    [Label("Field of view"), Unit(" rad")] fov: f64,
 
-    near: f32,
-    far: f32,
+    near: f64,
+    far: f64,
 
     /// Camera clip space to screen (window, viewport, texture etc)
-    screen: Math.Mat4 = {},
+    screen: Math.Mat4d = {},
+}
+
+/// Where a camera's drawn from and how, as `Scene.drawnAs` gives it.
+struct DrawnCamera {
+    place: Transform,
+    lens: Camera,
 }
 
 /// The camera the game has active, whatever `ActiveCameraOverride` says.

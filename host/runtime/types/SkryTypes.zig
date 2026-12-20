@@ -258,7 +258,7 @@ const Whole = struct {
             .decl => |d| if (w.unit.decl(d).kind == .alias or w.unit.decl(d).kind == .trait or w.unit.decl(d).kind == .error_set or sizeOf(w.unit.decl(d), w.variant) != null) w.unit.mem(t, w.variant).size else 0,
             .optional => |c| if (w.sized(c) == 0) 0 else w.unit.mem(t, w.variant).size,
             .array => |x| x.len * w.sized(x.child),
-            .error_union => 0,
+            .error_union => |eu| if (w.unit.typeOf(eu.payload) != .void and w.sized(eu.payload) == 0) 0 else w.unit.mem(t, w.variant).size,
             else => w.unit.mem(t, w.variant).size,
         };
     }
@@ -333,8 +333,14 @@ pub fn located(a: Allocator, unit: *const Unit, variant: usize, s: Unit.Signatur
     var r = Whole.row(.function, "", null);
     try w.sign(a, s, &r);
     to.params = r.params;
+    try locatedStatic(a, unit, variant, s.ret, to);
+}
+
+/// A static of type `t` as a `Wraith.Located`: no params, `t` as the result.
+pub fn locatedStatic(a: Allocator, unit: *const Unit, variant: usize, t: Unit.TypeId, to: *W.Located) OutOfMemory!void {
+    const w: Whole = .{ .unit = unit, .variant = variant, .list = &.{} };
     var gives = Whole.row(.field, "", null);
-    try w.hold(a, s.ret, &gives);
+    try w.hold(a, t, &gives);
     to.result = .{ .name = .empty, .type = gives.type, .holds = .other, .opens = .empty, .pointer = false, .size = gives.size, .items = gives.items };
     Whole.describe(&to.result, gives);
 }

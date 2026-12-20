@@ -4,7 +4,6 @@ const std = @import("std");
 const builtin = @import("shared_builtin");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
-const exports = @import("exports.zig");
 const Mono = @import("Mono.zig");
 const Il2Cpp = @import("Il2Cpp.zig");
 const CoreClr = @import("CoreClr.zig");
@@ -14,11 +13,12 @@ const Runtime = @import("Runtime.zig").Runtime;
 const Source = @import("Source.zig").Source;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
+const skry = wraith.skry;
 
 pub const std_options: std.Options = .{ .log_level = .info, .logFn = builtin.logFn };
 pub const panic = builtin.panic;
 
-/// How often it looks for a runtime, then for it to start.
+/// How often it looks for a runtime to start.
 const look_ms = 250;
 
 /// How long after it starts before it's used, so the game's own setup isn't raced.
@@ -64,9 +64,17 @@ const Plugin = struct {
     }
 
     fn watch(p: *Plugin) void {
-        while (p.sleep(look_ms)) {
-            inline for (.{ Mono, Il2Cpp, CoreClr }) |B| if (exports.loaded(p.api.memory(), &B.modules)) |m| {
+        const all = Mono.modules ++ Il2Cpp.modules ++ CoreClr.modules;
+        var names: [all.len]skry.String = undefined;
+        for (&names, all) |*n, m| n.* = .from(m);
+        var looking: []const skry.String = &names;
+        while (true) {
+            const found = p.api.memory().awaitModule(.from(looking)).get() orelse return;
+            const name = found.name.slice();
+            inline for (.{ Mono, Il2Cpp, CoreClr }) |B| for (B.modules) |m| if (std.ascii.eqlIgnoreCase(m, name)) {
                 if (B != CoreClr or !p.dotnet.isOurs()) return p.serve(B, m);
+                // Wraith's .NET, which the game won't load another of
+                looking = names[0 .. names.len - CoreClr.modules.len];
             };
         }
     }

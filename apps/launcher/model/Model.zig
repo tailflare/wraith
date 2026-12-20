@@ -62,7 +62,7 @@ attachable: Cached(C.Attachable, "Wraith.Commands.Attachable") = .{},
 asking_attachable: bool = false,
 
 /// Anti-cheat running anywhere on the PC, as last heard.
-anticheat: Cached(W.Detected, "Wraith.Detected") = .{},
+anticheat: Cached(W.AntiCheat, "Wraith.AntiCheat") = .{},
 asking_anticheat: bool = false,
 running_again: bool = false,
 

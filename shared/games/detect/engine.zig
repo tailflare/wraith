@@ -7,7 +7,7 @@ const rules = @import("rules.zig");
 const Folder = @import("Folder.zig");
 
 /// From the exe's folder. For Unreal, the exe can sit in its project's `Binaries` too.
-pub fn ofGame(arena: std.mem.Allocator, io: std.Io, exe: []const u8) error{OutOfMemory}!?W.Detected {
+pub fn ofGame(arena: std.mem.Allocator, io: std.Io, exe: []const u8) error{OutOfMemory}!?W.EngineInfo {
     if (Folder.isWindows(exe)) return null;
     const dir = std.fs.path.dirname(exe) orelse return null;
     if (try ofFolder(arena, io, try .list(arena, io, dir))) |f| return f;
@@ -15,7 +15,7 @@ pub fn ofGame(arena: std.mem.Allocator, io: std.Io, exe: []const u8) error{OutOf
 }
 
 /// Checks the install folder, then its subfolders, as some games' exes are a level down.
-pub fn ofInstall(arena: std.mem.Allocator, io: std.Io, dir: []const u8) error{OutOfMemory}!?W.Detected {
+pub fn ofInstall(arena: std.mem.Allocator, io: std.Io, dir: []const u8) error{OutOfMemory}!?W.EngineInfo {
     const top: Folder = try .list(arena, io, dir);
     if (try ofFolder(arena, io, top)) |f| return f;
     for (top.entries) |e| {
@@ -26,7 +26,7 @@ pub fn ofInstall(arena: std.mem.Allocator, io: std.Io, dir: []const u8) error{Ou
 }
 
 /// The first of `rules.engine_checks` that matches.
-pub fn ofFolder(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemory}!?W.Detected {
+pub fn ofFolder(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemory}!?W.EngineInfo {
     for (rules.engine_checks) |check| {
         const file: []const u8 = switch (check.how) {
             .file => |name| f.file(name),
@@ -42,12 +42,12 @@ pub fn ofFolder(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemo
     return null;
 }
 
-fn detected(engine: rules.Engine, variant: ?[]const u8, version: ?[]const u8, file: []const u8) W.Detected {
+fn detected(engine: rules.Engine, variant: ?[]const u8, version: ?[]const u8, file: []const u8) W.EngineInfo {
     return .{ .id = .from(@tagName(engine)), .label = .from(rules.labelOf(engine)), .variant = .from(variant), .version = .from(version), .file = .from(file) };
 }
 
 /// IL2CPP has `GameAssembly.dll`, Mono has `Managed`. No `UnityPlayer.dll` before 2017.2.
-fn unity(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemory}!?W.Detected {
+fn unity(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemory}!?W.EngineInfo {
     var data: ?[]const u8 = null;
     var managed = false;
     var il2cpp_data = false;
@@ -82,7 +82,7 @@ fn godotPack(f: Folder) ?[]const u8 {
     return null;
 }
 
-fn rgss(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemory}!?W.Detected {
+fn rgss(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemory}!?W.EngineInfo {
     const file = if (f.affix("RGSS", ".dll")) |dll| dll else if (f.dir("System")) |system| blk: {
         const dll = (try f.sub(arena, io, system)).affix("RGSS", ".dll") orelse return null;
         break :blk try std.fs.path.join(arena, &.{ system, dll });
@@ -93,7 +93,7 @@ fn rgss(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemory}!?W.D
 }
 
 /// `<Project>\Binaries\Win64\<Name>-Win64-Shipping.exe`, with the content beside `Binaries`.
-fn ofUnrealBinaries(arena: std.mem.Allocator, io: std.Io, dir: []const u8, exe_name: []const u8) error{OutOfMemory}!?W.Detected {
+fn ofUnrealBinaries(arena: std.mem.Allocator, io: std.Io, dir: []const u8, exe_name: []const u8) error{OutOfMemory}!?W.EngineInfo {
     const binaries = std.fs.path.dirname(dir) orelse return null;
     if (!std.ascii.eqlIgnoreCase(std.fs.path.basename(binaries), "Binaries")) return null;
     if (!std.ascii.startsWithIgnoreCase(std.fs.path.basename(dir), "Win")) return null;
@@ -103,10 +103,27 @@ fn ofUnrealBinaries(arena: std.mem.Allocator, io: std.Io, dir: []const u8, exe_n
     return null;
 }
 
+/// An Unreal game's `-Shipping.exe`, preferring the project named as `starter`.
+pub fn unrealExe(arena: std.mem.Allocator, io: std.Io, dir: []const u8, starter: ?[]const u8) error{OutOfMemory}!?[]const u8 {
+    const stem = if (starter) |s| std.fs.path.stem(s) else "";
+    var first: ?[]const u8 = null;
+    for (try exes.list(arena, io, dir, null)) |e| {
+        const path = e.path.slice();
+        if (!std.ascii.endsWithIgnoreCase(path, "-shipping.exe")) continue;
+        const binaries = std.fs.path.dirname(std.fs.path.dirname(path) orelse continue) orelse continue;
+        if (!std.ascii.eqlIgnoreCase(std.fs.path.basename(binaries), "Binaries")) continue;
+        const project = std.fs.path.basename(std.fs.path.dirname(binaries) orelse continue);
+        if (stem.len > 0 and std.ascii.eqlIgnoreCase(project, stem)) return path;
+        if (first == null) first = path;
+    }
+    return first;
+}
+
+const exes = @import("exes.zig");
 const testing = std.testing;
 const Tree = @import("tests.zig").Tree;
 
-fn ofTree(tree: *Tree, exe: []const u8) !?W.Detected {
+fn ofTree(tree: *Tree, exe: []const u8) !?W.EngineInfo {
     return ofGame(tree.arena(), testing.io, tree.path(exe));
 }
 
@@ -123,7 +140,7 @@ test "Unity, IL2CPP or Mono" {
     const b = (try ofTree(&mono, "Old.exe")).?;
     try testing.expectEqualStrings("unity", b.id.slice());
     try testing.expectEqualStrings("Mono", b.variant.optional().?);
-    try testing.expectEqualStrings("Old_Data", b.file.slice());
+    try testing.expectEqualStrings("Old_Data", b.file.optional().?);
 }
 
 test "Unreal, from Binaries or the install" {
@@ -132,6 +149,18 @@ test "Unreal, from Binaries or the install" {
     try testing.expectEqualStrings("unreal", (try ofTree(&tree, "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe")).?.id.slice());
     try testing.expectEqualStrings("unreal", (try ofTree(&tree, "Kai.exe")).?.id.slice());
     try testing.expectEqualStrings("unreal", (try ofInstall(tree.arena(), testing.io, tree.root)).?.id.slice());
+}
+
+test "an Unreal game's Shipping exe, not the one that starts it" {
+    var tree: Tree = try .init(&.{ "Kai.exe", "Engine\\Binaries\\ThirdParty\\", "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe", "Tool\\Binaries\\Win64\\Tool-Win64-Shipping.exe", "Kai\\Content\\Paks\\Kai.pak" });
+    defer tree.deinit();
+    const shipping = (try unrealExe(tree.arena(), testing.io, tree.root, tree.path("Kai.exe"))).?;
+    try testing.expect(std.ascii.endsWithIgnoreCase(shipping, "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe"));
+    try testing.expect(try unrealExe(tree.arena(), testing.io, tree.root, null) != null);
+
+    var none: Tree = try .init(&.{ "Kai.exe", "Engine\\Binaries\\ThirdParty\\" });
+    defer none.deinit();
+    try testing.expectEqual(null, try unrealExe(none.arena(), testing.io, none.root, null));
 }
 
 test "the engine beats what it runs in" {

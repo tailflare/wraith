@@ -9,7 +9,7 @@ const Facts = @import("../../places/Facts.zig");
 const Shared = @import("../../Shared.zig");
 const Text = lib_view.Text;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const Gpu = @import("wraith_gpu").Wraith.Gpu;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -60,8 +60,8 @@ saved: Text = .{},
 zoom: f32 = 0,
 
 /// The offset of its center from the view's center.
-pan: Vec2 = .zero,
-was: Vec2 = .zero,
+pan: Vec2f = .zero,
+was: Vec2f = .zero,
 filter: Filter = .auto,
 
 const Filter = enum(u32) { auto, nearest, smooth };
@@ -324,13 +324,13 @@ fn side(of: u32, level: usize) u32 {
 }
 
 /// Allocates in `a`, until it's drawn.
-pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2) void {
+pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
     const colors = given.colors();
-    const room: Vec2 = .{ .x = all.x, .y = all.y - status_h };
+    const room: Vec2f = .{ .x = all.x, .y = all.y - status_h };
     const style: Ui.TextStyle = .{ .font = .code, .size = 12, .color = colors.dim, .room = all.x - 16, .fit = .cut };
-    const says: Vec2 = .{ .x = 8, .y = room.y + 4 };
+    const says: Vec2f = .{ .x = 8, .y = room.y + 4 };
     const busy = t.working;
     if (t.picture.table == null or t.level.table == null or room.x < 8 or room.y < 8) {
         _ = given.text(says, .from(if (busy) "Opening..." else ""), style);
@@ -338,7 +338,7 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2) void {
     }
     const d = given.within(.zero, room);
     const info = t.level.info();
-    const size: Vec2 = .{ .x = @floatFromInt(info.size.width), .y = @floatFromInt(info.size.height) };
+    const size: Vec2f = .{ .x = @floatFromInt(info.size.width), .y = @floatFromInt(info.size.height) };
     var scale = if (t.zoom > 0) t.zoom else @max(@min(room.x / size.x, room.y / size.y), min_zoom);
 
     const area = d.area(1, .zero, room);
@@ -378,7 +378,7 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2) void {
 }
 
 /// The new center when zooming by `by`, keeping what's at `at` in place.
-fn zoomed(pan: Vec2, at: Vec2, by: f32) Vec2 {
+fn zoomed(pan: Vec2f, at: Vec2f, by: f32) Vec2f {
     return at.sub(at.sub(pan).scale(by));
 }
 
@@ -392,7 +392,7 @@ fn pixelAt(image: W.Image, info: W.ImageInfo, i: usize) [4]f32 {
 }
 
 /// The visible part of a checkerboard under it, with bigger squares if there'd be too many.
-fn checks(a: std.mem.Allocator, d: Ui.Draw, from: Vec2, size: Vec2, room: Vec2, scale: f32) void {
+fn checks(a: std.mem.Allocator, d: Ui.Draw, from: Vec2f, size: Vec2f, room: Vec2f, scale: f32) void {
     const left = @max(from.x, 0);
     const top = @max(from.y, 0);
     const right = @min(from.x + size.x, room.x);
@@ -415,7 +415,7 @@ fn checks(a: std.mem.Allocator, d: Ui.Draw, from: Vec2, size: Vec2, room: Vec2, 
             const x1 = @min(x + s, right);
             const y1 = @min(y + s, bottom);
             const first: u32 = @intCast(corners.items.len);
-            for ([_]Vec2{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } }) |at| corners.append(a, .{ .at = at, .color = 0x737373FF }) catch return;
+            for ([_]Vec2f{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } }) |at| corners.append(a, .{ .at = at, .color = 0x737373FF }) catch return;
             for ([_]u32{ 0, 1, 2, 0, 2, 3 }) |i| indices.append(a, first + i) catch return;
         }
     }
@@ -493,10 +493,10 @@ fn setFlipped(t: *Texture, on: bool) void {
     t.start();
 }
 
-fn setExposure(t: *Texture, to: f32) void {
+fn setExposure(t: *Texture, to: f64) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    t.wanted.look.exposure = to;
+    t.wanted.look.exposure = @floatCast(to);
     t.start();
 }
 
@@ -534,8 +534,8 @@ fn hideTold(t: *Texture) void {
 const testing = std.testing;
 
 test "what's under the mouse stays there as it's zoomed" {
-    const at: Vec2 = .{ .x = 30, .y = -10 };
-    const pan: Vec2 = .{ .x = 5, .y = 5 };
+    const at: Vec2f = .{ .x = 30, .y = -10 };
+    const pan: Vec2f = .{ .x = 5, .y = 5 };
     const to = zoomed(pan, at, 2);
     // From its middle, in its own pixels
     try testing.expectEqual(at.sub(pan).scale(2), at.sub(to));

@@ -46,7 +46,7 @@ shown: ?Shown = null,
 
 /// Measured on the first draw, then drawn in a window of that size, then shown.
 stage: enum { measuring, sized, open } = .measuring,
-size: math.Vec2 = .{ .x = 1, .y = 1 },
+size: math.Vec2f = .{ .x = 1, .y = 1 },
 chosen: bool = false,
 
 pub fn open(a: std.mem.Allocator, options: Options) !*PopupMenu {
@@ -153,7 +153,7 @@ fn onMessage(ctx: *anyopaque, _: *native.Window, msg: *const native.Message) ?is
     return if (m.shown) |*s| s.message(msg) else null;
 }
 
-fn pixels(size: math.Vec2, scale: f32) math.Size {
+fn pixels(size: math.Vec2f, scale: f32) math.Size {
     return .{ .width = @intFromFloat(@ceil(size.x * scale)), .height = @intFromFloat(@ceil(size.y * scale)) };
 }
 

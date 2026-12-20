@@ -6,6 +6,7 @@ const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const catalog = @import("shared_catalog");
 const plugins = @import("shared_plugins");
+const rules = @import("shared_games").detect.rules;
 const installing = @import("shared_install");
 const C = @import("shared_commands").Commands;
 const Daemon = @import("Daemon.zig");
@@ -25,6 +26,38 @@ fn get(d: *Daemon, a: std.mem.Allocator, why: *Why) Why.Error!catalog.Catalog {
     const c = try catalog.get(a, d.io(), d.options.catalog, d.options.roots.catalog(a) catch |err| return why.fail("can't find where the catalog's saved: {t}", .{err}), why);
     if (c.offline) |reason| log.info("using the catalog saved last, as {s}", .{reason});
     return c;
+}
+
+/// Each install's engine, as a plugin's tag says, over the one detected.
+pub fn stateEngines(d: *Daemon, a: std.mem.Allocator, list: []W.Install) error{OutOfMemory}!void {
+    const tags = try engineTags(d, a);
+    if (tags.len == 0) return;
+    for (list) |*install| {
+        var ids: std.ArrayList([]const u8) = .empty;
+        for ([_]?[]const u8{ install.id.slice(), install.game.optional() }) |id| try ids.append(a, id orelse continue);
+        const exe = if (install.launch.gameExe.optional()) |x| std.fs.path.basename(x) else "";
+        const said = plugins.games.statedEngine(tags, .{ .exe = exe, .ids = ids.items }) orelse continue;
+        // What detection found of the same engine says more
+        if (install.engine.get()) |found| if (std.ascii.eqlIgnoreCase(found.id.slice(), said)) continue;
+        install.engine = .from(W.EngineInfo{ .id = .from(said), .label = .from(rules.labelOfId(said)), .variant = .from(null), .version = .from(null), .file = .from(null) });
+    }
+}
+
+/// Every plugin's tags that name an engine, Wraith's built-ins too.
+fn engineTags(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]const plugins.games.Tag {
+    var out: std.ArrayList(plugins.games.Tag) = .empty;
+    if (try savedIndex(d, a)) |index| for (index.plugins.slice()) |*p| {
+        const r = plugins.Index.pick(p, null) orelse continue;
+        for (r.manifest.games.slice()) |*g| if (g.engine.optional() != null) try out.append(a, try catalog.essentials.tagOf(a, g));
+    };
+    var found: std.ArrayList(plugins.Found) = .empty;
+    if (placeOf(d, a)) |place| try plugins.scan(a, d.io(), place.plugins, false, &found) else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+    try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
+    for (found.items) |f| switch (f.read) {
+        .ok => |def| for (def.games) |set| for (set.tags) |t| if (t.engine != null) try out.append(a, t),
+        .bad => {},
+    };
+    return out.items;
 }
 
 /// The saved catalog's plugins, to tell what it disabled, or null if none is saved. Never asks the site.
@@ -68,7 +101,7 @@ fn hereOf(a: std.mem.Allocator, c: *const catalog.Catalog, install: W.Install, e
     return .{
         .exe = if (exe) |x| std.fs.path.basename(x) else "",
         .ids = ids.items,
-        .engine = if (install.engine.get()) |e| std.meta.stringToEnum(W.GameEngine, e.id.slice()) else null,
+        .engine = if (install.engine.get()) |e| e.id.slice() else null,
     };
 }
 

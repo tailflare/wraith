@@ -226,6 +226,28 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     try testing.expectEqualStrings("Wraith.DrawUi", order[0].until.slice());
 }
 
+test "a provided phase runs nowhere till its provider first begins it" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const t = h.phases();
+    var x: Trace = .{};
+    listen(t, &x, &.{ W.Update, W.Bones }, "uvwbcd");
+    const update = t.provide(W.Update);
+    const bones = h.plugins[1].phases().provide(W.Bones);
+    for (0..3) |_| {
+        update.begin();
+        update.end();
+    }
+    try testing.expectEqualStrings("uvwuvwuvw", x.got());
+    bones.begin();
+    bones.end();
+    update.begin();
+    update.end();
+    update.begin();
+    try testing.expectEqualStrings("bcduvwbcduv", x.got());
+}
+
 /// What a plugin's own library says of when its work is.
 const physics =
     \\namespace Example;
@@ -486,6 +508,33 @@ test "work runs within a phase and is waited for, and is let go as its plugin un
         try testing.expectError(error.Cancelled, x.result);
         try testing.expectEqual(0, x.thread);
     }
+}
+
+test "a call into a plugin, which can't move, posts work within a phase and waits for it" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const tasks: W.Tasks = .from(&h.plugins[0].tasks);
+    defer Tasks.letGo();
+    h.present();
+    var x: Within = .{ .tasks = tasks };
+    const Call = struct {
+        h: *Harness,
+        w: *Within,
+
+        fn run(c: *@This()) void {
+            c.h.plugins[0].tasks.runInGame(c.w, Within.run);
+        }
+    };
+    var call: Call = .{ .h = &h, .w = &x };
+    const thread = try os.thread.spawn("test", &call, Call.run);
+    defer thread.join();
+    while (!x.done.load(.acquire)) {
+        h.present();
+        os.thread.sleepMs(1);
+    }
+    try x.result;
+    try testing.expectEqual(os.thread.currentId(), x.thread);
 }
 
 /// A callback that waits until its plugin unloads.

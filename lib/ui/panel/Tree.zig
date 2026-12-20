@@ -10,7 +10,7 @@ const Builder = @import("Builder.zig");
 const Editor = @import("Editor.zig");
 const Menu = @import("../widgets/Menu.zig");
 const Table = @import("../widgets/Table.zig");
-const Vec3 = @import("lib_math").Vec3;
+const Vec3d = @import("lib_math").Vec3d;
 const Rect = @import("../draw/paint.zig").Rect;
 
 const Tree = @This();
@@ -41,7 +41,7 @@ pub const Maker = struct {
     rows: std.hash_map.Auto(Id, Span) = .empty,
 
     /// The angles each rotation was last set as.
-    turned: std.hash_map.Auto(Id, []Vec3) = .empty,
+    turned: std.hash_map.Auto(Id, []Vec3d) = .empty,
 
     trees: Pool(Tree),
 
@@ -59,10 +59,10 @@ pub const Maker = struct {
     }
 
     /// Without the memory for it, they're worked out from the rotation.
-    pub fn turn(m: *Maker, id: Id, angles: []const Vec3) void {
+    pub fn turn(m: *Maker, id: Id, angles: []const Vec3d) void {
         const slot = m.turned.getOrPut(m.a, id) catch return;
         if (slot.found_existing and slot.value_ptr.len == angles.len) return @memcpy(slot.value_ptr.*, angles);
-        const made: []Vec3 = m.a.dupe(Vec3, angles) catch &.{};
+        const made: []Vec3d = m.a.dupe(Vec3d, angles) catch &.{};
         if (slot.found_existing) m.a.free(slot.value_ptr.*);
         slot.value_ptr.* = made;
     }
@@ -186,7 +186,7 @@ pub const What = union(enum) {
     /// `busy` from its click until it finishes.
     action: struct { label: [:0]const u8, run: Given("action", 2), busy: bool = false },
     toggle: struct { label: [:0]const u8, on: bool, changed: Given("toggle", 3) },
-    slider: struct { label: [:0]const u8, value: f32, range: Ui.Range, changed: Given("slider", 4) },
+    slider: struct { label: [:0]const u8, value: f64, range: Ui.Range, changed: Given("slider", 4) },
     number: struct { label: [:0]const u8, value: f64, range: Ui.Range, changed: Given("number", 4) },
     numbers: struct { label: [:0]const u8, values: []const f64, range: Ui.Range, changed: Given("numbers", 4) },
     search: struct { hint: [:0]const u8, text: [:0]const u8, changed: Given("search", 3) },

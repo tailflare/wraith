@@ -32,7 +32,7 @@ pub const PluginTime = opaque {
         return t.of().scene.time.secondsBy(entity, source);
     }
 
-    pub fn speed(t: *PluginTime, entity: W.EntityId) f32 {
+    pub fn speed(t: *PluginTime, entity: W.EntityId) f64 {
         return t.of().scene.time.speed(entity);
     }
 

@@ -445,10 +445,14 @@ fn runWithin(t: *Tasks, T: Skry.TypeId, when: W.When, work: Work) W.PhaseError.E
         work.drop();
         return error.NoFrames;
     }
-    // A task on fibers goes there and back, which blocks no thread
-    if (t.on_fibers) if (t.fibers.placeOf()) |back| {
+    // A task on fibers hops there and back. One that can't move posts and waits
+    if (t.on_fibers) if (t.fibers.placeOf()) |back| moved: {
+        p.enter(t.fibers, e, m) catch |err| {
+            if (err == error.CantMove) break :moved;
+            work.drop();
+            return err;
+        };
         defer work.drop();
-        try p.enter(t.fibers, e, m);
         work.call(.{});
         return Phases.hop(t.fibers, back) catch {};
     } else |_| {};

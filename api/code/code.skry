@@ -76,6 +76,34 @@ struct MemoryAccess {
     writes: bool,
 }
 
+/// What `findAccess` looks for: `[reg+offset]`, off any register but the stack's.
+struct AccessSearch {
+    offset: i32,
+
+    /// Bytes read or written, or 0 for any.
+    size: u16 = 0,
+
+    reads: bool = false,
+    writes: bool = true,
+
+    /// Where calls through `[reg+n]` go, as its slot at byte `n`. 0 skips them.
+    vtable: usize = 0,
+
+    /// Functions to look through, nearest first.
+    most: u32 = 64,
+}
+
+struct FoundAccess {
+    /// The instruction.
+    address: usize,
+
+    /// Where the code it's in was reached, by a call or a jump.
+    function: usize,
+
+    /// Calls from the start, 0 in the start itself.
+    depth: u32,
+}
+
 /// A way to find an address again in another build.
 struct Signature {
     /// Location text, like `Sig("48 8B 05 ?? ?? ?? ??", Rip)`.
@@ -168,4 +196,7 @@ trait Code {
 
     /// The shortest unique signature for `address`, or for code pointing to it. Takes seconds in a big module.
     async fn signature(address: usize) CodeError!?Signature;
+
+    /// The nearest instruction touching `search`, following calls from `start`, in the exe's copy.
+    async fn findAccess(start: usize, search: AccessSearch) CodeError!?FoundAccess;
 }

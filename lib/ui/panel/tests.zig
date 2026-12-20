@@ -8,7 +8,7 @@ const Editor = @import("Editor.zig");
 const Panel = @import("Panel.zig");
 const Tree = @import("Tree.zig");
 const Id = Tree.Id;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 
 const testing = std.testing;
 const c = @import("lib_imgui").c;
@@ -77,7 +77,7 @@ const Test = struct {
 
 const Thing = struct {
     on: bool = false,
-    value: f32 = 0,
+    value: f64 = 0,
     name: [32]u8 = undefined,
     len: usize = 0,
     builds: u32 = 0,
@@ -105,7 +105,7 @@ const Thing = struct {
         if (!t.refuse) t.on = on;
     }
 
-    fn setValue(t: *Thing, value: f32) void {
+    fn setValue(t: *Thing, value: f64) void {
         t.value = value;
     }
 
@@ -591,7 +591,7 @@ const Places = struct {
         t.inner += 1;
     }
 
-    fn draw(t: *Places, d: Ui.Draw, size: Vec2) void {
+    fn draw(t: *Places, d: Ui.Draw, size: Vec2f) void {
         std.debug.assert(size.x == Test.width and size.y == Test.width / 6);
         t.over = d.hovered();
         t.grabbed = d.grabIn(1, .{ .x = 0, .y = 0 }, .{ .x = 20, .y = 50 }).hovered;
@@ -1713,7 +1713,7 @@ const Over = struct {
         tools.with(.{ .width = 60 }).numbers(.from("X"), .from(&x.given), .{ .speed = 1 }, .init(x, set));
     }
 
-    fn draw(x: *Over, d: Ui.Draw, size: Vec2) void {
+    fn draw(x: *Over, d: Ui.Draw, size: Vec2f) void {
         if (d.grabIn(1, .{}, size).pressed) x.under += 1;
     }
 
@@ -1761,13 +1761,13 @@ test "what's over a canvas has the mouse there, and several numbers are dragged 
 }
 
 const Placed = struct {
-    given: [2]math.Vec3 = .{ .init(1, 2, 3), .init(5, 2, 4) },
+    given: [2]math.Vec3d = .{ .init(1, 2, 3), .init(5, 2, 4) },
 
     fn build(x: *Placed, ui: Ui.View) void {
         ui.with(.{ .width = 210 }).vectors(.from(&x.given), .{ .speed = 1 }, .init(x, set));
     }
 
-    fn set(x: *Placed, to: skry.ConstSlice(math.Vec3)) void {
+    fn set(x: *Placed, to: skry.ConstSlice(math.Vec3d)) void {
         @memcpy(&x.given, to.slice());
     }
 };
@@ -1787,7 +1787,7 @@ test "one axis of several places is dragged by as much on each, with the others 
     }
     t.s.button(.left, false);
     t.frames(2);
-    try testing.expectEqual([2]math.Vec3{ .init(4, 2, 3), .init(8, 2, 4) }, x.given);
+    try testing.expectEqual([2]math.Vec3d{ .init(4, 2, 3), .init(8, 2, 4) }, x.given);
 }
 
 const Notes = struct {

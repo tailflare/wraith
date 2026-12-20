@@ -1,7 +1,7 @@
 //! Popups and dialogs.
 
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
@@ -107,7 +107,7 @@ pub fn tip(w: *Widgets, text: []const u8) void {
     const style = w.body(15).in(w.theme.colors.soft);
     const block: paint.Block = .{ .room = 320, .fit = .wrap };
     const size = style.measure(block, text);
-    const all: Vec2 = .{ .x = size.x + 24, .y = size.y + 16 };
+    const all: Vec2f = .{ .x = size.x + 24, .y = size.y + 16 };
     const around = Widgets.around();
     const x = @max(@min(io.*.MousePos.x + 14, around.right() - all.x - 8), around.x + 8);
     const below = io.*.MousePos.y + 20;

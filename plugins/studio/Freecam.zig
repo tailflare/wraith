@@ -13,8 +13,8 @@ const Controls = @import("Controls.zig");
 const Flight = @import("Flight.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
-const Quat = math.Quat;
-const Vec3 = math.Vec3;
+const Quatd = math.Quatd;
+const Vec3d = math.Vec3d;
 
 const Freecam = @This();
 
@@ -84,27 +84,27 @@ controls: Controls = .{},
 held: std.enums.EnumArray(Held, u8) = .initFill(0),
 
 /// How far the mouse has moved since the last step, in pixels, and the wheel in notches.
-mouse: [2]f32 = .{ 0, 0 },
+mouse: [2]f64 = .{ 0, 0 },
 
-wheel: f32 = 0,
+wheel: f64 = 0,
 
 /// The wheel over Studio's picture without a button, in notches. Always moves closer.
-scrolled: f32 = 0,
+scrolled: f64 = 0,
 
 levels: bool = false,
 goes_back: bool = false,
 
 /// What the panel asks for, in radians.
-fov_wanted: ?f32 = null,
+fov_wanted: ?f64 = null,
 
 /// The position the panel asked for, as in `place`.
-place_wanted: ?Vec3 = null,
+place_wanted: ?Vec3d = null,
 
 /// And the rotation, as in `Flight.Pose.angles`.
-angles_wanted: ?Vec3 = null,
+angles_wanted: ?Vec3d = null,
 
 /// As the last step left it, for the panel.
-fov: ?f32 = null,
+fov: ?f64 = null,
 
 place: ?Place = null,
 
@@ -114,8 +114,8 @@ orbits: atomic.Value(bool) = .init(false),
 /// What to orbit next, and where on the entity. Guarded by `lock`.
 around_wanted: ?Around = null,
 
-point_wanted: ?Vec3 = null,
-distance_wanted: ?f32 = null,
+point_wanted: ?Vec3d = null,
+distance_wanted: ?f64 = null,
 
 /// The current or last orbit point, or null if there never was one. Guarded by `lock`.
 pivot: ?Pivot = null,
@@ -137,12 +137,9 @@ drive: W.Drive(W.Transform) = .none,
 zoom: W.Drive(W.Camera) = .none,
 
 /// The flown camera's, which flying leaves alone.
-scale: Vec3 = .{ .x = 1, .y = 1, .z = 1 },
+scale: Vec3d = .{ .x = 1, .y = 1, .z = 1 },
 
 flight: Flight = undefined,
-
-/// From a camera that looks along +Z with +Y up to how the game has one.
-axes: Quat = .identity,
 
 /// Where the flight before this one, and this one, started.
 before: ?Start = null,
@@ -168,14 +165,14 @@ pub const Around = union(enum) {
 };
 
 /// A fixed point in Wraith's space, and how far away it is, in metres.
-pub const Pivot = struct { at: Vec3, distance: f32 };
+pub const Pivot = struct { at: Vec3d, distance: f64 };
 
 /// In its world's own space, where it's told to be.
 pub const Place = struct {
-    at: Vec3,
+    at: Vec3d,
 
     /// As `Flight.Pose.angles`, but within half a turn.
-    angles: Vec3,
+    angles: Vec3d,
 };
 
 const Start = struct { camera: W.EntityId, pose: Flight.Pose };
@@ -296,7 +293,7 @@ fn letKeysGo(c: *Freecam) void {
 }
 
 /// In pixels, and the wheel in notches.
-pub fn dragged(c: *Freecam, x: f32, y: f32, wheel: f32) void {
+pub fn dragged(c: *Freecam, x: f64, y: f64, wheel: f64) void {
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     c.mouse[0] += x;
@@ -305,14 +302,14 @@ pub fn dragged(c: *Freecam, x: f32, y: f32, wheel: f32) void {
 }
 
 /// Closer, in notches, while it's `aim`ed.
-pub fn scroll(c: *Freecam, notches: f32) void {
+pub fn scroll(c: *Freecam, notches: f64) void {
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     c.scrolled += notches;
 }
 
 /// How long it takes to get to where it's told to be, in seconds.
-pub fn settles(c: *Freecam) f32 {
+pub fn settles(c: *Freecam) f64 {
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     return c.feel.smoothing;
@@ -355,7 +352,7 @@ pub fn setAround(c: *Freecam, to: Around) void {
 }
 
 /// In Wraith's space.
-pub fn setPoint(c: *Freecam, to: Vec3) void {
+pub fn setPoint(c: *Freecam, to: Vec3d) void {
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     c.point_wanted = to;
@@ -363,7 +360,7 @@ pub fn setPoint(c: *Freecam, to: Vec3) void {
 }
 
 /// In metres.
-pub fn setDistance(c: *Freecam, to: f32) void {
+pub fn setDistance(c: *Freecam, to: f64) void {
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     c.distance_wanted = to;
@@ -404,21 +401,21 @@ pub fn goBack(c: *Freecam) void {
 }
 
 /// In radians.
-pub fn setFov(c: *Freecam, to: f32) void {
+pub fn setFov(c: *Freecam, to: f64) void {
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     c.fov_wanted = to;
 }
 
 /// In radians. Null while it isn't flying, or if the game doesn't provide one.
-pub fn fovNow(c: *Freecam) ?f32 {
+pub fn fovNow(c: *Freecam) ?f64 {
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     return c.fov;
 }
 
 /// The position, as in `placeNow`.
-pub fn setPlace(c: *Freecam, to: Vec3) void {
+pub fn setPlace(c: *Freecam, to: Vec3d) void {
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     c.place_wanted = to;
@@ -427,7 +424,7 @@ pub fn setPlace(c: *Freecam, to: Vec3) void {
 }
 
 /// As `placeNow` has them.
-pub fn setAngles(c: *Freecam, to: Vec3) void {
+pub fn setAngles(c: *Freecam, to: Vec3d) void {
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     c.angles_wanted = to;
@@ -435,13 +432,13 @@ pub fn setAngles(c: *Freecam, to: Vec3) void {
 }
 
 /// How `rotation`, in `camera`'s world, is turned, as `Flight.Pose.angles`.
-pub fn anglesOf(v: W.SceneView, camera: W.EntityId, rotation: Quat) Vec3 {
-    return axesOf(v, camera).mul(v.toWraith(camera, .{ .position = .zero, .rotation = rotation }).rotation).normalize().angles();
+pub fn anglesOf(v: W.SceneView, camera: W.EntityId, rotation: Quatd) Vec3d {
+    return v.toWraith(camera, .{ .position = .zero, .rotation = rotation }).rotation.normalize().angles();
 }
 
 /// The other way.
-pub fn rotationOf(v: W.SceneView, camera: W.EntityId, angles: Vec3) Quat {
-    return v.fromWraith(camera, .{ .position = .zero, .rotation = axesOf(v, camera).inverse().mul(.fromAngles(angles)) }).rotation.normalize();
+pub fn rotationOf(v: W.SceneView, camera: W.EntityId, angles: Vec3d) Quatd {
+    return v.fromWraith(camera, .{ .position = .zero, .rotation = .fromAngles(angles) }).rotation.normalize();
 }
 
 /// Null while it isn't flown.
@@ -780,7 +777,7 @@ fn step(c: *Freecam, flown: bool) void {
     }
     const now = c.api.time().real();
     if (c.camera == null) c.stepped = now;
-    const dt: f32 = @floatCast(std.math.clamp(now - c.stepped, 0, 0.1));
+    const dt = std.math.clamp(now - c.stepped, 0, 0.1);
     c.stepped = now;
     const v = c.api.scene().view();
     if (v.table == null) return;
@@ -867,10 +864,10 @@ fn putWhereAsked(c: *Freecam, v: W.SceneView, camera: W.EntityId) void {
 }
 
 /// The middle of everything selected, in Wraith's space: bones by position, the rest by their box.
-fn middleOfPicks(c: *const Freecam, v: W.SceneView) ?Vec3 {
+fn middleOfPicks(c: *const Freecam, v: W.SceneView) ?Vec3d {
     if (c.picker.table == null) return null;
-    var sum: Vec3 = .zero;
-    var count: f32 = 0;
+    var sum: Vec3d = .zero;
+    var count: f64 = 0;
     for (c.picker.all().slice()) |pick| {
         sum = sum.add(c.middleOf(v, pick) orelse continue);
         count += 1;
@@ -878,10 +875,10 @@ fn middleOfPicks(c: *const Freecam, v: W.SceneView) ?Vec3 {
     return if (count > 0) sum.scale(1 / count) else null;
 }
 
-fn middleOf(c: *const Freecam, v: W.SceneView, pick: W.Pick) ?Vec3 {
+fn middleOf(c: *const Freecam, v: W.SceneView, pick: W.Pick) ?Vec3d {
     // It can't go around itself
     if (pick.entity == W.game_entity or c.cameras.raw(pick.entity).get() != null) return null;
-    const at: Vec3 = if (pick.part.get()) |id| bone: {
+    const at: Vec3d = if (pick.part.get()) |id| bone: {
         const scene = c.api.scene();
         const i = posing.indexOf(posing.bonesOf(scene, v, pick.entity), id) orelse return null;
         const worlds = posing.worldsOf(scene, v, pick.entity);
@@ -890,16 +887,16 @@ fn middleOf(c: *const Freecam, v: W.SceneView, pick: W.Pick) ?Vec3 {
     return v.toWraith(pick.entity, .{ .position = at, .rotation = .identity }).position;
 }
 
-/// Starts from where `camera` is now. False if that isn't known yet.
+/// Starts from where `camera` is drawn now. False if that isn't known yet.
 fn board(c: *Freecam, v: W.SceneView, camera: W.EntityId) bool {
-    const at = c.places.raw(camera).get() orelse return false;
+    const at = c.places.edited(camera, .none).get() orelse c.places.raw(camera).get() orelse return false;
     const drive = c.places.drive(camera);
     if (drive.table == null) return false;
-    c.axes = axesOf(v, camera);
     c.scale = at.scale;
     const ours = v.toWraith(camera, at);
-    const fov: ?f32 = if (c.cameras.raw(camera).get()) |x| (if (x.fov > 0) x.fov else null) else null;
-    c.flight = .at(.of(ours.position, c.axes.mul(ours.rotation), fov));
+    const lens = if (c.cameras.raw(camera).get()) |raw| c.cameras.edited(camera, .from(raw)).get() orelse raw else null;
+    const fov: ?f64 = if (lens) |x| (if (x.fov > 0) x.fov else null) else null;
+    c.flight = .at(.of(ours.position, ours.rotation, fov));
     c.drive = drive;
     if (fov != null) c.zoom = c.cameras.drive(camera);
     c.camera = camera;
@@ -907,18 +904,10 @@ fn board(c: *Freecam, v: W.SceneView, camera: W.EntityId) bool {
     return true;
 }
 
-/// The camera's axes in Wraith's space. Unrotated, it looks along +Z in a left-handed world and -Z in a right-handed one, with +Y up.
-fn axesOf(v: W.SceneView, camera: W.EntityId) Quat {
-    const z: f32 = if (v.worldOf(camera).leftHanded) 1 else -1;
-    const ahead = v.toWraith(camera, .{ .position = .init(0, 0, z), .rotation = .identity }).position.normalize();
-    const up = v.toWraith(camera, .{ .position = .init(0, 1, 0), .rotation = .identity }).position.normalize();
-    return .fromAxes(up.cross(ahead), up, ahead);
-}
-
 /// Where it's flown to, in its world.
 fn placeIn(c: *const Freecam, v: W.SceneView, camera: W.EntityId) W.Transform {
     const pose = c.flight.now;
-    const there = v.fromWraith(camera, .{ .position = pose.position, .rotation = c.axes.inverse().mul(pose.rotation()) });
+    const there = v.fromWraith(camera, .{ .position = pose.position, .rotation = pose.rotation() });
     return .{ .position = there.position, .rotation = there.rotation.normalize(), .scale = c.scale };
 }
 
@@ -931,7 +920,7 @@ fn lensOf(c: *const Freecam, camera: W.EntityId) ?W.Camera {
 }
 
 /// Takes the input since the last step, the flight settings and speed, and whether the wheel changed it.
-fn take(c: *Freecam, dt: f32, flown: bool) struct { Flight.Asked, Studio.Flying, f32, bool } {
+fn take(c: *Freecam, dt: f64, flown: bool) struct { Flight.Asked, Studio.Flying, f64, bool } {
     const radians = std.math.pi / 180.0;
     const input = c.api.input();
     const pads: W.PadAxes = if (!input.gameHas(.pad)) input.padAxes(.none).get() orelse std.mem.zeroes(W.PadAxes) else std.mem.zeroes(W.PadAxes);
@@ -942,7 +931,7 @@ fn take(c: *Freecam, dt: f32, flown: bool) struct { Flight.Asked, Studio.Flying,
     c.scrolled = 0;
     if (is_around) c.wheel = 0;
     const turned = c.wheel != 0;
-    if (turned) c.feel.speed = std.math.clamp(c.feel.speed * std.math.pow(f32, 1.2, c.wheel), 0.1, 100);
+    if (turned) c.feel.speed = std.math.clamp(c.feel.speed * std.math.pow(f64, 1.2, c.wheel), 0.1, 100);
     c.wheel = 0;
     if (c.levels) c.flight.level();
     c.levels = false;
@@ -958,7 +947,7 @@ fn take(c: *Freecam, dt: f32, flown: bool) struct { Flight.Asked, Studio.Flying,
     const feel = c.feel;
     if (!flown) return .{ .{}, feel, feel.speed, false };
     const turn = feel.turning * radians * dt;
-    const up: f32 = if (feel.inverted) -1 else 1;
+    const up: f64 = if (feel.inverted) -1 else 1;
     const asked: Flight.Asked = .{
         .move = .init(
             c.way(.right, .left) + past(pads.leftX),
@@ -974,16 +963,16 @@ fn take(c: *Freecam, dt: f32, flown: bool) struct { Flight.Asked, Studio.Flying,
         .closer = closer,
     };
     c.mouse = .{ 0, 0 };
-    return .{ asked, feel, feel.speed * std.math.pow(f32, 4, c.way(.faster, .slower)), turned };
+    return .{ asked, feel, feel.speed * std.math.pow(f64, 4, c.way(.faster, .slower)), turned };
 }
 
 /// 1 while `one` is held, -1 while `other` is, and 0 for both. Under the lock.
-fn way(c: *const Freecam, one: Held, other: Held) f32 {
-    return @as(f32, @floatFromInt(@intFromBool(c.held.get(one) > 0))) - @as(f32, @floatFromInt(@intFromBool(c.held.get(other) > 0)));
+fn way(c: *const Freecam, one: Held, other: Held) f64 {
+    return @as(f64, @floatFromInt(@intFromBool(c.held.get(one) > 0))) - @as(f64, @floatFromInt(@intFromBool(c.held.get(other) > 0)));
 }
 
 /// A stick's past where it rests, from 0 there to 1 at its end.
-fn past(x: f32) f32 {
+fn past(x: f64) f64 {
     const rest = 0.2;
     return std.math.sign(x) * @max(@abs(x) - rest, 0) / (1 - rest);
 }

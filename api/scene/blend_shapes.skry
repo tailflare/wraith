@@ -17,11 +17,11 @@ struct BlendShapes { shapes: []const BlendShape }
 
 /// Each shape's weight, in order. Usually 0 to 1.
 [Component(live), Needs(BlendShapes), Icon("smile")]
-struct BlendWeights { weights: Collections.List<f32> }
+struct BlendWeights { weights: Collections.List<f64> }
 
 struct BlendShapeOverride {
     [Hidden] shape: PartId,
-    weight: f32,
+    weight: f64,
 }
 
 [Component(state), Label("Blend shape override"), Needs(BlendShapes), Icon("smile")]

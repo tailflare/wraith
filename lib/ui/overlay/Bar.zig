@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("../widgets/Widgets.zig");
@@ -125,7 +125,7 @@ fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?u32 {
     for (o.tiles, b.spots.items) |*one, spot| {
         const along = @round((longest - b.lines.items[spot.line]) / 2) + spot.at + ends;
         const line = step * @as(f32, @floatFromInt(spot.line));
-        const at: Vec2 = switch (o.place) {
+        const at: Vec2f = switch (o.place) {
             else => .{ .x = r.x + along, .y = r.y + 14 + line },
             .left => .{ .x = r.x + 16 + line, .y = r.y + along },
             .right => .{ .x = r.right() - 16 - side - line, .y = r.y + along },
@@ -232,7 +232,7 @@ test "a tile's pressed wherever the bar is, and not once it's hidden" {
     const tiles = [_]Tile{ .{ .id = 7, .label = "Seven" }, .{ .id = 9, .label = "Nine" } };
     const all: Rect = .{ .x = 0, .y = 0, .w = 800, .h = 600 };
     // With the second tile's middle
-    const Case = struct { Options, Vec2 };
+    const Case = struct { Options, Vec2f };
     for ([_]Case{
         .{ .{ .tiles = &tiles }, .{ .x = 433, .y = 530 } },
         .{ .{ .tiles = &tiles, .place = .left }, .{ .x = 68, .y = 333 } },

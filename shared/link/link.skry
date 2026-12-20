@@ -104,6 +104,9 @@ struct Joined {
 
     /// Wraith's folder, with its helpers and .NET. The runtime is loaded from a copy.
     bin: string,
+
+    /// The engine a plugin's tag for the game says, over what detection found.
+    engine: ?Wraith.EngineInfo,
 }
 
 /// Served by the runtime.

@@ -3,7 +3,7 @@
 const std = @import("std");
 const wraith = @import("wraith");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const Studio = @import("wraith_studio").Wraith.Studio;
 const W = wraith.Wraith;
 
@@ -43,7 +43,7 @@ const most = 4;
 /// The first of each row's.
 chords: [rows.len][most]?Ui.Chord = @splat(@splat(null)),
 
-const at: Vec2 = .{ .x = 16, .y = 64 };
+const at: Vec2f = .{ .x = 16, .y = 64 };
 const pad = 10;
 const row_h = 18;
 const keys_at = 110;

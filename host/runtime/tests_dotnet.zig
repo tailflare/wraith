@@ -34,7 +34,7 @@ test "a .NET plugin runs in Wraith's .NET, which starts for it, and unloads" {
     if (fakes.dotnet.len == 0) return error.SkipZigTest;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const about = try withDotnet(arena.allocator());
+    var about = try withDotnet(arena.allocator());
     try managed.expectDotnet(&about, "start");
 }
 

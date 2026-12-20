@@ -11,8 +11,8 @@ const Spot = struct { name: []const u8, used: u32 };
 var panel: *kit.Panel = undefined;
 var a: std.mem.Allocator = undefined;
 var on = true;
-var fov: f32 = 75;
-var speed: f32 = 1.5;
+var fov: f64 = 75;
+var speed: f64 = 1.5;
 var lens: u32 = 1;
 pub var tab: u32 = 0;
 var asking = false;
@@ -310,8 +310,8 @@ fn row(ui: Ui.View, i: u64) void {
     ui.text(.from(std.fmt.bufPrint(&buf, "Entity {d}", .{i}) catch unreachable));
 }
 
-fn wave(d: Ui.Draw, size: math.Vec2) void {
-    var points: [64]math.Vec2 = undefined;
+fn wave(d: Ui.Draw, size: math.Vec2f) void {
+    var points: [64]math.Vec2f = undefined;
     for (&points, 0..) |*p, i| {
         const x = @as(f32, @floatFromInt(i)) / (points.len - 1);
         p.* = .{ .x = x * size.x, .y = size.y * (0.5 - 0.4 * @sin(x * 12)) };
@@ -341,11 +341,11 @@ fn setOn(to: bool) void {
     on = to;
 }
 
-fn setFov(to: f32) void {
+fn setFov(to: f64) void {
     fov = to;
 }
 
-fn setSpeed(to: f32) void {
+fn setSpeed(to: f64) void {
     speed = to;
 }
 

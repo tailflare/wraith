@@ -10,7 +10,7 @@ const Transcript = @import("Transcript.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const Described = @import("../../Described.zig").Described;
 const Script = Scripts.Script;
 
@@ -158,7 +158,7 @@ fn pick(p: *Console, at: u32) void {
     if (p.scripts.pick(at)) |_| p.changed() else |err| p.failed(err);
 }
 
-fn draw(p: *Console, d: Ui.Draw, size: Vec2) void {
+fn draw(p: *Console, d: Ui.Draw, size: Vec2f) void {
     const prompt = &p.prompt.?;
     if (p.transcript.draw(d, size, "Output shows here.")) |code| prompt.set(code);
 }

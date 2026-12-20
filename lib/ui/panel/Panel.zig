@@ -12,7 +12,7 @@ const Laid = @import("Laid.zig");
 const Rect = @import("../draw/paint.zig").Rect;
 const Tree = @import("Tree.zig");
 const Widgets = @import("../widgets/Widgets.zig");
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Menu = @import("../widgets/Menu.zig");
 const Tools = @import("../widgets/Tools.zig");
 const Id = Tree.Id;
@@ -36,7 +36,7 @@ pub const Options = struct {
     wake: Wake,
 
     /// The margin around its contents, which scrolls with them.
-    padding: Vec2 = .zero,
+    padding: Vec2f = .zero,
 
     look: Tree.Look = .usual,
 
@@ -57,7 +57,7 @@ pub const Wake = struct {
 
 a: std.mem.Allocator,
 build: Tree.Build,
-padding: Vec2,
+padding: Vec2f,
 look: Tree.Look,
 docked: bool,
 bell: *Bell,
@@ -105,7 +105,7 @@ pub const Said = struct {
     pub const What = union(enum) {
         clicked,
         on: bool,
-        value: f32,
+        value: f64,
         picked: u32,
         number: f64,
 

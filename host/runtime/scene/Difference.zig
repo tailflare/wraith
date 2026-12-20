@@ -38,9 +38,9 @@ fn move(x: dyn.Value, from: dyn.Value, to: dyn.Value) dyn.Value.Error!void {
         .optional => if (try x.some()) |y| if (try from.some()) |f| if (try to.some()) |t| try move(y, f, t),
         .@"struct" => {
             const name = x.unit.decl(x.decl().?).name;
-            if (std.mem.eql(u8, name, "Wraith.Math.Quat")) return turn(x, from, to);
+            if (isQuat(name)) return turn(x, from, to);
             // No part of one means anything alone
-            if (std.mem.eql(u8, name, "Wraith.Math.Mat4")) return;
+            if (std.mem.eql(u8, name, "Wraith.Math.Mat4f") or std.mem.eql(u8, name, "Wraith.Math.Mat4d")) return;
             if (try x.base()) |b| try move(b, (try from.base()).?, (try to.base()).?);
             const fields = try x.fields();
             for (fields, 0..) |f, i| if (f.only.contains(x.variant) and f.type != null and inOf(x, f) == null) try move(try x.field(@intCast(i)), try from.field(@intCast(i)), try to.field(@intCast(i)));
@@ -82,7 +82,7 @@ fn follow(x: dyn.Value, from: dyn.Value, to: dyn.Value, dragged: bool, said: []c
             try follow(y, f, try to.some() orelse return put(x, to), dragged, said);
         },
         .@"struct" => {
-            if (dragged and std.mem.eql(u8, x.unit.decl(x.decl().?).name, "Wraith.Math.Quat")) return turn(x, from, to);
+            if (dragged and isQuat(x.unit.decl(x.decl().?).name)) return turn(x, from, to);
             if (try x.base()) |b| try follow(b, (try from.base()).?, (try to.base()).?, dragged, &.{});
             for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) try follow(try x.field(@intCast(i)), try from.field(@intCast(i)), try to.field(@intCast(i)), dragged, f.attributes);
         },
@@ -90,16 +90,20 @@ fn follow(x: dyn.Value, from: dyn.Value, to: dyn.Value, dragged: bool, said: []c
     }
 }
 
-/// The index of the rotation a `Vec3` field's `In`.
+fn isQuat(name: []const u8) bool {
+    return std.mem.eql(u8, name, "Wraith.Math.Quatf") or std.mem.eql(u8, name, "Wraith.Math.Quatd");
+}
+
+/// The index of the rotation a `Vec3f` or `Vec3d` field's `In`.
 fn inOf(x: dyn.Value, f: Unit.Field) ?u32 {
     const named = switch (Field.argument(x.unit.attribute(f.attributes, "Wraith.In") orelse return null, 0) orelse return null) {
         .name => |n| n,
         else => return null,
     };
-    if (named.fields.len != 1 or !isNamed(x.unit, f.type.?, "Wraith.Math.Vec3")) return null;
+    if (named.fields.len != 1 or !(isNamed(x.unit, f.type.?, "Wraith.Math.Vec3f") or isNamed(x.unit, f.type.?, "Wraith.Math.Vec3d"))) return null;
     const all = x.fields() catch return null;
     for (all, 0..) |r, i| if (r.only.contains(x.variant) and r.type != null and std.mem.eql(u8, r.name, named.fields[0])) {
-        return if (isNamed(x.unit, r.type.?, "Wraith.Math.Quat")) @intCast(i) else null;
+        return if (isNamed(x.unit, r.type.?, "Wraith.Math.Quatf") or isNamed(x.unit, r.type.?, "Wraith.Math.Quatd")) @intCast(i) else null;
     };
     return null;
 }
@@ -114,23 +118,36 @@ fn isNamed(u: *const Unit, t: Unit.TypeId, name: []const u8) bool {
 /// Moved as far as from `from` to `to`, in the axes of `turning` as `turned` had them.
 fn inAxes(x: dyn.Value, from: dyn.Value, to: dyn.Value, turning: dyn.Value, turned: dyn.Value) dyn.Value.Error!void {
     // Unturned, each part's restored exactly
-    if (std.meta.eql(quat(turning).*, quat(turned).*)) return move(x, from, to);
-    const by = vec3(to).sub(vec3(from).*);
-    if (by.lengthSq() == 0) return;
-    const local = quat(turned).inverse().rotate(by);
-    vec3(x).* = vec3(x).add(quat(turning).rotate(local));
+    if (std.mem.eql(u8, bytes(turning), bytes(turned))) return move(x, from, to);
+    if (x.size() == @sizeOf(math.Vec3d)) moveIn(f64, x, from, to, turning, turned) else moveIn(f32, x, from, to, turning, turned);
 }
 
-fn vec3(x: dyn.Value) *math.Vec3 {
+fn moveIn(comptime T: type, x: dyn.Value, from: dyn.Value, to: dyn.Value, turning: dyn.Value, turned: dyn.Value) void {
+    const by = as(math.Vec3(T), to).sub(as(math.Vec3(T), from).*);
+    if (by.lengthSq() == 0) return;
+    const local = quatAs(T, turned).inverse().rotate(by);
+    as(math.Vec3(T), x).* = as(math.Vec3(T), x).add(quatAs(T, turning).rotate(local));
+}
+
+/// Either precision of rotation, as `T`.
+fn quatAs(comptime T: type, x: dyn.Value) math.Quat(T) {
+    return if (x.size() == @sizeOf(math.Quatd)) as(math.Quatd, x).cast(T) else as(math.Quatf, x).cast(T);
+}
+
+fn bytes(x: dyn.Value) []const u8 {
+    return x.ptr[0..@intCast(x.size())];
+}
+
+fn as(comptime T: type, x: dyn.Value) *T {
     return @ptrCast(@alignCast(x.ptr));
 }
 
 /// By the same turn, about its own axes.
 fn turn(x: dyn.Value, from: dyn.Value, to: dyn.Value) void {
-    const now = quat(x);
-    now.* = quat(to).mul(quat(from).inverse()).mul(now.*).normalize();
+    if (x.size() == @sizeOf(math.Quatd)) turnAs(math.Quatd, x, from, to) else turnAs(math.Quatf, x, from, to);
 }
 
-fn quat(x: dyn.Value) *math.Quat {
-    return @ptrCast(@alignCast(x.ptr));
+fn turnAs(comptime Q: type, x: dyn.Value, from: dyn.Value, to: dyn.Value) void {
+    const now = as(Q, x);
+    now.* = as(Q, to).mul(as(Q, from).inverse()).mul(now.*).normalize();
 }

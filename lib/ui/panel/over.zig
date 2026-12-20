@@ -10,7 +10,7 @@ const Dialog = @import("../widgets/Dialog.zig");
 const chords = @import("../widgets/chords.zig");
 const Menu = @import("../widgets/Menu.zig");
 const Widgets = @import("../widgets/Widgets.zig");
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Rect = @import("../draw/paint.zig").Rect;
 const Node = Tree.Node;
 
@@ -111,11 +111,11 @@ pub fn popup(x: *Painting, n: *Node, r: Rect, width: f32) void {
 }
 
 /// The menu of `n`'s commands, once it's opened, from `at`. Their keys work while it's shut.
-pub fn opened(x: *Painting, n: *const Node, at: Vec2) void {
+pub fn opened(x: *Painting, n: *const Node, at: Vec2f) void {
     if (!showMenu(x, n, at, 140) and n.enabled and hears()) keys(x, n);
 }
 
-fn showMenu(x: *Painting, n: *const Node, at: Vec2, least: f32) bool {
+fn showMenu(x: *Painting, n: *const Node, at: Vec2f, least: f32) bool {
     var of: Commands = .{ .x = x, .n = n, .func = list };
     return Menu.show(x.w, "commands", at, least, .{ .ctx = &of, .func = Commands.all });
 }

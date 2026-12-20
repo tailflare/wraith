@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Kind = @import("highlight.zig").Kind;
 const draw = @import("../draw/paint.zig");
 const Theme = @import("../draw/Theme.zig");
@@ -21,14 +21,14 @@ pub const Where = struct {
     r: Rect,
 
     /// Where its first line starts, past the line numbers.
-    text: Vec2,
+    text: Vec2f,
 
     /// How wide the line numbers and a letter are.
     numbers: f32,
     letter: f32,
     small: bool,
 
-    pub fn init(w: *const Widgets, b: *const Buffer, r: Rect, from: Vec2, small: bool) Where {
+    pub fn init(w: *const Widgets, b: *const Buffer, r: Rect, from: Vec2f, small: bool) Where {
         const letter = w.mono(text_size).width("0");
         const digits: f32 = @floatFromInt(@max(std.math.log10_int(b.lines.items.len) + 1, 3));
         const numbers = if (small) 8 else @ceil((digits + 2) * letter);
@@ -51,12 +51,12 @@ pub const Where = struct {
     }
 
     /// The caret's top, at `at`.
-    pub fn of(p: *const Where, b: *const Buffer, at: u32) Vec2 {
+    pub fn of(p: *const Where, b: *const Buffer, at: u32) Vec2f {
         return .{ .x = p.left(b.columnOf(at)), .y = p.top(b.lineOf(at)) };
     }
 
     /// What the mouse is on.
-    pub fn on(p: *const Where, b: *const Buffer, mouse: Vec2) u32 {
+    pub fn on(p: *const Where, b: *const Buffer, mouse: Vec2f) u32 {
         const last: f32 = @floatFromInt(b.lines.items.len - 1);
         const line: u32 = @trunc(std.math.clamp((mouse.y - p.text.y) / line_h, 0, last));
         return b.atColumn(line, @round(@max((mouse.x - p.text.x) / p.letter, 0)));
@@ -74,7 +74,7 @@ pub const Where = struct {
     }
 
     /// With room past its end, as there is in other editors, unless it's small.
-    pub fn size(p: *const Where, b: *const Buffer, widest: u32) Vec2 {
+    pub fn size(p: *const Where, b: *const Buffer, widest: u32) Vec2f {
         return .{
             .x = p.numbers + @as(f32, @floatFromInt(widest + 4)) * p.letter,
             .y = @as(f32, @floatFromInt(b.lines.items.len)) * line_h + if (p.small) 8 else @max(p.r.h - 4 * line_h, 0),

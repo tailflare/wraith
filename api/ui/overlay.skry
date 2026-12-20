@@ -9,7 +9,7 @@ enum OverlayLayer {
 }
 
 /// `direction` is 1 long.
-struct Ray { from: Math.Vec3, direction: Math.Vec3 }
+struct Ray { from: Math.Vec3d, direction: Math.Vec3d }
 
 /// The shapes a bone can be drawn as.
 enum BoneShape {
@@ -29,35 +29,35 @@ struct SkeletonStyle {
 /// Draws in the game's world, over everything. Sizes are in pixels. Only valid during the draw call.
 trait WorldDraw {
     /// Clips anything behind the camera.
-    fn line(from: Math.Vec3, to: Math.Vec3, color: u32, thickness: f32) void;
+    fn line(from: Math.Vec3d, to: Math.Vec3d, color: u32, thickness: f32) void;
 
     /// One from each even point to the next, in one call.
-    fn lines(points: []const Math.Vec3, color: u32, thickness: f32) void;
+    fn lines(points: []const Math.Vec3d, color: u32, thickness: f32) void;
 
     /// Through every point, and back to the first if `closed`.
-    fn path(points: []const Math.Vec3, color: u32, thickness: f32, closed: bool) void;
+    fn path(points: []const Math.Vec3d, color: u32, thickness: f32, closed: bool) void;
 
     /// The edges of one lined up with the world.
-    fn box(min: Math.Vec3, max: Math.Vec3, color: u32, thickness: f32) void;
+    fn box(min: Math.Vec3d, max: Math.Vec3d, color: u32, thickness: f32) void;
 
     /// Filled.
-    fn point(at: Math.Vec3, radius: f32, color: u32) void;
-    fn text(at: Math.Vec3, text: string, style: Ui.TextStyle) void;
+    fn point(at: Math.Vec3d, radius: f32, color: u32) void;
+    fn text(at: Math.Vec3d, text: string, style: Ui.TextStyle) void;
 
     /// Draws each bone in both `bones` and `pose`, which must be in the same order.
-    fn skeleton(bones: []const Bone, pose: []const Math.Mat4, style: SkeletonStyle) void;
+    fn skeleton(bones: []const Bone, pose: []const Math.Mat4d, style: SkeletonStyle) void;
 
     /// As `Ui.Draw.grab`. Nothing behind the camera has the mouse.
-    fn grab(id: u64, at: Math.Vec3, radius: f32) Ui.Grab;
+    fn grab(id: u64, at: Math.Vec3d, radius: f32) Ui.Grab;
 
     /// Its position on the screen, which can be outside it. Null if it's behind the camera.
-    fn project(at: Math.Vec3) ?Math.Vec2;
+    fn project(at: Math.Vec3d) ?Math.Vec2f;
 
     /// The camera's position.
-    fn eye() Math.Vec3;
+    fn eye() Math.Vec3d;
 
     /// A ray from the camera through a point, like the mouse.
-    fn ray(at: Math.Vec2) Ray;
+    fn ray(at: Math.Vec2f) Ray;
 }
 
 struct WorldDrawingOptions {
@@ -98,15 +98,15 @@ struct GizmoOptions {
     pivot: GizmoPivot = active,
 
     /// The gizmo's rotation, or none for the world's axes. Null for its target's own, which scaling always uses.
-    axes: ?Math.Quat = null,
+    axes: ?Math.Quatd = null,
 
     /// Snaps by default, and Ctrl turns it off. Otherwise Ctrl turns it on.
     snaps: bool = false,
 
     /// Snapping, in the world's units, degrees and scale. 0 turns it off.
-    snapMove: f32 = 0,
-    snapTurn: f32 = 15,
-    snapScale: f32 = 0.1,
+    snapMove: f64 = 0,
+    snapTurn: f64 = 15,
+    snapScale: f64 = 0.1,
 }
 
 /// Handles to move, turn or scale things. Only the newest one shows in each view. Any thread.

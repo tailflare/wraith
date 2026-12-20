@@ -1,7 +1,7 @@
 //! A title that folds its contents.
 
 const std = @import("std");
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const icon = @import("../draw/icon.zig");
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
@@ -26,8 +26,8 @@ pub fn fold(w: *Widgets, id: [*:0]const u8, r: Rect, open: f32, folds: bool, sty
 pub fn section(w: *Widgets, id: [*:0]const u8, r: Rect, open: f32, label: []const u8) bool {
     const t = &w.theme.colors;
     const s = w.item(id, r, false);
-    const at: Vec2 = .{ .x = r.x + 6, .y = r.y + r.h / 2 };
-    var points: [3]Vec2 = .{ .{ .x = -3, .y = -5 }, .{ .x = 4, .y = 0 }, .{ .x = -3, .y = 5 } };
+    const at: Vec2f = .{ .x = r.x + 6, .y = r.y + r.h / 2 };
+    var points: [3]Vec2f = .{ .{ .x = -3, .y = -5 }, .{ .x = 4, .y = 0 }, .{ .x = -3, .y = 5 } };
     const turned = open * std.math.pi / 2.0;
     for (&points) |*p| p.* = at.add(.init(p.x * @cos(turned) - p.y * @sin(turned), p.x * @sin(turned) + p.y * @cos(turned)));
     w.p.path(&points, paint.mix(t.second, t.accent, s.hover), 2, false);

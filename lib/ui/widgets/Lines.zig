@@ -4,7 +4,7 @@ const std = @import("std");
 const c = @import("lib_imgui").c;
 const os = @import("lib_os");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const paint = @import("../draw/paint.zig");
 const wrap = @import("lib_view").wrap;
 const Following = @import("Following.zig");
@@ -95,7 +95,7 @@ picks: Picks,
 following: Following = .{},
 
 /// Where it was right clicked.
-menu: Vec2 = .{},
+menu: Vec2f = .{},
 
 /// Bytes of them there are at most. Past it the oldest go, an eighth of it at once.
 limit: usize = 1 << 20,
@@ -286,7 +286,7 @@ pub fn drawWhole(l: *Lines, w: *Widgets, r: Rect, none: []const u8, first: ?Tool
     const source: Menu.Source = .{ .ctx = l, .func = commandsOf };
     if (c.ImGui_IsWindowFocused(c.ImGuiFocusedFlags_RootAndChildWindows)) Menu.hear(w, source);
     const mouse = c.ImGui_GetIO().*.MousePos;
-    const at: Vec2 = .{ .x = mouse.x, .y = mouse.y };
+    const at: Vec2f = .{ .x = mouse.x, .y = mouse.y };
     if (in.has(at) and c.ImGui_IsWindowHovered(c.ImGuiHoveredFlags_ChildWindows) and c.ImGui_IsMouseReleased(c.ImGuiMouseButton_Right)) {
         l.menu = at;
         _ = c.ImGui_OpenPopup("lines", 0);

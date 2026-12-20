@@ -2,19 +2,28 @@ namespace Wraith;
 
 enum Arch { x86, x64 }
 
-/// What detection found, like an anti-cheat or a game engine.
-struct Detected {
+/// An anti-cheat detection found.
+struct AntiCheat {
     id: string,
     label: string,
 
-    /// Like `IL2CPP` for Unity.
-    variant: ?string,
-
-    /// Like `2021.3.16`, when the files say.
-    version: ?string,
-
     /// What gave it away.
     file: string,
+}
+
+/// A game's engine, from its files or a plugin.
+struct EngineInfo {
+    id: string,
+    label: string,
+
+    /// Like `IL2CPP` for Unity, or Unreal's branch.
+    variant: ?string,
+
+    /// Like `2021.3.16`.
+    version: ?string,
+
+    /// The file that gave it away, if found from files.
+    file: ?string,
 }
 
 enum StartKind { store, exe, none }
@@ -53,8 +62,8 @@ struct Install {
     /// Added by hand.
     added: bool,
 
-    anticheat: []Detected,
-    engine: ?Detected,
+    anticheat: []AntiCheat,
+    engine: ?EngineInfo,
 
     /// From its exe, or its biggest exe if the game's isn't known.
     arch: ?Arch,

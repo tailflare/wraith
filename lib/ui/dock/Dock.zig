@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Widgets = @import("../widgets/Widgets.zig");
 const Rect = @import("../draw/paint.zig").Rect;
 const Menu = @import("../widgets/Menu.zig");
@@ -57,7 +57,7 @@ was_active: bool = true,
 drag: ?Drag = null,
 
 /// Where the last right click was.
-menu: Vec2 = .{},
+menu: Vec2f = .{},
 
 /// As last placed.
 all: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
@@ -741,7 +741,7 @@ fn outIn(d: *const Dock, viewport: c.ImGuiID) ?*Out {
 }
 
 /// The dock's window moved or its scale changed. Outside windows stay in place on screen, which is now `times` their old position plus `by`.
-pub fn rebase(d: *Dock, times: Vec2, by: Vec2) void {
+pub fn rebase(d: *Dock, times: Vec2f, by: Vec2f) void {
     for (d.outs.items) |o| o.at = .{
         .x = @round(o.at.x * times.x + by.x),
         .y = @round(o.at.y * times.y + by.y),
@@ -781,7 +781,7 @@ fn share(room: f32, part: f32) f32 {
 
 // Dragging
 
-pub fn grabSplit(d: *Dock, n: *Node, mouse: Vec2) void {
+pub fn grabSplit(d: *Dock, n: *Node, mouse: Vec2f) void {
     const r = n.between();
     d.drag = .{ .split = .{ .node = n, .hold = if (n.what.split.axis == .across) mouse.x - r.x else mouse.y - r.y } };
 }
@@ -791,7 +791,7 @@ pub fn grab(d: *Dock, p: *Page) void {
 }
 
 /// Moves what's being dragged with the mouse.
-pub fn dragged(d: *Dock, mouse: Vec2) void {
+pub fn dragged(d: *Dock, mouse: Vec2f) void {
     switch (if (d.drag) |*x| x.* else return) {
         .split => |x| {
             const r = x.node.at;
@@ -804,7 +804,7 @@ pub fn dragged(d: *Dock, mouse: Vec2) void {
 }
 
 /// Where a dropped page would go: into tabs, beside them near an edge, or outside if it's over no dock window. Null if nothing would change.
-fn under(d: *const Dock, p: *Page, mouse: Vec2) ?Drag.To {
+fn under(d: *const Dock, p: *Page, mouse: Vec2f) ?Drag.To {
     var i = d.outs.items.len;
     while (i > 0) {
         i -= 1;
@@ -832,7 +832,7 @@ pub fn isAlone(n: *const Node, p: *const Page) bool {
     return n.what == .tabs and n.what.tabs.pages.items.len == 1 and n.what.tabs.pages.items[0] == p;
 }
 
-fn beside(d: *const Dock, p: *Page, root: *Node, mouse: Vec2) ?Drag.To {
+fn beside(d: *const Dock, p: *Page, root: *Node, mouse: Vec2f) ?Drag.To {
     const n = underIn(root, mouse) orelse return null;
     const r = n.at;
     const body_h = @max(r.h - strip_h, 1);
@@ -849,7 +849,7 @@ fn beside(d: *const Dock, p: *Page, root: *Node, mouse: Vec2) ?Drag.To {
     return .{ .beside = .{ .node = n, .side = side } };
 }
 
-fn underIn(n: *Node, mouse: Vec2) ?*Node {
+fn underIn(n: *Node, mouse: Vec2f) ?*Node {
     if (!n.at.has(mouse)) return null;
     return switch (n.what) {
         .tabs => n,
@@ -967,7 +967,7 @@ const Test = struct {
         try testing.expectEqual(r, [4]f32{ found.x, found.y, found.w, found.h });
     }
 
-    fn drag(t: *Test, i: usize, to: Vec2) void {
+    fn drag(t: *Test, i: usize, to: Vec2f) void {
         t.d.grab(&t.pages[i]);
         t.d.dragged(to);
         t.d.dropped();

@@ -58,7 +58,8 @@ fn describe(x: *Bar, a: std.mem.Allocator, ui: Ui.View) !void {
     row.with(.{ .key = .from("right"), .grow = 1 }).text(.empty);
     try x.families.build(a, row.with(.{ .key = .from("families"), .spacing = 14 }).row());
     space(row, "before game", 14);
-    row.with(.{ .key = .from("game"), .tone = .soft }).text(.from(b.file.gameName()));
+    const game = b.file.gameName();
+    row.with(.{ .key = .from("game"), .tone = .soft, .tip = .from(game) }).text(.from(try short(a, game)));
     if (b.shared.project.unsaved()) row.with(.{ .key = .from("unsaved"), .tone = .warning, .tip = .from("Unsaved changes") }).text(.from(" *"));
     space(row, "after game", 10);
     x.mute(row);
@@ -69,6 +70,16 @@ fn describe(x: *Bar, a: std.mem.Allocator, ui: Ui.View) !void {
     try b.panels.project.new.build(a, ui);
     try b.panels.scene.new.build(a, ui);
     b.finder.build(ui);
+}
+
+/// Characters of the game's name shown in the bar, the rest in its tip.
+const name_most = 30;
+
+fn short(a: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]const u8 {
+    var it = (std.unicode.Utf8View.init(name) catch return name).iterator();
+    for (0..name_most) |_| _ = it.nextCodepointSlice() orelse return name;
+    if (it.i == name.len) return name;
+    return std.fmt.allocPrint(a, "{s}…", .{std.mem.trimEnd(u8, name[0..it.i], " -:")});
 }
 
 fn space(row: Ui.View, key: []const u8, wide: f32) void {

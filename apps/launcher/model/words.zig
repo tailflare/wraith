@@ -59,7 +59,7 @@ fn digits(s: []const u8, at: *usize) []const u8 {
 }
 
 /// Like `Unity 2021.3.16 · IL2CPP`.
-pub fn detected(a: std.mem.Allocator, d: W.Detected) error{OutOfMemory}![]const u8 {
+pub fn detected(a: std.mem.Allocator, d: W.EngineInfo) error{OutOfMemory}![]const u8 {
     const version = d.version.slice();
     const variant = d.variant.slice();
     return std.mem.concat(a, u8, &.{ d.label.slice(), if (version.len > 0) " " else "", version, if (variant.len > 0) " · " else "", variant });

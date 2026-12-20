@@ -114,6 +114,7 @@ const Use = struct {
     checks: u32 = 0,
     last: u64 = 0,
     missing: bool = false,
+    loaded: bool = false,
 };
 
 const Folder = struct { parent: u32, count: u32 = 0 };
@@ -276,6 +277,13 @@ pub fn list(x: *Assets, source: u16, entries: []const W.AssetEntry) error{OutOfM
         const k = &x.all.values()[i];
         k.listed = true;
         k.size = e.size.get() orelse unknown_size;
+        if (e.isLoaded) {
+            if (k.use == none) {
+                try x.uses.append(x.a, .{});
+                k.use = @intCast(x.uses.items.len - 1);
+            }
+            x.uses.items[k.use].loaded = true;
+        }
         try x.settle(k);
     }
 }
@@ -289,6 +297,17 @@ pub fn remove(x: *Assets, source: u16, keys: []const u64) void {
         const k = x.all.getPtr(.{ .source = source, .key = key }) orelse continue;
         k.removed = true;
         x.settle(k) catch {};
+    }
+}
+
+/// The game's freed them. They stay listed.
+pub fn unloaded(x: *Assets, source: u16, keys: []const u64) void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    defer x.moved();
+    for (keys) |key| {
+        const k = x.all.getPtr(.{ .source = source, .key = key }) orelse continue;
+        if (k.use != none) x.uses.items[k.use].loaded = false;
     }
 }
 
@@ -355,8 +374,14 @@ pub fn finished(x: *Assets, source: u16, number: u64, outcome: W.AssetOutcome) v
 
 fn went(u: *Use, outcome: W.AssetOutcome) void {
     switch (outcome) {
-        .loaded => u.loads += 1,
-        .missing => u.misses += 1,
+        .loaded => {
+            u.loads += 1;
+            u.loaded = true;
+        },
+        .missing => {
+            u.misses += 1;
+            u.loaded = false;
+        },
         else => {},
     }
 }
@@ -602,6 +627,7 @@ pub fn find(x: *Assets, a: Allocator, q: W.AssetQuery) error{OutOfMemory}![]u32 
             switch (q.show) {
                 .used => if (u.asks == 0 or k.place == .nowhere) continue,
                 .missing => if (!u.missing or k.place != .nowhere) continue,
+                .loaded => if (!u.loaded or k.place == .nowhere) continue,
                 else => if (k.place == .nowhere) continue,
             }
             if (!in.has(q, k.place) or std.mem.findScalar(u32, without, k.counted) != null) continue;
@@ -747,6 +773,7 @@ pub fn get(x: *Assets, a: Allocator, numbers: []const u32) error{OutOfMemory}![]
             .checks = u.checks,
             .lastUsed = seconds(u.last),
             .isMissing = u.missing,
+            .isLoaded = u.loaded,
             .isReadable = s.reader != null,
             .isHandled = x.handles(k) != null,
             .key = x.all.keys()[n].key,

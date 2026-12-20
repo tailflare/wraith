@@ -135,7 +135,7 @@ fn stop(r: *Row) void {
     x.steps.did("Stop animation");
 }
 
-fn seek(r: *Row, to: f32) void {
+fn seek(r: *Row, to: f64) void {
     const x = r.of;
     var p = x.playOfNow(r.entity) orelse return;
     p.at = to;
@@ -143,7 +143,7 @@ fn seek(r: *Row, to: f32) void {
     x.put(r.entity, p, "Animation time");
 }
 
-fn setRate(r: *Row, to: f32) void {
+fn setRate(r: *Row, to: f64) void {
     const x = r.of;
     var p = x.playOfNow(r.entity) orelse return;
     p.at = x.api.scene().played(r.entity, p);

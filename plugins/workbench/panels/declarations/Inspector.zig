@@ -44,6 +44,9 @@ shows_row: ?u64 = null,
 source: Text = .{},
 name: Text = .{},
 
+/// Only rows with names like this are shown.
+filter: Text = .{},
+
 /// An instance's address for each type, as typed, by the type's key.
 places: std.hash_map.Auto(u64, *Place) = .empty,
 
@@ -156,7 +159,7 @@ pub fn deinit(x: *Inspector) void {
     x.rows.deinit();
     x.picks.deinit(a);
     x.arena.deinit();
-    for ([_]*Text{ &x.source, &x.name, &x.typed, &x.refused }) |t| t.deinit();
+    for ([_]*Text{ &x.source, &x.name, &x.filter, &x.typed, &x.refused }) |t| t.deinit();
     var it = x.places.valueIterator();
     while (it.next()) |p| {
         p.*.text.deinit();
@@ -222,6 +225,8 @@ pub fn build(x: *Inspector, in: Ui.View, listed: *const Listing) !void {
         tools.with(.{ .key = .from("statics"), .size = .small, .tip = .from("Finds its statics. May run the class's static constructor") }).button(.from("Read statics"), .init(x, wantStatics));
     };
     try x.about(&f, place, outline);
+    f.room("Filter").with(.{ .key = .from("filter"), .grow = 1, .tip = .from("Shows only fields, members and functions with names like this") }).field(.from("Name"), .from(x.filter.get()), .init(x, typeFilter), .none, .none);
+    x.rows.filter = x.filter.get();
     x.rows.finds = info.origin != .runtime;
     x.rows.shows_gaps = x.builds();
     x.rows.adding = x.builds();
@@ -321,6 +326,10 @@ fn typeAt(x: *Inspector, to: skry.String) void {
     const p = x.placeOf() catch return;
     p.text.set(x.shared.a, to.slice()) catch return;
     x.look(p, true) catch {};
+}
+
+fn typeFilter(x: *Inspector, to: skry.String) void {
+    x.filter.set(x.shared.a, to.slice()) catch {};
 }
 
 fn typeSize(x: *Inspector, to: skry.String) void {

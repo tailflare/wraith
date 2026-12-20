@@ -6,12 +6,19 @@ const native = @import("native.zig").native;
 
 /// One instruction's length, operands and what it points at.
 pub const insn = @import("insn.zig");
+
 /// Assembling and disassembling text, Intel syntax.
 pub const intel = @import("intel/root.zig");
+
 /// Instructions as text.
 pub const disasm = intel.disasm;
+
+/// Follows code through its calls and jumps.
+pub const walk = @import("walk.zig");
+
 /// Copies instructions elsewhere and fixes relative operands.
 pub const relocate = @import("relocate.zig");
+
 /// Fixed-size text, cut at its capacity, for explaining failures without allocating.
 pub const Message = @import("Message.zig");
 

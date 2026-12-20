@@ -41,7 +41,7 @@ pub fn toggled(a: std.mem.Allocator, comptime func: anytype, args: anytype) !Tog
 
 pub fn slid(a: std.mem.Allocator, comptime func: anytype, args: anytype) !Slid {
     return .init(try bound(a, args), struct {
-        fn call(b: *const @TypeOf(args), to: f32) void {
+        fn call(b: *const @TypeOf(args), to: f64) void {
             @call(.auto, func, b.* ++ .{to});
         }
     }.call);

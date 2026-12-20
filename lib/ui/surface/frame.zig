@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Rect = @import("lib_math").Rect;
 const icon = @import("../draw/icon.zig");
 const paint = @import("../draw/paint.zig");

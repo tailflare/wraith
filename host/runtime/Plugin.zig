@@ -138,7 +138,7 @@ pub const Host = struct {
     usage: W.Usage = .none,
 
     /// Where it's running. Null in a test, which is nowhere.
-    about: ?*const About = null,
+    about: ?*About = null,
 
     /// What files the game uses. Null in a test, which hooks nothing.
     game_files: ?*GameFiles = null,

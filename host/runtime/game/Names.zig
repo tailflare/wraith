@@ -10,6 +10,7 @@ const Location = mem.Location;
 const Symbols = mem.Symbols;
 
 const Managed = @import("Managed.zig");
+const Fibers = @import("host_fibers").Fibers;
 
 const Names = @This();
 
@@ -27,6 +28,9 @@ now: Stamp = .{},
 
 /// Changes with `now`, so others know to look again.
 changes: atomic.Value(u32) = .init(1),
+
+/// Woken on each change, for tasks waiting on `changes`. Set by `wakeOn`.
+fibers: ?*Fibers = null,
 
 /// By text, which is ours.
 sigs: std.hash_map.String(Scan) = .empty,
@@ -96,6 +100,13 @@ pub fn init(n: *Names, gpa: std.mem.Allocator) error{Unexpected}!void {
     try n.watch.start();
 }
 
+/// Tasks waiting on `changes` are woken through `fibers`, till it's null.
+pub fn wakeOn(n: *Names, fibers: ?*Fibers) void {
+    n.lock.lock();
+    defer n.lock.unlock();
+    n.fibers = fibers;
+}
+
 pub fn deinit(n: *Names) void {
     n.watch.stop();
     for (n.all.keys(), n.all.values()) |key, *same| {
@@ -139,6 +150,7 @@ fn changed(n: *Names, what: std.meta.FieldEnum(Stamp)) void {
         inline else => |f| @field(n.now, @tagName(f)) +%= 1,
     }
     _ = n.changes.fetchAdd(1, .release);
+    if (n.fibers) |f| f.futexWake(&n.changes.raw, std.math.maxInt(u32));
     const more = what == .loads or what == .adds;
     for (n.all.values()) |same| for (same.items) |r| {
         if (what == .unloads) r.seen = 0;

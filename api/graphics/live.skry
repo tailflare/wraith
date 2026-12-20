@@ -9,7 +9,7 @@ trait LivePicture: Skry.Owned {
     fn age() ?f64;
 
     /// Draws the newest frame at `size`, with HDR as SDR. Does nothing over the game itself.
-    fn draw(draw: Ui.Draw, at: Math.Vec2, size: Math.Vec2) void;
+    fn draw(draw: Ui.Draw, at: Math.Vec2f, size: Math.Vec2f) void;
 
     /// Shows or hides one of this plugin's world drawings. The player's choice in `drawings` wins.
     fn show(drawing: WorldDrawing, on: bool) void;

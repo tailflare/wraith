@@ -9,12 +9,22 @@ extern struct Point;
 /// In whole pixels, from its top left.
 extern struct Rect;
 
-extern struct Vec2;
-extern struct Vec3;
-extern struct Vec4;
+extern struct Vec2f;
+extern struct Vec3f;
+extern struct Vec4f;
+extern struct Vec2d;
+
+/// For positions in the world, which large ones need.
+extern struct Vec3d;
+
+extern struct Vec4d;
 
 /// A rotation, `w` its real part.
-extern struct Quat;
+extern struct Quatf;
+
+extern struct Quatd;
 
 /// For row vectors, as Direct3D has them, `p * m`: a row after another, the last where it's moved to.
-extern struct Mat4;
+extern struct Mat4f;
+
+extern struct Mat4d;

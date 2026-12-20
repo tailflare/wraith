@@ -38,8 +38,8 @@ const Row = struct {
     is_provided: bool = false,
 
     /// In milliseconds. Null for what has none.
-    starts: ?f32 = null,
-    takes: ?f32 = null,
+    starts: ?f64 = null,
+    takes: ?f64 = null,
     runs: []const u8,
     help: []const u8 = "",
 

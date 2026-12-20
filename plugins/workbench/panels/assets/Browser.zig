@@ -61,7 +61,8 @@ said: std.heap.ArenaAllocator,
 /// The most of the panel the folders take, until it's resized.
 const usual_part = 0.4;
 
-const shows = [_]skry.String{ .from("All"), .from("Used") };
+const shows = [_]skry.String{ .from("All"), .from("Used"), .from("Loaded") };
+const shown = [_]W.AssetShow{ .there, .used, .loaded };
 
 /// Seconds between copies of the folders.
 const every = 0.5;
@@ -161,7 +162,7 @@ pub fn seen(p: *Browser) void {
     };
     if (p.folders.items.len == 0) return;
     const is_new = p.finding.follow(now, .{
-        .show = if (p.show == 0) .there else .used,
+        .show = shown[@min(p.show, shown.len - 1)],
         .folder = .from(p.in.path),
         .isUnnamed = p.in.unnamed,
         .text = .from(p.search.get()),
@@ -276,7 +277,7 @@ fn assets(p: *Browser, ui: Ui.View) void {
     t.sorted(.from(p.sort), .init(p, setSort));
     t.picked(.init(p, picked));
     t.opened(.init(p, openOne));
-    t.empty(.from(if (p.finding.asking != null) "Looking..." else if (p.search.get().len > 0) "No matches." else if (p.show == 1) "The game hasn't used any of these yet." else "Empty."));
+    t.empty(.from(if (p.finding.asking != null) "Looking..." else if (p.search.get().len > 0) "No matches." else if (p.show == 1) "The game hasn't used any of these yet." else if (p.show == 2) "The game has none of these loaded." else "Empty."));
     if (p.shows_asset) |key| t.show(.from(&[_]u64{key}));
 }
 
@@ -338,7 +339,7 @@ fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     f.say("From", .soft, x.from.slice());
     f.say("Used", .soft, if (x.lastUsed > 0) units.say(a, "{s} ago", .{units.since(a, p.shared.api.time().real() - x.lastUsed)}) else "not yet");
     if (x.asks > 0) f.say("Requested", .soft, units.count(a, x.asks));
-    if (x.loads > 0) f.say("Loaded", .soft, units.count(a, x.loads));
+    if (x.loads > 0) f.say("Loaded", .soft, if (x.isLoaded) units.say(a, "{s}, and in memory now", .{units.count(a, x.loads)}) else units.count(a, x.loads));
     if (x.misses > 0) f.say("Not found", .warning, units.count(a, x.misses));
     if (x.checks > 0) f.say("Checked", .soft, units.count(a, x.checks));
 }

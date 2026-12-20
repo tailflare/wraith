@@ -323,7 +323,7 @@ pub fn toggle(r: *Relay, label: skry.String, on: bool, changed: Given("toggle", 
     r.ui.toggle(label, on, r.held(changed));
 }
 
-pub fn slider(r: *Relay, label: skry.String, value: f32, range: Ui.Range, changed: Given("slider", 4)) void {
+pub fn slider(r: *Relay, label: skry.String, value: f64, range: Ui.Range, changed: Given("slider", 4)) void {
     r.ui.slider(label, value, range, r.held(changed));
 }
 
@@ -335,11 +335,11 @@ pub fn numbers(r: *Relay, label: skry.String, values: skry.ConstSlice(f64), rang
     r.ui.numbers(label, values, range, r.held(changed));
 }
 
-pub fn vectors(r: *Relay, values: skry.ConstSlice(math.Vec3), range: Ui.Range, changed: Given("vectors", 3)) void {
+pub fn vectors(r: *Relay, values: skry.ConstSlice(math.Vec3d), range: Ui.Range, changed: Given("vectors", 3)) void {
     r.ui.vectors(values, range, r.held(changed));
 }
 
-pub fn rotations(r: *Relay, values: skry.ConstSlice(math.Quat), changed: Given("rotations", 2)) void {
+pub fn rotations(r: *Relay, values: skry.ConstSlice(math.Quatd), changed: Given("rotations", 2)) void {
     r.ui.rotations(values, r.held(changed));
 }
 

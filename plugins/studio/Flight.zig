@@ -2,8 +2,8 @@
 
 const std = @import("std");
 const math = @import("wraith_math").Wraith.Math;
-const Quat = math.Quat;
-const Vec3 = math.Vec3;
+const Quatd = math.Quatd;
+const Vec3d = math.Vec3d;
 
 const Flight = @This();
 
@@ -19,27 +19,27 @@ around: ?Around = null,
 /// Orbiting: its position comes from these. It looks at `offset` from `centre`, `distance` away.
 pub const Around = struct {
     /// The followed target, which isn't smoothed as it's the game's.
-    centre: Vec3,
-    to_offset: Vec3 = .init(0, 0, 0),
-    offset: Vec3,
-    to_distance: f32,
-    distance: f32,
+    centre: Vec3d,
+    to_offset: Vec3d = .init(0, 0, 0),
+    offset: Vec3d,
+    to_distance: f64,
+    distance: f64,
 };
 
 pub const Pose = struct {
-    position: Vec3,
+    position: Vec3d,
 
-    /// As in `Quat.fromAngles`: `x` is down, `y` right and `z` tilts left. `y` can be any number of turns.
-    angles: Vec3,
+    /// As in `Quatd.fromAngles`. `y` can be any number of turns.
+    angles: Vec3d,
 
     /// From top to bottom, in radians. Null for one that isn't known.
-    fov: ?f32,
+    fov: ?f64,
 
-    pub fn of(position: Vec3, turned: Quat, fov: ?f32) Pose {
+    pub fn of(position: Vec3d, turned: Quatd, fov: ?f64) Pose {
         return .{ .position = position, .angles = turned.normalize().angles(), .fov = fov };
     }
 
-    pub fn rotation(p: Pose) Quat {
+    pub fn rotation(p: Pose) Quatd {
         return .fromAngles(p.angles);
     }
 };
@@ -47,19 +47,19 @@ pub const Pose = struct {
 /// The input for one step.
 pub const Asked = struct {
     /// Each from -1 to 1: right, up, and ahead.
-    move: Vec3 = .init(0, 0, 0),
+    move: Vec3d = .init(0, 0, 0),
 
     /// In radians: right, and up.
-    turn: [2]f32 = .{ 0, 0 },
+    turn: [2]f64 = .{ 0, 0 },
 
     /// To the left, in radians.
-    roll: f32 = 0,
+    roll: f64 = 0,
 
     /// In, as a part of the field of view in all.
-    zoom: f32 = 0,
+    zoom: f64 = 0,
 
     /// Towards the orbit point, or forward without one, in wheel notches.
-    closer: f32 = 0,
+    closer: f64 = 0,
 };
 
 const radians = std.math.pi / 180.0;
@@ -81,21 +81,21 @@ pub fn at(pose: Pose) Flight {
 }
 
 /// `speed` is in metres a second, and `dt` and `smoothing` in seconds.
-pub fn step(f: *Flight, asked: Asked, speed: f32, smoothing: f32, dt: f32) void {
+pub fn step(f: *Flight, asked: Asked, speed: f64, smoothing: f64, dt: f64) void {
     const to = &f.to;
     to.angles.y += asked.turn[0];
     to.angles.x = std.math.clamp(to.angles.x - asked.turn[1], -steepest, steepest);
     to.angles.z += asked.roll;
     if (to.fov) |fov| setFov(to, fov * @exp(-asked.zoom));
     // Up is the world's, and ahead where it looks, however it's tipped
-    const untipped: Quat = .fromAngles(.init(to.angles.x, to.angles.y, 0));
+    const untipped: Quatd = .fromAngles(.init(to.angles.x, to.angles.y, 0));
     const move = untipped.rotate(.init(asked.move.x, 0, asked.move.z)).add(.init(0, asked.move.y, 0));
     const far = move.length();
     // Two ways at once is no faster than one
     const moved = move.scale(speed * dt / @max(far, 1));
     if (f.around) |*a| {
         a.to_offset = a.to_offset.add(moved);
-        a.to_distance = std.math.clamp(a.to_distance * std.math.pow(f32, 1.2, -asked.closer), nearest, furthest);
+        a.to_distance = std.math.clamp(a.to_distance * std.math.pow(f64, 1.2, -asked.closer), nearest, furthest);
     } else to.position = to.position.add(moved).add(untipped.rotate(.init(0, 0, 1)).scale(asked.closer * speed * notch));
 
     const part = if (smoothing <= 0) 1 else 1 - @exp(-dt * 4.6 / smoothing);
@@ -110,12 +110,12 @@ pub fn step(f: *Flight, asked: Asked, speed: f32, smoothing: f32, dt: f32) void 
     f.now.fov = if (f.now.fov) |fov| fov + ((to.fov orelse fov) - fov) * part else to.fov;
 }
 
-fn ahead(angles: Vec3) Vec3 {
-    return Quat.fromAngles(angles).rotate(.init(0, 0, 1));
+fn ahead(angles: Vec3d) Vec3d {
+    return Quatd.fromAngles(angles).rotate(.init(0, 0, 1));
 }
 
 /// Goes about `centre` from here on, turning to face it from where it is.
-pub fn orbit(f: *Flight, centre: Vec3) void {
+pub fn orbit(f: *Flight, centre: Vec3d) void {
     const way = centre.sub(f.now.position);
     const far = way.length();
     f.around = .{ .centre = centre, .offset = f.now.position.add(ahead(f.now.angles).scale(far)).sub(centre), .to_distance = allowed(far), .distance = far };
@@ -125,7 +125,7 @@ pub fn orbit(f: *Flight, centre: Vec3) void {
     f.goTo(to);
 }
 
-pub fn allowed(far: f32) f32 {
+pub fn allowed(far: f64) f64 {
     return std.math.clamp(far, nearest, furthest);
 }
 
@@ -135,27 +135,27 @@ pub fn leave(f: *Flight) void {
     f.to.position = f.now.position;
 }
 
-pub fn setFov(p: *Pose, fov: f32) void {
+pub fn setFov(p: *Pose, fov: f64) void {
     p.fov = std.math.clamp(fov, least_fov, most_fov);
 }
 
 /// On its way to `pose`, the short way round.
 pub fn goTo(f: *Flight, pose: Pose) void {
     f.to = pose;
-    for ([_]*f32{ &f.to.angles.y, &f.to.angles.z }, [_]f32{ f.now.angles.y, f.now.angles.z }) |x, from| {
+    for ([_]*f64{ &f.to.angles.y, &f.to.angles.z }, [_]f64{ f.now.angles.y, f.now.angles.z }) |x, from| {
         const turn = 2 * std.math.pi;
         x.* -= turn * @round((x.* - from) / turn);
     }
 }
 
-pub fn turnTo(f: *Flight, angles: Vec3) void {
+pub fn turnTo(f: *Flight, angles: Vec3d) void {
     var to = f.to;
     to.angles = .init(std.math.clamp(angles.x, -steepest, steepest), angles.y, angles.z);
     f.goTo(to);
 }
 
 /// The same, with each within half a turn.
-pub fn within(angles: Vec3) Vec3 {
+pub fn within(angles: Vec3d) Vec3d {
     const turn = 2 * std.math.pi;
     return .init(angles.x, angles.y - turn * @round(angles.y / turn), angles.z - turn * @round(angles.z / turn));
 }
@@ -168,7 +168,7 @@ pub fn level(f: *Flight) void {
 
 const testing = std.testing;
 
-fn still(angles: Vec3) Flight {
+fn still(angles: Vec3d) Flight {
     return .at(.{ .position = .init(1, 2, 3), .angles = angles, .fov = 1 });
 }
 
@@ -210,7 +210,7 @@ test "it's turned to what's asked, the short way and no further than up" {
 
 test "it turns to what it's around without a jump, goes about it as far away, and follows it" {
     var f = still(.init(0, 0, 0.2));
-    const centre: Vec3 = .init(5, 3, 3);
+    const centre: Vec3d = .init(5, 3, 3);
     const far = centre.distance(f.now.position);
     f.orbit(centre);
     f.step(.{}, 1, 0.5, 1e-6);

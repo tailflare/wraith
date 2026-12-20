@@ -5,8 +5,8 @@ const std = @import("std");
 
 pub const c = @import("imgui_c");
 
-pub const Vec2 = c.ImVec2;
-pub const Vec4 = c.ImVec4;
+pub const Vec2f = c.ImVec2;
+pub const Vec4f = c.ImVec4;
 
 /// An `ImVector`'s items. Empty ones may have no buffer.
 pub fn items(v: anytype) []std.meta.Child(@TypeOf(v.Data)) {

@@ -26,7 +26,7 @@ attribute Unit { text: string }
 [On(field, static)]
 attribute Length {}
 
-/// Shown like another type with the same layout, like `SameAs(Math.Mat4)`.
+/// Shown like another type with the same layout, like `SameAs(Math.Mat4f)`.
 [On(field, static, struct)]
 attribute SameAs { type: name }
 

@@ -59,8 +59,8 @@ struct PhaseInfo {
     runs: u64,
 
     /// When it last started, in milliseconds since the round began, and how long it took.
-    at: f32,
-    took: f32,
+    at: f64,
+    took: f64,
 
     /// What plugins have there, in the order of `When`.
     work: []const PhaseWork,
@@ -74,7 +74,7 @@ struct PhaseWork {
 
     /// How many callbacks, and how long they last took, in milliseconds.
     count: u32,
-    took: f32,
+    took: f64,
 }
 
 /// Runs code in the game's phases. The phase's thread waits for each call, so waiting in one holds up the game.

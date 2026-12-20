@@ -127,4 +127,7 @@ trait Api {
 
     /// Crashes the game with a report that says `message`, for a plugin's panics. Never returns.
     fn panic(message: string) void;
+
+    /// Says the game's engine, any engine, over what detection found.
+    fn setEngine(engine: EngineInfo) void;
 }

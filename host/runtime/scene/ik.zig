@@ -5,14 +5,14 @@ const math = @import("lib_math");
 const W = @import("wraith").Wraith;
 const posing = @import("posing.zig");
 const Allocator = std.mem.Allocator;
-const Mat4 = math.Mat4;
-const Quat = math.Quat;
-const Vec3 = math.Vec3;
+const Mat4d = math.Mat4d;
+const Quatd = math.Quatd;
+const Vec3d = math.Vec3d;
 
 const tiny = 1e-6;
 
 /// Solves the enabled `chains` in order, on top of the pose in `worlds`. Bakes those ending at `baking`'s tip. False if nothing changed.
-pub fn apply(a: Allocator, bones: []const W.Bone, chains: []const W.IkChain, worlds: []Mat4, baking: ?*Baking) error{OutOfMemory}!bool {
+pub fn apply(a: Allocator, bones: []const W.Bone, chains: []const W.IkChain, worlds: []Mat4d, baking: ?*Baking) error{OutOfMemory}!bool {
     if (bones.len != worlds.len or bones.len == 0) return false;
     var any = false;
     for (chains) |*c| {
@@ -29,7 +29,7 @@ pub const Baking = struct {
     tip: W.PartId,
     turns: std.ArrayList(Turn) = .empty,
 
-    pub const Turn = struct { bone: W.PartId, by: Quat };
+    pub const Turn = struct { bone: W.PartId, by: math.Quatd };
 };
 
 /// `edits` with what `turns` do on top of them, in `a`.
@@ -65,18 +65,18 @@ fn chainOf(a: Allocator, bones: []const W.Bone, tip: usize, count: u32) error{Ou
     return out.toOwnedSlice(a);
 }
 
-fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat4, baking: ?*Baking) error{OutOfMemory}!bool {
+fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat4d, baking: ?*Baking) error{OutOfMemory}!bool {
     const tip = for (bones, 0..) |*b, i| {
         if (b.id == c.tip) break i;
     } else return false;
     const at = try chainOf(a, bones, tip, c.bones);
     defer a.free(at);
     if (at.len == 0) return false;
-    const chain = try a.alloc(Mat4, at.len);
+    const chain = try a.alloc(Mat4d, at.len);
     defer a.free(chain);
     for (chain, at) |*m, i| m.* = worlds[i];
 
-    const base = if (c.space == .world) Mat4.identity else worlds[0];
+    const base = if (c.space == .world) Mat4d.identity else worlds[0];
     const target = base.transformPoint(c.target);
     switch (c.solver) {
         .ccd => ccd(chain, target, c.iterations, c.tolerance),
@@ -91,7 +91,7 @@ fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat
 
     const weight = std.math.clamp(c.weight, 0, 1);
     // The transform from its old place, or null if it hasn't moved
-    const moves = try a.alloc(?Mat4, bones.len);
+    const moves = try a.alloc(?Mat4d, bones.len);
     defer a.free(moves);
     @memset(moves, null);
     var next: usize = 0;
@@ -107,7 +107,7 @@ fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat
         next += 1;
         // Only turned, so its length and size stay
         var by = want.rotation().mul(world.rotation().conjugate()).normalize();
-        if (weight < 1) by = Quat.identity.slerp(by, weight).normalize();
+        if (weight < 1) by = Quatd.identity.slerp(by, weight).normalize();
         const undo = was.inverse() orelse continue;
         const now = by.toMat4().mul(world.*);
         if (!posing.isFinite(now)) continue;
@@ -119,31 +119,31 @@ fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat
     return any;
 }
 
-fn pos(chain: []const Mat4, i: usize) Vec3 {
+fn pos(chain: []const Mat4d, i: usize) Vec3d {
     return chain[i].getTranslation();
 }
 
 /// Turns `chain[from..]` by `q`, in the world's axes, round `chain[from]`.
-fn turnAt(chain: []Mat4, from: usize, q: Quat) void {
+fn turnAt(chain: []Mat4d, from: usize, q: Quatd) void {
     const p = pos(chain, from);
-    const m = Mat4.translation(p.neg()).mul(q.toMat4()).mul(Mat4.translation(p));
+    const m = Mat4d.translation(p.neg()).mul(q.toMat4()).mul(Mat4d.translation(p));
     for (chain[from..]) |*c| c.* = c.mul(m);
 }
 
 /// Turns `chain[from..]` so `dir` points along `to`. Nothing if either's zero.
-fn turnToward(chain: []Mat4, from: usize, dir: Vec3, to: Vec3) void {
+fn turnToward(chain: []Mat4d, from: usize, dir: Vec3d, to: Vec3d) void {
     if (dir.lengthSq() < tiny * tiny or to.lengthSq() < tiny * tiny) return;
     turnAt(chain, from, .between(dir.normalize(), to.normalize()));
 }
 
 /// Any direction at right angles to `v`, which is 1 long.
-fn anyPerpendicular(v: Vec3) Vec3 {
-    const c = Vec3.unit_x.cross(v);
-    return if (c.lengthSq() > tiny) c.normalize() else Vec3.unit_y.cross(v).normalize();
+fn anyPerpendicular(v: Vec3d) Vec3d {
+    const c = Vec3d.unit_x.cross(v);
+    return if (c.lengthSq() > tiny) c.normalize() else Vec3d.unit_y.cross(v).normalize();
 }
 
 /// Bends the middle joint to the right length, aims the root at the target, then twists the limb toward the pole.
-fn twoBone(chain: []Mat4, target: Vec3, pole: ?Vec3) void {
+fn twoBone(chain: []Mat4d, target: Vec3d, pole: ?Vec3d) void {
     if (chain.len != 3) return;
     const a = pos(chain, 0);
     const b = pos(chain, 1);
@@ -160,7 +160,7 @@ fn twoBone(chain: []Mat4, target: Vec3, pole: ?Vec3) void {
     // At right angles to `u` in the bend's plane, on the side it bends now, else away from the pole
     var v = w.sub(u.scale(w.dot(u)));
     if (v.lengthSq() < tiny) {
-        const away = if (pole) |p| b.sub(p).normalize() else Vec3.zero;
+        const away = if (pole) |p| b.sub(p).normalize() else Vec3d.zero;
         v = away.sub(u.scale(away.dot(u)));
         if (v.lengthSq() < tiny) v = anyPerpendicular(u);
     }
@@ -178,7 +178,7 @@ fn twoBone(chain: []Mat4, target: Vec3, pole: ?Vec3) void {
 }
 
 /// From the bone above the tip back to the root, each turned to put the tip on the line to the target.
-fn ccd(chain: []Mat4, target: Vec3, iterations: u32, tolerance: f32) void {
+fn ccd(chain: []Mat4d, target: Vec3d, iterations: u32, tolerance: f64) void {
     const tip = chain.len - 1;
     for (0..@max(iterations, 1)) |_| {
         if (pos(chain, tip).distance(target) <= tolerance) return;
@@ -192,14 +192,14 @@ fn ccd(chain: []Mat4, target: Vec3, iterations: u32, tolerance: f32) void {
 }
 
 /// Joints moved to the target and back to the root, keeping their lengths, then bones turned to them.
-fn fabrik(a: Allocator, chain: []Mat4, target: Vec3, iterations: u32, tolerance: f32) error{OutOfMemory}!void {
+fn fabrik(a: Allocator, chain: []Mat4d, target: Vec3d, iterations: u32, tolerance: f64) error{OutOfMemory}!void {
     const n = chain.len;
     if (n < 2) return;
-    const p = try a.alloc(Vec3, n);
+    const p = try a.alloc(Vec3d, n);
     defer a.free(p);
-    const long = try a.alloc(f32, n - 1);
+    const long = try a.alloc(f64, n - 1);
     defer a.free(long);
-    var total: f32 = 0;
+    var total: f64 = 0;
     for (p, 0..) |*x, i| x.* = pos(chain, i);
     for (long, 0..) |*x, i| {
         x.* = p[i + 1].distance(p[i]);
@@ -227,33 +227,33 @@ fn fabrik(a: Allocator, chain: []Mat4, target: Vec3, iterations: u32, tolerance:
 }
 
 /// The way from `from` to `to`, or to `fallback` when they're the same place.
-fn towards(from: Vec3, to: Vec3, fallback: Vec3) Vec3 {
+fn towards(from: Vec3d, to: Vec3d, fallback: Vec3d) Vec3d {
     const d = to.sub(from);
     if (d.length() > tiny) return d.normalize();
     const f = fallback.sub(from);
-    return if (f.length() > tiny) f.normalize() else Vec3.unit_x;
+    return if (f.length() > tiny) f.normalize() else Vec3d.unit_x;
 }
 
 /// Only the last of it.
-fn lookAt(chain: []Mat4, target: Vec3, axis: Vec3) void {
+fn lookAt(chain: []Mat4d, target: Vec3d, axis: Vec3d) void {
     const last = chain.len - 1;
     turnToward(chain, last, chain[last].transformDir(axis), target.sub(pos(chain, last)));
 }
 
-fn axisOf(axis: W.IkAxis) Vec3 {
+fn axisOf(axis: W.IkAxis) Vec3d {
     return switch (axis) {
-        .minusX => Vec3.unit_x.neg(),
-        .y => Vec3.unit_y,
-        .minusY => Vec3.unit_y.neg(),
-        .z => Vec3.unit_z,
-        .minusZ => Vec3.unit_z.neg(),
-        else => Vec3.unit_x,
+        .minusX => Vec3d.unit_x.neg(),
+        .y => Vec3d.unit_y,
+        .minusY => Vec3d.unit_y.neg(),
+        .z => Vec3d.unit_z,
+        .minusZ => Vec3d.unit_z.neg(),
+        else => Vec3d.unit_x,
     };
 }
 
 const testing = std.testing;
 
-fn at_(x: f32, y: f32, z: f32) Mat4 {
+fn at_(x: f64, y: f64, z: f64) Mat4d {
     return .translation(.init(x, y, z));
 }
 
@@ -262,23 +262,23 @@ fn id(n: u64) W.PartId {
 }
 
 /// A root, an arm of `n` bones along x with a slight bend, and a ring on its hand.
-fn armOf(comptime n: u32) struct { bones: [n + 2]W.Bone, worlds: [n + 2]Mat4 } {
+fn armOf(comptime n: u32) struct { bones: [n + 2]W.Bone, worlds: [n + 2]Mat4d } {
     var bones: [n + 2]W.Bone = undefined;
-    var worlds: [n + 2]Mat4 = undefined;
+    var worlds: [n + 2]Mat4d = undefined;
     for (&bones, &worlds, 0..) |*b, *w, i| {
         b.* = .{ .id = id(i + 1), .name = .empty, .parent = if (i == 0) .none else .from(@as(u32, @intCast(i - 1))) };
-        const x: f32 = @floatFromInt(i);
+        const x: f64 = @floatFromInt(i);
         // Each turned and sized its own way, as a game's are
         w.* = .transform(.init(x, if (i % 2 == 0) 0.1 else 0, 0), .fromAxisAngle(.unit_y, x), .splat(1 + x));
     }
     return .{ .bones = bones, .worlds = worlds };
 }
 
-fn chainTo(solver: W.IkSolver, n: u32, target: Vec3) W.IkChain {
+fn chainTo(solver: W.IkSolver, n: u32, target: Vec3d) W.IkChain {
     return .{ .tip = id(n + 1), .solver = solver, .bones = n, .space = .world, .target = target, .rotation = .none, .pole = .none, .iterations = 64, .tolerance = 1e-4 };
 }
 
-fn expectLengths(before: []const Mat4, after: []const Mat4) !void {
+fn expectLengths(before: []const Mat4d, after: []const Mat4d) !void {
     for (1..before.len) |i| try testing.expectApproxEqAbs(pos(before, i).distance(pos(before, i - 1)), pos(after, i).distance(pos(after, i - 1)), 1e-3);
     for (before, after) |b, x| try testing.expect(posing.sizeOf(b).approxEql(posing.sizeOf(x), 1e-3));
 }
@@ -286,7 +286,7 @@ fn expectLengths(before: []const Mat4, after: []const Mat4) !void {
 test "every solver reaches what's in reach, with each bone as long and big as it was, and what's on the tip goes along" {
     inline for (.{ .{ W.IkSolver.twoBone, 3 }, .{ W.IkSolver.ccd, 5 }, .{ W.IkSolver.fabrik, 5 } }) |x| {
         const arm = armOf(x[1]);
-        for ([_]Vec3{ .init(2, 1, 0.5), .init(1.5, -0.5, 1) }) |target| {
+        for ([_]Vec3d{ .init(2, 1, 0.5), .init(1.5, -0.5, 1) }) |target| {
             var worlds = arm.worlds;
             try testing.expect(try apply(testing.allocator, &arm.bones, &.{chainTo(x[0], x[1], target)}, &worlds, null));
             try testing.expect(pos(&worlds, x[1]).distance(target) < 1e-2);
@@ -303,7 +303,7 @@ test "every solver reaches what's in reach, with each bone as long and big as it
 
 test "two bones bend toward the pole, from any side" {
     const arm = armOf(3);
-    for ([_]Vec3{ .init(0, 5, 0), .init(0, -5, 0), .init(0, 0, 5), .init(0, 0, -5) }) |pole| {
+    for ([_]Vec3d{ .init(0, 5, 0), .init(0, -5, 0), .init(0, 0, 5), .init(0, 0, -5) }) |pole| {
         var worlds = arm.worlds;
         var c = chainTo(.twoBone, 3, .init(2.5, 0, 0));
         c.pole = .from(pole);
@@ -327,10 +327,10 @@ test "looking turns one bone's axis at the target" {
 
 test "a target goes with its entity or stays, its turn's the tip's, and half a weight goes less far" {
     const arm = armOf(3);
-    const moved: Mat4 = .transform(.init(10, 0, 3), .fromAxisAngle(.unit_y, 0.8), .one);
+    const moved: Mat4d = .transform(.init(10, 0, 3), .fromAxisAngle(.unit_y, 0.8), .one);
     var elsewhere = arm.worlds;
     for (&elsewhere) |*w| w.* = w.mul(moved);
-    const turn: Quat = .fromAxisAngle(.unit_z, 1);
+    const turn: Quatd = .fromAxisAngle(.unit_z, 1);
     var c = chainTo(.twoBone, 3, .init(2, 1, 0.5));
     c.space = .entity;
     c.rotation = .from(turn);
@@ -357,7 +357,7 @@ test "baked, the bones are where the chain had them" {
     defer arena.deinit();
     const a = arena.allocator();
     const arm = armOf(4);
-    const edits = [_]W.BoneOverride{.{ .bone = id(3), .position = .none, .rotation = .from(Quat.fromAxisAngle(.unit_x, 0.6)), .scale = .none }};
+    const edits = [_]W.BoneOverride{.{ .bone = id(3), .position = .none, .rotation = .from(math.Quatd.fromAxisAngle(.unit_x, 0.6)), .scale = .none }};
     const c = chainTo(.ccd, 4, .init(2, 1, 1));
     var solved = arm.worlds;
     _ = try posing.apply(a, &arm.bones, &edits, &solved, true);

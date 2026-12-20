@@ -29,11 +29,11 @@ var handle: ?*anyopaque = null;
 var thread: ?os.thread.Thread = null;
 var wake: os.sync.Signal = .{};
 var stopping: os.atomic.Value(bool) = .init(false);
-var logged: u32 = 0;
+var logged: os.atomic.Value(u32) = .init(0);
 
 pub fn start() !void {
     stopping.store(false, .release);
-    logged = 0;
+    logged.store(0, .monotonic);
     thread = try os.thread.spawn("Wraith faults seen", {}, run);
     errdefer stop();
     // Added last, so it doesn't log exceptions others handle, like our own read faults
@@ -55,6 +55,8 @@ fn raised(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
     switch (@as(u32, @bitCast(@backingInt(record.ExceptionCode)))) {
         // Access violations, and bad pages, instructions, alignment and integer maths. Not C++'s throws
         0xC0000005, 0xC0000006, 0xC000001D, 0xC0000096, 0x80000002, 0xC0000094, 0xC0000095 => copy(record, info.ContextRecord.?),
+        // Unreal's fatal errors
+        1 => copy(record, info.ContextRecord.?),
         else => {},
     }
     return Debug.EXCEPTION_CONTINUE_SEARCH;
@@ -83,16 +85,20 @@ fn copy(record: *const Debug.EXCEPTION_RECORD, context: *const Debug.CONTEXT) vo
 fn run(_: void) void {
     while (!stopping.load(.acquire)) {
         _ = wake.wait(null);
-        for (&all) |*s| {
-            if (s.fill.load(.acquire) != .full) continue;
-            if (logged < most) write(s);
-            s.fill.store(.free, .release);
-        }
+        flush();
+    }
+}
+
+/// Logs what's copied and not yet logged, on this thread.
+pub fn flush() void {
+    for (&all) |*s| {
+        if (s.fill.cmpxchgStrong(.full, .filling, .acq_rel, .acquire) != null) continue;
+        if (logged.fetchAdd(1, .monotonic) < most) write(s);
+        s.fill.store(.free, .release);
     }
 }
 
 fn write(s: *const Slot) void {
-    logged += 1;
     var arena: std.heap.ArenaAllocator = .init(usage.heap.named("crash"));
     defer arena.deinit();
     const a = arena.allocator();
@@ -111,5 +117,5 @@ fn write(s: *const Slot) void {
         (os.symbols.describe(a, s.ip) catch null) orelse "no module",
         if (found == 0) "no code addresses" else stack.written(),
     });
-    if (logged == most) log.warn("too many faults, not logging any more", .{});
+    if (logged.load(.monotonic) == most) log.warn("too many faults, not logging any more", .{});
 }

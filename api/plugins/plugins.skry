@@ -169,7 +169,7 @@ trait PluginControl {
     async fn reload(id: ?string) PluginError!void;
 }
 
-/// A declaration found by a plugin's `[Locates]` attribute, in the plugin using it.
+/// What a `[Locates]` attribute finds. A static is a fn with no params.
 struct Located {
     plugin: string,
 
@@ -183,7 +183,7 @@ struct Located {
 
 /// Finds the declarations with one of a plugin's `[Locates]` attributes, the first time each is called, on that thread.
 trait DeclFinder {
-    /// Where `found` is, 0 if nowhere, or null to be asked again. `where` is the attribute's values.
+    /// Where `found` is, 0 for nowhere, null to ask again.
     fn locate(found: Located, where: *const void) ?usize;
 
     /// `plugin`'s code is going, so what was made for it can go too.

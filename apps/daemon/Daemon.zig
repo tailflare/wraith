@@ -210,7 +210,9 @@ const Conn = struct {
             for (found) |f| d.give(c, f.folder.slice()) catch return failed(pair);
         }
         const theme = d.settings.theme() catch return failed(pair);
-        rt.resolve(pair.resolver, L.Joined{ .plugins = .from(found), .console = console, .theme = theme, .roaming = .from(d.options.roots.roaming), .local = .from(d.options.roots.local), .bin = .from(d.options.bin) });
+        var stated = [1]W.Install{session.install};
+        Catalog.stateEngines(d, rt.holding(&pair.resolver), &stated) catch return failed(pair);
+        rt.resolve(pair.resolver, L.Joined{ .plugins = .from(found), .console = console, .theme = theme, .roaming = .from(d.options.roots.roaming), .local = .from(d.options.roots.local), .bin = .from(d.options.bin), .engine = stated[0].engine });
         d.changes.mark(.sessions);
         return pair.promise;
     }
@@ -1075,7 +1077,9 @@ const Played = struct {
 /// The install `p` names. Fails if it has anti-cheat, unless ignored.
 fn playable(d: *Daemon, a: std.mem.Allocator, p: *Play) boot.Error!W.Install {
     // Its folder's anti-cheat too, not only what its store says
-    const install = stores.withFolder(a, d.io(), try d.installOf(a, p.id)) catch return error.Failed;
+    var stated = [1]W.Install{stores.withFolder(a, d.io(), try d.installOf(a, p.id)) catch return error.Failed};
+    Catalog.stateEngines(d, a, &stated) catch return error.Failed;
+    const install = stated[0];
     const name = install.name.optional() orelse p.id;
     if (install.anticheat.len != 0 and !p.ignore_anticheat) {
         return d.refuse(error.AntiCheat, "{s} has anti-cheat ({s})", .{ name, install.anticheat.slice()[0].label.slice() });
@@ -1397,15 +1401,15 @@ const Served = struct {
         rt.resolve(resolver, skry.Slice(C.Process).from(d.unit.copiesOf("Wraith.Commands.Process", C.Process, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
     }
 
-    pub fn anticheat(s: *Served) Skry.Promise(skry.Slice(W.Detected)) {
-        return s.daemon.later(Skry.Promise(skry.Slice(W.Detected)), anticheatLater, .{s.daemon});
+    pub fn anticheat(s: *Served) Skry.Promise(skry.Slice(W.AntiCheat)) {
+        return s.daemon.later(Skry.Promise(skry.Slice(W.AntiCheat)), anticheatLater, .{s.daemon});
     }
 
     fn anticheatLater(d: *Daemon, resolver: rt.Resolver) void {
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
         const list = detect.anticheat.system(arena.allocator()) catch return resolver.fail(.internal);
-        rt.resolve(resolver, skry.Slice(W.Detected).from(d.unit.copiesOf("Wraith.Detected", W.Detected, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
+        rt.resolve(resolver, skry.Slice(W.AntiCheat).from(d.unit.copiesOf("Wraith.AntiCheat", W.AntiCheat, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
     }
 
     pub fn inject(s: *Served, target: skry.String, console: bool) Booted {
@@ -1656,6 +1660,7 @@ const Served = struct {
         var reads: std.Io.Group = .init;
         for (list) |*i| reads.concurrent(d.io(), inspect, .{ d, a, i }) catch inspect(d, a, i);
         reads.await(d.io()) catch return resolver.fail(.cancelled);
+        Catalog.stateEngines(d, a, list) catch {};
         d.remember(list) catch {};
         rt.resolve(resolver, skry.Slice(W.Install).from(d.unit.copiesOf("Wraith.Install", W.Install, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
     }

@@ -11,7 +11,7 @@ const Handles = @import("Handles.zig");
 const Marks = @import("Marks.zig");
 const Notices = @import("Notices.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = wraith.Wraith;
 
 const Picture = @This();
@@ -58,8 +58,8 @@ fn build(p: *Picture, all: Ui.View) void {
     // So the corners' contents don't cover the camera's line
     const ui = both.with(.{ .key = .from("picture"), .spacing = 0 }).column();
     ui.canvas(0, .init(p, draw));
-    const corner = ui.with(.{ .key = .from("tools"), .spacing = 2 }).over(.topLeft);
-    p.tools(corner);
+    const corner = ui.with(.{ .key = .from("tools"), .spacing = 6 }).over(.topLeft).row();
+    p.tools(corner.with(.{ .key = .from("buttons"), .spacing = 2 }).column());
     p.notices.build(corner);
     const seen = ui.with(.{ .key = .from("seen") }).over(.topRight).row();
     seen.with(.{ .key = .from("fps") }).live(1, .init(p, rate));
@@ -73,7 +73,6 @@ fn build(p: *Picture, all: Ui.View) void {
 fn tools(p: *Picture, ui: Ui.View) void {
     ui.with(.{ .key = .from("pick"), .icon = .from("crosshair"), .on = p.marks.picking.load(.acquire) and !p.marks.for_orbit.load(.acquire), .tip = .from("Click something in the picture or the game to select it. Ctrl adds or removes. Escape stops. Turn off to select bones") }).button(.empty, .init(p, pick));
     if (!p.handles.up.load(.acquire)) return;
-    ui.gap();
     const mode = p.handles.mode.load(.acquire);
     var said: std.heap.ArenaAllocator = .init(p.commands.a);
     defer said.deinit();
@@ -148,12 +147,12 @@ fn pick(p: *Picture) void {
     p.marks.setPicking(!is_on);
 }
 
-fn draw(p: *Picture, d: Ui.Draw, room: Vec2) void {
+fn draw(p: *Picture, d: Ui.Draw, room: Vec2f) void {
     if (p.live.table == null or room.x < 8 or room.y < 8) return p.letGo();
     d.rect(.zero, room, 0x000000FF, 0, 0);
     const known = p.live.size().get();
     // Ask for it here, as the game is only copied while something draws it
-    const size: Vec2 = if (known) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
+    const size: Vec2f = if (known) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
     const shown = size.scale(@min(room.x / size.x, room.y / size.y));
     const at = room.sub(shown).scale(0.5);
     p.live.draw(d, at, shown);

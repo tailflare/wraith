@@ -7,7 +7,7 @@ const units = @import("../units.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const skry = @import("wraith").skry;
 const W = @import("wraith").Wraith;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const Text = lib_view.Text;
 
 const AddressBar = @This();
@@ -89,7 +89,7 @@ pub fn build(b: *AddressBar, a: std.mem.Allocator, ui: Ui.View) !void {
     problem.with(.{ .tone = .danger, .cut = true, .grow = 1 }).text(.from(b.problem.get()));
 }
 
-fn drawProblem(d: Ui.Draw, size: Vec2) void {
+fn drawProblem(d: Ui.Draw, size: Vec2f) void {
     d.rect(.{}, size, d.colors().dangerBg, 0, 0);
 }
 

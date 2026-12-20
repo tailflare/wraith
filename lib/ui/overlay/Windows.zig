@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Widgets = @import("../widgets/Widgets.zig");
 const Rect = @import("../draw/paint.zig").Rect;
 const frame = @import("frame.zig");
@@ -64,9 +64,9 @@ pub const Options = struct {
     icon: ?u21 = null,
 
     /// With its title, and where it first is, or near the middle.
-    size: Vec2,
-    at: ?Vec2 = null,
-    least: Vec2 = .{ .x = 220, .y = 130 },
+    size: Vec2f,
+    at: ?Vec2f = null,
+    least: Vec2f = .{ .x = 220, .y = 130 },
 
     /// Always `size`.
     fixed: bool = false,
@@ -126,8 +126,8 @@ pub const Frame = struct {
         return false;
     }
 
-    fn least(f: *const Frame) Vec2 {
-        var out: Vec2 = .{ .x = 0, .y = 0 };
+    fn least(f: *const Frame) Vec2f {
+        var out: Vec2f = .{ .x = 0, .y = 0 };
         for (f.tabs.items) |p| out = .{ .x = @max(out.x, p.of.least.x), .y = @max(out.y, p.of.least.y) };
         return out;
     }
@@ -140,7 +140,7 @@ pub const Drag = struct {
     f: *Frame,
 
     /// From the mouse to its top left, or to the edges it's held by.
-    hold: Vec2,
+    hold: Vec2f,
     what: What,
 
     pub const What = union(enum) { move: To, size: Edges };
@@ -205,7 +205,7 @@ pub fn open(w: *Windows, p: *Page) !void {
     const step: f32 = @floatFromInt((w.frames.items.len % 8) * 32);
     const size = p.of.size;
     const f = try w.frameFor(p, p.rect orelse at: {
-        const at = p.of.at orelse Vec2{ .x = w.all.x + (w.all.w - size.x) / 2 + step, .y = w.all.y + (w.all.h - size.y) / 3 + step };
+        const at = p.of.at orelse Vec2f{ .x = w.all.x + (w.all.w - size.x) / 2 + step, .y = w.all.y + (w.all.h - size.y) / 3 + step };
         break :at .{ .x = @round(at.x), .y = @round(at.y), .w = size.x, .h = size.y };
     });
     f.out = p.out;
@@ -340,7 +340,7 @@ fn frameIn(w: *const Windows, viewport: c.ImGuiID) ?*Frame {
 }
 
 /// The game's window moved or its scale changed. Windows outside it stay in place on screen, which is now `times` their old position plus `by`.
-pub fn rebase(w: *Windows, times: Vec2, by: Vec2) void {
+pub fn rebase(w: *Windows, times: Vec2f, by: Vec2f) void {
     for (w.frames.items) |f| if (f.out) {
         f.rect.x = @round(f.rect.x * times.x + by.x);
         f.rect.y = @round(f.rect.y * times.y + by.y);
@@ -390,12 +390,12 @@ pub fn holds(w: *const Windows, f: *const Frame) bool {
 // Moving and sizing
 
 /// Its title's held, at `mouse`.
-pub fn grab(w: *Windows, f: *Frame, mouse: Vec2) void {
+pub fn grab(w: *Windows, f: *Frame, mouse: Vec2f) void {
     const r = w.rectOf(f);
     w.drag = .{ .f = f, .hold = .{ .x = r.x - mouse.x, .y = r.y - mouse.y }, .what = .{ .move = .here } };
 }
 
-pub fn grabEdges(w: *Windows, f: *Frame, edges: Edges, mouse: Vec2) void {
+pub fn grabEdges(w: *Windows, f: *Frame, edges: Edges, mouse: Vec2f) void {
     if (f.fixed() or f.state == .maximized) return;
     // Half the screen's is its own once it's sized
     f.rect = w.rectOf(f);
@@ -405,12 +405,12 @@ pub fn grabEdges(w: *Windows, f: *Frame, edges: Edges, mouse: Vec2) void {
 }
 
 /// Its tab was pulled off, so it gets its own window, held by the title.
-pub fn part(w: *Windows, p: *Page, mouse: Vec2) !void {
+pub fn part(w: *Windows, p: *Page, mouse: Vec2f) !void {
     const f = p.frame.?;
     if (f.tabs.items.len == 1) return w.grab(f, mouse);
     const r = w.rectOf(f);
-    const size: Vec2 = if (f.state == .free) .{ .x = r.w, .y = r.h } else .{ .x = f.rect.w, .y = f.rect.h };
-    const hold: Vec2 = .{ .x = -@min(90, size.x / 2), .y = -bar_h / 2 };
+    const size: Vec2f = if (f.state == .free) .{ .x = r.w, .y = r.h } else .{ .x = f.rect.w, .y = f.rect.h };
+    const hold: Vec2f = .{ .x = -@min(90, size.x / 2), .y = -bar_h / 2 };
     const made = try w.frameFor(p, .{ .x = mouse.x + hold.x, .y = mouse.y + hold.y, .w = size.x, .h = size.y });
     made.out = f.out;
     made.pinned = f.pinned;
@@ -422,7 +422,7 @@ pub fn part(w: *Windows, p: *Page, mouse: Vec2) !void {
 }
 
 /// The window whose title `f` would drop on.
-fn under(w: *const Windows, f: *const Frame, mouse: Vec2) ?*Frame {
+fn under(w: *const Windows, f: *const Frame, mouse: Vec2f) ?*Frame {
     if (f.fixed()) return null;
     // Windows outside the game are above it
     for ([_]bool{ true, false }) |out| {
@@ -440,7 +440,7 @@ fn under(w: *const Windows, f: *const Frame, mouse: Vec2) ?*Frame {
 }
 
 /// Moves what's being dragged with the mouse.
-pub fn dragged(w: *Windows, mouse: Vec2) void {
+pub fn dragged(w: *Windows, mouse: Vec2f) void {
     const d = if (w.drag) |*d| d else return;
     const f = d.f;
     switch (d.what) {
@@ -464,7 +464,7 @@ pub fn dragged(w: *Windows, mouse: Vec2) void {
         .size => |e| {
             const least = f.least();
             const r = &f.rect;
-            const at: Vec2 = .{ .x = @round(mouse.x + d.hold.x), .y = @round(mouse.y + d.hold.y) };
+            const at: Vec2f = .{ .x = @round(mouse.x + d.hold.x), .y = @round(mouse.y + d.hold.y) };
             if (e.right) r.w = @max(at.x - r.x, least.x);
             if (e.bottom) r.h = @max(at.y - r.y, least.y);
             if (e.left) {
@@ -561,7 +561,7 @@ const Test = struct {
         errdefer t.w.deinit();
         t.w.fit(.{ .x = 0, .y = 0, .w = 1000, .h = 800 });
         for (&t.pages, 0..) |*p, i| {
-            p.* = try t.w.add(.{ .title = "Test", .size = .{ .x = 400, .y = 300 }, .at = ([3]Vec2{ .{ .x = 100, .y = 100 }, .{ .x = 500, .y = 100 }, .{ .x = 100, .y = 500 } })[i], .fixed = i == 2, .draw = undefined });
+            p.* = try t.w.add(.{ .title = "Test", .size = .{ .x = 400, .y = 300 }, .at = ([3]Vec2f{ .{ .x = 100, .y = 100 }, .{ .x = 500, .y = 100 }, .{ .x = 100, .y = 500 } })[i], .fixed = i == 2, .draw = undefined });
             try t.w.open(p.*);
         }
         return t;
@@ -820,7 +820,7 @@ test "with the mouse: put in use, dragged, sized by its grip, and closed" {
     o.at(580 - 105, 170, false);
     try testing.expect(f.pinned);
     o.opened = false;
-    for ([_]Vec2{ .{ .x = 500, .y = 170 }, .{ .x = 500, .y = 300 } }) |m| {
+    for ([_]Vec2f{ .{ .x = 500, .y = 170 }, .{ .x = 500, .y = 300 } }) |m| {
         o.at(m.x, m.y, false);
         try testing.expect(!o.s.io.WantCaptureMouse and !o.s.io.WantCaptureKeyboard);
         o.at(m.x, m.y, true);

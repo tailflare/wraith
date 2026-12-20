@@ -18,7 +18,16 @@ pub const Plugin = struct { x64: ?*std.Build.Step.Compile, x86: ?*std.Build.Step
 pub fn addPlugin(b: *std.Build, options: Options) Plugin {
     const sdk = b.dependency("wraith", .{});
     const optimize = b.standardOptimizeOption(.{});
+    const tests = b.step("test", "Run the plugin's tests, for each architecture");
+    if (project.native.x64 != null) tests.dependOn(testsFor(b, sdk, options, .x86_64));
+    if (project.native.x86 != null) tests.dependOn(testsFor(b, sdk, options, .x86));
     return .{ .x64 = library(b, sdk, options, optimize, project.native.x64, .x86_64), .x86 = library(b, sdk, options, optimize, project.native.x86, .x86) };
+}
+
+fn testsFor(b: *std.Build, sdk: *std.Build.Dependency, options: Options, arch: std.Target.Cpu.Arch) *std.Build.Step {
+    const root = b.createModule(.{ .root_source_file = options.root_source_file, .target = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .windows }) });
+    for (modules) |module| root.addImport(module, sdk.module(module));
+    return &b.addRunArtifact(b.addTest(.{ .root_module = root })).step;
 }
 
 fn library(b: *std.Build, sdk: *std.Build.Dependency, options: Options, optimize: std.builtin.OptimizeMode, name: ?[]const u8, arch: std.Target.Cpu.Arch) ?*std.Build.Step.Compile {

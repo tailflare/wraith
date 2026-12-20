@@ -1659,7 +1659,7 @@ test "a move's undone exactly, or by as much if the game's moved it since, and o
     t.scene.tick();
 
     // A drag, which the game's walked on through
-    for ([_]f32{ 1.7, 4.3, 10.1 }) |x| {
+    for ([_]f64{ 1.7, 4.3, 10.1 }) |x| {
         var to = t.now(W.Transform, places, e).?;
         to.position.x = x;
         try places.set(e, to).check();
@@ -1693,7 +1693,7 @@ test "a move's undone exactly, or by as much if the game's moved it since, and o
 
     // Redoes the same rotation, whichever way it faces by then
     const math = @import("lib_math");
-    const quarter: math.Quat = .fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, 1);
+    const quarter: math.Quatd = .fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, 1);
     _ = t.now(W.Transform, places, e);
     t.scene.tick();
     var to = t.now(W.Transform, places, e).?;
@@ -1701,7 +1701,7 @@ test "a move's undone exactly, or by as much if the game's moved it since, and o
     try places.set(e, to).check();
     h.step(.from("Turn"));
     t.scene.ticking();
-    const over: math.Quat = .fromAxisAngle(.{ .x = 1, .y = 0, .z = 0 }, 0.5);
+    const over: math.Quatd = .fromAxisAngle(.{ .x = 1, .y = 0, .z = 0 }, 0.5);
     body.rotation = quarter.mul(over);
     t.scene.tick();
     h.undo();

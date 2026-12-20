@@ -8,7 +8,7 @@ const described = @import("../Described.zig");
 const Environment = @import("Environment.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 
 const Game = @This();
 
@@ -47,19 +47,19 @@ pub fn build(p: *Game, _: std.mem.Allocator, ui: Ui.View) !void {
     ui.canvas(0, .init(p, draw));
 }
 
-fn draw(p: *Game, d: Ui.Draw, all: Vec2) void {
+fn draw(p: *Game, d: Ui.Draw, all: Vec2f) void {
     if (p.live.table == null) return;
     const now = units.nanos(p.shared.api);
     if (p.taken == 0 or now - p.taken >= described.often * std.time.ns_per_ms) {
         p.taken = now;
         p.take(now) catch {};
     }
-    const room: Vec2 = .{ .x = all.x, .y = all.y - status_h };
+    const room: Vec2f = .{ .x = all.x, .y = all.y - status_h };
     const colors = d.colors();
     if (room.x >= 8 and room.y >= 8) {
         d.rect(.zero, room, 0x000000FF, 0, 0);
         // Ask for it here, as the game is only copied while something draws it
-        const size: Vec2 = if (p.live.size().get()) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
+        const size: Vec2f = if (p.live.size().get()) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
         const drawn = size.scale(@min(room.x / size.x, room.y / size.y));
         p.live.draw(d, room.sub(drawn).scale(0.5), drawn);
     }

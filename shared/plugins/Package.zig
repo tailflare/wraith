@@ -264,7 +264,7 @@ test "one says what it has, and isn't read if it's been changed since" {
     const games = m.games.slice();
     try testing.expectEqualStrings("steam.1", games[0].ids.slice()[0].slice());
     try testing.expectEqualStrings("windows-x64", games[0].platforms.slice()[0].slice());
-    try testing.expectEqual(W.GameEngine.unity, games[1].engine.get().?);
+    try testing.expectEqualStrings("unity", games[1].engine.optional().?);
     try testing.expectEqual(0, games[1].platforms.len);
     try testing.expectEqualStrings("wraith.hide-hud", games[1].without.slice()[0].slice());
     try testing.expectEqual(3, (try read(a, io, path, &why)).files.len);

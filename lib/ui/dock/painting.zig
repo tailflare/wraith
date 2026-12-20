@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("../widgets/Widgets.zig");
 const Menu = @import("../widgets/Menu.zig");
@@ -38,7 +38,7 @@ const bare = c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground |
 
 pub fn draw(d: *Dock, w: *Widgets) void {
     const io = c.ImGui_GetIO();
-    const mouse: Vec2 = .{ .x = io.*.MousePos.x, .y = io.*.MousePos.y };
+    const mouse: Vec2f = .{ .x = io.*.MousePos.x, .y = io.*.MousePos.y };
     if (d.drag != null) {
         if (io.*.MouseDown[0]) d.dragged(mouse) else d.dropped();
         d.place(d.all);
@@ -70,7 +70,7 @@ pub fn draw(d: *Dock, w: *Widgets) void {
 const Painting = struct {
     d: *Dock,
     w: *Widgets,
-    mouse: Vec2,
+    mouse: Vec2f,
     over: bool,
     todo: Todo = .none,
 
@@ -256,7 +256,7 @@ const Painting = struct {
             w.p.fill(at.inset(1), fade(colors.second, 0.12 * s.hover));
             w.p.fill(.{ .x = at.x, .y = y - 1, .w = at.w, .h = 1 }, colors.line);
             // Laid out along it, then turned to go down it
-            const middle: Vec2 = .{ .x = at.x + at.w / 2, .y = at.y + at.h / 2 };
+            const middle: Vec2f = .{ .x = at.x + at.w / 2, .y = at.y + at.h / 2 };
             const from = w.p.mark();
             w.p.textIn(style.in(paint.mix(colors.dim, colors.text, s.hover)), .{ .x = middle.x - at.h / 2, .y = middle.y - at.w / 2, .w = at.h, .h = at.w }, .center, p.title);
             w.p.tilt(from, middle, std.math.pi / 2.0);

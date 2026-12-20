@@ -14,7 +14,7 @@ const Facts = @import("../../places/Facts.zig");
 const Inspector = @import("Inspector.zig");
 const Code = @import("../../places/Code.zig");
 const Described = @import("../../Described.zig").Described;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Shared = @import("../../Shared.zig");
 const kinds = @import("../../kinds.zig");
@@ -174,18 +174,18 @@ fn reveal(p: *Hex) void {
     p.top = p.picked.reveal(p.top.?, p.per, p.rows);
 }
 
-fn draw(p: *Hex, d: Ui.Draw, all: Vec2) void {
+fn draw(p: *Hex, d: Ui.Draw, all: Vec2f) void {
     if (p.top == null) return;
     _ = p.said.reset(.retain_capacity);
     var code: Code = .of(d);
     const g: Grid = .of(code.char, all.x - Span.wide);
     cells.heads(code, p.said.allocator(), all.x, g);
-    const in: Vec2 = .{ .x = all.x, .y = @max(all.y - head_h, 1) };
+    const in: Vec2f = .{ .x = all.x, .y = @max(all.y - head_h, 1) };
     code.d = d.within(.{ .x = 0, .y = head_h }, in);
     p.body(code, in, g);
 }
 
-fn body(p: *Hex, code: Code, in: Vec2, g: Grid) void {
+fn body(p: *Hex, code: Code, in: Vec2f, g: Grid) void {
     const d = code.d;
     p.per = g.per;
     p.rows = @trunc(@max(in.y / row_h, 1));

@@ -31,7 +31,7 @@ test "a script finds, calls, changes and hooks what's in the game's C#" {
 }
 
 /// Loads and unloads a .NET plugin twice, in the running .NET or the one beside `about`'s runtime. Skipped without dotnet.
-pub fn expectDotnet(about: ?*const About, if_none: []const u8) !void {
+pub fn expectDotnet(about: ?*About, if_none: []const u8) !void {
     const dll = @import("test_dotnet_plugin").dll;
     if (dll.len == 0) return error.SkipZigTest;
     var h: Harness = undefined;

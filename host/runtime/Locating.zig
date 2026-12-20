@@ -275,14 +275,18 @@ fn find(x: *Asked, f: *Finder, decl: []const u8, where: *const anyopaque) ?usize
         return 0;
     };
     const d = u.decl(id);
-    if (d.kind != .function) {
-        log.print(.err, x.plugin.id, "can't find {s}, as only functions are found by {s}", .{ decl, f.plugin.id });
-        return 0;
-    }
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var found: W.Located = .{ .plugin = .from(x.plugin.id), .decl = .from(decl), .params = .empty, .result = undefined };
-    SkryTypes.located(arena.allocator(), u, seen.variant, d.kind.function.signature, &found) catch |err| {
+    const described = switch (d.kind) {
+        .function => |fun| SkryTypes.located(arena.allocator(), u, seen.variant, fun.signature, &found),
+        .static => |s| SkryTypes.locatedStatic(arena.allocator(), u, seen.variant, s.type, &found),
+        else => {
+            log.print(.err, x.plugin.id, "can't find {s}, as only functions and statics are found by {s}", .{ decl, f.plugin.id });
+            return 0;
+        },
+    };
+    described catch |err| {
         log.print(.err, x.plugin.id, "can't find {s}, as its types can't be described: {t}", .{ decl, err });
         return 0;
     };

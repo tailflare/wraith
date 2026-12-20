@@ -8,9 +8,9 @@ const Steps = @import("Steps.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const skry = wraith.skry;
-const Mat4 = math.Mat4;
-const Quat = math.Quat;
-const Vec3 = math.Vec3;
+const Mat4d = math.Mat4d;
+const Quatd = math.Quatd;
+const Vec3d = math.Vec3d;
 
 const Ik = @This();
 
@@ -176,9 +176,9 @@ fn settings(x: *Ik, ui: Ui.View) !void {
         const pole = ui.with(.{ .key = .from("pole"), .spacing = 4 }).named(.from("Pole"));
         pole.with(.{ .key = .from("has"), .partly = poled > 0 and poled < x.chosen.len, .tip = .from("Which way to bend, like a knee or elbow") }).toggle(.empty, poled == x.chosen.len, .init(x, setPoled));
         if (poled == x.chosen.len) {
-            const at = try a.alloc(Vec3, poled);
+            const at = try a.alloc(Vec3d, poled);
             for (at, x.chosen) |*to, one| to.* = one.chain.pole.get().?;
-            pole.with(.{ .key = .from("at") }).vectors(.from(@as([]const Vec3, at)), .{ .speed = 0.005 * metre }, .init(x, setPoles));
+            pole.with(.{ .key = .from("at") }).vectors(.from(@as([]const Vec3d, at)), .{ .speed = 0.005 * metre }, .init(x, setPoles));
             pole.with(.{ .key = .from("bend") }).reset(.from("Set to the current bend"), .init(x, poleFromBend));
         }
     }
@@ -227,9 +227,9 @@ fn numbers(x: *Ik, ui: Ui.View, label: []const u8, comptime field: []const u8, r
 /// Where a bone and its limb are now.
 const Place = struct {
     bones: []const W.Bone,
-    worlds: []const Mat4,
+    worlds: []const Mat4d,
     at: u32,
-    metre: f32,
+    metre: f64,
 
     /// Valid until `v` is dropped.
     fn of(x: *const Ik, v: W.SceneView, entity: W.EntityId, tip: W.PartId) ?Place {
@@ -240,12 +240,12 @@ const Place = struct {
         return .{ .bones = bones, .worlds = worlds, .at = pose.indexOf(bones, tip) orelse return null, .metre = v.worldOf(entity).unitsPerMetre };
     }
 
-    fn baseIn(p: *const Place, space: W.IkSpace) Mat4 {
+    fn baseIn(p: *const Place, space: W.IkSpace) Mat4d {
         return pose.baseOf(p.worlds, space);
     }
 
     /// Where a three bone limb bends to, or sideways if it's straight. Null if it isn't a limb.
-    fn bend(p: *const Place) ?Vec3 {
+    fn bend(p: *const Place) ?Vec3d {
         const middle = p.bones[p.at].parent.get() orelse return null;
         const top = p.bones[middle].parent.get() orelse return null;
         const root = p.worlds[top].getTranslation();
@@ -288,22 +288,22 @@ const Place = struct {
 };
 
 /// At right angles to `way`, which is 1 long.
-fn beside(way: Vec3) Vec3 {
-    return (if (@abs(way.x) < 0.9) Vec3.unit_x else Vec3.unit_y).cross(way).normalize();
+fn beside(way: Vec3d) Vec3d {
+    return (if (@abs(way.x) < 0.9) Vec3d.unit_x else Vec3d.unit_y).cross(way).normalize();
 }
 
-fn wayOf(axis: W.IkAxis) Vec3 {
+fn wayOf(axis: W.IkAxis) Vec3d {
     return switch (axis) {
-        .minusX => Vec3.unit_x.neg(),
-        .y => Vec3.unit_y,
-        .minusY => Vec3.unit_y.neg(),
-        .z => Vec3.unit_z,
-        .minusZ => Vec3.unit_z.neg(),
-        else => Vec3.unit_x,
+        .minusX => Vec3d.unit_x.neg(),
+        .y => Vec3d.unit_y,
+        .minusY => Vec3d.unit_y.neg(),
+        .z => Vec3d.unit_z,
+        .minusZ => Vec3d.unit_z.neg(),
+        else => Vec3d.unit_x,
     };
 }
 
-fn nearestAxis(way: Vec3) W.IkAxis {
+fn nearestAxis(way: Vec3d) W.IkAxis {
     const x = @abs(way.x);
     const y = @abs(way.y);
     const z = @abs(way.z);
@@ -440,7 +440,7 @@ fn bendTo(p: *const Place, one: *Chained) void {
     one.chain.pole = .from(undo.transformPoint(p.bend() orelse return));
 }
 
-fn setPoles(x: *Ik, to: skry.ConstSlice(Vec3)) void {
+fn setPoles(x: *Ik, to: skry.ConstSlice(Vec3d)) void {
     if (to.len != x.chosen.len) return;
     for (x.chosen, to.slice()) |one, at| one.chain.pole = .from(at);
     x.save();
@@ -490,15 +490,15 @@ const leg = [_]W.Bone{
 };
 
 /// From its hip at 2 down to its foot at 0, with its knee `knee` ahead, all of it moved.
-fn legAt(knee: f32) [4]Mat4 {
-    const moved: Mat4 = .transform(.init(10, 0, 0), .fromAxisAngle(.unit_y, 1), .one);
-    var out = [_]Mat4{ .identity, .translation(.init(0, 2, 0)), .translation(.init(0, 1, knee)), .identity };
+fn legAt(knee: f64) [4]Mat4d {
+    const moved: Mat4d = .transform(.init(10, 0, 0), .fromAxisAngle(.unit_y, 1), .one);
+    var out = [_]Mat4d{ .identity, .translation(.init(0, 2, 0)), .translation(.init(0, 1, knee)), .identity };
     for (&out) |*m| m.* = m.mul(moved);
     return out;
 }
 
 test "a chain starts with its target where its tip is, bending as it does" {
-    for ([_]f32{ 0.2, 0 }) |knee| {
+    for ([_]f64{ 0.2, 0 }) |knee| {
         const worlds = legAt(knee);
         const p: Place = .{ .bones = &leg, .worlds = &worlds, .at = 3, .metre = 1 };
         var c: W.IkChain = .{ .tip = leg[3].id, .target = .zero, .rotation = .none, .pole = .none };

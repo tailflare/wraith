@@ -48,8 +48,8 @@ fn setTheme(x: *Machine, n: u32) void {
     if (n < all.len) x.setTheme(all[n]);
 }
 
-fn setOpacity(m: *Model, to: f32) void {
-    m.prefs.set(.opacity, to);
+fn setOpacity(m: *Model, to: f64) void {
+    m.prefs.set(.opacity, @floatCast(to));
     m.changed();
 }
 

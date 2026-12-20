@@ -68,7 +68,7 @@ pub fn age(p: *LivePicture) skry.Opt(f64) {
     return .from(seconds(os.time.nanos() -| n.sent.at));
 }
 
-pub fn draw(p: *LivePicture, on: Ui.Draw, at: math.Vec2, room: math.Vec2) void {
+pub fn draw(p: *LivePicture, on: Ui.Draw, at: math.Vec2f, room: math.Vec2f) void {
     on.picture(.from(p.of), at, room, 0xFFFFFFFF, false);
     const seen = (p.of.current() orelse return).sent.look.seen orelse return;
     const layers = &p.thing.things.display.overlay.layers;

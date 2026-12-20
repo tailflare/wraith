@@ -557,7 +557,7 @@ fn show(x: *Docked, p: *DockPanel) !void {
     const page = &p.page;
     if (page.document != null and x.dock().find(page) == null) if (x.modeWith(page)) |i| x.enterMode(i);
     const d = x.dock();
-    const size: math.Vec2 = .{ .x = @floatFromInt(p.size.width), .y = @floatFromInt(p.size.height) };
+    const size: math.Vec2f = .{ .x = @floatFromInt(p.size.width), .y = @floatFromInt(p.size.height) };
     if (size.x > 0 and size.y > 0 and d.find(page) == null and !x.current().has(page.id)) {
         const all = d.all;
         return d.openOut(page, .{ .x = @round(all.x + (all.w - size.x) / 2), .y = @round(all.y + (all.h - size.y) / 2), .w = size.x, .h = size.y });
@@ -608,7 +608,7 @@ fn changedState(ctx: *anyopaque, state: Ui.TileState) void {
 // Panels' own windows, for its tool
 
 /// Includes modes that aren't shown.
-fn rebase(ctx: *anyopaque, times: math.Vec2, by: math.Vec2) void {
+fn rebase(ctx: *anyopaque, times: math.Vec2f, by: math.Vec2f) void {
     const x = of(ctx);
     x.plain.dock.rebase(times, by);
     for (x.modes.items) |m| m.dock.rebase(times, by);

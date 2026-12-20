@@ -11,9 +11,9 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = math.Vec2;
-const Vec3 = math.Vec3;
-const Quat = math.Quat;
+const Vec2f = math.Vec2f;
+const Vec3d = math.Vec3d;
+const Quatd = math.Quatd;
 
 const Gizmo = @This();
 
@@ -51,7 +51,7 @@ const view_ring = 108;
 const reach = 8;
 
 const colors = [3]u32{ 0xFF5D6CFF, 0x8BDB5EFF, 0x4C9DFFFF };
-const units = [3]Vec3{ .{ .x = 1 }, .{ .y = 1 }, .{ .z = 1 } };
+const units = [3]Vec3d{ .{ .x = 1 }, .{ .y = 1 }, .{ .z = 1 } };
 const names = [3][]const u8{ "X", "Y", "Z" };
 
 /// 0 to 2 are the axes, 3 to 5 the planes across them, and 6 the middle or the view ring.
@@ -78,36 +78,36 @@ const Drag = struct {
     now: W.Transform,
 
     /// Where the mouse was pressed, and last was.
-    from: Vec2,
+    from: Vec2f,
 
-    last: Vec2,
+    last: Vec2f,
 
     /// The middle on screen and in the world as it started.
-    centre: Vec2,
+    centre: Vec2f,
 
-    origin: Vec3,
+    origin: Vec3d,
 
     /// The axis it's along or turns round, or the plane's normal.
-    axis: Vec3,
+    axis: Vec3d,
 
     /// Where the mouse's ray met the axis, as a distance along it, or the plane.
-    along: f32 = 0,
+    along: f64 = 0,
 
-    hit: Vec3 = .{},
+    hit: Vec3d = .{},
 
     /// On screen, the way that moves it: along an axis to scale, or round a ring. And how long that is.
-    across: Vec2 = .{},
+    across: Vec2f = .{},
 
     pixels: f32 = 1,
 
     /// For the view ring: which way is forward, and how far it has turned.
     sign: f32 = 1,
 
-    turned: f32 = 0,
-    angle: f32 = 0,
+    turned: f64 = 0,
+    angle: f64 = 0,
 
     /// From the middle to where a ring was pressed.
-    arm: Vec3 = .{},
+    arm: Vec3d = .{},
 };
 
 /// What a frame's drawn with.
@@ -115,24 +115,28 @@ const Look = struct {
     d: Ui.Draw,
     w: *Layers.World,
     at: W.Transform,
-    centre: Vec3,
-    screen: Vec2,
+
+    /// What drawing is relative to, with `project`.
+    centre: Vec3d,
+
+    screen: Vec2f,
 
     /// The world's units in a pixel, there.
-    unit: f32,
+    unit: f64,
 
-    axes: [3]Vec3,
+    axes: [3]Vec3d,
 
     /// From the middle to the camera.
-    toward: Vec3,
+    toward: Vec3d,
 
-    fn project(l: *const Look, p: Vec3) ?Vec2 {
-        return l.w.projected(p);
+    /// `p` from the centre, on screen.
+    fn project(l: *const Look, p: Vec3d) ?Vec2f {
+        return l.w.projected(l.centre.add(p));
     }
 
     /// How much an axis or a plane's normal faces the camera.
-    fn facing(l: *const Look, v: Vec3) f32 {
-        return @abs(v.dot(l.toward));
+    fn facing(l: *const Look, v: Vec3d) f32 {
+        return @floatCast(@abs(v.dot(l.toward)));
     }
 };
 
@@ -272,11 +276,11 @@ fn lit(g: *const Gizmo, l: *const Look, handle: usize, grab: ?Ui.Grab) struct { 
 }
 
 /// Hides axes pointing at the camera and planes seen edge on, as they're hard to drag.
-fn axisShown(l: *const Look, a: Vec3) f32 {
+fn axisShown(l: *const Look, a: Vec3d) f32 {
     return std.math.clamp((0.985 - l.facing(a)) / 0.08, 0, 1);
 }
 
-fn planeShown(l: *const Look, normal: Vec3) f32 {
+fn planeShown(l: *const Look, normal: Vec3d) f32 {
     return std.math.clamp((l.facing(normal) - 0.12) / 0.15, 0, 1);
 }
 
@@ -289,9 +293,9 @@ fn drawMove(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
         if (shown <= 0.02 and !held) continue;
         const a = l.axes[(i + 1) % 3];
         const b = l.axes[(i + 2) % 3];
-        var corners: [4]Vec2 = undefined;
+        var corners: [4]Vec2f = undefined;
         for ([4][2]f32{ .{ 0.22, 0.22 }, .{ 0.42, 0.22 }, .{ 0.42, 0.42 }, .{ 0.22, 0.42 } }, &corners) |s, *c| {
-            c.* = l.project(l.centre.add(a.scale(s[0] * span)).add(b.scale(s[1] * span))) orelse break;
+            c.* = l.project((a.scale(s[0] * span)).add(b.scale(s[1] * span))) orelse break;
         } else {
             const mid = corners[0].lerp(corners[2], 0.5);
             grabs[3 + i] = d.grab(g.idOf(3 + i), mid, @max(corners[0].distance(corners[2]) / 2, reach));
@@ -315,20 +319,20 @@ fn drawMove(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
 
 const End = enum { arrow, cube };
 
-fn drawAxis(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab, i: usize, span: f32, tip: End) void {
+fn drawAxis(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab, i: usize, span: f64, tip: End) void {
     const a = l.axes[i];
     const shown = axisShown(l, a);
     const held = if (g.drag) |x| x.handle == i else false;
     if (shown <= 0.02 and !held) return;
-    const stretch: f32 = stretch: {
+    const stretch: f64 = stretch: {
         const x = g.drag orelse break :stretch 1;
         if (!held or x.mode != .scale) break :stretch 1;
         break :stretch part(x.now.scale, i) / @max(@abs(part(x.start.scale, i)), 1e-6);
     };
-    const far = l.centre.add(a.scale(span * stretch));
-    const from = l.project(l.centre.add(a.scale(span * 0.12))) orelse return;
+    const far = a.scale(span * stretch);
+    const from = l.project((a.scale(span * 0.12))) orelse return;
     const to = l.project(far) orelse return;
-    grabs[i] = l.d.grabAlong(g.idOf(i), .from(&[2]Vec2{ from, to }), reach);
+    grabs[i] = l.d.grabAlong(g.idOf(i), .from(&[2]Vec2f{ from, to }), reach);
     const e, const dim = g.lit(l, i, grabs[i]);
     const f = @max(shown, @as(f32, if (held) 1 else 0)) * dim;
     const color = fade(mix(colors[i], 0xFFFFFFFF, 0.35 * e), f);
@@ -344,7 +348,7 @@ fn drawRotate(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
     // The ball the rings are on. Each ring passes behind at its edge
     d.circle(l.screen, ring, 0x0A081447, 0);
     d.circle(l.screen, ring, 0xE8ECF273, 1.5);
-    var fronts: [3][65]Vec2 = undefined;
+    var fronts: [3][65]Vec2f = undefined;
     var counts: [3]usize = @splat(0);
     var looks: [3]struct { f32, f32 } = undefined;
     for (order(l)) |i| {
@@ -354,13 +358,13 @@ fn drawRotate(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
         const r = ring * l.unit;
         const run = halves(u, v, l.toward);
         const front = &fronts[i];
-        var back: [65]Vec2 = undefined;
+        var back: [65]Vec2f = undefined;
         var nf: usize = 0;
         var nb: usize = 0;
         const fail = for (0..65) |n| {
             // After a full circle the first point only repeats to close it
             if (n == 64 and run.front < 64) break false;
-            const s = l.project(l.centre.add(point(u, v, r, run.first + n))) orelse break true;
+            const s = l.project((point(u, v, r, run.first + n))) orelse break true;
             if (n < run.front or run.front == 64) {
                 front[nf] = s;
                 nf += 1;
@@ -384,7 +388,7 @@ fn drawRotate(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
         d.path(.from(front), fade(color, 0.35), 6 + 6 * e, false);
         d.path(.from(front), color, 2 + 1.5 * e, false);
     };
-    var outer: [65]Vec2 = undefined;
+    var outer: [65]Vec2f = undefined;
     for (&outer, 0..) |*p, j| {
         const t = @as(f32, @floatFromInt(j)) / 64 * std.math.tau;
         p.* = l.screen.add(.{ .x = @cos(t) * view_ring, .y = @sin(t) * view_ring });
@@ -396,7 +400,7 @@ fn drawRotate(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
 }
 
 /// Which of a ring's 64 points face the camera: `front` of them, starting at `first`.
-fn halves(u: Vec3, v: Vec3, toward: Vec3) struct { first: usize, front: usize } {
+fn halves(u: Vec3d, v: Vec3d, toward: Vec3d) struct { first: usize, front: usize } {
     var is_front: [64]bool = undefined;
     for (&is_front, 0..) |*is, j| is.* = point(u, v, 1, j).dot(toward) >= -1e-3;
     const first = for (0..64) |j| {
@@ -413,18 +417,18 @@ fn swept(l: *const Look, x: Drag) void {
     if (@abs(turned) < 1e-4) return;
     const color = if (x.handle < 3) colors[x.handle] else 0xE8ECF2FF;
     const arm = if (x.handle < 3) x.arm.normalize().scale(ring * l.unit) else x.arm;
-    var fan: [66]Vec2 = undefined;
+    var fan: [66]Vec2f = undefined;
     fan[0] = l.screen;
     const steps: usize = 64;
     const shown = std.math.clamp(turned, -std.math.tau, std.math.tau);
     for (0..steps + 1) |j| {
         const t = shown * @as(f32, @floatFromInt(j)) / steps;
         if (x.handle < 3) {
-            fan[j + 1] = l.project(l.centre.add(Quat.fromAxisAngle(x.axis, t).rotate(arm))) orelse return;
+            fan[j + 1] = l.project((Quatd.fromAxisAngle(x.axis, t).rotate(arm))) orelse return;
         } else {
             const r = x.from.sub(x.centre).normalize().scale(view_ring);
-            const c = @cos(t * x.sign);
-            const s = @sin(t * x.sign);
+            const c: f32 = @floatCast(@cos(t * x.sign));
+            const s: f32 = @floatCast(@sin(t * x.sign));
             fan[j + 1] = l.screen.add(.{ .x = r.x * c - r.y * s, .y = r.x * s + r.y * c });
         }
     }
@@ -453,52 +457,52 @@ fn order(l: *const Look) [3]usize {
     return out;
 }
 
-fn point(u: Vec3, v: Vec3, r: f32, j: usize) Vec3 {
-    const t = @as(f32, @floatFromInt(j % 64)) / 64 * std.math.tau;
+fn point(u: Vec3d, v: Vec3d, r: f64, j: usize) Vec3d {
+    const t = @as(f64, @floatFromInt(j % 64)) / 64 * std.math.tau;
     return u.scale(@cos(t) * r).add(v.scale(@sin(t) * r));
 }
 
 /// A faint line on along an axis, through where it started.
-fn guide(l: *const Look, origin: Vec3, axis: Vec3, color: u32) void {
+fn guide(l: *const Look, origin: Vec3d, axis: Vec3d, color: u32) void {
     const far = axis.scale(4000 * l.unit);
     l.w.line(origin.sub(far), origin.add(far), fade(color, 0.45), 1);
 }
 
 /// A line with a glow.
-fn stroke(d: Ui.Draw, from: Vec2, to: Vec2, color: u32, thickness: f32, glow: f32) void {
+fn stroke(d: Ui.Draw, from: Vec2f, to: Vec2f, color: u32, thickness: f32, glow: f32) void {
     const dir = to.sub(from).normalize();
-    const side = Vec2.init(-dir.y, dir.x).scale(thickness / 2);
-    const quad = [4]Vec2{ from.add(side), to.add(side), to.sub(side), from.sub(side) };
+    const side = Vec2f.init(-dir.y, dir.x).scale(thickness / 2);
+    const quad = [4]Vec2f{ from.add(side), to.add(side), to.sub(side), from.sub(side) };
     d.glow(.from(&quad), fade(color, 0.35), glow);
     d.line(from, to, color, thickness);
 }
 
-fn cone(l: *const Look, base: Vec3, a: Vec3, color: u32, e: f32) void {
+fn cone(l: *const Look, base: Vec3d, a: Vec3d, color: u32, e: f32) void {
     const long = (17 + 2 * e) * l.unit;
     const wide = (5.5 + 1 * e) * l.unit;
     const u = across(a);
     const v = a.cross(u);
-    var points: [13]Vec2 = undefined;
+    var points: [13]Vec2f = undefined;
     points[0] = l.project(base.add(a.scale(long))) orelse return;
     for (points[1..], 0..) |*p, j| {
-        const t = @as(f32, @floatFromInt(j)) / 12 * std.math.tau;
+        const t = @as(f64, @floatFromInt(j)) / 12 * std.math.tau;
         p.* = l.project(base.add(u.scale(@cos(t) * wide)).add(v.scale(@sin(t) * wide))) orelse return;
     }
-    var out: [32]Vec2 = undefined;
+    var out: [32]Vec2f = undefined;
     const shape = hull(&points, &out);
     const from = l.project(base) orelse return;
     l.d.shade(.from(shape), from, points[0], .from(&[2]Ui.ColorStop{ .{ .at = 0, .color = mix(color, 0x000000FF, 0.35) }, .{ .at = 1, .color = mix(color, 0xFFFFFFFF, 0.25) } }));
 }
 
-fn cube(l: *const Look, at: Vec3, color: u32, e: f32) void {
+fn cube(l: *const Look, at: Vec3d, color: u32, e: f32) void {
     const half = (4.5 + 1.5 * e) * l.unit;
-    var points: [8]Vec2 = undefined;
+    var points: [8]Vec2f = undefined;
     for (&points, 0..) |*p, j| {
         var c = at;
         for (l.axes, 0..) |a, k| c = c.add(a.scale(if ((j >> @intCast(k)) & 1 != 0) half else -half));
         p.* = l.project(c) orelse return;
     }
-    var out: [32]Vec2 = undefined;
+    var out: [32]Vec2f = undefined;
     const shape = hull(&points, &out);
     const from = l.project(at.add(l.toward.scale(-half))) orelse return;
     const to = l.project(at.add(l.toward.scale(half)).add(l.w.right.scale(-half))) orelse return;
@@ -506,19 +510,19 @@ fn cube(l: *const Look, at: Vec3, color: u32, e: f32) void {
 }
 
 /// Any direction at right angles to `a`.
-fn across(a: Vec3) Vec3 {
-    const t: Vec3 = if (@abs(a.x) < 0.9) .{ .x = 1 } else .{ .y = 1 };
+fn across(a: Vec3d) Vec3d {
+    const t: Vec3d = if (@abs(a.x) < 0.9) .{ .x = 1 } else .{ .y = 1 };
     return a.cross(t).normalize();
 }
 
 /// The convex hull of up to 15 points, in order.
-fn hull(points: []Vec2, out: *[32]Vec2) []Vec2 {
+fn hull(points: []Vec2f, out: *[32]Vec2f) []Vec2f {
     const Sort = struct {
-        fn less(_: void, a: Vec2, b: Vec2) bool {
+        fn less(_: void, a: Vec2f, b: Vec2f) bool {
             return a.x < b.x or (a.x == b.x and a.y < b.y);
         }
     };
-    std.mem.sort(Vec2, points, {}, Sort.less);
+    std.mem.sort(Vec2f, points, {}, Sort.less);
     var n: usize = 0;
     for (points) |p| {
         while (n >= 2 and turn(out[n - 2], out[n - 1], p) <= 0) n -= 1;
@@ -537,7 +541,7 @@ fn hull(points: []Vec2, out: *[32]Vec2) []Vec2 {
     return out[0 .. n - 1];
 }
 
-fn turn(a: Vec2, b: Vec2, c: Vec2) f32 {
+fn turn(a: Vec2f, b: Vec2f, c: Vec2f) f32 {
     return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 }
 
@@ -558,12 +562,12 @@ fn mix(a: u32, b: u32, t: f32) u32 {
     return out;
 }
 
-fn part(v: Vec3, i: usize) f32 {
-    return @as(*const [3]f32, @ptrCast(&v))[i];
+fn part(v: Vec3d, i: usize) f64 {
+    return @as(*const [3]f64, @ptrCast(&v))[i];
 }
 
-fn partOf(v: *Vec3, i: usize) *f32 {
-    return &@as(*[3]f32, @ptrCast(v))[i];
+fn partOf(v: *Vec3d, i: usize) *f64 {
+    return &@as(*[3]f64, @ptrCast(v))[i];
 }
 
 // Dragging
@@ -594,9 +598,9 @@ fn follow(g: *Gizmo, l: *const Look, grabs: *const [handles]?Ui.Grab, options: W
 fn middleOf(all: []const W.Transform, pivot: W.GizmoPivot) ?W.Transform {
     const out = all[(std.math.sub(usize, all.len, 1) catch return null)];
     if (pivot == .active or all.len == 1) return out;
-    var sum: Vec3 = .{};
+    var sum: Vec3d = .{};
     for (all) |x| sum = sum.add(x.position);
-    return .{ .position = sum.scale(1 / @as(f32, @floatFromInt(all.len))), .rotation = out.rotation };
+    return .{ .position = sum.scale(1 / @as(f64, @floatFromInt(all.len))), .rotation = out.rotation };
 }
 
 /// Where something from `at` ends up after drag `x`.
@@ -610,7 +614,7 @@ fn dragged(x: *const Drag, at: W.Transform) W.Transform {
             out.position = at.position.add(by);
         },
         .rotate => {
-            const by = Quat.fromAxisAngle(x.axis, x.angle);
+            const by = Quatd.fromAxisAngle(x.axis, x.angle);
             out.rotation = at.rotation.mul(by).normalize();
             if (x.pivot != .each) out.position = x.origin.add(by.rotate(at.position.sub(x.origin)));
         },
@@ -648,7 +652,7 @@ fn tell(g: *Gizmo, x: *const Drag, done: bool) void {
     g.moved.invoke(.{ skry.ConstSlice(W.Transform).from(g.ends.items), done });
 }
 
-fn begin(l: *const Look, handle: u8, from: Vec2, options: W.GizmoOptions) Drag {
+fn begin(l: *const Look, handle: u8, from: Vec2f, options: W.GizmoOptions) Drag {
     var x: Drag = .{ .handle = handle, .mode = options.mode, .pivot = options.pivot, .start = l.at, .now = l.at, .from = from, .last = from, .centre = l.screen, .origin = l.centre, .axis = if (handle < 3) l.axes[handle] else if (handle < middle) l.axes[handle - 3] else l.toward };
     const ray = l.w.ray(from);
     switch (options.mode) {
@@ -668,23 +672,23 @@ fn begin(l: *const Look, handle: u8, from: Vec2, options: W.GizmoOptions) Drag {
             for (0..64) |j| {
                 const p = point(u, v, r, j);
                 if (p.dot(l.toward) < -1e-3 * r) continue;
-                const s = l.project(l.centre.add(p)) orelse continue;
+                const s = l.project((p)) orelse continue;
                 if (s.distance(from) >= best) continue;
                 best = s.distance(from);
                 x.arm = p;
             }
-            const on = l.project(l.centre.add(x.arm)) orelse l.screen;
-            const ahead = l.project(l.centre.add(x.arm).add(x.axis.cross(x.arm).normalize().scale(10 * l.unit))) orelse on;
+            const on = l.project((x.arm)) orelse l.screen;
+            const ahead = l.project((x.arm).add(x.axis.cross(x.arm).normalize().scale(10 * l.unit))) orelse on;
             x.across = ahead.sub(on).normalize();
             x.pixels = ring;
         } else {
             const p = across(x.axis).scale(view_ring * l.unit);
-            const on = l.project(l.centre.add(p)) orelse l.screen;
-            const ahead = l.project(l.centre.add(p).add(x.axis.cross(p).normalize().scale(10 * l.unit))) orelse on;
+            const on = l.project((p)) orelse l.screen;
+            const ahead = l.project((p).add(x.axis.cross(p).normalize().scale(10 * l.unit))) orelse on;
             x.sign = if (cross2(on.sub(l.screen), ahead.sub(on)) > 0) 1 else -1;
         },
         .scale => if (handle < 3) {
-            const to = l.project(l.centre.add(x.axis.scale(length * l.unit))) orelse l.screen;
+            const to = l.project((x.axis.scale(length * l.unit))) orelse l.screen;
             x.across = to.sub(l.screen).normalize();
             x.pixels = @max(to.distance(l.screen), 1);
         },
@@ -693,12 +697,12 @@ fn begin(l: *const Look, handle: u8, from: Vec2, options: W.GizmoOptions) Drag {
     return x;
 }
 
-fn update(l: *const Look, x: *Drag, mouse: Vec2, options: W.GizmoOptions, mods: Ui.Mods) void {
+fn update(l: *const Look, x: *Drag, mouse: Vec2f, options: W.GizmoOptions, mods: Ui.Mods) void {
     const snapping = mods.ctrl != options.snaps;
     switch (x.mode) {
         .move => {
             const ray = l.w.ray(mouse);
-            var by: Vec3 = .{};
+            var by: Vec3d = .{};
             if (x.handle < 3) {
                 const s = closest(x.origin, x.axis, ray) orelse return;
                 by = x.axis.scale(snap(s - x.along, options.snapMove, snapping));
@@ -727,10 +731,10 @@ fn update(l: *const Look, x: *Drag, mouse: Vec2, options: W.GizmoOptions, mods: 
                 x.last = mouse;
             }
             x.angle = snap(x.turned, std.math.degreesToRadians(options.snapTurn), snapping);
-            x.now.rotation = x.start.rotation.mul(Quat.fromAxisAngle(x.axis, x.angle)).normalize();
+            x.now.rotation = x.start.rotation.mul(Quatd.fromAxisAngle(x.axis, x.angle)).normalize();
         },
         .scale => {
-            var factor: f32 = if (x.handle < 3)
+            var factor: f64 = if (x.handle < 3)
                 1 + mouse.sub(x.from).dot(x.across) / x.pixels
             else
                 1 + ((mouse.x - x.from.x) - (mouse.y - x.from.y)) / 150;
@@ -743,7 +747,7 @@ fn update(l: *const Look, x: *Drag, mouse: Vec2, options: W.GizmoOptions, mods: 
 }
 
 /// Shows the change beside the mouse.
-fn label(g: *const Gizmo, l: *const Look, x: *const Drag, mouse: Vec2) void {
+fn label(g: *const Gizmo, l: *const Look, x: *const Drag, mouse: Vec2f) void {
     _ = g;
     var buffer: [256]u8 = undefined;
     const text = switch (x.mode) {
@@ -764,16 +768,16 @@ fn label(g: *const Gizmo, l: *const Look, x: *const Drag, mouse: Vec2) void {
     _ = l.d.text(mouse.add(.{ .x = 18, .y = 12 }), .from(text), style);
 }
 
-fn snap(v: f32, step: f32, on: bool) f32 {
+fn snap(v: f64, step: f64, on: bool) f64 {
     return if (on and step > 0) @round(v / step) * step else v;
 }
 
-fn cross2(a: Vec2, b: Vec2) f32 {
+fn cross2(a: Vec2f, b: Vec2f) f32 {
     return a.x * b.y - a.y * b.x;
 }
 
 /// How far along the line through `origin` the ray comes nearest it. Null if they're near parallel.
-fn closest(origin: Vec3, axis: Vec3, ray: W.Ray) ?f32 {
+fn closest(origin: Vec3d, axis: Vec3d, ray: W.Ray) ?f64 {
     const w0 = origin.sub(ray.from);
     const b = axis.dot(ray.direction);
     const denom = 1 - b * b;
@@ -782,7 +786,7 @@ fn closest(origin: Vec3, axis: Vec3, ray: W.Ray) ?f32 {
 }
 
 /// Where the ray meets the plane through `origin`. Null if it's near edge on, or behind.
-fn meet(origin: Vec3, normal: Vec3, ray: W.Ray) ?Vec3 {
+fn meet(origin: Vec3d, normal: Vec3d, ray: W.Ray) ?Vec3d {
     const facing = ray.direction.dot(normal);
     if (@abs(facing) < 1e-4) return null;
     const t = origin.sub(ray.from).dot(normal) / facing;
@@ -800,7 +804,7 @@ test "a ray meets an axis where it passes nearest, and a plane where it goes thr
 }
 
 test "several things go with the gizmo, round its pivot or each in its place, all the same way" {
-    const quarter = Quat.fromAxisAngle(.init(0, 0, 1), std.math.pi / 2.0);
+    const quarter = Quatd.fromAxisAngle(.init(0, 0, 1), std.math.pi / 2.0);
     const one: W.Transform = .{ .position = .init(1, 0, 0), .rotation = .{} };
     const other: W.Transform = .{ .position = .init(3, 0, 0), .rotation = quarter };
     const middle_ = middleOf(&.{ other, one }, .middle).?;
@@ -827,8 +831,8 @@ test "several things go with the gizmo, round its pivot or each in its place, al
 }
 
 test "a hull goes round the outside, without what's within" {
-    var points = [_]Vec2{ .init(0, 0), .init(2, 0), .init(1, 1), .init(2, 2), .init(0, 2), .init(1, 0.5) };
-    var out: [32]Vec2 = undefined;
+    var points = [_]Vec2f{ .init(0, 0), .init(2, 0), .init(1, 1), .init(2, 2), .init(0, 2), .init(1, 0.5) };
+    var out: [32]Vec2f = undefined;
     const shape = hull(&points, &out);
     try testing.expectEqual(4, shape.len);
     for (shape) |p| try testing.expect(!(p.x == 1));
@@ -843,9 +847,9 @@ test "snapping and colours" {
 
 test "a ring's front is one half of it, however it's turned, and all of it seen from straight on" {
     for (0..40) |i| {
-        const f: f32 = @floatFromInt(i);
-        const axis = Vec3.init(@sin(f * 1.3), @cos(f * 0.7), @sin(f * 2.1) + 0.1).normalize();
-        const toward = Vec3.init(@cos(f * 0.9), @sin(f * 1.7), 0.4).normalize();
+        const f: f64 = @floatFromInt(i);
+        const axis = Vec3d.init(@sin(f * 1.3), @cos(f * 0.7), @sin(f * 2.1) + 0.1).normalize();
+        const toward = Vec3d.init(@cos(f * 0.9), @sin(f * 1.7), 0.4).normalize();
         const u = across(axis);
         const v = axis.cross(u);
         const run = halves(u, v, toward);
@@ -856,5 +860,5 @@ test "a ring's front is one half of it, however it's turned, and all of it seen 
         try testing.expect(point(u, v, 1, run.first + 63).dot(toward) < 0);
     }
     const u = across(.unit_z);
-    try testing.expectEqual(64, halves(u, Vec3.unit_z.cross(u), .unit_z).front);
+    try testing.expectEqual(64, halves(u, Vec3d.unit_z.cross(u), .unit_z).front);
 }

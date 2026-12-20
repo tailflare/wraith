@@ -8,6 +8,7 @@ const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
 const Answers = @import("Answers.zig");
 const Game = @import("Game.zig");
+const parks = @import("../parks.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const probe = mem.probe;
@@ -110,6 +111,20 @@ pub const Memory = opaque {
 
     pub fn module(m: *Memory, name: skry.String) skry.Result(W.MemoryError, W.Module) {
         return .from(if (m.find(name.slice())) |found| moduleOf(found) else |err| err);
+    }
+
+    pub fn awaitModule(m: *Memory, names: skry.ConstSlice(skry.String)) skry.Opt(W.Module) {
+        const g: *Game = @ptrCast(@alignCast(m));
+        while (true) {
+            const seen = g.names.changes.load(.acquire);
+            for (names.slice()) |name| if (mem.Module.find(name.slice())) |found| return .from(moduleOf(found)) else |_| {};
+            if (!g.tasks.futexWait(&g.names.changes.raw, seen, -1, true)) return .none;
+        }
+    }
+
+    pub fn awaitModuleAsync(m: *Memory, names: skry.ConstSlice(skry.String)) wraith.Skry.Promise(skry.Opt(W.Module)) {
+        const g: *Game = @ptrCast(@alignCast(m));
+        return parks.later(g.tasks, awaitModule, .{ m, names });
     }
 
     pub fn moduleAt(m: *Memory, address: usize) skry.Result(W.MemoryError, W.Module) {
@@ -362,4 +377,39 @@ test "reads come from the copy asked for, as far as it goes" {
     _ = try os.memory.protect(second, os.memory.page_size, .no_access);
     try testing.expectEqual(8, m.readAvailable(second - 8, std.math.maxInt(u32), .live).len);
     try testing.expectEqual(0, m.readAvailable(second, 8, .live).len);
+}
+
+const Awaiting = struct {
+    memory: W.Memory,
+    names: []const skry.String,
+
+    /// Its base, as its name doesn't outlive the task.
+    found: ?usize = null,
+
+    done: os.atomic.Value(bool) = .init(false),
+
+    fn run(a: *Awaiting) void {
+        if (a.memory.awaitModule(.from(a.names)).get()) |found| a.found = found.base;
+        a.done.store(true, .release);
+    }
+};
+
+test "awaiting a module gives the first loaded, or null as it's cancelled" {
+    var h: Game.Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    const m = h.game.memory();
+    var loaded: Awaiting = .{ .memory = m, .names = &.{ .from("nothing-here.dll"), .from("kernel32.dll") } };
+    try testing.expect(h.tasks.spawn(.init(&loaded, Awaiting.run)));
+    var missing: Awaiting = .{ .memory = m, .names = &.{.from("nothing-here.dll")} };
+    try testing.expect(h.tasks.spawn(.init(&missing, Awaiting.run)));
+    for (0..500) |_| if (loaded.done.load(.acquire)) break else os.thread.sleepMs(10);
+    try testing.expectEqual((try mem.Module.find("kernel32.dll")).base, loaded.found.?);
+    // A change it hears isn't the one it waits for
+    h.names.managedMoved(false);
+    os.thread.sleepMs(20);
+    try testing.expect(!missing.done.load(.acquire));
+    h.tasks.cancel();
+    h.tasks.wait();
+    try testing.expect(missing.done.load(.acquire) and missing.found == null);
 }

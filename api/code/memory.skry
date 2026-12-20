@@ -107,4 +107,7 @@ trait Memory {
 
     /// The address of export `name` in `module`, following forwards.
     fn exported(module: string, name: string) MemoryError!usize;
+
+    /// The first of `names` loaded, suspending till one is. Null if cancelled.
+    [Parks] fn awaitModule(names: []const string) ?Module;
 }

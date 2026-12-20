@@ -326,17 +326,17 @@ fn startsWith(l: *const W.PluginListing) bool {
 fn details(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) !void {
     const box = p.box(ui, "DETAILS");
     const engine = p.fact(box, "ENGINE");
-    if (g.engine.get()) |e| try gaveAway(p, engine, e) else engine.text(.from("Unknown"));
+    if (g.engine.get()) |e| try gaveAway(p, engine, try words.detected(p.a, e), e.file.optional() orelse "Said by a plugin") else engine.text(.from("Unknown"));
     const guards = p.fact(box, "ANTI-CHEAT");
-    for (g.anticheat.slice()) |one| try gaveAway(p, guards, one);
+    for (g.anticheat.slice()) |one| try gaveAway(p, guards, one.label.slice(), one.file.slice());
     if (g.anticheat.slice().len == 0) guards.text(.from("None found"));
     p.fact(box, "ARCHITECTURE").text(.from(if (archOf(g, s)) |arch| @tagName(arch) else "Unknown"));
 }
 
 /// With the file that says so.
-fn gaveAway(p: Page, ui: Ui.View, d: W.Detected) !void {
-    ui.text(.from(try words.detected(p.a, d)));
-    ui.with(.{ .size = .small, .tone = .quiet }).text(d.file);
+fn gaveAway(_: Page, ui: Ui.View, what: []const u8, file: []const u8) !void {
+    ui.text(.from(what));
+    ui.with(.{ .size = .small, .tone = .quiet }).text(.from(file));
 }
 
 fn starts(p: Page, ui: Ui.View, g: *const W.Install) !void {

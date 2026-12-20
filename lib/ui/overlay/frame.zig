@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const icon = @import("../draw/icon.zig");
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("../widgets/Widgets.zig");
@@ -29,7 +29,7 @@ const Todo = union(enum) { none, use: *Frame, close: *Page, part: *Page };
 
 pub fn drawAll(ws: *Windows, w: *Widgets) void {
     const io = c.ImGui_GetIO();
-    const mouse: Vec2 = .{ .x = io.*.MousePos.x, .y = io.*.MousePos.y };
+    const mouse: Vec2f = .{ .x = io.*.MousePos.x, .y = io.*.MousePos.y };
     if (ws.drag != null) {
         if (io.*.MouseDown[0]) ws.dragged(mouse) else ws.dropped();
     }
@@ -56,7 +56,7 @@ fn seen(ws: *const Windows, f: *const Frame) bool {
 const Painting = struct {
     ws: *Windows,
     w: *Widgets,
-    mouse: Vec2,
+    mouse: Vec2f,
 
     /// None is on its way to the front, so the one ImGui says is in use is.
     settled: bool,
@@ -291,7 +291,7 @@ const Painting = struct {
     fn light(x: *Painting, r: Rect, cut: f32, by: Windows.Edges) void {
         const bottom = r.bottom() - cut;
         const right = r.right() - cut;
-        for ([_]struct { bool, Vec2, Vec2 }{
+        for ([_]struct { bool, Vec2f, Vec2f }{
             .{ by.left, .{ .x = r.x, .y = r.y }, .{ .x = r.x, .y = r.bottom() } },
             .{ by.right, .{ .x = r.right(), .y = r.y }, .{ .x = r.right(), .y = bottom } },
             .{ by.top, .{ .x = r.x, .y = r.y }, .{ .x = r.right(), .y = r.y } },

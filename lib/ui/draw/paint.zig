@@ -7,15 +7,15 @@ const math = @import("lib_math");
 const Face = @import("fonts.zig").Face;
 const Glitch = @import("Glitch.zig");
 
-const Vec2 = math.Vec2;
+const Vec2f = math.Vec2f;
 
 /// ImGui's version of it.
-pub fn im(at: Vec2) c.ImVec2 {
+pub fn im(at: Vec2f) c.ImVec2 {
     return .{ .x = at.x, .y = at.y };
 }
 
-fn ims(points: []const Vec2) [*]const c.ImVec2 {
-    comptime std.debug.assert(@sizeOf(Vec2) == @sizeOf(c.ImVec2) and @offsetOf(Vec2, "y") == @offsetOf(c.ImVec2, "y"));
+fn ims(points: []const Vec2f) [*]const c.ImVec2 {
+    comptime std.debug.assert(@sizeOf(Vec2f) == @sizeOf(c.ImVec2) and @offsetOf(Vec2f, "y") == @offsetOf(c.ImVec2, "y"));
     return @ptrCast(points.ptr);
 }
 
@@ -81,7 +81,7 @@ pub const Rect = struct {
         return .{ .x = x, .y = y, .w = @min(r.right(), with.right()) - x, .h = @min(r.bottom(), with.bottom()) - y };
     }
 
-    pub fn has(r: Rect, at: Vec2) bool {
+    pub fn has(r: Rect, at: Vec2f) bool {
         return at.x >= r.x and at.y >= r.y and at.x < r.right() and at.y < r.bottom();
     }
 
@@ -96,7 +96,7 @@ pub const Rect = struct {
 
 /// A convex outline, clockwise from its top left.
 pub const Shape = struct {
-    points: [5]Vec2,
+    points: [5]Vec2f,
     len: usize,
 
     pub fn rect(r: Rect) Shape {
@@ -108,13 +108,13 @@ pub const Shape = struct {
         return .{ .points = .{ .{ .x = r.x, .y = r.y }, .{ .x = r.right(), .y = r.y }, .{ .x = r.right(), .y = r.bottom() - y }, .{ .x = r.right() - x, .y = r.bottom() }, .{ .x = r.x, .y = r.bottom() } }, .len = 5 };
     }
 
-    pub fn slice(s: *const Shape) []const Vec2 {
+    pub fn slice(s: *const Shape) []const Vec2f {
         return s.points[0..s.len];
     }
 };
 
 /// A point while clipping a gradient: how far along it is, and its opacity, which fades out at the shape's edge.
-const Corner = struct { at: Vec2, along: f32, cover: f32 };
+const Corner = struct { at: Vec2f, along: f32, cover: f32 };
 
 /// A triangle or an edge cut by two lines has at most this many corners.
 const max_cut = 9;
@@ -140,7 +140,7 @@ fn cut(points: []const Corner, at: f32, side: f32, out: *[max_cut]Corner) []cons
 }
 
 /// Whether clockwise points never turn back.
-fn convex(points: []const Vec2) bool {
+fn convex(points: []const Vec2f) bool {
     for (points, 0..) |a, i| {
         const b = points[(i + 1) % points.len];
         const d = points[(i + 2) % points.len];
@@ -150,7 +150,7 @@ fn convex(points: []const Vec2) bool {
 }
 
 /// 1 if they go round clockwise, else -1.
-fn turn(points: []const Vec2) f32 {
+fn turn(points: []const Vec2f) f32 {
     var area: f32 = 0;
     for (points, 0..) |a, i| {
         const b = points[(i + 1) % points.len];
@@ -212,8 +212,8 @@ pub const Style = struct {
     }
 
     /// The size `text` takes.
-    pub fn measure(s: Style, b: Block, text: []const u8) Vec2 {
-        var size: Vec2 = .{ .x = 0, .y = 0 };
+    pub fn measure(s: Style, b: Block, text: []const u8) Vec2f {
+        var size: Vec2f = .{ .x = 0, .y = 0 };
         var it = s.lines(b, text);
         while (it.next()) |l| size = .{ .x = @max(size.x, l.width), .y = size.y + s.height() };
         return size;
@@ -348,7 +348,7 @@ pub const Painter = struct {
     }
 
     /// Erases everything inside `points`, a convex outline, so a clear window shows what's behind it. Our own windows only.
-    pub fn erase(p: Painter, points: []const Vec2) void {
+    pub fn erase(p: Painter, points: []const Vec2f) void {
         c.ImDrawList_AddCallback(p.list, erasing);
         c.ImDrawList_AddConvexPolyFilled(p.list, ims(points), @intCast(points.len), 0xFFFFFFFF, 0);
         c.ImDrawList_AddCallback(p.list, drawing);
@@ -371,14 +371,14 @@ pub const Painter = struct {
         c.ImDrawList_AddPolyline(p.list, ims(&in.points), @intCast(in.len), color, thickness, c.ImDrawFlags_Closed);
     }
 
-    pub fn line(p: Painter, a: Vec2, b: Vec2, color: Color, thickness: f32) void {
+    pub fn line(p: Painter, a: Vec2f, b: Vec2f, color: Color, thickness: f32) void {
         c.ImDrawList_AddLineEx(p.list, im(a), im(b), color, thickness, 0);
     }
 
     const most_at_once = 128;
 
     /// Through every point, and back to the first if `closed`.
-    pub fn path(p: Painter, points: []const Vec2, color: Color, thickness: f32, closed: bool) void {
+    pub fn path(p: Painter, points: []const Vec2f, color: Color, thickness: f32, closed: bool) void {
         if (points.len < 2) return;
         if (closed) return c.ImDrawList_AddPolyline(p.list, ims(points), std.math.cast(c_int, points.len) orelse return, color, thickness, c.ImDrawFlags_Closed);
         // Drawn in chunks, as ImGui allocates for the longest line yet and one that grows would allocate every frame. They share a segment so there's no gap
@@ -398,15 +398,15 @@ pub const Painter = struct {
     }
 
     /// As `round`, about `at`.
-    pub fn circle(p: Painter, at: Vec2, radius: f32, color: Color, thickness: f32) void {
+    pub fn circle(p: Painter, at: Vec2f, radius: f32, color: Color, thickness: f32) void {
         if (!(radius > 0)) return;
         if (thickness == 0) c.ImDrawList_AddCircleFilled(p.list, im(at), radius, color, 0) else c.ImDrawList_AddCircleEx(p.list, im(at), radius, color, 0, thickness, 0);
     }
 
     /// Fills any outline whose edges don't cross, in either direction. May reverse `points`.
-    pub fn polygon(p: Painter, points: []Vec2, color: Color) void {
+    pub fn polygon(p: Painter, points: []Vec2f, color: Color) void {
         if (points.len < 3) return;
-        if (turn(points) < 0) std.mem.reverse(Vec2, points);
+        if (turn(points) < 0) std.mem.reverse(Vec2f, points);
         const n: c_int = std.math.cast(c_int, points.len) orelse return;
         if (convex(points)) c.ImDrawList_AddConvexPolyFilled(p.list, ims(points), n, color, 0) else c.ImDrawList_AddConcavePolyFilled(p.list, ims(points), n, color);
     }
@@ -426,7 +426,7 @@ pub const Painter = struct {
     }
 
     /// A convex outline filled with a gradient from `from` to `to`, its end colours carrying on past them.
-    pub fn shade(p: Painter, points: []const Vec2, from: Vec2, to: Vec2, stops: []const Stop) void {
+    pub fn shade(p: Painter, points: []const Vec2f, from: Vec2f, to: Vec2f, stops: []const Stop) void {
         if (points.len < 3 or stops.len == 0) return;
         const g: Gradient = .init(points, from, to, p.list._FringeScale / 2);
         const last = stops.len - 1;
@@ -436,14 +436,14 @@ pub const Painter = struct {
     }
 
     const Gradient = struct {
-        points: []const Vec2,
-        from: Vec2,
-        step: Vec2,
+        points: []const Vec2f,
+        from: Vec2f,
+        step: Vec2f,
 
         /// Half of what its edge fades over, towards its outside.
         edge: f32,
 
-        fn init(points: []const Vec2, from: Vec2, to: Vec2, edge: f32) Gradient {
+        fn init(points: []const Vec2f, from: Vec2f, to: Vec2f, edge: f32) Gradient {
             const d = to.sub(from);
             return .{ .points = points, .from = from, .step = d.scale(1 / @max(d.lengthSq(), 0.0001)), .edge = edge * turn(points) };
         }
@@ -477,10 +477,10 @@ pub const Painter = struct {
     }
 
     /// Draws a picture that covers `r`, clipped to a convex outline and cropped to keep its shape.
-    pub fn picture(p: Painter, points: []const Vec2, texture: c.ImTextureRef, size: Vec2, r: Rect, color: Color, sharp: bool) void {
+    pub fn picture(p: Painter, points: []const Vec2f, texture: c.ImTextureRef, size: Vec2f, r: Rect, color: Color, sharp: bool) void {
         if (points.len < 3 or !(size.x > 0 and size.y > 0)) return;
         const all = size.scale(@max(r.w / size.x, r.h / size.y));
-        const from: Vec2 = .{ .x = r.x + (r.w - all.x) / 2, .y = r.y + (r.h - all.y) / 2 };
+        const from: Vec2f = .{ .x = r.x + (r.w - all.x) / 2, .y = r.y + (r.h - all.y) / 2 };
         const edge = p.list._FringeScale / 2 * turn(points);
         if (sharp) c.ImDrawList_AddCallback(p.list, sharpening);
         defer if (sharp) c.ImDrawList_AddCallback(p.list, drawing);
@@ -525,7 +525,7 @@ pub const Painter = struct {
     }
 
     /// Light around a convex outline, fading out over `radius`, as CSS' box shadows do.
-    pub fn glow(p: Painter, points: []const Vec2, color: Color, radius: f32) void {
+    pub fn glow(p: Painter, points: []const Vec2f, color: Color, radius: f32) void {
         if (points.len < 3 or p.lit == 0) return;
         const way = turn(points);
         var count: usize = 0;
@@ -543,10 +543,10 @@ pub const Painter = struct {
 
     /// Out of the edges either side of a corner.
     const Bend = struct {
-        before: Vec2,
-        after: Vec2,
+        before: Vec2f,
+        after: Vec2f,
 
-        fn init(points: []const Vec2, i: usize, way: f32) Bend {
+        fn init(points: []const Vec2f, i: usize, way: f32) Bend {
             const a = outward(points[(i + points.len - 1) % points.len], points[i]);
             const b = outward(points[i], points[(i + 1) % points.len]);
             return .{ .before = a.scale(way), .after = b.scale(way) };
@@ -595,7 +595,7 @@ pub const Painter = struct {
             return out;
         }
 
-        fn add(r: *Rays, from: Vec2, along: Vec2) void {
+        fn add(r: *Rays, from: Vec2f, along: Vec2f) void {
             for (r.tints, 0..) |tint, step| {
                 const t = @as(f32, @floatFromInt(step)) / steps;
                 c.ImDrawList_PrimWriteVtx(r.p.list, im(from.add(along.scale(t))), r.white, tint);
@@ -604,7 +604,7 @@ pub const Painter = struct {
     };
 
     /// An ellipse of light, brightest at its middle.
-    pub fn light(p: Painter, at: Vec2, rx: f32, ry: f32, color: Color) void {
+    pub fn light(p: Painter, at: Vec2f, rx: f32, ry: f32, color: Color) void {
         const around = 48;
         // Half at its middle, as an edge is
         for (0..2) |_| {
@@ -619,7 +619,7 @@ pub const Painter = struct {
     /// The part of a disc from `top` to `bottom`, each from 0 to 1 down it.
     pub fn disc(p: Painter, r: Rect, top: f32, bottom: f32, color: Color) void {
         const steps = 32;
-        var points: [2 * (steps + 1)]Vec2 = undefined;
+        var points: [2 * (steps + 1)]Vec2f = undefined;
         const radius = r.w / 2;
         // Even in angle, as its ends curve the most
         const a0 = std.math.acos(1 - 2 * top);
@@ -649,7 +649,7 @@ pub const Painter = struct {
     }
 
     /// Rotates everything drawn since `from` around `about`, clockwise in radians.
-    pub fn tilt(p: Painter, from: Mark, about: Vec2, by: f32) void {
+    pub fn tilt(p: Painter, from: Mark, about: Vec2f, by: f32) void {
         for (imgui.items(p.list.VtxBuffer)[from.vertex..]) |*v| {
             const x = v.pos.x - about.x;
             const y = v.pos.y - about.y;
@@ -684,7 +684,7 @@ pub const Painter = struct {
 
     /// Copies what's between two marks, shifted by `by` and clipped from `low` to `high`, using the first `commands`.
     fn strip(p: Painter, from: Mark, to: Mark, commands: usize, wide: bool, by: f32, low: f32, high: f32) void {
-        const move: Vec2 = if (wide) .{ .x = by } else .{ .y = by };
+        const move: Vec2f = if (wide) .{ .x = by } else .{ .y = by };
         const base = p.list._VtxCurrentIdx;
         c.ImDrawList_PrimReserve(p.list, 0, @intCast(to.vertex - from.vertex));
         // Looked up each time, as the lists move as they grow
@@ -760,7 +760,7 @@ pub const Painter = struct {
     }
 
     /// Lines of text from their top left, giving the size they took.
-    pub fn block(p: Painter, s: Style, x: f32, y: f32, b: Block, str: []const u8) Vec2 {
+    pub fn block(p: Painter, s: Style, x: f32, y: f32, b: Block, str: []const u8) Vec2f {
         const size = s.measure(b, str);
         const room = b.room orelse size.x;
         var it = s.lines(b, str);
@@ -821,12 +821,12 @@ pub const Painter = struct {
 };
 
 /// Out of an edge from `a` to `b`.
-fn outward(a: Vec2, b: Vec2) Vec2 {
-    return Vec2.init(b.y - a.y, a.x - b.x).normalize();
+fn outward(a: Vec2f, b: Vec2f) Vec2f {
+    return Vec2f.init(b.y - a.y, a.x - b.x).normalize();
 }
 
 /// Corner `i` once each edge of a clockwise outline's moved out by `by`, or in if it's negative.
-fn moved(points: []const Vec2, i: usize, by: f32) Vec2 {
+fn moved(points: []const Vec2f, i: usize, by: f32) Vec2f {
     const at = points[i];
     const a = outward(points[(i + points.len - 1) % points.len], at);
     const b = outward(at, points[(i + 1) % points.len]);
@@ -873,7 +873,7 @@ test "keeping part of a gradient" {
 }
 
 test "which way an outline goes round" {
-    const square = [_]Vec2{ .{ .x = 0, .y = 0 }, .{ .x = 9, .y = 0 }, .{ .x = 9, .y = 9 }, .{ .x = 0, .y = 9 } };
+    const square = [_]Vec2f{ .{ .x = 0, .y = 0 }, .{ .x = 9, .y = 0 }, .{ .x = 9, .y = 9 }, .{ .x = 0, .y = 9 } };
     try std.testing.expectEqual(1, turn(&square));
     try std.testing.expectEqual(-1, turn(&.{ square[3], square[2], square[1], square[0] }));
 }

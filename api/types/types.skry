@@ -239,7 +239,7 @@ trait Types {
     /// Native code with the signature of function `decl` in `plugin`'s Skry, that gives `to` a pointer to each argument and where its result goes. Any thread.
     fn stub(plugin: string, decl: string, to: fn(args: []const *void, result: *void) void) TypeError!CallStub;
 
-    /// Calls native code taking `params` and returning `result`, types as written in `plugin`'s Skry, like `i32` or `Math.Vec3`, with pointers as `usize`. Made once, called often.
+    /// Calls native code, its types spelled in `plugin`'s Skry, like `i32`. Pointers are `usize`.
     fn caller(plugin: string, params: []const string, result: string) TypeError!Caller;
 }
 

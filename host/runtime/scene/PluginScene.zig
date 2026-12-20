@@ -29,7 +29,7 @@ const Watcher = @import("Watcher.zig");
 const Types = @import("../types/Types.zig");
 const Problem = @import("../game/Names.zig").Problem;
 const Unit = lang.Unit;
-const Mat4 = @import("lib_math").Mat4;
+const Mat4d = @import("lib_math").Mat4d;
 const W = wraith.Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Skry = wraith.Skry;
@@ -807,20 +807,20 @@ pub fn figures(p: *PluginScene) W.SceneFigures {
     return p.scene.figures(a) catch empty;
 }
 
-pub fn pose(p: *PluginScene, entity: W.EntityId, bones: skry.Slice(Mat4)) bool {
+pub fn pose(p: *PluginScene, entity: W.EntityId, bones: skry.Slice(Mat4d)) bool {
     // It may be inside a reader called for one of this task's answers
     const aside = Answers.setAside();
     defer Answers.restore(aside);
     return p.scene.pose(Answers.fresh() catch return false, entity, bones.slice()) catch false;
 }
 
-pub fn played(p: *PluginScene, entity: W.EntityId, play: W.AnimationPlay) f32 {
+pub fn played(p: *PluginScene, entity: W.EntityId, play: W.AnimationPlay) f64 {
     const aside = Answers.setAside();
     defer Answers.restore(aside);
     return p.scene.played(Answers.fresh() catch return play.at, entity, play) catch play.at;
 }
 
-pub fn blend(p: *PluginScene, entity: W.EntityId, weights: skry.Slice(f32)) bool {
+pub fn blend(p: *PluginScene, entity: W.EntityId, weights: skry.Slice(f64)) bool {
     // It may be inside a reader called for one of this task's answers
     const aside = Answers.setAside();
     defer Answers.restore(aside);
@@ -840,6 +840,10 @@ fn bakedIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) W.SceneError.Erro
 
 pub fn drawnFrom(p: *PluginScene, camera: W.EntityId) W.EntityId {
     return p.scene.drawnFrom(camera);
+}
+
+pub fn drawnAs(p: *PluginScene, camera: W.EntityId, place: W.Transform, lens: W.Camera) skry.Opt(W.DrawnCamera) {
+    return .from(p.scene.drawnAs(camera, place, lens));
 }
 
 pub fn pushActiveCamera(p: *PluginScene, camera: W.EntityId) Skry.Owned {

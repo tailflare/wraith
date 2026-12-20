@@ -20,7 +20,7 @@ const Themes = @import("shared_themes");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const Rect = kit.paint.Rect;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 
 const Screen = @This();
 
@@ -438,7 +438,7 @@ fn closeOurs(ctx: *anyopaque) void {
     of(ctx).devices.closeOurs();
 }
 
-fn rebase(ctx: *anyopaque, times: Vec2, by: Vec2) void {
+fn rebase(ctx: *anyopaque, times: Vec2f, by: Vec2f) void {
     of(ctx).windows.rebase(times, by);
 }
 

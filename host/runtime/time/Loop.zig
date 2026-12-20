@@ -58,7 +58,7 @@ pub fn stats(l: *Loop) W.FrameStats {
     return l.record.get(os.time.nanos());
 }
 
-pub fn times(l: *Loop) skry.ConstSlice(f32) {
+pub fn times(l: *Loop) skry.ConstSlice(f64) {
     const a = Answers.fresh() catch return .empty;
     return .from(l.record.recent(a) catch return .empty);
 }
@@ -67,6 +67,6 @@ pub fn reset(l: *Loop) void {
     l.record.reset();
 }
 
-pub fn tune(l: *Loop, window: f32, hitch_factor: f32) void {
+pub fn tune(l: *Loop, window: f64, hitch_factor: f64) void {
     l.record.tune(window, hitch_factor);
 }

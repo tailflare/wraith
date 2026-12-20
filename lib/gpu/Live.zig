@@ -101,8 +101,8 @@ pub const Look = struct {
 /// Where a frame's world was seen from.
 pub const Seen = struct {
     /// From the world to the camera, and from there to clip space.
-    view: math.Mat4,
-    projection: math.Mat4,
+    view: math.Mat4d,
+    projection: math.Mat4d,
 };
 
 pub const Stats = struct {
@@ -152,7 +152,7 @@ pub fn release(l: *Live) void {
 pub fn drop(_: *Live) void {}
 
 /// Zero until there's a frame.
-pub fn size(l: *Live) math.Vec2 {
+pub fn size(l: *Live) math.Vec2f {
     const n = l.current() orelse return .zero;
     return .{ .x = @floatFromInt(n.width), .y = @floatFromInt(n.height) };
 }

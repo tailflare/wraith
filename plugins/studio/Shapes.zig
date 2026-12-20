@@ -1,6 +1,7 @@
 //! Blend shapes of the selected, by mesh. Window thread only.
 
 const std = @import("std");
+const lib_view = @import("lib_view");
 const wraith = @import("wraith");
 const pose = @import("pose.zig");
 const Steps = @import("Steps.zig");
@@ -14,17 +15,23 @@ a: std.mem.Allocator,
 api: W.Api,
 picker: W.Picker,
 steps: *Steps,
+search: lib_view.Text = .{},
+
+/// One slider per name, for every mesh that has it.
+linked: bool = true,
 
 /// Holds what the last build showed.
 arena: std.heap.ArenaAllocator,
 
-const Row = struct { of: *Shapes, entity: W.EntityId, shape: W.PartId };
+/// The shapes a slider sets: one, or linked, each of that name.
+const Row = struct { of: *Shapes, entity: W.EntityId, shapes: []const W.PartId };
 
 pub fn init(a: std.mem.Allocator, api: W.Api, picker: W.Picker, steps: *Steps) Shapes {
     return .{ .a = a, .api = api, .picker = picker, .steps = steps, .arena = .init(a) };
 }
 
 pub fn deinit(x: *Shapes) void {
+    x.search.deinit();
     x.arena.deinit();
 }
 
@@ -43,6 +50,8 @@ fn describe(x: *Shapes, in: Ui.View) !void {
         .unneeded => return ui.with(.{ .tone = .quiet }).text(.from("This game has no blend shapes.")),
         else => return ui.with(.{ .tone = .quiet }).text(.from("Blend shapes aren't supported in this game.")),
     }
+    ui.search(.from("Search"), .from(x.search.get()), .init(x, setSearch));
+    ui.toggle(.from("Same name on every mesh"), x.linked, .init(x, setLinked));
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
@@ -63,25 +72,57 @@ fn describe(x: *Shapes, in: Ui.View) !void {
     if (!any) ui.with(.{ .tone = .quiet }).text(.from(if (tops.items.len == 0) "Nothing selected." else "No blend shapes."));
 }
 
-/// A section for each of its meshes.
-fn shown(x: *Shapes, ui: Ui.View, of: W.EntityId, shapes: []const W.BlendShape, weights: []const f32, edits: []const W.BlendShapeOverride) !void {
+/// A section for each of its meshes, or with `linked` one list by name.
+fn shown(x: *Shapes, ui: Ui.View, of: W.EntityId, shapes: []const W.BlendShape, weights: []const f64, edits: []const W.BlendShapeOverride) !void {
     const a = x.arena.allocator();
     const reset = try a.create(Row);
-    reset.* = .{ .of = x, .entity = of, .shape = @fromBackingInt(0) };
+    reset.* = .{ .of = x, .entity = of, .shapes = &.{} };
     ui.with(.{ .key = .from("reset"), .enabled = edits.len > 0, .tip = .from("Back to the game's") }).reset(.from("Reset"), .init(reset, resetAll));
+    const wanted = x.search.get();
+    if (x.linked) {
+        var names: std.ArrayList([]const u8) = .empty;
+        for (shapes, 0..) |s, i| {
+            const name = s.name.slice();
+            if (contains(names.items, name)) continue;
+            try names.append(a, name);
+            if (wanted.len > 0 and std.ascii.findIgnoreCase(name, wanted) == null) continue;
+            var ids: std.ArrayList(W.PartId) = .empty;
+            for (shapes) |o| if (std.mem.eql(u8, o.name.slice(), name)) try ids.append(a, o.id);
+            try x.slider(ui.with(.{ .key = .from(name) }), of, s, name, ids.items, weightOf(edits, weights, s, i));
+        }
+        return;
+    }
     var meshes: std.ArrayList([]const u8) = .empty;
     for (shapes) |s| if (!contains(meshes.items, s.mesh.slice())) try meshes.append(a, s.mesh.slice());
     for (meshes.items) |mesh| {
-        const in = ui.with(.{ .key = .from(mesh), .spacing = 4 }).section(.from(if (mesh.len > 0) mesh else "Mesh"));
+        var in: ?Ui.View = null;
         for (shapes, 0..) |s, i| {
             if (!std.mem.eql(u8, s.mesh.slice(), mesh)) continue;
-            const row = try a.create(Row);
-            row.* = .{ .of = x, .entity = of, .shape = s.id };
-            const weight = if (find(edits, s.id)) |e| e.weight else if (i < weights.len) weights[i] else 0;
-            const at = in.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{i})) });
-            if (s.toggle) at.toggle(s.name, weight >= 0.5, .init(row, setOn)) else at.slider(s.name, weight, .{ .min = 0, .max = 1, .step = 0.01 }, .init(row, setWeight));
+            if (wanted.len > 0 and std.ascii.findIgnoreCase(s.name.slice(), wanted) == null) continue;
+            const section = in orelse ui.with(.{ .key = .from(mesh), .spacing = 4 }).section(.from(if (mesh.len > 0) mesh else "Mesh"));
+            in = section;
+            const ids = try a.dupe(W.PartId, &.{s.id});
+            try x.slider(section.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{i})) }), of, s, s.name.slice(), ids, weightOf(edits, weights, s, i));
         }
     }
+}
+
+fn slider(x: *Shapes, at: Ui.View, of: W.EntityId, s: W.BlendShape, label: []const u8, ids: []const W.PartId, weight: f64) !void {
+    const row = try x.arena.allocator().create(Row);
+    row.* = .{ .of = x, .entity = of, .shapes = ids };
+    if (s.toggle) at.toggle(.from(label), weight >= 0.5, .init(row, setOn)) else at.slider(.from(label), weight, .{ .min = 0, .max = 1, .step = 0.01 }, .init(row, setWeight));
+}
+
+fn weightOf(edits: []const W.BlendShapeOverride, weights: []const f64, s: W.BlendShape, i: usize) f64 {
+    return if (find(edits, s.id)) |e| e.weight else if (i < weights.len) weights[i] else 0;
+}
+
+fn setSearch(x: *Shapes, to: skry.String) void {
+    x.search.set(x.a, to.slice()) catch return;
+}
+
+fn setLinked(x: *Shapes, on: bool) void {
+    x.linked = on;
 }
 
 fn contains(all: []const []const u8, one: []const u8) bool {
@@ -102,7 +143,7 @@ fn setOn(r: *Row, on: bool) void {
     set(r, if (on) 1 else 0);
 }
 
-fn setWeight(r: *Row, to: f32) void {
+fn setWeight(r: *Row, to: f64) void {
     set(r, to);
 }
 
@@ -113,7 +154,7 @@ fn resetAll(r: *Row) void {
 }
 
 /// Its override's weight, in place of what it had.
-fn put(r: *Row, to: f32) !void {
+fn put(r: *Row, to: f64) !void {
     const x = r.of;
     const scene = x.api.scene();
     const v = scene.view();
@@ -122,15 +163,17 @@ fn put(r: *Row, to: f32) !void {
     var all: std.ArrayList(W.BlendShapeOverride) = .empty;
     defer all.deinit(x.a);
     try all.appendSlice(x.a, editsOf(scene, v, r.entity));
-    for (all.items) |*e| {
-        if (e.shape != r.shape) continue;
-        e.weight = to;
-        break;
-    } else try all.append(x.a, .{ .shape = r.shape, .weight = to });
+    for (r.shapes) |shape| {
+        for (all.items) |*e| {
+            if (e.shape != shape) continue;
+            e.weight = to;
+            break;
+        } else try all.append(x.a, .{ .shape = shape, .weight = to });
+    }
     try scene.components(W.BlendShapesOverride).set(r.entity, .{ .shapes = .from(@as([]const W.BlendShapeOverride, all.items)) }).check();
 }
 
-fn set(r: *Row, to: f32) void {
+fn set(r: *Row, to: f64) void {
     put(r, to) catch |err| std.log.warn("can't change the blend shape: {t}", .{err});
     r.of.steps.did("Blend shape");
 }

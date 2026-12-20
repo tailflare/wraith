@@ -5,7 +5,7 @@ const std = @import("std");
 const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
-const Vec2 = math.Vec2;
+const Vec2f = math.Vec2f;
 const Freecam = @import("Freecam.zig");
 const pose = @import("pose.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -100,7 +100,7 @@ const Spot = struct {
     }
 };
 
-const Dot = struct { spot: Spot, at: Vec2, away: f32 };
+const Dot = struct { spot: Spot, at: Vec2f, away: f32 };
 
 /// How close the mouse must be to click a bone, and how far a drag is before it's a box.
 const reach = 10;
@@ -334,7 +334,7 @@ fn isIn(picks: []const W.Pick, entity: W.EntityId) bool {
 }
 
 /// The position of a bone of `entity`, or null if it doesn't exist.
-fn boneOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId, id: W.PartId) ?math.Vec3 {
+fn boneOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId, id: W.PartId) ?math.Vec3d {
     const i = pose.indexOf(pose.bonesOf(scene, view, entity), id) orelse return null;
     const worlds = pose.worldsOf(scene, view, entity);
     return if (i < worlds.len) worlds[i].getTranslation() else null;
@@ -374,8 +374,8 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
         if (m.has_ik.load(.acquire)) m.projectIk(scene, view, world, mouse.at);
     }
     const more = m.ctrl.load(.acquire) or m.api.input().mods().ctrl;
-    const low = Vec2.init(@min(mouse.from.x, mouse.at.x), @min(mouse.from.y, mouse.at.y));
-    const size = Vec2.init(@abs(mouse.from.x - mouse.at.x), @abs(mouse.from.y - mouse.at.y));
+    const low = Vec2f.init(@min(mouse.from.x, mouse.at.x), @min(mouse.from.y, mouse.at.y));
+    const size = Vec2f.init(@abs(mouse.from.x - mouse.at.x), @abs(mouse.from.y - mouse.at.y));
     if (!for_orbit and (mouse.held or mouse.released) and !mouse.pressed and @max(size.x, size.y) > dragged) {
         m.overlap = false;
         m.boxed(d, scene, view, world, low, size, mouse.released, more, picking);
@@ -410,7 +410,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
 }
 
 /// The orbit point, in its world, if only that camera is selected.
-pub fn orbited(m: *const Marks, view: W.SceneView) ?math.Vec3 {
+pub fn orbited(m: *const Marks, view: W.SceneView) ?math.Vec3d {
     const picks = m.picker.all().slice();
     const c = m.freecam;
     if (picks.len != 1 or !c.orbits.load(.acquire) or c.activeNow(view) != picks[0].entity) return null;
@@ -419,7 +419,7 @@ pub fn orbited(m: *const Marks, view: W.SceneView) ?math.Vec3 {
 }
 
 /// Projects every bone that can be posed into `dots`, and the ones near the mouse into `near`.
-fn project(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mouse: Vec2) void {
+fn project(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mouse: Vec2f) void {
     for (m.models.items) |entity| {
         const bones = pose.bonesOf(scene, view, entity);
         const worlds = pose.worldsOf(scene, view, entity);
@@ -433,7 +433,7 @@ fn project(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mou
 }
 
 /// Projects every pole, and the targets that aren't at their tips, as clicking those works too.
-fn projectIk(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mouse: Vec2) void {
+fn projectIk(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mouse: Vec2f) void {
     for (m.models.items) |entity| {
         const bones = pose.bonesOf(scene, view, entity);
         const worlds = pose.worldsOf(scene, view, entity);
@@ -452,7 +452,7 @@ fn projectIk(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, m
     }
 }
 
-fn dot(m: *Marks, world: W.WorldDraw, mouse: Vec2, spot: Spot, at: math.Vec3) void {
+fn dot(m: *Marks, world: W.WorldDraw, mouse: Vec2f, spot: Spot, at: math.Vec3d) void {
     const to = world.project(at).get() orelse return;
     const away = std.math.hypot(to.x - mouse.x, to.y - mouse.y);
     if (away <= reach) m.near.append(m.a, @intCast(m.dots.items.len)) catch return;
@@ -493,7 +493,7 @@ fn choose(m: *Marks) ?u32 {
 }
 
 /// A box being dragged. Selects the bones in it, or characters while `picking`.
-fn boxed(m: *Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, at: Vec2, size: Vec2, done: bool, more: bool, picking: bool) void {
+fn boxed(m: *Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, at: Vec2f, size: Vec2f, done: bool, more: bool, picking: bool) void {
     const colors = d.colors();
     if (!done) {
         d.rect(at, size, faded(colors.accent, 0x20), 0, 0);
@@ -515,7 +515,7 @@ fn boxed(m: *Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, world: W.Worl
     if (picking and !more) m.setPicking(false);
 }
 
-fn isInside(x: Vec2, at: Vec2, size: Vec2) bool {
+fn isInside(x: Vec2f, at: Vec2f, size: Vec2f) bool {
     return x.x >= at.x and x.y >= at.y and x.x <= at.x + size.x and x.y <= at.y + size.y;
 }
 
@@ -529,13 +529,13 @@ fn ask(m: *Marks, picks: ?[]const W.Pick, how: Asked) void {
 }
 
 /// What `spots` are called, beside `at`, with which of them is meant.
-fn names(_: *const Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, at: Vec2, spots: []const Spot, meant: usize) void {
+fn names(_: *const Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, at: Vec2f, spots: []const Spot, meant: usize) void {
     const colors = d.colors();
     const line = 18;
     const pad = 6;
     var wide: f32 = 0;
     for (spots) |one| wide = @max(wide, nameIn(d, scene, view, one, null, 0));
-    const from = Vec2.init(at.x + 16, at.y + 12);
+    const from = Vec2f.init(at.x + 16, at.y + 12);
     d.rect(from, .init(wide + 2 * pad, @as(f32, @floatFromInt(spots.len)) * line + pad), faded(colors.bg, 0xE0), 4, 0);
     for (spots, 0..) |one, i| {
         const y = from.y + pad / 2 + @as(f32, @floatFromInt(i)) * line;
@@ -544,7 +544,7 @@ fn names(_: *const Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, at: Vec
 }
 
 /// Draws the bone's name at `at`, if given, and returns its width. Says if it's the pole, and whose it is if it's on someone else.
-fn nameIn(d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2, color: u32) f32 {
+fn nameIn(d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2f, color: u32) f32 {
     const one = spot.pick;
     const bones = pose.bonesOf(scene, view, one.entity);
     const i = pose.indexOf(bones, one.part.get() orelse return 0) orelse return 0;
@@ -564,7 +564,7 @@ fn nameIn(d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2, 
 
 /// Its box, or where it is if it has none, and its name.
 fn mark(d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: W.SceneView, entity: W.EntityId, color: u32, thickness: f32) void {
-    const above: math.Vec3 = if (scene.components(W.Bounds).read(view, entity)) |box| above: {
+    const above: math.Vec3d = if (scene.components(W.Bounds).read(view, entity)) |box| above: {
         world.box(box.min, box.max, color, thickness);
         break :above .init((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2);
     } else if (scene.components(W.Transform).read(view, entity)) |at| above: {

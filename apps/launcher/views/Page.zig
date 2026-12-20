@@ -86,7 +86,7 @@ pub fn setting(_: Page, ui: Ui.View, label: []const u8, on: ?bool, about: []cons
 }
 
 /// What detection found of a game, in its colours.
-pub fn found(p: Page, tags: Ui.View, size: Ui.Size, engine: ?W.Detected, anticheat: []const W.Detected) !void {
+pub fn found(p: Page, tags: Ui.View, size: Ui.Size, engine: ?W.EngineInfo, anticheat: []const W.AntiCheat) !void {
     if (engine) |e| tags.with(.{ .size = size, .tone = .second }).tag(try p.upper(try words.detected(p.a, e)));
     for (anticheat) |one| tags.with(.{ .size = size, .tone = .danger }).tag(try p.upper(one.label.slice()));
 }

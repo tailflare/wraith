@@ -3,7 +3,7 @@
 const std = @import("std");
 const names = @import("lib_view").names;
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Menu = @import("../widgets/Menu.zig");
 const Widgets = @import("../widgets/Widgets.zig");
 const paint = @import("../draw/paint.zig");
@@ -60,7 +60,7 @@ follow: bool = false,
 active: bool = false,
 
 /// Where the word at the caret starts on the screen.
-word_at: Vec2 = .zero,
+word_at: Vec2f = .zero,
 
 /// How many lines are across its height.
 page: u32 = 1,

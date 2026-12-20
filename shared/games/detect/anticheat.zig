@@ -30,7 +30,7 @@ pub fn ofDriverPath(path: []const u8) ?AntiCheat {
 
 /// Each product once, with the first file that gave it away.
 pub const List = struct {
-    items: std.ArrayList(W.Detected) = .empty,
+    items: std.ArrayList(W.AntiCheat) = .empty,
 
     pub fn check(l: *List, arena: std.mem.Allocator, name: []const u8) error{OutOfMemory}!void {
         try l.add(arena, of(name) orelse return, name);
@@ -90,7 +90,7 @@ pub fn ofModules(arena: std.mem.Allocator, pid: u32, into: *List) error{OutOfMem
 }
 
 /// Running anywhere on the machine: processes and drivers, rather than with one game.
-pub fn system(arena: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const W.Detected {
+pub fn system(arena: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const W.AntiCheat {
     var list: List = .{};
     var processes: os.process.Processes = try .init();
     defer processes.deinit();

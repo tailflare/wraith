@@ -4,7 +4,7 @@ const std = @import("std");
 const view = @import("lib_view");
 const wraith = @import("wraith");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = wraith.Wraith;
 
 const about = view.about;
@@ -51,6 +51,6 @@ fn follow(x: *About, l: *const about.Link) void {
     x.api.openLink(.from(l.url));
 }
 
-fn drawLogo(x: *About, d: Ui.Draw, size: Vec2) void {
+fn drawLogo(x: *About, d: Ui.Draw, size: Vec2f) void {
     about.logo(d, size, x.api.about().version.slice(), x.api.time().real());
 }

@@ -24,7 +24,7 @@ pub const Picture = union(enum) {
         };
     }
 
-    pub fn size(p: Picture) math.Vec2 {
+    pub fn size(p: Picture) math.Vec2f {
         return switch (p) {
             inline else => |x| x.size(),
         };

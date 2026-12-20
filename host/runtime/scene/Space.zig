@@ -3,11 +3,11 @@
 const std = @import("std");
 const math = @import("lib_math");
 const W = @import("wraith").Wraith;
-const Mat4 = math.Mat4;
-const Vec3 = math.Vec3;
+const Mat4d = math.Mat4d;
+const Vec3d = math.Vec3d;
 
 /// The rows are Wraith's axes in `world`, so a Wraith direction times this is the world's.
-fn axesOf(world: W.World) Mat4 {
+fn axesOf(world: W.World) Mat4d {
     const up = axis(world.up);
     var ahead = axis(world.forward);
     // Ahead can't be along up, so it's the next axis round
@@ -16,7 +16,7 @@ fn axesOf(world: W.World) Mat4 {
     return .fromRows(right.withW(0), up.withW(0), ahead.withW(0), .{ .w = 1 });
 }
 
-fn axis(a: W.Axis) Vec3 {
+fn axis(a: W.Axis) Vec3d {
     return switch (a) {
         .x => .init(1, 0, 0),
         .y => .init(0, 1, 0),
@@ -28,7 +28,7 @@ fn axis(a: W.Axis) Vec3 {
     };
 }
 
-pub fn metre(world: W.World) f32 {
+pub fn metre(world: W.World) f64 {
     return if (world.unitsPerMetre > 0) world.unitsPerMetre else 1;
 }
 
@@ -53,7 +53,7 @@ pub fn fromWraith(world: W.World, place: W.Transform) W.Transform {
 }
 
 /// Sizes follow their axes, whichever way those point.
-fn sizes(m: Mat4, s: Vec3) Vec3 {
+fn sizes(m: Mat4d, s: Vec3d) Vec3d {
     const turned = m.transformDir(s);
     return .init(@abs(turned.x), @abs(turned.y), @abs(turned.z));
 }
@@ -69,7 +69,7 @@ test "Granblue's world, right-handed and looking down -Z, is Wraith's turned rou
     // Unturned in the game faces its ahead, which is Wraith's +Z
     try testing.expect(ours.rotation.rotate(.init(0, 0, 1)).approxEql(.init(0, 0, 1), 1e-5));
 
-    const turned: W.Transform = .{ .position = .init(5, 6, 7), .rotation = math.Quat.fromAxisAngle(.init(1, 2, 3), 0.7), .scale = .init(1, 2, 3) };
+    const turned: W.Transform = .{ .position = .init(5, 6, 7), .rotation = math.Quatd.fromAxisAngle(.init(1, 2, 3), 0.7), .scale = .init(1, 2, 3) };
     for ([_]W.World{ world, .{ .up = .z, .forward = .x, .leftHanded = true }, .{} }) |w| {
         const there = fromWraith(w, toWraith(w, turned));
         try testing.expect(there.position.approxEql(turned.position, 1e-4));

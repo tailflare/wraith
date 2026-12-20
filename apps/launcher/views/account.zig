@@ -7,7 +7,7 @@ const Model = @import("../model/Model.zig");
 const Account = @import("../model/Account.zig");
 const Page = @import("Page.zig");
 const colors = @import("colors.zig");
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 
 const Ui = kit.Ui;
 
@@ -56,7 +56,7 @@ fn manage(m: *Model) void {
 }
 
 /// Their picture, or a person in its place.
-fn drawPicture(acc: *Account, d: Ui.Draw, size: Vec2) void {
+fn drawPicture(acc: *Account, d: Ui.Draw, size: Vec2f) void {
     const image = acc.look();
     defer if (image) |i| i.release();
     if (image) |i| return d.picture(.from(i), .zero, size, 0xFFFFFFFF, false);

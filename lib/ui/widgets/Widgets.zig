@@ -14,7 +14,7 @@ const imgui_chords = @import("chords.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Color = paint.Color;
 const Rect = paint.Rect;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Shape = paint.Shape;
 const Style = paint.Style;
 
@@ -234,7 +234,7 @@ pub fn canvas(w: *Widgets, id: [*:0]const u8, r: Rect, options: Canvas.Options) 
 }
 
 /// `of` filling `r`, as much as is inside a convex outline.
-pub fn picture(w: *Widgets, p: paint.Painter, of: Pictures.Picture, points: []const Vec2, r: Rect, color: Color, sharp: bool) void {
+pub fn picture(w: *Widgets, p: paint.Painter, of: Pictures.Picture, points: []const Vec2f, r: Rect, color: Color, sharp: bool) void {
     p.picture(points, w.pictures.ref(w.a, of) orelse return, of.size(), r, color, sharp);
 }
 

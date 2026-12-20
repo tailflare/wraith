@@ -1,12 +1,12 @@
 //! A dragged thing's name, beside the mouse.
 
 const paint = @import("../draw/paint.zig");
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
 
 /// Where the one for `name` goes, for callers that open their own window for it.
-pub fn ghostAt(w: *Widgets, mouse: Vec2, name: []const u8) Rect {
+pub fn ghostAt(w: *Widgets, mouse: Vec2f, name: []const u8) Rect {
     return .{ .x = @round(mouse.x) + 10, .y = @round(mouse.y) + 8, .w = @ceil(w.strong(14).width(name)) + 24, .h = 26 };
 }
 

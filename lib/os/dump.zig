@@ -36,7 +36,7 @@ pub fn write(a: std.mem.Allocator, process: F.HANDLE, pid: u32, path: []const u8
     if (@backingInt(file) == @backingInt(F.INVALID_HANDLE_VALUE)) return error.CantOpenFile;
     defer _ = F.CloseHandle(file);
     var info: Debug.MINIDUMP_EXCEPTION_INFORMATION = if (at) |x| .{ .ThreadId = x.thread, .ExceptionPointers = @ptrFromInt(x.pointers), .ClientPointers = sys.of(true) } else .{};
-    const kind: Debug.MINIDUMP_TYPE = .{ .MiniDumpWithIndirectlyReferencedMemory = true, .MiniDumpWithThreadInfo = true, .MiniDumpWithUnloadedModules = true, .MiniDumpWithProcessThreadData = true };
+    const kind: Debug.MINIDUMP_TYPE = .{ .MiniDumpWithIndirectlyReferencedMemory = true, .MiniDumpWithThreadInfo = true, .MiniDumpWithUnloadedModules = true, .MiniDumpWithProcessThreadData = true, .MiniDumpWithFullMemoryInfo = true };
     if (!sys.ok(dump(process, pid, file, kind, if (at != null) &info else null, null, null))) return error.DumpFailed;
 }
 

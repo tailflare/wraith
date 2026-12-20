@@ -146,6 +146,24 @@ fn release(c: *const catalog.Catalog, id: []const u8, version: ?[]const u8, why:
     return why.fail("{s} hasn't been updated for this Wraith yet", .{id});
 }
 
+/// `url` saying the daemon asked for it, so the site counts it apart.
+fn fromDaemon(a: Allocator, url: []const u8) error{OutOfMemory}![]const u8 {
+    if (!std.mem.startsWith(u8, url, "https://")) return url;
+    const join: u8 = if (std.mem.findScalar(u8, url, '?') == null) '?' else '&';
+    return std.fmt.allocPrint(a, "{s}{c}source=daemon", .{ url, join });
+}
+
+test "downloads say they're the daemon's" {
+    const a = std.testing.allocator;
+    const plain = try fromDaemon(a, "https://example.com/plugins/x/1.0.0/download");
+    defer a.free(plain);
+    try std.testing.expectEqualStrings("https://example.com/plugins/x/1.0.0/download?source=daemon", plain);
+    const more = try fromDaemon(a, "https://example.com/x?a=1");
+    defer a.free(more);
+    try std.testing.expectEqualStrings("https://example.com/x?a=1&source=daemon", more);
+    try std.testing.expectEqualStrings("C:/plugins/x.wrp", try fromDaemon(a, "C:/plugins/x.wrp"));
+}
+
 /// Downloads `r`, checks it and installs it, unless it's installed already.
 fn put(a: Allocator, io: std.Io, place: Place, r: *const W.IndexedRelease, essential: bool, changes: *std.ArrayList(Change), why: *Why) Error!void {
     const id = r.manifest.id.slice();
@@ -166,7 +184,7 @@ fn put(a: Allocator, io: std.Io, place: Place, r: *const W.IndexedRelease, essen
     const to = try std.fs.path.join(a, &.{ place.downloads, try std.fmt.allocPrint(a, "{s}-{s}.wrp", .{ id, version }) });
     defer cwd.deleteFile(io, to) catch {};
     place.report.getting(place.report.ctx, id, r.manifest.plugin.title.slice(), was == null);
-    try install.fetch.download(a, io, r.file.slice(), r.size, r.sha256.slice(), to, .{ .ctx = place.report.ctx, .func = place.report.progress }, why);
+    try install.fetch.download(a, io, try fromDaemon(a, r.file.slice()), r.size, r.sha256.slice(), to, .{ .ctx = place.report.ctx, .func = place.report.progress }, why);
     var text: []const u8 = "";
     const package = plugins.Package.read(a, io, to, &text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s}", .{text});
     if (!std.mem.eql(u8, package.definition.id, id) or !std.mem.eql(u8, package.definition.version, version)) return why.fail("{s}'s package is {s} {s}, not {s}", .{ r.file.slice(), package.definition.id, package.definition.version, version });
@@ -361,7 +379,7 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     try testing.expectError(error.Failed, remove(a, io, place, "mine", &why));
 
     // A Unity game gets its essential, and again once it's uninstalled
-    const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = .unity };
+    const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
     const outcome = try keep(a, io, &c, place, here, false);
     try testing.expectEqual(0, outcome.problems.len);
     try testing.expectEqual(1, outcome.changes.len);

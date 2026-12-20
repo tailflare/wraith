@@ -22,11 +22,6 @@ pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const
             @call(.auto, set, with ++ .{W.SettingValue.of(.{ .text = .from(text) })});
         }
 
-        fn slid(with: @TypeOf(args), to: f32) void {
-            // As written, not the closest number to it
-            numbered(with, @round(@as(f64, to) * 10000) / 10000);
-        }
-
         fn numbered(with: @TypeOf(args), to: f64) void {
             @call(.auto, set, with ++ .{W.SettingValue.of(.{ .number = to })});
         }
@@ -40,7 +35,7 @@ pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const
             if (v.min.get()) |min| if (v.max.get()) |max| {
                 range.min = min;
                 range.max = max;
-                return ui.slider(label, @floatCast(n), range, try handlers.slid(a, To.slid, .{args}));
+                return ui.slider(label, n, range, try handlers.slid(a, To.numbered, .{args}));
             };
             ui.number(label, n, range, try handlers.numbered(a, To.numbered, .{args}));
         },

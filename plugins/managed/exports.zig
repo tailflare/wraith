@@ -24,9 +24,3 @@ pub fn load(comptime Api: type, memory: W.Memory, comptime prefix: []const u8, m
     }
     return api;
 }
-
-/// The first of `modules` loaded, if any.
-pub fn loaded(memory: W.Memory, modules: []const []const u8) ?[]const u8 {
-    for (modules) |m| if (memory.module(.from(m)).get()) |_| return m else |_| {};
-    return null;
-}

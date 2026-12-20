@@ -14,21 +14,21 @@ enum LookWith {
 [Saved, Label("Free camera")] struct Flying {
     /// The wheel changes it as it flies, and how far it is as it orbits.
     [Range(0.1, 100), Step(0.1), Unit(" m/s")]
-    speed: f32 = 3,
+    speed: f64 = 3,
 
     /// How long it takes to get to where it's told to be.
     [Range(0, 2), Step(0.05), Unit(" s")]
-    smoothing: f32 = 0.3,
+    smoothing: f64 = 0.3,
 
     /// Over the game. The cursor's free the rest of the time.
     [Label("Look with")]
     look: LookWith = right,
 
     [Label("Mouse sensitivity"), Range(0.01, 1), Step(0.01), Unit("° per pixel")]
-    mouse: f32 = 0.15,
+    mouse: f64 = 0.15,
 
     [Label("Keyboard and stick turn speed"), Range(10, 360), Step(5), Unit("° per second")]
-    turning: f32 = 120,
+    turning: f64 = 120,
 
     [Label("Invert vertical look")]
     inverted: bool = false,

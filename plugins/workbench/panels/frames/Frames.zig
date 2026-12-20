@@ -8,7 +8,7 @@ const described = @import("../../Described.zig");
 const listing = @import("../Rows.zig");
 const units = @import("../../units.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = @import("wraith").Wraith;
 
 const Frames = @This();
@@ -31,15 +31,15 @@ const Looks = struct {
     /// Whose.
     timing: ?u32 = null,
     any: bool = false,
-    window: f32 = 0,
-    hitch: f32 = 0,
+    window: f64 = 0,
+    hitch: f64 = 0,
 };
 
 const Reads = struct {
     clock: W.Clock,
     hooked: bool = false,
     reads: u64 = 0,
-    each_frame: f32 = 0,
+    each_frame: f64 = 0,
 };
 
 const columns = columns: {
@@ -75,7 +75,7 @@ const Row = struct {
     hitched: bool = false,
 
     /// As in `Figure.all`. Null if there's none.
-    figures: [Figure.all.len]?f32,
+    figures: [Figure.all.len]?f64,
 
     pub fn text(r: Row, column: usize, a: std.mem.Allocator) []const u8 {
         if (column == 0) return r.name;
@@ -148,7 +148,7 @@ pub fn build(p: *Frames, a: std.mem.Allocator, ui: Ui.View) !void {
     ui.command(.from("Reset"), .empty, .init(p, reset));
 }
 
-fn drawTimes(p: *Frames, d: Ui.Draw, size: Vec2) void {
+fn drawTimes(p: *Frames, d: Ui.Draw, size: Vec2f) void {
     const frames = (p.shared.loops.now() orelse return).frames;
     const stats = frames.stats();
     graph.draw(d, p.shared.a, size, .{
@@ -159,7 +159,7 @@ fn drawTimes(p: *Frames, d: Ui.Draw, size: Vec2) void {
     }, &p.points);
 }
 
-fn drawSpread(p: *Frames, d: Ui.Draw, size: Vec2) void {
+fn drawSpread(p: *Frames, d: Ui.Draw, size: Vec2f) void {
     const frames = (p.shared.loops.now() orelse return).frames;
     const stats = frames.stats();
     spread.draw(d, size, frames.times().slice(), stats);
@@ -207,7 +207,7 @@ const Line = struct {
 
 fn take(p: *Frames, s: W.FrameStats) !void {
     try p.takeClocks();
-    const hitches: f32 = @floatFromInt(s.hitches);
+    const hitches: f64 = @floatFromInt(s.hitches);
     try p.rows.add(.{
         .key = 0,
         .name = "Recent",
@@ -224,7 +224,7 @@ fn take(p: *Frames, s: W.FrameStats) !void {
 fn takeClocks(p: *Frames) !void {
     const time = p.shared.api.time();
     const now = time.frames().count();
-    const passed: f32 = @floatFromInt(@max(now -| p.frames, 1));
+    const passed: f64 = @floatFromInt(@max(now -| p.frames, 1));
     p.frames = now;
     const all = time.clocks().slice();
     while (p.clocks.items.len < all.len) {
@@ -232,7 +232,7 @@ fn takeClocks(p: *Frames) !void {
         try p.clocks.append(p.shared.a, .{ .clock = new.clock, .reads = new.reads });
     }
     for (p.clocks.items[0..all.len], all) |*to, info| {
-        const more: f32 = @floatFromInt(info.reads -| to.reads);
+        const more: f64 = @floatFromInt(info.reads -| to.reads);
         to.* = .{ .clock = info.clock, .hooked = info.isHooked, .reads = info.reads, .each_frame = more / passed };
     }
 }

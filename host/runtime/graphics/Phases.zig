@@ -472,10 +472,12 @@ fn leadIn(p: *Phases, l: *Loop) void {
     p.runPlaced(l, false);
 }
 
-/// It isn't over, or it's provided, and whoever does didn't get to it.
+/// Not over, or provided and begun once but not run since.
 fn isLate(e: *const Phase, l: *Loop) bool {
     if (e.loop != l or l.round == 0) return false;
-    return e.open or (e.ran != l.round and e.lives and !e.is_run and e.providers.items.len > 0 and e.hasPlace());
+    if (e.open) return true;
+    const by = e.provider.load(.acquire) orelse return false;
+    return e.ran != l.round and e.lives and !e.is_run and by.begun.load(.acquire) and e.hasPlace();
 }
 
 /// Runs the phases of loops placed right before or after `l`.
@@ -652,8 +654,8 @@ fn workIn(a: std.mem.Allocator, e: *const Phase) error{OutOfMemory}![]W.PhaseWor
     return out.items;
 }
 
-fn millis(ns: u64) f32 {
-    return @as(f32, @floatFromInt(ns)) / std.time.ns_per_ms;
+fn millis(ns: u64) f64 {
+    return @as(f64, @floatFromInt(ns)) / std.time.ns_per_ms;
 }
 
 /// Work of a plugin's in a phase: a callback, or posted to run once.
@@ -745,6 +747,9 @@ pub const Provided = struct {
     phases: *Phases,
     phase: *Phase,
 
+    /// Till its first `begin`, the phase runs nowhere.
+    begun: os.atomic.Value(bool) = .init(false),
+
     pub fn create(things: *Things, phase: *Phase) error{ OutOfMemory, Closing }!*Provided {
         const p = &things.display.graphics.phases;
         const x = try p.a.create(Provided);
@@ -765,7 +770,9 @@ pub const Provided = struct {
     }
 
     pub fn begin(x: *Provided) void {
-        if (x.held()) x.phases.begin(x.phase);
+        if (!x.held()) return;
+        x.begun.store(true, .release);
+        x.phases.begin(x.phase);
     }
 
     pub fn end(x: *Provided) void {

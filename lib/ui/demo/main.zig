@@ -78,7 +78,7 @@ pub fn main(init: std.process.Init) !void {
     window.wait();
 }
 
-fn pair(text: ?[]const u8) !math.Vec2 {
+fn pair(text: ?[]const u8) !math.Vec2f {
     var xy = std.mem.splitScalar(u8, text orelse "", ',');
     var at: [2]f32 = undefined;
     for (&at) |*m| m.* = try std.fmt.parseFloat(f32, xy.next() orelse "");

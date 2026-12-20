@@ -8,7 +8,7 @@ const units = @import("units.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
 const Page = @import("Described.zig").Page;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 
 const Status = @This();
 
@@ -85,7 +85,7 @@ fn say(ui: Ui.View, tone: Ui.Tone, text: []const u8) void {
     ui.with(.{ .tone = tone, .cut = true }).text(.from(text));
 }
 
-fn light(s: *Status, d: Ui.Draw, size: Vec2) void {
+fn light(s: *Status, d: Ui.Draw, size: Vec2f) void {
     const runs = s.drawing and s.shared.debugging.current() == null;
     d.circle(.{ .x = size.x / 2, .y = size.y / 2 }, size.x / 2, if (runs) d.colors().success else d.colors().warn, 0);
 }

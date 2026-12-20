@@ -11,7 +11,7 @@ const Studio = @import("wraith_studio").Wraith.Studio;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const skry = wraith.skry;
-const Vec3 = @import("wraith_math").Wraith.Math.Vec3;
+const Vec3d = @import("wraith_math").Wraith.Math.Vec3d;
 
 const Camera = @This();
 
@@ -163,13 +163,13 @@ fn orbit(p: *Camera, in: Ui.View) void {
     const ui = in.with(.{ .spacing = 6 }).column();
     const at = v.fromWraith(camera, .{ .position = pivot.at, .rotation = .identity }).position;
     const point = ui.with(.{ .key = .from("point"), .spacing = 4 }).named(.from("Point"));
-    point.with(.{ .tip = .from("What it looks at. You can also drag it in the picture") }).vectors(.from(&[_]Vec3{at}), .{ .speed = 0.01 * @as(f64, v.worldOf(camera).unitsPerMetre) }, .init(p, setPoint));
+    point.with(.{ .tip = .from("What it looks at. You can also drag it in the picture") }).vectors(.from(&[_]Vec3d{at}), .{ .speed = 0.01 * @as(f64, v.worldOf(camera).unitsPerMetre) }, .init(p, setPoint));
     point.with(.{ .key = .from("choose"), .icon = .from("crosshair"), .on = p.marks.picking.load(.acquire) and p.marks.for_orbit.load(.acquire), .tip = .from("Orbit something else. Click it in the picture or the game") }).button(.empty, .init(p.marks, Marks.chooseOrbit));
     const far = ui.with(.{ .key = .from("distance"), .spacing = 4 }).named(.from("Distance"));
     far.with(.{ .grow = 1, .tip = .from("") }).number(.empty, pivot.distance, .{ .min = Flight.nearest, .max = Flight.furthest, .speed = 0.02, .unit = .from(" m") }, .init(p, setDistance));
 }
 
-fn setPoint(p: *Camera, to: skry.ConstSlice(Vec3)) void {
+fn setPoint(p: *Camera, to: skry.ConstSlice(Vec3d)) void {
     const v = p.api.scene().view();
     if (v.table == null or to.len != 1) return;
     defer v.drop();
@@ -178,16 +178,16 @@ fn setPoint(p: *Camera, to: skry.ConstSlice(Vec3)) void {
 }
 
 fn setDistance(p: *Camera, to: f64) void {
-    p.freecam.setDistance(@floatCast(to));
+    p.freecam.setDistance(to);
 }
 
 fn setSpeed(p: *Camera, to: f64) void {
-    changes("speed")(p, @floatCast(to));
+    changes("speed")(p, to);
 }
 
-fn changes(comptime field: []const u8) fn (*Camera, f32) void {
+fn changes(comptime field: []const u8) fn (*Camera, f64) void {
     return struct {
-        fn changed(p: *Camera, to: f32) void {
+        fn changed(p: *Camera, to: f64) void {
             const setting = p.api.settings().of(Studio.Flying);
             var feel = setting.get();
             @field(feel, field) = to;
@@ -200,10 +200,10 @@ fn changes(comptime field: []const u8) fn (*Camera, f32) void {
 const Sees = struct {
     of: *Camera,
     entities: []const W.EntityId,
-    places: []Vec3,
+    places: []Vec3d,
 
     /// In degrees: up, right, and tipped to the left.
-    angles: []Vec3,
+    angles: []Vec3d,
 
     fovs: []f64,
 
@@ -212,9 +212,9 @@ const Sees = struct {
         errdefer p.a.destroy(x);
         const entities = try Details.entitiesOf(p.a, picks);
         errdefer p.a.free(entities);
-        const places = try p.a.alloc(Vec3, entities.len);
+        const places = try p.a.alloc(Vec3d, entities.len);
         errdefer p.a.free(places);
-        const angles = try p.a.alloc(Vec3, entities.len);
+        const angles = try p.a.alloc(Vec3d, entities.len);
         errdefer p.a.free(angles);
         const fovs = try p.a.alloc(f64, entities.len);
         errdefer p.a.free(fovs);
@@ -257,17 +257,17 @@ const Sees = struct {
         if (!orbits) {
             const at = ui.with(.{ .key = .from("position"), .spacing = 4 }).named(.from("Position"));
             const speed = 0.01 * @as(f64, v.worldOf(x.entities[0]).unitsPerMetre);
-            at.with(.{ .enabled = can }).vectors(.from(@as([]const Vec3, x.places)), .{ .speed = speed }, .init(x, move));
+            at.with(.{ .enabled = can }).vectors(.from(@as([]const Vec3d, x.places)), .{ .speed = speed }, .init(x, move));
             at.with(.{ .key = .from("back"), .enabled = is_moved }).reset(.from("Reset"), .init(x, putBack));
         }
         const turns = ui.with(.{ .key = .from("rotation"), .spacing = 4 }).named(.from("Rotation"));
-        turns.with(.{ .enabled = can, .tip = .from("Pitch, yaw and roll") }).vectors(.from(@as([]const Vec3, x.angles)), .{ .step = 0.1, .speed = 0.25, .unit = .from("°") }, .init(x, turn));
+        turns.with(.{ .enabled = can, .tip = .from("Pitch, yaw and roll") }).vectors(.from(@as([]const Vec3d, x.angles)), .{ .step = 0.1, .speed = 0.25, .unit = .from("°") }, .init(x, turn));
         turns.with(.{ .key = .from("back"), .enabled = is_moved }).reset(.from("Reset"), .init(x, turnBack));
         if (x.fovs[0] <= 0) return;
         const row = ui.with(.{ .key = .from("fov"), .spacing = 4 }).named(.from("Field of view"));
         const range: Ui.Range = .{ .min = 5, .max = Flight.most_fov * degrees, .step = 1, .unit = .from("°") };
         const value = row.with(.{ .key = .from("value"), .grow = 1, .enabled = can, .tip = .from("Field of view") });
-        if (x.fovs.len == 1) value.slider(.empty, @floatCast(x.fovs[0]), range, .init(x, setFov)) else value.numbers(.empty, .from(@as([]const f64, x.fovs)), range, .init(x, setFovs));
+        if (x.fovs.len == 1) value.slider(.empty, x.fovs[0], range, .init(x, setFov)) else value.numbers(.empty, .from(@as([]const f64, x.fovs)), range, .init(x, setFovs));
         row.with(.{ .key = .from("back"), .enabled = is_zoomed }).reset(.from("Reset"), .init(x, unsetFov));
     }
 
@@ -281,7 +281,7 @@ const Sees = struct {
         return if (x.of.freecam.orbits.load(.acquire)) x.of.freecam.activeCamera() else x.flownNow();
     }
 
-    fn move(x: *Sees, to: skry.ConstSlice(Vec3)) void {
+    fn move(x: *Sees, to: skry.ConstSlice(Vec3d)) void {
         if (to.len != x.places.len) return;
         @memcpy(x.places, to.slice());
         x.change("Position", setPosition);
@@ -295,7 +295,7 @@ const Sees = struct {
         x.letGo("Position", W.Transform);
     }
 
-    fn turn(x: *Sees, to: skry.ConstSlice(Vec3)) void {
+    fn turn(x: *Sees, to: skry.ConstSlice(Vec3d)) void {
         if (to.len != x.angles.len) return;
         @memcpy(x.angles, to.slice());
         x.change("Rotation", setRotation);
@@ -304,7 +304,7 @@ const Sees = struct {
     fn setRotation(x: *Sees, i: usize, flown: bool, now: *Now) void {
         const shown = x.angles[i];
         // Straight up and down, right is anywhere
-        const angles = Vec3.init(std.math.clamp(-shown.x, -89.5, 89.5), shown.y, shown.z).scale(1.0 / degrees);
+        const angles = Vec3d.init(std.math.clamp(-shown.x, -89.5, 89.5), shown.y, shown.z).scale(1.0 / degrees);
         if (flown) return x.of.freecam.setAngles(angles);
         const v = x.of.api.scene().view();
         if (v.table == null) return;
@@ -317,11 +317,11 @@ const Sees = struct {
     }
 
     /// In degrees, rounded to what's known.
-    fn rounded(x: f32) f32 {
+    fn rounded(x: f64) f64 {
         return @round(x * degrees * 100) / 100 + 0;
     }
 
-    fn setFov(x: *Sees, to: f32) void {
+    fn setFov(x: *Sees, to: f64) void {
         x.setFovs(.from(&[_]f64{to}));
     }
 
@@ -330,7 +330,7 @@ const Sees = struct {
         @memcpy(x.fovs, to.slice());
         x.change("Field of view", struct {
             fn set(s: *Sees, i: usize, flown: bool, now: *Now) void {
-                const fov: f32 = @floatCast(s.fovs[i] / degrees);
+                const fov = s.fovs[i] / degrees;
                 if (flown) return s.of.freecam.setFov(fov);
                 if (now.lens) |*l| l.fov = fov;
             }

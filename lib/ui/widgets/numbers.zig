@@ -19,10 +19,10 @@ pub const named_number_w = 90;
 const said_w = 78;
 
 /// Drags a value within `of`'s range, with its number at the right. Returns the new value.
-pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f32) ?f32 {
+pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f64) ?f64 {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
-    const range: Span = .{ .min = @floatCast(of.min), .max = @floatCast(of.max), .step = @floatCast(of.step) };
+    const range = of;
     const unit = of.unit.slice();
     const wide = range.max - range.min;
     var buf: [64]u8 = undefined;
@@ -32,17 +32,17 @@ pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f32)
     const most: usize = if (range.step == 0) places(range, value) else 4;
     var widest = s.width(text);
     var end_buf: [64]u8 = undefined;
-    for ([_]f32{ range.min, range.max }) |end| widest = @max(widest, s.width(std.fmt.bufPrint(&end_buf, "{d:.[1]}", .{ end, most }) catch ""));
+    for ([_]f64{ range.min, range.max }) |end| widest = @max(widest, s.width(std.fmt.bufPrint(&end_buf, "{d:.[1]}", .{ end, most }) catch ""));
     const said = @max(said_w, @min(@ceil(widest + s.width(unit)) + 18, r.w / 2));
     var to = value;
-    var part = if (wide > 0) std.math.clamp((value - range.min) / wide, 0, 1) else 0;
+    var part: f32 = if (wide > 0) @floatCast(std.math.clamp((value - range.min) / wide, 0, 1)) else 0;
     if (w.track("track", .{ .x = r.x + 5, .y = r.y + 4, .w = @max(r.w - said - 10, 20), .h = r.h - 8 }, &part)) to = snapped(range, range.min + part * wide);
     const instead = c.ImGui_IsItemDeactivated() and Widgets.typesInstead();
     const line: Rect = .{ .x = r.right() - said, .y = r.y, .w = said, .h = r.h };
     const me = c.ImGui_GetID("value");
     if (w.isTyping(me)) {
         if (w.typingBox(line)) |typing| if (read(typing, unit)) |typed| {
-            to = allowed(range, @as(f32, @floatCast(typed)));
+            to = allowed(range, typed);
         };
         w.typed = true;
         return if (to != value) to else null;
@@ -54,9 +54,6 @@ pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f32)
     w.p.textIn(s, .{ .x = in.x, .y = in.y, .w = in.w - s.width(unit), .h = in.h }, .right, text);
     return if (to != value) to else null;
 }
-
-/// A range in what a slider's value is in.
-const Span = struct { min: f32, max: f32, step: f32 };
 
 /// Behind a value that can be typed by clicking it. True when it's clicked.
 fn over(w: *Widgets, id: [*:0]const u8, r: Rect) bool {
@@ -170,7 +167,7 @@ test "a number as it's typed" {
     try std.testing.expectEqual(null, read("inf", ""));
 }
 
-fn snapped(range: anytype, value: f32) f32 {
+fn snapped(range: anytype, value: f64) f64 {
     if (range.step <= 0) return value;
     return std.math.clamp(range.min + @round((value - range.min) / range.step) * range.step, range.min, range.max);
 }
@@ -182,11 +179,11 @@ fn allowed(range: anytype, typed: anytype) @TypeOf(range.step) {
 }
 
 /// How many decimals to show: as many as its step has, or the value's own if it's between steps.
-fn places(range: anytype, value: f32) usize {
+fn places(range: anytype, value: f64) usize {
     var n: usize = if (range.step >= 1 or (range.step == 0 and range.max - range.min >= 50)) 0 else if (range.step >= 0.1) 1 else 2;
     if (range.step == 0) return n;
     while (n < 4) : (n += 1) {
-        const by = std.math.pow(f32, 10, @floatFromInt(n));
+        const by = std.math.pow(f64, 10, @floatFromInt(n));
         if (@abs(@round(value * by) / by - value) < 0.00005) break;
     }
     return n;
@@ -198,14 +195,14 @@ test "what's typed" {
     try std.testing.expectEqual(1, allowed(steps, 90));
     try std.testing.expectEqual(3, places(steps, 0.875));
     try std.testing.expectEqual(2, places(steps, 0.9));
-    const whole = .{ .min = @as(f32, 0), .max = @as(f32, 10), .step = @as(f32, 2) };
+    const whole = .{ .min = @as(f64, 0), .max = @as(f64, 10), .step = @as(f64, 2) };
     try std.testing.expectEqual(3, allowed(whole, 3.2));
     try std.testing.expectEqual(0, places(whole, 3));
 }
 
 test "a slider's steps" {
-    const range = .{ .min = @as(f32, 1), .max = @as(f32, 10), .step = @as(f32, 4) };
+    const range = .{ .min = @as(f64, 1), .max = @as(f64, 10), .step = @as(f64, 4) };
     try std.testing.expectEqual(5, snapped(range, 4));
     try std.testing.expectEqual(9, snapped(range, 10));
-    try std.testing.expectEqual(4.2, snapped(.{ .min = @as(f32, 1), .max = @as(f32, 10), .step = @as(f32, 0) }, 4.2));
+    try std.testing.expectEqual(4.2, snapped(.{ .min = @as(f64, 1), .max = @as(f64, 10), .step = @as(f64, 0) }, 4.2));
 }

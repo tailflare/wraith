@@ -18,12 +18,12 @@ pub const Options = struct {
     frames: u32 = 120,
 
     /// Where the mouse is for the last `hovered` frames, and what it presses.
-    mouse: ?math.Vec2 = null,
+    mouse: ?math.Vec2f = null,
     hovered: u32 = 40,
     press: ?Surface.Button = null,
 
     /// Held down and dragged to here instead.
-    drag: ?math.Vec2 = null,
+    drag: ?math.Vec2f = null,
 };
 
 /// Into `path`, as a BMP.
@@ -43,7 +43,7 @@ pub fn shoot(a: std.mem.Allocator, io: std.Io, path: []const u8, o: Options) !vo
     for (0..o.frames) |i| {
         if (o.mouse) |at| if (i + o.hovered >= o.frames) surface.mouse(at.scale(o.scale));
         if (o.drag) |to| if (i + o.hovered >= o.frames + 10) {
-            const from = o.mouse orelse math.Vec2{};
+            const from = o.mouse orelse math.Vec2f{};
             const part = @min(@as(f32, @floatFromInt(i + o.hovered - o.frames - 10)) / 10, 1);
             surface.mouse(from.lerp(to, part).scale(o.scale));
             surface.button(.left, true);

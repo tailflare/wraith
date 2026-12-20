@@ -157,6 +157,10 @@ pub const Code = opaque {
         return Scan(skry.Result(W.CodeError, skry.Opt(W.Signature))).start(c.game(), .{ .address = address }, Finding.signature);
     }
 
+    pub fn findAccess(c: *Code, start: usize, search: W.AccessSearch) Skry.Promise(skry.Result(W.CodeError, skry.Opt(W.FoundAccess))) {
+        return Scan(skry.Result(W.CodeError, skry.Opt(W.FoundAccess))).start(c.game(), .{ .address = start, .search = search }, Finding.access);
+    }
+
     fn game(c: *Code) *Game {
         return @ptrCast(@alignCast(c));
     }
@@ -370,6 +374,19 @@ pub const Code = opaque {
     }
 };
 
+/// The game's code before anything changed it, else as it is now, for `walk`.
+const Earliest = struct {
+    pub fn read(_: Earliest, at: usize, buf: []u8) []const u8 {
+        // Halved at a section's end
+        var len = buf.len;
+        while (len >= 16) : (len /= 2) if (mem.originals.earliest(at, len)) |copy| {
+            @memcpy(buf[0..len], copy);
+            return buf[0..len];
+        };
+        return buf[0..available(.live, at, buf)];
+    }
+};
+
 /// The first instruction in `bytes`, with its details in `a`. Null if it isn't valid.
 fn instructionOf(a: std.mem.Allocator, bytes: []const u8, at: usize) error{OutOfMemory}!?W.Instruction {
     const d = intel.disasm.decode(bytes, at) orelse return null;
@@ -394,6 +411,11 @@ fn instructionOf(a: std.mem.Allocator, bytes: []const u8, at: usize) error{OutOf
 const Finding = struct {
     address: usize,
     most: u32 = 0,
+    search: W.AccessSearch = .{ .offset = 0 },
+
+    fn access(f: Finding, _: std.mem.Allocator, _: mem.sig_maker.Cancel) anyerror!skry.Opt(W.FoundAccess) {
+        return .from(try asm_.walk.findAccess(gpa, Earliest{}, f.address, f.search, .native));
+    }
 
     fn references(f: Finding, a: std.mem.Allocator, cancel: mem.sig_maker.Cancel) anyerror!skry.ConstSlice(usize) {
         const m = try mem.Module.containing(f.address);

@@ -131,6 +131,8 @@ pub fn start(init: *const L.Init) !*Runtime {
     errdefer r.fibers.deinit();
     try r.names.init(usage.heap.named("names"));
     errdefer r.names.deinit();
+    r.names.wakeOn(&r.fibers);
+    errdefer r.names.wakeOn(null);
     r.player.init(usage.heap.named("project"), &r.fibers, &r.log, &r.names);
     errdefer r.player.deinit();
     try r.types.init(usage.heap.named("types"), &r.fibers, &r.names, &r.api);
@@ -212,12 +214,14 @@ pub fn finish(r: *Runtime, out: ?*handover.Writer) bool {
     mem.probe.deinit();
     r.types.deinit();
     r.player.deinit();
+    r.names.wakeOn(null);
     r.fibers.deinit();
     r.names.deinit();
     r.unit.deinit();
     if (r.console) |c| c.close();
     r.log.deinit();
     r.api.deinit();
+    r.about.deinit();
     r.found.deinit();
     r.runtime.drop();
     gpa.free(r.pipe);
@@ -251,8 +255,7 @@ fn join(r: *Runtime) !void {
     defer arena.deinit();
     const a = arena.allocator();
     const exe = r.about.said.exe.slice();
-    const install = try stores.identifyGame(a, io, exe, try .ofMachine(a, null));
-    r.player.targets.here = try hereOf(r.found.allocator(), exe, &install);
+    var install = try stores.identifyGame(a, io, exe, try .ofMachine(a, null));
 
     var connecting: Connecting = .{ .pipe = r.pipe };
     r.fibers.runBlocking(&connecting, Connecting.run);
@@ -282,6 +285,8 @@ fn join(r: *Runtime) !void {
     });
     // Valid until this thread takes it again, so read it now
     const found = try rt.await(io, joined);
+    if (found.engine.get() != null) install.engine = found.engine;
+    r.player.targets.here = try hereOf(r.found.allocator(), exe, &install);
     if (found.console) r.openConsole();
     r.takeTheme(found.theme);
     const roots: core.Roots = .{ .roaming = found.roaming.slice(), .local = found.local.slice() };
@@ -301,7 +306,7 @@ fn hereOf(a: std.mem.Allocator, exe: []const u8, install: *const W.Install) !@im
     return .{
         .exe = try a.dupe(u8, std.fs.path.basename(exe)),
         .ids = ids.items,
-        .engine = if (install.engine.get()) |e| std.meta.stringToEnum(W.GameEngine, e.id.slice()) else null,
+        .engine = if (install.engine.get()) |e| try a.dupe(u8, e.id.slice()) else null,
     };
 }
 

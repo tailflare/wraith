@@ -52,9 +52,9 @@ fn add(t: *Time, world: W.EntityId, passed: f64) void {
 }
 
 /// Under the scene's lock.
-fn speedOf(t: *const Time, entity: W.EntityId) f32 {
+fn speedOf(t: *const Time, entity: W.EntityId) f64 {
     const s = t.scene;
-    var all: f32 = 1;
+    var all: f64 = 1;
     var at = if (s.tree.has(entity)) entity else Scene.game;
     while (true) : (at = s.tree.parentOf(at)) {
         all *= t.speedAlone(at);
@@ -63,7 +63,7 @@ fn speedOf(t: *const Time, entity: W.EntityId) f32 {
 }
 
 /// What `entity`'s own is, whatever it's under.
-fn speedAlone(t: *const Time, entity: W.EntityId) f32 {
+fn speedAlone(t: *const Time, entity: W.EntityId) f64 {
     const s = t.scene;
     const range = valueOf(W.SpeedRange, s.speed_ranges, s.speed_range, entity) orelse return 1;
     const asked = valueOf(W.Speed, s.speeds, s.speed, entity) orelse return 1;
@@ -106,7 +106,7 @@ pub fn secondsBy(t: *Time, entity: W.EntityId, source: W.TimeSource) f64 {
     return if (source == .real) t.real() else t.simulation(entity);
 }
 
-pub fn speed(t: *Time, entity: W.EntityId) f32 {
+pub fn speed(t: *Time, entity: W.EntityId) f64 {
     t.scene.lock.lock();
     defer t.scene.lock.unlock();
     return t.speedOf(entity);

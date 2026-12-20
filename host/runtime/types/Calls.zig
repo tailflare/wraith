@@ -174,7 +174,7 @@ pub const Caller = struct {
     }
 };
 
-/// The type spelled `name` somewhere in `u`, like `i32` or `*Transform`, or declared as it, like `Math.Vec3`.
+/// The type spelled `name` in `u`, like `i32`, `*Transform` or `Math.Vec3f`.
 fn typeNamed(a: std.mem.Allocator, u: *const Unit, plugin: []const u8, name: []const u8, why: *Problem) Error!Unit.TypeId {
     if (u.find(name)) |d| if (u.decl(d).type) |t| return t;
     var out: std.Io.Writer.Allocating = .init(a);

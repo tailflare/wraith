@@ -278,7 +278,7 @@ fn ranged(v: *Builder, given: Ui.Range) Ui.Range {
     return out;
 }
 
-pub fn slider(v: *Builder, label: skry.String, value: f32, range: Ui.Range, changed: Given("slider", 4)) void {
+pub fn slider(v: *Builder, label: skry.String, value: f64, range: Ui.Range, changed: Given("slider", 4)) void {
     _ = v.add(.{ .slider = .{ .label = v.labelled(label), .value = value, .range = v.ranged(range), .changed = v.dropLater(changed) } });
 }
 
@@ -291,12 +291,12 @@ pub fn numbers(v: *Builder, label: skry.String, values: skry.ConstSlice(f64), ra
     _ = v.add(.{ .numbers = .{ .label = v.labelled(label), .values = all, .range = v.ranged(range), .changed = v.dropLater(changed) } });
 }
 
-pub fn vectors(v: *Builder, values: skry.ConstSlice(math.Vec3), range: Ui.Range, changed: Given("vectors", 3)) void {
-    axes.add(v, math.Vec3, values.slice(), range, v.dropLater(changed)) catch v.failed();
+pub fn vectors(v: *Builder, values: skry.ConstSlice(math.Vec3d), range: Ui.Range, changed: Given("vectors", 3)) void {
+    axes.add(v, math.Vec3d, values.slice(), range, v.dropLater(changed)) catch v.failed();
 }
 
-pub fn rotations(v: *Builder, values: skry.ConstSlice(math.Quat), changed: Given("rotations", 2)) void {
-    axes.add(v, math.Quat, values.slice(), .{ .step = 0.1, .speed = 0.5, .unit = .from("°") }, v.dropLater(changed)) catch v.failed();
+pub fn rotations(v: *Builder, values: skry.ConstSlice(math.Quatd), changed: Given("rotations", 2)) void {
+    axes.add(v, math.Quatd, values.slice(), .{ .step = 0.1, .speed = 0.5, .unit = .from("°") }, v.dropLater(changed)) catch v.failed();
 }
 
 pub fn reset(v: *Builder, tip: skry.String, clicked: Given("reset", 2)) void {

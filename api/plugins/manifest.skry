@@ -51,12 +51,12 @@ attribute Exes { names: []string }
 [On(tag)]
 attribute GameId { ids: []string }
 
-/// Makes a tag match every game using an engine.
+/// The game's engine, like `Engine(unity)`. With no game, every game on that engine.
 [On(tag)]
 attribute Engine { engine: GameEngine }
 
-/// A game engine, detected from its files.
-enum GameEngine {
+/// The engines detection finds from a game's files, and `custom` for any other.
+enum GameEngineKind {
     unity,
     unreal,
     godot,
@@ -73,6 +73,28 @@ enum GameEngine {
     love,
     nwjs,
     electron,
+    custom,
+}
+
+/// A game engine. A custom one is by name, like `FDK`.
+union GameEngine: GameEngineKind {
+    unity,
+    unreal,
+    godot,
+    gamemaker,
+    rpg_maker,
+    renpy,
+    source,
+    source2,
+    cryengine,
+    re_engine,
+    fna,
+    monogame,
+    xna,
+    love,
+    nwjs,
+    electron,
+    custom: string,
 }
 
 /// The plugin's `features`, for this game only.

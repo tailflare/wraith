@@ -2,7 +2,7 @@ namespace Wraith.Ui;
 
 /// A corner of a triangle.
 struct DrawVertex {
-    at: Math.Vec2,
+    at: Math.Vec2f,
 
     /// `0xRRGGBBAA`.
     color: u32,
@@ -56,14 +56,14 @@ struct Grab {
     released: bool,
 
     /// Where it was pressed, and where the mouse is.
-    from: Math.Vec2,
-    at: Math.Vec2,
+    from: Math.Vec2f,
+    at: Math.Vec2f,
 }
 
 /// The mouse selecting in part of the drawing, like rows of text.
 struct Area {
     /// Relative to the top left of the canvas.
-    at: Math.Vec2,
+    at: Math.Vec2f,
     over: bool,
 
     /// The left button went down on it just now, for the second time in a row if it's `doubled`.
@@ -88,58 +88,58 @@ struct Area {
 /// An image to draw, until it's dropped. Anything already drawn with it stays until it's off the screen.
 trait Picture: Skry.Owned {
     /// In pixels.
-    fn size() Math.Vec2;
+    fn size() Math.Vec2f;
 }
 
 /// Draws this frame, on top of what's there. Positions are from the top left, in pixels at 100% display scale. Colours are `0xRRGGBBAA`. Only valid until the draw function returns.
 trait Draw {
     /// Half of its thickness either side.
-    fn line(from: Math.Vec2, to: Math.Vec2, color: u32, thickness: f32) void;
+    fn line(from: Math.Vec2f, to: Math.Vec2f, color: u32, thickness: f32) void;
 
     /// One from each even point to the next, in one call.
-    fn lines(points: []const Math.Vec2, color: u32, thickness: f32) void;
+    fn lines(points: []const Math.Vec2f, color: u32, thickness: f32) void;
 
     /// Through every point, and back to the first if `closed`.
-    fn path(points: []const Math.Vec2, color: u32, thickness: f32, closed: bool) void;
+    fn path(points: []const Math.Vec2f, color: u32, thickness: f32, closed: bool) void;
 
     /// Filled, or only its line, inside its edge, if `thickness` isn't 0.
-    fn rect(at: Math.Vec2, size: Math.Vec2, color: u32, rounding: f32, thickness: f32) void;
+    fn rect(at: Math.Vec2f, size: Math.Vec2f, color: u32, rounding: f32, thickness: f32) void;
 
     /// A filled background that replaces what's under it, like for titles. As see-through as the window.
-    fn ground(at: Math.Vec2, size: Math.Vec2, color: u32) void;
+    fn ground(at: Math.Vec2f, size: Math.Vec2f, color: u32) void;
 
     /// As `rect`, around `at`.
-    fn circle(at: Math.Vec2, radius: f32, color: u32, thickness: f32) void;
+    fn circle(at: Math.Vec2f, radius: f32, color: u32, thickness: f32) void;
 
     /// Filled. Its corners in order, either way round, its edges not crossing.
-    fn shape(points: []const Math.Vec2, color: u32) void;
+    fn shape(points: []const Math.Vec2f, color: u32) void;
 
     /// Fills a convex shape with a gradient from `from` to `to`. `stops` are in order, and the end colours continue past them.
-    fn shade(points: []const Math.Vec2, from: Math.Vec2, to: Math.Vec2, stops: []const ColorStop) void;
+    fn shade(points: []const Math.Vec2f, from: Math.Vec2f, to: Math.Vec2f, stops: []const ColorStop) void;
 
     /// Light around a convex shape, fading out over `radius`.
-    fn glow(points: []const Math.Vec2, color: u32, radius: f32) void;
+    fn glow(points: []const Math.Vec2f, color: u32, radius: f32) void;
 
     /// Triangles, three of `indices` each, for anything else.
     fn mesh(vertices: []const DrawVertex, indices: []const u32) void;
 
     /// Draws a picture that fills the area, cropped to keep its shape. White leaves its colours alone, others tint it. `sharp` keeps hard pixels, for pixel art.
-    fn picture(picture: Picture, at: Math.Vec2, size: Math.Vec2, color: u32, sharp: bool) void;
+    fn picture(picture: Picture, at: Math.Vec2f, size: Math.Vec2f, color: u32, sharp: bool) void;
 
     /// Like `picture`, but clipped to a convex shape.
-    fn pictureIn(points: []const Math.Vec2, picture: Picture, at: Math.Vec2, size: Math.Vec2, color: u32, sharp: bool) void;
+    fn pictureIn(points: []const Math.Vec2f, picture: Picture, at: Math.Vec2f, size: Math.Vec2f, color: u32, sharp: bool) void;
 
     /// From its top left. Returns its size.
-    fn text(at: Math.Vec2, text: string, style: TextStyle) Math.Vec2;
+    fn text(at: Math.Vec2f, text: string, style: TextStyle) Math.Vec2f;
 
     /// One of Wraith's icons by name, like `camera`, centered on `at`. Draws nothing if the name doesn't exist.
-    fn icon(name: string, at: Math.Vec2, size: f32, color: u32) void;
+    fn icon(name: string, at: Math.Vec2f, size: f32, color: u32) void;
 
     /// The size it would take, without drawing it.
-    fn measure(text: string, style: TextStyle) Math.Vec2;
+    fn measure(text: string, style: TextStyle) Math.Vec2f;
 
     /// Part of this, from its own top left, which nothing it draws leaves.
-    fn within(at: Math.Vec2, size: Math.Vec2) Draw;
+    fn within(at: Math.Vec2f, size: Math.Vec2f) Draw;
 
     /// The same place, where each `id` given is another than it is here, or in one with another `id`.
     fn apart(id: u64) Draw;
@@ -151,19 +151,19 @@ trait Draw {
     fn hovered() bool;
 
     /// Makes a circle take the mouse. `id` must be unique here and stay the same each frame. Where some overlap, the nearest wins.
-    fn grab(id: u64, at: Math.Vec2, radius: f32) Grab;
+    fn grab(id: u64, at: Math.Vec2f, radius: f32) Grab;
 
     /// As `grab`, for a rectangle. Round ones and lines over it come first, then the last rectangle.
-    fn grabIn(id: u64, at: Math.Vec2, size: Math.Vec2) Grab;
+    fn grabIn(id: u64, at: Math.Vec2f, size: Math.Vec2f) Grab;
 
     /// As `grab`, for within `radius` of a line through `points`, like a gizmo's ring.
-    fn grabAlong(id: u64, points: []const Math.Vec2, radius: f32) Grab;
+    fn grabAlong(id: u64, points: []const Math.Vec2f, radius: f32) Grab;
 
     /// Makes a rectangle where dragging selects, like rows or text. Anything drawn later on top gets the mouse first. `id` is as in `grab`.
-    fn area(id: u64, at: Math.Vec2, size: Math.Vec2) Area;
+    fn area(id: u64, at: Math.Vec2f, size: Math.Vec2f) Area;
 
     /// A scroll bar for something you scroll yourself: `page` of `all` is visible, from `first`. Returns where it's dragged to, or null. `id` is as in `grab`.
-    fn scrollbar(id: u64, at: Math.Vec2, size: Math.Vec2, first: f64, page: f64, all: f64) ?f64;
+    fn scrollbar(id: u64, at: Math.Vec2f, size: Math.Vec2f, first: f64, page: f64, all: f64) ?f64;
 
     /// The panel this is in has the keyboard, and nothing's typed in elsewhere.
     fn focused() bool;

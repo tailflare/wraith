@@ -46,7 +46,7 @@ pub const Now = struct {
     others: []const dyn.Value = &.{},
 
     /// How many of the game's units are in one, for lengths in its world.
-    metre: f32 = 1,
+    metre: f64 = 1,
 
     /// Returns the unit with its type, and a reference for the caller. Null for the API's.
     checked: ?*const Checked = null,
@@ -453,7 +453,7 @@ pub const Build = struct {
                     ui.numbers(.empty, .from(@as([]const f64, each)), range, .owned(using, Act.numberedAll, Act.drop));
                     return true;
                 }
-                if (range.max > range.min) ui.slider(.empty, @floatCast(n), range, .owned(using, Act.slid, Act.drop)) else ui.number(.empty, n, range, .owned(using, Act.numbered, Act.drop));
+                if (range.max > range.min) ui.slider(.empty, n, range, .owned(using, Act.slid, Act.drop)) else ui.number(.empty, n, range, .owned(using, Act.numbered, Act.drop));
             },
             .choice => |i| {
                 const options = try b.arena.allocator().alloc(skry.String, p.as.choices.len);
@@ -624,7 +624,7 @@ const Act = struct {
         x.set(.of(.{ .toggle = on }));
     }
 
-    fn slid(x: *Act, to: f32) void {
+    fn slid(x: *Act, to: f64) void {
         x.set(.of(.{ .number = to }));
     }
 

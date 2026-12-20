@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const Pool = @import("lib_memory").Pool;
 const Layout = @import("Layout.zig");
 const lines = @import("lines.zig");
@@ -31,7 +31,7 @@ frame: u64 = 0,
 to_top: bool = false,
 
 /// Whose commands are shown, and where.
-menu: ?struct { id: Id, at: Vec2 } = null,
+menu: ?struct { id: Id, at: Vec2f } = null,
 
 /// For a docked one, the node with the commands of the last focused control.
 used: ?Id = null,

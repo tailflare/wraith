@@ -10,11 +10,16 @@ const skry = wraith.skry;
 
 const Looks = @This();
 
-vec2s: Numbers(math.Vec2, Axes),
-vec3s: Whole(math.Vec3),
-vec4s: Numbers(math.Vec4, Axes),
-quats: Whole(math.Quat),
-mat4s: Numbers(math.Mat4, Cells),
+vec2fs: Numbers(math.Vec2f, Axes),
+vec2ds: Numbers(math.Vec2d, Axes),
+vec3fs: Whole(math.Vec3f),
+vec3ds: Whole(math.Vec3d),
+vec4fs: Numbers(math.Vec4f, Axes),
+vec4ds: Numbers(math.Vec4d, Axes),
+quatfs: Whole(math.Quatf),
+quatds: Whole(math.Quatd),
+mat4fs: Numbers(math.Mat4f, Cells),
+mat4ds: Numbers(math.Mat4d, Cells),
 
 /// They last until the plugin unloads. Don't move `l`. `a` is used from any thread.
 pub fn start(l: *Looks, api: W.Api, a: std.mem.Allocator) void {
@@ -24,8 +29,10 @@ pub fn start(l: *Looks, api: W.Api, a: std.mem.Allocator) void {
     }
 }
 
-/// One that the panel has all of.
+/// One that the panel has all of, edited in f64.
 fn Whole(comptime T: type) type {
+    const is_turn = T == math.Quatf or T == math.Quatd;
+    const Edited = if (is_turn) math.Quatd else math.Vec3d;
     return struct {
         const Self = @This();
         const Shows = T;
@@ -34,9 +41,13 @@ fn Whole(comptime T: type) type {
 
         pub fn draw(x: *Self, ui: Ui.View, value: W.Shown(T)) void {
             const one = x.ones.take() catch return;
-            one.* = .{ .of = x, .value = value };
+            one.* = .{ .of = x, .value = value, .arena = one.arena };
+            const values = value.all().slice();
+            const all = one.arena.allocator().alloc(Edited, values.len) catch return one.drop();
+            for (all, values) |*to, each| to.* = each.cast(f64);
             const in = ui.with(.{ .enabled = value.canSet() });
-            if (T == math.Quat) in.rotations(value.all(), .owned(one, One.set, One.drop)) else in.vectors(value.all(), alike(value.range()), .owned(one, One.set, One.drop));
+            const given: skry.ConstSlice(Edited) = .from(@as([]const Edited, all));
+            if (is_turn) in.rotations(given, .owned(one, One.set, One.drop)) else in.vectors(given, alike(value.range()), .owned(one, One.set, One.drop));
         }
 
         pub fn summary(_: *Self, _: T) skry.String {
@@ -50,9 +61,12 @@ fn Whole(comptime T: type) type {
         const One = struct {
             of: *Self,
             value: W.Shown(T),
+            arena: std.heap.ArenaAllocator,
 
-            fn set(x: *One, to: skry.ConstSlice(T)) void {
-                x.value.setAll(to);
+            fn set(x: *One, to: skry.ConstSlice(Edited)) void {
+                const out = x.arena.allocator().alloc(T, to.len) catch return;
+                for (out, to.slice()) |*one, each| one.* = each.cast(@FieldType(T, "x"));
+                x.value.setAll(.from(@as([]const T, out)));
             }
 
             fn drop(x: *One) void {
@@ -151,12 +165,14 @@ fn Cells(comptime T: type) type {
         const across = 4;
         const tones = [_]Ui.Tone{.plain};
 
+        const E = @typeInfo(@FieldType(T, "m")).array.child;
+
         fn numbers(x: T) [n]f64 {
-            return @as(@Vector(n, f32), x.m);
+            return @as(@Vector(n, E), x.m);
         }
 
         fn from(x: [n]f64) T {
-            return .{ .m = @as(@Vector(n, f32), @floatCast(@as(@Vector(n, f64), x))) };
+            return .{ .m = @as(@Vector(n, E), @floatCast(@as(@Vector(n, f64), x))) };
         }
 
         /// Its numbers for the rest.
@@ -168,8 +184,8 @@ fn Cells(comptime T: type) type {
 
 test "numbers of each go back to what they came from" {
     const testing = std.testing;
-    const v: math.Vec3 = .{ .x = 1, .y = -2, .z = 3.5 };
-    try testing.expectEqual(v, Axes(math.Vec3).from(Axes(math.Vec3).numbers(v)));
-    const m: math.Mat4 = .translation(v);
-    try testing.expectEqual(m, Cells(math.Mat4).from(Cells(math.Mat4).numbers(m)));
+    const v: math.Vec3f = .{ .x = 1, .y = -2, .z = 3.5 };
+    try testing.expectEqual(v, Axes(math.Vec3f).from(Axes(math.Vec3f).numbers(v)));
+    const m: math.Mat4f = .translation(v);
+    try testing.expectEqual(m, Cells(math.Mat4f).from(Cells(math.Mat4f).numbers(m)));
 }

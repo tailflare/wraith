@@ -10,7 +10,7 @@ const usage = @import("lib_usage");
 const W = @import("wraith").Wraith;
 const c = imgui.c;
 const Rect = kit.paint.Rect;
-const Vec2 = math.Vec2;
+const Vec2f = math.Vec2f;
 
 const Viewports = @This();
 
@@ -39,7 +39,7 @@ pub const Places = struct {
     ctx: *anyopaque,
 
     /// The main window moved or changed scale. Old positions are multiplied by `times` and moved by `by`.
-    rebase: *const fn (ctx: *anyopaque, times: Vec2, by: Vec2) void,
+    rebase: *const fn (ctx: *anyopaque, times: Vec2f, by: Vec2f) void,
 
     /// The player or the system put one there.
     moved: *const fn (ctx: *anyopaque, viewport: c.ImGuiID, r: Rect) void,
@@ -61,7 +61,7 @@ pub const Main = struct {
     handle: usize,
 
     /// Screen pixels per ImGui unit. `one` is for our own windows.
-    each: Vec2,
+    each: Vec2f,
 
     one: f32,
 

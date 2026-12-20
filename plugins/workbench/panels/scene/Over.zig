@@ -10,7 +10,7 @@ const W = wraith.Wraith;
 const skry = wraith.skry;
 const has = @import("lib_view").keys.has;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec3 = math.Vec3;
+const Vec3d = math.Vec3d;
 
 const Over = @This();
 

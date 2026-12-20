@@ -178,17 +178,22 @@ fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (one.byHand) ui.with(.{ .size = .small }).tag(.from("BY HAND")) else if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag(.from("INSTALLED"));
 }
 
+/// Whether it's for every game using its engine.
+fn forEngine(g: W.PluginGame) bool {
+    return g.engine.optional() != null and g.ids.len == 0 and g.exes.len == 0;
+}
+
 /// The games it's for, or its engines and how many of the player's games those are.
 fn forWhat(p: Page, one: *const W.PluginListing) !Str {
     var out: std.ArrayList(u8) = .empty;
     var named = false;
     var engined = false;
-    for (one.manifest.games.slice()) |g| if (g.engine.get() == null) {
+    for (one.manifest.games.slice()) |g| if (!forEngine(g)) {
         try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", g.name.slice() });
         named = true;
     };
-    for (one.manifest.games.slice()) |g| if (g.engine.get()) |e| {
-        try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", engines.labelOf(e) });
+    for (one.manifest.games.slice()) |g| if (forEngine(g)) {
+        try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", engines.labelOfId(g.engine.optional().?) });
         engined = true;
     };
     if (engined) try out.appendSlice(p.a, " games");

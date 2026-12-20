@@ -19,7 +19,7 @@ const Span = @import("../../places/Span.zig");
 const Texture = @import("Texture.zig");
 const Text = lib_view.Text;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec2 = @import("wraith_math").Wraith.Math.Vec2;
+const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -295,18 +295,18 @@ pub fn build(p: *Opened, a: std.mem.Allocator, in: Ui.View) !void {
     });
 }
 
-fn drawPicture(p: *Opened, d: Ui.Draw, all: Vec2) void {
+fn drawPicture(p: *Opened, d: Ui.Draw, all: Vec2f) void {
     _ = p.said.reset(.retain_capacity);
     p.texture.draw(p.said.allocator(), d, all);
 }
 
-fn draw(p: *Opened, d: Ui.Draw, all: Vec2) void {
+fn draw(p: *Opened, d: Ui.Draw, all: Vec2f) void {
     _ = p.said.reset(.retain_capacity);
     const a = p.said.allocator();
     var code: Code = .of(d);
     const g: Grid = .of(code.char, all.x - Span.wide);
     cells.heads(code, a, all.x, g);
-    const in: Vec2 = .{ .x = all.x, .y = @max(all.y - cells.head_h, 1) };
+    const in: Vec2f = .{ .x = all.x, .y = @max(all.y - cells.head_h, 1) };
     code.d = d.within(.{ .x = 0, .y = cells.head_h }, in);
     p.per = g.per;
     p.rows = @trunc(@max(in.y / row_h, 1));

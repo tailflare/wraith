@@ -4,9 +4,9 @@ const std = @import("std");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
 const W = wraith.Wraith;
-const Mat4 = math.Mat4;
-const Quat = math.Quat;
-const Vec3 = math.Vec3;
+const Mat4d = math.Mat4d;
+const Quatd = math.Quatd;
+const Vec3d = math.Vec3d;
 
 /// A selected thing that can be moved.
 pub const Held = struct {
@@ -142,7 +142,7 @@ pub fn bonesOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) []const W.
     return if (scene.components(W.Skeleton).read(view, entity)) |x| x.bones.slice() else &.{};
 }
 
-pub fn worldsOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) []const Mat4 {
+pub fn worldsOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) []const Mat4d {
     return if (scene.components(W.Pose).read(view, entity)) |x| x.bones.items().slice() else &.{};
 }
 
@@ -184,7 +184,7 @@ pub fn depthOf(bones: []const W.Bone, at: u32) u32 {
 }
 
 /// The transform from `space` to the game's world, for an entity with bones at `worlds`.
-pub fn baseOf(worlds: []const Mat4, space: W.IkSpace) Mat4 {
+pub fn baseOf(worlds: []const Mat4d, space: W.IkSpace) Mat4d {
     return if (space == .world or worlds.len == 0) .identity else worlds[0];
 }
 
@@ -205,10 +205,10 @@ pub fn unposed(id: W.PartId) W.BoneOverride {
 /// One that changes nothing isn't posed.
 pub fn isNothing(e: *const W.BoneOverride) bool {
     if (e.mode != .onTop) return e.position.get() == null and e.rotation.get() == null and e.scale.get() == null;
-    const position: Vec3 = e.position.get() orelse .zero;
-    const rotation: Quat = e.rotation.get() orelse .identity;
-    const scale: Vec3 = e.scale.get() orelse .one;
-    return position.approxEql(.zero, 1e-6) and Vec3.init(rotation.x, rotation.y, rotation.z).approxEql(.zero, 1e-5) and scale.approxEql(.one, 1e-6);
+    const position: Vec3d = e.position.get() orelse .zero;
+    const rotation: Quatd = e.rotation.get() orelse .identity;
+    const scale: Vec3d = e.scale.get() orelse .one;
+    return position.approxEql(.zero, 1e-6) and Vec3d.init(rotation.x, rotation.y, rotation.z).approxEql(.zero, 1e-5) and scale.approxEql(.one, 1e-6);
 }
 
 /// A new pose for one of `entity`'s bones, or an IK chain.
@@ -258,15 +258,15 @@ pub fn set(scene: W.Scene, entity: W.EntityId, all: []const W.BoneOverride, chai
 }
 
 /// What an `onTop` one does to its bone, in its own axes.
-pub fn matrixOf(e: *const W.BoneOverride) Mat4 {
+pub fn matrixOf(e: *const W.BoneOverride) Mat4d {
     return .transform(e.position.get() orelse .zero, e.rotation.get() orelse .identity, e.scale.get() orelse .one);
 }
 
-pub fn placed(at: W.Transform) Mat4 {
+pub fn placed(at: W.Transform) Mat4d {
     return .transform(at.position, at.rotation, at.scale);
 }
 
-pub fn transformOf(m: Mat4) W.Transform {
+pub fn transformOf(m: Mat4d) W.Transform {
     return .{
         .position = m.getTranslation(),
         .rotation = m.rotation(),
@@ -279,11 +279,11 @@ const testing = std.testing;
 test isNothing {
     var e = unposed(@fromBackingInt(1));
     try testing.expect(isNothing(&e));
-    e.rotation = .from(Quat.fromAxisAngle(.unit_y, std.math.degreesToRadians(0.1)));
+    e.rotation = .from(Quatd.fromAxisAngle(.unit_y, std.math.degreesToRadians(0.1)));
     try testing.expect(!isNothing(&e));
-    e.rotation = .from(Quat.identity);
-    e.position = .from(Vec3.zero);
-    e.scale = .from(Vec3.one);
+    e.rotation = .from(Quatd.identity);
+    e.position = .from(Vec3d.zero);
+    e.scale = .from(Vec3d.one);
     try testing.expect(isNothing(&e));
 }
 
@@ -291,11 +291,11 @@ test put {
     var all: std.ArrayList(W.BoneOverride) = .empty;
     defer all.deinit(testing.allocator);
     var e = unposed(@fromBackingInt(1));
-    e.position = .from(Vec3.one);
+    e.position = .from(Vec3d.one);
     try put(testing.allocator, &all, e);
     e.bone = @fromBackingInt(2);
     try put(testing.allocator, &all, e);
-    e.position = .from(Vec3.init(2, 2, 2));
+    e.position = .from(Vec3d.init(2, 2, 2));
     try put(testing.allocator, &all, e);
     try testing.expectEqual(2, all.items.len);
     try testing.expectEqual(2, all.items[1].position.get().?.x);

@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Vec2 = @import("lib_math").Vec2;
+const Vec2f = @import("lib_math").Vec2f;
 const icon = @import("../draw/icon.zig");
 const paint = @import("../draw/paint.zig");
 const scroll = @import("../widgets/scroll.zig");
@@ -183,7 +183,7 @@ pub const State = struct {
     turned: std.ArrayList(bool) = .empty,
 
     /// Where the columns' titles were last right clicked.
-    menu: Vec2 = .{},
+    menu: Vec2f = .{},
 
     /// One to have in view at the next frame.
     show: ?u64 = null,
@@ -330,9 +330,9 @@ fn heads(w: *Widgets, m: Measures, r: Rect, wides: []const f32, columns: []const
         const left = if (one.right) cell_.right() - pad - word - mark else if (one.centered) @round(cell_.x + (cell_.w - word - mark) / 2) else cell_.x + pad;
         w.p.textIn(style, .{ .x = left, .y = cell_.y, .w = word, .h = cell_.h }, .left, one.title);
         if (by) |o| {
-            const at: Vec2 = .{ .x = left + word + 8, .y = cell_.y + cell_.h / 2 };
+            const at: Vec2f = .{ .x = left + word + 8, .y = cell_.y + cell_.h / 2 };
             const up: f32 = if (o.down) 1 else -1;
-            var points = [_]Vec2{ .{ .x = at.x - 3.5, .y = at.y - 2 * up }, .{ .x = at.x + 3.5, .y = at.y - 2 * up }, .{ .x = at.x, .y = at.y + 2.5 * up } };
+            var points = [_]Vec2f{ .{ .x = at.x - 3.5, .y = at.y - 2 * up }, .{ .x = at.x + 3.5, .y = at.y - 2 * up }, .{ .x = at.x, .y = at.y + 2.5 * up } };
             w.p.polygon(&points, t.accent);
         }
         if (after(columns, state, i) == null) continue;
@@ -342,7 +342,7 @@ fn heads(w: *Widgets, m: Measures, r: Rect, wides: []const f32, columns: []const
         if (edge.entered != null or edge.held) c.ImGui_SetMouseCursor(c.ImGuiMouseCursor_ResizeEW);
         if (edge.held and c.ImGui_IsMouseDragging(0, 1)) size(columns, state, wides, i, c.ImGui_GetIO().*.MousePos.x - cell_.x);
     }
-    const mouse: Vec2 = .{ .x = c.ImGui_GetIO().*.MousePos.x, .y = c.ImGui_GetIO().*.MousePos.y };
+    const mouse: Vec2f = .{ .x = c.ImGui_GetIO().*.MousePos.x, .y = c.ImGui_GetIO().*.MousePos.y };
     if (c.ImGui_IsMouseReleased(c.ImGuiMouseButton_Right) and c.ImGui_IsWindowHovered(0) and (Rect{ .x = r.x, .y = r.y, .w = r.w, .h = m.head }).has(mouse)) {
         _ = c.ImGui_OpenPopup("columns", 0);
         state.menu = mouse;

@@ -112,7 +112,7 @@ pub fn tell(n: *Nav) void {
     next.deinit();
 }
 
-fn namesOf(a: std.mem.Allocator, all: []const W.Detected) ![]const u8 {
+fn namesOf(a: std.mem.Allocator, all: []const W.AntiCheat) ![]const u8 {
     var names: std.ArrayList(u8) = .empty;
     for (all, 0..) |one, i| try names.print(a, "{s}{s}", .{ if (i > 0) ", " else "", one.label.slice() });
     return names.items;

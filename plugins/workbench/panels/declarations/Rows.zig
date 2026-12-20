@@ -81,6 +81,9 @@ shows_gaps: bool = false,
 /// There's a row last to add another field or member with.
 adding: bool = false,
 
+/// Only rows whose names have this, and what they're in, ignoring case.
+filter: []const u8 = "",
+
 /// Rows the player asked for.
 wanted: std.hash_map.Auto(u64, void) = .empty,
 
@@ -107,6 +110,37 @@ pub fn deinit(r: *Rows) void {
 
 /// `name`'s in `source`, one of which is `at`. Both outlast the rows.
 pub fn make(r: *Rows, source: []const u8, name: []const u8, at: ?usize) !void {
+    try r.makeAll(source, name, at);
+    if (r.filter.len > 0) r.prune();
+}
+
+/// Leaves rows that match `filter`, and those they're in.
+fn prune(r: *Rows) void {
+    var deepest: u32 = std.math.maxInt(u32);
+    var first = r.all.items.len;
+    var i = r.all.items.len;
+    // Backwards, so the nearest row less deep than a match is what it's in
+    while (i > 0) {
+        i -= 1;
+        const depth = r.shapes.items[i].depth;
+        const matches = r.all.items[i].what != .adding and std.ascii.findIgnoreCase(r.all.items[i].name, r.filter) != null;
+        if (!matches and depth >= deepest) continue;
+        deepest = depth;
+        first -= 1;
+        r.all.items[first] = r.all.items[i];
+        r.keys.items[first] = r.keys.items[i];
+        r.shapes.items[first] = r.shapes.items[i];
+    }
+    const n = r.all.items.len - first;
+    std.mem.copyForwards(Row, r.all.items[0..n], r.all.items[first..]);
+    std.mem.copyForwards(u64, r.keys.items[0..n], r.keys.items[first..]);
+    std.mem.copyForwards(Ui.Shape, r.shapes.items[0..n], r.shapes.items[first..]);
+    r.all.shrinkRetainingCapacity(n);
+    r.keys.shrinkRetainingCapacity(n);
+    r.shapes.shrinkRetainingCapacity(n);
+}
+
+fn makeAll(r: *Rows, source: []const u8, name: []const u8, at: ?usize) !void {
     r.clear();
     r.source = source;
     const key = keyOf(.{ source, name });
@@ -171,7 +205,8 @@ fn add(r: *Rows, row: Row, fold: Fold) !void {
 
 /// A foldable row, true if it's open.
 fn folded(r: *Rows, row: Row, depth: u32, first: bool) !bool {
-    const open = r.turned.contains(row.key) != first;
+    const searched = r.filter.len > 0 and (row.what == .base or row.what == .group);
+    const open = searched or r.turned.contains(row.key) != first;
     try r.add(row, .{ .depth = depth, .folds = true, .open = open });
     return open;
 }

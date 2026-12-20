@@ -267,11 +267,16 @@ pub const Skry = struct {
         .{ "Wraith.Math.Size", "lib_math.Size" },
         .{ "Wraith.Math.Point", "lib_math.Point" },
         .{ "Wraith.Math.Rect", "lib_math.Rect" },
-        .{ "Wraith.Math.Vec2", "lib_math.Vec2" },
-        .{ "Wraith.Math.Vec3", "lib_math.Vec3" },
-        .{ "Wraith.Math.Vec4", "lib_math.Vec4" },
-        .{ "Wraith.Math.Quat", "lib_math.Quat" },
-        .{ "Wraith.Math.Mat4", "lib_math.Mat4" },
+        .{ "Wraith.Math.Vec2f", "lib_math.Vec2f" },
+        .{ "Wraith.Math.Vec3f", "lib_math.Vec3f" },
+        .{ "Wraith.Math.Vec4f", "lib_math.Vec4f" },
+        .{ "Wraith.Math.Vec2d", "lib_math.Vec2d" },
+        .{ "Wraith.Math.Vec3d", "lib_math.Vec3d" },
+        .{ "Wraith.Math.Vec4d", "lib_math.Vec4d" },
+        .{ "Wraith.Math.Quatf", "lib_math.Quatf" },
+        .{ "Wraith.Math.Quatd", "lib_math.Quatd" },
+        .{ "Wraith.Math.Mat4f", "lib_math.Mat4f" },
+        .{ "Wraith.Math.Mat4d", "lib_math.Mat4d" },
     };
 
     /// A library's folder: `folder`'s `.skry`, and the types `r` reflects as `r.name`.

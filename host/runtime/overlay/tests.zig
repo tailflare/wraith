@@ -179,7 +179,7 @@ const Seen = struct {
 
 fn cameraThere(there: *anyopaque) ?W.Camera {
     if (!@as(*const bool, @ptrCast(there)).*) return null;
-    const view: math.Mat4 = .lookAt(.init(0, 0, 10), .init(0, 0, 0), .init(0, 1, 0), .right);
+    const view: math.Mat4d = .lookAt(.init(0, 0, 10), .init(0, 0, 0), .init(0, 1, 0), .right);
     return .{ .view = view, .projection = .perspective(1, 2, 0.1, 100, .right), .fov = 1, .near = 0.1, .far = 100 };
 }
 
@@ -206,7 +206,7 @@ test "what's in the world is drawn while there's a camera, on the game if it's t
     try testing.expectEqual(2, ids.len);
     try testing.expectEqual(layers.worlds.items[0].id, ids[0]);
     try testing.expectEqual(0, (try layers.in(a, .over)).len);
-    const size: math.Vec2 = .{ .x = 200, .y = 100 };
+    const size: math.Vec2f = .{ .x = 200, .y = 100 };
     layers.draw(ids[0], .none, size);
     try testing.expectEqual(0, s.n);
     there = true;

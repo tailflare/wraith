@@ -498,4 +498,9 @@ const Handed = struct {
     pub fn panic(_: *Handed, message: skry.String) void {
         crash.panic.call(message.slice(), null);
     }
+
+    pub fn setEngine(h: *Handed, engine: W.EngineInfo) void {
+        const said = h.lifetime.plugin.host.about orelse return;
+        said.setEngine(engine) catch |err| h.lifetime.scoped.log.write(.err, h.lifetime.plugin.id, @errorName(err));
+    }
 };

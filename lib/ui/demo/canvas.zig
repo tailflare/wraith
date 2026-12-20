@@ -3,7 +3,7 @@
 const std = @import("std");
 const Ui = @import("lib_ui").Ui;
 const math = @import("lib_math");
-const Vec2 = math.Vec2;
+const Vec2f = math.Vec2f;
 
 var clicks: u32 = 0;
 var joints = [_]Joint{
@@ -15,11 +15,11 @@ var joints = [_]Joint{
     .{ .name = "Left foot", .at = .{ .x = 120, .y = 320 }, .parent = 2 },
     .{ .name = "Right foot", .at = .{ .x = 220, .y = 320 }, .parent = 2 },
 };
-var dragged: Vec2 = .{};
+var dragged: Vec2f = .{};
 
-const Joint = struct { name: []const u8, at: Vec2, parent: ?usize };
+const Joint = struct { name: []const u8, at: Vec2f, parent: ?usize };
 
-pub fn draw(d: Ui.Draw, size: Vec2, time: f64) void {
+pub fn draw(d: Ui.Draw, size: Vec2f, time: f64) void {
     d.shade(.from(&box(.{}, size)), .{}, size, .from(&[_]Ui.ColorStop{ .{ .at = 0, .color = 0x120C24FF }, .{ .at = 1, .color = 0x07101CFF } }));
     title(d, .{ .x = 40, .y = 30 }, "GRAPH");
     graph(d.within(.{ .x = 40, .y = 60 }, .{ .x = 560, .y = 220 }), .{ .x = 560, .y = 220 }, time);
@@ -35,16 +35,16 @@ pub fn draw(d: Ui.Draw, size: Vec2, time: f64) void {
     if (pill(d, 100, .{ .x = 660, .y = 495 }, .{ .x = 260, .y = 44 }, label)) clicks += 1;
 }
 
-fn title(d: Ui.Draw, at: Vec2, text: []const u8) void {
+fn title(d: Ui.Draw, at: Vec2f, text: []const u8) void {
     const color = d.colors().second;
     _ = d.text(at, .from(text), .{ .font = .heading, .spacing = 3, .color = d.colors().text, .glow = 12, .glowColor = color });
 }
 
-fn graph(d: Ui.Draw, size: Vec2, time: f64) void {
+fn graph(d: Ui.Draw, size: Vec2f, time: f64) void {
     d.rect(.{}, size, 0xFFFFFF08, 0, 0);
     var y: f32 = 44;
     while (y < size.y) : (y += 44) d.rect(.{ .x = 0, .y = y }, .{ .x = size.x, .y = 1 }, 0xFFFFFF14, 0, 0);
-    var points: [141]Vec2 = undefined;
+    var points: [141]Vec2f = undefined;
     for (&points, 0..) |*p, i| {
         const x = @as(f32, @floatFromInt(i)) * 4;
         const at: f32 = @floatCast(time * 1.5);
@@ -74,14 +74,14 @@ fn shapes(d: Ui.Draw) void {
     d.rect(.{ .x = 10, .y = 20 }, .{ .x = 90, .y = 90 }, d.colors().accent, 16, 0);
     d.rect(.{ .x = 120, .y = 20 }, .{ .x = 90, .y = 90 }, d.colors().second, 16, 4);
     d.circle(.{ .x = 275, .y = 65 }, 45, d.colors().warn, 3);
-    var star: [10]Vec2 = undefined;
+    var star: [10]Vec2f = undefined;
     for (&star, 0..) |*p, i| {
         const angle = std.math.tau * @as(f32, @floatFromInt(i)) / star.len - std.math.pi / 2.0;
         const out: f32 = if (i % 2 == 0) 50 else 21;
         p.* = .{ .x = 385 + @cos(angle) * out, .y = 68 + @sin(angle) * out };
     }
     d.shape(.from(&star), d.colors().danger);
-    var gem: [6]Vec2 = undefined;
+    var gem: [6]Vec2f = undefined;
     for (&gem, 0..) |*p, i| {
         const angle = std.math.tau * @as(f32, @floatFromInt(i)) / gem.len;
         p.* = .{ .x = 495 + @cos(angle) * 48, .y = 65 + @sin(angle) * 48 };
@@ -107,7 +107,7 @@ fn words(d: Ui.Draw) void {
 }
 
 /// Made like Wraith's own.
-fn pill(d: Ui.Draw, id: u64, at: Vec2, size: Vec2, label: []const u8) bool {
+fn pill(d: Ui.Draw, id: u64, at: Vec2f, size: Vec2f, label: []const u8) bool {
     const g = d.grabIn(id, at, size);
     const lit = d.ease(id, if (g.hovered) 1 else 0, 0.15);
     d.rect(at, size, d.colors().accent, size.y / 2, 1 + lit);
@@ -115,6 +115,6 @@ fn pill(d: Ui.Draw, id: u64, at: Vec2, size: Vec2, label: []const u8) bool {
     return g.released and g.hovered;
 }
 
-fn box(at: Vec2, size: Vec2) [4]Vec2 {
+fn box(at: Vec2f, size: Vec2f) [4]Vec2f {
     return .{ at, .{ .x = at.x + size.x, .y = at.y }, .{ .x = at.x + size.x, .y = at.y + size.y }, .{ .x = at.x, .y = at.y + size.y } };
 }

@@ -6,7 +6,7 @@ struct AnimationClip {
     name: string,
 
     /// In seconds.
-    length: f32,
+    length: f64,
 
     loops: bool = false,
 }
@@ -35,15 +35,15 @@ struct AnimationPlay {
     loops: bool = true,
 
     /// How much it counts, from 0 to 1, where the game can blend.
-    weight: f32 = 1,
+    weight: f64 = 1,
 
     /// Seconds to blend in over, where the game can.
-    blendIn: f32 = 0,
+    blendIn: f64 = 0,
 
     /// Seconds into the clip at `since`.
-    at: f32 = 0,
+    at: f64 = 0,
 
-    rate: f32 = 1,
+    rate: f64 = 1,
 
     /// When it was at `at`, by `source`. Null while it's paused.
     since: ?f64 = null,
