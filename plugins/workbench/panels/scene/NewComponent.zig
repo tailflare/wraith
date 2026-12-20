@@ -15,10 +15,12 @@ asking: bool = false,
 
 /// How many times it's been opened, as it takes the keyboard each time.
 asked: u32 = 0,
+
 search: lib_view.Text = .{},
 
 /// The matches from the last build, best first, and the highlighted one.
 rows: []const *const W.ComponentInfo = &.{},
+
 at: usize = 0,
 
 /// What `rows` are in.

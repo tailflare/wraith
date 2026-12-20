@@ -28,6 +28,7 @@ pub const Panel = struct {
 
     /// Null once it's over.
     showing: ?*Showing = null,
+
     over: bool = false,
     work: os.atomic.Value(Work) = .init(.none),
 

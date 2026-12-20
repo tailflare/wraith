@@ -119,15 +119,15 @@ fn threadsOnce(allocator: std.mem.Allocator, avoid: Avoid, capacity: usize) !Fro
 
     // Faster than a Toolhelp snapshot. Each handle is the cursor for the next call
     var cursor: ?HANDLE = null;
-    var cursor_kept = false;
-    defer if (cursor) |h| if (!cursor_kept) {
+    var cursor_given = false;
+    defer if (cursor) |h| if (!cursor_given) {
         _ = F.CloseHandle(h);
     };
 
     while (true) {
         var next: HANDLE = sys.none(HANDLE);
         const status = Native.NtGetNextThread(Threading.GetCurrentProcess(), cursor orelse sys.none(HANDLE), @bitCast(access), 0, 0, &next);
-        if (cursor) |h| if (!cursor_kept) {
+        if (cursor) |h| if (!cursor_given) {
             _ = F.CloseHandle(h);
         };
         cursor = null;
@@ -135,7 +135,7 @@ fn threadsOnce(allocator: std.mem.Allocator, avoid: Avoid, capacity: usize) !Fro
         if (status != F.STATUS_SUCCESS) return error.Unexpected;
 
         cursor = next;
-        cursor_kept = false;
+        cursor_given = false;
         const id = Threading.GetThreadId(next);
         if (id == current) continue;
         if (avoid.except) |except| if (except.func(except.ctx, .{ .id = id, .start = thread.startOf(next) })) continue;
@@ -143,7 +143,7 @@ fn threadsOnce(allocator: std.mem.Allocator, avoid: Avoid, capacity: usize) !Fro
         if (guard.handles.items.len == guard.handles.capacity) return error.OutOfRoom;
         guard.handles.appendAssumeCapacity(next);
         guard.frozen += 1;
-        cursor_kept = true;
+        cursor_given = true;
     }
 
     // Choose which threads to skip before freezing any, as the filter can need the loader lock. Close failed ones in deinit, as closing now could block on a frozen thread's lock

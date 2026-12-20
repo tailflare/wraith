@@ -42,7 +42,13 @@ fn move(x: dyn.Value, from: dyn.Value, to: dyn.Value) dyn.Value.Error!void {
             // No part of one means anything alone
             if (std.mem.eql(u8, name, "Wraith.Math.Mat4")) return;
             if (try x.base()) |b| try move(b, (try from.base()).?, (try to.base()).?);
-            for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) try move(try x.field(@intCast(i)), try from.field(@intCast(i)), try to.field(@intCast(i)));
+            const fields = try x.fields();
+            for (fields, 0..) |f, i| if (f.only.contains(x.variant) and f.type != null and inOf(x, f) == null) try move(try x.field(@intCast(i)), try from.field(@intCast(i)), try to.field(@intCast(i)));
+            // After the rotations they're in
+            for (fields, 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) if (inOf(x, f)) |r| {
+                const n: u32 = @intCast(i);
+                try inAxes(try x.field(n), try from.field(n), try to.field(n), try x.field(r), try to.field(r));
+            };
         },
         else => {},
     }
@@ -82,6 +88,41 @@ fn follow(x: dyn.Value, from: dyn.Value, to: dyn.Value, dragged: bool, said: []c
         },
         else => put(x, to),
     }
+}
+
+/// The index of the rotation a `Vec3` field's `In`.
+fn inOf(x: dyn.Value, f: Unit.Field) ?u32 {
+    const named = switch (Field.argument(x.unit.attribute(f.attributes, "Wraith.In") orelse return null, 0) orelse return null) {
+        .name => |n| n,
+        else => return null,
+    };
+    if (named.fields.len != 1 or !isNamed(x.unit, f.type.?, "Wraith.Math.Vec3")) return null;
+    const all = x.fields() catch return null;
+    for (all, 0..) |r, i| if (r.only.contains(x.variant) and r.type != null and std.mem.eql(u8, r.name, named.fields[0])) {
+        return if (isNamed(x.unit, r.type.?, "Wraith.Math.Quat")) @intCast(i) else null;
+    };
+    return null;
+}
+
+fn isNamed(u: *const Unit, t: Unit.TypeId, name: []const u8) bool {
+    return switch (u.resolved(t)) {
+        .decl => |d| std.mem.eql(u8, u.decl(d).name, name),
+        else => false,
+    };
+}
+
+/// Moved as far as from `from` to `to`, in the axes of `turning` as `turned` had them.
+fn inAxes(x: dyn.Value, from: dyn.Value, to: dyn.Value, turning: dyn.Value, turned: dyn.Value) dyn.Value.Error!void {
+    // Unturned, each part's restored exactly
+    if (std.meta.eql(quat(turning).*, quat(turned).*)) return move(x, from, to);
+    const by = vec3(to).sub(vec3(from).*);
+    if (by.lengthSq() == 0) return;
+    const local = quat(turned).inverse().rotate(by);
+    vec3(x).* = vec3(x).add(quat(turning).rotate(local));
+}
+
+fn vec3(x: dyn.Value) *math.Vec3 {
+    return @ptrCast(@alignCast(x.ptr));
 }
 
 /// By the same turn, about its own axes.

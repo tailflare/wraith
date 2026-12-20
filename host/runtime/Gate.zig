@@ -37,8 +37,7 @@ pub fn leave(g: *Gate, fibers: *Fibers, ctx: anytype, comptime last: fn (@TypeOf
     fibers.futexWake(word, std.math.maxInt(u32));
 }
 
-/// Refuses new calls and waits out those in, but those this task or thread is inside.
-/// `last` runs here if none was in, else as the last leaves. Only the first close does anything.
+/// Refuses new calls and waits out those in. `last` runs as the last leaves.
 pub fn close(g: *Gate, fibers: *Fibers, ctx: anytype, comptime last: fn (@TypeOf(ctx)) void) void {
     const was = g.state.fetchOr(closed, .acq_rel);
     if (was & closed != 0) return;

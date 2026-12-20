@@ -21,6 +21,7 @@ steps: *Steps,
 
 /// Holds everything below, from the last build.
 arena: std.heap.ArenaAllocator,
+
 all: []Chained = &.{},
 
 /// The chains in `all` that end at a selected bone.
@@ -36,6 +37,7 @@ const Chained = struct {
 
     /// How many bones it can have.
     most: u32,
+
     chain: W.IkChain,
 };
 

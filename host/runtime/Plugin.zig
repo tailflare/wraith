@@ -1,4 +1,4 @@
-//! A plugin: its library, its `PluginMain` and what it's given. Also used for script-only plugins, the project and the overlay. Call from a task, or a thread that may block.
+//! A plugin, script-only or not: its library, its `PluginMain` and what it's given.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -31,6 +31,7 @@ const Scene = @import("scene/Scene.zig");
 const Store = @import("settings/Store.zig");
 const PluginSkry = @import("PluginSkry.zig");
 const Provided = @import("Provided.zig");
+const HostPlugin = @import("HostPlugin.zig");
 
 const Plugin = @This();
 
@@ -39,6 +40,7 @@ id: []const u8,
 code: union(enum) {
     /// Not loaded yet, or only scripts.
     none,
+
     library: os.Library,
     dotnet: struct {
         assembly: W.DotnetAssembly,
@@ -80,6 +82,7 @@ runners: std.ArrayList(Runner) = .empty,
 
 /// What it loads .NET plugins with, if it does, under the lock too.
 dotnet_loader: W.DotnetLoader = .none,
+
 runners_lock: os.sync.Mutex = .{},
 
 /// Why it couldn't start, if it said.
@@ -118,6 +121,7 @@ pub const Host = struct {
 
     /// The player's data for its game.
     player: *Game.Player,
+
     types: *Types,
     display: *Display,
     settings: *Store,
@@ -144,11 +148,15 @@ pub const Host = struct {
 
     /// Its daemon, once it's joined. Null in a test with none.
     daemon: ?*const Link.Daemon = null,
+
+    /// Whose settings every plugin sees. Null in a test.
+    host_plugin: ?*const HostPlugin = null,
 };
 
 pub const Options = struct {
     /// Its name in the log and in usage.
     id: []const u8,
+
     title: []const u8 = "",
     code: union(enum) { none, native: Native, dotnet: Dotnet },
 
@@ -169,6 +177,7 @@ pub const Options = struct {
 
         /// From its `NativeCode`.
         unloads: bool = true,
+
         fibers: bool = true,
     };
 
@@ -255,7 +264,7 @@ fn seeSettings(p: *Plugin, o: Options) Error!void {
     const problem_a, const said = o.problem orelse .{ a, &why };
     defer if (o.problem == null) a.free(why);
     const declared = if (p.checked == null) null else Declared.create(a, if (p.id.len > 0) p.id else "wraith", if (o.title.len > 0) o.title else p.id, p.checked.?, if (p.id.len > 0) null else "Wraith", problem_a, said) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.BadSkry;
-    const wraiths = p.host.display.overlay.place;
+    const wraiths = if (p.host.host_plugin) |h| h.plugin else null;
     const depends = a.alloc(*const PluginSettings, o.depends.len + @intFromBool(wraiths != null)) catch |err| {
         if (declared) |d| d.destroy();
         return err;

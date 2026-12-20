@@ -95,8 +95,8 @@ fn add(t: *Tree, x: Item, i: u32) !void {
     while (parts.next()) |after| : (part = after) {
         const in = name[0..part.end];
         // Inside its type, or else its namespace
-        const own = keyOf(.{ x.from.id.slice(), in });
-        parent = try t.at(parent, if (t.by_key.contains(own)) own else namespaceKey(x.from, in), name[part.start..part.end]);
+        const inside = keyOf(.{ x.from.id.slice(), in });
+        parent = try t.at(parent, if (t.by_key.contains(inside)) inside else namespaceKey(x.from, in), name[part.start..part.end]);
     }
     // A namespace it names becomes it, but a second of one name is another
     var n = try t.at(parent, x.key(), name[part.start..part.end]);
@@ -265,11 +265,11 @@ fn say(t: *const Tree, w: *std.Io.Writer, n: u32, depth: usize) !void {
     }
 }
 
-test "by where they're from, then namespace, with a type's own under it" {
+test "by where they're from, then namespace, with a type's inside under it" {
     const mono = infoOf("mono", .runtime);
     const one = infoOf("one", .plugin);
     const two = infoOf("two", .plugin);
-    const own = infoOf("wraith", .wraith);
+    const inside = infoOf("wraith", .wraith);
     const declared = struct {
         fn declared(comptime name: []const u8) *const W.Declared {
             return &struct {
@@ -280,7 +280,7 @@ test "by where they're from, then namespace, with a type's own under it" {
     const items = [_]Item{
         .{ .from = &one, .is = declared("Shared.A") },
         .{ .from = &two, .is = declared("Shared.A") },
-        .{ .from = &own, .is = declared("Wraith.Ui.Button") },
+        .{ .from = &inside, .is = declared("Wraith.Ui.Button") },
         .{ .from = &mono, .is = declared("Game.Player.Stats") },
         .{ .from = &mono, .is = declared("Game.Player") },
         .{ .from = &mono, .is = declared("Game.Enemy") },

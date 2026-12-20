@@ -72,6 +72,7 @@ owner: rt.Owner = .{},
 
 /// What its code gives is called through these.
 guards: *skry_rt.Guards,
+
 tasks: Tasks,
 
 /// Its hold on the game.
@@ -115,10 +116,12 @@ asked: std.ArrayList(*Locating.Asked) = .empty,
 
 /// The scripts in its game.
 scripts: Sessions.Api,
+
 files: Files,
 
 /// Every plugin's assets.
 assets: PluginAssets,
+
 shaders: Shaders,
 handed: Handed,
 

@@ -2,9 +2,9 @@ namespace Wraith;
 
 /// Repeating work made of `Phase`s, like a game's physics.
 ///
-///     [Loop(after: Game)] struct Physics {}
-///     [Phase(Physics)] struct Step {}
-///     [Phase(Physics, after: Step)] struct Settle {}
+///     [Loop(after: Game)] struct Physics;
+///     [Phase(Physics)] struct Step;
+///     [Phase(Physics, after: Step)] struct Settle;
 [On(struct)]
 attribute Loop {
     /// The loop to run right before. Use this or `after`, not both.
@@ -22,6 +22,7 @@ attribute Phase {
 
     /// Only one of the two.
     before: ?name,
+
     after: ?name,
 
     /// Lasts until right before this phase. Otherwise it ends as soon as it starts.
@@ -29,22 +30,22 @@ attribute Phase {
 }
 
 /// The game's frames, around each present.
-[Loop] struct Render {}
+[Loop] struct Render;
 
 /// The UI is drawn into the game's image here. Before it there's only the game's frame.
-[Phase(Render)] struct DrawUi {}
+[Phase(Render)] struct DrawUi;
 
 /// The frame is shown. Right after this, the game hasn't started its next frame yet.
-[Phase(Render, after: DrawUi)] struct Present {}
+[Phase(Render, after: DrawUi)] struct Present;
 
 /// The game's updates.
-[Loop(before: Render)] struct Game {}
+[Loop(before: Render)] struct Game;
 
 /// The game's update. If no plugin provides it, it's everything between two frames. Scene changes are written when it starts.
-[Phase(Game, after: Present, until: DrawUi)] struct Update {}
+[Phase(Game, after: Present, until: DrawUi)] struct Update;
 
 /// Bones are put where they'll be drawn, cloth and the like too.
-[Phase(Game, after: Update)] struct Bones {}
+[Phase(Game, after: Update)] struct Bones;
 
 /// Live scene values are read here, so later phases see this update's.
-[Phase(Game, after: Bones)] struct ReadScene {}
+[Phase(Game, after: Bones)] struct ReadScene;

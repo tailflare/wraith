@@ -358,10 +358,10 @@ pub fn keep(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
         return;
     };
     const place = placeOf(d, a) catch return;
-    const kept = installs.keep(a, io, &c, place, hereOf(a, &c, install, exe) catch return, true) catch return;
-    for (kept.changes) |x| log.info("{s} {s}{s}{s}, for {s}", .{ x.id, x.version orelse "taken out", if (x.was != null) ", was " else "", x.was orelse "", install.id.slice() });
-    for (kept.problems) |p| log.warn("{s}", .{p});
-    if (kept.changes.len > 0) {
+    const outcome = installs.keep(a, io, &c, place, hereOf(a, &c, install, exe) catch return, true) catch return;
+    for (outcome.changes) |x| log.info("{s} {s}{s}{s}, for {s}", .{ x.id, x.version orelse "taken out", if (x.was != null) ", was " else "", x.was orelse "", install.id.slice() });
+    for (outcome.problems) |p| log.warn("{s}", .{p});
+    if (outcome.changes.len > 0) {
         d.reload();
         d.changes.mark(.plugins);
     }

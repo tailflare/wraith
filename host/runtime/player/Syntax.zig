@@ -212,8 +212,8 @@ pub const Text = struct {
     }
 
     pub fn join(t: *const Text, outer: []const u8, name: Ast.Path) error{OutOfMemory}![]const u8 {
-        const own = try std.mem.join(t.a, ".", name);
-        return if (outer.len == 0) own else std.fmt.allocPrint(t.a, "{s}.{s}", .{ outer, own });
+        const joined = try std.mem.join(t.a, ".", name);
+        return if (outer.len == 0) joined else std.fmt.allocPrint(t.a, "{s}.{s}", .{ outer, joined });
     }
 
     fn part(t: *const Text, item: *const Ast.Item, kind: W.SyntaxKind, name: []const u8) error{OutOfMemory}!W.SyntaxPart {

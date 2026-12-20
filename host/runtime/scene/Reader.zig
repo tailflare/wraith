@@ -8,6 +8,7 @@ const Live = @import("Live.zig");
 const list = @import("../collections/list.zig");
 const PluginScene = @import("PluginScene.zig");
 const Scene = @import("Scene.zig");
+const Difference = @import("Difference.zig");
 const Stored = @import("Stored.zig");
 const Things = @import("../Things.zig");
 const W = wraith.Wraith;
@@ -37,11 +38,13 @@ asked: u64 = 0,
 
 /// The entities it's asked about, the slots of live ones, and whether each had a value. Game thread only.
 of: std.ArrayList(W.EntityId) = .empty,
+
 slots: std.ArrayList(u32) = .empty,
 had: std.ArrayList(bool) = .empty,
 
 /// The cached values it read, and what each is held as. Game thread only.
 into: std.array_list.Aligned(u8, .@"16") = .empty,
+
 held: std.ArrayList(Held) = .empty,
 
 /// What one read cached value becomes: as it was, none, or a value to hold, then held.
@@ -53,6 +56,9 @@ pub const How = union(enum) {
 
         /// Null if it can't be set.
         put: ?Things.Callback(Put),
+
+        /// Null puts held edits on by the rules.
+        edit: ?Things.Callback(Edit),
     },
 
     /// The address of the component itself, from its `At`.
@@ -62,6 +68,7 @@ pub const How = union(enum) {
 const Place = struct {
     /// For live values, in a frame.
     slot: u32,
+
     read_only: bool,
 };
 
@@ -105,16 +112,30 @@ const Put = struct {
     }
 };
 
-/// Owns `read` and `put`, which may be null, once made.
-pub fn map(handle: *PluginScene.Handle, read: PluginScene.Read, put: PluginScene.Write) error{ OutOfMemory, Closing, Taken }!Skry.Owned {
+const Edit = struct {
+    function: PluginScene.Edit,
+
+    pub fn call(e: Edit, args: struct { W.EntityId, [*]u8, [*]const u8, [*]const u8 }) void {
+        e.function.table.?.call(e.function.self, args[0], @ptrCast(args[1]), @ptrCast(args[2]), @ptrCast(args[3]));
+    }
+
+    pub fn drop(e: Edit) void {
+        e.function.drop();
+    }
+};
+
+/// Owns `read`, `put` and `edit`, which may be null, once made.
+pub fn map(handle: *PluginScene.Handle, read: PluginScene.Read, put: PluginScene.Write, edit_: PluginScene.Edit) error{ OutOfMemory, Closing, Taken }!Skry.Owned {
     const things = handle.of.things;
     var how: How = .{ .mapped = .{
         .read = .init(things, .{ .function = read }),
         .put = if (put.table != null) .init(things, .{ .function = put }) else null,
+        .edit = if (edit_.table != null) .init(things, .{ .function = edit_ }) else null,
     } };
     return .from(create(handle, how) catch |err| {
         how.mapped.read.forget();
         if (how.mapped.put) |*p| p.forget();
+        if (how.mapped.edit) |*e| e.forget();
         return err;
     });
 }
@@ -143,6 +164,8 @@ fn create(handle: *PluginScene.Handle, how: How) error{ OutOfMemory, Closing, Ta
     try things.add(&x.thing);
     s.readers.appendAssumeCapacity(x);
     handle.mapped = x;
+    if (x.isPlugins()) handle.kind.written_by += 1;
+    s.moved();
     return x;
 }
 
@@ -153,6 +176,15 @@ pub fn writes(x: *const Reader, entity: W.EntityId) bool {
         .there => true,
     };
     return can and !(x.attached.get(entity) orelse return false).read_only;
+}
+
+/// Whether it's a plugin's other than the host's, and writes.
+fn isPlugins(x: *const Reader) bool {
+    const can = switch (x.how) {
+        .mapped => |*m| m.put != null,
+        .there => true,
+    };
+    return can and x.thing.things.id.len > 0;
 }
 
 pub fn isLive(x: *const Reader) bool {
@@ -362,6 +394,22 @@ pub fn write(x: *Reader, entity: W.EntityId, value: dyn.Value, by: rt.Runtime) (
     };
 }
 
+/// `value` moved as far as from `was` to `set`, by its plugin's `edit` or the rules.
+pub fn edit(x: *Reader, a: std.mem.Allocator, entity: W.EntityId, value: dyn.Value, was: dyn.Value, set: dyn.Value) error{OutOfMemory}!dyn.Value {
+    const e = switch (x.how) {
+        .mapped => |*m| if (m.edit) |*e| e else null,
+        .there => null,
+    } orelse return Difference.of(a, value, was, set);
+    const c = &x.handle.component;
+    // Lists are read only
+    if (c.lists.len > 0) return Difference.of(a, value, was, set);
+    const out = try dyn.fill.make(a, c.unit, c.variant, c.type);
+    const n: usize = @intCast(out.size());
+    @memcpy(out.ptr[0..n], value.ptr[0..n]);
+    e.call(.{ entity, out.ptr, was.ptr, set.ptr });
+    return out;
+}
+
 /// Writes only the fields of `to` that differ from `was`, leaving padding alone.
 fn change(was: dyn.Value, to: dyn.Value, at: [*]u8) dyn.Value.Error!void {
     const u = was.unit;
@@ -396,6 +444,8 @@ fn end(t: *Things.Thing) void {
         s.lock.lock();
         defer s.lock.unlock();
         x.handle.mapped = null;
+        if (x.isPlugins()) x.handle.kind.written_by -= 1;
+        s.moved();
         _ = s.readers.orderedRemove(std.mem.findScalar(*Reader, s.readers.items, x).?);
         if (x.isLive()) {
             for (x.attached.keys()) |e| {
@@ -418,6 +468,7 @@ fn end(t: *Things.Thing) void {
         .mapped => |*m| {
             m.read.end();
             if (m.put) |*p| p.end();
+            if (m.edit) |*e| e.end();
         },
         .there => {},
     }

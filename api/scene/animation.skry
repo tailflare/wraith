@@ -1,0 +1,56 @@
+namespace Wraith;
+
+/// One of the game's animations it can play.
+struct AnimationClip {
+    [Hidden] id: PartId,
+    name: string,
+
+    /// In seconds.
+    length: f32,
+
+    loops: bool = false,
+}
+
+[Component(cached), Label("Animations"), Icon("film")]
+struct AnimationClips { clips: []const AnimationClip }
+
+/// What a clip plays into, like a montage slot or a face layer.
+struct AnimationSlot {
+    [Hidden] id: PartId,
+    name: string,
+
+    /// Put on top of what plays under it, in place of replacing it.
+    additive: bool = false,
+}
+
+/// One with none plays on the whole body.
+[Component(cached), Label("Animation slots"), Needs(AnimationClips), Icon("layers")]
+struct AnimationSlots { slots: []const AnimationSlot }
+
+struct AnimationPlay {
+    /// Null for the whole body.
+    [Hidden] slot: ?PartId = null,
+
+    [Hidden] clip: PartId,
+    loops: bool = true,
+
+    /// How much it counts, from 0 to 1, where the game can blend.
+    weight: f32 = 1,
+
+    /// Seconds to blend in over, where the game can.
+    blendIn: f32 = 0,
+
+    /// Seconds into the clip at `since`.
+    at: f32 = 0,
+
+    rate: f32 = 1,
+
+    /// When it was at `at`, by `source`. Null while it's paused.
+    since: ?f64 = null,
+
+    source: TimeSource = simulation,
+}
+
+/// Clips played in place of the game's, layered in order. Posing goes on top.
+[Component(state), Label("Animation override"), Needs(AnimationClips), Icon("film")]
+struct AnimationOverride { plays: []const AnimationPlay }

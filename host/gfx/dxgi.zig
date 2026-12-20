@@ -275,7 +275,7 @@ pub const Path = struct {
     }
 
     fn onCreateSwapChainForHwnd(p: *Path, original: Of(Dxgi.IDXGIFactory2, "CreateSwapChainForHwnd"), factory: *Dxgi.IDXGIFactory2, device: *IUnknown, w: F.HWND, desc: *Dxgi.DXGI_SWAP_CHAIN_DESC1, asked: ?*Dxgi.DXGI_SWAP_CHAIN_FULLSCREEN_DESC, output: ?*Dxgi.IDXGIOutput, out: **Dxgi.IDXGISwapChain1) HRESULT {
-        const ours = probing.get() != 0 or gfx.own_windows.contains(w);
+        const ours = probing.get() != 0 or gfx.our_windows.contains(w);
         const borderless = !ours and asked != null and !sys.ok(asked.?.Windowed) and gfx.fullscreen.get().borderless;
         var windowed: Dxgi.DXGI_SWAP_CHAIN_FULLSCREEN_DESC = if (asked) |a| a.* else .{};
         windowed.Windowed = sys.of(true);

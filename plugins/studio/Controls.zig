@@ -14,6 +14,7 @@ const Row = struct {
 
     /// The keys' settings, by name. None for the mouse's.
     keys: []const []const u8 = &.{},
+
     mouse: enum { none, look, wheel } = .none,
 
     /// What it does while orbiting, if that's different.
@@ -33,7 +34,7 @@ const rows = [_]Row{
     .{ .label = "Orbit", .keys = &.{"orbit"}, .orbiting = "Fly" },
     .{ .label = "Previous view", .keys = &.{"previous"} },
     .{ .label = "Park", .keys = &.{"fly"} },
-    .{ .label = "Give back", .keys = &.{"giveBack"} },
+    .{ .label = "Reset", .keys = &.{"reset"} },
     .{ .label = "Hide controls", .keys = &.{"controls"} },
 };
 

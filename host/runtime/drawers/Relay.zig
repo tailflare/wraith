@@ -163,8 +163,8 @@ fn Held(comptime F: type) type {
                         if (given[0].table == null) return;
                     }
                     c.out.* = c.h.func.invoke(given);
-                    if (R == skry.ConstSlice(Ui.Choice)) c.out.* = c.h.own(c.out.*) catch .empty;
-                    if (R == Ui.LinesPage) c.out.* = c.h.ownPage(c.out.*) catch .{ .lines = .empty, .next = c.args[0] };
+                    if (R == skry.ConstSlice(Ui.Choice)) c.out.* = c.h.copy(c.out.*) catch .empty;
+                    if (R == Ui.LinesPage) c.out.* = c.h.copyPage(c.out.*) catch .{ .lines = .empty, .next = c.args[0] };
                 }
             }.run);
             h.func.leave();
@@ -177,14 +177,14 @@ fn Held(comptime F: type) type {
             return h.gave.?.arena.allocator();
         }
 
-        fn own(h: *Self, given: skry.ConstSlice(Ui.Choice)) error{OutOfMemory}!skry.ConstSlice(Ui.Choice) {
+        fn copy(h: *Self, given: skry.ConstSlice(Ui.Choice)) error{OutOfMemory}!skry.ConstSlice(Ui.Choice) {
             const a = try h.giving();
             const all = try a.dupe(Ui.Choice, given.slice());
             for (all) |*one| one.label = .from(try a.dupe(u8, one.label.slice()));
             return .from(all);
         }
 
-        fn ownPage(h: *Self, given: Ui.LinesPage) error{OutOfMemory}!Ui.LinesPage {
+        fn copyPage(h: *Self, given: Ui.LinesPage) error{OutOfMemory}!Ui.LinesPage {
             if (given.lines.len == 0) return given;
             const a = try h.giving();
             const all = try a.dupe(Ui.Line, given.lines.slice());

@@ -167,8 +167,8 @@ fn readyIn(_: *const Uses, of: ?*ScriptFile) ?*Running {
 /// Whether `r`'s version of `d` is the same as the one in `u`.
 fn isSame(r: *const Running, u: *const Unit, variant: usize, d: *const Unit.Decl) bool {
     const mine = r.checked.unit;
-    const own = r.skry.?.file() orelse return false;
-    if (!std.mem.eql(u8, mine.files[own].source, u.files[d.source.file].source)) return false;
+    const index = r.skry.?.file() orelse return false;
+    if (!std.mem.eql(u8, mine.files[index].source, u.files[d.source.file].source)) return false;
     const x = mine.decl(mine.find(d.name) orelse return false);
     switch (d.kind) {
         .static => |s| return x.kind == .static and isAsBig(mine, r.checked.variant, x.kind.static.type, u, variant, s.type),

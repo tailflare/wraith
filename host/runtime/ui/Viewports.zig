@@ -30,6 +30,7 @@ pub const Owner = struct {
 
     /// Drawing failed, and nothing here uses the device any more.
     failed: *const fn (ctx: *anyopaque) void,
+
     places: ?Places,
 };
 
@@ -61,6 +62,7 @@ pub const Main = struct {
 
     /// Screen pixels per ImGui unit. `one` is for our own windows.
     each: Vec2,
+
     one: f32,
 
     /// There can be others.
@@ -90,6 +92,7 @@ const Data = struct {
 
     /// As last set, or moved by the player.
     shape: W.WindowShape,
+
     screen: ?gpu.d3d11.Screen = null,
 
     /// Shown after its first frame, with `showWindow`'s settings.
@@ -117,6 +120,7 @@ placed: bool = false,
 
 /// Extra windows are supported and can be drawn.
 on: bool = false,
+
 broken: bool = false,
 
 /// Timing for drawing its windows, found as first used.
@@ -341,7 +345,7 @@ fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !void {
     try with.drawer.draw(target, f);
 }
 
-/// Presents its windows on a thread of its own, as a present can wait for the display, and the game's frame mustn't.
+/// Presents its windows on a thread apart, as a present can wait for the display.
 const Presenter = struct {
     thread: ?os.thread.Thread = null,
     go: os.sync.Signal = .{},
@@ -351,6 +355,7 @@ const Presenter = struct {
 
     /// What it presents next. Only changed while it's idle.
     queue: std.ArrayList(*Data) = .empty,
+
     failed: ?anyerror = null,
 
     /// Presents what's queued.

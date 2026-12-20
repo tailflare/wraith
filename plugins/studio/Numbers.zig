@@ -4,6 +4,7 @@ const std = @import("std");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
 const Commands = @import("Commands.zig");
+const Camera = @import("Camera.zig");
 const Details = @import("Details.zig");
 const pose = @import("pose.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -33,6 +34,7 @@ const Thing = struct {
 
     /// Null for all of an entity, which has its `Transform` instead.
     edit: ?W.BoneOverride,
+
     at: W.Transform,
 
     /// What ends at the bone and says where it is.
@@ -69,6 +71,14 @@ pub fn drop(x: *Numbers) void {
     a.destroy(x);
 }
 
+fn pinCameras(x: *Numbers) void {
+    x.of.camera.togglePin(x.tops);
+}
+
+fn resetCameras(x: *Numbers) void {
+    x.of.camera.reset(x.tops);
+}
+
 pub fn build(x: *Numbers, ui: Ui.View) void {
     x.describe(ui) catch |err| std.log.warn("can't show the selection: {t}", .{err});
 }
@@ -93,6 +103,11 @@ fn describe(x: *Numbers, ui: Ui.View) !void {
     const what = ui.with(.{ .key = .from("what"), .size = .small, .tone = if (is_any) .plain else .quiet }).subject(.from(p.what));
     if (!p.is_cameras) what.with(.{ .key = .from("parent"), .enabled = now.above, .icon = .from("corner-left-up"), .tip = .from("Select parent") }).button(.empty, .init(p.commands, Commands.pickParents));
     if (!p.is_cameras) what.with(.{ .key = .from("focus"), .enabled = is_any, .icon = .from("locate"), .tip = .from("Orbit (F)") }).button(.empty, .init(p.commands, Commands.focus));
+    if (p.is_cameras) {
+        const pinned = p.camera.pinnedOf(x.tops);
+        what.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(Camera.pin_tip) }).button(.empty, .init(x, pinCameras));
+        what.with(.{ .key = .from("reset"), .icon = .from("rotate-ccw"), .enabled = p.camera.canReset(x.tops), .tip = .from(Camera.reset_tip) }).button(.empty, .init(x, resetCameras));
+    }
     what.with(.{ .key = .from("clear"), .enabled = is_any, .icon = .from("x"), .tip = .from("Deselect") }).button(.empty, .init(p.commands, Commands.clear));
 
     // They have lines of their own
@@ -136,7 +151,7 @@ fn look(x: *Numbers, scene: W.Scene, v: W.SceneView) !void {
             }
         } else {
             // A camera's is the game's
-            if (scene.components(W.Camera).read(v, held.entity) != null) continue;
+            if (Camera.isCamera(v, held.entity)) continue;
             now.at = (scene.components(W.Transform).read(v, held.entity) orelse continue).*;
         }
         try x.things.append(x.of.a, now);

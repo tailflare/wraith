@@ -29,19 +29,14 @@ struct Skeleton { bones: []const Bone }
 [Component(live), Needs(Skeleton), Icon("accessibility")]
 struct Pose { bones: Collections.List<Math.Mat4> }
 
-enum BoneMode {
-    /// Applied on top of the game's pose, which still moves under it. Scaled, rotated and moved in its own axes.
-    onTop,
-
-    /// Replaces the game's, relative to its parent, or to the world for a root.
-    instead,
-}
-
 /// Null values stay the game's.
 struct BoneOverride {
     /// A bone in its entity's `Skeleton`. Ignored if it no longer exists.
     [Hidden] bone: PartId,
-    mode: BoneMode = onTop,
+
+    /// `onTop` goes on top of the game's. The others replace it, relative to its parent.
+    mode: Held = onTop,
+
     [Length] position: ?Math.Vec3,
     rotation: ?Math.Quat,
     scale: ?Math.Vec3,
@@ -65,6 +60,7 @@ enum IkSolver {
 enum IkSpace {
     /// The root bone of its entity, where it's posed.
     entity,
+
     world,
 }
 
@@ -79,6 +75,7 @@ struct IkChain {
 
     /// How many bones, including the tip. Stops before the root.
     bones: u32 = 3,
+
     space: IkSpace = entity,
     [Length] target: Math.Vec3,
 
@@ -96,6 +93,7 @@ struct IkChain {
 
     /// How often `ccd` and `fabrik` try at most, and how close is close enough.
     iterations: u32 = 16,
+
     [Length] tolerance: f32 = 0.001,
 }
 

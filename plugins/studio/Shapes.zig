@@ -1,4 +1,4 @@
-//! Blend shapes of the selected, by mesh: a slider each, or a box for one that's on or off. Window thread only.
+//! Blend shapes of the selected, by mesh. Window thread only.
 
 const std = @import("std");
 const wraith = @import("wraith");

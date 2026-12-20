@@ -1035,9 +1035,9 @@ pub fn setChoices(t: *Tweaks, id: []const u8, name: []const u8, texts: []const s
     const a = x.arena.allocator();
     x.id = try a.dupe(u8, id);
     x.name = try a.dupe(u8, name);
-    const own = try a.alloc([]const u8, texts.len);
-    for (texts, own) |from, *to| to.* = try a.dupe(u8, from.slice());
-    x.texts = own;
+    const copies = try a.alloc([]const u8, texts.len);
+    for (texts, copies) |from, *to| to.* = try a.dupe(u8, from.slice());
+    x.texts = copies;
     {
         t.lock.lock();
         defer t.lock.unlock();

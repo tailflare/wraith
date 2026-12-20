@@ -17,6 +17,9 @@ scene: *Scene,
 kind: *Scene.Kind,
 by_one: bool,
 
+/// The host's, which any plugin's takes the place of.
+by_host: bool,
+
 /// Null for one that says the game doesn't need it, which only takes the place of those before.
 heard: ?Things.Callback(Heard),
 
@@ -27,6 +30,7 @@ turn: W.Lock = .{},
 
 /// What's applied, or being applied, to each entity. Only changed by `run`.
 known: std.array_hash_map.Auto(W.EntityId, *Stored) = .empty,
+
 telling: bool = false,
 
 /// It's to hear that all of it's gone.
@@ -69,7 +73,7 @@ pub fn create(handle: *const PluginScene.Handle, function: PluginScene.Apply) er
     const h = try s.a.create(Applier);
     errdefer s.a.destroy(h);
     // Its holder's reference, and that of the kind's list
-    h.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = s, .kind = handle.kind, .by_one = handle.component.by_one, .heard = .init(things, .{ .function = function, .handle = handle }) };
+    h.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = s, .kind = handle.kind, .by_one = handle.component.by_one, .by_host = isHost(things), .heard = .init(things, .{ .function = function, .handle = handle }) };
     errdefer h.heard.?.forget();
     try h.join();
     return .from(h);
@@ -80,9 +84,14 @@ pub fn unneeded(handle: *const PluginScene.Handle) error{ OutOfMemory, Closing }
     const s = handle.of.scene;
     const h = try s.a.create(Applier);
     errdefer s.a.destroy(h);
-    h.* = .{ .thing = .{ .things = handle.of.things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = s, .kind = handle.kind, .by_one = handle.component.by_one, .heard = null };
+    h.* = .{ .thing = .{ .things = handle.of.things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = s, .kind = handle.kind, .by_one = handle.component.by_one, .by_host = isHost(handle.of.things), .heard = null };
     try h.join();
     return .from(h);
+}
+
+/// The host's plugin has no id.
+fn isHost(things: *const Things) bool {
+    return things.id.len == 0;
 }
 
 fn join(h: *Applier) error{ OutOfMemory, Closing }!void {

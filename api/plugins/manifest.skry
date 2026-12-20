@@ -27,7 +27,7 @@ struct Plugin {
     /// Plugins that start before it and stop after it.
     depends: []Dependency = {},
 
-    /// Features it gives, by the id of the plugin that declares each and its own, like `wraith.studio.posing`. One gives its sub-features too.
+    /// Features it gives, by id, like `wraith.posing`. One gives its sub-features too.
     features: []string = {},
 
     /// Features its games don't have, even if a plugin for the engine says so.
@@ -87,6 +87,7 @@ attribute Without { features: []string }
 struct Feature {
     /// Like `posing`, or `posing.ik` for one of its sub-features.
     id: string,
+
     title: string,
     summary: string,
 
@@ -105,6 +106,7 @@ struct Dependency {
 struct NativeCode {
     /// Its library for each architecture, relative to its folder.
     x64: ?string,
+
     x86: ?string,
 
     /// Whether its library can unload. NativeAOT ones can't.
@@ -118,6 +120,7 @@ struct NativeCode {
 struct DotnetCode {
     /// Its assembly for each architecture, relative to its folder, with its dependencies next to it.
     x64: ?string,
+
     x86: ?string,
 
     /// What to do if the game has none.

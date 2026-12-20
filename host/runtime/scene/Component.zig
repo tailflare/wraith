@@ -34,12 +34,14 @@ names_entities: bool,
 
 /// In full, like `Wraith.HideHud`.
 name: []const u8,
+
 label: []const u8,
 help: []const u8,
 kind: W.ComponentKind,
 
 /// From its `Shown`.
 icon: []const u8,
+
 filters: bool,
 hidden: bool,
 
@@ -51,6 +53,7 @@ has: []const []const u8,
 
 /// The name and location of the game's value, if it has one.
 at: ?struct { name: []const u8, text: []const u8 },
+
 fields: []const Part,
 
 /// Every field, including ones in nested structs, like `position.x`.
@@ -59,12 +62,14 @@ leaves: []const Leaf,
 pub const Part = struct {
     /// In its struct's fields.
     index: u32,
+
     as: Field,
 };
 
 pub const Leaf = struct {
     /// Each field's index, from its own.
     path: []const u32,
+
     as: Field,
 
     fn in(l: *const Leaf, x: dyn.Value) ?dyn.Value {

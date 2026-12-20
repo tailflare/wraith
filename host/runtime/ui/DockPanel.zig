@@ -23,6 +23,7 @@ a: std.mem.Allocator,
 
 /// Has a reference to it.
 of: *Docked,
+
 build: Things.Callback(Build),
 key: []const u8,
 scope: W.Scope,
@@ -35,6 +36,7 @@ used: os.atomic.Value(bool) = .init(false),
 
 /// Under its tool's lock, for its page.
 count: ?u64 = null,
+
 unsaved: bool = false,
 
 /// Null once it's released, which happens under its tool's lock.
@@ -49,6 +51,7 @@ seeing: bool = false,
 
 /// Its tool has placed it.
 placed: bool = false,
+
 next: ?*DockPanel = null,
 
 /// Null with `build` dropped if it can't be.

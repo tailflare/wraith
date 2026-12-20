@@ -16,6 +16,7 @@ display: *Display,
 
 /// Its plugin, by its id.
 id: []const u8,
+
 tasks: *Tasks,
 
 /// Its API, for things we make with it.
@@ -29,10 +30,12 @@ phases: PluginPhases.State = .{},
 
 /// For the lists and `closing`.
 lock: os.sync.Mutex = .{},
+
 all: std.DoublyLinkedList = .{},
 
 /// Ended ones, kept until none of the plugin's code runs, as it can still drop them.
 ended: std.DoublyLinkedList = .{},
+
 closing: bool = false,
 
 /// Callbacks not finished with, and drops under way. A futex for `close`.
@@ -44,10 +47,12 @@ pub const Thing = struct {
 
     /// Called once, with no lock held.
     end: *const fn (t: *Thing) void,
+
     destroy: *const fn (t: *Thing) void,
 
     /// Its holder's, and whatever lists it.
     refs: os.atomic.Value(u32) = .init(1),
+
     node: std.DoublyLinkedList.Node = .{},
     over: bool = false,
 
@@ -172,7 +177,7 @@ pub fn say(s: *const Things, comptime fmt: []const u8, args: anytype) void {
     s.settings.say(fmt, args);
 }
 
-/// A plugin's function or object we call. Ending it waits out running calls, so what they use can be freed after.
+/// A plugin's function or object we call. Ending it waits out running calls.
 pub fn Callback(comptime F: type) type {
     return struct {
         const Self = @This();

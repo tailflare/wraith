@@ -31,6 +31,7 @@ lock: os.sync.Mutex = .{},
 
 /// By origin, then as they came.
 sources: std.ArrayList(*Source) = .empty,
+
 changes: atomic.Value(u32) = .init(1),
 
 /// Wraith's own.

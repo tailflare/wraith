@@ -356,10 +356,10 @@ test "what the game and Wraith do with files is recorded, each as whose it was, 
     try testing.expectEqual([3]u32{ 0, 1, 1 }, [3]u32{ gone.opens, gone.fails, gone.checks });
     try testing.expect(gone.isMissing and !saved.isMissing);
     try testing.expect(saved.byGame and saved.byPlugins.len == 0);
-    const own = Test.find(all, "\\ours.dat").?;
-    try testing.expectEqual(1, own.byPlugins.len);
-    try testing.expectEqualStrings("", own.byPlugins.slice()[0].slice());
-    try testing.expect(!own.byGame and own.opens == 1 and own.handles == 0);
+    const opened = Test.find(all, "\\ours.dat").?;
+    try testing.expectEqual(1, opened.byPlugins.len);
+    try testing.expectEqualStrings("", opened.byPlugins.slice()[0].slice());
+    try testing.expect(!opened.byGame and opened.opens == 1 and opened.handles == 0);
 
     var written: ?W.FileActivity = null;
     var failed: ?W.FileActivity = null;

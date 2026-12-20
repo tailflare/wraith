@@ -42,6 +42,7 @@ lock: std.Io.Mutex = .init,
 
 /// Everything below exists, from the first frame.
 made: bool = false,
+
 cast: Cast = undefined,
 picture: Picture = undefined,
 notices: Notices = undefined,

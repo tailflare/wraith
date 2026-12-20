@@ -41,8 +41,8 @@ pub fn main(init: std.process.Init) !u8 {
 
 /// Writes each built-in's `plugin.json` into its folder in `framework/bin/plugins`, and a copy to `docs/plugins/<id>.json`, with Wraith's as `wraith.json`.
 fn describe(a: std.mem.Allocator, io: std.Io, dist: []const u8) !void {
-    const own = try plugins.Manifest.write(a, &plugins.wraith(build_info.version), &.{});
-    try lib_files.writeOne(a, io, try std.fs.path.join(a, &.{ dist, "docs", "plugins", "wraith.json" }), own);
+    const manifest = try plugins.Manifest.write(a, &plugins.wraith(build_info.version), &.{});
+    try lib_files.writeOne(a, io, try std.fs.path.join(a, &.{ dist, "docs", "plugins", "wraith.json" }), manifest);
 
     const from = try std.fs.path.join(a, &.{ dist, "framework", "bin", "plugins" });
     var dir = try std.Io.Dir.cwd().openDir(io, from, .{ .iterate = true });

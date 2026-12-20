@@ -17,6 +17,7 @@ const skry = wraith.skry;
 pub const State = struct {
     /// Its declarations, until it's freed.
     seen: ?Checked.Seen = null,
+
     named: ByType.ByType(Things, Named) = .{},
 
     /// Has what its Skry, `checked`, declares there for everyone.
@@ -59,6 +60,7 @@ const Posts = struct {
 
     /// Each with a reference, till it's run or ended.
     pending: std.ArrayList(*Phases.Call) = .empty,
+
     over: bool = false,
 
     fn create(things: *Things, phase: *Phases.Phase, when: W.When) error{ OutOfMemory, Closing }!*Posts {

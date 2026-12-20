@@ -31,6 +31,7 @@ const Display = @import("Display.zig");
 const Originals = @import("game/Originals.zig");
 const SigCache = @import("game/SigCache.zig");
 const Plugins = @import("Plugins.zig");
+const HostPlugin = @import("HostPlugin.zig");
 const History = @import("history/History.zig");
 const Scene = @import("scene/Scene.zig");
 const Store = @import("settings/Store.zig");
@@ -46,10 +47,12 @@ fibers: Fibers,
 
 /// Makes its promises. Its plugins' have their own.
 runtime: rt.Runtime,
+
 api: Api,
 log: Log,
 console: ?*LogConsole = null,
 plugins: Plugins = undefined,
+host_plugin: HostPlugin = .{},
 
 /// Saved results of joining.
 found: std.heap.ArenaAllocator,
@@ -59,6 +62,7 @@ names: Game.Names = undefined,
 
 /// Their project and address list.
 player: Game.Player = undefined,
+
 types: Types = undefined,
 
 display: Display = undefined,
@@ -76,17 +80,20 @@ sigs: ?SigCache = null,
 
 /// Runs its plugins' detours.
 runner: hook.Runner = undefined,
+
 figures: Usage,
 about: About,
 
 /// The daemon's pipe, from `Init`. Empty for this user's own.
 pipe: []const u8,
+
 unit: core.Unit,
 line: ?*core.Line = null,
 daemon: L.Daemon = .none,
 
 /// `run`, its own task.
 main: Fibers.Group = .{},
+
 stopping: os.atomic.Value(bool) = .init(false),
 
 const scope = "wraith.runtime";
@@ -133,7 +140,7 @@ pub fn start(init: *const L.Init) !*Runtime {
     errdefer r.history.deinit();
     try r.scene.init(usage.heap.named("scene"), &r.log, &r.api.unit, r.api.variant);
     errdefer r.scene.deinit();
-    try r.plugins.init(runtime, .{ .a = usage.heap.named("plugins"), .fibers = &r.fibers, .api = &r.api, .log = &r.log, .names = &r.names, .player = &r.player, .types = &r.types, .display = &r.display, .settings = &r.settings, .scene = &r.scene, .history = &r.history, .usage = .from(&r.figures), .about = &r.about, .game_files = &r.game_files, .assets = &r.assets, .daemon = &r.daemon });
+    try r.plugins.init(runtime, .{ .a = usage.heap.named("plugins"), .fibers = &r.fibers, .api = &r.api, .log = &r.log, .names = &r.names, .player = &r.player, .types = &r.types, .display = &r.display, .settings = &r.settings, .scene = &r.scene, .history = &r.history, .usage = .from(&r.figures), .about = &r.about, .game_files = &r.game_files, .assets = &r.assets, .daemon = &r.daemon, .host_plugin = &r.host_plugin });
     errdefer r.plugins.deinit();
     try mem.probe.init();
     errdefer mem.probe.deinit();
@@ -223,7 +230,8 @@ fn run(r: *Runtime) void {
     r.join() catch |err| r.print(.err, "can't reach the daemon: {t}", .{err});
     // What joining told it is done with
     Tasks.letGo();
-    r.display.overlay.start(r.plugins.host) catch |err| r.print(.err, "can't draw over the game: {t}", .{err});
+    r.host_plugin.start(r.plugins.host) catch |err| r.print(.err, "can't load Wraith's plugin: {t}", .{err});
+    if (r.host_plugin.plugin) |p| r.display.overlay.start(p) catch |err| r.print(.err, "can't draw over the game: {t}", .{err});
     r.plugins.start() catch {};
     while (!r.stopping.load(.acquire)) {
         r.plugins.wake.wait();
@@ -232,6 +240,7 @@ fn run(r: *Runtime) void {
     r.plugins.stop();
     r.plugins.idle();
     r.display.overlay.stop();
+    r.host_plugin.stop();
     r.player.chosen.flush();
 }
 
@@ -421,6 +430,7 @@ var current: ?*Runtime = null;
 
 /// Stopped with a call still running, so it can't unload or start again.
 var stuck = false;
+
 var current_lock: os.sync.Mutex = .{};
 
 /// Named for the game, so another copy of the runtime loaded from elsewhere, whose globals are its own, sees it's in.

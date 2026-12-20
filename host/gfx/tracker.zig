@@ -101,7 +101,7 @@ pub fn Tracker(comptime Source: type) type {
         fn track(t: *Self, key: Key) ?*gfx.Frame {
             if (t.current(key)) |f| return f;
             const w = t.source.windowOf(key);
-            if (w) |x| if (gfx.own_windows.contains(x)) return null;
+            if (w) |x| if (gfx.our_windows.contains(x)) return null;
             if (t.frame) |*f| {
                 // Only followed if it took over from ours on the same window
                 if (w != gfx.windowOf(f)) return null;

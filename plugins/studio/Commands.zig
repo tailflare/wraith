@@ -50,7 +50,6 @@ pub const Now = struct {
 
     /// Cameras can be added, and the one picked copied.
     can_add: bool = false,
-    can_copy: bool = false,
 
     /// Just a camera that was added.
     added: bool = false,
@@ -66,6 +65,7 @@ pub const Now = struct {
 
     /// Any of it is on something else.
     above: bool = false,
+
     can_fly: bool = false,
     doing: Freecam.Doing = .off,
     orbits: bool = false,
@@ -93,16 +93,15 @@ fn read(x: *Commands) !Now {
     const active = c.activeCamera();
     var now: Now = .{ .any = picks.len > 0, .can_fly = active != null and c.isPossible(), .doing = c.doing.load(.acquire), .orbits = c.orbits.load(.acquire) };
     for (picks) |pick| {
-        if (scene.components(W.Camera).read(v, pick.entity) == null) now.things = true;
+        if (!Camera.isCamera(v, pick.entity)) now.things = true;
         if (above(scene, v, pick) != null) now.above = true;
     }
     now.active = picks.len == 1 and active == picks[0].entity;
     const shows = scene.components(W.ActiveCameraOverride);
     now.instead = shows.read(v, W.game_entity) != null;
-    const one_camera = picks.len == 1 and scene.components(W.Camera).read(v, picks[0].entity) != null;
+    const one_camera = picks.len == 1 and Camera.isCamera(v, picks[0].entity);
     now.can_show = one_camera and !now.active and shows.applied() == .yes;
     now.can_add = scene.components(W.AddedCameras).applied() == .yes;
-    now.can_copy = now.can_add and one_camera;
     now.added = picks.len == 1 and scene.components(W.AddedCamera).read(v, picks[0].entity) != null;
     if (x.waiting) |key| x.pickAdded(scene, v, key);
     const tops = try x.topsOf(scene, v, picks);
@@ -138,7 +137,6 @@ pub fn put(x: *Commands, ui: Ui.View) void {
     if (now.instead) ui.with(.{ .key = .from("unshow") }).command(.from("Show the game's camera"), .empty, .init(x, showGames));
     ui.line();
     ui.with(.{ .key = .from("add"), .enabled = now.can_add }).command(.from("Add camera"), .empty, .init(x, addCamera));
-    ui.with(.{ .key = .from("copy"), .enabled = now.can_copy }).command(.from("Add a copy of this camera"), .empty, .init(x, addCopy));
     if (now.added) ui.with(.{ .key = .from("unadd") }).command(.from("Remove camera"), .empty, .init(x, removeCamera));
     ui.line();
     ui.with(.{ .key = .from("clear"), .enabled = now.any }).command(.from("Deselect"), .empty, .init(x, clear));
@@ -153,7 +151,7 @@ pub fn flying(x: *Commands, ui: Ui.View) void {
     const now = x.now;
     const flies = ui.with(.{ .key = .from("fly"), .enabled = now.can_fly });
     if (now.doing == .flying) flies.command(.from("Park"), .empty, .init(c, Freecam.park)) else flies.command(.from("Fly"), .empty, .init(c, Freecam.fly));
-    ui.with(.{ .key = .from("give"), .enabled = now.doing != .off }).command(.from("Give back"), .empty, .init(c, Freecam.giveBack));
+    ui.with(.{ .key = .from("reset"), .enabled = x.camera.canReset(&.{c.activeCamera() orelse W.game_entity}) }).command(.from("Reset"), .empty, .init(x.camera, Camera.resetActive));
     ui.line();
     ui.with(.{ .key = .from("free"), .enabled = now.can_fly, .on = !now.orbits }).command(.from("Free"), .empty, .init(c, Freecam.goFree));
     ui.with(.{ .key = .from("orbit"), .enabled = now.can_fly and (now.orbits or now.things), .on = now.orbits }).command(.from("Orbit"), .empty, .init(c, Freecam.goAround));
@@ -204,7 +202,7 @@ pub fn restPose(x: *Commands) void {
         for (pose.bonesOf(scene, v, one)) |b| {
             if (b.parent.get() == null) continue;
             const t = pose.transformOf(b.rest.get() orelse continue);
-            edits.append(x.a, .{ .bone = b.id, .mode = .instead, .position = .from(t.position), .rotation = .from(t.rotation), .scale = .from(t.scale) }) catch return;
+            edits.append(x.a, .{ .bone = b.id, .mode = .pinned, .position = .from(t.position), .rotation = .from(t.rotation), .scale = .from(t.scale) }) catch return;
         }
         if (edits.items.len == 0) continue;
         pose.set(scene, one, edits.items, pose.chainsOf(scene, v, one)) catch |err| std.log.warn("can't pose it: {t}", .{err});
@@ -233,14 +231,18 @@ pub fn showGames(x: *Commands) void {
     x.api.scene().components(W.ActiveCameraOverride).remove(W.game_entity).check() catch {};
 }
 
-/// Where the active camera is.
+/// A copy of the picked camera, or of the active one.
 pub fn addCamera(x: *Commands) void {
-    x.add(null);
+    const picks = x.picker.all().slice();
+    x.add(if (picks.len == 1 and x.isCamera(picks[0].entity)) picks[0].entity else null);
 }
 
-pub fn addCopy(x: *Commands) void {
-    const picks = x.picker.all().slice();
-    if (picks.len == 1) x.add(picks[0].entity);
+fn isCamera(x: *Commands, entity: W.EntityId) bool {
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return false;
+    defer v.drop();
+    return Camera.isCamera(v, entity);
 }
 
 fn add(x: *Commands, like: ?W.EntityId) void {

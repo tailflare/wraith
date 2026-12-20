@@ -40,6 +40,7 @@ list: std.ArrayList(*Entry) = .empty,
 
 /// What runs the project's files and plugins' scripts.
 files: ScriptFiles = undefined,
+
 consoles: Consoles = undefined,
 
 /// The loaded code of plugins and files, under the lock.
@@ -103,6 +104,7 @@ pub const Entry = struct {
 
     /// Where it's read from, a copy if it has code, and where it's installed or built.
     folder: []const u8,
+
     from: []const u8,
     definition: folders.Definition,
 
@@ -129,10 +131,12 @@ pub const Entry = struct {
 
     /// The index in `list` of what runs its .NET code. One of `needs`.
     runner: ?u32 = null,
+
     state: State = .found,
 
     /// Why it isn't running, if it should be.
     problem: ?[]const u8 = null,
+
     plugin: ?*Plugin = null,
 
     /// Its start or stop.
@@ -412,8 +416,8 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
 pub fn start(p: *Plugins) std.mem.Allocator.Error!void {
     try p.order();
     // Its files can run before its turn to start
-    const own = p.project;
-    own.plugin = Plugin.load(p.host, .{ .id = own.id(), .title = project_title, .code = .none }) catch return error.OutOfMemory;
+    const project = p.project;
+    project.plugin = Plugin.load(p.host, .{ .id = project.id(), .title = project_title, .code = .none }) catch return error.OutOfMemory;
     p.checks.ask();
     p.host.player.tweaks.begin(.{ .ctx = p, .wake = wakeFile });
     p.step();
@@ -859,6 +863,7 @@ pub const SeenBy = struct {
 
     /// Its own folder, with an empty id, then its dependencies'.
     folders: []const PluginSkry.Folder,
+
     settings: []const *const PluginSettings,
 };
 

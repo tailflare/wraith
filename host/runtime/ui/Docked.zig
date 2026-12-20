@@ -35,6 +35,7 @@ const corner = 36;
 
 /// Before its title bar's first thing.
 const logo_w = 39;
+
 const name_gap = 10;
 const bar_buttons = [_]frame.Button{ .maximize, .close };
 
@@ -57,6 +58,7 @@ ready: bool = false,
 
 /// It's to have nothing more.
 over: bool = false,
+
 asks: std.ArrayList(Ask) = .empty,
 
 /// Panels, each held until the tool's thread releases it.
@@ -64,6 +66,7 @@ holds: std.ArrayList(*DockPanel) = .empty,
 
 /// `at`, for any thread.
 mode_at: os.atomic.Value(u32) = .init(0),
+
 theme: ?W.Theme = null,
 opacity: f32 = 1,
 
@@ -79,15 +82,18 @@ doing: std.ArrayList(Ask) = .empty,
 
 /// The panels that aren't documents.
 pages: std.ArrayList(*Dock.Page) = .empty,
+
 modes: std.ArrayList(*Mode) = .empty,
 
 /// The layout used if the plugin gives none.
 plain: Mode,
+
 at: usize = 0,
 strips: std.EnumArray(Part, ?*Strip) = .initFill(null),
 
 /// Held while it's drawn.
 on: *Tool = undefined,
+
 maximized: bool = false,
 
 /// How lit its title bar is, from 0 to 1. Lit while focused.
@@ -98,6 +104,7 @@ closing: c.ImGuiID = 0,
 
 /// The areas that move the window, and the ones last sent to it.
 grips: std.ArrayList(math.Rect) = .empty,
+
 gripped: std.ArrayList(math.Rect) = .empty,
 
 const Part = enum { bar, status, banner };
@@ -129,6 +136,7 @@ const Ask = union(enum) {
 
     /// What its x does, likewise.
     closing: struct { panel: *DockPanel, run: *DockPanel.Closing },
+
     add_mode: *Mode,
     mode: usize,
     put_back,

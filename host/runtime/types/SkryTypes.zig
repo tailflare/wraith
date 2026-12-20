@@ -28,6 +28,7 @@ owner: *const Names.Owner,
 
 /// Its unit, unless it's Wraith's own.
 checked: ?*Checked = null,
+
 whole: Whole,
 
 const Whole = struct {
@@ -321,7 +322,7 @@ pub fn ofPlugin(a: Allocator, fibers: *Fibers, names: *Names, owner: *const Name
     const unit = &checked.unit.?;
     const variant = checked.variant.?;
     const file = if (private) checked.file() else null;
-    const all = try listOf(arena.allocator(), unit, variant, if (file) |f| .{ .private = f } else .own);
+    const all = try listOf(arena.allocator(), unit, variant, if (file) |f| .{ .private = f } else .local);
     checked.ref();
     return .{ .arena = arena, .fibers = fibers, .names = names, .owner = owner, .checked = checked, .whole = .{ .unit = unit, .variant = variant, .list = all, .file = file } };
 }
@@ -345,7 +346,7 @@ pub fn deinit(v: *SkryTypes) void {
 
 const Which = union(enum) {
     /// Of no library.
-    own,
+    local,
 
     /// Every library's but Skry's.
     libraries,
@@ -355,7 +356,7 @@ const Which = union(enum) {
 
     fn has(w: Which, u: *const Unit, id: Unit.DeclId) bool {
         return switch (w) {
-            .own => u.libraryOf(id) == null,
+            .local => u.libraryOf(id) == null,
             .libraries => !u.isSkry(id),
             .private => |file| u.decl(id).visibility == .private and u.decl(id).source.file == file,
         };
@@ -548,7 +549,7 @@ test "fields, members and functions say where they are and how they're read" {
         \\[Export("game.dll")] fn spawn(health: i32, side: Side) ?*Player;
     }}, .{}, &diagnostics);
     var w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
-    w.list = try listOf(a, &unit, w.variant, .own);
+    w.list = try listOf(a, &unit, w.variant, .local);
     try testing.expectEqual(8, w.list.len);
     for (w.list) |x| try testing.expectEqualStrings("some/game.skry", x.file.slice());
 

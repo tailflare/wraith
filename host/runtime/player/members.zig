@@ -62,7 +62,7 @@ fn invalid(t: *Text) error{InvalidValue} {
 fn find(t: *const Text, items: []const Ast.Item, outer: []const u8, name: []const u8) error{OutOfMemory}!?struct { *const Ast.Item, usize } {
     var in = outer;
     for (items) |*item| {
-        const own: Ast.Path = switch (item.kind) {
+        const full: Ast.Path = switch (item.kind) {
             .namespace => |n| {
                 const inner = try t.join(in, n.name);
                 if (n.items) |inside| {
@@ -74,7 +74,7 @@ fn find(t: *const Text, items: []const Ast.Item, outer: []const u8, name: []cons
             .enumeration => |x| x.name,
             else => continue,
         };
-        if (std.mem.eql(u8, try t.join(in, own), name)) return .{ item, items.len };
+        if (std.mem.eql(u8, try t.join(in, full), name)) return .{ item, items.len };
     }
     return null;
 }
@@ -97,7 +97,7 @@ fn enumeration(t: *Text, item: *const Ast.Item) Error!*const Ast.Enumeration {
 
 fn fieldOf(t: *Text, x: *const Ast.Container, name: []const u8) Error!usize {
     for (x.members, 0..) |m, i| if (m.kind == .field and std.mem.eql(u8, m.kind.field.name, name)) return i;
-    return missing(t, "no field {s} of its own", .{name});
+    return missing(t, "no field {s} of its full", .{name});
 }
 
 fn memberOf(t: *Text, x: *const Ast.Enumeration, name: []const u8) Error!*const Ast.Enumeration.Member {

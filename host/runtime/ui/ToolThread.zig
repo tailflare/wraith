@@ -44,6 +44,7 @@ pub const Content = struct {
 
         /// Once, if `attach` was called.
         detach: *const fn (ctx: *anyopaque) void,
+
         drop: *const fn (ctx: *anyopaque) void,
     };
 
@@ -90,6 +91,7 @@ content: Content,
 
 /// Its frames, and in them drawing each and showing it.
 frames: *ToolLoops.One,
+
 time: *usage.timing.Record,
 showing_time: *usage.timing.Record,
 thread: *native.Thread,
@@ -104,6 +106,7 @@ ready: os.atomic.Value(bool) = .init(false),
 
 /// What any thread asks of it.
 lock: os.sync.Mutex = .{},
+
 open: bool,
 focusing: bool = false,
 

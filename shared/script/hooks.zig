@@ -50,7 +50,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             original: usize = 0,
 
             /// It's a function of a `.wrs`'s own, which its next start has again.
-            is_own: bool = false,
+            in_script: bool = false,
             enabled: atomic.Value(bool) = .init(false),
             removed: bool = false,
             answers: serving.Answers,
@@ -147,7 +147,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
                 hk.life = cx.life;
                 break :blk hk;
             } else try create(cx, f, handler, &.{});
-            hk.is_own = true;
+            hk.in_script = true;
             hk.enabled.store(true, .release);
             core.made_lock.lock();
             defer core.made_lock.unlock();
@@ -185,7 +185,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             var at = core.hooked;
             while (at) |hk| {
                 at = hk.next;
-                if (hk.life != life or hk.is_own) continue;
+                if (hk.life != life or hk.in_script) continue;
                 hk.removed = true;
                 if (hk.prev) |p| p.next = hk.next else core.hooked = hk.next;
                 if (hk.next) |n| n.prev = hk.prev;

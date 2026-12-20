@@ -101,7 +101,7 @@ fn axes(p: *Picture, ui: Ui.View) void {
     const joined = ui.with(.{ .key = .from("align"), .spacing = 0 }).row();
     inline for (.{
         .{ Handles.Align.world, "World", "Align the gizmo to the world" },
-        .{ Handles.Align.own, "Local", "Align the gizmo to the selection" },
+        .{ Handles.Align.local, "Local", "Align the gizmo to the selection" },
         .{ Handles.Align.parent, "Parent", "Align the gizmo to the parent" },
     }) |one| joined.with(.{ .key = .from(one[1]), .size = .small, .on = now == one[0], .tip = .from(one[2]) }).button(.from(one[1]), .init(p, aligns(one[0])));
     ui.with(.{ .key = .from("around"), .size = .small, .icon = .from("circle-dot"), .on = p.handles.around.load(.acquire), .tip = .from("Rotate and scale everything around its shared center") }).button(.empty, .init(p, toggleAround));
@@ -136,8 +136,8 @@ fn keys(p: *Picture, d: Ui.Draw) void {
     if (p.held.table != null or !p.handles.up.load(.acquire)) return;
     inline for (modes) |m| if (d.pressed(@field(p.commands.keys.now, m.key))) p.handles.mode.store(m.mode, .release);
     if (d.pressed(p.commands.keys.now.@"align")) p.handles.alignment.store(switch (p.handles.alignment.load(.acquire)) {
-        .world => .own,
-        .own => .parent,
+        .world => .local,
+        .local => .parent,
         .parent => .world,
     }, .release);
 }

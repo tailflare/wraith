@@ -1,4 +1,4 @@
-//! A plugin's temporary override of an entity's state, until dropped. Guarded by the scene's lock.
+//! A plugin's temporary override of an entity's value, until dropped. Guarded by the scene's lock.
 
 const std = @import("std");
 const PluginScene = @import("PluginScene.zig");

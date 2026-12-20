@@ -24,8 +24,8 @@ const Graphics = @This();
 const log = std.log.scoped(.graphics);
 
 /// How long unloading waits for a frame to detach renderers on the render thread.
-
 a: std.mem.Allocator,
+
 fibers: *Fibers,
 phases: Phases,
 
@@ -34,6 +34,7 @@ loop: Loop,
 
 /// When the last frame was passed on, and stats since then. Render thread only.
 presented: u64 = 0,
+
 showing: ?*usage.timing.Record,
 
 /// The game's input, which its frames deliver. Null when nothing's to, as in some tests.
@@ -53,6 +54,7 @@ render_holder: os.atomic.Value(u32) = .init(0),
 
 /// For what follows.
 lock: os.sync.Mutex = .{},
+
 drawers: std.ArrayList(*Drawer) = .empty,
 frame: ?W.Frame = null,
 api: ?W.GraphicsApi = null,

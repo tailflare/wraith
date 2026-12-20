@@ -387,17 +387,17 @@ pub const Running = struct {
             return null;
         };
         defer sources.unref();
-        const own = if (f.isPlain()) null else sources.named(f.place.path) orelse {
+        const named = if (f.isPlain()) null else sources.named(f.place.path) orelse {
             try problems.append(a, .{ .message = if (f.place.isProject()) "it isn't in the project" else "it isn't in its plugin's folder" });
             return null;
         };
-        const c = try sources.check(own);
+        const c = try sources.check(named);
         var taken = false;
         defer if (!taken) c.unref();
         if (c.unit) |*u| f.files.setFamily(f, u.targets.len > 0);
         for (c.problems) |p| {
             // Other project files report their own problems
-            if (c.unit != null and !c.isAbout(p) and (own != null or f.place.isProject())) continue;
+            if (c.unit != null and !c.isAbout(p) and (named != null or f.place.isProject())) continue;
             try problems.append(a, .{ .file = try a.dupe(u8, p.file), .line = p.line, .column = p.column, .message = try a.dupe(u8, p.message) });
         }
         if (problems.items.len == 0 and c.seen() == null) try problems.append(a, .{ .message = try c.why(a) });

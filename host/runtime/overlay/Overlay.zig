@@ -1,9 +1,8 @@
-//! Everything over the game: the bar, panels, toasts and drawings. Uses the plugin API with an empty id.
+//! Everything over the game: the bar, panels, toasts and drawings. Uses the plugin API as the host's plugin.
 
 const std = @import("std");
 const wraith = @import("wraith");
 const Plugin = @import("../Plugin.zig");
-const PluginSkry = @import("../PluginSkry.zig");
 const Tasks = @import("../Tasks.zig");
 const Things = @import("../Things.zig");
 const Bar = @import("Bar.zig");
@@ -25,8 +24,9 @@ layers: Layers,
 pictures: PictureDrawings,
 hides: Hides,
 
-/// Its entry among the plugins, from `start`. Every plugin can see its settings.
+/// The host's plugin, from `start`.
 place: ?*Plugin = null,
+
 screen: ?*Screen = null,
 
 pub fn init(a: std.mem.Allocator) Overlay {
@@ -43,10 +43,8 @@ pub fn deinit(o: *Overlay) void {
     o.hides.deinit();
 }
 
-/// Shows it, before any plugin's loaded. Should it fail, nothing's over the game.
-pub fn start(o: *Overlay, host: Plugin.Host) !void {
-    const p = try load(host);
-    errdefer p.unload();
+/// Shows it as `p`, the host's plugin, before any other's loaded. Should it fail, nothing's over the game.
+pub fn start(o: *Overlay, p: *Plugin) !void {
     o.place = p;
     errdefer o.place = null;
     o.pictures.start(p.lifetime.things.api);
@@ -55,22 +53,6 @@ pub fn start(o: *Overlay, host: Plugin.Host) !void {
     p.lifetime.tasks.runHere(&opening, Opening.run);
     o.screen = try opening.result;
 }
-
-fn load(host: Plugin.Host) !*Plugin {
-    const a = host.a;
-    var why: []const u8 = "";
-    defer a.free(why);
-    errdefer if (why.len > 0) host.log.write(.err, scope, why);
-    var skry: PluginSkry = .{ .id = "", .targets = null };
-    defer skry.deinit();
-    const sources = try skry.read(host.fibers.io(), &.{}, null, a, &why);
-    defer sources.unref();
-    const checked = try sources.check(null);
-    defer checked.unref();
-    return Plugin.load(host, .{ .id = "", .title = "Wraith", .code = .none, .checked = checked, .problem = .{ a, &why } });
-}
-
-const scope = "wraith.overlay";
 
 const Opening = struct {
     of: *Overlay,
@@ -82,7 +64,7 @@ const Opening = struct {
     }
 };
 
-/// Once every plugin's unloaded. In a task, or on a thread that may block.
+/// Once every other plugin's unloaded, before the host's is. In a task, or on a thread that may block.
 pub fn stop(o: *Overlay) void {
     const p = o.place orelse return;
     if (o.screen) |s| p.lifetime.tasks.runHere(s, struct {
@@ -93,7 +75,6 @@ pub fn stop(o: *Overlay) void {
     }.run);
     o.screen = null;
     o.pictures.stop();
-    p.unload();
     o.place = null;
     o.panels.forget();
 }

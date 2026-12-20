@@ -33,6 +33,7 @@ drag: ?Drag = null,
 
 /// Where each thing was last placed, not where the drag started, and where it was dragged to.
 starts: std.ArrayList(W.Transform) = .empty,
+
 ends: std.ArrayList(W.Transform) = .empty,
 
 const Said = struct {
@@ -44,6 +45,7 @@ const Said = struct {
 
 /// In pixels: an axis, a ring, the ring around the view, and how near the mouse has to be.
 const length = 110;
+
 const ring = 92;
 const view_ring = 108;
 const reach = 8;
@@ -54,6 +56,7 @@ const names = [3][]const u8{ "X", "Y", "Z" };
 
 /// 0 to 2 are the axes, 3 to 5 the planes across them, and 6 the middle or the view ring.
 const middle = 6;
+
 const handles = 7;
 
 /// How long a gizmo stays when its place isn't being drawn, in nanoseconds.
@@ -64,20 +67,24 @@ const Drag = struct {
 
     /// Its `Layers.Place`, and when that was last drawn.
     place: usize = 0,
+
     drawn: u64 = 0,
     mode: W.GizmoMode,
     pivot: W.GizmoPivot,
 
     /// The gizmo's own, as if it were on one thing.
     start: W.Transform,
+
     now: W.Transform,
 
     /// Where the mouse was pressed, and last was.
     from: Vec2,
+
     last: Vec2,
 
     /// The middle on screen and in the world as it started.
     centre: Vec2,
+
     origin: Vec3,
 
     /// The axis it's along or turns round, or the plane's normal.
@@ -85,14 +92,17 @@ const Drag = struct {
 
     /// Where the mouse's ray met the axis, as a distance along it, or the plane.
     along: f32 = 0,
+
     hit: Vec3 = .{},
 
     /// On screen, the way that moves it: along an axis to scale, or round a ring. And how long that is.
     across: Vec2 = .{},
+
     pixels: f32 = 1,
 
     /// For the view ring: which way is forward, and how far it has turned.
     sign: f32 = 1,
+
     turned: f32 = 0,
     angle: f32 = 0,
 
@@ -110,6 +120,7 @@ const Look = struct {
 
     /// The world's units in a pixel, there.
     unit: f32,
+
     axes: [3]Vec3,
 
     /// From the middle to the camera.

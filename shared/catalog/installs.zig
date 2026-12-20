@@ -362,10 +362,10 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
 
     // A Unity game gets its essential, and again once it's uninstalled
     const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = .unity };
-    const kept = try keep(a, io, &c, place, here, false);
-    try testing.expectEqual(0, kept.problems.len);
-    try testing.expectEqual(1, kept.changes.len);
-    try testing.expectEqualStrings("unity", kept.changes[0].id);
+    const outcome = try keep(a, io, &c, place, here, false);
+    try testing.expectEqual(0, outcome.problems.len);
+    try testing.expectEqual(1, outcome.changes.len);
+    try testing.expectEqualStrings("unity", outcome.changes[0].id);
     try testing.expectEqual(1, (try remove(a, io, place, "unity", &why)).len);
     try testing.expectEqual(null, try versionOf(a, io, place, "unity"));
     try testing.expectEqual(1, (try keep(a, io, &c, place, here, false)).changes.len);

@@ -14,12 +14,14 @@ scene: *Scene,
 
 /// A copy. Empty for entities themselves.
 component: []const u8,
+
 heard: Things.Callback(Heard),
 
 // Under the scene's lock
 
 /// What's happened since it was last told, and what it's being told now, which swap.
 pending: std.ArrayList(Event) = .empty,
+
 telling_now: std.ArrayList(Event) = .empty,
 telling: bool = false,
 

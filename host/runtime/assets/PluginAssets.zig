@@ -251,6 +251,7 @@ const Handler = struct {
 
     /// `handler`'s types.
     arena: std.heap.ArenaAllocator,
+
     handler: Assets.Handler,
 
     /// Owns `opens` and `lists` once made.
@@ -303,6 +304,7 @@ const Source = struct {
 
     /// Its place among them.
     source: u16,
+
     is_over: os.atomic.Value(bool) = .init(false),
     reader: ?Assets.Reader = null,
 

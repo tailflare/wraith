@@ -206,7 +206,7 @@ fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition) !bool {
     };
     var good = true;
     for (names.items) |name| {
-        // The longest id it starts with, as wraith.studio.posing is Studio's, not Wraith's
+        // The longest id it starts with, as a feature of wraith.studio's isn't Wraith's
         var owner: ?plugins.Definition = null;
         for (known.items) |k| if (plugins.featureIn(k.id, name) != null and (owner == null or k.id.len > owner.?.id.len)) {
             owner = k;

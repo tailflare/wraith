@@ -11,6 +11,7 @@ const fade = paint.fade;
 
 /// What each likes to have, a number's being less with its name inside it.
 pub const slider_w = 220;
+
 pub const number_w = 110;
 pub const named_number_w = 90;
 
@@ -27,7 +28,12 @@ pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f32)
     var buf: [64]u8 = undefined;
     const text = std.fmt.bufPrint(&buf, "{d:.[1]}", .{ value, places(range, value) }) catch "";
     const s = w.mono(14).in(w.theme.colors.accent);
-    const said = @max(said_w, @min(@ceil(s.width(text) + s.width(unit)) + 18, r.w / 2));
+    // Wide enough for any it can show, so the track doesn't move as it plays
+    const most: usize = if (range.step == 0) places(range, value) else 4;
+    var widest = s.width(text);
+    var end_buf: [64]u8 = undefined;
+    for ([_]f32{ range.min, range.max }) |end| widest = @max(widest, s.width(std.fmt.bufPrint(&end_buf, "{d:.[1]}", .{ end, most }) catch ""));
+    const said = @max(said_w, @min(@ceil(widest + s.width(unit)) + 18, r.w / 2));
     var to = value;
     var part = if (wide > 0) std.math.clamp((value - range.min) / wide, 0, 1) else 0;
     if (w.track("track", .{ .x = r.x + 5, .y = r.y + 4, .w = @max(r.w - said - 10, 20), .h = r.h - 8 }, &part)) to = snapped(range, range.min + part * wide);

@@ -57,6 +57,7 @@ error SceneError {
 
     /// It's from the game, and nothing writes it.
     ReadOnly,
+
     Failed,
 }
 
@@ -71,19 +72,40 @@ struct PartInfo {
 
     /// In full, like `Wraith.Skeleton`.
     component: string,
+
     handle: GameHandle,
+}
+
+/// How an edit to one of the game's values lasts.
+enum Held {
+    /// Moved once. The game carries on from there.
+    once,
+
+    /// Put back each frame as it was set.
+    pinned,
+
+    /// What it changed, put on the game's each frame, for what the game works out again.
+    onTop,
 }
 
 struct AddOptions {
     /// It can't be set, like when the game would only change it back.
     readOnly: bool = false,
+
+    /// How edits to it last, unless `Components.hold` says otherwise.
+    held: Held = once,
 }
+
+/// A vector in the axes of a rotation beside it, for edits put on top, like `In(Transform.rotation)`.
+[On(field)]
+attribute In { rotation: name }
 
 enum Applied {
     no,
 
     /// This game doesn't have it.
     unneeded,
+
     yes,
 }
 
@@ -101,8 +123,22 @@ trait Components<T> {
     /// Removes state, or a component this plugin `add`ed.
     fn remove(entity: EntityId) SceneError!void;
 
-    /// Overrides the entity's state until dropped, like during a timeline. Not in the undo history. Null for the game's components.
+    /// Overrides the entity's value until dropped, like during a timeline. Not in the undo history. The game's are pinned.
     fn drive(entity: EntityId) ?Drive<T>;
+
+    /// How edits to the game's value of `entity` last from now on. Null goes back to what its `add` said.
+    fn hold(entity: EntityId, held: ?Held) SceneError!void;
+
+    /// How the edits to the game's value of `entity` last, or null if it has none.
+    fn held(entity: EntityId) ?Held;
+
+    /// Puts the game's value of `entity` back as it was before its edits. Can be undone.
+    fn letGo(entity: EntityId) SceneError!void;
+
+    /// `now` with the edits held on the game's value. Null if there are none. Null `now` reads it.
+    ///
+    ///     if (cameras.edited(entity, seen)) |to| seen = to;
+    fn edited(entity: EntityId, now: ?T) ?T;
 
     /// Applies state to the game. Runs `work` for each existing value, then on changes, with null when removed. With `AppliedByOne` only the newest runs.
     fn apply(work: fn(entity: EntityId, value: ?T) SceneError!void) ?Skry.Owned;
@@ -115,9 +151,10 @@ trait Components<T> {
 
     /// How to read and write the game's values for every entity this plugin `add`s. Once per plugin. Without `write` it's read only.
     /// `read` fills `into` and returns whether there's a value. Its text and slices have to last until the next `read`.
+    /// `edit` changes `now` by what was `set` where it was `was`, for held edits the rules don't do.
     ///
-    ///     scene.components<Transform>().map(readTransform, writeTransform);
-    fn map(read: fn(entity: EntityId, into: *T) bool, write: ?fn(entity: EntityId, value: T) SceneError!void) ?Skry.Owned;
+    ///     scene.components<Transform>().map(readTransform, writeTransform, null);
+    fn map(read: fn(entity: EntityId, into: *T) bool, write: ?fn(entity: EntityId, value: T) SceneError!void, edit: ?fn(entity: EntityId, now: *T, was: *const T, set: *const T) void) ?Skry.Owned;
 
     /// Says `entity` has this component, until removed. Plain data with an `At` doesn't need a `map`.
     ///
@@ -139,7 +176,7 @@ trait Components<T> {
     /// Written to the game now, on this thread, as safe as `raw` is.
     fn setRaw(entity: EntityId, value: T) SceneError!void;
 
-    /// Says this game has nothing to apply it to, like blend shapes in some, until dropped. The newest of these and `apply` counts.
+    /// Says the game has nothing to apply it to, until dropped. The newest of this and `apply` counts.
     fn unneeded() ?Skry.Owned;
 }
 
@@ -179,6 +216,7 @@ trait Rows<T>: Skry.Owned {
 struct ComponentInfo {
     /// In full, like `Wraith.HideHud`.
     name: string,
+
     label: string,
     help: string,
     kind: ComponentKind,
@@ -195,17 +233,22 @@ struct ComponentInfo {
 
     /// From `Components.generation`. 0 for ones that can be added.
     generation: u64,
+
+    /// How edits to the game's value last, or null if it has none.
+    held: ?Held = null,
 }
 
 /// A type of component, whoever declares it.
 struct ComponentType {
     /// In full, like `Wraith.HideHud`.
     name: string,
+
     label: string,
     help: string,
 
     /// From its `Shown`. Empty and false without one.
     icon: string,
+
     filters: bool,
     hidden: bool,
 
@@ -218,6 +261,7 @@ struct EntityInfo {
 
     /// Its parent. The game is its own.
     parent: EntityId,
+
     name: string,
 
     /// The id of the plugin that added it. Empty for the game.
@@ -304,11 +348,13 @@ struct KindFigures {
 
     /// Old values that a view may still be using, by epoch. Frames for live ones.
     retired: u32,
+
     oldestRetired: u64,
     newestRetired: u64,
 
     /// Old frames of live values, ready for reuse.
     spare: u32,
+
     queried: u32,
     appliers: u32,
 }
@@ -320,6 +366,7 @@ struct SceneFigures {
 
     /// The oldest first.
     views: []const OpenViews,
+
     kinds: []const KindFigures,
 }
 
@@ -362,7 +409,13 @@ trait Scene {
 
     /// Adds state first, if it has none.
     fn set(entity: EntityId, component: string, field: string, value: SettingValue) SceneError!void;
+
     fn remove(entity: EntityId, component: string) SceneError!void;
+
+    /// Like `Components.hold` and `Components.letGo`, for a component by full name.
+    fn hold(entity: EntityId, component: string, held: ?Held) SceneError!void;
+
+    fn letGo(entity: EntityId, component: string) SceneError!void;
 
     /// A new, empty selection. Null if out of memory or the plugin is unloading.
     fn picker() ?Picker;
@@ -371,7 +424,7 @@ trait Scene {
     /// With several, it shows the last one's values. Drags move each by the same amount, other changes set them all.
     fn show(ui: Ui.View, entities: []const EntityId, component: string, changed: fn(field: string, problem: string) void) void;
 
-    /// Applies the entity's `SkeletonOverride` to `bones`, in world space. False if there's nothing to change. Any thread.
+    /// Applies the entity's `SkeletonOverride` to world-space `bones`, `once` ones only after it changes. Any thread.
     ///
     ///     if (scene.pose(entity, worlds)) model.skinWith(worlds);
     fn pose(entity: EntityId, bones: []Math.Mat4) bool;
@@ -381,6 +434,9 @@ trait Scene {
 
     /// Its text and lists are valid until the same task calls Wraith again.
     fn figures() SceneFigures;
+
+    /// What's drawn from `camera`: the camera itself, or the one the host shows in its place.
+    fn drawnFrom(camera: EntityId) EntityId;
 
     /// Makes it the `ActiveCamera` of its world. The newest wins, until dropped.
     fn pushActiveCamera(camera: EntityId) ?Skry.Owned;
@@ -397,4 +453,7 @@ trait Scene {
 
     /// Applies the entity's `BlendShapesOverride` to `weights`. False if nothing changes. Any thread.
     fn blend(entity: EntityId, weights: []f32) bool;
+
+    /// Seconds into `play`'s clip now, looped, or held at its end. Any thread.
+    fn played(entity: EntityId, play: AnimationPlay) f32;
 }

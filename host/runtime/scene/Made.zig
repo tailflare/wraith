@@ -144,18 +144,18 @@ const Writer = struct {
         // Till it's written, so one that has itself isn't
         try w.made.put(w.a, name, null);
         const o = w.outlines.of(w.a, name) orelse return null;
-        const own = try w.helperName(name);
+        const helper_name = try w.helperName(name);
         const ok = switch (o.kind) {
-            .enumeration => try w.enumeration(own, o, number(r) orelse return null),
-            .structure => try w.structure(own, o),
+            .enumeration => try w.enumeration(helper_name, o, number(r) orelse return null),
+            .structure => try w.structure(helper_name, o),
             else => false,
         };
         if (!ok) return null;
-        try w.made.put(w.a, name, own);
-        return own;
+        try w.made.put(w.a, name, helper_name);
+        return helper_name;
     }
 
-    fn enumeration(w: *Writer, own: []const u8, o: W.TypeOutline, backing: []const u8) Error!bool {
+    fn enumeration(w: *Writer, helper_name: []const u8, o: W.TypeOutline, backing: []const u8) Error!bool {
         var body: std.ArrayList(u8) = .empty;
         var names: std.StringHashMapUnmanaged(void) = .empty;
         var values: std.AutoHashMapUnmanaged(i64, void) = .empty;
@@ -167,15 +167,15 @@ const Writer = struct {
             try body.print(w.a, "{s} = {d}, ", .{ try unique(w.a, &names, try identifier(w.a, r.name.slice())), value });
         }
         if (body.items.len == 0) return false;
-        try w.helpers.print(w.a, "enum {s}: {s} {{ {s}}}\n\n", .{ own, backing, body.items });
+        try w.helpers.print(w.a, "enum {s}: {s} {{ {s}}}\n\n", .{ helper_name, backing, body.items });
         return true;
     }
 
-    fn structure(w: *Writer, own: []const u8, o: W.TypeOutline) Error!bool {
+    fn structure(w: *Writer, helper_name: []const u8, o: W.TypeOutline) Error!bool {
         const size = o.size.get() orelse return false;
         const body = try w.fields(o.rows.slice());
         if (body.len == 0) return false;
-        try w.helpers.print(w.a, "[Size({d})]\nstruct {s} {{\n{s}}}\n\n", .{ size, own, body });
+        try w.helpers.print(w.a, "[Size({d})]\nstruct {s} {{\n{s}}}\n\n", .{ size, helper_name, body });
         return true;
     }
 

@@ -4,6 +4,7 @@ namespace Wraith;
 enum TypeOrigin {
     /// The project's own.
     project,
+
     plugin,
     wraith,
 
@@ -15,6 +16,7 @@ enum TypeOrigin {
 struct TypeSourceInfo {
     /// A unique id, like `example.mod`, `wraith` or `mono`. The project's is `project`, or `project/` and a path for a file's private types.
     id: string,
+
     title: string,
     origin: TypeOrigin,
 }
@@ -30,6 +32,7 @@ struct TypeSourceState {
 enum DeclaredKind {
     /// A C# class. Values are pointers to objects.
     object,
+
     structure,
     variant,
     bitfield,
@@ -49,6 +52,7 @@ enum DeclaredKind {
 struct Declared {
     /// The full name, like `Game.Player`, or `Game.Player.Stats` for a nested type.
     name: string,
+
     kind: DeclaredKind,
     doc: string,
 
@@ -103,6 +107,7 @@ struct TypeParam {
 
     /// Like a row's, for one value. Text and lists are `other`.
     holds: TypeHolds,
+
     opens: string,
     pointer: bool,
 
@@ -120,6 +125,7 @@ struct TypeRow {
 
     /// What `address` finds a static or function by.
     fullName: string,
+
     doc: string,
 
     /// Its type as written, like `*Enemy`, or for a function, its parameters and result, like `(hp: i32) bool`.
@@ -142,10 +148,12 @@ struct TypeRow {
 
     /// It points to one.
     pointer: bool,
+
     items: ?TypeItems,
 
     /// For a bitfield: the first bit, and how many.
     bit: u32,
+
     bits: u32,
 
     /// For a member or constant.
@@ -179,6 +187,7 @@ error TypeError {
 
     /// It has no address, or can't be called with that.
     Unsupported,
+
     Failed,
 }
 
@@ -188,6 +197,7 @@ trait TypeSource {
 
     /// Everything it declares. A class's own statics and functions are only in its outline.
     fn list() TypeError![]const Declared;
+
     fn outline(name: string) TypeError!TypeOutline;
 
     /// The address of a static or function, by `fullName`. Can run a C# class's static constructor.

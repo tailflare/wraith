@@ -48,6 +48,7 @@ closing: atomic.Value(bool) = .init(false),
 
 /// Held for `groups` and `delays`.
 lists_lock: os.sync.Mutex = .{},
+
 groups: std.DoublyLinkedList = .{},
 delays: std.DoublyLinkedList = .{},
 

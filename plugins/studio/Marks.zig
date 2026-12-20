@@ -9,6 +9,7 @@ const Vec2 = math.Vec2;
 const Freecam = @import("Freecam.zig");
 const pose = @import("pose.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
+const Camera = @import("Camera.zig");
 const W = wraith.Wraith;
 
 const Marks = @This();
@@ -18,6 +19,7 @@ api: W.Api,
 
 /// Owned by Studio.
 picker: W.Picker,
+
 freecam: *Freecam,
 bones: W.WorldDrawing = .none,
 bounds: W.WorldDrawing = .none,
@@ -36,6 +38,7 @@ on_game: atomic.Value(bool) = .init(false),
 
 /// The picture shows the bones, so they're clicked there.
 has_bones: atomic.Value(bool) = .init(true),
+
 has_ik: atomic.Value(bool) = .init(true),
 
 /// The next click, in the picture or over the game, picks who's there rather than a bone.
@@ -55,6 +58,7 @@ lock: std.Io.Mutex = .init,
 
 /// What was asked for with the mouse since the last frame, which Studio's thread picks.
 asked: ?Asked = null,
+
 asked_for: std.ArrayList(W.Pick) = .empty,
 
 /// It was the pole that was clicked.
@@ -68,10 +72,12 @@ lit: ?W.Pick = null,
 
 /// The models of the selection and everything attached, with the scene and selection versions they're from.
 models: std.ArrayList(W.EntityId) = .empty,
+
 models_of: ?[2]u64 = null,
 
 /// Where the bones are drawn, for one draw, and which of them are by the mouse.
 dots: std.ArrayList(Dot) = .empty,
+
 near: std.ArrayList(u32) = .empty,
 
 /// Which one near the mouse the wheel moved to, as long as they're the same ones.
@@ -79,6 +85,7 @@ stepped: ?struct { to: Spot, among: u64 } = null,
 
 /// Wheel notches since the last draw, and whether several things are there to cycle through.
 wheel: f32 = 0,
+
 overlap: bool = false,
 
 const Asked = enum { one, toggled, boxed, boxed_too, orbited };
@@ -97,6 +104,7 @@ const Dot = struct { spot: Spot, at: Vec2, away: f32 };
 
 /// How close the mouse must be to click a bone, and how far a drag is before it's a box.
 const reach = 10;
+
 const dragged = 4;
 
 /// With more than these by the mouse, only the nearest is meant, and the wheel is the camera's.
@@ -306,9 +314,18 @@ fn drawBounds(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const picks = m.picker.all().slice();
     for (picks, 1..) |pick, n| {
         // Skip the active camera, as it can't see itself
-        if (isIn(picks[n..], pick.entity) or scene.components(W.Camera).read(view, pick.entity) != null) continue;
+        if (isIn(picks[n..], pick.entity) or Camera.isCamera(view, pick.entity)) continue;
         mark(d, world, scene, view, pick.entity, d.colors().accent, 1.5);
     }
+}
+
+/// A bone that's an entity, as Scene doesn't show those, picks what it's of.
+fn pickOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) W.Pick {
+    for (view.having(.from("Wraith.Skeleton")).slice()) |owner| {
+        const skeleton = scene.components(W.Skeleton).read(view, owner) orelse continue;
+        for (skeleton.bones.slice()) |b| if (b.entity.get() == entity) return .{ .entity = owner };
+    }
+    return .{ .entity = entity };
 }
 
 fn isIn(picks: []const W.Pick, entity: W.EntityId) bool {
@@ -371,7 +388,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const one: W.Pick = if (chosen) |i| m.dots.items[i].spot.pick else entity: {
         if (!picking) return;
         const ray = world.ray(mouse.at);
-        break :entity .{ .entity = view.hit(ray, .from(&[_]wraith.skry.String{.from("Wraith.Character")})).get() orelse view.hit(ray, .empty).get() orelse return };
+        break :entity pickOf(scene, view, view.hit(ray, .from(&[_]wraith.skry.String{.from("Wraith.Character")})).get() orelse view.hit(ray, .empty).get() orelse return);
     };
     if (chosen) |i| {
         const x = &m.dots.items[i];

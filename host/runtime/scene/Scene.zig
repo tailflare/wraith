@@ -56,6 +56,7 @@ kinds: std.array_hash_map.String(*Kind) = .empty,
 
 /// Undo: restores state components, and reverses changes to the game's.
 state: History.System = .{ .set = undoState, .isThere = isStateThere, .kind = typeOf },
+
 games: History.System = .{ .set = undoGames, .isThere = isGamesThere, .kind = typeOf },
 
 /// Every entity a plugin has named, except the game. Existing ones are in `tree` too, with the game.
@@ -66,6 +67,7 @@ handles: std.hash_map.String(W.EntityId) = .empty,
 
 /// For `known` and `handles`, which change under this and the scene's, so either's enough to look.
 handles_lock: os.sync.RwLock = .{},
+
 tree: Tree = .{},
 
 /// Each plugin that's added entities, once.
@@ -94,6 +96,7 @@ watchers: std.ArrayList(*Watcher) = .empty,
 
 /// Whether cached values need reading, and the tick it's done in, so each is asked once per tick.
 is_asking: os.atomic.Value(bool) = .init(false),
+
 ticks: u64 = 0,
 
 /// Queries that are open.
@@ -105,11 +108,17 @@ taking: std.ArrayList(*Reader) = .empty,
 /// Whether any kind has something in `sets`.
 is_setting: os.atomic.Value(bool) = .init(false),
 
+/// Held edits to write after this read, and memory for them. Game thread only.
+holding: std.ArrayList(Holding) = .empty,
+
+holding_arena: std.heap.ArenaAllocator,
+
 /// Wraith's own components.
 arena: std.heap.ArenaAllocator,
 
 /// Wraith's own components that it uses itself, and their kinds.
 name: *const Component = undefined,
+
 world: *const Component = undefined,
 speed: *const Component = undefined,
 speed_range: *const Component = undefined,
@@ -129,9 +138,14 @@ skeletons: *Kind = undefined,
 skeleton_overrides: *Kind = undefined,
 blend_shape_sets: *Kind = undefined,
 blend_shapes_overrides: *Kind = undefined,
+animation_clips: *const Component = undefined,
+animation_clip_sets: *Kind = undefined,
 
 /// The game's last pose for entities with IK, for `bakeIk`. Guarded by the lock.
 unposed: std.array_hash_map.Auto(W.EntityId, std.ArrayList(math.Mat4)) = .empty,
+
+/// The `SkeletonOverride` each was last posed with, by generation, so `once` bones go on one time. Guarded by the lock.
+posed_at: std.array_hash_map.Auto(W.EntityId, u64) = .empty,
 
 /// Real time, and its worlds'.
 time: Time,
@@ -141,10 +155,12 @@ epoch: os.atomic.Value(u64) = .init(1),
 
 /// The last live beat, and how long one lasts. Values stay live for at least that long after a read.
 beat_at: u64 = 0,
+
 beat_ns: u64 = 250 * std.time.ns_per_ms,
 
 /// The epochs views are open in, and how many in each.
 views_lock: os.sync.Mutex = .{},
+
 views: std.ArrayList(Open) = .empty,
 
 /// The last epoch that was logged for a view being open too long.
@@ -164,6 +180,7 @@ pub const Timed = struct {
 
     /// Reading cached values, reading live ones, and writing those to frames.
     cached: ?*usage.timing.Record = null,
+
     live: ?*usage.timing.Record = null,
     frames: ?*usage.timing.Record = null,
     queries: ?*usage.timing.Record = null,
@@ -209,11 +226,18 @@ pub const Kind = struct {
     /// The newest last.
     appliers: std.ArrayList(*Applier) = .empty,
 
+    /// What a plugin has to write for the host's applier of this to count. Without it, the host's only listens.
+    needs: ?*Kind = null,
+
+    /// How many plugins other than the host's map it with a write.
+    written_by: u32 = 0,
+
     /// How many open queries use it.
     queried: u32 = 0,
 
     /// Whether live values are being written now, and whether all of them. Game thread only.
     writing: bool = false,
+
     whole: bool = false,
 
     /// The frame being written. Game thread only.
@@ -224,10 +248,19 @@ pub const Kind = struct {
 
     /// Game values to write before the next update, and ones written since the last read.
     sets: std.array_hash_map.Auto(W.EntityId, Set) = .empty,
+
     written: std.array_hash_map.Auto(W.EntityId, Set) = .empty,
 
     /// Changes to the game's values, to know what they were without them.
     edits: std.array_hash_map.Auto(W.EntityId, Edited) = .empty,
+
+    /// How edits to entities' game values last, for those not held `once`, and what their `add` said.
+    held: std.array_hash_map.Auto(W.EntityId, W.Held) = .empty,
+
+    added_held: std.array_hash_map.Auto(W.EntityId, W.Held) = .empty,
+
+    /// Entities whose edits a plugin put on itself since the last read, by `edited`.
+    asked: std.array_hash_map.Auto(W.EntityId, void) = .empty,
 
     pub fn isLive(k: *const Kind) bool {
         return if (k.newest()) |c| c.kind == .live else false;
@@ -242,19 +275,23 @@ pub const Kind = struct {
         return if (k.driven.getPtr(entity)) |x| x.set else k.values.get(entity);
     }
 
-    /// The last to apply it that isn't going.
+    /// The last plugin's to apply it that isn't going, else the host's.
     pub fn applier(k: *const Kind) ?*Applier {
+        var host: ?*Applier = null;
         var i = k.appliers.items.len;
         while (i > 0) {
             i -= 1;
             const h = k.appliers.items[i];
-            if (!h.leaving) return h;
+            if (h.leaving) continue;
+            if (!h.by_host) return h;
+            if (host == null) host = h;
         }
-        return null;
+        return host;
     }
 
     pub fn applied(k: *const Kind) W.Applied {
         const h = k.applier() orelse return .no;
+        if (h.by_host) return if ((k.needs orelse return .no).written_by > 0) .yes else .no;
         return if (h.heard == null) .unneeded else .yes;
     }
 
@@ -282,6 +319,9 @@ pub const Kind = struct {
 /// An entity's driven value, over its set one.
 const Driven = struct {
     set: ?*Stored,
+
+    /// The game's value before a drive was first written, for what's set while it's driven to start from.
+    game: ?*Stored = null,
 
     /// The newest last.
     by: std.ArrayList(*Drive) = .empty,
@@ -363,7 +403,7 @@ fn unheard(_: ?W.EntityId) void {}
 
 /// `unit` is the API's.
 pub fn init(s: *Scene, a: Allocator, log: *Log, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
-    s.* = .{ .a = a, .log = log, .arena = .init(a), .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
+    s.* = .{ .a = a, .log = log, .arena = .init(a), .holding_arena = .init(a), .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
         .reading = usage.timing.find("", .scope, "Scene reading") catch null,
         .cached = usage.timing.find("", .scope, "Scene reading cached") catch null,
         .live = usage.timing.find("", .scope, "Scene reading live") catch null,
@@ -415,6 +455,10 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, unit: *const Unit, variant: usiz
             s.blend_shapes = c;
             s.blend_shape_sets = k;
         }
+        if (std.mem.eql(u8, c.name, "Wraith.AnimationClips")) {
+            s.animation_clips = c;
+            s.animation_clip_sets = k;
+        }
         if (std.mem.eql(u8, c.name, "Wraith.BlendShapesOverride")) {
             s.blend_shapes_override = c;
             s.blend_shapes_overrides = k;
@@ -441,6 +485,7 @@ pub fn follow(s: *Scene, phases: *Phases) void {
 pub fn deinit(s: *Scene) void {
     for (s.unposed.values()) |*x| x.deinit(s.a);
     s.unposed.deinit(s.a);
+    s.posed_at.deinit(s.a);
     s.cameras.deinit();
     s.time.deinit();
     std.debug.assert(s.views.items.len == 0);
@@ -454,6 +499,9 @@ pub fn deinit(s: *Scene) void {
         freeSets(s.a, &k.written);
         for (k.edits.values()) |x| x.unref();
         k.edits.deinit(s.a);
+        k.held.deinit(s.a);
+        k.added_held.deinit(s.a);
+        k.asked.deinit(s.a);
         k.live.deinit(s.a);
         k.pool.deinit();
         k.declared.deinit(s.a);
@@ -480,6 +528,8 @@ pub fn deinit(s: *Scene) void {
     }
     s.added_by.deinit(s.a);
     s.arena.deinit();
+    s.holding.deinit(s.a);
+    s.holding_arena.deinit();
 }
 
 /// Who `id` is in the tree, from now until the scene goes. Under the lock.
@@ -857,6 +907,9 @@ fn drop(s: *Scene, e: W.EntityId) void {
                 x.deinit(s.a);
             };
             if (k.edits.fetchSwapRemove(e)) |was| was.value.unref();
+            _ = k.held.swapRemove(e);
+            _ = k.added_held.swapRemove(e);
+            _ = k.asked.swapRemove(e);
         }
         for (s.readers.items) |x| {
             x.forget(e);
@@ -923,6 +976,7 @@ fn readGame(s: *Scene, now: u64) void {
     const span = usage.timing.begin(s.timed.reading);
     defer _ = span.end();
     s.readCached();
+    s.holdEdits();
     s.writeFrames(now);
     // Writes are now included in what was read
     s.lockTimed();
@@ -1112,8 +1166,25 @@ pub fn setGames(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId, va
     s.lock.lock();
     defer s.lock.unlock();
     // While it's shown, keep reading live values
-    const was = if (s.isWritten(k, entity)) try pendingOf(a, k, c, entity) else null;
+    const before: ?dyn.Value = if (k.driven.get(entity)) |d| (if (d.game) |g| try g.as(a, c) else null) else null;
+    const was = if (s.isWritten(k, entity)) before orelse try pendingOf(a, k, c, entity) else null;
     return s.queue(a, k, c, entity, was, value, by);
+}
+
+/// Puts back the game's value from before its edits, as a change in `by`.
+pub fn letGoOf(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId, by: *History.Pending) Error!void {
+    var buffer: [2048]u8 align(16) = undefined;
+    var first: std.heap.BufferFirstAllocator = .init(&buffer, s.a);
+    var arena: std.heap.ArenaAllocator = .init(first.allocator());
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const x = k.edits.get(entity) orelse return;
+    const now = try pendingOf(a, k, c, entity) orelse try x.to.as(a, c);
+    const start = try startOf(a, k, c, entity, now) orelse return;
+    try s.queue(a, k, c, entity, now, start, by);
+    try s.holdAs(k, entity, null);
 }
 
 /// Writes pending changes before each game update, on its thread.
@@ -1148,6 +1219,163 @@ fn write(s: *Scene, w: *Reader, entity: W.EntityId, x: *const Set, runtime: rt.R
     const was = if (x.value == null) try w.now(a, entity) else null;
     const to = try x.on(a, c, was) orelse return rt.explain(runtime, error.Failed, "it has none right now", .{});
     return w.write(entity, to, runtime);
+}
+
+/// An edit to put on the game's value: `to`, or as far as from `from` to `to` on what's there.
+pub const Holding = struct {
+    kind: *Kind,
+    entity: W.EntityId,
+    held: W.Held,
+    from: ?*Stored,
+    to: *Stored,
+
+    /// A drive whose game value isn't known yet.
+    keeps: bool = false,
+
+    pub fn unref(x: Holding) void {
+        if (x.from) |y| y.unref();
+        x.to.unref();
+    }
+
+    /// `now`, the game's as `c`, with it on, in `a`.
+    pub fn on(x: Holding, a: Allocator, w: *Reader, now: dyn.Value) error{OutOfMemory}!dyn.Value {
+        const c = &w.handle.component;
+        const to = try x.to.as(a, c);
+        if (x.held == .pinned or x.from == null) return to;
+        return w.edit(a, x.entity, now, try x.from.?.as(a, c), to);
+    }
+};
+
+/// The newest drive's value, or else the held edit, with a reference. Under the lock.
+pub fn holdingOf(_: *const Scene, k: *Kind, entity: W.EntityId) ?Holding {
+    if (k.driven.get(entity)) |d| {
+        var i = d.by.items.len;
+        while (i > 0) {
+            i -= 1;
+            const to = d.by.items[i].value orelse continue;
+            to.ref();
+            return .{ .kind = k, .entity = entity, .held = .pinned, .from = null, .to = to, .keeps = d.game == null };
+        }
+    }
+    const held = k.held.get(entity) orelse return null;
+    const x = k.edits.get(entity) orelse return null;
+    x.ref();
+    return .{ .kind = k, .entity = entity, .held = held, .from = x.from, .to = x.to };
+}
+
+/// How edits to `entity`'s last, or what its `add` said if null. Under the lock.
+pub fn holdAs(s: *Scene, k: *Kind, entity: W.EntityId, held: ?W.Held) error{OutOfMemory}!void {
+    const to = held orelse k.added_held.get(entity) orelse .once;
+    if (to == .once) {
+        _ = k.held.swapRemove(entity);
+        return;
+    }
+    try k.held.put(s.a, entity, to);
+}
+
+/// As `add` says. Under the lock.
+pub fn addHeld(s: *Scene, k: *Kind, entity: W.EntityId, held: W.Held) error{OutOfMemory}!void {
+    if (held == .once) _ = k.added_held.swapRemove(entity) else try k.added_held.put(s.a, entity, held);
+    try s.holdAs(k, entity, held);
+}
+
+/// How its edits last, or null if it has none. Under the lock.
+pub fn heldOf(_: *const Scene, k: *const Kind, entity: W.EntityId) ?W.Held {
+    if (!k.edits.contains(entity)) return null;
+    return k.held.get(entity) orelse .once;
+}
+
+/// Like `Wraith.Scene.hold`.
+pub fn holdNamed(s: *Scene, entity: W.EntityId, component: []const u8, held: ?W.Held) Error!void {
+    s.lock.lock();
+    defer s.lock.unlock();
+    if (!s.tree.has(entity)) return error.NotFound;
+    const k = s.kinds.get(component) orelse return error.NotFound;
+    const c = k.newest() orelse return error.NotFound;
+    if (c.kind == .state) return error.ReadOnly;
+    try s.holdAs(k, entity, held);
+}
+
+/// Like `Wraith.Scene.letGo`.
+pub fn letGoNamed(s: *Scene, entity: W.EntityId, component: []const u8, by: *History.Pending) Error!void {
+    const k = blk: {
+        s.lock.lock();
+        defer s.lock.unlock();
+        break :blk s.kinds.get(component) orelse return error.NotFound;
+    };
+    const c = k.newest() orelse return error.NotFound;
+    if (c.kind == .state) return error.ReadOnly;
+    return s.letGoOf(k, c, entity, by);
+}
+
+/// Puts held edits and drives on the game's values, after it's updated them, unless a plugin put them on itself.
+fn holdEdits(s: *Scene) void {
+    defer {
+        for (s.holding.items) |x| x.unref();
+        s.holding.clearRetainingCapacity();
+        _ = s.holding_arena.reset(.retain_capacity);
+    }
+    s.gatherHeld() catch return s.log.print(.err, "wraith.scene", "out of memory to hold edits", .{});
+    const a = s.holding_arena.allocator();
+    for (s.holding.items) |x| {
+        var i: usize = 0;
+        const w = s.nextOf(x.kind, x.entity, true, &i) orelse continue;
+        defer letGo(w);
+        const runtime = w.thing.things.tasks.runtime;
+        s.putHeld(a, w, x, runtime) catch |err| {
+            const why = rt.explanation(runtime, err);
+            s.log.print(.err, w.thing.things.id, "can't hold {s} of entity {d}, so it's let go: {s}", .{ x.kind.name, @backingInt(x.entity), if (why.len > 0) why else @errorName(err) });
+            s.lock.lock();
+            defer s.lock.unlock();
+            _ = x.kind.held.swapRemove(x.entity);
+        };
+    }
+}
+
+fn putHeld(s: *Scene, a: Allocator, w: *Reader, x: Holding, runtime: rt.Runtime) !void {
+    const now = if (x.held == .pinned and !x.keeps) undefined else try w.now(a, x.entity) orelse return;
+    if (x.keeps) try s.keepGames(x.kind, x.entity, &w.handle.component, now);
+    return w.write(x.entity, try x.on(a, w, now), runtime);
+}
+
+/// Its value before it's driven.
+pub fn keepGames(s: *Scene, k: *Kind, entity: W.EntityId, c: *const Component, now: dyn.Value) error{OutOfMemory}!void {
+    const made = k.hold(c, now) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => return,
+    };
+    s.lock.lock();
+    defer s.lock.unlock();
+    const d = k.driven.getPtr(entity) orelse return made.unref();
+    if (d.game != null) return made.unref();
+    d.game = made;
+}
+
+/// Under the lock, one reference each.
+fn gatherHeld(s: *Scene) error{OutOfMemory}!void {
+    s.lock.lock();
+    defer s.lock.unlock();
+    for (s.kinds.values()) |k| {
+        defer k.asked.clearRetainingCapacity();
+        if (k.held.count() == 0 and k.driven.count() == 0) continue;
+        const c = k.newest() orelse continue;
+        if (c.kind == .state) continue;
+        for ([_][]const W.EntityId{ k.driven.keys(), k.held.keys() }, 0..) |all, i| for (all) |e| {
+            if (k.asked.contains(e) or (i == 1 and k.driven.contains(e))) continue;
+            try s.holding.ensureUnusedCapacity(s.a, 1);
+            s.holding.appendAssumeCapacity(s.holdingOf(k, e) orelse continue);
+        };
+    }
+}
+
+/// `entity`'s held edits or drive, for a plugin that puts them on itself.
+pub fn askHeld(s: *Scene, k: *Kind, entity: W.EntityId) error{OutOfMemory}!?Holding {
+    s.lock.lock();
+    defer s.lock.unlock();
+    const c = k.newest() orelse return null;
+    if (c.kind == .state) return null;
+    try k.asked.put(s.a, entity, {});
+    return s.holdingOf(k, entity);
 }
 
 /// The caller's, and in `written` too.
@@ -1244,7 +1472,7 @@ fn settleCamera(s: *Scene, world: W.EntityId) error{OutOfMemory}!void {
     try s.give(k, world, made);
 }
 
-/// The view of the camera the newest pushed one's world shows after the last game update. Read again on the next.
+/// The shown camera's view, as of the last game update.
 pub fn camera(s: *Scene) ?W.Camera {
     const pushed = s.cameras.get() orelse return null;
     s.lock.lock();
@@ -1260,14 +1488,50 @@ pub fn camera(s: *Scene) ?W.Camera {
     return @as(*const W.Camera, @ptrCast(@alignCast((Stored.converted(arena.allocator(), one.value, c) catch return null).ptr))).*;
 }
 
+/// Like `Wraith.Scene.drawnFrom`: its world's `ActiveCameraOverride` if it's that world's active camera.
+pub fn drawnFrom(s: *Scene, camera_: W.EntityId) W.EntityId {
+    s.lock.lock();
+    defer s.lock.unlock();
+    const world = s.worldEntity(camera_);
+    const active = s.active_cameras.values.get(world) orelse return camera_;
+    if (active.entities.len == 0 or active.entities[0] != camera_) return camera_;
+    const instead = s.active_camera_overrides.values.get(world) orelse return camera_;
+    if (instead.entities.len == 0 or !s.tree.has(instead.entities[0])) return camera_;
+    return instead.entities[0];
+}
+
 /// Like `Wraith.Scene.pose`. Temporary memory comes from `a`.
 pub fn pose(s: *Scene, a: Allocator, entity: W.EntityId, bones: []math.Mat4) error{OutOfMemory}!bool {
     const posed = try s.posedOf(a, entity) orelse return false;
     defer posed.drop();
     const chains = posed.override.chains.slice();
     if (chains.len > 0) try s.keepUnposed(entity, bones);
-    const is_edited = try posing.apply(a, posed.bones, posed.override.bones.slice(), bones);
+    const is_edited = try posing.apply(a, posed.bones, posed.override.bones.slice(), bones, try s.isNewPose(entity, posed.generation));
     return try ik.apply(a, posed.bones, chains, bones, null) or is_edited;
+}
+
+/// Like `Wraith.Scene.played`. Temporary memory comes from `a`.
+pub fn played(s: *Scene, a: Allocator, entity: W.EntityId, play: W.AnimationPlay) error{OutOfMemory}!f32 {
+    const since: f64 = if (play.since.get()) |t| s.time.secondsBy(entity, play.source) - t else 0;
+    const at = play.at + @as(f32, @floatCast(since)) * play.rate;
+    const length = try s.lengthOf(a, entity, play.clip) orelse return at;
+    if (length <= 0) return 0;
+    return if (play.loops) @mod(at, length) else std.math.clamp(at, 0, length);
+}
+
+/// In seconds. Null if it isn't one of the entity's.
+fn lengthOf(s: *Scene, a: Allocator, entity: W.EntityId, clip: W.PartId) error{OutOfMemory}!?f32 {
+    const stored = held: {
+        s.lock.lock();
+        defer s.lock.unlock();
+        const x = s.animation_clip_sets.values.get(entity) orelse return null;
+        x.ref();
+        break :held x;
+    };
+    defer stored.unref();
+    const clips: *const W.AnimationClips = @ptrCast(@alignCast((try stored.as(a, s.animation_clips)).ptr));
+    for (clips.clips.slice()) |c| if (c.id == clip) return c.length;
+    return null;
 }
 
 /// Like `Wraith.Scene.blend`. Temporary memory comes from `a`.
@@ -1303,7 +1567,7 @@ pub fn bakeIk(s: *Scene, a: Allocator, entity: W.EntityId, tip: W.PartId) error{
     };
     if (worlds.len != posed.bones.len) return error.NotFound;
     const edits = posed.override.bones.slice();
-    _ = try posing.apply(a, posed.bones, edits, worlds);
+    _ = try posing.apply(a, posed.bones, edits, worlds, false);
     var baking: ik.Baking = .{ .tip = tip };
     _ = try ik.apply(a, posed.bones, chains, worlds, &baking);
     return ik.baked(a, edits, baking.turns.items);
@@ -1315,6 +1579,7 @@ const Posed = struct {
     stored: *Stored,
     bones: []const W.Bone,
     override: *const W.SkeletonOverride,
+    generation: u64,
 
     fn drop(p: *const Posed) void {
         p.skeleton.unref();
@@ -1324,20 +1589,37 @@ const Posed = struct {
 
 /// Null if it isn't. `a` outlasts it.
 fn posedOf(s: *Scene, a: Allocator, entity: W.EntityId) error{OutOfMemory}!?Posed {
-    const skeleton, const override = held: {
+    const skeleton, const found = held: {
         s.lock.lock();
         defer s.lock.unlock();
-        const override = s.skeleton_overrides.values.get(entity) orelse return null;
+        const found = s.skeleton_overrides.values.found(entity) orelse return null;
         const skeleton = s.skeletons.values.get(entity) orelse return null;
-        override.ref();
+        found.stored.ref();
         skeleton.ref();
-        break :held .{ skeleton, override };
+        break :held .{ skeleton, found };
     };
+    const override = found.stored;
     errdefer skeleton.unref();
     errdefer override.unref();
     const skeleton_now: *const W.Skeleton = @ptrCast(@alignCast((try skeleton.as(a, s.skeleton)).ptr));
     const override_now: *const W.SkeletonOverride = @ptrCast(@alignCast((try override.as(a, s.skeleton_override)).ptr));
-    return .{ .skeleton = skeleton, .stored = override, .bones = skeleton_now.bones.slice(), .override = override_now };
+    return .{ .skeleton = skeleton, .stored = override, .bones = skeleton_now.bones.slice(), .override = override_now, .generation = found.generation };
+}
+
+/// Whether it's posed with `generation` for the first time.
+fn isNewPose(s: *Scene, entity: W.EntityId, generation: u64) error{OutOfMemory}!bool {
+    s.lock.lock();
+    defer s.lock.unlock();
+    if (!s.posed_at.contains(entity)) {
+        // Drops those posed no more, so there's at most one more than in use
+        var i = s.posed_at.count();
+        while (i > 0) {
+            i -= 1;
+            if (!s.skeleton_overrides.values.contains(s.posed_at.keys()[i])) s.posed_at.swapRemoveAt(i);
+        }
+    }
+    const was = try s.posed_at.fetchPut(s.a, entity, generation);
+    return if (was) |x| x.value != generation else true;
 }
 
 fn keepUnposed(s: *Scene, entity: W.EntityId, bones: []const math.Mat4) error{OutOfMemory}!void {
@@ -1434,6 +1716,8 @@ pub fn endDrive(s: *Scene, k: *Kind, d: *Drive) void {
 
 /// Uses the newest driven value, or else the set one. Call with the lock held.
 pub fn settleDriven(s: *Scene, k: *Kind, entity: W.EntityId) error{OutOfMemory}!void {
+    // The game's are written as they're held
+    if (k.newest()) |c| if (c.kind != .state) return;
     const x = k.driven.getPtr(entity).?;
     var to = x.set;
     var i = x.by.items.len;
@@ -1449,6 +1733,7 @@ pub fn settleDriven(s: *Scene, k: *Kind, entity: W.EntityId) error{OutOfMemory}!
 fn forgetDriven(s: *Scene, k: *Kind, entity: W.EntityId) void {
     var x = k.driven.fetchSwapRemove(entity).?.value;
     x.by.deinit(s.a);
+    if (x.game) |y| y.unref();
     if (x.set) |y| {
         s.unrefer(y);
         y.unref();
@@ -1468,7 +1753,7 @@ fn put(s: *Scene, k: *Kind, entity: W.EntityId, to: ?*Stored) error{OutOfMemory}
     k.tell();
 }
 
-/// Ends `things`' appliers, each undoing what it applied, for code with no stop of its own to drop them, like a script's.
+/// Ends `things`' appliers, each undoing what it applied, for code like a script's.
 pub fn release(s: *Scene, things: *const Things) void {
     var ending: std.ArrayList(*Applier) = .empty;
     defer ending.deinit(s.a);
@@ -1754,10 +2039,18 @@ pub fn components(s: *Scene, a: Allocator, entity: W.EntityId) Error![]const W.C
     if (!s.tree.has(entity)) return error.NotFound;
     for (s.kinds.values()) |k| if (k.newest()) |c| {
         if (c.kind == .live) {
-            if (k.live.read(entity)) |e| try out.append(a, try c.info(a, try Stored.converted(a, e.value, c), .no, s.isWritten(k, entity), e.generation));
+            if (k.live.read(entity)) |e| {
+                var x = try c.info(a, try Stored.converted(a, e.value, c), .no, s.isWritten(k, entity), e.generation);
+                x.held = .from(s.heldOf(k, entity));
+                try out.append(a, x);
+            }
             continue;
         }
-        if (k.values.found(entity)) |e| try out.append(a, try c.info(a, try e.stored.as(a, c), k.applied(), c.kind == .state or s.isWritten(k, entity), e.generation));
+        if (k.values.found(entity)) |e| {
+            var x = try c.info(a, try e.stored.as(a, c), k.applied(), c.kind == .state or s.isWritten(k, entity), e.generation);
+            if (c.kind != .state) x.held = .from(s.heldOf(k, entity));
+            try out.append(a, x);
+        }
     };
     return out.items;
 }

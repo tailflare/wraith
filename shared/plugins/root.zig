@@ -13,6 +13,7 @@ pub const Package = @import("Package.zig");
 
 /// In each plugin's folder, which is a Skry library, beside its `skry.json`.
 pub const file_name = "plugin.skry";
+
 pub const library_file = "skry.json";
 
 /// What a plugin uses from its `skry.json`.
@@ -30,6 +31,7 @@ pub const Library = struct {
 pub const Definition = struct {
     /// Its library's name in lower case.
     id: []const u8,
+
     name: []const u8,
     version: []const u8,
     plugin: *const W.Plugin,
@@ -56,11 +58,13 @@ pub const Problem = union(enum) {
 
     /// A dependency's.
     bad_id: []const u8,
+
     no_title,
     no_version,
 
     /// The invalid version, its own or a dependency's.
     bad_version: []const u8,
+
     no_code,
 
     /// It has both native code and .NET's.
@@ -74,6 +78,7 @@ pub const Problem = union(enum) {
 
     /// A declared feature's id that's invalid, used twice, or a sub-feature of one it doesn't declare.
     bad_feature: []const u8,
+
     twice: []const u8,
     no_parent: []const u8,
 
@@ -94,7 +99,7 @@ pub const Problem = union(enum) {
             .bad_version => |v| try w.print("\"{s}\" isn't a valid version. Use one like 1.2.0", .{v}),
             .no_code => try w.writeAll(file_name ++ ": its code has no library"),
             .two_codes => try w.writeAll(file_name ++ ": it has both native and dotnet"),
-            .not_feature => |n| try w.print(file_name ++ ": \"{s}\" isn't a feature. Use a plugin's id and the feature's, like wraith.studio.posing", .{n}),
+            .not_feature => |n| try w.print(file_name ++ ": \"{s}\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing", .{n}),
             .not_declared => |n| try w.print(file_name ++ ": \"{s}\" isn't in its declares", .{n}),
             .bad_feature => |n| try w.print(file_name ++ ": \"{s}\" isn't a valid feature id. Use one like posing or posing.ik", .{n}),
             .twice => |n| try w.print(file_name ++ ": \"{s}\" is declared twice", .{n}),
@@ -440,8 +445,8 @@ test "what's wrong with a plugin" {
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", supersedes: { \"n\" } };", "plugin.skry: it can't supersede \"n\", itself or one it depends on");
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has both native and dotnet");
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", scripts: { \"a.wrs\", \"main\" } };", "plugin.skry: \"main\" needs a language at the end, like main.lua");
-    inline for (.{ "posing", "Wraith.Studio.Posing" }) |name| try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", features: { \"" ++ name ++ "\" } };", "plugin.skry: \"" ++ name ++ "\" isn't a feature. Use a plugin's id and the feature's, like wraith.studio.posing");
-    try expectProblem("N", "1", start ++ "targets G { [Without(\"x\")] T }\nconst a: Plugin = { title: \"T\" };", "plugin.skry: \"x\" isn't a feature. Use a plugin's id and the feature's, like wraith.studio.posing");
+    inline for (.{ "posing", "Wraith.Studio.Posing" }) |name| try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", features: { \"" ++ name ++ "\" } };", "plugin.skry: \"" ++ name ++ "\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
+    try expectProblem("N", "1", start ++ "targets G { [Without(\"x\")] T }\nconst a: Plugin = { title: \"T\" };", "plugin.skry: \"x\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", without: { \"n.paint\" } };", "plugin.skry: \"n.paint\" isn't in its declares");
     const one = "{ id: \"paint\", title: \"P\", summary: \"\" }";
     try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", declares: { { id: \"Paint\", title: \"P\", summary: \"\" } } };", "plugin.skry: \"Paint\" isn't a valid feature id. Use one like posing or posing.ik");

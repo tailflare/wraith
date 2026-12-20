@@ -28,6 +28,7 @@ found: std.hash_map.Auto(usize, []const u8) = .empty,
 
 /// What functions that are `Managed` call, by the address their plugins have for them.
 stand_ins: std.hash_map.Auto(usize, StandIn) = .empty,
+
 changes: atomic.Value(u32) = .init(1),
 
 const StandIn = struct {

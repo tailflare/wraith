@@ -23,6 +23,7 @@ const missing = 1;
 
 /// What a `[Locates]` attribute's generated `setLocator` takes, in every language.
 const Locate = *const fn (context: ?*anyopaque, name: [*:0]const u8, where: *const anyopaque, slot: *usize) callconv(.c) usize;
+
 const SetLocator = *const fn (context: ?*anyopaque, locate: Locate) callconv(.c) void;
 
 /// Every plugin finding an attribute, and every plugin whose code asks, under `lock`. There's only one game.
@@ -37,6 +38,7 @@ const Finder = struct {
 
     /// Its full name, a copy.
     attribute: []const u8,
+
     by: Things.Callback(W.DeclFinder),
 
     /// What it found, put back to 0 as it ends, so it's found again.

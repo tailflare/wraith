@@ -597,7 +597,7 @@ fn windowOfSize(size: Vk.VkExtent2D) ?window.Handle {
             const s: *@This() = @ptrFromInt(@as(usize, @bitCast(@backingInt(context))));
             var pid: u32 = 0;
             _ = W.GetWindowThreadProcessId(w, &pid);
-            if (pid != s.pid or gfx.own_windows.contains(w) or !std.meta.eql(window.clientSize(w), s.size)) return sys.of(true);
+            if (pid != s.pid or gfx.our_windows.contains(w) or !std.meta.eql(window.clientSize(w), s.size)) return sys.of(true);
             if (sys.ok(W.IsWindowVisible(w))) s.shown = w else if (s.hidden == null) s.hidden = w;
             return sys.of(s.shown == null);
         }

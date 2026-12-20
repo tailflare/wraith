@@ -43,7 +43,7 @@ test "a window's input goes to observers alone, on the screen too, and it goes w
     _ = p.input().observe(.init(&heard, Heard.event));
     const w = p.windows().create(plain);
     const handle = handleOf(w);
-    try testing.expect(gfx.own_windows.contains(handle));
+    try testing.expect(gfx.our_windows.contains(handle));
     try testing.expectEqual(math.Rect{ .x = 100, .y = 200, .width = 300, .height = 100 }, w.rect());
     try testing.expectEqual(w.rect(), p.windows().clientRect(w.handle()));
 
@@ -65,11 +65,11 @@ test "a window's input goes to observers alone, on the screen too, and it goes w
     const second = p.windows().create(plain);
     const other = handleOf(second);
     second.drop();
-    try testing.expect(!exists(other) and !gfx.own_windows.contains(other));
+    try testing.expect(!exists(other) and !gfx.our_windows.contains(other));
 
     p.tasks.cancel();
     p.things.close();
-    try testing.expect(!exists(handle) and !gfx.own_windows.contains(handle));
+    try testing.expect(!exists(handle) and !gfx.our_windows.contains(handle));
     // Its holder still has it
     try testing.expectEqual(0, w.handle());
     w.show(true);
@@ -263,7 +263,7 @@ test "a tool draws on its own thread, hears its input there, and goes with its p
         try testing.expectEqualStrings("a", c.got());
         try testing.expect(c.thread != os.thread.currentId());
         const handle = handleOf(c.window);
-        try testing.expect(native.isVisible(handle) and gfx.own_windows.contains(handle));
+        try testing.expect(native.isVisible(handle) and gfx.our_windows.contains(handle));
         var buf: [128]u8 = undefined;
         try testing.expectEqualStrings("Wraith.example.first.tools", native.appId(handle, &buf).?);
 

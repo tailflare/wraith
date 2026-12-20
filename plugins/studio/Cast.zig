@@ -17,18 +17,21 @@ api: W.Api,
 
 /// Owned by Studio.
 picker: W.Picker,
+
 commands: *Commands,
 panel: W.DockPanel,
 search: lib_view.Text = .{},
 
 /// Holds the copied entities, with when they were copied and their version.
 arena: std.heap.ArenaAllocator,
+
 all: []const W.EntityInfo = &.{},
 taken: f64 = 0,
 copies: ?u64 = null,
 
 /// The group of each entity that has one, and the children of each in `all`, in order. Both in `arena`.
 groups: std.hash_map.Auto(W.EntityId, Group) = .empty,
+
 under: std.hash_map.Auto(W.EntityId, std.ArrayList(usize)) = .empty,
 
 rows: std.ArrayList(Row) = .empty,
@@ -40,6 +43,7 @@ opened: std.hash_map.Auto(u64, void) = .empty,
 
 /// The picker `revision` it last expanded to, and the keys of the selected rows.
 opened_to: ?u64 = null,
+
 picks: std.ArrayList(u64) = .empty,
 
 /// The parents of selected rows.

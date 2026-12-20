@@ -6,6 +6,7 @@ struct Date {
 
     /// From 1, as is the day.
     month: u8,
+
     day: u8,
     hour: u8,
     minute: u8,
@@ -38,17 +39,22 @@ trait Time {
 
     /// The functions the game reads the time from.
     fn clocks() []const ClockInfo;
+
+    /// Seconds by `source`, `simulation`'s for the entity's world.
+    fn now(entity: EntityId, source: TimeSource) f64;
 }
 
 /// Frame times over the recent window and since the last reset, in milliseconds unless noted.
 struct FrameStats {
     /// Seconds the window covers: less than `windowLimit` early on or after a reset.
     window: f32,
+
     windowLimit: f32,
     frames: u32,
 
     /// From the average frame time.
     fps: f32,
+
     average: f32,
     shortest: f32,
     longest: f32,
@@ -58,14 +64,17 @@ struct FrameStats {
 
     /// The fps at the 99th and 99.9th percentile frame times.
     low1: f32,
+
     low01: f32,
 
     /// Frames over `hitchFactor` times the median.
     hitches: u32,
+
     hitchFactor: f32,
 
     /// Since the game started or the stats were reset.
     totalFrames: u64,
+
     totalAverage: f32,
     totalShortest: f32,
     totalLongest: f32,
@@ -134,4 +143,12 @@ struct ClockInfo {
 
     /// Calls since it was hooked. They only go up.
     reads: u64,
+}
+
+/// Which of `Time`'s clocks a time is by.
+enum TimeSource {
+    /// The entity's game time, so it follows its speed and stops while it's paused.
+    simulation,
+
+    real,
 }

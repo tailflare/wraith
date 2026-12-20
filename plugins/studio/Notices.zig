@@ -16,13 +16,30 @@ closed: Studio.ClosedNotices = .{},
 /// A bit for each of `lines` that's shown, from `follow`.
 now: atomic.Value(u8) = .init(0),
 
-/// Each field of `ClosedNotices`, by what's applied for it.
+/// Each field of `ClosedNotices`, by whether it's lacking.
 const lines = .{
-    .{ "camera", W.CameraOverride, "Camera isn't supported" },
-    .{ "posing", W.SkeletonOverride, "Posing isn't supported" },
-    .{ "blendShapes", W.BlendShapesOverride, "Blend shapes aren't supported" },
-    .{ "speed", W.Speed, "Speed isn't supported" },
+    .{ "camera", lacksCamera, "Camera isn't supported" },
+    .{ "posing", unapplied(W.SkeletonOverride), "Posing isn't supported" },
+    .{ "blendShapes", unapplied(W.BlendShapesOverride), "Blend shapes aren't supported" },
+    .{ "speed", unapplied(W.Speed), "Speed isn't supported" },
 };
+
+fn unapplied(comptime T: type) fn (W.Scene) bool {
+    return struct {
+        fn lacks(scene: W.Scene) bool {
+            return scene.components(T).applied() == .no;
+        }
+    }.lacks;
+}
+
+/// The game has a camera that can't be moved.
+fn lacksCamera(scene: W.Scene) bool {
+    const v = scene.view();
+    if (v.table == null) return false;
+    defer v.drop();
+    const active = scene.components(W.ActiveCamera).read(v, W.game_entity) orelse return false;
+    return !scene.components(W.Transform).canSet(active.camera);
+}
 
 /// Call as the settings change.
 pub fn read(n: *Notices) void {
@@ -33,7 +50,7 @@ pub fn read(n: *Notices) void {
 pub fn follow(n: *Notices) bool {
     const scene = n.api.scene();
     var now: u8 = 0;
-    inline for (lines, 0..) |l, i| if (!@field(n.closed, l[0]) and scene.components(l[1]).applied() == .no) {
+    inline for (lines, 0..) |l, i| if (!@field(n.closed, l[0]) and l[1](scene)) {
         now |= 1 << i;
     };
     return n.now.swap(now, .acq_rel) != now;

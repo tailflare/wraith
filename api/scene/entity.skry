@@ -5,18 +5,22 @@ namespace Wraith;
 /// Location in the game's world.
 [Component(live), Icon("move-3d")]
 struct Transform {
-    [Length] position: Math.Vec3,
+    [Length, In(Transform.rotation)] position: Math.Vec3,
     rotation: Math.Quat,
     scale: Math.Vec3 = { x: 1, y: 1, z: 1 },
 }
 
 /// It's a person, creature or enemy, not just something with bones.
 [Component(cached), Icon("person-standing")]
-struct Character {}
+struct Character;
 
 /// The box it fits in.
 [Component(live), Icon("box")]
 struct Bounds { [Length] min: Math.Vec3, [Length] max: Math.Vec3 }
+
+/// Its `Bounds` are its children's together, for one the game gives none, like a model of several meshes.
+[Component(cached), Icon("box"), Hidden]
+struct BoundsFromChildren;
 
 /// The game's name for it.
 [Component(cached), Icon("tag"), Hidden]

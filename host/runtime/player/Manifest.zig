@@ -103,8 +103,8 @@ fn changed(a: Allocator, source: []const u8, to: Change, why: *[]const u8) Error
     const comma = lang.lex.next(source, @intCast(end));
     const from = if (comma.tag == .comma) comma.end else end;
     const line = source[lineStart(source, last.at)..last.at];
-    const own_line = std.mem.trim(u8, line, " \t").len == 0;
-    return std.fmt.allocPrint(a, "{s},{s}{s}{s}: {s}{s}{s}", .{ source[0..end], if (own_line) "\n" else " ", if (own_line) line else "", name, value, if (own_line) "," else "", source[from..] });
+    const alone = std.mem.trim(u8, line, " \t").len == 0;
+    return std.fmt.allocPrint(a, "{s},{s}{s}{s}: {s}{s}{s}", .{ source[0..end], if (alone) "\n" else " ", if (alone) line else "", name, value, if (alone) "," else "", source[from..] });
 }
 
 /// Puts each path on its own line if there are several.

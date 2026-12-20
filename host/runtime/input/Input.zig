@@ -53,11 +53,13 @@ lock: os.sync.Mutex = .{},
 
 /// Whoever has an owner's id.
 owners: std.hash_map.Auto(Owner, *Hearer) = .empty,
+
 next_owner: Owner = 1,
 observers: std.ArrayList(*Hearer) = .empty,
 
 /// Pushed, the newest last, which counts.
 modes: std.ArrayList(*Mode) = .empty,
+
 active: ?*Mode = null,
 
 /// Who has each of `devices`, as the router was last told.
@@ -65,10 +67,12 @@ holders: [devices.len]Owner = @splat(Router.game),
 
 /// What the active mode says of the cursor, read each frame without `lock`.
 cursor: Atomic(bool) = .init(false),
+
 hold: Atomic(bool) = .init(false),
 
 /// Best first. The router reads it on any thread, so don't take `lock` or call the router while holding this.
 contexts_lock: os.sync.RwLock = .{},
+
 contexts: std.ArrayList(*Context) = .empty,
 
 /// A bit for each `Control` bound in an active context, so most presses skip `contexts_lock`.
@@ -82,6 +86,7 @@ telling: std.ArrayList(*Hearer) = .empty,
 
 /// Our windows, for focus.
 ours_lock: os.sync.Mutex = .{},
+
 ours: std.ArrayList(Handle) = .empty,
 
 /// The ones that belong to tools.
@@ -89,11 +94,13 @@ tools: std.ArrayList(Handle) = .empty,
 
 /// Which text box has the keyboard. `typing_lock` is taken inside the router's lock, and takes no others.
 typing_game: Atomic(W.TextBox) = .init(.none),
+
 typing_lock: os.sync.Mutex = .{},
 typing_ours: std.array_hash_map.Auto(usize, W.TextBox) = .empty,
 
 /// Frames delivered, and the first a `pauseBindings` doesn't cover.
 delivered: Atomic(u64) = .init(0),
+
 paused_until: Atomic(u64) = .init(0),
 
 /// Frames to be shown before the game's told it's lost focus, 0 when it's not losing it.
@@ -524,6 +531,7 @@ const Mode = struct {
 
     /// Under `lock`.
     mode: W.InputMode,
+
     changed: Things.Callback(Changed),
 
     fn create(things: *Things, mode: W.InputMode, changed: Changed, handler: Handler) error{ OutOfMemory, Closing }!*Mode {
@@ -707,6 +715,7 @@ const Binding = struct {
 
     /// Any of these triggers it. Empty while its key setting is. Guarded by `contexts_lock`.
     chords: []const lib.Chord,
+
     key: ?Store.Key,
     while_typing: bool,
     undoes: bool,

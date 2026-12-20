@@ -110,7 +110,7 @@ pub fn end(cx: *Call, held: Value, parent: ?Value) Fail!void {
     const ticking = qjs.get(ctx, held, "ticking");
     defer c.JS_FreeValue(ctx, ticking);
     untick(ctx, ticking);
-    const stop = own(ctx, held, parent, "stop") orelse return;
+    const stop = functionOf(ctx, held, parent, "stop") orelse return;
     defer c.JS_FreeValue(ctx, stop);
     const given = c.JS_Call(ctx, stop, qjs.undefined_value, 0, null);
     defer c.JS_FreeValue(ctx, given);
@@ -119,7 +119,7 @@ pub fn end(cx: *Call, held: Value, parent: ?Value) Fail!void {
 }
 
 /// Its own function `name`, not one from the code around it.
-fn own(ctx: qjs.Context, held: Value, parent: ?Value, name: [*:0]const u8) ?Value {
+fn functionOf(ctx: qjs.Context, held: Value, parent: ?Value, name: [*:0]const u8) ?Value {
     const f = functionIn(ctx, held, name) orelse return null;
     const outer = functionIn(ctx, parent orelse return f, name) orelse return f;
     defer c.JS_FreeValue(ctx, outer);
@@ -137,7 +137,7 @@ fn functionIn(ctx: qjs.Context, held: Value, name: [*:0]const u8) ?Value {
 
 fn startTicking(cx: *Call, held: Value, parent: ?Value) Fail!void {
     const ctx = cx.on;
-    const tick = own(ctx, held, parent, "tick") orelse return;
+    const tick = functionOf(ctx, held, parent, "tick") orelse return;
     defer c.JS_FreeValue(ctx, tick);
     const wraith = qjs.get(ctx, held, "wraith");
     defer c.JS_FreeValue(ctx, wraith);

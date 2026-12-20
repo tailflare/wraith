@@ -16,6 +16,7 @@ api: W.Scene,
 
 /// The scene's contents, default state for new components, every component type, and when they were copied.
 arena: std.heap.ArenaAllocator,
+
 all: []const W.EntityInfo = &.{},
 kinds: []const W.ComponentInfo = &.{},
 types: []const W.ComponentType = &.{},
@@ -26,10 +27,12 @@ picker: W.Picker,
 
 /// This frame's selection in order. The last is the active one.
 picks: std.ArrayList(W.EntityId) = .empty,
+
 picked: W.EntityId = W.game_entity,
 
 /// This frame's view, for what all of `picks` have. Live values are only read when needed, so it's opened each frame.
 now: W.SceneView = .none,
+
 components: []const W.ComponentInfo = &.{},
 
 /// Holds `components` when several are selected.
@@ -205,6 +208,17 @@ pub fn add(e: *Entities, k: *const W.ComponentInfo) void {
 /// Removes it from everything selected.
 pub fn remove(e: *Entities, component: []const u8, label: []const u8) void {
     for (e.picks.items) |one| e.did("Remove ", label, e.api.remove(one, .from(component)).check());
+}
+
+/// Pins the game's value of each, or goes back to what its plugin said.
+pub fn pin(e: *Entities, component: []const u8, on: bool) void {
+    for (e.picks.items) |one| e.api.hold(one, .from(component), if (on) .from(.pinned) else .none).check() catch |err| return e.failed(e.shared.why(err));
+    e.problem.clear();
+}
+
+/// Each has the game's value from before its edits again.
+pub fn letGoOf(e: *Entities, component: []const u8, label: []const u8) void {
+    for (e.picks.items) |one| e.did("Let go of ", label, e.api.letGo(one, .from(component)).check());
 }
 
 pub fn failed(e: *Entities, why: []const u8) void {

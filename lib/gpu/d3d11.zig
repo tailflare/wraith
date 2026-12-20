@@ -80,6 +80,7 @@ pub const Drawer = struct {
 
     /// All of a target, with a game's frame.
     whole: *D.ID3D11VertexShader,
+
     live: *D.ID3D11PixelShader,
     layout: *D.ID3D11InputLayout,
     constants: *D.ID3D11Buffer,
@@ -349,6 +350,7 @@ pub const Screen = struct {
 
     /// Shows `chain` in a transparent window.
     composed: ?Composed = null,
+
     back: ?*Target = null,
     width: u32,
     height: u32,
@@ -460,8 +462,7 @@ pub const Screen = struct {
         return s.back.?;
     }
 
-    /// Waits for the display if `wait`, or else skips this one while the last is still going out.
-    /// False if its window can't be seen, or it was skipped.
+    /// Waits for the display if `wait`, else skips it while the last is still going out.
     pub fn present(s: *Screen, wait: bool) Error!bool {
         const hr = s.chain.Present(@intFromBool(wait), .{ .DXGI_PRESENT_DO_NOT_WAIT = !wait });
         if (hr == Dxgi.DXGI_ERROR_WAS_STILL_DRAWING) return false;
@@ -478,6 +479,7 @@ pub const Guest = struct {
 
     /// Ours, which theirs is swapped for.
     state: *D.ID3DDeviceContextState,
+
     back: ?*Target = null,
 
     pub fn init(_: std.mem.Allocator, handles: anytype) Error!Guest {
@@ -618,6 +620,7 @@ pub const Shared = struct {
 
     /// What a multisampled frame's resolved into first.
     resolved: ?*D.ID3D11Texture2D,
+
     timer: ?Timer,
 
     const Locked = dxgi.Locked(D.ID3D11Texture2D);
@@ -754,15 +757,18 @@ const Queries = struct {
 pub const Follower = struct {
     /// The shared textures that have been opened, by index.
     opened: [Live.most]?Opened = @splat(null),
+
     turn: u32 = 0,
 
     /// Which frame it has, 0 for none.
     number: u64 = 0,
+
     copy: ?Copy = null,
 
     const Opened = struct {
         /// Null if the game's API has none. Then the result is finished already.
         mutex: ?*Dxgi.IDXGIKeyedMutex,
+
         view: *D.ID3D11ShaderResourceView,
 
         fn init(on: Device, given: *const Live.Given, place: u8) Error!Opened {
@@ -794,6 +800,7 @@ pub const Follower = struct {
 
         /// The view it's drawn with, and the linear one its levels are made through.
         view: *D.ID3D11ShaderResourceView,
+
         levels: *D.ID3D11ShaderResourceView,
 
         fn init(on: Device, width: u32, height: u32) Error!Copy {

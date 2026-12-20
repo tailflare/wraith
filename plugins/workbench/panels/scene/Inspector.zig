@@ -37,7 +37,7 @@ pub fn fingerprint(p: *const Inspector) u64 {
     h.update(e.problem.get());
     for (e.components) |*x| {
         h.update(x.name.slice());
-        std.hash.autoHash(&h, .{ x.applied, x.canSet, e.missing(x) != null, e.isHidden(x.name.slice()) });
+        std.hash.autoHash(&h, .{ x.applied, x.canSet, x.held.get(), e.missing(x) != null, e.isHidden(x.name.slice()) });
     }
     return h.final();
 }
@@ -64,12 +64,18 @@ fn component(p: *Inspector, a: std.mem.Allocator, ui: Ui.View, x: *const W.Compo
     const e = p.entities;
     const in = ui.with(.{ .key = x.name, .tip = x.help, .size = .small, .spacing = 6 }).section(x.label);
     const one = try a.create(Component);
-    one.* = .{ .of = p, .name = try a.dupe(u8, x.name.slice()), .label = try a.dupe(u8, x.label.slice()) };
+    const held = x.held.get();
+    one.* = .{ .of = p, .name = try a.dupe(u8, x.name.slice()), .label = try a.dupe(u8, x.label.slice()), .pinned = held == .pinned };
     const is_state = x.kind == .state;
-    if (is_state) {
+    if (is_state or held != null) {
         const tools = in.corner();
         tools.with(.{ .key = .from("space"), .grow = 1 }).text(.empty);
-        tools.with(.{ .tone = .quiet, .icon = .from("x"), .tip = .from("Remove. None of it has this") }).button(.empty, .init(one, Component.remove));
+        if (is_state) tools.with(.{ .tone = .quiet, .icon = .from("x"), .tip = .from("Remove. None of it has this") }).button(.empty, .init(one, Component.remove));
+        if (held != null) {
+            const tip = if (one.pinned) "Pinned, so the game can't move it. Click to let it" else if (held == .onTop) "Follows the game. Pin it to keep it where it's set" else "Pin it to keep it where it's set";
+            tools.with(.{ .key = .from("pin"), .tone = .quiet, .icon = .from("pin"), .on = one.pinned, .tip = .from(tip) }).button(.empty, .init(one, Component.pin));
+            tools.with(.{ .key = .from("back") }).reset(.from("Let go, back to the game's"), .init(one, Component.letGo));
+        }
     }
     if (is_state and x.applied != .yes) {
         in.with(.{ .key = .from("note"), .tone = .quiet }).text(.from(if (x.applied == .unneeded) "Not needed in this game." else "Not used by any plugin in this game."));
@@ -81,9 +87,18 @@ const Component = struct {
     of: *Inspector,
     name: []const u8,
     label: []const u8,
+    pinned: bool = false,
 
     fn remove(x: *Component) void {
         x.of.entities.remove(x.name, x.label);
+    }
+
+    fn pin(x: *Component) void {
+        x.of.entities.pin(x.name, !x.pinned);
+    }
+
+    fn letGo(x: *Component) void {
+        x.of.entities.letGoOf(x.name, x.label);
     }
 
     fn changed(x: *Component, field: skry.String, problem: skry.String) void {

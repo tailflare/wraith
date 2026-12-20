@@ -91,7 +91,7 @@ pub const Path = struct {
         defer _ = swaps.leave();
         // Ours, like a window's of the UI, is never the game's frame
         const w = sys.opt(Gdi.WindowFromDC(dc));
-        if (!outer or (w != null and gfx.own_windows.contains(w.?))) return original(dc);
+        if (!outer or (w != null and gfx.our_windows.contains(w.?))) return original(dc);
         // The swapping thread has its context current. Without one we can't draw
         const context = sys.opt(devices.wgl("wglGetCurrentContext").?()) orelse return original(dc);
         // After the game's own placing of its window, which follows the mode change
@@ -298,8 +298,8 @@ test "swaps on our own windows aren't the game's, even with its context current"
     _ = c.swap();
     const ours = try window.createHidden();
     defer window.destroy(ours);
-    try gfx.own_windows.add(testing.allocator, ours);
-    defer gfx.own_windows.remove(testing.allocator, ours);
+    try gfx.our_windows.add(testing.allocator, ours);
+    defer gfx.our_windows.remove(testing.allocator, ours);
     const dc = Gdi.GetDC(ours);
     defer _ = Gdi.ReleaseDC(ours, dc);
     try devices.setFormat(dc);

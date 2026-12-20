@@ -53,7 +53,7 @@ pub fn windowOf(f: *const Frame) window.Handle {
 }
 
 /// Our windows presenting through game APIs, which paths never attach to. Any thread.
-pub const own_windows = struct {
+pub const our_windows = struct {
     var lock: os.sync.RwLock = .{};
     var all: std.ArrayList(window.Handle) = .empty;
 

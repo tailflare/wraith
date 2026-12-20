@@ -23,11 +23,13 @@ things: *Things,
 
 /// Its tool, once added.
 of: ?*Docked = null,
+
 label: []const u8 = "",
 arena: std.heap.ArenaAllocator,
 
 /// Null if it's empty.
 plan: ?*const Dock.Plan = null,
+
 dock: Dock,
 empty: ?Empty = null,
 
@@ -121,6 +123,7 @@ pub const Place = struct {
 
     /// How many things fit in it.
     room: u8,
+
     axis: Dock.Axis = .across,
     part: f32 = 0,
     sides: [2]Side = undefined,

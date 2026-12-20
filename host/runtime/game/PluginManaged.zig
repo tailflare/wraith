@@ -136,18 +136,18 @@ pub fn offsetAt(p: *PluginManaged, field: []const u8) ?usize {
     const a = p.game.a;
     const got = p.offsets.getOrPut(a, field) catch return 0;
     if (got.found_existing) return @intFromPtr(got.value_ptr.*);
-    const kept = a.create(u32) catch {
+    const stored = a.create(u32) catch {
         _ = p.offsets.remove(field);
         return 0;
     };
     got.key_ptr.* = a.dupe(u8, field) catch {
-        a.destroy(kept);
+        a.destroy(stored);
         _ = p.offsets.remove(field);
         return 0;
     };
-    kept.* = offset;
-    got.value_ptr.* = kept;
-    return @intFromPtr(kept);
+    stored.* = offset;
+    got.value_ptr.* = stored;
+    return @intFromPtr(stored);
 }
 
 /// The game's own C# runtime, if it's running.

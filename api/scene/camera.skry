@@ -11,22 +11,12 @@ struct Camera {
 
     /// From top to bottom, in radians.
     [Label("Field of view"), Unit(" rad")] fov: f32,
+
     near: f32,
     far: f32,
 
     /// Camera clip space to screen (window, viewport, texture etc)
     screen: Math.Mat4 = {},
-}
-
-/// Overrides the game's camera. Null values stay the game's.
-[Component(state), Needs(Camera), Icon("camera")]
-struct CameraOverride {
-    /// As its `Transform` has them.
-    [Length] position: ?Math.Vec3,
-    rotation: ?Math.Quat,
-
-    /// From top to bottom, in radians.
-    [Label("Field of view"), Unit(" rad")] fov: ?f32,
 }
 
 /// The camera the game has active, whatever `ActiveCameraOverride` says.
@@ -36,9 +26,10 @@ struct ActiveCamera { [Has(Camera)] camera: EntityId }
 struct NewCamera {
     /// Keeps it the same camera as the list changes. The next free one.
     [Hidden] key: u32,
+
     name: string = "Camera",
 
-    /// Whose settings it starts with. A fresh one if null.
+    /// Whose settings and place it starts with. The active camera's if null.
     [Has(Camera)] like: ?EntityId = null,
 }
 

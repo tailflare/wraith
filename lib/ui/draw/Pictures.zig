@@ -55,7 +55,7 @@ const Shown = struct {
 };
 
 /// How many frames one outlasts being seen.
-const kept_for = 120;
+const lasts_for = 120;
 
 /// What to draw `p` with, or null without the memory.
 pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture) ?c.ImTextureRef {
@@ -80,7 +80,7 @@ pub fn upload(t: *Pictures, drawer: anytype) !void {
     var it = t.all.iterator();
     while (it.next()) |e| {
         const s = e.value_ptr;
-        if (s.frames > kept_for) {
+        if (s.frames > lasts_for) {
             const p = s.what;
             s.letGo(drawer);
             t.all.removeByPtr(e.key_ptr);
@@ -167,6 +167,6 @@ test "drawn filling its room inside a shape, made again on another device, and l
     var drawer: D3d.Drawer = try .init(device);
     defer drawer.deinit();
     defer s.release(&drawer);
-    for (0..kept_for + 2) |_| try s.ui.pictures.upload(&drawer);
+    for (0..lasts_for + 2) |_| try s.ui.pictures.upload(&drawer);
     try testing.expectEqual(1, p.refs.holders());
 }

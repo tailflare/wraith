@@ -22,10 +22,12 @@ lock: os.sync.Mutex = .{},
 
 /// By order, then as they came.
 tiles: std.ArrayList(*Tile) = .empty,
+
 last: u32 = 0,
 
 /// The developer bar's stats in the order added, and their last values.
 sources: std.ArrayList(*Facts) = .empty,
+
 facts: std.ArrayList(Ui.Fact) = .empty,
 
 /// Which are open.

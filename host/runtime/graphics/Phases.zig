@@ -30,20 +30,24 @@ lock: os.sync.Mutex = .{},
 
 /// In the order they were declared. Never freed until `deinit`.
 loops: std.ArrayList(*Loop) = .empty,
+
 all: std.ArrayList(*Phase) = .empty,
 
 /// Frame and update counts since Wraith started. The next runtime continues from them.
 frames: os.atomic.Value(u64) = .init(0),
+
 ticks: os.atomic.Value(u64) = .init(0),
 
 /// Phases Wraith runs itself. Null until its API is declared.
 draw_ui: ?*Phase = null,
+
 present: ?*Phase = null,
 
 /// A `Wraith.Loop`.
 pub const Loop = struct {
     /// In full.
     name: []const u8,
+
     help: []const u8 = "",
 
     /// How many libraries that are there declare it.
@@ -69,6 +73,7 @@ pub const Loop = struct {
 
     /// Its rounds, `here` for all but Wraith's.
     rounds: *os.atomic.Value(u64),
+
     here: os.atomic.Value(u64) = .init(0),
 
     /// The last thread it ran on. 0 until its first phase.
@@ -83,6 +88,7 @@ pub const Loop = struct {
 pub const Phase = struct {
     /// In full.
     name: []const u8,
+
     help: []const u8 = "",
     loop: *Loop,
     declared: u32 = 0,
@@ -108,6 +114,7 @@ pub const Phase = struct {
 
     /// The last round it ran in, or should have.
     ran: u64 = std.math.maxInt(u64),
+
     runs: u64 = 0,
 
     /// It has started and isn't over.
@@ -115,6 +122,7 @@ pub const Phase = struct {
 
     /// When it last started, how long after its round began, and how long it took, in nanoseconds.
     since: u64 = 0,
+
     at: u64 = 0,
     took: u64 = 0,
 
@@ -151,10 +159,12 @@ pub const Phase = struct {
 pub const Moment = struct {
     /// Wraith's own, before everything here and after it.
     starts: ?Hook = null,
+
     ends: ?Hook = null,
 
     /// Run once each, before `callbacks`.
     posted: std.ArrayList(*Call) = .empty,
+
     callbacks: std.ArrayList(*Call) = .empty,
 
     /// The calls of a run, reused. Owned by whoever is `running`.

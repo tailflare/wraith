@@ -1,4 +1,4 @@
-//! Flies the active camera, then parks it or gives it back. Uses its `CameraOverride`, which is only an undo step when parked.
+//! Flies the active camera, then parks it or gives it back. Parking is an undo step.
 //! Runs on the game's thread before its update, so the game uses this frame's camera.
 //! The cursor stays visible while flying. Holding a mouse button on the game locks it to look around.
 
@@ -41,12 +41,12 @@ instead: W.Components(W.ActiveCameraOverride) = .none,
 cameras: W.Components(W.Camera) = .none,
 places: W.Components(W.Transform) = .none,
 boxes: W.Components(W.Bounds) = .none,
-overrides: W.Components(W.CameraOverride) = .none,
 flying: W.Setting(Studio.Flying) = .none,
 bound: W.Setting(Studio.CameraKeys) = .none,
 
 /// What the player wants, done before the next update.
 wanted: atomic.Value(Doing) = .init(.off),
+
 doing: atomic.Value(Doing) = .init(.off),
 
 /// The mode it takes the input by counts, as the bar's isn't open over it.
@@ -66,14 +66,17 @@ wants_look: atomic.Value(bool) = .init(false),
 
 /// The mouse was over the game last frame, not over any UI, and the game was visible.
 over: atomic.Value(bool) = .init(false),
+
 drawn: atomic.Value(bool) = .init(false),
 
 /// For `look_mode`, which the render thread pushes. Null while it isn't turning.
 look_lock: std.Io.Mutex = .init,
+
 look_mode: ?W.PushedMode = null,
 
 /// For what follows, from any thread.
 lock: std.Io.Mutex = .init,
+
 feel: Studio.Flying = .{},
 controls: Controls = .{},
 
@@ -82,10 +85,12 @@ held: std.enums.EnumArray(Held, u8) = .initFill(0),
 
 /// How far the mouse has moved since the last step, in pixels, and the wheel in notches.
 mouse: [2]f32 = .{ 0, 0 },
+
 wheel: f32 = 0,
 
 /// The wheel over Studio's picture without a button, in notches. Always moves closer.
 scrolled: f32 = 0,
+
 levels: bool = false,
 goes_back: bool = false,
 
@@ -100,6 +105,7 @@ angles_wanted: ?Vec3 = null,
 
 /// As the last step left it, for the panel.
 fov: ?f32 = null,
+
 place: ?Place = null,
 
 /// It's to go around `pivot` rather than fly freely.
@@ -107,6 +113,7 @@ orbits: atomic.Value(bool) = .init(false),
 
 /// What to orbit next, and where on the entity. Guarded by `lock`.
 around_wanted: ?Around = null,
+
 point_wanted: ?Vec3 = null,
 distance_wanted: ?f32 = null,
 
@@ -126,7 +133,12 @@ mode_is: W.InputMode = .{},
 layer: Skry.Owned = .none,
 stepped: f64 = 0,
 camera: ?W.EntityId = null,
-drive: W.Drive(W.CameraOverride) = .none,
+drive: W.Drive(W.Transform) = .none,
+zoom: W.Drive(W.Camera) = .none,
+
+/// The flown camera's, which flying leaves alone.
+scale: Vec3 = .{ .x = 1, .y = 1, .z = 1 },
+
 flight: Flight = undefined,
 
 /// From a camera that looks along +Z with +Y up to how the game has one.
@@ -134,6 +146,7 @@ axes: Quat = .identity,
 
 /// Where the flight before this one, and this one, started.
 before: ?Start = null,
+
 start_: ?Start = null,
 parked: std.ArrayList(W.EntityId) = .empty,
 
@@ -176,7 +189,6 @@ pub fn start(c: *Freecam) !void {
     c.cameras = scene.components(W.Camera);
     c.places = scene.components(W.Transform);
     c.boxes = scene.components(W.Bounds);
-    c.overrides = scene.components(W.CameraOverride);
     c.flying = c.api.settings().of(Studio.Flying);
     c.follow(c.flying.get());
     c.bound = c.api.settings().of(Studio.CameraKeys);
@@ -188,7 +200,7 @@ pub fn start(c: *Freecam) !void {
     c.window_keys = input.context(false);
     if (c.of_settings[0].table == null or c.of_settings[1].table == null or c.keys.table == null or c.flying_keys.table == null or c.window_keys.table == null) return error.Closing;
     _ = try c.keys.bindKey(.from(group ++ "fly"), .{ .inTools = false }, .init(c, whenPressed(toggle))).get();
-    _ = try c.keys.bindKey(.from(group ++ "giveBack"), .{ .inTools = false }, .init(c, whenPressed(giveBack))).get();
+    _ = try c.keys.bindKey(.from(group ++ "reset"), .{ .inTools = false }, .init(c, whenPressed(resetActive))).get();
     inline for (comptime std.enums.values(Held)) |what| {
         _ = try c.flying_keys.bindKey(.from(group ++ @tagName(what)), .{ .inTools = false, .held = true }, .init(c, whileHeld(what))).get();
         _ = try c.window_keys.bindKey(.from(group ++ @tagName(what)), .{ .held = true }, .init(c, whileHeld(what))).get();
@@ -230,8 +242,21 @@ pub fn park(c: *Freecam) void {
     c.want(.parked);
 }
 
-pub fn giveBack(c: *Freecam) void {
-    c.want(.off);
+/// The game has them back, as their plugin holds them. A flown or parked one stops.
+pub fn reset(c: *Freecam, cameras: []const W.EntityId) void {
+    const active = c.activeCamera();
+    for (cameras) |camera| {
+        if (camera == active and c.wanted.load(.acquire) != .off) {
+            c.want(.off);
+            continue;
+        }
+        c.places.letGo(camera).check() catch |err| std.log.warn("can't reset the camera: {t}", .{err});
+        c.cameras.letGo(camera).check() catch |err| std.log.warn("can't reset the camera: {t}", .{err});
+    }
+}
+
+fn resetActive(c: *Freecam) void {
+    c.reset(&.{c.activeCamera() orelse return});
 }
 
 fn want(c: *Freecam, to: Doing) void {
@@ -436,7 +461,8 @@ pub fn activeCamera(c: *const Freecam) ?W.EntityId {
 
 /// Whether anything here can move it.
 pub fn isPossible(c: *const Freecam) bool {
-    return c.overrides.applied() == .yes;
+    const camera = c.activeCamera() orelse return false;
+    return c.places.canSet(camera);
 }
 
 fn follow(c: *Freecam, to: Studio.Flying) void {
@@ -715,16 +741,27 @@ fn leave(c: *Freecam, to_stay: bool) void {
         const v = c.api.scene().view();
         if (v.table == null) break :stay;
         defer v.drop();
-        c.overrides.set(camera, overrideIn(v, camera, c.axes, c.flight.now)).check() catch break :stay;
+        // Set while still driven, so the step starts from where the game had it
+        c.places.set(camera, c.placeIn(v, camera)).check() catch break :stay;
+        c.places.hold(camera, .from(.pinned)).check() catch {};
+        if (c.lensOf(camera)) |lens| {
+            c.cameras.set(camera, lens).check() catch {};
+            c.cameras.hold(camera, .from(.pinned)).check() catch {};
+        }
         if (std.mem.findScalar(W.EntityId, c.parked.items, camera) == null) c.parked.appendAssumeCapacity(camera);
     }
     c.drive.drop();
     c.drive = .none;
+    if (c.zoom.table != null) c.zoom.drop();
+    c.zoom = .none;
 }
 
 fn giveAllBack(c: *Freecam) void {
     // Null if it's gone, or the player took it over
-    for (c.parked.items) |camera| c.overrides.remove(camera).check() catch {};
+    for (c.parked.items) |camera| {
+        c.places.letGo(camera).check() catch {};
+        c.cameras.letGo(camera).check() catch {};
+    }
     c.parked.clearRetainingCapacity();
 }
 
@@ -773,7 +810,8 @@ fn step(c: *Freecam, flown: bool) void {
             .angles = Flight.within(c.flight.to.angles),
         };
     }
-    c.drive.set(.from(overrideIn(v, camera, c.axes, c.flight.now)));
+    c.drive.set(.from(c.placeIn(v, camera)));
+    if (c.zoom.table != null) if (c.lensOf(camera)) |lens| c.zoom.set(.from(lens));
 }
 
 /// Starts and stops going around something, which is where that is then.
@@ -855,13 +893,15 @@ fn middleOf(c: *const Freecam, v: W.SceneView, pick: W.Pick) ?Vec3 {
 /// Starts from where `camera` is now. False if that isn't known yet.
 fn board(c: *Freecam, v: W.SceneView, camera: W.EntityId) bool {
     const at = c.places.raw(camera).get() orelse return false;
-    const drive = c.overrides.drive(camera);
+    const drive = c.places.drive(camera);
     if (drive.table == null) return false;
     c.axes = axesOf(v, camera);
+    c.scale = at.scale;
     const ours = v.toWraith(camera, at);
     const fov: ?f32 = if (c.cameras.raw(camera).get()) |x| (if (x.fov > 0) x.fov else null) else null;
     c.flight = .at(.of(ours.position, c.axes.mul(ours.rotation), fov));
     c.drive = drive;
+    if (fov != null) c.zoom = c.cameras.drive(camera);
     c.camera = camera;
     if (c.start_ == null) c.start_ = .{ .camera = camera, .pose = c.flight.now };
     return true;
@@ -875,9 +915,19 @@ fn axesOf(v: W.SceneView, camera: W.EntityId) Quat {
     return .fromAxes(up.cross(ahead), up, ahead);
 }
 
-fn overrideIn(v: W.SceneView, camera: W.EntityId, axes: Quat, pose: Flight.Pose) W.CameraOverride {
-    const there = v.fromWraith(camera, .{ .position = pose.position, .rotation = axes.inverse().mul(pose.rotation()) });
-    return .{ .position = .from(there.position), .rotation = .from(there.rotation.normalize()), .fov = if (pose.fov) |x| .from(x) else .none };
+/// Where it's flown to, in its world.
+fn placeIn(c: *const Freecam, v: W.SceneView, camera: W.EntityId) W.Transform {
+    const pose = c.flight.now;
+    const there = v.fromWraith(camera, .{ .position = pose.position, .rotation = c.axes.inverse().mul(pose.rotation()) });
+    return .{ .position = there.position, .rotation = there.rotation.normalize(), .scale = c.scale };
+}
+
+/// The game's camera with the flight's field of view, or null if it has none.
+fn lensOf(c: *const Freecam, camera: W.EntityId) ?W.Camera {
+    const fov = c.flight.now.fov orelse return null;
+    var lens = c.cameras.raw(camera).get() orelse return null;
+    lens.fov = fov;
+    return lens;
 }
 
 /// Takes the input since the last step, the flight settings and speed, and whether the wheel changed it.

@@ -28,6 +28,10 @@ pub const PluginTime = opaque {
         return t.of().scene.time.simulation(entity);
     }
 
+    pub fn now(t: *PluginTime, entity: W.EntityId, source: W.TimeSource) f64 {
+        return t.of().scene.time.secondsBy(entity, source);
+    }
+
     pub fn speed(t: *PluginTime, entity: W.EntityId) f32 {
         return t.of().scene.time.speed(entity);
     }

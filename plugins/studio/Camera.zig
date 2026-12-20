@@ -1,4 +1,4 @@
-//! Studio's camera controls under the picture: fly, park, give back, field of view, and a popup with its position and flight settings. Also the selected cameras' numbers in the details.
+//! Studio's camera controls under the picture, and the selected cameras' numbers.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -29,14 +29,80 @@ pub fn strip(p: *Camera, ui: Ui.View) void {
     const active = p.freecam.activeCamera();
     const can = active != null and p.freecam.isPossible();
     ui.with(.{ .key = .from("who"), .width = 92, .icon = .from("video"), .cut = true, .tone = if (doing == .off) .soft else .warning }).text(.from(if (!can) "Can't move" else p.said()));
-    p.whose(ui, can, false);
+    p.whose(ui, can);
     p.modes(ui, can);
     const entity = active orelse return;
-    if (Sees.make(p, &.{.{ .entity = entity }}, .fov)) |sees| ui.with(.{ .key = .from("fov"), .width = 168 }).live(1, .owned(sees, Sees.build, Sees.drop)) else |_| {}
+    const pinned = p.pinnedOf(&.{entity});
+    ui.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(pin_tip) }).button(.empty, .init(p, pinActive));
+    ui.with(.{ .key = .from("reset"), .icon = .from("rotate-ccw"), .enabled = p.canReset(&.{entity}), .tip = .from(reset_tip) }).button(.empty, .init(p, resetActive));
     const fast = ui.with(.{ .key = .from("speed"), .spacing = 6 }).row();
     fast.with(.{ .tone = .soft }).text(.from("Speed"));
     fast.with(.{ .key = .from("value"), .width = 92, .tip = .from("How fast it flies. Hold the right button and scroll to change it") }).number(.empty, p.api.settings().of(Studio.Flying).get().speed, .{ .min = 0.1, .max = 100, .step = 0.1, .unit = .from(" m/s") }, .init(p, setSpeed));
     ui.with(.{ .key = .from("more"), .icon = .from("sliders-horizontal"), .tip = .from("Select the camera to see more in Details") }).button(.empty, .init(p, pickIt));
+}
+
+/// Whether it's a camera, also with no value read yet.
+pub fn isCamera(v: W.SceneView, entity: W.EntityId) bool {
+    return std.mem.findScalar(W.EntityId, v.having(.from("Wraith.Camera")).slice(), entity) != null;
+}
+
+pub const pin_tip = "Pinned stays where it's set. Unpinned follows the game, where its plugin allows";
+
+/// Whether the edits to them, but a flying one's, are all pinned. Null with none.
+pub fn pinnedOf(p: *Camera, entities: []const W.EntityId) ?bool {
+    const c = p.freecam;
+    const flown = if (c.placeNow() != null) c.activeCamera() else null;
+    var is_any = false;
+    for (entities) |entity| {
+        if (entity == flown) continue;
+        for ([_]?W.Held{ c.places.held(entity).get(), c.cameras.held(entity).get() }) |held| {
+            is_any = is_any or held != null;
+            if (held != null and held != .pinned) return false;
+        }
+    }
+    return if (is_any) true else null;
+}
+
+/// Pins where they are and their lenses, or goes back to what their plugin said, but a flying one's.
+pub fn pin(p: *Camera, entities: []const W.EntityId, on: bool) void {
+    const c = p.freecam;
+    const flown = if (c.placeNow() != null) c.activeCamera() else null;
+    const held: skry.Opt(W.Held) = if (on) .from(.pinned) else .none;
+    for (entities) |entity| {
+        if (entity == flown) continue;
+        c.places.hold(entity, held).check() catch |err| std.log.warn("can't pin the camera: {t}", .{err});
+        c.cameras.hold(entity, held).check() catch |err| std.log.warn("can't pin the camera: {t}", .{err});
+    }
+}
+
+/// Pins or unpins all of them.
+pub fn togglePin(p: *Camera, entities: []const W.EntityId) void {
+    p.pin(entities, !(p.pinnedOf(entities) orelse false));
+}
+
+fn pinActive(p: *Camera) void {
+    p.togglePin(&.{p.freecam.activeCamera() orelse return});
+}
+
+pub const reset_tip = "Reset to how the game has it";
+
+/// Whether any has edits or is flown.
+pub fn canReset(p: *Camera, entities: []const W.EntityId) bool {
+    const c = p.freecam;
+    const active = c.activeCamera();
+    for (entities) |entity| {
+        if (entity == active and c.doing.load(.acquire) != .off) return true;
+    }
+    return p.pinnedOf(entities) != null;
+}
+
+pub fn reset(p: *Camera, entities: []const W.EntityId) void {
+    p.freecam.reset(entities);
+    p.steps.did("Reset camera");
+}
+
+pub fn resetActive(p: *Camera) void {
+    p.reset(&.{p.freecam.activeCamera() orelse return});
 }
 
 fn said(p: *Camera) []const u8 {
@@ -48,13 +114,11 @@ fn said(p: *Camera) []const u8 {
     };
 }
 
-/// Shows who controls it. Without `is_named` there's little space.
-fn whose(p: *Camera, ui: Ui.View, can: bool, is_named: bool) void {
+fn whose(p: *Camera, ui: Ui.View, can: bool) void {
     const c = p.freecam;
     const doing = c.doing.load(.acquire);
     const flies = ui.with(.{ .key = .from("fly"), .width = 84, .tone = .main, .enabled = can });
     if (doing == .flying) flies.with(.{ .key = .from("fly"), .width = 84, .tone = .main, .icon = .from("square-parking"), .tip = .from("Keeps the camera where it is and gives the controls back to the game") }).button(.from("Park"), .init(c, Freecam.park)) else flies.with(.{ .key = .from("fly"), .width = 84, .tone = .main, .enabled = can, .icon = .from("send"), .tip = .from("Move with the keys. Hold the right button on the picture to look around") }).button(.from("Fly"), .init(c, Freecam.fly));
-    ui.with(.{ .key = .from("give"), .enabled = doing != .off, .icon = .from("undo-2"), .tip = .from("Give the camera back to the game") }).button(.from(if (is_named) "Give back" else ""), .init(c, Freecam.giveBack));
 }
 
 fn modes(p: *Camera, ui: Ui.View, can: bool) void {
@@ -74,11 +138,11 @@ pub fn build(p: *Camera, ui: Ui.View, picks: []const W.Pick) void {
     const is_active = picks.len == 1 and c.activeCamera() == picks[0].entity;
     const can = is_active and c.isPossible();
     if (is_active) {
-        p.whose(ui.with(.{ .key = .from("now"), .spacing = 4 }).named(.from(p.said())), can, true);
+        p.whose(ui.with(.{ .key = .from("now"), .spacing = 4 }).named(.from(p.said())), can);
         p.modes(ui.with(.{ .key = .from("mode"), .spacing = 4 }).named(.from("Mode")), can);
         if (c.orbits.load(.acquire)) ui.with(.{ .key = .from("orbit") }).live(1, .init(p, orbit));
     }
-    if (Sees.make(p, picks, .all)) |sees| ui.with(.{ .key = .from("sees") }).live(1, .owned(sees, Sees.build, Sees.drop)) else |_| {}
+    if (Sees.make(p, picks)) |sees| ui.with(.{ .key = .from("sees") }).live(1, .owned(sees, Sees.build, Sees.drop)) else |_| {}
     if (!is_active) return;
     const feel = p.api.settings().of(Studio.Flying).get();
     const flight = ui.with(.{ .key = .from("flight"), .size = .small, .spacing = 6 }).section(.from("Flying"));
@@ -135,15 +199,15 @@ fn changes(comptime field: []const u8) fn (*Camera, f32) void {
 /// Their position, rotation and field of view, where they all match.
 const Sees = struct {
     of: *Camera,
-    shows: enum { all, fov },
     entities: []const W.EntityId,
     places: []Vec3,
 
     /// In degrees: up, right, and tipped to the left.
     angles: []Vec3,
+
     fovs: []f64,
 
-    fn make(p: *Camera, picks: []const W.Pick, shows: @FieldType(Sees, "shows")) !*Sees {
+    fn make(p: *Camera, picks: []const W.Pick) !*Sees {
         const x = try p.a.create(Sees);
         errdefer p.a.destroy(x);
         const entities = try Details.entitiesOf(p.a, picks);
@@ -154,7 +218,7 @@ const Sees = struct {
         errdefer p.a.free(angles);
         const fovs = try p.a.alloc(f64, entities.len);
         errdefer p.a.free(fovs);
-        x.* = .{ .of = p, .shows = shows, .entities = entities, .places = places, .angles = angles, .fovs = fovs };
+        x.* = .{ .of = p, .entities = entities, .places = places, .angles = angles, .fovs = fovs };
         return x;
     }
 
@@ -174,25 +238,21 @@ const Sees = struct {
         defer v.drop();
         const flown = x.flownNow();
         var is_moved = false;
-        var is_turned = false;
         var is_zoomed = false;
         const orbits = x.entities.len == 1 and c.orbits.load(.acquire) and c.activeNow(v) == x.entities[0];
         for (x.entities, x.places, x.angles, x.fovs) |entity, *place, *angles, *fov| {
-            const over: ?*const W.CameraOverride = if (entity == flown) null else c.overrides.read(v, entity);
-            if (over) |o| {
-                is_moved = is_moved or o.position.get() != null;
-                is_turned = is_turned or o.rotation.get() != null;
-                is_zoomed = is_zoomed or o.fov.get() != null;
+            if (entity != flown) {
+                is_moved = is_moved or c.places.held(entity).get() != null;
+                is_zoomed = is_zoomed or c.cameras.held(entity).get() != null;
             }
             const there = if (entity == flown) c.placeNow() else null;
-            place.* = if (there) |t| t.at else (if (over) |o| o.position.get() else null) orelse if (c.places.read(v, entity)) |t| t.position else return;
-            const turned = if (there) |t| t.angles else Freecam.anglesOf(v, entity, (if (over) |o| o.rotation.get() else null) orelse if (c.places.read(v, entity)) |t| t.rotation else return);
+            place.* = if (there) |t| t.at else if (c.places.read(v, entity)) |t| t.position else return;
+            const turned = if (there) |t| t.angles else Freecam.anglesOf(v, entity, if (c.places.read(v, entity)) |t| t.rotation else return);
             angles.* = .init(rounded(-turned.x), rounded(turned.y), rounded(turned.z));
-            fov.* = ((if (entity == flown) c.fovNow() else null) orelse (if (over) |o| o.fov.get() else null) orelse (c.cameras.read(v, entity) orelse return).fov) * degrees;
+            fov.* = ((if (entity == flown) c.fovNow() else null) orelse (c.cameras.read(v, entity) orelse return).fov) * degrees;
             fov.* = @round(fov.* * 10) / 10;
         }
         const can = c.isPossible();
-        if (x.shows == .fov) return x.buildFov(ui, can, is_zoomed);
         // While orbiting, the target sets its position
         if (!orbits) {
             const at = ui.with(.{ .key = .from("position"), .spacing = 4 }).named(.from("Position"));
@@ -202,14 +262,9 @@ const Sees = struct {
         }
         const turns = ui.with(.{ .key = .from("rotation"), .spacing = 4 }).named(.from("Rotation"));
         turns.with(.{ .enabled = can, .tip = .from("Pitch, yaw and roll") }).vectors(.from(@as([]const Vec3, x.angles)), .{ .step = 0.1, .speed = 0.25, .unit = .from("°") }, .init(x, turn));
-        turns.with(.{ .key = .from("back"), .enabled = is_turned }).reset(.from("Reset"), .init(x, turnBack));
-        if (x.shows == .all) x.buildFov(ui, can, is_zoomed);
-    }
-
-    fn buildFov(x: *Sees, ui: Ui.View, can: bool, is_zoomed: bool) void {
+        turns.with(.{ .key = .from("back"), .enabled = is_moved }).reset(.from("Reset"), .init(x, turnBack));
         if (x.fovs[0] <= 0) return;
-        const of = ui.with(.{ .key = .from("fov"), .spacing = 4 });
-        const row = if (x.shows == .all) of.named(.from("Field of view")) else of.row();
+        const row = ui.with(.{ .key = .from("fov"), .spacing = 4 }).named(.from("Field of view"));
         const range: Ui.Range = .{ .min = 5, .max = Flight.most_fov * degrees, .step = 1, .unit = .from("°") };
         const value = row.with(.{ .key = .from("value"), .grow = 1, .enabled = can, .tip = .from("Field of view") });
         if (x.fovs.len == 1) value.slider(.empty, @floatCast(x.fovs[0]), range, .init(x, setFov)) else value.numbers(.empty, .from(@as([]const f64, x.fovs)), range, .init(x, setFovs));
@@ -232,16 +287,12 @@ const Sees = struct {
         x.change("Position", setPosition);
     }
 
-    fn setPosition(x: *Sees, i: usize, flown: bool, now: *W.CameraOverride) void {
-        if (flown) x.of.freecam.setPlace(x.places[i]) else now.position = .from(x.places[i]);
+    fn setPosition(x: *Sees, i: usize, flown: bool, now: *Now) void {
+        if (flown) x.of.freecam.setPlace(x.places[i]) else now.place.position = x.places[i];
     }
 
     fn putBack(x: *Sees) void {
-        x.change("Position", struct {
-            fn set(_: *Sees, _: usize, _: bool, now: *W.CameraOverride) void {
-                now.position = .none;
-            }
-        }.set);
+        x.letGo("Position", W.Transform);
     }
 
     fn turn(x: *Sees, to: skry.ConstSlice(Vec3)) void {
@@ -250,7 +301,7 @@ const Sees = struct {
         x.change("Rotation", setRotation);
     }
 
-    fn setRotation(x: *Sees, i: usize, flown: bool, now: *W.CameraOverride) void {
+    fn setRotation(x: *Sees, i: usize, flown: bool, now: *Now) void {
         const shown = x.angles[i];
         // Straight up and down, right is anywhere
         const angles = Vec3.init(std.math.clamp(-shown.x, -89.5, 89.5), shown.y, shown.z).scale(1.0 / degrees);
@@ -258,15 +309,11 @@ const Sees = struct {
         const v = x.of.api.scene().view();
         if (v.table == null) return;
         defer v.drop();
-        now.rotation = .from(Freecam.rotationOf(v, x.entities[i], angles));
+        now.place.rotation = Freecam.rotationOf(v, x.entities[i], angles);
     }
 
     fn turnBack(x: *Sees) void {
-        x.change("Rotation", struct {
-            fn set(_: *Sees, _: usize, _: bool, now: *W.CameraOverride) void {
-                now.rotation = .none;
-            }
-        }.set);
+        x.letGo("Rotation", W.Transform);
     }
 
     /// In degrees, rounded to what's known.
@@ -282,38 +329,51 @@ const Sees = struct {
         if (to.len != x.fovs.len) return;
         @memcpy(x.fovs, to.slice());
         x.change("Field of view", struct {
-            fn set(s: *Sees, i: usize, flown: bool, now: *W.CameraOverride) void {
+            fn set(s: *Sees, i: usize, flown: bool, now: *Now) void {
                 const fov: f32 = @floatCast(s.fovs[i] / degrees);
-                if (flown) s.of.freecam.setFov(fov) else now.fov = .from(fov);
+                if (flown) return s.of.freecam.setFov(fov);
+                if (now.lens) |*l| l.fov = fov;
             }
         }.set);
     }
 
     fn unsetFov(x: *Sees) void {
-        x.change("Field of view", struct {
-            fn set(_: *Sees, _: usize, _: bool, now: *W.CameraOverride) void {
-                now.fov = .none;
-            }
-        }.set);
+        x.letGo("Field of view", W.Camera);
     }
 
+    /// The game has its `T` again, but a flying camera's.
+    fn letGo(x: *Sees, title: []const u8, comptime T: type) void {
+        const flown = x.flownNow();
+        const of = x.of.api.scene().components(T);
+        for (x.entities) |entity| {
+            if (entity == flown) continue;
+            of.letGo(entity).check() catch |err| std.log.warn("can't change the camera: {t}", .{err});
+        }
+        x.of.steps.did(title);
+    }
+
+    /// One camera's values, as changed.
+    const Now = struct { place: W.Transform, lens: ?W.Camera };
+
     /// A flying camera is changed by its flight, without an undo step.
-    fn change(x: *Sees, title: []const u8, comptime set: fn (*Sees, usize, bool, *W.CameraOverride) void) void {
+    fn change(x: *Sees, title: []const u8, comptime set: fn (*Sees, usize, bool, *Now) void) void {
         const c = x.of.freecam;
         const v = x.of.api.scene().view();
         if (v.table == null) return;
         defer v.drop();
         const flown = if (set == setRotation) x.steeredNow() else x.flownNow();
         for (x.entities, 0..) |entity, i| {
-            var now: W.CameraOverride = .{ .position = .none, .rotation = .none, .fov = .none };
-            if (entity != flown) if (c.overrides.read(v, entity)) |o| {
-                now = o.*;
-            };
-            set(x, i, entity == flown, &now);
-            if (entity == flown) continue;
-            const is_nothing = now.fov.get() == null and now.position.get() == null and now.rotation.get() == null;
-            const done = if (is_nothing) c.overrides.remove(entity) else c.overrides.set(entity, now);
-            done.check() catch |err| std.log.warn("can't change the camera: {t}", .{err});
+            if (entity == flown) {
+                var unused: Now = undefined;
+                set(x, i, true, &unused);
+                continue;
+            }
+            const place = c.places.read(v, entity) orelse continue;
+            const lens = c.cameras.read(v, entity);
+            var now: Now = .{ .place = place.*, .lens = if (lens) |l| l.* else null };
+            set(x, i, false, &now);
+            if (!std.meta.eql(now.place, place.*)) c.places.set(entity, now.place).check() catch |err| std.log.warn("can't move the camera: {t}", .{err});
+            if (now.lens) |l| if (l.fov != lens.?.fov) c.cameras.set(entity, l).check() catch |err| std.log.warn("can't zoom the camera: {t}", .{err});
             x.of.steps.did(title);
         }
     }

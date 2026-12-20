@@ -25,6 +25,7 @@ things: *Things,
 
 /// Each provided object's guards, freed with it, as its dependents may hold the object till then.
 guarded: std.ArrayList(*Guarded) = .empty,
+
 lock: os.sync.Mutex = .{},
 
 /// A provided object's own owner, under its plugin's, with guards for it.
@@ -49,6 +50,7 @@ pub const List = Things.Newest(Given, unheard);
 const Given = struct {
     /// Its trait's. The name's its code's own.
     of: Skry.TypeId,
+
     it: Skry.Any,
 };
 

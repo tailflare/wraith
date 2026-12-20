@@ -360,14 +360,14 @@ test "baked, the bones are where the chain had them" {
     const edits = [_]W.BoneOverride{.{ .bone = id(3), .position = .none, .rotation = .from(Quat.fromAxisAngle(.unit_x, 0.6)), .scale = .none }};
     const c = chainTo(.ccd, 4, .init(2, 1, 1));
     var solved = arm.worlds;
-    _ = try posing.apply(a, &arm.bones, &edits, &solved);
+    _ = try posing.apply(a, &arm.bones, &edits, &solved, true);
     _ = try apply(a, &arm.bones, &.{c}, &solved, null);
 
     var baking: Baking = .{ .tip = c.tip };
     var again = arm.worlds;
-    _ = try posing.apply(a, &arm.bones, &edits, &again);
+    _ = try posing.apply(a, &arm.bones, &edits, &again, true);
     _ = try apply(a, &arm.bones, &.{c}, &again, &baking);
     var worlds = arm.worlds;
-    _ = try posing.apply(a, &arm.bones, try baked(a, &edits, baking.turns.items), &worlds);
+    _ = try posing.apply(a, &arm.bones, try baked(a, &edits, baking.turns.items), &worlds, true);
     for (solved, worlds) |want, got| try testing.expect(got.approxEql(want, 1e-3));
 }

@@ -1,5 +1,4 @@
-//! A slot for each entity, in chunks that never move. Readers on any thread share the lock, which only adding and
-//! removing take, so values changed in place are atomics. One writer at a time, under its owner's lock.
+//! A slot for each entity, in chunks that never move. Values changed in place are atomics.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,6 +12,7 @@ pub fn Slots(comptime P: type) type {
 
         /// Shared by readers, taken by what adds or removes one.
         lock: os.sync.RwLock = .{},
+
         at: std.hash_map.Auto(W.EntityId, *Slot) = .empty,
         chunks: std.ArrayList(*[chunk]Slot) = .empty,
         free: std.ArrayList(*Slot) = .empty,

@@ -6,6 +6,7 @@ const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
 const Marks = @import("Marks.zig");
 const pose = @import("pose.zig");
+const Camera = @import("Camera.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const Mat4 = math.Mat4;
@@ -20,7 +21,7 @@ pub const Align = enum(u8) {
     world,
 
     /// The axes of the last selected one.
-    own,
+    local,
 
     /// The parent's axes, or the world's if their parents are turned differently.
     parent,
@@ -32,7 +33,7 @@ marks: *const Marks,
 gizmo: W.Gizmo = .none,
 
 mode: atomic.Value(W.GizmoMode) = .init(.rotate),
-alignment: atomic.Value(Align) = .init(.own),
+alignment: atomic.Value(Align) = .init(.local),
 
 /// They all turn and scale about the middle of them, not each in its place.
 around: atomic.Value(bool) = .init(false),
@@ -48,6 +49,7 @@ lock: std.Io.Mutex = .init,
 
 /// What it moves, in the gizmo's order, and the bones of those that have any.
 items: std.ArrayList(Item) = .empty,
+
 grips: std.ArrayList(Grip) = .empty,
 
 /// It's on the orbit point. Guarded by `lock`.
@@ -68,6 +70,7 @@ const Item = struct {
 
     /// It's the target of this, which is in `base`.
     chain: ?W.IkChain = null,
+
     base: Mat4 = .identity,
 
     /// Its pole instead.
@@ -94,6 +97,7 @@ const Grip = struct {
 
     /// From where the gizmo was to where it is.
     rest: Mat4,
+
     edit: W.BoneOverride,
 
     /// At `world`, held from `start`. Null for what can't be undone, like one with no size.
@@ -200,7 +204,7 @@ fn hold(h: *Handles, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) !
         .mode = mode,
         .pivot = if (around) .middle else .each,
         .axes = switch (h.alignment.load(.acquire)) {
-            .own => .none,
+            .local => .none,
             .world => .from(Quat.identity),
             .parent => .from(if (is_alike) on orelse Quat.identity else Quat.identity),
         },
@@ -271,7 +275,7 @@ fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held
 
 /// A camera's is the game's.
 fn holdFree(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId) !?Quat {
-    if (scene.components(W.Camera).read(view, entity) != null) return null;
+    if (Camera.isCamera(view, entity)) return null;
     const at = scene.components(W.Transform).read(view, entity) orelse return null;
     try h.items.append(h.a, .{ .entity = entity, .first = 0, .count = 0 });
     try h.places.append(h.a, at.*);

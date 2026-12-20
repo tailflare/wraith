@@ -22,6 +22,7 @@ const History = @import("history/History.zig");
 const Scene = @import("scene/Scene.zig");
 const Assets = @import("assets/Assets.zig");
 const Store = @import("settings/Store.zig");
+const HostPlugin = @import("HostPlugin.zig");
 const Fibers = @import("host_fibers").Fibers;
 const skry_rt = @import("skry_rt");
 const rt = @import("skry_rt_zig");
@@ -43,6 +44,7 @@ pub const Harness = struct {
     history: History,
     assets: Assets,
     plugins: Plugins,
+    host_plugin: HostPlugin,
 
     pub fn init(h: *Harness, workers: u16) !void {
         // Counted, and reported as a leak like any of the tests'
@@ -63,7 +65,8 @@ pub const Harness = struct {
         try h.display.graphics.declare(&h.api.unit, h.api.variant);
         h.scene.follow(&h.display.graphics.phases);
         h.assets = try .init(a);
-        try h.plugins.init(h.runtime, .{ .a = a, .fibers = &h.fibers, .api = &h.api, .log = &h.log, .names = &h.names, .player = &h.player, .types = &h.types, .display = &h.display, .settings = &h.settings, .scene = &h.scene, .history = &h.history, .assets = &h.assets });
+        h.host_plugin = .{};
+        try h.plugins.init(h.runtime, .{ .a = a, .fibers = &h.fibers, .api = &h.api, .log = &h.log, .names = &h.names, .player = &h.player, .types = &h.types, .display = &h.display, .settings = &h.settings, .scene = &h.scene, .history = &h.history, .assets = &h.assets, .host_plugin = &h.host_plugin });
     }
 
     pub fn deinit(h: *Harness) void {
@@ -227,7 +230,9 @@ test "the shell, as it ships: its `.skry` and its code beside it" {
     errdefer h.show();
     const plugins = &h.plugins;
     try plugins.read(io, try h.shipped("shell", fakes.shell), .{ .source = .builtin });
-    try h.display.overlay.start(plugins.host);
+    try h.host_plugin.start(plugins.host);
+    defer h.host_plugin.stop();
+    try h.display.overlay.start(h.host_plugin.plugin.?);
     defer h.display.overlay.stop();
     try plugins.start();
     plugins.idle();
@@ -245,7 +250,9 @@ test "Studio, as it ships, starts with no game's camera to fly, and leaves nothi
     errdefer h.show();
     const plugins = &h.plugins;
     try plugins.read(io, try h.shipped("studio", fakes.studio), .{ .source = .builtin });
-    try h.display.overlay.start(plugins.host);
+    try h.host_plugin.start(plugins.host);
+    defer h.host_plugin.stop();
+    try h.display.overlay.start(h.host_plugin.plugin.?);
     defer h.display.overlay.stop();
     try plugins.start();
     plugins.idle();
@@ -602,6 +609,7 @@ const Finding = struct {
 
     /// What the generated code hands Wraith for `setLocator`, as a library would export it.
     var context: ?*anyopaque = null;
+
     var located: ?*const fn (?*anyopaque, [*:0]const u8, *const anyopaque, *usize) callconv(.c) usize = null;
 
     const Where = extern struct { name: skry.String };

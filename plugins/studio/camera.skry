@@ -44,8 +44,8 @@ enum LookWith {
     [Label("Fly or park"), Key("F6")]
     fly: []const Ui.Chord,
 
-    [Label("Give the camera back"), Key("Shift+F6")]
-    giveBack: []const Ui.Chord,
+    [Label("Reset the camera"), Key("Shift+F6")]
+    reset: []const Ui.Chord,
 
     [Key("W")] forward: []const Ui.Chord,
     [Key("S")] back: []const Ui.Chord,

@@ -1,5 +1,4 @@
-//! The scene's hierarchy as links between entities, so moves are cheap. The game is the root. Changed under `Scene`'s lock,
-//! and listed from any thread through `share`.
+//! The scene's hierarchy as links between entities, so moves are cheap. The game is the root.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -26,10 +25,12 @@ pub const Links = struct {
 
     /// Its children, in the order they came.
     first: ?Entity = null,
+
     last: ?Entity = null,
 
     /// Its parent's others.
     before: ?Entity = null,
+
     after: ?Entity = null,
 };
 

@@ -249,8 +249,8 @@ test "a swap chain told it's fullscreen still is to the next runtime, its color 
 test "our own windows are never the game's" {
     const ours: devices.d3d11.SwapChain = try .create();
     defer ours.destroy();
-    try gfx.own_windows.add(testing.allocator, ours.window);
-    defer gfx.own_windows.remove(testing.allocator, ours.window);
+    try gfx.our_windows.add(testing.allocator, ours.window);
+    defer gfx.our_windows.remove(testing.allocator, ours.window);
     const game: devices.d3d11.SwapChain = try .create();
     defer game.destroy();
     var h: Harness = undefined;
@@ -265,8 +265,8 @@ test "our own windows are never the game's" {
 test "a window of ours that's presented meanwhile doesn't say the game's frame is shown" {
     const ours: devices.d3d11.SwapChain = try .create();
     defer ours.destroy();
-    try gfx.own_windows.add(testing.allocator, ours.window);
-    defer gfx.own_windows.remove(testing.allocator, ours.window);
+    try gfx.our_windows.add(testing.allocator, ours.window);
+    defer gfx.our_windows.remove(testing.allocator, ours.window);
     const game: devices.d3d11.SwapChain = try .create();
     defer game.destroy();
     const Between = struct {

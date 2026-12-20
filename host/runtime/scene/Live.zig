@@ -13,6 +13,7 @@ const Live = @This();
 
 /// Each entity's slot in a frame. Views share the lock, changes take it.
 lock: os.sync.RwLock = .{},
+
 slots: std.hash_map.Auto(W.EntityId, Slot) = .empty,
 free: std.ArrayList(u32) = .empty,
 size: u32 = 0,
@@ -31,6 +32,7 @@ current: os.atomic.Value(?*Frame) = .init(null),
 
 /// The beat any was last read in, and the one every one was last wanted in.
 wanted: os.atomic.Value(u64) = .init(0),
+
 all: os.atomic.Value(u64) = .init(0),
 
 // Under the scene's lock
@@ -46,6 +48,7 @@ const chunk = 256;
 pub const Frame = struct {
     /// The round it was written in, used as each value's generation.
     number: u64 = 0,
+
     entries: std.ArrayList(Entry) = .empty,
     bytes: std.array_list.Aligned(u8, .@"16") = .empty,
     stride: usize = 0,

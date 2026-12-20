@@ -22,7 +22,17 @@ pub fn add(b: *std.Build, v: Skry) void {
     }) |library| folder(b, library[1], b.fmt("skry/{s}", .{library[0]}), &.{ ".skry", ".json" });
     file(b, b.path("lib/math/root.zig"), "zig", "lib_math.zig");
     file(b, v.rt.path(b, "zig/root.zig"), "zig", "skry_rt_zig.zig");
-    folder(b, b.path("sdk/zig"), "zig", &.{ ".zig", ".tmpl" });
+    for ([_][]const u8{ ".zig", ".tmpl" }) |ext| for (common.filesIn(b, "sdk/zig", ext)) |path| {
+        if (hidden(path)) continue;
+        file(b, b.path(b.pathJoin(&.{ "sdk/zig", path })), b.pathJoin(&.{ "zig", std.fs.path.dirname(path) orelse "" }), std.fs.path.basename(path));
+    };
+}
+
+/// In a folder like `.zig-cache`, which an editor may have made.
+fn hidden(path: []const u8) bool {
+    var parts = std.mem.tokenizeAny(u8, path, "/\\");
+    while (parts.next()) |part| if (part[0] == '.') return true;
+    return false;
 }
 
 /// Into the install's `sdk/`, the framework's, and `dist/sdk`.

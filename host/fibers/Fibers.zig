@@ -31,6 +31,7 @@ blocking: Blocking = .{},
 
 /// Tasks ready for a worker.
 ready: Fifo = .{},
+
 ready_lock: Mutex = .{},
 
 /// Bumped with each push, for idle workers to wait on.
@@ -43,6 +44,7 @@ buckets: [bucket_count]Bucket = @splat(.{}),
 
 /// Finished tasks for reuse. Up to `max_idle` keep their stacks, the rest don't.
 idle: ?*Task = null,
+
 idle_count: u32 = 0,
 bare: ?*Task = null,
 
@@ -51,10 +53,12 @@ running: os.fiber.Local(*Task),
 
 /// Every task ever made, freed at `deinit`, so an old timer never points at freed memory.
 all: ?*Task = null,
+
 pool_lock: Mutex = .{},
 
 /// How many there are, and how many have been started. Under `pool_lock`.
 made: usize = 0,
+
 last_id: u64 = 0,
 
 /// The last to finish. Under `pool_lock`.
@@ -160,6 +164,7 @@ pub fn runHere(f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)) vo
         work: Work = .{ .run = run },
         ctx: @TypeOf(ctx),
         f: *Fibers,
+
         /// Bit 0 is set when done, and it goes up by 2 each time it's queued. Nothing may touch this after the waiter wakes.
         state: Atomic(u32) = .init(0),
 
@@ -267,10 +272,12 @@ pub const Place = struct {
 pub const State = enum(u8) {
     /// For a thread to run it.
     ready,
+
     running,
 
     /// Parked.
     waiting,
+
     done,
 };
 
@@ -284,14 +291,17 @@ pub const Info = struct {
 
     /// The code that started it, or that it runs.
     from: usize,
+
     state: State,
 
     /// The one it's on, or 0.
     thread: u32,
+
     cancelled: bool,
 
     /// When it started, and when it entered this state, in `os.time.nanos`.
     started: u64,
+
     since: u64,
 };
 
@@ -347,6 +357,7 @@ const Cancel = enum(u8) { none, requested, acknowledged };
 const After = struct {
     ctx: *anyopaque,
     run: *const fn (ctx: *anyopaque) void,
+
     /// The task's still this thread's after it, so it's resumed straight away.
     stay: bool = false,
 };
@@ -363,6 +374,7 @@ pub const Task = struct {
 
     /// In the ready queue, a place's, or the idle list.
     next: ?*Task = null,
+
     all_next: ?*Task = null,
 
     /// Where it runs. Null is the workers.
@@ -401,6 +413,7 @@ pub const Task = struct {
 
     /// 0 while it's idle. Set under `pool_lock`.
     id: Atomic(u64) = .init(0),
+
     from: Atomic(usize) = .init(0),
     started: u64 = 0,
     state: Atomic(State) = .init(.ready),
@@ -843,6 +856,7 @@ const Waiter = struct {
 
     /// Null for a thread, which waits for `word` to be 1.
     task: ?*Task = null,
+
     word: Atomic(u32) = .init(0),
     woke: Woke = .woken,
 
@@ -1262,6 +1276,7 @@ pub const Group = struct {
 
     /// Bumped once no more than `wake_at` run, as a futex.
     done: Atomic(u32) = .init(0),
+
     wake_at: u32 = 0,
 
     /// Runs once the last member's left, after `cancelOthers`. It can free the group.
@@ -1730,6 +1745,7 @@ const Job = struct {
 
     /// The timing its task runs in.
     within: *timing.Node,
+
     next: ?*Job = null,
 
     fn do(job: *Job) void {
