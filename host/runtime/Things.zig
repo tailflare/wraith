@@ -6,6 +6,7 @@ const debug = @import("host_debug");
 const W = @import("wraith").Wraith;
 const Display = @import("Display.zig");
 const Tasks = @import("Tasks.zig");
+const Gate = @import("Gate.zig");
 const PluginSettings = @import("settings/PluginSettings.zig");
 const PluginPhases = @import("graphics/PluginPhases.zig");
 
@@ -171,18 +172,14 @@ pub fn say(s: *const Things, comptime fmt: []const u8, args: anytype) void {
     s.settings.say(fmt, args);
 }
 
-/// A plugin function we call. Freed once it's over and no calls are running, which `close` waits for.
+/// A plugin's function or object we call. Ending it waits out running calls, so what they use can be freed after.
 pub fn Callback(comptime F: type) type {
     return struct {
         const Self = @This();
 
         things: *Things,
         func: F,
-
-        /// How many calls are running, and `over` once no more can start.
-        state: os.atomic.Value(u32) = .init(0),
-
-        const over: u32 = 1 << 31;
+        gate: Gate = .{},
 
         /// `end` finishes it, or `forget` if it never started.
         pub fn init(things: *Things, func: F) Self {
@@ -196,31 +193,50 @@ pub fn Callback(comptime F: type) type {
         }
 
         pub fn isOver(c: *const Self) bool {
-            return c.state.load(.acquire) & over != 0;
+            return c.gate.isClosed();
+        }
+
+        /// Whether this task or thread is in a call to it.
+        pub fn isInside(c: *const Self) bool {
+            return c.gate.isInside(c.things.tasks.fibers);
         }
 
         /// Whether it may be called. `leave` after each true, the last to touch it.
         pub fn enter(c: *Self) bool {
-            var s = c.state.load(.monotonic);
-            while (true) {
-                if (s & over != 0) return false;
-                s = c.state.cmpxchgWeak(s, s + 1, .acquire, .monotonic) orelse return true;
-            }
+            return c.gate.enter();
         }
 
         pub fn leave(c: *Self) void {
-            if (c.state.fetchSub(1, .acq_rel) == over | 1) c.done();
+            c.gate.leave(c.things.tasks.fibers, c, done);
         }
 
-        /// Stops new calls. What it calls is freed after the last running one.
+        /// Stops new calls and waits out running ones, but those this task or thread is inside.
         pub fn end(c: *Self) void {
-            if (c.state.fetchOr(over, .acq_rel) == 0) c.done();
+            c.gate.close(c.things.tasks.fibers, c, done);
         }
 
-        /// Nothing of the plugin's is touched after.
+        fn Result(comptime method: []const u8) type {
+            return @typeInfo(@TypeOf(@field(F, method))).@"fn".return_type.?;
+        }
+
+        /// Calls it, once entered.
+        pub fn invoke(c: *Self, args: anytype) Result("call") {
+            return c.invokeMethod("call", .{args});
+        }
+
+        /// Calls its `method`, once entered, so ending it from inside doesn't wait for itself.
+        pub fn invokeMethod(c: *Self, comptime method: []const u8, args: anytype) Result(method) {
+            const fibers = c.things.tasks.fibers;
+            var in: Gate.Inside = undefined;
+            in.begin(fibers, &c.gate);
+            defer in.end(fibers);
+            return @call(.auto, @field(F, method), .{c.func} ++ args);
+        }
+
+        /// Nothing of the plugin's is touched after. One with no `drop` stays its plugin's.
         fn done(c: *Self) void {
             const things = c.things;
-            c.func.drop();
+            if (@hasDecl(F, "drop")) c.func.drop();
             things.finish();
         }
 
@@ -230,7 +246,7 @@ pub fn Callback(comptime F: type) type {
             const C = struct { callback: *Self, args: @TypeOf(args) };
             c.things.tasks.runInGame(C{ .callback = c, .args = args }, struct {
                 fn run(x: C) void {
-                    x.callback.func.call(x.args);
+                    x.callback.invoke(x.args);
                     x.callback.leave();
                 }
             }.run);
@@ -247,7 +263,7 @@ pub fn Newest(comptime T: type, comptime apply: fn (?T) void) type {
         lock: os.sync.Mutex = .{},
         all: std.ArrayList(*Said) = .empty,
 
-        const Said = struct {
+        pub const Said = struct {
             thing: Thing,
             list: *Self,
             value: T,

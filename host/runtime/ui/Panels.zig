@@ -88,7 +88,7 @@ pub const Panel = struct {
 
     /// In `run`, where `build` is entered.
     fn describe(p: *Panel, ui: Ui.View) void {
-        p.build.func.call(.{ui});
+        p.build.invoke(.{ui});
     }
 
     /// Runs it in a task of its plugin, or again if it's running.

@@ -139,7 +139,7 @@ fn tell(x: *Picker) void {
         defer w.thing.unref();
         if (!w.run.enter()) continue;
         defer w.run.leave();
-        w.run.func.call(.{});
+        w.run.invoke(.{});
     }
 }
 

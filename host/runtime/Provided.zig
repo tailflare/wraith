@@ -1,6 +1,9 @@
-//! `Wraith.Plugins` for one plugin. Provided objects are called directly, which is safe as their users stop first.
+//! `Wraith.Plugins` for one plugin. Provided objects are guarded, so dropping one refuses calls and waits out those running.
 
 const std = @import("std");
+const os = @import("lib_os");
+const skry_rt = @import("skry_rt");
+const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const skry = wraith.skry;
 const W = wraith.Wraith;
@@ -20,6 +23,26 @@ plugin: *Plugin,
 /// The owner of what it provides.
 things: *Things,
 
+/// Each provided object's guards, freed with it, as its dependents may hold the object till then.
+guarded: std.ArrayList(*Guarded) = .empty,
+lock: os.sync.Mutex = .{},
+
+/// A provided object's own owner, under its plugin's, with guards for it.
+const Guarded = struct {
+    owner: rt.Owner,
+    guards: *skry_rt.Guards,
+};
+
+/// Once nothing of its dependents' runs.
+pub fn deinit(p: *Provided) void {
+    const a = p.plugin.host.a;
+    for (p.guarded.items) |g| {
+        g.guards.drop();
+        a.destroy(g);
+    }
+    p.guarded.deinit(a);
+}
+
 /// What one plugin gives, the newest of a trait counting.
 pub const List = Things.Newest(Given, unheard);
 
@@ -37,8 +60,71 @@ fn isNamed(name: []const u8, g: Given) bool {
 
 pub fn provide(p: *Provided, T: Skry.TypeId, it: Skry.Any) Skry.Owned {
     if (it.table == null) return .none;
-    return .from(p.plugin.provided.say(p.things, .{ .of = T, .it = it }) catch return .none);
+    const g = p.guard(T, it) catch |err| {
+        log.warn("{s} can't provide {s}: {t}", .{ p.plugin.id, T.name.slice(), err });
+        return .none;
+    };
+    const said = p.plugin.provided.say(p.things, .{ .of = T, .it = g.it }) catch {
+        skry_rt.close(&g.guarded.owner);
+        return .none;
+    };
+    return .from(Provision.create(p.plugin.host.a, p.things, said, g.guarded) catch {
+        said.drop();
+        skry_rt.close(&g.guarded.owner);
+        return .none;
+    });
 }
+
+/// `it`, wrapped so calls into it stop once its own owner closes.
+fn guard(p: *Provided, T: Skry.TypeId, it: Skry.Any) !struct { it: Skry.Any, guarded: *Guarded } {
+    const l = &p.plugin.lifetime;
+    const a = p.plugin.host.a;
+    const seen = l.managed.checked orelse return error.NoSkry;
+    const decl = seen.unit.find(T.name.slice()) orelse return error.NotDeclared;
+    const g = try a.create(Guarded);
+    errdefer a.destroy(g);
+    g.* = .{ .owner = .{ .parent = &l.owner }, .guards = undefined };
+    g.guards = try skry_rt.Guards.create(a, seen.unit, seen.variant, &g.owner);
+    errdefer g.guards.drop();
+    g.guards.around = l.guards.around;
+    const wrapped = try g.guards.make(.{ .trait = decl }, .{ @intFromPtr(it.self), @intFromPtr(it.table) });
+    p.lock.lock();
+    defer p.lock.unlock();
+    try p.guarded.append(a, g);
+    return .{ .it = .{ .self = @ptrFromInt(wrapped[0]), .table = @ptrFromInt(wrapped[1]) }, .guarded = g };
+}
+
+/// What `provide` gives: ending it stops what it provided being got, and calls into it.
+const Provision = struct {
+    thing: Things.Thing,
+    a: std.mem.Allocator,
+    said: *List.Said,
+    guarded: *Guarded,
+
+    fn create(a: std.mem.Allocator, things: *Things, said: *List.Said, guarded: *Guarded) error{ OutOfMemory, Closing }!*Provision {
+        const x = try a.create(Provision);
+        errdefer a.destroy(x);
+        x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .a = a, .said = said, .guarded = guarded };
+        try things.add(&x.thing);
+        return x;
+    }
+
+    pub fn drop(x: *Provision) void {
+        x.thing.drop();
+    }
+
+    /// Waits out calls into it.
+    fn end(t: *Things.Thing) void {
+        const x: *Provision = @alignCast(@fieldParentPtr("thing", t));
+        x.said.drop();
+        skry_rt.close(&x.guarded.owner);
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const x: *Provision = @alignCast(@fieldParentPtr("thing", t));
+        x.a.destroy(x);
+    }
+};
 
 pub fn locate(p: *Provided, attribute: skry.String, by: W.DeclFinder) Skry.Owned {
     return .from(Locating.add(p.plugin, p.things, attribute.slice(), by));

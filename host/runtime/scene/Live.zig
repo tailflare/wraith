@@ -160,8 +160,10 @@ pub fn release(l: *Live, entity: W.EntityId) void {
     _ = l.slots.remove(entity);
 }
 
-/// Each entity that has one there, in `a`.
-pub fn those(l: *const Live, a: Allocator) error{OutOfMemory}![]const W.EntityId {
+/// Each entity that has one there, in `a`. Any thread.
+pub fn those(l: *Live, a: Allocator) error{OutOfMemory}![]const W.EntityId {
+    l.lock.lockShared();
+    defer l.lock.unlockShared();
     const out = try a.alloc(W.EntityId, l.slots.count());
     var it = l.slots.keyIterator();
     for (out) |*to| to.* = it.next().?.*;

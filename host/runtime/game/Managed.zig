@@ -6,6 +6,7 @@ const wraith = @import("wraith");
 const offered = @import("../offered.zig");
 const Names = @import("Names.zig");
 const Things = @import("../Things.zig");
+const Gate = @import("../Gate.zig");
 const atomic = os.atomic;
 const W = wraith.Wraith;
 const Problem = Names.Problem;
@@ -48,7 +49,8 @@ pub const Slot = struct {
         s.managed.lock.lock();
         defer s.managed.lock.unlock();
         const o = s.offer orelse return null;
-        o.calls.enter();
+        // Still in its slot, so open
+        _ = o.gate.enter();
         return o;
     }
 };
@@ -84,10 +86,10 @@ pub const Offer = struct {
     slot: *Slot,
     runtime: W.ManagedRuntime,
 
-    calls: offered.Calls = .{},
+    gate: Gate = .{},
 
     pub fn leave(o: *Offer) void {
-        o.calls.leave(o.thing.things.tasks.fibers);
+        o.gate.leave(o.thing.things.tasks.fibers, {}, Gate.nothing);
     }
 
     /// Calls the runtime's `method`. Results last until this thread's next call into it. Call after `enter`.
@@ -121,7 +123,7 @@ pub const Offer = struct {
             o.slot.offer = null;
             m.forgetFound();
         }
-        o.calls.wait(t.things.tasks.fibers);
+        o.gate.close(t.things.tasks.fibers, {}, Gate.nothing);
         m.moved(true);
     }
 
@@ -176,7 +178,7 @@ pub fn next(m: *Managed, at: *usize) ?*Offer {
         const o = m.slots.items[at.*].offer;
         at.* += 1;
         if (o) |x| {
-            x.calls.enter();
+            _ = x.gate.enter();
             return x;
         }
     }

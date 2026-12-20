@@ -59,7 +59,7 @@ pub const Harness = struct {
         h.display.init(.of(a), &h.fibers);
         h.settings = .{ .a = a, .chosen = &h.player.chosen, .runtime = h.runtime, .log = &h.log, .input = &h.display.input };
         h.history = .{ .a = a, .log = &h.log };
-        try h.scene.init(a, &h.fibers, &h.log, &h.api.unit, h.api.variant);
+        try h.scene.init(a, &h.log, &h.api.unit, h.api.variant);
         try h.display.graphics.declare(&h.api.unit, h.api.variant);
         h.scene.follow(&h.display.graphics.phases);
         h.assets = try .init(a);
@@ -557,18 +557,20 @@ test "what a plugin provides is had by those needing it, through others too, til
     const up = mid.provide(Skry.Owned, given);
     try testing.expectEqual(null, base.get(Skry.Owned).table);
     up.drop();
+    // Guarded, the same for each
     const held = base.provide(Skry.Owned, given);
-    try testing.expectEqual(given, top.get(Skry.Owned));
-    try testing.expectEqual(given, mid.get(Skry.Owned));
+    const had = top.get(Skry.Owned);
+    try testing.expect(had.table != null and had.self != given.self);
+    try testing.expectEqual(had, mid.get(Skry.Owned));
     try testing.expectEqual(null, top.get(W.Window).table);
 
     // The newest counts, then the one before again
     var two: Skry.Any = undefined;
     const newer: Skry.Owned = .{ .self = &two, .table = @ptrCast(&two) };
     const again = base.provide(Skry.Owned, newer);
-    try testing.expectEqual(newer, top.get(Skry.Owned));
+    try testing.expect(top.get(Skry.Owned).self != had.self);
     again.drop();
-    try testing.expectEqual(given, top.get(Skry.Owned));
+    try testing.expectEqual(had, top.get(Skry.Owned));
     held.drop();
     try testing.expectEqual(null, top.get(Skry.Owned).table);
     try testing.expectEqual(null, base.provide(Skry.Owned, .none).table);

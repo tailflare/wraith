@@ -29,8 +29,6 @@ scope: W.Scope,
 live: bool,
 size: math.Size,
 
-/// Its plugin's done with it, so its tool's thread lets it go.
-over: os.atomic.Value(bool) = .init(false),
 open: os.atomic.Value(bool),
 seen: os.atomic.Value(bool) = .init(false),
 used: os.atomic.Value(bool) = .init(false),
@@ -136,9 +134,8 @@ pub fn woken(_: *anyopaque) void {}
 
 fn end(t: *Things.Thing) void {
     const p = ofThing(t);
-    p.over.store(true, .release);
-    p.open.store(false, .release);
     p.build.end();
+    p.open.store(false, .release);
 }
 
 fn destroy(t: *Things.Thing) void {
@@ -151,7 +148,7 @@ fn destroy(t: *Things.Thing) void {
 
 /// The tool no longer uses it. Frees everything from its plugin.
 pub fn letGo(p: *DockPanel) void {
-    p.over.store(true, .release);
+    p.build.end();
     p.open.store(false, .release);
     const view = view: {
         p.of.lock.lock();
@@ -160,7 +157,6 @@ pub fn letGo(p: *DockPanel) void {
         break :view p.view.?;
     };
     view.destroy();
-    p.build.end();
     if (p.closes) |one| letGoOf(p.a, one);
     p.closes = null;
     const things = p.thing.things;
@@ -273,7 +269,7 @@ pub fn drew(p: *DockPanel, d: *const Dock) void {
     p.seen.store(p.seeing, .release);
     p.used.store(p.seeing and d.used == &p.page, .release);
     p.seeing = false;
-    if (!p.over.load(.acquire)) p.open.store(d.find(&p.page) != null, .release);
+    if (!p.build.isOver()) p.open.store(d.find(&p.page) != null, .release);
 }
 
 /// Its tool's hidden.
@@ -284,12 +280,12 @@ pub fn hid(p: *DockPanel) void {
 
 /// While it's entered.
 fn describe(p: *DockPanel, ui: Ui.View) void {
-    p.build.func.call(.{ui});
+    p.build.invoke(.{ui});
 }
 
 /// Nothing of its plugin's is called once it's false. `leave` after true.
 fn enter(p: *DockPanel) ?W.Entered {
-    if (p.over.load(.acquire) or !p.build.enter()) return null;
+    if (p.build.isOver() or !p.build.enter()) return null;
     return p.scope.enter();
 }
 
@@ -306,7 +302,7 @@ fn draw(ctx: *anyopaque, w: *kit.Widgets, r: kit.paint.Rect, _: bool) void {
     const v = p.view.?;
     if (p.live) v.changed();
     v.run();
-    if (!p.over.load(.acquire)) v.show(w, r);
+    if (!p.build.isOver()) v.show(w, r);
 }
 
 fn corner(ctx: *anyopaque, t: *kit.Tools) void {
@@ -326,7 +322,7 @@ fn commands(ctx: *anyopaque, m: *kit.Menu) void {
 fn closed(ctx: *anyopaque, page: *Dock.Page) void {
     const p = from(ctx);
     const one = p.closes orelse return p.of.hide(page);
-    if (p.over.load(.acquire) or !one.enter()) return;
+    if (p.build.isOver() or !one.enter()) return;
     defer one.leave();
-    one.func.call(.{});
+    one.invoke(.{});
 }

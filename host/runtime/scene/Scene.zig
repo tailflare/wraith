@@ -5,10 +5,8 @@ const os = @import("lib_os");
 const dyn = @import("skry_dyn");
 const lang = @import("skry_lang");
 const wraith = @import("wraith");
-const Fibers = @import("host_fibers").Fibers;
 const Log = @import("shared_log");
 const usage = @import("lib_usage");
-const Bell = @import("../Bell.zig");
 const Things = @import("../Things.zig");
 const Field = @import("../settings/Field.zig");
 const Phases = @import("../graphics/Phases.zig");
@@ -47,9 +45,6 @@ log: *Log,
 /// Goes up when the contents change, or which components can be added or applied.
 listed: os.atomic.Value(u64) = .init(1),
 
-/// Rung as an applier's applied all there is.
-bell: Bell,
-
 /// Pushed cameras. Each world's `ActiveCamera` is its newest, and world drawings use the newest's world's shown one.
 cameras: Things.Newest(W.EntityId, unheard),
 
@@ -72,6 +67,9 @@ handles: std.hash_map.String(W.EntityId) = .empty,
 /// For `known` and `handles`, which change under this and the scene's, so either's enough to look.
 handles_lock: os.sync.RwLock = .{},
 tree: Tree = .{},
+
+/// Each plugin that's added entities, once.
+added_by: std.ArrayList(*Tree.By) = .empty,
 
 /// Parts of entities' components, from plugins. Guarded by the scene's lock.
 parts: std.array_hash_map.Auto(W.PartId, Part) = .empty,
@@ -364,8 +362,8 @@ pub const Error = error{ OutOfMemory, NotFound, Invalid, ReadOnly };
 fn unheard(_: ?W.EntityId) void {}
 
 /// `unit` is the API's.
-pub fn init(s: *Scene, a: Allocator, fibers: *Fibers, log: *Log, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
-    s.* = .{ .a = a, .log = log, .bell = .{ .fibers = fibers }, .arena = .init(a), .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
+pub fn init(s: *Scene, a: Allocator, log: *Log, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
+    s.* = .{ .a = a, .log = log, .arena = .init(a), .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
         .reading = usage.timing.find("", .scope, "Scene reading") catch null,
         .cached = usage.timing.find("", .scope, "Scene reading cached") catch null,
         .live = usage.timing.find("", .scope, "Scene reading live") catch null,
@@ -476,7 +474,28 @@ pub fn deinit(s: *Scene) void {
     s.readers.deinit(s.a);
     s.taking.deinit(s.a);
     s.tree.deinit(s.a);
+    for (s.added_by.items) |b| {
+        s.a.free(b.id);
+        s.a.destroy(b);
+    }
+    s.added_by.deinit(s.a);
     s.arena.deinit();
+}
+
+/// Who `id` is in the tree, from now until the scene goes. Under the lock.
+fn byOf(s: *Scene, id: []const u8) error{OutOfMemory}!*const Tree.By {
+    if (s.byFound(id)) |b| return b;
+    try s.added_by.ensureUnusedCapacity(s.a, 1);
+    const b = try s.a.create(Tree.By);
+    errdefer s.a.destroy(b);
+    b.* = .{ .id = try s.a.dupe(u8, id) };
+    s.added_by.appendAssumeCapacity(b);
+    return b;
+}
+
+fn byFound(s: *const Scene, id: []const u8) ?*const Tree.By {
+    for (s.added_by.items) |b| if (std.mem.eql(u8, b.id, id)) return b;
+    return null;
 }
 
 /// The components declared in a library's own files, or with `all` its dependencies' too, in `a`.
@@ -757,13 +776,15 @@ pub fn addEntity(s: *Scene, things: *const Things, handle: W.GameHandle) error{O
     const x = s.known.getPtr(e).?;
     if (std.mem.findScalar(*const Things, x.by.items, things) != null) return e;
     errdefer if (x.by.items.len == 0 and x.refs == 0) s.forgetOne(e);
-    if (!s.tree.has(e)) try s.tree.add(s.a, e);
+    const by = try s.byOf(things.id);
+    if (!s.tree.has(e)) try s.tree.add(s.a, e, by);
     errdefer if (x.by.items.len == 0) s.tree.remove(e);
     {
         s.handles_lock.lock();
         defer s.handles_lock.unlock();
         try x.by.append(s.a, things);
     }
+    if (x.by.items.len == 1) s.tree.setBy(e, by);
     for (x.waiting.items) |child| if (try s.parentNamed(child) == e) s.putUnder(child, e);
     x.waiting.clearAndFree(s.a);
     if (x.by.items.len == 1) s.heard("", e, true);
@@ -791,6 +812,7 @@ fn removeFrom(s: *Scene, things: *const Things, e: W.EntityId) void {
         defer s.handles_lock.unlock();
         _ = x.by.orderedRemove(i);
     }
+    if (i == 0) s.tree.setBy(e, s.byFound(x.by.items[0].id));
     for (s.readers.items) |r| if (r.thing.things == things) r.forget(e);
     s.forgetParts(things, e);
     s.moved();
@@ -1446,30 +1468,25 @@ fn put(s: *Scene, k: *Kind, entity: W.EntityId, to: ?*Stored) error{OutOfMemory}
     k.tell();
 }
 
-/// Tells a plugin's appliers their state is gone before it stops. Parks until they're done.
+/// Ends `things`' appliers, each undoing what it applied, for code with no stop of its own to drop them, like a script's.
 pub fn release(s: *Scene, things: *const Things) void {
+    var ending: std.ArrayList(*Applier) = .empty;
+    defer ending.deinit(s.a);
     {
         s.lock.lock();
         defer s.lock.unlock();
         for (s.kinds.values()) |k| for (k.appliers.items) |h| if (h.thing.things == things and !h.leaving) {
-            h.leaving = true;
-            s.moved();
-            // It goes back to whoever had it before
-            k.tell();
+            ending.append(s.a, h) catch {
+                s.log.print(.err, things.id, "out of memory to undo what it applied", .{});
+                break;
+            };
+            h.thing.ref();
         };
     }
-    while (true) {
-        const seen = s.bell.seen();
-        if (!s.isTelling(things)) return;
-        s.bell.wait(seen, null);
+    for (ending.items) |h| {
+        h.thing.expire();
+        h.thing.unref();
     }
-}
-
-fn isTelling(s: *Scene, things: *const Things) bool {
-    s.lock.lock();
-    defer s.lock.unlock();
-    for (s.kinds.values()) |k| for (k.appliers.items) |h| if (h.thing.things == things and h.telling) return true;
-    return false;
 }
 
 // For what shows and edits it
@@ -1661,14 +1678,13 @@ fn hasOne(s: *Scene, entity: W.EntityId, component: []const u8) bool {
 
 /// Entities with the component `name`, in `a`.
 pub fn having(s: *Scene, a: Allocator, name: []const u8) error{OutOfMemory}![]const W.EntityId {
-    s.lock.lock();
-    defer s.lock.unlock();
-    const k = s.kinds.get(name) orelse return &.{};
-    if (k.isLive()) return k.live.those(a);
-    var out: std.ArrayList(W.EntityId) = .empty;
-    var all = k.values.each();
-    while (all.next()) |one| try out.append(a, one[0]);
-    return out.items;
+    const k = blk: {
+        s.lock.lock();
+        defer s.lock.unlock();
+        break :blk s.kinds.get(name) orelse return &.{};
+    };
+    // A kind lasts as long as the scene
+    return if (k.isLive()) k.live.those(a) else k.values.those(a);
 }
 
 /// What `ray` is at that has all of `with`, as `SceneView.hit` says. In `a` if types aren't Wraith's.
@@ -1849,26 +1865,31 @@ fn reclaim(s: *Scene) void {
     }
 }
 
-/// Every entity with its name. Names last until the caller's view closes.
+/// Every entity with its name. Names last until the caller's view closes. Any thread, without the scene's lock.
 pub fn entities(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.EntityInfo {
     const span = usage.timing.begin(s.timed.entities);
     defer _ = span.end();
-    var out: std.ArrayList(W.EntityInfo) = .empty;
-    {
-        s.lockTimed();
-        defer s.lock.unlock();
-        try out.ensureTotalCapacity(a, s.known.count() + 1);
-        out.appendAssumeCapacity(.{ .entity = game, .parent = game, .name = .from("Game"), .plugin = .empty });
-        for (s.known.keys(), s.known.values()) |e, *one| if (s.tree.has(e)) {
-            out.appendAssumeCapacity(.{ .entity = e, .parent = s.tree.parentOf(e), .name = .from(try std.fmt.allocPrint(a, "Entity {d}", .{@backingInt(e)})), .plugin = .from(try a.dupe(u8, one.by.items[0].id)) });
-        };
+    const Listed = struct { entity: W.EntityId, parent: W.EntityId, by: ?*const Tree.By };
+    const listed = blk: {
+        const shared = s.tree.share();
+        defer shared.done();
+        const out = try a.alloc(Listed, shared.count());
+        var it = shared.each();
+        for (out) |*to| {
+            const e, const links = it.next().?;
+            to.* = .{ .entity = e, .parent = links.parent.load(.acquire), .by = links.by.load(.acquire) };
+        }
+        break :blk out;
+    };
+    const out = try a.alloc(W.EntityInfo, listed.len);
+    for (listed, out) |x, *to| {
+        to.* = .{ .entity = x.entity, .parent = x.parent, .name = .from("Game"), .plugin = .empty };
+        if (x.entity == game) continue;
+        if (x.by) |b| to.plugin = .from(b.id);
+        const text = if (s.names.values.read(x.entity)) |named| @as(*const W.Name, @ptrCast(@alignCast((try named.stored.as(a, s.name)).ptr))).text.slice() else "";
+        to.name = .from(if (text.len > 0) text else try std.fmt.allocPrint(a, "Entity {d}", .{@backingInt(x.entity)}));
     }
-    for (out.items) |*one| {
-        const named = s.names.values.read(one.entity) orelse continue;
-        const text = @as(*const W.Name, @ptrCast(@alignCast((try named.stored.as(a, s.name)).ptr))).text.slice();
-        if (text.len > 0) one.name = .from(text);
-    }
-    return out.items;
+    return out;
 }
 
 /// How it's held, in `a`.
@@ -1993,6 +2014,7 @@ test {
     _ = Stored;
     _ = Difference;
     _ = Tree;
+    _ = @import("Slots.zig");
     _ = blending;
     _ = posing;
     _ = @import("tests.zig");

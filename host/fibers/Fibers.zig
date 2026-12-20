@@ -376,6 +376,9 @@ pub const Task = struct {
 
     work: ?*Work = null,
 
+    /// Its user's, set back as each use ends.
+    local: ?*anyopaque = null,
+
     /// Where a group member's `Started` goes, kept for the next use.
     room: []align(@alignOf(Started)) u8 = &.{},
 
@@ -1257,8 +1260,14 @@ pub const Group = struct {
     canceled: bool = false,
     members: ?*Member = null,
 
-    /// Bumped once nothing's running, as a futex.
+    /// Bumped once no more than `wake_at` run, as a futex.
     done: Atomic(u32) = .init(0),
+    wake_at: u32 = 0,
+
+    /// Runs once the last member's left, after `cancelOthers`. It can free the group.
+    emptied: ?Emptied = null,
+
+    pub const Emptied = struct { ctx: *anyopaque, call: *const fn (ctx: *anyopaque) void };
 
     /// Runs `function(ctx)` as a task in the group, on a worker.
     pub fn start(g: *Group, f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) error{OutOfMemory}!void {
@@ -1319,6 +1328,37 @@ pub const Group = struct {
         g.lock.lock();
         defer g.lock.unlock();
         g.canceled = false;
+    }
+
+    /// Whether the running task is one of its members.
+    pub fn hasCurrent(g: *Group, f: *Fibers) bool {
+        const task = f.current() orelse return false;
+        g.lock.lock();
+        defer g.lock.unlock();
+        var it = g.members;
+        while (it) |m| : (it = m.next) if (m.task == task) return true;
+        return false;
+    }
+
+    /// From one of its members: cancels everything and parks till only this task's left. Then `emptied` runs as it leaves.
+    pub fn cancelOthers(g: *Group, f: *Fibers, emptied: Emptied) void {
+        const self = f.current();
+        {
+            g.lock.lock();
+            defer g.lock.unlock();
+            g.emptied = emptied;
+            g.wake_at = 1;
+            g.canceled = true;
+            var it = g.members;
+            while (it) |m| : (it = m.next) if (m.task != self) f.requestCancel(m.task);
+        }
+        while (true) {
+            g.lock.lock();
+            if (g.running <= 1) return g.lock.unlock();
+            const seq = g.done.load(.acquire);
+            g.lock.unlock();
+            f.wait(&g.done.raw, seq, false, null) catch unreachable;
+        }
     }
 
     /// Cancels everything and parks until it's done. The group can then be reused.
@@ -1410,9 +1450,13 @@ const Member = struct {
         if (m.next) |n| n.prev = m.prev;
         g.running -= 1;
         const last = g.running == 0;
-        if (last) _ = g.done.fetchAdd(1, .release);
+        const wakes = g.running <= g.wake_at;
+        if (wakes) _ = g.done.fetchAdd(1, .release);
+        const emptied = if (last) g.emptied else null;
         g.lock.unlock();
-        if (last) f.wake(&g.done.raw, std.math.maxInt(u32));
+        if (wakes) f.wake(&g.done.raw, std.math.maxInt(u32));
+        // Last, as it can free the group, and the wake only used its address
+        if (emptied) |e| e.call(e.ctx);
     }
 };
 

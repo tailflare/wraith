@@ -636,15 +636,22 @@ const Group = struct {
         return parks.later(g.tasks, Group.cancel, .{g});
     }
 
+    /// Cancels its tasks and waits for them. From one of them, that one's freed with it as it ends.
     pub fn drop(g: *Group) void {
         const t = g.tasks;
-        g.cancel();
+        const inside = g.group.hasCurrent(t.fibers);
+        if (inside) g.group.cancelOthers(t.fibers, .{ .ctx = g, .call = destroy }) else g.cancel();
         {
             t.lists_lock.lock();
             defer t.lists_lock.unlock();
             t.groups.remove(&g.node);
         }
-        t.a.destroy(g);
+        if (!inside) t.a.destroy(g);
+    }
+
+    fn destroy(ctx: *anyopaque) void {
+        const g: *Group = @ptrCast(@alignCast(ctx));
+        g.tasks.a.destroy(g);
     }
 };
 
@@ -820,6 +827,36 @@ test "a group's waited for and cancelled, and used again" {
     try testing.expect(g.start(.init(&d, Doing.once)));
     g.drop();
     try testing.expectEqual(14, d.did.load(.acquire));
+}
+
+/// A group's task that drops its group once the others run.
+const Dropper = struct {
+    group: W.TaskGroup,
+    doing: *Doing,
+    after: os.atomic.Value(u32) = .init(std.math.maxInt(u32)),
+
+    fn run(x: *Dropper) void {
+        x.doing.reached(3) catch return;
+        x.group.drop();
+        x.after.store(x.doing.cancelled.load(.acquire), .release);
+    }
+};
+
+test "a group dropped from one of its tasks cancels and waits for the rest, and goes as that one ends" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const w: W.Tasks = .from(&h.tasks);
+    var d: Doing = .{ .tasks = w };
+    const g = w.group();
+    for (0..3) |_| try testing.expect(g.start(.init(&d, Doing.forever)));
+    var x: Dropper = .{ .group = g, .doing = &d };
+    try testing.expect(g.start(.init(&x, Dropper.run)));
+    for (0..500) |_| {
+        if (x.after.load(.acquire) != std.math.maxInt(u32)) break;
+        os.thread.sleepMs(10);
+    } else return error.TestUnexpectedResult;
+    try testing.expectEqual(3, x.after.load(.acquire));
 }
 
 test "delays settle in time, end when given up on, and are gone as it closes" {

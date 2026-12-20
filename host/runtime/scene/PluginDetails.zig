@@ -133,7 +133,7 @@ const Named = struct {
                     var call: Relay.Call = .init(&of.display.drawers, null, of);
                     defer call.deinit();
                     const view = call.view(c.ui);
-                    if (view.table != null) c.one.draws.func.call(.{ view, skry.ConstSlice(W.Pick).from(c.picks) });
+                    if (view.table != null) c.one.draws.invoke(.{ view, skry.ConstSlice(W.Pick).from(c.picks) });
                 }
             }.run);
         }

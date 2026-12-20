@@ -131,7 +131,7 @@ pub fn start(init: *const L.Init) !*Runtime {
     r.settings = .{ .a = usage.heap.named("settings"), .chosen = &r.player.chosen, .runtime = runtime, .log = &r.log, .input = &r.display.input };
     r.history = .{ .a = usage.heap.named("history"), .log = &r.log };
     errdefer r.history.deinit();
-    try r.scene.init(usage.heap.named("scene"), &r.fibers, &r.log, &r.api.unit, r.api.variant);
+    try r.scene.init(usage.heap.named("scene"), &r.log, &r.api.unit, r.api.variant);
     errdefer r.scene.deinit();
     try r.plugins.init(runtime, .{ .a = usage.heap.named("plugins"), .fibers = &r.fibers, .api = &r.api, .log = &r.log, .names = &r.names, .player = &r.player, .types = &r.types, .display = &r.display, .settings = &r.settings, .scene = &r.scene, .history = &r.history, .usage = .from(&r.figures), .about = &r.about, .game_files = &r.game_files, .assets = &r.assets, .daemon = &r.daemon });
     errdefer r.plugins.deinit();

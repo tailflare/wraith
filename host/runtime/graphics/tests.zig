@@ -516,6 +516,49 @@ test "unloading cancels a callback under way and waits it out" {
     game.join();
 }
 
+/// A callback that runs till it's let go.
+const Holding = struct {
+    began: os.atomic.Value(bool) = .init(false),
+    let_go: os.atomic.Value(bool) = .init(false),
+    ended: os.atomic.Value(bool) = .init(false),
+
+    fn run(x: *Holding) void {
+        x.began.store(true, .release);
+        while (!x.let_go.load(.acquire)) os.thread.sleepMs(1);
+        os.thread.sleepMs(20);
+        x.ended.store(true, .release);
+    }
+
+    fn letGo(x: *Holding) void {
+        os.thread.sleepMs(20);
+        x.let_go.store(true, .release);
+    }
+};
+
+test "dropping a callback waits out its running call, and dropping a queue ends what's posted" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const t = h.phases();
+    var x: Holding = .{};
+    const callback = t.before(W.DrawUi, .init(&x, Holding.run));
+    const game = try os.thread.spawn("test", &h, Harness.present);
+    while (!x.began.load(.acquire)) os.thread.sleepMs(1);
+    const letter = try os.thread.spawn("test", &x, Holding.letGo);
+    callback.drop();
+    try testing.expect(x.ended.load(.acquire));
+    letter.join();
+    game.join();
+
+    var trace: Trace = .{};
+    const queue = t.queue(W.DrawUi, .before);
+    try testing.expect(queue.post(trace.work('q')));
+    queue.drop();
+    try testing.expectEqualStrings(".", trace.got());
+    h.present();
+    try testing.expectEqualStrings("", trace.got());
+}
+
 /// A renderer that keeps the game's back buffer, and records its calls as letters.
 const Painter = struct {
     trace: Trace = .{},
@@ -600,7 +643,7 @@ test "a renderer's told of the device, lets go before a resize, and is detached 
     }
 }
 
-test "a renderer given late is attached at the next frame, and detached at the one after it's dropped" {
+test "a renderer given late is attached at the next frame, and detached as it's dropped" {
     const game: devices.d3d11.SwapChain = try .create();
     defer game.destroy();
     var h: Harness = undefined;
@@ -615,10 +658,10 @@ test "a renderer given late is attached at the next frame, and detached at the o
     game.present();
     try testing.expectEqualStrings("a", p.trace.got());
     given.drop();
-    try testing.expectEqualStrings("", p.trace.got());
-    game.present();
     try testing.expectEqualStrings("d.", p.trace.got());
     try testing.expectEqual(os.thread.currentId(), p.thread);
+    game.present();
+    try testing.expectEqualStrings("", p.trace.got());
 }
 
 test "the newest said of the output counts, and the one before comes back as it goes" {

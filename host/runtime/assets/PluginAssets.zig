@@ -77,7 +77,7 @@ fn readInto(p: *PluginAssets, a: std.mem.Allocator, from: Assets.Readable, offse
     var r: Reading = .{ .reader = from.reader, .a = a, .ids = from.ids, .offset = offset, .into = into };
     c.things.tasks.runInGame(&r, struct {
         fn run(x: *Reading) void {
-            x.there = x.reader.read.func.call(.{ skry.ConstSlice(W.AssetId).from(x.ids), x.offset, skry.Slice(u8).from(x.into) }).get() catch |err| {
+            x.there = x.reader.read.invoke(.{ skry.ConstSlice(W.AssetId).from(x.ids), x.offset, skry.Slice(u8).from(x.into) }).get() catch |err| {
                 x.err = err;
                 x.why = x.a.dupe(u8, rt.explanation(x.reader.read.things.tasks.runtime, err)) catch "";
                 return;
@@ -163,7 +163,7 @@ fn ask(p: *PluginAssets, a: std.mem.Allocator, c: anytype, args: anytype) Error!
     var asking: Asking = .{ .c = c, .a = a, .args = args };
     c.things.tasks.runInGame(&asking, struct {
         fn run(x: *Asking) void {
-            const answer = x.c.func.call(x.args);
+            const answer = x.c.invoke(x.args);
             x.given = (if (@TypeOf(x.given) == void) answer.check() else answer.get()) catch |err| {
                 x.err = err;
                 x.why = x.a.dupe(u8, rt.explanation(x.c.things.tasks.runtime, err)) catch "";

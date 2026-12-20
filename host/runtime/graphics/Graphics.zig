@@ -24,7 +24,6 @@ const Graphics = @This();
 const log = std.log.scoped(.graphics);
 
 /// How long unloading waits for a frame to detach renderers on the render thread.
-const detach_wait_ms = 250;
 
 a: std.mem.Allocator,
 fibers: *Fibers,
@@ -48,6 +47,9 @@ paths: ?*gfx.Paths = null,
 
 /// Held while plugins draw, so nothing is detached from another thread then.
 render_lock: os.sync.Mutex = .{},
+
+/// The thread holding `render_lock`, or 0.
+render_holder: os.atomic.Value(u32) = .init(0),
 
 /// For what follows.
 lock: os.sync.Mutex = .{},
@@ -155,8 +157,8 @@ pub fn onAttach(g: *Graphics, f: *const gfx.Frame) void {
 }
 
 pub fn onFrame(g: *Graphics, f: *const gfx.Frame) void {
-    g.render_lock.lock();
-    defer g.render_lock.unlock();
+    g.lockRender();
+    defer g.unlockRender();
     g.setFrame(f.*);
     g.settle(null, f);
     if (g.input) |i| {
@@ -171,22 +173,22 @@ pub fn onShown(g: *Graphics, _: *const gfx.Frame) void {
     if (g.showing) |r| if (g.presented != 0) r.add(os.time.nanos() -| g.presented);
     g.presented = 0;
     g.loop.shown();
-    g.render_lock.lock();
-    defer g.render_lock.unlock();
+    g.lockRender();
+    defer g.unlockRender();
     g.phases.afterPresent();
     if (g.input) |i| i.shown();
 }
 
 pub fn onResize(g: *Graphics, _: *const gfx.Frame) void {
-    g.render_lock.lock();
-    defer g.render_lock.unlock();
+    g.lockRender();
+    defer g.unlockRender();
     for (g.toTell()) |d| if (d.attached) d.tell(.resizing);
     if (g.live.load(.acquire)) |l| l.resizing();
 }
 
 pub fn onDetach(g: *Graphics, _: *const gfx.Frame) void {
-    g.render_lock.lock();
-    defer g.render_lock.unlock();
+    g.lockRender();
+    defer g.unlockRender();
     for (g.toTell()) |d| if (d.attached) d.tell(.detach);
     if (g.live.load(.acquire)) |l| l.letGo();
     g.setFrame(null);
@@ -232,6 +234,16 @@ fn noteDlls(api: W.GraphicsApi) void {
 
 // Renderers
 
+fn lockRender(g: *Graphics) void {
+    g.render_lock.lock();
+    g.render_holder.store(os.thread.currentId(), .release);
+}
+
+fn unlockRender(g: *Graphics) void {
+    g.render_holder.store(0, .release);
+    g.render_lock.unlock();
+}
+
 /// A copy of `drawers`, so the list can change meanwhile. Under `render_lock`.
 fn toTell(g: *Graphics) []const *Drawer {
     g.telling.clearRetainingCapacity();
@@ -245,8 +257,7 @@ fn toTell(g: *Graphics) []const *Drawer {
 fn settle(g: *Graphics, things: ?*Things, device: ?*const W.Frame) void {
     for (g.toTell()) |d| if (things == null or d.thing.things == things) {
         if (d.over.load(.acquire)) {
-            if (d.attached) d.tell(.detach);
-            d.tell(.drop);
+            // Its end detached it
             {
                 g.lock.lock();
                 defer g.lock.unlock();
@@ -257,34 +268,23 @@ fn settle(g: *Graphics, things: ?*Things, device: ?*const W.Frame) void {
     };
 }
 
-/// Waits until `things`' ended renderers are detached: by a frame, or here if there isn't one.
+/// Takes `things`' ended renderers off the list.
 pub fn detachAll(g: *Graphics, things: *Things) void {
-    for (0..detach_wait_ms) |_| {
-        if (!g.hasAttached(things)) break;
-        os.thread.sleepMs(1);
-    }
-    g.render_lock.lock();
-    defer g.render_lock.unlock();
+    g.lockRender();
+    defer g.unlockRender();
     g.settle(things, null);
-}
-
-fn hasAttached(g: *Graphics, things: *Things) bool {
-    g.render_lock.lock();
-    defer g.render_lock.unlock();
-    for (g.toTell()) |d| if (d.thing.things == things and d.attached) return true;
-    return false;
 }
 
 /// A plugin's `Wraith.Renderer`.
 pub const Drawer = struct {
     thing: Things.Thing,
     graphics: *Graphics,
-    renderer: W.Renderer,
+    renderer: Things.Callback(W.Renderer),
 
     /// Under `render_lock`.
     attached: bool = false,
 
-    /// Dropped or unloading, so the next frame detaches it.
+    /// Ended and detached, so it's taken off the list.
     over: os.atomic.Value(bool) = .init(false),
 
     /// `renderer` is still the caller's on an error.
@@ -293,7 +293,8 @@ pub const Drawer = struct {
         const d = try g.a.create(Drawer);
         errdefer g.a.destroy(d);
         // Its holder's reference, and the list's
-        d.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .graphics = g, .renderer = renderer };
+        d.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .graphics = g, .renderer = .init(things, renderer) };
+        errdefer d.renderer.forget();
         g.lock.lock();
         defer g.lock.unlock();
         try g.drawers.ensureUnusedCapacity(g.a, 1);
@@ -306,36 +307,47 @@ pub const Drawer = struct {
         d.thing.drop();
     }
 
-    const Told = union(enum) { attach: *const W.Frame, resizing, detach, drop };
+    const Told = union(enum) { attach: *const W.Frame, resizing, detach };
 
+    /// Under `render_lock`.
     fn tell(d: *Drawer, told: Told) void {
         switch (told) {
             .attach => d.attached = true,
             .detach => d.attached = false,
             else => {},
         }
+        if (!d.renderer.enter()) return;
+        defer d.renderer.leave();
         const C = struct {
-            renderer: W.Renderer,
+            drawer: *Drawer,
             told: Told,
 
             fn run(c: @This()) void {
+                const r = &c.drawer.renderer;
                 switch (c.told) {
-                    .attach => |f| c.renderer.attach(f.*),
-                    .resizing => c.renderer.resizing(),
-                    .detach => c.renderer.detach(),
-                    .drop => c.renderer.drop(),
+                    .attach => |f| r.invokeMethod("attach", .{f.*}),
+                    .resizing => r.invokeMethod("resizing", .{}),
+                    .detach => r.invokeMethod("detach", .{}),
                 }
             }
         };
-        d.thing.things.tasks.runInGame(C{ .renderer = d.renderer, .told = told }, C.run);
+        d.thing.things.tasks.runInGame(C{ .drawer = d, .told = told }, C.run);
     }
 
     fn of(t: *Things.Thing) *Drawer {
         return @alignCast(@fieldParentPtr("thing", t));
     }
 
+    /// Detaches it now, from the render thread or under its lock, then waits out its calls and drops it.
     fn end(t: *Things.Thing) void {
-        of(t).over.store(true, .release);
+        const d = of(t);
+        const g = d.graphics;
+        const holding = g.render_holder.load(.acquire) == os.thread.currentId();
+        if (!holding) g.lockRender();
+        if (d.attached) d.tell(.detach);
+        if (!holding) g.unlockRender();
+        d.renderer.end();
+        d.over.store(true, .release);
     }
 
     fn destroy(t: *Things.Thing) void {

@@ -40,8 +40,12 @@ of: std.ArrayList(W.EntityId) = .empty,
 slots: std.ArrayList(u32) = .empty,
 had: std.ArrayList(bool) = .empty,
 
-/// A cached value it read. Game thread only.
+/// The cached values it read, and what each is held as. Game thread only.
 into: std.array_list.Aligned(u8, .@"16") = .empty,
+held: std.ArrayList(Held) = .empty,
+
+/// What one read cached value becomes: as it was, none, or a value to hold, then held.
+const Held = union(enum) { same, none, read, value: *Stored };
 
 pub const How = union(enum) {
     mapped: struct {
@@ -208,28 +212,42 @@ pub fn ask(x: *Reader) error{OutOfMemory}!void {
         for (x.wanted.keys()) |e| if (x.attached.contains(e)) x.of.appendAssumeCapacity(e);
         x.wanted.clearRetainingCapacity();
     }
-    try x.into.resize(s.a, x.size());
-    for (x.of.items) |one| {
-        @memset(x.into.items, 0);
-        var had = [1]bool{false};
-        x.call(.{ .of = &.{one}, .had = &had, .into = x.into.items.ptr });
-        const value = x.handle.at(x.into.items.ptr);
-        // Unchanged, so nothing's copied, as it's read each update something asks
-        if (had[0]) {
-            s.lock.lock();
-            defer s.lock.unlock();
-            if (x.gave.contains(one)) if (x.handle.kind.values.get(one)) |given| if (given.holds(value)) continue;
-        }
-        const made = if (had[0]) x.handle.kind.hold(c, value) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.Invalid => null,
-        } else null;
-        defer if (made) |v| v.unref();
+    const n = x.of.items.len;
+    if (n == 0) return;
+    const stride = std.mem.alignForward(usize, x.size(), 16);
+    try x.into.resize(s.a, stride * n);
+    try x.had.resize(s.a, n);
+    try x.slots.resize(s.a, n);
+    try x.held.resize(s.a, n);
+    @memset(x.into.items, 0);
+    @memset(x.had.items, false);
+    for (x.slots.items, 0..) |*slot, i| slot.* = @intCast(i);
+    x.call(.{ .of = x.of.items, .had = x.had.items, .into = x.into.items.ptr, .stride = stride, .slots = x.slots.items });
+    // Unchanged ones aren't copied, as they're read each update something asks
+    {
         s.lock.lock();
         defer s.lock.unlock();
-        // Over, or detached, since
-        if (std.mem.findScalar(*Reader, s.readers.items, x) == null) return;
-        if (!x.attached.contains(one)) continue;
+        for (x.of.items, x.had.items, x.held.items, 0..) |one, had, *to, i| {
+            to.* = if (!had) .none else .read;
+            if (!had or !x.gave.contains(one)) continue;
+            const given = x.handle.kind.values.get(one) orelse continue;
+            if (given.holds(x.handle.at(x.into.items.ptr + i * stride))) to.* = .same;
+        }
+    }
+    defer for (x.held.items) |h| if (h == .value) h.value.unref();
+    for (x.held.items, 0..) |*to, i| if (to.* == .read) {
+        to.* = if (x.handle.kind.hold(c, x.handle.at(x.into.items.ptr + i * stride))) |v| .{ .value = v } else |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Invalid => .none,
+        };
+    };
+    s.lock.lock();
+    defer s.lock.unlock();
+    // Over since
+    if (std.mem.findScalar(*Reader, s.readers.items, x) == null) return;
+    for (x.of.items, x.held.items) |one, h| {
+        if (h == .same or !x.attached.contains(one)) continue;
+        const made: ?*Stored = if (h == .value) h.value else null;
         if (made != null) try x.gave.put(s.a, one, {}) else if (!x.gave.swapRemove(one)) continue;
         try s.give(x.handle.kind, one, made);
     }
@@ -423,5 +441,6 @@ fn destroy(t: *Things.Thing) void {
     x.slots.deinit(a);
     x.had.deinit(a);
     x.into.deinit(a);
+    x.held.deinit(a);
     a.destroy(x);
 }

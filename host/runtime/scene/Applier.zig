@@ -20,6 +20,9 @@ by_one: bool,
 /// Null for one that says the game doesn't need it, which only takes the place of those before.
 heard: ?Things.Callback(Heard),
 
+/// Held while it's told, by its task or its end, so they take turns.
+turn: W.Lock = .{},
+
 // Under the scene's lock
 
 /// What's applied, or being applied, to each entity. Only changed by `run`.
@@ -128,12 +131,19 @@ pub fn tell(h: *Applier) void {
 
 fn run(h: *Applier) void {
     defer h.thing.unref();
+    h.tellAll();
+    if (h.isDone()) h.finish();
+}
+
+/// Tells it each change till there's none, after any telling that's under way.
+fn tellAll(h: *Applier) void {
+    const tasks = h.thing.things.tasks;
+    _ = tasks.lock(&h.turn, false);
+    defer tasks.unlock(&h.turn);
     while (h.next()) |x| {
         h.heard.?.call(.{ h, x.entity, x.now });
         if (x.now == null) h.forget(x.entity);
     }
-    h.scene.bell.ring();
-    if (h.isDone()) h.finish();
 }
 
 /// The next change, valid until the next call.
@@ -189,7 +199,7 @@ fn of(t: *Things.Thing) *Applier {
     return @alignCast(@fieldParentPtr("thing", t));
 }
 
-/// What it applied is undone in a task, as this can be called from what hears.
+/// Undoes what it applied, here, then ends its function. From inside that, its run does as it returns.
 fn end(t: *Things.Thing) void {
     const h = of(t);
     const s = h.scene;
@@ -200,6 +210,11 @@ fn end(t: *Things.Thing) void {
         h.leaving = true;
         s.moved();
         h.kind.tell();
+    }
+    if (h.heard) |*c| {
+        if (c.isInside()) return;
+        h.tellAll();
+        c.end();
     }
     if (h.isDone()) h.finish();
 }

@@ -118,7 +118,7 @@ const Facts = struct {
         const C = struct { of: *Facts, out: *[]const Ui.Fact };
         x.thing.things.tasks.runInGame(C{ .of = x, .out = out }, struct {
             fn run(c: C) void {
-                c.out.* = c.of.ask.func.call(.{}).slice();
+                c.out.* = c.of.ask.invoke(.{}).slice();
                 c.of.ask.leave();
             }
         }.run);

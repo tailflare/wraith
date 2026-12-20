@@ -702,10 +702,11 @@ pub const Call = struct {
 
     fn inside(c: *Call) void {
         const span = usage.timing.begin(c.time);
-        c.work.func.call(.{});
+        c.work.invoke(.{});
         c.took.store(span.end(), .monotonic);
-        if (c.time == null) c.thing.drop();
         c.work.leave();
+        // Posted work is done with, and `run`'s caller still has it
+        if (c.time == null) c.thing.drop();
     }
 
     fn leave(t: *Things.Thing) void {

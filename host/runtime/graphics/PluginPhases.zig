@@ -1,5 +1,7 @@
 //! `Wraith.Phases`: work in the phases of the game's loops, each one of a plugin's `Things`.
 
+const std = @import("std");
+const os = @import("lib_os");
 const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
 const ByType = @import("../ByType.zig");
@@ -46,23 +48,82 @@ pub const Named = struct {
     }
 };
 
-/// A `Named` phase as the `Skry.Queue` for `when`.
-fn Queue(comptime when: W.When) type {
-    return opaque {
-        pub fn post(q: *@This(), work: Tasks.Work) bool {
-            const n: *Named = @ptrCast(@alignCast(q));
-            _ = Phases.Call.create(n.things, n.is.phase, when, work, true) catch return false;
-            return true;
-        }
+/// A `Skry.Queue`, tracking its posts, so dropping it ends them and waits out a running one.
+const Posts = struct {
+    thing: Things.Thing,
+    phase: *Phases.Phase,
+    when: W.When,
 
-        pub fn poll(_: *@This()) u32 {
-            return 0;
-        }
+    /// Guards the fields below.
+    lock: os.sync.Mutex = .{},
 
-        /// It's there as long as its plugin is.
-        pub fn drop(_: *@This()) void {}
-    };
-}
+    /// Each with a reference, till it's run or ended.
+    pending: std.ArrayList(*Phases.Call) = .empty,
+    over: bool = false,
+
+    fn create(things: *Things, phase: *Phases.Phase, when: W.When) error{ OutOfMemory, Closing }!*Posts {
+        const a = things.display.graphics.phases.a;
+        const x = try a.create(Posts);
+        errdefer a.destroy(x);
+        x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .phase = phase, .when = when };
+        try things.add(&x.thing);
+        return x;
+    }
+
+    /// False leaves `work` the caller's.
+    pub fn post(x: *Posts, work: Tasks.Work) bool {
+        const things = x.thing.things;
+        const a = things.display.graphics.phases.a;
+        x.lock.lock();
+        defer x.lock.unlock();
+        if (x.over) return false;
+        var i: usize = 0;
+        while (i < x.pending.items.len) {
+            const c = x.pending.items[i];
+            if (!c.work.isOver()) {
+                i += 1;
+                continue;
+            }
+            _ = x.pending.swapRemove(i);
+            c.thing.unref();
+        }
+        x.pending.ensureUnusedCapacity(a, 1) catch return false;
+        const c = Phases.Call.create(things, x.phase, x.when, work, true) catch return false;
+        c.thing.ref();
+        x.pending.appendAssumeCapacity(c);
+        return true;
+    }
+
+    pub fn poll(_: *Posts) u32 {
+        return 0;
+    }
+
+    pub fn drop(x: *Posts) void {
+        x.thing.drop();
+    }
+
+    fn end(t: *Things.Thing) void {
+        const x: *Posts = @alignCast(@fieldParentPtr("thing", t));
+        var pending = took: {
+            x.lock.lock();
+            defer x.lock.unlock();
+            x.over = true;
+            const list = x.pending;
+            x.pending = .empty;
+            break :took list;
+        };
+        defer pending.deinit(t.things.display.graphics.phases.a);
+        for (pending.items) |c| {
+            c.thing.expire();
+            c.thing.unref();
+        }
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const x: *Posts = @alignCast(@fieldParentPtr("thing", t));
+        t.things.display.graphics.phases.a.destroy(x);
+    }
+};
 
 /// A plugin's `Things`, as its `Wraith.Phases`.
 pub const PluginPhases = opaque {
@@ -111,12 +172,12 @@ pub const PluginPhases = opaque {
     }
 
     pub fn queue(t: *PluginPhases, T: Skry.TypeId, when: W.When) Skry.Queue {
-        _ = t.phase(T) orelse return .none;
-        const n = t.named(T).?;
-        return switch (when) {
-            inline .before, .on, .after => |w| .from(@as(*Queue(w), @ptrCast(n))),
-            _ => .none,
-        };
+        const x = t.phase(T) orelse return .none;
+        switch (when) {
+            .before, .on, .after => {},
+            _ => return .none,
+        }
+        return .from(Posts.create(t.things(), x, when) catch return .none);
     }
 
     pub fn provide(t: *PluginPhases, T: Skry.TypeId) W.ProvidedPhase {

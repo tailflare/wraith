@@ -98,7 +98,7 @@ fn from(ctx: *anyopaque) *Mode {
 }
 
 fn describe(m: *Mode, ui: Ui.View) void {
-    m.empty.?.build.func.call(.{ui});
+    m.empty.?.build.invoke(.{ui});
 }
 
 fn menu(ctx: *anyopaque, to: *kit.Menu) void {

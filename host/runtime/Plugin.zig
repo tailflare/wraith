@@ -501,7 +501,7 @@ const Harness = struct {
         h.display.init(.of(std.testing.allocator), &h.fibers);
         h.settings = .{ .a = std.testing.allocator, .chosen = &h.player.chosen, .runtime = .none, .log = &h.log, .input = &h.display.input };
         h.history = .{ .a = std.testing.allocator, .log = &h.log };
-        try h.scene.init(std.testing.allocator, &h.fibers, &h.log, &h.api.unit, h.api.variant);
+        try h.scene.init(std.testing.allocator, &h.log, &h.api.unit, h.api.variant);
         try h.display.graphics.declare(&h.api.unit, h.api.variant);
     }
 

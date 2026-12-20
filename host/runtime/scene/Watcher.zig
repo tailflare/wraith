@@ -122,6 +122,7 @@ fn of(t: *Things.Thing) *Watcher {
     return @alignCast(@fieldParentPtr("thing", t));
 }
 
+/// Waits out a running call, and a run that's on calls nothing more.
 fn end(t: *Things.Thing) void {
     const x = of(t);
     {
@@ -129,6 +130,7 @@ fn end(t: *Things.Thing) void {
         defer x.scene.lock.unlock();
         x.over = true;
     }
+    x.heard.end();
     if (x.isDone()) x.finish();
 }
 

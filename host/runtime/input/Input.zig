@@ -464,7 +464,7 @@ const Hearer = struct {
         for (r.events) |*e| {
             if (h.handler.isOver()) break;
             if (h.owner == Router.nobody or h.owner == e.owner or h.owner == e.also) {
-                h.handler.func.call(.{e.input});
+                h.handler.invoke(.{e.input});
                 if (e.input.what.get().? == .press) pressed += 1;
             }
         }

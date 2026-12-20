@@ -162,7 +162,7 @@ fn Held(comptime F: type) type {
                         given[0] = call.view(given[0]);
                         if (given[0].table == null) return;
                     }
-                    c.out.* = c.h.func.func.call(given);
+                    c.out.* = c.h.func.invoke(given);
                     if (R == skry.ConstSlice(Ui.Choice)) c.out.* = c.h.own(c.out.*) catch .empty;
                     if (R == Ui.LinesPage) c.out.* = c.h.ownPage(c.out.*) catch .{ .lines = .empty, .next = c.args[0] };
                 }

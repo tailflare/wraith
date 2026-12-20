@@ -13,6 +13,7 @@ const Things = @import("Things.zig");
 const atomic = os.atomic;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
+const skry = wraith.skry;
 const Unit = lang.Unit;
 
 const gpa = usage.heap.named("locating");
@@ -36,7 +37,7 @@ const Finder = struct {
 
     /// Its full name, a copy.
     attribute: []const u8,
-    by: W.DeclFinder,
+    by: Things.Callback(W.DeclFinder),
 
     /// What it found, put back to 0 as it ends, so it's found again.
     found: std.ArrayList(Found) = .empty,
@@ -53,6 +54,8 @@ const Finder = struct {
 
     fn end(t: *Things.Thing) void {
         const f = of(t);
+        // First, as a running call can add to `found`
+        f.by.end();
         lock.lock();
         defer lock.unlock();
         _ = finders.orderedRemove(std.mem.indexOfScalar(*Finder, finders.items, f).?);
@@ -85,8 +88,9 @@ pub const Asked = struct {
 pub fn add(plugin: *Plugin, things: *Things, attribute: []const u8, by: W.DeclFinder) ?*Finder {
     if (by.table == null or !declares(plugin, attribute)) return null;
     const f = gpa.create(Finder) catch return null;
-    f.* = .{ .thing = .{ .things = things, .end = Finder.end, .destroy = Finder.destroy }, .plugin = plugin, .attribute = undefined, .by = by };
+    f.* = .{ .thing = .{ .things = things, .end = Finder.end, .destroy = Finder.destroy }, .plugin = plugin, .attribute = undefined, .by = .init(things, by) };
     f.attribute = gpa.dupe(u8, attribute) catch {
+        f.by.forget();
         gpa.destroy(f);
         return null;
     };
@@ -104,6 +108,7 @@ pub fn add(plugin: *Plugin, things: *Things, attribute: []const u8, by: W.DeclFi
             return f;
         } else |_| {}
     } else |_| {}
+    f.by.forget();
     gpa.free(f.attribute);
     gpa.destroy(f);
     return null;
@@ -191,7 +196,10 @@ pub fn forget(plugin: *Plugin, asked: *std.ArrayList(*Asked)) void {
         if (finders.items.len == 0) finders.clearAndFree(gpa);
     }
     for (told.items) |f| {
-        f.by.forget(.from(plugin.id));
+        if (f.by.enter()) {
+            defer f.by.leave();
+            f.by.invokeMethod("forget", .{skry.String.from(plugin.id)});
+        }
         f.thing.unref();
     }
     for (asked.items) |x| {
@@ -276,7 +284,9 @@ fn find(x: *Asked, f: *Finder, decl: []const u8, where: *const anyopaque) ?usize
         log.print(.err, x.plugin.id, "can't find {s}, as its types can't be described: {t}", .{ decl, err });
         return 0;
     };
-    const at = f.by.locate(found, where).get() orelse return null;
+    if (!f.by.enter()) return null;
+    defer f.by.leave();
+    const at = f.by.invokeMethod("locate", .{ found, where }).get() orelse return null;
     if (at == 0) log.print(.debug, x.plugin.id, "{s} can't find {s}", .{ f.plugin.id, decl });
     return at;
 }

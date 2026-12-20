@@ -6,6 +6,7 @@ const Fibers = @import("host_fibers").Fibers;
 const wraith = @import("wraith");
 const Api = @import("shared_api");
 const offered = @import("../offered.zig");
+const Gate = @import("../Gate.zig");
 const Answers = @import("../game/Answers.zig");
 const copied = @import("lib_memory").copied;
 const Names = @import("../game/Names.zig");
@@ -40,7 +41,7 @@ pub const Source = struct {
     title: []const u8,
     origin: W.TypeOrigin,
     changes: atomic.Value(u32) = .init(1),
-    calls: offered.Calls = .{},
+    gate: Gate = .{},
     from: From,
 };
 
@@ -122,7 +123,7 @@ pub fn remove(t: *Types, s: *Source) void {
 }
 
 fn free(t: *Types, s: *Source) void {
-    s.calls.wait(t.fibers);
+    s.gate.close(t.fibers, {}, Gate.nothing);
     if (s.from == .skry) s.from.skry.deinit();
     t.a.free(s.id);
     t.a.free(s.title);
@@ -154,7 +155,7 @@ fn enter(t: *Types, id: []const u8) ?*Source {
     t.lock.lock();
     defer t.lock.unlock();
     for (t.sources.items) |s| if (std.mem.eql(u8, s.id, id)) {
-        s.calls.enter();
+        _ = s.gate.enter();
         return s;
     };
     return null;
@@ -164,7 +165,7 @@ fn enterAt(t: *Types, i: usize) ?*Source {
     t.lock.lock();
     defer t.lock.unlock();
     if (i >= t.sources.items.len) return null;
-    t.sources.items[i].calls.enter();
+    _ = t.sources.items[i].gate.enter();
     return t.sources.items[i];
 }
 
@@ -175,13 +176,13 @@ fn ask(t: *Types, a: std.mem.Allocator, comptime method: []const u8, id: []const
             why.print("no source named {s}", .{id});
             return error.NotFound;
         };
-        defer s.calls.leave(t.fibers);
+        defer s.gate.leave(t.fibers, {}, Gate.nothing);
         return t.askOf(a, method, s, args, why);
     }
     why.set("no type with that name");
     var i: usize = 0;
     while (t.enterAt(i)) |s| : (i += 1) {
-        defer s.calls.leave(t.fibers);
+        defer s.gate.leave(t.fibers, {}, Gate.nothing);
         var other: Problem = .init(why.a);
         defer other.deinit();
         return t.askOf(a, method, s, args, &other) catch |err| switch (err) {

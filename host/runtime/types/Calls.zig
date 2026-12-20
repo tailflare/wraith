@@ -26,7 +26,11 @@ pub const Entries = struct {
     lock: os.sync.Mutex = .{},
     stubs: dyn.Stubs = .{},
 
+    /// Dropped stubs, kept as code can still call them.
+    retired: std.DoublyLinkedList = .{},
+
     pub fn deinit(e: *Entries) void {
+        while (e.retired.popFirst()) |n| @as(*Stub, @fieldParentPtr("retired", n)).free();
         e.stubs.deinit(gpa);
     }
 };
@@ -46,7 +50,8 @@ pub const Stub = struct {
     checked: PluginSkry.Checked.Seen,
     plan: dyn.Plan,
     closure: *dyn.Closure,
-    to: To,
+    to: Things.Callback(To),
+    retired: std.DoublyLinkedList.Node = .{},
 
     pub fn create(things: *Things, entries: *Entries, plugin: []const u8, decl: []const u8, to: To, why: *Problem) Error!*Stub {
         errdefer to.drop();
@@ -63,7 +68,8 @@ pub const Stub = struct {
         }
         const s = gpa.create(Stub) catch return error.Failed;
         errdefer gpa.destroy(s);
-        s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .entries = entries, .checked = seen, .plan = undefined, .closure = undefined, .to = to };
+        s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .entries = entries, .checked = seen, .plan = undefined, .closure = undefined, .to = .init(things, to) };
+        errdefer s.to.forget();
         s.plan = dyn.Plan.make(gpa, u, d.kind.function.signature, seen.variant, &.{}) catch |err| return unsupported(err, decl, why);
         errdefer s.plan.deinit(gpa);
         {
@@ -86,21 +92,32 @@ pub const Stub = struct {
 
     fn handle(data: ?*anyopaque, args: []const *anyopaque, result: *anyopaque) void {
         const s: *Stub = @ptrCast(@alignCast(data.?));
-        s.to.call(.{ skry.ConstSlice(*anyopaque).from(args), result });
+        if (!s.to.enter()) return @memset(@as([*]u8, @ptrCast(result))[0..s.plan.ret_size], 0);
+        defer s.to.leave();
+        s.to.invoke(.{ skry.ConstSlice(*anyopaque).from(args), result });
     }
 
     fn of(t: *Things.Thing) *Stub {
         return @alignCast(@fieldParentPtr("thing", t));
     }
 
-    fn end(_: *Things.Thing) void {}
+    /// Waits out running calls. Later ones do nothing.
+    fn end(t: *Things.Thing) void {
+        of(t).to.end();
+    }
 
-    /// Once nothing calls it, as its plugin's code can't once it's unloaded.
+    /// Kept till its entries go, as code can still call it.
     fn destroy(t: *Things.Thing) void {
         const s = of(t);
-        release(s.entries, s.closure);
+        s.entries.lock.lock();
+        defer s.entries.lock.unlock();
+        s.entries.retired.append(&s.retired);
+    }
+
+    /// Once nothing can call it.
+    fn free(s: *Stub) void {
+        s.closure.destroy(gpa, &s.entries.stubs);
         s.plan.deinit(gpa);
-        s.to.drop();
         s.checked.checked.unref();
         gpa.destroy(s);
     }

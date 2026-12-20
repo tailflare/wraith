@@ -634,7 +634,7 @@ fn tell(g: *Gizmo, x: *const Drag, done: bool) void {
     for (g.ends.items, g.starts.items) |*to, at| to.* = dragged(x, at);
     if (!g.moved.enter()) return;
     defer g.moved.leave();
-    g.moved.func.call(.{ skry.ConstSlice(W.Transform).from(g.ends.items), done });
+    g.moved.invoke(.{ skry.ConstSlice(W.Transform).from(g.ends.items), done });
 }
 
 fn begin(l: *const Look, handle: u8, from: Vec2, options: W.GizmoOptions) Drag {

@@ -241,6 +241,8 @@ pub fn end(l: *Lifetime) bool {
 /// Frees the rest, once nothing of it runs.
 pub fn deinit(l: *Lifetime) void {
     Locating.forget(l.provided.plugin, &l.asked);
+    // Before its Skry, which the guards read
+    l.provided.deinit();
     l.managed.deinit();
     l.tweaks.deinit();
     l.scene.deinit();

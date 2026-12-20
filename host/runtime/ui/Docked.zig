@@ -108,7 +108,7 @@ const Strip = struct {
     view: *kit.Panel,
 
     fn describe(s: *Strip, ui: Ui.View) void {
-        s.build.func.call(.{ui});
+        s.build.invoke(.{ui});
     }
 
     fn run(s: *Strip) void {
@@ -454,7 +454,7 @@ fn follow(x: *Docked) void {
         var i: usize = 0;
         while (i < x.holds.items.len) {
             const p = x.holds.items[i];
-            if (p.over.load(.acquire)) {
+            if (p.build.isOver()) {
                 p.next = gone;
                 gone = p;
                 _ = x.holds.orderedRemove(i);
@@ -526,8 +526,8 @@ fn do(x: *Docked, one: Ask) void {
             s.* = p.strip;
             return;
         },
-        .focus => |p| if (!p.over.load(.acquire)) x.show(p) catch {},
-        .open => |o| if (!o.panel.over.load(.acquire)) {
+        .focus => |p| if (!p.build.isOver()) x.show(p) catch {},
+        .open => |o| if (!o.panel.build.isOver()) {
             if (!o.open) x.dock().remove(&o.panel.page) else if (x.dock().find(&o.panel.page) == null) x.show(o.panel) catch {};
         },
         .title => |t| return t.panel.take(.{ .title = t.title }),
@@ -583,7 +583,7 @@ fn tell(x: *Docked, seen: bool) void {
     }
     if (!x.framed.enter()) return;
     defer x.framed.leave();
-    x.framed.func.call(.{seen});
+    x.framed.invoke(.{seen});
 }
 
 fn changedState(ctx: *anyopaque, state: Ui.TileState) void {

@@ -101,7 +101,7 @@ const Test = struct {
         t.api = try .init(a);
         try t.names.init(a);
         t.history = .{ .a = a, .log = &t.h.log };
-        try t.scene.init(a, &t.h.fibers, &t.h.log, &t.api.unit, t.api.variant);
+        try t.scene.init(a, &t.h.log, &t.api.unit, t.api.variant);
         // Each update, so unread values are released in the next one
         t.scene.beat_ns = 0;
         for (&t.plugins, &t.h.plugins, skrys) |*p, *in, text| {
@@ -836,6 +836,47 @@ test "a game's own come and go, named and under one another as it has them" {
     t.unload(0);
     try testing.expectEqual(1, t.view().entities().slice().len);
     try testing.expect(t.now(Weather, weather, blade) == null);
+}
+
+test "entities are listed on another thread as they come and go, without the scene's lock" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var reader: Reader = undefined;
+    reader.start(&t);
+    const Lister = struct {
+        scene: *Scene,
+        id: []const u8,
+        over: os.atomic.Value(bool) = .init(false),
+        lists: os.atomic.Value(usize) = .init(0),
+        wrong: usize = 0,
+
+        fn run(l: *@This()) void {
+            while (!l.over.load(.acquire)) {
+                var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+                defer arena.deinit();
+                const all = l.scene.entities(arena.allocator()) catch continue;
+                if (all.len == 0 or all[0].entity != game) l.wrong += 1;
+                for (all[1..]) |x| if (x.parent != game or !std.mem.eql(u8, x.plugin.slice(), l.id)) {
+                    l.wrong += 1;
+                };
+                _ = l.lists.fetchAdd(1, .release);
+            }
+        }
+    };
+    var lister: Lister = .{ .scene = &t.scene, .id = t.h.plugins[0].things.id };
+    const thread = try os.thread.spawn("test", &lister, Lister.run);
+    while (lister.lists.load(.acquire) == 0) os.thread.sleepMs(1);
+    var actors: [600]Actor = undefined;
+    for (&actors, 0..) |*x, i| x.* = .{ .id = @intCast(i + 10) };
+    for (0..3) |_| {
+        for (&actors) |*x| _ = reader.scene.addEntity(handleOf(x));
+        for (&actors) |*x| reader.scene.removeEntity(handleOf(x));
+    }
+    lister.over.store(true, .release);
+    thread.join();
+    try testing.expectEqual(0, lister.wrong);
+    try testing.expectEqual(1, t.view().entities().slice().len);
 }
 
 test "the game's world is as its plugin reads it, till that stops" {
