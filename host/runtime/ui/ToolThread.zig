@@ -18,7 +18,7 @@ const ToolThread = @This();
 const log = std.log.scoped(.tools);
 const M = os.sys.Win32.UI.WindowsAndMessaging;
 
-/// How long a hidden or minimized tool waits between frames.
+/// How long it waits for its start, or a frame it's already in, to end.
 const idle_ms = 50;
 
 /// Keeps it drawing while the player moves or sizes it, as Windows' own loop runs then.
@@ -330,11 +330,12 @@ fn frame(ctx: *anyopaque) u32 {
     }
     if (focusing and open) w.focus();
     tool.thing.things.tasks.runTimed(tool, draw);
-    tool.thing.things.tasks.runTimed(tool, show);
+    // Hidden, it waits for opening, restoring or ending to wake it
     if (!open or w.isMinimized()) {
         loop.pause();
-        return idle_ms;
+        return os.sys.Win32.System.Threading.INFINITE;
     }
+    tool.thing.things.tasks.runTimed(tool, show);
     loop.shown();
     return 0;
 }

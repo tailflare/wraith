@@ -460,9 +460,11 @@ pub const Screen = struct {
         return s.back.?;
     }
 
-    /// Waits for the display if `wait`. False if its window can't be seen, when it doesn't.
+    /// Waits for the display if `wait`, or else skips this one while the last is still going out.
+    /// False if its window can't be seen, or it was skipped.
     pub fn present(s: *Screen, wait: bool) Error!bool {
-        const hr = s.chain.Present(@intFromBool(wait), .{});
+        const hr = s.chain.Present(@intFromBool(wait), .{ .DXGI_PRESENT_DO_NOT_WAIT = !wait });
+        if (hr == Dxgi.DXGI_ERROR_WAS_STILL_DRAWING) return false;
         try check(hr);
         return hr != sys.Win32.Foundation.DXGI_STATUS_OCCLUDED;
     }

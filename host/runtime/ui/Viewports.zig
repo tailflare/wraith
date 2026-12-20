@@ -5,6 +5,8 @@ const gpu = @import("lib_gpu");
 const imgui = @import("lib_imgui");
 const kit = @import("lib_ui");
 const math = @import("lib_math");
+const os = @import("lib_os");
+const usage = @import("lib_usage");
 const W = @import("wraith").Wraith;
 const c = imgui.c;
 const Rect = kit.paint.Rect;
@@ -93,6 +95,9 @@ const Data = struct {
     /// Shown after its first frame, with `showWindow`'s settings.
     appearing: ?struct { activate: bool } = null,
 
+    /// A frame's been presented. Set by the presenter, read while it's idle.
+    presented: bool = false,
+
     /// The text box state last sent to it.
     typing: W.TextBox = .none,
 };
@@ -113,6 +118,11 @@ placed: bool = false,
 /// Extra windows are supported and can be drawn.
 on: bool = false,
 broken: bool = false,
+
+/// Timing for drawing its windows, found as first used.
+drawing: ?*usage.timing.Record = null,
+
+presenter: Presenter = .{},
 
 /// How many extra windows exist.
 living: u32 = 0,
@@ -152,6 +162,7 @@ pub fn start(v: *Viewports) void {
 pub fn stop(v: *Viewports) void {
     c.ImGui_SetCurrentContext(v.surface.context);
     c.ImGui_DestroyPlatformWindows();
+    v.presenter.stop(v.a);
     // The bindings' data for these is freed too
     c.ImGuiPlatformIO_SetPlatform_GetWindowPos(null);
     c.ImGuiPlatformIO_SetPlatform_GetWindowSize(null);
@@ -270,20 +281,41 @@ pub fn after(v: *Viewports) void {
     c.ImGui_SetCurrentContext(v.surface.context);
     c.ImGui_UpdatePlatformWindows();
     if (v.living == 0) return;
+    const p = &v.presenter;
+    // While their last frames are still going out, they skip this one
+    const idle = !p.busy.load(.acquire);
+    if (idle) {
+        if (p.failed) |err| {
+            p.failed = null;
+            return v.fail(err);
+        }
+        p.queue.clearRetainingCapacity();
+    }
     const cursor = cursorOf(c.ImGui_GetMouseCursor());
     for (imgui.items(c.ImGui_GetPlatformIO().*.Viewports)) |vp| {
         const d = dataOf(vp) orelse continue;
         d.window.setCursor(cursor);
-        if (vp.*.Flags & c.ImGuiViewportFlags_IsMinimized != 0 or vp.*.DrawData == null) continue;
-        v.draw(d, vp.*.DrawData) catch |err| {
-            v.letGo();
-            // A lost device is remade next frame
-            if (err == error.DeviceLost) return;
-            log.err("can't draw windows outside the main one: {t}", .{err});
-            v.broken = true;
-            return;
+        if (!idle) continue;
+        if (d.presented) if (d.appearing) |as| {
+            d.window.show(as.activate);
+            d.appearing = null;
         };
+        if (vp.*.Flags & c.ImGuiViewportFlags_IsMinimized != 0 or vp.*.DrawData == null) continue;
+        v.draw(d, vp.*.DrawData) catch |err| return v.fail(err);
+        p.queue.append(v.a, d) catch continue;
     }
+    if (idle and p.queue.items.len > 0) p.start() catch |err| {
+        log.err("can't show windows outside the main one: {t}", .{err});
+        v.broken = true;
+    };
+}
+
+fn fail(v: *Viewports, err: anyerror) void {
+    v.letGo();
+    // A lost device is remade next frame
+    if (err == error.DeviceLost) return;
+    log.err("can't draw windows outside the main one: {t}", .{err});
+    v.broken = true;
 }
 
 fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !void {
@@ -302,16 +334,70 @@ fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !void {
     f.scale = v.main.one;
     f.width = screen.width;
     f.height = screen.height;
+    if (v.drawing == null) v.drawing = usage.timing.find("", .scope, "Window drawing") catch null;
+    const span = usage.timing.begin(v.drawing);
+    defer _ = span.end();
     with.drawer.clear(target, .{ 0, 0, 0, if (d.shape.clear) 0 else 1 });
     try with.drawer.draw(target, f);
-    // The main window's frame doesn't wait for theirs
-    _ = try screen.present(false);
-    if (d.appearing) |as| d.window.show(as.activate);
-    d.appearing = null;
 }
+
+/// Presents its windows on a thread of its own, as a present can wait for the display, and the game's frame mustn't.
+const Presenter = struct {
+    thread: ?os.thread.Thread = null,
+    go: os.sync.Signal = .{},
+    done: os.sync.Signal = .{},
+    busy: os.atomic.Value(bool) = .init(false),
+    over: bool = false,
+
+    /// What it presents next. Only changed while it's idle.
+    queue: std.ArrayList(*Data) = .empty,
+    failed: ?anyerror = null,
+
+    /// Presents what's queued.
+    fn start(p: *Presenter) error{SystemResources}!void {
+        if (p.thread == null) p.thread = try os.thread.spawn("Wraith windows", p, run);
+        p.busy.store(true, .release);
+        p.go.set();
+    }
+
+    /// Call before what it presents is changed or freed.
+    fn wait(p: *Presenter) void {
+        while (p.busy.load(.acquire)) _ = p.done.wait(null);
+    }
+
+    fn stop(p: *Presenter, a: std.mem.Allocator) void {
+        p.wait();
+        if (p.thread) |t| {
+            p.over = true;
+            p.go.set();
+            t.join();
+        }
+        p.thread = null;
+        p.over = false;
+        p.queue.deinit(a);
+        p.queue = .empty;
+    }
+
+    fn run(p: *Presenter) void {
+        while (true) {
+            _ = p.go.wait(null);
+            if (p.over) return;
+            for (p.queue.items) |d| {
+                _ = d.screen.?.present(false) catch |err| {
+                    p.failed = err;
+                    break;
+                };
+                d.presented = true;
+            }
+            p.busy.store(false, .release);
+            p.done.set();
+        }
+    }
+};
 
 /// Frees everything drawn with its device.
 fn letGo(v: *Viewports) void {
+    v.presenter.wait();
     for (imgui.items(c.ImGui_GetPlatformIO().*.Viewports)) |vp| {
         const d = dataOf(vp) orelse continue;
         if (d.screen) |*s| s.deinit();
@@ -497,6 +583,7 @@ fn destroyWindow(viewport: ?*c.ImGuiViewport) callconv(.c) void {
     const vp = viewport.?;
     if (dataOf(vp)) |d| {
         const v = current();
+        v.presenter.wait();
         if (d.screen) |*s| s.deinit();
         d.window.drop();
         v.a.destroy(d);
