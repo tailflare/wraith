@@ -49,7 +49,7 @@ pub const Trial = struct {
 
     pub fn run(t: *Trial, code: []const u8) !void {
         try t.h.player.project.write(path, code);
-        t.scripts.run(.from(path));
+        t.scripts.run(path);
     }
 
     /// Steps until it's in `state`, or gone if that's null.
@@ -57,7 +57,7 @@ pub const Trial = struct {
         var last: ?W.ScriptFileState = null;
         for (0..1000) |_| {
             t.h.plugins.step();
-            const files = t.scripts.files().slice();
+            const files = t.scripts.files();
             last = if (files.len > 0) files[0].state else null;
             if (last == state) return;
             if (last == .failed) break;
@@ -126,7 +126,7 @@ test "a file's languages share its data and functions, hook, and stop last first
         \\}
     );
     try t.becomes(.running);
-    t.scripts.stop(.from(path));
+    t.scripts.stop(path);
     try t.becomes(null);
     try testing.expectEqualStrings(
         \\lua 4
@@ -147,11 +147,11 @@ fn expectWrong(t: *Trial, cases: []const struct { []const u8, u32, []const u8 })
         try t.run(c[0]);
         for (0..2000) |_| {
             t.h.plugins.step();
-            const files = t.scripts.files().slice();
+            const files = t.scripts.files();
             if (files.len > 0 and files[0].state == .failed) break;
             os.thread.sleepMs(5);
         }
-        const problems = t.scripts.files().slice()[0].problems.slice();
+        const problems = t.scripts.files()[0].problems.slice();
         errdefer std.debug.print("it said {d}: {s}\n", .{ problems[0].line, problems[0].message.slice() });
         try testing.expectEqual(c[1], problems[0].line);
         try testing.expect(std.mem.find(u8, problems[0].message.slice(), c[2]) != null);
@@ -176,7 +176,7 @@ test "one that can't run says where and why, and can be run again" {
     });
     try t.run("namespace Mine;\ncode js { print('well'); }");
     try t.becomes(.running);
-    try testing.expectEqual(0, t.scripts.files().slice()[0].problems.len);
+    try testing.expectEqual(0, t.scripts.files()[0].problems.len);
     try t.h.heard("well");
 }
 
@@ -195,7 +195,7 @@ test "one that's still starting stops, as does what's run over it" {
         }
         try t.run("namespace Mine;\ncode js { print('after'); }");
         try t.becomes(.running);
-        t.scripts.stop(.from(path));
+        t.scripts.stop(path);
         try t.becomes(null);
     }
     try testing.expectEqual(3, t.h.times("after"));
@@ -212,10 +212,10 @@ test "one fails as what runs a language of its is turned off, and Wraith's end s
     try testing.expect(t.h.plugins.set("wraith.js", false));
     for (0..1000) |_| {
         t.h.plugins.step();
-        if (t.scripts.files().slice()[0].state == .failed) break;
+        if (t.scripts.files()[0].state == .failed) break;
         os.thread.sleepMs(5);
     }
-    try testing.expect(std.mem.find(u8, t.scripts.files().slice()[0].problems.slice()[0].message.slice(), "js stopped") != null);
+    try testing.expect(std.mem.find(u8, t.scripts.files()[0].problems.slice()[0].message.slice(), "js stopped") != null);
     try testing.expectEqual(1, t.h.times("lua off"));
 
     try testing.expect(t.h.plugins.set("wraith.js", true));
@@ -253,7 +253,7 @@ test "one for a family of games asks which this is, and runs again as another's 
 
     const targets = &t.h.player.targets;
     try targets.pick("Trails", "Kai");
-    t.scripts.run(.from(path));
+    t.scripts.run(path);
     try t.becomes(.running);
     try t.h.heard("has hp");
     try targets.pick("Trails", "Kuro");
@@ -267,7 +267,7 @@ fn listedIn(t: *Trial, id: []const u8, count: usize) ![]const W.Declared {
     var why: @import("game/Names.zig").Problem = .init(a);
     for (0..1000) |_| {
         if (t.h.types.list(a, id, &why)) |all| {
-            if (count > 0 and all.len == count) return all.slice();
+            if (count > 0 and all.len == count) return all;
         } else |_| if (count == 0) return &.{};
         os.thread.sleepMs(5);
     }
@@ -372,8 +372,8 @@ test "files see what's public in another, and what's wrong in one is said as it'
         if (types.list(a, "project", &why)) |all| break all else |_| os.thread.sleepMs(5);
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(3, listed.len);
-    try testing.expectEqualStrings("Kai.Pair", listed.slice()[0].name.slice());
-    try testing.expectEqualStrings("scripts/kai.wrs", listed.slice()[0].file.slice());
+    try testing.expectEqualStrings("Kai.Pair", listed[0].name.slice());
+    try testing.expectEqualStrings("scripts/kai.wrs", listed[0].file.slice());
 
     // A broken file doesn't affect files that don't use it, and its types stay
     try project.write("types/a.skry", "namespace A;\nstruct Bad { x: Gone }");
@@ -413,15 +413,15 @@ test "a `.skry` runs too, and all but what's private in it is seen" {
         \\code js { print(`a has ${data.hits}`); }
     );
     _ = try wrongIn(&t, 0, "");
-    t.scripts.run(.from(skry_path));
+    t.scripts.run(skry_path);
     try t.h.heard("a has 4");
 
     // Another can't have an `A.hits` too, and has no `Hidden`
     try project.write(path, "namespace A;\nstatic at: Pair = { x: 2 };\ncode js { print(`sees ${data.at.x + A.hits}`); }");
-    t.scripts.run(.from(path));
+    t.scripts.run(path);
     try t.h.heard("sees 6");
-    t.scripts.stop(.from(path));
-    t.scripts.stop(.from(skry_path));
+    t.scripts.stop(path);
+    t.scripts.stop(skry_path);
     try t.stopped();
     try project.write(path, "namespace A;\nstatic at: Hidden = { x: 2 };\ncode js { }");
     _ = try wrongIn(&t, 1, "A.Hidden is private to types/a.skry");
@@ -439,7 +439,7 @@ test "a `.skry` runs too, and all but what's private in it is seen" {
     }
     try testing.expect(tweaks.has(skry_path));
     try testing.expectEqual(1, t.scripts.runnable().len);
-    try testing.expectEqualStrings(skry_path, t.scripts.runnable().slice()[0].slice());
+    try testing.expectEqualStrings(skry_path, t.scripts.runnable()[0].slice());
 }
 
 const shared_path = "scripts/shared.wrs";
@@ -477,7 +477,7 @@ test "using what another file's code makes runs it, and it stays while that does
     try project.write("scripts/unused.wrs", "public namespace Unused {\n    static a: i32 = 1;\n    code js { print(`unused`); }\n}");
     try t.run(using);
     try t.h.heard("lua 7 10");
-    t.scripts.stop(.from(path));
+    t.scripts.stop(path);
     try t.stopped();
     try testing.expectEqualStrings("js 6 8\nlua 7 10\noff 7 2\n", try t.said(path));
     try testing.expectEqualStrings("party on\nparty off\n", try t.said(shared_path));
@@ -490,16 +490,16 @@ test "one that's run for itself stays, and starts again with what uses it" {
     defer t.deinit();
     errdefer t.h.show();
     try t.h.player.project.write(shared_path, shared);
-    t.scripts.run(.from(shared_path));
+    t.scripts.run(shared_path);
     try t.h.heard("party on");
     try t.run(using);
     try t.h.heard("lua 7 10");
-    t.scripts.stop(.from(path));
+    t.scripts.stop(path);
     try t.h.heard("off 7 2");
     try testing.expectEqual(0, t.h.times("party off"));
     try t.run(using);
     try t.h.heard("lua 9 10");
-    t.scripts.run(.from(shared_path));
+    t.scripts.run(shared_path);
     for (0..1000) |_| {
         if (t.h.times("lua 7 10") == 2) break;
         os.thread.sleepMs(5);
@@ -507,8 +507,8 @@ test "one that's run for itself stays, and starts again with what uses it" {
     try testing.expectEqual(2, t.h.times("lua 7 10"));
     try testing.expectEqual(1, t.h.times("off 9 2"));
     try testing.expectEqual(1, t.h.times("party off"));
-    t.scripts.stop(.from(shared_path));
-    t.scripts.stop(.from(path));
+    t.scripts.stop(shared_path);
+    t.scripts.stop(path);
     try t.stopped();
 }
 
@@ -521,7 +521,7 @@ test "what uses a file that fails says why, and two can use each other" {
     try project.write(shared_path, "public namespace Party {\n    static healed: i32 = 5;\n    code lua { error('oh no') }\n}");
     try t.run("namespace Mine;\ncode js { print(Party.healed); }");
     try t.becomes(.failed);
-    const problems = t.scripts.files().slice()[0].problems.slice();
+    const problems = t.scripts.files()[0].problems.slice();
     try testing.expect(std.mem.find(u8, problems[0].message.slice(), "scripts/shared.wrs: oh no (line 3)") != null);
 
     // One's statics are there before its code has run, for one it waits for
@@ -529,8 +529,8 @@ test "what uses a file that fails says why, and two can use each other" {
     try t.run("public namespace Mine;\nstatic count: i32 = 2;\ncode js { print(`mine ${Party.healed}`); }");
     try t.h.heard("mine 5");
     try testing.expectEqual(1, t.h.times("party 2"));
-    t.scripts.stop(.from(path));
-    t.scripts.stop(.from(shared_path));
+    t.scripts.stop(path);
+    t.scripts.stop(shared_path);
     try t.stopped();
 }
 
@@ -570,7 +570,7 @@ test "what's used in a group goes on with it, and in a tweak only while that's o
     try testing.expectEqual(1, t.h.times("group 8"));
     try testing.expectEqual(1, t.h.times("combat on"));
     try testing.expectEqual(0, t.h.times("bravery on"));
-    t.scripts.stop(.from(path));
+    t.scripts.stop(path);
     try t.h.heard("combat off");
     try t.stopped();
 }

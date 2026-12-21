@@ -107,7 +107,7 @@ pub fn commands(x: *Threads, a: std.mem.Allocator, ui: Ui.View) !void {
     try d.describe(a, ui, false);
     ui.line();
     x.rows.copying(ui, x.shared.keys.panel.now.copy);
-    ui.with(.{ .enabled = d.any() }).command(.from("Copy address"), x.shared.keys.panel.now.copyAddress, .init(x, copyAddress));
+    ui.with(.{ .enabled = d.any() }).command("Copy address", x.shared.keys.panel.now.copyAddress.slice(), .init(x, copyAddress));
     ui.line();
     Shared.places(ui, d.any(), x, spot);
 }

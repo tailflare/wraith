@@ -138,7 +138,7 @@ fn read(p: *Files) !void {
         const a = p.arena.allocator();
         p.paths = &.{};
         p.tree.rows.clearRetainingCapacity();
-        const all = project.list(.empty, .empty).slice();
+        const all = project.list("", "");
         var paths: std.ArrayList([]const u8) = try .initCapacity(a, all.len);
         for (all) |from| if (!Shared.isWraiths(from.slice())) paths.appendAssumeCapacity(try a.dupe(u8, from.slice()));
         p.paths = paths.items;
@@ -160,14 +160,14 @@ fn read(p: *Files) !void {
 
 pub fn build(p: *Files, a: std.mem.Allocator, ui_: Ui.View) !void {
     const ui = ui_.with(.{ .spacing = 0 }).column();
-    if (p.asking != .nothing) try p.ask(a, ui) else if (p.problem.get().len > 0) ui.with(.{ .key = .from("problem"), .padding = 8 }).column().with(.{ .tone = .danger }).text(.from(p.problem.get()));
+    if (p.asking != .nothing) try p.ask(a, ui) else if (p.problem.get().len > 0) ui.with(.{ .key = .from("problem"), .padding = 8 }).column().with(.{ .tone = .danger }).text(p.problem.get());
     // Each is read when it's drawn
     ui.live(1, .init(p, rows));
     const tools = ui.with(.{ .key = .from("tools") }).toolbar();
-    tools.with(.{ .key = .from("new"), .icon = .from("plus"), .tip = .from(try lib_view.keys.tipped(a, "A file in the project", p.shared.keys.any.now.newFile.slice())) }).button(.from("New"), .init(p, askNew));
+    tools.with(.{ .key = .from("new"), .icon = .from("plus"), .tip = .from(try lib_view.keys.tipped(a, "A file in the project", p.shared.keys.any.now.newFile.slice())) }).button("New", .init(p, askNew));
     const said = p.shared.tweaks.says(a);
     tools.gap();
-    if (said.len > 0) tools.with(.{ .key = .from("says"), .tone = .quiet }).text(.from(said));
+    if (said.len > 0) tools.with(.{ .key = .from("says"), .tone = .quiet }).text(said);
     try p.commands(a, ui_);
 }
 
@@ -175,14 +175,14 @@ fn rows(p: *Files, ui: Ui.View) void {
     _ = p.said.reset(.retain_capacity);
     // Not laid out, if there wasn't the memory
     if (p.stale) return;
-    const t = ui.with(.{ .size = .small }).tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(@as([]const u64, p.keys.items)), .init(p, rowOf));
-    t.empty(.from("No files yet. Use New to add one."));
-    t.tree(.from(@as([]const Ui.Shape, p.shapes.items)));
+    const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, p.keys.items), .init(p, rowOf));
+    t.empty("No files yet. Use New to add one.");
+    t.tree(@as([]const Ui.Shape, p.shapes.items));
     t.picked(.init(p, setPicks));
     t.opened(.init(p, opened));
     t.folded(.init(p, setFolded));
     t.dragged(.init(p, drop));
-    if (p.shows) |key| t.show(.from(&[_]u64{key}));
+    if (p.shows) |key| t.show(&[_]u64{key});
 }
 
 fn rowOf(p: *Files, ui: Ui.View, i: u64) void {
@@ -194,19 +194,19 @@ fn put(p: *Files, in: Ui.View, row: *const Tree.Row) !void {
     const ui = in.with(.{ .grow = 1, .spacing = 4 }).row();
     if (row.tweak) |t| {
         const id = t.id.slice();
-        if (t.kind == .action) ui.with(.{ .key = .from("run"), .tone = .quiet, .icon = .from("play") }).button(.empty, try handlers.press(a, run, .{ p, id })) else ui.with(.{ .key = .from("on"), .partly = t.isPartOn }).toggle(.empty, t.on, try handlers.toggled(a, setOn, .{ p, id }));
-    } else if (!row.folder) ui.with(.{ .key = .from("file"), .icon = .from("file-code"), .tone = if (p.isEdited(row)) .main else .quiet }).text(.empty);
-    ui.with(.{ .key = .from("name"), .grow = 1, .cut = true, .tone = p.toneOf(row) }).text(.from(row.name()));
+        if (t.kind == .action) ui.with(.{ .key = .from("run"), .tone = .quiet, .icon = .from("play") }).button("", try handlers.press(a, run, .{ p, id })) else ui.with(.{ .key = .from("on"), .partly = t.isPartOn }).toggle("", t.on, try handlers.toggled(a, setOn, .{ p, id }));
+    } else if (!row.folder) ui.with(.{ .key = .from("file"), .icon = .from("file-code"), .tone = if (p.isEdited(row)) .main else .quiet }).text("");
+    ui.with(.{ .key = .from("name"), .grow = 1, .cut = true, .tone = p.toneOf(row) }).text(row.name());
     const note = p.noteOf(a, row);
-    if (note.text.len > 0) ui.with(.{ .key = .from("note"), .tone = note.tone }).text(.from(note.text));
+    if (note.text.len > 0) ui.with(.{ .key = .from("note"), .tone = note.tone }).text(note.text);
 }
 
 fn run(p: *Files, id: []const u8) void {
-    p.did(p.shared.tweaks.api.run(.from(id)).check());
+    p.did(p.shared.tweaks.api.run(id));
 }
 
 fn setOn(p: *Files, id: []const u8, on: bool) void {
-    p.did(p.shared.tweaks.api.setOn(.from(id), on).check());
+    p.did(p.shared.tweaks.api.setOn(id, on));
 }
 
 fn isEdited(p: *const Files, row: *const Tree.Row) bool {
@@ -239,9 +239,9 @@ fn noteOf(p: *const Files, a: std.mem.Allocator, row: *const Tree.Row) Note {
     return .{ .text = if (one.state == .running) "running" else "starting", .tone = if (one.state == .running) .success else .quiet };
 }
 
-fn setPicks(p: *Files, all: skry.ConstSlice(u64)) void {
+fn setPicks(p: *Files, all: []const u64) void {
     p.shows = null;
-    p.at = if (all.len > 0) all.slice()[@intCast(all.len - 1)] else null;
+    p.at = if (all.len > 0) all[@intCast(all.len - 1)] else null;
 }
 
 fn opened(p: *Files, key: u64) void {
@@ -322,26 +322,26 @@ fn commands(p: *Files, a: std.mem.Allocator, ui: Ui.View) !void {
         try p.tweak.put(a, ui, t);
         ui.line();
     }
-    ui.with(.{ .enabled = if (row) |x| !x.folder else false }).command(.from("Open"), .empty, .init(p, openPicked));
+    ui.with(.{ .enabled = if (row) |x| !x.folder else false }).command("Open", &.{}, .init(p, openPicked));
     if (file and p.shared.running.canRun(row.?.path)) {
         const one = p.shared.running.of(row.?.path);
         const is_on = if (one) |x| x.state != .failed else false;
         const has_tweaks = p.shared.tweaks.has(row.?.path);
         // Does the same as its page, which may not be open
-        ui.with(.{ .enabled = is_on or !has_tweaks }).command(.from(if (has_tweaks) "Apply" else "Run"), p.shared.runKeys(), .init(p, runPicked));
-        ui.with(.{ .enabled = is_on }).command(.from(if (has_tweaks) "Turn off" else "Stop"), .empty, .init(p, stopPicked));
+        ui.with(.{ .enabled = is_on or !has_tweaks }).command(if (has_tweaks) "Apply" else "Run", p.shared.runKeys().slice(), .init(p, runPicked));
+        ui.with(.{ .enabled = is_on }).command(if (has_tweaks) "Turn off" else "Stop", &.{}, .init(p, stopPicked));
     }
     const starts = file and p.shared.starts.has(row.?.path);
     const can_start = starts or (file and p.shared.running.canRun(row.?.path) and !p.shared.tweaks.has(row.?.path));
-    ui.with(.{ .on = starts, .enabled = can_start, .tip = .from("Run whenever the game starts") }).command(.from("Run at start"), .empty, .init(p, startPicked));
-    ui.with(.{ .enabled = p.shared.tweaks.anyOn() }).command(.from("Turn all off"), .empty, .init(p, allOff));
+    ui.with(.{ .on = starts, .enabled = can_start, .tip = .from("Run whenever the game starts") }).command("Run at start", &.{}, .init(p, startPicked));
+    ui.with(.{ .enabled = p.shared.tweaks.anyOn() }).command("Turn all off", &.{}, .init(p, allOff));
     ui.line();
-    ui.command(.from("New file..."), p.shared.keys.any.now.newFile, .init(p, askNew));
-    ui.with(.{ .enabled = path }).command(.from("Rename..."), p.shared.keys.panel.now.change, try handlers.press(a, start, .{ p, Asking.rename }));
-    ui.with(.{ .enabled = path, .tone = .danger }).command(.from("Remove..."), p.shared.keys.panel.now.delete, try handlers.press(a, start, .{ p, Asking.remove }));
-    if (p.asking != .nothing) ui.command(.from("Cancel"), fixed("Escape"), .init(p, cancel));
+    ui.command("New file...", p.shared.keys.any.now.newFile.slice(), .init(p, askNew));
+    ui.with(.{ .enabled = path }).command("Rename...", p.shared.keys.panel.now.change.slice(), try handlers.press(a, start, .{ p, Asking.rename }));
+    ui.with(.{ .enabled = path, .tone = .danger }).command("Remove...", p.shared.keys.panel.now.delete.slice(), try handlers.press(a, start, .{ p, Asking.remove }));
+    if (p.asking != .nothing) ui.command("Cancel", fixed("Escape").slice(), .init(p, cancel));
     ui.line();
-    ui.with(.{ .enabled = row != null }).command(.from("Copy path"), p.shared.keys.panel.now.copy, .init(p, copyPath));
+    ui.with(.{ .enabled = row != null }).command("Copy path", p.shared.keys.panel.now.copy.slice(), .init(p, copyPath));
 }
 
 fn openPicked(p: *Files) void {
@@ -349,11 +349,11 @@ fn openPicked(p: *Files) void {
 }
 
 fn runPicked(p: *Files) void {
-    if (p.picked()) |row| p.shared.running.scripts.run(.from(row.path));
+    if (p.picked()) |row| p.shared.running.scripts.run(row.path);
 }
 
 fn stopPicked(p: *Files) void {
-    if (p.picked()) |row| p.shared.running.scripts.stop(.from(row.path));
+    if (p.picked()) |row| p.shared.running.scripts.stop(row.path);
 }
 
 fn startPicked(p: *Files) void {
@@ -388,18 +388,18 @@ fn start(p: *Files, what: Asking) void {
 fn ask(p: *Files, a: std.mem.Allocator, in: Ui.View) !void {
     const ui = in.with(.{ .key = .from("asking"), .padding = 8, .spacing = 6 }).column();
     const is_remove = p.asking == .remove;
-    if (is_remove) ui.with(.{ .tone = .soft }).text(.from(try std.fmt.allocPrint(a, "Remove {s}?", .{p.of_path.get()}))) else ui.with(.{ .key = .from(std.mem.asBytes(&p.asked)), .on = true }).field(.empty, .from(p.typed.get()), .init(p, setTyped), .init(p, entered), .none);
-    if (p.problem.get().len > 0) ui.with(.{ .key = .from("why"), .tone = .danger }).text(.from(p.problem.get()));
+    if (is_remove) ui.with(.{ .tone = .soft }).text(try std.fmt.allocPrint(a, "Remove {s}?", .{p.of_path.get()})) else ui.with(.{ .key = .from(std.mem.asBytes(&p.asked)), .on = true }).field("", p.typed.get(), .init(p, setTyped), .init(p, entered), .none);
+    if (p.problem.get().len > 0) ui.with(.{ .key = .from("why"), .tone = .danger }).text(p.problem.get());
     const buttons = ui.with(.{ .key = .from("answers"), .spacing = 6 }).row();
-    buttons.with(.{ .tone = if (is_remove) .danger else .main, .enabled = is_remove or p.typed.get().len > 0 }).button(.from(if (is_remove) "Remove" else "Rename"), .init(p, finish));
-    buttons.button(.from("Cancel"), .init(p, cancel));
+    buttons.with(.{ .tone = if (is_remove) .danger else .main, .enabled = is_remove or p.typed.get().len > 0 }).button(if (is_remove) "Remove" else "Rename", .init(p, finish));
+    buttons.button("Cancel", .init(p, cancel));
 }
 
-fn setTyped(p: *Files, text: skry.String) void {
-    p.typed.set(p.shared.a, text.slice()) catch {};
+fn setTyped(p: *Files, text: []const u8) void {
+    p.typed.set(p.shared.a, text) catch {};
 }
 
-fn entered(p: *Files, text: skry.String) void {
+fn entered(p: *Files, text: []const u8) void {
     p.setTyped(text);
     if (text.len > 0) p.finish();
 }
@@ -426,7 +426,7 @@ fn answer(p: *Files) !void {
         .nothing => return,
         .remove => {
             for (p.paths) |path| if (p.isIn(path)) {
-                project.remove(.from(path));
+                project.remove(path);
                 try p.shared.starts.moved(path, null);
                 p.shared.starts.follow();
             };
@@ -447,10 +447,10 @@ fn answer(p: *Files) !void {
             for (p.paths) |path| if (p.isIn(path)) {
                 const there = try std.mem.concat(a, u8, &.{ to, path[from.len..] });
                 defer a.free(there);
-                const text = try a.dupe(u8, (try project.read(.from(path)).get()).slice());
+                const text = try a.dupe(u8, (try project.read(path)));
                 defer a.free(text);
-                try project.write(.from(there), .from(text)).check();
-                project.remove(.from(path));
+                try project.write(there, text);
+                project.remove(path);
                 p.shared.renamed(path, there);
                 try p.shared.starts.moved(path, there);
                 p.shared.starts.follow();

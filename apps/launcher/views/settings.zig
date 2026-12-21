@@ -24,8 +24,8 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
         name.* = .from(text);
         if (theme == saved.theme) picked = @intCast(i);
     }
-    look.with(.{ .tip = .from("For the launcher, overlay and workbench."), .enabled = m.daemon != null }).choice(.from("Theme"), .from(names), picked, try p.picked(setTheme, .{&m.machine}));
-    look.slider(.from("Window opacity"), saved.opacity, .{ .min = 0.3, .max = 1, .step = 0.05 }, try kit.handlers.slid(p.a, setOpacity, .{m}));
+    look.with(.{ .tip = .from("For the launcher, overlay and workbench."), .enabled = m.daemon != null }).choice("Theme", names, picked, try p.picked(setTheme, .{&m.machine}));
+    look.slider("Window opacity", saved.opacity, .{ .min = 0.3, .max = 1, .step = 0.05 }, try kit.handlers.slid(p.a, setOpacity, .{m}));
 
     const window = p.box(parts, "WINDOW");
     p.setting(window, "Hide to the tray while playing", saved.trayWhilePlaying, "", "", .init(m, set(.trayWhilePlaying)));
@@ -40,7 +40,7 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
     const making = p.box(parts, "MAKING PLUGINS");
     p.setting(making, "Show the Develop page", saved.showDevelop, "For plugins you're building.", "", .init(m, set(.showDevelop)));
     const cli = if (m.machine.cli.heard) &m.machine.cli.items[0] else null;
-    p.setting(making, "Add the wraith command to PATH", if (cli) |c| c.onPath else null, "Use Wraith from a terminal.", if (cli) |c| (try p.print("Adds {s}. Open a new terminal to use it.", .{c.dir.slice()})).slice() else "", .init(&m.machine, Machine.setCli));
+    p.setting(making, "Add the wraith command to PATH", if (cli) |c| c.onPath else null, "Use Wraith from a terminal.", if (cli) |c| try p.print("Adds {s}. Open a new terminal to use it.", .{c.dir.slice()}) else "", .init(&m.machine, Machine.setCli));
 }
 
 fn setTheme(x: *Machine, n: u32) void {

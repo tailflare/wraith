@@ -103,9 +103,9 @@ pub const Api = opaque {
         return .from((Made.create(things, options) catch return .none).editor);
     }
 
-    pub fn addLanguage(x: *Api, json: skry.String) Skry.Owned {
+    pub fn addLanguage(x: *Api, json: []const u8) Skry.Owned {
         const things: *Things = @ptrCast(@alignCast(x));
-        return .from(Added.create(things, json.slice()) catch |err| {
+        return .from(Added.create(things, json) catch |err| {
             if (err != error.Closing) log.err("can't read {s}'s language: {t}", .{ things.id, err });
             return .none;
         });
@@ -123,7 +123,7 @@ test "an editor's there for what shows it after its plugin, whose languages go w
     const json =
         \\{ "name": "Ini", "extensions": ["ini"], "comments": [{ "begin": ";" }] }
     ;
-    const language = editors.addLanguage(.from(json));
+    const language = editors.addLanguage(json);
     const e = editors.make(.{ .text = .from("; one"), .language = .from("ini") });
     const held = kit.Editor.of(e).?;
     held.refs.retain();

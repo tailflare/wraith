@@ -184,18 +184,18 @@ pub fn handOver(given: W.Image, to: *Things) error{ OutOfMemory, Closing, NotOur
 
 /// A plugin's `Things`, as its `Wraith.Images`.
 pub const Api = opaque {
-    pub fn decode(x: *Api, file: skry.ConstSlice(u8), to: skry.Opt(gpu.Format)) Skry.Promise(Made) {
+    pub fn decode(x: *Api, file: []const u8, to: ?gpu.Format) Skry.Promise(Made) {
         const things: *Things = @ptrCast(@alignCast(x));
         return jobs.start(things.tasks, Made, null, .{ things, file, to }, struct {
-            fn run(t: *Things, bytes: skry.ConstSlice(u8), as: skry.Opt(gpu.Format), _: Allocator) Made {
-                return decoded(t, bytes.slice(), as.get());
+            fn run(t: *Things, bytes: []const u8, as: ?gpu.Format, _: Allocator) Made {
+                return decoded(t, bytes, as);
             }
         }.run);
     }
 
-    pub fn make(x: *Api, what: W.ImageInfo, pixels: skry.ConstSlice(u8)) Made {
+    pub fn make(x: *Api, what: W.ImageInfo, pixels: []const u8) Made {
         const things: *Things = @ptrCast(@alignCast(x));
-        var image = known(what, pixels.slice()) catch |err| return .from(explained(things, err));
+        var image = known(what, pixels) catch |err| return .from(explained(things, err));
         image.pixels = gpa.dupe(u8, image.pixels) catch |err| return .from(explained(things, err));
         return made(things, image);
     }
@@ -420,33 +420,33 @@ test "pixels become an image, files of it and back, and one nobody drops goes wi
     const pixels: [4][4]u8 = @splat(red);
     const bytes: []const u8 = @ptrCast(&pixels);
     const what: W.ImageInfo = .{ .size = .{ .width = 2, .height = 2 }, .format = .r8g8b8a8_unorm };
-    const image = try all.make(what, .from(bytes)).get();
+    const image = try all.make(what, bytes);
     defer image.drop();
-    try testing.expectEqualSlices(u8, bytes, image.pixels().slice());
-    const swapped = try (try rt.await(io, image.convert(.b8g8r8a8_unorm))).get();
-    try testing.expectEqual([4]u8{ 0, 0, 255, 255 }, swapped.pixels().slice()[0..4].*);
+    try testing.expectEqualSlices(u8, bytes, image.pixels());
+    const swapped = try rt.await(io, image.convert(.b8g8r8a8_unorm));
+    try testing.expectEqual([4]u8{ 0, 0, 255, 255 }, swapped.pixels()[0..4].*);
     try testing.expectEqual(.b8g8r8a8_unorm, swapped.info().format);
 
-    const file = try (try rt.await(io, image.encode(.png))).get();
+    const file = try rt.await(io, image.encode(.png));
     defer file.owner.drop();
-    const back = try (try rt.await(io, all.decode(file.bytes, .from(.r8g8b8a8_unorm)))).get();
+    const back = try rt.await(io, all.decode(file.bytes.slice(), .r8g8b8a8_unorm));
     defer back.drop();
-    try testing.expectEqualSlices(u8, bytes, back.pixels().slice());
+    try testing.expectEqualSlices(u8, bytes, back.pixels());
 
-    const flipped = try (try rt.await(io, image.edited(.{ .red = false, .isFlipped = true }))).get();
-    try testing.expectEqual([4]u8{ 0, 0, 0, 255 }, flipped.pixels().slice()[0..4].*);
-    const picture = try (try rt.await(io, flipped.picture())).get();
+    const flipped = try rt.await(io, image.edited(.{ .red = false, .isFlipped = true }));
+    try testing.expectEqual([4]u8{ 0, 0, 0, 255 }, flipped.pixels()[0..4].*);
+    const picture = try rt.await(io, flipped.picture());
     try testing.expectEqual(2, picture.size().x);
     picture.drop();
     // Nobody drops this one
-    _ = try (try rt.await(io, flipped.picture())).get();
+    _ = try rt.await(io, flipped.picture());
 
     const given = try handOver(flipped, &h.plugins[1].things);
     defer given.drop();
-    try testing.expectEqual(16, given.pixels().slice().len);
+    try testing.expectEqual(16, given.pixels().len);
 
-    try testing.expectError(error.Unreadable, all.make(what, .from(bytes[0..4])).get());
-    try testing.expectError(error.Unsupported, (try rt.await(io, all.decode(.from("nothing"), .from(null)))).get());
-    try testing.expectError(error.NoFrames, (try rt.await(io, capture(&h.plugins[0].things, true))).get());
-    try testing.expectError(error.NoFrames, (try rt.await(io, read(&h.plugins[0].things, .{ .handle = 1 }))).get());
+    try testing.expectError(error.Unreadable, all.make(what, bytes[0..4]));
+    try testing.expectError(error.Unsupported, rt.await(io, all.decode("nothing", null)));
+    try testing.expectError(error.NoFrames, rt.await(io, capture(&h.plugins[0].things, true)));
+    try testing.expectError(error.NoFrames, rt.await(io, read(&h.plugins[0].things, .{ .handle = 1 })));
 }

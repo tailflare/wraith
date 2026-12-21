@@ -59,9 +59,9 @@ pub fn timeCalls(u: *Usage, on: bool) Skry.Done {
     return u.done();
 }
 
-pub fn trace(u: *Usage, heaps: skry.ConstSlice(W.HeapName)) Skry.Done {
+pub fn trace(u: *Usage, heaps: []const W.HeapName) Skry.Done {
     u.places.over.store(true, .release);
-    if (heaps.len == 0) usage.traces.stop() else usage.traces.follow(heaps.slice(), struct {
+    if (heaps.len == 0) usage.traces.stop() else usage.traces.follow(heaps, struct {
         fn picked(all: []const W.HeapName, r: *const usage.heap.Record) bool {
             for (all) |one| if (std.mem.eql(u8, one.owner.slice(), r.owner) and std.mem.eql(u8, one.name.slice(), r.name)) return true;
             return false;
@@ -77,10 +77,10 @@ pub fn traces(u: *Usage) Asked {
     return pair.promise;
 }
 
-pub fn describe(u: *Usage, addresses: skry.ConstSlice(usize)) Described {
+pub fn describe(u: *Usage, addresses: []const usize) Described {
     const pair = rt.make(u.runtime, Described) catch return .none;
     // Nobody else has them until this returns
-    const all = rt.holding(&pair.resolver).dupe(usize, addresses.slice()) catch {
+    const all = rt.holding(&pair.resolver).dupe(usize, addresses) catch {
         pair.resolver.fail(.internal);
         return pair.promise;
     };
@@ -89,7 +89,7 @@ pub fn describe(u: *Usage, addresses: skry.ConstSlice(usize)) Described {
 }
 
 fn done(u: *Usage) Skry.Done {
-    return rt.settled(u.runtime, Skry.Done, {}) catch .none;
+    return .ready(u.runtime);
 }
 
 /// Names for allocation places, saved between looks so each is only looked up once.
@@ -277,20 +277,20 @@ const Heap = opaque {
         return @as([*]u8, @ptrCast(memory))[0..@max(size, 1)];
     }
 
-    pub fn alloc(h: *Heap, size: usize, alignment: usize) ?*anyopaque {
-        return h.allocator().rawAlloc(@max(size, 1), aligned(alignment) orelse return null, @returnAddress());
+    pub fn alloc(h: *Heap, size: usize, alignment: usize, caller: usize) ?*anyopaque {
+        return h.allocator().rawAlloc(@max(size, 1), aligned(alignment) orelse return null, caller);
     }
 
-    pub fn resize(h: *Heap, memory: *anyopaque, size: usize, alignment: usize, to: usize) bool {
-        return h.allocator().rawResize(bytes(memory, size), aligned(alignment) orelse return false, @max(to, 1), @returnAddress());
+    pub fn resize(h: *Heap, memory: *anyopaque, size: usize, alignment: usize, to: usize, caller: usize) bool {
+        return h.allocator().rawResize(bytes(memory, size), aligned(alignment) orelse return false, @max(to, 1), caller);
     }
 
-    pub fn remap(h: *Heap, memory: *anyopaque, size: usize, alignment: usize, to: usize) ?*anyopaque {
-        return h.allocator().rawRemap(bytes(memory, size), aligned(alignment) orelse return null, @max(to, 1), @returnAddress());
+    pub fn remap(h: *Heap, memory: *anyopaque, size: usize, alignment: usize, to: usize, caller: usize) ?*anyopaque {
+        return h.allocator().rawRemap(bytes(memory, size), aligned(alignment) orelse return null, @max(to, 1), caller);
     }
 
-    pub fn free(h: *Heap, memory: *anyopaque, size: usize, alignment: usize) void {
-        h.allocator().rawFree(bytes(memory, size), aligned(alignment) orelse return, @returnAddress());
+    pub fn free(h: *Heap, memory: *anyopaque, size: usize, alignment: usize, caller: usize) void {
+        h.allocator().rawFree(bytes(memory, size), aligned(alignment) orelse return, caller);
     }
 };
 
@@ -299,14 +299,35 @@ const testing = std.testing;
 test "a heap holds what it's asked for, counted" {
     const r = try usage.heap.find("example.usage", "things");
     const h = heapOf(r);
-    const p = h.alloc(100, 64).?;
+    const p = h.alloc(100, 64, 0).?;
     try testing.expect(@intFromPtr(p) % 64 == 0);
-    const nothing = h.alloc(0, 1).?;
+    const nothing = h.alloc(0, 1, 0).?;
     try testing.expectEqual(101, r.live_bytes.load(.monotonic));
-    try testing.expectEqual(null, h.alloc(8, 3));
-    h.free(nothing, 0, 1);
-    h.free(p, 100, 64);
+    try testing.expectEqual(null, h.alloc(8, 3, 0));
+    h.free(nothing, 0, 1, 0);
+    h.free(p, 100, 64, 0);
     try testing.expectEqual(0, r.live_bytes.load(.monotonic));
+}
+
+test "a plugin's allocation is traced to the caller it gives" {
+    const r = try usage.heap.find("example.usage", "traced");
+    const Picked = struct {
+        fn only(want: *const usage.heap.Record, x: *const usage.heap.Record) bool {
+            return x == want;
+        }
+    };
+    usage.traces.follow(@as(*const usage.heap.Record, r), Picked.only);
+    defer usage.traces.stop();
+    const h = heapOf(r);
+    // Not on the stack, so it's last
+    const p = h.alloc(16, 8, 0x1234).?;
+    defer h.free(p, 16, 8, 0x1234);
+    var all: std.ArrayList(usage.traces.Trace) = .empty;
+    defer all.deinit(testing.allocator);
+    try usage.traces.copy(testing.allocator, &all);
+    try testing.expectEqual(1, all.items.len);
+    const callers = all.items[0].callers();
+    try testing.expectEqual(0x1234, callers[callers.len - 1]);
 }
 
 test "figures, by owner and name" {
@@ -345,12 +366,12 @@ test "figures, by owner and name" {
     try testing.expectEqual(null, calls(try rt.await(testing.io, w.figures()), "example.figures"));
 
     // Traces allocations until told to stop, and times calls while asked to
-    try rt.await(testing.io, w.trace(.from(&[_]W.HeapName{.{ .owner = .from("example.figures"), .name = .empty }})));
+    try rt.await(testing.io, w.trace(&[_]W.HeapName{.{ .owner = .from("example.figures"), .name = .empty }}));
     try rt.await(testing.io, w.timeCalls(true));
     const more = try r.allocator().alloc(u8, 30);
     defer r.allocator().free(more);
     try rt.await(testing.io, w.timeCalls(false));
-    const found = (try rt.await(testing.io, w.traces())).slice();
+    const found = (try rt.await(testing.io, w.traces()));
     try testing.expectEqual(1, found.len);
     try testing.expectEqualStrings("example.figures", found[0].heap.owner.slice());
     try testing.expectEqual(30, found[0].liveBytes);
@@ -359,7 +380,7 @@ test "figures, by owner and name" {
     } else false;
     try testing.expect(said);
     try testing.expectEqual(1, calls(try rt.await(testing.io, w.figures()), "example.figures"));
-    try rt.await(testing.io, w.trace(.empty));
+    try rt.await(testing.io, w.trace(&.{}));
     try testing.expectEqual(0, (try rt.await(testing.io, w.traces())).len);
 }
 

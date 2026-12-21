@@ -26,7 +26,7 @@ pub fn deinit(x: *Words) void {
 /// Replaces the old completions, or clears them if there are none.
 pub fn ask(x: *Words, runtime: rt.Runtime, session: W.ScriptSession, word: []const u8) Completions {
     x.deinit();
-    const from = session.suggest(.from(word));
+    const from = session.suggest(word);
     if (from.table == null) return .none;
     const pair = rt.make(runtime, Completions) catch {
         _ = from.cancel();
@@ -48,7 +48,7 @@ pub fn follow(x: *Words) void {
 
 fn taken(from: Suggested, a: std.mem.Allocator) ![]Ui.Completion {
     var out: Result = undefined;
-    try from.take(&out).check();
+    try from.take(&out);
     const got = (try out.get()).slice();
     const all = try a.alloc(Ui.Completion, got.len);
     for (all, got) |*to, name| to.* = .{ .text = .from(try a.dupe(u8, name.slice())) };

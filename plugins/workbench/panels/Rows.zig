@@ -169,24 +169,24 @@ pub fn Rows(comptime Row: type) type {
 
         /// A box that filters them.
         pub fn search(s: *Self, ui: Ui.View) void {
-            ui.with(.{ .width = 120, .key = .from("filter") }).search(.from("Filter"), .from(s.filter.items), .init(s, setFilter));
+            ui.with(.{ .width = 120, .key = .from("filter") }).search("Filter", s.filter.items, .init(s, setFilter));
         }
 
         /// `none` is shown when it's empty.
         pub fn table(s: *Self, ui: Ui.View, none: []const u8, opened: Opened) error{OutOfMemory}!void {
             try s.arrangeNow();
-            const t = ui.with(.{ .size = .small }).tableOf(.from(s.columns), .from(@as([]const u64, s.keys.items)), .init(s, build));
-            t.empty(.from(if (s.filter.items.len > 0) "No matches." else none));
+            const t = ui.with(.{ .size = .small }).tableOf(s.columns, @as([]const u64, s.keys.items), .init(s, build));
+            t.empty(if (s.filter.items.len > 0) "No matches." else none);
             if (is_tree) {
-                t.tree(.from(@as([]const Ui.Shape, s.shapes.items)));
+                t.tree(@as([]const Ui.Shape, s.shapes.items));
                 t.folded(.init(s, fold));
             }
             if (for (s.columns) |one| {
                 if (one.sorts) break true;
-            } else false) t.sorted(if (s.sort) |by| .from(by) else .none, .init(s, setSort));
+            } else false) t.sorted(if (s.sort) |by| by else null, .init(s, setSort));
             t.picked(.init(s, setPicks));
             t.opened(opened);
-            if (s.shows) |key| t.show(.from(&[_]u64{key}));
+            if (s.shows) |key| t.show(&[_]u64{key});
         }
 
         fn build(s: *Self, ui: Ui.View, i: u64) void {
@@ -195,18 +195,18 @@ pub fn Rows(comptime Row: type) type {
             defer _ = s.said.reset(.retain_capacity);
             for (0..s.columns.len) |column| {
                 if (@hasDecl(Row, "part")) if (row.part(column)) |part| {
-                    ui.with(.{ .grow = 1 }).bar(.from(part));
+                    ui.with(.{ .grow = 1 }).bar(part);
                     continue;
                 };
                 if (@hasDecl(Row, "put")) if (row.put(column, ui)) continue;
-                ui.with(.{ .tip = .from(if (@hasDecl(Row, "tip")) row.tip(column, s.said.allocator()) else ""), .tone = row.tone(column), .icon = .from(if (@hasDecl(Row, "icon")) row.icon(column) else "") }).text(.from(row.text(column, s.said.allocator())));
+                ui.with(.{ .tip = .from(if (@hasDecl(Row, "tip")) row.tip(column, s.said.allocator()) else ""), .tone = row.tone(column), .icon = .from(if (@hasDecl(Row, "icon")) row.icon(column) else "") }).text(row.text(column, s.said.allocator()));
             }
         }
 
         /// Filters by `to`, from the next build.
-        pub fn setFilter(s: *Self, to: skry.String) void {
+        pub fn setFilter(s: *Self, to: []const u8) void {
             s.filter.clearRetainingCapacity();
-            s.filter.appendSlice(s.a, to.slice()) catch {};
+            s.filter.appendSlice(s.a, to) catch {};
             s.stale = true;
         }
 
@@ -215,9 +215,9 @@ pub fn Rows(comptime Row: type) type {
             s.stale = true;
         }
 
-        fn setPicks(s: *Self, keys: skry.ConstSlice(u64)) void {
+        fn setPicks(s: *Self, keys: []const u64) void {
             s.picks.clearRetainingCapacity();
-            for (keys.slice()) |key| s.picks.put(s.a, key, {}) catch return;
+            for (keys) |key| s.picks.put(s.a, key, {}) catch return;
         }
 
         fn fold(s: *Self, key: u64, is_open: bool) void {
@@ -251,7 +251,7 @@ pub fn Rows(comptime Row: type) type {
 
         /// The command that copies them, on `keys`.
         pub fn copying(s: *Self, ui: Ui.View, keys: skry.ConstSlice(Ui.Chord)) void {
-            ui.with(.{ .enabled = s.keys.items.len > 0 }).command(.from(if (s.anyPicked()) "Copy" else "Copy all"), keys, .init(s, copyPicked));
+            ui.with(.{ .enabled = s.keys.items.len > 0 }).command(if (s.anyPicked()) "Copy" else "Copy all", keys.slice(), .init(s, copyPicked));
         }
 
         /// Copies the selected rows, or all of them, with every column, for pasting into a spreadsheet.
@@ -270,7 +270,7 @@ pub fn Rows(comptime Row: type) type {
                     try out.writer.print("{s}{s}", .{ if (i > 0) "\t" else "\n", row.text(i, s.said.allocator()) });
                 }
             }
-            try s.clipboard.setText(.from(out.written())).check();
+            try s.clipboard.setText(out.written());
         }
     };
 }
@@ -318,7 +318,7 @@ test "a tree's are each after what they're in, folded or found in it" {
     try rows.arrange();
     try testing.expectEqualSlices(u64, &.{ 2, 1, 4, 3 }, rows.keys.items);
     rows.fold(4, true);
-    rows.setFilter(.from("x"));
+    rows.setFilter("x");
     try rows.arrange();
     try testing.expectEqualSlices(u64, &.{ 1, 4, 5 }, rows.keys.items);
 }
@@ -346,7 +346,7 @@ test "sorted and filtered, till they're copied again" {
     rows.sort.?.down = true;
     try rows.arrange();
     try testing.expectEqualSlices(u64, &.{ 3, 1, 2 }, rows.keys.items);
-    rows.setFilter(.from("AN"));
+    rows.setFilter("AN");
     try rows.arrange();
     try testing.expectEqualSlices(u64, &.{1}, rows.keys.items);
     rows.restart();

@@ -29,24 +29,24 @@ fn hold(b: *TableBuilder, f: anytype) ?@TypeOf(f) {
     return null;
 }
 
-pub fn tree(b: *TableBuilder, shapes: skry.ConstSlice(Ui.Shape)) void {
+pub fn tree(b: *TableBuilder, shapes: []const Ui.Shape) void {
     const v = b.v orelse return;
     const t = &b.n.what.table;
     if (shapes.len != t.keys.len) return log.err("A table has {d} shapes for its {d} keys, so it isn't a tree", .{ shapes.len, t.keys.len });
     const all = v.t.arena.allocator().alloc(Table.Shape, shapes.len) catch return v.failed();
-    for (all, shapes.slice()) |*to, s| to.* = .{ .depth = s.depth, .folds = s.folds, .open = s.open, .fixed = s.fixed, .takes = s.takes };
+    for (all, shapes) |*to, s| to.* = .{ .depth = s.depth, .folds = s.folds, .open = s.open, .fixed = s.fixed, .takes = s.takes };
     t.shapes = all;
 }
 
-pub fn sorted(b: *TableBuilder, by: skry.Opt(Ui.Sort), changed: Given("sorted", 2)) void {
+pub fn sorted(b: *TableBuilder, by: ?Ui.Sort, changed: Given("sorted", 2)) void {
     const heard = b.hold(changed) orelse return;
     const t = &b.n.what.table;
     t.sorted = heard;
-    t.by = by.get();
+    t.by = by;
     for (t.columns, b.sorts) |*one, sorts| one.sorts = sorts;
 }
 
-pub fn empty(b: *TableBuilder, text: skry.String) void {
+pub fn empty(b: *TableBuilder, text: []const u8) void {
     if (b.v) |v| b.n.what.table.empty = v.copy(text);
 }
 
@@ -54,14 +54,14 @@ pub fn picked(b: *TableBuilder, changed: Given("picked", 1)) void {
     b.n.what.table.picked = b.hold(changed) orelse return;
 }
 
-pub fn picks(b: *TableBuilder, keys: skry.ConstSlice(u64)) void {
+pub fn picks(b: *TableBuilder, keys: []const u64) void {
     const v = b.v orelse return;
-    b.n.what.table.picks = v.t.arena.allocator().dupe(u64, keys.slice()) catch return v.failed();
+    b.n.what.table.picks = v.t.arena.allocator().dupe(u64, keys) catch return v.failed();
 }
 
-pub fn lit(b: *TableBuilder, keys: skry.ConstSlice(u64)) void {
+pub fn lit(b: *TableBuilder, keys: []const u64) void {
     const v = b.v orelse return;
-    b.n.what.table.lit = v.t.arena.allocator().dupe(u64, keys.slice()) catch return v.failed();
+    b.n.what.table.lit = v.t.arena.allocator().dupe(u64, keys) catch return v.failed();
 }
 
 pub fn hovered(b: *TableBuilder, changed: Given("hovered", 1)) void {
@@ -80,7 +80,7 @@ pub fn dragged(b: *TableBuilder, dropped: Given("dragged", 1)) void {
     b.n.what.table.dragged = b.hold(dropped) orelse return;
 }
 
-pub fn show(b: *TableBuilder, keys: skry.ConstSlice(u64)) void {
+pub fn show(b: *TableBuilder, keys: []const u64) void {
     const v = b.v orelse return;
-    b.n.what.table.show = v.t.arena.allocator().dupe(u64, keys.slice()) catch return v.failed();
+    b.n.what.table.show = v.t.arena.allocator().dupe(u64, keys) catch return v.failed();
 }

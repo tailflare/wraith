@@ -58,7 +58,7 @@ const Row = struct {
             .name => r.name,
             .does => units.say(a, "{s} {d}", .{ if (!r.use.writes) "reads" else if (r.use.reads) "changes" else "writes", r.use.size }),
             .times => units.count(a, r.use.times),
-            .value => if (r.used) Uses.valueOf(r.shared, a, null, r.shared.api.memory().readAvailable(r.use.address, @min(r.use.size, 8), .live).slice()) else Uses.valueOf(r.shared, a, null, std.mem.asBytes(&r.use.value)[0..@min(r.use.size, 8)]),
+            .value => if (r.used) Uses.valueOf(r.shared, a, null, r.shared.api.memory().readAvailable(r.use.address, @min(r.use.size, 8), .live)) else Uses.valueOf(r.shared, a, null, std.mem.asBytes(&r.use.value)[0..@min(r.use.size, 8)]),
         };
     }
 
@@ -105,9 +105,9 @@ pub fn build(x: *Found, ui: Ui.View, one: *Watching.One, key: u64) void {
     const a = x.rows.arena.allocator();
     const notes = ui.with(.{ .key = .from("notes") }).column();
     const failed = &x.shared.watch_problem;
-    if (failed.address == one.address and failed.text.get().len > 0) notes.with(.{ .tone = .danger }).text(.from(failed.text.get()));
-    if (one.missed > 0) notes.with(.{ .tone = .warning }).text(.from(units.say(a, "missed {s} uses, they came too fast", .{units.count(a, one.missed)})));
-    if (one.ousted) notes.with(.{ .tone = .quiet }).text(.from("Stopped to make room. The CPU has four debug registers."));
+    if (failed.address == one.address and failed.text.get().len > 0) notes.with(.{ .tone = .danger }).text(failed.text.get());
+    if (one.missed > 0) notes.with(.{ .tone = .warning }).text(units.say(a, "missed {s} uses, they came too fast", .{units.count(a, one.missed)}));
+    if (one.ousted) notes.with(.{ .tone = .quiet }).text("Stopped to make room. The CPU has four debug registers.");
     x.rows.table(ui.with(.{ .key = .from(std.mem.asBytes(&x.of)) }).column(), if (one.what == .used) "Not run yet" else "Nothing yet", .init(x, goTo)) catch {};
 
     // Selecting one goes to it, by click or keyboard

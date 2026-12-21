@@ -46,29 +46,29 @@ pub fn goTo(d: *Documents, shared: *Shared, in: Shared.Go.In, new: bool) void {
 /// Shown when nothing is open, with commands to open a view or project file. `a` lasts until the next build.
 pub fn none(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
     const in = middle(ui, "Nothing open. Open a file from Project or a type from Declarations.").with(.{ .key = .from("new"), .spacing = 6 }).flow();
-    in.with(.{ .size = .small, .icon = .from("binary") }).button(.from("Hex view"), .init(shared, newHex));
-    in.with(.{ .size = .small, .icon = .from("cpu") }).button(.from("Disassembly"), .init(shared, newCode));
-    in.with(.{ .size = .small, .icon = .from("plus") }).button(.from("New file"), .init(shared, newFile));
+    in.with(.{ .size = .small, .icon = .from("binary") }).button("Hex view", .init(shared, newHex));
+    in.with(.{ .size = .small, .icon = .from("cpu") }).button("Disassembly", .init(shared, newCode));
+    in.with(.{ .size = .small, .icon = .from("plus") }).button("New file", .init(shared, newFile));
 
     // Their keys are the View menu's
-    ui.command(.from("Hex view"), .empty, .init(shared, newHex));
-    ui.command(.from("Disassembly"), .empty, .init(shared, newCode));
+    ui.command("Hex view", &.{}, .init(shared, newHex));
+    ui.command("Disassembly", &.{}, .init(shared, newCode));
     ui.line();
-    ui.command(.from("New file..."), .empty, .init(shared, newFile));
+    ui.command("New file...", &.{}, .init(shared, newFile));
     ui.line();
-    for (shared.api.project().list(.empty, .empty).slice()) |path| if (!Shared.isWraiths(path.slice())) {
+    for (shared.api.project().list("", "")) |path| if (!Shared.isWraiths(path.slice())) {
         const copy = try a.dupe(u8, path.slice());
-        ui.command(.from(copy), .empty, try handlers.press(a, openFile, .{ shared, copy }));
+        ui.command(copy, &.{}, try handlers.press(a, openFile, .{ shared, copy }));
     };
 }
 
 /// What to show when nothing is open, with the contents of this under it.
 pub fn middle(ui: Ui.View, says: []const u8) Ui.View {
     const row = ui.with(.{ .padding = 20 }).row();
-    row.with(.{ .key = .from("left"), .grow = 1 }).text(.empty);
+    row.with(.{ .key = .from("left"), .grow = 1 }).text("");
     const in = row.with(.{ .width = 420, .spacing = 12 }).column();
-    in.with(.{ .tone = .soft }).text(.from(says));
-    row.with(.{ .key = .from("right"), .grow = 1 }).text(.empty);
+    in.with(.{ .tone = .soft }).text(says);
+    row.with(.{ .key = .from("right"), .grow = 1 }).text("");
     return in;
 }
 

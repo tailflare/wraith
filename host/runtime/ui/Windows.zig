@@ -180,17 +180,17 @@ pub const Window = struct {
         if (w.on) |o| o.setShape(shapeOf(shape));
     }
 
-    pub fn setTitle(w: *Window, title: skry.String) void {
+    pub fn setTitle(w: *Window, title: []const u8) void {
         {
             const s = w.windows;
             s.all_lock.lock();
             defer s.all_lock.unlock();
             w.title.clearRetainingCapacity();
-            w.title.appendSlice(s.a, title.slice()) catch {};
+            w.title.appendSlice(s.a, title) catch {};
         }
         w.lock.lock();
         defer w.lock.unlock();
-        if (w.on) |o| o.setTitle(title.slice());
+        if (w.on) |o| o.setTitle(title);
     }
 
     pub fn setAlpha(w: *Window, alpha: f32) void {
@@ -246,10 +246,10 @@ pub const Window = struct {
         return if (w.on) |o| o.isMaximized() else false;
     }
 
-    pub fn setGrips(w: *Window, grips: skry.ConstSlice(math.Rect)) void {
+    pub fn setGrips(w: *Window, grips: []const math.Rect) void {
         w.lock.lock();
         defer w.lock.unlock();
-        if (w.on) |o| o.setGrips(grips.slice());
+        if (w.on) |o| o.setGrips(grips);
     }
 
     pub fn dpiScale(w: *Window) f32 {

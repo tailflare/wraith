@@ -119,7 +119,7 @@ fn open(d: *Dotnet, how: enum { join, start }, why: *clr.Why) Error!H.Reflector 
     const reflector = (try net.function(Open, "Wraith.Clr.Exports, wraith-clr", "Open"))(.from(H.Reflector.skry_hash));
     if (reflector.table == null) return error.OtherHelper;
     d.reflector = reflector;
-    if (how == .start) std.log.info("plugins are using Wraith's .NET {s}", .{reflector.version().slice()});
+    if (how == .start) std.log.info("plugins are using Wraith's .NET {s}", .{reflector.version()});
     return reflector;
 }
 
@@ -175,8 +175,7 @@ fn look(d: *Dotnet) bool {
 
 /// In its folder.
 fn has(d: *Dotnet, name: []const u8) bool {
-    const found = rt.await(io, d.api.files().info(.game, .from(name))) catch return false;
-    _ = found.get() catch return false;
+    _ = rt.await(io, d.api.files().info(.game, name)) catch return false;
     return true;
 }
 
@@ -187,18 +186,18 @@ fn sleep(d: *Dotnet, ms: i64) bool {
 
 // `Wraith.DotnetLoader`
 
-pub fn load(d: *Dotnet, path: skry.String, if_none: W.IfNoDotnet) skry.Result(W.DotnetError, W.DotnetAssembly) {
-    return .from(d.assembly(path, if_none));
+pub fn load(d: *Dotnet, path: []const u8, if_none: W.IfNoDotnet) W.DotnetError.Error!W.DotnetAssembly {
+    return d.assembly(path, if_none);
 }
 
-fn assembly(d: *Dotnet, path: skry.String, if_none: W.IfNoDotnet) W.DotnetError.Error!W.DotnetAssembly {
+fn assembly(d: *Dotnet, path: []const u8, if_none: W.IfNoDotnet) W.DotnetError.Error!W.DotnetAssembly {
     const runtime = d.api.runtime();
     var why: clr.Why = .init(d.gpa);
     defer why.deinit();
-    const reflector = d.forPlugin(std.fs.path.basename(path.slice()), if_none, &why) catch |err| return rt.explain(runtime, error.Failed, "{f}", .{Problem{ .err = err, .why = why }});
+    const reflector = d.forPlugin(std.fs.path.basename(path), if_none, &why) catch |err| return rt.explain(runtime, error.Failed, "{f}", .{Problem{ .err = err, .why = why }});
     const a = d.gpa.create(Assembly) catch return rt.explain(runtime, error.Failed, "out of memory", .{});
     errdefer d.gpa.destroy(a);
-    const file = d.gpa.dupe(u8, std.fs.path.basename(path.slice())) catch return rt.explain(runtime, error.Failed, "out of memory", .{});
+    const file = d.gpa.dupe(u8, std.fs.path.basename(path)) catch return rt.explain(runtime, error.Failed, "out of memory", .{});
     errdefer d.gpa.free(file);
     var said: skry.String = .empty;
     const id = reflector.loadPlugin(path, &said);
@@ -214,7 +213,7 @@ const Assembly = struct {
     id: usize,
     file: []const u8,
 
-    pub fn find(a: *Assembly, name: skry.String) usize {
+    pub fn find(a: *Assembly, name: []const u8) usize {
         return a.reflector.pluginExport(a.id, name);
     }
 

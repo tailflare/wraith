@@ -3,51 +3,50 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Skry;
 using SkryRt;
 using Wraith;
 using Wraith.Ui;
 
-sealed class Fake : PluginMain_Impl
+sealed class Fake : IPluginMain
 {
     Api wraith;
 
-    public uint apiLevel() => Wraith.Globals.api_level;
-
-    public Promise<StartError> start(Api w)
+    public Task start(Api w)
     {
         wraith = w;
-        wraith.log().write(Level.info, Skry.Str.Of("started"u8));
+        wraith.log().write(Level.info, "started"u8);
         var drawing = new Drawing(wraith);
         wraith.graphics().render(Renderer.From(drawing));
         wraith.phases().after<DrawUi>(Fn_0void.Owned(drawing.Draw));
         Bind();
         var worked = new System.Threading.ManualResetEventSlim();
-        wraith.tasks().spawn(Fn_0void.Owned(() => Worked(worked)));
+        wraith.tasks().spawn(() => Worked(worked));
         worked.Wait();
-        return Promise<StartError>.From(new Started());
+        return Task.CompletedTask;
     }
 
     async void Worked(System.Threading.ManualResetEventSlim done)
     {
         var group = wraith.tasks().group();
-        group.start(Fn_0void.Owned(Work));
+        group.start(Work);
         var all = await group.waitAsync();
-        group.drop();
-        if (!all || !await wraith.tasks().sleepAsync(1_000_000)) wraith.log().write(Level.err, Skry.Str.Of("couldn't wait"u8));
+        group.Dispose();
+        if (!all || !await wraith.tasks().sleepAsync(1_000_000)) wraith.log().write(Level.err, "couldn't wait"u8);
         done.Set();
     }
 
     /// A task: uses some memory, timed, with a collection walking its stack.
     unsafe void Work()
     {
-        var scope = wraith.scope(Skry.Str.Of("work"u8));
+        var scope = wraith.scope("work"u8);
         var entered = scope.enter();
         var heap = wraith.heap();
-        var memory = heap.alloc(64, 16);
+        var memory = heap.alloc(64, 16, 0);
         GC.Collect();
-        if (memory != null) wraith.log().write(Level.info, found() && Saves() && Opened() && change() ? Skry.Str.Of("worked"u8) : Skry.Str.Of("couldn't change code"u8));
-        if (memory != null) heap.free(memory, 64, 16);
+        if (memory != null) wraith.log().write(Level.info, found() && Saves() && Opened() && change() ? "worked"u8 : "couldn't change code"u8);
+        if (memory != null) heap.free(memory, 64, 16, 0);
         scope.leave(entered);
     }
 
@@ -56,11 +55,11 @@ sealed class Fake : PluginMain_Impl
     {
         var input = wraith.input();
         var context = input.context(false);
-        context.bindKey(Skry.Str.Of("Example.Look.key"u8), new BindOptions(), Fn_1InputEventvoid.Owned(e =>
+        context.bindKey("Example.Look.key"u8, new BindOptions(), e =>
         {
             if (e.what.as_press() is not { } control) return;
-            wraith.log().write(Level.info, control.as_key() == Key.f8 && e.to == InputTo.binding ? Skry.Str.Of("pressed"u8) : Skry.Str.Of("pressed wrong"u8));
-        })).Get();
+            wraith.log().write(Level.info, control.as_key() == Key.f8 && e.to == InputTo.binding ? "pressed"u8 : "pressed wrong"u8);
+        });
         context.enable(true);
     }
 
@@ -71,21 +70,27 @@ sealed class Fake : PluginMain_Impl
         var shape = new WindowShape { rect = new Wraith.Math.Rect { width = 300, height = 200 }, decorated = false };
         windows.create(shape);
         var window = windows.create(shape);
-        var right = window.rect().width == 300 && windows.monitors().len != 0;
-        window.drop();
+        var right = window.rect().width == 300 && windows.monitors().Length != 0;
+        window.Dispose();
         return right;
     }
 
-    static readonly unsafe nuint* original = (nuint*)NativeMemory.AllocZeroed(2, (nuint)sizeof(nuint));
-
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    static unsafe uint TwoMore() => ((delegate* unmanaged[Cdecl]<uint>)*original)() + 2;
+    static Detour_fn0void hooked, left;
 
     /// Tests that `At` locations are found, by name too, or missing. Same for the game's C#
     unsafe bool found()
     {
-        wraith.addresses().add(Skry.Str.Of("Example.named"u8), Skry.Str.Of("kernel32.dll!GetCurrentProcessId"u8));
-        return Example.Globals.process() == Environment.ProcessId && Example.Globals.again() == Example.Globals.process() && Example.Globals.nowhere() == null && Example.Globals.heal(null, 1).error is ManagedError.NotRunning or ManagedError.NotFound;
+        wraith.addresses().add("Example.named", "kernel32.dll!GetCurrentProcessId");
+        if (Example.Globals.process() != Environment.ProcessId || Example.Globals.again() != Example.Globals.process() || Example.Globals.nowhere() != null) return false;
+        try
+        {
+            Example.Globals.heal(null, 1);
+            return false;
+        }
+        catch (SkryException<ManagedError> e)
+        {
+            return e.Error is ManagedError.NotRunning or ManagedError.NotFound;
+        }
     }
 
     /// Tests that settings start with their defaults, then change and notify. Resets them, as other plugins depend on it.
@@ -110,42 +115,43 @@ sealed class Fake : PluginMain_Impl
     unsafe bool change()
     {
         var code = wraith.code();
-        var at = code.alloc(64, 0).Get();
-        var bytes = code.assemble(Skry.Str.Of("mov eax, 1\nret"u8), at).Get();
-        if (wraith.memory().write(at, bytes) != default) return false;
+        var at = code.alloc(64, 0);
+        wraith.memory().write(at, code.assemble("mov eax, 1\nret"u8, at));
         var function = (delegate* unmanaged[Cdecl]<uint>)at;
-        var patch = code.patch(at, Skry.Str.Of("mov eax, 2"u8), new PatchOptions { expect = Skry.Str.Of("mov eax, 1"u8) }).Get();
+        var written = (byte*)at;
+        var patch = code.patchAsm(written, "mov eax, 2"u8, new PatchOptions { expect = Skry.Str.Of("mov eax, 1"u8) });
         if (function() != 2) return false;
-        patch.drop();
+        patch.Dispose();
 
         // In place of `mov eax, 1`
         var hooks = wraith.hooks();
-        var mid = hooks.mid(at, Fn_1pCpuvoid.Owned(cpu =>
+        var mid = hooks.mid(written, cpu =>
         {
 #if SKRY_X86
             cpu->eax = 40;
 #else
             cpu->rax = 40;
 #endif
-        }), new MidHookOptions { replace = 5 }).Get();
-        var detour = (nuint)(delegate* unmanaged[Cdecl]<uint>)&TwoMore;
-        var hook = hooks.add(at, detour, new HookOptions { original = original }).Get();
+        }, new MidHookOptions { replace = 5 });
+        fixed (Detour_fn0void* into = &hooked)
+            if (hooks.add((void*)function, Example.Fn_0u32.Owned(() => ((delegate* unmanaged[Cdecl]<uint>)hooked.original)() + 2), into, new HookOptions()) != 0) return false;
         var right = function() == 42;
-        hook.drop();
-        mid.drop();
+        hooked.hook.Dispose();
+        mid.Dispose();
         // Left for its unloading to take out
-        hooks.add(at, detour, new HookOptions { original = original + 1 }).Get();
+        fixed (Detour_fn0void* into = &left)
+            right &= hooks.add((void*)function, Example.Fn_0u32.Owned(() => ((delegate* unmanaged[Cdecl]<uint>)left.original)() + 2), into, new HookOptions()) == 0;
         return right;
     }
 
-    public Done stop()
+    public Task stop()
     {
-        wraith.log().write(Level.info, Skry.Str.Of("stopped"u8));
-        return Done.From(new Stopped());
+        wraith.log().write(Level.info, "stopped"u8);
+        return Task.CompletedTask;
     }
 }
 
-sealed class Drawing(Api wraith) : Renderer_Impl
+sealed class Drawing(Api wraith) : IRenderer
 {
     bool drew;
     bool hopped;
@@ -158,14 +164,14 @@ sealed class Drawing(Api wraith) : Renderer_Impl
     public void attach(Frame frame)
     {
         drew = false;
-        wraith.log().write(Level.info, Known(frame) ? Skry.Str.Of("attached"u8) : Skry.Str.Of("attached wrong"u8));
+        wraith.log().write(Level.info, Known(frame) ? "attached"u8 : "attached wrong"u8);
     }
 
     public void resizing() { }
 
-    public void detach() => wraith.log().write(Level.info, Skry.Str.Of("detached"u8));
+    public void detach() => wraith.log().write(Level.info, "detached"u8);
 
-    public void drop() { }
+    public void Dispose() { }
 
     /// Its code moves as it awaits: to two phases of a frame, then back to a worker.
     async void Hop()
@@ -177,8 +183,8 @@ sealed class Drawing(Api wraith) : Renderer_Impl
         var before = phases.isOn<Render>();
         if (await tasks.toPhaseAsync<Present>(When.after) != default) return;
         var after = phases.isOn<Render>();
-        if (await tasks.toWorkerAsync() != default) return;
-        wraith.log().write(Level.info, before && after && tasks.isOnWorker() ? Skry.Str.Of("hopped"u8) : Skry.Str.Of("hopped wrong"u8));
+        await tasks.toWorkerAsync();
+        wraith.log().write(Level.info, before && after && tasks.isOnWorker() ? "hopped"u8 : "hopped wrong"u8);
     }
 
     /// On the game's frames, once for each device, then hops from one with none.
@@ -186,61 +192,21 @@ sealed class Drawing(Api wraith) : Renderer_Impl
     {
         if (drew)
         {
-            if (hopped || wraith.graphics().frame().Get() is not null) return;
+            if (hopped || wraith.graphics().frame() is not null) return;
             hopped = true;
             Hop();
             return;
         }
         drew = true;
-        var right = wraith.graphics().frame().Get() is { } frame && Known(frame) && wraith.phases().isOn<Render>();
-        wraith.log().write(Level.info, right ? Skry.Str.Of("drew"u8) : Skry.Str.Of("drew wrong"u8));
+        var right = wraith.graphics().frame() is { } frame && Known(frame) && wraith.phases().isOn<Render>();
+        wraith.log().write(Level.info, right ? "drew"u8 : "drew wrong"u8);
     }
 }
 
-/// Done already, with no error.
-unsafe sealed class Started : Promise_Impl<StartError>
+namespace Wraith
 {
-    public bool settled() => true;
-
-    public Failure take(StartError* @out)
+    public static partial class Entry
     {
-        *@out = default;
-        return 0;
+        public static partial IPluginMain entry() => new Fake();
     }
-
-    public void then(Fn_0void task, Queue where)
-    {
-        task.Call();
-        task.Drop();
-    }
-
-    public bool cancel() => true;
-
-    public void drop() { }
-}
-
-/// Finished already.
-sealed class Stopped : Done_Impl
-{
-    public bool settled() => true;
-
-    public Failure take() => 0;
-
-    public void then(Fn_0void task, Queue where)
-    {
-        task.Call();
-        task.Drop();
-    }
-
-    public bool cancel() => true;
-
-    public void drop() { }
-}
-
-static class Exports
-{
-    static readonly PluginMain plugin = PluginMain.From(new Fake());
-
-    [UnmanagedCallersOnly(EntryPoint = "wraith_plugin", CallConvs = new[] { typeof(CallConvCdecl) })]
-    static PluginMain Entry() => plugin;
 }

@@ -72,13 +72,13 @@ pub fn Source(comptime R: type) type {
             return if (r.b.isEnum(c)) .enumeration else if (r.b.isValueType(c)) .structure else .object;
         }
 
-        pub fn address(s: *Self, name: skry.String) Given(usize) {
+        pub fn address(s: *Self, name: []const u8) Given(usize) {
             const got = s.r.address(name);
-            return .from(got.get() catch |err| s.failed(err));
+            return .from(got catch |err| s.failed(err));
         }
 
-        pub fn call(s: *Self, name: skry.String, args: skry.ConstSlice(skry.String)) Given(skry.String) {
-            return .from(s.r.run(callWork, .{ name.slice(), args.slice() }) catch |err| s.failed(err));
+        pub fn call(s: *Self, name: []const u8, args: []const skry.String) Given(skry.String) {
+            return .from(s.r.run(callWork, .{ name, args }) catch |err| s.failed(err));
         }
 
         fn callWork(r: *R, a: Allocator, name: []const u8, args: []const skry.String) Error!skry.String {
@@ -91,8 +91,8 @@ pub fn Source(comptime R: type) type {
             return .from(try said.Said(R).call(r, a, c, method, args));
         }
 
-        pub fn outline(s: *Self, name: skry.String) Given(W.TypeOutline) {
-            return .from(s.r.run(outlineWork, .{name.slice()}) catch |err| s.failed(err));
+        pub fn outline(s: *Self, name: []const u8) Given(W.TypeOutline) {
+            return .from(s.r.run(outlineWork, .{name}) catch |err| s.failed(err));
         }
 
         /// A class, or the one member of it `name` is, like `Game.Player:Heal(System.Int32)`.

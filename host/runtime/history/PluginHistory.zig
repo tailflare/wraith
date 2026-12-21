@@ -308,16 +308,16 @@ pub fn changes(p: *PluginHistory, Of: Skry.TypeId, V: Skry.TypeId) Changes {
     return if (p.handles.get(p.history.a, p, [2]Skry.TypeId{ Of, V })) |h| .{ .self = h, .table = &Handle.table } else .{ .self = p, .table = &Handle.nothing };
 }
 
-pub fn step(p: *PluginHistory, title: skry.String) void {
+pub fn step(p: *PluginHistory, title: []const u8) void {
     p.take(title, false);
 }
 
-pub fn join(p: *PluginHistory, title: skry.String) void {
+pub fn join(p: *PluginHistory, title: []const u8) void {
     p.take(title, true);
 }
 
-fn take(p: *PluginHistory, title: skry.String, joins: bool) void {
-    _ = p.history.step(&p.pending, p.things.id, title.slice(), joins) catch p.say("out of memory to record {s} for undo", .{title.slice()});
+fn take(p: *PluginHistory, title: []const u8, joins: bool) void {
+    _ = p.history.step(&p.pending, p.things.id, title, joins) catch p.say("out of memory to record {s} for undo", .{title});
 }
 
 pub fn moved(p: *PluginHistory, run: Moved) Skry.Owned {

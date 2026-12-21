@@ -29,7 +29,7 @@ pub fn deinit(x: *Rewrites) void {
 pub fn note(x: *Rewrites, s: *Shared, path: []const u8, before: []const u8, after: []const u8) void {
     const changes = s.api.history().changes(Workbench.EditedFile, Workbench.EditedText);
     if (x.handling.table == null) x.handling = changes.handle(.init(s, put));
-    changes.changed(.{ .path = .from(path) }, .from(Workbench.EditedText{ .text = .from(before) }), .from(Workbench.EditedText{ .text = .from(after) }));
+    changes.changed(.{ .path = .from(path) }, Workbench.EditedText{ .text = .from(before) }, Workbench.EditedText{ .text = .from(after) });
 }
 
 /// The last that was undone or redone is opened where that was. The tool's thread's.
@@ -52,13 +52,13 @@ fn went(x: *Rewrites, a: std.mem.Allocator, path: []const u8, from: []const u8, 
 }
 
 /// If the file's still as that left it. Any thread.
-fn put(s: *Shared, of: Workbench.EditedFile, from: skry.Opt(Workbench.EditedText), to: skry.Opt(Workbench.EditedText)) void {
-    const why = if (putBack(s.api.project(), of.path, from.get().?.text, to.get().?.text)) return s.rewrites.went(s.a, of.path.slice(), from.get().?.text.slice(), to.get().?.text.slice()) else |err| s.why(err);
+fn put(s: *Shared, of: Workbench.EditedFile, from: ?Workbench.EditedText, to: ?Workbench.EditedText) void {
+    const why = if (putBack(s.api.project(), of.path, from.?.text, to.?.text)) return s.rewrites.went(s.a, of.path.slice(), from.?.text.slice(), to.?.text.slice()) else |err| s.why(err);
     _ = s.api.toasts().push(.{ .kind = .failure, .title = of.path, .text = .from(why) });
 }
 
 fn putBack(project: W.Project, path: skry.String, from: skry.String, to: skry.String) !void {
-    const now = try project.read(path).get();
-    if (!std.mem.eql(u8, now.slice(), from.slice())) return error.ChangedSince;
-    try project.write(path, .from(to.slice())).check();
+    const now = try project.read(path.slice());
+    if (!std.mem.eql(u8, now, from.slice())) return error.ChangedSince;
+    try project.write(path.slice(), to.slice());
 }

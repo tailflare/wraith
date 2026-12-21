@@ -65,30 +65,30 @@ pub fn halves(f: *const Facts) [2]Facts {
 
 /// A name with a line about it. Returns the place for tools on its right.
 pub fn heading(f: *const Facts, about: []const u8, name: []const u8) Ui.View {
-    const tools = f.ui.with(.{ .key = .from("name") }).subject(.from(name));
-    _ = f.ui.with(.{ .key = .from("about"), .size = .small }).subject(.from(about));
+    const tools = f.ui.with(.{ .key = .from("name") }).subject(name);
+    _ = f.ui.with(.{ .key = .from("about"), .size = .small }).subject(about);
     return tools;
 }
 
 /// A part of it, with the rest of its title for tools, in its `ui`'s corner.
 pub fn head(f: *const Facts, key: []const u8, label: []const u8) Facts {
-    const part = f.ui.with(.{ .key = .from(key), .size = .small, .spacing = 4 }).section(.from(label));
+    const part = f.ui.with(.{ .key = .from(key), .size = .small, .spacing = 4 }).section(label);
     // Its tools go at the right
-    part.corner().with(.{ .key = .from("space"), .grow = 1 }).text(.empty);
+    part.corner().with(.{ .key = .from("space"), .grow = 1 }).text("");
     return f.in(part);
 }
 
 /// The space after `label`, for more than plain text.
 pub fn room(f: *const Facts, label: []const u8) Ui.View {
     // One without has its room still
-    return f.ui.with(.{ .spacing = 4 }).named(.from(if (label.len > 0) label else " "));
+    return f.ui.with(.{ .spacing = 4 }).named(if (label.len > 0) label else " ");
 }
 
 /// Copied when it's clicked.
 pub fn say(f: *const Facts, label: []const u8, tone: Ui.Tone, text: []const u8) void {
     if (text.len == 0) return;
     const r = f.room(label);
-    r.with(.{ .tone = tone, .grow = 1, .cut = true }).text(.from(text));
+    r.with(.{ .tone = tone, .grow = 1, .cut = true }).text(text);
     r.press(lib_view.handlers.press(f.a, Shared.copy, .{ f.shared, text }) catch return);
 }
 
@@ -99,11 +99,11 @@ pub fn to(f: *const Facts, label: []const u8, text: []const u8, go: Go) void {
 
 /// Makes all of `ui` a link there.
 pub fn link(f: *const Facts, ui: Ui.View, text: []const u8, go: Go) void {
-    ui.with(.{ .key = .from("to"), .tone = .main, .grow = 1, .cut = true }).text(.from(text));
+    ui.with(.{ .key = .from("to"), .tone = .main, .grow = 1, .cut = true }).text(text);
     ui.press(lib_view.handlers.press(f.a, Goes.to, .{ f.goes, go }) catch return);
 }
 
 /// With no label, in as many lines as it takes.
 pub fn note(f: *const Facts, tone: Ui.Tone, text: []const u8) void {
-    f.ui.with(.{ .tone = tone }).text(.from(text));
+    f.ui.with(.{ .tone = tone }).text(text);
 }

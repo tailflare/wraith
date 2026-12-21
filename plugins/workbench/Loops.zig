@@ -15,7 +15,7 @@ picked: u32 = 0,
 
 /// All there are, the game's first. Good for a call or two.
 pub fn all(l: *const Loops) []const W.FrameLoop {
-    return l.api.time().loops().slice();
+    return l.api.time().loops();
 }
 
 /// The selected one, or the game's if that's gone.
@@ -43,7 +43,7 @@ pub fn choose(l: *Loops, titles: *Titles, a: std.mem.Allocator, ui: Ui.View) !vo
         to.* = .from(try a.dupe(u8, l.name(titles, x)));
         if (x.timing == l.picked) at = @intCast(i);
     }
-    ui.with(.{ .key = .from("whose"), .width = 112 }).choice(.empty, .from(@as([]const skry.String, names)), at, .init(l, pickNth));
+    ui.with(.{ .key = .from("whose"), .width = 112 }).choice("", @as([]const skry.String, names), at, .init(l, pickNth));
 }
 
 fn pickNth(l: *Loops, i: u32) void {

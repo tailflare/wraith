@@ -680,23 +680,23 @@ pub const View = struct {
         return .from(v.of.scene.types(v.arena.allocator()) catch return .empty);
     }
 
-    pub fn having(v: *View, component: skry.String) skry.ConstSlice(W.EntityId) {
+    pub fn having(v: *View, component: []const u8) []const W.EntityId {
         v.lock.lock();
         defer v.lock.unlock();
-        return .from(v.of.scene.having(v.arena.allocator(), component.slice()) catch return .empty);
+        return v.of.scene.having(v.arena.allocator(), component) catch return &.{};
     }
 
-    pub fn hit(v: *View, ray: W.Ray, with: skry.ConstSlice(skry.String)) skry.Opt(W.EntityId) {
+    pub fn hit(v: *View, ray: W.Ray, with: []const skry.String) ?W.EntityId {
         v.lock.lock();
         defer v.lock.unlock();
-        return .from(v.of.scene.hit(v.arena.allocator(), ray, with.slice()) catch null);
+        return v.of.scene.hit(v.arena.allocator(), ray, with) catch null;
     }
 
-    pub fn components(v: *View, entity: W.EntityId) skry.Result(W.SceneError, skry.ConstSlice(W.ComponentInfo)) {
+    pub fn components(v: *View, entity: W.EntityId) W.SceneError.Error![]const W.ComponentInfo {
         v.lock.lock();
         defer v.lock.unlock();
-        const all = v.of.scene.components(v.arena.allocator(), entity) catch |err| return .from(@as(Error!skry.ConstSlice(W.ComponentInfo), v.of.explained(entity, "", "", err)));
-        return .from(@as(Error!skry.ConstSlice(W.ComponentInfo), .from(all)));
+        const all = v.of.scene.components(v.arena.allocator(), entity) catch |err| return v.of.explained(entity, "", "", err);
+        return all;
     }
 
     pub fn children(v: *View, entity: W.EntityId) skry.ConstSlice(W.EntityId) {
@@ -769,24 +769,24 @@ fn noEntity(p: *PluginScene) W.EntityId {
     return @fromBackingInt(0);
 }
 
-pub fn add(p: *PluginScene, entity: W.EntityId, component: skry.String) W.SceneError {
-    return .from(p.said(entity, component.slice(), "", p.scene.edit(entity, component.slice(), null, undefined, p.pending)));
+pub fn add(p: *PluginScene, entity: W.EntityId, component: []const u8) W.SceneError {
+    return .from(p.said(entity, component, "", p.scene.edit(entity, component, null, undefined, p.pending)));
 }
 
-pub fn set(p: *PluginScene, entity: W.EntityId, component: skry.String, field: skry.String, value: W.SettingValue) W.SceneError {
-    return .from(p.said(entity, component.slice(), field.slice(), p.scene.edit(entity, component.slice(), field.slice(), value, p.pending)));
+pub fn set(p: *PluginScene, entity: W.EntityId, component: []const u8, field: []const u8, value: W.SettingValue) W.SceneError {
+    return .from(p.said(entity, component, field, p.scene.edit(entity, component, field, value, p.pending)));
 }
 
-pub fn remove(p: *PluginScene, entity: W.EntityId, component: skry.String) W.SceneError {
-    return .from(p.said(entity, component.slice(), "", p.scene.remove(entity, component.slice(), p.pending)));
+pub fn remove(p: *PluginScene, entity: W.EntityId, component: []const u8) W.SceneError {
+    return .from(p.said(entity, component, "", p.scene.remove(entity, component, p.pending)));
 }
 
-pub fn hold(p: *PluginScene, entity: W.EntityId, component: skry.String, held: skry.Opt(W.Held)) W.SceneError {
-    return .from(p.said(entity, component.slice(), "", p.scene.holdNamed(entity, component.slice(), held.get())));
+pub fn hold(p: *PluginScene, entity: W.EntityId, component: []const u8, held: ?W.Held) W.SceneError {
+    return .from(p.said(entity, component, "", p.scene.holdNamed(entity, component, held)));
 }
 
-pub fn letGo(p: *PluginScene, entity: W.EntityId, component: skry.String) W.SceneError {
-    return .from(p.said(entity, component.slice(), "", p.scene.letGoNamed(entity, component.slice(), p.pending)));
+pub fn letGo(p: *PluginScene, entity: W.EntityId, component: []const u8) W.SceneError {
+    return .from(p.said(entity, component, "", p.scene.letGoNamed(entity, component, p.pending)));
 }
 
 pub fn picker(p: *PluginScene) W.Picker {
@@ -796,9 +796,9 @@ pub fn picker(p: *PluginScene) W.Picker {
     });
 }
 
-pub fn show(p: *PluginScene, ui: Ui.View, entities: skry.ConstSlice(W.EntityId), component: skry.String, changed: Drawn.Changed) void {
+pub fn show(p: *PluginScene, ui: Ui.View, entities: []const W.EntityId, component: []const u8, changed: Drawn.Changed) void {
     if (entities.len == 0) return changed.drop();
-    Drawn.show(p, ui, entities.slice(), component.slice(), changed) catch p.say("out of memory to show {s}", .{component.slice()});
+    Drawn.show(p, ui, entities, component, changed) catch p.say("out of memory to show {s}", .{component});
 }
 
 pub fn figures(p: *PluginScene) W.SceneFigures {
@@ -807,11 +807,11 @@ pub fn figures(p: *PluginScene) W.SceneFigures {
     return p.scene.figures(a) catch empty;
 }
 
-pub fn pose(p: *PluginScene, entity: W.EntityId, bones: skry.Slice(Mat4d)) bool {
+pub fn pose(p: *PluginScene, entity: W.EntityId, bones: []Mat4d) bool {
     // It may be inside a reader called for one of this task's answers
     const aside = Answers.setAside();
     defer Answers.restore(aside);
-    return p.scene.pose(Answers.fresh() catch return false, entity, bones.slice()) catch false;
+    return p.scene.pose(Answers.fresh() catch return false, entity, bones) catch false;
 }
 
 pub fn played(p: *PluginScene, entity: W.EntityId, play: W.AnimationPlay) f64 {
@@ -820,11 +820,11 @@ pub fn played(p: *PluginScene, entity: W.EntityId, play: W.AnimationPlay) f64 {
     return p.scene.played(Answers.fresh() catch return play.at, entity, play) catch play.at;
 }
 
-pub fn blend(p: *PluginScene, entity: W.EntityId, weights: skry.Slice(f64)) bool {
+pub fn blend(p: *PluginScene, entity: W.EntityId, weights: []f64) bool {
     // It may be inside a reader called for one of this task's answers
     const aside = Answers.setAside();
     defer Answers.restore(aside);
-    return p.scene.blend(Answers.fresh() catch return false, entity, weights.slice()) catch false;
+    return p.scene.blend(Answers.fresh() catch return false, entity, weights) catch false;
 }
 
 pub fn bakeIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) skry.Result(W.SceneError, skry.ConstSlice(W.BoneOverride)) {
@@ -850,9 +850,9 @@ pub fn pushActiveCamera(p: *PluginScene, camera: W.EntityId) Skry.Owned {
     return .from(p.scene.cameras.say(p.things, camera) catch return .none);
 }
 
-pub fn watch(p: *PluginScene, component: skry.String, added: Watcher.Function, removed: Watcher.Function) Skry.Owned {
-    return Watcher.create(p.scene, p.things, component.slice(), added, removed) catch |err| {
-        if (err == error.OutOfMemory) p.say("out of memory to watch {s}", .{component.slice()});
+pub fn watch(p: *PluginScene, component: []const u8, added: Watcher.Function, removed: Watcher.Function) Skry.Owned {
+    return Watcher.create(p.scene, p.things, component, added, removed) catch |err| {
+        if (err == error.OutOfMemory) p.say("out of memory to watch {s}", .{component});
         added.drop();
         removed.drop();
         return .none;
@@ -864,19 +864,19 @@ const MadeRead = @typeInfo(@TypeOf(W.Scene.make)).@"fn".param_types[4].?;
 
 const MadeWrite = @typeInfo(@TypeOf(W.Scene.make)).@"fn".param_types[5].?;
 
-pub fn make(p: *PluginScene, name: skry.String, source: skry.String, type_: skry.String, read_: MadeRead, write: MadeWrite) skry.Result(W.SceneError, W.MadeComponent) {
-    const m = p.madeType(name.slice(), source.slice(), type_.slice()) catch |err| {
+pub fn make(p: *PluginScene, name: []const u8, source: []const u8, type_: []const u8, read_: MadeRead, write: MadeWrite) W.SceneError.Error!W.MadeComponent {
+    const m = p.madeType(name, source, type_) catch |err| {
         read_.drop();
         write.drop();
-        return .from(err);
+        return err;
     };
     // They're called just as `map`'s are
     m.mapping = m.handle.map(skry.cast(Read, read_), skry.cast(Write, write), .none);
     if (m.mapping.table == null) {
         m.end();
-        return .from(rt.explain(p.things.tasks.runtime, error.Failed, "can't read {s}", .{name.slice()}));
+        return rt.explain(p.things.tasks.runtime, error.Failed, "can't read {s}", .{name});
     }
-    return .from(W.MadeComponent.from(m));
+    return W.MadeComponent.from(m);
 }
 
 /// A component `make` made, with the unit its type is in.

@@ -13,7 +13,7 @@ pub const Outlines = Asked(W.TypeOutline, W.Types.outline);
 pub const Addresses = Asked(usize, W.Types.address);
 
 /// The tool's thread's.
-fn Asked(comptime T: type, comptime ask: fn (W.Types, skry.String, skry.String) skry.Result(W.TypeError, T)) type {
+fn Asked(comptime T: type, comptime ask: fn (W.Types, []const u8, []const u8) W.TypeError.Error!T) type {
     return struct {
         const Self = @This();
 
@@ -31,7 +31,7 @@ fn Asked(comptime T: type, comptime ask: fn (W.Types, skry.String, skry.String) 
             fn run(x: *Answer) void {
                 defer x.done.store(true, .release);
                 const a = x.arena.allocator();
-                if (ask(x.api.types(), .from(x.source), .from(x.name)).get()) |got| {
+                if (ask(x.api.types(), x.source, x.name)) |got| {
                     x.is = copied(a, got) catch null;
                     if (x.is == null) x.problem = "out of memory";
                 } else |err| {

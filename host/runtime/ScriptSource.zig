@@ -101,12 +101,12 @@ pub fn libraries(s: *ScriptSource) skry.ConstSlice(SkryLibrary) {
     return .from(s.skry_libraries);
 }
 
-pub fn target(s: *ScriptSource, set: skry.String) skry.String {
-    return .from(s.player.targets.current(s.arena.allocator(), set.slice()) catch null);
+pub fn target(s: *ScriptSource, set: []const u8) ?[]const u8 {
+    return s.player.targets.current(s.arena.allocator(), set) catch null;
 }
 
-pub fn located(s: *ScriptSource, name: skry.String) skry.Result(W.ScriptFileError, usize) {
-    return .from(s.find(name.slice()));
+pub fn located(s: *ScriptSource, name: []const u8) W.ScriptFileError.Error!usize {
+    return s.find(name);
 }
 
 fn find(s: *ScriptSource, name: []const u8) W.ScriptFileError.Error!usize {
@@ -152,8 +152,8 @@ fn others(s: *const ScriptSource, name: []const u8) ?*const lang.Unit.Decl {
     return if (is_made and u.files[d.source.file].library == null and s.checked.file() != d.source.file) d else null;
 }
 
-pub fn read(s: *ScriptSource, plugin: skry.String, path: skry.String) skry.Result(W.ScriptFileError, Skry.Blob) {
-    return .from(s.blobOf(plugin.slice(), path.slice()));
+pub fn read(s: *ScriptSource, plugin: []const u8, path: []const u8) W.ScriptFileError.Error!Skry.Blob {
+    return s.blobOf(plugin, path);
 }
 
 fn blobOf(s: *ScriptSource, plugin: []const u8, path: []const u8) W.ScriptFileError.Error!Skry.Blob {

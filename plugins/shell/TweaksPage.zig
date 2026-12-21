@@ -82,7 +82,7 @@ pub fn build(p: *TweaksPage, a: Allocator, ui: Ui.View) !void {
     p.tweaks.follow();
     const in = ui.with(.{ .spacing = 0 }).column();
     try p.bar(a, in);
-    if (p.problem.len > 0) in.with(.{ .padding = 10 }).column().with(.{ .tone = .danger }).text(.from(p.problem));
+    if (p.problem.len > 0) in.with(.{ .padding = 10 }).column().with(.{ .tone = .danger }).text(p.problem);
 
     const filter: Rows.Filter = .{ .text = std.mem.trim(u8, p.search, " "), .only_on = p.only_on };
     try p.rows.build(p.tweaks.all, filter, &p.turned);
@@ -93,7 +93,7 @@ pub fn build(p: *TweaksPage, a: Allocator, ui: Ui.View) !void {
     p.has_values.store(has_values, .monotonic);
     if (rows.len == 0) {
         const none = if (p.tweaks.all.len == 0) "No tweaks for this game yet. Plugins can add them, or make your own in the Workbench." else if (filter.text.len > 0) "No matches." else "No tweaks are on.";
-        return in.with(.{ .padding = 12 }).column().with(.{ .tone = .quiet }).text(.from(none));
+        return in.with(.{ .padding = 12 }).column().with(.{ .tone = .quiet }).text(none);
     }
     const keys = try a.alloc(u64, rows.len);
     const shapes = try a.alloc(Ui.Shape, rows.len);
@@ -101,8 +101,8 @@ pub fn build(p: *TweaksPage, a: Allocator, ui: Ui.View) !void {
         key.* = row.key();
         shape.* = .{ .depth = row.depth, .folds = row.folds, .open = if (row.what == .plugin) !p.turned.contains(row.key()) else row.what == .tweak and Rows.isOpen(row.tweak, &p.turned), .fixed = row.what != .tweak };
     }
-    const table = in.tableOf(.from(&[_]Ui.Column{ .{ .part = 0.64 }, .{ .part = 0.36 } }), .from(keys), .init(p, rowOf));
-    table.tree(.from(shapes));
+    const table = in.tableOf(&[_]Ui.Column{ .{ .part = 0.64 }, .{ .part = 0.36 } }, keys, .init(p, rowOf));
+    table.tree(shapes);
     table.folded(.init(p, fold));
     table.opened(.init(p, turn));
     if (!filter.any()) table.dragged(.init(p, move));
@@ -110,10 +110,10 @@ pub fn build(p: *TweaksPage, a: Allocator, ui: Ui.View) !void {
 
 fn bar(p: *TweaksPage, a: Allocator, ui: Ui.View) !void {
     const tools = ui.toolbar();
-    tools.with(.{ .icon = .from("power"), .enabled = p.tweaks.anyOn(), .tip = .from("Turn off every tweak") }).button(.from("All off"), .init(p, allOff));
-    tools.toggle(.from("Only show active"), p.only_on, .init(p, onlyOn));
-    tools.with(.{ .tip = .from("Show tweaks that are on or have a key over the game") }).toggle(.from("Show on screen"), p.api.settings().of(Saved.Overlay).get().tweaksOnScreen, .init(p, keepOnScreen));
-    tools.with(.{ .grow = 1 }).search(.empty, .from(p.search), try handlers.searched(a, find, .{p}));
+    tools.with(.{ .icon = .from("power"), .enabled = p.tweaks.anyOn(), .tip = .from("Turn off every tweak") }).button("All off", .init(p, allOff));
+    tools.toggle("Only show active", p.only_on, .init(p, onlyOn));
+    tools.with(.{ .tip = .from("Show tweaks that are on or have a key over the game") }).toggle("Show on screen", p.api.settings().of(Saved.Overlay).get().tweaksOnScreen, .init(p, keepOnScreen));
+    tools.with(.{ .grow = 1 }).search("", p.search, try handlers.searched(a, find, .{p}));
 }
 
 fn allOff(p: *TweaksPage) void {
@@ -163,8 +163,8 @@ fn rowOf(p: *TweaksPage, ui: Ui.View, i: u64) void {
     if (i >= p.rows.all.items.len) return;
     const row = &p.rows.all.items[@intCast(i)];
     (switch (row.what) {
-        .plugin => ui.with(.{ .grow = 1 }).row().with(.{ .size = .small }).heading(row.tweak.pluginTitle),
-        .problem => ui.with(.{ .grow = 1 }).row().with(.{ .tone = .danger, .grow = 1, .cut = true }).text(row.tweak.problem),
+        .plugin => ui.with(.{ .grow = 1 }).row().with(.{ .size = .small }).heading(row.tweak.pluginTitle.slice()),
+        .problem => ui.with(.{ .grow = 1 }).row().with(.{ .tone = .danger, .grow = 1, .cut = true }).text(row.tweak.problem.slice()),
         .tweak => p.tweakRow(ui, row.tweak),
         .value => |v| p.valueRow(ui, row.tweak, v),
     }) catch std.log.warn("out of memory for a tweak's row", .{});
@@ -175,58 +175,58 @@ fn tweakRow(p: *TweaksPage, ui: Ui.View, t: *const W.TweakInfo) !void {
     const flip = try handlers.toggled(a, setOn, .{ p, t });
     const runs = try handlers.press(a, run, .{ p, t });
     const name = ui.with(.{ .grow = 1, .spacing = 8 }).row();
-    if (t.kind == .action) name.with(.{ .tone = .quiet, .icon = .from("play"), .tip = .from("Run once") }).button(.empty, runs) else name.with(.{ .partly = t.isPartOn }).toggle(.empty, t.on, flip);
-    if (t.kind == .group) name.with(.{ .size = .small }).heading(t.title) else name.with(.{ .cut = true, .tone = if (t.state == .failed) .danger else .plain }).text(t.title);
+    if (t.kind == .action) name.with(.{ .tone = .quiet, .icon = .from("play"), .tip = .from("Run once") }).button("", runs) else name.with(.{ .partly = t.isPartOn }).toggle("", t.on, flip);
+    if (t.kind == .group) name.with(.{ .size = .small }).heading(t.title.slice()) else name.with(.{ .cut = true, .tone = if (t.state == .failed) .danger else .plain }).text(t.title.slice());
     const now: skry.String = switch (t.state) {
         .starting => .from("starting..."),
         .stopping => .from("stopping..."),
         .running => if (t.kind == .action) .from("running") else t.help,
         else => t.help,
     };
-    name.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(now);
-    ui.with(.{ .grow = 1 }).chord(.empty, .from(Tweaks.keyOf(a, p.api.input(), t)), try handlers.chorded(a, setKey, .{ p, t }));
+    name.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(now.slice());
+    ui.with(.{ .grow = 1 }).chord("", Tweaks.keyOf(a, p.api.input(), t), try handlers.chorded(a, setKey, .{ p, t }));
 
-    if (t.kind == .action) ui.command(.from("Run"), p.keys.now.turn, runs) else ui.command(.from(if (t.on) "Turn off" else "Turn on"), p.keys.now.turn, try handlers.press(a, setOn, .{ p, t, !t.on }));
-    ui.with(.{ .enabled = !t.isDefaultKey }).command(.from("Reset key"), .empty, try handlers.press(a, resetKey, .{ p, t }));
-    ui.with(.{ .enabled = Tweaks.isChanged(t) }).command(.from("Reset values"), .empty, try handlers.press(a, reset, .{ p, t, skry.String.empty }));
+    if (t.kind == .action) ui.command("Run", p.keys.now.turn.slice(), runs) else ui.command(if (t.on) "Turn off" else "Turn on", p.keys.now.turn.slice(), try handlers.press(a, setOn, .{ p, t, !t.on }));
+    ui.with(.{ .enabled = !t.isDefaultKey }).command("Reset key", &.{}, try handlers.press(a, resetKey, .{ p, t }));
+    ui.with(.{ .enabled = Tweaks.isChanged(t) }).command("Reset values", &.{}, try handlers.press(a, reset, .{ p, t, skry.String.empty }));
     ui.line();
-    ui.with(.{ .enabled = p.tweaks.anyOn() }).command(.from("All off"), .empty, .init(p, allOff));
+    ui.with(.{ .enabled = p.tweaks.anyOn() }).command("All off", &.{}, .init(p, allOff));
 }
 
 fn valueRow(p: *TweaksPage, ui: Ui.View, t: *const W.TweakInfo, v: *const W.SettingInfo) !void {
     const a = p.row_a;
-    ui.with(.{ .grow = 1 }).row().with(.{ .cut = true, .tip = v.help }).text(v.label);
+    ui.with(.{ .grow = 1 }).row().with(.{ .cut = true, .tip = v.help }).text(v.label.slice());
     const use = ui.with(.{ .grow = 1, .spacing = 4 }).row();
     try value.describe(a, use.with(.{ .grow = 1 }), .empty, v, setValue, .{ p, t, v });
     if (v.isDefault) return;
-    use.reset(.from("Reset"), try handlers.press(a, reset, .{ p, t, v.name }));
+    use.reset("Reset", try handlers.press(a, reset, .{ p, t, v.name }));
 }
 
 fn setOn(p: *TweaksPage, t: *const W.TweakInfo, on: bool) void {
-    p.did(p.tweaks.api.setOn(t.id, on).check());
+    p.did(p.tweaks.api.setOn(t.id.slice(), on));
 }
 
 fn run(p: *TweaksPage, t: *const W.TweakInfo) void {
-    p.did(p.tweaks.api.run(t.id).check());
+    p.did(p.tweaks.api.run(t.id.slice()));
 }
 
 fn setKey(p: *TweaksPage, t: *const W.TweakInfo, text: []const u8) void {
     const name = std.mem.trim(u8, text, " ");
-    if (name.len == 0) return p.did(p.tweaks.api.setKey(t.id, .none).check());
-    const to = p.api.input().chord(.from(name));
-    if (to.get() == null) return p.say(&p.problem, "Not a valid key. Try something like Ctrl+F8.");
-    p.did(p.tweaks.api.setKey(t.id, to).check());
+    if (name.len == 0) return p.did(p.tweaks.api.setKey(t.id.slice(), null));
+    const to = p.api.input().chord(name);
+    if (to == null) return p.say(&p.problem, "Not a valid key. Try something like Ctrl+F8.");
+    p.did(p.tweaks.api.setKey(t.id.slice(), to));
 }
 
 fn resetKey(p: *TweaksPage, t: *const W.TweakInfo) void {
-    p.did(p.tweaks.api.resetKey(t.id).check());
+    p.did(p.tweaks.api.resetKey(t.id.slice()));
 }
 
 /// One of its values, or all for no name.
 fn reset(p: *TweaksPage, t: *const W.TweakInfo, name: skry.String) void {
-    p.did(p.tweaks.api.reset(t.id, name).check());
+    p.did(p.tweaks.api.reset(t.id.slice(), name.slice()));
 }
 
 fn setValue(p: *TweaksPage, t: *const W.TweakInfo, v: *const W.SettingInfo, to: W.SettingValue) void {
-    p.did(p.tweaks.api.set(t.id, v.name, to).check());
+    p.did(p.tweaks.api.set(t.id.slice(), v.name.slice(), to));
 }

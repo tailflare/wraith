@@ -33,7 +33,7 @@ local function change()
     wraith:memory():write(at, code:assemble("mov eax, 1\nret", at))
     wraith:addresses():add("Example.made", string.format("0x%x", at))
     assert(Example.code() == 1)
-    local patch = code:patch(at, "mov eax, 2", { expect = "mov eax, 1" })
+    local patch = code:patchAsm(at, "mov eax, 2", { expect = "mov eax, 1" })
     assert(Example.code() == 2)
     patch:drop()
 

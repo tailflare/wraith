@@ -44,7 +44,7 @@ pub fn clear(f: *Filter) void {
 pub fn find(f: *Filter) !void {
     f.those.clearRetainingCapacity();
     if (f.entities.now.table == null) return;
-    for (f.ticked.keys()) |name| for (f.entities.now.having(.from(name)).slice()) |e| try f.those.put(f.entities.shared.a, e, {});
+    for (f.ticked.keys()) |name| for (f.entities.now.having(name)) |e| try f.those.put(f.entities.shared.a, e, {});
 }
 
 pub fn has(f: *const Filter, entity: W.EntityId) bool {
@@ -70,10 +70,10 @@ pub fn put(f: *const Filter, a: std.mem.Allocator, bar: Ui.View, scene: *Scene) 
             unseen = unseen or on;
             continue;
         }
-        bar.with(.{ .key = x.name, .icon = iconOf(x), .on = on, .tip = .from(units.say(a, "{s}: {d} in the scene", .{ x.label.slice(), x.entities })) }).button(.empty, try lib_view.handlers.press(a, Scene.turnType, .{ scene, try a.dupe(u8, name) }));
+        bar.with(.{ .key = x.name, .icon = iconOf(x), .on = on, .tip = .from(units.say(a, "{s}: {d} in the scene", .{ x.label.slice(), x.entities })) }).button("", try lib_view.handlers.press(a, Scene.turnType, .{ scene, try a.dupe(u8, name) }));
     }
-    const sheet = bar.with(.{ .key = .from("all"), .icon = .from("ellipsis"), .on = unseen, .tip = .from("Filter by component") }).popup(.empty, 320);
-    sheet.with(.{ .on = true }).search(.from("Search by name"), .from(f.search.get()), .init(scene, Scene.setTypeSearch));
+    const sheet = bar.with(.{ .key = .from("all"), .icon = .from("ellipsis"), .on = unseen, .tip = .from("Filter by component") }).popup("", 320);
+    sheet.with(.{ .on = true }).search("Search by name", f.search.get(), .init(scene, Scene.setTypeSearch));
     const rows = sheet.with(.{ .spacing = 2 }).scroll(14 * 26);
     const text = std.mem.trim(u8, f.search.get(), " ");
     var any = false;
@@ -83,12 +83,12 @@ pub fn put(f: *const Filter, a: std.mem.Allocator, bar: Ui.View, scene: *Scene) 
         any = true;
         const row = rows.with(.{ .key = x.name, .tip = x.help }).row();
         row.press(try lib_view.handlers.press(a, Scene.turnType, .{ scene, try a.dupe(u8, name) }));
-        row.with(.{ .icon = iconOf(x) }).toggle(.from(x.label.slice()), f.ticked.contains(name), try lib_view.handlers.toggled(a, toggled, .{ scene, try a.dupe(u8, name) }));
+        row.with(.{ .icon = iconOf(x) }).toggle(x.label.slice(), f.ticked.contains(name), try lib_view.handlers.toggled(a, toggled, .{ scene, try a.dupe(u8, name) }));
         row.gap();
-        row.with(.{ .tone = .quiet }).text(.from(units.say(a, "{d}", .{x.entities})));
+        row.with(.{ .tone = .quiet }).text(units.say(a, "{d}", .{x.entities}));
     }
-    if (!any) rows.with(.{ .tone = .quiet }).text(.from("No matches."));
-    sheet.with(.{ .enabled = f.isOn(), .tip = .from("Show everything") }).button(.from("Clear"), try lib_view.handlers.press(a, Scene.turnType, .{ scene, "" }));
+    if (!any) rows.with(.{ .tone = .quiet }).text("No matches.");
+    sheet.with(.{ .enabled = f.isOn(), .tip = .from("Show everything") }).button("Clear", try lib_view.handlers.press(a, Scene.turnType, .{ scene, "" }));
 }
 
 fn toggled(scene: *Scene, name: []const u8, _: bool) void {

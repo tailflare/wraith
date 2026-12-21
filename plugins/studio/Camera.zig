@@ -28,22 +28,22 @@ pub fn strip(p: *Camera, ui: Ui.View) void {
     const doing = p.freecam.doing.load(.acquire);
     const active = p.freecam.activeCamera();
     const can = active != null and p.freecam.isPossible();
-    ui.with(.{ .key = .from("who"), .width = 92, .icon = .from("video"), .cut = true, .tone = if (doing == .off) .soft else .warning }).text(.from(if (!can) "Can't move" else p.said()));
+    ui.with(.{ .key = .from("who"), .width = 92, .icon = .from("video"), .cut = true, .tone = if (doing == .off) .soft else .warning }).text(if (!can) "Can't move" else p.said());
     p.whose(ui, can);
     p.modes(ui, can);
     const entity = active orelse return;
     const pinned = p.pinnedOf(&.{entity});
-    ui.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(pin_tip) }).button(.empty, .init(p, pinActive));
-    ui.with(.{ .key = .from("reset"), .icon = .from("rotate-ccw"), .enabled = p.canReset(&.{entity}), .tip = .from(reset_tip) }).button(.empty, .init(p, resetActive));
+    ui.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(pin_tip) }).button("", .init(p, pinActive));
+    ui.with(.{ .key = .from("reset"), .icon = .from("rotate-ccw"), .enabled = p.canReset(&.{entity}), .tip = .from(reset_tip) }).button("", .init(p, resetActive));
     const fast = ui.with(.{ .key = .from("speed"), .spacing = 6 }).row();
-    fast.with(.{ .tone = .soft }).text(.from("Speed"));
-    fast.with(.{ .key = .from("value"), .width = 92, .tip = .from("How fast it flies. Hold the right button and scroll to change it") }).number(.empty, p.api.settings().of(Studio.Flying).get().speed, .{ .min = 0.1, .max = 100, .step = 0.1, .unit = .from(" m/s") }, .init(p, setSpeed));
-    ui.with(.{ .key = .from("more"), .icon = .from("sliders-horizontal"), .tip = .from("Select the camera to see more in Details") }).button(.empty, .init(p, pickIt));
+    fast.with(.{ .tone = .soft }).text("Speed");
+    fast.with(.{ .key = .from("value"), .width = 92, .tip = .from("How fast it flies. Hold the right button and scroll to change it") }).number("", p.api.settings().of(Studio.Flying).get().speed, .{ .min = 0.1, .max = 100, .step = 0.1, .unit = .from(" m/s") }, .init(p, setSpeed));
+    ui.with(.{ .key = .from("more"), .icon = .from("sliders-horizontal"), .tip = .from("Select the camera to see more in Details") }).button("", .init(p, pickIt));
 }
 
 /// Whether it's a camera, also with no value read yet.
 pub fn isCamera(v: W.SceneView, entity: W.EntityId) bool {
-    return std.mem.findScalar(W.EntityId, v.having(.from("Wraith.Camera")).slice(), entity) != null;
+    return std.mem.findScalar(W.EntityId, v.having("Wraith.Camera"), entity) != null;
 }
 
 pub const pin_tip = "Pinned stays where it's set. Unpinned follows the game, where its plugin allows";
@@ -55,7 +55,7 @@ pub fn pinnedOf(p: *Camera, entities: []const W.EntityId) ?bool {
     var is_any = false;
     for (entities) |entity| {
         if (entity == flown) continue;
-        for ([_]?W.Held{ c.places.held(entity).get(), c.cameras.held(entity).get() }) |held| {
+        for ([_]?W.Held{ c.places.held(entity), c.cameras.held(entity) }) |held| {
             is_any = is_any or held != null;
             if (held != null and held != .pinned) return false;
         }
@@ -70,8 +70,8 @@ pub fn pin(p: *Camera, entities: []const W.EntityId, on: bool) void {
     const held: skry.Opt(W.Held) = if (on) .from(.pinned) else .none;
     for (entities) |entity| {
         if (entity == flown) continue;
-        c.places.hold(entity, held).check() catch |err| std.log.warn("can't pin the camera: {t}", .{err});
-        c.cameras.hold(entity, held).check() catch |err| std.log.warn("can't pin the camera: {t}", .{err});
+        c.places.hold(entity, held.get()) catch |err| std.log.warn("can't pin the camera: {t}", .{err});
+        c.cameras.hold(entity, held.get()) catch |err| std.log.warn("can't pin the camera: {t}", .{err});
     }
 }
 
@@ -118,18 +118,18 @@ fn whose(p: *Camera, ui: Ui.View, can: bool) void {
     const c = p.freecam;
     const doing = c.doing.load(.acquire);
     const flies = ui.with(.{ .key = .from("fly"), .width = 84, .tone = .main, .enabled = can });
-    if (doing == .flying) flies.with(.{ .key = .from("fly"), .width = 84, .tone = .main, .icon = .from("square-parking"), .tip = .from("Keeps the camera where it is and gives the controls back to the game") }).button(.from("Park"), .init(c, Freecam.park)) else flies.with(.{ .key = .from("fly"), .width = 84, .tone = .main, .enabled = can, .icon = .from("send"), .tip = .from("Move with the keys. Hold the right button on the picture to look around") }).button(.from("Fly"), .init(c, Freecam.fly));
+    if (doing == .flying) flies.with(.{ .key = .from("fly"), .width = 84, .tone = .main, .icon = .from("square-parking"), .tip = .from("Keeps the camera where it is and gives the controls back to the game") }).button("Park", .init(c, Freecam.park)) else flies.with(.{ .key = .from("fly"), .width = 84, .tone = .main, .enabled = can, .icon = .from("send"), .tip = .from("Move with the keys. Hold the right button on the picture to look around") }).button("Fly", .init(c, Freecam.fly));
 }
 
 fn modes(p: *Camera, ui: Ui.View, can: bool) void {
     const orbits = p.freecam.orbits.load(.acquire);
     const joined = ui.with(.{ .key = .from("way"), .spacing = 0 }).row();
-    joined.with(.{ .key = .from("free"), .on = !orbits, .enabled = can, .tip = .from("Fly anywhere. Scroll to move forward and back") }).button(.from("Free"), .init(p.freecam, Freecam.goFree));
-    joined.with(.{ .key = .from("orbit"), .on = orbits, .enabled = can and (orbits or p.freecam.hasPicks()), .tip = .from(if (orbits or p.freecam.hasPicks()) "Circle the selection. Scroll to move closer or further" else "Select something to orbit first") }).button(.from("Orbit"), .init(p.freecam, Freecam.goAround));
+    joined.with(.{ .key = .from("free"), .on = !orbits, .enabled = can, .tip = .from("Fly anywhere. Scroll to move forward and back") }).button("Free", .init(p.freecam, Freecam.goFree));
+    joined.with(.{ .key = .from("orbit"), .on = orbits, .enabled = can and (orbits or p.freecam.hasPicks()), .tip = .from(if (orbits or p.freecam.hasPicks()) "Circle the selection. Scroll to move closer or further" else "Select something to orbit first") }).button("Orbit", .init(p.freecam, Freecam.goAround));
 }
 
 fn pickIt(p: *Camera) void {
-    if (p.freecam.activeCamera()) |camera| p.marks.picker.set(.from(&[_]W.Pick{.{ .entity = camera }}));
+    if (p.freecam.activeCamera()) |camera| p.marks.picker.set(&[_]W.Pick{.{ .entity = camera }});
 }
 
 /// Details for the selected cameras: actions for the active one, then their numbers and flight settings.
@@ -138,18 +138,18 @@ pub fn build(p: *Camera, ui: Ui.View, picks: []const W.Pick) void {
     const is_active = picks.len == 1 and c.activeCamera() == picks[0].entity;
     const can = is_active and c.isPossible();
     if (is_active) {
-        p.whose(ui.with(.{ .key = .from("now"), .spacing = 4 }).named(.from(p.said())), can);
-        p.modes(ui.with(.{ .key = .from("mode"), .spacing = 4 }).named(.from("Mode")), can);
+        p.whose(ui.with(.{ .key = .from("now"), .spacing = 4 }).named(p.said()), can);
+        p.modes(ui.with(.{ .key = .from("mode"), .spacing = 4 }).named("Mode"), can);
         if (c.orbits.load(.acquire)) ui.with(.{ .key = .from("orbit") }).live(1, .init(p, orbit));
     }
     if (Sees.make(p, picks)) |sees| ui.with(.{ .key = .from("sees") }).live(1, .owned(sees, Sees.build, Sees.drop)) else |_| {}
     if (!is_active) return;
     const feel = p.api.settings().of(Studio.Flying).get();
-    const flight = ui.with(.{ .key = .from("flight"), .size = .small, .spacing = 6 }).section(.from("Flying"));
-    flight.with(.{ .key = .from("speed") }).named(.from("Speed")).with(.{ .grow = 1 }).number(.empty, feel.speed, .{ .min = 0.1, .max = 100, .step = 0.1, .unit = .from(" m/s") }, .init(p, setSpeed));
-    flight.slider(.from("Smoothing"), feel.smoothing, .{ .min = 0, .max = 2, .step = 0.05, .unit = .from(" s") }, .init(p, changes("smoothing")));
-    flight.slider(.from("Mouse"), feel.mouse, .{ .min = 0.01, .max = 1, .step = 0.01, .unit = .from("°") }, .init(p, changes("mouse")));
-    flight.with(.{ .key = .from("level"), .enabled = can, .tip = .from("Remove roll") }).button(.from("Level"), .init(c, Freecam.level));
+    const flight = ui.with(.{ .key = .from("flight"), .size = .small, .spacing = 6 }).section("Flying");
+    flight.with(.{ .key = .from("speed") }).named("Speed").with(.{ .grow = 1 }).number("", feel.speed, .{ .min = 0.1, .max = 100, .step = 0.1, .unit = .from(" m/s") }, .init(p, setSpeed));
+    flight.slider("Smoothing", feel.smoothing, .{ .min = 0, .max = 2, .step = 0.05, .unit = .from(" s") }, .init(p, changes("smoothing")));
+    flight.slider("Mouse", feel.mouse, .{ .min = 0.01, .max = 1, .step = 0.01, .unit = .from("°") }, .init(p, changes("mouse")));
+    flight.with(.{ .key = .from("level"), .enabled = can, .tip = .from("Remove roll") }).button("Level", .init(c, Freecam.level));
 }
 
 /// What it orbits, and the distance.
@@ -162,19 +162,19 @@ fn orbit(p: *Camera, in: Ui.View) void {
     const camera = c.activeNow(v) orelse return;
     const ui = in.with(.{ .spacing = 6 }).column();
     const at = v.fromWraith(camera, .{ .position = pivot.at, .rotation = .identity }).position;
-    const point = ui.with(.{ .key = .from("point"), .spacing = 4 }).named(.from("Point"));
-    point.with(.{ .tip = .from("What it looks at. You can also drag it in the picture") }).vectors(.from(&[_]Vec3d{at}), .{ .speed = 0.01 * @as(f64, v.worldOf(camera).unitsPerMetre) }, .init(p, setPoint));
-    point.with(.{ .key = .from("choose"), .icon = .from("crosshair"), .on = p.marks.picking.load(.acquire) and p.marks.for_orbit.load(.acquire), .tip = .from("Orbit something else. Click it in the picture or the game") }).button(.empty, .init(p.marks, Marks.chooseOrbit));
-    const far = ui.with(.{ .key = .from("distance"), .spacing = 4 }).named(.from("Distance"));
-    far.with(.{ .grow = 1, .tip = .from("") }).number(.empty, pivot.distance, .{ .min = Flight.nearest, .max = Flight.furthest, .speed = 0.02, .unit = .from(" m") }, .init(p, setDistance));
+    const point = ui.with(.{ .key = .from("point"), .spacing = 4 }).named("Point");
+    point.with(.{ .tip = .from("What it looks at. You can also drag it in the picture") }).vectors(&[_]Vec3d{at}, .{ .speed = 0.01 * @as(f64, v.worldOf(camera).unitsPerMetre) }, .init(p, setPoint));
+    point.with(.{ .key = .from("choose"), .icon = .from("crosshair"), .on = p.marks.picking.load(.acquire) and p.marks.for_orbit.load(.acquire), .tip = .from("Orbit something else. Click it in the picture or the game") }).button("", .init(p.marks, Marks.chooseOrbit));
+    const far = ui.with(.{ .key = .from("distance"), .spacing = 4 }).named("Distance");
+    far.with(.{ .grow = 1, .tip = .from("") }).number("", pivot.distance, .{ .min = Flight.nearest, .max = Flight.furthest, .speed = 0.02, .unit = .from(" m") }, .init(p, setDistance));
 }
 
-fn setPoint(p: *Camera, to: skry.ConstSlice(Vec3d)) void {
+fn setPoint(p: *Camera, to: []const Vec3d) void {
     const v = p.api.scene().view();
     if (v.table == null or to.len != 1) return;
     defer v.drop();
     const camera = p.freecam.activeNow(v) orelse return;
-    p.freecam.setPoint(v.toWraith(camera, .{ .position = to.slice()[0], .rotation = .identity }).position);
+    p.freecam.setPoint(v.toWraith(camera, .{ .position = to[0], .rotation = .identity }).position);
 }
 
 fn setDistance(p: *Camera, to: f64) void {
@@ -242,8 +242,8 @@ const Sees = struct {
         const orbits = x.entities.len == 1 and c.orbits.load(.acquire) and c.activeNow(v) == x.entities[0];
         for (x.entities, x.places, x.angles, x.fovs) |entity, *place, *angles, *fov| {
             if (entity != flown) {
-                is_moved = is_moved or c.places.held(entity).get() != null;
-                is_zoomed = is_zoomed or c.cameras.held(entity).get() != null;
+                is_moved = is_moved or c.places.held(entity) != null;
+                is_zoomed = is_zoomed or c.cameras.held(entity) != null;
             }
             const there = if (entity == flown) c.placeNow() else null;
             place.* = if (there) |t| t.at else if (c.places.read(v, entity)) |t| t.position else return;
@@ -255,20 +255,20 @@ const Sees = struct {
         const can = c.isPossible();
         // While orbiting, the target sets its position
         if (!orbits) {
-            const at = ui.with(.{ .key = .from("position"), .spacing = 4 }).named(.from("Position"));
+            const at = ui.with(.{ .key = .from("position"), .spacing = 4 }).named("Position");
             const speed = 0.01 * @as(f64, v.worldOf(x.entities[0]).unitsPerMetre);
-            at.with(.{ .enabled = can }).vectors(.from(@as([]const Vec3d, x.places)), .{ .speed = speed }, .init(x, move));
-            at.with(.{ .key = .from("back"), .enabled = is_moved }).reset(.from("Reset"), .init(x, putBack));
+            at.with(.{ .enabled = can }).vectors(@as([]const Vec3d, x.places), .{ .speed = speed }, .init(x, move));
+            at.with(.{ .key = .from("back"), .enabled = is_moved }).reset("Reset", .init(x, putBack));
         }
-        const turns = ui.with(.{ .key = .from("rotation"), .spacing = 4 }).named(.from("Rotation"));
-        turns.with(.{ .enabled = can, .tip = .from("Pitch, yaw and roll") }).vectors(.from(@as([]const Vec3d, x.angles)), .{ .step = 0.1, .speed = 0.25, .unit = .from("°") }, .init(x, turn));
-        turns.with(.{ .key = .from("back"), .enabled = is_moved }).reset(.from("Reset"), .init(x, turnBack));
+        const turns = ui.with(.{ .key = .from("rotation"), .spacing = 4 }).named("Rotation");
+        turns.with(.{ .enabled = can, .tip = .from("Pitch, yaw and roll") }).vectors(@as([]const Vec3d, x.angles), .{ .step = 0.1, .speed = 0.25, .unit = .from("°") }, .init(x, turn));
+        turns.with(.{ .key = .from("back"), .enabled = is_moved }).reset("Reset", .init(x, turnBack));
         if (x.fovs[0] <= 0) return;
-        const row = ui.with(.{ .key = .from("fov"), .spacing = 4 }).named(.from("Field of view"));
+        const row = ui.with(.{ .key = .from("fov"), .spacing = 4 }).named("Field of view");
         const range: Ui.Range = .{ .min = 5, .max = Flight.most_fov * degrees, .step = 1, .unit = .from("°") };
         const value = row.with(.{ .key = .from("value"), .grow = 1, .enabled = can, .tip = .from("Field of view") });
-        if (x.fovs.len == 1) value.slider(.empty, x.fovs[0], range, .init(x, setFov)) else value.numbers(.empty, .from(@as([]const f64, x.fovs)), range, .init(x, setFovs));
-        row.with(.{ .key = .from("back"), .enabled = is_zoomed }).reset(.from("Reset"), .init(x, unsetFov));
+        if (x.fovs.len == 1) value.slider("", x.fovs[0], range, .init(x, setFov)) else value.numbers("", @as([]const f64, x.fovs), range, .init(x, setFovs));
+        row.with(.{ .key = .from("back"), .enabled = is_zoomed }).reset("Reset", .init(x, unsetFov));
     }
 
     fn flownNow(x: *const Sees) ?W.EntityId {
@@ -281,9 +281,9 @@ const Sees = struct {
         return if (x.of.freecam.orbits.load(.acquire)) x.of.freecam.activeCamera() else x.flownNow();
     }
 
-    fn move(x: *Sees, to: skry.ConstSlice(Vec3d)) void {
+    fn move(x: *Sees, to: []const Vec3d) void {
         if (to.len != x.places.len) return;
-        @memcpy(x.places, to.slice());
+        @memcpy(x.places, to);
         x.change("Position", setPosition);
     }
 
@@ -295,9 +295,9 @@ const Sees = struct {
         x.letGo("Position", W.Transform);
     }
 
-    fn turn(x: *Sees, to: skry.ConstSlice(Vec3d)) void {
+    fn turn(x: *Sees, to: []const Vec3d) void {
         if (to.len != x.angles.len) return;
-        @memcpy(x.angles, to.slice());
+        @memcpy(x.angles, to);
         x.change("Rotation", setRotation);
     }
 
@@ -322,12 +322,12 @@ const Sees = struct {
     }
 
     fn setFov(x: *Sees, to: f64) void {
-        x.setFovs(.from(&[_]f64{to}));
+        x.setFovs(&[_]f64{to});
     }
 
-    fn setFovs(x: *Sees, to: skry.ConstSlice(f64)) void {
+    fn setFovs(x: *Sees, to: []const f64) void {
         if (to.len != x.fovs.len) return;
-        @memcpy(x.fovs, to.slice());
+        @memcpy(x.fovs, to);
         x.change("Field of view", struct {
             fn set(s: *Sees, i: usize, flown: bool, now: *Now) void {
                 const fov = s.fovs[i] / degrees;
@@ -347,7 +347,7 @@ const Sees = struct {
         const of = x.of.api.scene().components(T);
         for (x.entities) |entity| {
             if (entity == flown) continue;
-            of.letGo(entity).check() catch |err| std.log.warn("can't change the camera: {t}", .{err});
+            of.letGo(entity) catch |err| std.log.warn("can't change the camera: {t}", .{err});
         }
         x.of.steps.did(title);
     }
@@ -372,8 +372,8 @@ const Sees = struct {
             const lens = c.cameras.read(v, entity);
             var now: Now = .{ .place = place.*, .lens = if (lens) |l| l.* else null };
             set(x, i, false, &now);
-            if (!std.meta.eql(now.place, place.*)) c.places.set(entity, now.place).check() catch |err| std.log.warn("can't move the camera: {t}", .{err});
-            if (now.lens) |l| if (l.fov != lens.?.fov) c.cameras.set(entity, l).check() catch |err| std.log.warn("can't zoom the camera: {t}", .{err});
+            if (!std.meta.eql(now.place, place.*)) c.places.set(entity, now.place) catch |err| std.log.warn("can't move the camera: {t}", .{err});
+            if (now.lens) |l| if (l.fov != lens.?.fov) c.cameras.set(entity, l) catch |err| std.log.warn("can't zoom the camera: {t}", .{err});
             x.of.steps.did(title);
         }
     }

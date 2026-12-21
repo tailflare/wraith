@@ -76,7 +76,7 @@ fn tryTake(p: *Addresses, a: std.mem.Allocator, new: []const Shared.New) !void {
 /// By its name or its module if it can be, which is still right the next time the game's started.
 fn locationOf(p: *Addresses, a: std.mem.Allocator, x: Shared.New) ![]const u8 {
     if (x.name.len > 0) return x.name;
-    if (p.shared.api.addresses().nameOf(x.address).optional()) |name| return a.dupe(u8, name);
+    if (p.shared.api.addresses().nameOf(x.address)) |name| return a.dupe(u8, name);
     return std.fmt.allocPrint(a, "0x{X}", .{x.address});
 }
 
@@ -140,11 +140,11 @@ pub fn build(p: *Addresses, _: std.mem.Allocator, ui: Ui.View) !void {
     const l = &p.list;
     l.follow();
     const corner = ui.corner();
-    corner.with(.{ .key = .from("filter"), .width = 120 }).search(.from("Filter"), .from(l.filter.get()), .init(p, setFilter));
-    corner.with(.{ .key = .from("address"), .icon = .from("plus"), .tip = .from("Adds an address to the project's list") }).button(.from("Address"), .init(p, addAddress));
-    corner.with(.{ .key = .from("group"), .icon = .from("plus"), .tip = .from("Adds an address") }).button(.from("Group"), .init(p, addGroup));
-    corner.with(.{ .key = .from("remove"), .tone = .quiet, .icon = .from("x"), .enabled = l.picked().len > 0, .tip = .from("Remove") }).button(.empty, .init(l, Listing.remove));
-    if (l.problem.get().len > 0) ui.with(.{ .key = .from("problem"), .tone = .danger }).text(.from(l.problem.get()));
+    corner.with(.{ .key = .from("filter"), .width = 120 }).search("Filter", l.filter.get(), .init(p, setFilter));
+    corner.with(.{ .key = .from("address"), .icon = .from("plus"), .tip = .from("Adds an address to the project's list") }).button("Address", .init(p, addAddress));
+    corner.with(.{ .key = .from("group"), .icon = .from("plus"), .tip = .from("Adds an address") }).button("Group", .init(p, addGroup));
+    corner.with(.{ .key = .from("remove"), .tone = .quiet, .icon = .from("x"), .enabled = l.picked().len > 0, .tip = .from("Remove") }).button("", .init(l, Listing.remove));
+    if (l.problem.get().len > 0) ui.with(.{ .key = .from("problem"), .tone = .danger }).text(l.problem.get());
 
     // Each is read when it's drawn
     ui.live(1, .init(p, values));
@@ -153,16 +153,16 @@ pub fn build(p: *Addresses, _: std.mem.Allocator, ui: Ui.View) !void {
 
 fn values(p: *Addresses, ui: Ui.View) void {
     const l = &p.list;
-    const t = ui.with(.{ .size = .small }).tableOf(.from(@as([]const Ui.Column, &columns)), .from(@as([]const u64, l.keys.items)), .init(p, row));
-    t.empty(.from(if (l.filtered()) "No matches." else "No addresses. Add one here, or press Ctrl+L on something you selected."));
+    const t = ui.with(.{ .size = .small }).tableOf(@as([]const Ui.Column, &columns), @as([]const u64, l.keys.items), .init(p, row));
+    t.empty(if (l.filtered()) "No matches." else "No addresses. Add one here, or press Ctrl+L on something you selected.");
     t.picked(.init(p, setPicks));
     t.opened(.init(p, opened));
     if (!l.filtered()) {
-        t.tree(.from(@as([]const Ui.Shape, l.shapes.items)));
+        t.tree(@as([]const Ui.Shape, l.shapes.items));
         t.folded(.init(p, fold));
         t.dragged(.init(p, drop));
     }
-    if (l.shows) |id| t.show(.from(&[_]u64{id}));
+    if (l.shows) |id| t.show(&[_]u64{id});
 }
 
 fn row(p: *Addresses, ui: Ui.View, i: u64) void {
@@ -170,19 +170,19 @@ fn row(p: *Addresses, ui: Ui.View, i: u64) void {
     if (i >= l.shown.items.len) return;
     const r = &l.all[l.shown.items[@intCast(i)]];
     const e = &r.entry;
-    if (p.types(e.id, .label)) p.box(ui) else ui.with(.{ .tone = if (e.group) .second else if (e.label.len > 0) .plain else .soft }).text(.from(Listing.titleOf(r)));
+    if (p.types(e.id, .label)) p.box(ui) else ui.with(.{ .tone = if (e.group) .second else if (e.label.len > 0) .plain else .soft }).text(Listing.titleOf(r));
     if (e.group) {
-        for (0..2) |_| ui.text(.empty);
-        return ui.with(.{ .tone = .quiet }).text(.from("group"));
+        for (0..2) |_| ui.text("");
+        return ui.with(.{ .tone = .quiet }).text("group");
     }
     if (p.types(e.id, .value)) p.box(ui) else {
         const now = p.shared.api.addressList().read(e.id);
         // A new one doesn't have an address yet
         const wrong = now.problem.len > 0;
-        ui.with(.{ .tone = if (wrong) .danger else .soft }).text(if (!wrong) now.text else if (e.location.len > 0) .from("??") else .empty);
+        ui.with(.{ .tone = if (wrong) .danger else .soft }).text(if (!wrong) now.text.slice() else if (e.location.len > 0) "??" else "");
     }
-    ui.with(.{ .tone = .soft }).text(e.location);
-    ui.with(.{ .tone = .main }).text(.from(kinds.of(e.kind).label));
+    ui.with(.{ .tone = .soft }).text(e.location.slice());
+    ui.with(.{ .tone = .main }).text(kinds.of(e.kind).label);
 }
 
 fn types(p: *const Addresses, id: u64, what: Typed) bool {
@@ -191,15 +191,15 @@ fn types(p: *const Addresses, id: u64, what: Typed) bool {
 
 /// A box for typing a label or value, until Enter or another is selected.
 fn box(p: *Addresses, ui: Ui.View) void {
-    ui.with(.{ .key = .from(std.mem.asBytes(&p.asked)), .grow = 1, .on = true }).field(.empty, .from(p.typed.get()), .init(p, setTyped), .init(p, entered), .none);
+    ui.with(.{ .key = .from(std.mem.asBytes(&p.asked)), .grow = 1, .on = true }).field("", p.typed.get(), .init(p, setTyped), .init(p, entered), .none);
 }
 
-fn setTyped(p: *Addresses, text: skry.String) void {
-    p.typed.set(p.shared.a, text.slice()) catch return;
+fn setTyped(p: *Addresses, text: []const u8) void {
+    p.typed.set(p.shared.a, text) catch return;
     p.edited = true;
 }
 
-fn entered(p: *Addresses, text: skry.String) void {
+fn entered(p: *Addresses, text: []const u8) void {
     p.setTyped(text);
     p.settle();
 }
@@ -219,14 +219,14 @@ fn settle(p: *Addresses) void {
     }
 }
 
-fn setFilter(p: *Addresses, to: skry.String) void {
-    p.list.filter.set(p.shared.a, to.slice()) catch {};
+fn setFilter(p: *Addresses, to: []const u8) void {
+    p.list.filter.set(p.shared.a, to) catch {};
     p.list.stale = true;
 }
 
-fn setPicks(p: *Addresses, keys: skry.ConstSlice(u64)) void {
-    p.list.setPicks(keys.slice());
-    if (p.typing) |t| if (keys.len != 1 or keys.slice()[0] != t.id) p.settle();
+fn setPicks(p: *Addresses, keys: []const u64) void {
+    p.list.setPicks(keys);
+    if (p.typing) |t| if (keys.len != 1 or keys[0] != t.id) p.settle();
 }
 
 fn opened(p: *Addresses, id: u64) void {
@@ -260,25 +260,25 @@ fn commands(p: *Addresses, ui: Ui.View) void {
     const is_value = p.value() != null;
     const at = p.spot() != null;
     // The table hears Enter itself
-    ui.with(.{ .enabled = one != null, .tip = .from("Enter") }).command(.from(if (one == null or is_value) "Change value" else if (one.?.entry.expanded) "Fold" else "Unfold"), .empty, .init(p, openPicked));
+    ui.with(.{ .enabled = one != null, .tip = .from("Enter") }).command(if (one == null or is_value) "Change value" else if (one.?.entry.expanded) "Fold" else "Unfold", &.{}, .init(p, openPicked));
     Shared.places(ui, at, p, spot);
     ui.line();
     Shared.finding(ui, at, p, spot);
     ui.line();
-    ui.command(.from("Add address"), p.shared.keys.list.now.newAddress, .init(p, addAddress));
-    ui.command(.from("Add group"), p.shared.keys.list.now.newGroup, .init(p, addGroup));
-    ui.with(.{ .enabled = any }).command(.from("Group selected"), p.shared.keys.list.now.group, .init(p, group));
+    ui.command("Add address", p.shared.keys.list.now.newAddress.slice(), .init(p, addAddress));
+    ui.command("Add group", p.shared.keys.list.now.newGroup.slice(), .init(p, addGroup));
+    ui.with(.{ .enabled = any }).command("Group selected", p.shared.keys.list.now.group.slice(), .init(p, group));
     inline for (.{
         .{ "Up", "up", Listing.up },
         .{ "Down", "down", Listing.down },
         .{ "Move into group above", "into", Listing.into },
         .{ "Move out of group", "out", Listing.out },
-    }) |x| ui.with(.{ .enabled = any and !l.filtered(), .tip = .from("You can also drag them") }).command(.from(x[0]), @field(p.shared.keys.list.now, x[1]), .init(l, x[2]));
-    ui.with(.{ .enabled = one != null }).command(.from("Rename"), p.shared.keys.panel.now.change, .init(p, renamePicked));
+    }) |x| ui.with(.{ .enabled = any and !l.filtered(), .tip = .from("You can also drag them") }).command(x[0], @field(p.shared.keys.list.now, x[1]).slice(), .init(l, x[2]));
+    ui.with(.{ .enabled = one != null }).command("Rename", p.shared.keys.panel.now.change.slice(), .init(p, renamePicked));
     ui.line();
-    ui.with(.{ .enabled = is_value }).command(.from("Copy value"), p.shared.keys.panel.now.copy, .init(p, copyValue));
-    ui.with(.{ .enabled = at, .tip = .from("The current address") }).command(.from("Copy address"), p.shared.keys.panel.now.copyAddress, .init(p, copyAddress));
-    ui.with(.{ .enabled = any, .tone = .danger, .tip = .from("Also deletes what's in the group") }).command(.from("Remove"), p.shared.keys.panel.now.delete, .init(l, Listing.remove));
+    ui.with(.{ .enabled = is_value }).command("Copy value", p.shared.keys.panel.now.copy.slice(), .init(p, copyValue));
+    ui.with(.{ .enabled = at, .tip = .from("The current address") }).command("Copy address", p.shared.keys.panel.now.copyAddress.slice(), .init(p, copyAddress));
+    ui.with(.{ .enabled = any, .tone = .danger, .tip = .from("Also deletes what's in the group") }).command("Remove", p.shared.keys.panel.now.delete.slice(), .init(l, Listing.remove));
 }
 
 fn openPicked(p: *Addresses) void {

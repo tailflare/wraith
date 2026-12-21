@@ -96,7 +96,7 @@ pub fn Said(comptime R: type) type {
 
         fn place(r: *R, text: []const u8) Error!usize {
             if (text.len == 0) return r.fail(error.Unsupported, "it needs an object and its arguments", .{});
-            return r.addresses.find(.from(text), .empty).get() catch |err| {
+            return r.addresses.find(text, &.{}) catch |err| {
                 const why = rt.explanation(r.runtime, err);
                 return r.fail(error.NotFound, "{s}: {s}", .{ text, if (why.len > 0) why else @errorName(err) });
             };

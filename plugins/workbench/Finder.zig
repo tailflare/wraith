@@ -92,8 +92,8 @@ pub fn build(f: *Finder, ui: Ui.View) void {
     if (!f.asking) return;
     f.find() catch {};
     var key: [24]u8 = undefined;
-    const in = ui.with(.{ .key = .from("anything"), .width = wide }).dialog(.empty, .init(f, close));
-    in.with(.{ .key = .from(std.fmt.bufPrint(&key, "opened {d}", .{f.opened}) catch unreachable), .on = true }).finder(.from("Search files, tweaks, panels, types, functions or addresses"), .from(f.text.get()), .{
+    const in = ui.with(.{ .key = .from("anything"), .width = wide }).dialog("", .init(f, close));
+    in.with(.{ .key = .from(std.fmt.bufPrint(&key, "opened {d}", .{f.opened}) catch unreachable), .on = true }).finder("Search files, tweaks, panels, types, functions or addresses", f.text.get(), .{
         .count = f.rows.items.len,
         .height = row_h,
         .at = f.at,
@@ -110,13 +110,13 @@ fn described(f: *Finder, ui: Ui.View, i: u64) void {
     if (i >= f.rows.items.len) return;
     _ = f.said.reset(.retain_capacity);
     const row = f.rows.items[@intCast(i)];
-    ui.with(.{ .width = 16, .tone = .quiet, .icon = .from(mark(row)) }).text(.empty);
-    ui.with(.{ .grow = 1, .cut = true }).text(.from(row.name));
-    ui.with(.{ .tone = .quiet, .size = .small, .cut = true }).text(.from(says(f.said.allocator(), row, &f.b.shared.keys.any.now)));
+    ui.with(.{ .width = 16, .tone = .quiet, .icon = .from(mark(row)) }).text("");
+    ui.with(.{ .grow = 1, .cut = true }).text(row.name);
+    ui.with(.{ .tone = .quiet, .size = .small, .cut = true }).text(says(f.said.allocator(), row, &f.b.shared.keys.any.now));
 }
 
-fn typed(f: *Finder, text: skry.String) void {
-    f.text.set(f.b.shared.a, text.slice()) catch return;
+fn typed(f: *Finder, text: []const u8) void {
+    f.text.set(f.b.shared.a, text) catch return;
     f.stale = true;
     f.find() catch {};
 }
@@ -147,11 +147,11 @@ fn take(f: *Finder) !void {
     _ = f.arena.reset(.retain_capacity);
     const a = f.arena.allocator();
     const api = f.b.shared.api;
-    const files = (try copied(a, api.project().list(.empty, .empty))).slice();
+    const files = (try copied(a, api.project().list("", "")));
     var names: std.ArrayList([]const u8) = try .initCapacity(a, files.len);
     for (files) |one| if (!Shared.isWraiths(one.slice())) names.appendAssumeCapacity(one.slice());
     f.files = names.items;
-    const all = (try copied(a, api.addresses().list(.empty))).slice();
+    const all = (try copied(a, api.addresses().list("")));
     const places = try a.alloc(Place, all.len);
     for (all, places) |one, *to| to.* = .{
         .name = one.name.slice(),
@@ -208,7 +208,7 @@ fn find(f: *Finder) !void {
     };
     if (f.addressed(text)) |address| {
         const name = try std.fmt.allocPrint(f.arena.allocator(), "0x{X}", .{address});
-        const runs = if (f.b.shared.api.memory().regionAt(address).get()) |region| region.executable else |_| false;
+        const runs = if (f.b.shared.api.memory().regionAt(address)) |region| region.executable else |_| false;
         try f.rows.append(f.b.shared.a, .{ .name = name, .rank = if (runs) 1 else 0, .what = .{ .hex = address } });
         try f.rows.append(f.b.shared.a, .{ .name = name, .rank = if (runs) 0 else 1, .what = .{ .code = address } });
     }
@@ -227,7 +227,7 @@ fn addressed(f: *const Finder, text: []const u8) ?usize {
     const api = f.b.shared.api;
     const at = AddressBar.bare(text) orelse at: {
         if (!isLocation(text)) return null;
-        break :at api.addresses().find(.from(text), .empty).get() catch return null;
+        break :at api.addresses().find(text, &.{}) catch return null;
     };
     return if (api.memory().isReadable(at, 1)) at else null;
 }

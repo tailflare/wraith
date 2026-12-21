@@ -42,7 +42,7 @@ fn load(cx: *Call) Fail!c_int {
     if (core.requiring.contains(key)) return cx.fail("{s} requires itself", .{key});
     try core.requiring.put(core.gpa, key, {});
     defer _ = core.requiring.remove(key);
-    const blob = e.source.read(.from(r.plugin), .from(r.path)).get() catch |err| return cx.fail("{s}: {s}", .{ key, try script.whyOf(a, core.runtime, err) });
+    const blob = e.source.read(r.plugin, r.path) catch |err| return cx.fail("{s}: {s}", .{ key, try script.whyOf(a, core.runtime, err) });
     defer blob.owner.drop();
     c.lua_pushcclosure(L, values.traced, 0);
     const handler = c.lua_gettop(L);

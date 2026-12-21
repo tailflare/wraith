@@ -27,6 +27,9 @@ struct LogPage {
 trait Log {
     fn write(level: Level, message: string) void;
 
+    /// Logs that `what` failed, and why, from what this task was last told.
+    fn failed(what: string) void;
+
     /// Log lines from `from` on, one page at a time. Cheap enough to call every frame.
     fn since(from: u64) LogPage;
 

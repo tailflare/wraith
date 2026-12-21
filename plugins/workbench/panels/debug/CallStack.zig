@@ -87,11 +87,11 @@ pub fn build(x: *CallStack, ui: Ui.View, whose: Whose) void {
     if (whose == .stopped and at != null and at != x.at) x.goTo(at.?);
     x.at = at;
     if (whose == .stopped) {
-        ui.with(.{ .enabled = one != null and one.?.key > 0 and x.shared.debugging.can(.into), .tip = .from("Run until it returns here") }).command(.from("Run to here"), .empty, .init(x, runTo));
+        ui.with(.{ .enabled = one != null and one.?.key > 0 and x.shared.debugging.can(.into), .tip = .from("Run until it returns here") }).command("Run to here", &.{}, .init(x, runTo));
         ui.line();
     }
     x.rows.copying(ui, x.shared.keys.panel.now.copy);
-    ui.with(.{ .enabled = one != null }).command(.from("Copy address"), x.shared.keys.panel.now.copyAddress, .init(x, copyAddress));
+    ui.with(.{ .enabled = one != null }).command("Copy address", x.shared.keys.panel.now.copyAddress.slice(), .init(x, copyAddress));
     ui.line();
     Shared.places(ui, one != null, x, spot);
 }
@@ -120,6 +120,6 @@ fn take(x: *CallStack, whose: Whose) !void {
         .thread => |id| its.callStack(id),
         .task => |id| its.taskStack(id),
     };
-    const all = try a.dupe(usize, found.slice());
+    const all = try a.dupe(usize, found);
     for (all, 0..) |address, i| try x.rows.add(.{ .key = i, .address = address, .name = x.shared.code(a, address, i > 0) });
 }

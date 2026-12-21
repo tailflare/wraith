@@ -82,11 +82,11 @@ pub fn build(n: *NewField, x: *Inspector, a: std.mem.Allocator, ui: Ui.View) !vo
     n.fits = &.{};
     n.made = a;
     const asked = n.asked orelse return;
-    const d = ui.with(.{ .key = .from("new field"), .width = wide, .spacing = 8 }).dialog(.from(switch (asked.what) {
+    const d = ui.with(.{ .key = .from("new field"), .width = wide, .spacing = 8 }).dialog(switch (asked.what) {
         .field => "NEW FIELD",
         .member => "NEW MEMBER",
         .type => "CHANGE TYPE",
-    }), .init(n, cancel));
+    }, .init(n, cancel));
     const f: Facts = .init(d, a, x.shared, null);
     const problem = n.problem.get();
     const at_type = asked.what == .type or (problem.len > 0 and asked.what == .field);
@@ -100,14 +100,14 @@ pub fn build(n: *NewField, x: *Inspector, a: std.mem.Allocator, ui: Ui.View) !vo
     if (problem.len > 0) f.note(.danger, problem);
     const answers = d.with(.{ .key = .from("answers"), .spacing = 6 }).row();
     answers.gap();
-    answers.with(.{ .tone = .main, .enabled = n.isReady() }).button(.from(if (asked.what == .type) "Change" else "Add"), try handlers.press(a, finish, .{ n, x }));
-    answers.button(.from("Cancel"), .init(n, cancel));
+    answers.with(.{ .tone = .main, .enabled = n.isReady() }).button(if (asked.what == .type) "Change" else "Add", try handlers.press(a, finish, .{ n, x }));
+    answers.button("Cancel", .init(n, cancel));
 }
 
 fn box(n: *NewField, x: *Inspector, f: *const Facts, label: []const u8, hint: []const u8, text: *Text, has_keys: bool) !void {
     // Its own each time it's asked, so it has the keyboard again
     const key = if (has_keys) units.say(f.a, "{s} {d}", .{ label, n.times }) else label;
-    f.room(label).with(.{ .key = .from(key), .grow = 1, .on = has_keys }).field(.from(hint), .from(text.get()), try handlers.typed(f.a, setText, .{ n, text }), try handlers.typed(f.a, entered, .{ n, x }), .none);
+    f.room(label).with(.{ .key = .from(key), .grow = 1, .on = has_keys }).field(hint, text.get(), try handlers.typed(f.a, setText, .{ n, text }), try handlers.typed(f.a, entered, .{ n, x }), .none);
 }
 
 fn setText(n: *NewField, text: *Text, to: []const u8) void {
@@ -131,7 +131,7 @@ fn fitting(a: std.mem.Allocator, all: []const []const u8, typed: []const u8) ![]
 fn typeRow(n: *NewField, ui: Ui.View, i: u64) void {
     if (i >= n.fits.len) return;
     const one = n.fits[@intCast(i)];
-    ui.with(.{ .tone = .main, .grow = 1, .cut = true }).text(.from(one));
+    ui.with(.{ .tone = .main, .grow = 1, .cut = true }).text(one);
     ui.press(handlers.press(n.made, setText, .{ n, &n.type, one }) catch return);
 }
 

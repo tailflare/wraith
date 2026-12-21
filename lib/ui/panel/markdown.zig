@@ -23,7 +23,7 @@ pub fn build(ui: Ui.View, a: std.mem.Allocator, text: []const u8, opened: Opened
             continue;
         }
         if (paragraph.items.len > 0) {
-            ui.text(.from(paragraph.items));
+            ui.text(paragraph.items);
             paragraph = .empty;
         }
         if (line.len == 0) continue;
@@ -32,12 +32,12 @@ pub fn build(ui: Ui.View, a: std.mem.Allocator, text: []const u8, opened: Opened
         } else if (line[0] == '>') {
             try quote(ui, a, line, &lines, opened);
         } else if (std.mem.startsWith(u8, line, "# ")) {
-            ui.title(.from(try stripped(a, line[2..])));
+            ui.title(try stripped(a, line[2..]));
         } else if (headingText(line)) |h| {
-            ui.with(.{ .size = if (h.level > 2) .small else .usual }).heading(.from(try stripped(a, h.text)));
+            ui.with(.{ .size = if (h.level > 2) .small else .usual }).heading(try stripped(a, h.text));
         } else if (bulletText(line)) |b| {
             const r = ui.with(.{ .top = true }).row();
-            r.with(.{ .tone = .quiet }).text(.from("•"));
+            r.with(.{ .tone = .quiet }).text("•");
             try inline_(r.with(.{ .grow = 1 }), a, b, opened);
         } else if (line[0] == '|') {
             try table(ui, a, line, &lines, opened);
@@ -45,7 +45,7 @@ pub fn build(ui: Ui.View, a: std.mem.Allocator, text: []const u8, opened: Opened
             try inline_(ui, a, line, opened);
         }
     }
-    if (paragraph.items.len > 0) ui.text(.from(paragraph.items));
+    if (paragraph.items.len > 0) ui.text(paragraph.items);
 }
 
 /// The lines up to the closing fence, as they are.
@@ -57,7 +57,7 @@ fn code(ui: Ui.View, a: std.mem.Allocator, lines: *std.mem.SplitIterator(u8, .sc
         if (all.items.len > 0) try all.append(a, '\n');
         try all.appendSlice(a, line);
     }
-    ui.box().with(.{ .size = .small }).text(.from(all.items));
+    ui.box().with(.{ .size = .small }).text(all.items);
 }
 
 /// `first` and the `>` lines after it, in a box as markdown of their own.
@@ -81,7 +81,7 @@ fn table(ui: Ui.View, a: std.mem.Allocator, first: []const u8, lines: *std.mem.S
     var columns: usize = 0;
     const head = box.row();
     var header = cells(first);
-    while (header.next()) |h| : (columns += 1) head.with(.{ .grow = 1, .size = .small }).heading(.from(try stripped(a, h)));
+    while (header.next()) |h| : (columns += 1) head.with(.{ .grow = 1, .size = .small }).heading(try stripped(a, h));
     while (lines.peek()) |next| {
         const line = std.mem.trimEnd(u8, next, "\r");
         if (line.len == 0 or line[0] != '|') break;
@@ -95,7 +95,7 @@ fn table(ui: Ui.View, a: std.mem.Allocator, first: []const u8, lines: *std.mem.S
             try inline_(r.with(.{ .grow = 1 }), a, cell, opened);
         }
         // Short rows keep the columns lined up
-        while (column < columns) : (column += 1) r.with(.{ .grow = 1 }).text(.empty);
+        while (column < columns) : (column += 1) r.with(.{ .grow = 1 }).text("");
     }
 }
 
@@ -103,7 +103,7 @@ fn table(ui: Ui.View, a: std.mem.Allocator, first: []const u8, lines: *std.mem.S
 fn inline_(ui: Ui.View, a: std.mem.Allocator, text: []const u8, opened: Opened) error{OutOfMemory}!void {
     if (wholeLink(text)) |l| return link(ui, a, try stripped(a, l.text), l.url, opened);
     if (isUrl(text)) return link(ui, a, text, text, opened);
-    ui.text(.from(try stripped(a, text)));
+    ui.text(try stripped(a, text));
 }
 
 fn link(ui: Ui.View, a: std.mem.Allocator, text: []const u8, url: []const u8, opened: Opened) error{OutOfMemory}!void {
@@ -112,12 +112,12 @@ fn link(ui: Ui.View, a: std.mem.Allocator, text: []const u8, url: []const u8, op
         url: []const u8,
 
         fn call(to: *const @This()) void {
-            to.opened.call(.{skry.String.from(to.url)});
+            to.opened.call(.{to.url});
         }
     };
     const to = try a.create(To);
     to.* = .{ .opened = opened, .url = url };
-    ui.with(.{ .tip = .from(url) }).link(.from(text), Clicked.init(to, To.call));
+    ui.with(.{ .tip = .from(url) }).link(text, Clicked.init(to, To.call));
 }
 
 const Heading = struct { level: usize, text: []const u8 };

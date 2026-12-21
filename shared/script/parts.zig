@@ -257,7 +257,7 @@ pub fn Parts(comptime S: type, comptime L: type) type {
 
         /// Already exists, as the lock is released while it waits
         fn answer(core: *Core, comptime enter: fn (*Core) void, comptime function: anytype, with: anytype) Promise {
-            return rt.settled(core.runtime, Promise, .from(inLock(core, enter, function, with))) catch .none;
+            return .ready(core.runtime, inLock(core, enter, function, with));
         }
 
         fn inLock(core: *Core, comptime enter: fn (*Core) void, comptime function: anytype, with: anytype) W.ScriptError.Error!void {
@@ -278,7 +278,7 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             const u = core.unit;
             if (part >= u.namespaces.len) return cx.fail("no part {d}", .{part});
             if (core.parts.contains(part)) return cx.fail("{s} has already started", .{u.namespaces[part].name});
-            const sources = core.source.sources().slice();
+            const sources = core.source.sources();
             const functions = try callable(cx, part);
             const names = try cx.scratch.alloc([]const u8, functions.len);
             for (names, functions) |*n, d| n.* = script.lastName(u.decl(d).name);
@@ -286,7 +286,7 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             try core.parts.ensureUnusedCapacity(core.gpa, 1);
             const held = try L.newPart(cx, part);
             core.parts.putAssumeCapacity(part, .{ .held = held, .life = b.life });
-            L.runPart(cx, held, parentOf(core, part), core.source.file().slice(), text) catch |err| {
+            L.runPart(cx, held, parentOf(core, part), core.source.file(), text) catch |err| {
                 // What it says is in what stopping uses too
                 const message = cx.message;
                 end(cx, b) catch |other| if (other == error.Raise) core.log(.err, cx.message);

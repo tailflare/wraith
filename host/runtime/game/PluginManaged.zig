@@ -115,14 +115,14 @@ pub fn offsetAt(p: *PluginManaged, field: []const u8) ?usize {
         return 0;
     };
     const runtime = p.gameRuntime() orelse return null;
-    const fields = runtime.fields(.from(field[0..split])).get() catch |err| {
+    const fields = runtime.fields(field[0..split]) catch |err| {
         if (err == error.NotRunning) return null;
         // Missing is the plugin's to handle, as some versions have it and some don't
         p.say(if (err == error.NotFound) .debug else .err, "can't find {s}: {t}", .{ field, err });
         return 0;
     };
     const name = field[split + 2 ..];
-    const offset = for (fields.slice()) |f| {
+    const offset = for (fields) |f| {
         if (std.mem.eql(u8, f.name.slice(), name)) break f.offset.get() orelse {
             p.say(.err, "{s} is static, so it isn't in its objects", .{field});
             return 0;
@@ -210,14 +210,14 @@ const Seen = struct {
     }
 
     fn ask(x: *Seen, comptime method: []const u8, args: anytype) Given(method) {
-        const o = x.slot.enter() orelse return .from(x.explain(error.NotRunning, ""));
+        const o = x.slot.enter() orelse return x.explain(error.NotRunning, "");
         defer o.leave();
         var why: Problem = .init(x.of.game.a);
         defer why.deinit();
-        const got = o.ask(method, args, &why) catch |err| return .from(x.explain(err, why.message()));
-        if (Given(method) == W.ManagedError) return @fromBackingInt(0);
-        const a = Answers.fresh() catch return .from(error.Failed);
-        return .from(copied(a, got) catch return .from(error.Failed));
+        const got = o.ask(method, args, &why) catch |err| return x.explain(err, why.message());
+        if (@typeInfo(Given(method)).error_union.payload == void) return;
+        const a = Answers.fresh() catch return error.Failed;
+        return copied(a, got) catch error.Failed;
     }
 
     fn explain(x: *Seen, err: Error, why: []const u8) Error {
@@ -234,35 +234,35 @@ const Seen = struct {
         return x.ask("images", .{});
     }
 
-    pub fn classes(x: *Seen, image: skry.String) Given("classes") {
+    pub fn classes(x: *Seen, image: []const u8) Given("classes") {
         return x.ask("classes", .{image});
     }
 
-    pub fn find(x: *Seen, class: skry.String) Given("find") {
+    pub fn find(x: *Seen, class: []const u8) Given("find") {
         return x.ask("find", .{class});
     }
 
-    pub fn fields(x: *Seen, class: skry.String) Given("fields") {
+    pub fn fields(x: *Seen, class: []const u8) Given("fields") {
         return x.ask("fields", .{class});
     }
 
-    pub fn methods(x: *Seen, class: skry.String) Given("methods") {
+    pub fn methods(x: *Seen, class: []const u8) Given("methods") {
         return x.ask("methods", .{class});
     }
 
-    pub fn address(x: *Seen, member: skry.String) Given("address") {
+    pub fn address(x: *Seen, member: []const u8) Given("address") {
         const got = x.ask("address", .{member});
-        if (got.get()) |at| x.of.registry().foundAt(at, member.slice()) else |_| {}
+        if (got) |at| x.of.registry().foundAt(at, member) else |_| {}
         return got;
     }
 
-    pub fn entry(x: *Seen, method: skry.String) Given("entry") {
+    pub fn entry(x: *Seen, method: []const u8) Given("entry") {
         const got = x.ask("entry", .{method});
-        if (got.get()) |at| x.of.registry().foundAt(at, method.slice()) else |_| {}
+        if (got) |at| x.of.registry().foundAt(at, method) else |_| {}
         return got;
     }
 
-    pub fn invoke(x: *Seen, method: skry.String, args: skry.ConstSlice(W.ManagedValue)) Given("invoke") {
+    pub fn invoke(x: *Seen, method: []const u8, args: []const W.ManagedValue) Given("invoke") {
         return x.ask("invoke", .{ method, args });
     }
 
@@ -276,16 +276,16 @@ const Seen = struct {
 
     /// A hold from `method`, let go of as the plugin unloads.
     fn held(x: *Seen, comptime method: []const u8, of: usize) Given(method) {
-        const o = x.slot.enter() orelse return .from(x.explain(error.NotRunning, ""));
+        const o = x.slot.enter() orelse return x.explain(error.NotRunning, "");
         defer o.leave();
         var why: Problem = .init(x.of.game.a);
         defer why.deinit();
-        const inner = o.ask(method, .{of}, &why) catch |err| return .from(x.explain(err, why.message()));
+        const inner = o.ask(method, .{of}, &why) catch |err| return x.explain(err, why.message());
         const h = Hold.create(x.of, o, inner) catch {
             o.offFiber(inner, W.ManagedHold.drop);
-            return .from(error.Failed);
+            return error.Failed;
         };
-        return .from(W.ManagedHold.from(h));
+        return W.ManagedHold.from(h);
     }
 
     pub fn classOf(x: *Seen, object: usize) Given("classOf") {
@@ -296,27 +296,27 @@ const Seen = struct {
         return x.ask("textOf", .{object});
     }
 
-    pub fn get(x: *Seen, object: usize, field: skry.String) Given("get") {
+    pub fn get(x: *Seen, object: usize, field: []const u8) Given("get") {
         return x.ask("get", .{ object, field });
     }
 
-    pub fn set(x: *Seen, object: usize, field: skry.String, value: W.ManagedValue) Given("set") {
+    pub fn set(x: *Seen, object: usize, field: []const u8, value: W.ManagedValue) Given("set") {
         return x.ask("set", .{ object, field, value });
     }
 
-    pub fn getStatic(x: *Seen, member: skry.String) Given("getStatic") {
+    pub fn getStatic(x: *Seen, member: []const u8) Given("getStatic") {
         return x.ask("getStatic", .{member});
     }
 
-    pub fn setStatic(x: *Seen, member: skry.String, value: W.ManagedValue) Given("setStatic") {
+    pub fn setStatic(x: *Seen, member: []const u8, value: W.ManagedValue) Given("setStatic") {
         return x.ask("setStatic", .{ member, value });
     }
 
-    pub fn typeObject(x: *Seen, class: skry.String) Given("typeObject") {
+    pub fn typeObject(x: *Seen, class: []const u8) Given("typeObject") {
         return x.ask("typeObject", .{class});
     }
 
-    pub fn typeHandle(x: *Seen, class: skry.String) Given("typeHandle") {
+    pub fn typeHandle(x: *Seen, class: []const u8) Given("typeHandle") {
         return x.ask("typeHandle", .{class});
     }
 

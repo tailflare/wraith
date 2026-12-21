@@ -38,8 +38,8 @@ pub fn step(p: *Picked, d: Ui.Draw, per: usize, rows: usize, most: usize) bool {
     const by = [_]isize{ -1, 1, -row, row, -page, page, -in_row, row - 1 - in_row };
     var any = false;
     inline for (.{ "Left", "Right", "Up", "Down", "PageUp", "PageDown", "Home", "End" }, by) |key, n| {
-        const more = d.pressed(fixed("Shift+" ++ key));
-        if (more or d.pressed(fixed(key))) {
+        const more = d.pressed(fixed("Shift+" ++ key).slice());
+        if (more or d.pressed(fixed(key).slice())) {
             p.to(moved(p.at, n, most), more);
             any = true;
         }

@@ -24,6 +24,6 @@ pub fn did(s: *Steps, title: []const u8) void {
 /// Each frame.
 pub fn follow(s: *Steps) void {
     if (s.title.get().len == 0 or s.api.windows().mouse().buttons.left) return;
-    s.api.history().step(.from(s.title.get()));
+    s.api.history().step(s.title.get());
     s.title.clear();
 }

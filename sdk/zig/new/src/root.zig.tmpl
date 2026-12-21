@@ -1,6 +1,5 @@
 //! $Name: logs a line as it starts.
 
-const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -8,23 +7,19 @@ const Skry = wraith.Skry;
 const Plugin = struct {
     wraith: W.Api = .none,
 
-    pub fn apiLevel(_: *Plugin) u32 {
-        return W.api_level;
-    }
-
     pub fn start(p: *Plugin, given: W.Api) Skry.Promise(W.StartError) {
         p.wraith = given;
-        given.log().write(.info, .from("Hello from $Name"));
-        return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(@as(W.StartError.Error!void, {}))) catch .none;
+        given.log().write(.info, "Hello from $Name");
+        return .ready(given.runtime(), {});
     }
 
     pub fn stop(p: *Plugin) Skry.Done {
-        return rt.settled(p.wraith.runtime(), Skry.Done, {}) catch .none;
+        return .ready(p.wraith.runtime());
     }
 };
 
 var plugin: Plugin = .{};
 
-export fn wraith_plugin() callconv(.c) W.PluginMain {
-    return .from(&plugin);
+comptime {
+    W.entry.give(&plugin);
 }

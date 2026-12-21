@@ -17,5 +17,6 @@ test {
     _ = @import("handing.zig");
     _ = @import("Method.zig");
     _ = @import("tests.zig");
+    _ = @import("context_tests.zig");
     _ = @import("patch_tests.zig");
 }

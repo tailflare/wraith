@@ -1,5 +1,4 @@
-//! Who's signed in on this PC, which the daemon knows. Signing in goes through the browser, which comes back with a
-//! `wraith://connect?code=` link for the daemon.
+//! Who's signed in on this PC, through the browser and a `wraith://connect` link.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -109,7 +108,7 @@ pub fn follow(acc: *Account, link: []const u8) bool {
 fn giveCode(acc: *Account) void {
     const d = acc.m.daemon orelse return;
     if (acc.code.items.len == 0) return;
-    _ = acc.m.calls.ask(d.connect(.from(acc.code.items)), acc, done);
+    _ = acc.m.calls.ask(d.connect(acc.code.items), acc, done);
     acc.code.clearRetainingCapacity();
 }
 

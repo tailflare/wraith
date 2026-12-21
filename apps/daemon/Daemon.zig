@@ -217,20 +217,20 @@ const Conn = struct {
         return pair.promise;
     }
 
-    pub fn setPlugin(c: *Conn, id: skry.String, on: bool) Skry.Done {
+    pub fn setPlugin(c: *Conn, id: []const u8, on: bool) Skry.Done {
         const d = c.daemon;
         d.lock.lock();
         const game = if (c.sessionOf()) |s| d.gpa.dupe(u8, s.install.id.slice()) catch null else null;
         d.lock.unlock();
         defer if (game) |g| d.gpa.free(g);
-        d.settings.setOff(game orelse return rt.failed(d.runtime, Skry.Done, .internal) catch .none, id.slice(), !on) catch return rt.failed(d.runtime, Skry.Done, .internal) catch .none;
-        return rt.settled(d.runtime, Skry.Done, {}) catch .none;
+        d.settings.setOff(game orelse return .failed(d.runtime, error.internal), id, !on) catch return .failed(d.runtime, error.internal);
+        return .ready(d.runtime);
     }
 
-    pub fn reloadPlugins(c: *Conn, id: skry.String) Skry.Promise(W.PluginError) {
+    pub fn reloadPlugins(c: *Conn, id: ?[]const u8) Skry.Promise(W.PluginError) {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(W.PluginError)) catch return .none;
-        const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
+        const copy = if (id) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
         d.group.concurrent(d.io(), reloadFor, .{ d, c.id, copy, pair.resolver, false }) catch reloadFor(d, c.id, copy, pair.resolver, false);
         return pair.promise;
     }
@@ -248,7 +248,7 @@ const Conn = struct {
 
     pub fn pluginsChanged(c: *Conn) Skry.Done {
         c.daemon.changes.mark(.sessions);
-        return rt.settled(c.daemon.runtime, Skry.Done, {}) catch .none;
+        return .ready(c.daemon.runtime);
     }
 
     /// Its game's id, or null if it hasn't joined.
@@ -268,38 +268,38 @@ const Conn = struct {
         return pair.promise;
     }
 
-    pub fn install(c: *Conn, id: skry.String) Skry.Promise(Catalog.GameChanged) {
+    pub fn install(c: *Conn, id: []const u8) Skry.Promise(Catalog.GameChanged) {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
-        const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
+        const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
         d.group.concurrent(d.io(), Catalog.installForLater, .{ d, copy, pair.resolver }) catch Catalog.installForLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
-    pub fn update(c: *Conn, id: skry.String) Skry.Promise(Catalog.GameChanged) {
+    pub fn update(c: *Conn, id: ?[]const u8) Skry.Promise(Catalog.GameChanged) {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
-        const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
+        const copy = if (id) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
         d.group.concurrent(d.io(), Catalog.updateForLater, .{ d, copy, pair.resolver }) catch Catalog.updateForLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
-    pub fn uninstall(c: *Conn, id: skry.String) Skry.Promise(Catalog.GameChanged) {
+    pub fn uninstall(c: *Conn, id: []const u8) Skry.Promise(Catalog.GameChanged) {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
-        const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
+        const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
         d.group.concurrent(d.io(), Catalog.uninstallForLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallForLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
     const Compiled = skry.Result(W.ShaderError, W.ShaderCompiled);
 
-    pub fn compileShader(c: *Conn, source: W.ShaderSource, plugin: skry.String) Skry.Promise(Compiled) {
+    pub fn compileShader(c: *Conn, source: W.ShaderSource, plugin: []const u8) Skry.Promise(Compiled) {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Compiled)) catch return .none;
         const copy = d.unit.copyOf("Wraith.ShaderSource", &source, rt.holding(&pair.resolver)) catch return failed(pair);
         const asked: *const W.ShaderSource = @ptrCast(@alignCast(copy.value.ptr));
-        const of = rt.holding(&pair.resolver).dupe(u8, plugin.slice()) catch return failed(pair);
+        const of = rt.holding(&pair.resolver).dupe(u8, plugin) catch return failed(pair);
         d.group.concurrent(d.io(), compileLater, .{ d, c.id, asked, of, pair.resolver }) catch return failed(pair);
         return pair.promise;
     }
@@ -329,12 +329,12 @@ const GameFiles = struct {
         const d = g.daemon;
         d.lock.lock();
         const asked = for (d.conns.items) |c| {
-            if (c.id == g.conn) break c.runtime.readShader(.from(path), .from(g.plugin));
+            if (c.id == g.conn) break c.runtime.readShader(path, g.plugin);
         } else null;
         d.lock.unlock();
         const given = rt.awaitFor(d.io(), asked orelse return rt.explain(d.runtime, error.Failed, "the game has closed", .{}), .{ .duration = .{ .raw = .fromMilliseconds(answer_ms), .clock = .awake } }) catch |err|
-            return rt.explain(d.runtime, error.Failed, "couldn't get {s} from the game: {t}", .{ path, err });
-        return a.dupe(u8, (try given.get()).slice()) catch error.Failed;
+            return if (rt.isFailure(err)) rt.explain(d.runtime, error.Failed, "couldn't get {s} from the game: {t}", .{ path, err }) else @errorCast(err);
+        return a.dupe(u8, given) catch error.Failed;
     }
 };
 
@@ -587,7 +587,7 @@ pub fn reloadWith(d: *Daemon, again: Restart, only: ?u64) bool {
             // Both lists are held till it answers
             for (folders) |f| d.give(c, f) catch {};
             c.regiven += 1;
-            break .{ c.runtime.setPlugins(.from(found)), c.regiven };
+            break .{ c.runtime.setPlugins(found), c.regiven };
         } else null;
         d.lock.unlock();
         const x = asked orelse {
@@ -1177,11 +1177,10 @@ fn dumpOf(d: *Daemon, pid: u32, path: []const u8) boot.Error!void {
     const arch = inject.archOfPid(pid) catch |err| return d.refuse(if (err == error.NotFound) error.NotFound else error.Failed, "can't dump {d}: {t}", .{ pid, err });
     const helper = d.helpers.start(if (arch == .x86) .x86 else .x64, .none) catch |err| return if (err == error.OutOfMemory) rt.explain(d.runtime, error.Failed, "out of memory", .{}) else error.Failed;
     defer helper.end();
-    const made = rt.await(d.io(), helper.calls.dump(pid, .from(path))) catch |err| return d.refuse(error.Failed, "can't dump {d}: {t}", .{ pid, err });
-    made.check() catch |err| {
+    rt.await(d.io(), helper.calls.dump(pid, path)) catch |err| {
         const why = d.gpa.dupe(u8, rt.explanation(d.runtime, err)) catch return error.Failed;
         defer d.gpa.free(why);
-        return d.refuse(error.Failed, "can't dump {d}: {s}", .{ pid, why });
+        return d.refuse(error.Failed, "can't dump {d}: {s}", .{ pid, if (why.len > 0) why else @errorName(err) });
     };
 }
 
@@ -1416,9 +1415,9 @@ const Served = struct {
         rt.resolve(resolver, skry.Slice(W.AntiCheat).from(d.unit.copiesOf("Wraith.AntiCheat", W.AntiCheat, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
     }
 
-    pub fn inject(s: *Served, target: skry.String, console: bool) Booted {
+    pub fn inject(s: *Served, target: []const u8, console: bool) Booted {
         const d = s.daemon;
-        const copy = d.gpa.dupe(u8, target.slice()) catch return rt.failed(d.runtime, Booted, .internal) catch .none;
+        const copy = d.gpa.dupe(u8, target) catch return .failed(d.runtime, error.internal);
         return d.later(Booted, injectLater, .{ d, copy, console });
     }
 
@@ -1433,9 +1432,9 @@ const Served = struct {
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(injected));
     }
 
-    pub fn launch(s: *Served, exe: skry.String, args: skry.Slice(skry.String), console: bool) Booted {
+    pub fn launch(s: *Served, exe: []const u8, args: []skry.String, console: bool) Booted {
         const d = s.daemon;
-        const copy = Launch.create(d.gpa, exe.slice(), args.slice()) catch return rt.failed(d.runtime, Booted, .internal) catch .none;
+        const copy = Launch.create(d.gpa, exe, args) catch return .failed(d.runtime, error.internal);
         return d.later(Booted, launchLater, .{ d, copy, console });
     }
 
@@ -1459,9 +1458,9 @@ const Served = struct {
         d.loader().follow(.{ .path = l.exe }, injected.pid, console, Stop{ .daemon = d });
     }
 
-    pub fn attach(s: *Served, id: skry.String, exe: skry.String, console: bool, ignore_anticheat: bool) Booted {
+    pub fn attach(s: *Served, id: []const u8, exe: ?[]const u8, console: bool, ignore_anticheat: bool) Booted {
         const d = s.daemon;
-        const copy = Play.create(d.gpa, id.slice(), exe.optional(), console, ignore_anticheat) catch return rt.failed(d.runtime, Booted, .internal) catch .none;
+        const copy = Play.create(d.gpa, id, exe, console, ignore_anticheat) catch return .failed(d.runtime, error.internal);
         return d.later(Booted, attachLater, .{ d, copy });
     }
 
@@ -1476,9 +1475,9 @@ const Served = struct {
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, p.console)));
     }
 
-    pub fn watch(s: *Served, target: skry.String, console: bool) Booted {
+    pub fn watch(s: *Served, target: []const u8, console: bool) Booted {
         const d = s.daemon;
-        const copy = d.gpa.dupe(u8, target.slice()) catch return rt.failed(d.runtime, Booted, .internal) catch .none;
+        const copy = d.gpa.dupe(u8, target) catch return .failed(d.runtime, error.internal);
         return d.later(Booted, watchLater, .{ d, copy, console });
     }
 
@@ -1520,36 +1519,36 @@ const Served = struct {
         d.lock.lock();
         const list = if (d.connOf(pid)) |c| c.plugins.list() else null;
         d.lock.unlock();
-        const asked = list orelse return rt.settled(d.runtime, Listed, .from(error.NotFound)) catch .none;
+        const asked = list orelse return .ready(d.runtime, error.NotFound);
         return d.later(Listed, pluginsLater, .{ d, asked });
     }
 
     fn pluginsLater(d: *Daemon, asked: Skry.Promise(skry.Slice(W.PluginInfo)), resolver: rt.Resolver) void {
         defer skry_rt.letGo();
         const list = rt.await(d.io(), asked) catch return resolver.fail(.gone);
-        const copies = d.unit.copiesOf("Wraith.PluginInfo", W.PluginInfo, list.slice(), rt.holding(&resolver)) catch return resolver.fail(.internal);
+        const copies = d.unit.copiesOf("Wraith.PluginInfo", W.PluginInfo, list, rt.holding(&resolver)) catch return resolver.fail(.internal);
         rt.resolve(resolver, skry.Result(C.BootError, skry.Slice(W.PluginInfo)).from(skry.Slice(W.PluginInfo).from(copies)));
     }
 
-    pub fn setPlugin(s: *Served, game: skry.String, id: skry.String, on: bool) Ended {
+    pub fn setPlugin(s: *Served, game: []const u8, id: []const u8, on: bool) Ended {
         const d = s.daemon;
         var asked: std.ArrayList(Skry.Promise(W.PluginError)) = .empty;
         defer asked.deinit(d.gpa);
         {
             d.lock.lock();
             defer d.lock.unlock();
-            for (d.conns.items) |c| if (c.sessionOf()) |x| if (std.mem.eql(u8, x.install.id.slice(), game.slice())) {
-                asked.append(d.gpa, c.plugins.set(id, on)) catch return rt.failed(d.runtime, Ended, .internal) catch .none;
+            for (d.conns.items) |c| if (c.sessionOf()) |x| if (std.mem.eql(u8, x.install.id.slice(), game)) {
+                asked.append(d.gpa, c.plugins.set(id, on)) catch return .failed(d.runtime, error.internal);
             };
         }
         // Not running, so only saved
         if (asked.items.len == 0) {
-            const ended = C.BootError.from(if (d.settings.setOff(game.slice(), id.slice(), !on)) |_| {} else |err| d.refuse(error.Failed, "can't turn {s} {s} in {s}: {t}", .{ id.slice(), if (on) "on" else "off", game.slice(), err }));
-            return rt.settled(d.runtime, Ended, ended) catch .none;
+            const ended = if (d.settings.setOff(game, id, !on)) |_| {} else |err| d.refuse(error.Failed, "can't turn {s} {s} in {s}: {t}", .{ id, if (on) "on" else "off", game, err });
+            return .ready(d.runtime, ended);
         }
         const list = d.gpa.dupe(Skry.Promise(W.PluginError), asked.items) catch {
             for (asked.items) |x| x.drop();
-            return rt.failed(d.runtime, Ended, .internal) catch .none;
+            return .failed(d.runtime, error.internal);
         };
         return d.later(Ended, setLater, .{ d, list });
     }
@@ -1560,15 +1559,15 @@ const Served = struct {
         defer d.gpa.free(asked);
         var found = true;
         for (asked) |x| {
-            const result = rt.await(d.io(), x) catch return resolver.fail(.gone);
-            result.check() catch {
+            rt.await(d.io(), x) catch |err| {
+                if (rt.isFailure(err)) return resolver.fail(.gone);
                 found = false;
             };
         }
         rt.resolve(resolver, C.BootError.from(if (found) {} else error.NotFound));
     }
 
-    pub fn reloadPlugins(s: *Served, pid: u32, id: skry.String) Ended {
+    pub fn reloadPlugins(s: *Served, pid: u32, id: ?[]const u8) Ended {
         const d = s.daemon;
         d.lock.lock();
         const conn = if (d.connOf(pid)) |c| c.id else null;
@@ -1578,14 +1577,14 @@ const Served = struct {
             rt.resolve(pair.resolver, C.BootError.from(d.refuse(error.NotFound, "Wraith isn't in {d}", .{pid})));
             return pair.promise;
         };
-        const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
+        const copy = if (id) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
         d.group.concurrent(d.io(), reloadFor, .{ d, of, copy, pair.resolver, true }) catch reloadFor(d, of, copy, pair.resolver, true);
         return pair.promise;
     }
 
-    pub fn dump(s: *Served, pid: u32, path: skry.String) Ended {
+    pub fn dump(s: *Served, pid: u32, path: []const u8) Ended {
         const d = s.daemon;
-        const copy = d.gpa.dupe(u8, path.slice()) catch return rt.failed(d.runtime, Ended, .internal) catch .none;
+        const copy = d.gpa.dupe(u8, path) catch return .failed(d.runtime, error.internal);
         return d.later(Ended, dumpLater, .{ d, pid, copy });
     }
 
@@ -1597,9 +1596,9 @@ const Served = struct {
 
     const Page = skry.Result(C.BootError, W.LogPage);
 
-    pub fn readLog(s: *Served, pid: skry.Opt(u32), from: u64) Skry.Promise(Page) {
+    pub fn readLog(s: *Served, pid: ?u32, from: u64) Skry.Promise(Page) {
         const d = s.daemon;
-        const of = pid.get() orelse {
+        const of = pid orelse {
             const pair = rt.make(d.runtime, Skry.Promise(Page)) catch return .none;
             if (d.logged.since(rt.holding(&pair.resolver), from)) |page| rt.resolve(pair.resolver, Page.from(page)) else |_| pair.resolver.fail(.internal);
             return pair.promise;
@@ -1607,7 +1606,7 @@ const Served = struct {
         d.lock.lock();
         const page = if (d.connOf(of)) |c| c.runtime.readLog(from) else null;
         d.lock.unlock();
-        const asked = page orelse return rt.settled(d.runtime, Skry.Promise(Page), .from(error.NotFound)) catch .none;
+        const asked = page orelse return .ready(d.runtime, error.NotFound);
         return d.later(Skry.Promise(Page), readLogLater, .{ d, asked });
     }
 
@@ -1625,7 +1624,7 @@ const Served = struct {
         d.lock.lock();
         const figures = if (d.connOf(pid)) |c| c.usage.figures() else null;
         d.lock.unlock();
-        const asked = figures orelse return rt.settled(d.runtime, Figures, .from(error.NotFound)) catch .none;
+        const asked = figures orelse return .ready(d.runtime, error.NotFound);
         return d.later(Figures, usageLater, .{ d, asked });
     }
 
@@ -1641,7 +1640,7 @@ const Served = struct {
         d.lock.lock();
         const reset = if (d.connOf(pid)) |c| c.usage.resetTimings() else null;
         d.lock.unlock();
-        const asked = reset orelse return rt.settled(d.runtime, Ended, .NotFound) catch .none;
+        const asked = reset orelse return .ready(d.runtime, error.NotFound);
         return d.later(Ended, resetLater, .{ d, asked });
     }
 
@@ -1675,12 +1674,12 @@ const Served = struct {
         i.* = stores.withFolder(a, d.io(), i.*) catch return;
     }
 
-    pub fn addGame(s: *Served, exe: skry.String) Skry.Promise(skry.Result(C.BootError, W.Install)) {
+    pub fn addGame(s: *Served, exe: []const u8) Skry.Promise(skry.Result(C.BootError, W.Install)) {
         const d = s.daemon;
         const R = skry.Result(C.BootError, W.Install);
         const pair = rt.make(d.runtime, Skry.Promise(R)) catch return .none;
         const a = rt.holding(&pair.resolver);
-        const path = exe.slice();
+        const path = exe;
         if (!std.fs.path.isAbsolute(path) or !isFile(d.io(), path)) {
             rt.resolve(pair.resolver, R.from(d.refuse(error.NotFound, "{s} isn't the full path of an exe", .{path})));
             return pair.promise;
@@ -1698,22 +1697,22 @@ const Served = struct {
         return pair.promise;
     }
 
-    pub fn removeGame(s: *Served, id: skry.String) Ended {
+    pub fn removeGame(s: *Served, id: []const u8) Ended {
         const d = s.daemon;
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
         const a = arena.allocator();
-        const where = d.places(a) catch return rt.failed(d.runtime, Ended, .internal) catch .none;
-        const removed = stores.remove(a, d.io(), id.slice(), where) catch false;
+        const where = d.places(a) catch return .failed(d.runtime, error.internal);
+        const removed = stores.remove(a, d.io(), id, where) catch false;
         d.forget();
-        if (removed) return rt.settled(d.runtime, Ended, C.BootError.from(@as(C.BootError.Error!void, {}))) catch .none;
-        return rt.settled(d.runtime, Ended, .from(d.refuse(error.NotFound, "{s} wasn't added by hand", .{id.slice()}))) catch .none;
+        if (removed) return .ready(d.runtime, {});
+        return .ready(d.runtime, d.refuse(error.NotFound, "{s} wasn't added by hand", .{id}));
     }
 
-    pub fn exes(s: *Served, id: skry.String) Skry.Promise(skry.Result(C.BootError, skry.Slice(W.Exe))) {
+    pub fn exes(s: *Served, id: []const u8) Skry.Promise(skry.Result(C.BootError, skry.Slice(W.Exe))) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(skry.Result(C.BootError, skry.Slice(W.Exe)))) catch return .none;
-        const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
+        const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
         d.group.concurrent(d.io(), exesLater, .{ d, copy, pair.resolver }) catch exesLater(d, copy, pair.resolver);
         return pair.promise;
     }
@@ -1726,9 +1725,9 @@ const Served = struct {
         rt.resolve(resolver, R.from(skry.Slice(W.Exe).from(list)));
     }
 
-    pub fn play(s: *Served, id: skry.String, exe: skry.String, console: bool, ignore_anticheat: bool) Booted {
+    pub fn play(s: *Served, id: []const u8, exe: ?[]const u8, console: bool, ignore_anticheat: bool) Booted {
         const d = s.daemon;
-        const copy = Play.create(d.gpa, id.slice(), exe.optional(), console, ignore_anticheat) catch return rt.failed(d.runtime, Booted, .internal) catch .none;
+        const copy = Play.create(d.gpa, id, exe, console, ignore_anticheat) catch return .failed(d.runtime, error.internal);
         return d.later(Booted, playLater, .{ d, copy });
     }
 
@@ -1745,39 +1744,37 @@ const Served = struct {
         if (played.watched) |target| d.loader().follow(target, played.in.pid, p.console, Stop{ .daemon = d });
     }
 
-    pub fn proxy(s: *Served, exe: skry.String) Skry.Promise(skry.Result(C.BootError, skry.Opt(C.Proxy))) {
-        const d = s.daemon;
-        const R = skry.Result(C.BootError, skry.Opt(C.Proxy));
-        var arena: std.heap.ArenaAllocator = .init(d.gpa);
-        defer arena.deinit();
-        const folder = d.proxyFolder(arena.allocator(), exe.slice()) catch |err| return rt.settled(d.runtime, Skry.Promise(R), R.from(err)) catch .none;
-        const found = folder.find() catch |err| return rt.settled(d.runtime, Skry.Promise(R), R.from(d.proxyFailed(err, exe.slice()))) catch .none;
-        return rt.settled(d.runtime, Skry.Promise(R), R.from(skry.Opt(C.Proxy).from(found))) catch .none;
-    }
-
-    pub fn addProxy(s: *Served, exe: skry.String, dll: skry.Opt(L.ProxyDll), ignore_anticheat: bool) Skry.Promise(skry.Result(C.BootError, C.Proxy)) {
-        const d = s.daemon;
-        const R = skry.Result(C.BootError, C.Proxy);
-        var arena: std.heap.ArenaAllocator = .init(d.gpa);
-        defer arena.deinit();
-        const put = d.putProxy(arena.allocator(), exe.slice(), dll.get(), ignore_anticheat);
-        return rt.settled(d.runtime, Skry.Promise(R), if (put) |p| R.from(p) else |err| R.from(err)) catch .none;
-    }
-
-    pub fn removeProxy(s: *Served, exe: skry.String) Ended {
+    pub fn proxy(s: *Served, exe: []const u8) Skry.Promise(skry.Result(C.BootError, skry.Opt(C.Proxy))) {
         const d = s.daemon;
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
-        const gone = if (d.proxyFolder(arena.allocator(), exe.slice())) |folder| folder.remove() else |err| err;
-        const removed = gone catch |err| return rt.settled(d.runtime, Ended, C.BootError.from(d.proxyFailed(err, exe.slice()))) catch .none;
-        if (!removed) return rt.settled(d.runtime, Ended, C.BootError.from(d.refuse(error.NotFound, "no Wraith proxy beside {s}", .{exe.slice()}))) catch .none;
-        return rt.settled(d.runtime, Ended, C.BootError.from(@as(C.BootError.Error!void, {}))) catch .none;
+        const folder = d.proxyFolder(arena.allocator(), exe) catch |err| return .ready(d.runtime, err);
+        const found = folder.find() catch |err| return .ready(d.runtime, d.proxyFailed(err, exe));
+        return .ready(d.runtime, found);
     }
 
-    pub fn picture(s: *Served, id: skry.String, shape: C.Shape) Skry.Promise(skry.Result(C.BootError, skry.Opt(C.Picture))) {
+    pub fn addProxy(s: *Served, exe: []const u8, dll: ?L.ProxyDll, ignore_anticheat: bool) Skry.Promise(skry.Result(C.BootError, C.Proxy)) {
+        const d = s.daemon;
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const put = d.putProxy(arena.allocator(), exe, dll, ignore_anticheat);
+        return .ready(d.runtime, put);
+    }
+
+    pub fn removeProxy(s: *Served, exe: []const u8) Ended {
+        const d = s.daemon;
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const gone = if (d.proxyFolder(arena.allocator(), exe)) |folder| folder.remove() else |err| err;
+        const removed = gone catch |err| return .ready(d.runtime, d.proxyFailed(err, exe));
+        if (!removed) return .ready(d.runtime, d.refuse(error.NotFound, "no Wraith proxy beside {s}", .{exe}));
+        return .ready(d.runtime, {});
+    }
+
+    pub fn picture(s: *Served, id: []const u8, shape: C.Shape) Skry.Promise(skry.Result(C.BootError, skry.Opt(C.Picture))) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(skry.Result(C.BootError, skry.Opt(C.Picture)))) catch return .none;
-        const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
+        const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
         d.group.concurrent(d.io(), pictureLater, .{ d, copy, shape, pair.resolver }) catch pictureLater(d, copy, shape, pair.resolver);
         return pair.promise;
     }
@@ -1841,69 +1838,69 @@ const Served = struct {
 
     pub fn setTheme(s: *Served, to: W.Theme) Ended {
         const d = s.daemon;
-        d.settings.setTheme(to) catch |err| return rt.settled(d.runtime, Ended, C.BootError.from(d.refuse(error.Failed, "can't save the theme: {t}", .{err}))) catch .none;
+        d.settings.setTheme(to) catch |err| return .ready(d.runtime, d.refuse(error.Failed, "can't save the theme: {t}", .{err}));
         {
             d.lock.lock();
             defer d.lock.unlock();
             for (d.conns.items) |c| if (c.session != null) c.runtime.setTheme(to).drop();
         }
         d.changes.mark(.machine);
-        return rt.settled(d.runtime, Ended, C.BootError.from(@as(C.BootError.Error!void, {}))) catch .none;
+        return .ready(d.runtime, {});
     }
 
-    pub fn devAdd(s: *Served, folder: skry.String) Dev {
-        return s.daemon.devChange(folder.slice(), true);
+    pub fn devAdd(s: *Served, folder: []const u8) Dev {
+        return s.daemon.devChange(folder, true);
     }
 
-    pub fn devRemove(s: *Served, folder: skry.String) Dev {
-        return s.daemon.devChange(folder.slice(), false);
+    pub fn devRemove(s: *Served, folder: []const u8) Dev {
+        return s.daemon.devChange(folder, false);
     }
 
     pub fn setDevReloads(s: *Served, on: bool) Ended {
         const d = s.daemon;
-        const ended = C.BootError.from(if (d.settings.setDev(.{ .reloads = on })) |_| {} else |err| d.refuse(error.Failed, "can't save the dev settings: {t}", .{err}));
+        const ended = if (d.settings.setDev(.{ .reloads = on })) |_| {} else |err| d.refuse(error.Failed, "can't save the dev settings: {t}", .{err});
         d.changes.mark(.machine);
-        return rt.settled(d.runtime, Ended, ended) catch .none;
+        return .ready(d.runtime, ended);
     }
 
-    pub fn setDevPluginReloads(s: *Served, id: skry.String, on: bool) Dev {
-        return s.daemon.devSet(.{ .plugin_reloads = .{ id.slice(), on } });
+    pub fn setDevPluginReloads(s: *Served, id: []const u8, on: bool) Dev {
+        return s.daemon.devSet(.{ .plugin_reloads = .{ id, on } });
     }
 
-    pub fn useInstalled(s: *Served, id: skry.String, on: bool) Dev {
-        return s.daemon.devSet(.{ .use_installed = .{ id.slice(), on } });
+    pub fn useInstalled(s: *Served, id: []const u8, on: bool) Dev {
+        return s.daemon.devSet(.{ .use_installed = .{ id, on } });
     }
 
-    pub fn available(s: *Served, game: skry.String) Skry.Promise(Catalog.Available) {
+    pub fn available(s: *Served, game: ?[]const u8) Skry.Promise(Catalog.Available) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Available)) catch return .none;
-        const copy = if (game.optional()) |g| rt.holding(&pair.resolver).dupe(u8, g) catch return failed(pair) else null;
+        const copy = if (game) |g| rt.holding(&pair.resolver).dupe(u8, g) catch return failed(pair) else null;
         d.group.concurrent(d.io(), Catalog.availableLater, .{ d, copy, pair.resolver }) catch Catalog.availableLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
-    pub fn installPlugin(s: *Served, id: skry.String, version: skry.String) Skry.Promise(Catalog.Changed) {
+    pub fn installPlugin(s: *Served, id: []const u8, version: ?[]const u8) Skry.Promise(Catalog.Changed) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
         const a = rt.holding(&pair.resolver);
-        const id_copy = a.dupe(u8, id.slice()) catch return failed(pair);
-        const version_copy = if (version.optional()) |v| a.dupe(u8, v) catch return failed(pair) else null;
+        const id_copy = a.dupe(u8, id) catch return failed(pair);
+        const version_copy = if (version) |v| a.dupe(u8, v) catch return failed(pair) else null;
         d.group.concurrent(d.io(), Catalog.installLater, .{ d, id_copy, version_copy, pair.resolver }) catch Catalog.installLater(d, id_copy, version_copy, pair.resolver);
         return pair.promise;
     }
 
-    pub fn uninstallPlugin(s: *Served, id: skry.String) Skry.Promise(Catalog.Changed) {
+    pub fn uninstallPlugin(s: *Served, id: []const u8) Skry.Promise(Catalog.Changed) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
-        const copy = rt.holding(&pair.resolver).dupe(u8, id.slice()) catch return failed(pair);
+        const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
         d.group.concurrent(d.io(), Catalog.uninstallLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
-    pub fn updatePlugins(s: *Served, id: skry.String) Skry.Promise(Catalog.Changed) {
+    pub fn updatePlugins(s: *Served, id: ?[]const u8) Skry.Promise(Catalog.Changed) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
-        const copy = if (id.optional()) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
+        const copy = if (id) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
         d.group.concurrent(d.io(), Catalog.updateLater, .{ d, copy, pair.resolver }) catch Catalog.updateLater(d, copy, pair.resolver);
         return pair.promise;
     }
@@ -1926,10 +1923,10 @@ const Served = struct {
         return s.daemon.laterIn(&s.daemon.account.group, Ended, Account.signInLater, .{&s.daemon.account});
     }
 
-    pub fn connect(s: *Served, code: skry.String) Ended {
+    pub fn connect(s: *Served, code: []const u8) Ended {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Ended) catch return .none;
-        const copy = rt.holding(&pair.resolver).dupe(u8, code.slice()) catch return failed(pair);
+        const copy = rt.holding(&pair.resolver).dupe(u8, code) catch return failed(pair);
         d.account.group.concurrent(d.io(), Account.connectLater, .{ &d.account, copy, pair.resolver }) catch Account.connectLater(&d.account, copy, pair.resolver);
         return pair.promise;
     }

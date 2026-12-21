@@ -78,7 +78,7 @@ fn heard(ctx: *anyopaque, a: std.mem.Allocator, id: u32) ?[]const u8 {
     const k = p.pressed orelse return null;
     if (k.id != id) return null;
     p.pressed = null;
-    return a.dupe(u8, p.input.chordText(k.chord).slice()) catch null;
+    return a.dupe(u8, p.input.chordText(k.chord)) catch null;
 }
 
 fn isModifier(k: Ui.Key) bool {

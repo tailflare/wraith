@@ -31,19 +31,19 @@ pub fn show(w: *kit.Widgets, r: kit.paint.Rect) void {
 }
 
 fn build(ui: Ui.View) void {
-    const places = ui.section(.from("Places"));
-    places.choice(.from("Bar"), .from(&[_]kit.String{ .from("Bottom"), .from("Left"), .from("Right") }), @intCast(@backingInt(bar)), .from(setBar));
-    places.choice(.from("Developer bar"), .from(&[_]kit.String{ .from("Off"), .from("Top"), .from("Bottom") }), if (developer) |d| @as(u32, @intCast(@backingInt(d))) + 1 else 0, .from(setDeveloper));
-    places.choice(.from("Toasts"), .from(&[_]kit.String{ .from("Bottom right"), .from("Bottom middle"), .from("Bottom left"), .from("Top right"), .from("Top middle"), .from("Top left") }), @intCast(@backingInt(toasts)), .from(setToasts));
-    const some = ui.section(.from("Toasts"));
+    const places = ui.section("Places");
+    places.choice("Bar", &[_]kit.String{ .from("Bottom"), .from("Left"), .from("Right") }, @intCast(@backingInt(bar)), setBar);
+    places.choice("Developer bar", &[_]kit.String{ .from("Off"), .from("Top"), .from("Bottom") }, if (developer) |d| @as(u32, @intCast(@backingInt(d))) + 1 else 0, setDeveloper);
+    places.choice("Toasts", &[_]kit.String{ .from("Bottom right"), .from("Bottom middle"), .from("Bottom left"), .from("Top right"), .from("Top middle"), .from("Top left") }, @intCast(@backingInt(toasts)), setToasts);
+    const some = ui.section("Toasts");
     const kinds = some.flow();
-    kinds.button(.from("Info"), .from(info));
-    kinds.button(.from("Warning"), .from(warning));
-    kinds.button(.from("Failure"), .from(failure));
-    kinds.button(.from("Long"), .from(long));
+    kinds.button("Info", info);
+    kinds.button("Warning", warning);
+    kinds.button("Failure", failure);
+    kinds.button("Long", long);
     const going = some.flow();
-    going.button(.from("Progress"), .from(overlay.save));
-    going.button(.from("Kept up"), .from(keepUp));
+    going.button("Progress", overlay.save);
+    going.button("Kept up", keepUp);
 }
 
 fn setBar(to: u32) void {

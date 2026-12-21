@@ -190,7 +190,7 @@ fn showOne(p: *Opened, one: Items.Item) void {
 
 /// Valid until the second next call.
 fn asset(p: *const Opened) ?W.Asset {
-    const all = p.shared.api.assets().get(.from(&[_]u32{p.number})).slice();
+    const all = p.shared.api.assets().get(&[_]u32{p.number});
     return if (all.len > 0) all[0] else null;
 }
 
@@ -231,7 +231,7 @@ fn covers(start: usize, len: usize, size: ?usize, top: usize, page: usize) bool 
 }
 
 fn take(p: *Opened, x: Asking) !void {
-    const blob = try (try rt.await(io, x)).get();
+    const blob = try rt.await(io, x);
     p.setThere(blob);
     p.start = p.asked;
     const there = blob.bytes.len;
@@ -259,15 +259,15 @@ pub fn build(p: *Opened, a: std.mem.Allocator, in: Ui.View) !void {
     const ui = in.with(.{ .spacing = 0 }).column();
     if (p.handled) {
         const tools = ui.with(.{ .key = .from("tools"), .spacing = 6, .padding = 5 }).flow();
-        tools.with(.{ .key = .from("as") }).tabs(.from(&[_]skry.String{ .from("Picture"), .from("Hex") }), @intFromBool(p.as_hex), .init(p, setAs));
+        tools.with(.{ .key = .from("as") }).tabs(&[_]skry.String{ .from("Picture"), .from("Hex") }, @intFromBool(p.as_hex), .init(p, setAs));
         if (!p.as_hex) {
             if (p.items.current()) |one| if (one.layers.len > 1)
-                tools.with(.{ .key = .from("layer"), .width = 110, .tip = .from("Which picture") }).choice(.empty, .from(one.layers), p.layer, .init(p, setLayer));
+                tools.with(.{ .key = .from("layer"), .width = 110, .tip = .from("Which picture") }).choice("", one.layers, p.layer, .init(p, setLayer));
             try p.texture.build(a, ui, tools);
             if (p.items.problem.get().len > 0) {
                 const row = ui.with(.{ .key = .from("no items"), .padding = 4, .spacing = 8 }).row();
-                row.with(.{ .tone = .danger, .grow = 1 }).text(.from(p.items.problem.get()));
-                row.with(.{ .size = .small }).button(.from("Try again"), .init(&p.items, Items.again));
+                row.with(.{ .tone = .danger, .grow = 1 }).text(p.items.problem.get());
+                row.with(.{ .size = .small }).button("Try again", .init(&p.items, Items.again));
             }
             const parts = ui.with(.{ .key = .from("parts") }).sides(0.3);
             if (p.items.isListed()) try p.items.build(parts.with(.{ .key = .from("list"), .spacing = 4 }).column(), .init(p, openItem));
@@ -276,14 +276,14 @@ pub fn build(p: *Opened, a: std.mem.Allocator, in: Ui.View) !void {
         }
     }
     const top = ui.with(.{ .key = .from("bytes' tools"), .spacing = 6 }).toolbar();
-    top.with(.{ .key = .from("to"), .width = 190, .tip = .from("Like 0x1F0 or 496") }).field(.from("Go to offset"), .from(p.to.get()), .init(p, setTo), .init(p, go), .none);
-    top.with(.{ .key = .from("size"), .tone = .quiet, .grow = 1, .cut = true }).text(.from(if (p.size) |n| units.say(a, "{s} ({s} bytes)", .{ units.size(a, n), units.count(a, n) }) else ""));
+    top.with(.{ .key = .from("to"), .width = 190, .tip = .from("Like 0x1F0 or 496") }).field("Go to offset", p.to.get(), .init(p, setTo), .init(p, go), .none);
+    top.with(.{ .key = .from("size"), .tone = .quiet, .grow = 1, .cut = true }).text(if (p.size) |n| units.say(a, "{s} ({s} bytes)", .{ units.size(a, n), units.count(a, n) }) else "");
     if (p.problem.get().len > 0) {
         const row = ui.with(.{ .key = .from("problem"), .padding = 4, .spacing = 8 }).row();
-        row.with(.{ .tone = .danger, .grow = 1 }).text(.from(p.problem.get()));
-        row.with(.{ .size = .small }).button(.from("Try again"), .init(p, again));
+        row.with(.{ .tone = .danger, .grow = 1 }).text(p.problem.get());
+        row.with(.{ .size = .small }).button("Try again", .init(p, again));
     }
-    if (p.size == 0) ui.with(.{ .key = .from("none"), .padding = 8 }).row().with(.{ .tone = .quiet }).text(.from("Empty."));
+    if (p.size == 0) ui.with(.{ .key = .from("none"), .padding = 8 }).row().with(.{ .tone = .quiet }).text("Empty.");
     ui.with(.{ .key = .from("bytes") }).canvas(0, .init(p, draw));
 
     const any = p.picked.first() != null;
@@ -313,7 +313,7 @@ fn draw(p: *Opened, d: Ui.Draw, all: Vec2f) void {
     p.setTop(p.top);
     const area = code.d.area(1, .{}, .{ .x = in.x - Span.wide, .y = in.y });
     const len = p.length();
-    if (code.d.scrollbar(0, .{ .x = in.x - Span.wide, .y = 0 }, .{ .x = Span.wide, .y = in.y }, @floatFromInt(p.top), @floatFromInt(p.rows * g.per), @floatFromInt(len)).get()) |to| p.setTop(@trunc(@max(to, 0)));
+    if (code.d.scrollbar(0, .{ .x = in.x - Span.wide, .y = 0 }, .{ .x = Span.wide, .y = in.y }, @floatFromInt(p.top), @floatFromInt(p.rows * g.per), @floatFromInt(len))) |to| p.setTop(@trunc(@max(to, 0)));
     p.scroll(p.wheel.take(area.wheel * Span.wheel_rows));
     if (len == 0) return;
     p.mouse(area, g);
@@ -368,11 +368,11 @@ fn under(p: *const Opened, area: Ui.Area, g: Grid) usize {
 fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Opened = @ptrCast(@alignCast(ctx));
     if (!p.as_hex) return p.inspectPicture(a, ui);
-    const first = p.picked.first() orelse return ui.with(.{ .tone = .quiet }).text(.from("Select a byte to see its values."));
+    const first = p.picked.first() orelse return ui.with(.{ .tone = .quiet }).text("Select a byte to see its values.");
     const f: Facts = .init(ui, a, p.shared, null);
     const top = f.heading("At", units.say(a, "0x{X}", .{first}));
     const n = p.picked.last().? - first +| 1;
-    if (n > 1) top.with(.{ .key = .from("count"), .tone = .soft }).text(.from(units.say(a, "{s} bytes", .{units.count(a, n)})));
+    if (n > 1) top.with(.{ .key = .from("count"), .tone = .soft }).text(units.say(a, "{s} bytes", .{units.count(a, n)}));
     const there = p.bytes();
     if (first < p.start or first - p.start >= there.len) return;
     const from = there[first - p.start ..];
@@ -382,7 +382,7 @@ fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
         for (row.fields, 0..) |field, i| {
             const text = numbers.say(field, from, a);
             const one = room.with(.{ .key = .from(std.mem.asBytes(&i)), .grow = 1 }).row();
-            one.with(.{ .cut = true }).text(.from(text));
+            one.with(.{ .cut = true }).text(text);
             if (text.len > 0) one.press(try lib_view.handlers.press(a, Shared.copy, .{ p.shared, text }));
         }
     }
@@ -423,13 +423,13 @@ fn openItem(p: *Opened, key: u64) void {
     p.shared.asset = .{ .number = p.number, .in = .opened, .item = key -% 1 };
 }
 
-fn setTo(p: *Opened, text: skry.String) void {
-    p.to.set(p.shared.a, text.slice()) catch {};
+fn setTo(p: *Opened, text: []const u8) void {
+    p.to.set(p.shared.a, text) catch {};
 }
 
-fn go(p: *Opened, text: skry.String) void {
+fn go(p: *Opened, text: []const u8) void {
     p.setTo(text);
-    const at = offsetIn(text.slice()) orelse return p.problem.set(p.shared.a, "Not a valid offset. Try something like 0x1F0 or 496") catch {};
+    const at = offsetIn(text) orelse return p.problem.set(p.shared.a, "Not a valid offset. Try something like 0x1F0 or 496") catch {};
     if (at >= p.length()) return p.problem.set(p.shared.a, "That's past the end") catch {};
     p.problem.clear();
     p.picked.to(at, false);
@@ -467,7 +467,7 @@ fn copied(p: *Opened) !void {
     const x = p.copying orelse return;
     if (!x.settled()) return;
     p.copying = null;
-    const blob = try (try rt.await(io, x)).get();
+    const blob = try rt.await(io, x);
     defer if (blob.owner.table != null) blob.owner.drop();
     var out: std.Io.Writer.Allocating = .init(p.shared.a);
     defer out.deinit();

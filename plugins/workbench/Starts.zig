@@ -32,7 +32,7 @@ pub fn follow(x: *Starts) void {
     const now = x.project.changes();
     if (x.changes == now) return;
     x.changes = now;
-    const text = if (x.project.read(.from(file)).get()) |t| t.slice() else |_| "";
+    const text = if (x.project.read(file)) |t| t else |_| "";
     if (std.mem.eql(u8, text, x.text)) return;
     x.read(text) catch {};
 }
@@ -42,7 +42,7 @@ fn read(x: *Starts, text: []const u8) !void {
     errdefer next.deinit();
     const a = next.allocator();
     const copy = try a.dupe(u8, text);
-    const plugin: ?W.Plugin = if (text.len > 0) (try x.project.plugin().get()).get() else null;
+    const plugin: ?W.Plugin = if (text.len > 0) (try x.project.plugin()) else null;
     const scripts = if (plugin) |p| p.scripts.slice() else &.{};
     const paths = try a.alloc([]const u8, scripts.len);
     for (scripts, paths) |s, *to| to.* = try a.dupe(u8, s.slice());

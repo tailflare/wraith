@@ -51,7 +51,7 @@ const Seen = struct {
         s.was, s.name, s.in, s.branch, s.reference = .{ "", "", "", "", "" };
         const a = s.arena.allocator();
         s.name = try named(a, api, at);
-        if (api.code().functionStart(at).get()) |start| {
+        if (api.code().functionStart(at)) |start| {
             s.function = start;
             s.in = try std.fmt.allocPrint(a, "{s} +0x{x}", .{ try named(a, api, start), at - start });
         } else |_| {}
@@ -69,8 +69,8 @@ const Seen = struct {
     }
 
     fn decoded(a: std.mem.Allocator, api: W.Api, at: usize, source: W.CodeSource) !?W.Instruction {
-        const all = api.code().disassemble(at, 1, source).get() catch return null;
-        return if (all.slice().len > 0) try copied(a, all.slice()[0]) else null;
+        const all = api.code().disassemble(at, 1, source) catch return null;
+        return if (all.len > 0) try copied(a, all[0]) else null;
     }
 };
 
@@ -86,13 +86,13 @@ pub fn deinit(x: *Inspector) void {
 }
 
 fn named(a: std.mem.Allocator, api: W.Api, address: usize) ![]const u8 {
-    if (api.addresses().nameOf(address).optional()) |name| return a.dupe(u8, name);
+    if (api.addresses().nameOf(address)) |name| return a.dupe(u8, name);
     return std.fmt.allocPrint(a, "0x{X}", .{address});
 }
 
 /// Of the instruction at `at` in `source`.
 pub fn build(x: *Inspector, a: std.mem.Allocator, ui: Ui.View, at: ?usize, source: W.CodeSource, goes: Facts.Goes) !void {
-    const start = at orelse return ui.with(.{ .tone = .quiet }).text(.from("Select an instruction to see what it does."));
+    const start = at orelse return ui.with(.{ .tone = .quiet }).text("Select an instruction to see what it does.");
     x.found.of(start);
     x.found.take();
     const s = &x.seen;
@@ -106,8 +106,8 @@ pub fn build(x: *Inspector, a: std.mem.Allocator, ui: Ui.View, at: ?usize, sourc
     const f: Facts = .init(ui, a, x.shared, goes);
     _ = f.heading(if (s.in.len > 0) units.say(a, "Instruction in {s}", .{s.in}) else "Instruction", if (s.insn) |insn| insn.text.slice() else "None");
     const tools = ui.with(.{ .key = .from("tools"), .spacing = 6 }).flow();
-    tools.with(.{ .key = .from("references"), .enabled = looking.references != .going, .tip = .from("Find code in this module that uses this address") }).button(.from(if (looking.references == .going) "Looking..." else "Find references"), try lib_view.handlers.press(a, Found.findReferences, .{ &x.found, start }));
-    tools.with(.{ .key = .from("signature"), .enabled = looking.signature != .going, .tip = .from("A short pattern that finds this code in other versions of the game") }).button(.from(if (looking.signature == .going) "Working..." else "Make signature"), try lib_view.handlers.press(a, Found.makeSignature, .{ &x.found, start }));
+    tools.with(.{ .key = .from("references"), .enabled = looking.references != .going, .tip = .from("Find code in this module that uses this address") }).button(if (looking.references == .going) "Looking..." else "Find references", try lib_view.handlers.press(a, Found.findReferences, .{ &x.found, start }));
+    tools.with(.{ .key = .from("signature"), .enabled = looking.signature != .going, .tip = .from("A short pattern that finds this code in other versions of the game") }).button(if (looking.signature == .going) "Working..." else "Make signature", try lib_view.handlers.press(a, Found.makeSignature, .{ &x.found, start }));
 
     const first, const second = f.halves();
     if (source == .live) {
@@ -155,11 +155,11 @@ fn does(x: *Inspector, all: *const Facts, at: usize) void {
 /// The current bytes at `at`, as different types.
 fn now(x: *const Inspector, f: *const Facts, at: usize) void {
     const memory = x.shared.api.memory();
-    const bytes = memory.readAvailable(at, 4, .live).slice();
+    const bytes = memory.readAvailable(at, 4, .live);
     if (bytes.len < 4) return f.say("Now", .quiet, "can't be read");
     const raw = std.mem.readInt(u32, bytes[0..4], .little);
     f.say("Now", .second, units.say(f.a, "{d}  0x{X}  {d}f", .{ @as(i32, @bitCast(raw)), raw, @as(f32, @bitCast(raw)) }));
-    const text = (memory.readText(at, std.math.maxInt(u32)).get() catch return).slice();
+    const text = (memory.readText(at, std.math.maxInt(u32)) catch return);
     const n = for (text, 0..) |one, i| {
         if (!std.ascii.isPrint(one)) break i;
     } else text.len;
@@ -204,7 +204,7 @@ const References = struct {
         const all = r.of.found.references.items;
         if (i >= all.len) return;
         const from = all[@intCast(i)];
-        const name = r.of.shared.api.addresses().nameOf(from).optional() orelse "";
+        const name = r.of.shared.api.addresses().nameOf(from) orelse "";
         r.facts.link(ui, units.say(r.facts.a, "{X}  {s}", .{ from, name }), .{ .code = from });
     }
 };

@@ -20,7 +20,7 @@ pub fn deinit(x: *Log) void {
 }
 
 pub fn build(x: *Log, _: std.mem.Allocator, ui: Ui.View) !void {
-    ui.lines(x.log.limit(), .from("Messages from Wraith and its plugins show here."), .init(x, since), .none);
+    ui.lines(x.log.limit(), "Messages from Wraith and its plugins show here.", .init(x, since), .none);
 }
 
 fn since(x: *Log, from: u64) Ui.LinesPage {

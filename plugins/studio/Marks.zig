@@ -183,20 +183,20 @@ fn answer(m: *Marks) !void {
         const asked = m.asked orelse return;
         m.asked = null;
         is_pole = m.asked_pole;
-        if (asked == .boxed_too) try picks.appendSlice(m.a, m.picker.all().slice());
+        if (asked == .boxed_too) try picks.appendSlice(m.a, m.picker.all());
         for (m.asked_for.items) |one| if (!has(picks.items, one)) try picks.append(m.a, one);
         break :blk asked;
     };
     if (picks.items.len == 0) return;
     if (asked == .orbited) return m.freecam.setAround(.{ .one = picks.items[0] });
-    if (asked == .toggled) m.picker.toggle(picks.items[0]) else m.picker.set(.from(@as([]const W.Pick, picks.items)));
+    if (asked == .toggled) m.picker.toggle(picks.items[0]) else m.picker.set(@as([]const W.Pick, picks.items));
     m.pole_of = if (is_pole and asked == .one) m.picker.revision() else null;
 }
 
 /// The chain whose pole was clicked, if nothing else is. Studio's thread only.
 pub fn poleOf(m: *const Marks, scene: W.Scene, view: W.SceneView) ?struct { entity: W.EntityId, chain: W.IkChain } {
     if (m.pole_of == null or m.pole_of != m.picker.revision()) return null;
-    const picks = m.picker.all().slice();
+    const picks = m.picker.all();
     if (picks.len != 1) return null;
     const c = pose.liveChain(pose.chainsOf(scene, view, picks[0].entity), picks[0].part.get() orelse return null) orelse return null;
     return if (hasPole(&c)) .{ .entity = picks[0].entity, .chain = c } else null;
@@ -248,12 +248,12 @@ fn drawBones(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     if (view.table == null) return;
     defer view.drop();
     const colors = d.colors();
-    const picks = m.picker.all().slice();
+    const picks = m.picker.all();
     {
         m.lock.lockUncancelable(io);
         defer m.lock.unlock(io);
         m.gather(scene, view, picks);
-        for (m.models.items) |one| world.skeleton(.from(pose.bonesOf(scene, view, one)), .from(pose.worldsOf(scene, view, one)), .{ .color = faded(colors.text, 0x70), .thickness = 1, .joints = 1.5 });
+        for (m.models.items) |one| world.skeleton(pose.bonesOf(scene, view, one), pose.worldsOf(scene, view, one), .{ .color = faded(colors.text, 0x70), .thickness = 1, .joints = 1.5 });
     }
     for (picks) |one| if (one.part.get()) |id| if (boneOf(scene, view, one.entity, id)) |at| world.point(at, 5, colors.accent);
 }
@@ -268,7 +268,7 @@ fn drawIk(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const colors = d.colors();
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
-    m.gather(scene, view, m.picker.all().slice());
+    m.gather(scene, view, m.picker.all());
     for (m.models.items) |one| {
         const bones = pose.bonesOf(scene, view, one);
         const worlds = pose.worldsOf(scene, view, one);
@@ -279,7 +279,7 @@ fn drawIk(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
             const base = pose.baseOf(worlds, c.space);
             const target = base.transformPoint(c.target);
             world.line(worlds[tip].getTranslation(), target, faded(colors.accent, 0xA0), 1);
-            if (world.project(target).get()) |at| d.circle(at, 8, colors.accent, 1.5);
+            if (world.project(target)) |at| d.circle(at, 8, colors.accent, 1.5);
             if (!hasPole(c)) continue;
             const pole = base.transformPoint(c.pole.get().?);
             if (bones[tip].parent.get()) |middle| world.line(worlds[middle].getTranslation(), pole, faded(colors.second, 0xA0), 1);
@@ -298,7 +298,7 @@ fn gather(m: *Marks, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) v
     if (m.models_of) |was| if (std.mem.eql(u64, &was, &now)) return;
     m.models_of = null;
     m.models.clearRetainingCapacity();
-    if (picks.len > 0) for (view.having(.from("Wraith.Skeleton")).slice()) |one| {
+    if (picks.len > 0) for (view.having("Wraith.Skeleton")) |one| {
         const top = pose.topOf(scene, view, one);
         for (picks) |x| if (pose.topOf(scene, view, x.entity) == top) break m.models.append(m.a, one) catch return;
     };
@@ -311,7 +311,7 @@ fn drawBounds(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const view = scene.view();
     if (view.table == null) return;
     defer view.drop();
-    const picks = m.picker.all().slice();
+    const picks = m.picker.all();
     for (picks, 1..) |pick, n| {
         // Skip the active camera, as it can't see itself
         if (isIn(picks[n..], pick.entity) or Camera.isCamera(view, pick.entity)) continue;
@@ -321,7 +321,7 @@ fn drawBounds(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
 
 /// A bone that's an entity, as Scene doesn't show those, picks what it's of.
 fn pickOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) W.Pick {
-    for (view.having(.from("Wraith.Skeleton")).slice()) |owner| {
+    for (view.having("Wraith.Skeleton")) |owner| {
         const skeleton = scene.components(W.Skeleton).read(view, owner) orelse continue;
         for (skeleton.bones.slice()) |b| if (b.entity.get() == entity) return .{ .entity = owner };
     }
@@ -350,7 +350,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     defer view.drop();
     // Covers everything, so its parts come first and clicks don't reach the game
     const mouse = d.grabIn(1, .{}, .{ .x = 1e6, .y = 1e6 });
-    const picks = m.picker.all().slice();
+    const picks = m.picker.all();
     const for_orbit = picking and m.for_orbit.load(.acquire);
     if (m.orbited(view)) |at| world.point(at, 5, d.colors().second);
     m.lock.lockUncancelable(io);
@@ -358,7 +358,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const colors = d.colors();
     if (m.lit) |one| if (one.part.get()) |id| if (boneOf(scene, view, one.entity, id)) |at| {
         world.point(at, 6, colors.text);
-        if (world.project(at).get()) |to| m.names(d, scene, view, to, &.{.{ .pick = one }}, 0);
+        if (world.project(at)) |to| m.names(d, scene, view, to, &.{.{ .pick = one }}, 0);
     };
     if (!mouse.hovered and !mouse.held and !mouse.released) {
         // The wheel's the camera's over a handle too
@@ -388,7 +388,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const one: W.Pick = if (chosen) |i| m.dots.items[i].spot.pick else entity: {
         if (!picking) return;
         const ray = world.ray(mouse.at);
-        break :entity pickOf(scene, view, view.hit(ray, .from(&[_]wraith.skry.String{.from("Wraith.Character")})).get() orelse view.hit(ray, .empty).get() orelse return);
+        break :entity pickOf(scene, view, view.hit(ray, &[_]wraith.skry.String{.from("Wraith.Character")}) orelse view.hit(ray, &.{}) orelse return);
     };
     if (chosen) |i| {
         const x = &m.dots.items[i];
@@ -411,7 +411,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
 
 /// The orbit point, in its world, if only that camera is selected.
 pub fn orbited(m: *const Marks, view: W.SceneView) ?math.Vec3d {
-    const picks = m.picker.all().slice();
+    const picks = m.picker.all();
     const c = m.freecam;
     if (picks.len != 1 or !c.orbits.load(.acquire) or c.activeNow(view) != picks[0].entity) return null;
     const pivot = c.pivotNow() orelse return null;
@@ -445,15 +445,15 @@ fn projectIk(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, m
             const base = pose.baseOf(worlds, c.space);
             const target = base.transformPoint(c.target);
             if (hasPole(c)) m.dot(world, mouse, .{ .pick = pick, .pole = true }, base.transformPoint(c.pole.get().?));
-            const from = world.project(worlds[tip].getTranslation()).get();
-            const to = world.project(target).get() orelse continue;
+            const from = world.project(worlds[tip].getTranslation());
+            const to = world.project(target) orelse continue;
             if (from == null or std.math.hypot(to.x - from.?.x, to.y - from.?.y) > reach) m.dot(world, mouse, .{ .pick = pick }, target);
         }
     }
 }
 
 fn dot(m: *Marks, world: W.WorldDraw, mouse: Vec2f, spot: Spot, at: math.Vec3d) void {
-    const to = world.project(at).get() orelse return;
+    const to = world.project(at) orelse return;
     const away = std.math.hypot(to.x - mouse.x, to.y - mouse.y);
     if (away <= reach) m.near.append(m.a, @intCast(m.dots.items.len)) catch return;
     m.dots.append(m.a, .{ .spot = spot, .at = to, .away = away }) catch return;
@@ -504,9 +504,9 @@ fn boxed(m: *Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, world: W.Worl
         for (m.dots.items) |*x| if (!x.spot.pole and isInside(x.at, at, size)) {
             if (done) m.asked_for.append(m.a, x.spot.pick) catch return else d.circle(x.at, 4, colors.accent, 0);
         };
-    } else for (view.having(.from("Wraith.Character")).slice()) |entity| {
+    } else for (view.having("Wraith.Character")) |entity| {
         const middle = if (scene.components(W.Bounds).read(view, entity)) |box| box.min.add(box.max).scale(0.5) else if (scene.components(W.Transform).read(view, entity)) |x| x.position else continue;
-        const to = world.project(middle).get() orelse continue;
+        const to = world.project(middle) orelse continue;
         if (!isInside(to, at, size)) continue;
         if (done) m.asked_for.append(m.a, .{ .entity = entity }) catch return else mark(d, world, scene, view, entity, colors.second, 1.5);
     }
@@ -549,17 +549,17 @@ fn nameIn(d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2f,
     const bones = pose.bonesOf(scene, view, one.entity);
     const i = pose.indexOf(bones, one.part.get() orelse return 0) orelse return 0;
     const style: Ui.TextStyle = .{ .color = color };
-    var wide = d.measure(bones[i].name, style).x;
-    if (at) |to| _ = d.text(to, bones[i].name, style);
+    var wide = d.measure(bones[i].name.slice(), style).x;
+    if (at) |to| _ = d.text(to, bones[i].name.slice(), style);
     if (spot.pole) {
-        if (at) |to| _ = d.text(.init(to.x + wide, to.y), .from("'s pole"), style);
-        wide += d.measure(.from("'s pole"), style).x;
+        if (at) |to| _ = d.text(.init(to.x + wide, to.y), "'s pole", style);
+        wide += d.measure("'s pole", style).x;
     }
     if (pose.topOf(scene, view, one.entity) == one.entity) return wide;
     const of = scene.components(W.Name).read(view, one.entity) orelse return wide;
     const beside: Ui.TextStyle = .{ .color = d.colors().dim };
-    if (at) |to| _ = d.text(.init(to.x + wide + 8, to.y), of.text, beside);
-    return wide + 8 + d.measure(of.text, beside).x;
+    if (at) |to| _ = d.text(.init(to.x + wide + 8, to.y), of.text.slice(), beside);
+    return wide + 8 + d.measure(of.text.slice(), beside).x;
 }
 
 /// Its box, or where it is if it has none, and its name.
@@ -571,11 +571,11 @@ fn mark(d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: W.SceneView, entit
         world.point(at.position, 4, color);
         break :above at.position;
     } else return;
-    const to = world.project(above).get() orelse return;
+    const to = world.project(above) orelse return;
     const name = scene.components(W.Name).read(view, entity) orelse return;
     const style: Ui.TextStyle = .{ .color = color, .glow = 4, .glowColor = 0x000000FF };
-    const size = d.measure(name.text, style);
-    _ = d.text(.{ .x = to.x - size.x / 2, .y = to.y - size.y - 6 }, name.text, style);
+    const size = d.measure(name.text.slice(), style);
+    _ = d.text(.{ .x = to.x - size.x / 2, .y = to.y - size.y - 6 }, name.text.slice(), style);
 }
 
 const testing = std.testing;

@@ -1,5 +1,4 @@
-//! `wraith-package <dist> <out>`: a release from what `zig build dist` makes, as repo.wraith.io has it. Signs with `WRAITH_RELEASE_KEY`, which must match the key the build trusts.
-//! Each built-in plugin gets its `plugin.json` first, beside it and in the docs, for the site.
+//! `wraith-package <dist> <out>`: a signed release from `zig build dist`.
 
 const std = @import("std");
 const build_info = @import("build_info");

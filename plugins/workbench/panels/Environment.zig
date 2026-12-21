@@ -62,7 +62,7 @@ pub fn close(p: *Environment) void {
 
 /// What the game draws with.
 pub fn deviceName(shared: *const Shared) []const u8 {
-    return switch (shared.api.graphics().api().get() orelse return "none yet") {
+    return switch (shared.api.graphics().api() orelse return "none yet") {
         .d3d8 => "D3D8",
         .d3d9 => "D3D9",
         .d3d10 => "D3D10",
@@ -76,7 +76,7 @@ pub fn deviceName(shared: *const Shared) []const u8 {
 
 pub fn build(p: *Environment, _: std.mem.Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(p, list));
-    ui.corner().button(.from("Copy"), .init(&p.rows, listing.Rows(Row).copyPicked));
+    ui.corner().button("Copy", .init(&p.rows, listing.Rows(Row).copyPicked));
     p.rows.copying(ui, p.shared.keys.panel.now.copy);
 }
 
@@ -94,7 +94,7 @@ fn take(p: *Environment) !void {
     var plugins: usize = 0;
     var running: usize = 0;
     {
-        const all = (try rt.await(io, api.plugins().list())).slice();
+        const all = (try rt.await(io, api.plugins().list()));
         plugins = all.len;
         for (all) |one| running += @intFromBool(one.state == .running);
     }
@@ -137,7 +137,7 @@ fn take(p: *Environment) !void {
 fn renderer(p: *Environment) !void {
     const graphics = p.shared.api.graphics();
     try p.heading("Renderer");
-    const f = graphics.frame().get() orelse return p.add("Graphics", deviceName(p.shared));
+    const f = graphics.frame() orelse return p.add("Graphics", deviceName(p.shared));
     const is_ex = if (f.device.get()) |d| d == .d3d9 and d.d3d9.isEx else false;
     try p.add("Graphics", if (is_ex) "D3D9Ex" else deviceName(p.shared));
     const unknown = "unknown";

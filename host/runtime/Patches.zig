@@ -59,21 +59,20 @@ fn put(p: *const Patches, a: Allocator, code: Unit.Code, names: Names, line: *us
     const said = patch orelse p.unit.attribute(code.attributes, "Wraith.Inject") orelse return failed(a, why, "it needs an address, as with Patch", .{});
     const text = p.textOf(said, 0) orelse return failed(a, why, "no address for this platform", .{});
     const list: skry.ConstSlice(W.AddressName) = .from(names.list);
-    const at = p.lifetime.game.addresses().find(.from(text), list).get() catch |err| return p.explained(a, err, names, why);
+    const at = p.lifetime.game.addresses().find(text, list.slice()) catch |err| return p.explained(a, err, names, why);
     const c = p.lifetime.game.code();
     if (patch == null) {
-        _ = c.inject(at, .from(code.text), list).get() catch |err| return p.wrongAt(a, err, names, line, why);
+        _ = c.inject(@ptrFromInt(at), code.text, list.slice()) catch |err| return p.wrongAt(a, err, names, line, why);
         return;
     }
-    const expect: skry.String = .from(p.textOf(said, 2) orelse "");
     const size: u32 = if (said.arg(1, p.variant)) |v| @intCast(@min(v.int, std.math.maxInt(u32))) else 0;
+    const options: W.PatchOptions = .{ .size = size, .expect = .from(p.textOf(said, 2) orelse ""), .names = list };
     if (std.mem.eql(u8, code.language, "asm")) {
-        _ = c.patch(at, .from(code.text), .{ .size = size, .expect = expect, .names = list }).get() catch |err| return p.wrongAt(a, err, names, line, why);
+        _ = c.patchAsm(@ptrFromInt(at), code.text, options) catch |err| return p.wrongAt(a, err, names, line, why);
         return;
     }
-    if (size != 0) return failed(a, why, "bytes replace as many as there are, so leave out the size", .{});
     const bytes = try read(a, code.text, line, why);
-    _ = c.patchBytes(at, .from(bytes), expect).get() catch |err| return p.explained(a, err, names, why);
+    _ = c.patchBytes(@ptrFromInt(at), bytes, options) catch |err| return p.explained(a, err, names, why);
 }
 
 fn textOf(p: *const Patches, x: *const Unit.Attribute, field: u32) ?[]const u8 {
@@ -156,7 +155,7 @@ fn find(p: *const Patches, a: Allocator, x: *const Unit.Decl, names: []const W.A
     const said = &x.attributes[x.kind.static.found.located];
     if (!std.mem.eql(u8, p.unit.decl(said.decl).name, "Wraith.At")) return null;
     const text = p.textOf(said, 0) orelse return null;
-    return p.lifetime.game.addresses().find(.from(text), .from(names)).get() catch |err| {
+    return p.lifetime.game.addresses().find(text, names) catch |err| {
         try gone.append(a, .{ .name = name, .why = try p.whyOf(a, err) });
         return null;
     };

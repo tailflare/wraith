@@ -1,0 +1,22 @@
+[package]
+name = "$id_plugin"
+version = "0.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+# What `wraith sdk` writes in .wraith
+[dependencies]
+skry = { path = ".wraith/rust/skry" }
+wraith = { path = ".wraith/rust/wraith" }
+wraith_sdk = { path = ".wraith/rust/wraith_sdk" }
+$id = { path = ".wraith/rust/$id" }
+
+[profile.release]
+debug = true
+panic = "abort"
+
+[profile.dev]
+panic = "abort"

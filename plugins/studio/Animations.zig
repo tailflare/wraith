@@ -40,26 +40,26 @@ fn describe(x: *Animations, in: Ui.View) !void {
     const scene = x.api.scene();
     switch (scene.components(W.AnimationOverride).applied()) {
         .yes => {},
-        .unneeded => return ui.with(.{ .tone = .quiet }).text(.from("This game has no animations to play.")),
-        else => return ui.with(.{ .tone = .quiet }).text(.from("Playing animations isn't supported in this game.")),
+        .unneeded => return ui.with(.{ .tone = .quiet }).text("This game has no animations to play."),
+        else => return ui.with(.{ .tone = .quiet }).text("Playing animations isn't supported in this game."),
     }
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
     var tops: std.ArrayList(W.EntityId) = .empty;
-    for (x.picker.all().slice()) |pick| {
+    for (x.picker.all()) |pick| {
         const top = pose.topOf(scene, v, pick.entity);
         if (std.mem.findScalar(W.EntityId, tops.items, top) == null) try tops.append(a, top);
     }
     var any = false;
-    for (v.having(.from("Wraith.AnimationClips")).slice()) |entity| {
+    for (v.having("Wraith.AnimationClips")) |entity| {
         if (std.mem.findScalar(W.EntityId, tops.items, pose.topOf(scene, v, entity)) == null) continue;
         const clips = (scene.components(W.AnimationClips).read(v, entity) orelse continue).clips.slice();
         if (clips.len == 0) continue;
         any = true;
         try x.shown(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{@backingInt(entity)})), .spacing = 6 }).column(), entity, clips, playOf(scene, v, entity));
     }
-    if (!any) ui.with(.{ .tone = .quiet }).text(.from(if (tops.items.len == 0) "Nothing selected." else "No animations."));
+    if (!any) ui.with(.{ .tone = .quiet }).text(if (tops.items.len == 0) "Nothing selected." else "No animations.");
 }
 
 /// The clip to play, then what plays.
@@ -76,17 +76,17 @@ fn shown(x: *Animations, ui: Ui.View, of: W.EntityId, clips: []const W.Animation
             at = @intCast(i);
         };
     }
-    ui.with(.{ .key = .from("clip"), .tip = .from("What to play, in place of the game's") }).pick(.from("Clip"), .from(@as([]const Ui.Choice, choices)), at, .init(row, pickClip));
+    ui.with(.{ .key = .from("clip"), .tip = .from("What to play, in place of the game's") }).pick("Clip", @as([]const Ui.Choice, choices), at, .init(row, pickClip));
     const p = playing orelse return;
     const clip = find(clips, p.clip) orelse return;
     const runs = p.since.get() != null;
-    const now = ui.with(.{ .key = .from("now"), .spacing = 4 }).named(.from("Playing"));
-    now.with(.{ .key = .from("play"), .icon = .from(if (runs) "pause" else "play"), .tip = .from(if (runs) "Pause" else "Play") }).button(.empty, .init(row, toggle));
-    now.with(.{ .key = .from("stop"), .icon = .from("square"), .tip = .from("Back to the game's") }).button(.empty, .init(row, stop));
-    ui.with(.{ .key = .from("time") }).slider(.from("Time"), x.api.scene().played(of, p), .{ .min = 0, .max = clip.length, .step = 0.01, .unit = .from(" s") }, .init(row, seek));
-    ui.with(.{ .key = .from("rate") }).slider(.from("Speed"), p.rate, .{ .min = 0, .max = 4, .step = 0.05, .unit = .from("x") }, .init(row, setRate));
-    ui.with(.{ .key = .from("loops") }).toggle(.from("Loop"), p.loops, .init(row, setLoops));
-    ui.with(.{ .key = .from("real"), .tip = .from("Play on while the game is paused or slowed") }).toggle(.from("Real time"), p.source == .real, .init(row, setReal));
+    const now = ui.with(.{ .key = .from("now"), .spacing = 4 }).named("Playing");
+    now.with(.{ .key = .from("play"), .icon = .from(if (runs) "pause" else "play"), .tip = .from(if (runs) "Pause" else "Play") }).button("", .init(row, toggle));
+    now.with(.{ .key = .from("stop"), .icon = .from("square"), .tip = .from("Back to the game's") }).button("", .init(row, stop));
+    ui.with(.{ .key = .from("time") }).slider("Time", x.api.scene().played(of, p), .{ .min = 0, .max = clip.length, .step = 0.01, .unit = .from(" s") }, .init(row, seek));
+    ui.with(.{ .key = .from("rate") }).slider("Speed", p.rate, .{ .min = 0, .max = 4, .step = 0.05, .unit = .from("x") }, .init(row, setRate));
+    ui.with(.{ .key = .from("loops") }).toggle("Loop", p.loops, .init(row, setLoops));
+    ui.with(.{ .key = .from("real"), .tip = .from("Play on while the game is paused or slowed") }).toggle("Real time", p.source == .real, .init(row, setReal));
 }
 
 /// Studio plays one, on the whole body.
@@ -131,7 +131,7 @@ fn toggle(r: *Row) void {
 
 fn stop(r: *Row) void {
     const x = r.of;
-    x.api.scene().components(W.AnimationOverride).remove(r.entity).check() catch |err| if (err != error.NotFound) std.log.warn("can't stop the animation: {t}", .{err});
+    x.api.scene().components(W.AnimationOverride).remove(r.entity) catch |err| if (err != error.NotFound) std.log.warn("can't stop the animation: {t}", .{err});
     x.steps.did("Stop animation");
 }
 
@@ -181,6 +181,6 @@ fn playOfNow(x: *Animations, entity: W.EntityId) ?W.AnimationPlay {
 /// Plays only `p`, as an undo step.
 fn put(x: *Animations, entity: W.EntityId, p: W.AnimationPlay, title: []const u8) void {
     const plays = [_]W.AnimationPlay{p};
-    x.api.scene().components(W.AnimationOverride).set(entity, .{ .plays = .from(@as([]const W.AnimationPlay, &plays)) }).check() catch |err| std.log.warn("can't play the animation: {t}", .{err});
+    x.api.scene().components(W.AnimationOverride).set(entity, .{ .plays = .from(@as([]const W.AnimationPlay, &plays)) }) catch |err| std.log.warn("can't play the animation: {t}", .{err});
     x.steps.did(title);
 }

@@ -8,10 +8,13 @@ static Skry_Promise_rWraith_StartError_void_Table started_table;
 static Skry_Done_Table stopped_table;
 static Wraith_Api api;
 
-static size_t original;
-static size_t original_last;
+static Wraith_Detour_fn0void hooked, left;
 
-static uint32_t two_more(void) { return ((uint32_t(*)(void))original)() + 2; }
+/* A detour of `uint32_t (void)` given its hook, which hooks see as `void (void)`. */
+static uint32_t two_more(void *self) {
+    return ((Example_Get *)((Wraith_Detour_fn0void *)self)->original)() + 2;
+}
+static const Skry_Fn_0void_Table two_more_table = { NULL, (void (*)(void *))(void (*)(void))two_more };
 
 /* In place of `mov eax, 1`. */
 static void forty(void *self, Wraith_Cpu *cpu) {
@@ -49,7 +52,7 @@ static void detach(void *self) {
 
 static void nothing(void *self) { (void)self; }
 
-static const Wraith_Renderer_Table renderer_table = { .Skry_Owned = { .drop = nothing }, .attach = attach, .resizing = nothing, .detach = detach };
+static const Wraith_Renderer_Table renderer_table = { .base_Skry_Owned = { .drop = nothing }, .attach = attach, .resizing = nothing, .detach = detach };
 
 static bool hopped;
 
@@ -165,25 +168,26 @@ static bool change(void) {
     Skry_Result_Wraith_CodeError_scu8 bytes = Wraith_Code_assemble(code, Skry_String_from("mov eax, 1\nret"), at);
     if (bytes.error || Wraith_Memory_write(Wraith_Api_memory(api), at, bytes.value)) return false;
     uint32_t (*function)(void) = (uint32_t(*)(void))at;
+    uint8_t *written = (uint8_t *)at;
 
     Wraith_PatchOptions expecting = { .expect = Skry_String_from("mov eax, 1") };
-    Skry_Result_Wraith_CodeError_Wraith_Patch patch = Wraith_Code_patch(code, at, Skry_String_from("mov eax, 2"), expecting);
+    Skry_Result_Wraith_CodeError_Wraith_Patch patch = Wraith_Code_patchAsm(code, written, Skry_String_from("mov eax, 2"), expecting);
     if (patch.error || function() != 2) return false;
     Wraith_Patch_drop(patch.value);
 
     Wraith_Hooks hooks = Wraith_Api_hooks(api);
     Skry_Fn_1pWraith_Cpuvoid callback = { NULL, &forty_table };
     Wraith_MidHookOptions replacing = { .replace = 5 };
-    Skry_Result_Wraith_HookError_Wraith_Hook mid = Wraith_Hooks_mid(hooks, at, callback, replacing);
-    Wraith_HookOptions options = { .original = &original };
-    Skry_Result_Wraith_HookError_Wraith_Hook hook = Wraith_Hooks_add(hooks, at, (size_t)two_more, options);
-    if (mid.error || hook.error) return false;
+    Skry_Result_Wraith_HookError_Wraith_Hook mid = Wraith_Hooks_mid(hooks, written, callback, replacing);
+    Wraith_HookOptions on = { .enabled = true };
+    Skry_Fn_0void detour = { &hooked, &two_more_table };
+    if (mid.error || Wraith_Hooks_add(hooks, &Example_Get_shape, (void (*)(void))function, detour, &hooked, on)) return false;
     bool right = function() == 42;
-    Wraith_Hook_drop(hook.value);
+    Wraith_Hook_drop(hooked.hook);
     Wraith_Hook_drop(mid.value);
     /* Left for its unloading to take out */
-    Wraith_HookOptions last = { .original = &original_last };
-    return right && !Wraith_Hooks_add(hooks, at, (size_t)two_more, last).error;
+    Skry_Fn_0void last = { &left, &two_more_table };
+    return right && !Wraith_Hooks_add(hooks, &Example_Get_shape, (void (*)(void))function, last, &left, on);
 }
 
 /* A task: waits, then uses some memory, timed. */
@@ -192,9 +196,9 @@ static void work(void *self) {
     Wraith_Scope scope = Wraith_Api_scope(api, Skry_String_from("work"));
     Wraith_Entered entered = Wraith_Scope_enter(scope);
     Wraith_Heap heap = Wraith_Api_heap(api);
-    void *memory = Wraith_Heap_alloc(heap, 64, 16);
+    void *memory = Wraith_Heap_alloc(heap, 64, 16, 0);
     if (memory && Wraith_Tasks_sleep(Wraith_Api_tasks(api), 1000000)) Wraith_Log_write(Wraith_Api_log(api), Wraith_Level_info, Skry_String_from(found() && saves() && opened() && change() ? "worked" : "couldn't change code"));
-    if (memory) Wraith_Heap_free(heap, memory, 64, 16);
+    if (memory) Wraith_Heap_free(heap, memory, 64, 16, 0);
     Wraith_Scope_leave(scope, entered);
 }
 
@@ -244,7 +248,7 @@ static bool cancel(void *self) {
 
 static void started_drop(void *self) { (void)self; }
 
-static Skry_Promise_rWraith_StartError_void_Table started_table = { .Skry_Owned = { .drop = started_drop }, .settled = settled, .take = started_take, .then = run_now, .cancel = cancel };
+static Skry_Promise_rWraith_StartError_void_Table started_table = { .base_Skry_Owned = { .drop = started_drop }, .settled = settled, .take = started_take, .then = run_now, .cancel = cancel };
 static Skry_Done stop(void *self) {
     (void)self;
     Wraith_Log_write(Wraith_Api_log(api), Wraith_Level_info, Skry_String_from("stopped"));
@@ -258,15 +262,7 @@ static Skry_Failure stopped_take(void *self) {
     return 0;
 }
 
-static Skry_Done_Table stopped_table = { .Skry_Owned = { .drop = started_drop }, .settled = settled, .take = stopped_take, .then = run_now, .cancel = cancel };
-static uint32_t api_level(void *self) {
-    (void)self;
-    return Wraith_api_level;
-}
+static Skry_Done_Table stopped_table = { .base_Skry_Owned = { .drop = started_drop }, .settled = settled, .take = stopped_take, .then = run_now, .cancel = cancel };
+static const Wraith_PluginMain_Table fake_table = { .start = start, .stop = stop };
 
-static const Wraith_PluginMain_Table fake_table = { .apiLevel = api_level, .start = start, .stop = stop };
-
-__declspec(dllexport) Wraith_PluginMain wraith_plugin(void) {
-    Wraith_PluginMain p = { NULL, &fake_table };
-    return p;
-}
+WRAITH_ENTRY(NULL, &fake_table)

@@ -135,7 +135,7 @@ pub const Panel = struct {
         showing.in.changed();
     }
 
-    pub fn setTitle(p: *Panel, title: skry.String) void {
+    pub fn setTitle(p: *Panel, title: []const u8) void {
         const showing = p.take() orelse return;
         defer showing.release();
         showing.in.setTitle(title);

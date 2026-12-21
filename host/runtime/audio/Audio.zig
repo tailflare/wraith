@@ -194,10 +194,10 @@ pub const Api = opaque {
         return @ptrCast(@alignCast(p));
     }
 
-    pub fn play(p: *Api, wav: skry.ConstSlice(u8), volume: f32) skry.Result(W.AudioError, W.Sound) {
-        _ = Wav.parse(wav.slice()) catch return .from(error.InvalidSound);
-        const made = Playing.create(p.things(), wav.slice(), volume) catch return .from(error.Failed);
-        return .from(W.Sound.from(made));
+    pub fn play(p: *Api, wav: []const u8, volume: f32) W.AudioError.Error!W.Sound {
+        _ = Wav.parse(wav) catch return error.InvalidSound;
+        const made = Playing.create(p.things(), wav, volume) catch return error.Failed;
+        return W.Sound.from(made);
     }
 
     pub fn playSystem(p: *Api, sound: W.SystemSound) void {
@@ -320,18 +320,18 @@ test "sounds play over each other, stop, play on once dropped, and stop as their
     try h.init(true);
     defer h.deinit();
     const x = h.plugins[0].audio();
-    try testing.expectError(error.InvalidSound, x.play(.from("not a wav"), 1).get());
-    const first = try x.play(.from(quiet), 1).get();
-    const second = try x.play(.from(quiet), 0.5).get();
+    try testing.expectError(error.InvalidSound, x.play("not a wav", 1));
+    const first = try x.play(quiet, 1);
+    const second = try x.play(quiet, 0.5);
     second.stop();
     try testing.expect(!second.isPlaying());
     second.drop();
     try till(first);
     first.drop();
-    (try x.play(.from(quiet), 1).get()).drop();
-    _ = try x.play(.from(quiet), 1).get();
+    (try x.play(quiet, 1)).drop();
+    _ = try x.play(quiet, 1);
     h.plugins[0].unload();
-    try testing.expectError(error.Failed, h.plugins[0].audio().play(.from(quiet), 1).get());
+    try testing.expectError(error.Failed, h.plugins[0].audio().play(quiet, 1));
 }
 
 test "the game's muted while anyone has it so, and is back as they unload" {

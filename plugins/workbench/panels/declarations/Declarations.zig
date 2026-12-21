@@ -182,7 +182,7 @@ pub fn build(p: *Declarations, a: std.mem.Allocator, ui: Ui.View) !void {
     try p.filters(a, ui.with(.{ .key = .from("top"), .padding = 6, .spacing = 6 }).column());
     if (p.filter().isPlaces()) {
         p.places.missing = p.filter() == .missing;
-        p.places.rows.setFilter(.from(p.search.get()));
+        p.places.rows.setFilter(p.search.get());
         // Where each is can change
         ui.live(described.often, .init(p, findPlaces));
         return p.places.commands(a, ui);
@@ -216,19 +216,19 @@ fn inspect(ctx: *anyopaque, _: std.mem.Allocator, ui: Ui.View) !void {
 }
 
 fn filters(p: *Declarations, a: std.mem.Allocator, ui: Ui.View) !void {
-    ui.with(.{ .key = .from("search") }).search(.from("Search"), .from(p.search.get()), .init(p, setSearch));
+    ui.with(.{ .key = .from("search") }).search("Search", p.search.get(), .init(p, setSearch));
     const which = ui.with(.{ .key = .from("which"), .spacing = 6 }).flow();
-    which.with(.{ .key = .from("kind"), .width = 150 }).choice(.empty, .from(@as([]const skry.String, &kind_labels)), @intCast(p.kind), .init(p, setKind));
-    if (!p.filter().isPlaces()) which.with(.{ .key = .from("whose"), .width = 120 }).choice(.empty, .from(@as([]const skry.String, &whose_labels)), @intCast(p.whose), .init(p, setWhose));
-    if (p.reading) return which.with(.{ .key = .from("note"), .tone = .quiet }).text(.from("Reading..."));
+    which.with(.{ .key = .from("kind"), .width = 150 }).choice("", @as([]const skry.String, &kind_labels), @intCast(p.kind), .init(p, setKind));
+    if (!p.filter().isPlaces()) which.with(.{ .key = .from("whose"), .width = 120 }).choice("", @as([]const skry.String, &whose_labels), @intCast(p.whose), .init(p, setWhose));
+    if (p.reading) return which.with(.{ .key = .from("note"), .tone = .quiet }).text("Reading...");
     for (p.listed.sources.items) |s| if (s.problem.len > 0) {
-        return which.with(.{ .key = .from("note"), .tone = .warning }).text(.from(units.say(a, "{s}: {s}", .{ s.info.title.slice(), s.problem })));
+        return which.with(.{ .key = .from("note"), .tone = .warning }).text(units.say(a, "{s}: {s}", .{ s.info.title.slice(), s.problem }));
     };
 }
 
-fn setSearch(p: *Declarations, to: skry.String) void {
+fn setSearch(p: *Declarations, to: []const u8) void {
     const was = p.flat();
-    p.search.set(p.shared.a, to.slice()) catch {};
+    p.search.set(p.shared.a, to) catch {};
     p.turned(was);
 }
 
@@ -333,15 +333,15 @@ fn before(by: Ui.Sort, a: Item, b: Item) bool {
 
 fn list(p: *Declarations, ui: Ui.View) void {
     const is_flat = p.flat();
-    const t = ui.with(.{ .key = .from(if (is_flat) "list" else "tree"), .size = .small }).tableOf(.from(@as([]const Ui.Column, if (is_flat) &columns else &names)), .from(@as([]const u64, p.keys.items)), .init(p, rowOf));
-    t.empty(.from(if (p.listed.sources.items.len == 0) "Loading..." else if (p.search.get().len > 0) "No matches." else "Nothing declared yet."));
-    if (is_flat) t.sorted(.from(p.sort), .init(p, setSort)) else {
-        t.tree(.from(@as([]const Ui.Shape, p.shapes.items)));
+    const t = ui.with(.{ .key = .from(if (is_flat) "list" else "tree"), .size = .small }).tableOf(@as([]const Ui.Column, if (is_flat) &columns else &names), @as([]const u64, p.keys.items), .init(p, rowOf));
+    t.empty(if (p.listed.sources.items.len == 0) "Loading..." else if (p.search.get().len > 0) "No matches." else "Nothing declared yet.");
+    if (is_flat) t.sorted(p.sort, .init(p, setSort)) else {
+        t.tree(@as([]const Ui.Shape, p.shapes.items));
         t.folded(.init(p, setFolded));
     }
     t.picked(.init(p, setPicks));
     t.opened(.init(p, opened));
-    if (p.shows) |key| t.show(.from(&[_]u64{key}));
+    if (p.shows) |key| t.show(&[_]u64{key});
 }
 
 fn rowOf(p: *Declarations, ui: Ui.View, i: u64) void {
@@ -351,10 +351,10 @@ fn rowOf(p: *Declarations, ui: Ui.View, i: u64) void {
     const row = p.rows.items[@intCast(i)];
     if (row.node) |n| return p.put(a, ui, &p.tree.nodes.items[n], p.picked == p.keys.items[@intCast(i)]);
     const item = p.items.items[row.item.?];
-    ui.text(item.is.name);
-    ui.with(.{ .tone = .quiet }).text(.from(words.kind(item.is.kind)));
-    ui.with(.{ .tone = .soft }).text(.from(if (item.is.size.get()) |size| units.count(a, size) else ""));
-    ui.with(.{ .tone = .second }).text(item.from.title);
+    ui.text(item.is.name.slice());
+    ui.with(.{ .tone = .quiet }).text(words.kind(item.is.kind));
+    ui.with(.{ .tone = .soft }).text(if (item.is.size.get()) |size| units.count(a, size) else "");
+    ui.with(.{ .tone = .second }).text(item.from.title.slice());
 }
 
 /// A row of the tree: where they're from, a namespace, or one declared.
@@ -362,17 +362,17 @@ fn put(p: *const Declarations, a: std.mem.Allocator, in: Ui.View, node: *const T
     const ui = in.with(.{ .grow = 1, .spacing = 4 }).row();
     const item = if (node.item) |n| p.items.items[n] else null;
     const is_type = if (item) |x| words.Filter.types.lets(x.is.kind) else false;
-    if (is_type) ui.with(.{ .key = .from("type"), .icon = .from("braces"), .tone = .main }).text(.empty);
+    if (is_type) ui.with(.{ .key = .from("type"), .icon = .from("braces"), .tone = .main }).text("");
     const tone: Ui.Tone = if (item == null and !node.group) .second else if (is_picked or node.group or is_type) .plain else .soft;
-    ui.with(.{ .key = .from("name"), .grow = 1, .cut = true, .tone = tone }).text(.from(node.label));
+    ui.with(.{ .key = .from("name"), .grow = 1, .cut = true, .tone = tone }).text(node.label);
     const note = if (item) |x| (if (x.is.size.get()) |size| units.say(a, "{s}, {s}", .{ words.kind(x.is.kind), units.count(a, size) }) else words.kind(x.is.kind)) else units.count(a, node.count);
-    ui.with(.{ .key = .from("note"), .tone = .quiet }).text(.from(note));
+    ui.with(.{ .key = .from("note"), .tone = .quiet }).text(note);
 }
 
-fn setPicks(p: *Declarations, all: skry.ConstSlice(u64)) void {
+fn setPicks(p: *Declarations, all: []const u64) void {
     p.shows = null;
     p.picks.clearRetainingCapacity();
-    p.picks.appendSlice(p.shared.a, all.slice()) catch {};
+    p.picks.appendSlice(p.shared.a, all) catch {};
     // Of several it's still the one it was
     if (p.picked) |at| if (std.mem.findScalar(u64, p.picks.items, at) != null) return;
     p.picked = p.picks.getLastOrNull();
@@ -442,13 +442,13 @@ pub fn seek(p: *Declarations, only: words.Filter, text: []const u8) !void {
 fn commands(p: *Declarations, ui: Ui.View) void {
     const any = p.current() != null;
     const one = ui.with(.{ .enabled = any });
-    ui.with(.{ .enabled = any, .tip = .from("Open in its own tab") }).command(.from("Open"), .empty, .init(p, openPicked));
-    ui.with(.{ .enabled = any, .tip = .from("Compare two of one type") }).command(.from("Open another"), .empty, .init(p, openAnother));
+    ui.with(.{ .enabled = any, .tip = .from("Open in its own tab") }).command("Open", &.{}, .init(p, openPicked));
+    ui.with(.{ .enabled = any, .tip = .from("Compare two of one type") }).command("Open another", &.{}, .init(p, openAnother));
     ui.line();
-    ui.with(.{ .enabled = any, .tip = .from("") }).command(.from("Copy name"), p.shared.keys.panel.now.copy, .init(p, copyNames));
-    if (p.flat()) one.command(.from("Show in the tree"), .empty, .init(p, showInTree));
+    ui.with(.{ .enabled = any, .tip = .from("") }).command("Copy name", p.shared.keys.panel.now.copy.slice(), .init(p, copyNames));
+    if (p.flat()) one.command("Show in the tree", &.{}, .init(p, showInTree));
     ui.line();
-    ui.with(.{ .enabled = !p.flat() and p.unfolded.count() > 0 }).command(.from("Collapse all"), .empty, .init(p, foldAll));
+    ui.with(.{ .enabled = !p.flat() and p.unfolded.count() > 0 }).command("Collapse all", &.{}, .init(p, foldAll));
 }
 
 /// The one that's shown, if it's in the list.

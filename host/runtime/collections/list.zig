@@ -223,7 +223,7 @@ test "a list grows, has what it had, and is used again" {
     defer l.deinit();
     const x = skry.cast(wraith.Wraith.Collections.List(u64), l.object());
     for (0..100) |i| try testing.expect(x.append(i));
-    for (x.items().slice(), 0..) |at, i| try testing.expectEqual(i, at);
+    for (x.items(), 0..) |at, i| try testing.expectEqual(i, at);
     const was = l.ptr;
     try testing.expect(x.resize(3) and x.resize(100));
     try testing.expectEqual(was, l.ptr);

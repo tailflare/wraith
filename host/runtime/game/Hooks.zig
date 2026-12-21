@@ -8,41 +8,106 @@ const rt = @import("skry_rt_zig");
 const Game = @import("Game.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
+const Skry = wraith.Skry;
 const Error = W.HookError.Error;
+
+/// Any function, as the host sees it.
+const AnyFn = fn () callconv(.c) void;
+const Detour = W.Detour(AnyFn);
 
 /// A plugin's `Game`, as its hooks.
 pub const Hooks = opaque {
-    pub fn add(h: *Hooks, address: usize, detour: usize, options: W.HookOptions) skry.Result(W.HookError, W.Hook) {
-        return .from(h.added(address, detour, options));
+    pub fn add(h: *Hooks, F: *const Skry.FnShape, at: ?*const AnyFn, detour: Game.Detour, into: *Detour, options: W.HookOptions) W.HookError {
+        return .from(h.added(.function, F, if (at) |a| @intFromPtr(a) else 0, detour, into, options));
     }
 
-    pub fn mid(h: *Hooks, address: usize, callback: Game.MidCallback, options: W.MidHookOptions) skry.Result(W.HookError, W.Hook) {
-        return .from(h.reached(address, callback, options));
+    pub fn addSlot(h: *Hooks, F: *const Skry.FnShape, slot: ?*?*const AnyFn, detour: Game.Detour, into: *Detour, options: W.HookOptions) W.HookError {
+        return .from(h.added(.slot, F, if (slot) |s| @intFromPtr(s) else 0, detour, into, options));
+    }
+
+    pub fn mid(h: *Hooks, at: ?*u8, callback: Game.MidCallback, options: W.MidHookOptions) skry.Result(W.HookError, W.Hook) {
+        return .from(h.reached(if (at) |a| @intFromPtr(a) else 0, callback, options));
     }
 
     fn game(h: *Hooks) *Game {
         return @ptrCast(@alignCast(h));
     }
 
-    fn added(h: *Hooks, at: usize, detour: usize, o: W.HookOptions) Error!W.Hook {
+    /// Hooks `at` with `detour`, which it drops if it fails. Fills `into` before it's on.
+    fn added(h: *Hooks, kind: enum { function, slot }, F: *const Skry.FnShape, at: usize, detour: Game.Detour, into: *Detour, o: W.HookOptions) Error!void {
         const g = h.game();
-        if (detour == 0) return rt.explain(g.runtime, error.InvalidAddress, "no detour given", .{});
+        const r = g.runtime;
+        const table = detour.table orelse return rt.explain(r, error.InvalidAddress, "no detour given", .{});
+        if (at == 0) {
+            detour.drop();
+            return rt.explain(r, error.NotFound, "the function to hook wasn't found", .{});
+        }
         var why: Game.Names.Problem = .init(g.a);
         defer why.deinit();
-        const address = if (o.pointer) at else g.names.managed.behind(at, &why) orelse return rt.explain(g.runtime, error.InvalidAddress, "{s}", .{why.message()});
-        const c = g.newChange() catch |err| return h.explained(err, address);
-        c.* = .{ .game = g, .what = undefined };
-        const options: hook.Hook.Options = .{ .direct = h.direct(o.direct, address), .original = o.original, .by = g.by() };
-        const made = (if (o.pointer) hook.Hook.createSlot(address, detour, options) else hook.Hook.createFn(address, detour, options)) catch |err| {
-            g.a.destroy(c);
+        const address = if (kind == .slot) at else g.names.managed.behind(at, &why) orelse {
+            detour.drop();
+            return rt.explain(r, error.InvalidAddress, "{s}", .{why.message()});
+        };
+        const context = contextOf(g.a, @intFromPtr(detour.self), F) catch |err| {
+            detour.drop();
+            return switch (err) {
+                error.Unsupported => rt.explain(r, error.Unhookable, "can't call a detour of a {t} function{s}", .{ F.convention, if (F.variadic) " that takes any number of arguments" else "" }),
+                error.OutOfMemory => h.explained(err, address),
+            };
+        };
+        const c = g.newChange() catch |err| {
+            detour.drop();
             return h.explained(err, address);
         };
-        return h.tracked(c, made, address);
+        c.* = .{ .game = g, .what = undefined, .detour = detour };
+        var before: usize = 0;
+        const options: hook.Hook.Options = .{ .direct = h.direct(o.direct, address), .original = &before, .context = context, .enabled = false, .by = g.by() };
+        const calls = @intFromPtr(table.call);
+        const made = (if (kind == .slot) hook.Hook.createSlot(address, calls, options) else hook.Hook.createFn(address, calls, options)) catch |err| {
+            g.a.destroy(c);
+            detour.drop();
+            return h.explained(err, address);
+        };
+        into.* = .{ .hook = try h.tracked(c, made, address), .original = @ptrFromInt(before) };
+        made.setEnabled(o.enabled);
+    }
+
+    /// How `F`'s calls get to a detour taking `value` first.
+    fn contextOf(a: std.mem.Allocator, value: usize, F: *const Skry.FnShape) error{ OutOfMemory, Unsupported }!hook.Hook.Context {
+        const params = try a.alloc(hook.Hook.Value, F.params.len);
+        defer a.free(params);
+        for (F.params.slice(), params) |p, *v| v.* = valueOf(p);
+        return .init(value, .{
+            .convention = switch (F.convention) {
+                .c => .c,
+                .stdcall => .stdcall,
+                .thiscall => .thiscall,
+                .fastcall => .fastcall,
+                .vectorcall => .vectorcall,
+                _ => return error.Unsupported,
+            },
+            .params = params,
+            .result = valueOf(F.result),
+            .variadic = F.variadic,
+        });
+    }
+
+    fn valueOf(v: Skry.ValueShape) hook.Hook.Value {
+        return .{ .kind = switch (v.kind) {
+            .none => .none,
+            .int => .int,
+            .float => .float,
+            .aggregate, _ => .aggregate,
+        }, .size = v.size };
     }
 
     fn reached(h: *Hooks, address: usize, callback: Game.MidCallback, o: W.MidHookOptions) Error!W.Hook {
         const g = h.game();
         if (callback.table == null) return rt.explain(g.runtime, error.InvalidAddress, "no callback given", .{});
+        if (address == 0) {
+            callback.drop();
+            return rt.explain(g.runtime, error.NotFound, "the code to hook wasn't found", .{});
+        }
         const c = g.newChange() catch |err| {
             callback.drop();
             return h.explained(err, address);
@@ -103,40 +168,73 @@ noinline fn product(a: u32, b: u32) callconv(.c) u32 {
 }
 
 var called: *const volatile Target = &sum;
-var original: usize = 0;
+var hooked: W.Detour(Target) = undefined;
 var fibers: *@import("host_fibers").Fibers = undefined;
 var as_task = false;
 
-fn twice(a: u32, b: u32) callconv(.c) u32 {
+fn twice(a: u32, b: u32) u32 {
     as_task = fibers.inTask();
-    return 2 * @as(*const Target, @ptrFromInt(original))(a, b);
+    return 2 * hooked.original(a, b);
 }
+
+/// A detour with data, which it gets first.
+const Counter = struct {
+    calls: u32 = 0,
+    dropped: bool = false,
+
+    fn call(c: *Counter, a: u32, b: u32) u32 {
+        c.calls += 1;
+        return hooked.original(a, b) + 100;
+    }
+
+    fn drop(c: *Counter) void {
+        c.dropped = true;
+    }
+};
 
 test "a detour runs as a task, calls on, and goes with its hook" {
     var h: Game.Harness = undefined;
     try h.init();
     defer h.deinit();
     fibers = &h.fibers;
-    const made = try h.get(h.game.hooks().add(@intFromPtr(&sum), @intFromPtr(&twice), .{ .original = &original }));
+    try h.check(h.game.hooks().add(Target, &sum, .from(twice), &hooked, .{}));
     try testing.expectEqual(14, called(3, 4));
     try testing.expect(as_task);
-    made.setEnabled(false);
+    hooked.hook.setEnabled(false);
     try testing.expectEqual(7, called(3, 4));
-    made.setEnabled(true);
-    made.drop();
+    hooked.hook.setEnabled(true);
+    hooked.hook.drop();
     try testing.expectEqual(7, called(3, 4));
 
-    const direct = try h.get(h.game.hooks().add(@intFromPtr(&sum), @intFromPtr(&twice), .{ .original = &original, .direct = true }));
+    try h.check(h.game.hooks().add(Target, &sum, .from(twice), &hooked, .{ .direct = true }));
     try testing.expectEqual(14, called(3, 4));
     try testing.expect(!as_task);
-    direct.drop();
+    hooked.hook.drop();
 
-    var slot: usize = @intFromPtr(&sum);
-    const pointer = try h.get(h.game.hooks().add(@intFromPtr(&slot), @intFromPtr(&twice), .{ .original = &original, .pointer = true }));
-    try testing.expectEqual(14, @as(*const volatile *const Target, @ptrCast(&slot)).*(3, 4));
+    var slot: ?*const Target = &sum;
+    try h.check(h.game.hooks().addSlot(Target, &slot, .from(twice), &hooked, .{}));
+    try testing.expectEqual(14, @as(*const volatile ?*const Target, &slot).*.?(3, 4));
     try testing.expectEqual(7, called(3, 4));
-    pointer.drop();
-    try testing.expectEqual(@intFromPtr(&sum), slot);
+    hooked.hook.drop();
+    try testing.expectEqual(&sum, slot.?);
+}
+
+test "a detour gets its data first, starts off if asked, and is dropped with its hook or when there's none" {
+    var h: Game.Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    var counter: Counter = .{};
+    try h.check(h.game.hooks().add(Target, &sum, .owned(&counter, Counter.call, Counter.drop), &hooked, .{ .enabled = false }));
+    try testing.expectEqual(7, called(3, 4));
+    hooked.hook.setEnabled(true);
+    try testing.expectEqual(107, called(3, 4));
+    try testing.expect(counter.calls == 1 and !counter.dropped);
+    hooked.hook.drop();
+    try testing.expect(counter.dropped);
+
+    var missing: Counter = .{};
+    try testing.expectError(error.NotFound, h.game.hooks().add(Target, null, .owned(&missing, Counter.call, Counter.drop), &hooked, .{}));
+    try testing.expect(missing.dropped);
 }
 
 const Adder = struct {
@@ -161,7 +259,7 @@ test "a callback gets and changes the registers, and is dropped with its hook or
     try h.init();
     defer h.deinit();
     var adder: Adder = .{};
-    const made = try h.get(h.game.hooks().mid(@intFromPtr(&product), .owned(&adder, Adder.call, Adder.drop), .{}));
+    const made = try h.get(h.game.hooks().mid(@ptrCast(@constCast(&product)), .owned(&adder, Adder.call, Adder.drop), .{}));
     const f: *const volatile *const Target = &struct {
         var at: *const Target = &product;
     }.at;
@@ -173,9 +271,12 @@ test "a callback gets and changes the registers, and is dropped with its hook or
     try testing.expectEqual(12, f.*(3, 4));
 
     var other: Adder = .{};
-    try testing.expectError(error.InvalidAddress, h.game.hooks().mid(0x10, .owned(&other, Adder.call, Adder.drop), .{}).get());
+    try testing.expectError(error.InvalidAddress, h.game.hooks().mid(@ptrFromInt(0x10), .owned(&other, Adder.call, Adder.drop), .{}));
     try testing.expectEqualStrings("nothing to hook at 0x10", rt.explanation(h.runtime, error.InvalidAddress));
     try testing.expect(other.dropped);
+    var missing: Adder = .{};
+    try testing.expectError(error.NotFound, h.game.hooks().mid(null, .owned(&missing, Adder.call, Adder.drop), .{}));
+    try testing.expect(missing.dropped);
 }
 
 test "closing takes hooks out, newest first, and dropping one after does nothing" {
@@ -184,13 +285,15 @@ test "closing takes hooks out, newest first, and dropping one after does nothing
     defer h.deinit();
     fibers = &h.fibers;
     const hooks = h.game.hooks();
-    const first = try h.get(hooks.add(@intFromPtr(&sum), @intFromPtr(&twice), .{ .original = &original }));
-    _ = try h.get(hooks.add(@intFromPtr(&product), @intFromPtr(&sum), .{}));
+    try h.check(hooks.add(Target, &sum, .from(twice), &hooked, .{}));
+    const first = hooked;
+    var other: W.Detour(Target) = undefined;
+    try h.check(hooks.add(Target, &product, .from(sum), &other, .{}));
     h.game.close();
     try testing.expectEqual(7, called(3, 4));
-    first.setEnabled(true);
-    first.drop();
-    try testing.expectError(error.Failed, hooks.add(@intFromPtr(&sum), @intFromPtr(&twice), .{}).get());
+    first.hook.setEnabled(true);
+    first.hook.drop();
+    try testing.expectError(error.Failed, hooks.add(Target, &sum, .from(twice), &other, .{}));
     try testing.expectEqual(7, called(3, 4));
     try testing.expect(!h.game.stuck);
 }
@@ -217,7 +320,8 @@ test "a detour still waiting as its plugin unloads is cancelled" {
     try h.init();
     defer h.deinit();
     Waiter.tasks = .from(&h.tasks);
-    _ = try h.get(h.game.hooks().add(@intFromPtr(&sum), @intFromPtr(&Waiter.detour), .{}));
+    var waits: W.Detour(Target) = undefined;
+    try h.check(h.game.hooks().add(Target, &sum, .from(Waiter.detour), &waits, .{}));
     var none: u32 = 0;
     const thread = try os.thread.spawn("test", &none, Waiter.run);
     while (!Waiter.in.load(.acquire)) os.thread.sleepMs(1);

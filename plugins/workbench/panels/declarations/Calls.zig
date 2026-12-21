@@ -81,10 +81,10 @@ pub fn build(x: *Calls, a: std.mem.Allocator, ui: Ui.View, rows: *Rows) !void {
     const f = all.head("parts", "Call");
     const tools = f.ui.corner();
     const called = [_]skry.String{ .from("Window thread (main)"), .from("Before the game updates"), .from("While the game draws"), .from("Wraith worker") };
-    tools.with(.{ .key = .from("place"), .size = .small }).choice(.empty, .from(@as([]const skry.String, &called)), @backingInt(x.place), .init(x, setPlace));
+    tools.with(.{ .key = .from("place"), .size = .small }).choice("", @as([]const skry.String, &called), @backingInt(x.place), .init(x, setPlace));
     if (state == .waiting) {
-        tools.with(.{ .key = .from("cancel"), .size = .small }).button(.from("Cancel"), .init(x, cancel));
-    } else tools.with(.{ .key = .from("call"), .size = .small, .tone = .main, .enabled = state == .idle, .tip = .from("Wrong addresses can crash the game") }).button(.from("Call"), .init(x, start));
+        tools.with(.{ .key = .from("cancel"), .size = .small }).button("Cancel", .init(x, cancel));
+    } else tools.with(.{ .key = .from("call"), .size = .small, .tone = .main, .enabled = state == .idle, .tip = .from("Wrong addresses can crash the game") }).button("Call", .init(x, start));
     for (call.args, x.params, 0..) |*arg, *p, i| try x.box(&f, arg, p, i, rows);
     switch (state) {
         .waiting => f.note(.quiet, "Waiting for the thread. It won't run while the game is paused"),
@@ -106,24 +106,24 @@ fn box(x: *Calls, f: *const Facts, arg: *Call.Arg, p: *const W.TypeParam, i: usi
         }
     }
     const row = f.room(if (p.name.slice().len > 0) p.name.slice() else units.say(a, "{d}", .{i + 1}));
-    row.with(.{ .key = .from("type"), .tone = .quiet, .width = 90, .cut = true }).text(p.type);
+    row.with(.{ .key = .from("type"), .tone = .quiet, .width = 90, .cut = true }).text(p.type.slice());
     const ui = row.with(.{ .key = .from("is"), .grow = 1, .size = .small });
     const now = arg.text.get();
     if (!p.pointer) switch (p.holds) {
-        .flag => return ui.choice(.empty, .from(&[_]skry.String{ .from("false"), .from("true") }), if (std.mem.eql(u8, now, "true")) 1 else 0, try handlers.picked(a, setFlag, .{ x, i })),
+        .flag => return ui.choice("", &[_]skry.String{ .from("false"), .from("true") }, if (std.mem.eql(u8, now, "true")) 1 else 0, try handlers.picked(a, setFlag, .{ x, i })),
         .signed, .unsigned => if (p.opens.len > 0) {
             const all = try rows.choices(p.opens.slice(), a);
             const value = for (all) |one| {
                 if (std.mem.eql(u8, one.label.slice(), now)) break one.value;
             } else std.fmt.parseInt(i64, now, 0) catch 0;
-            if (all.len > 0) return ui.find(.empty, .from(now), value, try handlers.offered(a, given, .{all}), try handlers.found(a, setNamed, .{ x, i, all }));
+            if (all.len > 0) return ui.find("", now, value, try handlers.offered(a, given, .{all}), try handlers.found(a, setNamed, .{ x, i, all }));
         },
         else => {},
     };
-    ui.field(.empty, .from(now), try handlers.typed(a, setArg, .{ x, i }), try handlers.typed(a, entered, .{ x, i }), .none);
+    ui.field("", now, try handlers.typed(a, setArg, .{ x, i }), try handlers.typed(a, entered, .{ x, i }), .none);
     // The call that gets this object isn't offered, as that would be one more to wait for
     const it = if (p.pointer and !is_this and p.opens.len > 0) instance.of(rows, rows.source, p.opens.slice()) else null;
-    if (it) |one| if (!one.called) row.with(.{ .key = .from("instance"), .size = .small, .tip = .from(units.say(a, "Value of {s}", .{one.full})) }).button(.from("Instance"), try handlers.press(a, setArg, .{ x, i, @as([]const u8, try one.location(a)) }));
+    if (it) |one| if (!one.called) row.with(.{ .key = .from("instance"), .size = .small, .tip = .from(units.say(a, "Value of {s}", .{one.full})) }).button("Instance", try handlers.press(a, setArg, .{ x, i, @as([]const u8, try one.location(a)) }));
 }
 
 fn given(all: []const Ui.Choice) []const Ui.Choice {

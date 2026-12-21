@@ -187,11 +187,11 @@ fn destroy(t: *Things.Thing) void {
     a.destroy(g);
 }
 
-pub fn place(g: *Gizmo, at: skry.ConstSlice(W.Transform)) void {
+pub fn place(g: *Gizmo, at: []const W.Transform) void {
     g.lock.lock();
     defer g.lock.unlock();
     g.said.at.clearRetainingCapacity();
-    g.said.at.appendSlice(g.is.host.a, at.slice()) catch {};
+    g.said.at.appendSlice(g.is.host.a, at) catch {};
 }
 
 pub fn set(g: *Gizmo, options: W.GizmoOptions) void {
@@ -301,8 +301,8 @@ fn drawMove(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
             grabs[3 + i] = d.grab(g.idOf(3 + i), mid, @max(corners[0].distance(corners[2]) / 2, reach));
             const e, const dim = g.lit(l, 3 + i, grabs[3 + i]);
             const f = shown * dim;
-            d.shape(.from(&corners), fade(colors[i], (0.22 + 0.4 * e) * f));
-            d.path(.from(&corners), fade(mix(colors[i], 0xFFFFFFFF, 0.4 * e), (0.6 + 0.4 * e) * f), 1 + e, true);
+            d.shape(&corners, fade(colors[i], (0.22 + 0.4 * e) * f));
+            d.path(&corners, fade(mix(colors[i], 0xFFFFFFFF, 0.4 * e), (0.6 + 0.4 * e) * f), 1 + e, true);
         }
     }
     for (order(l)) |i| g.drawAxis(l, grabs, i, span, .arrow);
@@ -332,7 +332,7 @@ fn drawAxis(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab, i: usize, span
     const far = a.scale(span * stretch);
     const from = l.project((a.scale(span * 0.12))) orelse return;
     const to = l.project(far) orelse return;
-    grabs[i] = l.d.grabAlong(g.idOf(i), .from(&[2]Vec2f{ from, to }), reach);
+    grabs[i] = l.d.grabAlong(g.idOf(i), &[2]Vec2f{ from, to }, reach);
     const e, const dim = g.lit(l, i, grabs[i]);
     const f = @max(shown, @as(f32, if (held) 1 else 0)) * dim;
     const color = fade(mix(colors[i], 0xFFFFFFFF, 0.35 * e), f);
@@ -374,28 +374,28 @@ fn drawRotate(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
             }
         } else false;
         if (fail) continue;
-        if (nf > 1) grabs[i] = d.grabAlong(g.idOf(i), .from(front[0..nf]), reach);
+        if (nf > 1) grabs[i] = d.grabAlong(g.idOf(i), front[0..nf], reach);
         counts[i] = nf;
         looks[i] = g.lit(l, i, grabs[i]);
         _, const dim = looks[i];
-        if (nb > 1) d.path(.from(back[0..nb]), fade(colors[i], 0.5 * dim), 2, false);
+        if (nb > 1) d.path(back[0..nb], fade(colors[i], 0.5 * dim), 2, false);
     }
     // Over the backs of them all
     for (order(l)) |i| if (counts[i] > 1) {
         const front = fronts[i][0..counts[i]];
         const e, const dim = looks[i];
         const color = fade(mix(colors[i], 0xFFFFFFFF, 0.35 * e), dim);
-        d.path(.from(front), fade(color, 0.35), 6 + 6 * e, false);
-        d.path(.from(front), color, 2 + 1.5 * e, false);
+        d.path(front, fade(color, 0.35), 6 + 6 * e, false);
+        d.path(front, color, 2 + 1.5 * e, false);
     };
     var outer: [65]Vec2f = undefined;
     for (&outer, 0..) |*p, j| {
         const t = @as(f32, @floatFromInt(j)) / 64 * std.math.tau;
         p.* = l.screen.add(.{ .x = @cos(t) * view_ring, .y = @sin(t) * view_ring });
     }
-    grabs[middle] = d.grabAlong(g.idOf(middle), .from(&outer), reach);
+    grabs[middle] = d.grabAlong(g.idOf(middle), &outer, reach);
     const e, const dim = g.lit(l, middle, grabs[middle]);
-    d.path(.from(&outer), fade(mix(0xE8ECF2FF, 0xFFFFFFFF, e), (0.7 + 0.3 * e) * dim), 1.5 + 1.5 * e, false);
+    d.path(&outer, fade(mix(0xE8ECF2FF, 0xFFFFFFFF, e), (0.7 + 0.3 * e) * dim), 1.5 + 1.5 * e, false);
     if (g.drag) |x| swept(l, x);
 }
 
@@ -432,7 +432,7 @@ fn swept(l: *const Look, x: Drag) void {
             fan[j + 1] = l.screen.add(.{ .x = r.x * c - r.y * s, .y = r.x * s + r.y * c });
         }
     }
-    l.d.shape(.from(&fan), fade(color, 0.22));
+    l.d.shape(&fan, fade(color, 0.22));
     l.d.line(fan[0], fan[1], fade(color, 0.8), 1);
     l.d.line(fan[0], fan[steps + 1], color, 1.5);
 }
@@ -473,7 +473,7 @@ fn stroke(d: Ui.Draw, from: Vec2f, to: Vec2f, color: u32, thickness: f32, glow: 
     const dir = to.sub(from).normalize();
     const side = Vec2f.init(-dir.y, dir.x).scale(thickness / 2);
     const quad = [4]Vec2f{ from.add(side), to.add(side), to.sub(side), from.sub(side) };
-    d.glow(.from(&quad), fade(color, 0.35), glow);
+    d.glow(&quad, fade(color, 0.35), glow);
     d.line(from, to, color, thickness);
 }
 
@@ -491,7 +491,7 @@ fn cone(l: *const Look, base: Vec3d, a: Vec3d, color: u32, e: f32) void {
     var out: [32]Vec2f = undefined;
     const shape = hull(&points, &out);
     const from = l.project(base) orelse return;
-    l.d.shade(.from(shape), from, points[0], .from(&[2]Ui.ColorStop{ .{ .at = 0, .color = mix(color, 0x000000FF, 0.35) }, .{ .at = 1, .color = mix(color, 0xFFFFFFFF, 0.25) } }));
+    l.d.shade(shape, from, points[0], &[2]Ui.ColorStop{ .{ .at = 0, .color = mix(color, 0x000000FF, 0.35) }, .{ .at = 1, .color = mix(color, 0xFFFFFFFF, 0.25) } });
 }
 
 fn cube(l: *const Look, at: Vec3d, color: u32, e: f32) void {
@@ -506,7 +506,7 @@ fn cube(l: *const Look, at: Vec3d, color: u32, e: f32) void {
     const shape = hull(&points, &out);
     const from = l.project(at.add(l.toward.scale(-half))) orelse return;
     const to = l.project(at.add(l.toward.scale(half)).add(l.w.right.scale(-half))) orelse return;
-    l.d.shade(.from(shape), from, to, .from(&[2]Ui.ColorStop{ .{ .at = 0, .color = mix(color, 0x000000FF, 0.3) }, .{ .at = 1, .color = mix(color, 0xFFFFFFFF, 0.25) } }));
+    l.d.shade(shape, from, to, &[2]Ui.ColorStop{ .{ .at = 0, .color = mix(color, 0x000000FF, 0.3) }, .{ .at = 1, .color = mix(color, 0xFFFFFFFF, 0.25) } });
 }
 
 /// Any direction at right angles to `a`.
@@ -649,7 +649,7 @@ fn tell(g: *Gizmo, x: *const Drag, done: bool) void {
     for (g.ends.items, g.starts.items) |*to, at| to.* = dragged(x, at);
     if (!g.moved.enter()) return;
     defer g.moved.leave();
-    g.moved.invoke(.{ skry.ConstSlice(W.Transform).from(g.ends.items), done });
+    g.moved.invoke(.{ g.ends.items, done });
 }
 
 fn begin(l: *const Look, handle: u8, from: Vec2f, options: W.GizmoOptions) Drag {
@@ -765,7 +765,7 @@ fn label(g: *const Gizmo, l: *const Look, x: *const Drag, mouse: Vec2f) void {
         _ => return,
     };
     const style: Ui.TextStyle = .{ .font = .code, .size = 13, .color = 0xFFFFFFFF, .glow = 5, .glowColor = 0x000000D0 };
-    _ = l.d.text(mouse.add(.{ .x = 18, .y = 12 }), .from(text), style);
+    _ = l.d.text(mouse.add(.{ .x = 18, .y = 12 }), text, style);
 }
 
 fn snap(v: f64, step: f64, on: bool) f64 {

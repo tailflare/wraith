@@ -104,10 +104,10 @@ pub fn build(x: *Running, ui: Ui.View) void {
     x.rows.table(ui, "Can't read the threads.", .init(x, goTo)) catch {};
 
     const one = x.rows.picked();
-    ui.with(.{ .enabled = one != null and !one.?.is.wraiths, .tip = .from("Pauses the thread. Others waiting on it will pause too") }).command(.from(if (one != null and one.?.is.held) "Resume" else "Pause"), .empty, .init(x, hold));
+    ui.with(.{ .enabled = one != null and !one.?.is.wraiths, .tip = .from("Pauses the thread. Others waiting on it will pause too") }).command(if (one != null and one.?.is.held) "Resume" else "Pause", &.{}, .init(x, hold));
     ui.line();
-    ui.with(.{ .enabled = one != null }).command(.from("Show current code"), .empty, .init(x, showPicked));
-    ui.with(.{ .enabled = one != null and one.?.is.start != 0 }).command(.from("Show start"), .empty, .init(x, showStart));
+    ui.with(.{ .enabled = one != null }).command("Show current code", &.{}, .init(x, showPicked));
+    ui.with(.{ .enabled = one != null and one.?.is.start != 0 }).command("Show start", &.{}, .init(x, showStart));
     ui.line();
     x.rows.copying(ui, x.shared.keys.panel.now.copy);
 }
@@ -115,7 +115,7 @@ pub fn build(x: *Running, ui: Ui.View) void {
 fn take(x: *Running) !void {
     const api = x.shared.api;
     const a = x.rows.arena.allocator();
-    const all = try a.dupe(W.ThreadInfo, api.debugger().threads().slice());
+    const all = try a.dupe(W.ThreadInfo, api.debugger().threads());
     // Valid until this thread asks for something else
     for (all) |*t| t.name = .from(try a.dupe(u8, t.name.slice()));
     const main = api.memory().main().base;
@@ -144,12 +144,12 @@ fn isStopped(x: *const Running, id: u32) bool {
 /// By the module it started in.
 fn whose(x: *const Running, a: std.mem.Allocator, t: *const W.ThreadInfo, main: usize) ![]const u8 {
     if (t.wraiths) return "Wraith";
-    const in = x.shared.api.memory().moduleAt(t.start).get() catch return "";
+    const in = x.shared.api.memory().moduleAt(t.start) catch return "";
     return if (in.base == main) "Game" else a.dupe(u8, in.name.slice());
 }
 
 fn goTo(x: *Running, key: u64) void {
-    const now = x.shared.api.debugger().callStack(@intCast(key)).slice();
+    const now = x.shared.api.debugger().callStack(@intCast(key));
     if (now.len > 0) x.shared.go = .{ .in = .disassembly, .address = now[0] };
 }
 

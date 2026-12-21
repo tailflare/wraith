@@ -426,7 +426,7 @@ pub fn bytesOf(r: *Rows, row: Row, into: *[8]u8) []const u8 {
     const at = row.at orelse return "";
     if (row.slot.size > into.len) return "";
     const bytes = into[0..row.slot.size];
-    r.api.memory().read(at, .from(bytes)).check() catch return "";
+    r.api.memory().read(at, bytes) catch return "";
     return bytes;
 }
 
@@ -438,7 +438,7 @@ fn guess(r: *Rows, row: Row, a: std.mem.Allocator) values.Error![]const u8 {
     if (bytes.len == 0) return error.Unreadable;
     const said = gaps.say(a, bytes);
     if (bytes.len < @sizeOf(usize)) return said;
-    const name = r.api.addresses().nameOf(std.mem.readInt(usize, bytes[0..@sizeOf(usize)], .little)).optional() orelse return said;
+    const name = r.api.addresses().nameOf(std.mem.readInt(usize, bytes[0..@sizeOf(usize)], .little)) orelse return said;
     return std.fmt.allocPrint(a, "{s}  {s}", .{ said, name }) catch said;
 }
 

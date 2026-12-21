@@ -47,12 +47,12 @@ pub fn deinit(s: *Settings) void {
 
 pub fn build(s: *Settings, ui: Ui.View) void {
     _ = s.arena.reset(.retain_capacity);
-    s.tryBuild(s.arena.allocator(), ui) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory."));
+    s.tryBuild(s.arena.allocator(), ui) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
 }
 
 fn tryBuild(s: *Settings, a: Allocator, ui: Ui.View) !void {
     const all = try arranged(a, list(s));
-    if (all.len == 0) return ui.with(.{ .tone = .quiet }).text(.from("No settings. Running plugins have none."));
+    if (all.len == 0) return ui.with(.{ .tone = .quiet }).text("No settings. Running plugins have none.");
     if (s.only != null) return page(s, a, ui, all);
     const in = ui.with(.{ .spacing = 16 }).row();
     try names(s, a, in.with(.{ .width = names_wide }).scroll(0), all);
@@ -100,7 +100,7 @@ fn list(s: *Settings) []const W.SettingGroup {
     var p = s.api.settings().list();
     defer p.drop();
     var out: skry.Slice(W.SettingGroup) = .empty;
-    p.take(&out).check() catch |err| {
+    p.take(&out) catch |err| {
         log.warn("can't list the settings: {t}", .{err});
         return &.{};
     };
@@ -145,13 +145,13 @@ fn names(s: *Settings, a: Allocator, ui: Ui.View, all: []const W.SettingGroup) !
     for (all, 0..) |*g, i| {
         const id = whose(g);
         if (i > 0 and std.mem.eql(u8, whose(&all[i - 1]), id)) continue;
-        option(in, id, !s.all_keys and std.mem.eql(u8, id, picked), "", g.pluginTitle, try handlers.press(a, pick, .{ s, @as(?[]const u8, try a.dupe(u8, id)) }));
+        option(in, id, !s.all_keys and std.mem.eql(u8, id, picked), "", g.pluginTitle.slice(), try handlers.press(a, pick, .{ s, @as(?[]const u8, try a.dupe(u8, id)) }));
     }
     in.gap();
-    option(in, "all keys", s.all_keys, "keyboard", .from("All keys"), try handlers.press(a, pick, .{ s, @as(?[]const u8, null) }));
+    option(in, "all keys", s.all_keys, "keyboard", "All keys", try handlers.press(a, pick, .{ s, @as(?[]const u8, null) }));
 }
 
-fn option(ui: Ui.View, id: []const u8, on: bool, icon: []const u8, label: skry.String, clicked: handlers.Press) void {
+fn option(ui: Ui.View, id: []const u8, on: bool, icon: []const u8, label: []const u8, clicked: handlers.Press) void {
     const o = ui.with(.{ .key = .from(id), .padding = 9 }).row();
     view.parts.option(o, on, clicked);
     o.with(.{ .icon = .from(icon), .tone = if (on) .main else .plain, .grow = 1 }).text(label);
@@ -164,7 +164,7 @@ fn page(s: *Settings, a: Allocator, ui: Ui.View, all: []const W.SettingGroup) !v
     const in = ui.with(.{ .spacing = 14 }).column();
     for (all, 0..) |*first, n| {
         if (!std.mem.eql(u8, whose(first), picked) or sameLabel(all[0..n], first)) continue;
-        const part = in.with(.{ .key = first.name, .spacing = 8 }).section(first.label);
+        const part = in.with(.{ .key = first.name, .spacing = 8 }).section(first.label.slice());
         for (all[n..]) |*g| if (sameLabel(&.{first.*}, g)) try groupRows(s, a, part, g, keys);
     }
 }
@@ -176,7 +176,7 @@ fn sameLabel(some: []const W.SettingGroup, g: *const W.SettingGroup) bool {
 }
 
 fn groupRows(s: *Settings, a: Allocator, part: Ui.View, g: *const W.SettingGroup, keys: []const Key) !void {
-    if (g.help.len > 0) part.with(.{ .tone = .quiet }).text(g.help);
+    if (g.help.len > 0) part.with(.{ .tone = .quiet }).text(g.help.slice());
     for (g.settings.slice()) |*i| {
         const id = try std.fmt.allocPrint(a, "{s}.{s}", .{ g.name.slice(), i.name.slice() });
         const row = part.with(.{ .key = .from(id), .spacing = 8 }).row();
@@ -189,7 +189,7 @@ fn groupRows(s: *Settings, a: Allocator, part: Ui.View, g: *const W.SettingGroup
 fn after(s: *Settings, a: Allocator, row: Ui.View, g: *const W.SettingGroup, i: *const W.SettingInfo) !void {
     const at: At = try .of(a, g, i);
     row.with(.{ .key = .from("reset"), .size = .small, .icon = .from("undo-2"), .tip = .from("Reset"), .enabled = !i.isDefault })
-        .button(.empty, try handlers.press(a, reset, .{ s, at }));
+        .button("", try handlers.press(a, reset, .{ s, at }));
     const game = i.scope == .game;
     row.with(.{
         .key = .from("scope"),
@@ -197,7 +197,7 @@ fn after(s: *Settings, a: Allocator, row: Ui.View, g: *const W.SettingGroup, i: 
         .on = game,
         .icon = .from(if (game) "gamepad-2" else "globe"),
         .tip = .from(if (game) "Only for this game. Click to use for every game." else "For every game. Click to use only for this one."),
-    }).button(.empty, try handlers.press(a, setScope, .{ s, at, @as(W.SettingScope, if (game) .global else .game) }));
+    }).button("", try handlers.press(a, setScope, .{ s, at, @as(W.SettingScope, if (game) .global else .game) }));
 }
 
 // Keys
@@ -219,10 +219,10 @@ fn keysOf(a: Allocator, all: []const W.SettingGroup) ![]const Key {
 
 /// Every plugin's keys, grouped by plugin.
 fn allKeys(s: *Settings, a: Allocator, ui: Ui.View, keys: []const Key) !void {
-    if (keys.len == 0) return ui.with(.{ .tone = .quiet }).text(.from("No keys. Running plugins have none."));
+    if (keys.len == 0) return ui.with(.{ .tone = .quiet }).text("No keys. Running plugins have none.");
     var part: Ui.View = .none;
     for (keys, 0..) |k, n| {
-        if (n == 0 or !std.mem.eql(u8, whose(keys[n - 1].group), whose(k.group))) part = ui.with(.{ .key = .from(whose(k.group)), .spacing = 8 }).section(k.group.pluginTitle);
+        if (n == 0 or !std.mem.eql(u8, whose(keys[n - 1].group), whose(k.group))) part = ui.with(.{ .key = .from(whose(k.group)), .spacing = 8 }).section(k.group.pluginTitle.slice());
         const id = try std.fmt.allocPrint(a, "{s}.{s}", .{ k.group.name.slice(), k.info.name.slice() });
         const row = part.with(.{ .key = .from(id), .spacing = 8 }).row();
         try keyRow(s, a, row, k.group, k.info, k.info.label, keys);
@@ -235,20 +235,20 @@ fn keyRow(s: *Settings, a: Allocator, row: Ui.View, g: *const W.SettingGroup, i:
     const id = idOf(g, i);
     const now = i.value.get().?.keys.slice();
     const about = row.with(.{ .grow = 1, .spacing = 2, .tip = i.help }).column();
-    about.text(label);
+    about.text(label.slice());
     const others = try clashes(a, keys, g, i);
-    if (others.len > 0) about.with(.{ .tone = .warning, .size = .small, .tip = .from("Pressing it triggers all of these.") }).text(.from(try std.fmt.allocPrint(a, "Also used by {s}", .{others})));
-    if (s.wrong == id) about.with(.{ .tone = .danger, .size = .small }).text(.from("Not a valid key. Try something like Ctrl+F8."));
+    if (others.len > 0) about.with(.{ .tone = .warning, .size = .small, .tip = .from("Pressing it triggers all of these.") }).text(try std.fmt.allocPrint(a, "Also used by {s}", .{others}));
+    if (s.wrong == id) about.with(.{ .tone = .danger, .size = .small }).text("Not a valid key. Try something like Ctrl+F8.");
     const at = try At.of(a, g, i);
     const chords = row.with(.{ .key = .from("keys"), .spacing = 4 }).row();
     for (now, 0..) |c, n| {
-        const text = try a.dupe(u8, s.api.input().chordText(c).slice());
-        chords.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{n})) }).chord(.empty, .from(text), try handlers.chorded(a, setKey, .{ s, at, id, n }));
+        const text = try a.dupe(u8, s.api.input().chordText(c));
+        chords.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{n})) }).chord("", text, try handlers.chorded(a, setKey, .{ s, at, id, n }));
     }
     const adding = s.adding == id;
-    if (adding or now.len == 0) return chords.with(.{ .key = .from("add"), .on = adding }).chord(.empty, .empty, try handlers.chorded(a, setKey, .{ s, at, id, now.len }));
+    if (adding or now.len == 0) return chords.with(.{ .key = .from("add"), .on = adding }).chord("", "", try handlers.chorded(a, setKey, .{ s, at, id, now.len }));
     chords.with(.{ .key = .from("more"), .size = .small, .icon = .from("plus"), .tip = .from("Add another key") })
-        .button(.empty, try handlers.press(a, addKey, .{ s, id }));
+        .button("", try handlers.press(a, addKey, .{ s, id }));
 }
 
 fn addKey(s: *Settings, id: u64) void {
@@ -283,7 +283,7 @@ fn setKey(s: *Settings, at: At, id: u64, n: usize, text: []const u8) void {
     s.adding = null;
     s.wrong = null;
     const name = std.mem.trim(u8, text, " ");
-    const to: ?Ui.Chord = if (name.len == 0) null else s.api.input().chord(.from(name)).get() orelse {
+    const to: ?Ui.Chord = if (name.len == 0) null else s.api.input().chord(name) orelse {
         s.wrong = id;
         return;
     };
@@ -313,7 +313,7 @@ fn set(s: *Settings, name: W.SettingName, to: W.SettingValue) void {
 fn done(name: W.SettingName, p: Skry.Promise(W.SettingError)) void {
     defer p.drop();
     var refused: W.SettingError = undefined;
-    (if (p.take(&refused).check()) refused.check() else |err| err) catch |err| log.warn("can't change {s}.{s}: {t}", .{ name.group.slice(), name.setting.slice(), err });
+    (if (p.take(&refused)) refused.check() else |err| err) catch |err| log.warn("can't change {s}.{s}: {t}", .{ name.group.slice(), name.setting.slice(), err });
 }
 
 fn setValue(s: *Settings, at: At, to: W.SettingValue) void {

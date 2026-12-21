@@ -46,7 +46,7 @@ const Row = struct {
             0 => units.say(a, "{X}", .{r.address}),
             1 => a.dupe(u8, r.of.shown(r.now())) catch "",
             2 => units.say(a, "{s}{s}", .{ r.of.shown(std.mem.asBytes(&r.before)[0..@min(r.of.size(), 8)]), if (r.of.size() > 8) "..." else "" }),
-            else => a.dupe(u8, api.addresses().nameOf(r.address).slice()) catch "",
+            else => a.dupe(u8, api.addresses().nameOf(r.address) orelse "") catch "",
         };
     }
 
@@ -61,7 +61,7 @@ const Row = struct {
 
     /// Valid until the second next call into Wraith.
     fn now(r: Row) []const u8 {
-        return r.of.shared.api.memory().readAvailable(r.address, r.of.size(), .live).slice();
+        return r.of.shared.api.memory().readAvailable(r.address, r.of.size(), .live);
     }
 
     fn word(r: Row) u64 {
@@ -105,13 +105,13 @@ fn size(p: *const Search) u32 {
 /// `bytes` as a value it looks for.
 fn shown(p: *const Search, bytes: []const u8) []const u8 {
     if (bytes.len == 0) return "gone";
-    return p.shared.api.searches().show(p.finding.options.kind, .from(bytes)).slice();
+    return p.shared.api.searches().show(p.finding.options.kind, bytes);
 }
 
 fn list(p: *Search) void {
     p.rows.restart();
     if (p.finding.search.table == null) return;
-    for (p.finding.search.hits(0, most).slice()) |hit| {
+    for (p.finding.search.hits(0, most)) |hit| {
         p.rows.add(.{ .key = hit.address, .address = hit.address, .before = hit.value, .of = p }) catch return;
     }
 }
@@ -132,17 +132,17 @@ pub fn build(p: *Search, a: std.mem.Allocator, ui: Ui.View) !void {
     try p.what(a, top.with(.{ .spacing = 6 }).flow());
     p.which(top.with(.{ .spacing = 12 }).flow());
     p.does(a, top.with(.{ .spacing = 6 }).flow());
-    if (f.running()) top.bar(.from(f.state.progress));
-    if (f.problem.get().len > 0) top.with(.{ .tone = .danger }).text(.from(f.problem.get()));
-    if (f.state.count > most) top.with(.{ .size = .small, .tone = .quiet }).text(.from("Showing the first 10,000"));
+    if (f.running()) top.bar(f.state.progress);
+    if (f.problem.get().len > 0) top.with(.{ .tone = .danger }).text(f.problem.get());
+    if (f.state.count > most) top.with(.{ .size = .small, .tone = .quiet }).text("Showing the first 10,000");
     // Each value is read when it's drawn
     ui.live(1, .init(p, values));
 
     if (f.running()) {
-        ui.command(.from("Cancel"), .empty, .init(f, Finding.cancel));
-    } else ui.command(.from(if (f.begun()) "Next search" else "First search"), .empty, .init(p, look));
-    ui.with(.{ .enabled = f.begun() or f.running() }).command(.from("New search"), .empty, .init(p, restart));
-    ui.with(.{ .enabled = p.undoes() }).command(.from("Undo the last search"), .empty, .init(p, undo));
+        ui.command("Cancel", &.{}, .init(f, Finding.cancel));
+    } else ui.command(if (f.begun()) "Next search" else "First search", &.{}, .init(p, look));
+    ui.with(.{ .enabled = f.begun() or f.running() }).command("New search", &.{}, .init(p, restart));
+    ui.with(.{ .enabled = p.undoes() }).command("Undo the last search", &.{}, .init(p, undo));
     ui.line();
     p.rows.copying(ui, p.shared.keys.panel.now.copy);
     ui.line();
@@ -150,7 +150,7 @@ pub fn build(p: *Search, a: std.mem.Allocator, ui: Ui.View) !void {
     Shared.places(ui, any, p, spot);
     ui.line();
     Shared.finding(ui, any, p, spot);
-    ui.with(.{ .enabled = any }).command(.from("Add to address list"), p.shared.keys.panel.now.addToList, .init(p, addPicked));
+    ui.with(.{ .enabled = any }).command("Add to address list", p.shared.keys.panel.now.addToList.slice(), .init(p, addPicked));
 }
 
 fn values(p: *Search, ui: Ui.View) void {
@@ -163,7 +163,7 @@ fn what(p: *Search, a: std.mem.Allocator, ui: Ui.View) !void {
     const f = &p.finding;
     const labels = try a.alloc(skry.String, kinds.all.len);
     for (labels, kinds.all) |*to, k| to.* = .from(k.label);
-    ui.with(.{ .key = .from("kind"), .width = 78, .enabled = !f.begun() and !f.running() }).choice(.empty, .from(@as([]const skry.String, labels)), @intCast(kinds.at(f.options.kind)), .init(p, setKind));
+    ui.with(.{ .key = .from("kind"), .width = 78, .enabled = !f.begun() and !f.running() }).choice("", @as([]const skry.String, labels), @intCast(kinds.at(f.options.kind)), .init(p, setKind));
 
     const fitting = try a.alloc(skry.String, ways.all.len);
     var n: u32 = 0;
@@ -173,13 +173,13 @@ fn what(p: *Search, a: std.mem.Allocator, ui: Ui.View) !void {
         fitting[n] = .from(x.label);
         n += 1;
     };
-    ui.with(.{ .key = .from("way"), .width = 98 }).choice(.empty, .from(@as([]const skry.String, fitting[0..n])), at, .init(p, setWay));
+    ui.with(.{ .key = .from("way"), .width = 98 }).choice("", @as([]const skry.String, fitting[0..n]), at, .init(p, setWay));
     const given = ways.wayOf(f.compare).given;
     if (given == 0) return;
-    ui.with(.{ .key = .from("value"), .grow = 1, .width = 120 }).field(.from(kinds.of(f.options.kind).hint), .from(f.value.get()), .init(p, setValue), .init(p, entered), .none);
+    ui.with(.{ .key = .from("value"), .grow = 1, .width = 120 }).field(kinds.of(f.options.kind).hint, f.value.get(), .init(p, setValue), .init(p, entered), .none);
     if (given == 1) return;
-    ui.with(.{ .tone = .quiet }).text(.from("to"));
-    ui.with(.{ .key = .from("to"), .grow = 1, .width = 120 }).field(.empty, .from(f.to.get()), .init(p, setTo), .init(p, enteredTo), .none);
+    ui.with(.{ .tone = .quiet }).text("to");
+    ui.with(.{ .key = .from("to"), .grow = 1, .width = 120 }).field("", f.to.get(), .init(p, setTo), .init(p, enteredTo), .none);
 }
 
 /// Which memory, and how.
@@ -196,7 +196,7 @@ fn which(p: *Search, ui: Ui.View) void {
     }) |x| if (x[3]) {
         // While everything's read it always does
         const always = comptime std.mem.eql(u8, x[0], "pause");
-        ui.with(.{ .key = .from(x[0]), .size = .small, .tip = .from(x[2]), .enabled = !f.begun() and !f.running() and !(always and unknown) }).toggle(.from(x[1]), @field(o, x[0]) or (always and unknown), .init(p, struct {
+        ui.with(.{ .key = .from(x[0]), .size = .small, .tip = .from(x[2]), .enabled = !f.begun() and !f.running() and !(always and unknown) }).toggle(x[1], @field(o, x[0]) or (always and unknown), .init(p, struct {
             fn set(to: *Search, on: bool) void {
                 @field(to.finding.options, x[0]) = on;
             }
@@ -208,17 +208,17 @@ fn which(p: *Search, ui: Ui.View) void {
 fn does(p: *Search, a: std.mem.Allocator, ui: Ui.View) void {
     const f = &p.finding;
     if (f.running()) {
-        ui.with(.{ .key = .from("cancel"), .icon = .from("x"), .tip = .from("Keeps the previous results") }).button(.from("Cancel"), .init(f, Finding.cancel));
-    } else ui.with(.{ .key = .from("look"), .icon = .from("search"), .tone = .main, .tip = .from(if (f.begun()) "Search the results again (Enter)" else "Search the game's memory (Enter)") }).button(.from(if (f.begun()) "Next search" else "First search"), .init(p, look));
-    ui.with(.{ .key = .from("new"), .enabled = f.begun() or f.running(), .tip = .from("Start a new search") }).button(.from("New"), .init(p, restart));
-    ui.with(.{ .key = .from("undo"), .icon = .from("undo-2"), .tone = .quiet, .enabled = p.undoes(), .tip = .from("Undo the last search") }).button(.empty, .init(p, undo));
+        ui.with(.{ .key = .from("cancel"), .icon = .from("x"), .tip = .from("Keeps the previous results") }).button("Cancel", .init(f, Finding.cancel));
+    } else ui.with(.{ .key = .from("look"), .icon = .from("search"), .tone = .main, .tip = .from(if (f.begun()) "Search the results again (Enter)" else "Search the game's memory (Enter)") }).button(if (f.begun()) "Next search" else "First search", .init(p, look));
+    ui.with(.{ .key = .from("new"), .enabled = f.begun() or f.running(), .tip = .from("Start a new search") }).button("New", .init(p, restart));
+    ui.with(.{ .key = .from("undo"), .icon = .from("undo-2"), .tone = .quiet, .enabled = p.undoes(), .tip = .from("Undo the last search") }).button("", .init(p, undo));
     const quiet = ui.with(.{ .key = .from("went"), .tone = .quiet });
     if (f.running()) {
-        if (f.state.running) quiet.text(.from(units.say(a, "{d}%", .{@as(u32, @trunc(f.state.progress * 100))})));
+        if (f.state.running) quiet.text(units.say(a, "{d}%", .{@as(u32, @trunc(f.state.progress * 100))}));
     } else if (f.begun()) {
         const seconds = @as(f64, @floatFromInt(f.state.took)) / std.time.ns_per_s;
         const nth = units.nth(a, f.state.passes);
-        quiet.text(.from(if (f.state.took == 0) nth else units.say(a, "{s}  {d:.2} s", .{ nth, seconds })));
+        quiet.text(if (f.state.took == 0) nth else units.say(a, "{s}  {d:.2} s", .{ nth, seconds }));
     }
 }
 
@@ -260,22 +260,22 @@ fn setWay(p: *Search, i: u32) void {
     };
 }
 
-fn setValue(p: *Search, text: skry.String) void {
-    p.finding.value.set(p.shared.a, text.slice()) catch {};
+fn setValue(p: *Search, text: []const u8) void {
+    p.finding.value.set(p.shared.a, text) catch {};
     p.finding.problem.clear();
 }
 
-fn setTo(p: *Search, text: skry.String) void {
-    p.finding.to.set(p.shared.a, text.slice()) catch {};
+fn setTo(p: *Search, text: []const u8) void {
+    p.finding.to.set(p.shared.a, text) catch {};
     p.finding.problem.clear();
 }
 
-fn entered(p: *Search, text: skry.String) void {
+fn entered(p: *Search, text: []const u8) void {
     p.setValue(text);
     p.look();
 }
 
-fn enteredTo(p: *Search, text: skry.String) void {
+fn enteredTo(p: *Search, text: []const u8) void {
     p.setTo(text);
     p.look();
 }

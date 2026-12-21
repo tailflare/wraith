@@ -137,14 +137,14 @@ pub fn stop(c: *Cameras) void {
 
 // What's asked, on the host's plugin's tasks
 
-fn applyAdded(c: *Cameras, entity: W.EntityId, to: skry.Opt(W.AddedCameras)) W.SceneError.Error!void {
+fn applyAdded(c: *Cameras, entity: W.EntityId, to: ?W.AddedCameras) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
     {
         c.lock.lock();
         defer c.lock.unlock();
         c.wanted.clearRetainingCapacity();
         _ = c.names.reset(.retain_capacity);
-        const all: []const W.NewCamera = if (to.get()) |x| x.cameras.slice() else &.{};
+        const all: []const W.NewCamera = if (to) |x| x.cameras.slice() else &.{};
         for (all) |x| {
             const name = c.names.allocator().dupe(u8, x.name.slice()) catch return error.Failed;
             c.wanted.append(c.a, .{ .key = x.key, .name = name, .like = x.like.get() }) catch return error.Failed;
@@ -153,7 +153,7 @@ fn applyAdded(c: *Cameras, entity: W.EntityId, to: skry.Opt(W.AddedCameras)) W.S
     c.post();
 }
 
-fn applyShown(_: W.EntityId, _: skry.Opt(W.ActiveCameraOverride)) W.SceneError.Error!void {}
+fn applyShown(_: W.EntityId, _: ?W.ActiveCameraOverride) W.SceneError.Error!void {}
 
 fn post(c: *Cameras) void {
     if (@atomicRmw(bool, &c.posted, .Xchg, true, .acq_rel)) return;
@@ -223,9 +223,9 @@ fn make(c: *Cameras, w: Want) void {
     const from = w.like orelse c.active() orelse return log.warn("no camera to copy for {s}", .{w.name});
     const transforms = c.scene.components(W.Transform);
     const cameras = c.scene.components(W.Camera);
-    const place = transforms.edited(from, .none).get() orelse transforms.raw(from).get() orelse return log.warn("{s}'s camera has no place to start from", .{w.name});
-    const raw = cameras.raw(from).get() orelse return log.warn("{s}'s camera can't be read", .{w.name});
-    const camera = cameras.edited(from, .from(raw)).get() orelse raw;
+    const place = transforms.edited(from, null) orelse transforms.raw(from) orelse return log.warn("{s}'s camera has no place to start from", .{w.name});
+    const raw = cameras.raw(from) orelse return log.warn("{s}'s camera can't be read", .{w.name});
+    const camera = cameras.edited(from, raw) orelse raw;
     const world = math.Mat4d.transform(place.position, place.rotation, .one);
     const name = c.a.dupe(u8, w.name) catch return log.err("out of memory for a camera", .{});
     const handle = c.next;
@@ -255,7 +255,7 @@ fn make(c: *Cameras, w: Want) void {
             return log.err("out of memory for a camera", .{});
         };
     }
-    inline for (.{ W.Name, W.AddedCamera, W.Camera, W.Transform }) |T| c.scene.components(T).add(e, .{}).check() catch {};
+    inline for (.{ W.Name, W.AddedCamera, W.Camera, W.Transform }) |T| c.scene.components(T).add(e, .{}) catch {};
 }
 
 /// Like `Wraith.Scene.drawnAs`. Any thread.
@@ -264,13 +264,13 @@ pub fn drawnAs(c: *Cameras, camera: W.EntityId, place: W.Transform, lens: W.Came
     const transforms = c.scene.components(W.Transform);
     const cameras = c.scene.components(W.Camera);
     if (drawn == camera) {
-        const moved = transforms.edited(camera, .from(place)).get();
-        const changed = cameras.edited(camera, .from(lens)).get();
+        const moved = transforms.edited(camera, place);
+        const changed = cameras.edited(camera, lens);
         if (moved == null and changed == null) return null;
         return .{ .place = moved orelse place, .lens = changed orelse lens };
     }
-    const at = transforms.edited(drawn, .none).get() orelse transforms.raw(drawn).get() orelse return null;
-    return .{ .place = at, .lens = cameras.edited(drawn, .none).get() orelse cameras.raw(drawn).get() orelse lens };
+    const at = transforms.edited(drawn, null) orelse transforms.raw(drawn) orelse return null;
+    return .{ .place = at, .lens = cameras.edited(drawn, null) orelse cameras.raw(drawn) orelse lens };
 }
 
 fn active(c: *Cameras) ?W.EntityId {

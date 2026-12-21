@@ -114,7 +114,7 @@ pub fn follow(x: *Items) bool {
 }
 
 fn take(x: *Items, p: Asking) !void {
-    const all = (try (try rt.await(io, p)).get()).slice();
+    const all = (try rt.await(io, p));
     x.any = all.len > 0;
     for (all) |one| {
         if (x.alone) |id| if (one.id != id) continue;
@@ -139,7 +139,7 @@ pub fn isListed(x: *const Items) bool {
 }
 
 pub fn build(x: *Items, ui: Ui.View, opened: Rows.Opened) !void {
-    ui.with(.{ .key = .from("search") }).search(.from("Search"), .from(x.rows.filter.items), .init(&x.rows, @TypeOf(x.rows).setFilter));
+    ui.with(.{ .key = .from("search") }).search("Search", x.rows.filter.items, .init(&x.rows, @TypeOf(x.rows).setFilter));
     try x.rows.table(ui.with(.{ .key = .from("items") }), "Empty.", opened);
 }
 

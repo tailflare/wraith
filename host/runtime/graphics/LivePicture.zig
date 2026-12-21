@@ -204,20 +204,20 @@ test "the game's frames, only while they're drawn, and gone with its device" {
     const g = &h.display.graphics;
     const handles = game.handles().d3d11;
     const frame: gfx.Frame = .{ .device = .of(.{ .d3d11 = .{ .device = handles.device, .context = handles.context, .swapChain = handles.swapChain } }), .size = .{ .width = 1, .height = 1 } };
-    const live = h.plugins[0].drawing().live(.from("game"));
+    const live = h.plugins[0].drawing().live("game");
     try testing.expect(live.table != null);
     g.onFrame(&frame);
     g.onShown(&frame);
-    try testing.expectEqual(null, live.size().get());
+    try testing.expectEqual(null, live.size());
     g.live.load(.acquire).?.ask();
     g.onFrame(&frame);
     g.onShown(&frame);
     const window = @import("lib_window").clientSize(game.handle());
-    try testing.expectEqual(window.width, live.size().get().?.width);
-    try testing.expect(live.age().get().? < 10);
+    try testing.expectEqual(window.width, live.size().?.width);
+    try testing.expect(live.age().? < 10);
     try testing.expectEqual(1, live.stats().copied);
     g.onDetach(&frame);
-    try testing.expectEqual(null, live.size().get());
+    try testing.expectEqual(null, live.size());
     live.drop();
 }
 
@@ -232,7 +232,7 @@ test "only what its plugin shows is over it, till the player says otherwise" {
     const overlay = h.plugins[0].overlay();
     const bones = overlay.world(.{ .key = .from("bones"), .label = .from("Bones") }, .init(&x, Nothing.draw));
     _ = h.plugins[1].overlay().world(.{ .key = .from("boxes"), .label = .from("Boxes") }, .init(&x, Nothing.draw));
-    const live = h.plugins[0].drawing().live(.from("game"));
+    const live = h.plugins[0].drawing().live("game");
     const p: *LivePicture = @ptrCast(@alignCast(live.self.?));
     const worlds = h.display.overlay.layers.worlds.items;
     try testing.expect(!draws(p, worlds[0]) and !draws(p, worlds[1]));

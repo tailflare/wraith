@@ -16,26 +16,26 @@ const gpa = usage.heap.named("project");
 
 /// A plugin's `Game`, as its project.
 pub const Api = opaque {
-    pub fn read(x: *Api, path: skry.String) skry.Result(W.ProjectError, skry.ConstSlice(u8)) {
+    pub fn read(x: *Api, path: []const u8) W.ProjectError.Error![]const u8 {
         const g = x.game();
-        const a = Answers.fresh() catch |err| return .from(explained(g, err, ""));
-        return .from(skry.ConstSlice(u8).from(x.project().read(a, path.slice()) catch |err| return .from(explained(g, err, path.slice()))));
+        const a = Answers.fresh() catch |err| return explained(g, err, "");
+        return x.project().read(a, path) catch |err| return explained(g, err, path);
     }
 
-    pub fn write(x: *Api, path: skry.String, data: skry.ConstSlice(u8)) W.ProjectError {
-        return .from(x.project().write(path.slice(), data.slice()) catch |err| @as(Project.Error!void, explained(x.game(), err, path.slice())));
+    pub fn write(x: *Api, path: []const u8, data: []const u8) W.ProjectError {
+        return .from(x.project().write(path, data) catch |err| @as(Project.Error!void, explained(x.game(), err, path)));
     }
 
-    pub fn remove(x: *Api, path: skry.String) void {
-        x.project().remove(path.slice());
+    pub fn remove(x: *Api, path: []const u8) void {
+        x.project().remove(path);
     }
 
-    pub fn list(x: *Api, in: skry.String, suffix: skry.String) skry.ConstSlice(skry.String) {
-        const a = Answers.fresh() catch return .empty;
-        const found = x.project().list(a, in.slice(), suffix.slice()) catch return .empty;
-        const out = a.alloc(skry.String, found.len) catch return .empty;
+    pub fn list(x: *Api, in: []const u8, suffix: []const u8) []const skry.String {
+        const a = Answers.fresh() catch return &.{};
+        const found = x.project().list(a, in, suffix) catch return &.{};
+        const out = a.alloc(skry.String, found.len) catch return &.{};
         for (out, found) |*to, path| to.* = .from(path);
-        return .from(out);
+        return out;
     }
 
     pub fn folder(x: *Api) skry.String {
@@ -52,14 +52,14 @@ pub const Api = opaque {
         }));
     }
 
-    pub fn setTitle(x: *Api, title: skry.String) W.ProjectError {
-        return x.say(.{ .title = title.slice() });
+    pub fn setTitle(x: *Api, title: []const u8) W.ProjectError {
+        return x.say(.{ .title = title });
     }
 
-    pub fn setScripts(x: *Api, paths: skry.ConstSlice(skry.String)) W.ProjectError {
+    pub fn setScripts(x: *Api, paths: []const skry.String) W.ProjectError {
         const a = Answers.fresh() catch |err| return .from(@as(Project.Error!void, explained(x.game(), err, "")));
         const all = a.alloc([]const u8, paths.len) catch |err| return .from(@as(Project.Error!void, explained(x.game(), err, "")));
-        for (paths.slice(), all) |from, *to| to.* = from.slice();
+        for (paths, all) |from, *to| to.* = from.slice();
         return x.say(.{ .scripts = all });
     }
 
@@ -73,12 +73,12 @@ pub const Api = opaque {
         });
     }
 
-    pub fn setName(x: *Api, to: skry.String) W.ProjectError {
-        return x.say(.{ .name = to.slice() });
+    pub fn setName(x: *Api, to: []const u8) W.ProjectError {
+        return x.say(.{ .name = to });
     }
 
-    pub fn setVersion(x: *Api, version: skry.String) W.ProjectError {
-        return x.say(.{ .version = version.slice() });
+    pub fn setVersion(x: *Api, version: []const u8) W.ProjectError {
+        return x.say(.{ .version = version });
     }
 
     fn say(x: *Api, what: Manifest.Change) W.ProjectError {
@@ -92,11 +92,11 @@ pub const Api = opaque {
         }));
     }
 
-    pub fn replace(x: *Api, these: skry.ConstSlice(W.FileData)) W.ProjectError {
+    pub fn replace(x: *Api, these: []const W.FileData) W.ProjectError {
         const g = x.game();
         const all = gpa.alloc(files.File, these.len) catch |err| return .from(@as(Project.Error!void, explained(g, err, "")));
         defer gpa.free(all);
-        for (these.slice(), all) |from, *to| to.* = .{ .path = from.path.slice(), .data = from.data.slice() };
+        for (these, all) |from, *to| to.* = .{ .path = from.path.slice(), .data = from.data.slice() };
         return .from(x.project().replace(all) catch |err| @as(Project.Error!void, explained(g, err, "one of these names")));
     }
 
@@ -109,11 +109,11 @@ pub const Api = opaque {
         return x.game().player.problems.get(a) catch .empty;
     }
 
-    pub fn check(x: *Api, path: skry.String, text: skry.String) skry.Result(W.ProjectError, skry.ConstSlice(W.FileProblem)) {
+    pub fn check(x: *Api, path: []const u8, text: []const u8) W.ProjectError.Error![]const W.FileProblem {
         const g = x.game();
-        const a = Answers.fresh() catch |err| return .from(explained(g, err, ""));
-        const checker = g.player.problems.checker orelse return .from(skry.ConstSlice(W.FileProblem).empty);
-        return .from(skry.ConstSlice(W.FileProblem).from(checker.check(checker.ctx, a, path.slice(), text.slice()) catch |err| return .from(explained(g, err, path.slice()))));
+        const a = Answers.fresh() catch |err| return explained(g, err, "");
+        const checker = g.player.problems.checker orelse return &.{};
+        return checker.check(checker.ctx, a, path, text) catch |err| return explained(g, err, path);
     }
 
     pub fn checks(x: *Api) u32 {
@@ -147,23 +147,23 @@ test "a plugin has the project's files, and hears why not" {
     defer h.deinit();
     const x = h.game.project();
     const before = x.changes();
-    try x.write(.from("notes/a.txt"), .from("hi")).check();
+    try x.write("notes/a.txt", "hi");
     try testing.expect(x.changes() != before);
-    try testing.expectEqualStrings("hi", (try h.get(x.read(.from("notes/a.txt")))).slice());
-    try testing.expectEqualStrings("notes/a.txt", x.list(.from("notes"), .from(".txt")).slice()[0].slice());
-    try testing.expectError(error.InvalidPath, x.write(.from("../a"), .from("hi")).check());
-    try testing.expectError(error.NotFound, x.read(.from("b.txt")).get());
+    try testing.expectEqualStrings("hi", (try h.get(x.read("notes/a.txt"))));
+    try testing.expectEqualStrings("notes/a.txt", x.list("notes", ".txt")[0].slice());
+    try testing.expectError(error.InvalidPath, x.write("../a", "hi"));
+    try testing.expectError(error.NotFound, x.read("b.txt"));
     try testing.expectEqualStrings("can't find b.txt", rt.explanation(h.runtime, error.NotFound));
-    try testing.expectEqual(null, x.folder().optional());
-    x.remove(.from("notes/a.txt"));
-    try testing.expectEqual(0, x.list(.empty, .empty).len);
+    try testing.expectEqual(null, x.folder());
+    x.remove("notes/a.txt");
+    try testing.expectEqual(0, x.list("", "").len);
 
-    try testing.expectEqual(null, (try h.get(x.plugin())).get());
-    try x.setScripts(.from(&[_]skry.String{ .from("a.lua"), .from("b.wrs") })).check();
-    try testing.expectEqualStrings("b.wrs", (try h.get(x.plugin())).get().?.scripts.slice()[1].slice());
-    try x.replace(.from(&[_]W.FileData{.{ .path = .from("plugin.skry"), .data = .from("const a: i32 = 1;") }})).check();
-    try testing.expectError(error.NotAPlugin, x.plugin().get());
-    try testing.expectError(error.NotAPlugin, x.setTitle(.from("Mine")).check());
+    try testing.expectEqual(null, (try h.get(x.plugin())));
+    try x.setScripts(&[_]skry.String{ .from("a.lua"), .from("b.wrs") });
+    try testing.expectEqualStrings("b.wrs", (try h.get(x.plugin())).?.scripts.slice()[1].slice());
+    try x.replace(&[_]W.FileData{.{ .path = .from("plugin.skry"), .data = .from("const a: i32 = 1;") }});
+    try testing.expectError(error.NotAPlugin, x.plugin());
+    try testing.expectError(error.NotAPlugin, x.setTitle("Mine"));
     try testing.expectEqualStrings("plugin.skry has no Wraith.Plugin constant", rt.explanation(h.runtime, error.NotAPlugin));
-    try testing.expectError(error.InvalidPath, x.replace(.from(&[_]W.FileData{.{ .path = .from("../a"), .data = .empty }})).check());
+    try testing.expectError(error.InvalidPath, x.replace(&[_]W.FileData{.{ .path = .from("../a"), .data = .empty }}));
 }

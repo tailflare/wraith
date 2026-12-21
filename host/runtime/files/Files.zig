@@ -41,57 +41,57 @@ fn io(f: *const Files) std.Io {
 
 // `Wraith.Files`
 
-pub fn fullPath(f: *Files, from: W.FilesFrom, path: skry.String) skry.Result(W.FilesError, skry.String) {
-    const a = Answers.fresh() catch return .from(error.Failed);
-    const full = f.resolved(a, from, path.slice()) catch |err| return .from(f.explained(err));
-    return .from(skry.String.from(full));
+pub fn fullPath(f: *Files, from: W.FilesFrom, path: []const u8) W.FilesError.Error![]const u8 {
+    const a = Answers.fresh() catch return error.Failed;
+    const full = f.resolved(a, from, path) catch |err| return f.explained(err);
+    return full;
 }
 
-pub fn read(f: *Files, from: W.FilesFrom, path: skry.String) Skry.Promise(skry.Result(W.FilesError, Skry.Blob)) {
+pub fn read(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, Skry.Blob)) {
     return f.start(skry.Result(W.FilesError, Skry.Blob), .{ from, path }, readAt);
 }
 
-pub fn write(f: *Files, from: W.FilesFrom, path: skry.String, data: skry.ConstSlice(u8)) Skry.Promise(W.FilesError) {
+pub fn write(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path, data }, writeAt);
 }
 
-pub fn append(f: *Files, from: W.FilesFrom, path: skry.String, data: skry.ConstSlice(u8)) Skry.Promise(W.FilesError) {
+pub fn append(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path, data }, appendAt);
 }
 
-pub fn list(f: *Files, from: W.FilesFrom, path: skry.String) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(W.FileInfo))) {
+pub fn list(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(W.FileInfo))) {
     return f.start(skry.Result(W.FilesError, skry.ConstSlice(W.FileInfo)), .{ from, path }, listAt);
 }
 
-pub fn info(f: *Files, from: W.FilesFrom, path: skry.String) Skry.Promise(skry.Result(W.FilesError, W.FileInfo)) {
+pub fn info(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, W.FileInfo)) {
     return f.start(skry.Result(W.FilesError, W.FileInfo), .{ from, path }, infoAt);
 }
 
-pub fn remove(f: *Files, from: W.FilesFrom, path: skry.String) Skry.Promise(W.FilesError) {
+pub fn remove(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path }, removeAt);
 }
 
-pub fn move(f: *Files, from: W.FilesFrom, path: skry.String, to: W.FilesFrom, to_path: skry.String) Skry.Promise(W.FilesError) {
+pub fn move(f: *Files, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path, to, to_path }, moveAt);
 }
 
-pub fn makeFolder(f: *Files, from: W.FilesFrom, path: skry.String) Skry.Promise(W.FilesError) {
+pub fn makeFolder(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path }, makeFolderAt);
 }
 
-pub fn version(f: *Files, from: W.FilesFrom, path: skry.String) Skry.Promise(skry.Result(W.FilesError, W.FileVersion)) {
+pub fn version(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, W.FileVersion)) {
     return f.start(skry.Result(W.FilesError, W.FileVersion), .{ from, path }, versionAt);
 }
 
-pub fn readZip(f: *Files, from: W.FilesFrom, path: skry.String) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(W.FileData))) {
+pub fn readZip(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(W.FileData))) {
     return f.start(skry.Result(W.FilesError, skry.ConstSlice(W.FileData)), .{ from, path }, readZipAt);
 }
 
-pub fn writeZip(f: *Files, from: W.FilesFrom, path: skry.String, these: skry.ConstSlice(W.FileData)) Skry.Promise(W.FilesError) {
+pub fn writeZip(f: *Files, from: W.FilesFrom, path: []const u8, these: []const W.FileData) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path, these }, writeZipAt);
 }
 
-pub fn show(f: *Files, from: W.FilesFrom, path: skry.String) Skry.Promise(W.FilesError) {
+pub fn show(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path }, showAt);
 }
 
@@ -170,9 +170,9 @@ fn explained(f: *const Files, err: anyerror) Error {
 
 const cwd = std.Io.Dir.cwd;
 
-fn readAt(c: Call, from: W.FilesFrom, path: skry.String) !Skry.Blob {
+fn readAt(c: Call, from: W.FilesFrom, path: []const u8) !Skry.Blob {
     const on = c.files.io();
-    const full = try c.files.resolved(c.a, from, path.slice());
+    const full = try c.files.resolved(c.a, from, path);
     const file = try cwd().openFile(on, full, .{});
     defer file.close(on);
     const stat = try file.stat(on);
@@ -186,18 +186,18 @@ fn readAt(c: Call, from: W.FilesFrom, path: skry.String) !Skry.Blob {
     return blob;
 }
 
-fn writeAt(c: Call, from: W.FilesFrom, path: skry.String, data: skry.ConstSlice(u8)) !void {
-    return files.writeOne(c.a, c.files.io(), try c.files.resolved(c.a, from, path.slice()), data.slice());
+fn writeAt(c: Call, from: W.FilesFrom, path: []const u8, data: []const u8) !void {
+    return files.writeOne(c.a, c.files.io(), try c.files.resolved(c.a, from, path), data);
 }
 
-fn appendAt(c: Call, from: W.FilesFrom, path: skry.String, data: skry.ConstSlice(u8)) !void {
+fn appendAt(c: Call, from: W.FilesFrom, path: []const u8, data: []const u8) !void {
     const on = c.files.io();
-    const full = try c.files.resolved(c.a, from, path.slice());
+    const full = try c.files.resolved(c.a, from, path);
     try cwd().createDirPath(on, std.fs.path.dirname(full) orelse full);
     // Read too, which asking how big it is needs
     const file = try cwd().createFile(on, full, .{ .truncate = false, .read = true });
     defer file.close(on);
-    try file.writePositionalAll(on, data.slice(), (try file.stat(on)).size);
+    try file.writePositionalAll(on, data, (try file.stat(on)).size);
 }
 
 const directory = 0x10;
@@ -206,9 +206,9 @@ const reparse_point = 0x400;
 /// 1970, as Windows counts from 1601 in 100 ns.
 const unix_epoch = 116_444_736_000_000_000;
 
-fn listAt(c: Call, from: W.FilesFrom, path: skry.String) !skry.ConstSlice(W.FileInfo) {
+fn listAt(c: Call, from: W.FilesFrom, path: []const u8) !skry.ConstSlice(W.FileInfo) {
     const on = c.files.io();
-    var dir = try cwd().openDir(on, try c.files.resolved(c.a, from, path.slice()), .{ .iterate = true });
+    var dir = try cwd().openDir(on, try c.files.resolved(c.a, from, path), .{ .iterate = true });
     defer dir.close(on);
     var out: std.ArrayList(W.FileInfo) = .empty;
     // Windows has their sizes in the folder, where `statFile` opens each
@@ -244,8 +244,8 @@ fn listAt(c: Call, from: W.FilesFrom, path: skry.String) !skry.ConstSlice(W.File
     return .from(try c.held.dupe(W.FileInfo, out.items));
 }
 
-fn infoAt(c: Call, from: W.FilesFrom, path: skry.String) !W.FileInfo {
-    const full = try c.files.resolved(c.a, from, path.slice());
+fn infoAt(c: Call, from: W.FilesFrom, path: []const u8) !W.FileInfo {
+    const full = try c.files.resolved(c.a, from, path);
     return infoOf(try c.held.dupe(u8, std.fs.path.basename(full)), try cwd().statFile(c.files.io(), full, .{}));
 }
 
@@ -253,28 +253,28 @@ fn infoOf(name: []const u8, stat: std.Io.File.Stat) W.FileInfo {
     return .{ .name = .from(name), .isFolder = stat.kind == .directory, .size = stat.size, .modified = @intCast(@divFloor(stat.mtime.toNanoseconds(), std.time.ns_per_ms)) };
 }
 
-fn removeAt(c: Call, from: W.FilesFrom, path: skry.String) !void {
+fn removeAt(c: Call, from: W.FilesFrom, path: []const u8) !void {
     const on = c.files.io();
-    const full = try c.files.resolved(c.a, from, path.slice());
+    const full = try c.files.resolved(c.a, from, path);
     const stat = try cwd().statFile(on, full, .{});
     if (stat.kind == .directory) try cwd().deleteDir(on, full) else try cwd().deleteFile(on, full);
 }
 
-fn moveAt(c: Call, from: W.FilesFrom, path: skry.String, to: W.FilesFrom, to_path: skry.String) !void {
+fn moveAt(c: Call, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path: []const u8) !void {
     const on = c.files.io();
-    const before = try c.files.resolved(c.a, from, path.slice());
-    const after = try c.files.resolved(c.a, to, to_path.slice());
+    const before = try c.files.resolved(c.a, from, path);
+    const after = try c.files.resolved(c.a, to, to_path);
     if (cwd().statFile(on, after, .{})) |_| return error.PathAlreadyExists else |err| if (err != error.FileNotFound) return err;
     try cwd().createDirPath(on, std.fs.path.dirname(after) orelse after);
     try cwd().rename(before, cwd(), after, on);
 }
 
-fn makeFolderAt(c: Call, from: W.FilesFrom, path: skry.String) !void {
-    try cwd().createDirPath(c.files.io(), try c.files.resolved(c.a, from, path.slice()));
+fn makeFolderAt(c: Call, from: W.FilesFrom, path: []const u8) !void {
+    try cwd().createDirPath(c.files.io(), try c.files.resolved(c.a, from, path));
 }
 
-fn versionAt(c: Call, from: W.FilesFrom, path: skry.String) !W.FileVersion {
-    const full = try c.files.resolved(c.a, from, path.slice());
+fn versionAt(c: Call, from: W.FilesFrom, path: []const u8) !W.FileVersion {
+    const full = try c.files.resolved(c.a, from, path);
     _ = try cwd().statFile(c.files.io(), full, .{});
     const said = try os.version.fileInfo(c.held, full) orelse return .{ .version = .empty, .description = .empty, .product = .empty, .company = .empty };
     return .{
@@ -285,22 +285,22 @@ fn versionAt(c: Call, from: W.FilesFrom, path: skry.String) !W.FileVersion {
     };
 }
 
-fn readZipAt(c: Call, from: W.FilesFrom, path: skry.String) !skry.ConstSlice(W.FileData) {
-    const bytes = try cwd().readFileAlloc(c.files.io(), try c.files.resolved(c.a, from, path.slice()), c.a, .unlimited);
+fn readZipAt(c: Call, from: W.FilesFrom, path: []const u8) !skry.ConstSlice(W.FileData) {
+    const bytes = try cwd().readFileAlloc(c.files.io(), try c.files.resolved(c.a, from, path), c.a, .unlimited);
     const there = try files.zip.read(c.held, bytes);
     const all = try c.held.alloc(W.FileData, there.len);
     for (there, all) |one, *to| to.* = .{ .path = .from(one.path), .data = .from(one.data) };
     return .from(all);
 }
 
-fn writeZipAt(c: Call, from: W.FilesFrom, path: skry.String, these: skry.ConstSlice(W.FileData)) !void {
-    const all = try c.a.alloc(files.File, these.slice().len);
-    for (these.slice(), all) |one, *to| to.* = .{ .path = one.path.slice(), .data = one.data.slice() };
-    return files.writeOne(c.a, c.files.io(), try c.files.resolved(c.a, from, path.slice()), try files.zip.write(c.a, all, .stored));
+fn writeZipAt(c: Call, from: W.FilesFrom, path: []const u8, these: []const W.FileData) !void {
+    const all = try c.a.alloc(files.File, these.len);
+    for (these, all) |one, *to| to.* = .{ .path = one.path.slice(), .data = one.data.slice() };
+    return files.writeOne(c.a, c.files.io(), try c.files.resolved(c.a, from, path), try files.zip.write(c.a, all, .stored));
 }
 
-fn showAt(c: Call, from: W.FilesFrom, path: skry.String) !void {
-    const full = try c.files.resolved(c.a, from, path.slice());
+fn showAt(c: Call, from: W.FilesFrom, path: []const u8) !void {
+    const full = try c.files.resolved(c.a, from, path);
     _ = try cwd().statFile(c.files.io(), full, .{});
     return os.process.showFile(c.a, full);
 }
@@ -321,48 +321,48 @@ test "files are written whole, added to, read, listed, moved and removed, inside
     var it: Files = .{ .tasks = &h.plugins[0].tasks, .id = "example.first", .folder = root, .about = null };
     const f: W.Files = .from(&it);
 
-    try (try rt.await(on, f.write(.plugin, .from("saves/a.txt"), .from("one")))).check();
-    try (try rt.await(on, f.append(.plugin, .from("saves/a.txt"), .from(" two")))).check();
-    const blob = try (try rt.await(on, f.read(.plugin, .from("saves/a.txt")))).get();
+    try rt.await(on, f.write(.plugin, "saves/a.txt", "one"));
+    try rt.await(on, f.append(.plugin, "saves/a.txt", " two"));
+    const blob = try rt.await(on, f.read(.plugin, "saves/a.txt"));
     defer blob.owner.drop();
     try testing.expectEqualStrings("one two", blob.bytes.slice());
-    const all = (try (try rt.await(on, f.list(.plugin, .from("saves")))).get()).slice();
+    const all = (try rt.await(on, f.list(.plugin, "saves")));
     try testing.expectEqual(1, all.len);
     try testing.expectEqualStrings("a.txt", all[0].name.slice());
     try testing.expectEqual(7, all[0].size);
     const modified = all[0].modified;
-    const one = try (try rt.await(on, f.info(.plugin, .from("saves/a.txt")))).get();
+    const one = try rt.await(on, f.info(.plugin, "saves/a.txt"));
     try testing.expectEqual(one.modified, modified);
-    const folders = (try (try rt.await(on, f.list(.plugin, .from(".")))).get()).slice();
+    const folders = (try rt.await(on, f.list(.plugin, ".")));
     try testing.expectEqual(1, folders.len);
     try testing.expect(folders[0].isFolder);
 
-    try testing.expectError(error.WrongKind, (try rt.await(on, f.read(.plugin, .from("saves")))).get());
-    try testing.expectError(error.NotEmpty, (try rt.await(on, f.remove(.plugin, .from("saves")))).check());
-    try testing.expectError(error.Exists, (try rt.await(on, f.move(.plugin, .from("saves/a.txt"), .plugin, .from("saves")))).check());
-    try (try rt.await(on, f.move(.plugin, .from("saves/a.txt"), .plugin, .from("old/b.txt")))).check();
-    try testing.expectError(error.NotFound, (try rt.await(on, f.info(.plugin, .from("saves/a.txt")))).get());
-    try (try rt.await(on, f.remove(.plugin, .from("saves")))).check();
-    try (try rt.await(on, f.makeFolder(.plugin, .from("x/y")))).check();
-    try testing.expect((try (try rt.await(on, f.info(.plugin, .from("x/y")))).get()).isFolder);
+    try testing.expectError(error.WrongKind, rt.await(on, f.read(.plugin, "saves")));
+    try testing.expectError(error.NotEmpty, rt.await(on, f.remove(.plugin, "saves")));
+    try testing.expectError(error.Exists, rt.await(on, f.move(.plugin, "saves/a.txt", .plugin, "saves")));
+    try rt.await(on, f.move(.plugin, "saves/a.txt", .plugin, "old/b.txt"));
+    try testing.expectError(error.NotFound, rt.await(on, f.info(.plugin, "saves/a.txt")));
+    try rt.await(on, f.remove(.plugin, "saves"));
+    try rt.await(on, f.makeFolder(.plugin, "x/y"));
+    try testing.expect((try rt.await(on, f.info(.plugin, "x/y"))).isFolder);
 
-    try (try rt.await(on, f.writeZip(.plugin, .from("x/all.zip"), .from(&[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }})))).check();
-    const zipped = (try (try rt.await(on, f.readZip(.plugin, .from("x/all.zip")))).get()).slice();
+    try rt.await(on, f.writeZip(.plugin, "x/all.zip", &[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }}));
+    const zipped = (try rt.await(on, f.readZip(.plugin, "x/all.zip")));
     try testing.expectEqual(1, zipped.len);
     try testing.expectEqualStrings("in/a.txt", zipped[0].path.slice());
     try testing.expectEqualStrings("one", zipped[0].data.slice());
-    try (try rt.await(on, f.write(.plugin, .from("x/b.txt"), .from("not one")))).check();
-    try testing.expectError(error.Failed, (try rt.await(on, f.readZip(.plugin, .from("x/b.txt")))).get());
-    try testing.expectEqualStrings("", (try (try rt.await(on, f.version(.plugin, .from("x/b.txt")))).get()).version.slice());
+    try rt.await(on, f.write(.plugin, "x/b.txt", "not one"));
+    try testing.expectError(error.Failed, rt.await(on, f.readZip(.plugin, "x/b.txt")));
+    try testing.expectEqualStrings("", (try rt.await(on, f.version(.plugin, "x/b.txt"))).version.slice());
     const system = (try os.module.pathOf(a, os.module.findBase("kernel32.dll").?)).?;
     defer a.free(system);
-    try testing.expect((try (try rt.await(on, f.version(.plugin, .from(system)))).get()).version.slice().len > 0);
-    try testing.expectError(error.NotFound, (try rt.await(on, f.version(.plugin, .from("x/none")))).get());
+    try testing.expect((try rt.await(on, f.version(.plugin, system))).version.slice().len > 0);
+    try testing.expectError(error.NotFound, rt.await(on, f.version(.plugin, "x/none")));
 
-    try testing.expectError(error.InvalidPath, f.fullPath(.plugin, .from("../other")).get());
-    try testing.expectError(error.InvalidPath, f.fullPath(.plugin, .empty).get());
-    try testing.expectError(error.InvalidPath, f.fullPath(.data, .from("a")).get());
+    try testing.expectError(error.InvalidPath, f.fullPath(.plugin, "../other"));
+    try testing.expectError(error.InvalidPath, f.fullPath(.plugin, ""));
+    try testing.expectError(error.InvalidPath, f.fullPath(.data, "a"));
     try testing.expectEqualStrings("no data folder here", rt.explanation(h.runtime, error.InvalidPath));
-    const full = try f.fullPath(.plugin, .from("x/y")).get();
-    try testing.expect(std.mem.startsWith(u8, full.slice(), root));
+    const full = try f.fullPath(.plugin, "x/y");
+    try testing.expect(std.mem.startsWith(u8, full, root));
 }

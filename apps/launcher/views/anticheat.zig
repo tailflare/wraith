@@ -13,21 +13,21 @@ pub fn show(p: Page, ui: kit.Ui.View, g: *const Play.Guarded) !void {
     try title.appendSlice(p.a, "ANTI-CHEAT");
     for (g.found) |one| try title.print(p.a, " · {s}", .{try std.ascii.allocUpperString(p.a, one.label)});
     for (g.running) |one| try title.print(p.a, " · {s}", .{try std.ascii.allocUpperString(p.a, one.label)});
-    const d = ui.with(.{ .tone = .danger, .icon = .from("triangle-alert"), .width = 560, .spacing = 16 }).dialog(.from(title.items), .init(play, Play.close));
+    const d = ui.with(.{ .tone = .danger, .icon = .from("triangle-alert"), .width = 560, .spacing = 16 }).dialog(title.items, .init(play, Play.close));
     if (g.found.len > 0) {
         d.with(.{ .size = .big }).heading(try p.print("{s} has anti-cheat", .{g.name}));
-        d.text(.from("Wraith doesn't attach to games with anti-cheat. Doing it anyway can get your account banned, and online play may stop working."));
+        d.text("Wraith doesn't attach to games with anti-cheat. Doing it anyway can get your account banned, and online play may stop working.");
         try files(p, d, g.found);
     }
     if (g.running.len > 0) {
-        if (g.found.len == 0) d.with(.{ .size = .big }).heading(.from("Anti-cheat is running"));
+        if (g.found.len == 0) d.with(.{ .size = .big }).heading("Anti-cheat is running");
         d.text(try p.print("{s}{s}", .{ if (g.found.len > 0) "Anti-cheat is also running on your PC. " else "", watches }));
         try files(p, d, g.running);
     }
     const ends = d.row();
     ends.gap();
-    ends.button(.from("CANCEL"), .init(play, Play.close));
-    ends.with(.{ .tone = .danger }).button(.from("ATTACH ANYWAY"), .init(play, Play.goAnyway));
+    ends.button("CANCEL", .init(play, Play.close));
+    ends.with(.{ .tone = .danger }).button("ATTACH ANYWAY", .init(play, Play.goAnyway));
 }
 
 fn files(p: Page, ui: kit.Ui.View, found: []const Play.Guarded.Found) !void {

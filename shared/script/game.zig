@@ -152,7 +152,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
             }) {
                 .@"export" => |e| {
                     const n = exportOf(e, core.variant) orelse return cx.fail("{s} isn't on this platform", .{x.name});
-                    return core.memory.exported(.from(n.library), .from(n.symbol)).get() catch |err| S.raise(cx, x.name, @errorName(err));
+                    return core.memory.exported(n.library, n.symbol) catch |err| S.raise(cx, x.name, @errorName(err));
                 },
                 .located => |i| {
                     const at = x.attributes[i];
@@ -162,11 +162,12 @@ pub fn Game(comptime S: type, comptime L: type) type {
                     if (!core.named.contains(d)) {
                         const text = (at.arg(0, core.variant) orelse return cx.fail("{s} isn't on this platform", .{x.name})).string;
                         try core.named.put(core.gpa, d, {});
-                        core.addresses.add(.from(x.name), .from(text));
+                        core.addresses.add(x.name, text);
                     }
-                    return core.addresses.get(.from(x.name)).get() catch |err| S.raise(cx, x.name, @errorName(err));
+                    return core.addresses.get(x.name) catch |err| S.raise(cx, x.name, @errorName(err));
                 },
                 .table => return cx.fail("{s} needs its namespace's loader, which {s} can't use yet", .{ x.name, L.name }),
+                .entry => return cx.fail("{s} is what a binary exports, not something to call", .{x.name}),
                 .made => {
                     if (S.Hooks.madeAt(core, d)) |at| return at;
                     return find(cx, x.name);
@@ -178,8 +179,8 @@ pub fn Game(comptime S: type, comptime L: type) type {
         fn find(cx: *Call, name: []const u8) Fail!usize {
             const core = cx.core;
             const lent = L.letGo(core);
-            const there = core.source.located(.from(name)).get() catch |err| blk: {
-                const said = core.runtime.explanation(.from(@errorName(err))).slice();
+            const there = core.source.located(name) catch |err| blk: {
+                const said = core.runtime.explanation(@errorName(err));
                 break :blk cx.fail("{s}", .{if (said.len > 0) said else @errorName(err)});
             };
             L.takeBack(core, lent);
@@ -194,12 +195,12 @@ pub fn Game(comptime S: type, comptime L: type) type {
         /// `len` bytes of the game's, copied.
         pub fn readMem(cx: *Call, at: usize, len: usize) Fail![]u8 {
             const mem: []u8 = @as([*]u8, @ptrCast(try script.zeroed(cx.scratch, len)))[0..len];
-            cx.core.memory.read(at, .from(mem)).check() catch |err| return S.raise(cx, "can't read it", @errorName(err));
+            cx.core.memory.read(at, mem) catch |err| return S.raise(cx, "can't read it", @errorName(err));
             return mem;
         }
 
         fn writeMem(cx: *Call, at: usize, bytes: []const u8) Fail!void {
-            cx.core.memory.write(at, .from(bytes)).check() catch |err| return S.raise(cx, "can't write it", @errorName(err));
+            cx.core.memory.write(at, bytes) catch |err| return S.raise(cx, "can't write it", @errorName(err));
         }
 
         const FieldAt = struct {

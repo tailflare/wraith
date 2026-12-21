@@ -26,26 +26,26 @@ pub fn show(p: Page, page: Ui.View) !void {
     const name = if (info) |x| x.name.optional() else null;
     if (name != null) {
         head.gap();
-        head.button(.from("Manage on wraith.io"), try p.press(manage, .{m}));
-        head.with(.{ .tone = .danger }).button(.from("Sign out"), .init(&m.account, Account.wantSignOut));
+        head.button("Manage on wraith.io", try p.press(manage, .{m}));
+        head.with(.{ .tone = .danger }).button("Sign out", .init(&m.account, Account.wantSignOut));
     }
 
     const you = ui.with(.{ .spacing = 20 }).row();
     you.with(.{ .width = 96 }).canvas(96, .init(&m.account, drawPicture));
     const about = you.with(.{ .spacing = 6, .grow = 1 }).column();
-    about.heading(.from(name orelse "Guest"));
+    about.heading(name orelse "Guest");
     if (name != null) {
-        about.text(.from("Signed in on this PC."));
+        about.text("Signed in on this PC.");
     } else if (info != null and info.?.signingIn) {
-        about.text(.from("Finish signing in in the browser."));
+        about.text("Finish signing in in the browser.");
     } else {
-        about.text(.from("Sign in to link this PC to your wraith.io account."));
-        about.with(.{ .tone = .main }).button(.from("Sign in"), .init(&m.account, Account.wantSignIn));
+        about.text("Sign in to link this PC to your wraith.io account.");
+        about.with(.{ .tone = .main }).button("Sign in", .init(&m.account, Account.wantSignIn));
     }
-    if (info) |x| if (x.problem.optional()) |why| about.with(.{ .tone = .danger }).text(.from(why));
+    if (info) |x| if (x.problem.optional()) |why| about.with(.{ .tone = .danger }).text(why);
 
     const card = p.box(ui.with(.{ .width = 520 }).column(), "FREE, ALWAYS");
-    card.text(.from("Everything that runs on your PC is open source and needs no account."));
+    card.text("Everything that runs on your PC is open source and needs no account.");
     for (free) |line| card.text(try p.print("•  {s}", .{line}));
 }
 
@@ -61,5 +61,5 @@ fn drawPicture(acc: *Account, d: Ui.Draw, size: Vec2f) void {
     defer if (image) |i| i.release();
     if (image) |i| return d.picture(.from(i), .zero, size, 0xFFFFFFFF, false);
     d.rect(.zero, size, colors.fade(d.colors().accent, 0.18), 0, 0);
-    d.icon(.from("user"), size.scale(0.5), size.y * 0.45, d.colors().accent);
+    d.icon("user", size.scale(0.5), size.y * 0.45, d.colors().accent);
 }

@@ -34,20 +34,20 @@ pub fn changes(p: *PluginTypes) u32 {
     return p.types.changes.load(.acquire);
 }
 
-pub fn list(p: *PluginTypes, source: skry.String) skry.Result(W.TypeError, skry.ConstSlice(W.Declared)) {
-    return .from(p.ask(Types.list, .{source.slice()}));
+pub fn list(p: *PluginTypes, source: []const u8) W.TypeError.Error![]const W.Declared {
+    return p.ask(Types.list, .{source});
 }
 
-pub fn outline(p: *PluginTypes, source: skry.String, name: skry.String) skry.Result(W.TypeError, W.TypeOutline) {
-    return .from(p.ask(Types.outline, .{ source.slice(), name.slice() }));
+pub fn outline(p: *PluginTypes, source: []const u8, name: []const u8) W.TypeError.Error!W.TypeOutline {
+    return p.ask(Types.outline, .{ source, name });
 }
 
-pub fn address(p: *PluginTypes, source: skry.String, name: skry.String) skry.Result(W.TypeError, usize) {
-    return .from(p.ask(Types.address, .{ source.slice(), name.slice() }));
+pub fn address(p: *PluginTypes, source: []const u8, name: []const u8) W.TypeError.Error!usize {
+    return p.ask(Types.address, .{ source, name });
 }
 
-pub fn call(p: *PluginTypes, source: skry.String, name: skry.String, args: skry.ConstSlice(skry.String)) skry.Result(W.TypeError, skry.String) {
-    return .from(p.ask(Types.call, .{ source.slice(), name.slice(), args }));
+pub fn call(p: *PluginTypes, source: []const u8, name: []const u8, args: []const skry.String) W.TypeError.Error![]const u8 {
+    return p.ask(Types.call, .{ source, name, args });
 }
 
 fn ask(p: *PluginTypes, comptime of: anytype, args: anytype) @typeInfo(@TypeOf(of)).@"fn".return_type.? {
@@ -56,16 +56,16 @@ fn ask(p: *PluginTypes, comptime of: anytype, args: anytype) @typeInfo(@TypeOf(o
     return @call(.auto, of, .{ p.types, a } ++ args ++ .{&why}) catch |err| if (why.message().len == 0) err else rt.explain(p.runtime, err, "{s}", .{why.message()});
 }
 
-pub fn stub(p: *PluginTypes, plugin: skry.String, decl: skry.String, to: Calls.To) skry.Result(W.TypeError, W.CallStub) {
-    var why: Problem = .init(Answers.fresh() catch return .from(error.Failed));
-    const s = Calls.Stub.create(p.things, &p.entries, plugin.slice(), decl.slice(), to, &why) catch |err| return .from(rt.explain(p.runtime, err, "{s}", .{why.message()}));
-    return .from(W.CallStub.from(s));
+pub fn stub(p: *PluginTypes, plugin: []const u8, decl: []const u8, to: Calls.To) W.TypeError.Error!W.CallStub {
+    var why: Problem = .init(Answers.fresh() catch return error.Failed);
+    const s = Calls.Stub.create(p.things, &p.entries, plugin, decl, to, &why) catch |err| return rt.explain(p.runtime, err, "{s}", .{why.message()});
+    return W.CallStub.from(s);
 }
 
-pub fn caller(p: *PluginTypes, plugin: skry.String, params: skry.ConstSlice(skry.String), result: skry.String) skry.Result(W.TypeError, W.Caller) {
-    var why: Problem = .init(Answers.fresh() catch return .from(error.Failed));
-    const c = Calls.Caller.create(p.things, plugin.slice(), params.slice(), result, &why) catch |err| return .from(rt.explain(p.runtime, err, "{s}", .{why.message()}));
-    return .from(W.Caller.from(c));
+pub fn caller(p: *PluginTypes, plugin: []const u8, params: []const skry.String, result: []const u8) W.TypeError.Error!W.Caller {
+    var why: Problem = .init(Answers.fresh() catch return error.Failed);
+    const c = Calls.Caller.create(p.things, plugin, params, result, &why) catch |err| return rt.explain(p.runtime, err, "{s}", .{why.message()});
+    return W.Caller.from(c);
 }
 
 pub fn offer(p: *PluginTypes, source: W.TypeSource) W.TypeOffer {

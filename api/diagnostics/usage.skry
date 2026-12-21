@@ -2,17 +2,17 @@ namespace Wraith;
 
 /// Memory that's counted for its plugin, under one name. Any thread.
 trait Heap {
-    /// Aligned to `alignment`, a power of two up to 4096. Null if out of memory.
-    fn alloc(size: usize, alignment: usize) ?*void;
+    /// `alignment` is a power of two up to 4096. `caller` starts its trace.
+    fn alloc(size: usize, alignment: usize, caller: usize) ?*void;
 
     /// Grows or shrinks it where it is. False if it can't.
-    fn resize(memory: *void, size: usize, alignment: usize, to: usize) bool;
+    fn resize(memory: *void, size: usize, alignment: usize, to: usize, caller: usize) bool;
 
     /// Like `resize`, but may move it if that's cheaper than copying. Null if it can't, with nothing changed.
-    fn remap(memory: *void, size: usize, alignment: usize, to: usize) ?*void;
+    fn remap(memory: *void, size: usize, alignment: usize, to: usize, caller: usize) ?*void;
 
     /// With the size and alignment it has.
-    fn free(memory: *void, size: usize, alignment: usize) void;
+    fn free(memory: *void, size: usize, alignment: usize, caller: usize) void;
 }
 
 /// Named work in a plugin, like `images`, to track its time, memory and tasks. Any thread.

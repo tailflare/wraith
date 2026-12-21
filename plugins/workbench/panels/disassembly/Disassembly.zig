@@ -168,17 +168,17 @@ fn went(ctx: *anyopaque, go: Facts.Go) void {
 /// As the exe's header says, or where it's loaded if that can't be read.
 pub fn entryOf(memory: W.Memory) usize {
     const base = memory.main().base;
-    const header = memory.readU32(base + 0x3C).get() catch return base;
-    return base + (memory.readU32(base + header + 0x28).get() catch return base);
+    const header = memory.readU32(base + 0x3C) catch return base;
+    return base + (memory.readU32(base + header + 0x28) catch return base);
 }
 
 fn tools(ctx: *anyopaque, a: std.mem.Allocator, t: Ui.View) error{OutOfMemory}!void {
     const p = of(ctx);
     const point = if (p.picked.first()) |at| p.shared.debugging.pointAt(at) != null else false;
-    t.with(.{ .key = .from("accesses"), .enabled = p.accesses() != null, .tip = .from("Find every address it reads or writes") }).button(.from("What it accesses"), .init(p, watchIt));
-    t.with(.{ .key = .from("breakpoint"), .on = point, .enabled = point or p.canBreak(), .tip = .from(try lib_view.keys.tipped(a, "Stop at the selected instruction", p.shared.keys.debug.now.breakpoint.slice())) }).button(.from("Breakpoint"), .init(p, toggleIt));
-    t.with(.{ .key = .from("asm"), .enabled = p.canWrite(), .tip = .from(try lib_view.keys.tipped(a, "Change the selected instructions", p.shared.keys.panel.now.editAsm.slice())) }).button(.from("Edit asm"), .init(p, write));
-    t.with(.{ .key = .from("follow"), .tip = .from("Follow the stopped thread") }).toggle(.from("Follow"), p.follows, .init(p, setFollows));
+    t.with(.{ .key = .from("accesses"), .enabled = p.accesses() != null, .tip = .from("Find every address it reads or writes") }).button("What it accesses", .init(p, watchIt));
+    t.with(.{ .key = .from("breakpoint"), .on = point, .enabled = point or p.canBreak(), .tip = .from(try lib_view.keys.tipped(a, "Stop at the selected instruction", p.shared.keys.debug.now.breakpoint.slice())) }).button("Breakpoint", .init(p, toggleIt));
+    t.with(.{ .key = .from("asm"), .enabled = p.canWrite(), .tip = .from(try lib_view.keys.tipped(a, "Change the selected instructions", p.shared.keys.panel.now.editAsm.slice())) }).button("Edit asm", .init(p, write));
+    t.with(.{ .key = .from("follow"), .tip = .from("Follow the stopped thread") }).toggle("Follow", p.follows, .init(p, setFollows));
 }
 
 fn watchIt(p: *Disassembly) void {
@@ -335,8 +335,8 @@ fn keys(p: *Disassembly, d: Ui.Draw) void {
     const page: isize = @intCast(@max(p.rows - 1, 1));
     const by = [_]isize{ -1, 1, -page, page };
     inline for (.{ "Up", "Down", "PageUp", "PageDown" }, by) |key, n| {
-        const more = d.pressed(fixed("Shift+" ++ key));
-        if (more or d.pressed(fixed(key))) p.move(n, more);
+        const more = d.pressed(fixed("Shift+" ++ key).slice());
+        if (more or d.pressed(fixed(key).slice())) p.move(n, more);
     }
 }
 

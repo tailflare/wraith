@@ -151,15 +151,15 @@ fn pickSource(p: *Hex, source: W.CodeSource) void {
     p.source = source;
     p.half = null;
     const memory = p.shared.api.memory();
-    if (source == .live or memory.readAvailable(p.picked.at, 1, source).slice().len > 0) return;
+    if (source == .live or memory.readAvailable(p.picked.at, 1, source).len > 0) return;
     p.visit(codeOf(memory, p.shared.a) orelse return);
 }
 
 fn codeOf(memory: W.Memory, a: std.mem.Allocator) ?usize {
     const name = a.dupe(u8, memory.main().name.slice()) catch return null;
     defer a.free(name);
-    const all = memory.regions(.from(name), false).get() catch return null;
-    for (all.slice()) |region| if (region.executable) return region.start;
+    const all = memory.regions(name, false) catch return null;
+    for (all) |region| if (region.executable) return region.start;
     return null;
 }
 
@@ -202,7 +202,7 @@ fn body(p: *Hex, code: Code, in: Vec2f, g: Grid) void {
     const colors = d.colors();
     for (0..p.rows + 1) |i| {
         const address = std.math.add(usize, p.top.?, i * g.per) catch break;
-        if (p.source == .live and (region == null or address - region.?.start >= region.?.size)) region = p.shared.api.memory().regionAt(address).get() catch null;
+        if (p.source == .live and (region == null or address - region.?.start >= region.?.size)) region = p.shared.api.memory().regionAt(address) catch null;
         const locked = p.source == .live and region != null and !region.?.writable;
         p.drawRow(code, g, @as(f32, @floatFromInt(i)) * row_h, address, if (locked) colors.secondLight else colors.text);
     }
@@ -231,8 +231,8 @@ fn mouse(p: *Hex, area: Ui.Area, g: Grid) void {
 
 fn keys(p: *Hex, d: Ui.Draw) void {
     if (p.picked.from == null) return;
-    for (d.typed().slice()) |letter| p.typeOne(letter);
-    if (p.half != null and d.pressed(fixed("Escape"))) p.half = null;
+    for (d.typed()) |letter| p.typeOne(letter);
+    if (p.half != null and d.pressed(fixed("Escape").slice())) p.half = null;
     if (p.picked.step(d, p.per, p.rows, std.math.maxInt(usize))) {
         p.half = null;
         p.reveal();
@@ -268,7 +268,7 @@ fn drawRow(p: *Hex, code: Code, g: Grid, y: f32, address: usize, text: u32) void
     const a = p.said.allocator();
     const colors = d.colors();
     _ = code.say(Grid.pad, y, row_h, colors.dim, Grid.address(a, address));
-    const got = p.shared.api.memory().readAvailable(address, @intCast(g.per), p.source).slice();
+    const got = p.shared.api.memory().readAvailable(address, @intCast(g.per), p.source);
     for (0..g.per) |i| {
         const one = std.math.add(usize, address, i) catch return;
         const hex = g.hexX(i);
@@ -341,7 +341,7 @@ fn copy(p: *Hex, from: usize, n: usize) !void {
     while (done < n) {
         // Within a page, so one that can't be read hides no other
         const want = @min(n - done, 4096 - (from + done) % 4096);
-        const got = p.shared.api.memory().readAvailable(from + done, @intCast(want), p.source).slice();
+        const got = p.shared.api.memory().readAvailable(from + done, @intCast(want), p.source);
         if (p.as_text) {
             for (got) |one| try out.writer.writeByte(if (std.ascii.isPrint(one)) one else '.');
             try out.writer.splatByteAll('?', want - got.len);
@@ -356,8 +356,8 @@ fn copy(p: *Hex, from: usize, n: usize) !void {
 }
 
 fn paste(p: *Hex, to: usize) !void {
-    const there = try p.shared.api.clipboard().text().get();
-    const text = there.optional() orelse return;
+    const text = try p.shared.api.clipboard().text();
+    if (text.len == 0) return;
     p.half = null;
     const bytes = if (p.as_text) try p.shared.a.dupe(u8, text) else try bytes_.parse(p.shared.a, text);
     defer p.shared.a.free(bytes);

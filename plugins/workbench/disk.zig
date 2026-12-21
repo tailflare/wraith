@@ -17,18 +17,18 @@ const io = @import("shared_builtin").io;
 const from: W.FilesFrom = .data;
 
 pub fn read(a: Allocator, f: W.Files, path: []const u8) ![]const u8 {
-    const blob = try (try rt.await(io, f.read(from, .from(path)))).get();
+    const blob = try rt.await(io, f.read(from, path));
     defer blob.owner.drop();
     return a.dupe(u8, blob.bytes.slice());
 }
 
 pub fn write(f: W.Files, path: []const u8, data: []const u8) !void {
-    return (try rt.await(io, f.write(from, .from(path), .from(data)))).check();
+    return rt.await(io, f.write(from, path, data));
 }
 
 /// Does nothing if it doesn't exist.
 pub fn remove(f: W.Files, path: []const u8) !void {
-    (try rt.await(io, f.remove(from, .from(path)))).check() catch |err| if (err != error.NotFound) return err;
+    rt.await(io, f.remove(from, path)) catch |err| if (err != error.NotFound) return err;
 }
 
 /// `files` as Wraith takes them.
@@ -39,28 +39,28 @@ pub fn given(a: Allocator, files: []const File) ![]const W.FileData {
 }
 
 pub fn readZip(a: Allocator, f: W.Files, path: []const u8) ![]File {
-    const there = (try (try rt.await(io, f.readZip(from, .from(path)))).get()).slice();
+    const there = (try rt.await(io, f.readZip(from, path)));
     const out = try a.alloc(File, there.len);
     for (there, out) |x, *to| to.* = .{ .path = try a.dupe(u8, x.path.slice()), .data = try a.dupe(u8, x.data.slice()) };
     return out;
 }
 
 pub fn writeZip(a: Allocator, f: W.Files, path: []const u8, files: []const File) !void {
-    return (try rt.await(io, f.writeZip(from, .from(path), .from(try given(a, files))))).check();
+    return rt.await(io, f.writeZip(from, path, try given(a, files)));
 }
 
 pub fn writePackage(a: Allocator, p: W.Plugins, path: []const u8, files: []const File) !void {
-    return (try rt.await(io, p.writePackage(.from(path), .from(try given(a, files))))).check();
+    return rt.await(io, p.writePackage(path, try given(a, files)));
 }
 
 /// Valid until this task's next call.
 pub fn version(f: W.Files, path: []const u8) !W.FileVersion {
-    return (try rt.await(io, f.version(from, .from(path)))).get();
+    return rt.await(io, f.version(from, path));
 }
 
 /// In Explorer.
 pub fn show(f: W.Files, path: []const u8) !void {
-    return (try rt.await(io, f.show(from, .from(path)))).check();
+    return rt.await(io, f.show(from, path));
 }
 
 /// The files in `folder` and its subfolders, except names starting with a dot. None if it doesn't exist.
@@ -71,7 +71,7 @@ pub fn readFolder(a: Allocator, f: W.Files, folder: []const u8) ![]File {
 }
 
 fn readInto(a: Allocator, f: W.Files, folder: []const u8, in: []const u8, out: *std.ArrayList(File)) !void {
-    const listed = (try (try rt.await(io, f.list(from, .from(try std.fs.path.join(a, &.{ folder, in }))))).get()).slice();
+    const listed = (try rt.await(io, f.list(from, try std.fs.path.join(a, &.{ folder, in }))));
     // The list only lasts until the next call
     const Entry = struct { path: []const u8, is_folder: bool };
     const entries = try a.alloc(Entry, listed.len);

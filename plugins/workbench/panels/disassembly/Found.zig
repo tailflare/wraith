@@ -102,6 +102,6 @@ pub fn take(f: *Found) void {
 fn taken(comptime T: type, p: Promise(T)) !T {
     defer p.drop();
     var out: skry.Result(W.CodeError, T) = undefined;
-    try p.take(&out).check();
+    try p.take(&out);
     return out.get();
 }

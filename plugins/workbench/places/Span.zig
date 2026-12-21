@@ -15,7 +15,7 @@ start: usize = 0,
 /// Along the right of `in`, for a view that shows `page` bytes from `top`. Where it's dragged to.
 pub fn draw(s: *Span, d: Ui.Draw, in: Vec2f, top: usize, page: usize) ?usize {
     if (top < s.start or top - s.start >= s.len() - @min(page, s.len())) s.around(top);
-    const at = d.scrollbar(0, .{ .x = in.x - wide, .y = 0 }, .{ .x = wide, .y = in.y }, @floatFromInt(top - s.start), @floatFromInt(@max(page, 1)), @floatFromInt(s.len())).get() orelse return null;
+    const at = d.scrollbar(0, .{ .x = in.x - wide, .y = 0 }, .{ .x = wide, .y = in.y }, @floatFromInt(top - s.start), @floatFromInt(@max(page, 1)), @floatFromInt(s.len())) orelse return null;
     return s.start + @as(usize, @trunc(at));
 }
 

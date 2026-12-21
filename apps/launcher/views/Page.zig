@@ -24,12 +24,12 @@ const Toggled = kit.handlers.Toggled;
 const Typed = kit.handlers.Typed;
 const Picked = kit.handlers.Picked;
 
-pub fn print(p: Page, comptime format: []const u8, args: anytype) !Str {
-    return .from(try std.fmt.allocPrint(p.a, format, args));
+pub fn print(p: Page, comptime format: []const u8, args: anytype) ![]const u8 {
+    return std.fmt.allocPrint(p.a, format, args);
 }
 
-pub fn upper(p: Page, text: []const u8) !Str {
-    return .from(try std.ascii.allocUpperString(p.a, text));
+pub fn upper(p: Page, text: []const u8) ![]const u8 {
+    return std.ascii.allocUpperString(p.a, text);
 }
 
 // `func` with `args`, then what the player gave
@@ -56,33 +56,33 @@ pub fn picked(p: Page, comptime func: anytype, args: anytype) !Picked {
 pub fn titled(_: Page, ui: Ui.View, title: []const u8) struct { Ui.View, Ui.View } {
     const all = ui.with(.{ .padding = edge, .spacing = 18 }).column();
     const head = all.with(.{ .spacing = 14 }).flow();
-    head.title(.from(title));
+    head.title(title);
     return .{ all, head };
 }
 
 /// Under `title`.
 pub fn box(_: Page, ui: Ui.View, title: []const u8) Ui.View {
     const b = ui.with(.{ .spacing = 14 }).box();
-    b.heading(.from(title));
+    b.heading(title);
     return b;
 }
 
 pub fn note(_: Page, ui: Ui.View, text: []const u8) void {
-    if (text.len > 0) ui.with(.{ .tone = .quiet }).text(.from(text));
+    if (text.len > 0) ui.with(.{ .tone = .quiet }).text(text);
 }
 
 /// A detail line under a name.
 pub fn fact(_: Page, ui: Ui.View, what: []const u8) Ui.View {
     const f = ui.with(.{ .spacing = 3 }).column();
-    f.with(.{ .size = .small, .tone = .quiet }).text(.from(what));
+    f.with(.{ .size = .small, .tone = .quiet }).text(what);
     return f;
 }
 
 /// On or off, with what that does.
 pub fn setting(_: Page, ui: Ui.View, label: []const u8, on: ?bool, about: []const u8, tip: []const u8, changed: Toggled) void {
     const s = ui.with(.{ .spacing = 0 }).column();
-    s.with(.{ .enabled = on != null, .tip = .from(tip) }).toggle(.from(label), on orelse false, changed);
-    if (about.len > 0) s.with(.{ .tone = .quiet }).text(.from(about));
+    s.with(.{ .enabled = on != null, .tip = .from(tip) }).toggle(label, on orelse false, changed);
+    if (about.len > 0) s.with(.{ .tone = .quiet }).text(about);
 }
 
 /// What detection found of a game, in its colours.

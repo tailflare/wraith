@@ -193,7 +193,7 @@ pub fn Script(comptime L: type) type {
             /// Calls' scratch.
             rooms: Pool(Room),
 
-            pub const PlanKey = union(enum) { method: *const Unit.Trait.Method, function: DeclId, hook: DeclId, value: TypeId };
+            pub const PlanKey = union(enum) { method: *const Unit.Trait.Method, function: DeclId, hook: DeclId, detour: DeclId, value: TypeId };
 
             /// Takes over `arena`, which has `unit`, even on failure.
             pub fn init(core: *Core, gpa: Allocator, handed: W.Api, source: W.ScriptSource, arena: std.heap.ArenaAllocator, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
@@ -263,7 +263,7 @@ pub fn Script(comptime L: type) type {
             }
 
             pub fn log(core: *Core, level: W.Level, text: []const u8) void {
-                core.life.wraith.log().write(level, .from(text));
+                core.life.wraith.log().write(level, text);
             }
 
             /// A stand-in native code's done with, from any thread, the lock held or not.
@@ -433,7 +433,7 @@ pub fn Script(comptime L: type) type {
                 const p = try a.create(dyn.Plan);
                 p.* = (switch (key) {
                     .function, .hook => dyn.Plan.make(a, core.unit, sig, core.variant, &.{}),
-                    .value => dyn.Plan.withData(a, core.unit, sig, core.variant),
+                    .value, .detour => dyn.Plan.withData(a, core.unit, sig, core.variant),
                     .method => |m| if (m.static)
                         dyn.Plan.make(a, core.unit, sig, core.variant, &.{})
                     else if (dispatch == .object)
@@ -651,7 +651,7 @@ pub fn Script(comptime L: type) type {
 
         /// The error called `err`, with its explanation.
         pub fn raise(cx: *Call, name: []const u8, err: []const u8) Fail {
-            const said = cx.core.runtime.explanation(.from(err)).slice();
+            const said = cx.core.runtime.explanation(err);
             return if (said.len > 0) cx.fail("{s}: {s}: {s}", .{ name, err, said }) else cx.fail("{s}: {s}", .{ name, err });
         }
 
@@ -661,12 +661,12 @@ pub fn Script(comptime L: type) type {
             defer cx.owned = false;
             const t = inner orelse {
                 const done: *const Skry.Done = @ptrCast(@alignCast(promise));
-                done.take().check() catch |err| return raise(cx, name, @errorName(err));
+                done.take() catch |err| return raise(cx, name, @errorName(err));
                 return null;
             };
             const into = try zeroed(cx.scratch, cx.core.sizeOf(t));
             const p: *const AnyPromise = @ptrCast(@alignCast(promise));
-            p.take(@ptrCast(into)).check() catch |err| return raise(cx, name, @errorName(err));
+            p.take(@ptrCast(into)) catch |err| return raise(cx, name, @errorName(err));
             return give(cx, name, cx.core.valueAt(t, into));
         }
 
@@ -697,13 +697,13 @@ pub fn Script(comptime L: type) type {
                 .cstring => {
                     const at: usize = @intCast(try x.address());
                     if (at == 0) return L.nil(on);
-                    if (cx.in_game) return L.text(on, (core.memory.readText(at, 1 << 20).get() catch |err| return raise(cx, "its text", @errorName(err))).slice());
+                    if (cx.in_game) return L.text(on, (core.memory.readText(at, 1 << 20) catch |err| return raise(cx, "its text", @errorName(err))));
                     return L.text(on, (try x.text()).?);
                 },
                 .osstring => {
                     const at: usize = @intCast(try x.address());
                     if (at == 0) return L.nil(on);
-                    if (cx.in_game) return L.text(on, (core.memory.readText16(at, 1 << 20).get() catch |err| return raise(cx, "its text", @errorName(err))).slice());
+                    if (cx.in_game) return L.text(on, (core.memory.readText16(at, 1 << 20) catch |err| return raise(cx, "its text", @errorName(err))));
                     return L.text(on, try std.unicode.wtf16LeToWtf8Alloc(cx.scratch, (try x.text16()).?));
                 },
                 .pointer => {

@@ -28,7 +28,7 @@ pub fn follow(x: *Checks) void {
     x.changes = now;
     _ = x.arena.reset(.retain_capacity);
     x.all = &.{};
-    x.all = (copied(x.arena.allocator(), x.project.problems()) catch return).slice();
+    x.all = (copied(x.arena.allocator(), x.project.problems()) catch return);
 }
 
 /// How many things are wrong in `path`.

@@ -15,8 +15,8 @@ pub const Link = struct {
     /// A card's, with the mouse on it or not.
     pub fn draw(l: *const Link, d: Ui.Draw, size: Vec2f) void {
         const color = mix(d.colors().text, d.colors().accent, d.ease(1, if (d.hovered()) 1 else 0, 0.15));
-        d.icon(.from(l.icon), .{ .x = size.x / 2, .y = 14 }, 24, color);
-        _ = d.text(.{ .x = -8, .y = 34 }, .from(l.label), .{ .size = 14, .color = color, .room = size.x + 16, .@"align" = .center });
+        d.icon(l.icon, .{ .x = size.x / 2, .y = 14 }, 24, color);
+        _ = d.text(.{ .x = -8, .y = 34 }, l.label, .{ .size = 14, .color = color, .room = size.x + 16, .@"align" = .center });
     }
 };
 
@@ -33,7 +33,7 @@ pub const logo_spill = 24;
 /// The ghost bobbing at `seconds`, Wraith's name, and `version`.
 pub fn logo(d: Ui.Draw, size: Vec2f, version: []const u8, seconds: f64) void {
     const bob: f32 = @floatCast(4 * @sin(seconds * std.math.pi * 0.6));
-    d.icon(.from("wraith"), .{ .x = size.x / 2, .y = 92 + bob }, 145, d.colors().text);
+    d.icon("wraith", .{ .x = size.x / 2, .y = 92 + bob }, 145, d.colors().text);
     middle(d, size, 190, "WRAITH", .{ .font = .title, .size = 36, .spacing = 4, .color = d.colors().accent, .glow = 18, .glowColor = d.colors().second });
     var buf: [64]u8 = undefined;
     middle(d, size, 238, std.fmt.bufPrint(&buf, "Version {s}", .{version}) catch version, .{ .font = .code, .color = d.colors().accent });
@@ -53,22 +53,22 @@ pub fn whose(d: Ui.Draw, size: Vec2f) void {
     middle(d, size, 2, "Open source under the AGPL.", style);
     const heart = 14;
     const gap = 5;
-    const before = d.measure(.from("Made with"), style).x;
-    const after = d.measure(.from("by Tailflare"), style).x;
+    const before = d.measure("Made with", style).x;
+    const after = d.measure("by Tailflare", style).x;
     var x = (size.x - before - heart - after - 2 * gap) / 2;
     const y = 24;
-    _ = d.text(.{ .x = x, .y = y }, .from("Made with"), style);
+    _ = d.text(.{ .x = x, .y = y }, "Made with", style);
     x += before + gap;
-    d.icon(.from("heart"), .{ .x = x + heart / 2, .y = y + 9 }, heart, d.colors().second);
+    d.icon("heart", .{ .x = x + heart / 2, .y = y + 9 }, heart, d.colors().second);
     x += heart + gap;
-    _ = d.text(.{ .x = x, .y = y }, .from("by Tailflare"), style);
+    _ = d.text(.{ .x = x, .y = y }, "by Tailflare", style);
 }
 
 fn middle(d: Ui.Draw, size: Vec2f, y: f32, text: []const u8, style: Ui.TextStyle) void {
     var s = style;
     s.room = size.x;
     s.@"align" = .center;
-    _ = d.text(.{ .y = y }, .from(text), s);
+    _ = d.text(.{ .y = y }, text, s);
 }
 
 /// `from` as far to `to` as `part`, each `0xRRGGBBAA`.

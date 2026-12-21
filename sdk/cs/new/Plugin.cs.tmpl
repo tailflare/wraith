@@ -1,0 +1,25 @@
+// $Name: logs a line as it starts.
+
+using Wraith;
+
+namespace $Name
+{
+    sealed class Plugin : IPluginMain
+    {
+        public Task start(Api wraith)
+        {
+            wraith.log().write(Level.info, "Hello from $Name");
+            return Task.CompletedTask;
+        }
+
+        public Task stop() => Task.CompletedTask;
+    }
+}
+
+namespace Wraith
+{
+    public static partial class Entry
+    {
+        public static partial IPluginMain entry() => Sdk.Plugin(new $Name.Plugin());
+    }
+}

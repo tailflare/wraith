@@ -50,21 +50,7 @@ pub const Call = struct {
 
 /// What `P` gives, without the errors it can give instead.
 pub fn Answer(comptime P: type) type {
-    const V = rt.Value(P);
-    const opens = opener(V) orelse return V;
-    return @typeInfo(@typeInfo(@TypeOf(@field(V, opens))).@"fn".return_type.?).error_union.payload;
-}
-
-/// How to read the value or error out of a `V`.
-fn opener(comptime V: type) ?[]const u8 {
-    switch (@typeInfo(V)) {
-        .@"struct", .@"enum" => {},
-        else => return null,
-    }
-    for ([_][]const u8{ "get", "check" }) |name| {
-        if (@hasDecl(V, name) and @typeInfo(@typeInfo(@TypeOf(@field(V, name))).@"fn".return_type.?) == .error_union) return name;
-    }
-    return null;
+    return @typeInfo(rt.Awaited(P, error{Canceled})).error_union.payload;
 }
 
 pub fn deinit(c: *Calls) void {
@@ -132,13 +118,7 @@ fn put(c: *Calls, p: anytype, ctx: anytype, comptime then: anytype, quiet: bool)
 }
 
 fn take(c: *Calls, p: anytype, quiet: bool) ?Answer(@TypeOf(p)) {
-    const got = rt.await(c.io, p) catch |err| {
-        c.failed(err, quiet);
-        return null;
-    };
-    const opens = comptime opener(@TypeOf(got));
-    if (opens == null) return got;
-    return @field(@TypeOf(got), opens.?)(got) catch |err| {
+    return rt.await(c.io, p) catch |err| {
         c.failed(err, quiet);
         return null;
     };
@@ -211,9 +191,9 @@ test "each is heard as it's answered, with why it failed said, unless it's quiet
     try testing.expect(t.calls.step() and done.settled());
     try testing.expectEqualSlices(?u32, &.{ 2, 1 }, t.heard[0..t.count]);
 
-    _ = t.calls.askQuietly(try rt.failed(runtime, P, .internal), &t, Test.hear);
+    _ = t.calls.askQuietly(P.failed(runtime, error.internal), &t, Test.hear);
     try testing.expect(t.calls.step() and t.len == 0);
-    _ = t.calls.ask(try rt.failed(runtime, P, .internal), &t, Test.hear);
+    _ = t.calls.ask(P.failed(runtime, error.internal), &t, Test.hear);
     try testing.expect(t.calls.step());
     try testing.expectEqualStrings("internal", t.said[0..t.len]);
 

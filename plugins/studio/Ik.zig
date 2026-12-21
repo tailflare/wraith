@@ -85,7 +85,7 @@ fn gather(x: *Ik) !void {
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
-    const picks = x.picker.all().slice();
+    const picks = x.picker.all();
     var all: std.ArrayList(Chained) = .empty;
     var bare: std.ArrayList(Bare) = .empty;
     for (picks, 0..) |pick, n| {
@@ -119,23 +119,23 @@ fn describe(x: *Ik, in: Ui.View) !void {
     const ui = in.with(.{ .spacing = 6 }).column();
     switch (x.api.scene().components(W.SkeletonOverride).applied()) {
         .yes => {},
-        .unneeded => return ui.with(.{ .tone = .quiet }).text(.from("This game has nothing to pose.")),
-        else => return ui.with(.{ .tone = .quiet }).text(.from("Posing isn't supported in this game.")),
+        .unneeded => return ui.with(.{ .tone = .quiet }).text("This game has nothing to pose."),
+        else => return ui.with(.{ .tone = .quiet }).text("Posing isn't supported in this game."),
     }
-    if (x.all.len == 0) ui.with(.{ .tone = .quiet }).text(.from("No IK yet. Add some to pose a limb by dragging its end."));
+    if (x.all.len == 0) ui.with(.{ .tone = .quiet }).text("No IK yet. Add some to pose a limb by dragging its end.");
     for (x.all, 0..) |*one, i| {
         const is_chosen = std.mem.findScalar(*Chained, x.chosen, one) != null;
         const row = ui.with(.{ .key = .from(try std.fmt.allocPrint(x.arena.allocator(), "chain{d}", .{i})), .spacing = 6 }).row();
-        row.with(.{ .key = .from("on"), .tip = .from("Enabled") }).toggle(.empty, one.chain.enabled, .init(one, setEnabled));
-        row.with(.{ .key = .from("name"), .grow = 1, .on = is_chosen, .tip = .from("Select its tip") }).button(.from(one.name), .init(one, choose));
-        row.with(.{ .key = .from("solver"), .tone = .soft, .size = .small }).text(.from(solverOf(one.chain.solver).title));
+        row.with(.{ .key = .from("on"), .tip = .from("Enabled") }).toggle("", one.chain.enabled, .init(one, setEnabled));
+        row.with(.{ .key = .from("name"), .grow = 1, .on = is_chosen, .tip = .from("Select its tip") }).button(one.name, .init(one, choose));
+        row.with(.{ .key = .from("solver"), .tone = .soft, .size = .small }).text(solverOf(one.chain.solver).title);
     }
     if (x.bare.len > 0) {
         var most: u32 = std.math.maxInt(u32);
         for (x.bare) |b| most = @min(most, b.most);
-        const menu = ui.with(.{ .key = .from("add"), .icon = .from("plus"), .tip = .from("Moves the bones above the selected one to reach a target") }).menu(.from("Add IK"));
-        inline for (solvers) |s| menu.with(.{ .key = .from(s.title), .enabled = s.least <= most, .tip = .from(s.help) }).command(.from(s.title), .empty, .init(x, adds(s)));
-    } else if (x.chosen.len == 0) ui.with(.{ .tone = .quiet }).text(.from("Select a bone to end at, like a hand or a foot."));
+        const menu = ui.with(.{ .key = .from("add"), .icon = .from("plus"), .tip = .from("Moves the bones above the selected one to reach a target") }).menu("Add IK");
+        inline for (solvers) |s| menu.with(.{ .key = .from(s.title), .enabled = s.least <= most, .tip = .from(s.help) }).command(s.title, &.{}, .init(x, adds(s)));
+    } else if (x.chosen.len == 0) ui.with(.{ .tone = .quiet }).text("Select a bone to end at, like a hand or a foot.");
     if (x.chosen.len > 0) try x.settings(ui);
 }
 
@@ -168,34 +168,34 @@ fn settings(x: *Ik, ui: Ui.View) !void {
     ui.line();
     var choices: std.ArrayList(Ui.Choice) = .empty;
     for (solvers) |s| if (s.least <= most) try choices.append(a, .{ .value = @backingInt(s.is), .label = .from(s.title) });
-    ui.with(.{ .key = .from("solver"), .spacing = 4 }).named(.from("Solver")).with(.{ .grow = 1, .tip = .from(if (same_solver) solverOf(first.solver).help else "Mixed") }).pick(.empty, .from(@as([]const Ui.Choice, choices.items)), if (same_solver) @backingInt(first.solver) else various, .init(x, setSolver));
+    ui.with(.{ .key = .from("solver"), .spacing = 4 }).named("Solver").with(.{ .grow = 1, .tip = .from(if (same_solver) solverOf(first.solver).help else "Mixed") }).pick("", @as([]const Ui.Choice, choices.items), if (same_solver) @backingInt(first.solver) else various, .init(x, setSolver));
     if (all_iterate and least < most) try x.numbers(ui, "Bones", "bones", .{ .min = @floatFromInt(least), .max = @floatFromInt(most), .step = 1 }, "Number of bones, counting up from the tip");
-    ui.with(.{ .key = .from("space"), .spacing = 4 }).named(.from("Target")).with(.{ .grow = 1, .tip = .from("Whether the target moves with the character or stays in the world") }).choice(.empty, .from(&[_]skry.String{ .from("Follow character"), .from("Stay in place") }), @intFromBool(first.space == .world), .init(x, setSpace));
-    ui.with(.{ .key = .from("match"), .partly = matched > 0 and matched < x.chosen.len, .tip = .from("Rotate the tip to match the target") }).toggle(.from("Match rotation"), matched == x.chosen.len, .init(x, setMatched));
+    ui.with(.{ .key = .from("space"), .spacing = 4 }).named("Target").with(.{ .grow = 1, .tip = .from("Whether the target moves with the character or stays in the world") }).choice("", &[_]skry.String{ .from("Follow character"), .from("Stay in place") }, @intFromBool(first.space == .world), .init(x, setSpace));
+    ui.with(.{ .key = .from("match"), .partly = matched > 0 and matched < x.chosen.len, .tip = .from("Rotate the tip to match the target") }).toggle("Match rotation", matched == x.chosen.len, .init(x, setMatched));
     if (all_bend) {
-        const pole = ui.with(.{ .key = .from("pole"), .spacing = 4 }).named(.from("Pole"));
-        pole.with(.{ .key = .from("has"), .partly = poled > 0 and poled < x.chosen.len, .tip = .from("Which way to bend, like a knee or elbow") }).toggle(.empty, poled == x.chosen.len, .init(x, setPoled));
+        const pole = ui.with(.{ .key = .from("pole"), .spacing = 4 }).named("Pole");
+        pole.with(.{ .key = .from("has"), .partly = poled > 0 and poled < x.chosen.len, .tip = .from("Which way to bend, like a knee or elbow") }).toggle("", poled == x.chosen.len, .init(x, setPoled));
         if (poled == x.chosen.len) {
             const at = try a.alloc(Vec3d, poled);
             for (at, x.chosen) |*to, one| to.* = one.chain.pole.get().?;
-            pole.with(.{ .key = .from("at") }).vectors(.from(@as([]const Vec3d, at)), .{ .speed = 0.005 * metre }, .init(x, setPoles));
-            pole.with(.{ .key = .from("bend") }).reset(.from("Set to the current bend"), .init(x, poleFromBend));
+            pole.with(.{ .key = .from("at") }).vectors(@as([]const Vec3d, at), .{ .speed = 0.005 * metre }, .init(x, setPoles));
+            pole.with(.{ .key = .from("bend") }).reset("Set to the current bend", .init(x, poleFromBend));
         }
     }
     if (all_look) {
         const ways = try a.alloc(Ui.Choice, axes.len);
         for (ways, axes, 0..) |*to, label, i| to.* = .{ .value = @intCast(i), .label = .from(label) };
-        ui.with(.{ .key = .from("axis"), .spacing = 4 }).named(.from("Aim")).with(.{ .grow = 1, .tip = .from("Which axis of the bone points at the target") }).pick(.empty, .from(@as([]const Ui.Choice, ways)), if (same_axis) @backingInt(first.axis) else various, .init(x, setAxis));
+        ui.with(.{ .key = .from("axis"), .spacing = 4 }).named("Aim").with(.{ .grow = 1, .tip = .from("Which axis of the bone points at the target") }).pick("", @as([]const Ui.Choice, ways), if (same_axis) @backingInt(first.axis) else various, .init(x, setAxis));
     }
     try x.numbers(ui, "Weight", "weight", .{ .min = 0, .max = 1, .step = 0.01 }, "");
     if (all_iterate) {
-        const more = ui.with(.{ .key = .from("advanced"), .size = .small, .folded = true, .spacing = 6 }).section(.from("Advanced"));
+        const more = ui.with(.{ .key = .from("advanced"), .size = .small, .folded = true, .spacing = 6 }).section("Advanced");
         try x.numbers(more, "Iterations", "iterations", .{ .min = 1, .max = 100, .step = 1 }, "Maximum tries");
         try x.numbers(more, "Tolerance", "tolerance", .{ .min = 0.0001 * metre, .max = 0.05 * metre, .speed = 0.0001 * metre }, "How close is close enough, in game units");
     }
     const row = ui.with(.{ .key = .from("done"), .spacing = 6 }).row();
-    row.with(.{ .key = .from("bake"), .tip = .from("Keep the pose and remove the IK") }).button(.from("Bake"), .init(x, bake));
-    row.with(.{ .key = .from("remove"), .tip = .from("Remove the IK and its pose") }).button(.from("Remove"), .init(x, remove));
+    row.with(.{ .key = .from("bake"), .tip = .from("Keep the pose and remove the IK") }).button("Bake", .init(x, bake));
+    row.with(.{ .key = .from("remove"), .tip = .from("Remove the IK and its pose") }).button("Remove", .init(x, remove));
 }
 
 fn metreOf(x: *const Ik) f64 {
@@ -212,16 +212,16 @@ fn numbers(x: *Ik, ui: Ui.View, label: []const u8, comptime field: []const u8, r
         to.* = if (@TypeOf(now) == u32) @floatFromInt(now) else now;
     }
     const set = struct {
-        fn set(i: *Ik, to: skry.ConstSlice(f64)) void {
+        fn set(i: *Ik, to: []const f64) void {
             if (to.len != i.chosen.len) return;
-            for (i.chosen, to.slice()) |one, value| {
+            for (i.chosen, to) |one, value| {
                 const at = &@field(one.chain, field);
                 at.* = if (@TypeOf(at.*) == u32) @intFromFloat(@max(value, 1)) else @floatCast(value);
             }
             i.save();
         }
     }.set;
-    ui.with(.{ .key = .from(label), .spacing = 4 }).named(.from(label)).with(.{ .grow = 1, .tip = .from(tip) }).numbers(.empty, .from(@as([]const f64, values)), range, .init(x, set));
+    ui.with(.{ .key = .from(label), .spacing = 4 }).named(label).with(.{ .grow = 1, .tip = .from(tip) }).numbers("", @as([]const f64, values), range, .init(x, set));
 }
 
 /// Where a bone and its limb are now.
@@ -336,7 +336,7 @@ fn addAll(x: *Ik, solver: *const Solver) !void {
 }
 
 fn choose(one: *Chained) void {
-    one.of.picker.set(.from(&[_]W.Pick{.{ .entity = one.entity, .part = .from(one.chain.tip) }}));
+    one.of.picker.set(&[_]W.Pick{.{ .entity = one.entity, .part = .from(one.chain.tip) }});
 }
 
 fn setEnabled(one: *Chained, on: bool) void {
@@ -440,9 +440,9 @@ fn bendTo(p: *const Place, one: *Chained) void {
     one.chain.pole = .from(undo.transformPoint(p.bend() orelse return));
 }
 
-fn setPoles(x: *Ik, to: skry.ConstSlice(Vec3d)) void {
+fn setPoles(x: *Ik, to: []const Vec3d) void {
     if (to.len != x.chosen.len) return;
-    for (x.chosen, to.slice()) |one, at| one.chain.pole = .from(at);
+    for (x.chosen, to) |one, at| one.chain.pole = .from(at);
     x.save();
 }
 
@@ -470,7 +470,7 @@ fn endOne(x: *Ik, one: *const Chained, bakes: bool) !void {
     const a = x.arena.allocator();
     const scene = x.api.scene();
     // Copy it, as Wraith's answer only lasts until the next call
-    const baked: ?[]const W.BoneOverride = if (bakes) try a.dupe(W.BoneOverride, (try scene.bakeIk(one.entity, one.chain.tip).get()).slice()) else null;
+    const baked: ?[]const W.BoneOverride = if (bakes) try a.dupe(W.BoneOverride, (try scene.bakeIk(one.entity, one.chain.tip))) else null;
     const v = scene.view();
     if (v.table == null) return error.Closing;
     defer v.drop();

@@ -7,11 +7,11 @@ pub const LoadError = error{ NoModule, MissingExport };
 
 /// Loads `Api`'s exports from `module`, named `prefix` plus the field. Sets `missing` to the first one not found. Optional ones are only in some versions.
 pub fn load(comptime Api: type, memory: W.Memory, comptime prefix: []const u8, module: []const u8, missing: *[]const u8) LoadError!Api {
-    _ = memory.module(.from(module)).get() catch return error.NoModule;
+    _ = memory.module(module) catch return error.NoModule;
     var api: Api = undefined;
     const info = @typeInfo(Api).@"struct";
     inline for (info.field_names, info.field_types) |name, T| {
-        const at = memory.exported(.from(module), .from(prefix ++ name)).get() catch 0;
+        const at = memory.exported(module, prefix ++ name) catch 0;
         if (@typeInfo(T) == .optional) {
             @field(api, name) = if (at == 0) null else @ptrFromInt(at);
         } else {

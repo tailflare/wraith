@@ -241,20 +241,20 @@ pub fn close(p: *GameFiles) void {
 pub fn build(p: *GameFiles, a: std.mem.Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(p, list));
     const corner = ui.corner();
-    corner.with(.{ .tip = .from("Include files that don't exist") }).toggle(.from("Not found"), p.missing, .init(p, setMissing));
+    corner.with(.{ .tip = .from("Include files that don't exist") }).toggle("Not found", p.missing, .init(p, setMissing));
     const sides = try a.alloc(skry.String, p.plugins.items.len + 2);
     sides[0] = .from(everyone);
     sides[1] = .from(game);
     for (sides[2..], p.plugins.items) |*to, id| to.* = .from(try a.dupe(u8, p.shared.titles.of(id)));
-    corner.with(.{ .key = .from("whose"), .width = 130 }).choice(.empty, .from(@as([]const skry.String, sides)), p.side, .init(p, setSide));
-    corner.with(.{ .key = .from("show"), .width = 90 }).choice(.empty, .from(@as([]const skry.String, &shows)), p.show, .init(p, setShow));
+    corner.with(.{ .key = .from("whose"), .width = 130 }).choice("", @as([]const skry.String, sides), p.side, .init(p, setSide));
+    corner.with(.{ .key = .from("show"), .width = 90 }).choice("", @as([]const skry.String, &shows), p.show, .init(p, setShow));
     if (p.show == 0) p.files.search(corner) else p.done.search(corner);
 
     if (p.show == 0) p.files.copying(ui, p.shared.keys.panel.now.copy) else p.done.copying(ui, p.shared.keys.panel.now.copy);
     const any = p.picked() != null;
-    ui.with(.{ .enabled = any }).command(.from("Copy path"), .empty, .init(p, copyPath));
+    ui.with(.{ .enabled = any }).command("Copy path", &.{}, .init(p, copyPath));
     ui.line();
-    ui.with(.{ .enabled = any }).command(.from("Show in Explorer"), .empty, .init(p, showFile));
+    ui.with(.{ .enabled = any }).command("Show in Explorer", &.{}, .init(p, showFile));
 }
 
 fn list(p: *GameFiles, ui: Ui.View) void {
@@ -304,7 +304,7 @@ fn takeFiles(p: *GameFiles) !void {
     const now = p.shared.api.time().real();
     const a = p.files.arena.allocator();
     try p.nameAll();
-    for (p.shared.api.gameFiles().list().slice()) |f| {
+    for (p.shared.api.gameFiles().list()) |f| {
         var by: std.ArrayList(u8) = .empty;
         var shown = p.side == 0 or (p.side == 1 and f.byGame);
         if (f.byGame) try by.appendSlice(a, game);
@@ -340,7 +340,7 @@ fn pluginOf(p: *GameFiles, id: []const u8) !usize {
 fn takeDone(p: *GameFiles) !void {
     const now = p.shared.api.time().real();
     try p.nameAll();
-    const all = p.shared.api.gameFiles().activity().slice();
+    const all = p.shared.api.gameFiles().activity();
     for (0..all.len) |back| {
         const d = all[all.len - 1 - back];
         const i: usize = if (d.byGame) 0 else 1 + try p.pluginOf(d.plugin.slice());

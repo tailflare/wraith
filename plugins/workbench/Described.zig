@@ -26,7 +26,7 @@ pub const Page = struct {
     /// Sets its title, which must last until the next one.
     pub fn entitle(p: *Page, title: []const u8) void {
         p.title = title;
-        if (p.panel.table != null) p.panel.setTitle(.from(title));
+        if (p.panel.table != null) p.panel.setTitle(title);
     }
 
     pub fn isSeen(p: *const Page) bool {
@@ -68,7 +68,7 @@ pub fn Described(comptime T: type) type {
         pub fn count(x: *Self, n: ?usize) void {
             if (std.meta.eql(x.page.count, n) or x.page.panel.table == null) return;
             x.page.count = n;
-            x.page.panel.setCount(if (n) |some| .from(some) else .none);
+            x.page.panel.setCount(if (n) |some| some else null);
         }
 
         fn follow(ctx: *anyopaque) void {
@@ -80,7 +80,7 @@ pub fn Described(comptime T: type) type {
 
         fn build(x: *Self, ui: Ui.View) void {
             _ = x.arena.reset(.retain_capacity);
-            x.of.build(x.arena.allocator(), ui) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory."));
+            x.of.build(x.arena.allocator(), ui) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
         }
     };
 }

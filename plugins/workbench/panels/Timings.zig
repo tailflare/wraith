@@ -174,15 +174,15 @@ pub fn seen(p: *Timings) void {
 pub fn build(p: *Timings, _: std.mem.Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(p, list));
     const corner = ui.corner();
-    corner.with(.{ .tip = .from("") }).button(.from("Reset"), .init(p, reset));
-    corner.with(.{ .key = .from("pause"), .tone = if (p.paused) .main else .plain, .icon = .from(if (p.paused) "play" else "pause"), .tip = .from(if (p.paused) "Resume" else "Pause the figures") }).button(.from(if (p.paused) "Resume" else "Pause"), .init(p, pause));
+    corner.with(.{ .tip = .from("") }).button("Reset", .init(p, reset));
+    corner.with(.{ .key = .from("pause"), .tone = if (p.paused) .main else .plain, .icon = .from(if (p.paused) "play" else "pause"), .tip = .from(if (p.paused) "Resume" else "Pause the figures") }).button(if (p.paused) "Resume" else "Pause", .init(p, pause));
     p.shared.keepsTiming(corner);
     p.rows.search(corner);
     p.rows.copying(ui, p.shared.keys.panel.now.copy);
     ui.line();
-    ui.with(.{ .on = p.idle }).command(.from("Show idle"), .empty, .init(p, turnIdle));
-    ui.with(.{ .on = p.paused }).command(.from("Pause"), .empty, .init(p, pause));
-    ui.command(.from("Reset"), .empty, .init(p, reset));
+    ui.with(.{ .on = p.idle }).command("Show idle", &.{}, .init(p, turnIdle));
+    ui.with(.{ .on = p.paused }).command("Pause", &.{}, .init(p, pause));
+    ui.command("Reset", &.{}, .init(p, reset));
 }
 
 fn list(p: *Timings, ui: Ui.View) void {

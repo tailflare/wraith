@@ -76,20 +76,19 @@ fn captured(s: *Screenshots, want: *const Shell.Screenshots) !W.Image {
     const hud = huds.drive(W.game_entity);
     if (hud.table == null) return error.Closing;
     defer hud.drop();
-    hud.set(.from(W.HideHud{}));
-    s.api.tasks().timeout(.init(s, letShow), frame_ms).check() catch |err| return if (err == error.TimedOut) error.NoFrames else err;
+    hud.set(W.HideHud{});
+    s.api.tasks().timeout(.init(s, letShow), frame_ms) catch |err| return if (err == error.TimedOut) error.NoFrames else err;
     return s.next(want);
 }
 
 /// Waits out the frames that may have the HUD still.
 fn letShow(s: *Screenshots) void {
-    for (0..still_shown) |_| s.api.tasks().toPhase(W.DrawUi, .after).check() catch return;
+    for (0..still_shown) |_| s.api.tasks().toPhase(W.DrawUi, .after) catch return;
 }
 
 fn next(s: *Screenshots, want: *const Shell.Screenshots) !W.Image {
     const within: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(frame_ms), .clock = .awake } };
-    const result = rt.awaitFor(io, s.api.graphics().capture(!want.hideOverlay), within) catch |err| return if (err == error.Timeout) error.NoFrames else err;
-    return result.get();
+    return rt.awaitFor(io, s.api.graphics().capture(!want.hideOverlay), within) catch |err| return if (err == error.Timeout) error.NoFrames else err;
 }
 
 const Said = struct {
@@ -110,7 +109,7 @@ fn save(s: *Screenshots, a: std.mem.Allocator, image: W.Image, folder: []const u
     // Tone mapped once, for both that need it
     const flat = made: {
         errdefer if (with_exr) linear.drop();
-        break :made try (try rt.await(io, image.convert(.b8g8r8a8_unorm))).get();
+        break :made try rt.await(io, image.convert(.b8g8r8a8_unorm));
     };
     defer flat.drop();
     const small = flat.encode(.png);
@@ -124,7 +123,7 @@ fn save(s: *Screenshots, a: std.mem.Allocator, image: W.Image, folder: []const u
         } else |err| try wrong.print(a, "Couldn't save the EXR: {s}\n", .{s.why(err)});
     }
     if (failed) |why_not| return .{ .kind = .failure, .text = try std.fmt.allocPrint(a, "Couldn't save it: {s}\n{s}", .{ why_not, wrong.items }) };
-    const full = try a.dupe(u8, (try files.fullPath(.pictures, .from(png)).get()).slice());
+    const full = try a.dupe(u8, (try files.fullPath(.pictures, png)));
     return .{
         .kind = if (wrong.items.len > 0) .warning else .success,
         .text = std.mem.trimEnd(u8, try std.fmt.allocPrint(a, "Saved {s}{s}\n{s}", .{ full, also, wrong.items }), "\n"),
@@ -141,19 +140,18 @@ fn pathIn(s: *Screenshots, a: std.mem.Allocator, folder: []const u8) ![]const u8
     while (true) : (n += 1) {
         const path = try std.fs.path.join(a, &.{ folder, try names.nameOf(a, what, at, n) });
         // Another taken in the same second
-        const there = try rt.await(io, s.api.files().info(.pictures, .from(try std.mem.concat(a, u8, &.{ path, ".png" }))));
-        _ = there.get() catch return path;
+        _ = rt.await(io, s.api.files().info(.pictures, try std.mem.concat(a, u8, &.{ path, ".png" }))) catch |err| return if (rt.isFailure(err)) err else path;
     }
 }
 
 fn write(files: W.Files, encoding: anytype, path: []const u8) !void {
-    const file = try (try rt.await(io, encoding)).get();
+    const file = try rt.await(io, encoding);
     defer file.owner.drop();
-    try (try rt.await(io, files.write(.pictures, .from(path), file.bytes))).check();
+    try rt.await(io, files.write(.pictures, path, file.bytes.slice()));
 }
 
 fn copy(s: *Screenshots, image: W.Image) !void {
-    try (try rt.await(io, s.api.clipboard().setImage(image.info(), image.pixels()))).check();
+    try rt.await(io, s.api.clipboard().setImage(image.info(), image.pixels()));
 }
 
 /// Why the last call failed with `err`, valid until the next call.

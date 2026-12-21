@@ -52,22 +52,18 @@ const Shell = struct {
     /// Held while the player leaves controllers to the game.
     pads: Skry.Owned = .none,
 
-    pub fn apiLevel(_: *Shell) u32 {
-        return W.api_level;
-    }
-
     pub fn start(s: *Shell, given: W.Api) Skry.Promise(W.StartError) {
         s.wraith = given;
         s.heaps = .init(given);
         builtin.log_a = s.heaps.get(.main);
         builtin.log = given.log();
-        builtin.tasks = .{ .tasks = given.tasks() };
+        builtin.tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
         const result: W.StartError.Error!void = if (s.open()) {} else |err| failed: {
             std.log.err("can't start: {t}", .{err});
             s.close();
             break :failed error.Failed;
         };
-        return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(result)) catch .none;
+        return .ready(given.runtime(), result);
     }
 
     fn open(s: *Shell) !void {
@@ -97,8 +93,8 @@ const Shell = struct {
         try s.muting.start();
         s.keys = api.input().context(true);
         if (s.keys.table == null) return error.Closing;
-        _ = try s.keys.bindKey(.from("Wraith.Shell.Screenshots.take"), .{ .inTools = false }, .init(&s.shots, whenPressed(Screenshots.take))).get();
-        _ = try s.keys.bindKey(.from("Wraith.Shell.Audio.mute"), .{ .inTools = false }, .init(&s.muting, whenPressed(Muting.toggle))).get();
+        _ = try s.keys.bindKey("Wraith.Shell.Screenshots.take", .{ .inTools = false }, .init(&s.shots, whenPressed(Screenshots.take)));
+        _ = try s.keys.bindKey("Wraith.Shell.Audio.mute", .{ .inTools = false }, .init(&s.muting, whenPressed(Muting.toggle)));
         s.keys.enable(true);
     }
 
@@ -141,7 +137,7 @@ const Shell = struct {
 
     pub fn stop(s: *Shell) Skry.Done {
         s.close();
-        return rt.settled(s.wraith.runtime(), Skry.Done, {}) catch .none;
+        return .ready(s.wraith.runtime());
     }
 
     /// Anything that can still be called stays until it's unloaded.
@@ -162,13 +158,8 @@ const Shell = struct {
 
 var shell: Shell = .{};
 
-export fn wraith_plugin() callconv(.c) W.PluginMain {
-    return .from(&shell);
-}
-
 comptime {
-    const entry: W.Entry = &wraith_plugin;
-    _ = entry;
+    W.entry.give(&shell);
 }
 
 test {

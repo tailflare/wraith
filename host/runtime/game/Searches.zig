@@ -45,9 +45,9 @@ pub const Api = opaque {
         return .from(W.Search.from(s));
     }
 
-    pub fn show(_: *Api, kind: W.ValueKind, bytes: skry.ConstSlice(u8)) skry.String {
-        const a = Answers.fresh() catch return .empty;
-        return .from(mem.values.format(kind, bytes.slice(), a.alloc(u8, @max(512, bytes.len * 3)) catch return .empty));
+    pub fn show(_: *Api, kind: W.ValueKind, bytes: []const u8) []const u8 {
+        const a = Answers.fresh() catch return "";
+        return mem.values.format(kind, bytes, a.alloc(u8, @max(512, bytes.len * 3)) catch return "");
     }
 
     fn of(x: *Api) *Things {
@@ -103,12 +103,12 @@ const Search = struct {
         gpa.destroy(s);
     }
 
-    pub fn first(s: *Search, compare: W.SearchCompare, value: skry.String, to: skry.String) Pass.Promise {
-        return Pass.start(s, true, compare, value.slice(), to.slice());
+    pub fn first(s: *Search, compare: W.SearchCompare, value: []const u8, to: []const u8) Pass.Promise {
+        return Pass.start(s, true, compare, value, to);
     }
 
-    pub fn next(s: *Search, compare: W.SearchCompare, value: skry.String, to: skry.String) Pass.Promise {
-        return Pass.start(s, false, compare, value.slice(), to.slice());
+    pub fn next(s: *Search, compare: W.SearchCompare, value: []const u8, to: []const u8) Pass.Promise {
+        return Pass.start(s, false, compare, value, to);
     }
 
     pub fn undo(s: *Search) bool {
@@ -419,11 +419,11 @@ const Trial = struct {
     }
 
     fn open(t: *Trial, options: W.SearchOptions) !W.Search {
-        return t.h.plugins[0].searches().open(options).get();
+        return t.h.plugins[0].searches().open(options);
     }
 
     fn got(t: *Trial, p: anytype) !u64 {
-        return (try rt.await(test_io, p)).get() catch |err| {
+        return rt.await(test_io, p) catch |err| {
             std.debug.print("{t}: {s}\n", .{ err, rt.explanation(t.h.runtime, err) });
             return err;
         };
@@ -433,7 +433,7 @@ const Trial = struct {
     fn find(_: *Trial, s: W.Search, value: *const u32) ?u64 {
         var from: u64 = 0;
         while (true) {
-            const some = s.hits(from, 10_000).slice();
+            const some = s.hits(from, 10_000);
             if (some.len == 0) return null;
             for (some) |x| if (x.address == @intFromPtr(value)) return x.value;
             from += some.len;
@@ -451,11 +451,11 @@ test "a value is searched for as it changes, with the game stopped or not, and u
         const s = try t.open(.{ .kind = .u32, .pause = pause });
         defer s.drop();
         try testing.expectEqual(0, s.state().passes);
-        const found = try t.got(s.first(.equal, .from("0x5EA2C411"), .empty));
+        const found = try t.got(s.first(.equal, "0x5EA2C411", ""));
         try testing.expectEqual(0x5EA2C411, t.find(s, value));
         // Straight after, as it isn't busy once it's told
         value.* += 1;
-        try testing.expect(try t.got(s.next(.increasedBy, .from("1"), .empty)) >= 1);
+        try testing.expect(try t.got(s.next(.increasedBy, "1", "")) >= 1);
         try testing.expectEqual(0x5EA2C412, t.find(s, value));
         const now = s.state();
         try testing.expect(!now.running and now.passes == 2 and now.size == 4 and now.undoes and now.took > 0);
@@ -463,7 +463,7 @@ test "a value is searched for as it changes, with the game stopped or not, and u
         try testing.expectEqual(found, s.state().count);
         try testing.expectEqual(0x5EA2C411, t.find(s, value));
     }
-    try testing.expectEqualStrings("1.5", t.h.plugins[0].searches().show(.f32, .from(std.mem.asBytes(&@as(f32, 1.5)))).slice());
+    try testing.expectEqualStrings("1.5", t.h.plugins[0].searches().show(.f32, std.mem.asBytes(&@as(f32, 1.5))));
 }
 
 test "an unknown value is found by how it changes" {
@@ -474,13 +474,13 @@ test "an unknown value is found by how it changes" {
     defer s.drop();
     const value = &t.values[123];
     value.* = 100;
-    try testing.expect(try t.got(s.first(.unknown, .empty, .empty)) >= t.values.len);
+    try testing.expect(try t.got(s.first(.unknown, "", "")) >= t.values.len);
     value.* = 93;
-    _ = try t.got(s.next(.decreasedBy, .from("7"), .empty));
+    _ = try t.got(s.next(.decreasedBy, "7", ""));
     try testing.expectEqual(93, t.find(s, value));
-    _ = try t.got(s.next(.unchanged, .empty, .empty));
+    _ = try t.got(s.next(.unchanged, "", ""));
     value.* = 94;
-    _ = try t.got(s.next(.between, .from("90"), .from("95")));
+    _ = try t.got(s.next(.between, "90", "95"));
     try testing.expectEqual(94, t.find(s, value));
 }
 
@@ -492,28 +492,28 @@ test "what it can't do is said, and one under way stops as it's cancelled, dropp
     const s = try t.open(.{ .kind = .i8 });
     const expect = struct {
         fn expect(runtime: rt.Runtime, err: anyerror, why: []const u8, p: Pass.Promise) !void {
-            try testing.expectError(err, (try rt.await(test_io, p)).get());
+            try testing.expectError(err, rt.await(test_io, p));
             try testing.expectEqualStrings(why, rt.explanation(runtime, err));
         }
     }.expect;
-    try expect(r, error.Unsuited, "start with a first search", s.next(.equal, .from("1"), .empty));
-    try expect(r, error.Unsuited, "start with a first search", s.first(.changed, .empty, .empty));
-    try expect(r, error.InvalidValue, "not an i8", s.first(.equal, .from("one"), .empty));
-    try expect(r, error.InvalidValue, "too big for an i8", s.first(.equal, .from("256"), .empty));
-    try expect(r, error.InvalidValue, "it needs a value", s.first(.between, .from("1"), .empty));
-    try testing.expectError(error.Unsuited, t.h.plugins[0].searches().open(.{ .kind = @fromBackingInt(99) }).get());
+    try expect(r, error.Unsuited, "start with a first search", s.next(.equal, "1", ""));
+    try expect(r, error.Unsuited, "start with a first search", s.first(.changed, "", ""));
+    try expect(r, error.InvalidValue, "not an i8", s.first(.equal, "one", ""));
+    try expect(r, error.InvalidValue, "too big for an i8", s.first(.equal, "256", ""));
+    try expect(r, error.InvalidValue, "it needs a value", s.first(.between, "1", ""));
+    try testing.expectError(error.Unsuited, t.h.plugins[0].searches().open(.{ .kind = @fromBackingInt(99) }));
 
-    const first = s.first(.unknown, .empty, .empty);
-    try expect(r, error.Busy, "still searching", s.first(.unknown, .empty, .empty));
+    const first = s.first(.unknown, "", "");
+    try expect(r, error.Busy, "still searching", s.first(.unknown, "", ""));
     try testing.expectEqual(0, s.hits(0, 10).len);
     _ = first.cancel();
     while (s.state().running) os.thread.sleepMs(1);
     const was = s.state();
     try testing.expect(was.passes == 0 and was.count == 0);
-    s.first(.unknown, .empty, .empty).drop();
+    s.first(.unknown, "", "").drop();
     s.drop();
 
     // Left running, and open
     const left = try t.open(.{ .kind = .u8 });
-    left.first(.unknown, .empty, .empty).drop();
+    left.first(.unknown, "", "").drop();
 }

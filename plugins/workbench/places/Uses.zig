@@ -24,7 +24,7 @@ pub fn ofMemory(all: *const Facts, address: usize, size: usize, kind: ?W.ValueKi
     const running = one != null and one.?.running;
     const tools = f.ui.with(.{ .key = .from("tools"), .spacing = 6 }).flow();
     for ([_]Watching.For{ .writes, .reads }, [_][]const u8{ "What writes it", "What reads it" }, [_][]const u8{ "Find every instruction that writes to it", "Find every instruction that reads it" }) |what, label, tip| {
-        tools.with(.{ .key = .from(@tagName(what)), .on = running and one.?.what == what, .tip = .from(tip) }).button(.from(label), try lib_view.handlers.press(all.a, Shared.watch, .{ shared, what, address, size }));
+        tools.with(.{ .key = .from(@tagName(what)), .on = running and one.?.what == what, .tip = .from(tip) }).button(label, try lib_view.handlers.press(all.a, Shared.watch, .{ shared, what, address, size }));
     }
     try stopping(&f, tools, address, false, running);
     problem(&f, address);
@@ -46,7 +46,7 @@ pub fn ofCode(all: *const Facts, address: usize) !void {
     heading(&f, one);
     const running = one != null and one.?.running;
     const tools = f.ui.with(.{ .key = .from("tools"), .spacing = 6 }).flow();
-    tools.with(.{ .key = .from("used"), .on = running, .tip = .from("Find every address it reads or writes") }).button(.from("What it accesses"), try lib_view.handlers.press(all.a, Shared.watch, .{ shared, .used, address, @as(usize, 1) }));
+    tools.with(.{ .key = .from("used"), .on = running, .tip = .from("Find every address it reads or writes") }).button("What it accesses", try lib_view.handlers.press(all.a, Shared.watch, .{ shared, .used, address, @as(usize, 1) }));
     try stopping(&f, tools, address, true, running);
     problem(&f, address);
     const x = one orelse return;
@@ -59,7 +59,7 @@ pub fn ofCode(all: *const Facts, address: usize) !void {
 const used_columns = [_]Column{ .{ .title = "Does", .width = 78, .tone = .quiet }, .{ .title = "Times", .width = 56 }, .{ .title = "Now", .width = 72, .tone = .second } };
 
 fn stopping(f: *const Facts, tools: Ui.View, address: usize, code: bool, running: bool) !void {
-    tools.with(.{ .key = .from("stop"), .enabled = running, .tip = .from("Keeps the results") }).button(.from("Stop"), try lib_view.handlers.press(f.a, stop, .{ f.shared, address, code }));
+    tools.with(.{ .key = .from("stop"), .enabled = running, .tip = .from("Keeps the results") }).button("Stop", try lib_view.handlers.press(f.a, stop, .{ f.shared, address, code }));
 }
 
 fn stop(shared: *Shared, address: usize, code: bool) void {
@@ -84,7 +84,7 @@ const Listed = struct {
         const use = &x.uses[@intCast(i)];
         const ui = in.with(.{ .grow = 1, .spacing = 6 }).row();
         if (l.code) {
-            const bytes = f.shared.api.memory().readAvailable(use.address, @min(use.size, 8), .live).slice();
+            const bytes = f.shared.api.memory().readAvailable(use.address, @min(use.size, 8), .live);
             const value = valueOf(f.shared, f.a, null, bytes);
             const does = units.say(f.a, "{s} {d}", .{ if (!use.writes) "reads" else if (use.reads) "changes" else "writes", use.size });
             try l.first(ui, x, use.address, named(f.shared, f.a, use.address), .{ .hex = .{ .address = use.address, .size = use.size } });
@@ -103,7 +103,7 @@ const Listed = struct {
 
     /// The link it goes to, with the last clicked one marked.
     fn first(l: *Listed, ui: Ui.View, x: *const Watching.One, key: usize, text: []const u8, go: Facts.Go) !void {
-        ui.with(.{ .key = .from("first"), .tone = if (x.picked == key) .plain else .main, .grow = 1, .cut = true }).text(.from(text));
+        ui.with(.{ .key = .from("first"), .tone = if (x.picked == key) .plain else .main, .grow = 1, .cut = true }).text(text);
         ui.press(try lib_view.handlers.press(l.facts.a, goTo, .{ l, key, go }));
     }
 
@@ -122,7 +122,7 @@ fn list(f: *const Facts, x: *const Watching.One, of: Listed) !void {
 /// How long it's been.
 fn heading(f: *const Facts, one: ?*const Watching.One) void {
     const x = one orelse return;
-    f.ui.corner().with(.{ .tone = if (x.running) .success else .quiet }).text(.from(units.say(f.a, "{s}{d:.0} s", .{ if (x.running) "for " else "stopped after ", @floor(x.lasted()) })));
+    f.ui.corner().with(.{ .tone = if (x.running) .success else .quiet }).text(units.say(f.a, "{s}{d:.0} s", .{ if (x.running) "for " else "stopped after ", @floor(x.lasted()) }));
 }
 
 fn problem(f: *const Facts, address: usize) void {
@@ -139,7 +139,7 @@ fn empty(f: *const Facts, x: *const Watching.One, text: []const u8) void {
 /// The first column fills the space left by the others.
 fn titles(f: *const Facts, first: []const u8, others: []const Column) void {
     const ui = f.ui.with(.{ .key = .from("titles"), .spacing = 6 }).row();
-    ui.with(.{ .grow = 1, .tone = .quiet }).text(.from(first));
+    ui.with(.{ .grow = 1, .tone = .quiet }).text(first);
     for (others) |one| right(ui, one.width, .quiet, one.title);
 }
 
@@ -150,11 +150,11 @@ fn cells(ui: Ui.View, columns: []const Column, texts: []const []const u8) void {
 fn right(ui: Ui.View, width: f32, tone: Ui.Tone, text: []const u8) void {
     const cell = ui.with(.{ .width = width, .spacing = 0 }).row();
     cell.gap();
-    cell.with(.{ .tone = tone }).text(.from(text));
+    cell.with(.{ .tone = tone }).text(text);
 }
 
 pub fn named(shared: *const Shared, a: std.mem.Allocator, address: usize) []const u8 {
-    if (shared.api.addresses().nameOf(address).optional()) |name| return a.dupe(u8, name) catch "";
+    if (shared.api.addresses().nameOf(address)) |name| return a.dupe(u8, name) catch "";
     return units.say(a, "{X}", .{address});
 }
 
@@ -166,7 +166,7 @@ pub fn ipOf(cpu: *const W.Cpu) usize {
 pub fn valueOf(shared: *const Shared, a: std.mem.Allocator, kind: ?W.ValueKind, bytes: []const u8) []const u8 {
     if (bytes.len == 0) return "??";
     if (kind) |k| {
-        const text = shared.api.searches().show(k, .from(bytes)).slice();
+        const text = shared.api.searches().show(k, bytes);
         if (text.len > 0) return a.dupe(u8, text) catch "";
     }
     return guess(a, bytes);

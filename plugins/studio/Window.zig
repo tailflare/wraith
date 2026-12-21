@@ -166,7 +166,7 @@ fn make(w: *Window) void {
     w.settings_panel = w.tool.add(.{ .key = .from("settings"), .title = .from("Settings"), .icon = .from("settings"), .size = .{ .width = 560, .height = 420 } }, .init(&w.settings_page, SettingsPage.build));
     w.tool.bar(.init(w, bar));
     w.tool.status(.init(w, status));
-    w.tool.mode(.from("Studio"), .init(w, arrange));
+    w.tool.mode("Studio", .init(w, arrange));
     w.made = true;
 }
 
@@ -181,22 +181,22 @@ fn arrange(_: *Window, at: W.Layout) void {
 }
 
 fn put(at: W.Layout, key: []const u8) void {
-    at.tabs(.from(&[_]wraith.skry.String{.from(key)}));
+    at.tabs(&[_]wraith.skry.String{.from(key)});
 }
 
 fn bar(w: *Window, ui: Ui.View) void {
     const row = ui.with(.{ .spacing = 0 }).row();
-    w.tool.commands(row.menu(.from("Edit")));
-    const menu = row.menu(.from("Window"));
+    w.tool.commands(row.menu("Edit"));
+    const menu = row.menu("Window");
     w.tool.panels(menu);
     menu.line();
-    menu.command(.from("Reset layout"), .empty, .init(w, putBack));
-    menu.with(.{ .key = .from("notices"), .enabled = w.notices.isAnyClosed() }).command(.from("Show hidden notices"), .empty, .init(&w.notices, Notices.showAll));
-    menu.command(.from("Close"), .empty, .init(w, hide));
-    row.with(.{ .key = .from("left"), .grow = 1 }).text(.empty);
-    row.with(.{ .key = .from("on game"), .size = .small, .icon = .from("eye"), .on = w.marks.on_game.load(.acquire), .tip = .from("Draw the same markers over the game") }).button(.from("Show in game"), .init(w, toggleOnGame));
+    menu.command("Reset layout", &.{}, .init(w, putBack));
+    menu.with(.{ .key = .from("notices"), .enabled = w.notices.isAnyClosed() }).command("Show hidden notices", &.{}, .init(&w.notices, Notices.showAll));
+    menu.command("Close", &.{}, .init(w, hide));
+    row.with(.{ .key = .from("left"), .grow = 1 }).text("");
+    row.with(.{ .key = .from("on game"), .size = .small, .icon = .from("eye"), .on = w.marks.on_game.load(.acquire), .tip = .from("Draw the same markers over the game") }).button("Show in game", .init(w, toggleOnGame));
     const settings = w.settings_panel;
-    row.with(.{ .key = .from("settings"), .icon = .from("settings"), .tone = .quiet, .on = settings.table != null and settings.isSeen(), .tip = .from("Settings") }).button(.empty, .init(w, toggleSettings));
+    row.with(.{ .key = .from("settings"), .icon = .from("settings"), .tone = .quiet, .on = settings.table != null and settings.isSeen(), .tip = .from("Settings") }).button("", .init(w, toggleSettings));
 }
 
 /// Closed if they're seen.
@@ -222,9 +222,9 @@ fn status(w: *Window, ui: Ui.View) void {
     const row = ui.with(.{ .spacing = 18 }).row();
     var text: [64]u8 = undefined;
     const posed = w.posedCount();
-    if (posed > 0) row.with(.{ .key = .from("posed") }).text(.from(std.fmt.bufPrint(&text, "{d} {s} posed", .{ posed, if (posed == 1) "bone" else "bones" }) catch ""));
-    row.with(.{ .key = .from("space"), .grow = 1 }).text(.empty);
-    row.with(.{ .key = .from("fps"), .tone = .soft }).text(.from(std.fmt.bufPrint(&text, "Game {d:.0} fps", .{w.api.time().frames().stats().fps}) catch ""));
+    if (posed > 0) row.with(.{ .key = .from("posed") }).text(std.fmt.bufPrint(&text, "{d} {s} posed", .{ posed, if (posed == 1) "bone" else "bones" }) catch "");
+    row.with(.{ .key = .from("space"), .grow = 1 }).text("");
+    row.with(.{ .key = .from("fps"), .tone = .soft }).text(std.fmt.bufPrint(&text, "Game {d:.0} fps", .{w.api.time().frames().stats().fps}) catch "");
 }
 
 /// How many selected entities are posed.

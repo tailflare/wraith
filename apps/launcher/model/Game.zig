@@ -105,7 +105,7 @@ fn heardPlugins(of: Of, answer: ?Calls.Answer(@TypeOf(C.Daemon.plugins(undefined
     if (of.pid != g.pid) return;
     g.asking = false;
     if (answer) |x| {
-        g.plugins.set(g.m.a, g.m.unit, x.slice());
+        g.plugins.set(g.m.a, g.m.unit, x);
         g.m.changed();
     }
     if (!g.again) return;
@@ -124,7 +124,7 @@ pub fn askListed(g: *Game) void {
     }
     g.asking_listed = true;
     const game = g.m.a.dupe(u8, g.listed_for.items) catch return;
-    g.m.calls.askQuietly(d.available(.from(game)), For{ .g = g, .game = game }, heardListed);
+    g.m.calls.askQuietly(d.available(game), For{ .g = g, .game = game }, heardListed);
 }
 
 fn heardListed(f: For, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefined, undefined)))) void {
@@ -134,7 +134,7 @@ fn heardListed(f: For, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefine
     const again = g.listed_again or !std.mem.eql(u8, f.game, g.listed_for.items);
     g.listed_again = false;
     if (again) return g.askListed();
-    g.listed.set(g.m.a, g.m.unit, (answer orelse return).slice());
+    g.listed.set(g.m.a, g.m.unit, (answer orelse return));
     g.m.changed();
 }
 
@@ -142,7 +142,7 @@ fn heardListed(f: For, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefine
 pub fn setPlugin(g: *Game, id: []const u8, on: bool) void {
     const d = g.m.daemon orelse return;
     g.warning.clearRetainingCapacity();
-    _ = g.m.calls.ask(d.setPlugin(.from(g.listed_for.items), .from(id), on), g, heardSet);
+    _ = g.m.calls.ask(d.setPlugin(g.listed_for.items, id, on), g, heardSet);
 }
 
 fn heardSet(g: *Game, _: ?void) void {
@@ -154,7 +154,7 @@ fn heardSet(g: *Game, _: ?void) void {
 pub fn reloadPlugins(g: *Game, id: []const u8) void {
     const d = g.m.daemon orelse return;
     if (g.pid == 0) return;
-    _ = g.m.calls.ask(d.reloadPlugins(g.pid, .from(if (id.len == 0) null else id)), g, heardSet);
+    _ = g.m.calls.ask(d.reloadPlugins(g.pid, if (id.len == 0) null else id), g, heardSet);
 }
 
 /// Asks first about turning it off.
@@ -173,12 +173,12 @@ fn askProxy(g: *Game) void {
     g.known = false;
     g.proxy = null;
     const d = g.m.daemon orelse return;
-    if (g.exe.items.len > 0) g.m.calls.askQuietly(d.proxy(.from(g.exe.items)), g, heardProxy);
+    if (g.exe.items.len > 0) g.m.calls.askQuietly(d.proxy(g.exe.items), g, heardProxy);
 }
 
 fn heardProxy(g: *Game, answer: ?Calls.Answer(@TypeOf(C.Daemon.proxy(undefined, undefined)))) void {
     g.known = true;
-    g.proxy = if (answer) |p| p.get() else null;
+    g.proxy = if (answer) |p| p else null;
     g.m.changed();
 }
 
@@ -188,7 +188,7 @@ pub fn setProxy(g: *Game, on: bool) void {
     const d = g.m.daemon orelse return;
     if (g.exe.items.len == 0) return g.m.play.askExe(i.id.slice());
     if (!on) {
-        _ = g.m.calls.ask(d.removeProxy(.from(g.exe.items)), g, heardRemoved);
+        _ = g.m.calls.ask(d.removeProxy(g.exe.items), g, heardRemoved);
     } else if (g.m.play.guarded(i.anticheat.slice())) {
         g.m.play.guard(words.nameOf(i), i.anticheat.slice(), .{ .proxy = g.exe.items });
     } else g.addProxy(g.exe.items, false);
@@ -196,7 +196,7 @@ pub fn setProxy(g: *Game, on: bool) void {
 
 pub fn addProxy(g: *Game, exe: []const u8, ignore_anticheat: bool) void {
     const d = g.m.daemon orelse return;
-    _ = g.m.calls.ask(d.addProxy(.from(exe), .none, ignore_anticheat), g, heardAdded);
+    _ = g.m.calls.ask(d.addProxy(exe, null, ignore_anticheat), g, heardAdded);
 }
 
 fn heardAdded(g: *Game, _: ?C.Proxy) void {

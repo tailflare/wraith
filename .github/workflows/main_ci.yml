@@ -90,6 +90,9 @@ jobs:
     steps:
       - name: checkout repository
         uses: actions/checkout@v7
+        with:
+          # The API check reads the commits since the last release
+          fetch-depth: 0
 
       - name: install zig
         uses: mlugg/setup-zig@v2
@@ -110,15 +113,21 @@ jobs:
       - name: build
         run: zig build dist -Drelease -Doptimize=fast --summary all
 
-      # Plugins built with the last release keep working, unless the API level was raised
+      # Plugins built with the last release keep working, unless the API level was raised or a commit since says [api-break]
       - name: check the API against the last release
         shell: bash
         run: |
           last=$(curl -fsS https://repo.wraith.io/wraith/latest.json | jq -r .version)
           curl -fsSL -o last-sdk.zip "https://repo.wraith.io/wraith/$last/sdk-$last.zip"
-          mkdir last-sdk && unzip -q last-sdk.zip -d last-sdk
+          # Windows' runners have 7-Zip, not unzip
+          7z x -y -olast-sdk last-sdk.zip > /dev/null
           if [ ! -d last-sdk/skb ]; then
             echo "$last has no .skb to check against"
             exit 0
           fi
-          zig build api-compat "-Dlast=$PWD/last-sdk/skb" --summary none
+          if zig build api-compat "-Dlast=$PWD/last-sdk/skb" --summary none; then exit 0; fi
+          if git log "v$last..HEAD" --format=%B | grep -qF '[api-break]'; then
+            echo "::warning::the API breaks plugins built with $last, allowed by [api-break] in a commit since"
+            exit 0
+          fi
+          exit 1

@@ -133,7 +133,7 @@ const Patching = struct {
 
 /// Where its function called `name` in `language` is, or 0. Under the running's lock, on any thread.
 pub fn made(b: *const Block, language: []const u8, name: []const u8) usize {
-    for (b.codes.items) |c| if (std.mem.eql(u8, c.script.about.language, language)) return c.guarded.made(.from(name));
+    for (b.codes.items) |c| if (std.mem.eql(u8, c.script.about.language, language)) return c.guarded.made(name);
     return 0;
 }
 
@@ -245,15 +245,11 @@ pub const Job = struct {
         // Why it failed is in its script's heap
         defer Tasks.letGo();
         const code = j.code.guarded;
-        const given = rt.await(j.block.lifetime.tasks.fibers.io(), switch (j.what) {
+        rt.await(j.block.lifetime.tasks.fibers.io(), switch (j.what) {
             .start => code.start(),
             .stop => code.stop(),
-            .act => code.act(.from(j.name)),
+            .act => code.act(j.name),
         }) catch |err| {
-            j.why = @errorName(err);
-            return;
-        };
-        given.check() catch |err| {
             const why = rt.explanation(j.block.lifetime.plugin.runtime, err);
             j.why = j.arena.allocator().dupe(u8, if (why.len > 0) why else @errorName(err)) catch "out of memory";
         };

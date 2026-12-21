@@ -48,7 +48,7 @@ pub fn build(x: *Inspector, a: std.mem.Allocator, ui_: Ui.View) !void {
     const row = l.rowOf(x.id) orelse {
         x.typing = null;
         const none = if (l.chosen.items.len > 1) "Select just one to change it." else "Select one to change it.";
-        return ui_.with(.{ .tone = .quiet }).text(.from(none));
+        return ui_.with(.{ .tone = .quiet }).text(none);
     };
     const e = &row.entry;
     const ui = ui_.with(.{ .key = .from(std.mem.asBytes(&x.id)), .spacing = 4 }).column();
@@ -61,9 +61,9 @@ pub fn build(x: *Inspector, a: std.mem.Allocator, ui_: Ui.View) !void {
     try x.box(&f, "Address", .location, e.location.slice(), "game.exe+0x10");
     const labels = try a.alloc(skry.String, kinds.all.len);
     for (labels, kinds.all) |*to, k| to.* = .from(k.label);
-    f.room("Kind").with(.{ .key = .from("kind") }).choice(.empty, .from(@as([]const skry.String, labels)), @intCast(kinds.at(e.kind)), .init(x, setKind));
+    f.room("Kind").with(.{ .key = .from("kind") }).choice("", @as([]const skry.String, labels), @intCast(kinds.at(e.kind)), .init(x, setKind));
     if (kinds.isWhole(e.kind)) {
-        f.room("Display as").with(.{ .key = .from("look") }).choice(.empty, .from(&[_]skry.String{ .from("number"), .from("hex") }), @intFromBool(e.hex), .init(x, setLook));
+        f.room("Display as").with(.{ .key = .from("look") }).choice("", &[_]skry.String{ .from("number"), .from("hex") }, @intFromBool(e.hex), .init(x, setLook));
     } else if (!kinds.isNumber(e.kind)) try x.box(&f, "Bytes", .length, units.say(a, "{d}", .{kinds.lengthOf(e)}), "");
     // Its text is valid until the next call
     const now = l.shared.api.addressList().read(e.id);
@@ -80,7 +80,7 @@ fn box(x: *Inspector, f: *const Facts, label: []const u8, part: Part, shown: []c
     const starts = x.starting == part;
     const key = if (starts) units.say(f.a, "{t} {d}", .{ part, x.asked }) else @tagName(part);
     const text = if (x.typing == part) x.typed.get() else shown;
-    f.room(label).with(.{ .key = .from(key), .grow = 1, .on = starts }).field(.from(hint), .from(text), try handlers.typed(f.a, type_, .{ x, part }), .none, .init(x, done));
+    f.room(label).with(.{ .key = .from(key), .grow = 1, .on = starts }).field(hint, text, try handlers.typed(f.a, type_, .{ x, part }), .none, .init(x, done));
 }
 
 fn type_(x: *Inspector, part: Part, text: []const u8) void {

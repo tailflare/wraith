@@ -76,7 +76,7 @@ pub fn follow(x: *Cursor) void {
     x.changes = b.changes;
     x.caret = caret;
     // With a syntax error, it stays as it was
-    const found = (x.shared.api.syntax().around(.from(b.text.items), caret).get() catch return).slice();
+    const found = (x.shared.api.syntax().around(b.text.items, caret) catch return);
     if (found.len == 0) return;
     const was = if (x.last()) |p| std.hash.Wyhash.hash(0, p.name.slice()) else 0;
     _ = x.arena.reset(.retain_capacity);
@@ -129,7 +129,7 @@ pub fn build(x: *Cursor, a: std.mem.Allocator, ui: Ui.View, path: []const u8) !v
         x.tweak.show(t.id.slice());
         return x.tweak.build(a, ui, .{ .ctx = x, .func = more });
     }
-    const part = x.last() orelse return ui.with(.{ .tone = .quiet }).text(.from("Put the cursor in a declaration to see it here."));
+    const part = x.last() orelse return ui.with(.{ .tone = .quiet }).text("Put the cursor in a declaration to see it here.");
     if (x.declared(a, path)) |one| return x.buildDeclared(ui, one);
     const f: Facts = .init(ui, a, x.shared, null);
     const name_is = part.name.slice();

@@ -64,7 +64,7 @@ pub fn step(x: *Logs) void {
     if (now -| x.asked < pause) return;
     x.asked = now;
     x.asking = true;
-    x.m.calls.askQuietly(d.readLog(.from(pid), x.next), Ask{ .x = x, .pick = x.reading }, Ask.heard);
+    x.m.calls.askQuietly(d.readLog(pid, x.next), Ask{ .x = x, .pick = x.reading }, Ask.heard);
 }
 
 const Ask = struct {

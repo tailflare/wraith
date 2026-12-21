@@ -1,5 +1,4 @@
-//! The site's catalog for the daemon: what it has, installing from it, and keeping a game's plugins current before
-//! it's played.
+//! The site's catalog: what it has, installing, and updating a game's plugins.
 
 const std = @import("std");
 const rt = @import("skry_rt_zig");
@@ -127,8 +126,7 @@ pub fn availableLater(d: *Daemon, game: ?[]const u8, resolver: rt.Resolver) void
     }));
 }
 
-/// The catalog's plugins this Wraith loads, then those installed without it, then built-ins, all for `game` if
-/// given. Without the catalog, only the last two.
+/// The catalog's plugins, then other installed ones, then built-ins.
 fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?[]const u8) (Error || error{OutOfMemory})!skry.Slice(W.PluginListing) {
     var why: Why = .{ .a = a };
     const got: ?catalog.Catalog = get(d, a, &why) catch |err| switch (err) {
@@ -375,8 +373,7 @@ pub fn uninstallForLater(d: *Daemon, id: []const u8, resolver: rt.Resolver) void
     rt.resolve(resolver, GameChanged.from(changesOf(rt.holding(&resolver), done) catch return resolver.fail(.internal)));
 }
 
-/// Before `install` is played from `exe`: its essentials got or updated, taken down releases taken out, and its
-/// other plugins updated. What can't be done is logged, so it never stops the game.
+/// Updates `install`'s plugins before it's played. Failures are logged, never stopping the game.
 pub fn keep(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();

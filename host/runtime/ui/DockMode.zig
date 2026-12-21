@@ -156,8 +156,8 @@ pub const Place = struct {
         return p.split(.down, part);
     }
 
-    pub fn tabs(p: *Place, keys: skry.ConstSlice(skry.String)) void {
-        p.copy(keys.slice()) catch {
+    pub fn tabs(p: *Place, keys: []const skry.String) void {
+        p.copy(keys) catch {
             p.of.short = true;
         };
     }

@@ -5,6 +5,9 @@ error HookError {
     /// Not code, or not a function pointer.
     InvalidAddress,
 
+    /// No address was given, as its signature or export wasn't found.
+    NotFound,
+
     /// Another hook or patch is in the way.
     AlreadyHooked,
 
@@ -17,14 +20,11 @@ error HookError {
 }
 
 struct HookOptions {
-    /// `address` is a function pointer, like a vtable's, so only calls through it are hooked.
-    pointer: bool = false,
-
     /// Runs the detour on the game's own stack instead of a task. For very hot functions, or ones that throw. Always on for C# methods.
     direct: bool = false,
 
-    /// Set to the original function, or the previous hook. Valid until the hook is dropped.
-    original: ?*usize = null,
+    /// Off, calls go straight to the game until `setEnabled`.
+    enabled: bool = true,
 }
 
 struct MidHookOptions {
@@ -41,11 +41,22 @@ trait Hook: Skry.Owned {
     fn setEnabled(on: bool) void;
 }
 
+/// A hook and what its detour calls to carry on.
+struct Detour<F: fn> {
+    hook: Hook,
+
+    /// The function, or the hook before this one. Valid until the hook is dropped.
+    original: *F,
+}
+
 /// Hooks on the game's code.
 trait Hooks {
-    /// Sends calls of `address` to `detour`, which must have the same type. Up to 32 stack arguments.
-    fn add(address: usize, detour: usize, options: HookOptions) HookError!Hook;
+    /// Sends calls of `at` to `detour`, once `into` has the hook. Up to 32 stack arguments.
+    fn add<F: fn>(at: ?*F, detour: F, into: *Detour<F>, options: HookOptions) HookError!void;
 
-    /// Calls `callback` as the game reaches the instruction at `address`, with its registers.
-    fn mid(address: usize, callback: fn(cpu: *Cpu) void, options: MidHookOptions) HookError!Hook;
+    /// Hooks the function pointer at `slot`, like a vtable's: only calls through it.
+    fn addSlot<F: fn>(slot: ?*?*F, detour: F, into: *Detour<F>, options: HookOptions) HookError!void;
+
+    /// Calls `callback` as the game reaches the instruction at `at`, with its registers.
+    fn mid(at: ?*u8, callback: fn(cpu: *Cpu) void, options: MidHookOptions) HookError!Hook;
 }

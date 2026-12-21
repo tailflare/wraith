@@ -8,14 +8,14 @@ const W = @import("wraith").Wraith;
 pub fn commands(api: W.Api, ui: Ui.View) void {
     here = api;
     const allowed = api.settings().of(Danger).get().allowed;
-    ui.with(.{ .on = allowed, .tip = .from("These close or crash the game on purpose") }).command(.from("Enable these"), .empty, .init(&here, allow));
+    ui.with(.{ .on = allowed, .tip = .from("These close or crash the game on purpose") }).command("Enable these", &.{}, .init(&here, allow));
     ui.line();
     inline for (.{
         .{ "Abort", "Close the game right away", abort },
         .{ "Crash", "Write to address 0", crashes },
         .{ "Panic", "Panic in the workbench", panics },
         .{ "Breakpoint", "Hit an unhandled int3", breaks },
-    }) |one| ui.with(.{ .enabled = allowed, .tone = .danger, .tip = .from(one[1]) }).command(.from(one[0]), .empty, .init(&here, one[2]));
+    }) |one| ui.with(.{ .enabled = allowed, .tone = .danger, .tip = .from(one[1]) }).command(one[0], &.{}, .init(&here, one[2]));
 }
 
 /// Handlers only get their own argument, and one needs this.

@@ -32,3 +32,7 @@ APIs are written in [Skry](https://github.com/tailflare/skry), and start in `api
 
 AGPL-3.0, see [LICENSE](LICENSE), with [an exception](licenses/1-Wraith.md) for Microsoft's DXC and .NET builds.
 What's used from others is in [licenses](licenses), which Wraith ships and shows in its About.
+
+## AI Policy
+
+Read the [AI policy](https://wraith.io/ai-policy) before you contribute.

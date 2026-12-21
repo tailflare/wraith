@@ -55,7 +55,7 @@ pub const Trial = struct {
     }
 
     pub fn console(t: *Trial, comptime language: []const u8) !W.ScriptSession {
-        const s = t.scripts.open(.from(language));
+        const s = t.scripts.open(language);
         try testing.expect(s.table != null);
         t.h.plugins.idle();
         return s;
@@ -63,11 +63,11 @@ pub const Trial = struct {
 
     /// The results of `code`: `kind text` for each value, or its error.
     pub fn ran(t: *Trial, s: W.ScriptSession, code: []const u8) ![]const u8 {
-        return t.told(s.run(.from(code)));
+        return t.told(s.run(code));
     }
 
     pub fn told(t: *Trial, p: anytype) ![]const u8 {
-        const got = try (try rt.await(io, p)).get();
+        const got = try rt.await(io, p);
         if (got.raised.optional()) |why| return t.print("raised {s}", .{why});
         return t.lines(got.values.slice());
     }
@@ -95,16 +95,16 @@ pub const Trial = struct {
 
     /// The contents of the one value `code` returns.
     pub fn inside(t: *Trial, s: W.ScriptSession, code: []const u8) ![]const u8 {
-        const got = try (try rt.await(io, s.run(.from(code)))).get();
+        const got = try rt.await(io, s.run(code));
         if (got.raised.optional()) |why| std.debug.print("{s}\n", .{why});
         try testing.expectEqual(1, got.values.len);
-        return t.lines((try (try rt.await(io, s.expand(got.values.slice()[0].id))).get()).slice());
+        return t.lines((try rt.await(io, s.expand(got.values.slice()[0].id))));
     }
 
     /// Waits until `id` is running this much code.
     pub fn running(t: *Trial, id: []const u8, much: u32) !void {
         for (0..500) |_| {
-            for (t.scripts.list().slice()) |x| if (std.mem.eql(u8, x.id.slice(), id) and x.running == much) return;
+            for (t.scripts.list()) |x| if (std.mem.eql(u8, x.id.slice(), id) and x.running == much) return;
             os.thread.sleepMs(10);
         }
         return error.TestUnexpectedResult;
@@ -119,7 +119,7 @@ test "a console keeps what it's told, and shows what code gives" {
         errdefer t.h.show();
         const s = try t.console(language);
         defer s.drop();
-        try testing.expectEqualStrings(language ++ "-console-1", s.id().slice());
+        try testing.expectEqualStrings(language ++ "-console-1", s.id());
 
         const cases = [_]struct { Both, Both }{
             .{ .{ .lua = "x = 5", .js = "let x = 5" }, .same("") },
@@ -164,8 +164,8 @@ test "a console knows what isn't all there, and what a word could be" {
         defer s.drop();
         const whole: []const []const u8 = if (language[0] == 'l') &.{ "x = 1", "1 + 1", "for i = 1, 2 do end", "x = = 1", "" } else &.{ "let x = 1", "1 + 1", "for (;;) {}", "x = = 1", "", "await 1", "{a: 1, b: [1]}", "{ let z = 1; z }", "{a: 1, b = }" };
         const part: []const []const u8 = if (language[0] == 'l') &.{ "for i = 1, 2 do", "f(1,", "x =", "function f()" } else &.{ "for (;;) {", "f(1,", "x =", "function f() {", "/* so", "{a: 1, b: [1,", "{a: 1," };
-        for (whole) |code| if (!s.isComplete(.from(code))) return unexpected(code);
-        for (part) |code| if (s.isComplete(.from(code))) return unexpected(code);
+        for (whole) |code| if (!s.isComplete(code)) return unexpected(code);
+        for (part) |code| if (s.isComplete(code)) return unexpected(code);
 
         _ = try t.ran(s, (Both{ .lua = "thing = { first = 1, fifth = function() end, other = 2 }", .js = "globalThis.thing = { first: 1, fifth() {}, other: 2 }" }).in(language));
         const suggestions = [_]struct { Both, Both }{
@@ -177,9 +177,9 @@ test "a console knows what isn't all there, and what a word could be" {
             .{ .same("gone.x"), .same("") },
         };
         for (suggestions) |x| {
-            const got = try (try rt.await(io, s.suggest(.from(x[0].in(language))))).get();
+            const got = try rt.await(io, s.suggest(x[0].in(language)));
             var out: std.ArrayList(u8) = .empty;
-            for (got.slice(), 0..) |w, i| try out.print(t.h.arena.allocator(), "{s}{s}", .{ if (i > 0) " " else "", w.slice() });
+            for (got, 0..) |w, i| try out.print(t.h.arena.allocator(), "{s}{s}", .{ if (i > 0) " " else "", w.slice() });
             try testing.expectEqualStrings(x[1].in(language), out.items);
         }
     }
@@ -202,16 +202,16 @@ test "what a session runs can be interrupted, and it goes on" {
         const s = try t.console(language);
         defer s.drop();
         for ([_]Both{ endless, long }) |code| {
-            const p = s.run(.from(code.in(language)));
+            const p = s.run(code.in(language));
             try t.running(language ++ "-console-1", 1);
             // Other requests don't wait for it
-            try testing.expect(s.isComplete(.from("1")));
+            try testing.expect(s.isComplete("1"));
             s.interrupt();
             try testing.expectEqualStrings("raised interrupted", try t.told(p));
             try t.expect(s, "1 + 1", "number 2");
         }
         // Cancelled, as what asked for it may be
-        const p = s.run(.from(endless.in(language)));
+        const p = s.run(endless.in(language));
         try t.running(language ++ "-console-1", 1);
         _ = p.cancel();
         try t.running(language ++ "-console-1", 0);
@@ -226,37 +226,37 @@ test "a session's on a plugin's own script, till that stops" {
         defer t.deinit();
         errdefer t.h.show();
         const id = "example." ++ language;
-        try testing.expect(t.scripts.attach(.from("example.gone")).table == null);
-        try testing.expect(t.scripts.attach(.from("example.asker")).table == null);
+        try testing.expect(t.scripts.attach("example.gone").table == null);
+        try testing.expect(t.scripts.attach("example.asker").table == null);
 
-        const first = t.scripts.attach(.from(id));
+        const first = t.scripts.attach(id);
         try t.expect(first, "mine", "number 7");
         _ = try t.ran(first, "mine = 8");
         first.drop();
-        const s = t.scripts.attach(.from(id));
+        const s = t.scripts.attach(id);
         defer s.drop();
         try t.expect(s, "mine", "number 8");
 
         // Its results exist until it's forgotten
-        const got = (try (try rt.await(io, s.run(.from((Both{ .lua = "{ 1 }", .js = "[1]" }).in(language))))).get()).values.slice()[0].id;
+        const got = (try rt.await(io, s.run((Both{ .lua = "{ 1 }", .js = "[1]" }).in(language)))).values.slice()[0].id;
         try testing.expect(got != 0);
-        try testing.expectEqual(1, (try (try rt.await(io, s.expand(got))).get()).len);
+        try testing.expectEqual(1, (try rt.await(io, s.expand(got))).len);
         s.forget();
         for (0..500) |_| {
-            if ((try rt.await(io, s.expand(got))).get()) |_| os.thread.sleepMs(10) else |err| {
+            if (rt.await(io, s.expand(got))) |_| os.thread.sleepMs(10) else |err| {
                 try testing.expectEqual(error.Forgotten, err);
                 break;
             }
         } else return error.TestUnexpectedResult;
 
-        const p = s.run(.from(endless.in(language)));
+        const p = s.run(endless.in(language));
         try t.running(id, 1);
         try testing.expect(t.h.plugins.set(id, false));
         t.h.plugins.idle();
         try testing.expect(s.isOver());
-        if ((try rt.await(io, p)).get()) |ran| try testing.expect(ran.raised.optional() != null) else |err| try testing.expectEqual(error.Stopped, err);
-        try testing.expectError(error.Stopped, (try rt.await(io, s.run(.from("1")))).get());
-        try testing.expect(s.isComplete(.from("f(")));
+        if (rt.await(io, p)) |ran| try testing.expect(ran.raised.optional() != null) else |err| try testing.expectEqual(error.Stopped, err);
+        try testing.expectError(error.Stopped, rt.await(io, s.run("1")));
+        try testing.expect(s.isComplete("f("));
         s.interrupt();
         s.forget();
     }
@@ -269,8 +269,8 @@ test "consoles come and go, apart from plugins" {
         defer t.deinit();
         errdefer t.h.show();
         const plugins = &t.h.plugins;
-        try testing.expect(t.scripts.open(.from("basic")).table == null);
-        const known = t.scripts.languages().slice();
+        try testing.expect(t.scripts.open("basic").table == null);
+        const known = t.scripts.languages();
         try testing.expectEqual(1, known.len);
         try testing.expectEqualStrings(language, known[0].id.slice());
 
@@ -284,40 +284,40 @@ test "consoles come and go, apart from plugins" {
         try t.expect(two, (Both{ .lua = "x", .js = "typeof x" }).in(language), (Both{ .lua = "nil nil", .js = "string \"undefined\"" }).in(language));
 
         // Its number's free again, running or not
-        const p = one.run(.from(endless.in(language)));
+        const p = one.run(endless.in(language));
         try t.running(language ++ "-console-1", 1);
         one.drop();
-        _ = (try rt.await(io, p)).get() catch {};
+        _ = rt.await(io, p) catch {};
         for (0..500) |_| {
             plugins.idle();
             if (t.scripts.list().len == 2) break;
             os.thread.sleepMs(10);
         } else return error.TestUnexpectedResult;
-        const again = t.scripts.open(.from(language));
-        try testing.expectEqualStrings(language ++ "-console-1", again.id().slice());
+        const again = t.scripts.open(language);
+        try testing.expectEqualStrings(language ++ "-console-1", again.id());
 
         // Asked before it's started, then dropped before it has
-        const early = again.run(.from("1 + 1"));
+        const early = again.run("1 + 1");
         plugins.idle();
         try testing.expectEqualStrings("number 2", try t.told(early));
         again.drop();
-        const never = t.scripts.open(.from(language));
-        const asked = never.run(.from("1"));
+        const never = t.scripts.open(language);
+        const asked = never.run("1");
         never.drop();
         plugins.idle();
-        try testing.expect(std.meta.isError((try rt.await(io, asked)).get()));
+        try testing.expect(std.meta.isError(rt.await(io, asked)));
 
         // By id, whoever it belongs to
-        const ours = t.scripts.open(.from(language));
+        const ours = t.scripts.open(language);
         defer ours.drop();
         plugins.idle();
         const other = t.scripts.attach(ours.id());
         defer other.drop();
-        const busy = ours.run(.from(endless.in(language)));
+        const busy = ours.run(endless.in(language));
         try t.running(language ++ "-console-1", 1);
         t.scripts.interrupt(ours.id());
         try testing.expectEqualStrings("raised interrupted", try t.told(busy));
-        try testing.expect(!t.scripts.end(.from("example." ++ language)) and !t.scripts.end(.from("example.gone")));
+        try testing.expect(!t.scripts.end("example." ++ language) and !t.scripts.end("example.gone"));
         try testing.expect(t.scripts.end(ours.id()));
         for (0..500) |_| {
             plugins.idle();
@@ -332,8 +332,8 @@ test "consoles come and go, apart from plugins" {
         try testing.expect(two.isOver());
         try testing.expectEqual(0, t.scripts.list().len);
         try testing.expectEqual(0, t.scripts.languages().len);
-        try testing.expect(t.scripts.open(.from(language)).table == null);
-        try testing.expectError(error.Stopped, (try rt.await(io, two.run(.from("1")))).get());
+        try testing.expect(t.scripts.open(language).table == null);
+        try testing.expectError(error.Stopped, rt.await(io, two.run("1")));
         two.drop();
     }
 }
@@ -345,10 +345,10 @@ test "what asked for a session can unload with it open and running" {
         defer t.deinit();
         errdefer t.h.show();
         const plugins = &t.h.plugins;
-        const on = t.scripts.attach(.from("example." ++ language));
-        on.run(.from(long.in(language))).drop();
+        const on = t.scripts.attach("example." ++ language);
+        on.run(long.in(language)).drop();
         try t.running("example." ++ language, 1);
-        (try t.console(language)).run(.from(endless.in(language))).drop();
+        (try t.console(language)).run(endless.in(language)).drop();
         try t.running(language ++ "-console-1", 1);
         try testing.expect(plugins.set("example.asker", false));
         plugins.idle();

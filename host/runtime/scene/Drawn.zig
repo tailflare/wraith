@@ -67,8 +67,8 @@ fn alter(ctx: *anyopaque, edit: *const Values.Edit) void {
     const x = from(ctx);
     const p = x.of;
     p.said(x.last(), x.component, edit.label, p.scene.alter(x.entities, x.component, edit, p.pending)) catch |err| {
-        const why = p.things.tasks.runtime.explanation(.from(@errorName(err)));
-        return x.changed.call(.{ skry.String.from(edit.label), if (why.len > 0) why else skry.String.from(@errorName(err)) });
+        const why = p.things.tasks.runtime.explanation(@errorName(err));
+        return x.changed.call(.{ edit.label, if (why.len > 0) why else @errorName(err) });
     };
-    x.changed.call(.{ skry.String.from(edit.label), skry.String.empty });
+    x.changed.call(.{ edit.label, "" });
 }

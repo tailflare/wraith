@@ -55,7 +55,7 @@ test "a panel's in a window, built in its plugin's tasks, and goes with it" {
         try reaches(&d.built, 1);
         d.panel.changed();
         try reaches(&d.built, 2);
-        d.panel.setTitle(.from("Lens"));
+        d.panel.setTitle("Lens");
         panels.follow(&windows);
         try testing.expectEqualStrings("Lens", windows.pages.items[0].title);
         // Dropped during a build, so it's freed after
@@ -174,7 +174,7 @@ const Seen = struct {
         s.n += 1;
     }
 
-    fn moved(_: *Seen, _: wraith.skry.ConstSlice(W.Transform), _: bool) void {}
+    fn moved(_: *Seen, _: []const W.Transform, _: bool) void {}
 };
 
 fn cameraThere(there: *anyopaque) ?W.Camera {

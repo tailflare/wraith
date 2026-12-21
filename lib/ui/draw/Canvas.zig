@@ -184,8 +184,8 @@ fn swap(color_: u32) u32 {
 }
 
 /// `points` on the screen, none without the memory.
-fn placed(v: *const Canvas, points: skry.ConstSlice(Vec2f)) []Vec2f {
-    const given = points.slice();
+fn placed(v: *const Canvas, points: []const Vec2f) []Vec2f {
+    const given = points;
     const out = v.w.canvases.room(v.w.a, Vec2f, given.len);
     for (out, given[0..out.len]) |*to, at| to.* = v.place(at);
     return out;
@@ -197,13 +197,13 @@ pub fn line(v: *Canvas, from: Vec2f, to: Vec2f, color_: u32, thickness: f32) voi
     v.on().line(v.place(from), v.place(to), swap(color_), thickness);
 }
 
-pub fn lines(v: *Canvas, points: skry.ConstSlice(Vec2f), color_: u32, thickness: f32) void {
+pub fn lines(v: *Canvas, points: []const Vec2f, color_: u32, thickness: f32) void {
     const p = v.on();
-    const all = points.slice();
+    const all = points;
     for (0..all.len / 2) |i| p.line(v.place(all[i * 2]), v.place(all[i * 2 + 1]), swap(color_), thickness);
 }
 
-pub fn path(v: *Canvas, points: skry.ConstSlice(Vec2f), color_: u32, thickness: f32, closed: bool) void {
+pub fn path(v: *Canvas, points: []const Vec2f, color_: u32, thickness: f32, closed: bool) void {
     v.on().path(v.placed(points), swap(color_), thickness, closed);
 }
 
@@ -224,24 +224,24 @@ pub fn circle(v: *Canvas, at: Vec2f, radius: f32, color_: u32, thickness: f32) v
     v.on().circle(v.place(at), radius, swap(color_), thickness);
 }
 
-pub fn shape(v: *Canvas, points: skry.ConstSlice(Vec2f), color_: u32) void {
+pub fn shape(v: *Canvas, points: []const Vec2f, color_: u32) void {
     v.on().polygon(v.placed(points), swap(color_));
 }
 
-pub fn shade(v: *Canvas, points: skry.ConstSlice(Vec2f), from: Vec2f, to: Vec2f, stops: skry.ConstSlice(Ui.ColorStop)) void {
-    const given = stops.slice();
+pub fn shade(v: *Canvas, points: []const Vec2f, from: Vec2f, to: Vec2f, stops: []const Ui.ColorStop) void {
+    const given = stops;
     const all = v.w.canvases.room(v.w.a, paint.Stop, given.len);
     for (all, given[0..all.len]) |*out, s| out.* = .{ .at = s.at, .color = swap(s.color) };
     v.on().shade(v.placed(points), v.place(from), v.place(to), all);
 }
 
-pub fn glow(v: *Canvas, points: skry.ConstSlice(Vec2f), color_: u32, radius: f32) void {
+pub fn glow(v: *Canvas, points: []const Vec2f, color_: u32, radius: f32) void {
     v.on().glow(v.placed(points), swap(color_), radius);
 }
 
-pub fn mesh(v: *Canvas, vertices: skry.ConstSlice(Ui.DrawVertex), indices: skry.ConstSlice(u32)) void {
-    const corners = vertices.slice();
-    const all = indices.slice();
+pub fn mesh(v: *Canvas, vertices: []const Ui.DrawVertex, indices: []const u32) void {
+    const corners = vertices;
+    const all = indices;
     const whole = all[0 .. all.len / 3 * 3];
     if (whole.len == 0 or corners.len == 0) return;
     for (whole) |i| if (i >= corners.len) return;
@@ -259,7 +259,7 @@ pub fn picture(v: *Canvas, of: Ui.Picture, at: Vec2f, size: Vec2f, color_: u32, 
     v.pictured(of, paint.Shape.rect(r).slice(), r, color_, sharp);
 }
 
-pub fn pictureIn(v: *Canvas, points: skry.ConstSlice(Vec2f), of: Ui.Picture, at: Vec2f, size: Vec2f, color_: u32, sharp: bool) void {
+pub fn pictureIn(v: *Canvas, points: []const Vec2f, of: Ui.Picture, at: Vec2f, size: Vec2f, color_: u32, sharp: bool) void {
     const from = v.place(at);
     v.pictured(of, v.placed(points), .{ .x = from.x, .y = from.y, .w = size.x, .h = size.y }, color_, sharp);
 }
@@ -272,13 +272,13 @@ pub fn hovered(v: *Canvas) bool {
     return v.over;
 }
 
-pub fn text(v: *Canvas, at: Vec2f, str: skry.String, style: Ui.TextStyle) Vec2f {
+pub fn text(v: *Canvas, at: Vec2f, str: []const u8, style: Ui.TextStyle) Vec2f {
     const from = v.place(at);
-    return v.on().block(v.styled(style), from.x, from.y, block(style), str.slice());
+    return v.on().block(v.styled(style), from.x, from.y, block(style), str);
 }
 
-pub fn icon(v: *Canvas, name: skry.String, at: Vec2f, size: f32, color_: u32) void {
-    const letter = find_icon(name.slice()) orelse return;
+pub fn icon(v: *Canvas, name: []const u8, at: Vec2f, size: f32, color_: u32) void {
+    const letter = find_icon(name) orelse return;
     const from = v.place(at);
     const was = v.w.p;
     defer v.w.p = was;
@@ -286,8 +286,8 @@ pub fn icon(v: *Canvas, name: skry.String, at: Vec2f, size: f32, color_: u32) vo
     v.w.icon(.{ .x = from.x, .y = from.y, .w = 0, .h = 0 }, size, swap(color_), letter);
 }
 
-pub fn measure(v: *Canvas, str: skry.String, style: Ui.TextStyle) Vec2f {
-    return v.styled(style).measure(block(style), str.slice());
+pub fn measure(v: *Canvas, str: []const u8, style: Ui.TextStyle) Vec2f {
+    return v.styled(style).measure(block(style), str);
 }
 
 fn styled(v: *const Canvas, s: Ui.TextStyle) paint.Style {
@@ -362,8 +362,8 @@ pub fn grabIn(v: *Canvas, id: u64, at: Vec2f, size: Vec2f) Ui.Grab {
     return v.grabbed(id, if (Rect.has(.{ .x = from.x, .y = from.y, .w = size.x, .h = size.y }, mouse())) std.math.inf(f32) else null);
 }
 
-pub fn grabAlong(v: *Canvas, id: u64, points: skry.ConstSlice(Vec2f), radius: f32) Ui.Grab {
-    const all = points.slice();
+pub fn grabAlong(v: *Canvas, id: u64, points: []const Vec2f, radius: f32) Ui.Grab {
+    const all = points;
     const m = mouse();
     var least: f32 = std.math.inf(f32);
     for (all, 0..) |at, i| least = @min(least, m.toLine(v.place(if (i == 0) at else all[i - 1]), v.place(at)));
@@ -421,10 +421,10 @@ pub fn focused(_: *Canvas) bool {
     return c.ImGui_IsWindowFocused(0) and !c.ImGui_GetIO().*.WantTextInput;
 }
 
-pub fn pressed(v: *Canvas, keys: skry.ConstSlice(Ui.Chord)) bool {
+pub fn pressed(v: *Canvas, keys: []const Ui.Chord) bool {
     if (!v.focused()) return false;
     var any = false;
-    for (keys.slice()) |one| any = v.pressedOne(chords.of(one)) or any;
+    for (keys) |one| any = v.pressedOne(chords.of(one)) or any;
     return any;
 }
 
@@ -531,17 +531,17 @@ test "what's drawn, where it is and what it's kept to, at either scale" {
             d.rect(.{ .x = 40, .y = 0 }, .{ .x = 10, .y = 20 }, 0xFFFFFFFF, 0, 2);
             // A notch in its top, either way round
             const notched = [_]Vec2f{ .{ .x = 0, .y = 30 }, .{ .x = 10, .y = 45 }, .{ .x = 20, .y = 30 }, .{ .x = 20, .y = 50 }, .{ .x = 0, .y = 50 } };
-            d.shape(.from(&notched), 0xFF0000FF);
+            d.shape(&notched, 0xFF0000FF);
             var other: [5]Vec2f = undefined;
             for (&other, 0..) |*o, i| o.* = .{ .x = notched[4 - i].x + 30, .y = notched[4 - i].y };
-            d.shape(.from(&other), 0xFF0000FF);
+            d.shape(&other, 0xFF0000FF);
             // Solid to 40, then from red to blue by 60
             const square = [_]Vec2f{ .{ .x = 0, .y = 60 }, .{ .x = 80, .y = 60 }, .{ .x = 80, .y = 70 }, .{ .x = 0, .y = 70 } };
-            d.shade(.from(&square), .{ .x = 40, .y = 0 }, .{ .x = 60, .y = 0 }, .from(&[_]Ui.ColorStop{ .{ .at = 0, .color = 0xFF0000FF }, .{ .at = 1, .color = 0x0000FFFF } }));
+            d.shade(&square, .{ .x = 40, .y = 0 }, .{ .x = 60, .y = 0 }, &[_]Ui.ColorStop{ .{ .at = 0, .color = 0xFF0000FF }, .{ .at = 1, .color = 0x0000FFFF } });
             const corners = [_]Ui.DrawVertex{ .{ .at = .{ .x = 0, .y = 72 }, .color = 0xFFFF00FF }, .{ .at = .{ .x = 8, .y = 72 }, .color = 0xFFFF00FF }, .{ .at = .{ .x = 0, .y = 80 }, .color = 0xFFFF00FF } };
-            d.mesh(.from(&corners), .from(&[_]u32{ 0, 1, 2 }));
+            d.mesh(&corners, &[_]u32{ 0, 1, 2 });
             // No such corner, so none of it
-            d.mesh(.from(&corners), .from(&[_]u32{ 0, 1, 3, 0, 1, 2 }));
+            d.mesh(&corners, &[_]u32{ 0, 1, 3, 0, 1, 2 });
         }
     };
     for ([_]usize{ 1, 2 }) |scale| {
@@ -580,17 +580,17 @@ test "text, as wide and tall as it says" {
         var long: Vec2f = .{};
 
         fn all(_: void, d: Ui.Draw) void {
-            const one = d.measure(.from("Wraith"), .{});
-            const same = d.text(.{ .x = 0, .y = 0 }, .from("Wraith"), .{});
+            const one = d.measure("Wraith", .{});
+            const same = d.text(.{ .x = 0, .y = 0 }, "Wraith", .{});
             std.debug.assert(std.meta.eql(one, same));
-            size = d.measure(.from("Wraith\r\nWraith Wraith"), .{ .room = one.x * 1.5, .fit = .wrap });
+            size = d.measure("Wraith\r\nWraith Wraith", .{ .room = one.x * 1.5, .fit = .wrap });
             std.debug.assert(size.x == one.x and size.y == 3 * one.y);
-            cut = d.measure(.from("Wraith Wraith"), .{ .room = one.x * 1.5, .fit = .cut });
+            cut = d.measure("Wraith Wraith", .{ .room = one.x * 1.5, .fit = .cut });
             std.debug.assert(cut.x > one.x and cut.x <= one.x * 1.5 and cut.y == one.y);
             // No spaces to wrap at, nor room for a letter
-            long = d.measure(.from("日本"), .{ .room = 1, .fit = .wrap });
+            long = d.measure("日本", .{ .room = 1, .fit = .wrap });
             std.debug.assert(long.y == 2 * one.y);
-            _ = d.text(.{ .x = 0, .y = 20 }, .from("I"), .{ .room = 80, .@"align" = .right });
+            _ = d.text(.{ .x = 0, .y = 20 }, "I", .{ .room = 80, .@"align" = .right });
         }
     };
     const p: Seen = try .of(1, Drawn.all);
@@ -616,7 +616,7 @@ test "the mouse goes to whoever's nearest it, till it's let go" {
         fn all(t: *@This(), d: Ui.Draw) void {
             // The last, drawn over them, is a rectangle, so they come first
             if (!t.gone) t.got[0] = d.grab(0, .{ .x = 20, .y = 20 }, 10);
-            t.got[1] = d.within(.{ .x = 20, .y = 0 }, .{ .x = 60, .y = 80 }).grabAlong(1, .from(&[_]Vec2f{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 80 } }), 8);
+            t.got[1] = d.within(.{ .x = 20, .y = 0 }, .{ .x = 60, .y = 80 }).grabAlong(1, &[_]Vec2f{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 80 } }, 8);
             // The first's id too, but apart from it
             t.got[2] = d.apart(9).grabIn(0, .{ .x = 0, .y = 0 }, .{ .x = 80, .y = 80 });
         }
@@ -685,10 +685,10 @@ test "rows are picked with the mouse, the wheel and the keyboard, beside their b
 
         fn all(t: *@This(), d: Ui.Draw) void {
             t.got = d.area(1, .{}, .{ .x = 70, .y = 80 });
-            if (d.scrollbar(2, .{ .x = 70, .y = 0 }, .{ .x = 10, .y = 80 }, 0, 10, 100).get()) |to| t.to = to;
-            t.down += @intFromBool(d.pressed(fixed("Down")));
-            t.more += @intFromBool(d.pressed(fixed("Shift+Down")));
-            const typed_ = d.typed().slice();
+            if (d.scrollbar(2, .{ .x = 70, .y = 0 }, .{ .x = 10, .y = 80 }, 0, 10, 100)) |to| t.to = to;
+            t.down += @intFromBool(d.pressed(fixed("Down").slice()));
+            t.more += @intFromBool(d.pressed(fixed("Shift+Down").slice()));
+            const typed_ = d.typed();
             @memcpy(t.letters[t.n..][0..typed_.len], typed_);
             t.n += typed_.len;
         }

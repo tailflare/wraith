@@ -205,7 +205,7 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     h.present();
     try testing.expectEqualStrings("wbcdstruv", x.got());
 
-    const loops = t.loops().slice();
+    const loops = t.loops();
     try testing.expectEqual(2, loops.len);
     const game, const render = .{ loops[0], loops[1] };
     try testing.expectEqualStrings("Wraith.Game", game.name.slice());
@@ -363,15 +363,15 @@ const Hopper = struct {
 
     fn go(h: *Hopper) !void {
         h.on[0] = os.thread.currentId();
-        try h.tasks.toPhase(W.DrawUi, .before).check();
+        try h.tasks.toPhase(W.DrawUi, .before);
         h.on[1] = os.thread.currentId();
-        try h.tasks.toPhase(W.Present, .after).check();
+        try h.tasks.toPhase(W.Present, .after);
         h.on[2] = os.thread.currentId();
-        try h.tasks.toWorker().check();
+        try h.tasks.toWorker();
         h.worker = h.tasks.isOnWorker();
         @atomicStore(u32, &h.on[3], os.thread.currentId(), .release);
         // Nothing presents from here, so this waits until it's cancelled
-        try h.tasks.toPhase(W.DrawUi, .before).check();
+        try h.tasks.toPhase(W.DrawUi, .before);
     }
 
     fn wait(h: *Hopper) void {
@@ -382,7 +382,7 @@ const Hopper = struct {
 /// A callback that tries to leave its thread.
 const Stayer = struct {
     tasks: W.Tasks,
-    result: W.PhaseError = .Cancelled,
+    result: W.PhaseError.Error!void = error.Cancelled,
 
     fn run(s: *Stayer) void {
         s.result = s.tasks.toWorker();
@@ -401,12 +401,12 @@ test "a task carries on in the phases it enters, and is cancelled waiting for on
     try testing.expectError(error.NoFrames, x.result);
     // This thread's told why
     defer Tasks.letGo();
-    try testing.expectEqual(.CantMove, tasks.toWorker());
+    try testing.expectError(error.CantMove, tasks.toWorker());
 
     var s: Stayer = .{ .tasks = tasks };
     const callback = t.before(W.DrawUi, .init(&s, Stayer.run));
     h.present();
-    try testing.expectEqual(.CantMove, s.result);
+    try testing.expectError(error.CantMove, s.result);
     callback.drop();
 
     x = .{ .tasks = tasks };
@@ -430,7 +430,7 @@ test "a task waiting for a phase that doesn't come gives up in time" {
     const tasks: W.Tasks = .from(&h.plugins[0].tasks);
     h.present();
     var x: Entering = .{ .tasks = tasks };
-    try testing.expectError(error.TimedOut, tasks.timeout(.init(&x, Entering.run), 10).check());
+    try testing.expectError(error.TimedOut, tasks.timeout(.init(&x, Entering.run), 10));
     try testing.expectError(error.Cancelled, x.result);
     try testing.expectEqual(0, x.times);
     // The current one isn't the next
@@ -456,7 +456,7 @@ const Entering = struct {
 
     fn run(e: *Entering) void {
         for (0..2) |_| {
-            e.result = e.tasks.toPhase(W.DrawUi, .after).check();
+            e.result = e.tasks.toPhase(W.DrawUi, .after);
             e.result catch return;
             _ = @atomicRmw(u32, &e.times, .Add, 1, .acq_rel);
         }
@@ -471,7 +471,7 @@ const Within = struct {
     done: os.atomic.Value(bool) = .init(false),
 
     fn run(w: *Within) void {
-        w.result = w.tasks.within(W.DrawUi, .before, .init(w, inside)).check();
+        w.result = w.tasks.within(W.DrawUi, .before, .init(w, inside));
         w.done.store(true, .release);
     }
 
@@ -497,8 +497,8 @@ test "work runs within a phase and is waited for, and is let go as its plugin un
         try x.result;
         try testing.expectEqual(os.thread.currentId(), x.thread);
         // This is the phase's own thread
-        try testing.expectError(error.CantMove, tasks.within(W.DrawUi, .before, .init(&x, Within.inside)).check());
-        if (!on_fibers) try testing.expectError(error.CantMove, tasks.toPhase(W.DrawUi, .before).check());
+        try testing.expectError(error.CantMove, tasks.within(W.DrawUi, .before, .init(&x, Within.inside)));
+        if (!on_fibers) try testing.expectError(error.CantMove, tasks.toPhase(W.DrawUi, .before));
 
         x = .{ .tasks = tasks };
         try testing.expect(tasks.spawn(.init(&x, Within.run)));
@@ -666,21 +666,21 @@ test "a renderer's told of the device, lets go before a resize, and is detached 
         const g = h.plugins[0].drawing();
         _ = g.render(.from(&p));
         _ = h.phases().before(W.DrawUi, .init(&p, Painter.draw));
-        try testing.expect(g.frame().get() == null);
-        try testing.expectEqual(null, g.api().get());
+        try testing.expect(g.frame() == null);
+        try testing.expectEqual(null, g.api());
 
         game.present();
         try testing.expectEqualStrings("ap", p.trace.got());
-        try testing.expectEqual(.d3d11, g.api().get().?);
-        try testing.expectEqual(@intFromPtr(game.swap_chain), g.frame().get().?.device.get().?.d3d11.swapChain);
+        try testing.expectEqual(.d3d11, g.api().?);
+        try testing.expectEqual(@intFromPtr(game.swap_chain), g.frame().?.device.get().?.d3d11.swapChain);
         try testing.expectEqual(@intFromPtr(game.device), p.frame.device.get().?.d3d11.device);
-        try testing.expectEqual(null, g.chain(1).optional());
+        try testing.expectEqual(null, g.chain(1));
         // Which fails while its buffer's held
         try testing.expect(game.resize(128, 96));
         try testing.expectEqualStrings("r", p.trace.got());
         game.present();
         try testing.expectEqualStrings("p", p.trace.got());
-        try testing.expectEqual(128, g.frame().get().?.size.width);
+        try testing.expectEqual(128, g.frame().?.size.width);
         try testing.expectEqual(1, h.plugins[0].frames().stats().totalFrames);
 
         // Nothing else presents, so do it here

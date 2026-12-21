@@ -143,13 +143,13 @@ pub fn build(p: *Claims, _: std.mem.Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(p, list));
     const corner = ui.corner();
     p.shared.keepsTiming(corner);
-    corner.with(.{ .width = 124 }).choice(.empty, .from(@as([]const wraith.skry.String, &kinds)), p.kind, .init(p, setKind));
+    corner.with(.{ .width = 124 }).choice("", @as([]const wraith.skry.String, &kinds), p.kind, .init(p, setKind));
     p.rows.search(corner);
     const one = p.rows.picked();
     p.rows.copying(ui, p.shared.keys.panel.now.copy);
     ui.line();
     Shared.places(ui, one != null, p, spot);
-    ui.with(.{ .enabled = one != null and one.?.target != null }).command(.from("Show what's hooked"), .empty, .init(p, showTarget));
+    ui.with(.{ .enabled = one != null and one.?.target != null }).command("Show what's hooked", &.{}, .init(p, showTarget));
 }
 
 fn list(p: *Claims, ui: Ui.View) void {
@@ -175,7 +175,7 @@ fn showTarget(p: *Claims) void {
 
 fn take(p: *Claims) !void {
     const api = p.shared.api;
-    const all = try p.rows.arena.allocator().dupe(W.Claim, api.claims().all().slice());
+    const all = try p.rows.arena.allocator().dupe(W.Claim, api.claims().all());
     // Its text is only valid until the next call
     for (all) |*claim| claim.plugin = .from(try p.rows.text(claim.plugin.slice()));
     for (all) |claim| {
@@ -191,7 +191,7 @@ fn take(p: *Claims) !void {
             .depth = claim.depth,
             .what = if (claim.kind == .hook and claim.depth > 0) try std.fmt.allocPrint(p.rows.arena.allocator(), "{s}, {s}", .{ what(claim), units.nth(p.rows.arena.allocator(), claim.depth + 1) }) else what(claim),
             .whose = try p.rows.text(if (claim.kind == .code and claim.plugin.slice().len == 0) "shared" else p.shared.titles.of(claim.plugin.slice())),
-            .there = if (changes(claim)) try bytes.say(p.rows.arena.allocator(), api.memory().readAvailable(claim.start, std.math.lossyCast(u32, claim.size), .live).slice()) else if (hooked.len > 0) try std.fmt.allocPrint(p.rows.arena.allocator(), "for {s}", .{hooked}) else "",
+            .there = if (changes(claim)) try bytes.say(p.rows.arena.allocator(), api.memory().readAvailable(claim.start, std.math.lossyCast(u32, claim.size), .live)) else if (hooked.len > 0) try std.fmt.allocPrint(p.rows.arena.allocator(), "for {s}", .{hooked}) else "",
             .changes = changes(claim),
             .hooked = hooked,
             .target = claim.hooked.get(),
@@ -245,6 +245,6 @@ fn what(claim: W.Claim) []const u8 {
 
 /// In the rows' arena.
 fn named(p: *Claims, address: usize) ![]const u8 {
-    if (p.shared.api.addresses().nameOf(address).optional()) |name| return p.rows.text(name);
+    if (p.shared.api.addresses().nameOf(address)) |name| return p.rows.text(name);
     return std.fmt.allocPrint(p.rows.arena.allocator(), "{X}", .{address});
 }

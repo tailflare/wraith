@@ -38,26 +38,26 @@ pub fn failed(v: *Builder) void {
 }
 
 /// Its own copy.
-pub fn copy(v: *Builder, given: skry.String) [:0]const u8 {
-    return v.t.arena.allocator().dupeSentinel(u8, given.slice(), 0) catch {
+pub fn copy(v: *Builder, given: []const u8) [:0]const u8 {
+    return v.t.arena.allocator().dupeSentinel(u8, given, 0) catch {
         v.failed();
         return "";
     };
 }
 
-fn copies(v: *Builder, given: skry.ConstSlice(skry.String)) []const [:0]const u8 {
-    const out = v.t.arena.allocator().alloc([:0]const u8, given.slice().len) catch {
+fn copies(v: *Builder, given: []const skry.String) []const [:0]const u8 {
+    const out = v.t.arena.allocator().alloc([:0]const u8, given.len) catch {
         v.failed();
         return &.{};
     };
-    for (out, given.slice()) |*to, s| to.* = v.copy(s);
+    for (out, given) |*to, s| to.* = v.copy(s.slice());
     return out;
 }
 
 /// Like `copy`, after the next one's icon.
-fn labelled(v: *Builder, given: skry.String) [:0]const u8 {
+fn labelled(v: *Builder, given: []const u8) [:0]const u8 {
     const letter = v.icon orelse return v.copy(given);
-    return std.fmt.allocPrintSentinel(v.t.arena.allocator(), "{u}{s}{s}", .{ letter, if (given.len > 0) "  " else "", given.slice() }, 0) catch {
+    return std.fmt.allocPrintSentinel(v.t.arena.allocator(), "{u}{s}{s}", .{ letter, if (given.len > 0) "  " else "", given }, 0) catch {
         v.failed();
         return "";
     };
@@ -119,9 +119,9 @@ pub fn with(v: *Builder, o: Ui.With) Ui.View {
         v.failed();
         return .from(v);
     };
-    out.next = .{ .id = 0, .what = .gap, .tone = o.tone, .enabled = o.enabled, .tip = v.copy(o.tip), .grow = o.grow, .width = o.width, .on = o.on, .partly = o.partly, .cut = o.cut, .size = o.size, .padding = o.padding, .top = o.top, .folded = o.folded, .spacing = o.spacing, .aspect = o.aspect, .spill = o.spill };
+    out.next = .{ .id = 0, .what = .gap, .tone = o.tone, .enabled = o.enabled, .tip = v.copy(o.tip.slice()), .grow = o.grow, .width = o.width, .on = o.on, .partly = o.partly, .cut = o.cut, .size = o.size, .padding = o.padding, .top = o.top, .folded = o.folded, .spacing = o.spacing, .aspect = o.aspect, .spill = o.spill };
     out.icon = icon_named(o.icon.slice());
-    out.key = v.copy(o.key);
+    out.key = v.copy(o.key.slice());
     return .from(out);
 }
 
@@ -159,16 +159,16 @@ pub fn over(v: *Builder, at: Ui.Corner) Ui.View {
     return v.inside(.{ .over = at });
 }
 
-pub fn menu(v: *Builder, label: skry.String) Ui.View {
+pub fn menu(v: *Builder, label: []const u8) Ui.View {
     return v.inside(.{ .menu = if (v.n.header) v.labelled(label) else v.opening(label) });
 }
 
-pub fn popup(v: *Builder, label: skry.String, width: f32) Ui.View {
+pub fn popup(v: *Builder, label: []const u8, width: f32) Ui.View {
     return v.inside(.{ .popup = .{ .label = v.opening(label), .width = width } });
 }
 
 /// The text of a button that opens something, with an arrow unless it's only an icon.
-fn opening(v: *Builder, label: skry.String) [:0]const u8 {
+fn opening(v: *Builder, label: []const u8) [:0]const u8 {
     const said = v.labelled(label);
     if (label.len == 0 and said.len > 0) return said;
     return std.fmt.allocPrintSentinel(v.t.arena.allocator(), "{s}{s}{u}", .{ said, if (said.len > 0) "  " else "", icon_named("chevron-down").? }, 0) catch {
@@ -177,7 +177,7 @@ fn opening(v: *Builder, label: skry.String) [:0]const u8 {
     };
 }
 
-pub fn section(v: *Builder, label: skry.String) Ui.View {
+pub fn section(v: *Builder, label: []const u8) Ui.View {
     return v.inside(.{ .section = v.labelled(label) });
 }
 
@@ -191,7 +191,7 @@ pub fn corner(v: *Builder) Ui.View {
     return in;
 }
 
-pub fn named(v: *Builder, label: skry.String) Ui.View {
+pub fn named(v: *Builder, label: []const u8) Ui.View {
     return v.inside(.{ .named = v.labelled(label) });
 }
 
@@ -207,23 +207,23 @@ pub fn sides(v: *Builder, part: f32) Ui.View {
     return v.inside(.{ .split = .{ .part = part, .beside = true } });
 }
 
-pub fn dialog(v: *Builder, label: skry.String, closed: Given("dialog", 2)) Ui.View {
+pub fn dialog(v: *Builder, label: []const u8, closed: Given("dialog", 2)) Ui.View {
     return v.inside(.{ .dialog = .{ .title = v.labelled(label), .closed = v.dropLater(closed) } });
 }
 
-pub fn text(v: *Builder, said: skry.String) void {
+pub fn text(v: *Builder, said: []const u8) void {
     _ = v.add(.{ .text = v.labelled(said) });
 }
 
-pub fn title(v: *Builder, said: skry.String) void {
+pub fn title(v: *Builder, said: []const u8) void {
     _ = v.add(.{ .title = v.labelled(said) });
 }
 
-pub fn heading(v: *Builder, said: skry.String) void {
+pub fn heading(v: *Builder, said: []const u8) void {
     _ = v.add(.{ .heading = v.labelled(said) });
 }
 
-pub fn subject(v: *Builder, said: skry.String) Ui.View {
+pub fn subject(v: *Builder, said: []const u8) Ui.View {
     const as = v.next;
     const label = v.labelled(said);
     v.next.spacing = 4;
@@ -237,15 +237,15 @@ pub fn subject(v: *Builder, said: skry.String) Ui.View {
     return .from(in);
 }
 
-pub fn tag(v: *Builder, said: skry.String) void {
+pub fn tag(v: *Builder, said: []const u8) void {
     _ = v.add(.{ .tag = v.labelled(said) });
 }
 
-pub fn link(v: *Builder, said: skry.String, clicked: Given("link", 2)) void {
+pub fn link(v: *Builder, said: []const u8, clicked: Given("link", 2)) void {
     _ = v.add(.{ .link = .{ .label = v.labelled(said), .clicked = v.dropLater(clicked) } });
 }
 
-pub fn markdown(v: *Builder, said: skry.String, opened: markdown_.Opened) void {
+pub fn markdown(v: *Builder, said: []const u8, opened: markdown_.Opened) void {
     const to = v.dropLater(opened);
     // In a column of its own, so its spacing is its own
     const in = v.column();
@@ -256,7 +256,7 @@ pub fn gap(v: *Builder) void {
     _ = v.add(.gap);
 }
 
-pub fn button(v: *Builder, label: skry.String, clicked: Given("button", 2)) void {
+pub fn button(v: *Builder, label: []const u8, clicked: Given("button", 2)) void {
     _ = v.add(.{ .button = .{ .label = v.labelled(label), .clicked = v.dropLater(clicked) } });
 }
 
@@ -264,84 +264,84 @@ pub fn press(v: *Builder, clicked: Given("press", 1)) void {
     _ = v.add(.{ .press = v.dropLater(clicked) });
 }
 
-pub fn action(v: *Builder, label: skry.String, run: Given("action", 2)) void {
+pub fn action(v: *Builder, label: []const u8, run: Given("action", 2)) void {
     _ = v.add(.{ .action = .{ .label = v.labelled(label), .run = v.dropLater(run) } });
 }
 
-pub fn toggle(v: *Builder, label: skry.String, on: bool, changed: Given("toggle", 3)) void {
+pub fn toggle(v: *Builder, label: []const u8, on: bool, changed: Given("toggle", 3)) void {
     _ = v.add(.{ .toggle = .{ .label = v.labelled(label), .on = on, .changed = v.dropLater(changed) } });
 }
 
 fn ranged(v: *Builder, given: Ui.Range) Ui.Range {
     var out = given;
-    out.unit = .from(v.copy(given.unit));
+    out.unit = .from(v.copy(given.unit.slice()));
     return out;
 }
 
-pub fn slider(v: *Builder, label: skry.String, value: f64, range: Ui.Range, changed: Given("slider", 4)) void {
+pub fn slider(v: *Builder, label: []const u8, value: f64, range: Ui.Range, changed: Given("slider", 4)) void {
     _ = v.add(.{ .slider = .{ .label = v.labelled(label), .value = value, .range = v.ranged(range), .changed = v.dropLater(changed) } });
 }
 
-pub fn number(v: *Builder, label: skry.String, value: f64, range: Ui.Range, changed: Given("number", 4)) void {
+pub fn number(v: *Builder, label: []const u8, value: f64, range: Ui.Range, changed: Given("number", 4)) void {
     _ = v.add(.{ .number = .{ .label = v.labelled(label), .value = value, .range = v.ranged(range), .changed = v.dropLater(changed) } });
 }
 
-pub fn numbers(v: *Builder, label: skry.String, values: skry.ConstSlice(f64), range: Ui.Range, changed: Given("numbers", 4)) void {
-    const all = v.t.arena.allocator().dupe(f64, values.slice()) catch return v.failed();
+pub fn numbers(v: *Builder, label: []const u8, values: []const f64, range: Ui.Range, changed: Given("numbers", 4)) void {
+    const all = v.t.arena.allocator().dupe(f64, values) catch return v.failed();
     _ = v.add(.{ .numbers = .{ .label = v.labelled(label), .values = all, .range = v.ranged(range), .changed = v.dropLater(changed) } });
 }
 
-pub fn vectors(v: *Builder, values: skry.ConstSlice(math.Vec3d), range: Ui.Range, changed: Given("vectors", 3)) void {
-    axes.add(v, math.Vec3d, values.slice(), range, v.dropLater(changed)) catch v.failed();
+pub fn vectors(v: *Builder, values: []const math.Vec3d, range: Ui.Range, changed: Given("vectors", 3)) void {
+    axes.add(v, math.Vec3d, values, range, v.dropLater(changed)) catch v.failed();
 }
 
-pub fn rotations(v: *Builder, values: skry.ConstSlice(math.Quatd), changed: Given("rotations", 2)) void {
-    axes.add(v, math.Quatd, values.slice(), .{ .step = 0.1, .speed = 0.5, .unit = .from("°") }, v.dropLater(changed)) catch v.failed();
+pub fn rotations(v: *Builder, values: []const math.Quatd, changed: Given("rotations", 2)) void {
+    axes.add(v, math.Quatd, values, .{ .step = 0.1, .speed = 0.5, .unit = .from("°") }, v.dropLater(changed)) catch v.failed();
 }
 
-pub fn reset(v: *Builder, tip: skry.String, clicked: Given("reset", 2)) void {
+pub fn reset(v: *Builder, tip: []const u8, clicked: Given("reset", 2)) void {
     v.next.tone = .quiet;
     v.next.tip = v.copy(tip);
     v.icon = icon_named("undo-2");
-    v.button(.empty, clicked);
+    v.button("", clicked);
 }
 
-pub fn search(v: *Builder, hint: skry.String, has: skry.String, changed: Given("search", 3)) void {
+pub fn search(v: *Builder, hint: []const u8, has: []const u8, changed: Given("search", 3)) void {
     _ = v.add(.{ .search = .{ .hint = v.copy(hint), .text = v.copy(has), .changed = v.dropLater(changed) } });
 }
 
-pub fn field(v: *Builder, label: skry.String, has: skry.String, changed: Given("field", 3), entered: Given("field", 4), done: Given("field", 5)) void {
+pub fn field(v: *Builder, label: []const u8, has: []const u8, changed: Given("field", 3), entered: Given("field", 4), done: Given("field", 5)) void {
     _ = v.add(.{ .field = .{ .label = v.labelled(label), .text = v.copy(has), .changed = v.dropLater(changed), .entered = v.dropLater(entered), .done = v.dropLater(done) } });
 }
 
-pub fn choice(v: *Builder, label: skry.String, options: skry.ConstSlice(skry.String), picked: u32, changed: Given("choice", 4)) void {
+pub fn choice(v: *Builder, label: []const u8, options: []const skry.String, picked: u32, changed: Given("choice", 4)) void {
     _ = v.add(.{ .choice = .{ .label = v.labelled(label), .options = v.copies(options), .picked = picked, .changed = v.dropLater(changed) } });
 }
 
-pub fn pick(v: *Builder, label: skry.String, choices: skry.ConstSlice(Ui.Choice), value: i64, changed: Given("pick", 4)) void {
+pub fn pick(v: *Builder, label: []const u8, choices: []const Ui.Choice, value: i64, changed: Given("pick", 4)) void {
     const all = v.t.arena.allocator().alloc(Tree.Choice, choices.len) catch return v.failed();
-    for (all, choices.slice()) |*to, *one| to.* = .{ .value = one.value, .label = v.copy(one.label) };
+    for (all, choices) |*to, *one| to.* = .{ .value = one.value, .label = v.copy(one.label.slice()) };
     _ = v.add(.{ .pick = .{ .label = v.labelled(label), .choices = all, .value = value, .changed = v.dropLater(changed) } });
 }
 
-pub fn find(v: *Builder, label: skry.String, now: skry.String, value: i64, choices: Given("find", 4), changed: Given("find", 5)) void {
+pub fn find(v: *Builder, label: []const u8, now: []const u8, value: i64, choices: Given("find", 4), changed: Given("find", 5)) void {
     _ = v.add(.{ .find = .{ .label = v.labelled(label), .now = v.copy(now), .value = value, .choices = v.dropLater(choices), .changed = v.dropLater(changed) } });
 }
 
-pub fn chord(v: *Builder, label: skry.String, now: skry.String, changed: Given("chord", 3)) void {
+pub fn chord(v: *Builder, label: []const u8, now: []const u8, changed: Given("chord", 3)) void {
     _ = v.add(.{ .chord = .{ .label = v.labelled(label), .now = v.copy(now), .changed = v.dropLater(changed) } });
 }
 
-pub fn tabs(v: *Builder, labels: skry.ConstSlice(skry.String), picked: u32, changed: Given("tabs", 3)) void {
+pub fn tabs(v: *Builder, labels: []const skry.String, picked: u32, changed: Given("tabs", 3)) void {
     _ = v.add(.{ .tabs = .{ .labels = v.copies(labels), .picked = picked, .changed = v.dropLater(changed) } });
 }
 
 pub fn bar(v: *Builder, part: Given("bar", 1)) void {
-    _ = v.add(.{ .bar = if (part.get()) |x| std.math.clamp(x, 0, 1) else null });
+    _ = v.add(.{ .bar = if (part) |x| std.math.clamp(x, 0, 1) else null });
 }
 
-pub fn command(v: *Builder, label: skry.String, keys: skry.ConstSlice(Ui.Chord), run: Given("command", 3)) void {
-    const copied = v.t.arena.allocator().dupe(Ui.Chord, keys.slice()) catch blk: {
+pub fn command(v: *Builder, label: []const u8, keys: []const Ui.Chord, run: Given("command", 3)) void {
+    const copied = v.t.arena.allocator().dupe(Ui.Chord, keys) catch blk: {
         v.failed();
         break :blk &.{};
     };
@@ -365,8 +365,8 @@ pub fn live(v: *Builder, ms: u32, build: Build) void {
     v.fill(n, Tree.of(v.t.from, n.id, build, .in(n)));
 }
 
-pub fn finder(v: *Builder, hint: skry.String, has: skry.String, rows: Ui.Finding, each: Given("finder", 4), typed: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
-    const n = v.add(.{ .finder = .{ .hint = v.copy(hint), .text = v.copy(has), .count = rows.count, .height = @max(rows.height, 1), .at = rows.at, .seen = @max(rows.seen, 1), .full = rows.full, .none = v.copy(rows.none), .row = v.dropLater(each), .typed = v.dropLater(typed), .moved = v.dropLater(moved), .picked = v.dropLater(picked) } }) orelse return;
+pub fn finder(v: *Builder, hint: []const u8, has: []const u8, rows: Ui.Finding, each: Given("finder", 4), typed: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
+    const n = v.add(.{ .finder = .{ .hint = v.copy(hint), .text = v.copy(has), .count = rows.count, .height = @max(rows.height, 1), .at = rows.at, .seen = @max(rows.seen, 1), .full = rows.full, .none = v.copy(rows.none.slice()), .row = v.dropLater(each), .typed = v.dropLater(typed), .moved = v.dropLater(moved), .picked = v.dropLater(picked) } }) orelse return;
     const f = &n.what.finder;
     f.span = v.t.from.rows.get(n.id) orelse .{ .from = 0, .to = Tree.first_rows };
     v.fill(n, Tree.rowsOf(v.t.from, n, &f.span));
@@ -379,8 +379,8 @@ pub fn list(v: *Builder, count: u64, height: f32, each: Given("list", 3)) void {
     v.fill(n, Tree.rowsOf(v.t.from, n, &l.span));
 }
 
-pub fn tableOf(v: *Builder, columns: skry.ConstSlice(Ui.Column), keys: skry.ConstSlice(u64), each: Given("tableOf", 3)) Ui.Table {
-    return .from(v.tabled(columns.slice(), keys.slice(), v.dropLater(each)) catch none: {
+pub fn tableOf(v: *Builder, columns: []const Ui.Column, keys: []const u64, each: Given("tableOf", 3)) Ui.Table {
+    return .from(v.tabled(columns, keys, v.dropLater(each)) catch none: {
         v.failed();
         break :none &nowhere;
     });
@@ -392,7 +392,7 @@ fn tabled(v: *Builder, columns: []const Ui.Column, keys: []const u64, each: Give
     const sorts = try a.alloc(bool, columns.len);
     for (all, sorts, columns) |*to, *sort, *one| {
         // Until something sorts them
-        to.* = .{ .title = v.copy(one.title), .part = @max(one.part, 0), .chars = one.digits, .right = one.@"align" == .right, .centered = one.@"align" == .center, .down = one.down, .sorts = false, .extra = one.extra };
+        to.* = .{ .title = v.copy(one.title.slice()), .part = @max(one.part, 0), .chars = one.digits, .right = one.@"align" == .right, .centered = one.@"align" == .center, .down = one.down, .sorts = false, .extra = one.extra };
         sort.* = one.sorts;
     }
     const b = try a.create(TableBuilder);
@@ -404,7 +404,7 @@ fn tabled(v: *Builder, columns: []const Ui.Column, keys: []const u64, each: Give
     return b;
 }
 
-pub fn lines(v: *Builder, limit: u64, none: skry.String, since: Given("lines", 3), cleared: Given("lines", 4)) void {
+pub fn lines(v: *Builder, limit: u64, none: []const u8, since: Given("lines", 3), cleared: Given("lines", 4)) void {
     _ = v.add(.{ .lines = .{ .limit = limit, .none = v.copy(none), .since = v.dropLater(since), .cleared = v.dropLater(cleared) } });
 }
 

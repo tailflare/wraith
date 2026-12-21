@@ -418,21 +418,21 @@ const TestBuild = struct {
     dropped: u32 = 0,
 
     fn build(b: *TestBuild, ui: Ui.View) void {
-        const list = ui.section(.from("Spots"));
+        const list = ui.section("Spots");
         for (b.names) |name| {
             const row = list.with(.{ .key = .from(name), .icon = .from("trash") }).row();
-            row.text(.from(name));
-            row.with(.{ .tone = .danger, .icon = .from("trash"), .enabled = false }).button(.from("Forget"), .owned(b, clicked, drop));
+            row.text(name);
+            row.with(.{ .tone = .danger, .icon = .from("trash"), .enabled = false }).button("Forget", .owned(b, clicked, drop));
             b.given += 2;
-            row.button(.from("Go"), .owned(b, clicked, drop));
+            row.button("Go", .owned(b, clicked, drop));
         }
         ui.list(1000, 10, .init(b, rowOf));
-        ui.command(.from("Save"), fixed("Ctrl+Shift+F5"), .none);
+        ui.command("Save", fixed("Ctrl+Shift+F5").slice(), .none);
     }
 
     fn rowOf(_: *TestBuild, ui: Ui.View, i: u64) void {
         var buf: [16]u8 = undefined;
-        ui.text(.from(std.fmt.bufPrint(&buf, "row {d}", .{i}) catch unreachable));
+        ui.text(std.fmt.bufPrint(&buf, "row {d}", .{i}) catch unreachable);
     }
 
     fn clicked(_: *TestBuild) void {}

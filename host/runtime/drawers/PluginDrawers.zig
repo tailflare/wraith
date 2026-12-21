@@ -145,7 +145,7 @@ pub fn drawersOf(p: *PluginDrawers, T: Skry.TypeId) Api {
 pub fn say(p: *PluginDrawers, comptime fmt: []const u8, args: anytype) void {
     const text = std.fmt.allocPrint(p.all().a, fmt, args) catch return;
     defer p.all().a.free(text);
-    if (p.things.api.table != null) p.things.api.log().write(.err, .from(text));
+    if (p.things.api.table != null) p.things.api.log().write(.err, text);
 }
 
 test {

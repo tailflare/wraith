@@ -92,9 +92,9 @@ const Given = struct {
 
     const Data = skry.Result(W.FilesError, skry.ConstSlice(u8));
 
-    pub fn read(g: *Given, path: skry.String) Skry.Promise(Data) {
+    pub fn read(g: *Given, path: []const u8) Skry.Promise(Data) {
         const runtime = g.shaders.runtime;
-        const data = g.get(g.arena.allocator(), path.slice()) catch |err| return rt.settled(runtime, Skry.Promise(Data), .from(if (err == error.OutOfMemory) error.Failed else @as(W.FilesError.Error, @errorCast(err)))) catch .none;
+        const data = g.get(g.arena.allocator(), path) catch |err| return .ready(runtime, if (err == error.OutOfMemory) error.Failed else @as(W.FilesError.Error, @errorCast(err)));
         const pair = rt.make(runtime, Skry.Promise(Data)) catch return .none;
         const held = rt.holding(&pair.resolver).dupe(u8, data) catch {
             pair.resolver.fail(.internal);
@@ -165,14 +165,14 @@ fn make(s: *Shaders, a: Allocator, given: *Given, source: W.ShaderSource) (Error
     defer s.free.post(s.io);
     const helper = try s.helpers.start(.x64, .from(given));
     defer helper.end();
-    const made = rt.awaitFor(s.io, helper.calls.compileShader(source), .{ .duration = .{ .raw = .fromSeconds(compile_s), .clock = .awake } }) catch |err| {
+    const compiled = rt.awaitFor(s.io, helper.calls.compileShader(source), .{ .duration = .{ .raw = .fromSeconds(compile_s), .clock = .awake } }) catch |err| {
+        if (!rt.isFailure(err)) return @errorCast(err);
         const what = .{ source.entry.slice(), source.file.slice() };
         if (err == error.Timeout) return s.refuse("compiling {s} in {s} took over {d} s", what ++ .{compile_s});
         if (s.helpers.closed) return s.refuse("Wraith is stopping", .{});
         if (os.process.exitsWithin(helper.process.pid, 1000)) if (helper.process.exitCode()) |code| return s.refuse("the compiler crashed on {s} in {s}, with 0x{x}", what ++ .{code});
         return s.refuse("compiling {s} in {s} failed: {t}", what ++ .{err});
     };
-    const compiled = try made.get();
     const copy = s.unit.copyOf("Wraith.ShaderCompiled", &compiled, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
     return @as(*const W.ShaderCompiled, @ptrCast(@alignCast(copy.value.ptr))).*;
 }

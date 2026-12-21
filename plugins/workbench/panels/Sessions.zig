@@ -89,17 +89,17 @@ pub fn build(x: *Sessions, a: std.mem.Allocator, ui: Ui.View) !void {
     const corner = ui.corner();
     x.rows.search(corner);
     const stops = x.any(Row.stops);
-    corner.with(.{ .key = .from("stop"), .tone = .danger, .icon = .from("square"), .enabled = stops, .tip = .from("Stop these and undo what they did in the game") }).button(.empty, .init(x, stop));
+    corner.with(.{ .key = .from("stop"), .tone = .danger, .icon = .from("square"), .enabled = stops, .tip = .from("Stop these and undo what they did in the game") }).button("", .init(x, stop));
 
     const one = x.rows.picked();
-    ui.with(.{ .enabled = one != null and one.?.state == .running, .tip = .from("") }).command(.from("Open in the Console"), fixed("Enter"), .init(x, goOnPicked));
-    ui.with(.{ .enabled = x.any(runs), .tip = .from("Stop the current code with an error") }).command(.from("Interrupt"), .empty, .init(x, interrupt));
-    ui.with(.{ .enabled = stops, .tip = .from("Stop these and undo what they did in the game. A plugin's session stops its plugin too") }).command(.from("Stop"), x.shared.keys.panel.now.delete, .init(x, stop));
+    ui.with(.{ .enabled = one != null and one.?.state == .running, .tip = .from("") }).command("Open in the Console", fixed("Enter").slice(), .init(x, goOnPicked));
+    ui.with(.{ .enabled = x.any(runs), .tip = .from("Stop the current code with an error") }).command("Interrupt", &.{}, .init(x, interrupt));
+    ui.with(.{ .enabled = stops, .tip = .from("Stop these and undo what they did in the game. A plugin's session stops its plugin too") }).command("Stop", x.shared.keys.panel.now.delete.slice(), .init(x, stop));
     ui.line();
     // The list is only valid until the next call into Wraith
-    for (x.shared.api.scripts().languages().slice()) |l| {
+    for (x.shared.api.scripts().languages()) |l| {
         const id = try a.dupe(u8, l.id.slice());
-        ui.with(.{ .tip = .from("An empty script for the console") }).command(.from(@import("console/Scripts.zig").newLabel(a, l)), .empty, try handlers.press(a, start, .{ x, id }));
+        ui.with(.{ .tip = .from("An empty script for the console") }).command(@import("console/Scripts.zig").newLabel(a, l), &.{}, try handlers.press(a, start, .{ x, id }));
     }
     ui.line();
     x.rows.copying(ui, x.shared.keys.panel.now.copy);
@@ -112,7 +112,7 @@ fn list(x: *Sessions, ui: Ui.View) void {
 }
 
 fn take(x: *Sessions) !void {
-    for (x.shared.api.scripts().list().slice()) |info| try x.rows.add(.{
+    for (x.shared.api.scripts().list()) |info| try x.rows.add(.{
         .key = listing.keyOf(.{info.id.slice()}),
         .id = try x.rows.text(info.id.slice()),
         .title = try x.rows.text(info.title.slice()),
@@ -148,10 +148,10 @@ fn runs(row: Row) bool {
 
 fn stop(x: *Sessions) void {
     for (x.rows.shown.items) |row| {
-        if (x.rows.picks.contains(row.key) and row.stops()) _ = x.shared.api.scripts().end(.from(row.id));
+        if (x.rows.picks.contains(row.key) and row.stops()) _ = x.shared.api.scripts().end(row.id);
     }
 }
 
 fn interrupt(x: *Sessions) void {
-    for (x.rows.shown.items) |row| if (x.rows.picks.contains(row.key)) x.shared.api.scripts().interrupt(.from(row.id));
+    for (x.rows.shown.items) |row| if (x.rows.picks.contains(row.key)) x.shared.api.scripts().interrupt(row.id);
 }

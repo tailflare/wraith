@@ -72,7 +72,7 @@ fn describe(s: *Status, a: std.mem.Allocator, ui: Ui.View) !void {
         if (n > 0) say(line, tone, units.say(a, "{d} tweak{s} {s}", .{ n, plural(n), what }));
     }
     // The rest are at its right
-    line.with(.{ .key = .from("room"), .grow = 1 }).text(.empty);
+    line.with(.{ .key = .from("room"), .grow = 1 }).text("");
     say(line, .soft, Environment.deviceName(s.shared));
     for (try a.dupe(W.FrameLoop, s.shared.loops.all()), 0..) |x, i| {
         // The game's is there always, as it says when it isn't drawing
@@ -82,7 +82,7 @@ fn describe(s: *Status, a: std.mem.Allocator, ui: Ui.View) !void {
 }
 
 fn say(ui: Ui.View, tone: Ui.Tone, text: []const u8) void {
-    ui.with(.{ .tone = tone, .cut = true }).text(.from(text));
+    ui.with(.{ .tone = tone, .cut = true }).text(text);
 }
 
 fn light(s: *Status, d: Ui.Draw, size: Vec2f) void {

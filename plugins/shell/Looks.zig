@@ -42,12 +42,12 @@ fn Whole(comptime T: type) type {
         pub fn draw(x: *Self, ui: Ui.View, value: W.Shown(T)) void {
             const one = x.ones.take() catch return;
             one.* = .{ .of = x, .value = value, .arena = one.arena };
-            const values = value.all().slice();
+            const values = value.all();
             const all = one.arena.allocator().alloc(Edited, values.len) catch return one.drop();
             for (all, values) |*to, each| to.* = each.cast(f64);
             const in = ui.with(.{ .enabled = value.canSet() });
             const given: skry.ConstSlice(Edited) = .from(@as([]const Edited, all));
-            if (is_turn) in.rotations(given, .owned(one, One.set, One.drop)) else in.vectors(given, alike(value.range()), .owned(one, One.set, One.drop));
+            if (is_turn) in.rotations(given.slice(), .owned(one, One.set, One.drop)) else in.vectors(given.slice(), alike(value.range()), .owned(one, One.set, One.drop));
         }
 
         pub fn summary(_: *Self, _: T) skry.String {
@@ -63,10 +63,10 @@ fn Whole(comptime T: type) type {
             value: W.Shown(T),
             arena: std.heap.ArenaAllocator,
 
-            fn set(x: *One, to: skry.ConstSlice(Edited)) void {
+            fn set(x: *One, to: []const Edited) void {
                 const out = x.arena.allocator().alloc(T, to.len) catch return;
-                for (out, to.slice()) |*one, each| one.* = each.cast(@FieldType(T, "x"));
-                x.value.setAll(.from(@as([]const T, out)));
+                for (out, to) |*one, each| one.* = each.cast(@FieldType(T, "x"));
+                x.value.setAll(@as([]const T, out));
             }
 
             fn drop(x: *One) void {
@@ -94,7 +94,7 @@ fn Numbers(comptime T: type, comptime As: fn (type) type) type {
 
         pub fn draw(x: *Self, ui: Ui.View, value: W.Shown(T)) void {
             const range = alike(value.range());
-            const values = value.all().slice();
+            const values = value.all();
             var at = ui;
             for (0..as.n) |i| {
                 if (as.across < as.n and i % as.across == 0) at = ui.with(.{ .spacing = 4 }).row();
@@ -102,7 +102,7 @@ fn Numbers(comptime T: type, comptime As: fn (type) type) type {
                 one.* = .{ .of = x, .value = value, .i = @intCast(i), .arena = one.arena };
                 const all = one.arena.allocator().alloc(f64, values.len) catch return one.drop();
                 for (all, values) |*to, each| to.* = as.numbers(each)[i];
-                at.with(.{ .grow = 1, .tone = as.tones[i % as.tones.len], .enabled = value.canSet() }).numbers(.from(if (as.across < as.n) "" else as.labels[i]), .from(@as([]const f64, all)), range, .owned(one, One.set, One.drop));
+                at.with(.{ .grow = 1, .tone = as.tones[i % as.tones.len], .enabled = value.canSet() }).numbers(if (as.across < as.n) "" else as.labels[i], @as([]const f64, all), range, .owned(one, One.set, One.drop));
             }
         }
 
@@ -120,16 +120,16 @@ fn Numbers(comptime T: type, comptime As: fn (type) type) type {
             i: u32,
             arena: std.heap.ArenaAllocator,
 
-            fn set(x: *One, to: skry.ConstSlice(f64)) void {
-                const now = x.value.all().slice();
+            fn set(x: *One, to: []const f64) void {
+                const now = x.value.all();
                 if (now.len != to.len) return;
                 const out = x.arena.allocator().alloc(T, now.len) catch return;
-                for (out, now, to.slice()) |*one, was, n| {
+                for (out, now, to) |*one, was, n| {
                     var numbers = as.numbers(was);
                     numbers[x.i] = n;
                     one.* = as.from(numbers);
                 }
-                x.value.setAll(.from(@as([]const T, out)));
+                x.value.setAll(@as([]const T, out));
             }
 
             fn drop(x: *One) void {

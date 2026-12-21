@@ -290,8 +290,8 @@ pub fn Runtime(comptime B: type) type {
             const word = @sizeOf(usize);
             check: {
                 if (object % word != 0 or !r.memory.isReadable(object, 2 * word)) break :check;
-                var class = r.memory.readPointer(object).get() catch break :check;
-                if (B.header_is_vtable) class = r.memory.readPointer(class).get() catch break :check;
+                var class = r.memory.readPointer(object) catch break :check;
+                if (B.header_is_vtable) class = r.memory.readPointer(class) catch break :check;
                 if (class % word != 0 or !r.memory.isReadable(class, class_bytes)) break :check;
                 if (!try r.isLoaded(a, r.b.classMark(@ptrFromInt(class)) orelse break :check)) break :check;
                 return r.b.objectClass(@ptrFromInt(object)) orelse break :check;
@@ -321,7 +321,7 @@ pub fn Runtime(comptime B: type) type {
 
         pub fn within(r: *Self, work: Within) Given("within") {
             defer work.drop();
-            return .from(r.run(withinWork, .{work}));
+            return r.run(withinWork, .{work});
         }
 
         fn withinWork(_: *Self, _: Allocator, work: Within) Error!void {
@@ -337,23 +337,23 @@ pub fn Runtime(comptime B: type) type {
         }
 
         pub fn images(r: *Self) Given("images") {
-            return .from(r.run(imagesWork, .{}));
+            return r.run(imagesWork, .{});
         }
 
-        fn imagesWork(r: *Self, a: Allocator) Error!skry.ConstSlice(skry.String) {
+        fn imagesWork(r: *Self, a: Allocator) Error![]const skry.String {
             var out: std.ArrayList(skry.String) = .empty;
             for (r.b.assemblies(a) catch return error.Failed) |x| {
                 const image = r.b.assemblyImage(x) orelse continue;
                 out.append(a, .from(r.b.imageName(image))) catch return error.Failed;
             }
-            return .from(out.items);
+            return out.items;
         }
 
-        pub fn classes(r: *Self, image: skry.String) Given("classes") {
-            return .from(r.run(classesWork, .{image.slice()}));
+        pub fn classes(r: *Self, image: []const u8) Given("classes") {
+            return r.run(classesWork, .{image});
         }
 
-        fn classesWork(r: *Self, a: Allocator, name: []const u8) Error!skry.ConstSlice(W.ManagedClass) {
+        fn classesWork(r: *Self, a: Allocator, name: []const u8) Error![]const W.ManagedClass {
             const image = (look.findImage(&r.b, a, name) catch return error.Failed) orelse return r.fail(error.NotFound, "can't find {s}", .{name});
             var out: std.ArrayList(W.ManagedClass) = .empty;
             for (0..r.b.classCount(image)) |i| {
@@ -363,7 +363,7 @@ pub fn Runtime(comptime B: type) type {
                 // Asking for its size initializes it, which shouldn't happen to every class at once
                 out.append(a, try r.classInfo(a, c, 0)) catch return error.Failed;
             }
-            return .from(out.items);
+            return out.items;
         }
 
         fn classInfo(r: *Self, a: Allocator, c: *t.Class, size: u32) Error!W.ManagedClass {
@@ -376,8 +376,8 @@ pub fn Runtime(comptime B: type) type {
             };
         }
 
-        pub fn find(r: *Self, class: skry.String) Given("find") {
-            return .from(r.run(findWork, .{class.slice()}));
+        pub fn find(r: *Self, class: []const u8) Given("find") {
+            return r.run(findWork, .{class});
         }
 
         fn findWork(r: *Self, a: Allocator, name: []const u8) Error!W.ManagedClass {
@@ -385,11 +385,11 @@ pub fn Runtime(comptime B: type) type {
             return r.classInfo(a, c, @intCast(@max(0, r.b.instanceSize(c))));
         }
 
-        pub fn fields(r: *Self, class: skry.String) Given("fields") {
-            return .from(r.run(fieldsWork, .{class.slice()}));
+        pub fn fields(r: *Self, class: []const u8) Given("fields") {
+            return r.run(fieldsWork, .{class});
         }
 
-        fn fieldsWork(r: *Self, a: Allocator, name: []const u8) Error!skry.ConstSlice(W.ManagedField) {
+        fn fieldsWork(r: *Self, a: Allocator, name: []const u8) Error![]const W.ManagedField {
             const c = try r.classNamed(a, name);
             var out: std.ArrayList(W.ManagedField) = .empty;
             var iter: ?*anyopaque = null;
@@ -399,14 +399,14 @@ pub fn Runtime(comptime B: type) type {
                 .offset = .from(if (look.isStatic(&r.b, f)) null else r.b.fieldOffset(f)),
                 .value = .from(if (look.isLiteral(&r.b, f)) V.constOf(r, c, f) else null),
             }) catch return error.Failed;
-            return .from(out.items);
+            return out.items;
         }
 
-        pub fn methods(r: *Self, class: skry.String) Given("methods") {
-            return .from(r.run(methodsWork, .{class.slice()}));
+        pub fn methods(r: *Self, class: []const u8) Given("methods") {
+            return r.run(methodsWork, .{class});
         }
 
-        fn methodsWork(r: *Self, a: Allocator, name: []const u8) Error!skry.ConstSlice(W.ManagedMethod) {
+        fn methodsWork(r: *Self, a: Allocator, name: []const u8) Error![]const W.ManagedMethod {
             const c = try r.classNamed(a, name);
             var out: std.ArrayList(W.ManagedMethod) = .empty;
             var iter: ?*anyopaque = null;
@@ -425,11 +425,11 @@ pub fn Runtime(comptime B: type) type {
                     .isStatic = r.b.methodFlags(m) & t.method_static != 0,
                 }) catch return error.Failed;
             }
-            return .from(out.items);
+            return out.items;
         }
 
-        pub fn address(r: *Self, text: skry.String) Given("address") {
-            return .from(r.run(addressWork, .{text.slice()}));
+        pub fn address(r: *Self, text: []const u8) Given("address") {
+            return r.run(addressWork, .{text});
         }
 
         fn addressWork(r: *Self, a: Allocator, text: []const u8) Error!usize {
@@ -446,8 +446,8 @@ pub fn Runtime(comptime B: type) type {
             return r.b.methodCode(method) orelse r.fail(error.Unsupported, "no code for {s}", .{text});
         }
 
-        pub fn entry(r: *Self, method: skry.String) Given("entry") {
-            return .from(r.run(entryWork, .{method.slice()}));
+        pub fn entry(r: *Self, method: []const u8) Given("entry") {
+            return r.run(entryWork, .{method});
         }
 
         fn entryWork(r: *Self, a: Allocator, text: []const u8) Error!usize {
@@ -499,8 +499,8 @@ pub fn Runtime(comptime B: type) type {
             return r.b.staticAt(r.b.fieldParent(f) orelse c, f) orelse r.fail(error.NotFound, "{s}'s class isn't ready", .{text});
         }
 
-        pub fn invoke(r: *Self, method: skry.String, args: skry.ConstSlice(W.ManagedValue)) Given("invoke") {
-            return .from(if (r.run(invokeWork, .{ method.slice(), args.slice() })) |v| W.ManagedValue.of(v) else |err| err);
+        pub fn invoke(r: *Self, method: []const u8, args: []const W.ManagedValue) Given("invoke") {
+            return if (r.run(invokeWork, .{ method, args })) |v| W.ManagedValue.of(v) else |err| err;
         }
 
         fn invokeWork(r: *Self, a: Allocator, text: []const u8, args: []const W.ManagedValue) Error!Value {
@@ -533,7 +533,7 @@ pub fn Runtime(comptime B: type) type {
         }
 
         pub fn hold(r: *Self, object: usize) Given("hold") {
-            return .from(r.run(holdWork, .{object}));
+            return r.run(holdWork, .{object});
         }
 
         fn holdWork(r: *Self, a: Allocator, object: usize) Error!W.ManagedHold {
@@ -580,28 +580,28 @@ pub fn Runtime(comptime B: type) type {
         };
 
         pub fn classOf(r: *Self, object: usize) Given("classOf") {
-            return .from(r.run(classOfWork, .{object}));
+            return r.run(classOfWork, .{object});
         }
 
-        fn classOfWork(r: *Self, a: Allocator, object: usize) Error!skry.String {
-            return .from(try r.fullName(a, try r.objectClass(a, object)));
+        fn classOfWork(r: *Self, a: Allocator, object: usize) Error![]const u8 {
+            return try r.fullName(a, try r.objectClass(a, object));
         }
 
         pub fn textOf(r: *Self, object: usize) Given("textOf") {
-            return .from(r.run(textOfWork, .{object}));
+            return r.run(textOfWork, .{object});
         }
 
-        fn textOfWork(r: *Self, a: Allocator, object: usize) Error!skry.String {
+        fn textOfWork(r: *Self, a: Allocator, object: usize) Error![]const u8 {
             if (!r.isText(a, object)) return r.fail(error.Unreadable, "no string at 0x{x}", .{object});
-            return .from(try V.readText(r, a, @ptrFromInt(object)));
+            return try V.readText(r, a, @ptrFromInt(object));
         }
 
-        pub fn get(r: *Self, object: usize, field: skry.String) Given("get") {
-            return .from(if (r.run(V.get, .{ object, field.slice() })) |v| W.ManagedValue.of(v) else |err| err);
+        pub fn get(r: *Self, object: usize, field: []const u8) Given("get") {
+            return if (r.run(V.get, .{ object, field })) |v| W.ManagedValue.of(v) else |err| err;
         }
 
-        pub fn getStatic(r: *Self, text: skry.String) Given("getStatic") {
-            return .from(if (r.run(getStaticWork, .{text.slice()})) |v| W.ManagedValue.of(v) else |err| err);
+        pub fn getStatic(r: *Self, text: []const u8) Given("getStatic") {
+            return if (r.run(getStaticWork, .{text})) |v| W.ManagedValue.of(v) else |err| err;
         }
 
         fn getStaticWork(r: *Self, a: Allocator, text: []const u8) Error!Value {
@@ -611,9 +611,9 @@ pub fn Runtime(comptime B: type) type {
             return V.getStatic(r, a, c, f, if (look.isLiteral(&r.b, f)) null else try r.placeOf(c, f, text));
         }
 
-        pub fn setStatic(r: *Self, text: skry.String, value: W.ManagedValue) Given("setStatic") {
-            const v = value.get() orelse return .from(r.fail(error.Unsupported, "that isn't a value", .{}));
-            return .from(r.run(setStaticWork, .{ text.slice(), v }));
+        pub fn setStatic(r: *Self, text: []const u8, value: W.ManagedValue) Given("setStatic") {
+            const v = value.get() orelse return r.fail(error.Unsupported, "that isn't a value", .{});
+            return r.run(setStaticWork, .{ text, v });
         }
 
         fn setStaticWork(r: *Self, a: Allocator, text: []const u8, value: Value) Error!void {
@@ -624,8 +624,8 @@ pub fn Runtime(comptime B: type) type {
             return V.setStatic(r, a, c, f, value);
         }
 
-        pub fn typeObject(r: *Self, class: skry.String) Given("typeObject") {
-            return .from(r.run(typeObjectWork, .{class.slice()}));
+        pub fn typeObject(r: *Self, class: []const u8) Given("typeObject") {
+            return r.run(typeObjectWork, .{class});
         }
 
         fn typeObjectWork(r: *Self, a: Allocator, name: []const u8) Error!usize {
@@ -633,8 +633,8 @@ pub fn Runtime(comptime B: type) type {
             return @intFromPtr(r.b.typeObject(ty) orelse return r.fail(error.Failed, "no System.Type for {s}", .{name}));
         }
 
-        pub fn typeHandle(r: *Self, class: skry.String) Given("typeHandle") {
-            return .from(r.run(typeHandleWork, .{class.slice()}));
+        pub fn typeHandle(r: *Self, class: []const u8) Given("typeHandle") {
+            return r.run(typeHandleWork, .{class});
         }
 
         fn typeHandleWork(r: *Self, a: Allocator, name: []const u8) Error!usize {
@@ -646,18 +646,18 @@ pub fn Runtime(comptime B: type) type {
         }
 
         pub fn classOfType(r: *Self, handle: usize) Given("classOfType") {
-            return .from(r.run(classOfTypeWork, .{handle}));
+            return r.run(classOfTypeWork, .{handle});
         }
 
-        fn classOfTypeWork(r: *Self, a: Allocator, handle: usize) Error!skry.String {
+        fn classOfTypeWork(r: *Self, a: Allocator, handle: usize) Error![]const u8 {
             // The runtime crashes on what isn't one, and only this much can be checked
             if (handle == 0 or handle % @sizeOf(usize) != 0 or !r.memory.isReadable(handle, @sizeOf(usize))) return r.fail(error.Unreadable, "no type at 0x{x}", .{handle});
             const c = r.b.typeClass(@ptrFromInt(handle)) orelse return r.fail(error.NotFound, "no class for the type at 0x{x}", .{handle});
-            return .from(try r.fullName(a, c));
+            return try r.fullName(a, c);
         }
 
         pub fn callNative(r: *Self, function: usize) Given("callNative") {
-            return .from(r.run(callNativeWork, .{function}));
+            return r.run(callNativeWork, .{function});
         }
 
         fn callNativeWork(r: *Self, _: Allocator, function: usize) Error!usize {
@@ -667,7 +667,7 @@ pub fn Runtime(comptime B: type) type {
         }
 
         pub fn gcHandleTarget(r: *Self, handle: usize) Given("gcHandleTarget") {
-            return .from(r.run(gcTargetWork, .{handle}));
+            return r.run(gcTargetWork, .{handle});
         }
 
         fn gcTargetWork(r: *Self, _: Allocator, handle: usize) Error!usize {
@@ -676,7 +676,7 @@ pub fn Runtime(comptime B: type) type {
         }
 
         pub fn holdGcHandle(r: *Self, handle: usize) Given("holdGcHandle") {
-            return .from(r.run(holdGcWork, .{handle}));
+            return r.run(holdGcWork, .{handle});
         }
 
         fn holdGcWork(r: *Self, a: Allocator, handle: usize) Error!W.ManagedHold {
@@ -684,7 +684,7 @@ pub fn Runtime(comptime B: type) type {
         }
 
         pub fn freeGcHandle(r: *Self, handle: usize) Given("freeGcHandle") {
-            return .from(r.run(freeGcWork, .{handle}));
+            return r.run(freeGcWork, .{handle});
         }
 
         fn freeGcWork(r: *Self, _: Allocator, handle: usize) Error!void {
@@ -692,9 +692,9 @@ pub fn Runtime(comptime B: type) type {
             r.b.gcFree(handle);
         }
 
-        pub fn set(r: *Self, object: usize, field: skry.String, value: W.ManagedValue) Given("set") {
-            const v = value.get() orelse return .from(r.fail(error.Unsupported, "that isn't a value", .{}));
-            return .from(r.run(V.set, .{ object, field.slice(), v }));
+        pub fn set(r: *Self, object: usize, field: []const u8, value: W.ManagedValue) Given("set") {
+            const v = value.get() orelse return r.fail(error.Unsupported, "that isn't a value", .{});
+            return r.run(V.set, .{ object, field, v });
         }
     };
 }

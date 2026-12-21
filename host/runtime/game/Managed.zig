@@ -94,7 +94,7 @@ pub const Offer = struct {
     }
 
     /// Calls the runtime's `method`. Results last until this thread's next call into it. Call after `enter`.
-    pub fn ask(o: *Offer, comptime method: []const u8, args: anytype, why: *Problem) Error!offered.Answer(W.ManagedRuntime, W.ManagedError, method) {
+    pub fn ask(o: *Offer, comptime method: []const u8, args: anytype, why: *Problem) Error!offered.Answer(W.ManagedRuntime, method) {
         return offered.ask(W.ManagedError, o.thing.things.tasks.fibers, o.runtime, method, args, why);
     }
 
@@ -202,7 +202,7 @@ fn ask(m: *Managed, comptime what: []const u8, member: []const u8, why: *Problem
     why.set("the game's C# isn't running");
     while (m.next(&at)) |o| {
         defer o.leave();
-        const there = o.ask(what, .{wraith.skry.String.from(member)}, why) catch |err| {
+        const there = o.ask(what, .{member}, why) catch |err| {
             if (why.message().len == 0) why.print("{t}", .{err});
             if (err == error.NotFound) continue;
             return null;

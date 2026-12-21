@@ -64,14 +64,19 @@ const usage_text =
     \\  code check [--shorter] <folder> <exe>...
     \\                             Check every location in a folder's .skry and .wrs files
     \\                             against each exe. --shorter suggests shorter signatures
-    \\  new zig <Name> [<folder>] [--game <id>]
-    \\                             Make a plugin project. --game targets an installed game
+    \\  new [<folder>] [--lang zig|c|cpp|rust|cs] [--name <Name>] [--title <text>]
+    \\      [--author <text>] [--build zig|cmake] [--runtime aot|clr] [--game <id or exe>]
+    \\      [--engine <id>] [--arch x64|x86|both] [--yes]
+    \\                             Make a plugin project, asking for what isn't given.
+    \\                             --engine makes it for every game on that engine.
+    \\                             --yes asks nothing
     \\  sdk [<folder>]             Generate a plugin's .wraith folder from the Wraith SDK
     \\  build [--debug] [<folder>] Build a plugin into its dist folder
     \\  pack [<folder>]            Build a plugin for release and pack it into a .wrp here
-    \\  publish [--site <url>] [<folder>]
-    \\                             Pack a plugin and upload it to the site. Only from GitHub
-    \\                             Actions so far, with id-token: write
+    \\  publish [--simulate] [--site <url>] [<folder>]
+    \\                             Ask the site if it'd take a plugin, then pack and upload
+    \\                             it. Only from GitHub Actions so far, with id-token: write.
+    \\                             --simulate builds and packs, and talks to no site
     \\                             sdk, build, pack and publish take --fork <id>=<folder or
     \\                             .skb>, to build against that copy of a dependency
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
@@ -202,7 +207,7 @@ const Cli = struct {
     daemon_pid: ?u32,
     out: *std.Io.Writer,
 
-    fn await(c: Cli, p: anytype) !rt.Value(@TypeOf(p)) {
+    fn await(c: Cli, p: anytype) rt.Awaited(@TypeOf(p), error{Canceled}) {
         return rt.await(c.io, p);
     }
 
@@ -249,7 +254,7 @@ const commands: std.StaticStringMap(Command) = .initComptime(.{
 /// The game `arg` is: its id, or the pid of one running Wraith.
 fn gameOf(c: Cli, arg: []const u8) ![]const u8 {
     const pid = std.fmt.parseInt(u32, arg, 10) catch return arg;
-    for ((try c.await(c.daemon.sessions())).slice()) |x| if (x.pid == pid) return c.arena.dupe(u8, x.install.id.slice());
+    for ((try c.await(c.daemon.sessions()))) |x| if (x.pid == pid) return c.arena.dupe(u8, x.install.id.slice());
     return rt.explain(c.runtime, error.NotFound, "Wraith isn't in {d}", .{pid});
 }
 
@@ -262,7 +267,7 @@ fn sessions(c: Cli, args: []const []const u8) !void {
     if (args.len != 0) return error.Usage;
     const list = try c.await(c.daemon.sessions());
     if (list.len == 0) return c.out.writeAll("Not attached to any games.\n");
-    for (list.slice()) |s| {
+    for (list) |s| {
         const install = s.install;
         try c.out.print("{d:>6}  {t}  {s}  {s}\n", .{ s.pid, s.arch, install.name.optional() orelse install.id.slice(), s.exe.slice() });
     }
@@ -272,7 +277,7 @@ fn inject(c: Cli, args: []const []const u8) !void {
     if (args.len < 1 or args.len > 2) return error.Usage;
     const console = args.len == 2 and std.mem.eql(u8, args[1], "--console");
     if (args.len == 2 and !console) return error.Usage;
-    const in = try (try c.await(c.daemon.inject(.from(args[0]), console))).get();
+    const in = try c.await(c.daemon.inject(args[0], console));
     try c.out.print("{s} {d} ({t}).\n", .{ if (in.reloaded) "Reloaded" else "Attached to", in.pid, in.arch });
 }
 
@@ -280,9 +285,9 @@ fn processes(c: Cli, args: []const []const u8) !void {
     const all = args.len == 1 and std.mem.eql(u8, args[0], "--all");
     if (args.len != 0 and !all) return error.Usage;
     const system = try c.await(c.daemon.anticheat());
-    for (system.slice()) |a| try c.out.print("Anti-cheat running: {s} ({s})\n", .{ a.label.slice(), a.file.slice() });
+    for (system) |a| try c.out.print("Anti-cheat running: {s} ({s})\n", .{ a.label.slice(), a.file.slice() });
     const list = try c.await(c.daemon.processes(all));
-    for (list.slice()) |p| {
+    for (list) |p| {
         try c.out.print("{s} {d: >6}  {s: <3}  {s}", .{ if (p.likely) "*" else " ", p.pid, if (p.arch.get()) |a| @tagName(a) else "?", p.name.slice() });
         if (p.title.optional()) |t| if (t.len != 0) try c.out.print("  \"{s}\"", .{t});
         if (p.engine.get()) |e| try c.out.print("  {s}", .{e.label.slice()});
@@ -304,7 +309,7 @@ fn launch(c: Cli, all: []const []const u8) !void {
     const exe = try c.whole(args[0]);
     const rest = try c.arena.alloc(wraith.skry.String, args.len - 1);
     for (args[1..], rest) |arg, *to| to.* = .from(arg);
-    const in = try (try c.await(c.daemon.launch(.from(exe), .from(rest), console))).get();
+    const in = try c.await(c.daemon.launch(exe, rest, console));
     try c.out.print("Started {d} ({t}) with Wraith attached.\n", .{ in.pid, in.arch });
 }
 
@@ -315,28 +320,28 @@ fn watch(c: Cli, all: []const []const u8) !void {
     const target = if (std.mem.indexOfAny(u8, args[0], "\\/") == null) args[0] else try c.whole(args[0]);
     try c.out.print("Waiting for {s} to start.\n", .{target});
     try c.out.flush();
-    const in = try (try c.await(c.daemon.watch(.from(target), console))).get();
+    const in = try c.await(c.daemon.watch(target, console));
     try c.out.print("Attached to {d} ({t}).\n", .{ in.pid, in.arch });
 }
 
 fn games(c: Cli, args: []const []const u8) !void {
     if (args.len == 2 and std.mem.eql(u8, args[0], "add")) {
-        const g = try (try c.await(c.daemon.addGame(.from(try c.whole(args[1]))))).get();
+        const g = try c.await(c.daemon.addGame(try c.whole(args[1])));
         return c.out.print("{s}  {s}\n", .{ g.id.slice(), g.name.optional() orelse "" });
     }
     if (args.len == 2 and std.mem.eql(u8, args[0], "remove")) {
-        try (try c.await(c.daemon.removeGame(.from(args[1])))).check();
+        try c.await(c.daemon.removeGame(args[1]));
         return c.out.writeAll("Removed.\n");
     }
     if (args.len == 2 and std.mem.eql(u8, args[0], "exes")) {
-        const list = try (try c.await(c.daemon.exes(.from(args[1])))).get();
-        for (list.slice()) |e| try c.out.print("{s}{s}\n", .{ e.path.slice(), if (e.store) "  (started by the store)" else "" });
+        const list = try c.await(c.daemon.exes(args[1]));
+        for (list) |e| try c.out.print("{s}{s}\n", .{ e.path.slice(), if (e.store) "  (started by the store)" else "" });
         return;
     }
     if (args.len != 0) return error.Usage;
     const list = try c.await(c.daemon.games());
     if (list.len == 0) return c.out.writeAll("No games found.\n");
-    for (list.slice()) |g| {
+    for (list) |g| {
         try c.out.print("{s}  {s}\n", .{ g.id.slice(), g.name.optional() orelse "" });
         if (g.engine.get()) |e| try c.out.print("    engine: {s}{s}{s}\n", .{ e.label.slice(), if (e.version.len != 0) " " else "", e.version.slice() });
         if (g.arch.get()) |a| try c.out.print("    arch: {t}\n", .{a});
@@ -368,26 +373,26 @@ fn play(c: Cli, args: []const []const u8) !void {
     const g = try gameArgs(c, args);
     try c.out.print("Starting {s}.\n", .{g.id});
     try c.out.flush();
-    const in = try (try c.await(c.daemon.play(.from(g.id), .from(g.exe), g.console, g.anticheat))).get();
+    const in = try c.await(c.daemon.play(g.id, g.exe, g.console, g.anticheat));
     try c.out.print("Attached to {d} ({t}).\n", .{ in.pid, in.arch });
 }
 
 fn attach(c: Cli, args: []const []const u8) !void {
     const g = try gameArgs(c, args);
-    const in = try (try c.await(c.daemon.attach(.from(g.id), .from(g.exe), g.console, g.anticheat))).get();
+    const in = try c.await(c.daemon.attach(g.id, g.exe, g.console, g.anticheat));
     try c.out.print("{s} {d} ({t}).\n", .{ if (in.reloaded) "Reloaded" else "Attached to", in.pid, in.arch });
 }
 
 fn proxy(c: Cli, args: []const []const u8) !void {
     if (args.len == 1) {
         const exe = try c.whole(args[0]);
-        const there = (try (try c.await(c.daemon.proxy(.from(exe)))).get()).get() orelse return c.out.print("No Wraith proxy beside {s}.\n", .{exe});
+        const there = (try c.await(c.daemon.proxy(exe))) orelse return c.out.print("No Wraith proxy beside {s}.\n", .{exe});
         return c.out.print("{t}.dll ({t}) beside {s}.\n", .{ there.dll, there.arch, exe });
     }
     if (args.len < 2) return error.Usage;
     const exe = try c.whole(args[1]);
     if (std.mem.eql(u8, args[0], "remove") and args.len == 2) {
-        try (try c.await(c.daemon.removeProxy(.from(exe)))).check();
+        try c.await(c.daemon.removeProxy(exe));
         return c.out.writeAll("Removed.\n");
     }
     if (!std.mem.eql(u8, args[0], "add")) return error.Usage;
@@ -402,19 +407,19 @@ fn proxy(c: Cli, args: []const []const u8) !void {
             anticheat = true;
         } else return error.Usage;
     }
-    const put = try (try c.await(c.daemon.addProxy(.from(exe), .from(dll), anticheat))).get();
+    const put = try c.await(c.daemon.addProxy(exe, dll, anticheat));
     try c.out.print("Added {t}.dll ({t}) beside {s}.\n", .{ put.dll, put.arch, exe });
 }
 
 fn unload(c: Cli, args: []const []const u8) !void {
     if (args.len != 1) return error.Usage;
-    try (try c.await(c.daemon.unload(try pidArg(args, 0)))).check();
+    try c.await(c.daemon.unload(try pidArg(args, 0)));
     try c.out.writeAll("Unloaded.\n");
 }
 
 fn reload(c: Cli, args: []const []const u8) !void {
     if (args.len != 1) return error.Usage;
-    try (try c.await(c.daemon.reloadWraith(try pidArg(args, 0)))).check();
+    try c.await(c.daemon.reloadWraith(try pidArg(args, 0)));
     try c.out.writeAll("Reloaded.\n");
 }
 
@@ -422,18 +427,18 @@ fn dump(c: Cli, args: []const []const u8) !void {
     if (args.len != 2) return error.Usage;
     // Not created yet, but its folder exists
     const path = try std.fs.path.join(c.arena, &.{ try c.whole(std.fs.path.dirname(args[1]) orelse "."), std.fs.path.basename(args[1]) });
-    try (try c.await(c.daemon.dump(try pidArg(args, 0), .from(path)))).check();
+    try c.await(c.daemon.dump(try pidArg(args, 0), path));
     try c.out.print("Saved to {s}\n", .{path});
 }
 
 fn plugins(c: Cli, args: []const []const u8) !void {
     if (args.len == 2 and std.mem.eql(u8, args[1], "reload")) {
-        try (try c.await(c.daemon.reloadPlugins(try pidArg(args, 0), .from(null)))).check();
+        try c.await(c.daemon.reloadPlugins(try pidArg(args, 0), null));
         return c.out.writeAll("Reloading every plugin.\n");
     }
     if (args.len != 1) return error.Usage;
-    const list = try (try c.await(c.daemon.plugins(try pidArg(args, 0)))).get();
-    for (list.slice()) |p| {
+    const list = try c.await(c.daemon.plugins(try pidArg(args, 0)));
+    for (list) |p| {
         try c.out.print("{s}  {s}  {t}  {t}{s}\n", .{ p.id.slice(), p.version.slice(), p.state, p.source, if (p.off) "  off" else "" });
         if (p.problem.optional()) |why| try c.out.print("    {s}\n", .{why});
     }
@@ -441,11 +446,11 @@ fn plugins(c: Cli, args: []const []const u8) !void {
 
 fn usage(c: Cli, args: []const []const u8) !void {
     if (args.len == 2 and std.mem.eql(u8, args[1], "--reset")) {
-        try (try c.await(c.daemon.resetTimings(try pidArg(args, 0)))).check();
+        try c.await(c.daemon.resetTimings(try pidArg(args, 0)));
         return c.out.writeAll("Timings reset.\n");
     }
     if (args.len != 1) return error.Usage;
-    const u = try (try c.await(c.daemon.usage(try pidArg(args, 0)))).get();
+    const u = try c.await(c.daemon.usage(try pidArg(args, 0)));
     try c.out.print("The game is using {Bi:.1} of memory, {Bi:.1} at peak, {Bi:.1} private.\n\n", .{ u.process.workingSet, u.process.peakWorkingSet, u.process.privateBytes });
     try c.out.print("{s: <24}{s: <20}{s: >12}{s: >12}{s: >10}{s: >10}\n", .{ "Memory", "", "now", "most", "held", "made" });
     for (u.heaps.slice()) |h| try c.out.print("{s: <24}{s: <20}{Bi: >12.1}{Bi: >12.1}{d: >10}{d: >10}\n", .{ orElse(h.owner, "wraith"), h.name.slice(), h.liveBytes, h.peakBytes, h.liveAllocs, h.allocs });
@@ -485,11 +490,11 @@ fn ms(ns: u64) f64 {
 fn plugin(c: Cli, args: []const []const u8) !void {
     if (args.len != 3) return error.Usage;
     if (std.mem.eql(u8, args[2], "reload")) {
-        try (try c.await(c.daemon.reloadPlugins(try pidArg(args, 0), .from(args[1])))).check();
+        try c.await(c.daemon.reloadPlugins(try pidArg(args, 0), args[1]));
         return c.out.print("Reloading {s}.\n", .{args[1]});
     }
     const on = if (std.mem.eql(u8, args[2], "on")) true else if (std.mem.eql(u8, args[2], "off")) false else return error.Usage;
-    try (try c.await(c.daemon.setPlugin(.from(try gameOf(c, args[0])), .from(args[1]), on))).check();
+    try c.await(c.daemon.setPlugin(try gameOf(c, args[0]), args[1], on));
     try c.out.print("{s} {s}.\n", .{ args[1], if (on) "on" else "off" });
 }
 
@@ -502,37 +507,37 @@ fn onOff(args: []const []const u8) error{Usage}!?bool {
 }
 
 fn onPath(c: Cli, args: []const []const u8) !void {
-    const got = if (try onOff(args)) |on| try (try c.await(c.daemon.setCli(on))).get() else (try c.await(c.daemon.machine())).cli;
+    const got = if (try onOff(args)) |on| try c.await(c.daemon.setCli(on)) else (try c.await(c.daemon.machine())).cli;
     try c.out.print("{s} is {s} your PATH.\n", .{ got.dir.slice(), if (got.onPath) "on" else "not on" });
 }
 
 fn startup(c: Cli, args: []const []const u8) !void {
-    const got = if (try onOff(args)) |on| try (try c.await(c.daemon.setStartup(on))).get() else (try c.await(c.daemon.machine())).startup;
+    const got = if (try onOff(args)) |on| try c.await(c.daemon.setStartup(on)) else (try c.await(c.daemon.machine())).startup;
     try c.out.print("{s} with Windows: {s}\n", .{ if (got.on) "Starts" else "Doesn't start", got.command.slice() });
 }
 
 fn dev(c: Cli, args: []const []const u8) !void {
     if (args.len == 2 and std.mem.eql(u8, args[0], "reload")) {
         const on = (try onOff(args[1..])).?;
-        try (try c.await(c.daemon.setDevReloads(on))).check();
+        try c.await(c.daemon.setDevReloads(on));
         return c.out.print("Dev plugins {s} as they're rebuilt.\n", .{if (on) "reload" else "don't reload"});
     }
     const machine = try c.await(c.daemon.machine());
     const list = if (args.len == 0)
-        machine.dev
+        machine.dev.slice()
     else if (args.len == 3 and std.mem.eql(u8, args[0], "reload"))
-        try (try c.await(c.daemon.setDevPluginReloads(.from(args[1]), (try onOff(args[2..])).?))).get()
+        try c.await(c.daemon.setDevPluginReloads(args[1], (try onOff(args[2..])).?))
     else if (args.len == 3 and std.mem.eql(u8, args[0], "use") and (std.mem.eql(u8, args[2], "installed") or std.mem.eql(u8, args[2], "dev")))
-        try (try c.await(c.daemon.useInstalled(.from(args[1]), std.mem.eql(u8, args[2], "installed")))).get()
+        try c.await(c.daemon.useInstalled(args[1], std.mem.eql(u8, args[2], "installed")))
     else if (args.len == 2 and std.mem.eql(u8, args[0], "add"))
-        try (try c.await(c.daemon.devAdd(.from(args[1])))).get()
+        try c.await(c.daemon.devAdd(args[1]))
     else if (args.len == 2 and std.mem.eql(u8, args[0], "remove"))
-        try (try c.await(c.daemon.devRemove(.from(args[1])))).get()
+        try c.await(c.daemon.devRemove(args[1]))
     else
         return error.Usage;
     if (list.len == 0) return c.out.writeAll("No dev folders.\n");
     if (!machine.devReloads) try c.out.writeAll("Dev plugins don't reload as they're rebuilt.\n");
-    for (list.slice()) |f| {
+    for (list) |f| {
         try c.out.print("{s}\n", .{f.folder.slice()});
         for (f.plugins.slice()) |x| {
             try c.out.print("    {s}{s}{s}\n", .{ x.id.slice(), if (x.usesInstalled) "  (its installed copy loads)" else if (x.replaces.get()) |r| if (r == .builtin) "  (in place of the built-in)" else "  (in place of the installed copy)" else "", if (x.reloads) "" else "  (doesn't reload)" });
@@ -544,9 +549,9 @@ fn dev(c: Cli, args: []const []const u8) !void {
 
 fn available(c: Cli, args: []const []const u8) !void {
     const game: ?[]const u8 = if (args.len == 2 and std.mem.eql(u8, args[0], "--game")) args[1] else if (args.len == 0) null else return error.Usage;
-    const list = try (try c.await(c.daemon.available(.from(game)))).get();
+    const list = try c.await(c.daemon.available(game));
     if (list.len == 0) return c.out.writeAll("None.\n");
-    for (list.slice()) |p| {
+    for (list) |p| {
         try c.out.print("{s} {s}  {s}", .{ p.id.slice(), p.manifest.plugin.version.slice(), p.manifest.plugin.title.slice() });
         if (p.installed.optional()) |v| try c.out.print("  (installed: {s})", .{v});
         if (p.essential) try c.out.writeAll("  (essential)");
@@ -560,14 +565,14 @@ fn installPlugin(c: Cli, args: []const []const u8) !void {
     const at = std.mem.findScalar(u8, args[0], '@');
     const id = if (at) |i| args[0][0..i] else args[0];
     const version: ?[]const u8 = if (at) |i| args[0][i + 1 ..] else null;
-    const changes = try (try c.await(c.daemon.installPlugin(.from(id), .from(version)))).get();
+    const changes = try c.await(c.daemon.installPlugin(id, version));
     if (changes.len == 0) return c.out.print("{s} is installed already.\n", .{id});
-    try printChanges(c, changes.slice());
+    try printChanges(c, changes);
 }
 
 fn uninstallPlugin(c: Cli, args: []const []const u8) !void {
     if (args.len != 1) return error.Usage;
-    try printChanges(c, (try (try c.await(c.daemon.uninstallPlugin(.from(args[0])))).get()).slice());
+    try printChanges(c, (try c.await(c.daemon.uninstallPlugin(args[0]))));
 }
 
 fn printChanges(c: Cli, changes: []const W.PluginChange) !void {
@@ -580,18 +585,18 @@ fn printChanges(c: Cli, changes: []const W.PluginChange) !void {
 
 fn update(c: Cli, args: []const []const u8) !void {
     if (args.len > 1) return error.Usage;
-    const changes = try (try c.await(c.daemon.updatePlugins(.from(if (args.len == 1) args[0] else null)))).get();
-    try printChanges(c, changes.slice());
+    const changes = try c.await(c.daemon.updatePlugins(if (args.len == 1) args[0] else null));
+    try printChanges(c, changes);
     if (args.len == 1) {
         if (changes.len == 0) try c.out.print("{s} is the newest.\n", .{args[0]});
         return;
     }
-    try (try c.await(c.daemon.checkUpdates())).check();
+    try c.await(c.daemon.checkUpdates());
     const now = try c.await(c.daemon.updates());
     const newest = try c.arena.dupe(u8, now.newest.optional() orelse return c.out.print("Wraith {s} is the newest.\n", .{now.version.slice()}));
     try c.out.print("Updating to Wraith {s}.\n", .{newest});
     try c.out.flush();
-    try (try c.await(c.daemon.updateWraith())).check();
+    try c.await(c.daemon.updateWraith());
     // Gone, so what's run next is the new one
     if (c.daemon_pid) |pid| _ = os.process.exitsWithin(pid, 30_000);
     try c.out.print("Updated to Wraith {s}.\n", .{newest});
@@ -605,7 +610,7 @@ fn account(c: Cli, args: []const []const u8) !void {
 
 fn signIn(c: Cli, args: []const []const u8) !void {
     if (args.len != 0) return error.Usage;
-    try (try c.await(c.daemon.signIn())).check();
+    try c.await(c.daemon.signIn());
     try c.out.writeAll("Finish signing in in the browser.\n");
     try c.out.flush();
     var seen = try c.await(c.daemon.changes(0));
@@ -620,7 +625,7 @@ fn signIn(c: Cli, args: []const []const u8) !void {
 
 fn signOut(c: Cli, args: []const []const u8) !void {
     if (args.len != 0) return error.Usage;
-    try (try c.await(c.daemon.signOut())).check();
+    try c.await(c.daemon.signOut());
     try c.out.writeAll("Signed out.\n");
 }
 
@@ -635,4 +640,5 @@ fn stop(c: Cli, args: []const []const u8) !void {
 
 test {
     _ = Code;
+    _ = New;
 }

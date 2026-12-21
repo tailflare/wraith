@@ -264,10 +264,6 @@ pub fn deinit(l: *Lifetime) void {
 const Handed = struct {
     lifetime: *Lifetime,
 
-    pub fn apiLevel(_: *Handed) u32 {
-        return W.api_level;
-    }
-
     pub fn id(h: *Handed) skry.String {
         return .from(h.lifetime.id);
     }
@@ -289,9 +285,9 @@ const Handed = struct {
         return .from(&h.lifetime.provided);
     }
 
-    pub fn runScripts(h: *Handed, language: skry.String, runner: W.ScriptRunner) void {
+    pub fn runScripts(h: *Handed, language: []const u8, runner: W.ScriptRunner) void {
         const p = h.lifetime.plugin;
-        p.setRunner(h.lifetime, language.slice(), runner) catch |err| h.lifetime.scoped.log.write(.err, p.id, @errorName(err));
+        p.setRunner(h.lifetime, language, runner) catch |err| h.lifetime.scoped.log.write(.err, p.id, @errorName(err));
     }
 
     pub fn scripts(h: *Handed) W.Scripts {
@@ -319,8 +315,8 @@ const Handed = struct {
         return .from(&h.lifetime.lists);
     }
 
-    pub fn scope(h: *Handed, name: skry.String) W.Scope {
-        return (Scopes.find(h.lifetime.id, name.slice()) catch h.lifetime.scope).api();
+    pub fn scope(h: *Handed, name: []const u8) W.Scope {
+        return (Scopes.find(h.lifetime.id, name) catch h.lifetime.scope).api();
     }
 
     pub fn usage(h: *Handed) W.Usage {
@@ -435,15 +431,15 @@ const Handed = struct {
         return .from(@as(*Clipboard.Api, @ptrCast(&h.lifetime.things)));
     }
 
-    pub fn openLink(h: *Handed, link: skry.String) void {
-        const url = link.slice();
+    pub fn openLink(h: *Handed, link: []const u8) void {
+        const url = link;
         if (!std.ascii.startsWithIgnoreCase(url, "https://")) return links.err("{s} can't open {s}, only https links are allowed", .{ h.lifetime.id, url });
         // Nobody waits for it
         jobs.start(&h.lifetime.tasks, W.FilesError, null, .{link}, opened).drop();
     }
 
-    fn opened(link: skry.String, held: std.mem.Allocator) W.FilesError {
-        os.process.open(held, link.slice()) catch |err| links.err("can't open {s}: {t}", .{ link.slice(), err });
+    fn opened(link: []const u8, held: std.mem.Allocator) W.FilesError {
+        os.process.open(held, link) catch |err| links.err("can't open {s}: {t}", .{ link, err });
         return @fromBackingInt(0);
     }
 
@@ -479,8 +475,8 @@ const Handed = struct {
         return h.lifetime.drawers.drawersOf(T);
     }
 
-    pub fn details(h: *Handed, name: skry.String) W.Details {
-        return h.lifetime.details.named(name.slice());
+    pub fn details(h: *Handed, name: []const u8) W.Details {
+        return h.lifetime.details.named(name);
     }
 
     pub fn editors(h: *Handed) W.Editors {
@@ -495,8 +491,8 @@ const Handed = struct {
         return h.lifetime.plugin.runtime;
     }
 
-    pub fn panic(_: *Handed, message: skry.String) void {
-        crash.panic.call(message.slice(), null);
+    pub fn panic(_: *Handed, message: []const u8) void {
+        crash.panic.call(message, null);
     }
 
     pub fn setEngine(h: *Handed, engine: W.EngineInfo) void {

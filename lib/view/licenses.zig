@@ -22,9 +22,9 @@ pub fn Licenses(comptime License: type) type {
             const both = ui.with(.{ .key = .from("licenses") }).sides(0.28);
             const names = both.with(.{ .key = .from("names") }).scroll(0).with(.{ .spacing = 2 }).column();
             for (l.all, 0..) |one, i| {
-                names.with(.{ .key = .from(one.name), .size = .small, .on = i == l.picked }).button(.from(one.name), try handlers.press(a, pick, .{ l, i }));
+                names.with(.{ .key = .from(one.name), .size = .small, .on = i == l.picked }).button(one.name, try handlers.press(a, pick, .{ l, i }));
             }
-            both.with(.{ .key = .from("text"), .padding = 8 }).scroll(0).markdown(.from(l.all[@min(l.picked, l.all.len - 1)].text), opened);
+            both.with(.{ .key = .from("text"), .padding = 8 }).scroll(0).markdown(l.all[@min(l.picked, l.all.len - 1)].text, opened);
         }
 
         fn pick(l: *Self, i: usize) void {

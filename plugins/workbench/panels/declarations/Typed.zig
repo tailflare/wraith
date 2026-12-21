@@ -91,12 +91,12 @@ pub fn build(p: *Typed, _: std.mem.Allocator, ui: Ui.View) !void {
 fn describe(p: *Typed, ui: Ui.View) void {
     const from = p.from orelse return;
     if (p.group.table == null) return;
-    p.made.build(ui, &from.listed) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory."));
+    p.made.build(ui, &from.listed) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
 }
 
 fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Typed = @ptrCast(@alignCast(ctx));
     const row = p.made.picked();
-    const at = (if (row) |x| x.at else null) orelse return ui.with(.{ .tone = .quiet }).text(.from("Set an address to see its bytes."));
+    const at = (if (row) |x| x.at else null) orelse return ui.with(.{ .tone = .quiet }).text("Set an address to see its bytes.");
     try p.bytes.build(a, ui, at, @max(row.?.slot.size, 1), .live, .usual(p.shared));
 }

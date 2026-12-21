@@ -164,21 +164,21 @@ pub fn close(p: *Use) void {
 
 /// Only shows uses of this one, or ones with the same name.
 pub fn goTo(p: *Use, number: u32) void {
-    const all = p.shared.api.assets().get(.from(&[_]u32{number})).slice();
+    const all = p.shared.api.assets().get(&[_]u32{number});
     if (all.len == 0) return;
     var buf: [32]u8 = undefined;
     var fixed: std.heap.FixedBufferAllocator = .init(&buf);
     p.show = 0;
     p.all = true;
-    p.done.setFilter(.from(ids.nameOf(fixed.allocator(), all[0].ids.slice())));
+    p.done.setFilter(ids.nameOf(fixed.allocator(), all[0].ids.slice()));
     p.view.changed();
 }
 
 pub fn build(p: *Use, a: Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(p, list));
     const corner = ui.corner();
-    if (p.show == 0) corner.with(.{ .tip = .from("Include missing assets") }).toggle(.from("Not found"), p.all, .init(p, setAll));
-    corner.with(.{ .key = .from("show"), .width = 90 }).choice(.empty, .from(@as([]const skry.String, &shows)), p.show, .init(p, setShow));
+    if (p.show == 0) corner.with(.{ .tip = .from("Include missing assets") }).toggle("Not found", p.all, .init(p, setAll));
+    corner.with(.{ .key = .from("show"), .width = 90 }).choice("", @as([]const skry.String, &shows), p.show, .init(p, setShow));
     if (p.show == 1) {
         p.missing.search(corner);
         p.missing.copying(ui, p.shared.keys.panel.now.copy);
@@ -190,7 +190,7 @@ pub fn build(p: *Use, a: Allocator, ui: Ui.View) !void {
     const one = p.done.picked();
     if (one) |x| try ids.copies(a, ui, p.shared, x.d.ids.slice());
     ui.line();
-    ui.with(.{ .enabled = one != null and one.?.d.outcome != .missing }).command(.from("Show in Explore"), .empty, .init(p, showIt));
+    ui.with(.{ .enabled = one != null and one.?.d.outcome != .missing }).command("Show in Explore", &.{}, .init(p, showIt));
 }
 
 fn list(p: *Use, ui: Ui.View) void {
@@ -223,7 +223,7 @@ fn showIt(p: *Use) void {
 /// Their text stays as long as Wraith does.
 fn takeDone(p: *Use) !void {
     const now = p.shared.api.time().real();
-    const all = p.shared.api.assets().activity().slice();
+    const all = p.shared.api.assets().activity();
     for (0..all.len) |back| {
         const d = all[all.len - 1 - back];
         if (d.outcome == .missing and !p.all) continue;
@@ -233,5 +233,5 @@ fn takeDone(p: *Use) !void {
 
 fn takeMissing(p: *Use) !void {
     const now = p.shared.api.time().real();
-    for (p.shared.api.assets().get(.from(p.finding.numbers.items)).slice()) |one| try p.missing.add(.{ .key = one.number, .it = one, .ago = now - one.lastUsed });
+    for (p.shared.api.assets().get(p.finding.numbers.items)) |one| try p.missing.add(.{ .key = one.number, .it = one, .ago = now - one.lastUsed });
 }

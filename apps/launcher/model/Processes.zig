@@ -51,7 +51,7 @@ pub fn load(p: *Processes) void {
 
 fn heard(p: *Processes, answer: ?Calls.Answer(@TypeOf(C.Daemon.processes(undefined, false)))) void {
     if (!p.is_open) return;
-    p.list.set(p.m.a, p.m.unit, if (answer) |list| list.slice() else &.{});
+    p.list.set(p.m.a, p.m.unit, if (answer) |list| list else &.{});
     p.m.changed();
 }
 

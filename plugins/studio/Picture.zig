@@ -48,7 +48,7 @@ pub fn close(p: *Picture) void {
 
 fn build(p: *Picture, all: Ui.View) void {
     if (p.live.table == null) {
-        p.live = p.api.graphics().live(.from("picture"));
+        p.live = p.api.graphics().live("picture");
         if (p.live.table != null) {
             p.marks.showIn(p.live);
             if (p.handles.gizmo.table != null) p.live.show(p.handles.gizmo.asWorldDrawing(), true);
@@ -63,7 +63,7 @@ fn build(p: *Picture, all: Ui.View) void {
     p.notices.build(corner);
     const seen = ui.with(.{ .key = .from("seen") }).over(.topRight).row();
     seen.with(.{ .key = .from("fps") }).live(1, .init(p, rate));
-    if (p.live.table != null) p.live.drawings(seen.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu(.from("Shown")));
+    if (p.live.table != null) p.live.drawings(seen.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu("Shown"));
     if (p.handles.up.load(.acquire)) p.axes(ui.with(.{ .key = .from("axes") }).over(.bottomLeft).row());
     const line = both.with(.{ .key = .from("camera"), .padding = 6, .spacing = 8 }).flow();
     p.camera.strip(line);
@@ -71,13 +71,13 @@ fn build(p: *Picture, all: Ui.View) void {
 }
 
 fn tools(p: *Picture, ui: Ui.View) void {
-    ui.with(.{ .key = .from("pick"), .icon = .from("crosshair"), .on = p.marks.picking.load(.acquire) and !p.marks.for_orbit.load(.acquire), .tip = .from("Click something in the picture or the game to select it. Ctrl adds or removes. Escape stops. Turn off to select bones") }).button(.empty, .init(p, pick));
+    ui.with(.{ .key = .from("pick"), .icon = .from("crosshair"), .on = p.marks.picking.load(.acquire) and !p.marks.for_orbit.load(.acquire), .tip = .from("Click something in the picture or the game to select it. Ctrl adds or removes. Escape stops. Turn off to select bones") }).button("", .init(p, pick));
     if (!p.handles.up.load(.acquire)) return;
     const mode = p.handles.mode.load(.acquire);
     var said: std.heap.ArenaAllocator = .init(p.commands.a);
     defer said.deinit();
     const now = &p.commands.keys.now;
-    inline for (modes) |m| ui.with(.{ .key = .from(m.icon), .icon = .from(m.icon), .on = mode == m.mode, .tip = .from(tipped(said.allocator(), m.tip, @field(now, m.key).slice()) catch m.tip) }).button(.empty, .init(p, m.pick));
+    inline for (modes) |m| ui.with(.{ .key = .from(m.icon), .icon = .from(m.icon), .on = mode == m.mode, .tip = .from(tipped(said.allocator(), m.tip, @field(now, m.key).slice()) catch m.tip) }).button("", .init(p, m.pick));
 }
 
 const modes = .{
@@ -102,9 +102,9 @@ fn axes(p: *Picture, ui: Ui.View) void {
         .{ Handles.Align.world, "World", "Align the gizmo to the world" },
         .{ Handles.Align.local, "Local", "Align the gizmo to the selection" },
         .{ Handles.Align.parent, "Parent", "Align the gizmo to the parent" },
-    }) |one| joined.with(.{ .key = .from(one[1]), .size = .small, .on = now == one[0], .tip = .from(one[2]) }).button(.from(one[1]), .init(p, aligns(one[0])));
-    ui.with(.{ .key = .from("around"), .size = .small, .icon = .from("circle-dot"), .on = p.handles.around.load(.acquire), .tip = .from("Rotate and scale everything around its shared center") }).button(.empty, .init(p, toggleAround));
-    ui.with(.{ .key = .from("snap"), .size = .small, .icon = .from("magnet"), .on = p.handles.snaps.load(.acquire), .tip = .from("Snap. Hold Ctrl to switch") }).button(.empty, .init(p, toggleSnap));
+    }) |one| joined.with(.{ .key = .from(one[1]), .size = .small, .on = now == one[0], .tip = .from(one[2]) }).button(one[1], .init(p, aligns(one[0])));
+    ui.with(.{ .key = .from("around"), .size = .small, .icon = .from("circle-dot"), .on = p.handles.around.load(.acquire), .tip = .from("Rotate and scale everything around its shared center") }).button("", .init(p, toggleAround));
+    ui.with(.{ .key = .from("snap"), .size = .small, .icon = .from("magnet"), .on = p.handles.snaps.load(.acquire), .tip = .from("Snap. Hold Ctrl to switch") }).button("", .init(p, toggleSnap));
 }
 
 fn aligns(comptime to: Handles.Align) fn (*Picture) void {
@@ -126,15 +126,15 @@ fn toggleSnap(p: *Picture) void {
 /// The game's, which is how often the picture's new.
 fn rate(p: *Picture, ui: Ui.View) void {
     var text: [32]u8 = undefined;
-    ui.with(.{ .tone = .success, .size = .small }).text(.from(std.fmt.bufPrint(&text, "Live {d:.0} fps", .{p.api.time().frames().stats().fps}) catch "Live"));
+    ui.with(.{ .tone = .success, .size = .small }).text(std.fmt.bufPrint(&text, "Live {d:.0} fps", .{p.api.time().frames().stats().fps}) catch "Live");
 }
 
 /// The camera's keys, and the gizmo's, except while the same keys fly.
 fn keys(p: *Picture, d: Ui.Draw) void {
-    if (p.held.table == null and d.pressed(p.commands.keys.now.orbit)) p.commands.focus();
+    if (p.held.table == null and d.pressed(p.commands.keys.now.orbit.slice())) p.commands.focus();
     if (p.held.table != null or !p.handles.up.load(.acquire)) return;
-    inline for (modes) |m| if (d.pressed(@field(p.commands.keys.now, m.key))) p.handles.mode.store(m.mode, .release);
-    if (d.pressed(p.commands.keys.now.@"align")) p.handles.alignment.store(switch (p.handles.alignment.load(.acquire)) {
+    inline for (modes) |m| if (d.pressed(@field(p.commands.keys.now, m.key).slice())) p.handles.mode.store(m.mode, .release);
+    if (d.pressed(p.commands.keys.now.@"align".slice())) p.handles.alignment.store(switch (p.handles.alignment.load(.acquire)) {
         .world => .local,
         .local => .parent,
         .parent => .world,
@@ -150,7 +150,7 @@ fn pick(p: *Picture) void {
 fn draw(p: *Picture, d: Ui.Draw, room: Vec2f) void {
     if (p.live.table == null or room.x < 8 or room.y < 8) return p.letGo();
     d.rect(.zero, room, 0x000000FF, 0, 0);
-    const known = p.live.size().get();
+    const known = p.live.size();
     // Ask for it here, as the game is only copied while something draws it
     const size: Vec2f = if (known) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
     const shown = size.scale(@min(room.x / size.x, room.y / size.y));
@@ -159,12 +159,12 @@ fn draw(p: *Picture, d: Ui.Draw, room: Vec2f) void {
     if (known == null) {
         const why = p.live.stats().problem;
         const said: wraith.skry.String = if (why.len > 0) why else .from("Waiting for the game to draw.");
-        _ = d.text(.{ .x = 16, .y = room.y / 2 - 10 }, said, .{ .color = d.colors().soft, .room = room.x - 32, .@"align" = .center, .fit = .wrap });
+        _ = d.text(.{ .x = 16, .y = room.y / 2 - 10 }, said.slice(), .{ .color = d.colors().soft, .room = room.x - 32, .@"align" = .center, .fit = .wrap });
         return p.letGo();
     }
     const mouse = d.area(1, at, shown);
     p.marks.ctrl.store(mouse.ctrl, .release);
-    if (p.marks.picking.load(.acquire) and d.pressed(fixed("Escape"))) p.marks.setPicking(false);
+    if (p.marks.picking.load(.acquire) and d.pressed(fixed("Escape").slice())) p.marks.setPicking(false);
     p.keys(d);
     p.look(mouse);
 }

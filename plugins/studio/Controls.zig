@@ -63,11 +63,11 @@ pub fn draw(x: *const Controls, api: W.Api, d: Ui.Draw, look: Studio.LookWith, o
     const key: Ui.TextStyle = .{ .font = .code, .size = 12, .color = colors.text };
     for (&rows, &x.chords, 0..) |*row, *chords, i| {
         const y = at.y + pad + @as(f32, @floatFromInt(i)) * row_h;
-        _ = d.text(.{ .x = at.x + pad, .y = y }, .from(if (orbits) row.orbiting orelse row.label else row.label), label);
+        _ = d.text(.{ .x = at.x + pad, .y = y }, if (orbits) row.orbiting orelse row.label else row.label, label);
         var along = at.x + pad + keys_at;
         switch (row.mouse) {
-            .look => _ = d.text(.{ .x = along, .y = y }, .from(lookedWith(look)), key),
-            .wheel => _ = d.text(.{ .x = along, .y = y }, .from("Mouse wheel"), key),
+            .look => _ = d.text(.{ .x = along, .y = y }, lookedWith(look), key),
+            .wheel => _ = d.text(.{ .x = along, .y = y }, "Mouse wheel", key),
             .none => for (chords) |chord| if (chord) |one| {
                 along += d.text(.{ .x = along, .y = y }, api.input().chordText(one), key).x + 8;
             },

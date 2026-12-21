@@ -294,7 +294,7 @@ fn hearSessions(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.sessions(undef
         m.sessions_again = false;
         return m.askSessions();
     }
-    const list = (answer orelse return).slice();
+    const list = (answer orelse return);
     const same = m.sessions.heard and list.len == m.sessions.items.len and for (list, m.sessions.items) |x, y| {
         if (x.pid != y.pid) break false;
     } else true;
@@ -308,7 +308,7 @@ fn hearSessions(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.sessions(undef
 fn hearAttachable(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.attachable(undefined)))) void {
     m.asking_attachable = false;
     defer m.heardRunning();
-    const list = (answer orelse return).slice();
+    const list = (answer orelse return);
     const same = m.attachable.heard and list.len == m.attachable.items.len and for (list, m.attachable.items) |x, y| {
         if (x.pid != y.pid or !std.mem.eql(u8, x.id.slice(), y.id.slice())) break false;
     } else true;
@@ -320,7 +320,7 @@ fn hearAttachable(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.attachable(u
 fn hearAnticheat(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.anticheat(undefined)))) void {
     m.asking_anticheat = false;
     defer m.heardRunning();
-    const list = (answer orelse return).slice();
+    const list = (answer orelse return);
     const same = m.anticheat.heard and list.len == m.anticheat.items.len and for (list, m.anticheat.items) |x, y| {
         if (!std.mem.eql(u8, x.file.slice(), y.file.slice())) break false;
     } else true;
@@ -342,7 +342,7 @@ pub fn refresh(m: *Model) Done {
 }
 
 fn hearGames(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.games(undefined)))) void {
-    m.games.set(m.a, m.unit, (answer orelse return).slice());
+    m.games.set(m.a, m.unit, (answer orelse return));
     m.changed();
 }
 
@@ -352,7 +352,7 @@ fn fetch(m: *Model) void {
     while (m.fetching < 4) {
         const cover = m.covers.next() orelse return;
         m.fetching += 1;
-        m.calls.askQuietly(d.picture(.from(cover.id), cover.shape), Fetch{ .m = m, .cover = cover }, Fetch.heard);
+        m.calls.askQuietly(d.picture(cover.id, cover.shape), Fetch{ .m = m, .cover = cover }, Fetch.heard);
     }
 }
 
@@ -363,7 +363,7 @@ const Fetch = struct {
     fn heard(f: Fetch, answer: ?Calls.Answer(@TypeOf(C.Daemon.picture(undefined, undefined, undefined)))) void {
         f.m.fetching -= 1;
         if (f.m.daemon == null) return f.m.covers.unasked(f.cover);
-        const picture = if (answer) |x| x.get() else null;
+        const picture = if (answer) |x| x else null;
         f.m.covers.give(f.cover, if (picture) |p| p.data.slice() else null);
     }
 };
@@ -498,7 +498,7 @@ pub fn addGame(m: *Model) void {
 
 fn pickedGame(m: *Model, exe: []const u8) void {
     const d = m.daemon orelse return;
-    _ = m.calls.ask(d.addGame(.from(exe)), m, heardAdded);
+    _ = m.calls.ask(d.addGame(exe), m, heardAdded);
 }
 
 fn heardAdded(m: *Model, answer: ?W.Install) void {
@@ -509,7 +509,7 @@ fn heardAdded(m: *Model, answer: ?W.Install) void {
 
 pub fn removeGame(m: *Model, id: []const u8) void {
     const d = m.daemon orelse return;
-    _ = m.calls.ask(d.removeGame(.from(id)), m, heardRemoved);
+    _ = m.calls.ask(d.removeGame(id), m, heardRemoved);
 }
 
 fn heardRemoved(m: *Model, answer: ?void) void {

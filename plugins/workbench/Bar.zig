@@ -38,33 +38,33 @@ pub fn build(x: *Bar, ui: Ui.View) void {
 fn describe(x: *Bar, a: std.mem.Allocator, ui: Ui.View) !void {
     const b = x.b;
     const row = ui.with(.{ .spacing = 0 }).row();
-    try b.file.commands(a, row.menu(.from("File")));
-    b.tool.commands(row.menu(.from("Edit")));
-    x.view(row.menu(.from("View")));
-    try x.debug(a, row.menu(.from("Debug")));
-    const window = row.menu(.from("Window"));
-    window.command(.from("Reset layout"), .empty, .init(b, putBack));
+    try b.file.commands(a, row.menu("File"));
+    b.tool.commands(row.menu("Edit"));
+    x.view(row.menu("View"));
+    try x.debug(a, row.menu("Debug"));
+    const window = row.menu("Window");
+    window.command("Reset layout", &.{}, .init(b, putBack));
     window.line();
-    window.command(.from("Close"), .empty, .init(b, hide));
-    danger.commands(b.api, row.with(.{ .tone = .danger }).menu(.from("Danger")));
+    window.command("Close", &.{}, .init(b, hide));
+    danger.commands(b.api, row.with(.{ .tone = .danger }).menu("Danger"));
 
     space(row, "before modes", 14);
     var labels: [modes.all.len]skry.String = undefined;
     for (&modes.all, &labels) |*mode, *to| to.* = .from(mode.label);
-    row.tabs(.from(@as([]const skry.String, &labels)), b.tool.currentMode(), .init(b, setMode));
+    row.tabs(@as([]const skry.String, &labels), b.tool.currentMode(), .init(b, setMode));
 
-    row.with(.{ .key = .from("left"), .grow = 1 }).text(.empty);
-    row.with(.{ .key = .from("anything"), .icon = .from("search"), .tip = .from(try lib_view.keys.listed(a, b.shared.keys.any.now.find.slice())) }).button(.from("Search everything"), .init(&b.finder, start));
-    row.with(.{ .key = .from("right"), .grow = 1 }).text(.empty);
+    row.with(.{ .key = .from("left"), .grow = 1 }).text("");
+    row.with(.{ .key = .from("anything"), .icon = .from("search"), .tip = .from(try lib_view.keys.listed(a, b.shared.keys.any.now.find.slice())) }).button("Search everything", .init(&b.finder, start));
+    row.with(.{ .key = .from("right"), .grow = 1 }).text("");
     try x.families.build(a, row.with(.{ .key = .from("families"), .spacing = 14 }).row());
     space(row, "before game", 14);
     const game = b.file.gameName();
-    row.with(.{ .key = .from("game"), .tone = .soft, .tip = .from(game) }).text(.from(try short(a, game)));
-    if (b.shared.project.unsaved()) row.with(.{ .key = .from("unsaved"), .tone = .warning, .tip = .from("Unsaved changes") }).text(.from(" *"));
+    row.with(.{ .key = .from("game"), .tone = .soft, .tip = .from(game) }).text(try short(a, game));
+    if (b.shared.project.unsaved()) row.with(.{ .key = .from("unsaved"), .tone = .warning, .tip = .from("Unsaved changes") }).text(" *");
     space(row, "after game", 10);
     x.mute(row);
     const settings = b.settings_panel;
-    row.with(.{ .key = .from("settings"), .icon = .from("settings"), .tone = .quiet, .on = settings.table != null and settings.isSeen(), .tip = .from("Settings") }).button(.empty, .init(b, Workbench.toggleSettings));
+    row.with(.{ .key = .from("settings"), .icon = .from("settings"), .tone = .quiet, .on = settings.table != null and settings.isSeen(), .tip = .from("Settings") }).button("", .init(b, Workbench.toggleSettings));
 
     try b.file.build(a, ui);
     try b.panels.project.new.build(a, ui);
@@ -83,7 +83,7 @@ fn short(a: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]const u8 {
 }
 
 fn space(row: Ui.View, key: []const u8, wide: f32) void {
-    row.with(.{ .key = .from(key), .width = wide }).text(.empty);
+    row.with(.{ .key = .from(key), .width = wide }).text("");
 }
 
 const start = @import("Finder.zig").start;
@@ -103,20 +103,20 @@ fn hide(b: *Workbench) void {
 fn view(x: *Bar, menu: Ui.View) void {
     const b = x.b;
     const keys = &b.shared.keys.any.now;
-    menu.command(.from("Search everything"), keys.find, .init(&b.finder, start));
+    menu.command("Search everything", keys.find.slice(), .init(&b.finder, start));
     menu.line();
     inline for (.{
         .{ "Hex view", "hex", .hex, false },
         .{ "Disassembly", "disassembly", .disassembly, false },
         .{ "New hex view", "newHex", .hex, true },
         .{ "New disassembly", "newDisassembly", .disassembly, true },
-    }) |one| menu.command(.from(one[0]), @field(keys, one[1]), .init(b, struct {
+    }) |one| menu.command(one[0], @field(keys, one[1]).slice(), .init(b, struct {
         fn go(to: *Workbench) void {
             to.documents.goTo(&to.shared, one[2], one[3]);
         }
     }.go));
     menu.line();
-    inline for (.{ "Workspace", "Explore", "Diagnostics" }, .{ "workspace", "explore", "diagnostics" }, 0..) |label, key, i| menu.with(.{ .key = .from(key), .on = b.tool.currentMode() == i }).command(.from(label), @field(keys, key), .init(b, struct {
+    inline for (.{ "Workspace", "Explore", "Diagnostics" }, .{ "workspace", "explore", "diagnostics" }, 0..) |label, key, i| menu.with(.{ .key = .from(key), .on = b.tool.currentMode() == i }).command(label, @field(keys, key).slice(), .init(b, struct {
         fn go(to: *Workbench) void {
             to.tool.setMode(i);
         }
@@ -130,8 +130,8 @@ fn debug(x: *Bar, a: std.mem.Allocator, menu: Ui.View) !void {
     const d = &x.b.shared.debugging;
     try d.describe(a, menu, true);
     menu.line();
-    menu.with(.{ .enabled = d.breakpoints.len > 0 }).command(.from("Delete all breakpoints"), d.keys.deleteBreakpoints, .init(d, @TypeOf(d.*).removeAll));
-    menu.with(.{ .tip = .from("") }).command(.from("Show where it stopped"), .empty, .init(x.b, showStopped));
+    menu.with(.{ .enabled = d.breakpoints.len > 0 }).command("Delete all breakpoints", d.keys.deleteBreakpoints.slice(), .init(d, @TypeOf(d.*).removeAll));
+    menu.with(.{ .tip = .from("") }).command("Show where it stopped", &.{}, .init(x.b, showStopped));
 }
 
 fn showStopped(b: *Workbench) void {
@@ -144,7 +144,7 @@ fn mute(x: *Bar, row: Ui.View) void {
     const ours = x.muted.table != null;
     const on = x.b.api.audio().isMuted();
     const tip = if (ours) "Unmute" else if (on) "Muted by a key, a setting or a plugin. Click to keep it muted" else "Mute the game until you click again or the game closes";
-    row.with(.{ .key = .from("mute"), .icon = .from(if (on) "volume-x" else "volume-2"), .tone = .quiet, .on = on, .tip = .from(tip) }).button(.empty, .init(x, toggleMute));
+    row.with(.{ .key = .from("mute"), .icon = .from(if (on) "volume-x" else "volume-2"), .tone = .quiet, .on = on, .tip = .from(tip) }).button("", .init(x, toggleMute));
 }
 
 fn toggleMute(x: *Bar) void {

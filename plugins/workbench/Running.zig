@@ -32,8 +32,8 @@ pub fn follow(x: *Running) void {
     _ = x.arena.reset(.retain_capacity);
     x.files = &.{};
     x.runnable = &.{};
-    x.files = (copied(x.arena.allocator(), x.scripts.files()) catch return).slice();
-    x.runnable = (copied(x.arena.allocator(), x.scripts.runnable()) catch return).slice();
+    x.files = (copied(x.arena.allocator(), x.scripts.files()) catch return);
+    x.runnable = (copied(x.arena.allocator(), x.scripts.runnable()) catch return);
 }
 
 pub fn of(x: *const Running, path: []const u8) ?*const W.ScriptFile {

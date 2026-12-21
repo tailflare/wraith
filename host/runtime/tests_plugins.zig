@@ -309,7 +309,7 @@ test "a plugin turned off stops with those needing it, and starts again once on"
 
     // Through `control`, as a plugin or the daemon would
     const control: @import("wraith").Wraith.Plugins = .from(&plugins.control);
-    try (try rt.await(io, control.set(.from("example.base"), false))).check();
+    try rt.await(io, control.set("example.base", false));
     plugins.idle();
     try testing.expect(plugins.settled);
     try testing.expectEqual(.off, plugins.named("example.base").?.state);
@@ -323,11 +323,11 @@ test "a plugin turned off stops with those needing it, and starts again once on"
 
     // The list the daemon sees, valid until this task asks again
     defer skry_rt.letGo();
-    const infos = (try rt.await(io, control.list())).slice();
+    const infos = (try rt.await(io, control.list()));
     try testing.expectEqualStrings("example.base", infos[0].id.slice());
     try testing.expectEqual(1, infos[0].neededBy.len);
     try testing.expectEqualStrings("example.top", infos[0].neededBy.slice()[0].slice());
-    try testing.expectError(error.NotFound, (try rt.await(io, control.set(.from("example.missing"), true))).check());
+    try testing.expectError(error.NotFound, rt.await(io, control.set("example.missing", true)));
 
     plugins.stop();
     plugins.idle();
@@ -358,7 +358,7 @@ test "a plugin that supersedes another stops it and starts in its place, and two
     {
         const control: @import("wraith").Wraith.Plugins = .from(&plugins.control);
         defer skry_rt.letGo();
-        for ((try rt.await(io, control.list())).slice()) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("example.fix supersedes it", info.problem.optional().?);
+        for ((try rt.await(io, control.list()))) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("example.fix supersedes it", info.problem.optional().?);
     }
 
     // Turned off, what it stood in for runs again
@@ -425,7 +425,7 @@ test "the daemon's new list starts what's new, stops what's gone, and moves one 
         if (why != null) {
             const control: W.Plugins = .from(&plugins.control);
             defer skry_rt.letGo();
-            for ((try rt.await(io, control.list())).slice()) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("Turned off on the site: Broken by a patch", info.problem.optional().?);
+            for ((try rt.await(io, control.list()))) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("Turned off on the site: Broken by a patch", info.problem.optional().?);
         }
     }
 
@@ -448,22 +448,22 @@ test "a package is read, with why one can't be or isn't installed" {
         .{ .path = "main.lua", .data = "print('hi')" },
     }, &.{}, &why) });
     defer skry_rt.letGo();
-    const p = try (try rt.await(io, control.readPackage(.from(path)))).get();
+    const p = try rt.await(io, control.readPackage(path));
     try testing.expectEqualStrings("example.tools", p.id.slice());
     try testing.expectEqualStrings("main.lua", p.plugin.scripts.slice()[0].slice());
     try testing.expectEqualStrings("print('hi')", p.files.slice()[1].data.slice());
     try testing.expectEqual(null, p.installed.optional());
-    try testing.expectError(error.NotFound, (try rt.await(io, control.readPackage(.from("tools.wrp")))).get());
+    try testing.expectError(error.NotFound, rt.await(io, control.readPackage("tools.wrp")));
     const again = try std.fs.path.join(a, &.{ try h.tmp.dir.realPathFileAlloc(io, ".", a), "again.wrp" });
-    try (try rt.await(io, control.writePackage(.from(again), .from(p.files.slice())))).check();
-    try testing.expectEqualStrings("1.2", (try (try rt.await(io, control.readPackage(.from(again)))).get()).version.slice());
-    try testing.expectError(error.NotAPlugin, (try rt.await(io, control.writePackage(.from(again), .empty))).check());
+    try rt.await(io, control.writePackage(again, p.files.slice()));
+    try testing.expectEqualStrings("1.2", (try rt.await(io, control.readPackage(again))).version.slice());
+    try testing.expectError(error.NotAPlugin, rt.await(io, control.writePackage(again, &.{})));
     // There's no game, so nowhere for it
-    try testing.expectError(error.Failed, (try rt.await(io, control.installPackage(.from(path)))).check());
+    try testing.expectError(error.Failed, rt.await(io, control.installPackage(path)));
     // Nor a daemon for the catalog's
-    try testing.expectError(error.Failed, (try rt.await(io, control.available())).get());
+    try testing.expectError(error.Failed, rt.await(io, control.available()));
     try testing.expectEqualStrings("Wraith's daemon can't be reached", rt.explanation(h.runtime, error.Failed));
-    try testing.expectError(error.Failed, (try rt.await(io, control.reload(.from(null)))).check());
+    try testing.expectError(error.Failed, rt.await(io, control.reload(null)));
 }
 
 test "one that never starts holds up no other, and gives up as it's turned off or they stop" {
@@ -527,7 +527,7 @@ test "a plugin for other games is off, and starts as this is picked as one" {
     const control: @import("wraith").Wraith.Plugins = .from(&plugins.control);
     {
         defer skry_rt.letGo();
-        const infos = (try rt.await(io, control.list())).slice();
+        const infos = (try rt.await(io, control.list()));
         try testing.expect(!infos[0].off and !infos[0].fits);
         try testing.expectEqualStrings("it's for other games: Kai, Kuro", infos[0].problem.slice());
     }
@@ -537,7 +537,7 @@ test "a plugin for other games is off, and starts as this is picked as one" {
     try testing.expectEqual(.running, e.state);
     {
         defer skry_rt.letGo();
-        try testing.expect((try rt.await(io, control.list())).slice()[0].fits);
+        try testing.expect((try rt.await(io, control.list()))[0].fits);
     }
     try testing.expectEqual(1, h.times("started"));
 
@@ -715,22 +715,22 @@ const Finding = struct {
         f.name = @as(*const Where, @ptrCast(@alignCast(where))).name.slice();
         const types = f.api.types();
         const params = [_]skry.String{.from("i32")};
-        f.caller = try types.caller(found.plugin, .from(&params), .from("i32")).get();
-        f.stub = try types.stub(found.plugin, found.decl, .init(f, handle)).get();
+        f.caller = try types.caller(found.plugin.slice(), &params, "i32");
+        f.stub = try types.stub(found.plugin.slice(), found.decl.slice(), .init(f, handle));
         return f.stub.address();
     }
 
-    pub fn forget(f: *Finding, plugin: skry.String) void {
-        f.forgot = f.a.dupe(u8, plugin.slice()) catch "";
+    pub fn forget(f: *Finding, plugin: []const u8) void {
+        f.forgot = f.a.dupe(u8, plugin) catch "";
         f.stub.drop();
         f.caller.drop();
         f.stub = .none;
         f.caller = .none;
     }
 
-    fn handle(f: *Finding, args: skry.ConstSlice(*anyopaque), result: *anyopaque) void {
-        const given: []const *const anyopaque = @ptrCast(args.slice());
-        f.caller.call(@intFromPtr(&addOne), .from(given), result);
+    fn handle(f: *Finding, args: []const *anyopaque, result: *anyopaque) void {
+        const given: []const *const anyopaque = @ptrCast(args);
+        f.caller.call(@intFromPtr(&addOne), given, result);
     }
 
     fn addOne(n: i32) callconv(.c) i32 {
@@ -763,9 +763,9 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     try testing.expectEqual(0, Finding.located.?(Finding.context, "example.top.found", &where, &slot));
     try testing.expectEqual(1, slot);
     // Only the plugin declaring it finds it
-    try testing.expectEqual(null, api.plugins().locate(.from("Example.Find"), by).table);
+    try testing.expectEqual(null, api.plugins().locate("Example.Find", by).table);
     try testing.expectEqual(1, slot);
-    const held = W.Api.from(&base.lifetime.handed).plugins().locate(.from("Example.Find"), by);
+    const held = W.Api.from(&base.lifetime.handed).plugins().locate("Example.Find", by);
     try testing.expect(held.table != null);
     try testing.expectEqual(0, slot);
 
@@ -790,7 +790,7 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     finding.caller.drop();
 
     // Told once the code it found for goes
-    const again = W.Api.from(&base.lifetime.handed).plugins().locate(.from("Example.Find"), by);
+    const again = W.Api.from(&base.lifetime.handed).plugins().locate("Example.Find", by);
     try testing.expect(Finding.located.?(Finding.context, "example.top.found", &where, &slot) != 0);
     Locating.forget(top, &top.lifetime.asked);
     try testing.expectEqual(0, slot);

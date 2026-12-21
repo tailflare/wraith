@@ -8,9 +8,6 @@ const api_level: u32 = 1;
 
 /// What a plugin's library gives Wraith when it's loaded.
 trait PluginMain {
-    /// The `api_level` it was built with. Always first, and called before anything else.
-    fn apiLevel() u32;
-
     /// Called once its dependencies are running. If it fails, the plugin stops.
     async fn start(wraith: Api) StartError!void;
 
@@ -18,7 +15,5 @@ trait PluginMain {
     async fn stop() void;
 }
 
-/// A plugin library's `entry` export. Generated code also exports `wraith_api`, the API it was built with.
-type Entry = *fn() PluginMain;
-
-const entry: cstring = "wraith_plugin";
+/// What a plugin's library exports for Wraith to load.
+[EntryPoint("wraith_plugin")] fn entry() PluginMain;

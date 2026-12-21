@@ -50,7 +50,7 @@ pub const Heard = union(enum) {
 
     fn tell(h: Heard, c: *Call) !void {
         switch (h) {
-            .any => |f| try f.call(.{ c.on, skry.ConstSlice(W.SettingInfo).from(try c.of.tweaks.valuesOf(c.arena.allocator(), c.of.id)) }).check(),
+            .any => |f| try f.call(.{ c.on, try c.of.tweaks.valuesOf(c.arena.allocator(), c.of.id) }),
             .typed => |x| try x.handle.call(x.function, c),
         }
     }

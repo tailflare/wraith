@@ -14,7 +14,7 @@ pub fn show(p: Page, ui: Ui.View, e: *const Play.Exes) !void {
     const count = e.list.items.len;
     const name = try std.ascii.allocUpperString(p.a, words.nameOf(g));
     const d = ui.with(.{ .width = 680, .spacing = 16 }).dialog(if (e.list.heard) try p.print("{s} · {d} {s} IN THE FOLDER", .{ name, count, if (count == 1) "EXE" else "EXES" }) else try p.print("{s} · LOOKING…", .{name}), .init(play, Play.close));
-    d.with(.{ .size = .big }).heading(.from("Which exe is the game?"));
+    d.with(.{ .size = .big }).heading("Which exe is the game?");
     p.note(d, "Wraith attaches to the one you pick.");
 
     const rows = d.with(.{ .spacing = 4 }).scroll(320);
@@ -27,16 +27,16 @@ pub fn show(p: Page, ui: Ui.View, e: *const Play.Exes) !void {
     }
 
     const ends = d.row();
-    ends.button(.from("BROWSE…"), .init(play, Play.browseExe));
+    ends.button("BROWSE…", .init(play, Play.browseExe));
     ends.gap();
-    ends.button(.from("CANCEL"), .init(play, Play.close));
-    ends.with(.{ .tone = .main, .enabled = e.chosen != null }).button(.from("USE THIS ONE"), .init(play, Play.useExe));
+    ends.button("CANCEL", .init(play, Play.close));
+    ends.with(.{ .tone = .main, .enabled = e.chosen != null }).button("USE THIS ONE", .init(play, Play.useExe));
 }
 
 fn row(p: Page, ui: Ui.View, e: *const Play.Exes, path: []const u8, shown: []const u8, size: []const u8, what: []const u8, tone: Ui.Tone) !void {
     const on = if (e.chosen) |c| std.ascii.eqlIgnoreCase(c, path) else false;
     const o = p.option(ui, path, path, on, try p.press(Play.chooseExe, .{ &p.m.play, path }));
-    o.with(.{ .size = .small, .grow = 1 }).text(.from(shown));
-    if (what.len > 0) o.with(.{ .size = .small, .tone = tone }).tag(.from(what));
-    o.with(.{ .size = .small, .tone = .quiet, .width = 60 }).text(.from(size));
+    o.with(.{ .size = .small, .grow = 1 }).text(shown);
+    if (what.len > 0) o.with(.{ .size = .small, .tone = tone }).tag(what);
+    o.with(.{ .size = .small, .tone = .quiet, .width = 60 }).text(size);
 }

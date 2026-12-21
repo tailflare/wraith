@@ -1,5 +1,4 @@
-//! The entry to every hook. The stub jumps here, which saves registers, counts the call and runs the detour as a task, unless it's direct.
-//! Hooks that are off, and threads without thread-locals, pass straight through.
+//! The entry to every hook: saves registers, counts the call and runs the detour.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -90,7 +89,12 @@ fn entered(gate: *Gate, frame: *Frame) callconv(.c) usize {
         count: usize,
 
         fn run(c: *@This()) void {
-            wraith_hook_invoke(c.frame, c.hook.detour, c.args, c.count);
+            const in = c.hook.context orelse return wraith_hook_invoke(c.frame, c.hook.detour, c.args, c.count);
+            var shifted: Frame = undefined;
+            var args: [most_args + 1]usize = undefined;
+            const count = native.shift(c.frame, @ptrFromInt(c.args), c.count, in.value, in.plan, &shifted, &args);
+            wraith_hook_invoke(&shifted, c.hook.detour, @intFromPtr(&args), count);
+            native.unshift(c.frame, &shifted, in.plan);
         }
     };
     const args = frame.args();

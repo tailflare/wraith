@@ -46,7 +46,7 @@ const arch = switch (builtin.cpu.arch) {
 };
 
 fn graphics(api: W.Api) []const u8 {
-    return switch (api.graphics().api().get() orelse return "no graphics") {
+    return switch (api.graphics().api() orelse return "no graphics") {
         .d3d8 => "D3D8",
         .d3d9 => "D3D9",
         .d3d10 => "D3D10",

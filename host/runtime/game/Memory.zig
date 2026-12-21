@@ -40,12 +40,12 @@ pub const Memory = opaque {
     pub const writeF64 = writer(f64);
     pub const writePointer = writer(usize);
 
-    pub fn read(m: *Memory, address: usize, into: skry.Slice(u8)) W.MemoryError {
-        return .from(m.got(address, into.slice()));
+    pub fn read(m: *Memory, address: usize, into: []u8) W.MemoryError {
+        return .from(m.got(address, into));
     }
 
-    pub fn write(m: *Memory, address: usize, bytes: skry.ConstSlice(u8)) W.MemoryError {
-        return .from(m.put(address, bytes.slice()));
+    pub fn write(m: *Memory, address: usize, bytes: []const u8) W.MemoryError {
+        return .from(m.put(address, bytes));
     }
 
     pub fn readText(m: *Memory, address: usize, most: u32) skry.Result(W.MemoryError, skry.String) {
@@ -56,14 +56,14 @@ pub const Memory = opaque {
         return .from(m.text16(address, most));
     }
 
-    pub fn writeText(m: *Memory, address: usize, value: skry.String) W.MemoryError {
-        const t = value.slice();
+    pub fn writeText(m: *Memory, address: usize, value: []const u8) W.MemoryError {
+        const t = value;
         return .from(if (m.put(address, t)) m.put(address + t.len, &.{0}) else |err| err);
     }
 
-    pub fn writeText16(m: *Memory, address: usize, value: skry.String) W.MemoryError {
+    pub fn writeText16(m: *Memory, address: usize, value: []const u8) W.MemoryError {
         const a = Answers.fresh() catch return .from(m.fail(error.Unwritable, "out of memory", .{}));
-        const wide = std.unicode.utf8ToUtf16LeAllocZ(a, value.slice()) catch return .from(m.fail(error.Unwritable, "invalid UTF-8", .{}));
+        const wide = std.unicode.utf8ToUtf16LeAllocZ(a, value) catch return .from(m.fail(error.Unwritable, "invalid UTF-8", .{}));
         return .from(m.put(address, std.mem.sliceAsBytes(wide[0 .. wide.len + 1])));
     }
 
@@ -78,13 +78,13 @@ pub const Memory = opaque {
         return mem.isReadable(address, size);
     }
 
-    pub fn follow(m: *Memory, start: usize, offsets: skry.ConstSlice(isize)) skry.Result(W.MemoryError, usize) {
+    pub fn follow(m: *Memory, start: usize, offsets: []const isize) W.MemoryError.Error!usize {
         var at = start;
-        for (offsets.slice()) |offset| {
-            const pointer = probe.load(usize, at) orelse return .from(m.fail(error.Unreadable, "can't read the pointer at 0x{x}", .{at}));
+        for (offsets) |offset| {
+            const pointer = probe.load(usize, at) orelse return m.fail(error.Unreadable, "can't read the pointer at 0x{x}", .{at});
             at = pointer +% @as(usize, @bitCast(offset));
         }
-        return .from(at);
+        return at;
     }
 
     pub fn regionAt(m: *Memory, address: usize) skry.Result(W.MemoryError, W.MemoryRegion) {
@@ -93,8 +93,8 @@ pub const Memory = opaque {
         return .from(regionOf(a, found));
     }
 
-    pub fn regions(m: *Memory, module_name: skry.String, all: bool) skry.Result(W.MemoryError, skry.ConstSlice(W.MemoryRegion)) {
-        return .from(m.regionsOf(module_name.slice(), all));
+    pub fn regions(m: *Memory, module_name: []const u8, all: bool) W.MemoryError.Error![]const W.MemoryRegion {
+        return m.regionsOf(module_name, all);
     }
 
     pub fn main(_: *Memory) W.Module {
@@ -109,20 +109,20 @@ pub const Memory = opaque {
         return .from(out);
     }
 
-    pub fn module(m: *Memory, name: skry.String) skry.Result(W.MemoryError, W.Module) {
-        return .from(if (m.find(name.slice())) |found| moduleOf(found) else |err| err);
+    pub fn module(m: *Memory, name: []const u8) W.MemoryError.Error!W.Module {
+        return if (m.find(name)) |found| moduleOf(found) else |err| err;
     }
 
-    pub fn awaitModule(m: *Memory, names: skry.ConstSlice(skry.String)) skry.Opt(W.Module) {
+    pub fn awaitModule(m: *Memory, names: []const skry.String) ?W.Module {
         const g: *Game = @ptrCast(@alignCast(m));
         while (true) {
             const seen = g.names.changes.load(.acquire);
-            for (names.slice()) |name| if (mem.Module.find(name.slice())) |found| return .from(moduleOf(found)) else |_| {};
-            if (!g.tasks.futexWait(&g.names.changes.raw, seen, -1, true)) return .none;
+            for (names) |name| if (mem.Module.find(name.slice())) |found| return moduleOf(found) else |_| {};
+            if (!g.tasks.futexWait(&g.names.changes.raw, seen, -1, true)) return null;
         }
     }
 
-    pub fn awaitModuleAsync(m: *Memory, names: skry.ConstSlice(skry.String)) wraith.Skry.Promise(skry.Opt(W.Module)) {
+    pub fn awaitModuleAsync(m: *Memory, names: []const skry.String) wraith.Skry.Promise(skry.Opt(W.Module)) {
         const g: *Game = @ptrCast(@alignCast(m));
         return parks.later(g.tasks, awaitModule, .{ m, names });
     }
@@ -132,9 +132,9 @@ pub const Memory = opaque {
         return .from(moduleOf(found));
     }
 
-    pub fn exported(m: *Memory, module_name: skry.String, name: skry.String) skry.Result(W.MemoryError, usize) {
-        const found = m.find(module_name.slice()) catch |err| return .from(err);
-        return .from(os.module.findExport(found.base, name.slice()) orelse m.fail(error.NotFound, "{s} doesn't export {s}", .{ module_name.slice(), name.slice() }));
+    pub fn exported(m: *Memory, module_name: []const u8, name: []const u8) W.MemoryError.Error!usize {
+        const found = m.find(module_name) catch |err| return err;
+        return os.module.findExport(found.base, name) orelse m.fail(error.NotFound, "{s} doesn't export {s}", .{ module_name, name });
     }
 
     fn fail(m: *Memory, err: anytype, comptime fmt: []const u8, args: anytype) @TypeOf(err) {
@@ -185,7 +185,7 @@ pub const Memory = opaque {
         return out.items;
     }
 
-    fn regionsOf(m: *Memory, name: []const u8, all: bool) Error!skry.ConstSlice(W.MemoryRegion) {
+    fn regionsOf(m: *Memory, name: []const u8, all: bool) Error![]const W.MemoryRegion {
         var start: usize = 0;
         var end: usize = std.math.maxInt(usize);
         if (name.len > 0) {
@@ -202,7 +202,7 @@ pub const Memory = opaque {
             out.append(a, regionOf(a, r)) catch return m.fail(error.Unreadable, "out of memory", .{});
             at = r.start + r.len;
         }
-        return .from(out.items);
+        return out.items;
     }
 };
 
@@ -298,17 +298,17 @@ test "values read and write as their types, and what isn't there is an error tha
     const m = h.game.memory();
     var bytes: [16]u8 align(8) = @splat(0);
     const at = @intFromPtr(&bytes);
-    try m.writeF32(at + 1, 1.5).check();
-    try testing.expectEqual(1.5, try m.readF32(at + 1).get());
-    try m.writeI16(at + 8, -2).check();
-    try testing.expectEqual(-2, try m.readI16(at + 8).get());
-    try testing.expectEqual(0xFFFE, try m.readU16(at + 8).get());
-    try m.write(at, .from(&[_]u8{ 1, 2, 3 })).check();
+    try m.writeF32(at + 1, 1.5);
+    try testing.expectEqual(1.5, try m.readF32(at + 1));
+    try m.writeI16(at + 8, -2);
+    try testing.expectEqual(-2, try m.readI16(at + 8));
+    try testing.expectEqual(0xFFFE, try m.readU16(at + 8));
+    try m.write(at, &[_]u8{ 1, 2, 3 });
     var three: [3]u8 = undefined;
-    try m.read(at, .from(&three)).check();
+    try m.read(at, &three);
     try testing.expectEqualSlices(u8, &.{ 1, 2, 3 }, &three);
-    try testing.expectError(error.Unwritable, m.writeU32(8, 1).check());
-    try testing.expectError(error.Unreadable, m.readU32(0x10).get());
+    try testing.expectError(error.Unwritable, m.writeU32(8, 1));
+    try testing.expectError(error.Unreadable, m.readU32(0x10));
     try testing.expectEqualStrings("can't read 0x10", rt.explanation(h.runtime, error.Unreadable));
 }
 
@@ -319,21 +319,21 @@ test "text reads to its 0, and pointers follow" {
     const m = h.game.memory();
     var text: [16]u8 = @splat(0xFF);
     const at = @intFromPtr(&text);
-    try m.writeText(at, .from("hello")).check();
-    try testing.expectEqualStrings("hello", (try m.readText(at, 100).get()).slice());
-    try testing.expectEqualStrings("hel", (try m.readText(at, 3).get()).slice());
+    try m.writeText(at, "hello");
+    try testing.expectEqualStrings("hello", (try m.readText(at, 100)));
+    try testing.expectEqualStrings("hel", (try m.readText(at, 3)));
     var wide: [16]u16 = @splat(0xFFFF);
     // What it just gave is good to hand it
-    try m.writeText16(@intFromPtr(&wide), try m.readText(at, 100).get()).check();
-    try testing.expectEqualStrings("hello", (try m.readText16(@intFromPtr(&wide), 100).get()).slice());
-    try testing.expectError(error.Unreadable, m.readText(0x10, 4).get());
+    try m.writeText16(@intFromPtr(&wide), try m.readText(at, 100));
+    try testing.expectEqualStrings("hello", (try m.readText16(@intFromPtr(&wide), 100)));
+    try testing.expectError(error.Unreadable, m.readText(0x10, 4));
 
     // [[outer] + a pointer] + 4
     var target: [2]u32 = .{ 1, 2 };
     var inner: [2]usize = .{ 0, @intFromPtr(&target) };
     const outer: usize = @intFromPtr(&inner);
-    try testing.expectEqual(@intFromPtr(&target[1]), try m.follow(@intFromPtr(&outer), .from(&[_]isize{ @sizeOf(usize), 4 })).get());
-    try testing.expectError(error.Unreadable, m.follow(0, .from(&[_]isize{0})).get());
+    try testing.expectEqual(@intFromPtr(&target[1]), try m.follow(@intFromPtr(&outer), &[_]isize{ @sizeOf(usize), 4 }));
+    try testing.expectError(error.Unreadable, m.follow(0, &[_]isize{0}));
 }
 
 test "regions and modules say where things are" {
@@ -344,19 +344,19 @@ test "regions and modules say where things are" {
     const exe = m.main();
     try testing.expect(exe.base != 0 and exe.size > 0 and std.ascii.endsWithIgnoreCase(exe.name.slice(), ".exe"));
     const text = try mem.Module.main().text();
-    const r = try m.regionAt(text.start + 0x1234).get();
+    const r = try m.regionAt(text.start + 0x1234);
     try testing.expectEqual(text.start, r.start);
     try testing.expect(r.readable and r.executable and !r.writable);
     try testing.expectEqualStrings(".text", r.section.slice());
-    try testing.expectEqual(exe.base, (try m.moduleAt(text.start).get()).base);
-    try testing.expectError(error.NotFound, m.module(.from("nothing-here.dll")).get());
-    try testing.expect(try m.exported(.from("kernel32.dll"), .from("GetProcAddress")).get() != 0);
-    try testing.expectError(error.NotFound, m.exported(.from("kernel32.dll"), .from("NothingHere")).get());
-    const all = m.modules().slice();
+    try testing.expectEqual(exe.base, (try m.moduleAt(text.start)).base);
+    try testing.expectError(error.NotFound, m.module("nothing-here.dll"));
+    try testing.expect(try m.exported("kernel32.dll", "GetProcAddress") != 0);
+    try testing.expectError(error.NotFound, m.exported("kernel32.dll", "NothingHere"));
+    const all = m.modules();
     try testing.expectEqual(m.main().base, all[0].base);
     try testing.expect(all.len > 1 and std.mem.endsWith(u8, all[0].path.slice(), all[0].name.slice()));
     const name = m.main().name;
-    const parts = (try m.regions(name, false).get()).slice();
+    const parts = (try m.regions(name.slice(), false));
     try testing.expect(parts.len > 1 and parts[0].start == exe.base);
 }
 
@@ -367,7 +367,7 @@ test "reads come from the copy asked for, as far as it goes" {
     const m = h.game.memory();
     const text = try mem.Module.main().text();
     const live: [*]const u8 = @ptrFromInt(text.start);
-    for ([_]W.CodeSource{ .live, .snapshot, .disk }) |source| try testing.expectEqualSlices(u8, live[0..32], m.readAvailable(text.start, 32, source).slice());
+    for ([_]W.CodeSource{ .live, .snapshot, .disk }) |source| try testing.expectEqualSlices(u8, live[0..32], m.readAvailable(text.start, 32, source));
     // Past the section's end, only the part inside
     try testing.expectEqual(16, m.readAvailable(text.start + text.len - 16, 64, .snapshot).len);
     // Live, up to the first page that can't be read
@@ -389,7 +389,7 @@ const Awaiting = struct {
     done: os.atomic.Value(bool) = .init(false),
 
     fn run(a: *Awaiting) void {
-        if (a.memory.awaitModule(.from(a.names)).get()) |found| a.found = found.base;
+        if (a.memory.awaitModule(a.names)) |found| a.found = found.base;
         a.done.store(true, .release);
     }
 };

@@ -65,9 +65,9 @@ const Nothing = struct {
         return .none;
     }
 
-    pub fn show(_: *Nothing, _: Ui.View, _: skry.ConstSlice(W.Pick)) void {}
+    pub fn show(_: *Nothing, _: Ui.View, _: []const W.Pick) void {}
 
-    pub fn generation(_: *Nothing, _: skry.ConstSlice(W.Pick)) u64 {
+    pub fn generation(_: *Nothing, _: []const W.Pick) u64 {
         return 0;
     }
 };
@@ -84,7 +84,7 @@ const Named = struct {
         });
     }
 
-    pub fn generation(x: *Named, picks: skry.ConstSlice(W.Pick)) u64 {
+    pub fn generation(x: *Named, picks: []const W.Pick) u64 {
         const s = x.of.everyones();
         var h: std.hash.Wyhash = .init(0);
         s.lock.lock();
@@ -92,7 +92,7 @@ const Named = struct {
         for (s.all.items) |one| {
             if (!std.mem.eql(u8, one.where, x.name)) continue;
             var any = false;
-            for (picks.slice()) |pick| if (x.of.scene.scene.fits(pick, one.component, one.without)) {
+            for (picks) |pick| if (x.of.scene.scene.fits(pick, one.component, one.without)) {
                 any = true;
                 std.hash.autoHash(&h, .{ @backingInt(pick.entity), if (pick.part.get()) |id| @backingInt(id) else 0 });
             };
@@ -101,8 +101,8 @@ const Named = struct {
         return h.final();
     }
 
-    pub fn show(x: *Named, ui: Ui.View, picks: skry.ConstSlice(W.Pick)) void {
-        x.describe(ui, picks.slice()) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory to show this"));
+    pub fn show(x: *Named, ui: Ui.View, picks: []const W.Pick) void {
+        x.describe(ui, picks) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
     }
 
     fn describe(x: *Named, ui: Ui.View, picks: []const W.Pick) error{OutOfMemory}!void {
@@ -123,8 +123,8 @@ const Named = struct {
                 n += 1;
             };
             if (n == 0) continue;
-            const in = ui.with(.{ .key = .from(std.fmt.bufPrint(says, "{d}", .{one.id}) catch unreachable) }).section(.from(one.title));
-            if (n < picks.len) in.corner().with(.{ .tone = .quiet, .size = .small }).text(.from(std.fmt.bufPrint(says, "{d} of {d}", .{ n, picks.len }) catch unreachable));
+            const in = ui.with(.{ .key = .from(std.fmt.bufPrint(says, "{d}", .{one.id}) catch unreachable) }).section(one.title);
+            if (n < picks.len) in.corner().with(.{ .tone = .quiet, .size = .small }).text(std.fmt.bufPrint(says, "{d} of {d}", .{ n, picks.len }) catch unreachable);
             const C = struct { one: *Details.Section, ui: Ui.View, picks: []const W.Pick };
             const theirs = one.thing.things;
             theirs.tasks.runInGame(C{ .one = one, .ui = in, .picks = its[0..n] }, struct {
@@ -133,7 +133,7 @@ const Named = struct {
                     var call: Relay.Call = .init(&of.display.drawers, null, of);
                     defer call.deinit();
                     const view = call.view(c.ui);
-                    if (view.table != null) c.one.draws.invoke(.{ view, skry.ConstSlice(W.Pick).from(c.picks) });
+                    if (view.table != null) c.one.draws.invoke(.{ view, c.picks });
                 }
             }.run);
         }

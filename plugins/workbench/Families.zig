@@ -42,7 +42,7 @@ fn read(f: *Families) !void {
     f.all = &.{};
     _ = f.arena.reset(.retain_capacity);
     const a = f.arena.allocator();
-    const sets = f.api.targets().sets().slice();
+    const sets = f.api.targets().sets();
     var all: std.ArrayList(One) = try .initCapacity(a, sets.len);
     for (sets) |s| {
         // There's nothing to pick
@@ -67,7 +67,7 @@ fn nth(tags: []const skry.String, tag: skry.String) ?i64 {
 /// Adds them with their actions, in `a`.
 pub fn build(f: *Families, a: std.mem.Allocator, ui: Ui.View) !void {
     try f.read();
-    for (f.all) |*one| ui.with(.{ .key = .from(one.name), .on = one.now == unknown, .tip = .from("Which game this is") }).pick(.from(one.name), .from(one.choices), one.now, try lib_view.handlers.found(a, pick, .{ f, one.name }));
+    for (f.all) |*one| ui.with(.{ .key = .from(one.name), .on = one.now == unknown, .tip = .from("Which game this is") }).pick(one.name, one.choices, one.now, try lib_view.handlers.found(a, pick, .{ f, one.name }));
 }
 
 fn pick(f: *Families, name: []const u8, value: i64) void {
@@ -76,6 +76,6 @@ fn pick(f: *Families, name: []const u8, value: i64) void {
     } else return;
     const t = f.api.targets();
     // The detected one needs no override
-    if (value == none or value == one.found) return t.pick(.from(one.name), .from(null));
-    for (one.choices) |x| if (value >= 0 and x.value == value) return t.pick(.from(one.name), x.label);
+    if (value == none or value == one.found) return t.pick(one.name, null);
+    for (one.choices) |x| if (value >= 0 and x.value == value) return t.pick(one.name, x.label.slice());
 }

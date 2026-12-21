@@ -66,9 +66,8 @@ fn held(r: *Relay, f: anytype) @TypeOf(f) {
 
 /// A drawer's function, held for the panel.
 fn Held(comptime F: type) type {
-    const call_type = @typeInfo(@typeInfo(@FieldType(F.Table, "call")).pointer.child).@"fn";
-    const params = call_type.param_types;
-    const R = call_type.return_type.?;
+    const params = F.params;
+    const R = @typeInfo(@TypeOf(F.call)).@"fn".return_type.?;
     return struct {
         const Self = @This();
 
@@ -107,10 +106,10 @@ fn Held(comptime F: type) type {
             }
             if (x.build) |b| b.refs.retain();
             return switch (params.len) {
-                1 => .owned(h, run0, drop),
-                2 => .owned(h, run1, drop),
-                3 => .owned(h, run2, drop),
-                4 => .owned(h, run3, drop),
+                0 => .owned(h, run0, drop),
+                1 => .owned(h, run1, drop),
+                2 => .owned(h, run2, drop),
+                3 => .owned(h, run3, drop),
                 else => comptime unreachable,
             };
         }
@@ -137,20 +136,24 @@ fn Held(comptime F: type) type {
             return h.run(.{});
         }
 
-        fn run1(h: *Self, x: if (params.len > 1) params[1].? else void) R {
+        fn run1(h: *Self, x: if (params.len > 0) params[0] else void) R {
             return h.run(.{x});
         }
 
-        fn run2(h: *Self, x: if (params.len > 1) params[1].? else void, y: if (params.len > 2) params[2].? else void) R {
+        fn run2(h: *Self, x: if (params.len > 0) params[0] else void, y: if (params.len > 1) params[1] else void) R {
             return h.run(.{ x, y });
         }
 
-        fn run3(h: *Self, x: if (params.len > 1) params[1].? else void, y: if (params.len > 2) params[2].? else void, z: if (params.len > 3) params[3].? else void) R {
+        fn run3(h: *Self, x: if (params.len > 0) params[0] else void, y: if (params.len > 1) params[1] else void, z: if (params.len > 2) params[2] else void) R {
             return h.run(.{ x, y, z });
         }
 
         fn run(h: *Self, args: anytype) R {
-            var out: R = if (R == void) {} else if (R == bool) false else if (R == Ui.LinesPage) .{ .lines = .empty, .next = args[0] } else if (@hasDecl(R, "none")) .none else .empty;
+            var out: R = if (R == void) {} else if (R == bool) false else if (R == Ui.LinesPage) .{ .lines = .empty, .next = args[0] } else switch (@typeInfo(R)) {
+                .optional => null,
+                .pointer => &.{},
+                else => .none,
+            };
             if (!h.func.enter()) return out;
             const C = struct { h: *Self, args: @TypeOf(args), out: *R };
             h.func.things.tasks.runInGame(C{ .h = h, .args = args, .out = &out }, struct {
@@ -163,7 +166,7 @@ fn Held(comptime F: type) type {
                         if (given[0].table == null) return;
                     }
                     c.out.* = c.h.func.invoke(given);
-                    if (R == skry.ConstSlice(Ui.Choice)) c.out.* = c.h.copy(c.out.*) catch .empty;
+                    if (R == []const Ui.Choice) c.out.* = c.h.copy(c.out.*) catch &.{};
                     if (R == Ui.LinesPage) c.out.* = c.h.copyPage(c.out.*) catch .{ .lines = .empty, .next = c.args[0] };
                 }
             }.run);
@@ -177,11 +180,11 @@ fn Held(comptime F: type) type {
             return h.gave.?.arena.allocator();
         }
 
-        fn copy(h: *Self, given: skry.ConstSlice(Ui.Choice)) error{OutOfMemory}!skry.ConstSlice(Ui.Choice) {
+        fn copy(h: *Self, given: []const Ui.Choice) error{OutOfMemory}![]const Ui.Choice {
             const a = try h.giving();
-            const all = try a.dupe(Ui.Choice, given.slice());
+            const all = try a.dupe(Ui.Choice, given);
             for (all) |*one| one.label = .from(try a.dupe(u8, one.label.slice()));
-            return .from(all);
+            return all;
         }
 
         fn copyPage(h: *Self, given: Ui.LinesPage) error{OutOfMemory}!Ui.LinesPage {
@@ -231,15 +234,15 @@ pub fn toolbar(r: *Relay) Ui.View {
     return r.in(r.ui.toolbar());
 }
 
-pub fn menu(r: *Relay, label: skry.String) Ui.View {
+pub fn menu(r: *Relay, label: []const u8) Ui.View {
     return r.in(r.ui.menu(label));
 }
 
-pub fn popup(r: *Relay, label: skry.String, width: f32) Ui.View {
+pub fn popup(r: *Relay, label: []const u8, width: f32) Ui.View {
     return r.in(r.ui.popup(label, width));
 }
 
-pub fn section(r: *Relay, label: skry.String) Ui.View {
+pub fn section(r: *Relay, label: []const u8) Ui.View {
     return r.in(r.ui.section(label));
 }
 
@@ -247,7 +250,7 @@ pub fn corner(r: *Relay) Ui.View {
     return r.in(r.ui.corner());
 }
 
-pub fn named(r: *Relay, label: skry.String) Ui.View {
+pub fn named(r: *Relay, label: []const u8) Ui.View {
     return r.in(r.ui.named(label));
 }
 
@@ -267,35 +270,35 @@ pub fn sides(r: *Relay, part: f32) Ui.View {
     return r.in(r.ui.sides(part));
 }
 
-pub fn dialog(r: *Relay, label: skry.String, closed: Given("dialog", 2)) Ui.View {
+pub fn dialog(r: *Relay, label: []const u8, closed: Given("dialog", 2)) Ui.View {
     return r.in(r.ui.dialog(label, r.held(closed)));
 }
 
-pub fn text(r: *Relay, said: skry.String) void {
+pub fn text(r: *Relay, said: []const u8) void {
     r.ui.text(said);
 }
 
-pub fn title(r: *Relay, said: skry.String) void {
+pub fn title(r: *Relay, said: []const u8) void {
     r.ui.title(said);
 }
 
-pub fn heading(r: *Relay, said: skry.String) void {
+pub fn heading(r: *Relay, said: []const u8) void {
     r.ui.heading(said);
 }
 
-pub fn subject(r: *Relay, said: skry.String) Ui.View {
+pub fn subject(r: *Relay, said: []const u8) Ui.View {
     return r.in(r.ui.subject(said));
 }
 
-pub fn tag(r: *Relay, said: skry.String) void {
+pub fn tag(r: *Relay, said: []const u8) void {
     r.ui.tag(said);
 }
 
-pub fn link(r: *Relay, said: skry.String, clicked: Given("link", 2)) void {
+pub fn link(r: *Relay, said: []const u8, clicked: Given("link", 2)) void {
     r.ui.link(said, r.held(clicked));
 }
 
-pub fn markdown(r: *Relay, said: skry.String, opened: Given("markdown", 2)) void {
+pub fn markdown(r: *Relay, said: []const u8, opened: Given("markdown", 2)) void {
     r.ui.markdown(said, r.held(opened));
 }
 
@@ -307,7 +310,7 @@ pub fn gap(r: *Relay) void {
     r.ui.gap();
 }
 
-pub fn button(r: *Relay, label: skry.String, clicked: Given("button", 2)) void {
+pub fn button(r: *Relay, label: []const u8, clicked: Given("button", 2)) void {
     r.ui.button(label, r.held(clicked));
 }
 
@@ -315,67 +318,67 @@ pub fn press(r: *Relay, clicked: Given("press", 1)) void {
     r.ui.press(r.held(clicked));
 }
 
-pub fn action(r: *Relay, label: skry.String, work: Given("action", 2)) void {
+pub fn action(r: *Relay, label: []const u8, work: Given("action", 2)) void {
     r.ui.action(label, r.held(work));
 }
 
-pub fn toggle(r: *Relay, label: skry.String, on: bool, changed: Given("toggle", 3)) void {
+pub fn toggle(r: *Relay, label: []const u8, on: bool, changed: Given("toggle", 3)) void {
     r.ui.toggle(label, on, r.held(changed));
 }
 
-pub fn slider(r: *Relay, label: skry.String, value: f64, range: Ui.Range, changed: Given("slider", 4)) void {
+pub fn slider(r: *Relay, label: []const u8, value: f64, range: Ui.Range, changed: Given("slider", 4)) void {
     r.ui.slider(label, value, range, r.held(changed));
 }
 
-pub fn number(r: *Relay, label: skry.String, value: f64, range: Ui.Range, changed: Given("number", 4)) void {
+pub fn number(r: *Relay, label: []const u8, value: f64, range: Ui.Range, changed: Given("number", 4)) void {
     r.ui.number(label, value, range, r.held(changed));
 }
 
-pub fn numbers(r: *Relay, label: skry.String, values: skry.ConstSlice(f64), range: Ui.Range, changed: Given("numbers", 4)) void {
+pub fn numbers(r: *Relay, label: []const u8, values: []const f64, range: Ui.Range, changed: Given("numbers", 4)) void {
     r.ui.numbers(label, values, range, r.held(changed));
 }
 
-pub fn vectors(r: *Relay, values: skry.ConstSlice(math.Vec3d), range: Ui.Range, changed: Given("vectors", 3)) void {
+pub fn vectors(r: *Relay, values: []const math.Vec3d, range: Ui.Range, changed: Given("vectors", 3)) void {
     r.ui.vectors(values, range, r.held(changed));
 }
 
-pub fn rotations(r: *Relay, values: skry.ConstSlice(math.Quatd), changed: Given("rotations", 2)) void {
+pub fn rotations(r: *Relay, values: []const math.Quatd, changed: Given("rotations", 2)) void {
     r.ui.rotations(values, r.held(changed));
 }
 
-pub fn reset(r: *Relay, tip: skry.String, clicked: Given("reset", 2)) void {
+pub fn reset(r: *Relay, tip: []const u8, clicked: Given("reset", 2)) void {
     r.ui.reset(tip, r.held(clicked));
 }
 
-pub fn field(r: *Relay, label: skry.String, has: skry.String, changed: Given("field", 3), entered: Given("field", 4), done: Given("field", 5)) void {
+pub fn field(r: *Relay, label: []const u8, has: []const u8, changed: Given("field", 3), entered: Given("field", 4), done: Given("field", 5)) void {
     r.ui.field(label, has, r.held(changed), r.held(entered), r.held(done));
 }
 
-pub fn search(r: *Relay, hint: skry.String, has: skry.String, changed: Given("search", 3)) void {
+pub fn search(r: *Relay, hint: []const u8, has: []const u8, changed: Given("search", 3)) void {
     r.ui.search(hint, has, r.held(changed));
 }
 
-pub fn choice(r: *Relay, label: skry.String, options: skry.ConstSlice(skry.String), picked: u32, changed: Given("choice", 4)) void {
+pub fn choice(r: *Relay, label: []const u8, options: []const skry.String, picked: u32, changed: Given("choice", 4)) void {
     r.ui.choice(label, options, picked, r.held(changed));
 }
 
-pub fn pick(r: *Relay, label: skry.String, choices: skry.ConstSlice(Ui.Choice), value: i64, changed: Given("pick", 4)) void {
+pub fn pick(r: *Relay, label: []const u8, choices: []const Ui.Choice, value: i64, changed: Given("pick", 4)) void {
     r.ui.pick(label, choices, value, r.held(changed));
 }
 
-pub fn find(r: *Relay, label: skry.String, now: skry.String, value: i64, choices: Given("find", 4), changed: Given("find", 5)) void {
+pub fn find(r: *Relay, label: []const u8, now: []const u8, value: i64, choices: Given("find", 4), changed: Given("find", 5)) void {
     r.ui.find(label, now, value, r.held(choices), r.held(changed));
 }
 
-pub fn chord(r: *Relay, label: skry.String, now: skry.String, changed: Given("chord", 3)) void {
+pub fn chord(r: *Relay, label: []const u8, now: []const u8, changed: Given("chord", 3)) void {
     r.ui.chord(label, now, r.held(changed));
 }
 
-pub fn tabs(r: *Relay, labels: skry.ConstSlice(skry.String), picked: u32, changed: Given("tabs", 3)) void {
+pub fn tabs(r: *Relay, labels: []const skry.String, picked: u32, changed: Given("tabs", 3)) void {
     r.ui.tabs(labels, picked, r.held(changed));
 }
 
-pub fn command(r: *Relay, label: skry.String, keys: skry.ConstSlice(Ui.Chord), run: Given("command", 3)) void {
+pub fn command(r: *Relay, label: []const u8, keys: []const Ui.Chord, run: Given("command", 3)) void {
     r.ui.command(label, keys, r.held(run));
 }
 
@@ -387,7 +390,7 @@ pub fn live(r: *Relay, ms: u32, build: Given("live", 2)) void {
     r.ui.live(ms, r.held(build));
 }
 
-pub fn finder(r: *Relay, hint: skry.String, has: skry.String, rows: Ui.Finding, each: Given("finder", 4), typed: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
+pub fn finder(r: *Relay, hint: []const u8, has: []const u8, rows: Ui.Finding, each: Given("finder", 4), typed: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
     r.ui.finder(hint, has, rows, r.held(each), r.held(typed), r.held(moved), r.held(picked));
 }
 
@@ -395,14 +398,14 @@ pub fn list(r: *Relay, count: u64, height: f32, each: Given("list", 3)) void {
     r.ui.list(count, height, r.held(each));
 }
 
-pub fn tableOf(r: *Relay, columns: skry.ConstSlice(Ui.Column), keys: skry.ConstSlice(u64), each: Given("tableOf", 3)) Ui.Table {
+pub fn tableOf(r: *Relay, columns: []const Ui.Column, keys: []const u64, each: Given("tableOf", 3)) Ui.Table {
     const made = r.ui.tableOf(columns, keys, r.held(each));
     const t = r.of.room.?.arena.allocator().create(Table) catch return .from(&Table.nowhere);
     t.* = .{ .r = r, .t = made };
     return .from(t);
 }
 
-pub fn lines(r: *Relay, limit: u64, none: skry.String, since: Given("lines", 3), cleared: Given("lines", 4)) void {
+pub fn lines(r: *Relay, limit: u64, none: []const u8, since: Given("lines", 3), cleared: Given("lines", 4)) void {
     r.ui.lines(limit, none, r.held(since), r.held(cleared));
 }
 
@@ -466,11 +469,11 @@ const Table = struct {
         return Held(@TypeOf(f)).make(x.r.?.of, f);
     }
 
-    pub fn tree(x: *Table, shapes: skry.ConstSlice(Ui.Shape)) void {
+    pub fn tree(x: *Table, shapes: []const Ui.Shape) void {
         if (x.r != null) x.t.tree(shapes);
     }
 
-    pub fn sorted(x: *Table, by: skry.Opt(Ui.Sort), changed: GivenIn(Ui.Table, "sorted", 2)) void {
+    pub fn sorted(x: *Table, by: ?Ui.Sort, changed: GivenIn(Ui.Table, "sorted", 2)) void {
         if (x.r == null) return changed.drop();
         x.t.sorted(by, x.held(changed));
     }
@@ -480,11 +483,11 @@ const Table = struct {
         x.t.picked(x.held(changed));
     }
 
-    pub fn picks(x: *Table, keys: skry.ConstSlice(u64)) void {
+    pub fn picks(x: *Table, keys: []const u64) void {
         if (x.r != null) x.t.picks(keys);
     }
 
-    pub fn lit(x: *Table, keys: skry.ConstSlice(u64)) void {
+    pub fn lit(x: *Table, keys: []const u64) void {
         if (x.r != null) x.t.lit(keys);
     }
 
@@ -508,11 +511,11 @@ const Table = struct {
         x.t.dragged(x.held(dropped));
     }
 
-    pub fn empty(x: *Table, said: skry.String) void {
+    pub fn empty(x: *Table, said: []const u8) void {
         if (x.r != null) x.t.empty(said);
     }
 
-    pub fn show(x: *Table, keys: skry.ConstSlice(u64)) void {
+    pub fn show(x: *Table, keys: []const u64) void {
         if (x.r != null) x.t.show(keys);
     }
 };

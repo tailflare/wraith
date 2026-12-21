@@ -21,6 +21,6 @@ pub fn build(x: *LicensesPage, a: std.mem.Allocator, ui: Ui.View) !void {
     try x.list.build(a, ui, .init(x, open));
 }
 
-fn open(x: *LicensesPage, url: String) void {
+fn open(x: *LicensesPage, url: []const u8) void {
     x.api.openLink(url);
 }

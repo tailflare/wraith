@@ -15,13 +15,13 @@ pub const Api = opaque {
         return .from(x.targets().list(a) catch return .empty);
     }
 
-    pub fn current(x: *Api, set: skry.String) skry.String {
-        const a = Answers.fresh() catch return .from(null);
-        return .from(x.targets().current(a, set.slice()) catch null);
+    pub fn current(x: *Api, set: []const u8) ?[]const u8 {
+        const a = Answers.fresh() catch return null;
+        return x.targets().current(a, set) catch null;
     }
 
-    pub fn pick(x: *Api, set: skry.String, tag: skry.String) void {
-        x.targets().pick(set.slice(), tag.optional()) catch x.game().log.write(.err, x.game().owner.id, "out of memory to pick a game");
+    pub fn pick(x: *Api, set: []const u8, tag: ?[]const u8) void {
+        x.targets().pick(set, tag) catch x.game().log.write(.err, x.game().owner.id, "out of memory to pick a game");
     }
 
     pub fn changes(x: *Api) u32 {
@@ -44,12 +44,12 @@ test "a plugin picks which game it is" {
     defer h.deinit();
     const x = h.game.targets();
     const before = x.changes();
-    try h.game.project().write(.from("a.skry"), .from("targets Trails { Kai, Kuro }")).check();
+    try h.game.project().write("a.skry", "targets Trails { Kai, Kuro }");
     try testing.expect(x.changes() != before);
-    try testing.expectEqual(null, x.current(.from("Trails")).optional());
-    x.pick(.from("Trails"), .from("Kuro"));
-    try testing.expectEqualStrings("Kuro", x.current(.from("Trails")).slice());
-    const set = x.sets().slice()[0];
+    try testing.expectEqual(null, x.current("Trails"));
+    x.pick("Trails", "Kuro");
+    try testing.expectEqualStrings("Kuro", x.current("Trails").?);
+    const set = x.sets()[0];
     try testing.expectEqual(2, set.tags.len);
     try testing.expectEqual(null, set.found.optional());
 }

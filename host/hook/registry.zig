@@ -146,6 +146,8 @@ pub fn add(spec: Spec) !*Hook {
         .gate = .{ .address = address },
         .place = stub,
         .detour = spec.detour,
+        .context = spec.options.context,
+        .disabled = .init(!spec.options.enabled),
         .mid = spec.mid,
         .replaces = spec.kind == .mid and spec.replace > 0,
         .direct = spec.options.direct,

@@ -40,10 +40,10 @@ pub fn seen(p: *Inspector) void {
 pub fn build(p: *Inspector, a: std.mem.Allocator, ui: Ui.View) !void {
     const x = p.shown();
     p.built = if (x) |one| one.ctx else null;
-    const one = x orelse return ui.with(.{ .tone = .quiet }).text(.from("Select something to see more about it."));
+    const one = x orelse return ui.with(.{ .tone = .quiet }).text("Select something to see more about it.");
     const corner = ui.corner();
-    corner.with(.{ .tone = .soft, .cut = true }).text(.from(one.page.title));
-    corner.with(.{ .key = .from("pin"), .icon = .from("pin"), .tone = .quiet, .on = p.pinned != null, .tip = .from(pin_tip) }).button(.empty, .init(p, turn));
+    corner.with(.{ .tone = .soft, .cut = true }).text(one.page.title);
+    corner.with(.{ .key = .from("pin"), .icon = .from("pin"), .tone = .quiet, .on = p.pinned != null, .tip = .from(pin_tip) }).button("", .init(p, turn));
 
     // One's isn't taken for another's
     const in = ui.with(.{ .key = .from(std.mem.asBytes(&p.built)), .padding = 10, .spacing = 6 }).column();
@@ -54,8 +54,8 @@ pub fn build(p: *Inspector, a: std.mem.Allocator, ui: Ui.View) !void {
         try its(one.ctx, a, ui);
         ui.line();
     }
-    ui.with(.{ .on = p.pinned != null, .tip = .from(pin_tip) }).command(.from("Pin"), .empty, .init(p, turn));
-    ui.command(.from("Show source"), .empty, .init(p, showIt));
+    ui.with(.{ .on = p.pinned != null, .tip = .from(pin_tip) }).command("Pin", &.{}, .init(p, turn));
+    ui.command("Show source", &.{}, .init(p, showIt));
 }
 
 const pin_tip = "Keep showing this";
@@ -64,7 +64,7 @@ fn describe(p: *Inspector, ui: Ui.View) void {
     const one = p.shown() orelse return;
     if (one.ctx != p.built) return;
     _ = p.arena.reset(.retain_capacity);
-    one.build(one.ctx, p.arena.allocator(), ui) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory."));
+    one.build(one.ctx, p.arena.allocator(), ui) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
 }
 
 fn shown(p: *Inspector) ?Shared.Inspected {

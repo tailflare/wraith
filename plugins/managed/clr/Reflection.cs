@@ -20,7 +20,7 @@ public static unsafe class Exports
     static readonly Given.Reflector only = Given.Reflector.From(new Reflection());
 }
 
-sealed unsafe class Reflection : Given.Reflector_Impl
+sealed unsafe class Reflection : Given.IReflector
 {
     const BindingFlags All = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
@@ -63,9 +63,9 @@ sealed unsafe class Reflection : Given.Reflector_Impl
         return o.List(all.Select(Handles.Of).Where(h => h != 0).ToList());
     }
 
-    public nuint find(nuint assembly, Str @namespace, Str name)
+    public nuint find(nuint assembly, string @namespace, string name)
     {
-        var full = @namespace.len == 0 ? name.ToString() : $"{@namespace}.{name}";
+        var full = @namespace.Length == 0 ? name : $"{@namespace}.{name}";
         return Try(() => Handles.Of(Handles.Assembly(assembly)?.GetType(full, false)));
     }
 
@@ -217,7 +217,7 @@ sealed unsafe class Reflection : Given.Reflector_Impl
 
     public nuint @internal(nuint method) => Try(() => Handles.Method(method) is { } m ? Engine.Code(m) : 0);
 
-    public Opt<Given.Door> door(nuint method, Str* why)
+    public Given.Door? door(nuint method, Str* why)
     {
         var o = Out.Fresh();
         *why = default;
@@ -267,7 +267,7 @@ sealed unsafe class Reflection : Given.Reflector_Impl
         return true;
     });
 
-    public nuint text(Str text) => Objects.Give(text.ToString());
+    public nuint text(string text) => Objects.Give(text);
 
     public nuint hold(nuint @object) => Objects.Hold(@object);
 
@@ -275,12 +275,12 @@ sealed unsafe class Reflection : Given.Reflector_Impl
 
     public void release(nuint handle) => Objects.Release(handle);
 
-    public nuint loadPlugin(Str path, Str* why)
+    public nuint loadPlugin(string path, Str* why)
     {
         try
         {
             *why = default;
-            return Plugins.Load(path.ToString());
+            return Plugins.Load(path);
         }
         catch (Exception e)
         {
@@ -289,7 +289,7 @@ sealed unsafe class Reflection : Given.Reflector_Impl
         }
     }
 
-    public nuint pluginExport(nuint plugin, Str name) => Plugins.Export(plugin, name.ToString());
+    public nuint pluginExport(nuint plugin, string name) => Plugins.Export(plugin, name);
 
     public bool unloadPlugin(nuint plugin) => Plugins.Unload(plugin);
 

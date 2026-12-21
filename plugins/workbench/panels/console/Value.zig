@@ -69,7 +69,7 @@ fn take(v: *Value, a: std.mem.Allocator) !void {
     defer p.drop();
     v.asked = .none;
     var out: Result = undefined;
-    try p.take(&out).check();
+    try p.take(&out);
     v.in = try copies(a, (try out.get()).slice());
 }
 

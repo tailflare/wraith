@@ -78,10 +78,10 @@ pub fn look(f: *Finding) void {
 
 fn start(f: *Finding) !void {
     const first = !f.begun();
-    if (f.search.table == null) f.search = try f.shared.api.searches().open(f.options).get();
+    if (f.search.table == null) f.search = try f.shared.api.searches().open(f.options);
     const value: skry.String = .from(f.value.get());
     const to: skry.String = .from(f.to.get());
-    f.pass = if (first) f.search.first(f.compare, value, to) else f.search.next(f.compare, value, to);
+    f.pass = if (first) f.search.first(f.compare, value.slice(), to.slice()) else f.search.next(f.compare, value.slice(), to.slice());
     if (f.pass.table == null) return error.OutOfMemory;
 }
 
@@ -118,7 +118,7 @@ fn took(f: *Finding) !void {
     defer p.drop();
     f.pass = .none;
     var out: Result = undefined;
-    try p.take(&out).check();
+    try p.take(&out);
     _ = try out.get();
 }
 

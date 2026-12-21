@@ -332,7 +332,7 @@ pub fn install(e: *Engine) error{OutOfMemory}!void {
     installPrint(ctx, global);
     // No prototype, so any key's its own
     e.modules = c.JS_NewObjectProto(ctx, qjs.null_value);
-    qjs.set(ctx, global, "require", require.make(ctx, .{ .path = e.source.file().slice() }));
+    qjs.set(ctx, global, "require", require.make(ctx, .{ .path = e.source.file() }));
 }
 
 /// Runs `run(cx, args...)` in its own call, with the lock JS runs under, and throws its errors.

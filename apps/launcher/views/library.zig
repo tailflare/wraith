@@ -23,13 +23,13 @@ pub fn show(p: Page, page: Ui.View) !void {
     const ui, const head = p.titled(page, "LIBRARY");
     head.tag(try p.print("{d} {s} · {d} {s}", .{ games.len, if (games.len == 1) "GAME" else "GAMES", stores.count(), if (stores.count() == 1) "STORE" else "STORES" }));
     head.gap();
-    head.field(.from("Search games"), .from(m.library.find.items), try p.typed(Library.setFind, .{&m.library}), .none, .none);
-    head.action(.from("REFRESH"), .init(m, Model.refresh));
-    head.with(.{ .tone = .main }).button(.from("+ ADD A GAME"), .init(m, Model.addGame));
+    head.field("Search games", m.library.find.items, try p.typed(Library.setFind, .{&m.library}), .none, .none);
+    head.action("REFRESH", .init(m, Model.refresh));
+    head.with(.{ .tone = .main }).button("+ ADD A GAME", .init(m, Model.addGame));
 
     const found = try m.library.matching(p.a);
     try filters(p, ui.with(.{ .spacing = 6 }).flow(), found);
-    for (m.sessions.items) |*s| try banner(p, ui.with(.{ .key = try p.print("{d}", .{s.pid}), .tone = .main }).card(), s);
+    for (m.sessions.items) |*s| try banner(p, ui.with(.{ .key = .from(try p.print("{d}", .{s.pid})), .tone = .main }).card(), s);
 
     const shown = try m.library.picked(p.a, found);
     if (shown.len == 0) return p.note(ui, if (!m.games.heard) "Looking for games…" else if (games.len == 0) "No games found. Add one by its exe." else "No matches.");
@@ -49,15 +49,15 @@ fn filters(p: Page, ui: Ui.View, found: []const *const W.Install) !void {
             // How many it would show with the other filters on
             var count: usize = 0;
             for (found) |g| count += @intFromBool(std.mem.eql(u8, f.of(g).id, one.id) and other.has(g));
-            option.* = if (i == 0) .from(one.label) else try p.print("{s} · {d}", .{ one.label, count });
+            option.* = if (i == 0) .from(one.label) else .from(try p.print("{s} · {d}", .{ one.label, count }));
             if (std.mem.eql(u8, one.id, f.chosen.items)) picked = @intCast(i);
         }
-        ui.with(.{ .size = .small, .on = picked != 0 }).choice(.from(""), .from(options), picked, try p.picked(choose, .{ l, f, labels }));
+        ui.with(.{ .size = .small, .on = picked != 0 }).choice("", options, picked, try p.picked(choose, .{ l, f, labels }));
     }
     ui.gap();
     const sorted = ui.with(.{ .spacing = 8 }).row();
-    sorted.with(.{ .size = .small, .tone = .quiet }).text(.from("SORT"));
-    sorted.with(.{ .size = .small }).choice(.from(""), .from(&[_]Str{ .from("RECENT"), .from("NAME"), .from("STORE"), .from("ENGINE") }), @backingInt(p.m.prefs.saved.sort), .init(p.m, setSort));
+    sorted.with(.{ .size = .small, .tone = .quiet }).text("SORT");
+    sorted.with(.{ .size = .small }).choice("", &[_]Str{ .from("RECENT"), .from("NAME"), .from("STORE"), .from("ENGINE") }, @backingInt(p.m.prefs.saved.sort), .init(p.m, setSort));
 }
 
 fn choose(l: *Library, f: *Library.Facet, labels: []const Library.Label, at: u32) void {
@@ -71,12 +71,12 @@ fn setSort(m: *Model, at: u32) void {
 fn banner(p: Page, ui: Ui.View, s: *const Link.Session) !void {
     ui.press(try p.press(Model.open, .{ p.m, s.install.id.slice() }));
     const row = ui.with(.{ .spacing = 18 }).flow();
-    row.with(.{ .tone = .main, .on = true }).tag(.from("RUNNING"));
+    row.with(.{ .tone = .main, .on = true }).tag("RUNNING");
     row.with(.{ .size = .small }).text(try p.print("> {s} · pid {d}", .{ std.fs.path.basenameWindows(s.exe.slice()), s.pid }));
-    row.with(.{ .size = .small, .tone = .main }).text(.from("● ATTACHED"));
+    row.with(.{ .size = .small, .tone = .main }).text("● ATTACHED");
     row.with(.{ .size = .small, .tone = .quiet }).text(try p.print("{t} · runtime {s}", .{ s.arch, s.version.slice() }));
     row.gap();
-    row.with(.{ .tone = .main }).text(.from("OPEN →"));
+    row.with(.{ .tone = .main }).text("OPEN →");
 }
 
 fn card(p: Page, grid: Ui.View, g: *const W.Install) !void {
@@ -98,5 +98,5 @@ fn card(p: Page, grid: Ui.View, g: *const W.Install) !void {
     if (g.engine.get()) |e| tags.with(.{ .size = .small, .tone = .second }).tag(try p.upper(e.label.slice()));
     for (g.anticheat.slice()) |one| tags.with(.{ .size = .small, .tone = .danger }).tag(try p.upper(one.label.slice()));
     const played = if (g.lastPlayed.get()) |at| try words.ago(p.a, at) else null;
-    ui.with(.{ .size = .small, .tone = .quiet }).text(.from(if (live) "running" else played orelse if (g.added) "added by hand" else "never played"));
+    ui.with(.{ .size = .small, .tone = .quiet }).text(if (live) "running" else played orelse if (g.added) "added by hand" else "never played");
 }

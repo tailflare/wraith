@@ -59,7 +59,7 @@ shown: ?u64 = null,
 const Tab = enum(u32) { bones, ik, shapes, animations, more };
 
 pub fn open(p: *Details, a: std.mem.Allocator, api: W.Api, tool: W.Tool, picker: W.Picker, cast: *const Cast, camera: *Camera, commands: *Commands, speed: *Speed, steps: *Steps, marks: *Marks) void {
-    p.* = .{ .a = a, .api = api, .picker = picker, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .marks = marks, .bones = .init(a, api, marks, picker), .ik = .init(a, api, picker, steps), .shapes = .init(a, api, picker, steps), .animations = .init(a, api, picker, steps), .sections = api.details(.from(name)), .arena = .init(a) };
+    p.* = .{ .a = a, .api = api, .picker = picker, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .marks = marks, .bones = .init(a, api, marks, picker), .ik = .init(a, api, picker, steps), .shapes = .init(a, api, picker, steps), .animations = .init(a, api, picker, steps), .sections = api.details(name), .arena = .init(a) };
     p.panel = tool.add(.{ .key = .from("details"), .title = .from("Details"), .icon = .from("sliders-horizontal") }, .init(p, build));
     p.bones.panel = p.panel;
 }
@@ -87,7 +87,7 @@ pub fn follow(p: *Details) void {
     var h: std.hash.Wyhash = .init(0);
     h.update(p.who);
     h.update(p.what);
-    std.hash.autoHash(&h, .{ p.picks.len, p.sections.generation(.from(p.picks)) });
+    std.hash.autoHash(&h, .{ p.picks.len, p.sections.generation(p.picks) });
     for (p.picks) |pick| std.hash.autoHash(&h, .{ @backingInt(pick.entity), if (pick.part.get()) |id| @backingInt(id) else 0 });
     const now = h.final();
     if (p.shown == now) return;
@@ -114,7 +114,7 @@ fn read(p: *Details) !void {
     const v = scene.view();
     if (v.table == null) return error.Closing;
     defer v.drop();
-    p.picks = try a.dupe(W.Pick, p.picker.all().slice());
+    p.picks = try a.dupe(W.Pick, p.picker.all());
     if (p.picks.len == 0) {
         p.is_cameras = false;
         p.who = "Nothing selected";
@@ -153,10 +153,10 @@ fn build(p: *Details, in: Ui.View) void {
     if (p.is_cameras) {
         const rest = ui.with(.{ .key = .from("camera") }).scroll(0);
         p.camera.build(rest.with(.{ .key = .from("numbers"), .spacing = 6 }).column(), p.picks);
-        return p.sections.show(rest, .from(p.picks));
+        return p.sections.show(rest, p.picks);
     }
     p.speed.line(top.with(.{ .key = .from("speed") }), p.tops);
-    ui.tabs(.from(&[_]skry.String{ .from("Bones"), .from("IK"), .from("Shapes"), .from("Animations"), .from("More") }), @backingInt(p.tab), .init(p, setTab));
+    ui.tabs(&[_]skry.String{ .from("Bones"), .from("IK"), .from("Shapes"), .from("Animations"), .from("More") }, @backingInt(p.tab), .init(p, setTab));
     switch (p.tab) {
         .bones => p.bones.build(ui.with(.{ .key = .from("bones"), .spacing = 8 }).column()),
         .ik => ui.with(.{ .key = .from("ik") }).scroll(0).live(1, .init(&p.ik, Ik.build)),
@@ -164,8 +164,8 @@ fn build(p: *Details, in: Ui.View) void {
         .animations => ui.with(.{ .key = .from("animations") }).scroll(0).live(1, .init(&p.animations, Animations.build)),
         .more => {
             const more = ui.with(.{ .key = .from("more") }).scroll(0);
-            if (p.sections.generation(.from(p.picks)) == p.sections.generation(.empty)) return more.with(.{ .tone = .quiet }).text(.from(if (p.picks.len == 0) "Nothing selected." else "Nothing else to change."));
-            p.sections.show(more, .from(p.picks));
+            if (p.sections.generation(p.picks) == p.sections.generation(&.{})) return more.with(.{ .tone = .quiet }).text(if (p.picks.len == 0) "Nothing selected." else "Nothing else to change.");
+            p.sections.show(more, p.picks);
         },
     }
 }

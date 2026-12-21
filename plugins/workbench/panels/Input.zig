@@ -180,8 +180,8 @@ pub fn seen(p: *Input) void {
 pub fn build(p: *Input, _: std.mem.Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(p, list));
     const corner = ui.corner();
-    corner.button(.from("Clear"), .init(p, clear));
-    corner.with(.{ .width = 124 }).choice(.empty, .from(@as([]const skry.String, &shows)), p.show, .init(p, setShow));
+    corner.button("Clear", .init(p, clear));
+    corner.with(.{ .width = 124 }).choice("", @as([]const skry.String, &shows), p.show, .init(p, setShow));
     p.inputs.search(corner);
     p.inputs.copying(ui, p.shared.keys.panel.now.copy);
 }
@@ -211,7 +211,7 @@ fn takeNow(p: *Input) !void {
     const input = p.shared.api.input();
     const a = p.now.arena.allocator();
     // Copy them, as their text is only valid until the next call
-    const holds = try a.dupe(W.InputHold, input.holds().slice());
+    const holds = try a.dupe(W.InputHold, input.holds());
     for (holds) |*h| {
         h.plugin = .from(try p.now.text(p.shared.titles.of(h.plugin.slice())));
         h.chords = .from(try p.now.text(h.chords.slice()));
@@ -234,9 +234,9 @@ fn takeNow(p: *Input) !void {
     try p.add("Game's mouse", if (newest(holds, .gameMouse)) |h| units.say(a, "{s}, from {s}", .{ @tagName(h.gameMouse.get() orelse .look), h.plugin.slice() }) else "look, the default", true);
     try p.add("Typing", if (input.isTyping()) "yes" else "no", true);
     var held: std.Io.Writer.Allocating = .init(a);
-    for (input.allHeld().slice()) |c| {
+    for (input.allHeld()) |c| {
         if (held.written().len > 0) try held.writer.writeAll(", ");
-        try held.writer.writeAll(input.chordText(.{ .control = c }).slice());
+        try held.writer.writeAll(input.chordText(.{ .control = c }));
     }
     try p.add("Held", held.written(), true);
 
@@ -317,8 +317,8 @@ fn takeInputs(p: *Input) !void {
             .when = if (back == 0) "now" else units.say(a, "-{d:.3}s", .{@as(f64, @floatFromInt(last -% e.time)) / 1000}),
             .kind = @tagName(what),
             .what = switch (what) {
-                .press, .repeat, .release => |c| try p.inputs.text(input.chordText(.{ .control = c }).slice()),
-                .axis => |x| units.say(a, "{s} {d:.3}", .{ input.chordText(.{ .control = x.control }).slice(), x.value }),
+                .press, .repeat, .release => |c| try p.inputs.text(input.chordText(.{ .control = c })),
+                .axis => |x| units.say(a, "{s} {d:.3}", .{ input.chordText(.{ .control = x.control }), x.value }),
                 .text => |code| units.say(a, "U+{X:0>4} {u}", .{ code, std.math.cast(u21, code) orelse std.unicode.replacement_character }),
                 .cursor => |c| units.say(a, "{d}, {d}", .{ c.at.x, c.at.y }),
                 .focusLost => "",

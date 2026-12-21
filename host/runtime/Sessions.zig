@@ -40,39 +40,39 @@ pub const Api = struct {
         return .from(p.listScripts(a) catch return .empty);
     }
 
-    pub fn open(x: *Api, language: skry.String) W.ScriptSession {
+    pub fn open(x: *Api, language: []const u8) W.ScriptSession {
         const p = x.plugins orelse return .none;
-        return x.make(p, Plugins.openConsole, language.slice());
+        return x.make(p, Plugins.openConsole, language);
     }
 
-    pub fn attach(x: *Api, id: skry.String) W.ScriptSession {
+    pub fn attach(x: *Api, id: []const u8) W.ScriptSession {
         const p = x.plugins orelse return .none;
-        return x.make(p, Plugins.attach, id.slice());
+        return x.make(p, Plugins.attach, id);
     }
 
-    pub fn end(x: *Api, id: skry.String) bool {
+    pub fn end(x: *Api, id: []const u8) bool {
         const p = x.plugins orelse return false;
-        return p.endScript(id.slice());
+        return p.endScript(id);
     }
 
-    pub fn interrupt(x: *Api, id: skry.String) void {
+    pub fn interrupt(x: *Api, id: []const u8) void {
         const p = x.plugins orelse return;
-        p.interruptScript(id.slice());
+        p.interruptScript(id);
     }
 
-    pub fn run(x: *Api, path: skry.String) void {
+    pub fn run(x: *Api, path: []const u8) void {
         const p = x.plugins orelse return;
-        if (isProjects(path)) p.files.run(path.slice()) catch {};
+        if (isProjects(path)) p.files.run(path) catch {};
     }
 
-    pub fn stop(x: *Api, path: skry.String) void {
+    pub fn stop(x: *Api, path: []const u8) void {
         const p = x.plugins orelse return;
-        if (isProjects(path)) p.files.stop(path.slice());
+        if (isProjects(path)) p.files.stop(path);
     }
 
     /// A plugin's start and stop with it.
-    fn isProjects(path: skry.String) bool {
-        return ScriptFile.Place.of(path.slice()).isProject();
+    fn isProjects(path: []const u8) bool {
+        return ScriptFile.Place.of(path).isProject();
     }
 
     pub fn files(x: *Api) skry.ConstSlice(W.ScriptFile) {
@@ -360,7 +360,7 @@ pub const Session = struct {
         s.stopAsked();
     }
 
-    pub fn isComplete(s: *Session, code: skry.String) bool {
+    pub fn isComplete(s: *Session, code: []const u8) bool {
         const x = s.enter() orelse return true;
         defer s.leave();
         const repl = s.replOf(x);
@@ -381,16 +381,16 @@ pub const Session = struct {
         if (repl.table != null) repl.forget();
     }
 
-    pub fn run(s: *Session, code: skry.String) Ask(W.ScriptRan).Promise {
-        return Ask(W.ScriptRan).start(s, .{ .run = code.slice() });
+    pub fn run(s: *Session, code: []const u8) Ask(W.ScriptRan).Promise {
+        return Ask(W.ScriptRan).start(s, .{ .run = code });
     }
 
     pub fn expand(s: *Session, value: u64) Ask(skry.Slice(W.ScriptValue)).Promise {
         return Ask(skry.Slice(W.ScriptValue)).start(s, .{ .expand = value });
     }
 
-    pub fn suggest(s: *Session, word: skry.String) Ask(skry.Slice(skry.String)).Promise {
-        return Ask(skry.Slice(skry.String)).start(s, .{ .suggest = word.slice() });
+    pub fn suggest(s: *Session, word: []const u8) Ask(skry.Slice(skry.String)).Promise {
+        return Ask(skry.Slice(skry.String)).start(s, .{ .suggest = word });
     }
 
     pub fn drop(s: *Session) void {
@@ -435,7 +435,7 @@ fn Ask(comptime T: type) type {
         const ask = switch (T) {
             W.ScriptRan => struct {
                 fn run(repl: W.ScriptRepl, what: What) Promise {
-                    return repl.run(.from(what.run));
+                    return repl.run(what.run);
                 }
             }.run,
             skry.Slice(W.ScriptValue) => struct {
@@ -445,7 +445,7 @@ fn Ask(comptime T: type) type {
             }.run,
             else => struct {
                 fn run(repl: W.ScriptRepl, what: What) Promise {
-                    return repl.suggest(.from(what.suggest));
+                    return repl.suggest(what.suggest);
                 }
             }.run,
         };
@@ -570,12 +570,12 @@ fn Ask(comptime T: type) type {
 
             fn take(c: *Calling) !T {
                 const x = c.x;
-                const given = try rt.await(x.asked.session.fibers.io(), ask(c.repl, x.asked.what));
-                const got = given.get() catch |err| {
+                const got = rt.await(x.asked.session.fibers.io(), ask(c.repl, x.asked.what)) catch |err| {
+                    if (rt.isFailure(err)) return err;
                     c.why = try x.asked.arena.allocator().dupe(u8, rt.explanation(c.script.lifetime.plugin.runtime, err));
                     return err;
                 };
-                var out = try copied(rt.holding(&x.resolver), got);
+                var out = skry.abi(T, try copied(rt.holding(&x.resolver), got));
                 if (T == W.ScriptRan and out.raised.optional() != null and x.asked.stop.isAsked()) out.raised = .from("interrupted");
                 return out;
             }

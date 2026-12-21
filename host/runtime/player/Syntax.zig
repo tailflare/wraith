@@ -17,67 +17,67 @@ pub const Api = opaque {
     const Parts = skry.Result(W.SyntaxError, skry.ConstSlice(W.SyntaxPart));
     const Edit = skry.Result(W.SyntaxError, W.SyntaxEdit);
 
-    pub fn around(x: *Api, text: skry.String, at: u32) Parts {
+    pub fn around(x: *Api, text: []const u8, at: u32) Parts {
         var t = x.reading(text) catch |err| return .from(err);
         return .from(skry.ConstSlice(W.SyntaxPart).from(t.around(at) catch |err| return .from(x.explained(&t, err))));
     }
 
-    pub fn setValue(x: *Api, text: skry.String, start: u32, value: W.SyntaxValue) Edit {
+    pub fn setValue(x: *Api, text: []const u8, start: u32, value: W.SyntaxValue) Edit {
         return x.edit(text, start, .{ .value = value });
     }
 
-    pub fn setAttribute(x: *Api, text: skry.String, start: u32, attribute: W.SyntaxAttribute) Edit {
+    pub fn setAttribute(x: *Api, text: []const u8, start: u32, attribute: W.SyntaxAttribute) Edit {
         return x.edit(text, start, .{ .attribute = attribute });
     }
 
-    pub fn removeAttribute(x: *Api, text: skry.String, start: u32, name: skry.String) Edit {
-        return x.edit(text, start, .{ .remove = name.slice() });
+    pub fn removeAttribute(x: *Api, text: []const u8, start: u32, name: []const u8) Edit {
+        return x.edit(text, start, .{ .remove = name });
     }
 
-    pub fn addField(x: *Api, text: skry.String, of: skry.String, field: W.SyntaxField) Edit {
+    pub fn addField(x: *Api, text: []const u8, of: []const u8, field: W.SyntaxField) Edit {
         return x.make(text, of, .{ .add = field });
     }
 
-    pub fn setFieldType(x: *Api, text: skry.String, of: skry.String, field: skry.String, to: skry.String, next_at: skry.Opt(u32)) Edit {
-        return x.make(text, of, .{ .retype = .{ .field = field.slice(), .to = to.slice(), .next_at = next_at.get() } });
+    pub fn setFieldType(x: *Api, text: []const u8, of: []const u8, field: []const u8, to: []const u8, next_at: ?u32) Edit {
+        return x.make(text, of, .{ .retype = .{ .field = field, .to = to, .next_at = next_at } });
     }
 
-    pub fn rename(x: *Api, text: skry.String, of: skry.String, name: skry.String, to: skry.String) Edit {
-        return x.make(text, of, .{ .rename = .{ .name = name.slice(), .to = to.slice() } });
+    pub fn rename(x: *Api, text: []const u8, of: []const u8, name: []const u8, to: []const u8) Edit {
+        return x.make(text, of, .{ .rename = .{ .name = name, .to = to } });
     }
 
-    pub fn remove(x: *Api, text: skry.String, of: skry.String, name: skry.String, next_at: skry.Opt(u32)) Edit {
-        return x.make(text, of, .{ .remove = .{ .name = name.slice(), .next_at = next_at.get() } });
+    pub fn remove(x: *Api, text: []const u8, of: []const u8, name: []const u8, next_at: ?u32) Edit {
+        return x.make(text, of, .{ .remove = .{ .name = name, .next_at = next_at } });
     }
 
-    pub fn addMember(x: *Api, text: skry.String, of: skry.String, name: skry.String, value: skry.String) Edit {
-        return x.make(text, of, .{ .add_member = .{ .name = name.slice(), .value = value.slice() } });
+    pub fn addMember(x: *Api, text: []const u8, of: []const u8, name: []const u8, value: []const u8) Edit {
+        return x.make(text, of, .{ .add_member = .{ .name = name, .value = value } });
     }
 
-    pub fn setMember(x: *Api, text: skry.String, of: skry.String, name: skry.String, value: skry.String) Edit {
-        return x.make(text, of, .{ .set_member = .{ .name = name.slice(), .value = value.slice() } });
+    pub fn setMember(x: *Api, text: []const u8, of: []const u8, name: []const u8, value: []const u8) Edit {
+        return x.make(text, of, .{ .set_member = .{ .name = name, .value = value } });
     }
 
-    pub fn setSize(x: *Api, text: skry.String, of: skry.String, size: u32) Edit {
+    pub fn setSize(x: *Api, text: []const u8, of: []const u8, size: u32) Edit {
         return x.make(text, of, .{ .size = size });
     }
 
-    pub fn addStruct(x: *Api, text: skry.String, of: skry.String, name: skry.String, size: u32) Edit {
-        return x.make(text, of, .{ .add_struct = .{ .name = name.slice(), .size = size } });
+    pub fn addStruct(x: *Api, text: []const u8, of: []const u8, name: []const u8, size: u32) Edit {
+        return x.make(text, of, .{ .add_struct = .{ .name = name, .size = size } });
     }
 
-    fn make(x: *Api, text: skry.String, of: skry.String, change: members.Change) Edit {
+    fn make(x: *Api, text: []const u8, of: []const u8, change: members.Change) Edit {
         var t = x.reading(text) catch |err| return .from(err);
-        return .from(members.edit(&t, of.slice(), change) catch |err| return .from(x.explained(&t, err)));
+        return .from(members.edit(&t, of, change) catch |err| return .from(x.explained(&t, err)));
     }
 
-    fn edit(x: *Api, text: skry.String, start: u32, change: Text.Change) Edit {
+    fn edit(x: *Api, text: []const u8, start: u32, change: Text.Change) Edit {
         var t = x.reading(text) catch |err| return .from(err);
         return .from(t.edit(start, change) catch |err| return .from(x.explained(&t, err)));
     }
 
-    fn reading(x: *Api, text: skry.String) W.SyntaxError.Error!Text {
-        return .{ .a = Answers.fresh() catch return rt.explain(x.game().runtime, error.Failed, "out of memory", .{}), .source = text.slice() };
+    fn reading(x: *Api, text: []const u8) W.SyntaxError.Error!Text {
+        return .{ .a = Answers.fresh() catch return rt.explain(x.game().runtime, error.Failed, "out of memory", .{}), .source = text };
     }
 
     fn explained(x: *Api, t: *const Text, err: Text.Error) W.SyntaxError.Error {

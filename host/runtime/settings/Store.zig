@@ -215,13 +215,11 @@ pub fn list(s: *Store) Skry.Promise(skry.Slice(W.SettingGroup)) {
 }
 
 pub fn changing(s: *Store, at: W.SettingName, to: Change) Skry.Promise(W.SettingError) {
-    const P = Skry.Promise(W.SettingError);
     s.change(at, to) catch |err| return switch (err) {
-        error.NotFound => rt.settled(s.runtime, P, .NotFound),
-        error.Invalid => rt.settled(s.runtime, P, .Invalid),
-        error.OutOfMemory => rt.failed(s.runtime, P, .internal),
-    } catch .none;
-    return rt.settled(s.runtime, P, @fromBackingInt(0)) catch .none;
+        error.NotFound, error.Invalid => |e| .ready(s.runtime, e),
+        error.OutOfMemory => .failed(s.runtime, error.internal),
+    };
+    return .ready(s.runtime, {});
 }
 
 test {

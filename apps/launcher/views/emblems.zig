@@ -91,5 +91,5 @@ fn fill(d: Ui.Draw, points: []const Vec2f, middle: Vec2f, radius: f32, color: u3
     };
     var at: [most]Vec2f = undefined;
     for (points, at[0..points.len]) |p, *to| to.* = middle.add(p.scale(radius));
-    d.shape(.from(at[0..points.len]), color);
+    d.shape(at[0..points.len], color);
 }

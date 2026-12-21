@@ -43,9 +43,9 @@ const Seen = struct {
         _ = s.arena.reset(.retain_capacity);
         s.name, s.memory, s.code, s.points = .{ "", "", "", "" };
         const a = s.arena.allocator();
-        if (api.addresses().nameOf(s.at).optional()) |name| s.name = try a.dupe(u8, name);
-        if (pointer) |to| s.points = if (api.addresses().nameOf(to).optional()) |name| try a.dupe(u8, name) else try std.fmt.allocPrint(a, "0x{X}", .{to});
-        if (api.memory().regionAt(s.at).get()) |region| {
+        if (api.addresses().nameOf(s.at)) |name| s.name = try a.dupe(u8, name);
+        if (pointer) |to| s.points = if (api.addresses().nameOf(to)) |name| try a.dupe(u8, name) else try std.fmt.allocPrint(a, "0x{X}", .{to});
+        if (api.memory().regionAt(s.at)) |region| {
             s.memory = try std.fmt.allocPrint(a, "{s}{s}{s}{s}{s}", .{
                 region.module.slice(),
                 if (region.section.slice().len > 0) " " else "",
@@ -54,8 +54,8 @@ const Seen = struct {
                 if (region.executable) (if (region.writable) "writable, executable" else "code") else if (region.writable) "writable" else "read only",
             });
         } else |_| {}
-        if (api.code().disassemble(s.at, 1, s.source).get()) |all| {
-            if (all.slice().len > 0) s.code = try a.dupe(u8, all.slice()[0].text.slice());
+        if (api.code().disassemble(s.at, 1, s.source)) |all| {
+            if (all.len > 0) s.code = try a.dupe(u8, all[0].text.slice());
         } else |_| {}
     }
 };
@@ -75,11 +75,11 @@ pub fn deinit(x: *Inspector) void {
 pub fn build(x: *Inspector, a: std.mem.Allocator, ui: Ui.View, at: ?usize, size: usize, source: W.CodeSource, goes: Facts.Goes) !void {
     const start = at orelse {
         x.pointer = null;
-        return ui.with(.{ .tone = .quiet }).text(.from("Select a byte to see its values."));
+        return ui.with(.{ .tone = .quiet }).text("Select a byte to see its values.");
     };
     const api = x.shared.api;
     var there: [64]u8 = undefined;
-    const got = api.memory().readAvailable(start, there.len, source).slice();
+    const got = api.memory().readAvailable(start, there.len, source);
     const bytes = there[0..got.len];
     @memcpy(bytes, got);
     x.pointer = pointerIn(api, bytes);
@@ -100,7 +100,7 @@ pub fn build(x: *Inspector, a: std.mem.Allocator, ui: Ui.View, at: ?usize, size:
     const where = units.say(a, "0x{X}", .{start});
     const is = if (bytes.len == 0) "can't be read" else x.seen.memory;
     const top = f.heading(units.say(a, "Memory{s}{s}", .{ if (is.len > 0) ", " else "", is }), where);
-    if (size > 1) top.with(.{ .key = .from("size"), .tone = .soft }).text(.from(units.say(a, "{d} bytes", .{size})));
+    if (size > 1) top.with(.{ .key = .from("size"), .tone = .soft }).text(units.say(a, "{d} bytes", .{size}));
     if (x.problem.get().len > 0) f.note(.danger, x.problem.get());
     const first, const second = f.halves();
     const as_numbers = first.head("numbers", "As numbers");
@@ -143,7 +143,7 @@ fn textIn(bytes: []const u8) []const u8 {
 /// A box for number `i`, showing `shown` until it's typed in. Enter applies it.
 fn box(x: *Inspector, a: std.mem.Allocator, ui: Ui.View, i: usize, shown: []const u8, live: bool) !void {
     const text = if (x.typing == i) x.typed.get() else shown;
-    ui.with(.{ .key = .from(std.mem.asBytes(&i)), .grow = 1, .enabled = live and shown.len > 0 }).field(.empty, .from(text), try lib_view.handlers.typed(a, type_, .{ x, i }), try lib_view.handlers.typed(a, entered, .{ x, i }), .init(x, done));
+    ui.with(.{ .key = .from(std.mem.asBytes(&i)), .grow = 1, .enabled = live and shown.len > 0 }).field("", text, try lib_view.handlers.typed(a, type_, .{ x, i }), try lib_view.handlers.typed(a, entered, .{ x, i }), .init(x, done));
 }
 
 fn type_(x: *Inspector, i: usize, text: []const u8) void {
@@ -172,6 +172,6 @@ fn tryPut(x: *Inspector, i: usize, text: []const u8) !void {
         if (n < row.fields.len) return patches.write(x.seen.at, (try numbers.read(row.fields[n], text))[0..row.fields[n].size]);
         n -= row.fields.len;
     }
-    const to = try x.shared.api.addresses().find(.from(text), .empty).get();
+    const to = try x.shared.api.addresses().find(text, &.{});
     return patches.write(x.seen.at, std.mem.asBytes(&to));
 }

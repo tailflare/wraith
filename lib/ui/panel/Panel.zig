@@ -365,24 +365,24 @@ fn told(p: *Panel, said: Said) void {
         .slider => |x| if (said.what == .value) call(x.changed, .{said.what.value}),
         .number => |x| if (said.what == .number) call(x.changed, .{said.what.number}),
         .numbers => |x| if (said.what == .several) p.several(x, said.what.several.first, said.what.several.typed),
-        .search => |x| if (said.what == .text) call(x.changed, .{skry.String.from(said.what.text)}),
+        .search => |x| if (said.what == .text) call(x.changed, .{said.what.text}),
         .table => |x| switch (said.what) {
             .sorted => |by| call(x.sorted, .{by}),
-            .keys => |keys| call(x.picked, .{skry.ConstSlice(u64).from(keys)}),
-            .hovered => |key| return call(x.hovered, .{skry.Opt(u64).from(key)}),
+            .keys => |keys| call(x.picked, .{keys}),
+            .hovered => |key| return call(x.hovered, .{key}),
             .opened => |key| call(x.opened, .{key}),
             .folded => |f| call(x.folded, .{ f.key, f.open }),
             .dragged => |d| call(x.dragged, .{ d.key, d.to, d.place }),
             else => return,
         },
         .field => |x| switch (said.what) {
-            .text => |text| call(x.changed, .{skry.String.from(text)}),
-            .entered => |text| call(x.entered, .{skry.String.from(text)}),
+            .text => |text| call(x.changed, .{text}),
+            .entered => |text| call(x.entered, .{text}),
             .done => |escaped| call(x.done, .{escaped}),
             else => return,
         },
         .finder => |x| switch (said.what) {
-            .text => |text| call(x.typed, .{skry.String.from(text)}),
+            .text => |text| call(x.typed, .{text}),
             .lit => |at| call(x.moved, .{at}),
             .taken => |one| call(x.picked, .{one}),
             else => return,
@@ -390,7 +390,7 @@ fn told(p: *Panel, said: Said) void {
         .editor => |x| switch (said.what) {
             .typed => |goes_on| call(x.changed, .{goes_on}),
             .stepped => |by| call(x.stepped, .{by}),
-            .ran => |ran| if (x.entered.table == null or !x.entered.call(.{skry.String.from(ran.text)})) {
+            .ran => |ran| if (x.entered.table == null or !x.entered.call(.{ran.text})) {
                 x.of.lock.lock();
                 defer x.of.lock.unlock();
                 x.of.code.refuse(ran.at) catch log.err("Out of memory for another line", .{});
@@ -399,7 +399,7 @@ fn told(p: *Panel, said: Said) void {
             .completing => return p.complete(x.of, x.completes) catch log.err("Out of memory for completions", .{}),
             else => return,
         },
-        .chord => |x| if (said.what == .text) call(x.changed, .{skry.String.from(said.what.text)}),
+        .chord => |x| if (said.what == .text) call(x.changed, .{said.what.text}),
         .choice => |x| if (said.what == .picked and said.what.picked < x.options.len) call(x.changed, .{said.what.picked}),
         inline .pick, .find => |x| if (said.what == .choice) call(x.changed, .{said.what.choice}),
         .tabs => |x| if (said.what == .picked and said.what.picked < x.labels.len) call(x.changed, .{said.what.picked}),
@@ -415,7 +415,7 @@ fn ask(p: *Panel, id: Id, choices: Tree.Given("find", 4)) error{OutOfMemory}!voi
     const a = f.arena.allocator();
     const given = choices.call(.{});
     const all = try a.alloc(Tree.Choice, given.len);
-    for (all, given.slice()) |*to, *one| to.* = .{ .value = one.value, .label = try a.dupeSentinel(u8, one.label.slice(), 0) };
+    for (all, given) |*to, *one| to.* = .{ .value = one.value, .label = try a.dupeSentinel(u8, one.label.slice(), 0) };
     f.all = all;
     p.lock.lock();
     const old = p.found;
@@ -439,7 +439,7 @@ fn complete(p: *Panel, e: *Editor, asks: Tree.GivenIn(Ui.Editing, "completes", 1
     const text = p.a.dupe(u8, e.code.buffer.text.items);
     e.lock.unlock();
     defer if (text) |t| p.a.free(t) else |_| {};
-    const promise = asks.call(.{ skry.String.from(try text), caret });
+    const promise = asks.call(.{ try text, caret });
     if (promise.table == null) return;
     e.refs.retain();
     p.asked.appendAssumeCapacity(.{ .of = e, .changes = changes, .promise = promise });
@@ -462,7 +462,7 @@ fn answer(p: *Panel) void {
             x.of.release();
         }
         var all: skry.Slice(Ui.Completion) = .empty;
-        x.promise.take(&all).check() catch {
+        x.promise.take(&all) catch {
             all = .empty;
         };
         x.of.lock.lock();
@@ -497,7 +497,7 @@ fn finish(p: *Panel) void {
             continue;
         }
         _ = p.busy.orderedRemove(i);
-        b.done.take().check() catch |err| log.warn("A panel button's action failed: {t}", .{err});
+        b.done.take() catch |err| log.warn("A panel button's action failed: {t}", .{err});
         b.done.drop();
         p.due.store(true, .release);
     }
@@ -561,7 +561,7 @@ fn several(p: *Panel, x: @FieldType(Tree.What, "numbers"), first: f64, typed: bo
     const to = p.a.alloc(f64, x.values.len) catch return log.err("Out of memory for several numbers", .{});
     defer p.a.free(to);
     for (to, x.values) |*one, was| one.* = if (typed) first else was + (first - x.values[0]);
-    if (x.changed.table != null) x.changed.call(.{skry.ConstSlice(f64).from(to)});
+    if (x.changed.table != null) x.changed.call(.{to});
 }
 
 /// Queues it for `run`. Call with `lock` held. Returns its number, or null if out of memory.

@@ -105,11 +105,11 @@ pub fn runOf(memory: W.Memory, s: Slot, at: usize) Error!?Run {
 }
 
 pub fn word(memory: W.Memory, at: usize) Error!usize {
-    return memory.readPointer(at).get() catch error.Unreadable;
+    return memory.readPointer(at) catch error.Unreadable;
 }
 
 fn small(memory: W.Memory, at: usize) Error!u32 {
-    return memory.readU32(at).get() catch error.Unreadable;
+    return memory.readU32(at) catch error.Unreadable;
 }
 
 /// The value at `at`, without a number's enum name.
@@ -131,7 +131,7 @@ pub fn raw(memory: W.Memory, s: Slot, at: usize) Error!u64 {
 
 fn whole(memory: W.Memory, size: u32, at: usize) Error!u64 {
     var bytes: [8]u8 = @splat(0);
-    memory.read(at, .from(bytes[0..@min(size, 8)])).check() catch return error.Unreadable;
+    memory.read(at, bytes[0..@min(size, 8)]) catch return error.Unreadable;
     return std.mem.readInt(u64, &bytes, .little);
 }
 
@@ -193,11 +193,11 @@ fn text(memory: W.Memory, s: Slot, at: usize, a: std.mem.Allocator) Error![]cons
     if (items.count.tag == .ended) {
         const most = std.math.maxInt(u32);
         const got = if (wide) memory.readText16(run.first, most) else memory.readText(run.first, most);
-        return quoted((got.get() catch return error.Unreadable).slice(), a);
+        return quoted((got catch return error.Unreadable), a);
     }
     if (run.count == 0) return quoted("", a);
     const size = std.math.cast(u32, run.count *| @min(items.stride, 2)) orelse std.math.maxInt(u32);
-    const bytes = memory.readAvailable(run.first, size, .live).slice();
+    const bytes = memory.readAvailable(run.first, size, .live);
     if (bytes.len == 0) return error.Unreadable;
     // One with room for more than it has
     const fixed = items.count.tag == .fixed;

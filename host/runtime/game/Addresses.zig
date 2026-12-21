@@ -12,28 +12,28 @@ const skry = wraith.skry;
 
 /// A plugin's `Game`, as its addresses.
 pub const Addresses = opaque {
-    pub fn get(x: *Addresses, name: skry.String) skry.Result(W.AddressError, usize) {
+    pub fn get(x: *Addresses, name: []const u8) W.AddressError.Error!usize {
         const g = x.game();
         var why: Names.Problem = .init(g.a);
         defer why.deinit();
-        return .from(g.names.get(&g.owner, name.slice(), &why) catch |err| x.fail(err, &why));
+        return g.names.get(&g.owner, name, &why) catch |err| x.fail(err, &why);
     }
 
-    pub fn find(x: *Addresses, location: skry.String, names: skry.ConstSlice(W.AddressName)) skry.Result(W.AddressError, usize) {
+    pub fn find(x: *Addresses, location: []const u8, names: []const W.AddressName) W.AddressError.Error!usize {
         const g = x.game();
         var why: Names.Problem = .init(g.a);
         defer why.deinit();
-        return .from(g.names.eval(&g.owner, location.slice(), names.slice(), &why) catch |err| x.fail(err, &why));
+        return g.names.eval(&g.owner, location, names, &why) catch |err| x.fail(err, &why);
     }
 
-    pub fn add(x: *Addresses, name: skry.String, location: skry.String) void {
+    pub fn add(x: *Addresses, name: []const u8, location: []const u8) void {
         const g = x.game();
-        g.names.put(&g.owner, name.slice(), location.slice()) catch g.log.write(.err, g.owner.id, "out of memory for a name");
+        g.names.put(&g.owner, name, location) catch g.log.write(.err, g.owner.id, "out of memory for a name");
     }
 
-    pub fn remove(x: *Addresses, name: skry.String) void {
+    pub fn remove(x: *Addresses, name: []const u8) void {
         const g = x.game();
-        g.names.remove(&g.owner, name.slice());
+        g.names.remove(&g.owner, name);
     }
 
     pub fn nameOf(x: *Addresses, address: usize) skry.String {
@@ -41,9 +41,9 @@ pub const Addresses = opaque {
         return .from((x.game().names.nameOf(a, address) catch null) orelse return .empty);
     }
 
-    pub fn list(x: *Addresses, part: skry.String) skry.ConstSlice(W.NamedAddress) {
-        const a = Answers.fresh() catch return .empty;
-        return .from(x.listed(a, part.slice()) catch return .empty);
+    pub fn list(x: *Addresses, part: []const u8) []const W.NamedAddress {
+        const a = Answers.fresh() catch return &.{};
+        return x.listed(a, part) catch return &.{};
     }
 
     pub fn changes(x: *Addresses) u32 {
@@ -81,27 +81,27 @@ test "a plugin names places, and asm uses them, till it unloads" {
     defer h.deinit();
     const x = h.game.addresses();
     const before = x.changes();
-    x.add(.from("Example.room"), .from("kernel32.dll + 0x10"));
+    x.add("Example.room", "kernel32.dll + 0x10");
     try testing.expect(x.changes() != before);
-    const at = try h.get(x.get(.from("Example.room")));
-    try testing.expectEqual(at + 8, try h.get(x.find(.from("Example.room + it"), .from(&[_]W.AddressName{.{ .name = .from("it"), .address = 8 }}))));
-    try testing.expectEqualStrings("Example.room", x.nameOf(at).slice());
-    try testing.expectEqual(null, x.nameOf(0x10).optional());
-    const named = x.list(.from("ROOM")).slice();
+    const at = try h.get(x.get("Example.room"));
+    try testing.expectEqual(at + 8, try h.get(x.find("Example.room + it", &[_]W.AddressName{.{ .name = .from("it"), .address = 8 }})));
+    try testing.expectEqualStrings("Example.room", x.nameOf(at).?);
+    try testing.expectEqual(null, x.nameOf(0x10));
+    const named = x.list("ROOM");
     try testing.expectEqual(1, named.len);
     try testing.expectEqualStrings("example.game", named[0].plugin.slice());
     try testing.expectEqual(at, named[0].address.get().?);
     try testing.expect(!named[0].hidden);
-    x.add(.from("Example.sleep"), .from("kernel32.dll!Sleep"));
-    try testing.expectEqual(.function, x.list(.from("example.sleep")).slice()[0].kind.get().?);
-    x.remove(.from("Example.sleep"));
+    x.add("Example.sleep", "kernel32.dll!Sleep");
+    try testing.expectEqual(.function, x.list("example.sleep")[0].kind.get().?);
+    x.remove("Example.sleep");
 
-    const code = try h.get(h.game.code().assemble(.from("mov eax, dword ptr [Example.room]"), at));
-    const said = (try h.get(h.game.code().decode(code, at))).slice()[0];
+    const code = try h.get(h.game.code().assemble("mov eax, dword ptr [Example.room]", at));
+    const said = (try h.get(h.game.code().decode(code, at)))[0];
     try testing.expectEqual(at, said.reference.get().?);
 
-    try testing.expectError(error.InvalidAddress, x.find(.from(""), .empty).get());
-    x.remove(.from("Example.room"));
-    try testing.expectError(error.UnknownName, x.get(.from("Example.room")).get());
+    try testing.expectError(error.InvalidAddress, x.find("", &.{}));
+    x.remove("Example.room");
+    try testing.expectError(error.UnknownName, x.get("Example.room"));
     try testing.expectEqualStrings("can't find Example.room", rt.explanation(h.runtime, error.UnknownName));
 }

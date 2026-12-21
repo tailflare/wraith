@@ -114,7 +114,7 @@ pub fn ask(p: *Plugins) void {
     }
     p.asking = true;
     p.asks += 1;
-    p.m.calls.askQuietly(d.available(.from(null)), Asked{ .p = p, .n = p.asks }, heard);
+    p.m.calls.askQuietly(d.available(null), Asked{ .p = p, .n = p.asks }, heard);
 }
 
 const Asked = struct { p: *Plugins, n: u64 };
@@ -122,7 +122,7 @@ const Asked = struct { p: *Plugins, n: u64 };
 fn heard(asked: Asked, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefined, undefined)))) void {
     const p = asked.p;
     if (asked.n == p.asks) p.asking = false;
-    if (answer) |x| p.all.set(p.m.a, p.m.unit, x.slice());
+    if (answer) |x| p.all.set(p.m.a, p.m.unit, x);
     // Done, as the list shows it, or the daemon's gone and it never will
     var i: usize = 0;
     while (i < p.busy.items.len) {
@@ -256,14 +256,14 @@ const Busy = struct {
 pub fn install(p: *Plugins, id: []const u8) void {
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, id, .installing) orelse return;
-    _ = p.m.calls.ask(d.installPlugin(.from(b.id), .from(null)), b, Busy.changed);
+    _ = p.m.calls.ask(d.installPlugin(b.id, null), b, Busy.changed);
 }
 
 /// Plugin `id`, or every one with "".
 pub fn update(p: *Plugins, id: []const u8) void {
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, id, .updating) orelse return;
-    _ = p.m.calls.ask(d.updatePlugins(.from(if (id.len == 0) null else b.id)), b, Busy.changed);
+    _ = p.m.calls.ask(d.updatePlugins(if (id.len == 0) null else b.id), b, Busy.changed);
 }
 
 /// What `wraith://install/<id>` or `wraith://install/<id>@<version>` offers.
@@ -304,7 +304,7 @@ pub fn installOffered(p: *Plugins) void {
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, p.offer.items, .installing) orelse return;
     const version: ?[]const u8 = if (p.offer_version.items.len > 0) p.offer_version.items else null;
-    _ = p.m.calls.ask(d.installPlugin(.from(b.id), .from(version)), b, Busy.changed);
+    _ = p.m.calls.ask(d.installPlugin(b.id, version), b, Busy.changed);
 }
 
 pub fn dismiss(p: *Plugins) void {
@@ -338,5 +338,5 @@ pub fn uninstall(p: *Plugins, id: []const u8) void {
     p.warning.clearRetainingCapacity();
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, id, .uninstalling) orelse return;
-    _ = p.m.calls.ask(d.uninstallPlugin(.from(b.id)), b, Busy.changed);
+    _ = p.m.calls.ask(d.uninstallPlugin(b.id), b, Busy.changed);
 }

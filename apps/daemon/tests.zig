@@ -132,19 +132,19 @@ const FakePlugins = struct {
         const infos = struct {
             var all = [_]W.PluginInfo{.{ .id = .from("example.one"), .title = .from("One"), .version = .from("1.0.0"), .folder = .from("C:\\example\\one"), .source = .dev, .state = .running }};
         };
-        return rt.settled(f.runtime, Skry.Promise(skry.Slice(W.PluginInfo)), .from(&infos.all)) catch .none;
+        return .ready(f.runtime, &infos.all);
     }
 
-    pub fn set(f: *FakePlugins, id: skry.String, on: bool) Skry.Promise(W.PluginError) {
+    pub fn set(f: *FakePlugins, id: []const u8, on: bool) Skry.Promise(W.PluginError) {
         _ = on;
-        if (!std.mem.eql(u8, id.slice(), "example.one")) return rt.settled(f.runtime, Skry.Promise(W.PluginError), .NotFound) catch .none;
-        @memcpy(f.set_id[0..id.len], id.slice());
+        if (!std.mem.eql(u8, id, "example.one")) return .ready(f.runtime, error.NotFound);
+        @memcpy(f.set_id[0..id.len], id);
         f.set_len.store(id.len, .release);
-        return rt.settled(f.runtime, Skry.Promise(W.PluginError), @fromBackingInt(@intCast(0))) catch .none;
+        return .ready(f.runtime, {});
     }
 
-    pub fn reload(f: *FakePlugins, _: skry.String) Skry.Promise(W.PluginError) {
-        return rt.settled(f.runtime, Skry.Promise(W.PluginError), @fromBackingInt(@intCast(0))) catch .none;
+    pub fn reload(f: *FakePlugins, _: ?[]const u8) Skry.Promise(W.PluginError) {
+        return .ready(f.runtime, {});
     }
 };
 
@@ -250,21 +250,21 @@ test "an update's installed, told to who watches, and the daemon ends for the ne
     try launcher.line.start();
     // Nothing newer, told of as it's looked
     const seen = (try rt.await(launcher.io(), daemon.changes(0))).change;
-    try (try rt.await(launcher.io(), daemon.checkUpdates())).check();
+    try rt.await(launcher.io(), daemon.checkUpdates());
     try testing.expect((try rt.await(launcher.io(), daemon.changes(seen))).updates);
     const first = try rt.await(launcher.io(), daemon.updates());
     try testing.expectEqualStrings("1.0.0", first.version.slice());
     try testing.expect(first.canUpdate and first.newest.optional() == null);
-    try testing.expectError(error.Failed, (try rt.await(launcher.io(), daemon.updateWraith())).check());
+    try testing.expectError(error.Failed, rt.await(launcher.io(), daemon.updateWraith()));
     try testing.expectEqualStrings("Wraith 1.0.0 is the newest", rt.explanation(launcher.runtime, error.Failed));
 
     try site.publish("1.1.0");
-    try (try rt.await(launcher.io(), daemon.checkUpdates())).check();
+    try rt.await(launcher.io(), daemon.checkUpdates());
     const offered = try rt.await(launcher.io(), daemon.updates());
     try testing.expectEqualStrings("1.1.0", offered.newest.slice());
     try testing.expectEqual(.idle, offered.step);
     const ending = daemon.stopping();
-    try (try rt.await(launcher.io(), daemon.updateWraith())).check();
+    try rt.await(launcher.io(), daemon.updateWraith());
     try testing.expectEqual(.updating, try rt.await(launcher.io(), ending));
     try testing.expectEqualStrings("1.1.0", (try install.version(a, io)).?);
     r.thread.?.join();
@@ -309,13 +309,13 @@ test "dev folders" {
     const daemon = try c.client(C.Daemon, "Wraith.Commands.Daemon");
     try c.line.start();
 
-    try testing.expectError(error.NotFound, (try rt.await(c.io(), daemon.devAdd(.from("not\\full")))).get());
+    try testing.expectError(error.NotFound, rt.await(c.io(), daemon.devAdd("not\\full")));
     try testing.expectEqualStrings("not\\full isn't the full path of a folder", rt.explanation(c.runtime, error.NotFound));
-    const added = try (try rt.await(c.io(), daemon.devAdd(.from(folder)))).get();
+    const added = try rt.await(c.io(), daemon.devAdd(folder));
     try testing.expectEqual(1, added.len);
-    try testing.expectEqualStrings("example.mine", added.slice()[0].plugins.slice()[0].id.slice());
+    try testing.expectEqualStrings("example.mine", added[0].plugins.slice()[0].id.slice());
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.machine())).dev.len);
-    try testing.expectEqual(0, (try (try rt.await(c.io(), daemon.devRemove(.from(folder)))).get()).len);
+    try testing.expectEqual(0, (try rt.await(c.io(), daemon.devRemove(folder))).len);
 }
 
 test "plugins installed from the catalog, listed, updated and uninstalled" {
@@ -360,25 +360,25 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     const mine = try r.plugin("plugins\\mine", "example.mine");
     defer testing.allocator.free(mine);
 
-    const listed = try (try rt.await(c.io(), daemon.available(.from(null)))).get();
+    const listed = try rt.await(c.io(), daemon.available(null));
     try testing.expectEqual(3, listed.len);
-    try testing.expectEqual(null, listed.slice()[0].installed.optional());
-    try testing.expect(std.mem.endsWith(u8, listed.slice()[0].page.optional().?, "/plugins/tools"));
-    try testing.expectEqual(0, listed.slice()[0].manifest.files.len);
-    try testing.expectEqualStrings("example.mine", listed.slice()[1].id.slice());
-    try testing.expectEqualStrings("example.mine", listed.slice()[1].manifest.id.slice());
-    try testing.expect(listed.slice()[1].byHand and !listed.slice()[1].builtin);
-    try testing.expectEqualStrings("wraith.shell", listed.slice()[2].id.slice());
-    try testing.expect(listed.slice()[2].builtin and !listed.slice()[2].byHand);
-    const added = try (try rt.await(c.io(), daemon.installPlugin(.from("tools"), .from(null)))).get();
+    try testing.expectEqual(null, listed[0].installed.optional());
+    try testing.expect(std.mem.endsWith(u8, listed[0].page.optional().?, "/plugins/tools"));
+    try testing.expectEqual(0, listed[0].manifest.files.len);
+    try testing.expectEqualStrings("example.mine", listed[1].id.slice());
+    try testing.expectEqualStrings("example.mine", listed[1].manifest.id.slice());
+    try testing.expect(listed[1].byHand and !listed[1].builtin);
+    try testing.expectEqualStrings("wraith.shell", listed[2].id.slice());
+    try testing.expect(listed[2].builtin and !listed[2].byHand);
+    const added = try rt.await(c.io(), daemon.installPlugin("tools", null));
     try testing.expectEqual(1, added.len);
-    try testing.expectEqualStrings("1.0", added.slice()[0].version.optional().?);
-    try testing.expectEqualStrings("1.0", (try (try rt.await(c.io(), daemon.available(.from(null)))).get()).slice()[0].installed.optional().?);
-    try testing.expectEqual(0, (try (try rt.await(c.io(), daemon.updatePlugins(.from(null)))).get()).len);
-    try testing.expectError(error.Failed, (try rt.await(c.io(), daemon.installPlugin(.from("missing"), .from(null)))).get());
+    try testing.expectEqualStrings("1.0", added[0].version.optional().?);
+    try testing.expectEqualStrings("1.0", (try rt.await(c.io(), daemon.available(null)))[0].installed.optional().?);
+    try testing.expectEqual(0, (try rt.await(c.io(), daemon.updatePlugins(null))).len);
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.installPlugin("missing", null)));
     try testing.expectEqualStrings("missing isn't in the catalog", rt.explanation(c.runtime, error.Failed));
-    try testing.expectEqual(1, (try (try rt.await(c.io(), daemon.uninstallPlugin(.from("tools")))).get()).len);
-    try testing.expectError(error.Failed, (try rt.await(c.io(), daemon.uninstallPlugin(.from("tools")))).get());
+    try testing.expectEqual(1, (try rt.await(c.io(), daemon.uninstallPlugin("tools"))).len);
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.uninstallPlugin("tools")));
 }
 
 /// A game's runtime, as it hears of the theme.
@@ -398,26 +398,26 @@ const FakeRuntime = struct {
 
     pub fn setTheme(f: *FakeRuntime, theme: W.Theme) Skry.Done {
         f.theme.store(theme, .release);
-        return rt.settled(f.runtime, Skry.Done, {}) catch .none;
+        return .ready(f.runtime);
     }
 
     pub fn readLog(f: *FakeRuntime, from: u64) Skry.Promise(W.LogPage) {
-        return rt.settled(f.runtime, Skry.Promise(W.LogPage), .{ .entries = .from(f.entries[@intCast(@min(from, 1))..]), .next = 1 }) catch .none;
+        return .ready(f.runtime, .{ .entries = .from(f.entries[@intCast(@min(from, 1))..]), .next = 1 });
     }
 
-    pub fn readShader(_: *FakeRuntime, _: skry.String, _: skry.String) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(u8))) {
+    pub fn readShader(_: *FakeRuntime, _: []const u8, _: []const u8) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(u8))) {
         return .none;
     }
 
-    pub fn setPlugins(f: *FakeRuntime, found: skry.Slice(L.Found)) Skry.Done {
+    pub fn setPlugins(f: *FakeRuntime, found: []L.Found) Skry.Done {
         var replaced: u32 = 0;
-        for (found.slice()) |x| {
+        for (found) |x| {
             replaced += @intFromBool(x.replaces.get() != null);
             if (x.restart) _ = f.restarted.fetchAdd(1, .acq_rel);
         }
         f.replaced.store(replaced, .release);
         f.plugins.store(@intCast(found.len), .release);
-        return rt.settled(f.runtime, Skry.Done, {}) catch .none;
+        return .ready(f.runtime);
     }
 };
 
@@ -428,28 +428,28 @@ const FakeUsage = struct {
     heaps: [1]W.HeapUsage = .{.{ .owner = .from("example.one"), .name = .empty, .liveBytes = 64, .peakBytes = 64, .liveAllocs = 1, .allocs = 1 }},
 
     pub fn figures(f: *FakeUsage) Skry.Promise(W.UsageFigures) {
-        return rt.settled(f.runtime, Skry.Promise(W.UsageFigures), .{ .heaps = .from(&f.heaps), .timings = .empty, .process = .{ .workingSet = 0, .peakWorkingSet = 0, .privateBytes = 0 } }) catch .none;
+        return .ready(f.runtime, .{ .heaps = .from(&f.heaps), .timings = .empty, .process = .{ .workingSet = 0, .peakWorkingSet = 0, .privateBytes = 0 } });
     }
 
     pub fn resetTimings(f: *FakeUsage) Skry.Done {
         f.reset.store(true, .release);
-        return rt.settled(f.runtime, Skry.Done, {}) catch .none;
+        return .ready(f.runtime);
     }
 
     pub fn timeCalls(f: *FakeUsage, _: bool) Skry.Done {
-        return rt.settled(f.runtime, Skry.Done, {}) catch .none;
+        return .ready(f.runtime);
     }
 
-    pub fn trace(f: *FakeUsage, _: skry.ConstSlice(W.HeapName)) Skry.Done {
-        return rt.settled(f.runtime, Skry.Done, {}) catch .none;
+    pub fn trace(f: *FakeUsage, _: []const W.HeapName) Skry.Done {
+        return .ready(f.runtime);
     }
 
     pub fn traces(f: *FakeUsage) Skry.Promise(skry.Slice(W.HeapTrace)) {
-        return rt.settled(f.runtime, Skry.Promise(skry.Slice(W.HeapTrace)), .empty) catch .none;
+        return .ready(f.runtime, &.{});
     }
 
-    pub fn describe(f: *FakeUsage, _: skry.ConstSlice(usize)) Skry.Promise(skry.Slice(skry.String)) {
-        return rt.settled(f.runtime, Skry.Promise(skry.Slice(skry.String)), .empty) catch .none;
+    pub fn describe(f: *FakeUsage, _: []const usize) Skry.Promise(skry.Slice(skry.String)) {
+        return .ready(f.runtime, &.{});
     }
 };
 
@@ -492,7 +492,7 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try testing.expect((try rt.await(game.io(), joined.join(session))).console);
 
     // Turned on in the game and saved
-    try rt.await(game.io(), joined.setPlugin(.from("example.mine"), true));
+    try rt.await(game.io(), joined.setPlugin("example.mine", true));
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     try testing.expectEqual(0, (try r.daemon.settings.offIn(arena.allocator(), "example-game")).len);
@@ -505,17 +505,17 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try cli.line.start();
     const sessions = try rt.await(cli.io(), daemon.sessions());
     try testing.expectEqual(1, sessions.len);
-    try testing.expectEqual(1234, sessions.slice()[0].pid);
-    try testing.expectEqualStrings("example-game", sessions.slice()[0].install.id.slice());
+    try testing.expectEqual(1234, sessions[0].pid);
+    try testing.expectEqualStrings("example-game", sessions[0].install.id.slice());
 
-    const listed = try (try rt.await(cli.io(), daemon.plugins(1234))).get();
+    const listed = try rt.await(cli.io(), daemon.plugins(1234));
     try testing.expectEqual(1, listed.len);
-    try testing.expectEqualStrings("example.one", listed.slice()[0].id.slice());
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.plugins(99))).get());
+    try testing.expectEqualStrings("example.one", listed[0].id.slice());
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.plugins(99)));
 
     try testing.expectEqual(.neon, (try rt.await(cli.io(), daemon.machine())).theme);
     const seen = (try rt.await(cli.io(), daemon.changes(0))).change;
-    try (try rt.await(cli.io(), daemon.setTheme(.ember))).check();
+    try rt.await(cli.io(), daemon.setTheme(.ember));
     try testing.expect((try rt.await(cli.io(), daemon.changes(seen))).machine);
     try testing.expectEqual(.ember, (try rt.await(cli.io(), daemon.machine())).theme);
     for (0..500) |_| {
@@ -536,8 +536,8 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     r.daemon.reload();
     try waitFor(&fake_runtime.replaced, 1);
     try testing.expectEqual(3, fake_runtime.plugins.load(.acquire));
-    const picked = try (try rt.await(cli.io(), daemon.useInstalled(.from("wraith.shell"), true))).get();
-    try testing.expect(picked.slice()[1].plugins.slice()[0].usesInstalled);
+    const picked = try rt.await(cli.io(), daemon.useInstalled("wraith.shell", true));
+    try testing.expect(picked[1].plugins.slice()[0].usesInstalled);
     try waitFor(&fake_runtime.replaced, 0);
 
     // Two dev builds of one id are an error, so neither loads
@@ -552,37 +552,37 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
 
     // Reloaded by hand, from the game or the CLI
     const before = fake_runtime.restarted.load(.acquire);
-    try (try rt.await(game.io(), joined.reloadPlugins(.from("wraith.tools")))).check();
+    try rt.await(game.io(), joined.reloadPlugins("wraith.tools"));
     try waitFor(&fake_runtime.restarted, before + 1);
-    try (try rt.await(cli.io(), daemon.reloadPlugins(1234, .from(null)))).check();
+    try rt.await(cli.io(), daemon.reloadPlugins(1234, null));
     try waitFor(&fake_runtime.restarted, before + 4);
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.reloadPlugins(1234, .from("example.nope")))).check());
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.reloadPlugins(99, .from(null)))).check());
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.reloadPlugins(1234, "example.nope")));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.reloadPlugins(99, null)));
 
-    const page = try (try rt.await(cli.io(), daemon.readLog(.from(1234), 0))).get();
+    const page = try rt.await(cli.io(), daemon.readLog(1234, 0));
     try testing.expectEqual(1, page.next);
     try testing.expectEqual(.warn, page.entries.slice()[0].level);
     try testing.expectEqualStrings("hello", page.entries.slice()[0].message.slice());
-    try testing.expectEqual(0, (try (try rt.await(cli.io(), daemon.readLog(.from(1234), 1))).get()).entries.len);
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.readLog(.from(99), 0))).get());
+    try testing.expectEqual(0, (try rt.await(cli.io(), daemon.readLog(1234, 1))).entries.len);
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.readLog(99, 0)));
     r.daemon.logged.write(.info, "wraith.daemon", "started");
-    const its = try (try rt.await(cli.io(), daemon.readLog(.from(null), 0))).get();
+    const its = try rt.await(cli.io(), daemon.readLog(null, 0));
     try testing.expectEqualStrings("started", its.entries.slice()[0].message.slice());
 
-    const figures = try (try rt.await(cli.io(), daemon.usage(1234))).get();
+    const figures = try rt.await(cli.io(), daemon.usage(1234));
     try testing.expectEqualStrings("example.one", figures.heaps.slice()[0].owner.slice());
     try testing.expectEqual(64, figures.heaps.slice()[0].liveBytes);
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.usage(99))).get());
-    try (try rt.await(cli.io(), daemon.resetTimings(1234))).check();
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.usage(99)));
+    try rt.await(cli.io(), daemon.resetTimings(1234));
     try testing.expect(used.reset.load(.acquire));
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.resetTimings(99))).check());
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.dump(99, .from("C:\\example.dmp")))).check());
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.resetTimings(99)));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.dump(99, "C:\\example.dmp")));
 
-    try (try rt.await(cli.io(), daemon.setPlugin(.from("example-game"), .from("example.one"), false))).check();
+    try rt.await(cli.io(), daemon.setPlugin("example-game", "example.one", false));
     try testing.expectEqualStrings("example.one", fake.set_id[0..fake.set_len.load(.acquire)]);
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.setPlugin(.from("example-game"), .from("example.two"), false))).check());
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.setPlugin("example-game", "example.two", false)));
     // Not running, so only saved
-    try (try rt.await(cli.io(), daemon.setPlugin(.from("example-other"), .from("example.one"), false))).check();
+    try rt.await(cli.io(), daemon.setPlugin("example-other", "example.one", false));
     try testing.expectEqual(1, (try r.daemon.settings.offIn(arena.allocator(), "example-other")).len);
 }
 
@@ -598,7 +598,7 @@ test "a dev plugin reloads as it's rebuilt, unless it's set not to" {
     defer cli.close();
     const daemon = try cli.client(C.Daemon, "Wraith.Commands.Daemon");
     try cli.line.start();
-    _ = try (try rt.await(cli.io(), daemon.devAdd(.from(mine)))).get();
+    _ = try rt.await(cli.io(), daemon.devAdd(mine));
 
     var game: Client = undefined;
     try game.connect(r.name(), try link.unit(testing.allocator));
@@ -623,7 +623,7 @@ test "a dev plugin reloads as it's rebuilt, unless it's set not to" {
         break;
     } else return error.NotHeard;
 
-    _ = try (try rt.await(cli.io(), daemon.setDevPluginReloads(.from("example.mine"), false))).get();
+    _ = try rt.await(cli.io(), daemon.setDevPluginReloads("example.mine", false));
     const before = fake_runtime.restarted.load(.acquire);
     try r.write("dev\\mine", "plugin.skry", "namespace example.mine;\nconst plugin: Wraith.Plugin = {{ title: \"Still\", version: \"1.0.0\" }};", .{});
     os.thread.sleepMs(1500);
@@ -670,13 +670,13 @@ test "into a game and out again, at each bitness built" {
         var buf: [16]u8 = undefined;
         const pid = try std.fmt.bufPrint(&buf, "{d}", .{game.pid});
 
-        const in = try (try rt.await(cli.io(), daemon.inject(.from(pid), false))).get();
+        const in = try rt.await(cli.io(), daemon.inject(pid, false));
         try testing.expectEqual(game.pid, in.pid);
         try testing.expectEqualStrings(arch, @tagName(in.arch));
         try testing.expect(!in.reloaded);
         try waitSessions(&cli, daemon, 1);
-        try testing.expectEqual(0, (try (try rt.await(cli.io(), daemon.plugins(game.pid))).get()).len);
-        const figures = try (try rt.await(cli.io(), daemon.usage(game.pid))).get();
+        try testing.expectEqual(0, (try rt.await(cli.io(), daemon.plugins(game.pid))).len);
+        const figures = try rt.await(cli.io(), daemon.usage(game.pid));
         try testing.expect(figures.heaps.len > 5 and figures.process.privateBytes > 0);
         // Being in a game that draws with nothing loads nothing that draws
         var modules: os.process.Modules = try .init(game.pid);
@@ -687,22 +687,22 @@ test "into a game and out again, at each bitness built" {
         };
 
         // In already, so it reloads
-        try testing.expect((try (try rt.await(cli.io(), daemon.inject(.from(pid), false))).get()).reloaded);
+        try testing.expect((try rt.await(cli.io(), daemon.inject(pid, false))).reloaded);
         try waitSessions(&cli, daemon, 1);
 
-        try (try rt.await(cli.io(), daemon.unload(game.pid))).check();
+        try rt.await(cli.io(), daemon.unload(game.pid));
         try waitSessions(&cli, daemon, 0);
-        try testing.expectError(error.NotOurs, (try rt.await(cli.io(), daemon.unload(game.pid))).check());
-        try testing.expectError(error.NotOurs, (try rt.await(cli.io(), daemon.reloadWraith(game.pid))).check());
+        try testing.expectError(error.NotOurs, rt.await(cli.io(), daemon.unload(game.pid)));
+        try testing.expectError(error.NotOurs, rt.await(cli.io(), daemon.reloadWraith(game.pid)));
     }
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.inject(.from("no-such-game.example"), false))).get());
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.inject("no-such-game.example", false)));
 
     // A stop takes Wraith out of games
     const game = try os.process.spawn(testing.allocator, (games[0] orelse games[1]).?, &.{}, .{});
     defer game.close();
     defer game.kill();
     var buf: [16]u8 = undefined;
-    _ = try (try rt.await(cli.io(), daemon.inject(.from(try std.fmt.bufPrint(&buf, "{d}", .{game.pid})), false))).get();
+    _ = try rt.await(cli.io(), daemon.inject(try std.fmt.bufPrint(&buf, "{d}", .{game.pid}), false));
     try waitSessions(&cli, daemon, 1);
     try rt.await(cli.io(), daemon.stop());
     try testing.expectError(error.NotOurs, boot.unload(testing.allocator, game.pid));
@@ -745,10 +745,10 @@ test "a plugin draws on a game's frames, which go on once Wraith's out" {
         defer game.kill();
         // It's already drawing, so this also tests finding frames late
         os.thread.sleepMs(500);
-        _ = try (try rt.await(cli.io(), daemon.inject(.from(try std.fmt.allocPrint(a, "{d}", .{game.pid})), false))).get();
+        _ = try rt.await(cli.io(), daemon.inject(try std.fmt.allocPrint(a, "{d}", .{game.pid}), false));
         try waitSession(&cli, daemon, game.pid);
         const drawn = for (0..500) |_| {
-            const figures = try (try rt.await(cli.io(), daemon.usage(game.pid))).get();
+            const figures = try rt.await(cli.io(), daemon.usage(game.pid));
             const calls = for (figures.timings.slice()) |t| {
                 if (t.kind == .phase and std.mem.eql(u8, t.owner.slice(), "example.fake") and std.mem.eql(u8, t.name.slice(), "after DrawUi")) break t.calls;
             } else 0;
@@ -756,7 +756,7 @@ test "a plugin draws on a game's frames, which go on once Wraith's out" {
             os.thread.sleepMs(20);
         } else false;
         try testing.expect(drawn);
-        try (try rt.await(cli.io(), daemon.unload(game.pid))).check();
+        try rt.await(cli.io(), daemon.unload(game.pid));
         try testing.expect(!os.process.exitsWithin(game.pid, 300));
     }
 }
@@ -764,7 +764,7 @@ test "a plugin draws on a game's frames, which go on once Wraith's out" {
 /// Whether `pid` is among the games running Wraith, polling a while.
 fn waitSession(c: *Client, daemon: C.Daemon, pid: u32) !void {
     for (0..500) |_| {
-        for ((try rt.await(c.io(), daemon.sessions())).slice()) |s| if (s.pid == pid) return;
+        for ((try rt.await(c.io(), daemon.sessions()))) |s| if (s.pid == pid) return;
         os.thread.sleepMs(20);
     }
     return error.TimedOut;
@@ -792,7 +792,7 @@ test "a game that crashes is reported, and ended once the player closes the help
         const game = try os.process.spawn(testing.allocator, at orelse continue, &.{}, .{});
         defer game.close();
         defer game.kill();
-        _ = try (try rt.await(cli.io(), daemon.inject(.from(try std.fmt.allocPrint(a, "{d}", .{game.pid})), false))).get();
+        _ = try rt.await(cli.io(), daemon.inject(try std.fmt.allocPrint(a, "{d}", .{game.pid}), false));
         try waitSession(&cli, daemon, game.pid);
         // For it to hear where its reports go
         os.thread.sleepMs(500);
@@ -814,7 +814,7 @@ test "a game that crashes is reported, and ended once the player closes the help
 
         // Waiting for a game that's already running
         const dump = try std.fs.path.join(a, &.{ try r.tmp.dir.realPathFileAlloc(testing.io, ".", a), try std.fmt.allocPrint(a, "{s}.dmp", .{stem}) });
-        try (try rt.await(cli.io(), daemon.dump(game.pid, .from(dump)))).check();
+        try rt.await(cli.io(), daemon.dump(game.pid, dump));
         try testing.expectEqualStrings("MDMP", (try r.tmp.dir.readFileAlloc(testing.io, std.fs.path.basename(dump), a, .unlimited))[0..4]);
 
         _ = M.PostMessageW(window, M.WM_CLOSE, @fromBackingInt(0), @fromBackingInt(0));
@@ -842,20 +842,20 @@ test "a reload goes on from where it was: a game told it's fullscreen still is" 
         const exe = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, at orelse continue, testing.allocator);
         defer testing.allocator.free(exe);
         var args = [_]skry.String{.from("--fullscreen")};
-        const in = try (try rt.await(cli.io(), daemon.launch(.from(exe), .from(&args), false))).get();
+        const in = try rt.await(cli.io(), daemon.launch(exe, &args, false));
         defer _ = os.process.kill(in.pid);
         try waitSession(&cli, daemon, in.pid);
         try testing.expect(titled("fullscreen", in.pid));
         for (0..2) |_| {
-            try (try rt.await(cli.io(), daemon.reloadWraith(in.pid))).check();
+            try rt.await(cli.io(), daemon.reloadWraith(in.pid));
             // A few frames on, so it isn't from before
             os.thread.sleepMs(200);
             try testing.expect(titled("fullscreen", in.pid));
         }
         // Nothing says otherwise, so it's the real one
-        try (try rt.await(cli.io(), daemon.unload(in.pid))).check();
+        try rt.await(cli.io(), daemon.unload(in.pid));
         try testing.expect(titled("windowed", in.pid));
-        try testing.expectError(error.NotOurs, (try rt.await(cli.io(), daemon.reloadWraith(in.pid))).check());
+        try testing.expectError(error.NotOurs, rt.await(cli.io(), daemon.reloadWraith(in.pid)));
     }
 }
 
@@ -891,36 +891,36 @@ test "games started with Wraith in, or waited for" {
         const full = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, exe, testing.allocator);
         defer testing.allocator.free(full);
         var first = [_]skry.String{.from("--wraith-first")};
-        const in = try (try rt.await(cli.io(), daemon.launch(.from(full), .from(&first), false))).get();
+        const in = try rt.await(cli.io(), daemon.launch(full, &first, false));
         defer _ = os.process.kill(in.pid);
         // It ends at once if its own code ran first
         try testing.expect(!os.process.exitsWithin(in.pid, 500));
         try testing.expectEqualStrings(arch, @tagName(in.arch));
         try waitSession(&cli, daemon, in.pid);
-        try (try rt.await(cli.io(), daemon.unload(in.pid))).check();
+        try rt.await(cli.io(), daemon.unload(in.pid));
     }
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.launch(.from("game.exe"), .from(&.{}), false))).get());
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.launch("game.exe", &.{}, false)));
 
     const exe = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, (games[0] orelse games[1]).?, testing.allocator);
     defer testing.allocator.free(exe);
     const folder = std.fs.path.dirname(exe).?;
     // By name, `.exe` left off
     const name = std.fs.path.stem(exe);
-    const waiting = daemon.watch(.from(name), false);
+    const waiting = daemon.watch(name, false);
     os.thread.sleepMs(200);
     const game = try os.process.spawn(testing.allocator, exe, &.{}, .{});
     defer game.close();
     defer game.kill();
-    const in = try (try rt.awaitFor(cli.io(), waiting, seconds(10))).get();
+    const in = try rt.awaitFor(cli.io(), waiting, seconds(10));
     try testing.expectEqual(game.pid, in.pid);
     try waitSession(&cli, daemon, game.pid);
 
     // From a folder, followed as it starts over
-    const followed = daemon.watch(.from(folder), false);
+    const followed = daemon.watch(folder, false);
     os.thread.sleepMs(200);
     const first = try os.process.spawn(testing.allocator, exe, &.{ "--exits", "1500" }, .{});
     defer first.close();
-    try testing.expectEqual(first.pid, (try (try rt.awaitFor(cli.io(), followed, seconds(10))).get()).pid);
+    try testing.expectEqual(first.pid, (try rt.awaitFor(cli.io(), followed, seconds(10))).pid);
     _ = os.process.exitsWithin(first.pid, 5000);
     const again = try os.process.spawn(testing.allocator, exe, &.{}, .{});
     defer again.close();
@@ -928,7 +928,7 @@ test "games started with Wraith in, or waited for" {
     try waitSession(&cli, daemon, again.pid);
 
     // Given up on, which cancels it
-    try testing.expectError(error.Timeout, rt.awaitFor(cli.io(), daemon.watch(.from("no-such-game.example"), false), seconds(0.2)));
+    try testing.expectError(error.Timeout, rt.awaitFor(cli.io(), daemon.watch("no-such-game.example", false), seconds(0.2)));
 }
 
 test "a proxy beside a game loads Wraith however it's started" {
@@ -951,8 +951,8 @@ test "a proxy beside a game loads Wraith however it's started" {
         defer testing.allocator.free(exe);
         try std.Io.Dir.cwd().copyFile(built, std.Io.Dir.cwd(), exe, testing.io, .{});
 
-        try testing.expectEqual(null, (try (try rt.await(cli.io(), daemon.proxy(.from(exe)))).get()).get());
-        const put = try (try rt.await(cli.io(), daemon.addProxy(.from(exe), .from(null), false))).get();
+        try testing.expectEqual(null, rt.await(cli.io(), daemon.proxy(exe)));
+        const put = try rt.await(cli.io(), daemon.addProxy(exe, null, false));
         try testing.expectEqual(.version, put.dll);
         try testing.expectEqualStrings(arch, @tagName(put.arch));
 
@@ -963,9 +963,9 @@ test "a proxy beside a game loads Wraith however it's started" {
         try testing.expect(!os.process.exitsWithin(game.pid, 500));
         try waitSession(&cli, daemon, game.pid);
         // Its DLL's in use
-        try testing.expectError(error.Denied, (try rt.await(cli.io(), daemon.removeProxy(.from(exe)))).check());
+        try testing.expectError(error.Denied, rt.await(cli.io(), daemon.removeProxy(exe)));
         // Out, though the proxy loaded it
-        try (try rt.await(cli.io(), daemon.unload(game.pid))).check();
+        try rt.await(cli.io(), daemon.unload(game.pid));
         try testing.expectError(error.NotOurs, boot.unload(testing.allocator, game.pid));
         game.kill();
         _ = os.process.exitsWithin(game.pid, 5000);
@@ -973,39 +973,39 @@ test "a proxy beside a game loads Wraith however it's started" {
 
         // Started by us, the proxy still does it, with the game's arguments
         var first = [_]skry.String{.from("--wraith-first")};
-        const in = try (try rt.awaitFor(cli.io(), daemon.launch(.from(exe), .from(&first), false), seconds(30))).get();
+        const in = try rt.awaitFor(cli.io(), daemon.launch(exe, &first, false), seconds(30));
         errdefer _ = os.process.kill(in.pid);
         try testing.expect(!os.process.exitsWithin(in.pid, 500));
         try testing.expectEqualStrings(arch, @tagName(in.arch));
         _ = os.process.kill(in.pid);
         _ = os.process.exitsWithin(in.pid, 5000);
 
-        const added = try (try rt.await(cli.io(), daemon.addGame(.from(exe)))).get();
+        const added = try rt.await(cli.io(), daemon.addGame(exe));
         const id = try testing.allocator.dupe(u8, added.id.slice());
         defer testing.allocator.free(id);
         // It waits for a game that ends to start again, so one that crashes is given up on here
-        const played = try (try rt.awaitFor(cli.io(), daemon.play(.from(id), .empty, false, false), seconds(30))).get();
+        const played = try rt.awaitFor(cli.io(), daemon.play(id, null, false, false), seconds(30));
         errdefer _ = os.process.kill(played.pid);
         try waitSession(&cli, daemon, played.pid);
         _ = os.process.kill(played.pid);
         _ = os.process.exitsWithin(played.pid, 5000);
 
         // Watching for it too, so whichever is first, it only attaches once
-        const waiting = daemon.watch(.from(exe), false);
+        const waiting = daemon.watch(exe, false);
         os.thread.sleepMs(200);
         const watched = try os.process.spawn(testing.allocator, exe, &.{}, .{});
         errdefer _ = os.process.kill(watched.pid);
-        try testing.expectEqual(watched.pid, (try (try rt.awaitFor(cli.io(), waiting, seconds(10))).get()).pid);
+        try testing.expectEqual(watched.pid, (try rt.awaitFor(cli.io(), waiting, seconds(10))).pid);
         try waitSession(&cli, daemon, watched.pid);
         os.thread.sleepMs(200);
-        try (try rt.await(cli.io(), daemon.unload(watched.pid))).check();
+        try rt.await(cli.io(), daemon.unload(watched.pid));
         try testing.expectError(error.NotOurs, boot.unload(testing.allocator, watched.pid));
         watched.kill();
         _ = os.process.exitsWithin(watched.pid, 5000);
         watched.close();
 
-        try (try rt.await(cli.io(), daemon.removeProxy(.from(exe)))).check();
-        try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.removeProxy(.from(exe)))).check());
+        try rt.await(cli.io(), daemon.removeProxy(exe));
+        try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.removeProxy(exe)));
     }
 
     // Not into one with anti-cheat, unless asked
@@ -1013,8 +1013,8 @@ test "a proxy beside a game loads Wraith however it's started" {
     const guarded = try std.fs.path.join(testing.allocator, &.{ r.home, "guarded", "game.exe" });
     defer testing.allocator.free(guarded);
     try std.Io.Dir.cwd().copyFile((games[0] orelse games[1]).?, std.Io.Dir.cwd(), guarded, testing.io, .{});
-    try testing.expectError(error.AntiCheat, (try rt.await(cli.io(), daemon.addProxy(.from(guarded), .from(null), false))).get());
-    try testing.expectEqual(.winmm, (try (try rt.await(cli.io(), daemon.addProxy(.from(guarded), .from(.winmm), true))).get()).dll);
+    try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.addProxy(guarded, null, false)));
+    try testing.expectEqual(.winmm, (try rt.await(cli.io(), daemon.addProxy(guarded, .winmm, true))).dll);
 }
 
 fn seconds(s: f64) std.Io.Timeout {
@@ -1046,15 +1046,15 @@ test "installed games played, unless they've anti-cheat" {
     defer testing.allocator.free(guarded);
 
     try testing.expectEqual(0, (try rt.await(cli.io(), daemon.games())).len);
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.addGame(.from("game.exe")))).get());
-    const one = try (try rt.await(cli.io(), daemon.addGame(.from(plain)))).get();
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.addGame("game.exe")));
+    const one = try rt.await(cli.io(), daemon.addGame(plain));
     try testing.expect(one.added);
     var id_buf: [64]u8 = undefined;
     const id = id_buf[0..one.id.len];
     @memcpy(id, one.id.slice());
     // Listed already
-    try testing.expectEqualStrings(id, (try (try rt.await(cli.io(), daemon.addGame(.from(plain)))).get()).id.slice());
-    const other = try (try rt.await(cli.io(), daemon.addGame(.from(guarded)))).get();
+    try testing.expectEqualStrings(id, (try rt.await(cli.io(), daemon.addGame(plain))).id.slice());
+    const other = try rt.await(cli.io(), daemon.addGame(guarded));
     var other_buf: [64]u8 = undefined;
     const other_id = other_buf[0..other.id.len];
     @memcpy(other_id, other.id.slice());
@@ -1062,30 +1062,30 @@ test "installed games played, unless they've anti-cheat" {
     // What their files say is there without playing them
     const listed = try rt.await(cli.io(), daemon.games());
     try testing.expectEqual(2, listed.len);
-    for (listed.slice()) |g| {
+    for (listed) |g| {
         try testing.expectEqual(null, g.lastPlayed.get());
         try testing.expectEqual(if (games[0] != null) W.Arch.x64 else .x86, g.arch.get().?);
         try testing.expectEqual(@intFromBool(std.mem.eql(u8, g.id.slice(), other_id)), g.anticheat.len);
     }
 
-    const exes = try (try rt.await(cli.io(), daemon.exes(.from(id)))).get();
+    const exes = try rt.await(cli.io(), daemon.exes(id));
     try testing.expectEqual(1, exes.len);
-    try testing.expectEqualStrings("game.exe", std.fs.path.basename(exes.slice()[0].path.slice()));
-    try testing.expect(exes.slice()[0].store);
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.exes(.from("example-none")))).get());
+    try testing.expectEqualStrings("game.exe", std.fs.path.basename(exes[0].path.slice()));
+    try testing.expect(exes[0].store);
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.exes("example-none")));
 
     // Only Steam games have pictures so far
-    try testing.expectEqual(null, (try (try rt.await(cli.io(), daemon.picture(.from(id), .tall))).get()).get());
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.picture(.from("example-none"), .wide))).get());
+    try testing.expectEqual(null, rt.await(cli.io(), daemon.picture(id, .tall)));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.picture("example-none", .wide)));
     const machine = try rt.await(cli.io(), daemon.machine());
     try testing.expect(std.fs.path.isAbsolute(machine.cli.dir.slice()));
     try testing.expectStringEndsWith(machine.startup.command.slice(), "wraith-launcher.exe\" --tray");
 
-    const in = try (try rt.await(cli.io(), daemon.play(.from(id), .empty, false, false))).get();
+    const in = try rt.await(cli.io(), daemon.play(id, null, false, false));
     defer _ = os.process.kill(in.pid);
     try waitSession(&cli, daemon, in.pid);
     const running = try rt.await(cli.io(), daemon.processes(true));
-    for (running.slice()) |p| {
+    for (running) |p| {
         if (p.pid != in.pid) continue;
         try testing.expectEqualStrings("game.exe", p.name.slice());
         try testing.expectEqual(in.arch, p.arch.get().?);
@@ -1093,31 +1093,31 @@ test "installed games played, unless they've anti-cheat" {
     } else return error.TestNotListed;
     // The box has none, so this only checks it answers
     try testing.expectEqual(0, (try rt.await(cli.io(), daemon.anticheat())).len);
-    for ((try rt.await(cli.io(), daemon.games())).slice()) |g| {
+    for ((try rt.await(cli.io(), daemon.games()))) |g| {
         try testing.expectEqual(std.mem.eql(u8, g.id.slice(), id), g.lastPlayed.get() != null);
     }
     // Out, then into it as it runs, then reloaded
     try testing.expectEqual(0, (try rt.await(cli.io(), daemon.attachable())).len);
-    try (try rt.await(cli.io(), daemon.unload(in.pid))).check();
+    try rt.await(cli.io(), daemon.unload(in.pid));
     for (0..200) |_| {
         if ((try rt.await(cli.io(), daemon.attachable())).len > 0) break;
         os.thread.sleepMs(20);
     }
     const without = try rt.await(cli.io(), daemon.attachable());
     try testing.expectEqual(1, without.len);
-    try testing.expectEqualStrings(id, without.slice()[0].id.slice());
-    try testing.expectEqual(in.pid, without.slice()[0].pid);
-    const back = try (try rt.await(cli.io(), daemon.attach(.from(id), .empty, false, false))).get();
+    try testing.expectEqualStrings(id, without[0].id.slice());
+    try testing.expectEqual(in.pid, without[0].pid);
+    const back = try rt.await(cli.io(), daemon.attach(id, null, false, false));
     try testing.expectEqual(in.pid, back.pid);
     try testing.expect(!back.reloaded);
-    try testing.expect((try (try rt.await(cli.io(), daemon.attach(.from(id), .empty, false, false))).get()).reloaded);
-    try testing.expectError(error.AntiCheat, (try rt.await(cli.io(), daemon.attach(.from(other_id), .empty, false, false))).get());
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.attach(.from(other_id), .empty, false, true))).get());
-    try testing.expectError(error.AntiCheat, (try rt.await(cli.io(), daemon.play(.from(other_id), .empty, false, false))).get());
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.play(.from("example-none"), .empty, false, false))).get());
+    try testing.expect((try rt.await(cli.io(), daemon.attach(id, null, false, false))).reloaded);
+    try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.attach(other_id, null, false, false)));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.attach(other_id, null, false, true)));
+    try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.play(other_id, null, false, false)));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.play("example-none", null, false, false)));
 
-    try (try rt.await(cli.io(), daemon.removeGame(.from(other_id)))).check();
-    try testing.expectError(error.NotFound, (try rt.await(cli.io(), daemon.removeGame(.from(other_id)))).check());
+    try rt.await(cli.io(), daemon.removeGame(other_id));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.removeGame(other_id)));
     try testing.expectEqual(1, (try rt.await(cli.io(), daemon.games())).len);
 }
 
@@ -1148,20 +1148,20 @@ const Asking = struct {
 
     const Data = skry.Result(W.FilesError, skry.ConstSlice(u8));
 
-    pub fn readShader(x: *Asking, path: skry.String, plugin: skry.String) Skry.Promise(Data) {
-        const whole = path.slice();
+    pub fn readShader(x: *Asking, path: []const u8, plugin: []const u8) Skry.Promise(Data) {
+        const whole = path;
         const within = if (os.path.within(x.r.home, whole)) whole[x.r.home.len + 1 ..] else whole;
-        if (!std.mem.eql(u8, plugin.slice(), "example.asking")) return .none;
-        for (x.files) |f| if (std.mem.eql(u8, f[0], within)) return rt.settled(x.c.runtime, Skry.Promise(Data), .from(@as(skry.ConstSlice(u8), .from(f[1])))) catch .none;
-        return rt.settled(x.c.runtime, Skry.Promise(Data), .from(rt.explain(x.c.runtime, error.NotFound, "can't find {s}", .{within}))) catch .none;
+        if (!std.mem.eql(u8, plugin, "example.asking")) return .none;
+        for (x.files) |f| if (std.mem.eql(u8, f[0], within)) return .ready(x.c.runtime, f[1]);
+        return .ready(x.c.runtime, rt.explain(x.c.runtime, error.NotFound, "can't find {s}", .{within}));
     }
 
     pub fn setTheme(x: *Asking, _: W.Theme) Skry.Done {
-        return rt.settled(x.c.runtime, Skry.Done, {}) catch .none;
+        return .ready(x.c.runtime);
     }
 
-    pub fn setPlugins(x: *Asking, _: skry.Slice(L.Found)) Skry.Done {
-        return rt.settled(x.c.runtime, Skry.Done, {}) catch .none;
+    pub fn setPlugins(x: *Asking, _: []L.Found) Skry.Done {
+        return .ready(x.c.runtime);
     }
 
     pub fn readLog(_: *Asking, _: u64) Skry.Promise(W.LogPage) {
@@ -1177,7 +1177,7 @@ const Asking = struct {
     fn compile(x: *Asking, file: []const u8, entry: []const u8, target: W.ShaderTarget, code: ?[]const u8) !W.ShaderCompiled {
         const path = try std.fs.path.join(testing.allocator, &.{ x.r.home, file });
         defer testing.allocator.free(path);
-        const given = try rt.await(x.c.io(), x.daemon.compileShader(.{
+        return rt.await(x.c.io(), x.daemon.compileShader(.{
             .file = .from(path),
             .code = .from(code),
             .entry = .from(entry),
@@ -1185,8 +1185,7 @@ const Asking = struct {
             .defines = .from(&[_]W.ShaderDefine{.{ .name = .from("RED"), .value = .from("0.25") }}),
             .target = .from(target),
             .profile = .empty,
-        }, .from("example.asking")));
-        return given.get() catch |err| {
+        }, "example.asking")) catch |err| {
             x.why = std.fmt.bufPrint(&x.buf, "{s}", .{rt.explanation(x.c.runtime, err)}) catch unreachable;
             return err;
         };

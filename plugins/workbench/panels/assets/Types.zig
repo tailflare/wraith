@@ -43,7 +43,7 @@ pub fn take(t: *Types) !void {
     t.all = &.{};
     t.off.clearRetainingCapacity();
     _ = t.arena.reset(.retain_capacity);
-    t.all = (try copied(t.arena.allocator(), t.shared.api.assets().types())).slice();
+    t.all = (try copied(t.arena.allocator(), t.shared.api.assets().types()));
     try t.arrange();
 }
 
@@ -85,8 +85,8 @@ pub fn reset(t: *Types) void {
 
 /// The button in `bar`, highlighted when any type is off. `a` lasts until the next build, and `browser` is told of changes.
 pub fn put(t: *const Types, a: std.mem.Allocator, bar: Ui.View, browser: *Browser) !void {
-    const sheet = bar.with(.{ .key = .from("types"), .icon = .from("ellipsis"), .on = t.off.items.len > 0, .tip = .from("Filter by type") }).popup(.empty, 320);
-    sheet.with(.{ .on = true }).search(.from("Search by name"), .from(t.search.get()), .init(browser, Browser.setTypeSearch));
+    const sheet = bar.with(.{ .key = .from("types"), .icon = .from("ellipsis"), .on = t.off.items.len > 0, .tip = .from("Filter by type") }).popup("", 320);
+    sheet.with(.{ .on = true }).search("Search by name", t.search.get(), .init(browser, Browser.setTypeSearch));
     const rows = sheet.with(.{ .spacing = 2 }).scroll(14 * 26);
     const text = std.mem.trim(u8, t.search.get(), " ");
     var any = false;
@@ -98,15 +98,15 @@ pub fn put(t: *const Types, a: std.mem.Allocator, bar: Ui.View, browser: *Browse
         const on = t.isOn(x);
         const row = rows.with(.{ .key = .from(units.say(a, "type {s}", .{name})), .tip = if (x.isHandled) .from(try a.dupe(u8, x.label.slice())) else .empty }).row();
         row.press(try lib_view.handlers.press(a, Browser.turnType, .{ browser, name, !on }));
-        row.with(.{ .icon = iconOf(x) }).toggle(.from(label), on, try lib_view.handlers.toggled(a, Browser.turnType, .{ browser, name }));
+        row.with(.{ .icon = iconOf(x) }).toggle(label, on, try lib_view.handlers.toggled(a, Browser.turnType, .{ browser, name }));
         row.gap();
-        row.with(.{ .tone = .quiet }).text(.from(units.count(a, x.count)));
+        row.with(.{ .tone = .quiet }).text(units.count(a, x.count));
     }
-    if (!any) rows.with(.{ .tone = .quiet }).text(.from("No matches."));
+    if (!any) rows.with(.{ .tone = .quiet }).text("No matches.");
     const last = sheet.with(.{ .key = .from("every"), .spacing = 6 }).row();
-    last.button(.from("All"), try lib_view.handlers.press(a, Browser.turnAllTypes, .{ browser, true }));
-    last.button(.from("None"), try lib_view.handlers.press(a, Browser.turnAllTypes, .{ browser, false }));
-    last.with(.{ .enabled = t.turned.count() > 0, .tip = .from("Reset") }).button(.from("Reset"), .init(browser, Browser.resetTypes));
+    last.button("All", try lib_view.handlers.press(a, Browser.turnAllTypes, .{ browser, true }));
+    last.button("None", try lib_view.handlers.press(a, Browser.turnAllTypes, .{ browser, false }));
+    last.with(.{ .enabled = t.turned.count() > 0, .tip = .from("Reset") }).button("Reset", .init(browser, Browser.resetTypes));
 }
 
 fn iconOf(x: *const W.AssetTypeInfo) skry.String {

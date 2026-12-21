@@ -53,7 +53,7 @@ const reread_ns = 250 * std.time.ns_per_ms;
 pub fn init(shared: *Shared) Entities {
     const api = shared.api.scene();
     const picker = api.picker();
-    if (picker.table != null) picker.set(.from(&[_]W.Pick{.{ .entity = W.game_entity }}));
+    if (picker.table != null) picker.set(&[_]W.Pick{.{ .entity = W.game_entity }});
     return .{ .shared = shared, .api = api, .arena = .init(shared.a), .picker = picker };
 }
 
@@ -70,7 +70,7 @@ pub fn deinit(e: *Entities) void {
 /// Each frame, before anything's drawn. With something `held`, like a slider, it isn't done yet.
 pub fn follow(e: *Entities, held: bool) void {
     if (!held and e.doing.get().len > 0) {
-        e.history().step(.from(e.doing.get()));
+        e.history().step(e.doing.get());
         e.doing.clear();
     }
     e.letGo();
@@ -89,9 +89,9 @@ pub fn follow(e: *Entities, held: bool) void {
     e.kinds = &.{};
     e.types = &.{};
     const a = e.arena.allocator();
-    e.all = (copied(a, e.now.entities()) catch return).slice();
-    e.kinds = (copied(a, e.now.kinds()) catch return).slice();
-    e.types = (copied(a, e.now.types()) catch return).slice();
+    e.all = (copied(a, e.now.entities()) catch return);
+    e.kinds = (copied(a, e.now.kinds()) catch return);
+    e.types = (copied(a, e.now.types()) catch return);
     e.copies = generation;
 }
 
@@ -104,13 +104,13 @@ pub fn letGo(e: *Entities) void {
 
 fn look(e: *Entities) void {
     if (e.of(e.picked) == null) return;
-    e.components = (e.now.components(e.picked).get() catch return).slice();
+    e.components = (e.now.components(e.picked) catch return);
     if (e.picks.items.len < 2) return;
     e.common.clearRetainingCapacity();
     e.common.appendSlice(e.shared.a, e.components) catch return;
     e.components = &.{};
     for (e.picks.items) |one| if (one != e.picked) {
-        const its = (e.now.components(one).get() catch return).slice();
+        const its = (e.now.components(one) catch return);
         var n: usize = 0;
         for (e.common.items) |x| if (named(its, x.name.slice())) |y| {
             e.common.items[n] = x;
@@ -133,14 +133,14 @@ pub fn pick(e: *Entities, entities: []const W.EntityId) void {
     const picks = e.shared.a.alloc(W.Pick, entities.len) catch return;
     defer e.shared.a.free(picks);
     for (picks, entities) |*to, one| to.* = .{ .entity = one };
-    e.picker.set(.from(picks));
+    e.picker.set(picks);
     e.sync();
 }
 
 /// Reads the current selection.
 fn sync(e: *Entities) void {
     e.picks.clearRetainingCapacity();
-    if (e.picker.table != null) for (e.picker.all().slice()) |one| {
+    if (e.picker.table != null) for (e.picker.all()) |one| {
         if (!e.isPicked(one.entity)) e.picks.append(e.shared.a, one.entity) catch {};
     };
     e.picked = e.picks.getLastOrNull() orelse W.game_entity;
@@ -187,7 +187,7 @@ pub fn having(e: *const Entities, a: std.mem.Allocator, names: []const skry.Stri
 pub fn lacking(e: *const Entities, entity: W.EntityId, names: []const skry.String) ?[]const u8 {
     if (e.now.table == null) return null;
     for (names) |name| {
-        if (std.mem.findScalar(W.EntityId, e.now.having(name).slice(), entity) != null) continue;
+        if (std.mem.findScalar(W.EntityId, e.now.having(name.slice()), entity) != null) continue;
         for (e.types) |*x| if (std.mem.eql(u8, x.name.slice(), name.slice())) return x.label.slice();
         return name.slice();
     }
@@ -202,23 +202,23 @@ pub fn missing(e: *const Entities, x: *const W.ComponentInfo) ?[]const u8 {
 
 /// Adds it to each selected one that doesn't have it.
 pub fn add(e: *Entities, k: *const W.ComponentInfo) void {
-    for (e.picks.items) |one| e.did("Add ", k.label.slice(), e.api.add(one, k.name).check());
+    for (e.picks.items) |one| e.did("Add ", k.label.slice(), e.api.add(one, k.name.slice()));
 }
 
 /// Removes it from everything selected.
 pub fn remove(e: *Entities, component: []const u8, label: []const u8) void {
-    for (e.picks.items) |one| e.did("Remove ", label, e.api.remove(one, .from(component)).check());
+    for (e.picks.items) |one| e.did("Remove ", label, e.api.remove(one, component));
 }
 
 /// Pins the game's value of each, or goes back to what its plugin said.
 pub fn pin(e: *Entities, component: []const u8, on: bool) void {
-    for (e.picks.items) |one| e.api.hold(one, .from(component), if (on) .from(.pinned) else .none).check() catch |err| return e.failed(e.shared.why(err));
+    for (e.picks.items) |one| e.api.hold(one, component, if (on) .pinned else null) catch |err| return e.failed(e.shared.why(err));
     e.problem.clear();
 }
 
 /// Each has the game's value from before its edits again.
 pub fn letGoOf(e: *Entities, component: []const u8, label: []const u8) void {
-    for (e.picks.items) |one| e.did("Let go of ", label, e.api.letGo(one, .from(component)).check());
+    for (e.picks.items) |one| e.did("Let go of ", label, e.api.letGo(one, component));
 }
 
 pub fn failed(e: *Entities, why: []const u8) void {

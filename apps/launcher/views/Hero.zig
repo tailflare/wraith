@@ -32,11 +32,11 @@ pub fn draw(h: *Hero, d: Ui.Draw, size: Vec2f) void {
     if (image) |i| {
         d.picture(.from(i), .zero, size, 0xFFFFFFFF, false);
         // As the ground under the words
-        d.shade(.from(&all), .zero, .{ .x = size.x, .y = 0 }, .from(&[_]Ui.ColorStop{
+        d.shade(&all, .zero, .{ .x = size.x, .y = 0 }, &[_]Ui.ColorStop{
             .{ .at = 0, .color = colors.fade(ground, 0.88) },
             .{ .at = 0.4, .color = colors.fade(ground, 0.75) },
             .{ .at = 0.85, .color = colors.fade(ground, 0.1) },
-        }));
+        });
     } else {
         floor(d, size);
         emblems.draw(d, h.cover.id, .{ .x = size.x - 185, .y = 135 }, 190, colors.fade(colors.Palette.of(h.cover.id).sun, 0.85), ground);
@@ -44,8 +44,8 @@ pub fn draw(h: *Hero, d: Ui.Draw, size: Vec2f) void {
     const tube = [_]Vec2f{ .{ .x = 0, .y = size.y - 2 }, .{ .x = size.x, .y = size.y - 2 }, size, .{ .x = 0, .y = size.y } };
     const accent = d.colors().accent;
     const second = d.colors().second;
-    d.glow(.from(&tube), colors.fade(second, 0.8), 18);
-    d.shade(.from(&tube), .zero, .{ .x = size.x, .y = 0 }, .from(&[_]Ui.ColorStop{ .{ .at = 0, .color = second }, .{ .at = 0.5, .color = accent }, .{ .at = 1, .color = second } }));
+    d.glow(&tube, colors.fade(second, 0.8), 18);
+    d.shade(&tube, .zero, .{ .x = size.x, .y = 0 }, &[_]Ui.ColorStop{ .{ .at = 0, .color = second }, .{ .at = 0.5, .color = accent }, .{ .at = 1, .color = second } });
 }
 
 /// A grid going off into the distance.

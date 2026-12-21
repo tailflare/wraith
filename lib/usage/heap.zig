@@ -55,7 +55,7 @@ pub const Record = struct {
         _ = r.allocs.fetchAdd(1, .monotonic);
         _ = r.live_allocs.fetchAdd(1, .monotonic);
         r.grew(len);
-        if (r.followed.load(.monotonic)) traces.allocated(r, @intFromPtr(p), len);
+        if (r.followed.load(.monotonic)) traces.allocated(r, @intFromPtr(p), len, ret);
         return p;
     }
 

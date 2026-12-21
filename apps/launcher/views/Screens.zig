@@ -74,7 +74,7 @@ pub fn run(s: *Screens) void {
 
 fn build(s: *Screens, ui: kit.Ui.View) void {
     _ = s.last.reset(.retain_capacity);
-    pages.show(.{ .m = s.m, .a = s.last.allocator() }, ui) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory."));
+    pages.show(.{ .m = s.m, .a = s.last.allocator() }, ui) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
 }
 
 /// A `kit.Window`'s.

@@ -28,43 +28,43 @@ pub const Api = opaque {
         return .{ .address = .from(null), .text = .empty, .problem = .from(why) };
     }
 
-    pub fn setValue(x: *Api, id: u64, value: skry.String) W.ListError {
+    pub fn setValue(x: *Api, id: u64, value: []const u8) W.ListError {
         var why: Names.Problem = .init(x.game().a);
         defer why.deinit();
-        const set = x.list().setValue(id, value.slice(), &why);
+        const set = x.list().setValue(id, value, &why);
         return .from(set catch |err| @as(Error!void, x.explained(err, why.message())));
     }
 
-    pub fn add(x: *Api, entries: skry.ConstSlice(W.ListEntry), parent: u64, after: u64) skry.Result(W.ListError, skry.ConstSlice(u64)) {
-        const a = Answers.fresh() catch |err| return .from(x.explained(err, ""));
-        return .from(skry.ConstSlice(u64).from(x.list().add(a, entries.slice(), parent, after) catch |err| return .from(x.explained(err, ""))));
+    pub fn add(x: *Api, entries: []const W.ListEntry, parent: u64, after: u64) W.ListError.Error![]const u64 {
+        const a = Answers.fresh() catch |err| return x.explained(err, "");
+        return x.list().add(a, entries, parent, after) catch |err| return x.explained(err, "");
     }
 
-    pub fn merge(x: *Api, text: skry.String, label: skry.String) skry.Result(W.ListError, skry.ConstSlice(skry.String)) {
-        const a = Answers.fresh() catch |err| return .from(x.explained(err, ""));
-        const taken = x.list().merge(a, text.slice(), label.slice()) catch |err| return .from(x.explained(err, ""));
-        const out = a.alloc(skry.String, taken.len) catch |err| return .from(x.explained(err, ""));
+    pub fn merge(x: *Api, text: []const u8, label: []const u8) W.ListError.Error![]const skry.String {
+        const a = Answers.fresh() catch |err| return x.explained(err, "");
+        const taken = x.list().merge(a, text, label) catch |err| return x.explained(err, "");
+        const out = a.alloc(skry.String, taken.len) catch |err| return x.explained(err, "");
         for (taken, out) |name, *to| to.* = .from(name);
-        return .from(skry.ConstSlice(skry.String).from(out));
+        return out;
     }
 
     pub fn update(x: *Api, to: W.ListEntry) W.ListError {
         return .from(x.list().update(to) catch |err| @as(Error!void, x.explained(err, "")));
     }
 
-    pub fn remove(x: *Api, ids: skry.ConstSlice(u64)) void {
-        x.list().remove(ids.slice()) catch |err| {
+    pub fn remove(x: *Api, ids: []const u64) void {
+        x.list().remove(ids) catch |err| {
             const g = x.game();
             g.log.print(.err, g.owner.id, "can't remove from the address list: {t}", .{err});
         };
     }
 
-    pub fn move(x: *Api, ids: skry.ConstSlice(u64), parent: u64, before: u64) W.ListError {
-        return .from(x.list().move(ids.slice(), parent, before) catch |err| @as(Error!void, x.explained(err, "")));
+    pub fn move(x: *Api, ids: []const u64, parent: u64, before: u64) W.ListError {
+        return .from(x.list().move(ids, parent, before) catch |err| @as(Error!void, x.explained(err, "")));
     }
 
-    pub fn replace(x: *Api, to: skry.ConstSlice(W.ListRow)) W.ListError {
-        return .from(x.list().replace(to.slice()) catch |err| @as(Error!void, x.explained(err, "")));
+    pub fn replace(x: *Api, to: []const W.ListRow) W.ListError {
+        return .from(x.list().replace(to) catch |err| @as(Error!void, x.explained(err, "")));
     }
 
     pub fn changes(x: *Api) u32 {
@@ -109,55 +109,55 @@ test "the list names places, and reads and writes what's there, from the project
     const at: skry.String = .from(try std.fmt.bufPrint(&buf, "0x{x}", .{@intFromPtr(&health)}));
 
     const before = x.changes();
-    const group = (try h.get(x.add(.from(&[_]W.ListEntry{.{ .label = .from("Player"), .name = .from("player"), .group = true }}), 0, 0))).slice()[0];
-    const id = (try h.get(x.add(.from(&[_]W.ListEntry{.{ .label = .from("Health"), .name = .from("hp"), .location = at }}), group, 0))).slice()[0];
+    const group = (try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Player"), .name = .from("player"), .group = true }}, 0, 0)))[0];
+    const id = (try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Health"), .name = .from("hp"), .location = at }}, group, 0)))[0];
     try testing.expect(x.changes() != before);
-    try testing.expectEqualStrings("player.hp", x.rows().slice()[1].fullName.slice());
-    try testing.expectEqual(@intFromPtr(&health), try h.get(names.get(.from("player.hp"))));
-    const named = names.list(.from("player.hp")).slice()[0];
+    try testing.expectEqualStrings("player.hp", x.rows()[1].fullName.slice());
+    try testing.expectEqual(@intFromPtr(&health), try h.get(names.get("player.hp")));
+    const named = names.list("player.hp")[0];
     try testing.expectEqual(null, named.plugin.optional());
 
     try testing.expectEqualStrings("1234", x.read(id).text.slice());
-    try x.setValue(id, .from("-5")).check();
+    try x.setValue(id, "-5");
     try testing.expectEqual(-5, health);
-    try testing.expectError(error.InvalidValue, x.setValue(id, .from("nope")).check());
+    try testing.expectError(error.InvalidValue, x.setValue(id, "nope"));
 
     // Only updates names that changed, as each one resets every lookup
     const answers = names.changes();
-    try x.update(.{ .id = group, .label = .from("Me"), .name = .from("player"), .expanded = false }).check();
+    try x.update(.{ .id = group, .label = .from("Me"), .name = .from("player"), .expanded = false });
     try testing.expectEqual(answers, names.changes());
-    try x.update(.{ .id = id, .label = .from("Health"), .name = .from("health"), .location = .from("[0x10]") }).check();
-    try testing.expectError(error.UnknownName, names.get(.from("player.hp")).get());
+    try x.update(.{ .id = id, .label = .from("Health"), .name = .from("health"), .location = .from("[0x10]") });
+    try testing.expectError(error.UnknownName, names.get("player.hp"));
     try testing.expectEqualStrings("can't read [0x10]", x.read(id).problem.slice());
-    try testing.expectError(error.Unreadable, x.setValue(id, .from("1")).check());
+    try testing.expectError(error.Unreadable, x.setValue(id, "1"));
 
     // The player's come before others', and a plugin's own before the player's
-    try x.update(.{ .id = id, .name = .from("health"), .location = .from("0x1000") }).check();
+    try x.update(.{ .id = id, .name = .from("health"), .location = .from("0x1000") });
     try h.names.put(&other, "player.health", "0x2000");
-    try testing.expectEqual(0x1000, try h.get(names.get(.from("player.health"))));
-    names.add(.from("player.health"), .from("0x3000"));
-    try testing.expectEqual(0x3000, try h.get(names.get(.from("player.health"))));
+    try testing.expectEqual(0x1000, try h.get(names.get("player.health")));
+    names.add("player.health", "0x3000");
+    try testing.expectEqual(0x3000, try h.get(names.get("player.health")));
 
     // It's as its file is
     const project = h.game.project();
-    try project.write(.from(AddressList.path), .from("nope")).check();
+    try project.write(AddressList.path, "nope");
     try testing.expectEqual(0, x.rows().len);
-    try testing.expectError(error.Failed, x.add(.from(&[_]W.ListEntry{.{}}), 0, 0).get());
-    try testing.expectEqualStrings("nope", (try h.get(project.read(.from(AddressList.path)))).slice());
-    project.remove(.from(AddressList.path));
-    _ = try h.get(x.add(.from(&[_]W.ListEntry{.{}}), 0, 0));
+    try testing.expectError(error.Failed, x.add(&[_]W.ListEntry{.{}}, 0, 0));
+    try testing.expectEqualStrings("nope", try h.get(project.read(AddressList.path)));
+    project.remove(AddressList.path);
+    _ = try h.get(x.add(&[_]W.ListEntry{.{}}, 0, 0));
 
     // Restores the old list, with the same ids
-    _ = try h.get(x.add(.from(&[_]W.ListEntry{.{ .label = .from("Last") }}), 0, 0));
+    _ = try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Last") }}, 0, 0));
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const had = try @import("lib_memory").copied(arena.allocator(), x.rows());
-    x.remove(.from(&[_]u64{ had.slice()[0].entry.id, had.slice()[1].entry.id }));
+    x.remove(&[_]u64{ had[0].entry.id, had[1].entry.id });
     try testing.expectEqual(0, x.rows().len);
-    try x.replace(had).check();
+    try x.replace(had);
     try testing.expectEqual(2, x.rows().len);
-    try testing.expectEqual(had.slice()[1].entry.id, x.rows().slice()[1].entry.id);
-    try testing.expectEqualStrings("Last", x.rows().slice()[1].entry.label.slice());
+    try testing.expectEqual(had[1].entry.id, x.rows()[1].entry.id);
+    try testing.expectEqualStrings("Last", x.rows()[1].entry.label.slice());
 }
 
 const other: Names.Owner = .{ .id = "example.other" };

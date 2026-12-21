@@ -74,7 +74,7 @@ fn list(d: *DevBar, tiles: []const *Bar.Tile) !void {
     d.windows.clearRetainingCapacity();
     d.targets.clearRetainingCapacity();
     const frames = d.pages.frames.items;
-    const others = d.api.windows().shown().slice();
+    const others = d.api.windows().shown();
     try d.windows.ensureTotalCapacity(d.a, frames.len + others.len);
     try d.targets.ensureTotalCapacity(d.a, frames.len + others.len);
     for (frames) |f| {

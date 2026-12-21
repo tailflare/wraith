@@ -52,7 +52,7 @@ pub const One = struct {
         x.seen = x.api.time().real();
         _ = x.arena.reset(.retain_capacity);
         x.uses = &.{};
-        const uses = x.watch.uses().slice();
+        const uses = x.watch.uses();
         const all = x.arena.allocator().alloc(W.WatchUse, uses.len) catch return;
         @memcpy(all, uses);
         x.uses = all;
@@ -124,7 +124,7 @@ pub fn start(s: *Watching, what: For, address: usize, size: usize) (error{OutOfM
         break (switch (what) {
             .used => watches.instruction(address),
             .writes, .reads => watches.memory(address, @intCast(@min(size, 8)), if (what == .writes) .writes else .reads),
-        }).get() catch |err| {
+        }) catch |err| {
             if (err != error.NoneFree) return err;
             const first = for (s.all.items) |one| {
                 if (one.running) break one;

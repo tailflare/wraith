@@ -114,22 +114,22 @@ pub fn text(e: *Editor) skry.String {
     return .from(e.given.items);
 }
 
-pub fn set(e: *Editor, to: skry.String) void {
+pub fn set(e: *Editor, to: []const u8) void {
     e.lock.lock();
     defer e.lock.unlock();
     const b = &e.code.buffer;
-    b.set(to.slice()) catch return log.err("Out of memory for an editor's text", .{});
+    b.set(to) catch return log.err("Out of memory for an editor's text", .{});
     b.move(b.len(), false);
     e.code.follow = true;
     e.code.completing.close();
     e.unmark();
 }
 
-pub fn replace(e: *Editor, range: Ui.TextRange, with: skry.String) void {
+pub fn replace(e: *Editor, range: Ui.TextRange, with: []const u8) void {
     e.lock.lock();
     defer e.lock.unlock();
     const r = e.within(range);
-    e.code.buffer.edit(r.start, r.end, with.slice()) catch return log.err("Out of memory for an editor's text", .{});
+    e.code.buffer.edit(r.start, r.end, with) catch return log.err("Out of memory for an editor's text", .{});
     e.code.completing.close();
     e.moveMarks();
 }
@@ -154,11 +154,11 @@ pub fn select(e: *Editor, range: Ui.TextRange) void {
     e.code.show(r.start, r.end);
 }
 
-pub fn mark(e: *Editor, all: skry.ConstSlice(Ui.Mark)) void {
+pub fn mark(e: *Editor, all: []const Ui.Mark) void {
     e.lock.lock();
     defer e.lock.unlock();
     e.unmark();
-    e.tryMark(all.slice()) catch {
+    e.tryMark(all) catch {
         e.unmark();
         log.err("Out of memory for an editor's marks", .{});
     };
@@ -177,10 +177,10 @@ fn tryMark(e: *Editor, all: []const Ui.Mark) error{OutOfMemory}!void {
     e.code.marks = out;
 }
 
-pub fn setLanguage(e: *Editor, language: skry.String) void {
+pub fn setLanguage(e: *Editor, language: []const u8) void {
     e.lock.lock();
     defer e.lock.unlock();
-    e.code.setLanguage(e.languages, e.languages.named(language.slice()));
+    e.code.setLanguage(e.languages, e.languages.named(language));
 }
 
 pub fn drop(e: *Editor) void {

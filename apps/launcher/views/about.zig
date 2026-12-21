@@ -35,9 +35,9 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
     if (m.updates.offered()) |newest| {
         last.with(.{ .tone = .main }).button(try p.print("Update to {s}", .{newest}), .init(&m.updates, Updates.want));
     } else {
-        last.button(.from(if (m.updates.checking) "Checking for updates" else if (m.updates.looked) "Up to date, check again" else "Check for updates"), .init(m, Model.checkUpdates));
+        last.button(if (m.updates.checking) "Checking for updates" else if (m.updates.looked) "Up to date, check again" else "Check for updates", .init(m, Model.checkUpdates));
     }
-    last.button(.from("Licences"), .init(m, Model.showLicenses));
+    last.button("Licences", .init(m, Model.showLicenses));
     last.gap();
     in.canvas(about.whose_height, .from(about.whose));
 }

@@ -115,9 +115,9 @@ pub fn build(x: *Breakpoints, a: std.mem.Allocator, ui: Ui.View) !void {
     const corner = ui.corner();
     if (x.adding) {
         // Its own each time, so it has the keyboard again
-        corner.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .width = 250, .on = true }).field(.from("An address, a name or game.exe+0x1234"), .from(x.typed.items), .init(x, setTyped), .init(x, add), .none);
-        corner.with(.{ .key = .from("stop"), .tone = .quiet, .icon = .from("x"), .tip = .from("Cancel") }).button(.empty, .init(x, stopAsking));
-    } else corner.with(.{ .key = .from("add"), .icon = .from("plus"), .tip = .from("By address or name. You can also add one from the disassembly") }).button(.from("Add"), .init(x, ask));
+        corner.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .width = 250, .on = true }).field("An address, a name or game.exe+0x1234", x.typed.items, .init(x, setTyped), .init(x, add), .none);
+        corner.with(.{ .key = .from("stop"), .tone = .quiet, .icon = .from("x"), .tip = .from("Cancel") }).button("", .init(x, stopAsking));
+    } else corner.with(.{ .key = .from("add"), .icon = .from("plus"), .tip = .from("By address or name. You can also add one from the disassembly") }).button("Add", .init(x, ask));
 
     const d = &x.shared.debugging;
     const one = x.rows.picked();
@@ -125,17 +125,17 @@ pub fn build(x: *Breakpoints, a: std.mem.Allocator, ui: Ui.View) !void {
     const on = for (x.rows.shown.items) |row| {
         if (x.rows.picks.contains(row.key) and !row.is.options.on) break false;
     } else true;
-    ui.command(.from("Add..."), .empty, .init(x, ask));
-    ui.with(.{ .enabled = has, .tip = .from("Disabled breakpoints stay in the list") }).command(.from(if (on) "Turn off" else "Turn on"), x.shared.keys.panel.now.turn, try handlers.press(a, change, .{ x, Change{ .on = !on } }));
+    ui.command("Add...", &.{}, .init(x, ask));
+    ui.with(.{ .enabled = has, .tip = .from("Disabled breakpoints stay in the list") }).command(if (on) "Turn off" else "Turn on", x.shared.keys.panel.now.turn.slice(), try handlers.press(a, change, .{ x, Change{ .on = !on } }));
     ui.line();
-    for (Debugging.stops) |s| ui.with(.{ .enabled = has, .on = has and one.?.is.options.stop == s.mode, .tip = .from(s.tip) }).command(.from(s.command), .empty, try handlers.press(a, change, .{ x, Change{ .stop = s.mode } }));
+    for (Debugging.stops) |s| ui.with(.{ .enabled = has, .on = has and one.?.is.options.stop == s.mode, .tip = .from(s.tip) }).command(s.command, &.{}, try handlers.press(a, change, .{ x, Change{ .stop = s.mode } }));
     ui.line();
-    for (Debugging.kinds) |k| ui.with(.{ .enabled = has, .on = has and one.?.is.options.kind == k.kind, .tip = .from(k.tip) }).command(.from(k.command), .empty, try handlers.press(a, change, .{ x, Change{ .kind = k.kind } }));
+    for (Debugging.kinds) |k| ui.with(.{ .enabled = has, .on = has and one.?.is.options.kind == k.kind, .tip = .from(k.tip) }).command(k.command, &.{}, try handlers.press(a, change, .{ x, Change{ .kind = k.kind } }));
     ui.line();
     x.rows.copying(ui, x.shared.keys.panel.now.copy);
-    ui.with(.{ .enabled = has }).command(.from("Copy address"), x.shared.keys.panel.now.copyAddress, .init(x, copyAddress));
-    ui.with(.{ .enabled = has }).command(.from("Delete"), x.shared.keys.panel.now.delete, try handlers.press(a, change, .{ x, @as(Change, .gone) }));
-    ui.with(.{ .enabled = d.breakpoints.len > 0 }).command(.from("Delete all"), .empty, .init(d, Debugging.removeAll));
+    ui.with(.{ .enabled = has }).command("Copy address", x.shared.keys.panel.now.copyAddress.slice(), .init(x, copyAddress));
+    ui.with(.{ .enabled = has }).command("Delete", x.shared.keys.panel.now.delete.slice(), try handlers.press(a, change, .{ x, @as(Change, .gone) }));
+    ui.with(.{ .enabled = d.breakpoints.len > 0 }).command("Delete all", &.{}, .init(d, Debugging.removeAll));
     ui.line();
     Shared.places(ui, has, x, spot);
 }
@@ -168,14 +168,14 @@ fn stopAsking(x: *Breakpoints) void {
     x.adding = false;
 }
 
-fn setTyped(x: *Breakpoints, text: skry.String) void {
+fn setTyped(x: *Breakpoints, text: []const u8) void {
     x.typed.clearRetainingCapacity();
-    x.typed.appendSlice(x.shared.a, text.slice()) catch {};
+    x.typed.appendSlice(x.shared.a, text) catch {};
 }
 
 /// With Enter. It's asked for again if it can't be there.
-fn add(x: *Breakpoints, text: skry.String) void {
-    if (x.shared.debugging.add(text.slice())) x.adding = false else x.asked += 1;
+fn add(x: *Breakpoints, text: []const u8) void {
+    if (x.shared.debugging.add(text)) x.adding = false else x.asked += 1;
 }
 
 fn take(x: *Breakpoints) !void {

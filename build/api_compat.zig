@@ -1,5 +1,4 @@
-//! `zig build api-compat`: fails if plugins built with the last release's `.skb` won't work with these, at the same
-//! API level.
+//! `zig build api-compat`: fails if the last release's plugins won't work.
 
 const std = @import("std");
 const lang = @import("skry_lang");

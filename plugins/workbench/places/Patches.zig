@@ -98,27 +98,27 @@ pub fn set(p: *Patches, title: []const u8, address: usize, bytes: []const u8) Er
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
     try p.put(address, bytes, false);
-    p.api.history().step(.from(title));
+    p.api.history().step(title);
 }
 
 /// Under the lock, as what follows `takeUndone` is.
 fn put(p: *Patches, address: usize, bytes: []const u8, in_hex: bool) Error!void {
     p.handle();
     const memory = p.api.memory();
-    const region = try memory.regionAt(address).get();
+    const region = try memory.regionAt(address);
     if (!region.writable) return p.patch(address, bytes, in_hex);
     const was = try p.a.alloc(u8, bytes.len);
     defer p.a.free(was);
-    try memory.read(address, .from(was)).check();
-    try memory.write(address, .from(bytes)).check();
-    p.api.history().changes(Workbench.WrittenAt, Workbench.WrittenBytes).changed(.{ .address = address, .inHex = in_hex }, .from(Workbench.WrittenBytes{ .bytes = .from(was) }), .from(Workbench.WrittenBytes{ .bytes = .from(bytes) }));
+    try memory.read(address, was);
+    try memory.write(address, bytes);
+    p.api.history().changes(Workbench.WrittenAt, Workbench.WrittenBytes).changed(.{ .address = address, .inHex = in_hex }, Workbench.WrittenBytes{ .bytes = .from(was) }, Workbench.WrittenBytes{ .bytes = .from(bytes) });
 }
 
 fn step(p: *Patches, what: []const u8, address: usize, goes_on: bool) void {
     var buf: [64]u8 = undefined;
     const title: skry.String = .from(std.fmt.bufPrint(&buf, "{s} {X}", .{ what, address }) catch unreachable);
     const history = p.api.history();
-    if (goes_on) history.join(title) else history.step(title);
+    if (goes_on) history.join(title.slice()) else history.step(title.slice());
 }
 
 fn patch(p: *Patches, address: usize, bytes: []const u8, in_hex: bool) Error!void {
@@ -134,7 +134,7 @@ fn patch(p: *Patches, address: usize, bytes: []const u8, in_hex: bool) Error!voi
     };
     const now = try p.a.alloc(u8, to - from);
     defer p.a.free(now);
-    try p.api.memory().read(from, .from(now)).check();
+    try p.api.memory().read(from, now);
     @memcpy(now[address - from ..][0..bytes.len], bytes);
     // Take out the ones it's merged with first
     var out: std.ArrayList(Part) = .empty;
@@ -205,7 +205,7 @@ fn change(p: *Patches, out: []const Part, in: []const Part, expect: []const u8, 
     }
     try p.swap(copy, in, expect);
     p.count += 1;
-    p.api.history().changes(Workbench.PatchChange, Workbench.PatchParts).changed(.{ .number = p.count, .inHex = in_hex }, .from(Workbench.PatchParts{ .all = .from(copy) }), .from(Workbench.PatchParts{ .all = .from(in) }));
+    p.api.history().changes(Workbench.PatchChange, Workbench.PatchParts).changed(.{ .number = p.count, .inHex = in_hex }, Workbench.PatchParts{ .all = .from(copy) }, Workbench.PatchParts{ .all = .from(in) });
 }
 
 fn copied(p: *Patches, x: Part) error{OutOfMemory}!Part {
@@ -239,7 +239,7 @@ fn make(p: *Patches, x: Part, expect: []const u8) Error!void {
     const part = try p.copied(x);
     errdefer p.free(part);
     const code = p.api.code();
-    const made = try (if (x.source.len > 0) code.patch(x.address, x.source, .{ .size = x.size, .expect = .from(expect) }) else code.patchBytes(x.address, x.bytes, .empty)).get();
+    const made = try (if (x.source.len > 0) code.patchAsm(@ptrFromInt(x.address), x.source.slice(), .{ .size = x.size, .expect = .from(expect) }) else code.patchBytes(@ptrFromInt(x.address), x.bytes.slice(), .{}));
     p.all.appendAssumeCapacity(.{ .part = part, .patch = made });
 }
 
@@ -254,9 +254,9 @@ fn handle(p: *Patches) void {
 }
 
 /// Any thread.
-fn putPatches(p: *Patches, of: Workbench.PatchChange, from: skry.Opt(Workbench.PatchParts), to: skry.Opt(Workbench.PatchParts)) void {
-    const out = from.get().?.all.slice();
-    const in = to.get().?.all.slice();
+fn putPatches(p: *Patches, of: Workbench.PatchChange, from: ?Workbench.PatchParts, to: ?Workbench.PatchParts) void {
+    const out = from.?.all.slice();
+    const in = to.?.all.slice();
     const one = if (in.len > 0) in[0] else out[0];
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
@@ -265,9 +265,9 @@ fn putPatches(p: *Patches, of: Workbench.PatchChange, from: skry.Opt(Workbench.P
 }
 
 /// Any thread. Bytes the game changed since are left alone.
-fn putBytes(p: *Patches, of: Workbench.WrittenAt, from: skry.Opt(Workbench.WrittenBytes), to: skry.Opt(Workbench.WrittenBytes)) void {
-    const left = from.get().?.bytes.slice();
-    const bytes = to.get().?.bytes;
+fn putBytes(p: *Patches, of: Workbench.WrittenAt, from: ?Workbench.WrittenBytes, to: ?Workbench.WrittenBytes) void {
+    const left = from.?.bytes.slice();
+    const bytes = to.?.bytes;
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
     p.writeBack(of.address, left, bytes) catch |err| return p.failed(of.address, err);
@@ -278,9 +278,9 @@ fn writeBack(p: *Patches, address: usize, left: []const u8, to: skry.ConstSlice(
     const memory = p.api.memory();
     const now = try p.a.alloc(u8, left.len);
     defer p.a.free(now);
-    try memory.read(address, .from(now)).check();
+    try memory.read(address, now);
     if (!std.mem.eql(u8, now, left)) return error.NotAsLeft;
-    try memory.write(address, to).check();
+    try memory.write(address, to.slice());
 }
 
 fn failed(p: *Patches, address: usize, err: Error) void {

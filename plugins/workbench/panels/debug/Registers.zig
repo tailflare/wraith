@@ -35,6 +35,6 @@ pub fn seen(x: *Registers) void {
 pub fn build(x: *Registers, _: std.mem.Allocator, ui: Ui.View) !void {
     const d = &x.shared.debugging;
     problem.build(d, ui);
-    const one = d.current() orelse return ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .tone = .quiet }).text(.from("Stop a thread to see and change its registers."));
+    const one = d.current() orelse return ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .tone = .quiet }).text("Stop a thread to see and change its registers.");
     x.grid.build(ui, &one.cpu, one);
 }

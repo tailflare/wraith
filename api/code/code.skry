@@ -4,6 +4,9 @@ namespace Wraith;
 error CodeError {
     InvalidAsm,
 
+    /// Hex code that isn't two-digit bytes, like `EB 02`.
+    InvalidHex,
+
     /// `expect` isn't valid bytes or asm.
     InvalidPattern,
     TooLong,
@@ -26,15 +29,30 @@ error CodeError {
 
     /// Not code.
     InvalidInstruction,
+
+    /// No address was given, as its signature wasn't found.
+    NotFound,
     Failed,
 }
 
+enum PatchCodeKind { assembly, hex, bytes }
+
+/// Code to write, as asm, hex like `EB 02`, or bytes.
+union PatchCode: PatchCodeKind { assembly: string, hex: string, bytes: []const u8 }
+
+/// Code for `patchAll` to write at `at`.
+struct PatchPlace {
+    at: ?*u8,
+    code: PatchCode,
+    options: PatchOptions = {},
+}
+
 struct PatchOptions {
-    /// Bytes to replace, ending between instructions. 0 is what `expect` covers, or one instruction.
+    /// Bytes to replace, ending between instructions. NOPs fill what code leaves.
     size: u32 = 0,
 
-    /// The bytes that must be there, like `89 83 ?? ??`, or asm like `cmp ecx, eax`. Empty skips the check.
-    expect: string = "",
+    /// The bytes that must be there, like `89 83 ?? ??`, or asm like `cmp ecx, eax`. Null skips the check.
+    expect: ?string = null,
 
     /// Names its asm can use, before the game's.
     names: []const AddressName = {},
@@ -161,14 +179,23 @@ trait Code {
     /// `source` as it'd be at `address`.
     fn assemble(source: string, address: usize) CodeError![]const u8;
 
-    /// Replaces the code at `address` with asm, or jumps to it if it doesn't fit. `jmp original` runs the old code.
-    fn patch(address: usize, source: string, options: PatchOptions) CodeError!Patch;
+    /// Replaces the code at `at`. Asm that doesn't fit is jumped to, and its `jmp original` runs the old code.
+    fn patch(at: ?*u8, code: PatchCode, options: PatchOptions) CodeError!Patch;
 
-    /// Writes `bytes` over the code at `address`, as many as there are.
-    fn patchBytes(address: usize, bytes: []const u8, expect: string) CodeError!Patch;
+    /// Patches each of `places` as one patch, all or none. All are checked before any is written.
+    fn patchAll(places: []const PatchPlace) CodeError!Patch;
 
-    /// Runs asm before the instruction at `address`. `jmp resume` skips that.
-    fn inject(address: usize, source: string, names: []const AddressName) CodeError!Patch;
+    /// `patch` with asm.
+    fn patchAsm(at: ?*u8, source: string, options: PatchOptions) CodeError!Patch;
+
+    /// `patch` with hex, like `EB 02`.
+    fn patchHex(at: ?*u8, hex: string, options: PatchOptions) CodeError!Patch;
+
+    /// `patch` with bytes.
+    fn patchBytes(at: ?*u8, bytes: []const u8, options: PatchOptions) CodeError!Patch;
+
+    /// Runs asm before the instruction at `at`. `jmp resume` skips that.
+    fn inject(at: ?*u8, source: string, names: []const AddressName) CodeError!Patch;
 
     /// Places data and the code that uses it close together. All or nothing. Free it with `free`.
     fn place(data: []const PlaceData, code: []const PlaceCode) CodeError!Placed;

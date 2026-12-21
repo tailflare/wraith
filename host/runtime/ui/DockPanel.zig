@@ -84,7 +84,7 @@ fn tryCreate(x: *Docked, options: W.DockPanelOptions, build: Build) !*DockPanel 
             .build = undefined,
             .key = key,
             // Documents are unlimited, and each one's timing record lasts forever
-            .scope = things.api.scope(if (options.document) options.key else options.title),
+            .scope = things.api.scope(if (options.document) options.key.slice() else options.title.slice()),
             .live = options.live,
             .size = options.size,
             .open = .init(options.document),
@@ -184,8 +184,8 @@ pub fn changed(p: *DockPanel) void {
     if (p.view) |v| v.changed();
 }
 
-pub fn setTitle(p: *DockPanel, title: skry.String) void {
-    const copy = p.a.dupe(u8, title.slice()) catch return;
+pub fn setTitle(p: *DockPanel, title: []const u8) void {
+    const copy = p.a.dupe(u8, title) catch return;
     p.thing.ref();
     if (p.of.ask(.{ .title = .{ .panel = p, .title = copy } })) return;
     p.a.free(copy);
@@ -216,10 +216,10 @@ pub fn isSeen(p: *DockPanel) bool {
     return p.seen.load(.acquire);
 }
 
-pub fn setCount(p: *DockPanel, count: skry.Opt(u64)) void {
+pub fn setCount(p: *DockPanel, count: ?u64) void {
     p.of.lock.lock();
     defer p.of.lock.unlock();
-    p.count = count.get();
+    p.count = count;
 }
 
 pub fn setUnsaved(p: *DockPanel, unsaved: bool) void {

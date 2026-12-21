@@ -57,7 +57,7 @@ fn did(p: *Tweak, result: anyerror!void) void {
 /// Adds its commands, wherever it's shown. `a` lasts until the next build.
 pub fn put(p: *Tweak, a: std.mem.Allocator, ui: Ui.View, t: *const W.TweakInfo) !void {
     const id = try a.dupe(u8, t.id.slice());
-    for (offers(t, &p.shared.keys.panel.now)) |o| ui.with(.{ .enabled = o.enabled, .tip = .from(o.tip) }).command(.from(o.label), o.keys, try handlers.press(a, doTo, .{ p, id, o.does }));
+    for (offers(t, &p.shared.keys.panel.now)) |o| ui.with(.{ .enabled = o.enabled, .tip = .from(o.tip) }).command(o.label, o.keys.slice(), try handlers.press(a, doTo, .{ p, id, o.does }));
 }
 
 fn doTo(p: *Tweak, id: []const u8, what: Does) void {
@@ -82,13 +82,13 @@ fn offers(t: *const W.TweakInfo, keys: *const Settings.PanelKeys) [6]Offer {
 fn do(p: *Tweak, t: *const W.TweakInfo, what: Does) void {
     const api = p.shared.tweaks.api;
     p.did(switch (what) {
-        .run => api.run(t.id).check(),
-        .turn => api.setOn(t.id, !t.on).check(),
-        .again => return for (t.places.slice()) |at| p.shared.running.scripts.run(at.file),
+        .run => api.run(t.id.slice()),
+        .turn => api.setOn(t.id.slice(), !t.on),
+        .again => return for (t.places.slice()) |at| p.shared.running.scripts.run(at.file.slice()),
         .listen => return p.listen(t),
-        .no_key => api.setKey(t.id, .none).check(),
-        .reset_key => api.resetKey(t.id).check(),
-        .reset_values => api.reset(t.id, .empty).check(),
+        .no_key => api.setKey(t.id.slice(), null),
+        .reset_key => api.resetKey(t.id.slice()),
+        .reset_values => api.reset(t.id.slice(), ""),
     });
 }
 
@@ -103,14 +103,14 @@ fn listen(p: *Tweak, t: *const W.TweakInfo) void {
 /// Its shortcut as written, or empty, in `a`.
 pub fn keyOf(p: *const Tweak, a: std.mem.Allocator, t: *const W.TweakInfo) []const u8 {
     const key = t.key.get() orelse return "";
-    return a.dupe(u8, p.shared.api.input().chordText(key).slice()) catch "";
+    return a.dupe(u8, p.shared.api.input().chordText(key)) catch "";
 }
 
 /// Something else to say of it.
 pub const More = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque, f: *const Facts) anyerror!void };
 
 pub fn build(p: *Tweak, a: std.mem.Allocator, ui: Ui.View, more: ?More) !void {
-    const t = p.shown() orelse return ui.with(.{ .tone = .quiet }).text(.from("Select a tweak in Project to change it."));
+    const t = p.shown() orelse return ui.with(.{ .tone = .quiet }).text("Select a tweak in Project to change it.");
     const id = try a.dupe(u8, t.id.slice());
     const values = t.values.slice();
     const now = units.nanos(p.shared.api);
@@ -123,7 +123,7 @@ pub fn build(p: *Tweak, a: std.mem.Allocator, ui: Ui.View, more: ?More) !void {
     try p.heading(&f, t, id);
     if (values.len > 0) {
         const in = f.head("values", if (t.kind == .group) "Shared values" else "Values");
-        if (isChanged(t)) in.ui.corner().with(.{ .tone = .quiet, .icon = .from("undo-2"), .tip = .from("Reset all") }).button(.from("Reset"), try handlers.press(a, reset, .{ p, id, "" }));
+        if (isChanged(t)) in.ui.corner().with(.{ .tone = .quiet, .icon = .from("undo-2"), .tip = .from("Reset all") }).button("Reset", try handlers.press(a, reset, .{ p, id, "" }));
         for (values) |*v| try p.valueRow(&in, id, v);
     }
     try p.keyRow(&f.head("key", if (t.kind == .action) "Running it" else "Turning it on"), t, id);
@@ -132,7 +132,7 @@ pub fn build(p: *Tweak, a: std.mem.Allocator, ui: Ui.View, more: ?More) !void {
     in.say("State", toneOf(t), stateOf(t));
     for (t.places.slice(), 0..) |at, i| {
         const to = in.room(if (i == 0) "Writes to" else "Also writes to").with(.{ .key = .from(std.mem.asBytes(&i)), .grow = 1, .tip = .from("Go there") }).row();
-        to.with(.{ .tone = .main, .grow = 1, .cut = true }).text(.from(units.say(a, "{s}:{d}", .{ std.fs.path.basenamePosix(at.file.slice()), at.line })));
+        to.with(.{ .tone = .main, .grow = 1, .cut = true }).text(units.say(a, "{s}:{d}", .{ std.fs.path.basenamePosix(at.file.slice()), at.line }));
         to.press(try handlers.press(a, goTo, .{ p, try a.dupe(u8, at.file.slice()), at.line }));
     }
     try p.put(a, ui, t);
@@ -152,15 +152,15 @@ fn heading(p: *Tweak, f: *const Facts, t: *const W.TweakInfo, id: []const u8) !v
     const in = if (p.shared.tweaks.of(t.parent.slice())) |g| g.title.slice() else "";
     const tools = f.heading(units.say(f.a, "{s} in {s}{s}{s}", .{ kind, file, if (in.len > 0) ", " else "", in }), t.title.slice());
     if (t.kind == .action) {
-        tools.with(.{ .icon = .from("play"), .tone = .main, .enabled = t.state != .starting and t.state != .running }).button(.from("Run"), try handlers.press(f.a, doTo, .{ p, id, .run }));
-    } else tools.with(.{ .partly = t.isPartOn, .tip = .from(if (t.isPartOn) "Its shared code is active because one of its tweaks is on" else "") }).toggle(.from("On"), t.on, try handlers.toggled(f.a, turn, .{ p, id }));
+        tools.with(.{ .icon = .from("play"), .tone = .main, .enabled = t.state != .starting and t.state != .running }).button("Run", try handlers.press(f.a, doTo, .{ p, id, .run }));
+    } else tools.with(.{ .partly = t.isPartOn, .tip = .from(if (t.isPartOn) "Its shared code is active because one of its tweaks is on" else "") }).toggle("On", t.on, try handlers.toggled(f.a, turn, .{ p, id }));
     if (t.help.len > 0) f.note(.soft, t.help.slice());
     if (t.problem.len > 0) f.note(.danger, t.problem.slice());
     if (p.problem.get().len > 0) f.note(.danger, p.problem.get());
 }
 
 fn turn(p: *Tweak, id: []const u8, on: bool) void {
-    p.did(p.shared.tweaks.api.setOn(.from(id), on).check());
+    p.did(p.shared.tweaks.api.setOn(id, on));
 }
 
 fn stateOf(t: *const W.TweakInfo) []const u8 {
@@ -184,27 +184,27 @@ fn toneOf(t: *const W.TweakInfo) Ui.Tone {
 
 fn valueRow(p: *Tweak, f: *const Facts, id: []const u8, v: *const W.SettingInfo) !void {
     const name = try f.a.dupe(u8, v.name.slice());
-    const row = f.ui.with(.{ .key = .from(name), .spacing = 4, .tip = v.help }).named(v.label);
+    const row = f.ui.with(.{ .key = .from(name), .spacing = 4, .tip = v.help }).named(v.label.slice());
     try value.describe(f.a, row.with(.{ .key = .from("value"), .grow = 1 }), .empty, v, setValue, .{ p, id, name });
     if (v.isDefault) return;
-    row.with(.{ .key = .from("reset") }).reset(.from("Default"), try handlers.press(f.a, reset, .{ p, id, name }));
+    row.with(.{ .key = .from("reset") }).reset("Default", try handlers.press(f.a, reset, .{ p, id, name }));
 }
 
 fn setValue(p: *Tweak, id: []const u8, name: []const u8, to: W.SettingValue) void {
-    p.did(p.shared.tweaks.api.set(.from(id), .from(name), to).check());
+    p.did(p.shared.tweaks.api.set(id, name, to));
 }
 
 /// One of its values, or all for no name.
 fn reset(p: *Tweak, id: []const u8, name: []const u8) void {
-    p.did(p.shared.tweaks.api.reset(.from(id), .from(name)).check());
+    p.did(p.shared.tweaks.api.reset(id, name));
 }
 
 /// What presses it.
 fn keyRow(p: *Tweak, f: *const Facts, t: *const W.TweakInfo, id: []const u8) !void {
     const row = f.room("Key");
     const key = if (p.asks) units.say(f.a, "asked {d}", .{p.asked}) else "key";
-    row.with(.{ .key = .from(key), .grow = 1, .on = p.asks }).chord(.empty, .from(p.keyOf(f.a, t)), try handlers.chorded(f.a, setKey, .{ p, id }));
-    if (!t.isDefaultKey) row.with(.{ .key = .from("reset") }).reset(.from("Default"), try handlers.press(f.a, doTo, .{ p, id, .reset_key }));
+    row.with(.{ .key = .from(key), .grow = 1, .on = p.asks }).chord("", p.keyOf(f.a, t), try handlers.chorded(f.a, setKey, .{ p, id }));
+    if (!t.isDefaultKey) row.with(.{ .key = .from("reset") }).reset("Default", try handlers.press(f.a, doTo, .{ p, id, .reset_key }));
 }
 
 fn setKey(p: *Tweak, id: []const u8, text: []const u8) void {
@@ -213,8 +213,8 @@ fn setKey(p: *Tweak, id: []const u8, text: []const u8) void {
     const name = std.mem.trim(u8, text, " ");
     // It was left empty, so it keeps the old one
     if (name.len == 0 and asked) return;
-    if (name.len == 0) return p.did(p.shared.tweaks.api.setKey(.from(id), .none).check());
-    const to = p.shared.api.input().chord(.from(name));
-    if (to.get() == null) return p.problem.set(p.shared.a, "Not a valid key. Try something like Ctrl+F8.") catch {};
-    p.did(p.shared.tweaks.api.setKey(.from(id), to).check());
+    if (name.len == 0) return p.did(p.shared.tweaks.api.setKey(id, null));
+    const to = p.shared.api.input().chord(name);
+    if (to == null) return p.problem.set(p.shared.a, "Not a valid key. Try something like Ctrl+F8.") catch {};
+    p.did(p.shared.tweaks.api.setKey(id, to));
 }

@@ -342,7 +342,7 @@ const Opening = struct {
     fn loadDotnet(o: *Opening, n: Options.Dotnet) Error!W.DotnetAssembly {
         const loader = n.runner.dotnetLoader();
         if (loader.table == null) return error.NoRunner;
-        return loader.load(.from(n.path), n.if_none).get() catch |err| {
+        return loader.load(n.path, n.if_none) catch |err| {
             // Why is in the loader's heap
             defer Tasks.letGo();
             const why = rt.explanation(n.runner.runtime, err);
@@ -381,7 +381,7 @@ const Assembly = struct {
     assembly: W.DotnetAssembly,
 
     pub fn find(x: Assembly, comptime T: type, name: [*:0]const u8) ?T {
-        const at = x.assembly.find(.from(std.mem.span(name)));
+        const at = x.assembly.find(std.mem.span(name));
         return if (at == 0) null else @ptrFromInt(at);
     }
 };
@@ -455,8 +455,8 @@ const Starting = struct {
     fn run(s: *Starting) void {
         const p = s.plugin;
         defer Tasks.letGo();
-        const result = rt.await(p.host.fibers.io(), p.plugin.start(.from(&p.lifetime.handed))) catch return;
-        result.check() catch |err| {
+        rt.await(p.host.fibers.io(), p.plugin.start(.from(&p.lifetime.handed))) catch |err| {
+            if (rt.isFailure(err)) return;
             p.why = p.host.a.dupe(u8, rt.explanation(p.runtime, err)) catch "";
             return;
         };

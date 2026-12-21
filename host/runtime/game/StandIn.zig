@@ -99,7 +99,7 @@ pub fn through(registry: *Managed, name: []const u8, method: []const u8, given: 
     why.set("the game's C# isn't running");
     while (registry.next(&at)) |o| {
         defer o.leave();
-        const got = o.ask("invoke", .{ wraith.skry.String.from(method), wraith.skry.ConstSlice(W.ManagedValue).from(given) }, why) catch |err| {
+        const got = o.ask("invoke", .{ method, given }, why) catch |err| {
             if (err != error.NotFound) return err;
             missed = err;
             continue;
@@ -118,7 +118,7 @@ fn failed(s: *StandIn, out: dyn.Value, err: Managed.Error, why: []const u8) void
     if (out.kind() == .error_union) {
         const failure = out.failure() catch return;
         failure.setMember(@errorName(err)) catch {};
-        return s.of.game.runtime.explain(.from(@errorName(err)), .from(why));
+        return s.of.game.runtime.explain(@errorName(err), why);
     }
     if (!s.said.swap(true, .monotonic)) s.of.say(.warn, "{s} failed: {t}: {s}", .{ s.name, err, why });
 }

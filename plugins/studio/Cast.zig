@@ -90,7 +90,7 @@ pub fn follow(c: *Cast) void {
 
 /// Expands everything above the selection.
 fn openTo(c: *Cast) !void {
-    for (c.picker.all().slice()) |pick| {
+    for (c.picker.all()) |pick| {
         var at = pick.entity;
         for (0..64) |_| {
             const one = for (c.all) |*x| {
@@ -132,14 +132,14 @@ fn take(c: *Cast, v: W.SceneView) !void {
     c.under = .empty;
     _ = c.arena.reset(.retain_capacity);
     const a = c.arena.allocator();
-    c.all = (try copied(a, v.entities())).slice();
+    c.all = (try copied(a, v.entities()));
     for ([_]Group{ .cameras, .characters }, [_][]const u8{ "Wraith.Camera", "Wraith.Character" }) |g, name| {
-        for (v.having(.from(name)).slice()) |one| try c.groups.put(a, one, g);
+        for (v.having(name)) |one| try c.groups.put(a, one, g);
     }
     // Bones that are entities aren't shown, but what's on them is, under what they're on
     var bones: std.hash_map.Auto(W.EntityId, void) = .empty;
     const scene = c.api.scene();
-    for (v.having(.from("Wraith.Skeleton")).slice()) |one| if (scene.components(W.Skeleton).read(v, one)) |s| for (s.bones.slice()) |b| if (b.entity.get()) |e| try bones.put(a, e, {});
+    for (v.having("Wraith.Skeleton")) |one| if (scene.components(W.Skeleton).read(v, one)) |s| for (s.bones.slice()) |b| if (b.entity.get()) |e| try bones.put(a, e, {});
     var parents: std.hash_map.Auto(W.EntityId, W.EntityId) = .empty;
     if (bones.count() > 0) for (c.all) |*one| try parents.put(a, one.entity, one.parent);
     for (c.all, 0..) |*one, i| if (one.parent != one.entity and !bones.contains(one.entity)) {
@@ -277,12 +277,12 @@ fn matches(c: *const Cast, one: *const W.EntityInfo) bool {
 fn build(c: *Cast, ui_: Ui.View) void {
     c.commands.put(ui_);
     const ui = ui_.with(.{ .spacing = 0 }).column();
-    ui.toolbar().with(.{ .grow = 1 }).search(.from("Search"), .from(c.search.get()), .init(c, setSearch));
-    const t = ui.with(.{ .size = .small }).tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(@as([]const u64, c.keys.items)), .init(c, row));
-    if (c.copies != null) t.empty(.from(if (c.isSearching()) "No matches." else "No plugin supports this game's scene."));
-    t.tree(.from(@as([]const Ui.Shape, c.shapes.items)));
-    t.picks(.from(c.picksNow()));
-    t.lit(.from(c.litNow()));
+    ui.toolbar().with(.{ .grow = 1 }).search("Search", c.search.get(), .init(c, setSearch));
+    const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, c.keys.items), .init(c, row));
+    if (c.copies != null) t.empty(if (c.isSearching()) "No matches." else "No plugin supports this game's scene.");
+    t.tree(@as([]const Ui.Shape, c.shapes.items));
+    t.picks(c.picksNow());
+    t.lit(c.litNow());
     t.picked(.init(c, setPicks));
     t.opened(.init(c, fold));
     t.folded(.init(c, setFolded));
@@ -295,24 +295,24 @@ fn row(c: *Cast, ui: Ui.View, i: u64) void {
             .cameras => "video",
             .characters => "person-standing",
             .things => "box",
-        }) }).text(.from(switch (g) {
+        }) }).text(switch (g) {
             .cameras => "Cameras",
             .characters => "Characters",
             .things => "Things",
-        })),
-        .entity => |one| ui.with(.{ .tone = if (c.isSearching() and !c.matches(one)) .quiet else .plain }).text(one.name),
+        }),
+        .entity => |one| ui.with(.{ .tone = if (c.isSearching() and !c.matches(one)) .quiet else .plain }).text(one.name.slice()),
     }
 }
 
-fn setSearch(c: *Cast, to: skry.String) void {
-    c.search.set(c.a, to.slice()) catch return;
+fn setSearch(c: *Cast, to: []const u8) void {
+    c.search.set(c.a, to) catch return;
     c.arrange();
 }
 
 /// Every entity with part of it selected, once each. Valid until the next call.
 fn picksNow(c: *Cast) []const u64 {
     c.picks.clearRetainingCapacity();
-    if (c.picker.table != null) for (c.picker.all().slice()) |pick| {
+    if (c.picker.table != null) for (c.picker.all()) |pick| {
         const key = @backingInt(pick.entity);
         if (std.mem.findScalar(u64, c.picks.items, key) == null) c.picks.append(c.a, key) catch break;
     };
@@ -337,15 +337,15 @@ fn litNow(c: *Cast) []const u64 {
 }
 
 /// With several, those selected by their bones stay that way.
-fn setPicks(c: *Cast, keys: skry.ConstSlice(u64)) void {
+fn setPicks(c: *Cast, keys: []const u64) void {
     if (c.picker.table == null) return;
     var picks: std.ArrayList(W.Pick) = .empty;
     defer picks.deinit(c.a);
-    if (keys.len > 1) for (c.picker.all().slice()) |pick| {
-        if (std.mem.findScalar(u64, keys.slice(), @backingInt(pick.entity)) != null) picks.append(c.a, pick) catch return;
+    if (keys.len > 1) for (c.picker.all()) |pick| {
+        if (std.mem.findScalar(u64, keys, @backingInt(pick.entity)) != null) picks.append(c.a, pick) catch return;
     };
     const had = picks.items.len;
-    for (keys.slice()) |key| {
+    for (keys) |key| {
         const i = std.mem.findScalar(u64, c.keys.items, key) orelse continue;
         switch (c.rows.items[i]) {
             .entity => |one| {
@@ -357,7 +357,7 @@ fn setPicks(c: *Cast, keys: skry.ConstSlice(u64)) void {
             .group => {},
         }
     }
-    c.picker.set(.from(@as([]const W.Pick, picks.items)));
+    c.picker.set(@as([]const W.Pick, picks.items));
 }
 
 fn fold(c: *Cast, key: u64) void {

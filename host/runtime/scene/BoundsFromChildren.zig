@@ -21,7 +21,7 @@ pub fn start(b: *BoundsFromChildren, scene: W.Scene) void {
     b.bounds = b.scene.components(W.Bounds);
     b.owned = .{
         b.bounds.map(.init(b, read), .none, .none),
-        b.scene.watch(.from("Wraith.BoundsFromChildren"), .init(b, added), .init(b, removed)),
+        b.scene.watch("Wraith.BoundsFromChildren", .init(b, added), .init(b, removed)),
     };
 }
 
@@ -36,11 +36,11 @@ pub fn stop(b: *BoundsFromChildren) void {
 }
 
 fn added(b: *BoundsFromChildren, entity: W.EntityId) void {
-    b.bounds.add(entity, .{}).check() catch |err| log.warn("can't give {d} bounds: {t}", .{ @backingInt(entity), err });
+    b.bounds.add(entity, .{}) catch |err| log.warn("can't give {d} bounds: {t}", .{ @backingInt(entity), err });
 }
 
 fn removed(b: *BoundsFromChildren, entity: W.EntityId) void {
-    b.bounds.remove(entity).check() catch {};
+    b.bounds.remove(entity) catch {};
 }
 
 /// From the last frame's, as they're read in the same one.
@@ -56,7 +56,7 @@ fn read(b: *BoundsFromChildren, entity: W.EntityId, into: *W.Bounds) bool {
 
 /// Every one under `entity`, as a child's own needn't hold its children.
 fn gather(b: *BoundsFromChildren, v: W.SceneView, entity: W.EntityId, box: *?W.Bounds) void {
-    for (v.children(entity).slice()) |child| {
+    for (v.children(entity)) |child| {
         if (child == entity) continue;
         if (b.bounds.read(v, child)) |x| box.* = if (box.*) |was| .{ .min = was.min.min(x.min), .max = was.max.max(x.max) } else x.*;
         b.gather(v, child, box);

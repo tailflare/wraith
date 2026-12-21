@@ -78,15 +78,15 @@ pub fn went(b: *AddressBar) ?usize {
 /// Goes first in `ui`, a column without gaps.
 pub fn build(b: *AddressBar, a: std.mem.Allocator, ui: Ui.View) !void {
     const t = ui.with(.{ .spacing = 6 }).toolbar();
-    t.with(.{ .key = .from("back"), .tone = .quiet, .icon = .from("chevron-left"), .enabled = b.canBack(), .tip = .from(lib_view.keys.tipped(a, "Back", b.shared.keys.panel.now.back.slice()) catch "") }).button(.empty, .init(b, back));
-    t.with(.{ .key = .from("forward"), .tone = .quiet, .icon = .from("chevron-right"), .enabled = b.canForward(), .tip = .from(lib_view.keys.tipped(a, "Forward", b.shared.keys.panel.now.forward.slice()) catch "") }).button(.empty, .init(b, forward));
-    t.with(.{ .key = .from(std.mem.asBytes(&b.asked)), .grow = 1, .on = b.asking }).field(.from("An address, game.exe+0x1234, a name or [pointer]+8"), .from(b.text.get()), .init(b, setText), .init(b, entered), .init(b, typed));
-    t.with(.{ .key = .from("source"), .width = 130 }).choice(.empty, .from(&sources), @intCast(@backingInt(b.source)), .init(b, setSource));
+    t.with(.{ .key = .from("back"), .tone = .quiet, .icon = .from("chevron-left"), .enabled = b.canBack(), .tip = .from(lib_view.keys.tipped(a, "Back", b.shared.keys.panel.now.back.slice()) catch "") }).button("", .init(b, back));
+    t.with(.{ .key = .from("forward"), .tone = .quiet, .icon = .from("chevron-right"), .enabled = b.canForward(), .tip = .from(lib_view.keys.tipped(a, "Forward", b.shared.keys.panel.now.forward.slice()) catch "") }).button("", .init(b, forward));
+    t.with(.{ .key = .from(std.mem.asBytes(&b.asked)), .grow = 1, .on = b.asking }).field("An address, game.exe+0x1234, a name or [pointer]+8", b.text.get(), .init(b, setText), .init(b, entered), .init(b, typed));
+    t.with(.{ .key = .from("source"), .width = 130 }).choice("", &sources, @intCast(@backingInt(b.source)), .init(b, setSource));
     if (b.more) |x| try x.func(x.ctx, a, t);
     if (b.problem.get().len == 0) return;
     const problem = ui.with(.{ .key = .from("problem"), .padding = 3 }).row();
     problem.backdrop(.from(drawProblem));
-    problem.with(.{ .tone = .danger, .cut = true, .grow = 1 }).text(.from(b.problem.get()));
+    problem.with(.{ .tone = .danger, .cut = true, .grow = 1 }).text(b.problem.get());
 }
 
 fn drawProblem(d: Ui.Draw, size: Vec2f) void {
@@ -101,11 +101,11 @@ fn forward(b: *AddressBar) void {
     if (b.canForward()) b.to = b.goBack(b.at + 1);
 }
 
-fn setText(b: *AddressBar, to: skry.String) void {
-    b.text.set(b.shared.a, to.slice()) catch {};
+fn setText(b: *AddressBar, to: []const u8) void {
+    b.text.set(b.shared.a, to) catch {};
 }
 
-fn entered(b: *AddressBar, to: skry.String) void {
+fn entered(b: *AddressBar, to: []const u8) void {
     b.setText(to);
     const address = b.find() orelse return;
     b.visit(address);
@@ -130,7 +130,7 @@ fn find(b: *AddressBar) ?usize {
     const text = std.mem.trim(u8, b.text.get(), " \t");
     if (text.len == 0) return null;
     if (bare(text)) |address| return address;
-    return b.shared.api.addresses().find(.from(text), .empty).get() catch |err| {
+    return b.shared.api.addresses().find(text, &.{}) catch |err| {
         b.complain("", err);
         return null;
     };
@@ -158,9 +158,9 @@ fn canForward(b: *const AddressBar) bool {
 }
 
 pub fn commands(b: *AddressBar, ui: Ui.View) void {
-    ui.command(.from("Go to address"), b.shared.keys.panel.now.goTo, .init(b, ask));
-    ui.with(.{ .enabled = b.canBack() }).command(.from("Back"), b.shared.keys.panel.now.back, .init(b, back));
-    ui.with(.{ .enabled = b.canForward() }).command(.from("Forward"), b.shared.keys.panel.now.forward, .init(b, forward));
+    ui.command("Go to address", b.shared.keys.panel.now.goTo.slice(), .init(b, ask));
+    ui.with(.{ .enabled = b.canBack() }).command("Back", b.shared.keys.panel.now.back.slice(), .init(b, back));
+    ui.with(.{ .enabled = b.canForward() }).command("Forward", b.shared.keys.panel.now.forward.slice(), .init(b, forward));
 }
 
 test bare {

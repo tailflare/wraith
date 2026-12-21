@@ -80,17 +80,17 @@ const Job = struct {
             .render => tasks.toPhase(W.DrawUi, .before),
             .worker => tasks.toWorker(),
         };
-        moved.check() catch |err| return j.fail(switch (err) {
+        moved catch |err| return j.fail(switch (err) {
             error.NoFrames => "The game hasn't reached that thread yet.",
             error.Cancelled => "Cancelled.",
             else => @errorName(err),
         });
         j.state.store(.calling, .release);
-        const gave = j.api.types().call(.from(j.source), .from(j.name), .from(j.args)).get() catch |err| {
+        const gave = j.api.types().call(j.source, j.name, j.args) catch |err| {
             const why = rt.explanation(j.api.runtime(), err);
             return j.fail(if (why.len > 0) why else @errorName(err));
         };
-        j.said = j.copy(gave.slice());
+        j.said = j.copy(gave);
     }
 
     fn fail(j: *Job, why: []const u8) void {

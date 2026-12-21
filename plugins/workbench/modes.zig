@@ -50,7 +50,7 @@ fn put(plan: *const Plan, at: W.Layout, empty: Empty) void {
         .tabs => |keys| {
             var copy: [most]String = undefined;
             for (keys, copy[0..keys.len]) |key, *to| to.* = .from(key);
-            at.tabs(.from(@as([]const String, copy[0..keys.len])));
+            at.tabs(@as([]const String, copy[0..keys.len]));
         },
         .across, .down => |pair, axis| {
             const in = if (axis == .across) at.across(pair.part) else at.down(pair.part);

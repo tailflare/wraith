@@ -48,7 +48,7 @@ pub fn follow(s: *Symbols) void {
     }
     if (s.wanted.items.len == 0) return;
     std.mem.swap(std.ArrayList(usize), &s.wanted, &s.asked);
-    const p = s.api.usage().describe(.from(s.asked.items));
+    const p = s.api.usage().describe(s.asked.items);
     if (p.table != null) s.asking = p else s.asked.clearRetainingCapacity();
 }
 
@@ -57,7 +57,7 @@ fn take(s: *Symbols, p: Asking) !void {
         s.known.clearRetainingCapacity();
         _ = s.arena.reset(.retain_capacity);
     }
-    const found = (try rt.await(io, p)).slice();
+    const found = (try rt.await(io, p));
     try s.known.ensureUnusedCapacity(s.a, @intCast(s.asked.items.len));
     for (s.asked.items, found) |address, text| s.known.putAssumeCapacity(address, try short(s.arena.allocator(), text.slice()));
 }

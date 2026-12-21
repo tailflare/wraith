@@ -1,0 +1,15 @@
+<Project>
+  <!-- Copied by `wraith sdk`: what a C# plugin builds with. `wraith build` gives SkryArch for each architecture. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <SkryArch Condition="'$(SkryArch)' == ''">X64</SkryArch>
+    <DefineConstants>$(DefineConstants);SKRY_WINDOWS;SKRY_$(SkryArch)</DefineConstants>
+    <NativeLib>Shared</NativeLib>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)**/*.cs" />
+  </ItemGroup>
+</Project>

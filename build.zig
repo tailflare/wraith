@@ -91,6 +91,13 @@ pub fn build(b: *std.Build) void {
     run.addPassthruArgs();
     run.stdio = .inherit;
     b.step("run", "Build and run wraith.exe. Pass arguments after --").dependOn(&run.step);
+    // What `wraith new` makes, built with the installed CLI and SDK
+    const new_test = b.addRunArtifact(b.addExecutable(.{ .name = "test-new", .root_module = b.createModule(.{ .root_source_file = b.path("tests/new/main.zig"), .target = b.graph.host }) }));
+    new_test.addFileArg(.{ .relative = .{ .base = .install_bin, .sub_path = "wraith.exe" } });
+    _ = new_test.addOutputDirectoryArg("projects");
+    new_test.step.dependOn(b.getInstallStep());
+    new_test.has_side_effects = true;
+    b.step("test-new", "Make a project with wraith new for each language and build it").dependOn(&new_test.step);
     for ([_][]const u8{ "lua", "js" }) |id| {
         const tool = typesTool(main, v, id);
         common.addResources(b, tool, b.fmt("Wraith {s} types", .{id}), b.path("shared/resources/wraith.manifest"));
@@ -279,7 +286,7 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
     const cpp = b.createModule(.{ .target = l.t.target, .optimize = l.t.optimize, .link_libc = true, .link_libcpp = libcpp });
     // Zig passes `-nostdinc++` without its own C++ library
     const quiet: []const u8 = if (libcpp) "-Wextra" else "-Wno-unused-command-line-argument";
-    cpp.addCSourceFile(.{ .file = b.path("tests/plugins/fake.cpp"), .flags = &.{ "-std=c++17", "-Wall", "-Wextra", "-Werror", quiet } });
+    cpp.addCSourceFile(.{ .file = b.path("tests/plugins/fake.cpp"), .flags = &.{ "-std=c++23", "-Wall", "-Wextra", "-Werror", quiet } });
     cpp.addIncludePath(v.api_cpp.dirname());
     cpp.addIncludePath(v.skry_cpp.dirname());
     cpp.addIncludePath(v.rt_cpp.dirname());

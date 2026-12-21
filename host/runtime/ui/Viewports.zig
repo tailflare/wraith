@@ -478,7 +478,7 @@ fn viewportOf(handle: usize) c.ImGuiID {
 
 /// For ImGui too, in its own memory, which it frees with its context.
 fn monitors(v: *Viewports) !void {
-    const all = v.windows.monitors().slice();
+    const all = v.windows.monitors();
     if (all.len == 0) return;
     v.screens.clearRetainingCapacity();
     try v.screens.ensureTotalCapacity(v.a, all.len);
@@ -646,7 +646,7 @@ fn getWindowMinimized(viewport: ?*c.ImGuiViewport) callconv(.c) bool {
 
 fn setWindowTitle(viewport: ?*c.ImGuiViewport, title: [*c]const u8) callconv(.c) void {
     const d = dataOf(viewport) orelse return;
-    d.window.setTitle(.from(std.mem.span(@as([*:0]const u8, title))));
+    d.window.setTitle(std.mem.span(@as([*:0]const u8, title)));
 }
 
 fn setWindowAlpha(viewport: ?*c.ImGuiViewport, alpha: f32) callconv(.c) void {

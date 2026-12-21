@@ -46,7 +46,7 @@ fn set(s: *Source, text: []const u8) error{OutOfMemory}!void {
 
 /// It's been typed in.
 pub fn read(s: *Source) error{OutOfMemory}!void {
-    try s.set(s.editor.text().slice());
+    try s.set(s.editor.text());
 }
 
 pub fn caret(s: *const Source) u32 {
@@ -55,7 +55,7 @@ pub fn caret(s: *const Source) u32 {
 
 /// As if it was typed.
 pub fn replace(s: *Source, start: u32, end: u32, with: []const u8) error{OutOfMemory}!void {
-    s.editor.replace(.{ .start = start, .end = end }, .from(with));
+    s.editor.replace(.{ .start = start, .end = end }, with);
     try s.read();
 }
 

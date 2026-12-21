@@ -33,8 +33,8 @@ pub fn build(x: *About, a: std.mem.Allocator, ui: Ui.View) !void {
     }
     const last = in.row();
     last.gap();
-    last.button(.from("Licences"), .init(x, openLicenses));
-    last.button(.from("Open log"), .init(x, openLog));
+    last.button("Licences", .init(x, openLicenses));
+    last.button("Open log", .init(x, openLog));
     last.gap();
     in.canvas(about.whose_height, .from(about.whose));
 }
@@ -48,7 +48,7 @@ fn openLicenses(x: *About) void {
 }
 
 fn follow(x: *About, l: *const about.Link) void {
-    x.api.openLink(.from(l.url));
+    x.api.openLink(l.url);
 }
 
 fn drawLogo(x: *About, d: Ui.Draw, size: Vec2f) void {

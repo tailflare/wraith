@@ -166,7 +166,7 @@ fn make(over: *Overlay, api: W.Api) !*Screen {
         } },
     };
     errdefer o.free();
-    for (std.enums.values(Scope)) |x| o.scopes.set(x, api.scope(.from(@tagName(x))));
+    for (std.enums.values(Scope)) |x| o.scopes.set(x, api.scope(@tagName(x)));
     o.themes = try .read(o.arena.allocator());
     o.surface = try .init(drawing, .{ .system = &o.fonts, .theme = o.themes.of(look.theme.get() orelse api.theme()).*, .clipboard = @import("../ui/clipboard.zig").of(&o.api) });
     o.surface.ui.chords = o.picker.chords();
@@ -193,14 +193,14 @@ fn begin(o: *Screen) !void {
     if (o.looks.table == null) return error.Closing;
     o.keys = api.input().context(true);
     if (o.keys.table == null) return error.Closing;
-    _ = try o.keys.bindKey(.from("Wraith.OverlaySettings.bar"), .{}, .init(o, pressed)).get();
-    _ = try o.keys.bindKey(.from("Wraith.OverlaySettings.developerBar"), .{ .inTools = false }, .init(o, developerPressed)).get();
+    _ = try o.keys.bindKey("Wraith.OverlaySettings.bar", .{}, .init(o, pressed));
+    _ = try o.keys.bindKey("Wraith.OverlaySettings.developerBar", .{ .inTools = false }, .init(o, developerPressed));
     o.keys.enable(true);
     try o.history_keys.start();
     o.frames = api.phases().on(W.DrawUi, .init(o, frame));
     if (o.frames.table == null) return error.Closing;
     const opens = api.settings().of(W.OverlaySettings).get().bar.slice();
-    const text = if (opens.len > 0) try std.fmt.allocPrint(o.a, "Press {s} to open it.", .{api.input().chordText(opens[0]).slice()}) else null;
+    const text = if (opens.len > 0) try std.fmt.allocPrint(o.a, "Press {s} to open it.", .{api.input().chordText(opens[0])}) else null;
     defer if (text) |x| o.a.free(x);
     _ = api.toasts().push(.{ .kind = .success, .title = .from("Wraith is attached"), .text = .from(text orelse "No key is set to open the bar.") });
 }
@@ -269,7 +269,7 @@ fn frame(o: *Screen) void {
         o.last = 0;
         return o.input.rest();
     }
-    var f = o.api.graphics().frame().get() orelse return;
+    var f = o.api.graphics().frame() orelse return;
     f.dpiScale *= o.scale;
     if (f.size.width == 0 or f.size.height == 0) return;
     o.draw(&f, opened) catch |err| {
@@ -452,5 +452,5 @@ fn closeIn(ctx: *anyopaque, viewport: c.ImGuiID) void {
 
 /// `gpu.Chain`'s, for a Vulkan game.
 fn pass(ctx: *anyopaque, signal: u64) ?[]const u64 {
-    return of(ctx).api.graphics().chain(signal).optional();
+    return of(ctx).api.graphics().chain(signal);
 }

@@ -165,7 +165,7 @@ fn place(h: *Handles) bool {
     h.grips.clearRetainingCapacity();
     h.places.clearRetainingCapacity();
     if (h.marks.picker.table == null) return false;
-    const picks = h.marks.picker.all().slice();
+    const picks = h.marks.picker.all();
     if (picks.len == 0) return false;
     const scene = h.api.scene();
     const view = scene.view();
@@ -178,7 +178,7 @@ fn place(h: *Handles) bool {
         h.holdPole(scene, view, x.entity, x.chain) catch return false;
     } else h.hold(scene, view, picks) catch return false;
     if (h.items.items.len == 0) return false;
-    h.gizmo.place(.from(h.places.items));
+    h.gizmo.place(h.places.items);
     return true;
 }
 
@@ -292,13 +292,13 @@ fn turnOfParent(_: *const Handles, scene: W.Scene, view: W.SceneView, entity: W.
 }
 
 /// On the thread it's dragged on.
-fn moved(h: *Handles, to: skry.ConstSlice(W.Transform), done: bool) void {
-    h.change(to.slice()) catch |err| std.log.warn("can't move it: {t}", .{err});
-    if (done and !h.isOrbit()) h.api.history().step(.from(switch (h.mode.load(.acquire)) {
+fn moved(h: *Handles, to: []const W.Transform, done: bool) void {
+    h.change(to) catch |err| std.log.warn("can't move it: {t}", .{err});
+    if (done and !h.isOrbit()) h.api.history().step(switch (h.mode.load(.acquire)) {
         .move => "Move",
         .scale => "Scale",
         else => "Turn",
-    }));
+    });
 }
 
 fn isOrbit(h: *Handles) bool {
@@ -325,7 +325,7 @@ fn change(h: *Handles, to: []const W.Transform) !void {
             try edits.append(h.a, .{ .entity = x.entity, .to = .{ .chain = x.aimed(at) orelse continue } });
             continue;
         }
-        if (x.count == 0) try scene.components(W.Transform).set(x.entity, at).check();
+        if (x.count == 0) try scene.components(W.Transform).set(x.entity, at);
         for (h.grips.items[x.first..][0..x.count]) |*grip| try edits.append(h.a, .{ .entity = x.entity, .to = .{ .bone = grip.to(at) orelse continue } });
     }
     try pose.write(h.a, scene, edits.items);

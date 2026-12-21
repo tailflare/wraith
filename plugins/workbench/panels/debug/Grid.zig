@@ -64,7 +64,7 @@ const Row = struct {
     pub fn put(r: Row, column: usize, ui: Ui.View) bool {
         const x = r.of;
         if (column != 1 or x.typing != r.at()) return false;
-        ui.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .grow = 1, .on = true }).field(.empty, .from(x.typed.items), .init(x, setTyped), .init(x, entered), .none);
+        ui.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .grow = 1, .on = true }).field("", x.typed.items, .init(x, setTyped), .init(x, entered), .none);
         return true;
     }
 
@@ -96,11 +96,11 @@ pub fn build(x: *Grid, ui: Ui.View, cpu: *const W.Cpu, t: ?*const W.StoppedThrea
 
     const has = one != null;
     if (stop != 0) {
-        ui.with(.{ .enabled = has and one.?.at() != registers.sp, .tip = .from("Used when the thread continues") }).command(.from("Change"), x.shared.keys.panel.now.change, .init(x, change));
+        ui.with(.{ .enabled = has and one.?.at() != registers.sp, .tip = .from("Used when the thread continues") }).command("Change", x.shared.keys.panel.now.change.slice(), .init(x, change));
         ui.line();
     }
-    ui.with(.{ .enabled = has }).command(.from("Copy"), x.shared.keys.panel.now.copy, .init(x, copy));
-    ui.command(.from("Copy all"), .empty, .init(x, copyAll));
+    ui.with(.{ .enabled = has }).command("Copy", x.shared.keys.panel.now.copy.slice(), .init(x, copy));
+    ui.command("Copy all", &.{}, .init(x, copyAll));
     ui.line();
     Shared.places(ui, x.spot() != null, x, spot);
 }
@@ -109,14 +109,14 @@ pub fn build(x: *Grid, ui: Ui.View, cpu: *const W.Cpu, t: ?*const W.StoppedThrea
 fn take(x: *Grid) !void {
     const a = x.rows.arena.allocator();
     const api = x.shared.api;
-    const stack: ?W.MemoryRegion = api.memory().regionAt(Debugging.spOf(&x.cpu)).get() catch null;
+    const stack: ?W.MemoryRegion = api.memory().regionAt(Debugging.spOf(&x.cpu)) catch null;
     for (0..registers.names.len) |i| try x.rows.add(.{ .key = i, .of = x, .is = switch (registers.get(&x.cpu, i)) {
         .xmm => "",
         .whole => |v| if (i == registers.flags)
             registers.sayFlags(a, v)
         else if (stack != null and v >= stack.?.start and v - stack.?.start < stack.?.size)
             "stack"
-        else if (api.addresses().nameOf(v).optional()) |name| try a.dupe(u8, name) else "",
+        else if (api.addresses().nameOf(v)) |name| try a.dupe(u8, name) else "",
     } });
 }
 
@@ -133,16 +133,16 @@ fn change(x: *Grid) void {
     x.asked += 1;
 }
 
-fn setTyped(x: *Grid, text: skry.String) void {
+fn setTyped(x: *Grid, text: []const u8) void {
     x.typed.clearRetainingCapacity();
-    x.typed.appendSlice(x.shared.a, text.slice()) catch {};
+    x.typed.appendSlice(x.shared.a, text) catch {};
 }
 
-fn entered(x: *Grid, text: skry.String) void {
+fn entered(x: *Grid, text: []const u8) void {
     const i = x.typing orelse return;
     x.typing = null;
     const t = x.shared.debugging.current() orelse return;
-    if (t.id == x.stop) x.set(t, i, text.slice());
+    if (t.id == x.stop) x.set(t, i, text);
 }
 
 /// Hex, or a name for an address.
@@ -151,7 +151,7 @@ fn set(x: *Grid, t: *const W.StoppedThread, i: usize, text: []const u8) void {
     var cpu = t.cpu;
     registers.read(&cpu, i, text) catch {
         const whole = registers.get(&cpu, i) == .whole;
-        const address = if (whole) x.shared.api.addresses().find(.from(std.mem.trim(u8, text, " ")), .empty).get() catch null else null;
+        const address = if (whole) x.shared.api.addresses().find(std.mem.trim(u8, text, " "), &.{}) catch null else null;
         const said = if (address) |to| units.say(x.rows.arena.allocator(), "{X}", .{to}) else return d.say(if (whole) "Not valid hex or a name" else "Enter one, two or four numbers, or hex");
         registers.read(&cpu, i, said) catch return;
     };

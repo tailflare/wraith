@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const Cpu = @import("host_asm").Cpu;
+const context = @import("context.zig");
 
 /// The call's registers, then the result's. Above it are the stub's hook and the return address.
 pub const Frame = extern struct {
@@ -226,6 +227,99 @@ comptime {
         \\.text
         \\.att_syntax prefix
     );
+}
+
+/// Where a detour with a context gets its arguments.
+pub const Plan = struct {
+    ecx: Source = .keep,
+    edx: Source = .keep,
+
+    /// A word put into the stack arguments.
+    insert: ?struct { at: u32, from: Source } = null,
+
+    /// The callee takes its arguments off the stack, so the detour takes one more word.
+    pops: bool,
+};
+
+pub const Source = enum { keep, value, ecx, edx };
+
+pub fn plan(shape: context.Shape) error{Unsupported}!Plan {
+    const hidden = shape.result.hidden();
+    return switch (shape.convention) {
+        .c, .stdcall => .{ .insert = .{ .at = @intFromBool(hidden), .from = .value }, .pops = shape.convention == .stdcall },
+        // `this` moves from ECX to the stack, after any hidden pointer
+        .thiscall => if (shape.params.len == 0) .{ .ecx = .value, .pops = true } else .{ .ecx = .value, .insert = .{ .at = @intFromBool(hidden), .from = .ecx }, .pops = true },
+        .fastcall => fastcall(shape.params, hidden),
+        .vectorcall => error.Unsupported,
+    };
+}
+
+/// The first two words that fit go in ECX and EDX, a hidden pointer first.
+fn fastcall(params: []const context.Value, hidden: bool) Plan {
+    var p: Plan = .{ .pops = true };
+    const first = fitting(params, 0) orelse {
+        if (hidden) p.edx = .value else p.ecx = .value;
+        return p;
+    };
+    if (hidden) {
+        // ECX keeps the pointer, and what was in EDX goes on the stack
+        p.edx = .value;
+        p.insert = .{ .at = words(params[0..first], null), .from = .edx };
+        return p;
+    }
+    p.ecx = .value;
+    p.edx = .ecx;
+    const second = fitting(params, first + 1) orelse return p;
+    p.insert = .{ .at = words(params[0..second], first), .from = .edx };
+    return p;
+}
+
+fn fitting(params: []const context.Value, from: usize) ?usize {
+    for (params[from..], from..) |v, i| if (v.kind == .int and v.size <= 4) return i;
+    return null;
+}
+
+/// Stack words `params` take, but `skip`, which is in a register.
+fn words(params: []const context.Value, skip: ?usize) u32 {
+    var n: u32 = 0;
+    for (params, 0..) |v, i| if (i != skip) {
+        n += @max(1, (v.size + 3) / 4);
+    };
+    return n;
+}
+
+/// `f` and its stack arguments with `value` put in. Gives the stack arguments' count.
+pub fn shift(f: *const Frame, args: [*]const usize, count: usize, value: usize, p: Plan, out: *Frame, out_args: []usize) usize {
+    out.* = f.*;
+    if (pick(f, p.ecx, value)) |x| out.ecx = x;
+    if (pick(f, p.edx, value)) |x| out.edx = x;
+    const in = p.insert orelse {
+        @memcpy(out_args[0..count], args[0..count]);
+        return count;
+    };
+    const at = @min(in.at, count);
+    @memcpy(out_args[0..at], args[0..at]);
+    out_args[at] = pick(f, in.from, value).?;
+    @memcpy(out_args[at + 1 .. count + 1], args[at..count]);
+    return count + 1;
+}
+
+/// Puts the detour's result back in `f`, less the word put in if it pops.
+pub fn unshift(f: *Frame, from: *const Frame, p: Plan) void {
+    f.eax = from.eax;
+    f.edx = from.edx;
+    f.st0 = from.st0;
+    f.has_st0 = from.has_st0;
+    f.popped = if (p.insert != null and p.pops and from.popped >= 4) from.popped - 4 else from.popped;
+}
+
+fn pick(f: *const Frame, s: Source, value: usize) ?u32 {
+    return switch (s) {
+        .keep => null,
+        .value => value,
+        .ecx => f.ecx,
+        .edx => f.edx,
+    };
 }
 
 /// The hook of the call an exception's leaving, from what its handler is given.

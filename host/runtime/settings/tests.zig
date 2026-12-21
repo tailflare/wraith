@@ -73,7 +73,7 @@ const Test = struct {
     }
 
     fn done(_: *Test, p: anytype) !void {
-        try (try rt.await(io, p)).check();
+        try rt.await(io, p);
     }
 
     fn set(t: *Test, comptime group: []const u8, field: []const u8, value: W.SettingValue.Value) !void {
@@ -200,7 +200,7 @@ test "as they're shown" {
     var p = t.h.plugins[1].settings.list();
     defer p.drop();
     var groups: skry.Slice(W.SettingGroup) = .empty;
-    try p.take(&groups).check();
+    try p.take(&groups);
     try testing.expectEqual(3, groups.len);
     const look = groups.slice()[0];
     try testing.expectEqualStrings("example.first", look.plugin.slice());
@@ -237,7 +237,7 @@ test "a choice that can be null has none of them as its first" {
         var p = t.h.plugins[1].settings.list();
         defer p.drop();
         var groups: skry.Slice(W.SettingGroup) = .empty;
-        try p.take(&groups).check();
+        try p.take(&groups);
         const all = groups.slice()[2].settings.slice();
         for ([_][]const u8{ "As the game has it", "Top", "Bottom left", "Off" }, all[0].choices.slice()) |want, got| try testing.expectEqualStrings(want, got.slice());
         try testing.expectEqualStrings("None", all[1].choices.slice()[0].slice());
@@ -319,9 +319,9 @@ test "a binding follows the key a setting holds" {
     var pressed: Pressed = .{};
     const context = t.h.plugins[0].input().context(false);
     context.enable(true);
-    try testing.expectError(error.Invalid, context.bindKey(.from("Example.Look.scale"), .{}, .init(&pressed, Pressed.heard)).get());
-    try testing.expectError(error.Invalid, context.bindKey(.from("Example.Keys.gone"), .{}, .init(&pressed, Pressed.heard)).get());
-    _ = try context.bindKey(.from("Example.Keys.next"), .{}, .init(&pressed, Pressed.heard)).get();
+    try testing.expectError(error.Invalid, context.bindKey("Example.Look.scale", .{}, .init(&pressed, Pressed.heard)));
+    try testing.expectError(error.Invalid, context.bindKey("Example.Keys.gone", .{}, .init(&pressed, Pressed.heard)));
+    _ = try context.bindKey("Example.Keys.next", .{}, .init(&pressed, Pressed.heard));
     const router = t.h.display.input.router();
     for ([_][]const Ui.Chord{ &.{}, &.{.{ .control = .of(.{ .key = .f7 }) }}, &.{.{ .control = .of(.{ .key = .f9 }) }}, &.{ .{ .control = .of(.{ .key = .f9 }) }, .{ .control = .of(.{ .key = .f7 }) } } }, [_]u32{ 0, 1, 1, 2 }) |keys, times| {
         try t.set("Example.Keys", "next", .{ .keys = .from(keys) });

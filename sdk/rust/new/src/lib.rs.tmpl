@@ -1,0 +1,18 @@
+//! $Name: logs a line as it starts.
+
+use wraith::Wraith::{Api, Level, PluginMainInterface, StartError};
+
+struct Plugin;
+
+impl PluginMainInterface for Plugin {
+    async fn start(&self, wraith: Api) -> Result<(), StartError> {
+        wraith.log().write(Level::info, "Hello from $Name");
+        Ok(())
+    }
+
+    async fn stop(&self) {}
+}
+
+static PLUGIN: Plugin = Plugin;
+
+wraith_sdk::entry!(PLUGIN);

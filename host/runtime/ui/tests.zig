@@ -82,7 +82,7 @@ test "monitors have the primary first, and where the mouse is and Windows' theme
     try h.init(true);
     defer h.deinit();
     const w = h.plugins[0].windows();
-    const monitors = w.monitors().slice();
+    const monitors = w.monitors();
     try testing.expect(monitors.len != 0 and monitors[0].primary);
     try testing.expect(monitors[0].dpiScale >= 1 and monitors[0].area.width >= monitors[0].work.width);
     _ = w.mouse();
@@ -118,8 +118,8 @@ test "every plugin's windows that are shown are listed, and closed and minimized
     const first = windows.create(plain);
     const second = h.plugins[1].windows().create(plain);
     const third = windows.create(plain);
-    first.setTitle(.from("First"));
-    second.setTitle(.from("Second"));
+    first.setTitle("First");
+    second.setTitle("Second");
     for ([_]W.Window{ first, second, third }) |w| w.show(false);
     // The last has no title
     for ([_]W.Window{ first, second, third }) |w| try until(handleOf(w), {}, struct {
@@ -127,7 +127,7 @@ test "every plugin's windows that are shown are listed, and closed and minimized
             return native.isVisible(x);
         }
     }.f);
-    const shown = windows.shown().slice();
+    const shown = windows.shown();
     try testing.expectEqual(2, shown.len);
     try testing.expectEqualStrings("First", shown[0].title.slice());
     try testing.expectEqualStrings("Second", shown[1].title.slice());
@@ -141,7 +141,7 @@ test "every plugin's windows that are shown are listed, and closed and minimized
             return sys.ok(M.IsIconic(x));
         }
     }.f);
-    try testing.expect(windows.shown().slice()[1].minimized);
+    try testing.expect(windows.shown()[1].minimized);
     const handle = first.handle();
     try testing.expect(windows.act(handle, .close));
     // It's posted, and sent messages would overtake it

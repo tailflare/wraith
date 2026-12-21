@@ -58,6 +58,26 @@ pub fn stop() void {
     live.clearAndFree(a);
 }
 
+/// `walked` from `caller` on, as what's above it is how it was asked for. If the walk didn't reach it, it's last.
+fn startAt(walked: []const usize, caller: usize, out: *[Trace.depth]usize) usize {
+    const from = if (caller == 0) walked else if (std.mem.findScalar(usize, walked, caller)) |i| walked[i..] else {
+        const n = @min(walked.len, Trace.depth - 1);
+        @memcpy(out[0..n], walked[0..n]);
+        out[n] = caller;
+        return n + 1;
+    };
+    const n = @min(from.len, Trace.depth);
+    @memcpy(out[0..n], from[0..n]);
+    return n;
+}
+
+test startAt {
+    var out: [Trace.depth]usize = undefined;
+    try std.testing.expectEqualSlices(usize, &.{ 3, 4 }, out[0..startAt(&.{ 1, 2, 3, 4 }, 3, &out)]);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 2, 9 }, out[0..startAt(&.{ 1, 2 }, 9, &out)]);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, out[0..startAt(&.{ 1, 2 }, 0, &out)]);
+}
+
 /// Copies the current ones to `out`, with `to`, most allocations first.
 pub fn copy(to: Allocator, out: *std.ArrayList(Trace)) error{OutOfMemory}!void {
     // Made outside the lock, as `to` may be followed
@@ -78,10 +98,11 @@ pub fn copy(to: Allocator, out: *std.ArrayList(Trace)) error{OutOfMemory}!void {
     }.more);
 }
 
-/// `size` bytes at `address` were allocated from `r`. Out of memory, it's missed.
-pub noinline fn allocated(r: *const Record, address: usize, size: usize) void {
+/// `size` bytes at `address` were allocated from `r` for `caller`, a return address or 0. Out of memory, it's missed.
+pub noinline fn allocated(r: *const Record, address: usize, size: usize, caller: usize) void {
     var t: Trace = .{ .heap = r, .frames = undefined, .len = undefined };
-    t.len = os.symbols.callers(&t.frames, 1).len;
+    var walked: [Trace.depth * 2]usize = undefined;
+    t.len = startAt(os.symbols.callers(&walked, 1), caller, &t.frames);
     var h: std.hash.Wyhash = .init(@intFromPtr(r));
     h.update(std.mem.sliceAsBytes(t.callers()));
     lock.lock();

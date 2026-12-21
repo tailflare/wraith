@@ -119,7 +119,7 @@ test "tweaks patch the game while they're on, with the groups they're in" {
     try x.write(source);
     _ = try x.becomes("Five", .off);
     try testing.expectEqual(1, page.run());
-    try testing.expectEqual(0, x.t.scripts.files().slice().len);
+    try testing.expectEqual(0, x.t.scripts.files().len);
 
     try x.set("Five", true);
     const five = try x.becomes("Five", .running);
@@ -190,7 +190,7 @@ test "an edit waits for what's on to be run again, and what's saved as on starts
         os.thread.sleepMs(5);
     }
     try testing.expectEqual(2, page.run());
-    x.t.scripts.run(.from(path));
+    x.t.scripts.run(path);
     for (0..1000) |_| {
         x.t.h.plugins.step();
         if (page.run() == 3) break;
@@ -209,7 +209,7 @@ test "an edit waits for what's on to be run again, and what's saved as on starts
     _ = try x.becomes("/A", .running);
     try testing.expectEqual(4, page.run());
 
-    x.t.scripts.stop(.from(path));
+    x.t.scripts.stop(path);
     _ = try x.becomes("/A", .off);
     try x.t.becomes(null);
     try testing.expectEqual(1, page.run());
@@ -417,7 +417,7 @@ test "what a tweak's own code makes goes as it goes off, and what it left of its
         \\[Tweak] namespace Lua {
         \\    code lua {
         \\        left.wraith = wraith
-        \\        wraith:code():patchBytes(@, '\xB8\x02\x00\x00\x00', '')
+        \\        wraith:code():patchBytes(@, '\xB8\x02\x00\x00\x00', {})
         \\        wraith:tasks():spawn(function() print('lua in') wraith:tasks():sleep(1000000000000) print('after') wraith:id() print('out') end)
         \\        function stop() wraith:id() print('lua stop') end
         \\    }
@@ -425,7 +425,7 @@ test "what a tweak's own code makes goes as it goes off, and what it left of its
         \\[Tweak] namespace Js {
         \\    code js {
         \\        left.wraith = wraith;
-        \\        wraith.code().patchBytes(@, new Uint8Array([0xB8, 3, 0, 0, 0]), '');
+        \\        wraith.code().patchBytes(@, new Uint8Array([0xB8, 3, 0, 0, 0]), {});
         \\        wraith.tasks().spawn(async () => { print('js in'); await wraith.tasks().sleep(1000000000000); print('out'); });
         \\        function stop() { wraith.id(); print('js stop'); }
         \\    }

@@ -12,16 +12,16 @@ pub fn of(api: *const W.Api) kit.Surface.Clipboard {
 
 fn pasted(ctx: *anyopaque) ?[]const u8 {
     const api: *const W.Api = @ptrCast(@alignCast(ctx));
-    const text = api.clipboard().text().get() catch |err| {
+    const text = api.clipboard().text() catch |err| {
         std.log.warn("can't paste: {s}", .{whyOf(api, err)});
         return null;
     };
-    return text.optional();
+    return text;
 }
 
 fn copy(ctx: *anyopaque, text: []const u8) void {
     const api: *const W.Api = @ptrCast(@alignCast(ctx));
-    api.clipboard().setText(.from(text)).check() catch |err| std.log.warn("can't copy: {s}", .{whyOf(api, err)});
+    api.clipboard().setText(text) catch |err| std.log.warn("can't copy: {s}", .{whyOf(api, err)});
 }
 
 fn whyOf(api: *const W.Api, err: anyerror) []const u8 {

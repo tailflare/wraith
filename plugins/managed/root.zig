@@ -39,28 +39,24 @@ const Plugin = struct {
     dotnet: Dotnet = undefined,
     watching: W.TaskGroup = .none,
 
-    pub fn apiLevel(_: *Plugin) u32 {
-        return W.api_level;
-    }
-
     pub fn start(p: *Plugin, given: W.Api) Skry.Promise(W.StartError) {
         p.api = given;
         p.heaps = .init(given);
         builtin.log_a = p.heaps.get(.main);
         builtin.log = given.log();
-        builtin.tasks = .{ .tasks = given.tasks() };
+        builtin.tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
         p.dotnet = .{ .gpa = p.heaps.get(.main), .api = given };
         given.loadDotnet(.from(&p.dotnet));
         p.watching = given.tasks().group();
         const going = p.watching.table != null and p.watching.start(.init(p, watch));
-        return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(if (going) {} else @as(W.StartError.Error!void, error.Failed))) catch .none;
+        return .ready(given.runtime(), if (going) {} else @as(W.StartError.Error!void, error.Failed));
     }
 
     pub fn stop(p: *Plugin) Skry.Done {
         // Its offer ends with it
         if (p.watching.table != null) p.watching.drop();
         p.watching = .none;
-        return rt.settled(p.api.runtime(), Skry.Done, {}) catch .none;
+        return .ready(p.api.runtime());
     }
 
     fn watch(p: *Plugin) void {
@@ -69,7 +65,7 @@ const Plugin = struct {
         for (&names, all) |*n, m| n.* = .from(m);
         var looking: []const skry.String = &names;
         while (true) {
-            const found = p.api.memory().awaitModule(.from(looking)).get() orelse return;
+            const found = p.api.memory().awaitModule(looking) orelse return;
             const name = found.name.slice();
             inline for (.{ Mono, Il2Cpp, CoreClr }) |B| for (B.modules) |m| if (std.ascii.eqlIgnoreCase(m, name)) {
                 if (B != CoreClr or !p.dotnet.isOurs()) return p.serve(B, m);
@@ -146,30 +142,36 @@ fn Ending(comptime R: type) type {
     return struct {
         /// There before the detour's first call.
         var runtime: *R = undefined;
-        var original: usize = 0;
+        var no_args: W.Detour(fn () callconv(.c) void) = undefined;
+        var an_arg: W.Detour(fn (usize) callconv(.c) void) = undefined;
 
         fn hook(api: W.Api, r: *R, module: []const u8) W.Hook {
             runtime = r;
-            const at = api.memory().exported(.from(module), .from(shutdown.name)).get() catch return .none;
-            const detour = switch (shutdown.args) {
-                0 => @intFromPtr(&none),
-                1 => @intFromPtr(&one),
+            const at = api.memory().exported(module, shutdown.name) catch return .none;
+            const made = switch (shutdown.args) {
+                0 => add(api, at, none, &no_args),
+                1 => add(api, at, one, &an_arg),
                 else => unreachable,
             };
-            return api.hooks().add(at, detour, .{ .original = &original, .direct = true }).get() catch |err| {
+            return made catch |err| {
                 std.log.warn("can't hook {s}, so calls as the game exits can crash it: {s}", .{ shutdown.name, rt.explanation(api.runtime(), err) });
                 return .none;
             };
         }
 
+        fn add(api: W.Api, at: usize, comptime detour: anytype, into: anytype) W.HookError.Error!W.Hook {
+            try api.hooks().add(@TypeOf(detour), @ptrFromInt(at), .from(detour), into, .{ .direct = true });
+            return into.hook;
+        }
+
         fn none() callconv(.c) void {
             ended();
-            @as(*const fn () callconv(.c) void, @ptrFromInt(original))();
+            no_args.original();
         }
 
         fn one(x: usize) callconv(.c) void {
             ended();
-            @as(*const fn (usize) callconv(.c) void, @ptrFromInt(original))(x);
+            an_arg.original(x);
         }
 
         fn ended() void {
@@ -181,13 +183,8 @@ fn Ending(comptime R: type) type {
 
 var plugin: Plugin = .{};
 
-export fn wraith_plugin() callconv(.c) W.PluginMain {
-    return .from(&plugin);
-}
-
 comptime {
-    const entry: W.Entry = &wraith_plugin;
-    _ = entry;
+    W.entry.give(&plugin);
 }
 
 test {

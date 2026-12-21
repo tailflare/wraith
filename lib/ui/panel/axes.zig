@@ -25,7 +25,7 @@ pub fn add(v: *Builder, comptime T: type, values: []const T, range: Ui.Range, ch
     inline for (.{ "x", "y", "z" }, .{ "X", "Y", "Z" }, .{ Ui.Tone.danger, Ui.Tone.success, Ui.Tone.main }) |axis, label, tone| {
         for (one, x.all) |*to, all| to.* = @field(all, axis);
         in.next = .{ .id = 0, .what = .gap, .grow = 1, .tone = tone, .enabled = as.enabled, .tip = as.tip, .size = as.size };
-        in.numbers(.from(label), .from(@as([]const f64, one)), range, .init(x, Axes(T).set(axis)));
+        in.numbers(label, @as([]const f64, one), range, .init(x, Axes(T).set(axis)));
     }
 }
 
@@ -43,15 +43,15 @@ fn Axes(comptime T: type) type {
         to: []T,
         changed: Changed(T),
 
-        fn set(comptime axis: []const u8) fn (*Self, skry.ConstSlice(f64)) void {
+        fn set(comptime axis: []const u8) fn (*Self, []const f64) void {
             return struct {
-                fn run(x: *Self, to: skry.ConstSlice(f64)) void {
-                    for (x.all, x.to, to.slice()) |*all, *one, value| {
+                fn run(x: *Self, to: []const f64) void {
+                    for (x.all, x.to, to) |*all, *one, value| {
                         @field(all, axis) = value;
                         one.* = if (T == Vec3d) all.* else turnOf(all.*);
                     }
                     if (T == Quatd) x.from.turn(x.id, x.all);
-                    if (x.changed.table != null) x.changed.call(.{skry.ConstSlice(T).from(@as([]const T, x.to))});
+                    if (x.changed.table != null) x.changed.call(.{@as([]const T, x.to)});
                 }
             }.run;
         }

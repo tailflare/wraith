@@ -1,6 +1,4 @@
-//! Reloads dev plugins as they're rebuilt. Told of changes in the dev folders, it waits till they've been quiet for half
-//! a second, so a build still being written isn't loaded. A folder that can't be watched is checked every 5 seconds.
-//! Runs as a task of the daemon's, till `stop`.
+//! Reloads dev plugins half a second after their folders go quiet.
 
 const std = @import("std");
 const os = @import("lib_os");

@@ -12,7 +12,14 @@ const serving = @import("serve.zig");
 const Unit = lang.Unit;
 const DeclId = Unit.DeclId;
 const W = script.W;
+const Skry = script.Skry;
 const Fail = script.Fail;
+
+/// A hook's detour, which takes the hook first.
+const Detour = @typeInfo(@typeInfo(@FieldType(W.Hooks.Table, "add")).pointer.child).@"fn".param_types[3].?;
+
+/// Any function, as hooks see it.
+const AnyFn = fn () callconv(.c) void;
 
 pub fn Hooks(comptime S: type, comptime L: type) type {
     return struct {
@@ -44,10 +51,12 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             uses: []const Use,
             plan: *const dyn.Plan,
             closure: *dyn.Closure = undefined,
-            hook: W.Hook = .none,
 
-            /// The previous hook or the game's function. 0 for a `.wrs`'s own function.
-            original: usize = 0,
+            /// Its detour's, which calls `closure`.
+            calls: Detour.Table = undefined,
+
+            /// Its hook and original. None for a `.wrs`'s own function.
+            made: W.Detour(AnyFn) = .{ .hook = .none, .original = undefined },
 
             /// It's a function of a `.wrs`'s own, which its next start has again.
             in_script: bool = false,
@@ -87,34 +96,41 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             const names = try L.paramNames(cx, handler);
             const uses = try core.arena.allocator().alloc(Use, names.len);
             for (names, uses) |n, *u| u.* = if (std.mem.eql(u8, n, "hook")) .hook else if (std.mem.eql(u8, n, "context")) .context else .arg;
-            const hk = try create(cx, f, handler, uses);
+            const hk = try create(cx, f, handler, uses, .detour);
             if (!L.isNil(on, options)) {
                 const c = L.recordGet(on, options, "context");
                 defer L.drop(on, c);
                 if (!L.isNil(on, c)) hk.context = try L.hold(on, c);
             }
             hk.enabled.store(!flag(on, options, "disabled"), .release);
-            const made = hooks.add(address, hk.closure.code, .{
-                .pointer = flag(on, options, "pointer"),
-                .direct = flag(on, options, "direct"),
-                .original = &hk.original,
-            });
-            hk.hook = made.get() catch |err| {
+            hk.calls = .{ .drop = null, .call = @ptrFromInt(hk.closure.code) };
+            const shape = try shapeOf(core, hk.signature);
+            const detour_: Detour = .{ .self = hk, .table = &hk.calls };
+            const o: W.HookOptions = .{ .direct = flag(on, options, "direct") };
+            const made = if (flag(on, options, "pointer"))
+                hooks.table.?.addSlot(hooks.self, shape, @ptrFromInt(address), detour_, &hk.made, o)
+            else
+                hooks.table.?.add(hooks.self, shape, @ptrFromInt(address), detour_, &hk.made, o);
+            made.check() catch |err| {
                 hk.removed = true;
                 return S.raise(cx, x.name, @errorName(err));
             };
             return hk;
         }
 
-        /// The native function `handler` is, called as `f` is, in no hook yet.
-        fn create(cx: *Call, f: DeclId, handler: L.Value, uses: []const Use) Fail!*Hooked {
+        /// The native function `handler` is, as `f` or its detour, in no hook yet.
+        fn create(cx: *Call, f: DeclId, handler: L.Value, uses: []const Use, as: enum { function, detour }) Fail!*Hooked {
             const core = cx.core;
             const name = core.unit.decl(f).name;
             const hk = try core.arena.allocator().create(Hooked);
             const signature = S.Game.signatureOf(core, f);
             const plan = try core.planOf(cx, name, .{ .hook = f }, signature, .object);
             hk.* = .{ .core = core, .life = cx.life, .name = name, .signature = signature, .handler = try L.hold(cx.on, handler), .uses = uses, .plan = plan, .answers = .init(core.gpa), .next = core.hooked };
-            hk.closure = dyn.Closure.make(core.gpa, &core.stubs, plan, &detour, hk) catch |err| {
+            const closure = switch (as) {
+                .function => dyn.Closure.make(core.gpa, &core.stubs, plan, &called, hk),
+                .detour => dyn.Closure.make(core.gpa, &core.stubs, try core.planOf(cx, name, .{ .detour = f }, signature, .object), &detour, hk),
+            };
+            hk.closure = closure catch |err| {
                 L.unhold(core, hk.handler);
                 return err;
             };
@@ -146,7 +162,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
                 L.unhold(core, before);
                 hk.life = cx.life;
                 break :blk hk;
-            } else try create(cx, f, handler, &.{});
+            } else try create(cx, f, handler, &.{}, .function);
             hk.in_script = true;
             hk.enabled.store(true, .release);
             core.made_lock.lock();
@@ -197,6 +213,47 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             }
         }
 
+        /// `sig`'s shape, which the host calls a detour by.
+        fn shapeOf(core: *Core, sig: Unit.Signature) error{OutOfMemory}!*const Skry.FnShape {
+            const a = core.arena.allocator();
+            const params = try a.alloc(Skry.ValueShape, sig.params.len);
+            for (sig.params, params) |p, *v| v.* = valueShape(core, p.type);
+            const platform = core.unit.variants[core.variant].platform;
+            const x86 = platform.arch() == .x86;
+            const shape = try a.create(Skry.FnShape);
+            shape.* = .{
+                .convention = switch (sig.convention) {
+                    .c => .c,
+                    .system => if (x86 and platform.os() == .windows) .stdcall else .c,
+                    .stdcall => .stdcall,
+                    .thiscall => .thiscall,
+                    .fastcall => .fastcall,
+                    .vectorcall => .vectorcall,
+                },
+                .params = .from(params),
+                .result = valueShape(core, sig.ret),
+                .variadic = sig.variadic,
+            };
+            return shape;
+        }
+
+        fn valueShape(core: *const Core, t: Unit.TypeId) Skry.ValueShape {
+            const u = core.unit;
+            const kind: Skry.ValueKind = switch (u.resolved(t)) {
+                .void => return .{ .kind = .none, .size = 0, .alignment = 1 },
+                .float => .float,
+                .optional => |c| if (u.nullable(c)) .int else .aggregate,
+                .slice, .string, .error_union, .function => .aggregate,
+                .decl => |x| switch (u.decl(x).kind) {
+                    .@"struct", .@"union", .trait, .bitfield => .aggregate,
+                    else => .int,
+                },
+                else => .int,
+            };
+            const m = u.mem(t, core.variant);
+            return .{ .kind = kind, .size = @intCast(m.size), .alignment = @intCast(m.alignment) };
+        }
+
         fn flag(on: L.On, options: L.Value, name: [*:0]const u8) bool {
             if (L.isNil(on, options)) return false;
             const v = L.recordGet(on, options, name);
@@ -216,14 +273,14 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             hk.removed = true;
             const lent = L.letGo(cx.core);
             defer L.takeBack(cx.core, lent);
-            hk.hook.drop();
+            hk.made.hook.drop();
         }
 
         /// `hook.original(...)`: the hook before it, or the game's function.
         pub fn callOriginal(cx: *Call, hk: *Hooked, args: L.Args) Fail!L.Ret {
             if (hk.removed) return cx.fail("{s}'s hook has been removed", .{hk.name});
             cx.life = hk.life;
-            return S.Game.callAt(cx, hk.name, hk.signature, hk.plan, hk.original, args);
+            return S.Game.callAt(cx, hk.name, hk.signature, hk.plan, if (hk.in_script) 0 else @intFromPtr(hk.made.original), args);
         }
 
         /// Once Wraith's taken them all out, after the engine.
@@ -235,12 +292,17 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             }
         }
 
-        /// Every hooked call, on the calling thread.
+        /// Every hooked call, on the calling thread, with the hook first.
         fn detour(data: ?*anyopaque, args: []const *anyopaque, result: *anyopaque) void {
+            called(data, args[1..], result);
+        }
+
+        /// Every call of a `.wrs`'s own function or hooked one, on the calling thread.
+        fn called(data: ?*anyopaque, args: []const *anyopaque, result: *anyopaque) void {
             const hk: *Hooked = @ptrCast(@alignCast(data));
             if (hk.enabled.load(.acquire) and handled(hk, args, result)) return;
-            if (hk.original == 0) return @memset(@as([*]u8, @ptrCast(result))[0..hk.plan.ret_size], 0);
-            dyn.call(hk.plan, hk.original, @ptrCast(args), result);
+            if (hk.in_script) return @memset(@as([*]u8, @ptrCast(result))[0..hk.plan.ret_size], 0);
+            dyn.call(hk.plan, @intFromPtr(hk.made.original), @ptrCast(args), result);
         }
 
         /// Whether the handler replaced the call. If not, the original runs.

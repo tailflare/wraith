@@ -12,6 +12,7 @@ const Answers = @import("game/Answers.zig");
 const Scopes = @import("Scopes.zig");
 const parks = @import("parks.zig");
 const Things = @import("Things.zig");
+const Usage = @import("Usage.zig");
 const Phases = @import("graphics/Phases.zig");
 const PluginPhases = @import("graphics/PluginPhases.zig").PluginPhases;
 const W = wraith.Wraith;
@@ -558,6 +559,10 @@ pub fn lockAsync(t: *Tasks, l: *W.Lock, cancelable: bool) Skry.Promise(bool) {
     return parks.later(t, lock, .{ t, l, cancelable });
 }
 
+pub fn tryLock(_: *Tasks, l: *W.Lock) bool {
+    return atomic.cmpxchg(u32, &l.state, 0, 1, .acquire, .monotonic) == null;
+}
+
 pub fn unlock(t: *Tasks, l: *W.Lock) void {
     if (atomic.rmw(u32, &l.state, .Xchg, 0, .release) == 2) t.fibers.futexWake(&l.state, 1);
 }
@@ -883,13 +888,13 @@ test "delays settle in time, end when given up on, and are gone as it closes" {
     const short = w.delay(1);
     short.then(.init(&d, Doing.once), .none);
     try d.reached(1);
-    try short.take().check();
+    try short.take();
     short.drop();
 
     const long = w.delay(60_000);
     h.deinit();
     try testing.expect(long.settled());
-    try testing.expectError(error.gone, long.take().check());
+    try testing.expectError(error.gone, long.take());
     long.drop();
 }
 
@@ -899,9 +904,9 @@ test "what takes longer than its time's cancelled, and what's done in it isn't, 
         try h.init(on_fibers);
         const w: W.Tasks = .from(&h.tasks);
         var d: Doing = .{ .tasks = w };
-        try w.timeout(.owned(&d, Doing.once, Doing.drop), 60_000).check();
+        try w.timeout(.owned(&d, Doing.once, Doing.drop), 60_000);
         try testing.expectEqual(0, d.cancelled.load(.acquire));
-        try testing.expectError(error.TimedOut, w.timeout(.owned(&d, Doing.forever, Doing.drop), 10).check());
+        try testing.expectError(error.TimedOut, w.timeout(.owned(&d, Doing.forever, Doing.drop), 10));
         try testing.expectEqual(1, d.cancelled.load(.acquire));
         // In a task, which is cancelled with it
         var l: Limited = .{ .doing = &d };
@@ -911,7 +916,7 @@ test "what takes longer than its time's cancelled, and what's done in it isn't, 
         h.tasks.wait();
         try testing.expectError(error.Cancelled, l.result);
         try testing.expectEqual(2, d.cancelled.load(.acquire));
-        try testing.expectError(error.Cancelled, w.timeout(.owned(&d, Doing.once, Doing.drop), 10).check());
+        try testing.expectError(error.Cancelled, w.timeout(.owned(&d, Doing.once, Doing.drop), 10));
         try testing.expectEqual([2]u32{ 3, 4 }, .{ d.did.load(.acquire), d.dropped.load(.acquire) });
         h.deinit();
     }
@@ -922,7 +927,7 @@ const Limited = struct {
     result: anyerror!void = {},
 
     fn run(l: *Limited) void {
-        l.result = l.doing.tasks.timeout(.owned(l.doing, Doing.forever, Doing.drop), 60_000).check();
+        l.result = l.doing.tasks.timeout(.owned(l.doing, Doing.forever, Doing.drop), 60_000);
     }
 };
 
@@ -967,7 +972,7 @@ test "what waits has an async version, begun once it's waited on, which ends as 
         try testing.expectEqual(Later{ .drops = 1 }, given_up);
         try testing.expectEqual(Later{ .runs = 1, .drops = 1 }, later);
         var slept = true;
-        try last.take(&slept).check();
+        try last.take(&slept);
         try testing.expect(!slept);
         last.drop();
         try testing.expectError(error.gone, rt.await(testing.io, w.sleepAsync(1)));
@@ -1066,7 +1071,7 @@ test "the SDK's Io suspends tasks waiting on a std.Io.Mutex, so their threads ar
     try h.init(true);
     defer h.deinit();
     const w: W.Tasks = .from(&h.tasks);
-    var x: IoLocker = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w } };
+    var x: IoLocker = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = try ioHeap() } };
     x.lock.lockUncancelable(x.io.io());
     var held = true;
     // Else what waits for it can't finish
@@ -1116,11 +1121,65 @@ test "the SDK's Io reads and writes files from tasks, on threads that can block"
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const w: W.Tasks = .from(&h.tasks);
-    var x: IoFiler = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w }, .dir = tmp.dir };
+    var x: IoFiler = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = try ioHeap() }, .dir = tmp.dir };
     // More than there are workers
     for (0..20) |_| try testing.expect(w.spawn(.init(&x, IoFiler.run)));
     try x.doing.reached(20);
     try testing.expectEqual(20, x.right.load(.acquire));
+}
+
+/// What the SDK's `Io` holds its tasks in.
+fn ioHeap() !W.Heap {
+    return Usage.heapOf(try usage.heap.find("example.tasks", "io"));
+}
+
+/// Runs futures and a group through the SDK's `Io`, from a task.
+const IoSpawner = struct {
+    doing: Doing,
+    io: @import("wraith_sdk").Io,
+    sum: atomic.Value(u32) = .init(0),
+    never: std.Io.Event = .unset,
+    right: bool = false,
+
+    fn run(x: *IoSpawner) void {
+        defer x.doing.once();
+        const io = x.io.io();
+        var a = io.concurrent(double, .{21}) catch return;
+        var b = io.async(double, .{4});
+        var members: std.Io.Group = .init;
+        for (1..5) |n| members.concurrent(io, add, .{ x, @as(u32, @intCast(n)) }) catch return;
+        members.await(io) catch return;
+        var stuck = io.concurrent(waitForever, .{x}) catch return;
+        const cancelled = stuck.cancel(io);
+        x.right = a.await(io) == 42 and b.await(io) == 8 and x.sum.load(.acquire) == 10 and cancelled == error.Canceled;
+    }
+
+    fn double(n: u32) u32 {
+        return n * 2;
+    }
+
+    fn add(x: *IoSpawner, n: u32) void {
+        _ = x.sum.fetchAdd(n, .acq_rel);
+    }
+
+    fn waitForever(x: *IoSpawner) std.Io.Cancelable!void {
+        return x.never.wait(x.io.io());
+    }
+};
+
+test "the SDK's Io runs futures and groups as tasks, and cancels them, on fibers or threads" {
+    for ([_]bool{ true, false }) |on_fibers| {
+        var h: Harness = undefined;
+        try h.init(on_fibers);
+        defer h.deinit();
+        const r = try usage.heap.find("example.tasks", "io");
+        const w: W.Tasks = .from(&h.tasks);
+        var x: IoSpawner = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = Usage.heapOf(r) } };
+        try testing.expect(w.spawn(.init(&x, IoSpawner.run)));
+        try x.doing.reached(1);
+        try testing.expect(x.right);
+        try testing.expectEqual(0, r.live_bytes.load(.monotonic));
+    }
 }
 
 /// Runs in a scope's task and passes the scope on in every way possible.

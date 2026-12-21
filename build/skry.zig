@@ -214,8 +214,7 @@ pub const Skry = struct {
     }
 
     /// `skry_lang` and `skry_dyn` for `t`, for units, and calls and objects at run time.
-    /// A built-in plugin's `.skb` folder: its own, for the site's reference, and in `deps` what it's built with. With
-    /// its library's name, like `Wraith.Studio`.
+    /// A built-in plugin's `.skb` folder, with `deps`, named like `Wraith.Studio`.
     pub fn pluginSkb(v: Skry, folder: []const u8) struct { LazyPath, []const u8 } {
         const b = v.b;
         const library, const name = builtin(b, folder);

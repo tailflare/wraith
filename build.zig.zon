@@ -2,19 +2,19 @@
     .name = .wraith,
     .version = "0.0.0",
     .fingerprint = 0xe8511a241b9143ac,
-    .minimum_zig_version = "0.18.0-dev.1926+f34eb1057",
+    .minimum_zig_version = "0.18.0-dev.1936+475c4cee8",
     .dependencies = .{
         .skry = .{
-            .url = "git+https://github.com/tailflare/skry#1830cb50c3761a14311fe2d1a59b3a8b7fe9850c",
-            .hash = "skry-0.0.0-wA-IBYTBFQBSj5xl_l1Us_0hN89IMS_-P8cQkvtq51A_",
+            .url = "git+https://github.com/tailflare/skry#97dafffaa6530089123d255be9f0be5e74d1c40a",
+            .hash = "skry-0.0.0-wA-IBagJGACzxY2W2Vg0C-q1uETUYgqhQSL7-dyIl8Ow",
         },
         .skry_libs = .{
-            .url = "git+https://github.com/tailflare/skry-libs#0e3ecfc4d756be026a460a4d6c6ad80119b3c364",
-            .hash = "skry_libs-0.0.0-Xb7XpwyplgCY_HriFLdVV4JLuDNtm6pCpAXhmGWkzbZu",
+            .url = "git+https://github.com/tailflare/skry-libs#1d382d89f0b1833fa70bcf609f8e8af7f0ae4d75",
+            .hash = "skry_libs-0.0.0-Xb7XpwWnlgBN0oRDZOBAALSNh1QTHeIgylZrKaty3sM0",
         },
         .texzel = .{
-            .url = "git+https://github.com/tailflare/texzel#d59376b6d3248658399b534830d4f073501c99b1",
-            .hash = "texzel-0.0.0-3wtYWKgEYQHURIx0MgBt_DVZERExmEUmOBmFRWVyo7Uu",
+            .url = "git+https://github.com/tailflare/texzel#e8c2398fe92abea0752f4fadab76da2fa324e09f",
+            .hash = "texzel-0.0.0-3wtYWAAFYQHWt0RYm5tfztYjTkoO0AWQO0vRKHQU_z21",
         },
         .zydis = .{
             .url = "git+https://github.com/zyantific/zydis#4b31c345c9ada8c34d0a7a1d789c0f08f844d851",
@@ -41,12 +41,12 @@
             .hash = "N-V-__8AAEonRQDLGmzE5rsLWtgt8tvcL5ZUZSQFr0vq4ree",
         },
         .translate_c = .{
-            .url = "git+https://codeberg.org/ziglang/translate-c#df05238d1c11de0f5abab4111ddca558ccf5ccd1",
+            .url = "git+https://codeberg.org/ziglang/translate-c#97e75c54c6a70c7edd0f80ed138c7501f7e6bfdb",
             .hash = "translate_c-3.0.0-dev.5-Q_BUWrNrBwAUdJRx9GiviM-EpTLd5J3WfRCBdKTnevvD",
         },
         .rc = .{
-            .url = "git+https://codeberg.org/ziglang/rc#a187af7a1a01839bdbefa2d74b8fc5991b81d754",
-            .hash = "rc-2.0.0-dev.3-rMftL4KFAADngy3iRka6Z6zzgi00zkM3piCEF62Z-Rxi",
+            .url = "git+https://codeberg.org/ziglang/rc#f71a274b4848f9dac14fe70489796bfe1c9af8a4",
+            .hash = "rc-2.0.0-dev.4-rMftL4KFAADVd8T9Rkg0bf-Q6VwJ2L4vyBUMscWFl2ae",
         },
     },
     .paths = .{

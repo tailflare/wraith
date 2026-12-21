@@ -69,7 +69,7 @@ pub fn follow(l: *Listing) void {
         l.all = &.{};
         _ = l.arena.reset(.retain_capacity);
         if (copied(l.arena.allocator(), l.list().rows())) |rows| {
-            l.all = rows.slice();
+            l.all = rows;
             l.changes = now;
         } else |_| {}
         l.stale = true;
@@ -176,7 +176,7 @@ fn tryUpdate(l: *Listing, to: W.ListEntry) !void {
 }
 
 fn put(l: *Listing, to: W.ListEntry) !void {
-    try l.list().update(to).check();
+    try l.list().update(to);
 }
 
 /// Like `Change player.health`, the caller's to free.
@@ -230,7 +230,7 @@ pub fn add(l: *Listing, entries: []const W.ListEntry) ?u64 {
 
 /// Returns the first one's id.
 fn tryAdd(l: *Listing, entries: []const W.ListEntry, parent: u64, after: u64) !u64 {
-    return (try l.list().add(.from(entries), parent, after).get()).slice()[0];
+    return (try l.list().add(entries, parent, after))[0];
 }
 
 pub fn remove(l: *Listing) void {
@@ -242,7 +242,7 @@ pub fn remove(l: *Listing) void {
 }
 
 fn tryRemove(l: *Listing, ids: []const u64) !void {
-    l.list().remove(.from(ids));
+    l.list().remove(ids);
 }
 
 /// Moves the selected ones into `parent`, before `before`, or last for 0.
@@ -252,7 +252,7 @@ fn moveTo(l: *Listing, parent: u64, before: u64) void {
 }
 
 fn tryMove(l: *Listing, ids: []const u64, parent: u64, before: u64) !void {
-    try l.list().move(.from(ids), parent, before).check();
+    try l.list().move(ids, parent, before);
 }
 
 /// Puts them in a new group, where the first one is, and returns it.
@@ -269,9 +269,9 @@ pub fn group(l: *Listing) ?u64 {
 
 fn tryGroup(l: *Listing, ids: []const u64, parent: u64) !u64 {
     const to = l.list();
-    const made = (try to.add(.from(&[_]W.ListEntry{.{ .group = true }}), parent, 0).get()).slice()[0];
-    try to.move(.from(&[_]u64{made}), parent, ids[0]).check();
-    try to.move(.from(ids), made, 0).check();
+    const made = (try to.add(&[_]W.ListEntry{.{ .group = true }}, parent, 0))[0];
+    try to.move(&[_]u64{made}, parent, ids[0]);
+    try to.move(ids, made, 0);
     l.pick(made);
     return made;
 }

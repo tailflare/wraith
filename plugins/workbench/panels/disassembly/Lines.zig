@@ -144,8 +144,8 @@ fn decode(l: *Lines, top: usize, rows: usize, source: W.CodeSource) !void {
 
 /// Adds the ones from `start`, if they end exactly at `top`.
 fn above(l: *Lines, start: usize, top: usize, source: W.CodeSource) !bool {
-    const got = l.shared.api.code().disassemble(start, back, source).get() catch return false;
-    const all = got.slice();
+    const got = l.shared.api.code().disassemble(start, back, source) catch return false;
+    const all = got;
     const n = for (all, 1..) |one, n| {
         const end = one.address +| one.bytes.slice().len;
         if (end == top) break n;
@@ -157,13 +157,13 @@ fn above(l: *Lines, start: usize, top: usize, source: W.CodeSource) !bool {
 
 /// Adds up to `most` from `at`, and gives where the next would be.
 fn below(l: *Lines, at: usize, most: usize, source: W.CodeSource) !?usize {
-    const got = l.shared.api.code().disassemble(at, @intCast(most), source).get() catch {
-        const there = l.shared.api.memory().readAvailable(at, 1, source).slice();
+    const got = l.shared.api.code().disassemble(at, @intCast(most), source) catch {
+        const there = l.shared.api.memory().readAvailable(at, 1, source);
         const size = if (there.len > 0) 1 else 16 - at % 16;
         try l.all.append(l.shared.a, .{ .address = at, .is = if (there.len > 0) .data else .unreadable, .size = size, .bytes = try l.arena.allocator().dupe(u8, there) });
         return std.math.add(usize, at, size) catch null;
     };
-    for (got.slice()) |one| try l.add(one);
+    for (got) |one| try l.add(one);
     const last = l.all.items[l.all.items.len - 1];
     return std.math.add(usize, last.address, last.size) catch null;
 }
@@ -188,7 +188,7 @@ fn nameAll(l: *Lines, source: W.CodeSource) !void {
     const a = l.arena.allocator();
     l.marks.take(l.shared.api, all[0].address, all[all.len - 1].end() - all[0].address, source);
     for (all) |*one| {
-        if (one.target) |to| if (l.shared.api.addresses().nameOf(to).optional()) |found| {
+        if (one.target) |to| if (l.shared.api.addresses().nameOf(to)) |found| {
             one.name = try a.dupe(u8, found);
         };
         const claim = l.marks.on(one.address, one.size) orelse continue;

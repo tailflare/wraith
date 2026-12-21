@@ -11,20 +11,16 @@ const Fake = struct {
     heard_look: std.atomic.Value(bool) = .init(false),
     hopped: bool = false,
 
-    pub fn apiLevel(_: *Fake) u32 {
-        return W.api_level;
-    }
-
     pub fn start(f: *Fake, wraith: W.Api) V.Promise(W.StartError) {
         f.wraith = wraith;
-        wraith.log().write(.info, .from("started"));
-        if (std.mem.endsWith(u8, wraith.id().slice(), ".stuck")) {
+        wraith.log().write(.info, "started");
+        if (std.mem.endsWith(u8, wraith.id(), ".stuck")) {
             _ = wraith.tasks().sleep(-1);
             return .none;
         }
         _ = wraith.graphics().render(.from(&drawing));
         _ = wraith.phases().after(W.DrawUi, .init(f, draw));
-        if (!f.bind()) wraith.log().write(.err, .from("couldn't bind F8"));
+        if (!f.bind()) wraith.log().write(.err, "couldn't bind F8");
         const group = wraith.tasks().group();
         if (group.table == null) return .none;
         defer group.drop();
@@ -34,22 +30,22 @@ const Fake = struct {
 
     /// A task: waits, then uses some memory, timed.
     fn work(f: *Fake) void {
-        const scope = f.wraith.scope(.from("work"));
+        const scope = f.wraith.scope("work");
         const entered = scope.enter();
         defer scope.leave(entered);
         const heap = f.wraith.heap();
-        const memory = heap.alloc(64, 16) orelse return;
-        defer heap.free(memory, 64, 16);
+        const memory = heap.alloc(64, 16, 0) orelse return;
+        defer heap.free(memory, 64, 16, 0);
         if (!f.wraith.tasks().sleep(1_000_000)) return;
         const changed = f.found() and f.saves() and f.opened() and (f.change() catch false);
-        f.wraith.log().write(.info, .from(if (changed) "worked" else "couldn't change code"));
+        f.wraith.log().write(.info, if (changed) "worked" else "couldn't change code");
     }
 
     /// Leaves its context and bindings for unloading to clean up.
     fn bind(f: *Fake) bool {
         const input = f.wraith.input();
         const context = input.context(false);
-        _ = context.bindKey(.from("Example.Look.key"), .{}, .init(f, heard)).get() catch return false;
+        _ = context.bindKey("Example.Look.key", .{}, .init(f, heard)) catch return false;
         context.enable(true);
         return true;
     }
@@ -59,7 +55,7 @@ const Fake = struct {
             .press => |c| c.get() orelse return,
             else => return,
         };
-        f.wraith.log().write(.info, .from(if (control == .key and control.key == .f8 and event.to == .binding) "pressed" else "pressed wrong"));
+        f.wraith.log().write(.info, if (control == .key and control.key == .f8 and event.to == .binding) "pressed" else "pressed wrong");
     }
 
     /// A window, hidden. One's left for its unloading to end.
@@ -77,26 +73,26 @@ const Fake = struct {
     fn hop(f: *Fake) void {
         const phases = f.wraith.phases();
         const tasks = f.wraith.tasks();
-        tasks.toPhase(W.DrawUi, .before).check() catch return f.wraith.log().write(.err, .from("couldn't enter"));
+        tasks.toPhase(W.DrawUi, .before) catch return f.wraith.log().write(.err, "couldn't enter");
         const before = phases.isOn(W.Render) and !tasks.isOnWorker();
-        tasks.toPhase(W.Present, .after).check() catch return;
+        tasks.toPhase(W.Present, .after) catch return;
         const after = phases.isOn(W.Render);
-        tasks.toWorker().check() catch return;
-        f.wraith.log().write(.info, .from(if (before and after and tasks.isOnWorker()) "hopped" else "hopped wrong"));
+        tasks.toWorker() catch return;
+        f.wraith.log().write(.info, if (before and after and tasks.isOnWorker()) "hopped" else "hopped wrong");
     }
 
     /// On the game's frames, once for each device, then hops from one with none.
     fn draw(f: *Fake) void {
         if (drawing.drew) {
-            if (f.hopped or f.wraith.graphics().frame().get() != null) return;
+            if (f.hopped or f.wraith.graphics().frame() != null) return;
             f.hopped = true;
             _ = f.wraith.tasks().spawn(.init(f, hop));
             return;
         }
         drawing.drew = true;
-        const frame = f.wraith.graphics().frame().get();
+        const frame = f.wraith.graphics().frame();
         const right = f.wraith.phases().isOn(W.Render) and frame != null and known(frame.?);
-        f.wraith.log().write(.info, .from(if (right) "drew" else "drew wrong"));
+        f.wraith.log().write(.info, if (right) "drew" else "drew wrong");
     }
 
     /// D3D11's, or Vulkan's with the swapchain the tests give it.
@@ -110,7 +106,7 @@ const Fake = struct {
 
     /// Tests that `At` locations are found, by name too, or missing. Same for the game's C#.
     fn found(f: *Fake) bool {
-        f.wraith.addresses().add(.from("Example.named"), .from("kernel32.dll!GetCurrentProcessId"));
+        f.wraith.addresses().add("Example.named", "kernel32.dll!GetCurrentProcessId");
         if (Example.heal(null, 1).@"error" != .NotRunning) return false;
         return Example.process() != 0 and Example.again() == Example.process() and Example.nowhere() == null;
     }
@@ -144,21 +140,23 @@ const Fake = struct {
     /// Writes a function, then patches and hooks it.
     fn change(f: *Fake) !bool {
         const code = f.wraith.code();
-        const at = try code.alloc(64, 0).get();
-        try f.wraith.memory().write(at, try code.assemble(.from("mov eax, 1\nret"), at).get()).check();
-        const function: *const fn () callconv(.c) u32 = @ptrFromInt(at);
-        const patch = try code.patch(at, .from("mov eax, 2"), .{ .expect = .from("mov eax, 1") }).get();
+        const at = try code.alloc(64, 0);
+        try f.wraith.memory().write(at, try code.assemble("mov eax, 1\nret", at));
+        const function: *const Get = @ptrFromInt(at);
+        const written: *u8 = @ptrFromInt(at);
+        const patch = try code.patchAsm(written, "mov eax, 2", .{ .expect = .from("mov eax, 1") });
         if (function() != 2) return false;
         patch.drop();
 
         const hooks = f.wraith.hooks();
-        const mid = try hooks.mid(at, .init(f, forty), .{ .replace = 5 }).get();
+        const mid = try hooks.mid(written, .init(f, forty), .{ .replace = 5 });
         defer mid.drop();
-        const hook = try hooks.add(at, @intFromPtr(&twoMore), .{ .original = &original }).get();
-        defer hook.drop();
+        try hooks.add(Get, function, .init(&hooked, twoMore), &hooked, .{});
+        const right = function() == 42;
+        hooked.hook.drop();
         // One's left for its unloading to take out
-        _ = try hooks.add(at, @intFromPtr(&twoMore), .{ .original = &original_last }).get();
-        return function() == 42;
+        try hooks.add(Get, function, .init(&left, twoMore), &left, .{});
+        return right;
     }
 
     /// In place of `mov eax, 1`.
@@ -167,7 +165,7 @@ const Fake = struct {
     }
 
     pub fn stop(f: *Fake) V.Done {
-        f.wraith.log().write(.info, .from("stopped"));
+        f.wraith.log().write(.info, "stopped");
         var resolver: R.Resolver = .none;
         const done = f.wraith.runtime().done(&resolver);
         if (done.table == null) return done;
@@ -182,24 +180,27 @@ const Drawing = struct {
 
     pub fn attach(d: *Drawing, frame: W.Frame) void {
         d.drew = false;
-        fake.wraith.log().write(.info, .from(if (Fake.known(frame)) "attached" else "attached wrong"));
+        fake.wraith.log().write(.info, if (Fake.known(frame)) "attached" else "attached wrong");
     }
 
     pub fn resizing(_: *Drawing) void {}
 
     pub fn detach(_: *Drawing) void {
-        fake.wraith.log().write(.info, .from("detached"));
+        fake.wraith.log().write(.info, "detached");
     }
 
     pub fn drop(_: *Drawing) void {}
 };
 
 var drawing: Drawing = .{};
-var original: usize = 0;
-var original_last: usize = 0;
 
-fn twoMore() callconv(.c) u32 {
-    return @as(*const fn () callconv(.c) u32, @ptrFromInt(original))() + 2;
+const Get = Example.Get;
+var hooked: W.Detour(Get) = undefined;
+var left: W.Detour(Get) = undefined;
+
+/// A detour given its hook.
+fn twoMore(d: *W.Detour(Get)) u32 {
+    return d.original() + 2;
 }
 
 /// Done already, with no error.
@@ -228,11 +229,6 @@ const Started = struct {
 var fake: Fake = .{};
 var started: Started = .{};
 
-export fn wraith_plugin() callconv(.c) W.PluginMain {
-    return .from(&fake);
-}
-
 comptime {
-    const entry: W.Entry = &wraith_plugin;
-    _ = entry;
+    W.entry.give(&fake);
 }

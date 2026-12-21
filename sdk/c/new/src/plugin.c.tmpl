@@ -1,0 +1,32 @@
+/* $Name: logs a line as it starts. */
+
+#include "wraith.h"
+#include "wraith_sdk.h"
+
+static Wraith_Api api;
+
+static Skry_Promise_rWraith_StartError_void start(void *self, Wraith_Api given) {
+    (void)self;
+    wraith_sdk_start(given);
+    api = given;
+    Wraith_Log_write(Wraith_Api_log(api), Wraith_Level_info, Skry_String_from("Hello from $Name"));
+    SkryRt_Resolver resolver;
+    Skry_Promise_u8 made = SkryRt_Runtime_promise(Wraith_Api_runtime(api), sizeof(Wraith_StartError), &resolver);
+    Skry_Promise_rWraith_StartError_void started = { made.self, (const Skry_Promise_rWraith_StartError_void_Table *)made.table };
+    Wraith_StartError none = 0;
+    SkryRt_Resolver_resolve(resolver, &none);
+    return started;
+}
+
+static Skry_Done stop(void *self) {
+    (void)self;
+    SkryRt_Resolver resolver;
+    Skry_Done stopped = SkryRt_Runtime_done(Wraith_Api_runtime(api), &resolver);
+    uint8_t none = 0;
+    SkryRt_Resolver_resolve(resolver, &none);
+    return stopped;
+}
+
+static const Wraith_PluginMain_Table table = { .start = start, .stop = stop };
+
+WRAITH_ENTRY(NULL, &table)

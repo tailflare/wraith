@@ -29,7 +29,7 @@ pub fn draw(d: Ui.Draw, x: f32, y: f32, sign: Sign) void {
         .off => d.circle(at, 3, d.colors().dangerLight, 1),
         .here, .other => {
             const points = [_]Vec2f{ .{ .x = at.x - 5, .y = at.y - 4.5 }, .{ .x = at.x + 6, .y = at.y }, .{ .x = at.x - 5, .y = at.y + 4.5 } };
-            d.shape(.from(&points), if (sign == .here) d.colors().warn else d.colors().dim);
+            d.shape(&points, if (sign == .here) d.colors().warn else d.colors().dim);
         },
     }
 }

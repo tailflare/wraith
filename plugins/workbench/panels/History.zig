@@ -121,7 +121,7 @@ pub fn used(p: *History) void {
 
 pub fn build(p: *History, a: std.mem.Allocator, ui: Ui.View) !void {
     const corner = ui.corner();
-    corner.with(.{ .key = .from("of"), .width = 112 }).choice(.empty, .from(@as([]const skry.String, &choices)), @backingInt(p.of), .init(p, setOf));
+    corner.with(.{ .key = .from("of"), .width = 112 }).choice("", @as([]const skry.String, &choices), @backingInt(p.of), .init(p, setOf));
     p.rows.search(corner);
 
     p.rows.restart();
@@ -139,8 +139,8 @@ pub fn build(p: *History, a: std.mem.Allocator, ui: Ui.View) !void {
 
 fn commands(p: *History, ui: Ui.View) !void {
     const one = p.rows.picked();
-    ui.with(.{ .enabled = one != null and !one.?.is_now, .tip = .from("Undo or redo everything up to here") }).command(.from("Go to this step"), fixed("Enter"), .init(p, goToPicked));
-    ui.with(.{ .enabled = one != null and one.?.link != .none, .tip = .from("") }).command(.from("Show change"), .empty, .init(p, showPicked));
+    ui.with(.{ .enabled = one != null and !one.?.is_now, .tip = .from("Undo or redo everything up to here") }).command("Go to this step", fixed("Enter").slice(), .init(p, goToPicked));
+    ui.with(.{ .enabled = one != null and one.?.link != .none, .tip = .from("") }).command("Show change", &.{}, .init(p, showPicked));
 }
 
 // Contents
@@ -151,7 +151,7 @@ fn take(p: *History, a: std.mem.Allocator) !void {
     p.revision = history.revision();
     p.entity = s.picked;
     try p.file.set(s.a, s.editing.get());
-    const steps = (try copied(a, history.steps())).slice();
+    const steps = (try copied(a, history.steps()));
     if (steps.len == 0) return;
     const names = try p.namesOf(a);
 
@@ -210,7 +210,7 @@ fn namesOf(p: *History, a: std.mem.Allocator) !std.hash_map.Auto(W.EntityId, []c
     const view = p.shared.api.scene().view();
     if (view.table == null) return out;
     defer view.drop();
-    for ((try copied(a, view.entities())).slice()) |x| try out.put(a, x.entity, x.name.slice());
+    for ((try copied(a, view.entities()))) |x| try out.put(a, x.entity, x.name.slice());
     return out;
 }
 
@@ -317,21 +317,21 @@ fn inspectCommands(ctx: *anyopaque, _: std.mem.Allocator, ui: Ui.View) !void {
 
 fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p = from(ctx);
-    const row = p.rows.picked() orelse return ui.with(.{ .tone = .quiet }).text(.from("Select a step to see what it changed."));
+    const row = p.rows.picked() orelse return ui.with(.{ .tone = .quiet }).text("Select a step to see what it changed.");
     const f: Facts = .init(ui, a, p.shared, null);
     if (row.step == 0) {
         _ = f.heading("Start", "Start");
         return;
     }
     const history = p.shared.api.history();
-    const step = for ((try copied(a, history.steps())).slice()) |x| {
+    const step = for ((try copied(a, history.steps()))) |x| {
         if (x.id == row.step) break x;
-    } else return ui.with(.{ .tone = .quiet }).text(.from("It no longer exists."));
-    const all = (try copied(a, history.differences(row.step))).slice();
+    } else return ui.with(.{ .tone = .quiet }).text("It no longer exists.");
+    const all = (try copied(a, history.differences(row.step)));
     const time = p.shared.api.time();
     const at = clock(a, time.ofDay() - time.real() + step.at);
     const top = f.heading(units.say(a, "{s}{s}, {s}", .{ at, if (step.isUndone) ", undone" else "", step.plugin.slice() }), step.title.slice());
-    if (!row.is_now) top.with(.{ .key = .from("go"), .size = .small, .tip = .from("Undo or redo everything up to here") }).button(.from("Go to"), .init(p, goToPicked));
+    if (!row.is_now) top.with(.{ .key = .from("go"), .size = .small, .tip = .from("Undo or redo everything up to here") }).button("Go to", .init(p, goToPicked));
 
     const names = try p.namesOf(a);
     for (step.changes.slice(), 0..) |*c, i| {
@@ -340,7 +340,7 @@ fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
         const link = try p.linkOf(c);
         const what = try p.whatOf(&names, c, link);
         const part = f.head(units.say(a, "{d}", .{i}), if (c.entity.get() != null) units.say(a, "{s} of {s}", .{ kindName(c), what }) else if (what.len > 0) what else kindName(c));
-        if (link != .none) part.ui.corner().with(.{ .icon = .from("arrow-up-right"), .tone = .quiet, .tip = .from("Show") }).button(.empty, try lib_view.handlers.press(a, show, .{ p, link }));
+        if (link != .none) part.ui.corner().with(.{ .icon = .from("arrow-up-right"), .tone = .quiet, .tip = .from("Show") }).button("", try lib_view.handlers.press(a, show, .{ p, link }));
         if (c.had != c.has) part.note(if (c.has) .success else .danger, if (c.has) "Added" else "Removed");
         for (all) |*d| if (d.change == i) try difference(a, &part, d);
     }
@@ -352,15 +352,15 @@ fn difference(a: std.mem.Allocator, f: *const Facts, d: *const W.HistoryDifferen
     const field = d.field.slice();
     if (!isLong(before) and !isLong(after)) {
         const r = f.room(field);
-        r.with(.{ .key = .from("before"), .tone = .soft, .cut = true }).text(.from(before orelse "none"));
-        r.with(.{ .key = .from("after"), .icon = .from("arrow-right"), .grow = 1, .cut = true }).text(.from(after orelse "none"));
+        r.with(.{ .key = .from("before"), .tone = .soft, .cut = true }).text(before orelse "none");
+        r.with(.{ .key = .from("after"), .icon = .from("arrow-right"), .grow = 1, .cut = true }).text(after orelse "none");
         return;
     }
     const lines: Lines = .of(before orelse "", after orelse "");
     const in = f.ui.with(.{ .key = .from(field), .spacing = 2 }).column();
-    in.with(.{ .key = .from("field"), .tone = .soft, .size = .small }).text(.from(if (lines.first > 1) units.say(a, "{s}, from line {d}", .{ field, lines.first }) else field));
-    if (lines.before.len > 0) in.with(.{ .key = .from("before"), .tone = .danger }).text(.from(try marked(a, "- ", lines.before)));
-    if (lines.after.len > 0) in.with(.{ .key = .from("after"), .tone = .success }).text(.from(try marked(a, "+ ", lines.after)));
+    in.with(.{ .key = .from("field"), .tone = .soft, .size = .small }).text(if (lines.first > 1) units.say(a, "{s}, from line {d}", .{ field, lines.first }) else field);
+    if (lines.before.len > 0) in.with(.{ .key = .from("before"), .tone = .danger }).text(try marked(a, "- ", lines.before));
+    if (lines.after.len > 0) in.with(.{ .key = .from("after"), .tone = .success }).text(try marked(a, "+ ", lines.after));
 }
 
 /// Too much to be beside another.

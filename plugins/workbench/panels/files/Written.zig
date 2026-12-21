@@ -54,14 +54,14 @@ pub fn build(x: *Written, f: *const Facts, part: *const W.SyntaxPart, cursor: *C
     const value = part.value.get() orelse return;
     // Apart from the tweak's own
     const s = f.head("written", shortOf(part.name.slice()));
-    s.ui.corner().with(.{ .tone = .quiet }).text(.from("at the cursor"));
+    s.ui.corner().with(.{ .tone = .quiet }).text("at the cursor");
     if (x.problem.get().len > 0) s.note(.danger, x.problem.get());
     try box(cursor, part, &s, s.room("Label"), .label, "");
     try box(cursor, part, &s, s.room("Default"), .start, "");
     if (value.quoted or !isNumber(value.text.slice())) return;
     const ends = s.room("Range");
     try box(cursor, part, &s, ends, .least, "Min");
-    ends.with(.{ .tone = .quiet }).text(.from("to"));
+    ends.with(.{ .tone = .quiet }).text("to");
     try box(cursor, part, &s, ends, .most, "Max");
     try box(cursor, part, &s, s.room("Step"), .step, "");
 }
@@ -69,7 +69,7 @@ pub fn build(x: *Written, f: *const Facts, part: *const W.SyntaxPart, cursor: *C
 fn box(cursor: *Cursor, part: *const W.SyntaxPart, f: *const Facts, ui: Ui.View, which: Part, hint: []const u8) !void {
     const x = &cursor.written;
     const now = if (x.typing == which) x.text.get() else isNow(part, which);
-    ui.with(.{ .key = .from(@tagName(which)), .grow = 1 }).field(.from(hint), .from(now), try handlers.typed(f.a, type_, .{ x, which }), .none, try handlers.finished(f.a, finish, .{ cursor, which }));
+    ui.with(.{ .key = .from(@tagName(which)), .grow = 1 }).field(hint, now, try handlers.typed(f.a, type_, .{ x, which }), .none, try handlers.finished(f.a, finish, .{ cursor, which }));
 }
 
 fn finish(cursor: *Cursor, which: Part, escaped: bool) void {
@@ -100,7 +100,7 @@ pub fn set(x: *Written, b: *Source, part: *const W.SyntaxPart, which: Part, to: 
     if (std.mem.eql(u8, to, isNow(part, which))) return false;
     switch (which) {
         .label => return x.attribute(b, part, "Label", if (to.len > 0) &.{.{ .value = .{ .text = .from(to), .quoted = true } }} else &.{}),
-        .start => return x.did(b, x.shared.api.syntax().setValue(.from(b.text.items), part.start, .{ .text = .from(to), .quoted = (part.value.get() orelse return false).quoted })),
+        .start => return x.did(b, x.shared.api.syntax().setValue(b.text.items, part.start, .{ .text = .from(to), .quoted = (part.value.get() orelse return false).quoted })),
         .least => return x.range(b, part, to, isNow(part, .most)),
         .most => return x.range(b, part, isNow(part, .least), to),
         .step => {
@@ -132,14 +132,14 @@ fn numbers(x: *Written, all: []const []const u8) bool {
 fn attribute(x: *Written, b: *Source, part: *const W.SyntaxPart, name: []const u8, arguments: []const W.SyntaxArgument) bool {
     const syntax = x.shared.api.syntax();
     const text: @TypeOf(part.name) = .from(b.text.items);
-    if (arguments.len > 0) return x.did(b, syntax.setAttribute(text, part.start, .{ .name = .from(name), .arguments = .from(arguments) }));
-    return attributeOf(part, name) != null and x.did(b, syntax.removeAttribute(text, part.start, .from(name)));
+    if (arguments.len > 0) return x.did(b, syntax.setAttribute(text.slice(), part.start, .{ .name = .from(name), .arguments = .from(arguments) }));
+    return attributeOf(part, name) != null and x.did(b, syntax.removeAttribute(text.slice(), part.start, name));
 }
 
 /// Makes the edit, and keeps the caret on the same text.
 fn did(x: *Written, b: *Source, result: anytype) bool {
     x.problem.clear();
-    const edit: W.SyntaxEdit = result.get() catch |err| {
+    const edit: W.SyntaxEdit = result catch |err| {
         x.problem.set(x.shared.a, x.shared.why(err)) catch {};
         return false;
     };

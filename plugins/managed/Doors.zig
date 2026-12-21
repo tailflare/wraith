@@ -73,7 +73,7 @@ pub fn entry(d: *Doors, method: usize, why: *[]const u8) ?usize {
     defer d.lock.unlock();
     if (d.all.get(method)) |x| return x.made.entry;
     var said: wraith.skry.String = .empty;
-    const made = d.reflector.door(method, &said).get() orelse {
+    const made = d.reflector.door(method, &said) orelse {
         why.* = said.slice();
         return null;
     };
@@ -123,14 +123,14 @@ fn change(d: *Doors, x: *Door, at: usize) (W.CodeError.Error || error{OutOfMemor
     try x.bodies.ensureUnusedCapacity(d.gpa, 1);
     const names = [_]W.PlaceName{.{ .name = .from("go"), .offset = 0 }};
     const placed = try d.code.place(
-        .from(&[_]W.PlaceData{.{ .size = word, .alignment = word, .names = .from(&names) }}),
-        .from(&[_]W.PlaceCode{.{ .address = at, .source = .from(source), .before = false, .options = .{ .size = 0, .expect = .empty, .names = .empty } }}),
-    ).get();
+        &[_]W.PlaceData{.{ .size = word, .alignment = word, .names = .from(&names) }},
+        &[_]W.PlaceCode{.{ .address = at, .source = .from(source), .before = false, .options = .{ .size = 0, .expect = .empty, .names = .empty } }},
+    );
     const go: *os.atomic.Value(usize) = @ptrFromInt(placed.data.slice()[0]);
     const patch = placed.patches.slice()[0];
     errdefer patch.drop();
     // It's too long to go in place, so it has one
-    const original = patch.original().get() orelse return error.Failed;
+    const original = patch.original() orelse return error.Failed;
     x.bodies.appendAssumeCapacity(.{ .at = at, .change = .{ .patch = patch, .go = go } });
     @atomicStore(usize, x.made.original, original, .release);
     go.store(x.made.bridge, .release);
@@ -141,7 +141,7 @@ pub fn follow(d: *Doors, at: usize) usize {
     var here = at;
     for (0..8) |_| {
         var bytes: [14]u8 = undefined;
-        d.memory.read(here, .from(&bytes)).check() catch return here;
+        d.memory.read(here, &bytes) catch return here;
         // One that counts calls: `mov rax, [left]`, `dec word ptr [rax]`, `je`, then on
         const mov: usize = if (std.mem.startsWith(u8, &bytes, &.{ 0x48, 0x8b, 0x05 })) 7 else if (bytes[0] == 0xa1) 5 else 0;
         if (mov != 0 and std.mem.startsWith(u8, bytes[mov..], &.{ 0x66, 0xff, 0x08, 0x74 })) {
@@ -151,7 +151,7 @@ pub fn follow(d: *Doors, at: usize) usize {
         if (!std.mem.startsWith(u8, &bytes, &.{ 0xff, 0x25 })) return here;
         const rel = std.mem.bytesToValue(u32, bytes[2..6]);
         const cell: usize = if (builtin.cpu.arch == .x86) rel else here +% 6 +% @as(usize, @bitCast(@as(isize, @as(i32, @bitCast(rel)))));
-        here = d.memory.readPointer(cell).get() catch return here;
+        here = d.memory.readPointer(cell) catch return here;
     }
     return here;
 }

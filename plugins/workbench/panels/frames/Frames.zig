@@ -131,13 +131,13 @@ pub fn build(p: *Frames, a: std.mem.Allocator, ui: Ui.View) !void {
     const stats = loop.frames.stats();
     const corner = ui.corner();
     try p.shared.loops.choose(&p.shared.titles, a, corner);
-    corner.with(.{ .tone = .quiet }).text(.from("over the last"));
-    corner.with(.{ .key = .from("window"), .width = 72, .tip = .from("Drag, or Ctrl+click to type") }).number(.empty, stats.windowLimit, .{ .min = 0.5, .max = 60, .step = 0.5, .unit = .from(" s") }, .init(p, setWindow));
-    corner.with(.{ .tone = .quiet }).text(.from("a hitch is"));
-    corner.with(.{ .key = .from("hitch"), .width = 64, .tip = .from("How many times longer than usual. Drag, or Ctrl+click to type") }).number(.empty, stats.hitchFactor, .{ .min = 1.2, .max = 10, .step = 0.1, .unit = .from("x") }, .init(p, setHitch));
-    corner.with(.{ .tip = .from("Clears the figures") }).button(.from("Reset"), .init(p, reset));
+    corner.with(.{ .tone = .quiet }).text("over the last");
+    corner.with(.{ .key = .from("window"), .width = 72, .tip = .from("Drag, or Ctrl+click to type") }).number("", stats.windowLimit, .{ .min = 0.5, .max = 60, .step = 0.5, .unit = .from(" s") }, .init(p, setWindow));
+    corner.with(.{ .tone = .quiet }).text("a hitch is");
+    corner.with(.{ .key = .from("hitch"), .width = 64, .tip = .from("How many times longer than usual. Drag, or Ctrl+click to type") }).number("", stats.hitchFactor, .{ .min = 1.2, .max = 10, .step = 0.1, .unit = .from("x") }, .init(p, setHitch));
+    corner.with(.{ .tip = .from("Clears the figures") }).button("Reset", .init(p, reset));
 
-    if (stats.frames == 0) return ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .tone = .quiet }).text(.from(if (loop.owner.len == 0) "The game hasn't drawn a frame yet." else "No frames yet."));
+    if (stats.frames == 0) return ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .tone = .quiet }).text(if (loop.owner.len == 0) "The game hasn't drawn a frame yet." else "No frames yet.");
     const graphs = ui.with(.{ .padding = 10, .spacing = 24 }).row();
     graphs.with(.{ .key = .from("times"), .grow = 0.64 }).canvas(0, .init(p, drawTimes));
     graphs.with(.{ .key = .from("spread"), .grow = 0.36 }).canvas(0, .init(p, drawSpread));
@@ -145,14 +145,14 @@ pub fn build(p: *Frames, a: std.mem.Allocator, ui: Ui.View) !void {
 
     p.rows.copying(ui, p.shared.keys.panel.now.copy);
     ui.line();
-    ui.command(.from("Reset"), .empty, .init(p, reset));
+    ui.command("Reset", &.{}, .init(p, reset));
 }
 
 fn drawTimes(p: *Frames, d: Ui.Draw, size: Vec2f) void {
     const frames = (p.shared.loops.now() orelse return).frames;
     const stats = frames.stats();
     graph.draw(d, p.shared.a, size, .{
-        .times = frames.times().slice(),
+        .times = frames.times(),
         .window = stats.windowLimit,
         .hitch = stats.p50 * stats.hitchFactor,
         .most = stats.longest,
@@ -162,7 +162,7 @@ fn drawTimes(p: *Frames, d: Ui.Draw, size: Vec2f) void {
 fn drawSpread(p: *Frames, d: Ui.Draw, size: Vec2f) void {
     const frames = (p.shared.loops.now() orelse return).frames;
     const stats = frames.stats();
-    spread.draw(d, size, frames.times().slice(), stats);
+    spread.draw(d, size, frames.times(), stats);
 }
 
 /// The numbers, only as tall as needed, so the graphs get the rest.
@@ -194,14 +194,14 @@ const Line = struct {
 
     fn start(ui: Ui.View, title: []const u8) Line {
         const row = ui.with(.{ .key = .from(title), .spacing = 12, .padding = 4 }).flow();
-        row.with(.{ .size = .small, .tone = .quiet }).text(.from(title));
+        row.with(.{ .size = .small, .tone = .quiet }).text(title);
         return .{ .ui = row };
     }
 
     fn add(l: Line, figure: []const u8, name: []const u8) void {
         const one = l.ui.with(.{ .spacing = 6 }).row();
-        one.with(.{ .size = .small }).text(.from(figure));
-        one.with(.{ .size = .small, .tone = .quiet }).text(.from(name));
+        one.with(.{ .size = .small }).text(figure);
+        one.with(.{ .size = .small, .tone = .quiet }).text(name);
     }
 };
 
@@ -226,7 +226,7 @@ fn takeClocks(p: *Frames) !void {
     const now = time.frames().count();
     const passed: f64 = @floatFromInt(@max(now -| p.frames, 1));
     p.frames = now;
-    const all = time.clocks().slice();
+    const all = time.clocks();
     while (p.clocks.items.len < all.len) {
         const new = all[p.clocks.items.len];
         try p.clocks.append(p.shared.a, .{ .clock = new.clock, .reads = new.reads });

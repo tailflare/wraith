@@ -28,7 +28,7 @@ pub fn Offers(comptime T: type, comptime Does: type, comptime do: fn (*T, Does) 
                     ui.line();
                     continue;
                 };
-                ui.with(.{ .tip = .from(o.tip), .enabled = o.enabled, .on = o.on, .tone = if (o.danger) .danger else .plain }).command(.from(o.label), o.keys, try lib_view.handlers.press(a, do, .{ p, does }));
+                ui.with(.{ .tip = .from(o.tip), .enabled = o.enabled, .on = o.on, .tone = if (o.danger) .danger else .plain }).command(o.label, o.keys.slice(), try lib_view.handlers.press(a, do, .{ p, does }));
             }
         }
     };

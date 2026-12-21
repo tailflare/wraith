@@ -67,7 +67,7 @@ fn push(p: *Harness.Plugin, mode: W.InputMode, told: *Heard, heard: *Heard) W.Pu
 const keyboard: W.InputMode = .{ .takes = .{ .keyboard = true } };
 
 fn bind(c: W.InputContext, control: Control, mods: Ui.Mods, options: W.BindOptions, heard: *Heard) !W.Binding {
-    return c.bind(.{ .control = control.api(), .mods = mods }, options, .owned(heard, Heard.event, Heard.dropped)).get();
+    return c.bind(.{ .control = control.api(), .mods = mods }, options, .owned(heard, Heard.event, Heard.dropped));
 }
 
 test "the newest mode counts, whole, and hears what it takes" {
@@ -421,8 +421,8 @@ test "held bindings take their key whatever else is held, and passed through one
 /// Waits on a binding's presses in a task.
 const Waiter = struct {
     binding: W.Binding,
-    first: W.InputError = .Cancelled,
-    second: W.InputError = .Cancelled,
+    first: W.InputError.Error!void = error.Cancelled,
+    second: W.InputError.Error!void = error.Cancelled,
     done: os.atomic.Value(u32) = .init(0),
 
     fn run(w: *Waiter) void {
@@ -460,10 +460,10 @@ test "a binding's next press is waited for, till it's unbound" {
     for (0..20) |_| h.present();
     try testing.expectEqual(0, w.done.load(.acquire));
     try w.until(&h, 1, .g);
-    try testing.expectEqual(@as(W.InputError, @fromBackingInt(0)), w.first);
+    try w.first;
     w.binding.drop();
     try w.until(&h, 2, null);
-    try testing.expectEqual(.Unbound, w.second);
+    try testing.expectError(error.Unbound, w.second);
 }
 
 test "withheld controllers stay the game's" {
@@ -501,7 +501,7 @@ test "holds say who has what" {
     _ = h.plugins[1].input().setGameMouse(.look);
     _ = press(&h, .key(.a), true);
 
-    const holds = i.holds().slice();
+    const holds = i.holds();
     try testing.expectEqual(5, holds.len);
     try testing.expect(holds[0].kind == .mode and !holds[0].active and holds[0].mode.get().?.takes.keyboard);
     try testing.expectEqualStrings("example.second", holds[1].plugin.slice());
@@ -511,7 +511,7 @@ test "holds say who has what" {
     try testing.expect(holds[3].kind == .gameMouse and holds[3].gameMouse.get() == .point and !holds[3].active);
     try testing.expect(holds[4].active and holds[4].gameMouse.get() == .look);
 
-    const held = i.allHeld().slice();
+    const held = i.allHeld();
     try testing.expectEqual(1, held.len);
     try testing.expectEqual(.a, held[0].get().?.key);
     try testing.expect(!i.isTyping());
@@ -522,11 +522,11 @@ test "chords are named as they read" {
     try h.init(true);
     defer h.deinit();
     const i = h.plugins[0].input();
-    const chord = i.chord(.from("ctrl+F8")).get().?;
+    const chord = i.chord("ctrl+F8").?;
     try testing.expectEqual(.f8, chord.control.get().?.key);
     try testing.expect(chord.mods.ctrl and !chord.mods.shift);
-    try testing.expectEqualStrings("Ctrl+F8", i.chordText(chord).slice());
-    try testing.expect(i.chord(.from("Nothing")).get() == null);
+    try testing.expectEqualStrings("Ctrl+F8", i.chordText(chord));
+    try testing.expect(i.chord("Nothing") == null);
 }
 
 /// A game window, seen by a plugin's observer.
@@ -647,12 +647,12 @@ const Visitor = struct {
     }
 
     fn go(v: *Visitor) !void {
-        try v.tasks.toWindow().check();
+        try v.tasks.toWindow();
         v.thread = os.thread.currentId();
         v.on_window = v.tasks.isOnWindow();
         _ = v.tasks.sleep(1);
         v.after_sleep = os.thread.currentId();
-        try v.tasks.toWorker().check();
+        try v.tasks.toWorker();
         v.on_worker = !v.tasks.isOnWindow() and v.tasks.isOnWorker();
     }
 
@@ -696,7 +696,7 @@ const Pumper = struct {
 
     fn run(p: *Pumper) void {
         defer p.done.store(true, .release);
-        p.tasks.toWindow().check() catch return;
+        p.tasks.toWindow() catch return;
         if (!p.tasks.spawn(.init(p.inner, Visitor.run))) return;
         for (0..20) |_| {
             window.pump();

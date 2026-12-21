@@ -80,15 +80,15 @@ fn run(l: *Listing) void {
 fn copy(l: *Listing) !void {
     const types = l.api.types();
     // Valid until the next call, so copy them all first
-    for (types.sources().slice()) |s| {
+    for (types.sources()) |s| {
         try l.next.ensureUnusedCapacity(l.a, 1);
         l.next.appendAssumeCapacity(l.same(s) orelse try l.made(s));
     }
     for (l.next.items) |s| {
         if (std.mem.findScalar(*Source, l.sources.items, s) != null) continue;
         const a = s.arena.allocator();
-        if (types.list(s.info.id).get()) |all| {
-            s.all = (try copied(a, all)).slice();
+        if (types.list(s.info.id.slice())) |all| {
+            s.all = (try copied(a, all));
         } else |err| {
             const why = rt.explanation(l.api.runtime(), err);
             s.problem = try a.dupe(u8, if (why.len > 0) why else @errorName(err));

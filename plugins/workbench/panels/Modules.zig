@@ -132,9 +132,9 @@ pub fn build(p: *Modules, _: std.mem.Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(p, list));
     p.rows.search(ui.corner());
     p.rows.copying(ui, p.shared.keys.panel.now.copy);
-    inline for (.{ "Copy name", "Copy address", "Copy path" }, .{ copyName, copyAddress, copyPath }) |label, does| ui.with(.{ .enabled = p.rows.picked() != null }).command(.from(label), .empty, .init(p, does));
+    inline for (.{ "Copy name", "Copy address", "Copy path" }, .{ copyName, copyAddress, copyPath }) |label, does| ui.with(.{ .enabled = p.rows.picked() != null }).command(label, &.{}, .init(p, does));
     ui.line();
-    ui.with(.{ .enabled = p.rows.picked() != null }).command(.from("Show in Explorer"), .empty, .init(p, showFile));
+    ui.with(.{ .enabled = p.rows.picked() != null }).command("Show in Explorer", &.{}, .init(p, showFile));
     ui.line();
     Shared.places(ui, p.rows.picked() != null, p, spot);
 }
@@ -171,13 +171,13 @@ fn spot(p: *Modules) ?Shared.Spot {
 fn take(p: *Modules) !void {
     const api = p.shared.api;
     const a = p.rows.arena.allocator();
-    const plugins = (try rt.await(io, api.plugins().list())).slice();
+    const plugins = (try rt.await(io, api.plugins().list()));
     const folders = try a.alloc(Folder, plugins.len);
     for (folders, plugins) |*to, one| to.* = .{ .path = try a.dupe(u8, one.folder.slice()), .title = try a.dupe(u8, one.title.slice()) };
     // Its text stays as long as Wraith does
     const about = api.about();
 
-    const all = try a.dupe(W.Module, api.memory().modules().slice());
+    const all = try a.dupe(W.Module, api.memory().modules());
     for (all) |*one| {
         one.name = .from(try a.dupe(u8, one.name.slice()));
         one.path = .from(try a.dupe(u8, one.path.slice()));
@@ -267,7 +267,7 @@ fn said(p: *Modules, info: *const W.FileVersion) !File {
 
 /// Which graphics DLLs aren't as Windows has them.
 fn mark(p: *Modules) void {
-    const all = p.shared.api.graphics().replacedDlls().slice();
+    const all = p.shared.api.graphics().replacedDlls();
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
     for (all) |one| {

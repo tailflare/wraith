@@ -1,0 +1,24 @@
+// $Name: logs a line as it starts.
+
+#include "skry_rt.hpp"
+#include "wraith.hpp"
+#include "wraith_sdk.h"
+
+struct Plugin : Wraith::PluginMain::Interface {
+    Wraith::Api wraith{};
+
+    Skry::Promise<Wraith::StartError> start(Wraith::Api given) override {
+        wraith_sdk_start(given);
+        wraith = given;
+        wraith.log().write(Wraith::Level::info, "Hello from $Name");
+        co_return {};
+    }
+
+    Skry::Done stop() override {
+        co_return;
+    }
+};
+
+static Plugin plugin;
+
+WRAITH_ENTRY(plugin);

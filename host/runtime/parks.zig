@@ -14,8 +14,10 @@ pub fn later(tasks: *Tasks, comptime function: anytype, args: anytype) Promise(G
     return .from(l);
 }
 
+/// What a promise of `function`'s result holds: Skry's optional for Zig's.
 fn Given(comptime function: anytype) type {
-    return @typeInfo(@TypeOf(function)).@"fn".return_type.?;
+    const R = @typeInfo(@TypeOf(function)).@"fn".return_type.?;
+    return if (@typeInfo(R) == .optional) wraith.skry.Opt(@typeInfo(R).optional.child) else R;
 }
 
 fn Promise(comptime T: type) type {
@@ -48,7 +50,7 @@ fn Later(comptime function: anytype, comptime Args: type) type {
         }
 
         fn run(l: *Self) void {
-            l.result = @call(.auto, function, l.args);
+            l.result = wraith.skry.abi(T, @call(.auto, function, l.args));
             l.settle();
         }
 

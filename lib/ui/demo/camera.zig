@@ -27,7 +27,7 @@ pub fn open(gpa: std.mem.Allocator) !void {
     a = gpa;
     languages = try .init(a);
     editor = try .create(a, &languages, .{ .language = .from("lua"), .text = .from("-- What the player's in\nlocal car = Game.player().car\nif car then\n    print(car.spe, \"of\", car.most)\nend"), .numbers = true });
-    editor.mark(.from(&[_]Ui.Mark{.{ .range = .{ .start = 91, .end = 99 }, .message = .from("There's no such field") }}));
+    editor.mark(&[_]Ui.Mark{.{ .range = .{ .start = 91, .end = 99 }, .message = .from("There's no such field") }});
     editor.select(.{ .start = 83, .end = 83 });
     for ([_][]const u8{ "Harbour wall", "Roof of the tower", "Under the bridge" }) |one| try save(one);
     panel = try .create(.{ .a = a, .build = .from(build), .wake = .{ .ctx = undefined, .func = struct {
@@ -66,12 +66,12 @@ fn drop(s: *Spot) void {
 }
 
 fn build(ui: Ui.View) void {
-    ui.with(.{ .icon = .from("camera") }).heading(.from("Camera"));
-    ui.tabs(.from(&[_]kit.String{ .from("SHOOT"), .from("LENS"), .from("LIST"), .from("TABLE"), .from("KEYS"), .from("CODE") }), tab, .from(setTab));
+    ui.with(.{ .icon = .from("camera") }).heading("Camera");
+    ui.tabs(&[_]kit.String{ .from("SHOOT"), .from("LENS"), .from("LIST"), .from("TABLE"), .from("KEYS"), .from("CODE") }, tab, setTab);
     switch (tab) {
         0 => shoot(ui),
         1 => finding(ui),
-        2 => ui.list(1_000_000, 28, .from(row)),
+        2 => ui.list(1_000_000, 28, row),
         3 => table(ui),
         5 => code(ui),
         else => keysAndLines(ui),
@@ -79,12 +79,12 @@ fn build(ui: Ui.View) void {
 }
 
 fn code(ui: Ui.View) void {
-    const does = ui.with(.{ .on = true }).editor(.from(editor), 0);
-    does.completes(.from(struct {
+    const does = ui.with(.{ .on = true }).editor(editor, 0);
+    does.completes(struct {
         fn asks(_: kit.String, _: u32) Completions.Promise {
             return .from(&completions);
         }
-    }.asks));
+    }.asks);
 }
 
 var completions: Completions = .{};
@@ -128,19 +128,19 @@ const bound = [_]Key{ .{ .title = "Overlay", .now = "Insert" }, .{ .title = "Scr
 const bound_keys = [_]u64{ 0, 1, 2 };
 
 fn keysAndLines(ui: Ui.View) void {
-    const t = ui.tableOf(.from(&[_]Ui.Column{ .{ .title = .from("Tweak"), .part = 2 }, .{ .title = .from("Key") } }), .from(@as([]const u64, &bound_keys)), .from(struct {
+    const t = ui.tableOf(&[_]Ui.Column{ .{ .title = .from("Tweak"), .part = 2 }, .{ .title = .from("Key") } }, @as([]const u64, &bound_keys), struct {
         fn row(line: Ui.View, i: u64) void {
             const one = bound[@intCast(i)];
             line.with(.{ .cut = true }).text(.from(one.title));
             line.chord(.from(""), .from(one.now), .from(setName));
         }
-    }.row));
-    t.dragged(.from(struct {
+    }.row);
+    t.dragged(struct {
         fn dropped(_: u64, _: u64, _: Ui.RowPlace) void {}
-    }.dropped));
-    ui.chord(.from("Open the overlay"), .from("Insert"), .from(setName));
-    ui.with(.{ .partly = true }).toggle(.from("On for some"), false, .from(setOn));
-    ui.lines(1 << 20, .from("Nothing yet"), .from(since), .none);
+    }.dropped);
+    ui.chord("Open the overlay", "Insert", setName);
+    ui.with(.{ .partly = true }).toggle("On for some", false, setOn);
+    ui.lines(1 << 20, "Nothing yet", since, .none);
 }
 
 const said = [_]Ui.Line{
@@ -166,43 +166,43 @@ fn setFollow(to: i64) void {
 }
 
 fn shoot(ui: Ui.View) void {
-    ui.toggle(.from("Free camera"), on, .from(setOn));
-    ui.with(.{ .enabled = on }).slider(.from("Field of view"), fov, .{ .min = 40, .max = 140, .unit = .from("°") }, .from(setFov));
-    ui.with(.{ .enabled = on }).slider(.from("Speed"), speed, .{ .min = 0, .max = 4, .step = 0.25, .unit = .from("x") }, .from(setSpeed));
-    ui.choice(.from("Lens"), .from(&[_]kit.String{ .from("Wide"), .from("Standard"), .from("Telephoto") }), lens, .from(setLens));
-    ui.pick(.from("Follow"), .from(&followed), follow, .from(setFollow));
+    ui.toggle("Free camera", on, setOn);
+    ui.with(.{ .enabled = on }).slider("Field of view", fov, .{ .min = 40, .max = 140, .unit = .from("°") }, setFov);
+    ui.with(.{ .enabled = on }).slider("Speed", speed, .{ .min = 0, .max = 4, .step = 0.25, .unit = .from("x") }, setSpeed);
+    ui.choice("Lens", &[_]kit.String{ .from("Wide"), .from("Standard"), .from("Telephoto") }, lens, setLens);
+    ui.pick("Follow", &followed, follow, setFollow);
 
-    const saved = ui.section(.from("Saved spots"));
+    const saved = ui.section("Saved spots");
     for (spots.items) |spot| {
         const one = saved.with(.{ .key = .from(spot.name) }).card().row();
-        one.text(.from(spot.name));
+        one.text(spot.name);
         if (spot.used > 0) {
             var buf: [16]u8 = undefined;
-            one.with(.{ .tone = .main }).tag(.from(std.fmt.bufPrint(&buf, "USED {d}", .{spot.used}) catch unreachable));
+            one.with(.{ .tone = .main }).tag(std.fmt.bufPrint(&buf, "USED {d}", .{spot.used}) catch unreachable);
         }
         one.gap();
-        one.button(.from("Go"), .init(spot, go));
-        one.with(.{ .tone = .danger, .icon = .from("trash"), .tip = .from("Forget it") }).button(.from(""), .init(spot, forget));
-        one.command(.from("Go there"), fixed("Enter"), .init(spot, go));
-        one.with(.{ .tone = .danger }).command(.from("Forget it"), fixed("Delete"), .init(spot, forget));
+        one.button("Go", .init(spot, go));
+        one.with(.{ .tone = .danger, .icon = .from("trash"), .tip = .from("Forget it") }).button("", .init(spot, forget));
+        one.command("Go there", fixed("Enter"), .init(spot, go));
+        one.with(.{ .tone = .danger }).command("Forget it", fixed("Delete"), .init(spot, forget));
     }
 
     const add = ui.row();
-    add.with(.{ .grow = 1 }).field(.from("Name"), .from(name.items), .from(setName), .none, .none);
-    add.with(.{ .tone = .main, .enabled = name.items.len > 0 }).button(.from("Save spot"), .from(saveSpot));
-    add.with(.{ .tone = .danger, .enabled = spots.items.len > 0 }).button(.from("Forget all"), .from(askToForget));
+    add.with(.{ .grow = 1 }).field("Name", name.items, setName, .none, .none);
+    add.with(.{ .tone = .main, .enabled = name.items.len > 0 }).button("Save spot", saveSpot);
+    add.with(.{ .tone = .danger, .enabled = spots.items.len > 0 }).button("Forget all", askToForget);
     if (asking) sure(ui);
 
-    ui.live(500, .from(struct {
+    ui.live(500, struct {
         fn live(part: Ui.View) void {
             ticks += 1;
             var buf: [32]u8 = undefined;
             part.with(.{ .tone = .quiet }).text(.from(std.fmt.bufPrint(&buf, "Built {d} times by itself", .{ticks}) catch unreachable));
         }
-    }.live));
+    }.live);
     const notes = ui.grid(170);
-    for ([_][]const u8{ "It wraps, as it's longer than its room.", "Short.", "As many to a line as fit." }) |text| notes.card().text(.from(text));
-    ui.canvas(60, .from(wave));
+    for ([_][]const u8{ "It wraps, as it's longer than its room.", "Short.", "As many to a line as fit." }) |text| notes.card().text(text);
+    ui.canvas(60, wave);
 }
 
 /// As many as a big game has files.
@@ -220,37 +220,37 @@ fn table(ui: Ui.View) void {
     }
     const all = ui.with(.{ .spacing = 0 }).column();
     const bar = all.toolbar();
-    bar.with(.{ .icon = .from("plus"), .tone = .main }).button(.from("Add"), .from(nothing));
+    bar.with(.{ .icon = .from("plus"), .tone = .main }).button("Add", nothing);
     const shown = bar.with(.{ .icon = .from("ellipsis"), .tip = .from("What's shown") }).popup(.empty, 220);
-    shown.with(.{ .on = true }).search(.from("Search"), .from(name.items), .from(setName));
-    shown.toggle(.from("Small"), small, .from(setSmall));
-    const more = bar.menu(.from("More"));
-    more.command(.from("Copy"), fixed("Ctrl+C"), .from(nothing));
+    shown.with(.{ .on = true }).search("Search", name.items, setName);
+    shown.toggle("Small", small, setSmall);
+    const more = bar.menu("More");
+    more.command("Copy", fixed("Ctrl+C"), nothing);
     more.line();
-    more.with(.{ .tone = .danger }).command(.from("Remove"), fixed("Delete"), .from(nothing));
-    for (&position, [_][]const u8{ "X", "Y", "Z" }, [_]Ui.Tone{ .danger, .second, .main }) |*of, axis, tone| bar.with(.{ .tone = tone, .width = 74 }).number(.from(axis), of.*, .{}, .init(of, struct {
+    more.with(.{ .tone = .danger }).command("Remove", fixed("Delete"), nothing);
+    for (&position, [_][]const u8{ "X", "Y", "Z" }, [_]Ui.Tone{ .danger, .second, .main }) |*of, axis, tone| bar.with(.{ .tone = tone, .width = 74 }).number(axis, of.*, .{}, .init(of, struct {
         fn set(to: *f64, value: f64) void {
             to.* = value;
         }
     }.set));
     bar.gap();
-    bar.search(.from("Search"), .from(name.items), .from(setName));
+    bar.search("Search", name.items, setName);
     const parts = all.split(0.4);
-    _ = parts.with(.{ .size = .small }).tableOf(.from(&[_]Ui.Column{.{}}), .from(keys[0..40]), .from(file));
-    const t = parts.with(.{ .size = if (small) .small else .usual }).tableOf(.from(&[_]Ui.Column{ .{ .title = .from("Name"), .part = 3 }, .{ .title = .from("Size"), .@"align" = .right, .down = true }, .{ .title = .from("Seen"), .@"align" = .center } }), .from(keys), .from(file));
-    t.sorted(.from(by), .from(sort));
-    t.picked(.from(pick));
+    _ = parts.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{}}, keys[0..40], file);
+    const t = parts.with(.{ .size = if (small) .small else .usual }).tableOf(&[_]Ui.Column{ .{ .title = .from("Name"), .part = 3 }, .{ .title = .from("Size"), .@"align" = .right, .down = true }, .{ .title = .from("Seen"), .@"align" = .center } }, keys, file);
+    t.sorted(by, sort);
+    t.picked(pick);
     var buf: [48]u8 = undefined;
-    all.with(.{ .size = .small, .tone = .quiet }).text(.from(std.fmt.bufPrint(&buf, "{d} files, {d} picked", .{ keys.len, picked }) catch unreachable));
+    all.with(.{ .size = .small, .tone = .quiet }).text(std.fmt.bufPrint(&buf, "{d} files, {d} picked", .{ keys.len, picked }) catch unreachable);
 }
 
 var lit: u64 = 1;
 
 fn finding(ui: Ui.View) void {
-    ui.with(.{ .on = true }).finder(.from("Search by name"), .from(name.items), .{ .count = 40, .height = 42, .at = lit, .seen = 6 }, .from(found), .from(setName), .from(light), .from(struct {
+    ui.with(.{ .on = true }).finder("Search by name", name.items, .{ .count = 40, .height = 42, .at = lit, .seen = 6 }, found, setName, light, struct {
         fn picked(_: Ui.FinderPick) void {}
-    }.picked));
-    ui.text(.from("What's after it."));
+    }.picked);
+    ui.text("What's after it.");
 }
 
 fn light(at: u64) void {
@@ -261,15 +261,15 @@ fn found(ui: Ui.View, i: u64) void {
     var buf: [32]u8 = undefined;
     ui.with(.{ .icon = .from("box"), .tone = .quiet, .width = 24 }).text(.empty);
     const in = ui.with(.{ .grow = 1, .spacing = 1 }).column();
-    in.text(.from(std.fmt.bufPrint(&buf, "Component {d}", .{i}) catch unreachable));
-    in.with(.{ .size = .small, .tone = .quiet, .cut = true }).text(.from("What it's for, in a few words"));
+    in.text(std.fmt.bufPrint(&buf, "Component {d}", .{i}) catch unreachable);
+    in.with(.{ .size = .small, .tone = .quiet, .cut = true }).text("What it's for, in a few words");
 }
 
 fn file(ui: Ui.View, i: u64) void {
     var buf: [64]u8 = undefined;
-    ui.with(.{ .icon = .from("file") }).text(.from(std.fmt.bufPrint(&buf, "model/pl/pl{d:0>6}.mesh", .{keys[@intCast(i)]}) catch unreachable));
-    ui.with(.{ .tone = .quiet }).text(.from(std.fmt.bufPrint(&buf, "{d}", .{(keys[@intCast(i)] * 37) % 9001}) catch unreachable));
-    ui.toggle(.from(""), keys[@intCast(i)] % 3 == 0, .none);
+    ui.with(.{ .icon = .from("file") }).text(std.fmt.bufPrint(&buf, "model/pl/pl{d:0>6}.mesh", .{keys[@intCast(i)]}) catch unreachable);
+    ui.with(.{ .tone = .quiet }).text(std.fmt.bufPrint(&buf, "{d}", .{(keys[@intCast(i)] * 37) % 9001}) catch unreachable);
+    ui.toggle("", keys[@intCast(i)] % 3 == 0, .none);
 }
 
 fn sort(to: Ui.Sort) void {
@@ -294,20 +294,20 @@ fn setSmall(to: bool) void {
 fn nothing() void {}
 
 fn sure(ui: Ui.View) void {
-    const d = ui.with(.{ .tone = .danger, .icon = .from("triangle-alert"), .width = 460, .spacing = 16 }).dialog(.from("FORGET THEM ALL"), .from(dontForget));
-    d.with(.{ .size = .big }).heading(.from("Every saved spot goes"));
-    d.text(.from("There's no getting them back."));
+    const d = ui.with(.{ .tone = .danger, .icon = .from("triangle-alert"), .width = 460, .spacing = 16 }).dialog("FORGET THEM ALL", dontForget);
+    d.with(.{ .size = .big }).heading("Every saved spot goes");
+    d.text("There's no getting them back.");
     const listed = d.box().scroll(70);
-    for (spots.items) |s| listed.with(.{ .size = .small }).text(.from(s.name));
+    for (spots.items) |s| listed.with(.{ .size = .small }).text(s.name);
     const ends = d.row();
     ends.gap();
-    ends.button(.from("Keep them"), .from(dontForget));
-    ends.with(.{ .tone = .danger }).button(.from("Forget"), .from(forgetAll));
+    ends.button("Keep them", dontForget);
+    ends.with(.{ .tone = .danger }).button("Forget", forgetAll);
 }
 
 fn row(ui: Ui.View, i: u64) void {
     var buf: [32]u8 = undefined;
-    ui.text(.from(std.fmt.bufPrint(&buf, "Entity {d}", .{i}) catch unreachable));
+    ui.text(std.fmt.bufPrint(&buf, "Entity {d}", .{i}) catch unreachable);
 }
 
 fn wave(d: Ui.Draw, size: math.Vec2f) void {
@@ -316,7 +316,7 @@ fn wave(d: Ui.Draw, size: math.Vec2f) void {
         const x = @as(f32, @floatFromInt(i)) / (points.len - 1);
         p.* = .{ .x = x * size.x, .y = size.y * (0.5 - 0.4 * @sin(x * 12)) };
     }
-    d.path(.from(&points), d.colors().accent, 1.5, false);
+    d.path(&points, d.colors().accent, 1.5, false);
 }
 
 fn askToForget() void {

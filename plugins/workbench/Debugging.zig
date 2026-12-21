@@ -86,7 +86,7 @@ pub fn follow(d: *Debugging) void {
     const its = d.api.debugger();
     d.breakpoints = taken(&d.arenas[0], its.breakpoints());
     const all = its.stopped();
-    const fresh = if (newestOf(all.slice())) |t| t.id > d.last else false;
+    const fresh = if (newestOf(all)) |t| t.id > d.last else false;
     if (d.stepped) |at| if (!fresh and units.nanos(d.api) - at < lingers) return;
     d.stepped = null;
     d.stopped = taken(&d.arenas[1], all);
@@ -101,9 +101,9 @@ pub fn follow(d: *Debugging) void {
 }
 
 /// A copy of `all`, or none if there isn't the memory for it.
-fn taken(arena: *std.heap.ArenaAllocator, all: anytype) @TypeOf(all.slice()) {
+fn taken(arena: *std.heap.ArenaAllocator, all: anytype) @TypeOf(all) {
     _ = arena.reset(.retain_capacity);
-    return (copied(arena.allocator(), all) catch return &.{}).slice();
+    return (copied(arena.allocator(), all) catch return &.{});
 }
 
 /// What there is, less what moves by itself.
@@ -160,9 +160,9 @@ pub fn spOf(cpu: *const W.Cpu) usize {
 // Actions
 
 /// Shows an error after `what`.
-fn check(d: *Debugging, what: []const u8, result: W.DebuggerError) void {
+fn check(d: *Debugging, what: []const u8, result: W.DebuggerError.Error!void) void {
     d.problem.clear();
-    result.check() catch |err| d.complain(what, err);
+    result catch |err| d.complain(what, err);
 }
 
 /// Why the last action failed.
@@ -199,7 +199,7 @@ pub fn add(d: *Debugging, text: []const u8) bool {
     d.problem.clear();
     const word = std.mem.trim(u8, text, " \t");
     if (word.len == 0) return false;
-    const address = AddressBar.bare(word) orelse (d.api.addresses().find(.from(word), .empty).get() catch |err| {
+    const address = AddressBar.bare(word) orelse (d.api.addresses().find(word, &.{}) catch |err| {
         d.complain("", err);
         return false;
     });
@@ -280,14 +280,14 @@ pub const run_tip = "";
 pub fn describe(d: *Debugging, a: std.mem.Allocator, ui: Ui.View, keys: bool) !void {
     const press = lib_view.handlers.press;
     const k = &d.keys;
-    ui.with(.{ .enabled = d.can(.run), .tip = try tipped(a, run_tip, k.run, keys) }).command(.from("Continue"), if (keys) k.run else .empty, try press(a, go, .{ d, W.ResumeHow.run }));
+    ui.with(.{ .enabled = d.can(.run), .tip = try tipped(a, run_tip, k.run, keys) }).command("Continue", if (keys) k.run.slice() else &.{}, try press(a, go, .{ d, W.ResumeHow.run }));
     inline for (steps) |s| {
         const its = @field(k, s.key);
-        ui.with(.{ .enabled = d.can(s.how), .tip = try tipped(a, s.tip, its, keys) }).command(.from(s.label), if (keys) its else .empty, try press(a, go, .{ d, @as(W.ResumeHow, s.how) }));
+        ui.with(.{ .enabled = d.can(s.how), .tip = try tipped(a, s.tip, its, keys) }).command(s.label, if (keys) its.slice() else &.{}, try press(a, go, .{ d, @as(W.ResumeHow, s.how) }));
     }
-    ui.with(.{ .enabled = d.can(.skip), .tip = try tipped(a, skip_tip, k.skip, keys) }).command(.from("Skip it"), if (keys) k.skip else .empty, try press(a, go, .{ d, W.ResumeHow.skip }));
-    ui.with(.{ .enabled = d.can(.crash), .tip = .from(crash_tip) }).command(.from("Let it crash"), .empty, try press(a, go, .{ d, W.ResumeHow.crash }));
-    ui.with(.{ .enabled = d.any() }).command(.from("Continue all threads"), .empty, .init(d, goAll));
+    ui.with(.{ .enabled = d.can(.skip), .tip = try tipped(a, skip_tip, k.skip, keys) }).command("Skip it", if (keys) k.skip.slice() else &.{}, try press(a, go, .{ d, W.ResumeHow.skip }));
+    ui.with(.{ .enabled = d.can(.crash), .tip = .from(crash_tip) }).command("Let it crash", &.{}, try press(a, go, .{ d, W.ResumeHow.crash }));
+    ui.with(.{ .enabled = d.any() }).command("Continue all threads", &.{}, .init(d, goAll));
 }
 
 /// `tip` with the keys that do it, unless the command says them itself.
@@ -304,7 +304,7 @@ pub fn called(a: std.mem.Allocator, t: *const W.StoppedThread) []const u8 {
 }
 
 pub fn where(d: *const Debugging, a: std.mem.Allocator, address: usize) []const u8 {
-    if (d.api.addresses().nameOf(address).optional()) |name| return a.dupe(u8, name) catch "";
+    if (d.api.addresses().nameOf(address)) |name| return a.dupe(u8, name) catch "";
     return units.say(a, "{X}", .{address});
 }
 

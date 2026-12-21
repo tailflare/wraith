@@ -101,24 +101,36 @@ const Asm = struct {
 
 /// A plugin's `Game`, as its code.
 pub const Code = opaque {
-    pub fn assemble(c: *Code, source: skry.String, address: usize) skry.Result(W.CodeError, skry.ConstSlice(u8)) {
-        return .from(c.assembled(source.slice(), address));
+    pub fn assemble(c: *Code, source: []const u8, address: usize) W.CodeError.Error![]const u8 {
+        return c.assembled(source, address);
     }
 
-    pub fn patch(c: *Code, address: usize, source: skry.String, options: W.PatchOptions) skry.Result(W.CodeError, W.Patch) {
-        return .from(c.patched(address, source.slice(), options));
+    pub fn patch(c: *Code, at: ?*u8, code: W.PatchCode, options: W.PatchOptions) W.CodeError.Error!W.Patch {
+        return c.patched(&.{.{ .at = at, .code = code, .options = options }});
     }
 
-    pub fn patchBytes(c: *Code, address: usize, bytes: skry.ConstSlice(u8), expect: skry.String) skry.Result(W.CodeError, W.Patch) {
-        return .from(c.written(address, bytes.slice(), expect.slice()));
+    pub fn patchAll(c: *Code, places: []const W.PatchPlace) W.CodeError.Error!W.Patch {
+        return c.patched(places);
     }
 
-    pub fn inject(c: *Code, address: usize, source: skry.String, names: skry.ConstSlice(W.AddressName)) skry.Result(W.CodeError, W.Patch) {
-        return .from(c.injected(address, source.slice(), names.slice()));
+    pub fn patchAsm(c: *Code, at: ?*u8, source: []const u8, options: W.PatchOptions) W.CodeError.Error!W.Patch {
+        return c.patch(at, .of(.{ .assembly = .from(source) }), options);
     }
 
-    pub fn place(c: *Code, data: skry.ConstSlice(W.PlaceData), code: skry.ConstSlice(W.PlaceCode)) skry.Result(W.CodeError, W.Placed) {
-        return .from(c.placed(data.slice(), code.slice()));
+    pub fn patchHex(c: *Code, at: ?*u8, hex: []const u8, options: W.PatchOptions) W.CodeError.Error!W.Patch {
+        return c.patch(at, .of(.{ .hex = .from(hex) }), options);
+    }
+
+    pub fn patchBytes(c: *Code, at: ?*u8, bytes: []const u8, options: W.PatchOptions) W.CodeError.Error!W.Patch {
+        return c.patch(at, .of(.{ .bytes = .from(bytes) }), options);
+    }
+
+    pub fn inject(c: *Code, at: ?*u8, source: []const u8, names: []const W.AddressName) W.CodeError.Error!W.Patch {
+        return c.injected(c.addressOf(at) catch |err| return err, source, names);
+    }
+
+    pub fn place(c: *Code, data: []const W.PlaceData, code: []const W.PlaceCode) W.CodeError.Error!W.Placed {
+        return c.placed(data, code);
     }
 
     pub fn alloc(c: *Code, size: u32, near: usize) skry.Result(W.CodeError, usize) {
@@ -133,8 +145,8 @@ pub const Code = opaque {
         return .from(c.disassembled(address, count, source));
     }
 
-    pub fn decode(c: *Code, bytes: skry.ConstSlice(u8), address: usize) skry.Result(W.CodeError, skry.ConstSlice(W.Instruction)) {
-        return .from(c.decoded(bytes.slice(), address));
+    pub fn decode(c: *Code, bytes: []const u8, address: usize) W.CodeError.Error![]const W.Instruction {
+        return c.decoded(bytes, address);
     }
 
     pub fn accesses(c: *Code, address: usize, cpu: *const W.Cpu) skry.Result(W.CodeError, skry.ConstSlice(W.MemoryAccess)) {
@@ -165,6 +177,10 @@ pub const Code = opaque {
         return @ptrCast(@alignCast(c));
     }
 
+    fn addressOf(c: *Code, at: ?*u8) Error!usize {
+        return @intFromPtr(at orelse return c.fail(error.NotFound, "the code to change wasn't found", .{}));
+    }
+
     fn fail(c: *Code, err: anytype, comptime fmt: []const u8, args: anytype) @TypeOf(err) {
         return rt.explain(c.game().runtime, err, fmt, args);
     }
@@ -177,42 +193,93 @@ pub const Code = opaque {
         return Answers.fresh() catch c.outOfMemory();
     }
 
-    fn assembled(c: *Code, source: []const u8, address: usize) Error!skry.ConstSlice(u8) {
+    fn assembled(c: *Code, source: []const u8, address: usize) Error![]const u8 {
         var a: Asm = .{ .source = source, .game = c.game(), .diagnostic = .init(gpa), .problem = .init(gpa) };
         defer a.deinit();
         const made = intel.assemble(gpa, source, .{ .address = address, .resolver = a.resolver() }, &a.diagnostic) catch |err| return c.explained(err, address, &a);
         var code = made;
         defer code.deinit(gpa);
-        return .from((try c.answers()).dupe(u8, code.bytes) catch return c.outOfMemory());
+        return (try c.answers()).dupe(u8, code.bytes) catch return c.outOfMemory();
     }
 
-    fn patched(c: *Code, address: usize, source: []const u8, o: W.PatchOptions) Error!W.Patch {
+    /// One change of all of `places`, each checked before any is written.
+    fn patched(c: *Code, places: []const W.PatchPlace) Error!W.Patch {
+        if (places.len == 0) return c.fail(error.Failed, "there's nothing to patch", .{});
         const g = c.game();
-        var a: Asm = .{ .source = source, .names = o.names.slice(), .game = g, .diagnostic = .init(gpa), .problem = .init(gpa) };
-        defer a.deinit();
+        for (places) |p| {
+            const address = try c.addressOf(p.at);
+            const expect = p.options.expect.slice();
+            if (expect.len == 0) continue;
+            var a: Asm = .{ .names = p.options.names.slice(), .game = g, .diagnostic = .init(gpa), .problem = .init(gpa) };
+            defer a.deinit();
+            _ = hook.Patch.expected(address, expect, .{ .problem = &a.problem, .resolver = a.resolver() }) catch |err| return c.explained(err, address, &a);
+        }
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
-        var options = a.replacing(o);
-        options.reach = a.reach(arena.allocator(), address) catch return c.outOfMemory();
         const change = g.newChange() catch return c.outOfMemory();
-        const made = hook.Patch.replace(address, a.builder(), options, g.by()) catch |err| {
+        const also = g.a.alloc(hook.Patch.Replacement, places.len - 1) catch {
             g.a.destroy(change);
-            return c.explained(err, address, &a);
+            return c.outOfMemory();
         };
-        return c.tracked(change, made);
+        var first: hook.Patch.Replacement = undefined;
+        for (places, 0..) |p, i| {
+            const one = c.patchedOne(arena.allocator(), p) catch |err| {
+                // Undone newest first
+                var j = i;
+                while (j > 1) {
+                    j -= 1;
+                    _ = also[j - 1].destroy();
+                }
+                if (i > 0) _ = first.destroy();
+                g.a.free(also);
+                g.a.destroy(change);
+                return err;
+            };
+            if (i == 0) first = one else also[i - 1] = one;
+        }
+        return c.tracked(change, first, also);
     }
 
-    fn written(c: *Code, address: usize, bytes: []const u8, expect: []const u8) Error!W.Patch {
+    /// Writes one of `patched`'s places.
+    fn patchedOne(c: *Code, arena: std.mem.Allocator, p: W.PatchPlace) Error!hook.Patch.Replacement {
         const g = c.game();
-        var a: Asm = .{ .game = g, .diagnostic = .init(gpa), .problem = .init(gpa) };
+        const address = @intFromPtr(p.at.?);
+        const o = p.options;
+        const code = p.code.get() orelse return c.fail(error.Failed, "unknown code kind for 0x{x}", .{address});
+        var a: Asm = .{ .names = o.names.slice(), .game = g, .diagnostic = .init(gpa), .problem = .init(gpa) };
         defer a.deinit();
-        if (expect.len > 0) _ = hook.Patch.expected(address, expect, .{ .problem = &a.problem, .resolver = a.resolver() }) catch |err| return c.explained(err, address, &a);
-        const change = g.newChange() catch return c.outOfMemory();
-        const made = hook.Patch.create(address, bytes, .{}, g.by()) catch |err| {
-            g.a.destroy(change);
-            return c.explained(err, address, &a);
+        const bytes = switch (code) {
+            .assembly => |source| {
+                a.source = source.slice();
+                var options = a.replacing(o);
+                options.reach = a.reach(arena, address) catch return c.outOfMemory();
+                return hook.Patch.replace(address, a.builder(), options, g.by()) catch |err| return c.explained(err, address, &a);
+            },
+            .hex => |hex| try c.hexBytes(arena, hex.slice()),
+            .bytes => |given| given.slice(),
         };
-        return c.tracked(change, .{ .patch = made });
+        if (o.size != 0 and o.size < bytes.len) return c.fail(error.TooLong, "{d} bytes is more than the size, {d}", .{ bytes.len, o.size });
+        const padded = arena.alloc(u8, @max(o.size, bytes.len)) catch return c.outOfMemory();
+        @memcpy(padded[0..bytes.len], bytes);
+        @memset(padded[bytes.len..], 0x90);
+        const one = hook.Patch.create(address, padded, .{ .expect = o.expect.slice(), .resolver = a.resolver() }, g.by()) catch |err| return c.explained(err, address, &a);
+        return .{ .patch = one };
+    }
+
+    /// Hex like `EB 02` or `EB02` as bytes.
+    fn hexBytes(c: *Code, arena: std.mem.Allocator, text: []const u8) Error![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        var tokens = std.mem.tokenizeAny(u8, text, " \t\r\n");
+        while (tokens.next()) |t| {
+            if (t.len % 2 != 0) return c.fail(error.InvalidHex, "`{s}` isn't whole bytes", .{t});
+            var i: usize = 0;
+            while (i < t.len) : (i += 2) {
+                const pair = t[i..][0..2];
+                if (!std.ascii.isHex(pair[0]) or !std.ascii.isHex(pair[1])) return c.fail(error.InvalidHex, "`{s}` isn't a hex byte", .{pair});
+                out.append(arena, std.fmt.parseInt(u8, pair, 16) catch unreachable) catch return c.outOfMemory();
+            }
+        }
+        return out.items;
     }
 
     fn injected(c: *Code, address: usize, source: []const u8, names: []const W.AddressName) Error!W.Patch {
@@ -227,12 +294,12 @@ pub const Code = opaque {
             g.a.destroy(change);
             return c.explained(err, address, &a);
         };
-        return c.tracked(change, .{ .hook = made });
+        return c.tracked(change, .{ .hook = made }, &.{});
     }
 
-    fn tracked(c: *Code, change: *Game.Change, made: hook.Patch.Replacement) Error!W.Patch {
+    fn tracked(c: *Code, change: *Game.Change, made: hook.Patch.Replacement, also: []hook.Patch.Replacement) Error!W.Patch {
         const g = c.game();
-        change.* = .{ .game = g, .what = made };
+        change.* = .{ .game = g, .what = made, .also = also };
         g.track(change) catch return c.fail(error.Failed, "the plugin's unloading", .{});
         return .from(change);
     }
@@ -291,7 +358,7 @@ pub const Code = opaque {
         ready = 0;
         var closing: ?Error = null;
         for (changes, made, patches) |x, m, *p| {
-            p.* = c.tracked(x, m) catch |err| no: {
+            p.* = c.tracked(x, m, &.{}) catch |err| no: {
                 closing = err;
                 break :no .none;
             };
@@ -328,7 +395,7 @@ pub const Code = opaque {
         return .from(out.items);
     }
 
-    fn decoded(c: *Code, bytes: []const u8, address: usize) Error!skry.ConstSlice(W.Instruction) {
+    fn decoded(c: *Code, bytes: []const u8, address: usize) Error![]const W.Instruction {
         const a = try c.answers();
         var out: std.ArrayList(W.Instruction) = .empty;
         var at: usize = 0;
@@ -338,7 +405,7 @@ pub const Code = opaque {
             out.append(a, insn) catch return c.outOfMemory();
             at += insn.bytes.len;
         }
-        return .from(out.items);
+        return out.items;
     }
 
     fn accessed(c: *Code, address: usize, cpu: *const W.Cpu) Error!skry.ConstSlice(W.MemoryAccess) {
@@ -496,6 +563,10 @@ const Page = struct {
         return @intFromPtr(p.bytes.ptr);
     }
 
+    fn code(p: Page) *u8 {
+        return @ptrCast(p.bytes.ptr);
+    }
+
     fn run(p: Page) u32 {
         return @as(*const fn () callconv(.c) u32, @ptrCast(p.bytes.ptr))();
     }
@@ -509,38 +580,72 @@ test "patches go in, run what they replaced, say what's wrong, and are put back"
     const p: Page = try .init();
     defer os.memory.free(p.bytes);
 
-    const bytes = try h.get(c.patchBytes(p.at() + 1, .from(&[_]u8{7}), .from("01 00")));
+    const bytes = try h.get(c.patchHex(@ptrFromInt(p.at() + 1), "07", .{ .expect = .from("01 00") }));
     try testing.expectEqual(7, p.run());
-    try testing.expectError(error.AlreadyPatched, c.patch(p.at(), .from("mov eax, 2"), .{}).get());
+    try testing.expectError(error.AlreadyPatched, c.patchAsm(p.code(), "mov eax, 2", .{}));
     var buf: [128]u8 = undefined;
     try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "0x{x} is already hooked or patched, by example.game", .{p.at()}), rt.explanation(h.runtime, error.AlreadyPatched));
-    try testing.expectEqual(null, bytes.original().get());
+    try testing.expectEqual(null, bytes.original());
     bytes.drop();
     try testing.expectEqual(1, p.run());
 
-    const twice = try h.get(c.patch(p.at(), .from("call original\nadd eax, eax\nret"), .{}));
+    const twice = try h.get(c.patchAsm(p.code(), "call original\nadd eax, eax\nret", .{}));
     try testing.expectEqual(2, p.run());
-    const original: *const fn () callconv(.c) i32 = @ptrFromInt(twice.original().get().?);
+    const original: *const fn () callconv(.c) i32 = @ptrFromInt(twice.original().?);
     try testing.expectEqual(1, original());
     twice.drop();
-    const over = try h.get(c.patch(p.at(), .from("jmp original"), .{ .expect = .from("mov eax, 1") }));
+    const over = try h.get(c.patchAsm(p.code(), "jmp original", .{ .expect = .from("mov eax, 1") }));
     try testing.expectEqual(1, p.run());
     over.drop();
-    const named = try h.get(c.patch(p.at(), .from("mov eax, [it]"), .{ .names = .from(&[_]W.AddressName{.{ .name = .from("it"), .address = p.at() + 32 }}) }));
+    const named = try h.get(c.patchAsm(p.code(), "mov eax, [it]", .{ .names = .from(&[_]W.AddressName{.{ .name = .from("it"), .address = p.at() + 32 }}) }));
     @as(*align(1) u32, @ptrFromInt(p.at() + 32)).* = 9;
     try testing.expectEqual(9, p.run());
     named.drop();
     var ran: u32 = 0;
-    const before = try h.get(c.inject(p.at(), .from(if (@sizeOf(usize) == 8) "mov rcx, ran\ninc dword ptr [rcx]" else "inc dword ptr [ran]"), .from(&[_]W.AddressName{.{ .name = .from("ran"), .address = @intFromPtr(&ran) }})));
+    const before = try h.get(c.inject(p.code(), if (@sizeOf(usize) == 8) "mov rcx, ran\ninc dword ptr [rcx]" else "inc dword ptr [ran]", &[_]W.AddressName{.{ .name = .from("ran"), .address = @intFromPtr(&ran) }}));
     try testing.expectEqual(1, p.run());
     try testing.expectEqual(1, ran);
     before.drop();
 
-    try testing.expectError(error.InvalidAsm, c.patch(p.at(), .from("nop\nbogus"), .{}).get());
+    try testing.expectError(error.InvalidAsm, c.patchAsm(p.code(), "nop\nbogus", .{}));
     try testing.expect(std.mem.startsWith(u8, rt.explanation(h.runtime, error.InvalidAsm), "line 2: "));
-    try testing.expectError(error.UnexpectedBytes, c.patch(p.at(), .from("nop"), .{ .expect = .from("mov eax, 2") }).get());
-    try testing.expectError(error.UnexpectedBytes, c.patchBytes(p.at(), .from(&[_]u8{1}), .from("90")).get());
+    try testing.expectError(error.UnexpectedBytes, c.patchAsm(p.code(), "nop", .{ .expect = .from("mov eax, 2") }));
+    try testing.expectError(error.UnexpectedBytes, c.patchBytes(p.code(), &[_]u8{1}, .{ .expect = .from("90") }));
+    try testing.expectError(error.NotFound, c.patchBytes(null, &[_]u8{1}, .{}));
+    try testing.expectError(error.InvalidHex, c.patchHex(p.code(), "0", .{}));
+    try testing.expectError(error.TooLong, c.patchHex(p.code(), "90 90", .{ .size = 1 }));
     try testing.expectEqual(1, p.run());
+}
+
+test "places are patched as one, or none of them are" {
+    var h: Game.Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    const c = h.game.code();
+    const p: Page = try .init();
+    defer os.memory.free(p.bytes);
+
+    // `mov eax, 1` gives 0x203, and the asm adds one
+    const all = try h.get(c.patchAll(&[_]W.PatchPlace{
+        .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .bytes = .from(&[_]u8{3}) }), .options = .{ .expect = .from("01") } },
+        .{ .at = @ptrFromInt(p.at() + 2), .code = .of(.{ .hex = .from("02") }) },
+        .{ .at = @ptrFromInt(p.at() + 5), .code = .of(.{ .assembly = .from("inc eax\nret") }), .options = .{ .size = 3 } },
+    }));
+    try testing.expectEqual(0x204, p.run());
+    all.drop();
+    try testing.expectEqual(1, p.run());
+    // One that doesn't match, or is already patched, and the rest aren't written
+    try testing.expectError(error.UnexpectedBytes, c.patchAll(&[_]W.PatchPlace{
+        .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("03") }) },
+        .{ .at = @ptrFromInt(p.at() + 2), .code = .of(.{ .hex = .from("02") }), .options = .{ .expect = .from("90") } },
+    }));
+    try testing.expectEqual(1, p.run());
+    try testing.expectError(error.AlreadyPatched, c.patchAll(&[_]W.PatchPlace{
+        .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("03") }) },
+        .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("02") }) },
+    }));
+    try testing.expectEqual(1, p.run());
+    try testing.expectError(error.NotFound, c.patchAll(&[_]W.PatchPlace{.{ .at = null, .code = .of(.{ .hex = .from("03") }) }}));
 }
 
 test "asm that moves out still reaches the memory it names" {
@@ -560,11 +665,11 @@ test "asm that moves out still reaches the memory it names" {
         const ran: *u32 = @ptrCast(far.ptr);
         ran.* = 0;
         const names: skry.ConstSlice(W.AddressName) = .from(&[_]W.AddressName{.{ .name = .from("ran"), .address = @intFromPtr(ran) }});
-        const in = try h.get(c.inject(p.at(), .from("inc dword ptr [ran]"), names));
+        const in = try h.get(c.inject(p.code(), "inc dword ptr [ran]", names.slice()));
         try testing.expectEqual(1, p.run());
         try testing.expectEqual(1, ran.*);
         in.drop();
-        const over = try h.get(c.patch(p.at(), .from("inc dword ptr [ran]\nmov eax, dword ptr [ran]"), .{ .names = names }));
+        const over = try h.get(c.patchAsm(p.code(), "inc dword ptr [ran]\nmov eax, dword ptr [ran]", .{ .names = names }));
         try testing.expectEqual(2, p.run());
         over.drop();
     }
@@ -588,17 +693,17 @@ test "memory and placed code are the plugin's till they're freed or it unloads" 
 
     const names = [_]W.PlaceName{.{ .name = .from("v"), .offset = 4 }};
     const data = [_]W.PlaceData{.{ .size = 8, .names = .from(&names) }};
-    const placed = try h.get(c.place(.from(&data), .from(&[_]W.PlaceCode{.{ .address = p.at(), .source = .from("mov eax, dword ptr [v]") }})));
+    const placed = try h.get(c.place(&data, &[_]W.PlaceCode{.{ .address = p.at(), .source = .from("mov eax, dword ptr [v]") }}));
     const at = placed.data.slice()[0];
     @as(*u32, @ptrFromInt(at + 4)).* = 8;
     try testing.expectEqual(8, p.run());
     // None go in if one can't
     const other: Page = try .init();
     defer os.memory.free(other.bytes);
-    try testing.expectError(error.InvalidAsm, c.place(.from(&data), .from(&[_]W.PlaceCode{
+    try testing.expectError(error.InvalidAsm, c.place(&data, &[_]W.PlaceCode{
         .{ .address = other.at(), .source = .from("mov eax, dword ptr [v]") },
         .{ .address = other.at() + 5, .source = .from("bogus") },
-    })).get());
+    }));
     try testing.expectEqual(1, other.run());
     h.deinit();
     try testing.expectEqual(1, p.run());
@@ -613,7 +718,7 @@ test "instructions say what they are" {
     const c = h.game.code();
     // call +0x10, then mov eax, 1
     const code = [_]u8{ 0xE8, 0x10, 0x00, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00 };
-    const got = (try c.decode(.from(&code), 0x1000).get()).slice();
+    const got = (try c.decode(&code, 0x1000));
     try testing.expectEqual(2, got.len);
     try testing.expectEqual(.call, got[0].flow);
     try testing.expectEqual(0x1015, got[0].branch.get().?);
@@ -622,24 +727,24 @@ test "instructions say what they are" {
     try testing.expectEqual(0x1005, got[1].address);
     try testing.expectEqual(.next, got[1].flow);
     try testing.expectEqualStrings("mov eax, 0x1", got[1].text.slice());
-    try testing.expectError(error.InvalidInstruction, c.decode(.from(&[_]u8{0x0F}), 0).get());
+    try testing.expectError(error.InvalidInstruction, c.decode(&[_]u8{0x0F}, 0));
 
     const p: Page = try .init();
     defer os.memory.free(p.bytes);
-    const two = (try c.disassemble(p.at(), 2, .live).get()).slice();
+    const two = (try c.disassemble(p.at(), 2, .live));
     try testing.expectEqual(2, two.len);
     try testing.expectEqual(.ret, two[1].flow);
-    try testing.expectError(error.Unreadable, c.disassemble(0x10, 1, .live).get());
+    try testing.expectError(error.Unreadable, c.disassemble(0x10, 1, .live));
 
     // What it assembles is good to hand it
-    const bytes = try h.get(c.assemble(.from("call kernel32.dll!Sleep"), os.module.findBase("kernel32.dll").?));
-    try testing.expectEqual(.call, (try c.decode(bytes, p.at()).get()).slice()[0].flow);
+    const bytes = try h.get(c.assemble("call kernel32.dll!Sleep", os.module.findBase("kernel32.dll").?));
+    try testing.expectEqual(.call, (try c.decode(bytes, p.at()))[0].flow);
     var cpu = std.mem.zeroes(W.Cpu);
     if (@sizeOf(usize) == 8) cpu.rax = 0x1000 else cpu.eax = 0x1000;
     // mov dword ptr [eax + 8], 1
     const store = [_]u8{ 0xC7, 0x40, 0x08, 0x01, 0x00, 0x00, 0x00 };
     @memcpy(p.bytes[0..store.len], &store);
-    const accesses = (try c.accesses(p.at(), &cpu).get()).slice();
+    const accesses = (try c.accesses(p.at(), &cpu));
     try testing.expectEqualSlices(W.MemoryAccess, &.{.{ .address = 0x1008, .size = 4, .reads = false, .writes = true }}, accesses);
 }
 
@@ -655,12 +760,12 @@ test "code's found again by its signature and what points at it" {
     std.mem.doNotOptimizeAway(lone(1));
     const at = @intFromPtr(&lone);
     // On x86 it's only a guess
-    if (@sizeOf(usize) == 8) try testing.expectEqual(at, try c.functionStart(at + 4).get());
-    const found = (try h.get(try rt.await(testing.io, c.signature(at)))).get().?;
+    if (@sizeOf(usize) == 8) try testing.expectEqual(at, try c.functionStart(at + 4));
+    const found = (try h.get(rt.await(testing.io, c.signature(at)))).?;
     const sig = try mem.Location.eval(found.location.slice(), .{ .symbols = .local }, null);
     try testing.expectEqual(at, sig);
-    _ = try (try rt.await(testing.io, c.references(at, 10))).get();
-    try testing.expectError(error.Failed, (try rt.await(testing.io, c.signature(0x10))).get());
+    _ = try rt.await(testing.io, c.references(at, 10));
+    try testing.expectError(error.Failed, rt.await(testing.io, c.signature(0x10)));
     // Given up on as it unloads
     h.tasks.cancel();
     try testing.expectError(error.gone, rt.await(testing.io, c.signature(at)));

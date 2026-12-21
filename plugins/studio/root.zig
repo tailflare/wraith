@@ -30,16 +30,12 @@ const Plugin = struct {
     window: ?*Window = null,
     settings: Skry.Owned = .none,
 
-    pub fn apiLevel(_: *Plugin) u32 {
-        return W.api_level;
-    }
-
     pub fn start(p: *Plugin, given: W.Api) Skry.Promise(W.StartError) {
         p.wraith = given;
         p.heaps = .init(given);
         builtin.log_a = p.heaps.get(.main);
         builtin.log = given.log();
-        builtin.tasks = .{ .tasks = given.tasks() };
+        builtin.tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
         const a = p.heaps.get(.main);
         p.freecam = .{ .api = given, .a = a };
         p.steps = .{ .a = a, .api = given };
@@ -52,7 +48,7 @@ const Plugin = struct {
             p.close();
             break :failed error.Failed;
         };
-        return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(result)) catch .none;
+        return .ready(given.runtime(), result);
     }
 
     fn open(p: *Plugin) !void {
@@ -73,7 +69,7 @@ const Plugin = struct {
 
     pub fn stop(p: *Plugin) Skry.Done {
         p.close();
-        return rt.settled(p.wraith.runtime(), Skry.Done, {}) catch .none;
+        return .ready(p.wraith.runtime());
     }
 
     fn close(p: *Plugin) void {
@@ -93,13 +89,8 @@ const Plugin = struct {
 
 var studio: Plugin = .{};
 
-export fn wraith_plugin() callconv(.c) W.PluginMain {
-    return .from(&studio);
-}
-
 comptime {
-    const entry: W.Entry = &wraith_plugin;
-    _ = entry;
+    W.entry.give(&studio);
 }
 
 test {

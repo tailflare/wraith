@@ -1,5 +1,4 @@
-//! Settings the daemon keeps: the theme, starting with Windows, the `wraith` command on PATH, dev folders and how
-//! their plugins load.
+//! The daemon's settings: theme, start with Windows, PATH and dev folders.
 
 const std = @import("std");
 const C = @import("shared_commands").Commands;
@@ -54,13 +53,13 @@ fn savedReloads(x: *Machine, answer: ?void) void {
 
 pub fn setPluginReloads(x: *Machine, id: []const u8, on: bool) void {
     const d = x.m.daemon orelse return;
-    _ = x.m.calls.ask(d.setDevPluginReloads(.from(id), on), x, heardFolders);
+    _ = x.m.calls.ask(d.setDevPluginReloads(id, on), x, heardFolders);
 }
 
 /// Loads the installed or built-in copy of `id` in place of its dev build, or not.
 pub fn useInstalled(x: *Machine, id: []const u8, on: bool) void {
     const d = x.m.daemon orelse return;
-    _ = x.m.calls.ask(d.useInstalled(.from(id), on), x, heardFolders);
+    _ = x.m.calls.ask(d.useInstalled(id, on), x, heardFolders);
 }
 
 fn showTheme(x: *Machine, theme: W.Theme) void {
@@ -89,7 +88,7 @@ fn heardCli(x: *Machine, answer: ?C.Cli) void {
 }
 
 fn heardFolders(x: *Machine, answer: ?Calls.Answer(@TypeOf(C.Daemon.devAdd(undefined, undefined)))) void {
-    x.folders.set(x.m.a, x.m.unit, (answer orelse return).slice());
+    x.folders.set(x.m.a, x.m.unit, (answer orelse return));
     x.m.changed();
 }
 
@@ -109,12 +108,12 @@ pub fn addFolder(x: *Machine) void {
 
 fn pickedFolder(x: *Machine, folder: []const u8) void {
     const d = x.m.daemon orelse return;
-    _ = x.m.calls.ask(d.devAdd(.from(folder)), x, heardFolders);
+    _ = x.m.calls.ask(d.devAdd(folder), x, heardFolders);
 }
 
 pub fn removeFolder(x: *Machine, folder: []const u8) void {
     const d = x.m.daemon orelse return;
-    _ = x.m.calls.ask(d.devRemove(.from(folder)), x, heardFolders);
+    _ = x.m.calls.ask(d.devRemove(folder), x, heardFolders);
 }
 
 /// How many plugins in the folders can't load.

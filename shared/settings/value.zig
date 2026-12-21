@@ -27,17 +27,17 @@ pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const
         }
     };
     switch (v.value.get() orelse return) {
-        .toggle => |on| ui.toggle(label, on, try handlers.toggled(a, To.toggled, .{args})),
-        .choice => |n| ui.choice(label, .from(v.choices.slice()), n, try handlers.picked(a, To.picked, .{args})),
-        .text => |t| ui.field(label, t, try handlers.typed(a, To.typed, .{args}), .none, .none),
+        .toggle => |on| ui.toggle(label.slice(), on, try handlers.toggled(a, To.toggled, .{args})),
+        .choice => |n| ui.choice(label.slice(), v.choices.slice(), n, try handlers.picked(a, To.picked, .{args})),
+        .text => |t| ui.field(label.slice(), t.slice(), try handlers.typed(a, To.typed, .{args}), .none, .none),
         .number => |n| {
             var range: Ui.Range = .{ .step = v.step.get() orelse if (v.whole) 1 else 0, .unit = v.unit };
             if (v.min.get()) |min| if (v.max.get()) |max| {
                 range.min = min;
                 range.max = max;
-                return ui.slider(label, n, range, try handlers.slid(a, To.numbered, .{args}));
+                return ui.slider(label.slice(), n, range, try handlers.slid(a, To.numbered, .{args}));
             };
-            ui.number(label, n, range, try handlers.numbered(a, To.numbered, .{args}));
+            ui.number(label.slice(), n, range, try handlers.numbered(a, To.numbered, .{args}));
         },
         .keys, .entity => {},
     }

@@ -89,7 +89,7 @@ fn read(x: *Commands) !Now {
     if (v.table == null) return .{};
     defer v.drop();
     const c = x.camera.freecam;
-    const picks = x.picker.all().slice();
+    const picks = x.picker.all();
     const active = c.activeCamera();
     var now: Now = .{ .any = picks.len > 0, .can_fly = active != null and c.isPossible(), .doing = c.doing.load(.acquire), .orbits = c.orbits.load(.acquire) };
     for (picks) |pick| {
@@ -108,10 +108,10 @@ fn read(x: *Commands) !Now {
     const frozen = x.speed.frozen(v, tops);
     now.can_freeze = frozen.can;
     now.frozen = frozen.is;
-    for (v.having(.from("Wraith.SkeletonOverride")).slice()) |one| {
+    for (v.having("Wraith.SkeletonOverride")) |one| {
         if (pose.isPosed(scene, v, one) and std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) != null) now.posed = true;
     }
-    if (scene.components(W.SkeletonOverride).applied() == .yes) for (v.having(.from("Wraith.Skeleton")).slice()) |one| {
+    if (scene.components(W.SkeletonOverride).applied() == .yes) for (v.having("Wraith.Skeleton")) |one| {
         if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
         for (pose.bonesOf(scene, v, one)) |b| if (b.parent.get() != null and b.rest.get() != null) {
             now.can_rest = true;
@@ -129,20 +129,20 @@ pub fn put(x: *Commands, ui: Ui.View) void {
         x.flying(ui);
         ui.line();
     } else {
-        ui.with(.{ .key = .from("focus"), .enabled = now.things and now.can_fly, .tip = .from("") }).command(.from("Orbit this"), x.keys.now.orbit, .init(x, focus));
+        ui.with(.{ .key = .from("focus"), .enabled = now.things and now.can_fly, .tip = .from("") }).command("Orbit this", x.keys.now.orbit.slice(), .init(x, focus));
         ui.line();
-        ui.with(.{ .key = .from("parent"), .enabled = now.above }).command(.from("Select parent"), .empty, .init(x, pickParents));
+        ui.with(.{ .key = .from("parent"), .enabled = now.above }).command("Select parent", &.{}, .init(x, pickParents));
     }
-    if (!now.active) ui.with(.{ .key = .from("show"), .enabled = now.can_show }).command(.from("Show this camera"), .empty, .init(x, show));
-    if (now.instead) ui.with(.{ .key = .from("unshow") }).command(.from("Show the game's camera"), .empty, .init(x, showGames));
+    if (!now.active) ui.with(.{ .key = .from("show"), .enabled = now.can_show }).command("Show this camera", &.{}, .init(x, show));
+    if (now.instead) ui.with(.{ .key = .from("unshow") }).command("Show the game's camera", &.{}, .init(x, showGames));
     ui.line();
-    ui.with(.{ .key = .from("add"), .enabled = now.can_add }).command(.from("Add camera"), .empty, .init(x, addCamera));
-    if (now.added) ui.with(.{ .key = .from("unadd") }).command(.from("Remove camera"), .empty, .init(x, removeCamera));
+    ui.with(.{ .key = .from("add"), .enabled = now.can_add }).command("Add camera", &.{}, .init(x, addCamera));
+    if (now.added) ui.with(.{ .key = .from("unadd") }).command("Remove camera", &.{}, .init(x, removeCamera));
     ui.line();
-    ui.with(.{ .key = .from("clear"), .enabled = now.any }).command(.from("Deselect"), .empty, .init(x, clear));
+    ui.with(.{ .key = .from("clear"), .enabled = now.any }).command("Deselect", &.{}, .init(x, clear));
     if (now.active) return;
     ui.line();
-    ui.with(.{ .key = .from("freeze"), .enabled = now.can_freeze, .on = now.frozen, .tip = .from("") }).command(.from("Freeze"), .empty, .init(x, freeze));
+    ui.with(.{ .key = .from("freeze"), .enabled = now.can_freeze, .on = now.frozen, .tip = .from("") }).command("Freeze", &.{}, .init(x, freeze));
 }
 
 /// Adds the active camera's.
@@ -150,12 +150,12 @@ pub fn flying(x: *Commands, ui: Ui.View) void {
     const c = x.camera.freecam;
     const now = x.now;
     const flies = ui.with(.{ .key = .from("fly"), .enabled = now.can_fly });
-    if (now.doing == .flying) flies.command(.from("Park"), .empty, .init(c, Freecam.park)) else flies.command(.from("Fly"), .empty, .init(c, Freecam.fly));
-    ui.with(.{ .key = .from("reset"), .enabled = x.camera.canReset(&.{c.activeCamera() orelse W.game_entity}) }).command(.from("Reset"), .empty, .init(x.camera, Camera.resetActive));
+    if (now.doing == .flying) flies.command("Park", &.{}, .init(c, Freecam.park)) else flies.command("Fly", &.{}, .init(c, Freecam.fly));
+    ui.with(.{ .key = .from("reset"), .enabled = x.camera.canReset(&.{c.activeCamera() orelse W.game_entity}) }).command("Reset", &.{}, .init(x.camera, Camera.resetActive));
     ui.line();
-    ui.with(.{ .key = .from("free"), .enabled = now.can_fly, .on = !now.orbits }).command(.from("Free"), .empty, .init(c, Freecam.goFree));
-    ui.with(.{ .key = .from("orbit"), .enabled = now.can_fly and (now.orbits or now.things), .on = now.orbits }).command(.from("Orbit"), .empty, .init(c, Freecam.goAround));
-    ui.with(.{ .key = .from("level"), .enabled = now.can_fly }).command(.from("Level"), .empty, .init(c, Freecam.level));
+    ui.with(.{ .key = .from("free"), .enabled = now.can_fly, .on = !now.orbits }).command("Free", &.{}, .init(c, Freecam.goFree));
+    ui.with(.{ .key = .from("orbit"), .enabled = now.can_fly and (now.orbits or now.things), .on = now.orbits }).command("Orbit", &.{}, .init(c, Freecam.goAround));
+    ui.with(.{ .key = .from("level"), .enabled = now.can_fly }).command("Level", &.{}, .init(c, Freecam.level));
 }
 
 /// The camera orbits where the selection is now.
@@ -170,7 +170,7 @@ pub fn freeze(x: *Commands) void {
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
-    const tops = x.topsOf(scene, v, x.picker.all().slice()) catch return;
+    const tops = x.topsOf(scene, v, x.picker.all()) catch return;
     x.speed.freeze(v, tops, !x.now.frozen);
 }
 
@@ -179,8 +179,8 @@ pub fn resetPose(x: *Commands) void {
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
-    const tops = x.topsOf(scene, v, x.picker.all().slice()) catch return;
-    for (v.having(.from("Wraith.SkeletonOverride")).slice()) |one| {
+    const tops = x.topsOf(scene, v, x.picker.all()) catch return;
+    for (v.having("Wraith.SkeletonOverride")) |one| {
         if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
         pose.set(scene, one, &.{}, &.{}) catch |err| std.log.warn("can't restore it: {t}", .{err});
     }
@@ -193,10 +193,10 @@ pub fn restPose(x: *Commands) void {
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
-    const tops = x.topsOf(scene, v, x.picker.all().slice()) catch return;
+    const tops = x.topsOf(scene, v, x.picker.all()) catch return;
     var edits: std.ArrayList(W.BoneOverride) = .empty;
     defer edits.deinit(x.a);
-    for (v.having(.from("Wraith.Skeleton")).slice()) |one| {
+    for (v.having("Wraith.Skeleton")) |one| {
         if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
         edits.clearRetainingCapacity();
         for (pose.bonesOf(scene, v, one)) |b| {
@@ -222,18 +222,18 @@ fn topsOf(x: *Commands, scene: W.Scene, v: W.SceneView, picks: []const W.Pick) !
 
 /// In place of the game's.
 pub fn show(x: *Commands) void {
-    const picks = x.picker.all().slice();
+    const picks = x.picker.all();
     if (picks.len != 1) return;
-    x.api.scene().components(W.ActiveCameraOverride).set(W.game_entity, .{ .camera = picks[0].entity }).check() catch {};
+    x.api.scene().components(W.ActiveCameraOverride).set(W.game_entity, .{ .camera = picks[0].entity }) catch {};
 }
 
 pub fn showGames(x: *Commands) void {
-    x.api.scene().components(W.ActiveCameraOverride).remove(W.game_entity).check() catch {};
+    x.api.scene().components(W.ActiveCameraOverride).remove(W.game_entity) catch {};
 }
 
 /// A copy of the picked camera, or of the active one.
 pub fn addCamera(x: *Commands) void {
-    const picks = x.picker.all().slice();
+    const picks = x.picker.all();
     x.add(if (picks.len == 1 and x.isCamera(picks[0].entity)) picks[0].entity else null);
 }
 
@@ -260,13 +260,13 @@ fn add(x: *Commands, like: ?W.EntityId) void {
     defer x.a.free(all);
     @memcpy(all[0..now.len], now);
     all[now.len] = .{ .key = key, .name = .from(name), .like = if (like) |e| .from(e) else .none };
-    list.set(W.game_entity, .{ .cameras = .from(@as([]const W.NewCamera, all)) }).check() catch return;
+    list.set(W.game_entity, .{ .cameras = .from(@as([]const W.NewCamera, all)) }) catch return;
     x.waiting = key;
     x.steps.did("Add camera");
 }
 
 pub fn removeCamera(x: *Commands) void {
-    const picks = x.picker.all().slice();
+    const picks = x.picker.all();
     if (picks.len != 1) return;
     const scene = x.api.scene();
     const v = scene.view();
@@ -278,25 +278,25 @@ pub fn removeCamera(x: *Commands) void {
     var left: std.ArrayList(W.NewCamera) = .empty;
     defer left.deinit(x.a);
     for (now) |c| if (c.key != gone) left.append(x.a, c) catch return;
-    if (left.items.len == 0) list.remove(W.game_entity).check() catch return else list.set(W.game_entity, .{ .cameras = .from(@as([]const W.NewCamera, left.items)) }).check() catch return;
-    x.picker.set(.empty);
+    if (left.items.len == 0) list.remove(W.game_entity) catch return else list.set(W.game_entity, .{ .cameras = .from(@as([]const W.NewCamera, left.items)) }) catch return;
+    x.picker.set(&.{});
     x.steps.did("Remove camera");
 }
 
 /// Picks the camera added for `key`, once it's there.
 fn pickAdded(x: *Commands, scene: W.Scene, v: W.SceneView, key: u32) void {
     const added = scene.components(W.AddedCamera);
-    for (v.having(.from("Wraith.AddedCamera")).slice()) |e| {
+    for (v.having("Wraith.AddedCamera")) |e| {
         const one = added.read(v, e) orelse continue;
         if (one.key != key) continue;
         x.waiting = null;
-        x.picker.set(.from(@as([]const W.Pick, &.{.{ .entity = e }})));
+        x.picker.set(@as([]const W.Pick, &.{.{ .entity = e }}));
         return;
     }
 }
 
 pub fn clear(x: *Commands) void {
-    x.picker.set(.empty);
+    x.picker.set(&.{});
 }
 
 /// The parent of `pick`: another bone, its own entity, or what that's attached to.
@@ -318,12 +318,12 @@ pub fn pickParents(x: *Commands) void {
     defer v.drop();
     var out: std.ArrayList(W.Pick) = .empty;
     defer out.deinit(x.a);
-    for (x.picker.all().slice()) |pick| {
+    for (x.picker.all()) |pick| {
         const to = above(scene, v, pick) orelse pick;
         const is_in = for (out.items) |one| {
             if (pose.isSame(one, to)) break true;
         } else false;
         if (!is_in) out.append(x.a, to) catch return;
     }
-    x.picker.set(.from(@as([]const W.Pick, out.items)));
+    x.picker.set(@as([]const W.Pick, out.items));
 }

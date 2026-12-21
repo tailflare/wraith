@@ -334,7 +334,7 @@ pub fn install(L: State, e: *Engine) void {
     c.lua_setglobal(L, "wraith");
     c.lua_pushcclosure(L, print, 0);
     c.lua_setglobal(L, "print");
-    require.push(L, .{ .path = e.source.file().slice() });
+    require.push(L, .{ .path = e.source.file() });
     c.lua_setglobal(L, "require");
 }
 

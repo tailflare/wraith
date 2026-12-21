@@ -1,0 +1,15 @@
+# Copied by `wraith sdk`.
+[package]
+name = "wraith_sdk"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+homepage = "https://wraith.io"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+lock_api = "0.4"
+skry = { path = "../skry" }
+wraith = { path = "../wraith" }

@@ -74,25 +74,25 @@ const File = struct {
             const keys: skry.ConstSlice(Ui.Chord) = if (can.stopped) .empty else p.shared.keys.debug.now.run;
             const corner = ui.corner();
             if (can.tweaks) {
-                corner.with(.{ .key = .from("run"), .icon = .from("play"), .tone = .main, .enabled = can.stop, .tip = .from(try lib_view.keys.tipped(a, "Restart its active tweaks with the changes", keys.slice())) }).button(.from("Apply"), .init(f, run));
-                corner.with(.{ .key = .from("stop"), .icon = .from("square"), .enabled = can.stop, .tip = .from("Turn off all of its tweaks") }).button(.from("Turn off"), .init(f, stop));
+                corner.with(.{ .key = .from("run"), .icon = .from("play"), .tone = .main, .enabled = can.stop, .tip = .from(try lib_view.keys.tipped(a, "Restart its active tweaks with the changes", keys.slice())) }).button("Apply", .init(f, run));
+                corner.with(.{ .key = .from("stop"), .icon = .from("square"), .enabled = can.stop, .tip = .from("Turn off all of its tweaks") }).button("Turn off", .init(f, stop));
             } else {
-                corner.with(.{ .key = .from("run"), .icon = .from("play"), .tip = .from(try lib_view.keys.tipped(a, if (can.stop) "Stop and run again" else "Run its code in the game", keys.slice())) }).button(.from("Run"), .init(f, run));
-                if (can.stop) corner.with(.{ .key = .from("stop"), .icon = .from("square"), .tone = .danger, .tip = .from("Stop and remove its hooks") }).button(.from("Stop"), .init(f, stop));
+                corner.with(.{ .key = .from("run"), .icon = .from("play"), .tip = .from(try lib_view.keys.tipped(a, if (can.stop) "Stop and run again" else "Run its code in the game", keys.slice())) }).button("Run", .init(f, run));
+                if (can.stop) corner.with(.{ .key = .from("stop"), .icon = .from("square"), .tone = .danger, .tip = .from("Stop and remove its hooks") }).button("Stop", .init(f, stop));
             }
-            ui.with(.{ .enabled = can.stop or !can.tweaks }).command(.from(if (can.tweaks) "Apply" else "Run"), keys, .init(f, run));
-            ui.with(.{ .enabled = can.stop }).command(.from(if (can.tweaks) "Turn off" else "Stop"), .empty, .init(f, stop));
+            ui.with(.{ .enabled = can.stop or !can.tweaks }).command(if (can.tweaks) "Apply" else "Run", keys.slice(), .init(f, run));
+            ui.with(.{ .enabled = can.stop }).command(if (can.tweaks) "Turn off" else "Stop", &.{}, .init(f, stop));
             ui.line();
         }
         for ([_]Shared.Way{ .undo, .redo }) |way| {
             const one = p.shared.undoing(a, way);
-            ui.with(.{ .enabled = one.any }).command(.from(one.label), one.keys, try lib_view.handlers.press(a, Shared.take, .{ p.shared, way }));
+            ui.with(.{ .enabled = one.any }).command(one.label, one.keys.slice(), try lib_view.handlers.press(a, Shared.take, .{ p.shared, way }));
         }
         ui.line();
-        ui.command(.from("Copy path"), .empty, .init(f, copyPath));
+        ui.command("Copy path", &.{}, .init(f, copyPath));
         ui.editor(f.source.editor, 0).changed(.init(f, typed));
         if (p.firstIn(f)) |one| try p.wrong(a, ui, one);
-        if (f.problem.get().len > 0) ui.with(.{ .key = .from("unwritten"), .tone = .danger }).text(.from(f.problem.get()));
+        if (f.problem.get().len > 0) ui.with(.{ .key = .from("unwritten"), .tone = .danger }).text(f.problem.get());
     }
 
     fn typed(f: *File, goes_on: bool) void {
@@ -103,11 +103,11 @@ const File = struct {
     fn run(f: *File) void {
         f.marks.edited = false;
         f.of.mark(f);
-        f.of.shared.running.scripts.run(.from(f.path));
+        f.of.shared.running.scripts.run(f.path);
     }
 
     fn stop(f: *File) void {
-        f.of.shared.running.scripts.stop(.from(f.path));
+        f.of.shared.running.scripts.stop(f.path);
     }
 
     fn copyPath(f: *File) void {
@@ -164,7 +164,7 @@ fn named(p: *const Editor, path: []const u8) ?*File {
 
 fn add(p: *Editor, path: []const u8) !*File {
     const a = p.shared.a;
-    const text = (try p.shared.api.project().read(.from(path)).get()).slice();
+    const text = (try p.shared.api.project().read(path));
     if (std.mem.findScalar(u8, text, 0) != null) return error.NotText;
     try p.files.ensureUnusedCapacity(a, 1);
     const f = try a.create(File);
@@ -195,7 +195,7 @@ pub fn renamed(p: *Editor, from: []const u8, to: []const u8) void {
 
 fn mark(p: *Editor, f: *File) void {
     f.marks.read(&f.source, f.path, &p.shared.checks, &p.shared.running);
-    f.source.editor.mark(.from(f.marks.all.items));
+    f.source.editor.mark(f.marks.all.items);
     f.view.changed();
 }
 
@@ -216,7 +216,7 @@ pub fn follow(p: *Editor) void {
     var i: usize = 0;
     while (i < p.files.items.len) {
         const f = p.files.items[i];
-        if (project.read(.from(f.path)).get()) |text| f.source.take(text.slice()) catch {} else |err| if (err == error.NotFound) {
+        if (project.read(f.path)) |text| f.source.take(text) catch {} else |err| if (err == error.NotFound) {
             f.closed();
             continue;
         }
@@ -248,8 +248,8 @@ fn wrong(p: *Editor, a: std.mem.Allocator, ui: Ui.View, problem: W.FileProblem) 
     const said = problem.message.slice();
     const path = problem.file.slice();
     const text = row.with(.{ .tone = .danger, .grow = 1, .cut = true });
-    if (problem.line == 0) return text.text(.from(said));
-    text.text(.from(units.say(a, "{s}:{d}: {s}", .{ std.fs.path.basenamePosix(path), problem.line, said })));
+    if (problem.line == 0) return text.text(said);
+    text.text(units.say(a, "{s}:{d}: {s}", .{ std.fs.path.basenamePosix(path), problem.line, said }));
     // It may be read again before it's clicked
     const at: W.FileProblem = .{ .file = .from(try a.dupe(u8, path)), .line = problem.line, .column = problem.column, .message = .empty };
     row.press(try lib_view.handlers.press(a, goTo, .{ p.shared, at }));
@@ -273,12 +273,12 @@ fn tryWrite(p: *Editor, f: *File, what: []const u8, goes_on: bool) !void {
     const project = p.shared.api.project();
     const title = try std.mem.concat(a, u8, &.{ what, std.fs.path.basenamePosix(f.path) });
     defer a.free(title);
-    const before = try a.dupe(u8, (try project.read(.from(f.path)).get()).slice());
+    const before = try a.dupe(u8, (try project.read(f.path)));
     defer a.free(before);
-    try project.write(.from(f.path), .from(f.source.text.items)).check();
+    try project.write(f.path, f.source.text.items);
     p.shared.rewrites.note(p.shared, f.path, before, f.source.text.items);
     const history = p.shared.api.history();
-    if (goes_on) history.join(.from(title)) else history.step(.from(title));
+    if (goes_on) history.join(title) else history.step(title);
 }
 
 fn canDo(p: *const Editor, f: *const File) Can {

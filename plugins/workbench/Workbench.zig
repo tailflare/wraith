@@ -108,7 +108,7 @@ pub fn open(heaps: *Heaps, api: W.Api, project: *Edits) !*Workbench {
     b.ready.store(true, .release);
     b.keys = api.input().context(true);
     if (b.keys.table != null) {
-        if (b.keys.bindKey(.from("Wraith.Workbench.Look.open"), .{ .inTools = false }, .init(b, keyed)).get()) |_| b.keys.enable(true) else |err| log.warn("can't set its key: {t}", .{err});
+        if (b.keys.bindKey("Wraith.Workbench.Look.open", .{ .inTools = false }, .init(b, keyed))) |_| b.keys.enable(true) else |err| log.warn("can't set its key: {t}", .{err});
     }
     return b;
 }
@@ -149,7 +149,7 @@ fn make(b: *Workbench) void {
     b.tool.bar(.init(&b.bar, Bar.build));
     b.tool.status(.init(&b.status, Status.build));
     b.tool.banner(.init(&b.stop_bar, StopBar.build));
-    inline for (modes.all, 0..) |mode, i| b.tool.mode(.from(mode.label), .init(b, struct {
+    inline for (modes.all, 0..) |mode, i| b.tool.mode(mode.label, .init(b, struct {
         fn arrange(to: *Workbench, at: W.Layout) void {
             modes.all[i].arrange(at, .init(to, if (i == modes.workspace) nothing else noAsset));
         }
@@ -341,7 +341,7 @@ fn frame(b: *Workbench, seen: bool) void {
     }
     if (!b.made) b.make();
     const look = b.shared.api.settings().of(Settings.Look).get();
-    b.tool.setLook(look.theme, look.opacity);
+    b.tool.setLook(look.theme.get(), look.opacity);
     b.panels.scene.setShown(true);
     b.panels.input.setShown(true);
     b.shared.titles.frame();

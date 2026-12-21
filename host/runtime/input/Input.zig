@@ -849,23 +849,23 @@ const Context = struct {
         return c;
     }
 
-    pub fn bind(c: *Context, chord: Ui.Chord, options: W.BindOptions, handler: Handler) skry.Result(W.InputError, W.Binding) {
+    pub fn bind(c: *Context, chord: Ui.Chord, options: W.BindOptions, handler: Handler) W.InputError.Error!W.Binding {
         return c.bindTo(if (if (options.held) lib.Chord.held(chord) else lib.Chord.of(chord)) |x| .{ .chord = x } else null, options, handler);
     }
 
-    pub fn bindKey(c: *Context, setting: skry.String, options: W.BindOptions, handler: Handler) skry.Result(W.InputError, W.Binding) {
-        return c.bindTo(if (c.thing.things.settings.keyNamed(setting.slice())) |k| .{ .key = k } else null, options, handler);
+    pub fn bindKey(c: *Context, setting: []const u8, options: W.BindOptions, handler: Handler) W.InputError.Error!W.Binding {
+        return c.bindTo(if (c.thing.things.settings.keyNamed(setting)) |k| .{ .key = k } else null, options, handler);
     }
 
-    fn bindTo(c: *Context, to: ?Binding.To, options: W.BindOptions, handler: Handler) skry.Result(W.InputError, W.Binding) {
+    fn bindTo(c: *Context, to: ?Binding.To, options: W.BindOptions, handler: Handler) W.InputError.Error!W.Binding {
         const b = Binding.create(c, to orelse {
             handler.drop();
-            return .from(error.Invalid);
+            return error.Invalid;
         }, options, handler) catch {
             handler.drop();
-            return .from(error.Unloading);
+            return error.Unloading;
         };
-        return .from(W.Binding.from(b));
+        return W.Binding.from(b);
     }
 
     pub fn enable(c: *Context, on: bool) void {
@@ -994,10 +994,10 @@ pub const Api = opaque {
         return .from(h.cursorInWindow());
     }
 
-    pub fn padAxes(x: *Api, pad: skry.Opt(u8)) skry.Opt(W.PadAxes) {
-        const h = x.of().hooked orelse return .none;
-        const pads = h.pads orelse return .none;
-        return .from(pads.axes(pad.get()));
+    pub fn padAxes(x: *Api, pad: ?u8) ?W.PadAxes {
+        const h = x.of().hooked orelse return null;
+        const pads = h.pads orelse return null;
+        return pads.axes(pad);
     }
 
     pub fn withholdPads(x: *Api) Skry.Owned {
@@ -1028,8 +1028,8 @@ pub const Api = opaque {
         return .from(out.items);
     }
 
-    pub fn chord(_: *Api, text: skry.String) skry.Opt(Ui.Chord) {
-        return .from(if (lib.Chord.parse(text.slice())) |c| c.api() else null);
+    pub fn chord(_: *Api, text: []const u8) ?Ui.Chord {
+        return if (lib.Chord.parse(text)) |c| c.api() else null;
     }
 
     pub fn chordText(_: *Api, c: Ui.Chord) skry.String {

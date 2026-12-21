@@ -78,7 +78,7 @@ pub fn gather(b: *Bones) !void {
     b.under = &.{};
     b.chosen = &.{};
     b.lit = &.{};
-    const picks = b.picker.all().slice();
+    const picks = b.picker.all();
     const a = b.arena.allocator();
     const scene = b.api.scene();
     const v = scene.view();
@@ -112,12 +112,12 @@ pub fn gather(b: *Bones) !void {
 }
 
 pub fn build(b: *Bones, ui: Ui.View) void {
-    ui.search(.from("Search"), .from(b.search.get()), .init(b, setSearch));
-    const t = ui.with(.{ .key = .from("all"), .size = .small }).tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(@as([]const u64, b.keys.items)), .init(b, row));
-    t.empty(.from(if (b.isSearching() and b.models.items.len > 0) "No matches." else if (b.chosen.len == 0) "Select a character to see their bones." else "No bones."));
-    t.tree(.from(@as([]const Ui.Shape, b.shapes.items)));
-    t.picks(.from(b.chosen));
-    t.lit(.from(b.lit));
+    ui.search("Search", b.search.get(), .init(b, setSearch));
+    const t = ui.with(.{ .key = .from("all"), .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, b.keys.items), .init(b, row));
+    t.empty(if (b.isSearching() and b.models.items.len > 0) "No matches." else if (b.chosen.len == 0) "Select a character to see their bones." else "No bones.");
+    t.tree(@as([]const Ui.Shape, b.shapes.items));
+    t.picks(b.chosen);
+    t.lit(b.lit);
     t.picked(.init(b, setPicks));
     t.hovered(.init(b, setHovered));
     t.folded(.init(b, setFolded));
@@ -152,7 +152,7 @@ fn unfold(b: *Bones, entity: W.EntityId, is_on: bool) !void {
 
 fn underOf(a: std.mem.Allocator, scene: W.Scene, v: W.SceneView) ![]const Under {
     var out: std.ArrayList(Under) = .empty;
-    for (v.entities().slice()) |*one| {
+    for (v.entities()) |*one| {
         if (one.parent == W.game_entity or one.parent == one.entity) continue;
         if (scene.components(W.Skeleton).read(v, one.entity) == null or scene.components(W.Skeleton).read(v, one.parent) == null) continue;
         const joint = if (scene.components(W.Parent).read(v, one.entity)) |x| x.bone.get() else null;
@@ -234,20 +234,20 @@ fn row(b: *Bones, ui: Ui.View, i: u64) void {
     if (i >= b.rows.items.len) return;
     const one = &b.rows.items[@intCast(i)];
     const in = ui.with(.{ .grow = 1 }).row();
-    in.with(.{ .grow = 1, .cut = true, .icon = .from(if (one.part == null) "box" else ""), .tone = if (one.part == null) .second else .plain }).text(.from(one.name));
-    if (one.has_ik) in.with(.{ .key = .from("ik"), .tone = .main, .size = .small }).tag(.from("IK"));
-    if (one.posed) in.with(.{ .key = .from("posed"), .tone = .second, .size = .small }).tag(.from("Posed"));
+    in.with(.{ .grow = 1, .cut = true, .icon = .from(if (one.part == null) "box" else ""), .tone = if (one.part == null) .second else .plain }).text(one.name);
+    if (one.has_ik) in.with(.{ .key = .from("ik"), .tone = .main, .size = .small }).tag("IK");
+    if (one.posed) in.with(.{ .key = .from("posed"), .tone = .second, .size = .small }).tag("Posed");
 }
 
 /// Anything not in the tree stays selected.
-fn setPicks(b: *Bones, keys: skry.ConstSlice(u64)) void {
-    b.choose(keys.slice()) catch |err| std.log.warn("can't select bones: {t}", .{err});
+fn setPicks(b: *Bones, keys: []const u64) void {
+    b.choose(keys) catch |err| std.log.warn("can't select bones: {t}", .{err});
 }
 
 fn choose(b: *Bones, keys: []const u64) !void {
     var picks: std.ArrayList(W.Pick) = .empty;
     defer picks.deinit(b.a);
-    for (b.picker.all().slice()) |x| {
+    for (b.picker.all()) |x| {
         if (std.mem.findScalar(W.EntityId, b.models.items, x.entity) == null) try picks.append(b.a, x);
     }
     for (b.rows.items, b.keys.items) |*one, key| {
@@ -255,12 +255,12 @@ fn choose(b: *Bones, keys: []const u64) !void {
     }
     // Otherwise it'd disappear when deselected
     if (keys.len == 0 and b.models.items.len > 0) try picks.append(b.a, .{ .entity = b.models.items[0] });
-    b.picker.set(.from(@as([]const W.Pick, picks.items)));
+    b.picker.set(@as([]const W.Pick, picks.items));
 }
 
 /// It's lit where it is in the game.
-fn setHovered(b: *Bones, key: skry.Opt(u64)) void {
-    const i = std.mem.findScalar(u64, b.keys.items, key.get() orelse return b.marks.light(null)) orelse return b.marks.light(null);
+fn setHovered(b: *Bones, key: ?u64) void {
+    const i = std.mem.findScalar(u64, b.keys.items, key orelse return b.marks.light(null)) orelse return b.marks.light(null);
     const one = &b.rows.items[i];
     b.marks.light(.{ .entity = one.entity, .part = if (one.part) |id| .from(id) else .none });
 }
@@ -270,8 +270,8 @@ fn setFolded(b: *Bones, key: u64, _: bool) void {
     if (b.panel.table != null) b.panel.changed();
 }
 
-fn setSearch(b: *Bones, to: skry.String) void {
-    b.search.set(b.a, to.slice()) catch return;
+fn setSearch(b: *Bones, to: []const u8) void {
+    b.search.set(b.a, to) catch return;
     if (b.panel.table != null) b.panel.changed();
 }
 
@@ -297,7 +297,7 @@ pub fn isOld(b: *Bones, v: W.SceneView) bool {
     if (generation == b.generation) return false;
     b.generation = generation;
     var count: usize = 0;
-    for (v.entities().slice()) |*one| {
+    for (v.entities()) |*one| {
         if (std.mem.findScalar(W.EntityId, b.models.items, one.parent) == null or one.parent == one.entity) continue;
         if (b.api.scene().components(W.Skeleton).read(v, one.entity) == null) continue;
         if (std.mem.findScalar(W.EntityId, b.models.items, one.entity) == null) return true;

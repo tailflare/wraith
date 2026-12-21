@@ -75,7 +75,7 @@ pub fn scoped(a: Allocator, id: W.AssetId) []const u8 {
 
 /// Commands to copy each, with their text in `a`.
 pub fn copies(a: Allocator, ui: Ui.View, shared: *const Shared, all: []const W.AssetId) !void {
-    for (all) |id| ui.command(.from(copyName(id.kind)), .empty, try lib_view.handlers.press(a, Shared.copy, .{ shared, textOf(a, id) }));
+    for (all) |id| ui.command(copyName(id.kind), &.{}, try lib_view.handlers.press(a, Shared.copy, .{ shared, textOf(a, id) }));
 }
 
 fn copyName(kind: W.AssetIdKind) [:0]const u8 {

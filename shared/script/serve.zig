@@ -213,7 +213,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
                 .thrown => |t| {
                     if (!can_fail) return cx.fail("{s}: {s}", .{ name, t.full });
                     const e = script.errorOf(core.unit, core.unit.resolved(x.type).error_union.set, t.message);
-                    if (e.said.len > 0) core.runtime.explain(.from(e.name), .from(e.said));
+                    if (e.said.len > 0) core.runtime.explain(e.name, e.said);
                     const f = x.failure() catch |err| return cx.refuse(x, err);
                     return f.setMember(e.name) catch |err| cx.refuse(x, err);
                 },

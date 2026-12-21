@@ -44,7 +44,7 @@ pub fn start(x: *Asm, address: usize, size: usize, text: []const u8) !void {
     const a = x.shared.a;
     const bytes = try a.alloc(u8, size);
     errdefer a.free(bytes);
-    try x.shared.api.memory().read(address, .from(bytes)).check();
+    try x.shared.api.memory().read(address, bytes);
     const editor = x.shared.api.editors().make(.{ .text = .from(text), .language = .from("asm") });
     if (editor.table == null) return error.Closing;
     const end: u32 = @intCast(text.len);
@@ -62,7 +62,7 @@ pub fn stop(x: *Asm) void {
 
 /// Valid until the next call.
 fn source(x: *const Asm) []const u8 {
-    return std.mem.trim(u8, x.over.?.editor.text().slice(), " \t\r\n");
+    return std.mem.trim(u8, x.over.?.editor.text(), " \t\r\n");
 }
 
 fn typed(x: *Asm, _: bool) void {
@@ -75,8 +75,8 @@ fn assemble(x: *Asm) void {
     x.problem.clear();
     const code = x.source();
     if (code.len == 0) return;
-    if (x.shared.api.code().assemble(.from(code), x.over.?.address).get()) |bytes| {
-        x.made.appendSlice(a, bytes.slice()) catch {};
+    if (x.shared.api.code().assemble(code, x.over.?.address)) |bytes| {
+        x.made.appendSlice(a, bytes) catch {};
     } else |err| x.problem.set(a, x.shared.why(err)) catch {};
 }
 
@@ -92,40 +92,40 @@ fn apply(x: *Asm) void {
 pub fn build(x: *Asm, a: std.mem.Allocator, ui: Ui.View) void {
     const o = x.over orelse return;
     const head = ui.row();
-    head.with(.{ .tone = .soft, .cut = true, .grow = 1 }).text(.from(units.say(a, "Asm over {d} bytes at {X}", .{ o.bytes.len, o.address })));
-    head.with(.{ .tip = .from("Escape") }).button(.from("Cancel"), .init(x, stop));
-    head.with(.{ .tone = .main, .enabled = x.made.items.len > 0, .tip = .from(lib_view.keys.tipped(a, "Overwrites the instructions. Restore original undoes it", x.shared.keys.panel.now.enter.slice()) catch "") }).button(.from("Apply"), .init(x, apply));
+    head.with(.{ .tone = .soft, .cut = true, .grow = 1 }).text(units.say(a, "Asm over {d} bytes at {X}", .{ o.bytes.len, o.address }));
+    head.with(.{ .tip = .from("Escape") }).button("Cancel", .init(x, stop));
+    head.with(.{ .tone = .main, .enabled = x.made.items.len > 0, .tip = .from(lib_view.keys.tipped(a, "Overwrites the instructions. Restore original undoes it", x.shared.keys.panel.now.enter.slice()) catch "") }).button("Apply", .init(x, apply));
 
     const does = ui.editor(o.editor, 300);
     does.changed(.init(x, typed));
     does.completes(.init(x, completes));
     x.about(ui, a, o.bytes.len);
-    ui.with(.{ .enabled = x.made.items.len > 0 }).command(.from("Apply"), x.shared.keys.panel.now.enter, .init(x, apply));
-    ui.command(.from("Cancel"), fixed("Escape"), .init(x, stop));
+    ui.with(.{ .enabled = x.made.items.len > 0 }).command("Apply", x.shared.keys.panel.now.enter.slice(), .init(x, apply));
+    ui.command("Cancel", fixed("Escape").slice(), .init(x, stop));
 }
 
 /// What it makes, or why it doesn't.
 fn about(x: *const Asm, ui: Ui.View, a: std.mem.Allocator, room: usize) void {
-    if (x.problem.get().len > 0) return ui.with(.{ .tone = .danger }).text(.from(x.problem.get()));
+    if (x.problem.get().len > 0) return ui.with(.{ .tone = .danger }).text(x.problem.get());
     const n = x.made.items.len;
     if (n == 0) return;
-    ui.text(.from(units.say(a, "Bytes: {s}", .{bytes_.say(a, x.made.items) catch ""})));
-    if (n > room) return ui.with(.{ .tone = .warning }).text(.from(units.say(a, "Needs {d} bytes, {d} fit. Jumps to new code.", .{ n, room })));
-    ui.with(.{ .tone = .soft }).text(.from(if (n == room) "Fits exactly." else units.say(a, "Fits in {d} of {d} bytes. The rest is filled with nops.", .{ n, room })));
+    ui.text(units.say(a, "Bytes: {s}", .{bytes_.say(a, x.made.items) catch ""}));
+    if (n > room) return ui.with(.{ .tone = .warning }).text(units.say(a, "Needs {d} bytes, {d} fit. Jumps to new code.", .{ n, room }));
+    ui.with(.{ .tone = .soft }).text(if (n == room) "Fits exactly." else units.say(a, "Fits in {d} of {d} bytes. The rest is filled with nops.", .{ n, room }));
 }
 
 /// The game's names with the word in them, and where each is.
-fn completes(x: *Asm, text: skry.String, caret: u32) Completions {
-    const from, const to = lib_view.names.around(text.slice(), caret);
+fn completes(x: *Asm, text: []const u8, caret: u32) Completions {
+    const from, const to = lib_view.names.around(text, caret);
     if (to - from < least_word) return .none;
     const pair = rt.make(x.shared.api.runtime(), Completions) catch return .none;
-    const all: []Ui.Completion = x.named(text.slice()[from..to], rt.holding(&pair.resolver)) catch &.{};
+    const all: []Ui.Completion = x.named(text[from..to], rt.holding(&pair.resolver)) catch &.{};
     rt.resolve(pair.resolver, skry.Slice(Ui.Completion).from(all));
     return pair.promise;
 }
 
 fn named(x: *const Asm, word: []const u8, a: std.mem.Allocator) ![]Ui.Completion {
-    const all = x.shared.api.addresses().list(.from(word)).slice();
+    const all = x.shared.api.addresses().list(word);
     const out = try a.alloc(Ui.Completion, all.len);
     for (out, all) |*to, *one| to.* = .{
         .text = .from(try a.dupe(u8, one.name.slice())),

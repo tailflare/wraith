@@ -10,7 +10,7 @@ pub const panic = @import("shared_crash").panic;
 pub const Heap = @import("wraith_sdk").Heap;
 
 /// The plugin's tasks, as Zig's `std.Io`. Set it with `log`.
-pub var tasks: @import("wraith_sdk").Io = .{ .tasks = .none };
+pub var tasks: @import("wraith_sdk").Io = .{ .tasks = .none, .heap = .none };
 
 /// Zig's `std.Io` over `tasks`, so its locks suspend tasks.
 pub const io = tasks.io();
@@ -22,7 +22,7 @@ pub fn Heaps(comptime Name: type) type {
 
         pub fn init(api: W.Api) @This() {
             var h: @This() = .{ .all = undefined };
-            for (std.enums.values(Name)) |name| h.all.set(name, .{ .heap = if (name == .main) api.heap() else api.scope(.from(@tagName(name))).heap() });
+            for (std.enums.values(Name)) |name| h.all.set(name, .{ .heap = if (name == .main) api.heap() else api.scope(@tagName(name)).heap() });
             return h;
         }
 
@@ -39,7 +39,7 @@ pub fn Scopes(comptime Name: type) type {
 
         pub fn init(api: W.Api) @This() {
             var s: @This() = .{ .all = undefined };
-            for (std.enums.values(Name)) |name| s.all.set(name, api.scope(.from(@tagName(name))));
+            for (std.enums.values(Name)) |name| s.all.set(name, api.scope(@tagName(name)));
             return s;
         }
 
@@ -83,7 +83,7 @@ pub fn logFn(comptime level: std.log.Level, comptime _: @EnumLiteral(), comptime
 
 /// Formats a line into `to`, with `a`.
 pub fn print(a: std.mem.Allocator, to: W.Log, level: W.Level, comptime fmt: []const u8, args: anytype) void {
-    const message = std.fmt.allocPrint(a, fmt, args) catch return to.write(level, .from("out of memory for a line of the log"));
+    const message = std.fmt.allocPrint(a, fmt, args) catch return to.write(level, "out of memory for a line of the log");
     defer a.free(message);
-    to.write(level, .from(message));
+    to.write(level, message);
 }

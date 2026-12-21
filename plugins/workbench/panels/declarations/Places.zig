@@ -109,8 +109,8 @@ pub fn inspect(p: *Places, a: std.mem.Allocator, ui: Ui.View) void {
 }
 
 fn take(p: *Places) !void {
-    const all = try copied(p.rows.arena.allocator(), p.shared.api.addresses().list(.empty));
-    for (all.slice()) |one| if (!p.missing or one.problem.slice().len > 0) try p.rows.add(.{
+    const all = try copied(p.rows.arena.allocator(), p.shared.api.addresses().list(""));
+    for (all) |one| if (!p.missing or one.problem.slice().len > 0) try p.rows.add(.{
         .key = listing.keyOf(.{ one.name.slice(), one.plugin.slice() }),
         .name = one.name.slice(),
         .location = one.location.slice(),

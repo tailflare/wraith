@@ -97,7 +97,7 @@ pub fn deinit(m: *const CoreClr) void {
 
 /// Like `.NET 10.0.1`.
 pub fn label(m: *const CoreClr) []const u8 {
-    return std.fmt.bufPrint(&m.shared.label, ".NET {s}", .{m.reflector.version().slice()}) catch ".NET";
+    return std.fmt.bufPrint(&m.shared.label, ".NET {s}", .{m.reflector.version()}) catch ".NET";
 }
 
 /// Puts doors where methods have been compiled again. True while there are any to watch.
@@ -150,8 +150,8 @@ fn list(m: *const CoreClr, comptime T: type, map: *std.hash_map.Auto(usize, []co
     const a = m.facts().arena.allocator();
     if (map.get(id)) |x| return x;
     const got = copied(a, get(m.reflector, id)) catch return &.{};
-    map.put(a, id, got.slice()) catch {};
-    return got.slice();
+    map.put(a, id, got) catch {};
+    return got;
 }
 
 fn typeOf(m: *const CoreClr, handle: ?*const anyopaque) *const H.Type {
@@ -225,7 +225,7 @@ fn next(comptime T: type, all: anytype, iter: Iter) ?*T {
 fn assembliesOf(m: *const CoreClr) error{OutOfMemory}![]const H.Assembly {
     const f = m.facts();
     if (f.assemblies) |x| return x;
-    const all = (try copied(f.arena.allocator(), m.reflector.assemblies())).slice();
+    const all = (try copied(f.arena.allocator(), m.reflector.assemblies()));
     f.assemblies = all;
     return all;
 }
@@ -257,7 +257,7 @@ pub fn imageMark(m: *const CoreClr, i: *Image) ?usize {
 
 /// A `MethodTable`'s module, in the same place since .NET 9. Readable even if it isn't one.
 pub fn classMark(m: *const CoreClr, c: *Class) ?usize {
-    return m.shared.memory.readPointer(@intFromPtr(c) + 0x10 + word).get() catch null;
+    return m.shared.memory.readPointer(@intFromPtr(c) + 0x10 + word) catch null;
 }
 
 pub fn classCount(m: *const CoreClr, i: *Image) usize {
@@ -273,7 +273,7 @@ fn typesIn(m: *const CoreClr, i: *Image) []const usize {
 }
 
 pub fn classFromName(m: *const CoreClr, i: *Image, ns: [*:0]const u8, name: [*:0]const u8) ?*Class {
-    return at(Class, m.reflector.find(@intFromPtr(i), .from(std.mem.span(ns)), .from(std.mem.span(name))));
+    return at(Class, m.reflector.find(@intFromPtr(i), std.mem.span(ns), std.mem.span(name)));
 }
 
 // Classes
@@ -515,7 +515,7 @@ pub fn setItem(m: *const CoreClr, o: *Object, i: usize, _: *Class, value: ?*anyo
 }
 
 pub fn newString(m: *const CoreClr, text: []const u8) ?*String {
-    return at(String, m.reflector.text(.from(text)));
+    return at(String, m.reflector.text(text));
 }
 
 pub fn stringChars(_: *const CoreClr, s: *String) []const u16 {

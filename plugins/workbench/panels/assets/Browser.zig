@@ -131,7 +131,7 @@ pub fn goTo(p: *Browser, number: u32) void {
     p.in = everything;
     p.shows_folder = true;
     p.shows_asset = null;
-    p.setPicks(.from(&[_]u64{keyFor(number)}));
+    p.setPicks(&[_]u64{keyFor(number)});
     _ = p.said.reset(.retain_capacity);
     if (p.get(keyFor(number))) |x| if (std.ascii.allocLowerString(p.said.allocator(), ids.typeOf(x.type.slice(), x.ids.slice()))) |t| p.turnType(t, true) else |_| {};
     p.reveal = number;
@@ -212,7 +212,7 @@ fn makeFolders(p: *Browser, now: f64) !void {
 
 /// Copied, as the next call's answer can take its place.
 fn foldersIn(p: *Browser, path: []const u8, unnamed: bool) ![]const W.AssetFolder {
-    return p.arena.allocator().dupe(W.AssetFolder, p.shared.api.assets().folders(.from(path), unnamed, p.types.without()).slice());
+    return p.arena.allocator().dupe(W.AssetFolder, p.shared.api.assets().folders(path, unnamed, p.types.without().slice()));
 }
 
 fn addIn(p: *Browser, path: []const u8, depth: u32) !void {
@@ -243,18 +243,18 @@ fn take(p: *Browser) !void {
 pub fn build(p: *Browser, a: std.mem.Allocator, ui_: Ui.View) !void {
     const ui = ui_.with(.{ .spacing = 0 }).column();
     const top = ui.toolbar();
-    top.with(.{ .grow = 1 }).search(.from("Search"), .from(p.search.get()), .init(p, setSearch));
-    top.with(.{ .width = 74 }).choice(.empty, .from(&shows), p.show, .init(p, setShow));
+    top.with(.{ .grow = 1 }).search("Search", p.search.get(), .init(p, setSearch));
+    top.with(.{ .width = 74 }).choice("", &shows, p.show, .init(p, setShow));
     if (p.types.all.len > 0) try p.types.put(a, top, p);
-    if (p.folders.items.len == 0) return ui.with(.{ .padding = 8 }).column().with(.{ .tone = .quiet }).text(.from("No assets. This game needs a plugin that lists them."));
+    if (p.folders.items.len == 0) return ui.with(.{ .padding = 8 }).column().with(.{ .tone = .quiet }).text("No assets. This game needs a plugin that lists them.");
 
     const parts = ui.split(usual_part);
-    const t = parts.with(.{ .size = .small }).tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(@as([]const u64, p.folder_keys.items)), .init(p, folderRow));
-    t.tree(.from(@as([]const Ui.Shape, p.shapes.items)));
+    const t = parts.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, p.folder_keys.items), .init(p, folderRow));
+    t.tree(@as([]const Ui.Shape, p.shapes.items));
     t.picked(.init(p, setFolder));
     t.opened(.init(p, fold));
     t.folded(.init(p, setFolded));
-    if (p.shows_folder) t.show(.from(&[_]u64{p.in.key()}));
+    if (p.shows_folder) t.show(&[_]u64{p.in.key()});
     // Their details change as they're used
     parts.live(described.often, .init(p, assets));
 
@@ -267,18 +267,18 @@ fn folderRow(p: *Browser, in: Ui.View, i: u64) void {
     if (i >= p.folders.items.len) return;
     const f = p.folders.items[@intCast(i)];
     const ui = in.with(.{ .grow = 1, .spacing = 8 }).row();
-    ui.with(.{ .grow = 1, .cut = true }).text(.from(f.name));
+    ui.with(.{ .grow = 1, .cut = true }).text(f.name);
     _ = p.said.reset(.retain_capacity);
-    if (f.count) |n| ui.with(.{ .tone = .quiet }).text(.from(units.count(p.said.allocator(), n)));
+    if (f.count) |n| ui.with(.{ .tone = .quiet }).text(units.count(p.said.allocator(), n));
 }
 
 fn assets(p: *Browser, ui: Ui.View) void {
-    const t = ui.with(.{ .size = .small }).tableOf(.from(@as([]const Ui.Column, &columns)), .from(@as([]const u64, p.keys.items)), .init(p, assetRow));
-    t.sorted(.from(p.sort), .init(p, setSort));
+    const t = ui.with(.{ .size = .small }).tableOf(@as([]const Ui.Column, &columns), @as([]const u64, p.keys.items), .init(p, assetRow));
+    t.sorted(p.sort, .init(p, setSort));
     t.picked(.init(p, picked));
     t.opened(.init(p, openOne));
-    t.empty(.from(if (p.finding.asking != null) "Looking..." else if (p.search.get().len > 0) "No matches." else if (p.show == 1) "The game hasn't used any of these yet." else if (p.show == 2) "The game has none of these loaded." else "Empty."));
-    if (p.shows_asset) |key| t.show(.from(&[_]u64{key}));
+    t.empty(if (p.finding.asking != null) "Looking..." else if (p.search.get().len > 0) "No matches." else if (p.show == 1) "The game hasn't used any of these yet." else if (p.show == 2) "The game has none of these loaded." else "Empty.");
+    if (p.shows_asset) |key| t.show(&[_]u64{key});
 }
 
 fn assetRow(p: *Browser, ui: Ui.View, i: u64) void {
@@ -288,24 +288,24 @@ fn assetRow(p: *Browser, ui: Ui.View, i: u64) void {
     const a = p.said.allocator();
     const all = x.ids.slice();
     const asked: Ui.Tone = if (x.asks > 0) .soft else .quiet;
-    ui.with(.{ .tone = if (ids.hasName(all)) .plain else .soft }).text(.from(ids.nameOf(a, all)));
-    ui.with(.{ .tone = .soft }).text(.from(ids.typeOf(x.type.slice(), all)));
-    ui.with(.{ .tone = .soft }).text(.from(if (x.size.get()) |n| units.size(a, n) else ""));
-    ui.with(.{ .tone = if (x.asks > 0) .main else .quiet }).text(.from(if (x.lastUsed > 0) units.since(a, p.shared.api.time().real() - x.lastUsed) else ""));
-    ui.with(.{ .tone = .quiet }).text(x.from);
-    ui.with(.{ .tone = asked }).text(.from(units.count(a, x.asks)));
-    ui.with(.{ .tone = .quiet }).text(.from(ids.folderOf(all)));
-    ui.with(.{ .tone = .quiet }).text(.from(switch (x.naming) {
+    ui.with(.{ .tone = if (ids.hasName(all)) .plain else .soft }).text(ids.nameOf(a, all));
+    ui.with(.{ .tone = .soft }).text(ids.typeOf(x.type.slice(), all));
+    ui.with(.{ .tone = .soft }).text(if (x.size.get()) |n| units.size(a, n) else "");
+    ui.with(.{ .tone = if (x.asks > 0) .main else .quiet }).text(if (x.lastUsed > 0) units.since(a, p.shared.api.time().real() - x.lastUsed) else "");
+    ui.with(.{ .tone = .quiet }).text(x.from.slice());
+    ui.with(.{ .tone = asked }).text(units.count(a, x.asks));
+    ui.with(.{ .tone = .quiet }).text(ids.folderOf(all));
+    ui.with(.{ .tone = .quiet }).text(switch (x.naming) {
         .listed => "listed",
         .used => "this session",
         .saved => "earlier session",
         else => "",
-    }));
+    });
 }
 
 /// The current one. Valid until the second next call.
 fn get(p: *const Browser, key: u64) ?W.Asset {
-    const all = p.shared.api.assets().get(.from(&[_]u32{@intCast(key - 1)})).slice();
+    const all = p.shared.api.assets().get(&[_]u32{@intCast(key - 1)});
     return if (all.len > 0) all[0] else null;
 }
 
@@ -320,12 +320,12 @@ fn of(ctx: *anyopaque) *Browser {
 
 fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p = of(ctx);
-    const x = p.current() orelse return ui.with(.{ .tone = .quiet }).text(.from("Select an asset to see more."));
+    const x = p.current() orelse return ui.with(.{ .tone = .quiet }).text("Select an asset to see more.");
     const all = x.ids.slice();
     const f: Facts = .init(ui, a, p.shared, null);
     const top = f.heading(units.say(a, "{s}, from {s}", .{ kindOf(x.kind), x.plugin.slice() }), ids.nameOf(a, all));
-    if (x.isReadable) top.with(.{ .key = .from("open"), .size = .small }).button(.from("Open"), try lib_view.handlers.press(a, openIt, .{ p, x.number }));
-    top.with(.{ .key = .from("activity"), .icon = .from("activity"), .tone = .quiet, .enabled = x.asks + x.checks > 0, .tip = .from("Show when the game used it") }).button(.empty, try lib_view.handlers.press(a, showActivity, .{ p, x.number }));
+    if (x.isReadable) top.with(.{ .key = .from("open"), .size = .small }).button("Open", try lib_view.handlers.press(a, openIt, .{ p, x.number }));
+    top.with(.{ .key = .from("activity"), .icon = .from("activity"), .tone = .quiet, .enabled = x.asks + x.checks > 0, .tip = .from("Show when the game used it") }).button("", try lib_view.handlers.press(a, showActivity, .{ p, x.number }));
     if (!ids.hasName(all)) f.note(.quiet, "The game's archives don't include its name. Wraith learns it when the game uses it.");
     for (all) |id| f.say(ids.kindName(id.kind), .plain, ids.scoped(a, id));
     switch (x.naming) {
@@ -369,8 +369,8 @@ fn kindOf(kind: W.AssetKind) []const u8 {
 
 // Actions
 
-fn setSearch(p: *Browser, text: skry.String) void {
-    p.search.set(p.shared.a, text.slice()) catch return;
+fn setSearch(p: *Browser, text: []const u8) void {
+    p.search.set(p.shared.a, text) catch return;
     p.finding.again();
 }
 
@@ -400,8 +400,8 @@ fn turnedSome(p: *Browser) void {
     p.finding.again();
 }
 
-pub fn setTypeSearch(p: *Browser, text: skry.String) void {
-    p.types.search.set(p.shared.a, text.slice()) catch {};
+pub fn setTypeSearch(p: *Browser, text: []const u8) void {
+    p.types.search.set(p.shared.a, text) catch {};
 }
 
 fn setSort(p: *Browser, to: Ui.Sort) void {
@@ -409,10 +409,10 @@ fn setSort(p: *Browser, to: Ui.Sort) void {
     p.finding.again();
 }
 
-fn setFolder(p: *Browser, all: skry.ConstSlice(u64)) void {
+fn setFolder(p: *Browser, all: []const u64) void {
     p.shows_folder = false;
     if (all.len == 0) return;
-    const i = std.mem.findScalar(u64, p.folder_keys.items, all.slice()[@intCast(all.len - 1)]) orelse return;
+    const i = std.mem.findScalar(u64, p.folder_keys.items, all[@intCast(all.len - 1)]) orelse return;
     if (p.folder_keys.items[i] == p.in.key()) return;
     p.in = p.folders.items[i];
     p.finding.again();
@@ -429,14 +429,14 @@ fn fold(p: *Browser, key: u64) void {
     p.changes = null;
 }
 
-fn picked(p: *Browser, all: skry.ConstSlice(u64)) void {
+fn picked(p: *Browser, all: []const u64) void {
     p.shows_asset = null;
     p.setPicks(all);
 }
 
-fn setPicks(p: *Browser, all: skry.ConstSlice(u64)) void {
+fn setPicks(p: *Browser, all: []const u64) void {
     p.picks.clearRetainingCapacity();
-    p.picks.appendSlice(p.shared.a, all.slice()) catch {};
+    p.picks.appendSlice(p.shared.a, all) catch {};
 }
 
 const Does = enum { open, activity, forget, forget_all };
@@ -489,5 +489,5 @@ fn forget(p: *Browser) void {
     var numbers: std.ArrayList(u32) = .empty;
     defer numbers.deinit(p.shared.a);
     for (p.picks.items) |key| numbers.append(p.shared.a, @intCast(key - 1)) catch return;
-    p.shared.api.assets().forgetNames(.from(numbers.items));
+    p.shared.api.assets().forgetNames(numbers.items);
 }

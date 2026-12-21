@@ -95,7 +95,7 @@ pub fn draw(x: *Reference, ui: Ui.View, value: W.Shown(W.EntityId)) void {
     if (view.table == null) return;
     defer view.drop();
     const is_ours = std.Thread.getCurrentId() == x.thread and value.name().len > 0;
-    if (is_ours and x.answer != null and x.isAsking(value.name().slice())) {
+    if (is_ours and x.answer != null and x.isAsking(value.name())) {
         value.set(x.answer.?);
         x.answer = null;
         x.asking = null;
@@ -107,15 +107,15 @@ pub fn draw(x: *Reference, ui: Ui.View, value: W.Shown(W.EntityId)) void {
     const lacks = if (there) lacking(view, entity, value.has()) else null;
     const one = One.create(x, value) orelse return;
     defer one.letGo();
-    if (value.canSet()) ui.with(.{ .grow = 1 }).find(.empty, label, @bitCast(@backingInt(entity)), one.held(One.all), one.held(One.set)) else ui.with(.{ .grow = 1, .tone = if (there) .plain else .quiet }).text(label);
+    if (value.canSet()) ui.with(.{ .grow = 1 }).find("", label.slice(), @bitCast(@backingInt(entity)), one.held(One.all), one.held(One.set)) else ui.with(.{ .grow = 1, .tone = if (there) .plain else .quiet }).text(label.slice());
     if (lacks) |what| {
         const said = std.mem.concat(x.a, u8, &.{ "No ", what.slice() }) catch return;
         defer x.a.free(said);
-        ui.with(.{ .tone = .warning, .tip = .from(said), .icon = .from("triangle-alert") }).text(.empty);
+        ui.with(.{ .tone = .warning, .tip = .from(said), .icon = .from("triangle-alert") }).text("");
     }
     if (!is_ours) return;
-    ui.with(.{ .tone = .quiet, .icon = .from("arrow-right"), .tip = .from("Go to it"), .enabled = there }).button(.empty, one.held(One.go));
-    if (x.over != null and value.canSet()) ui.with(.{ .tone = .quiet, .icon = .from("crosshair"), .on = x.isAsking(value.name().slice()), .tip = .from("Click something in the game to use it here") }).button(.empty, one.held(One.ask));
+    ui.with(.{ .tone = .quiet, .icon = .from("arrow-right"), .tip = .from("Go to it"), .enabled = there }).button("", one.held(One.go));
+    if (x.over != null and value.canSet()) ui.with(.{ .tone = .quiet, .icon = .from("crosshair"), .on = x.isAsking(value.name()), .tip = .from("Click something in the game to use it here") }).button("", one.held(One.ask));
 }
 
 pub fn summary(_: *Reference, _: W.EntityId) skry.String {
@@ -127,14 +127,14 @@ pub fn drop(x: *Reference) void {
 }
 
 /// The first of the components in `names` it hasn't, by label. Good as long as `view`.
-fn lacking(view: W.SceneView, entity: W.EntityId, names: skry.ConstSlice(skry.String)) ?skry.String {
+fn lacking(view: W.SceneView, entity: W.EntityId, names: []const skry.String) ?skry.String {
     if (names.len == 0) return null;
-    const has = view.components(entity).get() catch return null;
-    for (names.slice()) |name| {
-        for (has.slice()) |*c| {
+    const has = view.components(entity) catch return null;
+    for (names) |name| {
+        for (has) |*c| {
             if (std.mem.eql(u8, c.name.slice(), name.slice())) break;
         } else {
-            for (view.types().slice()) |*t| if (std.mem.eql(u8, t.name.slice(), name.slice())) return t.label;
+            for (view.types()) |*t| if (std.mem.eql(u8, t.name.slice(), name.slice())) return t.label;
             return name;
         }
     }
@@ -188,11 +188,11 @@ const One = struct {
         defer view.drop();
         var counts: std.hash_map.Auto(W.EntityId, usize) = .empty;
         const names = o.value.has();
-        for (names.slice()) |name| for (view.having(name).slice()) |entity| {
+        for (names) |name| for (view.having(name.slice())) |entity| {
             (try counts.getOrPutValue(a, entity, 0)).value_ptr.* += 1;
         };
         var out: std.ArrayList(Ui.Choice) = .empty;
-        for (view.entities().slice()) |*one| if (names.len == 0 or counts.get(one.entity) == names.len) {
+        for (view.entities()) |*one| if (names.len == 0 or counts.get(one.entity) == names.len) {
             try out.append(a, .{ .value = @bitCast(@backingInt(one.entity)), .label = .from(try a.dupe(u8, one.name.slice())) });
         };
         return .from(out.items);
@@ -209,10 +209,10 @@ const One = struct {
     fn ask(o: *One) void {
         const x = o.of;
         const over = x.over orelse return;
-        const name = o.value.name().slice();
+        const name = o.value.name();
         if (x.isAsking(name)) return over.setPicking(false);
         x.name.set(x.a, name) catch return;
-        over.pickWith(o.value.has().slice()) catch return;
+        over.pickWith(o.value.has()) catch return;
         x.asking = .{ .entity = x.entities.picked };
     }
 };

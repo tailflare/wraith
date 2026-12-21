@@ -191,7 +191,7 @@ pub const Root = struct {
         r.refs.retain();
         b.* = .{ .root = r, .arena = b.arena };
         defer b.release();
-        b.all(ui) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory to show this"));
+        b.all(ui) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
     }
 };
 
@@ -231,7 +231,7 @@ pub const Build = struct {
                 defer d.leave();
                 _ = b.draw(ui, d, &p);
                 // All there is of one given to be shown alone
-                if (b.root.name.len > 0 and hasFields(x)) break :blk b.fields(ui.with(.{ .size = .small, .folded = true }).section(.from("Fields")), &p);
+                if (b.root.name.len > 0 and hasFields(x)) break :blk b.fields(ui.with(.{ .size = .small, .folded = true }).section("Fields"), &p);
                 break :blk;
             }
             break :blk b.fields(ui, &p);
@@ -281,13 +281,13 @@ pub const Build = struct {
                 const tag = try x.base() orelse return b.say(ui, "One of several types, unknown which");
                 const i = try x.fieldIndex(try tag.member() orelse return) orelse return;
                 const f = &(try x.fields())[i];
-                if (f.type == null) return b.say(ui.named(.from(try Field.labelOf(a, x.unit, f.attributes, f.name))), "");
+                if (f.type == null) return b.say(ui.named(try Field.labelOf(a, x.unit, f.attributes, f.name)), "");
                 try b.item(ui, try b.place(p, i, .{ .name = f.name, .doc = f.doc, .attributes = f.attributes, .type = f.type.?, .default = null, .entities = true }, try std.mem.join(a, ".", &.{ p.name, f.name }), try x.field(i), null));
             },
             .bitfield => for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant)) {
                 const n = try x.bits(@intCast(i));
                 const is_flag = if (f.type) |t| x.unit.resolved(t) == .bool else true;
-                b.say(ui.named(.from(try Field.labelOf(a, x.unit, f.attributes, f.name))), if (is_flag) (if (n != 0) "Yes" else "No") else try std.fmt.allocPrint(a, "{d}", .{n}));
+                b.say(ui.named(try Field.labelOf(a, x.unit, f.attributes, f.name)), if (is_flag) (if (n != 0) "Yes" else "No") else try std.fmt.allocPrint(a, "{d}", .{n}));
             },
             .array, .slice => {
                 const n = try x.len();
@@ -332,7 +332,7 @@ pub const Build = struct {
                 break :said try b.summary(d, p.value);
             } else null;
             const text = if (said) |x| (if (x.len > 0) x else null) else null;
-            ui.named(.from(p.as.label)).with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(.from(text orelse try b.brief(p.value)));
+            ui.named(p.as.label).with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(text orelse try b.brief(p.value));
         }
     };
 
@@ -360,10 +360,10 @@ pub const Build = struct {
         const label: skry.String = .from(p.as.label);
         if (p.value.kind() == .optional and p.as.kind != .choice) {
             const in = try p.value.some() orelse {
-                const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label);
+                const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label.slice());
                 const nothing = if (p.value.unit.attribute(p.attributes, "Wraith.Nothing")) |n| Field.string(n, 0) else null;
-                row.with(.{ .grow = 1, .tone = .quiet }).text(.from(nothing orelse "None"));
-                if (b.now.can_set) row.with(.{ .tone = .quiet, .icon = .from("plus"), .tip = .from("Add a value") }).button(.empty, try b.act(&p, .some));
+                row.with(.{ .grow = 1, .tone = .quiet }).text(nothing orelse "None");
+                if (b.now.can_set) row.with(.{ .tone = .quiet, .icon = .from("plus"), .tip = .from("Add a value") }).button("", try b.act(&p, .some));
                 return;
             };
             const start = if (p.start) |s| s.some() catch null else null;
@@ -383,26 +383,26 @@ pub const Build = struct {
             defer d.leave();
             const summed = try b.summary(d, x);
             const said = summed orelse {
-                const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label);
+                const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label.slice());
                 if (b.draw(row, d, &p)) p.differs = false;
                 return b.ends(row, &p);
             };
-            const in = section.section(label);
+            const in = section.section(label.slice());
             const corner = in.with(.{ .spacing = 4 }).corner();
-            corner.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(.from(if (said.len > 0) said else try b.brief(x)));
+            corner.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(if (said.len > 0) said else try b.brief(x));
             try b.ends(corner, &p);
             _ = b.draw(in, d, &p);
-            if (hasFields(x)) try b.fields(in.with(.{ .size = .small, .folded = true }).section(.from("Fields")), &p);
+            if (hasFields(x)) try b.fields(in.with(.{ .size = .small, .folded = true }).section("Fields"), &p);
             return;
         }
         if (p.as.kind == null and hasFields(x)) {
-            const in = section.section(label);
+            const in = section.section(label.slice());
             const corner = in.with(.{ .spacing = 4 }).corner();
-            if (retyped) corner.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(.from(try b.brief(x))) else corner.with(.{ .tone = .warning, .grow = 1 }).text(.from("Its layout doesn't match its SameAs type"));
+            if (retyped) corner.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(try b.brief(x)) else corner.with(.{ .tone = .warning, .grow = 1 }).text("Its layout doesn't match its SameAs type");
             try b.ends(corner, &p);
             return b.fields(in, &p);
         }
-        const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label);
+        const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label.slice());
         if (try b.control(row.with(.{ .grow = 1 }), &p)) p.differs = false;
         try b.ends(row, &p);
     }
@@ -414,10 +414,10 @@ pub const Build = struct {
 
     /// The buttons at the end of a row: reset and clear.
     fn ends(b: *Build, row: Ui.View, p: *const Place) Error!void {
-        if (p.differs) row.with(.{ .key = .from("differs"), .tone = .quiet, .icon = .from("equal-not"), .tip = .from("The selected items have different values") }).text(.empty);
+        if (p.differs) row.with(.{ .key = .from("differs"), .tone = .quiet, .icon = .from("equal-not"), .tip = .from("The selected items have different values") }).text("");
         if (!b.now.can_set) return;
-        if (p.start) |s| if (!(dyn.equal(p.value, s) catch true)) row.with(.{ .key = .from("back") }).reset(.from(b.now.start_is), try b.act(p, .{ .back = s }));
-        if (p.in_optional) row.with(.{ .key = .from("none"), .tone = .quiet, .icon = .from("x"), .tip = .from("None") }).button(.empty, try b.act(p, .none));
+        if (p.start) |s| if (!(dyn.equal(p.value, s) catch true)) row.with(.{ .key = .from("back") }).reset(b.now.start_is, try b.act(p, .{ .back = s }));
+        if (p.in_optional) row.with(.{ .key = .from("none"), .tone = .quiet, .icon = .from("x"), .tip = .from("None") }).button("", try b.act(p, .none));
     }
 
     /// This value and the others edited with it. Only this one if any of the others is missing.
@@ -443,24 +443,24 @@ pub const Build = struct {
             using.drop();
             return false;
         }) {
-            .toggle => |on| ui.toggle(.empty, on, .owned(using, Act.toggled, Act.drop)),
+            .toggle => |on| ui.toggle("", on, .owned(using, Act.toggled, Act.drop)),
             .number => |n| {
                 const range = b.rangeOf(p, p.as.whole);
                 using.all = try b.everyones(p);
                 if (using.all.len > 1) {
                     const each = try b.arena.allocator().alloc(f64, using.all.len);
                     for (each, using.all) |*to, x| to.* = if (p.as.shown(x)) |s| if (s.get()) |y| y.number else n else n;
-                    ui.numbers(.empty, .from(@as([]const f64, each)), range, .owned(using, Act.numberedAll, Act.drop));
+                    ui.numbers("", @as([]const f64, each), range, .owned(using, Act.numberedAll, Act.drop));
                     return true;
                 }
-                if (range.max > range.min) ui.slider(.empty, n, range, .owned(using, Act.slid, Act.drop)) else ui.number(.empty, n, range, .owned(using, Act.numbered, Act.drop));
+                if (range.max > range.min) ui.slider("", n, range, .owned(using, Act.slid, Act.drop)) else ui.number("", n, range, .owned(using, Act.numbered, Act.drop));
             },
             .choice => |i| {
                 const options = try b.arena.allocator().alloc(skry.String, p.as.choices.len);
                 for (options, p.as.choices) |*o, c| o.* = .from(c);
-                ui.choice(.empty, .from(options), i, .owned(using, Act.picked, Act.drop));
+                ui.choice("", options, i, .owned(using, Act.picked, Act.drop));
             },
-            .text => |t| ui.field(.empty, t, .owned(using, Act.typed, Act.drop), .none, .none),
+            .text => |t| ui.field("", t.slice(), .owned(using, Act.typed, Act.drop), .none, .none),
             .keys, .entity => {
                 using.drop();
                 b.say(ui, try b.brief(p.value));
@@ -470,7 +470,7 @@ pub const Build = struct {
     }
 
     fn say(_: *Build, ui: Ui.View, text: []const u8) void {
-        ui.text(.from(text));
+        ui.text(text);
     }
 
     /// Whether a list's item fits on one row.
@@ -632,8 +632,8 @@ const Act = struct {
         x.set(.of(.{ .number = to }));
     }
 
-    fn numberedAll(x: *Act, to: skry.ConstSlice(f64)) void {
-        x.eachNumber(to.slice()) catch |err| std.log.warn("can't change {s}: {t}", .{ x.p.as.label, err });
+    fn numberedAll(x: *Act, to: []const f64) void {
+        x.eachNumber(to) catch |err| std.log.warn("can't change {s}: {t}", .{ x.p.as.label, err });
     }
 
     fn eachNumber(x: *Act, to: []const f64) !void {
@@ -655,8 +655,8 @@ const Act = struct {
         x.set(.of(.{ .choice = i }));
     }
 
-    fn typed(x: *Act, text: skry.String) void {
-        x.set(.of(.{ .text = text }));
+    fn typed(x: *Act, text: []const u8) void {
+        x.set(.of(.{ .text = .from(text) }));
     }
 };
 

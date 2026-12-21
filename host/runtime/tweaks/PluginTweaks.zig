@@ -178,48 +178,48 @@ pub fn list(p: *PluginTweaks) skry.ConstSlice(W.TweakInfo) {
     return .from(p.tweaks().list(a) catch return .empty);
 }
 
-pub fn setOn(p: *PluginTweaks, id: skry.String, on: bool) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().setOn(id.slice(), on), "is an action, so run it"));
+pub fn setOn(p: *PluginTweaks, id: []const u8, on: bool) W.TweakError {
+    return .from(p.said(id, "", p.tweaks().setOn(id, on), "is an action, so run it"));
 }
 
-pub fn isOn(p: *PluginTweaks, id: skry.String) bool {
-    return p.tweaks().isOn(id.slice());
+pub fn isOn(p: *PluginTweaks, id: []const u8) bool {
+    return p.tweaks().isOn(id);
 }
 
-pub fn run(p: *PluginTweaks, id: skry.String) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().run(id.slice()), "is a tweak, so turn it on or off"));
+pub fn run(p: *PluginTweaks, id: []const u8) W.TweakError {
+    return .from(p.said(id, "", p.tweaks().run(id), "is a tweak, so turn it on or off"));
 }
 
-pub fn press(p: *PluginTweaks, id: skry.String) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().press(id.slice()), "can't be pressed"));
+pub fn press(p: *PluginTweaks, id: []const u8) W.TweakError {
+    return .from(p.said(id, "", p.tweaks().press(id), "can't be pressed"));
 }
 
 pub fn allOff(p: *PluginTweaks) void {
     p.tweaks().allOff(null) catch p.say("out of memory to turn the tweaks off", .{});
 }
 
-pub fn set(p: *PluginTweaks, id: skry.String, name: skry.String, value: W.SettingValue) W.TweakError {
-    return .from(p.said(id, name.slice(), p.tweaks().set(id.slice(), name.slice(), value), "can't have that value"));
+pub fn set(p: *PluginTweaks, id: []const u8, name: []const u8, value: W.SettingValue) W.TweakError {
+    return .from(p.said(id, name, p.tweaks().set(id, name, value), "can't have that value"));
 }
 
-pub fn reset(p: *PluginTweaks, id: skry.String, name: skry.String) W.TweakError {
-    return .from(p.said(id, name.slice(), p.tweaks().set(id.slice(), name.slice(), null), "can't be reset"));
+pub fn reset(p: *PluginTweaks, id: []const u8, name: []const u8) W.TweakError {
+    return .from(p.said(id, name, p.tweaks().set(id, name, null), "can't be reset"));
 }
 
-pub fn setKey(p: *PluginTweaks, id: skry.String, key: skry.Opt(Ui.Chord)) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().setKey(id.slice(), if (key.get()) |c| .{ .chord = c } else .none), "can't have that key"));
+pub fn setKey(p: *PluginTweaks, id: []const u8, key: ?Ui.Chord) W.TweakError {
+    return .from(p.said(id, "", p.tweaks().setKey(id, if (key) |c| .{ .chord = c } else .none), "can't have that key"));
 }
 
-pub fn resetKey(p: *PluginTweaks, id: skry.String) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().setKey(id.slice(), .default), "can't have that key"));
+pub fn resetKey(p: *PluginTweaks, id: []const u8) W.TweakError {
+    return .from(p.said(id, "", p.tweaks().setKey(id, .default), "can't have that key"));
 }
 
-pub fn move(p: *PluginTweaks, id: skry.String, before: skry.String) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().move(id.slice(), before.slice()), "isn't in the same group as the one it should go before"));
+pub fn move(p: *PluginTweaks, id: []const u8, before: []const u8) W.TweakError {
+    return .from(p.said(id, "", p.tweaks().move(id, before), "isn't in the same group as the one it should go before"));
 }
 
-pub fn attach(p: *PluginTweaks, id: skry.String, heard: Attachment.Any) Skry.Owned {
-    return p.attached(id.slice(), .{ .any = heard });
+pub fn attach(p: *PluginTweaks, id: []const u8, heard: Attachment.Any) Skry.Owned {
+    return p.attached(id, .{ .any = heard });
 }
 
 pub fn changes(p: *PluginTweaks) u32 {
@@ -227,14 +227,14 @@ pub fn changes(p: *PluginTweaks) u32 {
 }
 
 /// Its error, explained.
-fn said(p: *PluginTweaks, id: skry.String, name: []const u8, result: Tweaks.Error!void, comptime wrong: []const u8) Error!void {
+fn said(p: *PluginTweaks, id: []const u8, name: []const u8, result: Tweaks.Error!void, comptime wrong: []const u8) Error!void {
     const runtime = p.game.runtime;
     result catch |err| return switch (err) {
         error.OutOfMemory => rt.explain(runtime, error.Failed, "out of memory", .{}),
         error.NotFound => if (name.len > 0)
-            rt.explain(runtime, error.NotFound, "no {s} in {s}", .{ name, id.slice() })
+            rt.explain(runtime, error.NotFound, "no {s} in {s}", .{ name, id })
         else
-            rt.explain(runtime, error.NotFound, "no tweak {s}", .{id.slice()}),
-        error.Invalid => rt.explain(runtime, error.Invalid, "{s} " ++ wrong, .{if (name.len > 0) name else id.slice()}),
+            rt.explain(runtime, error.NotFound, "no tweak {s}", .{id}),
+        error.Invalid => rt.explain(runtime, error.Invalid, "{s} " ++ wrong, .{if (name.len > 0) name else id}),
     };
 }

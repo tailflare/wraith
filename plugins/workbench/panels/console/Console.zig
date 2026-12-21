@@ -96,7 +96,7 @@ fn take(p: *Console, one: Run) void {
 
 fn given(promise: Promise) !W.ScriptRan {
     var out: Result = undefined;
-    try promise.take(&out).check();
+    try promise.take(&out);
     return out.get();
 }
 
@@ -118,7 +118,7 @@ fn run(p: *Console, typed: []const u8) !void {
     try p.runs.ensureUnusedCapacity(p.shared.a, 1);
     p.transcript.say(one, .code, code);
     p.transcript.following = true;
-    const promise = one.session.run(.from(code));
+    const promise = one.session.run(code);
     if (promise.table == null) return error.OutOfMemory;
     p.runs.appendAssumeCapacity(.{ .in = one, .promise = promise });
     one.running += 1;
@@ -142,11 +142,11 @@ pub fn seen(p: *Console) void {
 
 pub fn build(p: *Console, a: std.mem.Allocator, in: Ui.View) !void {
     if (p.scripts.all.items.len == 0 and p.shared.api.scripts().languages().len == 0)
-        return in.with(.{ .tone = .quiet }).text(.from("Turn on a script plugin to use the console. Wraith comes with Lua and JavaScript."));
+        return in.with(.{ .tone = .quiet }).text("Turn on a script plugin to use the console. Wraith comes with Lua and JavaScript.");
     const corner = in.corner();
-    if (p.scripts.picked) |one| if (one.running > 0) corner.with(.{ .key = .from("interrupt"), .icon = .from("square"), .tone = .danger, .tip = .from("Stop the running code") }).button(.from("Interrupt"), try lib_view.handlers.press(a, do, .{ p, Does.interrupt }));
+    if (p.scripts.picked) |one| if (one.running > 0) corner.with(.{ .key = .from("interrupt"), .icon = .from("square"), .tone = .danger, .tip = .from("Stop the running code") }).button("Interrupt", try lib_view.handlers.press(a, do, .{ p, Does.interrupt }));
     const at = try p.scripts.look();
-    if (p.scripts.labels.items.len > 0) corner.with(.{ .key = .from("script"), .width = 160 }).choice(.empty, .from(p.scripts.labels.items), at, .init(p, pick));
+    if (p.scripts.labels.items.len > 0) corner.with(.{ .key = .from("script"), .width = 160 }).choice("", p.scripts.labels.items, at, .init(p, pick));
     const prompt = if (p.prompt) |*x| x else return;
     const ui = in.with(.{ .spacing = 0 }).column();
     ui.with(.{ .key = .from("transcript") }).canvas(0, .init(p, draw));
@@ -172,8 +172,8 @@ fn commands(p: *Console, a: std.mem.Allocator, ui: Ui.View) !void {
         .{ .does = .run, .label = "Run", .keys = p.shared.keys.panel.now.enter, .tip = "What you've typed" },
         .{ .does = .interrupt, .label = "Interrupt", .enabled = one != null and one.?.running > 0, .tip = "Stop the running code with an error" },
     });
-    for (p.shared.api.scripts().languages().slice()) |l|
-        ui.with(.{ .tip = .from("An empty script for the console") }).command(.from(Scripts.newLabel(a, l)), .empty, try lib_view.handlers.press(a, openNew, .{ p, try a.dupe(u8, l.id.slice()) }));
+    for (p.shared.api.scripts().languages()) |l|
+        ui.with(.{ .tip = .from("An empty script for the console") }).command(Scripts.newLabel(a, l), &.{}, try lib_view.handlers.press(a, openNew, .{ p, try a.dupe(u8, l.id.slice()) }));
     try O.inView(p, a, ui, &.{
         .{ .does = .reset, .label = "Reset console", .enabled = one != null and one.?.console, .tip = "Start over with a new one" },
         .{ .does = .stop, .label = "Stop session", .enabled = one != null and one.?.stops, .tip = "Stop it and undo what it did in the game. A plugin's session stops its plugin too" },
@@ -215,7 +215,7 @@ pub fn goOn(p: *Console, to: Shared.Console) void {
 
 fn stop(p: *Console, one: *Script) void {
     // Whoever opened it
-    _ = p.shared.api.scripts().end(.from(one.id));
+    _ = p.shared.api.scripts().end(one.id);
     p.scripts.leave(one);
     p.note(one, "stopped");
     p.changed();

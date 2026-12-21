@@ -104,7 +104,7 @@ pub fn sweep(s: *Scripts) void {
 /// The selected one, or a new console if there's none.
 pub fn toRun(s: *Scripts) !*Script {
     if (s.picked) |one| return one;
-    const all = s.shared.api.scripts().languages().slice();
+    const all = s.shared.api.scripts().languages();
     if (all.len == 0) return error.NoLanguage;
     return s.openNew(all[languageOf(all, s.language.get())].id.slice());
 }
@@ -125,14 +125,14 @@ pub fn openNew(s: *Scripts, language: []const u8) !*Script {
     const a = s.shared.a;
     const in = try a.dupe(u8, language);
     defer a.free(in);
-    const session = s.shared.api.scripts().open(.from(in));
+    const session = s.shared.api.scripts().open(in);
     if (session.table == null) return error.NotRunning;
-    return s.add(session, session.id().slice(), in, true, true);
+    return s.add(session, session.id(), in, true, true);
 }
 
 /// Opens the one called `id` and selects it.
 pub fn goOn(s: *Scripts, id: []const u8) !void {
-    for (s.shared.api.scripts().list().slice()) |info| if (std.mem.eql(u8, info.id.slice(), id)) {
+    for (s.shared.api.scripts().list()) |info| if (std.mem.eql(u8, info.id.slice(), id)) {
         _ = try s.attach(info);
         return;
     };
@@ -144,7 +144,7 @@ fn attach(s: *Scripts, info: W.ScriptInfo) !*Script {
         try s.take(one);
         return one;
     }
-    const session = s.shared.api.scripts().attach(info.id);
+    const session = s.shared.api.scripts().attach(info.id.slice());
     if (session.table == null) return error.NotRunning;
     return s.add(session, info.id.slice(), info.language.slice(), info.console, info.console or info.path.len > 0);
 }
@@ -165,7 +165,7 @@ fn add(s: *Scripts, session: W.ScriptSession, id: []const u8, language: []const 
     errdefer a.free(one.id);
     one.language = try a.dupe(u8, language);
     errdefer a.free(one.language);
-    one.title = try a.dupe(u8, for (s.shared.api.scripts().list().slice()) |info| {
+    one.title = try a.dupe(u8, for (s.shared.api.scripts().list()) |info| {
         if (std.mem.eql(u8, info.id.slice(), one.id)) break info.title.slice();
     } else one.id);
     errdefer a.free(one.title);
@@ -178,7 +178,7 @@ fn add(s: *Scripts, session: W.ScriptSession, id: []const u8, language: []const 
 /// Picks the plugin that was before it stopped, once it's running again. True if it has.
 pub fn pickBack(s: *Scripts) bool {
     if (s.back.get().len == 0 or s.picked != null) return false;
-    for (s.shared.api.scripts().list().slice()) |info| if (info.state == .running and std.mem.eql(u8, info.id.slice(), s.back.get())) {
+    for (s.shared.api.scripts().list()) |info| if (info.state == .running and std.mem.eql(u8, info.id.slice(), s.back.get())) {
         _ = s.attach(info) catch return false;
         return true;
     };
@@ -187,7 +187,7 @@ pub fn pickBack(s: *Scripts) bool {
 
 /// Updates the choices, and returns the selected one.
 pub fn look(s: *Scripts) !u32 {
-    return @intCast(try s.list(s.shared.api.scripts().list().slice(), s.shared.api.scripts().languages().slice()));
+    return @intCast(try s.list(s.shared.api.scripts().list(), s.shared.api.scripts().languages()));
 }
 
 /// The one at `at` in the last list.

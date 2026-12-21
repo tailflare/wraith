@@ -196,16 +196,16 @@ pub fn start(c: *Freecam) !void {
     c.flying_keys = input.context(false);
     c.window_keys = input.context(false);
     if (c.of_settings[0].table == null or c.of_settings[1].table == null or c.keys.table == null or c.flying_keys.table == null or c.window_keys.table == null) return error.Closing;
-    _ = try c.keys.bindKey(.from(group ++ "fly"), .{ .inTools = false }, .init(c, whenPressed(toggle))).get();
-    _ = try c.keys.bindKey(.from(group ++ "reset"), .{ .inTools = false }, .init(c, whenPressed(resetActive))).get();
+    _ = try c.keys.bindKey(group ++ "fly", .{ .inTools = false }, .init(c, whenPressed(toggle)));
+    _ = try c.keys.bindKey(group ++ "reset", .{ .inTools = false }, .init(c, whenPressed(resetActive)));
     inline for (comptime std.enums.values(Held)) |what| {
-        _ = try c.flying_keys.bindKey(.from(group ++ @tagName(what)), .{ .inTools = false, .held = true }, .init(c, whileHeld(what))).get();
-        _ = try c.window_keys.bindKey(.from(group ++ @tagName(what)), .{ .held = true }, .init(c, whileHeld(what))).get();
+        _ = try c.flying_keys.bindKey(group ++ @tagName(what), .{ .inTools = false, .held = true }, .init(c, whileHeld(what)));
+        _ = try c.window_keys.bindKey(group ++ @tagName(what), .{ .held = true }, .init(c, whileHeld(what)));
     }
-    _ = try c.flying_keys.bindKey(.from(group ++ "level"), .{ .inTools = false, .held = true }, .init(c, whenPressed(level))).get();
-    _ = try c.flying_keys.bindKey(.from(group ++ "previous"), .{ .inTools = false, .held = true }, .init(c, whenPressed(goBack))).get();
-    _ = try c.flying_keys.bindKey(.from(group ++ "orbit"), .{ .inTools = false, .held = true }, .init(c, whenPressed(toggleOrbit))).get();
-    _ = try c.flying_keys.bindKey(.from(group ++ "controls"), .{ .inTools = false }, .init(c, whenPressed(toggleControls))).get();
+    _ = try c.flying_keys.bindKey(group ++ "level", .{ .inTools = false, .held = true }, .init(c, whenPressed(level)));
+    _ = try c.flying_keys.bindKey(group ++ "previous", .{ .inTools = false, .held = true }, .init(c, whenPressed(goBack)));
+    _ = try c.flying_keys.bindKey(group ++ "orbit", .{ .inTools = false, .held = true }, .init(c, whenPressed(toggleOrbit)));
+    _ = try c.flying_keys.bindKey(group ++ "controls", .{ .inTools = false }, .init(c, whenPressed(toggleControls)));
     c.hears = input.observe(.init(c, hear));
     c.ticks = c.api.phases().before(W.Update, .init(c, tick));
     c.frames = c.api.phases().before(W.DrawUi, .init(c, frame));
@@ -247,8 +247,8 @@ pub fn reset(c: *Freecam, cameras: []const W.EntityId) void {
             c.want(.off);
             continue;
         }
-        c.places.letGo(camera).check() catch |err| std.log.warn("can't reset the camera: {t}", .{err});
-        c.cameras.letGo(camera).check() catch |err| std.log.warn("can't reset the camera: {t}", .{err});
+        c.places.letGo(camera) catch |err| std.log.warn("can't reset the camera: {t}", .{err});
+        c.cameras.letGo(camera) catch |err| std.log.warn("can't reset the camera: {t}", .{err});
     }
 }
 
@@ -336,7 +336,7 @@ pub fn hasPicks(c: *const Freecam) bool {
     const v = c.api.scene().view();
     if (v.table == null) return false;
     defer v.drop();
-    for (c.picker.all().slice()) |pick| if (pick.entity != W.game_entity and c.cameras.read(v, pick.entity) == null) return true;
+    for (c.picker.all()) |pick| if (pick.entity != W.game_entity and c.cameras.read(v, pick.entity) == null) return true;
     return false;
 }
 
@@ -739,11 +739,11 @@ fn leave(c: *Freecam, to_stay: bool) void {
         if (v.table == null) break :stay;
         defer v.drop();
         // Set while still driven, so the step starts from where the game had it
-        c.places.set(camera, c.placeIn(v, camera)).check() catch break :stay;
-        c.places.hold(camera, .from(.pinned)).check() catch {};
+        c.places.set(camera, c.placeIn(v, camera)) catch break :stay;
+        c.places.hold(camera, .pinned) catch {};
         if (c.lensOf(camera)) |lens| {
-            c.cameras.set(camera, lens).check() catch {};
-            c.cameras.hold(camera, .from(.pinned)).check() catch {};
+            c.cameras.set(camera, lens) catch {};
+            c.cameras.hold(camera, .pinned) catch {};
         }
         if (std.mem.findScalar(W.EntityId, c.parked.items, camera) == null) c.parked.appendAssumeCapacity(camera);
     }
@@ -756,8 +756,8 @@ fn leave(c: *Freecam, to_stay: bool) void {
 fn giveAllBack(c: *Freecam) void {
     // Null if it's gone, or the player took it over
     for (c.parked.items) |camera| {
-        c.places.letGo(camera).check() catch {};
-        c.cameras.letGo(camera).check() catch {};
+        c.places.letGo(camera) catch {};
+        c.cameras.letGo(camera) catch {};
     }
     c.parked.clearRetainingCapacity();
 }
@@ -807,8 +807,8 @@ fn step(c: *Freecam, flown: bool) void {
             .angles = Flight.within(c.flight.to.angles),
         };
     }
-    c.drive.set(.from(c.placeIn(v, camera)));
-    if (c.zoom.table != null) if (c.lensOf(camera)) |lens| c.zoom.set(.from(lens));
+    c.drive.set(c.placeIn(v, camera));
+    if (c.zoom.table != null) if (c.lensOf(camera)) |lens| c.zoom.set(lens);
 }
 
 /// Starts and stops going around something, which is where that is then.
@@ -868,7 +868,7 @@ fn middleOfPicks(c: *const Freecam, v: W.SceneView) ?Vec3d {
     if (c.picker.table == null) return null;
     var sum: Vec3d = .zero;
     var count: f64 = 0;
-    for (c.picker.all().slice()) |pick| {
+    for (c.picker.all()) |pick| {
         sum = sum.add(c.middleOf(v, pick) orelse continue);
         count += 1;
     }
@@ -877,24 +877,24 @@ fn middleOfPicks(c: *const Freecam, v: W.SceneView) ?Vec3d {
 
 fn middleOf(c: *const Freecam, v: W.SceneView, pick: W.Pick) ?Vec3d {
     // It can't go around itself
-    if (pick.entity == W.game_entity or c.cameras.raw(pick.entity).get() != null) return null;
+    if (pick.entity == W.game_entity or c.cameras.raw(pick.entity) != null) return null;
     const at: Vec3d = if (pick.part.get()) |id| bone: {
         const scene = c.api.scene();
         const i = posing.indexOf(posing.bonesOf(scene, v, pick.entity), id) orelse return null;
         const worlds = posing.worldsOf(scene, v, pick.entity);
         break :bone if (i < worlds.len) worlds[i].getTranslation() else return null;
-    } else if (c.boxes.raw(pick.entity).get()) |box| box.min.lerp(box.max, 0.5) else (c.places.raw(pick.entity).get() orelse return null).position;
+    } else if (c.boxes.raw(pick.entity)) |box| box.min.lerp(box.max, 0.5) else (c.places.raw(pick.entity) orelse return null).position;
     return v.toWraith(pick.entity, .{ .position = at, .rotation = .identity }).position;
 }
 
 /// Starts from where `camera` is drawn now. False if that isn't known yet.
 fn board(c: *Freecam, v: W.SceneView, camera: W.EntityId) bool {
-    const at = c.places.edited(camera, .none).get() orelse c.places.raw(camera).get() orelse return false;
+    const at = c.places.edited(camera, null) orelse c.places.raw(camera) orelse return false;
     const drive = c.places.drive(camera);
     if (drive.table == null) return false;
     c.scale = at.scale;
     const ours = v.toWraith(camera, at);
-    const lens = if (c.cameras.raw(camera).get()) |raw| c.cameras.edited(camera, .from(raw)).get() orelse raw else null;
+    const lens = if (c.cameras.raw(camera)) |raw| c.cameras.edited(camera, raw) orelse raw else null;
     const fov: ?f64 = if (lens) |x| (if (x.fov > 0) x.fov else null) else null;
     c.flight = .at(.of(ours.position, ours.rotation, fov));
     c.drive = drive;
@@ -914,7 +914,7 @@ fn placeIn(c: *const Freecam, v: W.SceneView, camera: W.EntityId) W.Transform {
 /// The game's camera with the flight's field of view, or null if it has none.
 fn lensOf(c: *const Freecam, camera: W.EntityId) ?W.Camera {
     const fov = c.flight.now.fov orelse return null;
-    var lens = c.cameras.raw(camera).get() orelse return null;
+    var lens = c.cameras.raw(camera) orelse return null;
     lens.fov = fov;
     return lens;
 }
@@ -923,7 +923,7 @@ fn lensOf(c: *const Freecam, camera: W.EntityId) ?W.Camera {
 fn take(c: *Freecam, dt: f64, flown: bool) struct { Flight.Asked, Studio.Flying, f64, bool } {
     const radians = std.math.pi / 180.0;
     const input = c.api.input();
-    const pads: W.PadAxes = if (!input.gameHas(.pad)) input.padAxes(.none).get() orelse std.mem.zeroes(W.PadAxes) else std.mem.zeroes(W.PadAxes);
+    const pads: W.PadAxes = if (!input.gameHas(.pad)) input.padAxes(null) orelse std.mem.zeroes(W.PadAxes) else std.mem.zeroes(W.PadAxes);
     c.lock.lockUncancelable(io);
     defer c.lock.unlock(io);
     const is_around = c.flight.around != null;

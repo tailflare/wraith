@@ -99,14 +99,14 @@ fn isIdle(f: *const File) bool {
 pub fn commands(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
     const idle = f.isIdle();
     const unsaved = f.shared.project.unsaved();
-    ui.with(.{ .enabled = idle, .tip = .from("Empty") }).command(.from("New project"), f.shared.keys.any.now.newProject, try handlers.press(a, want, .{ f, Then.empty }));
-    ui.with(.{ .enabled = idle, .tip = .from("") }).command(.from("New file..."), f.shared.keys.any.now.newFile, .init(f, newFile));
+    ui.with(.{ .enabled = idle, .tip = .from("Empty") }).command("New project", f.shared.keys.any.now.newProject.slice(), try handlers.press(a, want, .{ f, Then.empty }));
+    ui.with(.{ .enabled = idle, .tip = .from("") }).command("New file...", f.shared.keys.any.now.newFile.slice(), .init(f, newFile));
     ui.line();
-    ui.with(.{ .enabled = idle and unsaved }).command(.from("Save"), f.shared.keys.any.now.save, .init(f, saveFirst));
-    ui.with(.{ .enabled = idle and unsaved }).command(.from("Revert to saved"), .empty, try handlers.press(a, want, .{ f, Then.revert }));
+    ui.with(.{ .enabled = idle and unsaved }).command("Save", f.shared.keys.any.now.save.slice(), .init(f, saveFirst));
+    ui.with(.{ .enabled = idle and unsaved }).command("Revert to saved", &.{}, try handlers.press(a, want, .{ f, Then.revert }));
     ui.line();
-    ui.with(.{ .enabled = idle, .tip = .from("Open a .wrp in the project or install it") }).command(.from("Import..."), f.shared.keys.any.now.importFile, try handlers.press(a, ask, .{ f, Asking.open }));
-    ui.with(.{ .enabled = idle, .tip = .from("Save the project as a .wrp to share") }).command(.from("Export..."), f.shared.keys.any.now.exportProject, .init(f, askExport));
+    ui.with(.{ .enabled = idle, .tip = .from("Open a .wrp in the project or install it") }).command("Import...", f.shared.keys.any.now.importFile.slice(), try handlers.press(a, ask, .{ f, Asking.open }));
+    ui.with(.{ .enabled = idle, .tip = .from("Save the project as a .wrp to share") }).command("Export...", f.shared.keys.any.now.exportProject.slice(), .init(f, askExport));
 }
 
 fn newFile(f: *File) void {
@@ -153,8 +153,8 @@ fn fill(f: *File, x: std.mem.Allocator) !void {
     const is = f.shared.project.identity(x);
     try f.name.set(a, is.name);
     try f.version.set(a, if (is.version.len > 0) is.version else "1.0.0");
-    const plugin = (f.shared.api.project().plugin().get() catch null) orelse return f.title.set(a, f.game.get());
-    const called = if (plugin.get()) |p| p.title.slice() else f.game.get();
+    const plugin = (f.shared.api.project().plugin() catch null) orelse return f.title.set(a, f.game.get());
+    const called = plugin.title.slice();
     try f.title.set(a, called);
 }
 
@@ -186,7 +186,7 @@ fn read(f: *File) void {
     f.problem.clear();
     f.settlePath() catch |err| return f.fail(err);
     f.drop();
-    f.reading = f.shared.api.plugins().readPackage(.from(f.path.get()));
+    f.reading = f.shared.api.plugins().readPackage(f.path.get());
 }
 
 fn exportIt(f: *File) void {
@@ -199,7 +199,7 @@ fn exportIt(f: *File) void {
 
 fn installIt(f: *File) void {
     f.problem.clear();
-    f.installing = f.shared.api.plugins().installPackage(.from(f.path.get()));
+    f.installing = f.shared.api.plugins().installPackage(f.path.get());
 }
 
 fn merge(f: *File) void {
@@ -226,7 +226,7 @@ pub fn follow(f: *File) void {
     f.installing = .none;
     defer p.drop();
     var out: W.PackageError = undefined;
-    p.take(&out).check() catch |err| return f.fail(err);
+    p.take(&out) catch |err| return f.fail(err);
     out.check() catch |err| return f.fail(err);
     f.tell("Installed {s}. Restart the game to load it.", .{f.package.?.plugin.title.slice()});
     f.drop();
@@ -244,7 +244,7 @@ fn took(f: *File) !void {
     f.reading = .none;
     defer p.drop();
     var out: wraith.skry.Result(W.PackageError, W.PluginPackage) = undefined;
-    try p.take(&out).check();
+    try p.take(&out);
     // It only exists until this thread gets something else
     f.package = try copied(f.arena.allocator(), try out.get());
     f.takes = false;
@@ -272,7 +272,7 @@ const label_w = 60;
 /// Covers everything while it's open. `a` lasts until the next build.
 pub fn build(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
     if (f.asking == .nothing) return;
-    const d = ui.with(.{ .key = .from(@tagName(f.asking)), .width = wide }).dialog(.from(f.heading()), .init(f, cancel));
+    const d = ui.with(.{ .key = .from(@tagName(f.asking)), .width = wide }).dialog(f.heading(), .init(f, cancel));
     const body: Body = .{ .f = f, .a = a, .ui = d };
     body.say(.soft, f.says(a));
     body.say(.soft, f.saysBoth(a));
@@ -282,11 +282,11 @@ pub fn build(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
         try body.line("Version", "1.0.0", &f.version, false);
     }
     if (f.asking == .open or f.asking == .exporting) try body.line("File", "C:\\games\\example.wrp", &f.path, f.asking == .open);
-    if (f.asking == .package and f.both.len > 0 and canMerge(&f.package.?)) d.toggle(.from("Replace existing"), f.takes, .init(f, setTakes));
+    if (f.asking == .package and f.both.len > 0 and canMerge(&f.package.?)) d.toggle("Replace existing", f.takes, .init(f, setTakes));
     body.say(.danger, f.problem.get());
     const row = d.with(.{ .key = .from("answers"), .spacing = 6 }).row();
     // Shown while it's busy
-    row.with(.{ .key = .from("busy"), .grow = 1, .tone = .quiet }).text(.from(if (f.isIdle()) "" else "Working..."));
+    row.with(.{ .key = .from("busy"), .grow = 1, .tone = .quiet }).text(if (f.isIdle()) "" else "Working...");
     f.answers(row);
 }
 
@@ -296,15 +296,15 @@ const Body = struct {
     ui: Ui.View,
 
     fn say(b: *const Body, tone: Ui.Tone, text: []const u8) void {
-        if (text.len > 0) b.ui.with(.{ .tone = tone }).text(.from(text));
+        if (text.len > 0) b.ui.with(.{ .tone = tone }).text(text);
     }
 
     /// The first has the keyboard each time it's asked for.
     fn line(b: *const Body, label: []const u8, hint: []const u8, text: *Text, first: bool) !void {
         const row = b.ui.with(.{ .key = .from(label) }).row();
-        row.with(.{ .width = label_w, .tone = .soft }).text(.from(label));
+        row.with(.{ .width = label_w, .tone = .soft }).text(label);
         const key = if (first) units.say(b.a, "asked {d}", .{b.f.asked}) else "text";
-        row.with(.{ .key = .from(key), .grow = 1, .on = first }).field(.from(hint), .from(text.get()), try handlers.typed(b.a, setText, .{ b.f, text }), .init(b.f, entered), .none);
+        row.with(.{ .key = .from(key), .grow = 1, .on = first }).field(hint, text.get(), try handlers.typed(b.a, setText, .{ b.f, text }), .init(b.f, entered), .none);
     }
 };
 
@@ -316,7 +316,7 @@ fn setTakes(f: *File, on: bool) void {
     f.takes = on;
 }
 
-fn entered(f: *File, _: wraith.skry.String) void {
+fn entered(f: *File, _: []const u8) void {
     if (f.asking == .open) f.read() else f.exportIt();
 }
 
@@ -385,21 +385,21 @@ fn answers(f: *File, row: Ui.View) void {
     const idle = f.isIdle();
     switch (f.asking) {
         .unsaved => if (f.then == .revert) {
-            row.with(.{ .tone = .danger, .enabled = idle }).button(.from("Revert"), .init(f, go));
+            row.with(.{ .tone = .danger, .enabled = idle }).button("Revert", .init(f, go));
         } else {
-            row.with(.{ .tone = .main, .enabled = idle }).button(.from("Save"), .init(f, saveFirst));
-            row.with(.{ .tone = .danger, .enabled = idle }).button(.from("Don't save"), .init(f, go));
+            row.with(.{ .tone = .main, .enabled = idle }).button("Save", .init(f, saveFirst));
+            row.with(.{ .tone = .danger, .enabled = idle }).button("Don't save", .init(f, go));
         },
-        .open => row.with(.{ .tone = .main, .enabled = f.isReady() }).button(.from("Next"), .init(f, read)),
+        .open => row.with(.{ .tone = .main, .enabled = f.isReady() }).button("Next", .init(f, read)),
         .package => {
             const merges = canMerge(&f.package.?);
-            row.with(.{ .tone = if (merges) .main else .plain, .enabled = idle and merges, .tip = .from("Copies its files so you can edit them") }).button(.from("Add to the project"), .init(f, merge));
-            row.with(.{ .tone = if (merges) .plain else .main, .enabled = idle, .tip = .from("Loads it as its own plugin") }).button(.from("Install as a plugin"), .init(f, installIt));
+            row.with(.{ .tone = if (merges) .main else .plain, .enabled = idle and merges, .tip = .from("Copies its files so you can edit them") }).button("Add to the project", .init(f, merge));
+            row.with(.{ .tone = if (merges) .plain else .main, .enabled = idle, .tip = .from("Loads it as its own plugin") }).button("Install as a plugin", .init(f, installIt));
         },
-        .exporting => row.with(.{ .tone = .main, .enabled = f.isReady() }).button(.from("Export"), .init(f, exportIt)),
+        .exporting => row.with(.{ .tone = .main, .enabled = f.isReady() }).button("Export", .init(f, exportIt)),
         else => {},
     }
-    row.with(.{ .key = .from("cancel"), .enabled = idle }).button(.from(if (f.asking == .failed or f.asking == .told) "Close" else "Cancel"), .init(f, cancel));
+    row.with(.{ .key = .from("cancel"), .enabled = idle }).button(if (f.asking == .failed or f.asking == .told) "Close" else "Cancel", .init(f, cancel));
 }
 
 fn saveFirst(f: *File) void {

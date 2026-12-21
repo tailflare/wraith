@@ -32,8 +32,8 @@ pub const Api = opaque {
         return .from(skry.String.from(there));
     }
 
-    pub fn setText(c: *Api, to: skry.String) W.ClipboardError {
-        os.clipboard.setText(gpa, to.slice()) catch |err| return .from(explained(c.things(), err));
+    pub fn setText(c: *Api, to: []const u8) W.ClipboardError {
+        os.clipboard.setText(gpa, to) catch |err| return .from(explained(c.things(), err));
         return @fromBackingInt(0);
     }
 
@@ -48,10 +48,10 @@ pub const Api = opaque {
         }.run);
     }
 
-    pub fn setImage(c: *Api, what: W.ImageInfo, pixels: skry.ConstSlice(u8)) Skry.Promise(W.ClipboardError) {
+    pub fn setImage(c: *Api, what: W.ImageInfo, pixels: []const u8) Skry.Promise(W.ClipboardError) {
         return jobs.start(c.things().tasks, W.ClipboardError, null, .{ c.things(), what, pixels }, struct {
-            fn run(t: *Things, as: W.ImageInfo, bytes: skry.ConstSlice(u8), _: Allocator) W.ClipboardError {
-                put(t, as, bytes.slice()) catch |err| return .from(explained(t, err));
+            fn run(t: *Things, as: W.ImageInfo, bytes: []const u8, _: Allocator) W.ClipboardError {
+                put(t, as, bytes) catch |err| return .from(explained(t, err));
                 return @fromBackingInt(0);
             }
         }.run);
@@ -86,13 +86,13 @@ test "text and a picture go on the clipboard and come back" {
     defer h.deinit();
     const c: W.Clipboard = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
     const said = "a\u{e9}\u{1F600}";
-    try c.setText(.from(said)).check();
-    try testing.expectEqualStrings(said, (try c.text().get()).slice());
+    try c.setText(said);
+    try testing.expectEqualStrings(said, (try c.text()));
 
     const pixels = [_]u8{ 255, 0, 0, 255, 0, 0, 255, 128 };
-    try (try rt.await(io, c.setImage(.{ .size = .{ .width = 1, .height = 2 }, .format = .r8g8b8a8_unorm }, .from(&pixels)))).check();
-    try testing.expectEqual(null, (try c.text().get()).optional());
-    const image = try (try rt.await(io, c.image())).get();
+    try rt.await(io, c.setImage(.{ .size = .{ .width = 1, .height = 2 }, .format = .r8g8b8a8_unorm }, &pixels));
+    try testing.expectEqual(0, (try c.text()).len);
+    const image = try rt.await(io, c.image());
     defer image.drop();
-    try testing.expectEqualSlices(u8, &pixels, image.pixels().slice());
+    try testing.expectEqualSlices(u8, &pixels, image.pixels());
 }

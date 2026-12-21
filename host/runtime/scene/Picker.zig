@@ -80,8 +80,8 @@ fn there(x: *Picker, a: std.mem.Allocator) error{OutOfMemory}![]const W.Pick {
     return out[0..n];
 }
 
-pub fn set(x: *Picker, picks: skry.ConstSlice(W.Pick)) void {
-    if (x.put(picks.slice()) catch return x.say("out of memory to pick", .{})) x.tell();
+pub fn set(x: *Picker, picks: []const W.Pick) void {
+    if (x.put(picks) catch return x.say("out of memory to pick", .{})) x.tell();
 }
 
 /// Returns whether the selection changed.

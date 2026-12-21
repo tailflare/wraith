@@ -80,20 +80,20 @@ pub fn Repl(comptime S: type, comptime L: type) type {
             r.held.clearRetainingCapacity();
         }
 
-        pub fn isComplete(r: *Self, code: skry.String) bool {
-            return L.isComplete(r.core, code.slice());
+        pub fn isComplete(r: *Self, code: []const u8) bool {
+            return L.isComplete(r.core, code);
         }
 
-        pub fn run(r: *Self, code: skry.String) Skry.Promise(skry.Result(W.ScriptError, W.ScriptRan)) {
-            return r.answer(W.ScriptRan, ran, code.slice());
+        pub fn run(r: *Self, code: []const u8) Skry.Promise(skry.Result(W.ScriptError, W.ScriptRan)) {
+            return r.answer(W.ScriptRan, ran, code);
         }
 
         pub fn expand(r: *Self, id: u64) Skry.Promise(skry.Result(W.ScriptError, skry.Slice(W.ScriptValue))) {
             return r.answer(skry.Slice(W.ScriptValue), expanded, id);
         }
 
-        pub fn suggest(r: *Self, word: skry.String) Skry.Promise(skry.Result(W.ScriptError, skry.Slice(skry.String))) {
-            return r.answer(skry.Slice(skry.String), suggested, word.slice());
+        pub fn suggest(r: *Self, word: []const u8) Skry.Promise(skry.Result(W.ScriptError, skry.Slice(skry.String))) {
+            return r.answer(skry.Slice(skry.String), suggested, word);
         }
 
         /// What `function` gives, already there.

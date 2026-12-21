@@ -163,7 +163,7 @@ pub fn create(things: *Things, options: W.ToolOptions, content: Content) !*ToolT
     tool.thread_id = tool.thread.id;
     tool.main = try .create(s, things, shapeFor(options), tool.thread, .{ .ctx = tool, .input = onInput, .message = onMessage });
     errdefer tool.letGo(tool.main);
-    tool.main.setTitle(options.title);
+    tool.main.setTitle(options.title.slice());
     // Before it shows
     try tool.thread.run(tool, dress);
     // Its content may use the window until it's detached
@@ -243,7 +243,7 @@ fn isOver(tool: *ToolThread) bool {
     return tool.over;
 }
 
-pub fn setTitle(tool: *ToolThread, title: skry.String) void {
+pub fn setTitle(tool: *ToolThread, title: []const u8) void {
     tool.lock.lock();
     defer tool.lock.unlock();
     // Its window's gone after

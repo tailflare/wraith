@@ -69,41 +69,41 @@ pub fn ask(n: *NewFile, folder: []const u8) void {
 /// Covers the whole window while it's open. `a` lasts until the next build.
 pub fn build(n: *NewFile, a: std.mem.Allocator, ui: Ui.View) !void {
     if (!n.asking) return;
-    const d = ui.with(.{ .key = .from("new file"), .width = wide }).dialog(.from("NEW FILE"), .init(n, cancel));
+    const d = ui.with(.{ .key = .from("new file"), .width = wide }).dialog("NEW FILE", .init(n, cancel));
     // Its kinds are what Up and Down go through as the name's typed
-    d.with(.{ .key = .from(units.say(a, "asked {d}", .{n.asked})), .on = true }).finder(.from(units.say(a, "Name, {c}{s}", .{ std.ascii.toLower(kinds[n.kind].hint[0]), kinds[n.kind].hint[1..] })), .from(n.name.get()), .{
+    d.with(.{ .key = .from(units.say(a, "asked {d}", .{n.asked})), .on = true }).finder(units.say(a, "Name, {c}{s}", .{ std.ascii.toLower(kinds[n.kind].hint[0]), kinds[n.kind].hint[1..] }), n.name.get(), .{
         .count = kinds.len,
         .height = kind_h,
         .at = n.kind,
     }, .init(n, kindRow), .init(n, typed), .init(n, moved), .init(n, picked));
     const row = d.with(.{ .key = .from("folder"), .spacing = 6 }).row();
-    row.with(.{ .width = 60, .tone = .soft }).text(.from("Folder"));
-    row.with(.{ .grow = 1 }).field(.from("None"), .from(n.folder.get()), .init(n, setFolder), .init(n, entered), .none);
+    row.with(.{ .width = 60, .tone = .soft }).text("Folder");
+    row.with(.{ .grow = 1 }).field("None", n.folder.get(), .init(n, setFolder), .init(n, entered), .none);
     const all = try n.folders(a);
     if (all.len > 0) {
-        const list = row.with(.{ .key = .from("all"), .icon = .from("chevron-down"), .tip = .from("Existing folders") }).menu(.empty);
-        for (all) |one| list.command(.from(one), .empty, try handlers.press(a, pickFolder, .{ n, one }));
+        const list = row.with(.{ .key = .from("all"), .icon = .from("chevron-down"), .tip = .from("Existing folders") }).menu("");
+        for (all) |one| list.command(one, &.{}, try handlers.press(a, pickFolder, .{ n, one }));
     }
     const problem = n.problem.get();
     const name = trimmed(&n.name);
-    d.with(.{ .key = .from("says"), .tone = if (problem.len > 0) .danger else .quiet }).text(.from(if (problem.len > 0) problem else if (name.len > 0) units.say(a, "Creates {s}", .{try pathOf(a, &kinds[n.kind], name, n.folder.get())}) else "Creates a file in the project."));
+    d.with(.{ .key = .from("says"), .tone = if (problem.len > 0) .danger else .quiet }).text(if (problem.len > 0) problem else if (name.len > 0) units.say(a, "Creates {s}", .{try pathOf(a, &kinds[n.kind], name, n.folder.get())}) else "Creates a file in the project.");
     const answers = d.with(.{ .key = .from("answers"), .spacing = 6 }).row();
     answers.gap();
-    answers.with(.{ .tone = .main, .enabled = name.len > 0 }).button(.from("Create"), .init(n, finish));
-    answers.button(.from("Cancel"), .init(n, cancel));
+    answers.with(.{ .tone = .main, .enabled = name.len > 0 }).button("Create", .init(n, finish));
+    answers.button("Cancel", .init(n, cancel));
 }
 
 fn kindRow(n: *NewFile, ui: Ui.View, i: u64) void {
     if (i >= kinds.len) return;
     const kind = &kinds[@intCast(i)];
-    ui.with(.{ .width = 24, .icon = .from(kind.icon), .tone = if (n.kind == i) .main else .quiet }).text(.empty);
+    ui.with(.{ .width = 24, .icon = .from(kind.icon), .tone = if (n.kind == i) .main else .quiet }).text("");
     const in = ui.with(.{ .grow = 1, .spacing = 1 }).column();
-    in.text(.from(kind.label));
-    in.with(.{ .cut = true, .size = .small, .tone = .quiet }).text(.from(kind.says));
+    in.text(kind.label);
+    in.with(.{ .cut = true, .size = .small, .tone = .quiet }).text(kind.says);
 }
 
-fn typed(n: *NewFile, text: skry.String) void {
-    n.name.set(n.of.shared.a, text.slice()) catch return;
+fn typed(n: *NewFile, text: []const u8) void {
+    n.name.set(n.of.shared.a, text) catch return;
     n.problem.clear();
 }
 
@@ -118,16 +118,16 @@ fn picked(n: *NewFile, one: Ui.FinderPick) void {
     if (one.clicked) n.asked +%= 1 else n.finish();
 }
 
-fn setFolder(n: *NewFile, text: skry.String) void {
-    n.folder.set(n.of.shared.a, text.slice()) catch return;
+fn setFolder(n: *NewFile, text: []const u8) void {
+    n.folder.set(n.of.shared.a, text) catch return;
     n.problem.clear();
 }
 
 fn pickFolder(n: *NewFile, one: []const u8) void {
-    n.setFolder(.from(one));
+    n.setFolder(one);
 }
 
-fn entered(n: *NewFile, _: skry.String) void {
+fn entered(n: *NewFile, _: []const u8) void {
     n.finish();
 }
 
@@ -170,7 +170,7 @@ fn make(n: *NewFile, a: std.mem.Allocator) !void {
     if (n.of.has(path)) return error.There;
     const shared = n.of.shared;
     try n.path.set(shared.a, path);
-    try shared.api.project().write(.from(path), .from(try begins(a, kind, path))).check();
+    try shared.api.project().write(path, try begins(a, kind, path));
     shared.edit = .{ .path = n.path.get() };
     n.asking = false;
 }

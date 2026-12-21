@@ -1,5 +1,4 @@
-//! Plugins' own `[Locates]` attributes, like Unity's `Unity`: found in the plugins using them by the plugin declaring
-//! them, through `Plugins.locate`. Wraith's `At`, `Managed` and `ManagedOffset` are the host's own, in `Lifetime.setLocators`.
+//! Plugins' own `[Locates]` attributes, found by the plugin declaring them.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -200,7 +199,7 @@ pub fn forget(plugin: *Plugin, asked: *std.ArrayList(*Asked)) void {
     for (told.items) |f| {
         if (f.by.enter()) {
             defer f.by.leave();
-            f.by.invokeMethod("forget", .{skry.String.from(plugin.id)});
+            f.by.invokeMethod("forget", .{plugin.id});
         }
         f.thing.unref();
     }
@@ -292,7 +291,7 @@ fn find(x: *Asked, f: *Finder, decl: []const u8, where: *const anyopaque) ?usize
     };
     if (!f.by.enter()) return null;
     defer f.by.leave();
-    const at = f.by.invokeMethod("locate", .{ found, where }).get() orelse return null;
+    const at = f.by.invokeMethod("locate", .{ found, where }) orelse return null;
     if (at == 0) log.print(.debug, x.plugin.id, "{s} can't find {s}", .{ f.plugin.id, decl });
     return at;
 }

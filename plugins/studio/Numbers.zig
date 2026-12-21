@@ -96,19 +96,19 @@ fn describe(x: *Numbers, ui: Ui.View) !void {
     const is_any = x.picks.len > 0;
     _ = p.commands.look();
     const now = p.commands.now;
-    const who = ui.with(.{ .key = .from("who"), .tone = if (is_any) .plain else .quiet }).subject(.from(p.who));
-    if (!p.is_cameras) who.with(.{ .key = .from("freeze"), .enabled = now.can_freeze, .on = now.frozen, .icon = .from("snowflake"), .tip = .from(if (now.frozen) "Unfreeze" else "Freeze in place") }).button(.empty, .init(p.commands, Commands.freeze));
-    if (!p.is_cameras) who.with(.{ .key = .from("all back"), .enabled = now.posed, .icon = .from("rotate-ccw"), .tip = .from("Reset every bone") }).button(.empty, .init(p.commands, Commands.resetPose));
-    if (!p.is_cameras) who.with(.{ .key = .from("rest"), .enabled = now.can_rest, .icon = .from("person-standing"), .tip = .from("Rest pose") }).button(.empty, .init(p.commands, Commands.restPose));
-    const what = ui.with(.{ .key = .from("what"), .size = .small, .tone = if (is_any) .plain else .quiet }).subject(.from(p.what));
-    if (!p.is_cameras) what.with(.{ .key = .from("parent"), .enabled = now.above, .icon = .from("corner-left-up"), .tip = .from("Select parent") }).button(.empty, .init(p.commands, Commands.pickParents));
-    if (!p.is_cameras) what.with(.{ .key = .from("focus"), .enabled = is_any, .icon = .from("locate"), .tip = .from("Orbit (F)") }).button(.empty, .init(p.commands, Commands.focus));
+    const who = ui.with(.{ .key = .from("who"), .tone = if (is_any) .plain else .quiet }).subject(p.who);
+    if (!p.is_cameras) who.with(.{ .key = .from("freeze"), .enabled = now.can_freeze, .on = now.frozen, .icon = .from("snowflake"), .tip = .from(if (now.frozen) "Unfreeze" else "Freeze in place") }).button("", .init(p.commands, Commands.freeze));
+    if (!p.is_cameras) who.with(.{ .key = .from("all back"), .enabled = now.posed, .icon = .from("rotate-ccw"), .tip = .from("Reset every bone") }).button("", .init(p.commands, Commands.resetPose));
+    if (!p.is_cameras) who.with(.{ .key = .from("rest"), .enabled = now.can_rest, .icon = .from("person-standing"), .tip = .from("Rest pose") }).button("", .init(p.commands, Commands.restPose));
+    const what = ui.with(.{ .key = .from("what"), .size = .small, .tone = if (is_any) .plain else .quiet }).subject(p.what);
+    if (!p.is_cameras) what.with(.{ .key = .from("parent"), .enabled = now.above, .icon = .from("corner-left-up"), .tip = .from("Select parent") }).button("", .init(p.commands, Commands.pickParents));
+    if (!p.is_cameras) what.with(.{ .key = .from("focus"), .enabled = is_any, .icon = .from("locate"), .tip = .from("Orbit (F)") }).button("", .init(p.commands, Commands.focus));
     if (p.is_cameras) {
         const pinned = p.camera.pinnedOf(x.tops);
-        what.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(Camera.pin_tip) }).button(.empty, .init(x, pinCameras));
-        what.with(.{ .key = .from("reset"), .icon = .from("rotate-ccw"), .enabled = p.camera.canReset(x.tops), .tip = .from(Camera.reset_tip) }).button(.empty, .init(x, resetCameras));
+        what.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(Camera.pin_tip) }).button("", .init(x, pinCameras));
+        what.with(.{ .key = .from("reset"), .icon = .from("rotate-ccw"), .enabled = p.camera.canReset(x.tops), .tip = .from(Camera.reset_tip) }).button("", .init(x, resetCameras));
     }
-    what.with(.{ .key = .from("clear"), .enabled = is_any, .icon = .from("x"), .tip = .from("Deselect") }).button(.empty, .init(p.commands, Commands.clear));
+    what.with(.{ .key = .from("clear"), .enabled = is_any, .icon = .from("x"), .tip = .from("Deselect") }).button("", .init(p.commands, Commands.clear));
 
     // They have lines of their own
     if (p.is_cameras) return;
@@ -122,13 +122,13 @@ fn describe(x: *Numbers, ui: Ui.View) !void {
     const metre: f64 = v.worldOf(if (x.things.items.len > 0) x.things.items[0].entity else W.game_entity).unitsPerMetre;
     const step = 0.002 * @as(f64, if (bones > 0) 1 else 5);
     inline for (.{ Field.position, Field.rotation, Field.scale }, .{ "Position", "Rotation", "Scale" }) |field, label| {
-        const in = ui.with(.{ .key = .from(label), .spacing = 4 }).named(.from(label));
+        const in = ui.with(.{ .key = .from(label), .spacing = 4 }).named(label);
         const T = @FieldType(W.Transform, @tagName(field));
         const all = try x.arena.allocator().alloc(T, x.things.items.len);
         for (all, x.things.items) |*to, *one| to.* = @field(one.at, @tagName(field));
         const row = in.with(.{ .enabled = enabled });
-        if (field == .rotation) row.rotations(.from(@as([]const T, all)), .init(x, sets(field))) else row.vectors(.from(@as([]const T, all)), .{ .speed = if (field == .position) step * metre else 0.005 }, .init(x, sets(field)));
-        in.with(.{ .key = .from("back"), .enabled = enabled and x.isChanged(field) }).reset(.from("Reset"), .init(x, putsBack(field)));
+        if (field == .rotation) row.rotations(@as([]const T, all), .init(x, sets(field))) else row.vectors(@as([]const T, all), .{ .speed = if (field == .position) step * metre else 0.005 }, .init(x, sets(field)));
+        in.with(.{ .key = .from("back"), .enabled = enabled and x.isChanged(field) }).reset("Reset", .init(x, putsBack(field)));
     }
 }
 
@@ -171,11 +171,11 @@ fn isChanged(x: *const Numbers, field: Field) bool {
     return false;
 }
 
-fn sets(comptime field: Field) fn (*Numbers, skry.ConstSlice(@FieldType(W.Transform, @tagName(field)))) void {
+fn sets(comptime field: Field) fn (*Numbers, []const @FieldType(W.Transform, @tagName(field))) void {
     return struct {
-        fn set(x: *Numbers, to: skry.ConstSlice(@FieldType(W.Transform, @tagName(field)))) void {
+        fn set(x: *Numbers, to: []const @FieldType(W.Transform, @tagName(field))) void {
             if (to.len != x.things.items.len) return;
-            for (x.things.items, to.slice()) |*one, value| @field(one.at, @tagName(field)) = value;
+            for (x.things.items, to) |*one, value| @field(one.at, @tagName(field)) = value;
             x.write(field, false);
         }
     }.set;
@@ -220,6 +220,6 @@ fn change(x: *Numbers, field: Field, bones_only: bool) !void {
             .scale => edit.scale = .from(one.at.scale),
         }
         try edits.append(a, .{ .entity = one.entity, .to = .{ .bone = edit.* } });
-    } else if (!bones_only) try scene.components(W.Transform).set(one.entity, one.at).check();
+    } else if (!bones_only) try scene.components(W.Transform).set(one.entity, one.at);
     try pose.write(a, scene, edits.items);
 }

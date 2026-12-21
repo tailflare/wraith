@@ -1,5 +1,4 @@
-//! The bridge between two units, made the first time something crosses between them. Each unit's owner drops its
-//! bridges as it goes.
+//! Bridges between two units, made on first crossing and dropped by their owner.
 
 const std = @import("std");
 const os = @import("lib_os");

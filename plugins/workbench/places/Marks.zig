@@ -26,7 +26,7 @@ pub fn take(m: *Marks, api: W.Api, address: usize, size: usize, source: W.CodeSo
     _ = m.arena.reset(.retain_capacity);
     if (source != .live or size == 0) return;
     const got = copied(m.arena.allocator(), api.claims().at(address, size)) catch return;
-    m.all = got.slice();
+    m.all = got;
 }
 
 /// The changes touching the `size` bytes at `address`: ones over the game's own code or data first, then changes, then Wraith's allocations.

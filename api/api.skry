@@ -2,9 +2,6 @@ namespace Wraith;
 
 /// What Wraith offers a plugin. Text and lists returned directly last until the same task calls Wraith again.
 trait Api {
-    /// The `api_level` Wraith was built with. Always first.
-    fn apiLevel() u32;
-
     /// Its library's name, lowercase.
     fn id() string;
 
@@ -123,7 +120,7 @@ trait Api {
     fn openLink(link: string) void;
 
     /// Wraith's `SkryRt.Runtime`, for promises, owners, blobs and handles.
-    fn runtime() SkryRt.Runtime;
+    [Lent] fn runtime() SkryRt.Runtime;
 
     /// Crashes the game with a report that says `message`, for a plugin's panics. Never returns.
     fn panic(message: string) void;

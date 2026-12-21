@@ -94,11 +94,11 @@ const Thing = struct {
 
     fn build(t: *Thing, ui: Ui.View) void {
         t.builds += 1;
-        if (t.first) ui.toggle(.from("On"), t.on, .init(t, setOn));
-        ui.slider(.from(""), t.value, .{ .min = 0, .max = 10, .step = 1 }, .init(t, setValue));
-        ui.field(.from(""), .from(t.name[0..t.len]), .init(t, setName), .init(t, enter), .init(t, finish));
-        ui.with(.{ .width = 100 }).button(.from("Go"), .init(t, go));
-        ui.with(.{ .width = 100, .enabled = false }).button(.from("Not"), .init(t, go));
+        if (t.first) ui.toggle("On", t.on, .init(t, setOn));
+        ui.slider("", t.value, .{ .min = 0, .max = 10, .step = 1 }, .init(t, setValue));
+        ui.field("", t.name[0..t.len], .init(t, setName), .init(t, enter), .init(t, finish));
+        ui.with(.{ .width = 100 }).button("Go", .init(t, go));
+        ui.with(.{ .width = 100, .enabled = false }).button("Not", .init(t, go));
     }
 
     fn setOn(t: *Thing, on: bool) void {
@@ -110,12 +110,12 @@ const Thing = struct {
     }
 
     /// Only in capitals.
-    fn setName(t: *Thing, name: skry.String) void {
+    fn setName(t: *Thing, name: []const u8) void {
         t.len = @min(name.len, t.name.len);
-        std.ascii.upperString(t.name[0..t.len], name.slice()[0..t.len]);
+        std.ascii.upperString(t.name[0..t.len], name[0..t.len]);
     }
 
-    fn enter(t: *Thing, name: skry.String) void {
+    fn enter(t: *Thing, name: []const u8) void {
         t.entered = name.len;
         t.len = 0;
     }
@@ -251,7 +251,7 @@ const Items = struct {
 
     fn build(x: *Items, ui: Ui.View) void {
         for (&x.choices, 0..) |*to, i| to.* = .{ .value = @intCast(i * 2), .label = .from(if (i == 30) "Tear Balm" else "Potion") };
-        ui.pick(.from(""), .from(@as([]const Ui.Choice, &x.choices)), x.value, .init(x, set));
+        ui.pick("", @as([]const Ui.Choice, &x.choices), x.value, .init(x, set));
     }
 
     fn set(x: *Items, to: i64) void {
@@ -333,10 +333,10 @@ const Asking = struct {
     len: usize = 0,
 
     fn build(x: *Asking, ui: Ui.View) void {
-        ui.with(.{ .on = true }).field(.empty, .empty, .init(x, set), .none, .none);
+        ui.with(.{ .on = true }).field("", "", .init(x, set), .none, .none);
     }
 
-    fn set(x: *Asking, text: skry.String) void {
+    fn set(x: *Asking, text: []const u8) void {
         x.len = text.len;
     }
 };
@@ -369,8 +369,8 @@ const Sides = struct {
         const row = ui.with(.{ .spacing = 0 }).row();
         for (&x.ran, [_]Ui.Column{ .{ .title = .from("A") }, .{ .title = .from("B") } }) |*n, column| {
             const side = row.with(.{ .grow = 1 }).column();
-            _ = side.tableOf(.from(&[_]Ui.Column{column}), .from(&[_]u64{ 1, 2 }), .init(x, one));
-            side.command(.from("Run"), fixed("Delete"), .init(n, struct {
+            _ = side.tableOf(&[_]Ui.Column{column}, &[_]u64{ 1, 2 }, .init(x, one));
+            side.command("Run", fixed("Delete").slice(), .init(n, struct {
                 fn f(of: *u32) void {
                     of.* += 1;
                 }
@@ -379,7 +379,7 @@ const Sides = struct {
     }
 
     fn one(_: *Sides, ui: Ui.View, _: u64) void {
-        ui.text(.from("Thing"));
+        ui.text("Thing");
     }
 };
 
@@ -471,20 +471,20 @@ const Long = struct {
 
     fn build(x: *Long, ui: Ui.View) void {
         x.builds += 1;
-        ui.action(.from("Load"), .init(x, load));
+        ui.action("Load", .init(x, load));
         ui.live(100, .init(x, part));
         ui.list(1_000_000, 20, .init(x, row));
     }
 
     fn part(x: *Long, ui: Ui.View) void {
         x.live += 1;
-        ui.text(.from("Live"));
+        ui.text("Live");
     }
 
     fn row(x: *Long, ui: Ui.View, i: u64) void {
         x.rows += 1;
         _ = i;
-        ui.text(.from("Row"));
+        ui.text("Row");
     }
 
     fn load(x: *Long) Skry.Done {
@@ -547,7 +547,7 @@ test "a button's busy till its work's done, even if the panel's gone by then" {
 test "folded, it stays so while it's closed" {
     const build = struct {
         fn f(_: *u32, ui: Ui.View) void {
-            ui.section(.from("One")).text(.from("In it"));
+            ui.section("One").text("In it");
         }
     }.f;
     var none: u32 = 0;
@@ -580,7 +580,7 @@ const Places = struct {
         const place = ui.column();
         place.press(.init(t, press));
         place.with(.{ .aspect = 6 }).canvas(0, .init(t, draw));
-        place.with(.{ .width = 100 }).button(.from("In it"), .init(t, go));
+        place.with(.{ .width = 100 }).button("In it", .init(t, go));
     }
 
     fn press(t: *Places) void {
@@ -632,16 +632,16 @@ const Asks = struct {
     title: []const u8 = "Sure?",
 
     fn build(t: *Asks, ui: Ui.View) void {
-        ui.with(.{ .width = 100 }).button(.from("Ask"), .init(t, ask));
+        ui.with(.{ .width = 100 }).button("Ask", .init(t, ask));
         ui.scroll(60).list(1000, 20, .init(t, row));
         if (!t.asking) return;
-        const d = ui.with(.{ .key = .from("sure"), .width = 200 }).dialog(.from(t.title), .init(t, close));
-        d.text(.from("It can't be undone."));
+        const d = ui.with(.{ .key = .from("sure"), .width = 200 }).dialog(t.title, .init(t, close));
+        d.text("It can't be undone.");
     }
 
     fn row(t: *Asks, ui: Ui.View, i: u64) void {
         t.last_row = @max(t.last_row, i);
-        ui.text(.from("row"));
+        ui.text("row");
     }
 
     fn ask(t: *Asks) void {
@@ -721,38 +721,38 @@ const Sorted = struct {
     fn build(x: *Sorted, ui: Ui.View) void {
         const all = ui.with(.{ .spacing = 0 }).column();
         const bar = all.toolbar();
-        bar.with(.{ .width = 100 }).search(.from("Filter"), .from(""), .init(x, search));
-        const more = bar.with(.{ .width = 60 }).menu(.from("More"));
-        more.command(.from("First"), .empty, .init(x, first));
+        bar.with(.{ .width = 100 }).search("Filter", "", .init(x, search));
+        const more = bar.with(.{ .width = 60 }).menu("More");
+        more.command("First", &.{}, .init(x, first));
         more.line();
-        more.command(.from("Second"), .empty, .init(x, second));
-        bar.with(.{ .width = 100 }).number(.from("X"), x.value, .{ .min = 0, .max = 100, .step = 1 }, .init(x, setValue));
+        more.command("Second", &.{}, .init(x, second));
+        bar.with(.{ .width = 100 }).number("X", x.value, .{ .min = 0, .max = 100, .step = 1 }, .init(x, setValue));
         const count: usize = if (x.open) x.keys.len else 1;
         for (x.keys[0..count], x.shapes[0..count], 0..) |*key, *shape, i| {
             key.* = 100 + i;
             shape.* = .{ .depth = if (i == 0) 0 else 1, .folds = i == 0, .open = x.open };
         }
-        const t = all.tableOf(.from(&[_]Ui.Column{ .{ .title = .from("Name") }, .{ .title = .from("Size"), .down = true } }), .from(@as([]const u64, x.keys[0..count])), .init(x, row));
-        t.tree(.from(@as([]const Ui.Shape, x.shapes[0..count])));
-        t.sorted(.from(x.by), .init(x, sort));
+        const t = all.tableOf(&[_]Ui.Column{ .{ .title = .from("Name") }, .{ .title = .from("Size"), .down = true } }, @as([]const u64, x.keys[0..count]), .init(x, row));
+        t.tree(@as([]const Ui.Shape, x.shapes[0..count]));
+        t.sorted(x.by, .init(x, sort));
         t.picked(.init(x, pick));
         t.opened(.init(x, run));
         t.folded(.init(x, fold));
-        if (x.shown) |key| t.show(.from(&[_]u64{key}));
+        if (x.shown) |key| t.show(&[_]u64{key});
     }
 
     fn row(x: *Sorted, ui: Ui.View, i: u64) void {
         x.rows += 1;
-        ui.text(.from("Thing"));
-        ui.with(.{ .width = 60 }).button(.from("Go"), .init(x, go));
-        ui.command(.from("Run"), fixed("Delete"), .init(&x.keys[@intCast(i)], struct {
+        ui.text("Thing");
+        ui.with(.{ .width = 60 }).button("Go", .init(x, go));
+        ui.command("Run", fixed("Delete").slice(), .init(&x.keys[@intCast(i)], struct {
             fn f(key: *u64) void {
                 key.* += 5000;
             }
         }.f));
     }
 
-    fn search(x: *Sorted, text: skry.String) void {
+    fn search(x: *Sorted, text: []const u8) void {
         x.wanted = text.len;
     }
 
@@ -772,9 +772,9 @@ const Sorted = struct {
         x.by = by;
     }
 
-    fn pick(x: *Sorted, keys: skry.ConstSlice(u64)) void {
+    fn pick(x: *Sorted, keys: []const u64) void {
         x.count = keys.len;
-        for (keys.slice()[0..@min(keys.len, x.picked.len)], 0..) |key, i| x.picked[i] = key;
+        for (keys[0..@min(keys.len, x.picked.len)], 0..) |key, i| x.picked[i] = key;
     }
 
     fn run(x: *Sorted, key: u64) void {
@@ -799,15 +799,15 @@ fn rowAt(i: f32) f32 {
 test "a table in a section has what's left of the panel while that's open" {
     const Folding = struct {
         fn build(_: *@This(), ui: Ui.View) void {
-            const in = ui.with(.{ .spacing = 0 }).column().section(.from("Rows"));
-            _ = in.tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(&[_]u64{1}), .init(@as(*u8, &spare), row));
-            in.button(.from("After"), .init(@as(*u8, &spare), after));
+            const in = ui.with(.{ .spacing = 0 }).column().section("Rows");
+            _ = in.tableOf(&[_]Ui.Column{.{ .sorts = false }}, &[_]u64{1}, .init(@as(*u8, &spare), row));
+            in.button("After", .init(@as(*u8, &spare), after));
         }
 
         var spare: u8 = 0;
 
         fn row(_: *u8, ui: Ui.View, _: u64) void {
-            ui.text(.from("One"));
+            ui.text("One");
         }
 
         fn after(_: *u8) void {}
@@ -891,17 +891,17 @@ test "what's picked pushing the rows down under a held button picks no more of t
 
         fn build(x: *@This(), ui: Ui.View) void {
             const in = ui.with(.{ .spacing = 0 }).column();
-            if (x.pushed) for (0..3) |_| in.text(.from("More"));
-            const table = in.with(.{ .key = .from("rows") }).tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(&[_]u64{ 1, 2, 3, 4, 5, 6, 7, 8 }), .init(x, row));
+            if (x.pushed) for (0..3) |_| in.text("More");
+            const table = in.with(.{ .key = .from("rows") }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, &[_]u64{ 1, 2, 3, 4, 5, 6, 7, 8 }, .init(x, row));
             table.picked(.init(x, setPicked));
         }
 
         fn row(_: *@This(), ui: Ui.View, _: u64) void {
-            ui.text(.from("One"));
+            ui.text("One");
         }
 
-        fn setPicked(x: *@This(), keys: skry.ConstSlice(u64)) void {
-            x.picked = keys.slice().len;
+        fn setPicked(x: *@This(), keys: []const u64) void {
+            x.picked = keys.len;
             x.pushed = true;
         }
     };
@@ -934,24 +934,24 @@ test "a table has what it's given picked, whoever picks it, and scrolls to it" {
 
         fn build(x: *@This(), ui: Ui.View) void {
             for (&x.keys, 0..) |*key, i| key.* = i;
-            const table = ui.with(.{ .key = .from("rows") }).tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(@as([]const u64, &x.keys)), .init(x, row));
-            table.picks(.from(x.picks));
+            const table = ui.with(.{ .key = .from("rows") }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, &x.keys), .init(x, row));
+            table.picks(x.picks);
             table.picked(.init(x, setPicked));
             table.hovered(.init(x, setHovered));
         }
 
         fn row(_: *@This(), ui: Ui.View, _: u64) void {
-            ui.text(.from("One"));
+            ui.text("One");
         }
 
-        fn setPicked(x: *@This(), keys: skry.ConstSlice(u64)) void {
+        fn setPicked(x: *@This(), keys: []const u64) void {
             if (x.refuses) return;
-            @memcpy(x.room[0..keys.len], keys.slice());
+            @memcpy(x.room[0..keys.len], keys);
             x.picks = x.room[0..keys.len];
         }
 
-        fn setHovered(x: *@This(), key: skry.Opt(u64)) void {
-            x.hovered = key.get();
+        fn setHovered(x: *@This(), key: ?u64) void {
+            x.hovered = key;
         }
 
         fn state(_: *@This(), t: *Test) *@import("tables.zig").State {
@@ -993,14 +993,14 @@ const Crowded = struct {
     fn build(x: *Crowded, ui: Ui.View) void {
         const all = ui.with(.{ .spacing = 0 }).column();
         const bar = all.toolbar();
-        for (0..4) |_| bar.with(.{ .width = 150 }).button(.from("Go"), .init(x, nothing));
-        bar.with(.{ .grow = 1 }).search(.from("Search"), .empty, .init(x, typed));
-        all.text(.from("Under"));
+        for (0..4) |_| bar.with(.{ .width = 150 }).button("Go", .init(x, nothing));
+        bar.with(.{ .grow = 1 }).search("Search", "", .init(x, typed));
+        all.text("Under");
     }
 
     fn nothing(_: *Crowded) void {}
 
-    fn typed(_: *Crowded, _: skry.String) void {}
+    fn typed(_: *Crowded, _: []const u8) void {}
 };
 
 test "a toolbar carries on under itself once it's full, with all of it on the panel" {
@@ -1091,12 +1091,12 @@ const Valued = struct {
     put: u32 = 0,
 
     fn build(v: *Valued, ui: Ui.View) void {
-        const s = ui.with(.{ .size = .small, .folded = true }).section(.from("Position"));
+        const s = ui.with(.{ .size = .small, .folded = true }).section("Position");
         const corner = s.corner();
-        corner.with(.{ .grow = 1 }).number(.from("X"), v.x, .{}, .init(v, setX));
-        corner.with(.{ .tone = .quiet, .icon = .from("undo-2") }).button(.empty, .init(v, back));
-        s.named(.from("Length")).text(.from("1"));
-        ui.named(.from("Camera")).with(.{ .grow = 1 }).find(.empty, .from("Two"), v.entity, .init(v, all), .init(v, setEntity));
+        corner.with(.{ .grow = 1 }).number("X", v.x, .{}, .init(v, setX));
+        corner.with(.{ .tone = .quiet, .icon = .from("undo-2") }).button("", .init(v, back));
+        s.named("Length").text("1");
+        ui.named("Camera").with(.{ .grow = 1 }).find("", "Two", v.entity, .init(v, all), .init(v, setEntity));
     }
 
     fn setX(v: *Valued, x: f64) void {
@@ -1165,16 +1165,16 @@ const Finds = struct {
     picked: ?Ui.FinderPick = null,
 
     fn build(x: *Finds, ui: Ui.View) void {
-        ui.with(.{ .on = true }).finder(.from("Search"), .from(x.text[0..x.len]), .{ .count = x.count, .height = 20, .at = x.at, .seen = 4, .none = .from("None") }, .init(x, row), .init(x, typed), .init(x, moved), .init(x, pick));
+        ui.with(.{ .on = true }).finder("Search", x.text[0..x.len], .{ .count = x.count, .height = 20, .at = x.at, .seen = 4, .none = .from("None") }, .init(x, row), .init(x, typed), .init(x, moved), .init(x, pick));
     }
 
     fn row(_: *Finds, ui: Ui.View, _: u64) void {
-        ui.text(.from("Row"));
+        ui.text("Row");
     }
 
-    fn typed(x: *Finds, text: skry.String) void {
+    fn typed(x: *Finds, text: []const u8) void {
         x.len = @min(text.len, x.text.len);
-        @memcpy(x.text[0..x.len], text.slice()[0..x.len]);
+        @memcpy(x.text[0..x.len], text[0..x.len]);
         x.count = 3;
         x.at = 0;
     }
@@ -1233,23 +1233,23 @@ const Mixed = struct {
 
     fn build(x: *Mixed, ui: Ui.View) void {
         const all = ui.with(.{ .spacing = 0 }).column();
-        const rows = all.tableOf(.from(&[_]Ui.Column{.{ .title = .from("Name") }}), .from(@as([]const u64, &x.keys)), .init(x, row));
+        const rows = all.tableOf(&[_]Ui.Column{.{ .title = .from("Name") }}, @as([]const u64, &x.keys), .init(x, row));
         rows.dragged(.init(x, dropped));
-        all.chord(.from(""), .from(x.now[0..x.len]), .init(x, setKey));
-        all.lines(1 << 16, .from("Nothing yet"), .init(x, since), .init(x, clear));
+        all.chord("", x.now[0..x.len], .init(x, setKey));
+        all.lines(1 << 16, "Nothing yet", .init(x, since), .init(x, clear));
     }
 
     fn row(_: *Mixed, ui: Ui.View, _: u64) void {
-        ui.text(.from("Thing"));
+        ui.text("Thing");
     }
 
     fn dropped(x: *Mixed, key: u64, to: u64, place: Ui.RowPlace) void {
         x.moved = .{ .key = key, .to = to, .place = place };
     }
 
-    fn setKey(x: *Mixed, now: skry.String) void {
+    fn setKey(x: *Mixed, now: []const u8) void {
         x.len = @min(now.len, x.now.len);
-        @memcpy(x.now[0..x.len], now.slice()[0..x.len]);
+        @memcpy(x.now[0..x.len], now[0..x.len]);
     }
 
     fn clear(x: *Mixed) void {
@@ -1317,14 +1317,14 @@ const Docked = struct {
     const keys = [_]u64{ 1, 2, 3 };
 
     fn build(x: *Docked, ui: Ui.View) void {
-        ui.corner().button(.from("Reset"), .init(x, press));
-        const t = ui.tableOf(.from(&[_]Ui.Column{.{ .title = .from("Name"), .digits = 4 }}), .from(@as([]const u64, if (x.any) &keys else &.{})), .init(x, row));
-        t.empty(.from("None yet"));
-        ui.command(.from("Run"), fixed("F5"), .init(x, run));
+        ui.corner().button("Reset", .init(x, press));
+        const t = ui.tableOf(&[_]Ui.Column{.{ .title = .from("Name"), .digits = 4 }}, @as([]const u64, if (x.any) &keys else &.{}), .init(x, row));
+        t.empty("None yet");
+        ui.command("Run", fixed("F5").slice(), .init(x, run));
     }
 
     fn row(_: *Docked, ui: Ui.View, _: u64) void {
-        ui.with(.{ .tone = .soft }).text(.from("Thing"));
+        ui.with(.{ .tone = .soft }).text("Thing");
     }
 
     fn press(x: *Docked) void {
@@ -1406,20 +1406,20 @@ const Parted = struct {
     fn build(x: *Parted, ui: Ui.View) void {
         for (&x.keys, 0..) |*key, i| key.* = i + 1;
         if (x.opens) {
-            const in = ui.with(.{ .width = 80 }).popup(.from("More"), 160);
-            in.with(.{ .on = true }).search(.from("Find"), .empty, .init(x, setText));
-            in.toggle(.from("On"), x.on, .init(x, setOn));
+            const in = ui.with(.{ .width = 80 }).popup("More", 160);
+            in.with(.{ .on = true }).search("Find", "", .init(x, setText));
+            in.toggle("On", x.on, .init(x, setOn));
             return;
         }
         const parts = if (x.beside) ui.sides(0.5) else ui.split(0.5);
-        for ([_]usize{ x.count, x.keys.len }) |count| _ = parts.with(.{ .size = .small }).tableOf(.from(&[_]Ui.Column{.{}}), .from(@as([]const u64, x.keys[0..count])), .init(x, row));
+        for ([_]usize{ x.count, x.keys.len }) |count| _ = parts.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{}}, @as([]const u64, x.keys[0..count]), .init(x, row));
     }
 
     fn row(_: *Parted, ui: Ui.View, _: u64) void {
-        ui.text(.from("Thing"));
+        ui.text("Thing");
     }
 
-    fn setText(x: *Parted, text: skry.String) void {
+    fn setText(x: *Parted, text: []const u8) void {
         x.text = text.len;
     }
 
@@ -1572,8 +1572,8 @@ const Typed = struct {
         does.entered(.init(x, entered));
         does.stepped(.init(x, stepped));
         does.completes(.init(x, completes));
-        ui.command(.from("Save"), fixed("Ctrl+S"), .init(x, save));
-        ui.command(.from("All"), fixed("Ctrl+A"), .init(x, save));
+        ui.command("Save", fixed("Ctrl+S").slice(), .init(x, save));
+        ui.command("All", fixed("Ctrl+A").slice(), .init(x, save));
     }
 
     fn changed(x: *Typed, goes_on: bool) void {
@@ -1582,10 +1582,10 @@ const Typed = struct {
     }
 
     /// Only what ends is whole.
-    fn entered(x: *Typed, text: skry.String) bool {
-        if (!std.mem.endsWith(u8, text.slice(), ";")) return false;
+    fn entered(x: *Typed, text: []const u8) bool {
+        if (!std.mem.endsWith(u8, text, ";")) return false;
         x.runs += 1;
-        x.e.set(.empty);
+        x.e.set("");
         return true;
     }
 
@@ -1597,8 +1597,8 @@ const Typed = struct {
         x.saves += 1;
     }
 
-    fn completes(x: *Typed, text: skry.String, caret: u32) Skry.Promise(skry.Slice(Ui.Completion)) {
-        const word = text.slice()[0..caret];
+    fn completes(x: *Typed, text: []const u8, caret: u32) Skry.Promise(skry.Slice(Ui.Completion)) {
+        const word = text[0..caret];
         x.suggestion = .{ .len = @min(word.len, x.asked.len), .drops = x.suggestion.drops };
         @memcpy(x.asked[0..x.suggestion.len], word[0..x.suggestion.len]);
         return .from(&x.suggestion);
@@ -1688,15 +1688,15 @@ test "marks and the caret stay on what they were on as text goes in before them"
     defer languages.deinit();
     const e: *Editor = try .create(testing.allocator, &languages, .{ .text = .from("one two") });
     defer e.release();
-    e.mark(.from(&[_]Ui.Mark{.{ .range = .{ .start = 4, .end = 7 }, .message = .from("Not there") }}));
+    e.mark(&[_]Ui.Mark{.{ .range = .{ .start = 4, .end = 7 }, .message = .from("Not there") }});
     e.select(.{ .start = 4, .end = 7 });
-    e.replace(.{ .start = 0, .end = 3 }, .from("three"));
+    e.replace(.{ .start = 0, .end = 3 }, "three");
     try testing.expectEqualStrings("three two", e.text().slice());
     try testing.expectEqual(Ui.TextRange{ .start = 6, .end = 9 }, e.selection());
     try testing.expectEqual(6, e.code.marks[0].start);
     try testing.expectEqual(9, e.code.marks[0].end);
     // Past its end is its end
-    e.replace(.{ .start = 90, .end = 95 }, .from("!"));
+    e.replace(.{ .start = 90, .end = 95 }, "!");
     try testing.expectEqualStrings("three two!", e.text().slice());
 }
 
@@ -1709,8 +1709,8 @@ const Over = struct {
         const all = ui.column();
         all.canvas(0, .init(x, draw));
         const tools = all.over(.topLeft);
-        tools.with(.{ .width = 60 }).button(.from("Go"), .init(x, go));
-        tools.with(.{ .width = 60 }).numbers(.from("X"), .from(&x.given), .{ .speed = 1 }, .init(x, set));
+        tools.with(.{ .width = 60 }).button("Go", .init(x, go));
+        tools.with(.{ .width = 60 }).numbers("X", &x.given, .{ .speed = 1 }, .init(x, set));
     }
 
     fn draw(x: *Over, d: Ui.Draw, size: Vec2f) void {
@@ -1721,8 +1721,8 @@ const Over = struct {
         x.clicked += 1;
     }
 
-    fn set(x: *Over, to: skry.ConstSlice(f64)) void {
-        @memcpy(&x.given, to.slice());
+    fn set(x: *Over, to: []const f64) void {
+        @memcpy(&x.given, to);
     }
 };
 
@@ -1764,11 +1764,11 @@ const Placed = struct {
     given: [2]math.Vec3d = .{ .init(1, 2, 3), .init(5, 2, 4) },
 
     fn build(x: *Placed, ui: Ui.View) void {
-        ui.with(.{ .width = 210 }).vectors(.from(&x.given), .{ .speed = 1 }, .init(x, set));
+        ui.with(.{ .width = 210 }).vectors(&x.given, .{ .speed = 1 }, .init(x, set));
     }
 
-    fn set(x: *Placed, to: skry.ConstSlice(math.Vec3d)) void {
-        @memcpy(&x.given, to.slice());
+    fn set(x: *Placed, to: []const math.Vec3d) void {
+        @memcpy(&x.given, to);
     }
 };
 
@@ -1817,12 +1817,12 @@ const Notes = struct {
     ;
 
     fn build(n: *Notes, ui: Ui.View) void {
-        ui.markdown(.from(text), .init(n, open));
+        ui.markdown(text, .init(n, open));
     }
 
-    fn open(n: *Notes, url: skry.String) void {
+    fn open(n: *Notes, url: []const u8) void {
         n.opened.clearRetainingCapacity();
-        n.opened.appendSlice(testing.allocator, url.slice()) catch {};
+        n.opened.appendSlice(testing.allocator, url) catch {};
     }
 };
 

@@ -319,11 +319,11 @@ fn hereOf(a: std.mem.Allocator, exe: []const u8, install: *const W.Install) !@im
 /// Called by the daemon on its line's thread when the player changes the theme.
 pub fn setTheme(r: *Runtime, theme: W.Theme) wraith.Skry.Done {
     r.takeTheme(theme);
-    return rt.settled(r.runtime, wraith.Skry.Done, {}) catch .none;
+    return .ready(r.runtime);
 }
 
 /// For the daemon, on its line's thread: the game's plugins changed. Answers once that's in effect.
-pub fn setPlugins(r: *Runtime, found: wraith.skry.Slice(L.Found)) wraith.Skry.Done {
+pub fn setPlugins(r: *Runtime, found: []L.Found) wraith.Skry.Done {
     const pair = rt.make(r.runtime, wraith.Skry.Done) catch return .none;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -331,7 +331,7 @@ pub fn setPlugins(r: *Runtime, found: wraith.skry.Slice(L.Found)) wraith.Skry.Do
         pair.resolver.fail(.internal);
         return pair.promise;
     };
-    for (found.slice(), list) |f, *o| o.* = .{ .folder = f.folder.slice(), .read = .{ .source = f.source, .off = f.off, .from = f.from.slice(), .restart = f.restart, .replaces = f.replaces.get(), .disabled = f.disabled.optional() } };
+    for (found, list) |f, *o| o.* = .{ .folder = f.folder.slice(), .read = .{ .source = f.source, .off = f.off, .from = f.from.slice(), .restart = f.restart, .replaces = f.replaces.get(), .disabled = f.disabled.optional() } };
     r.plugins.change(r.fibers.io(), list, pair.resolver) catch pair.resolver.fail(.internal);
     return pair.promise;
 }
@@ -346,11 +346,11 @@ pub fn readLog(r: *Runtime, from: u64) wraith.Skry.Promise(W.LogPage) {
 const Data = wraith.skry.Result(W.FilesError, wraith.skry.ConstSlice(u8));
 
 /// Called by the daemon on its line's thread, to read a shader's files in this game.
-pub fn readShader(r: *Runtime, path: wraith.skry.String, plugin: wraith.skry.String) wraith.Skry.Promise(Data) {
+pub fn readShader(r: *Runtime, path: []const u8, plugin: []const u8) wraith.Skry.Promise(Data) {
     const pair = rt.make(r.runtime, wraith.Skry.Promise(Data)) catch return .none;
     const a = rt.holding(&pair.resolver);
-    const is_file = std.fs.path.isAbsolute(path.slice());
-    const given = if (is_file) Shaders.readFile(&r.player.project, r.runtime, r.fibers.io(), a, path.slice()) else Shaders.readLibrary(&r.plugins, r.runtime, r.fibers.io(), a, plugin.slice(), path.slice());
+    const is_file = std.fs.path.isAbsolute(path);
+    const given = if (is_file) Shaders.readFile(&r.player.project, r.runtime, r.fibers.io(), a, path) else Shaders.readLibrary(&r.plugins, r.runtime, r.fibers.io(), a, plugin, path);
     const data = given catch |err| {
         rt.resolve(pair.resolver, Data.from(err));
         return pair.promise;
@@ -420,7 +420,7 @@ fn openConsole(r: *Runtime) void {
 fn saveOff(context: *anyopaque, id: []const u8, on: bool) void {
     const r: *Runtime = @ptrCast(@alignCast(context));
     if (r.line == null) return;
-    r.daemon.setPlugin(.from(id), on).drop();
+    r.daemon.setPlugin(id, on).drop();
 }
 
 /// Tells the daemon the game's plugins have changed, for whoever shows them.

@@ -93,16 +93,16 @@ pub fn build(x: *Tasks, ui: Ui.View) void {
     x.rows.table(ui, "No tasks yet.", .init(x, goTo)) catch {};
 
     const one = x.rows.picked();
-    ui.with(.{ .enabled = one != null and one.?.is.state != .done and !one.?.is.cancelled, .tip = .from("Ask it to stop") }).command(.from("Cancel"), .empty, .init(x, cancel));
+    ui.with(.{ .enabled = one != null and one.?.is.state != .done and !one.?.is.cancelled, .tip = .from("Ask it to stop") }).command("Cancel", &.{}, .init(x, cancel));
     ui.line();
-    ui.with(.{ .enabled = one != null and one.?.is.from != 0 }).command(.from("Show caller"), .empty, .init(x, showPicked));
+    ui.with(.{ .enabled = one != null and one.?.is.from != 0 }).command("Show caller", &.{}, .init(x, showPicked));
     ui.line();
     x.rows.copying(ui, x.shared.keys.panel.now.copy);
 }
 
 fn take(x: *Tasks) !void {
     const a = x.rows.arena.allocator();
-    const all = try a.dupe(W.TaskInfo, x.shared.api.debugger().tasks().slice());
+    const all = try a.dupe(W.TaskInfo, x.shared.api.debugger().tasks());
     // Valid until this thread asks for something else
     for (all) |*t| {
         t.plugin = .from(try a.dupe(u8, t.plugin.slice()));

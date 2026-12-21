@@ -116,9 +116,9 @@ const Key = struct {
 
     fn press(k: *const Key) !void {
         const tweaks = k.of.api.tweaks();
-        try tweaks.press(.from(k.id)).check();
+        try tweaks.press(k.id);
         if (!k.of.wants.says.load(.monotonic)) return;
-        const on = k.is_action or tweaks.isOn(.from(k.id));
+        const on = k.is_action or tweaks.isOn(k.id);
         _ = k.of.api.toasts().push(.{ .kind = if (on) .success else .info, .title = .from(k.title), .text = .from(if (k.is_action) "Done" else if (on) "On" else "Off"), .seconds = 2 });
     }
 };
@@ -141,7 +141,7 @@ fn bind(p: *PlayerTweaks) void {
 }
 
 fn bindOne(p: *PlayerTweaks, t: *const W.TweakInfo, chord: Ui.Chord) !void {
-    _ = try p.context.bind(chord, .{}, .owned(try Key.create(p, t), Key.pressed, Key.drop)).get();
+    _ = try p.context.bind(chord, .{}, .owned(try Key.create(p, t), Key.pressed, Key.drop));
 }
 
 /// 0 if none has one.
@@ -186,7 +186,7 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
     var n: f32 = 0;
     for (all) |*t| if (isListed(t)) {
         const key = if (t.key.get()) |k| d.measure(input.chordText(k), small).x + 16 else 0;
-        wide = @max(wide, d.measure(t.title, name).x + key);
+        wide = @max(wide, d.measure(t.title.slice(), name).x + key);
         n += 1;
     };
     if (n == 0) return;
@@ -198,7 +198,7 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
         if (g.held) p.at = p.from.add(g.at.sub(g.from));
     }
     // Held by its edges, as the screen may be smaller than it was
-    if (p.api.graphics().frame().get()) |f| {
+    if (p.api.graphics().frame()) |f| {
         const scale = f.dpiScale * p.wants.scale.load(.monotonic);
         p.at.x = std.math.clamp(p.at.x, 0, @max(@as(f32, @floatFromInt(f.size.width)) / scale - size.x, 0));
         p.at.y = std.math.clamp(p.at.y, 0, @max(@as(f32, @floatFromInt(f.size.height)) / scale - size.y, 0));
@@ -211,7 +211,7 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
         mark(d, .{ .x = x + 6, .y = y + row_h / 2 }, t);
         var title = name;
         if (!t.on) title.color = d.colors().dim;
-        line(d, .{ .x = x + mark_w, .y = y }, t.title, title);
+        line(d, .{ .x = x + mark_w, .y = y }, t.title.slice(), title);
         if (t.key.get()) |k| {
             const said = input.chordText(k);
             line(d, .{ .x = p.at.x + size.x - pad - d.measure(said, small).x, .y = y }, said, small);
@@ -221,7 +221,7 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
 }
 
 /// In the middle of a row from `at`.
-fn line(d: Ui.Draw, at: Vec2f, said: wraith.skry.String, style: Ui.TextStyle) void {
+fn line(d: Ui.Draw, at: Vec2f, said: []const u8, style: Ui.TextStyle) void {
     _ = d.text(.{ .x = at.x, .y = at.y + @round((row_h - d.measure(said, style).y) / 2) }, said, style);
 }
 
@@ -229,7 +229,7 @@ fn line(d: Ui.Draw, at: Vec2f, said: wraith.skry.String, style: Ui.TextStyle) vo
 fn mark(d: Ui.Draw, at: Vec2f, t: *const W.TweakInfo) void {
     const colors = d.colors();
     const color = if (t.state == .failed) colors.danger else if (!t.on) colors.dim else if (t.state == .running) colors.success else colors.warn;
-    if (t.kind == .action) return d.shape(.from(&[_]Vec2f{ .{ .x = at.x - 3, .y = at.y - 4 }, .{ .x = at.x + 4, .y = at.y }, .{ .x = at.x - 3, .y = at.y + 4 } }), color);
+    if (t.kind == .action) return d.shape(&[_]Vec2f{ .{ .x = at.x - 3, .y = at.y - 4 }, .{ .x = at.x + 4, .y = at.y }, .{ .x = at.x - 3, .y = at.y + 4 } }, color);
     d.circle(at, 4, color, if (t.on or t.state == .failed) 0 else 1.5);
 }
 

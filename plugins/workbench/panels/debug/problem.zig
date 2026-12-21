@@ -19,5 +19,5 @@ pub const Seeing = struct {
 /// Where it's described.
 pub fn build(d: *const Debugging, ui: Ui.View) void {
     const said = d.problem.get();
-    if (said.len > 0) ui.with(.{ .padding = 4 }).row().with(.{ .grow = 1, .tone = .danger, .size = .small }).text(.from(said));
+    if (said.len > 0) ui.with(.{ .padding = 4 }).row().with(.{ .grow = 1, .tone = .danger, .size = .small }).text(said);
 }

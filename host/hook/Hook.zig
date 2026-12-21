@@ -1,5 +1,4 @@
-//! A hook on code or a function pointer. Hooks on one target form a chain: the newest runs first, and its `original` is the one before.
-//! Injects, and mid hooks that replace code, have to be the first on their target.
+//! A hook on code or a function pointer. The newest on a target runs first.
 
 const Hook = @This();
 
@@ -11,6 +10,12 @@ const usage = @import("lib_usage");
 const gate_ = @import("gate.zig");
 const registry = @import("registry.zig");
 const Target = @import("Target.zig");
+const contexts = @import("context.zig");
+
+/// A detour that takes a value first, and how the call it's on is shaped.
+pub const Context = contexts.Context;
+pub const Shape = contexts.Shape;
+pub const Value = contexts.Value;
 const Atomic = os.atomic.Value;
 
 /// Never followed, only handed to what runs detours.
@@ -42,6 +47,9 @@ place: mem.Placement,
 
 /// A function's.
 detour: usize = 0,
+
+/// What a function's detour takes first.
+context: ?Context = null,
 
 /// A mid hook's.
 mid: Mid = undefined,
@@ -91,6 +99,12 @@ pub const Options = struct {
 
     /// Set to the function the detour calls to continue, before its first call. Valid until it's destroyed.
     original: ?*usize = null,
+
+    /// A detour that takes a value first, then the function's arguments.
+    context: ?Context = null,
+
+    /// Off makes it pass calls through until it's enabled.
+    enabled: bool = true,
     by: By = .{},
 };
 

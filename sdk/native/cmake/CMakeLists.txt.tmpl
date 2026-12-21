@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project($id LANGUAGES $cmake_language)
+
+include(.wraith/cmake/wraith.cmake)
+
+wraith_add_plugin($id $source)

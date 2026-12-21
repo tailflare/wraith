@@ -20,10 +20,10 @@ pub fn show(p: Page, ui: kit.Ui.View, w: Plugins.Shown) !void {
         try p.print("{s} {s}", .{ verb, try std.ascii.allocUpperString(p.a, name) });
     const d = ui.with(.{ .width = 480, .spacing = 16 }).dialog(title, .none);
     if (w.total > 0) {
-        d.text(.from(try p.print("{d}% of {d:.1} MB", .{ w.done * 100 / w.total, @as(f64, @floatFromInt(w.total)) / 1e6 })));
-        d.bar(.from(@as(f32, @floatFromInt(w.done)) / @as(f32, @floatFromInt(w.total))));
+        d.text(try p.print("{d}% of {d:.1} MB", .{ w.done * 100 / w.total, @as(f64, @floatFromInt(w.total)) / 1e6 }));
+        d.bar(@as(f32, @floatFromInt(w.done)) / @as(f32, @floatFromInt(w.total)));
     } else {
-        d.text(.from("The list updates once it's done."));
-        d.bar(.none);
+        d.text("The list updates once it's done.");
+        d.bar(null);
     }
 }

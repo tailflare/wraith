@@ -39,7 +39,7 @@ pub fn freeze(s: *Speed, v: W.SceneView, entities: []const W.EntityId, on: bool)
         if (!range.pauses) continue;
         var to: W.Speed = if (s.speeds.read(v, one)) |x| x.* else .{};
         to.paused = on;
-        s.speeds.set(one, to).check() catch |err| std.log.warn("can't freeze {d}: {t}", .{ @backingInt(one), err });
+        s.speeds.set(one, to) catch |err| std.log.warn("can't freeze {d}: {t}", .{ @backingInt(one), err });
     }
     s.steps.did(if (on) "Freeze" else "Unfreeze");
 }
@@ -96,17 +96,17 @@ const Row = struct {
         const speed = x.now.speed;
         const range = x.now.range;
         if (x.is_line) {
-            const in = ui.with(.{ .spacing = 4 }).named(.from("Speed"));
-            in.with(.{ .key = .from("speed"), .grow = 1, .enabled = x.now.can }).slider(.empty, speed.simulation, .{ .min = range.min, .max = range.max, .step = 0.05, .unit = .from("x") }, .init(x, setSpeed));
-            in.with(.{ .key = .from("usual"), .enabled = x.now.can and speed.simulation != 1 }).reset(.from("Reset"), .init(x, usualSpeed));
+            const in = ui.with(.{ .spacing = 4 }).named("Speed");
+            in.with(.{ .key = .from("speed"), .grow = 1, .enabled = x.now.can }).slider("", speed.simulation, .{ .min = range.min, .max = range.max, .step = 0.05, .unit = .from("x") }, .init(x, setSpeed));
+            in.with(.{ .key = .from("usual"), .enabled = x.now.can and speed.simulation != 1 }).reset("Reset", .init(x, usualSpeed));
             return;
         }
-        if (!x.now.can) return ui.with(.{ .tone = .quiet }).text(.from("No plugin can change the speed here."));
+        if (!x.now.can) return ui.with(.{ .tone = .quiet }).text("No plugin can change the speed here.");
         const row = ui.row();
         const halts: []const u8 = if (speed.paused) "Resume" else "Pause";
-        row.with(.{ .key = .from("pause"), .icon = .from(if (speed.paused) "play" else "pause"), .on = speed.paused, .enabled = range.pauses, .tip = .from(if (range.pauses) halts else "Can't pause this") }).button(.empty, .init(x, togglePaused));
-        row.with(.{ .key = .from("speed"), .grow = 1 }).slider(.empty, speed.simulation, .{ .min = range.min, .max = range.max, .step = 0.05, .unit = .from("x") }, .init(x, setSpeed));
-        row.with(.{ .key = .from("usual"), .enabled = speed.simulation != 1 or speed.paused }).reset(.from("Reset"), .init(x, usual));
+        row.with(.{ .key = .from("pause"), .icon = .from(if (speed.paused) "play" else "pause"), .on = speed.paused, .enabled = range.pauses, .tip = .from(if (range.pauses) halts else "Can't pause this") }).button("", .init(x, togglePaused));
+        row.with(.{ .key = .from("speed"), .grow = 1 }).slider("", speed.simulation, .{ .min = range.min, .max = range.max, .step = 0.05, .unit = .from("x") }, .init(x, setSpeed));
+        row.with(.{ .key = .from("usual"), .enabled = speed.simulation != 1 or speed.paused }).reset("Reset", .init(x, usual));
     }
 
     fn togglePaused(x: *Row) void {
@@ -127,7 +127,7 @@ const Row = struct {
     }
 
     fn set(x: *Row, to: W.Speed) void {
-        for (x.entities) |entity| x.of.speeds.set(entity, to).check() catch |err| std.log.warn("can't set the speed of {d}: {t}", .{ @backingInt(entity), err });
+        for (x.entities) |entity| x.of.speeds.set(entity, to) catch |err| std.log.warn("can't set the speed of {d}: {t}", .{ @backingInt(entity), err });
         x.of.steps.did(x.title);
     }
 };

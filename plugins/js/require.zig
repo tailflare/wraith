@@ -38,7 +38,7 @@ fn load(cx: *Call, name: Value, data: [2]Value) Fail!Value {
     if (core.requiring.contains(key)) return cx.fail("{s} requires itself", .{key});
     try core.requiring.put(core.gpa, key, {});
     defer _ = core.requiring.remove(key);
-    const blob = e.source.read(.from(r.plugin), .from(r.path)).get() catch |err| return cx.fail("{s}: {s}", .{ key, try script.whyOf(a, core.runtime, err) });
+    const blob = e.source.read(r.plugin, r.path) catch |err| return cx.fail("{s}: {s}", .{ key, try script.whyOf(a, core.runtime, err) });
     defer blob.owner.drop();
     // Wrapped on its first line, so lines still match
     const source = try std.mem.concat(a, u8, &.{ "(function (module, exports, require) {", blob.bytes.slice(), "\n})" });

@@ -171,7 +171,7 @@ fn enterAt(t: *Types, i: usize) ?*Source {
 }
 
 /// Calls `method` on the source `id`, or the first with an answer if empty. Copies the result with `a`.
-fn ask(t: *Types, a: std.mem.Allocator, comptime method: []const u8, id: []const u8, args: anytype, why: *Problem) Error!offered.Answer(W.TypeSource, W.TypeError, method) {
+fn ask(t: *Types, a: std.mem.Allocator, comptime method: []const u8, id: []const u8, args: anytype, why: *Problem) Error!offered.Answer(W.TypeSource, method) {
     if (id.len > 0) {
         const s = t.enter(id) orelse {
             why.print("no source named {s}", .{id});
@@ -198,7 +198,7 @@ fn ask(t: *Types, a: std.mem.Allocator, comptime method: []const u8, id: []const
     return error.NotFound;
 }
 
-fn askOf(t: *Types, a: std.mem.Allocator, comptime method: []const u8, s: *Source, args: anytype, why: *Problem) Error!offered.Answer(W.TypeSource, W.TypeError, method) {
+fn askOf(t: *Types, a: std.mem.Allocator, comptime method: []const u8, s: *Source, args: anytype, why: *Problem) Error!offered.Answer(W.TypeSource, method) {
     var arena: std.heap.ArenaAllocator = .init(t.a);
     defer arena.deinit();
     const got = switch (s.from) {
@@ -208,18 +208,18 @@ fn askOf(t: *Types, a: std.mem.Allocator, comptime method: []const u8, s: *Sourc
     return copied(a, got) catch error.Failed;
 }
 
-pub fn list(t: *Types, a: std.mem.Allocator, id: []const u8, why: *Problem) Error!skry.ConstSlice(W.Declared) {
+pub fn list(t: *Types, a: std.mem.Allocator, id: []const u8, why: *Problem) Error![]const W.Declared {
     return t.ask(a, "list", id, .{}, why);
 }
 
 pub fn outline(t: *Types, a: std.mem.Allocator, id: []const u8, name: []const u8, why: *Problem) Error!W.TypeOutline {
-    return t.ask(a, "outline", id, .{skry.String.from(name)}, why);
+    return t.ask(a, "outline", id, .{name}, why);
 }
 
 pub fn address(t: *Types, a: std.mem.Allocator, id: []const u8, name: []const u8, why: *Problem) Error!usize {
-    return t.ask(a, "address", id, .{skry.String.from(name)}, why);
+    return t.ask(a, "address", id, .{name}, why);
 }
 
-pub fn call(t: *Types, a: std.mem.Allocator, id: []const u8, name: []const u8, args: skry.ConstSlice(skry.String), why: *Problem) Error!skry.String {
-    return t.ask(a, "call", id, .{ skry.String.from(name), args }, why);
+pub fn call(t: *Types, a: std.mem.Allocator, id: []const u8, name: []const u8, args: []const skry.String, why: *Problem) Error![]const u8 {
+    return t.ask(a, "call", id, .{ name, args }, why);
 }

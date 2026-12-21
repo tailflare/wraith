@@ -330,7 +330,7 @@ pub fn changed(x: *Docked) void {
     for (x.holds.items) |p| if (p.view) |v| v.changed();
 }
 
-pub fn setTitle(x: *Docked, title: skry.String) void {
+pub fn setTitle(x: *Docked, title: []const u8) void {
     x.lock.lock();
     defer x.lock.unlock();
     if (x.ready) x.tool.thread.setTitle(title);
@@ -358,9 +358,9 @@ pub fn add(x: *Docked, options: W.DockPanelOptions, build: Build) W.DockPanel {
     return .from(DockPanel.create(x, options, build) orelse return .none);
 }
 
-pub fn mode(x: *Docked, label: skry.String, how: Arrange) void {
+pub fn mode(x: *Docked, label: []const u8, how: Arrange) void {
     defer how.drop();
-    const m = Mode.create(x.a, x.thing.things, label.slice()) catch return log.err("Out of memory for a tool's mode", .{});
+    const m = Mode.create(x.a, x.thing.things, label) catch return log.err("Out of memory for a tool's mode", .{});
     m.arrange(how) catch {
         log.err("Out of memory for a tool's mode", .{});
         return m.destroy();
@@ -406,10 +406,10 @@ pub fn commands(x: *Docked, menu: Ui.View) void {
     kit.Panel.addCommands(menu, .{ .ctx = x, .func = commandsOfUsed }, .none);
 }
 
-pub fn setLook(x: *Docked, theme: skry.Opt(W.Theme), opacity: f32) void {
+pub fn setLook(x: *Docked, theme: ?W.Theme, opacity: f32) void {
     x.lock.lock();
     defer x.lock.unlock();
-    x.theme = theme.get();
+    x.theme = theme;
     x.opacity = std.math.clamp(opacity, 0, 1);
 }
 
@@ -719,7 +719,7 @@ fn giveGrips(x: *Docked) void {
     if (std.mem.eql(u8, std.mem.sliceAsBytes(now), std.mem.sliceAsBytes(x.gripped.items))) return;
     x.gripped.clearRetainingCapacity();
     x.gripped.appendSlice(x.a, now) catch return;
-    x.on.window.setGrips(.from(now));
+    x.on.window.setGrips(now);
 }
 
 /// That of panels' own window, and its edge.
@@ -736,7 +736,7 @@ fn outBar(ctx: *anyopaque, w: *kit.Widgets, o: *Dock.Out, r: Rect) void {
     // It doesn't exist until its first frame is drawn
     const its = on orelse return;
     const free = [_]math.Rect{frame.pixels(.{ .x = 0, .y = 0, .w = buttons - r.x, .h = r.h })};
-    its.setGrips(.from(&free));
+    its.setGrips(&free);
     if (hit) |one| switch (one) {
         .minimize => {},
         .maximize => its.setMaximized(!maximized),

@@ -209,7 +209,7 @@ pub fn build(x: *Inspector, in: Ui.View, listed: *const Listing) !void {
     const from = listed.find(x.source.get()) orelse {
         x.rows.clear();
         x.calls.none();
-        return in.with(.{ .tone = .quiet }).text(.from(if (name.len == 0) "Select something to see its type and value." else "Its source is gone."));
+        return in.with(.{ .tone = .quiet }).text(if (name.len == 0) "Select something to see its type and value." else "Its source is gone.");
     };
     const ui = in.with(.{ .key = .from(name), .spacing = 4 }).column();
     const f: Facts = .init(ui, a, x.shared, null);
@@ -222,10 +222,10 @@ pub fn build(x: *Inspector, in: Ui.View, listed: *const Listing) !void {
     const tools = title(&f, info, name, outline);
     const place = if (outline) |o| (if (words.hasFields(o.kind)) x.placeOf() catch null else null) else null;
     if (outline) |o| if (info.origin == .runtime and hasStatics(o)) {
-        tools.with(.{ .key = .from("statics"), .size = .small, .tip = .from("Finds its statics. May run the class's static constructor") }).button(.from("Read statics"), .init(x, wantStatics));
+        tools.with(.{ .key = .from("statics"), .size = .small, .tip = .from("Finds its statics. May run the class's static constructor") }).button("Read statics", .init(x, wantStatics));
     };
     try x.about(&f, place, outline);
-    f.room("Filter").with(.{ .key = .from("filter"), .grow = 1, .tip = .from("Shows only fields, members and functions with names like this") }).field(.from("Name"), .from(x.filter.get()), .init(x, typeFilter), .none, .none);
+    f.room("Filter").with(.{ .key = .from("filter"), .grow = 1, .tip = .from("Shows only fields, members and functions with names like this") }).field("Name", x.filter.get(), .init(x, typeFilter), .none, .none);
     x.rows.filter = x.filter.get();
     x.rows.finds = info.origin != .runtime;
     x.rows.shows_gaps = x.builds();
@@ -269,10 +269,10 @@ pub fn pick(x: *Inspector, key: u64) void {
     x.shows_row = key;
 }
 
-fn setPicks(x: *Inspector, keys: skry.ConstSlice(u64)) void {
+fn setPicks(x: *Inspector, keys: []const u64) void {
     x.shows_row = null;
     x.picks.clearRetainingCapacity();
-    x.picks.appendSlice(x.shared.a, keys.slice()) catch {};
+    x.picks.appendSlice(x.shared.a, keys) catch {};
 }
 
 /// What it is. Returns the space next to its name.
@@ -307,14 +307,14 @@ fn about(x: *Inspector, f: *const Facts, place: ?*Place, outline: ?W.TypeOutline
     if (outline) |o| if (x.builds() and o.kind == .structure) if (o.size.get()) |now| {
         const is_typed = x.typing == size_key;
         const size = f.room("Size").with(.{ .key = .from("size"), .grow = 1, .tip = .from("Size in bytes, with padding") });
-        size.field(.empty, .from(if (is_typed) x.typed.get() else units.say(f.a, "0x{X}", .{now})), .init(x, typeSize), .none, .init(x, done));
+        size.field("", if (is_typed) x.typed.get() else units.say(f.a, "0x{X}", .{now}), .init(x, typeSize), .none, .init(x, done));
     };
     if (place) |p| {
         x.look(p, false) catch {};
         const row = f.room("Address");
-        row.with(.{ .key = .from("at"), .grow = 1 }).field(.from("Address or [pointer]"), .from(p.text.get()), .init(x, typeAt), .none, .none);
+        row.with(.{ .key = .from("at"), .grow = 1 }).field("Address or [pointer]", p.text.get(), .init(x, typeAt), .none, .none);
         if (instance.of(&x.rows, x.source.get(), x.name.get())) |one| {
-            row.with(.{ .key = .from("instance"), .size = .small, .tip = .from(units.say(f.a, "Go to the {s} of {s}", .{ if (one.called) "result" else "value", one.full })), .enabled = x.asking == null }).button(.from("Instance"), .init(x, toInstance));
+            row.with(.{ .key = .from("instance"), .size = .small, .tip = .from(units.say(f.a, "Go to the {s} of {s}", .{ if (one.called) "result" else "value", one.full })), .enabled = x.asking == null }).button("Instance", .init(x, toInstance));
         }
         if (x.asking) |one| if (one.place == p) f.note(.quiet, "Waiting for the game...");
         if (p.problem.get().len > 0) f.note(.danger, p.problem.get()) else if (p.at) |at| f.say("Address", .soft, units.say(f.a, "0x{X}", .{at}));
@@ -322,17 +322,17 @@ fn about(x: *Inspector, f: *const Facts, place: ?*Place, outline: ?W.TypeOutline
     if (x.problem.len > 0) f.note(.danger, x.problem);
 }
 
-fn typeAt(x: *Inspector, to: skry.String) void {
+fn typeAt(x: *Inspector, to: []const u8) void {
     const p = x.placeOf() catch return;
-    p.text.set(x.shared.a, to.slice()) catch return;
+    p.text.set(x.shared.a, to) catch return;
     x.look(p, true) catch {};
 }
 
-fn typeFilter(x: *Inspector, to: skry.String) void {
-    x.filter.set(x.shared.a, to.slice()) catch {};
+fn typeFilter(x: *Inspector, to: []const u8) void {
+    x.filter.set(x.shared.a, to) catch {};
 }
 
-fn typeSize(x: *Inspector, to: skry.String) void {
+fn typeSize(x: *Inspector, to: []const u8) void {
     x.typing = size_key;
     x.cell = .size;
     x.type_(to);
@@ -389,7 +389,7 @@ fn look(x: *Inspector, p: *Place, is_new: bool) !void {
     const text = std.mem.trim(u8, p.text.get(), " ");
     p.at = null;
     if (text.len == 0) return p.problem.set(a, "");
-    const at = x.shared.api.addresses().find(.from(text), .empty).get() catch |err| {
+    const at = x.shared.api.addresses().find(text, &.{}) catch |err| {
         const why = rt.explanation(x.shared.api.runtime(), err);
         return p.problem.set(a, if (why.len > 0) why else @errorName(err));
     };
@@ -398,12 +398,12 @@ fn look(x: *Inspector, p: *Place, is_new: bool) !void {
 }
 
 fn table(x: *Inspector, ui: Ui.View) void {
-    const t = ui.with(.{ .key = .from("made of"), .size = .small }).tableOf(.from(@as([]const Ui.Column, &columns)), .from(@as([]const u64, x.rows.keys.items)), .init(x, rowOf));
-    t.tree(.from(@as([]const Ui.Shape, x.rows.shapes.items)));
+    const t = ui.with(.{ .key = .from("made of"), .size = .small }).tableOf(@as([]const Ui.Column, &columns), @as([]const u64, x.rows.keys.items), .init(x, rowOf));
+    t.tree(@as([]const Ui.Shape, x.rows.shapes.items));
     t.folded(.init(x, setFolded));
     t.picked(.init(x, setPicks));
     t.opened(.init(x, opened));
-    if (x.shows_row) |key| t.show(.from(&[_]u64{key}));
+    if (x.shows_row) |key| t.show(&[_]u64{key});
 }
 
 fn rowOf(x: *Inspector, ui: Ui.View, i: u64) void {
@@ -418,25 +418,25 @@ fn put(x: *Inspector, a: std.mem.Allocator, ui: Ui.View, row: Rows.Row) !void {
         .note, .range, .gap, .adding => .quiet,
         .base => .soft,
         else => .plain,
-    } }).text(.from(row.name));
+    } }).text(row.name);
     if (column == 1) x.box(ui) else if (row.what == .gap) {
         var bytes: [8]u8 = undefined;
-        ui.with(.{ .tone = .quiet }).text(.from(gaps.hex(a, x.rows.bytesOf(row, &bytes))));
-    } else ui.with(.{ .tone = .main }).text(.from(row.type));
+        ui.with(.{ .tone = .quiet }).text(gaps.hex(a, x.rows.bytesOf(row, &bytes)));
+    } else ui.with(.{ .tone = .main }).text(row.type);
     if (column == 2) x.box(ui) else try x.value(a, ui, row);
-    ui.with(.{ .tone = .quiet }).text(.from(if (row.offset) |by| (if (row.slot.bits > 0) units.say(a, "+0x{X}.{d}", .{ by, row.slot.bit }) else units.say(a, "+0x{X}", .{by})) else ""));
-    ui.with(.{ .tone = .quiet }).text(.from(if (row.at) |at| units.say(a, "{X}", .{at}) else ""));
+    ui.with(.{ .tone = .quiet }).text(if (row.offset) |by| (if (row.slot.bits > 0) units.say(a, "+0x{X}.{d}", .{ by, row.slot.bit }) else units.say(a, "+0x{X}", .{by})) else "");
+    ui.with(.{ .tone = .quiet }).text(if (row.at) |at| units.say(a, "{X}", .{at}) else "");
 }
 
 /// Its value, or a choice if it's one of a few.
 fn value(x: *Inspector, a: std.mem.Allocator, ui: Ui.View, row: Rows.Row) !void {
-    const said = x.rows.valueOf(row, a) catch return ui.with(.{ .tone = .quiet }).text(.from("can't be read"));
+    const said = x.rows.valueOf(row, a) catch return ui.with(.{ .tone = .quiet }).text("can't be read");
     if (Rows.isNamed(row)) if (x.rows.numberOf(row)) |now| {
-        return ui.with(.{ .grow = 1, .size = .small }).find(.empty, .from(said), now, try handlers.offered(a, choices, .{ x, row.key }), try handlers.found(a, choose, .{ x, row.key }));
+        return ui.with(.{ .grow = 1, .size = .small }).find("", said, now, try handlers.offered(a, choices, .{ x, row.key }), try handlers.found(a, choose, .{ x, row.key }));
     } else |_| {};
     const known = row.value != null or row.at != null;
     const tone: Ui.Tone = if (!known or row.what == .gap) .quiet else if (row.value != null or row.slot.isNumber()) .plain else .soft;
-    ui.with(.{ .tone = tone }).text(.from(said));
+    ui.with(.{ .tone = tone }).text(said);
 }
 
 fn choices(x: *Inspector, key: u64) []const Ui.Choice {
@@ -487,16 +487,16 @@ pub fn begin(x: *Inspector, key: u64, cell: Cell, now: []const u8) void {
 
 /// The box for what's being typed.
 fn box(x: *Inspector, ui: Ui.View) void {
-    ui.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .grow = 1, .on = true }).field(.empty, .from(x.typed.get()), .init(x, type_), .init(x, entered), .init(x, done));
+    ui.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .grow = 1, .on = true }).field("", x.typed.get(), .init(x, type_), .init(x, entered), .init(x, done));
 }
 
-fn type_(x: *Inspector, to: skry.String) void {
-    x.typed.set(x.shared.a, to.slice()) catch return;
+fn type_(x: *Inspector, to: []const u8) void {
+    x.typed.set(x.shared.a, to) catch return;
     x.changed = true;
 }
 
 /// Enter keeps the initial text too.
-fn entered(x: *Inspector, _: skry.String) void {
+fn entered(x: *Inspector, _: []const u8) void {
     if (x.cell != .value) x.changed = true;
 }
 

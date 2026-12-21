@@ -270,8 +270,8 @@ pub fn renamed(s: *Shared, from: []const u8, to: []const u8) void {
 
 /// A name for the code at `address`, in `a`: its name, its symbol once loaded, or like `game.exe+0x1234`. `returned` for a return address, which can be past the end of its function.
 pub fn code(s: *Shared, a: std.mem.Allocator, address: usize, returned: bool) []const u8 {
-    const named = if (s.api.addresses().nameOf(address).optional()) |is| a.dupe(u8, is) catch return "" else "";
-    const in = s.api.memory().moduleAt(address).get() catch null;
+    const named = if (s.api.addresses().nameOf(address)) |is| a.dupe(u8, is) catch return "" else "";
+    const in = s.api.memory().moduleAt(address) catch null;
     const plain = named.len == 0 or (in != null and std.ascii.startsWithIgnoreCase(named, in.?.name.slice()));
     if (plain) if (s.symbols.of(address - @intFromBool(returned))) |is| return a.dupe(u8, is) catch "";
     return if (named.len > 0) named else std.fmt.allocPrint(a, "{X}", .{address}) catch "";
@@ -293,7 +293,7 @@ pub fn runKeys(s: *const Shared) skry.ConstSlice(Ui.Chord) {
 
 /// For a panel that says how long calls take.
 pub fn keepsTiming(s: *Shared, ui: Ui.View) void {
-    ui.with(.{ .tip = .from("Keep timing hooks and heaps while this is closed") }).toggle(.from("Keep timing"), s.calls.keep, .init(s, setKeep));
+    ui.with(.{ .tip = .from("Keep timing hooks and heaps while this is closed") }).toggle("Keep timing", s.calls.keep, .init(s, setKeep));
 }
 
 fn setKeep(s: *Shared, on: bool) void {
@@ -310,7 +310,7 @@ pub fn places(ui: Ui.View, any: bool, panel: anytype, comptime spot: fn (@TypeOf
         .{ "Show in disassembly", "disassembly", .disassembly, false },
         .{ "Show in a new hex view", "newHex", .hex, true },
         .{ "Show in a new disassembly", "newDisassembly", .disassembly, true },
-    }) |one| ui.with(.{ .enabled = any }).command(.from(one[0]), @field(panel.shared.keys.any.now, one[1]), .init(panel, struct {
+    }) |one| ui.with(.{ .enabled = any }).command(one[0], @field(panel.shared.keys.any.now, one[1]).slice(), .init(panel, struct {
         fn go(p: @TypeOf(panel)) void {
             const at = spot(p) orelse return;
             p.shared.go = .{ .in = one[2], .address = at.address, .size = at.size, .new = one[3] };
@@ -330,7 +330,7 @@ const watch_tip = "";
 
 /// The commands for that, for a panel as `places` has.
 pub fn finding(ui: Ui.View, any: bool, panel: anytype, comptime spot: fn (@TypeOf(panel)) ?Spot) void {
-    inline for (.{ .{ "Find what writes this", .writes, "whatWrites" }, .{ "Find what reads this", .reads, "whatReads" } }) |one| ui.with(.{ .enabled = any, .tip = .from(watch_tip) }).command(.from(one[0]), @field(panel.shared.keys.panel.now, one[2]), .init(panel, struct {
+    inline for (.{ .{ "Find what writes this", .writes, "whatWrites" }, .{ "Find what reads this", .reads, "whatReads" } }) |one| ui.with(.{ .enabled = any, .tip = .from(watch_tip) }).command(one[0], @field(panel.shared.keys.panel.now, one[2]).slice(), .init(panel, struct {
         fn find(p: @TypeOf(panel)) void {
             const at = spot(p) orelse return;
             p.shared.watch(one[1], at.address, at.size);
@@ -380,9 +380,9 @@ pub fn take(s: *Shared, way: Way) void {
 pub fn undoable(s: *const Shared) u64 {
     const history = s.api.history();
     var h: std.hash.Wyhash = .init(0);
-    h.update(history.undoes().optional() orelse "\x00");
+    h.update(history.undoes() orelse "\x00");
     h.update("\x00");
-    h.update(history.redoes().optional() orelse "\x00");
+    h.update(history.redoes() orelse "\x00");
     return h.final();
 }
 
@@ -393,7 +393,7 @@ pub fn undoing(s: *const Shared, a: std.mem.Allocator, way: Way) struct { label:
     const said: skry.ConstSlice(Ui.Chord) = .from(a.dupe(Ui.Chord, chords) catch &.{});
     const what = if (way == .undo) "Undo" else "Redo";
     const history = s.api.history();
-    const title = (if (way == .undo) history.undoes() else history.redoes()).optional() orelse return .{ .label = what, .keys = said, .any = false };
+    const title = (if (way == .undo) history.undoes() else history.redoes()) orelse return .{ .label = what, .keys = said, .any = false };
     return .{ .label = std.mem.join(a, ": ", &.{ what, title }) catch what, .keys = said, .any = true };
 }
 
@@ -405,5 +405,5 @@ pub fn copyAddress(s: *const Shared, address: usize) void {
 
 /// If it fails, the clipboard doesn't change.
 pub fn copy(s: *const Shared, text: []const u8) void {
-    s.api.clipboard().setText(.from(text)).check() catch {};
+    s.api.clipboard().setText(text) catch {};
 }

@@ -134,7 +134,7 @@ pub fn settle(t: *Traces, name: []const u8) !void {
     t.name.clearRetainingCapacity();
     try t.name.appendSlice(t.shared.a, name);
     t.traced = t.hash;
-    t.shared.api.usage().trace(.from(t.wanted.items)).drop();
+    t.shared.api.usage().trace(t.wanted.items).drop();
 }
 
 fn stop(t: *Traces) void {
@@ -143,7 +143,7 @@ fn stop(t: *Traces) void {
     if (t.traced == null) return;
     t.traced = null;
     t.answered = false;
-    t.shared.api.usage().trace(.empty).drop();
+    t.shared.api.usage().trace(&.{}).drop();
     t.rates.clear();
     t.rows.restart();
     t.places.deinit();
@@ -159,13 +159,13 @@ pub fn toggle(t: *Traces) void {
 }
 
 pub fn build(t: *Traces, ui: Ui.View, now: u64) void {
-    if (t.traced == null or t.wanted.items.len == 0) return ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .tone = .quiet }).text(.from("Select heaps to see where they allocate from."));
+    if (t.traced == null or t.wanted.items.len == 0) return ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .tone = .quiet }).text("Select heaps to see where they allocate from.");
     t.look(now) catch {};
     t.rows.table(ui, if (t.answered) "No allocations yet." else "Reading symbols...", .none) catch {};
     const any = t.rows.all.items.len > 0;
     const one = t.rows.picked();
-    ui.with(.{ .enabled = any }).command(.from(if (one != null) "Copy trace" else "Copy all traces"), t.shared.keys.panel.now.copy, .init(t, copyThem));
-    ui.with(.{ .enabled = any }).command(.from(if (one != null) "Log trace" else "Log traces"), .empty, .init(t, write));
+    ui.with(.{ .enabled = any }).command(if (one != null) "Copy trace" else "Copy all traces", t.shared.keys.panel.now.copy.slice(), .init(t, copyThem));
+    ui.with(.{ .enabled = any }).command(if (one != null) "Log trace" else "Log traces", &.{}, .init(t, write));
     if (one) |row| t.calls(ui, row) catch {};
 }
 
@@ -179,8 +179,8 @@ fn calls(t: *Traces, ui: Ui.View, row: Row) !void {
     if (row.frames.len == 0) return;
     const keys = try t.rows.arena.allocator().alloc(u64, row.frames.len);
     for (keys, 0..) |*key, i| key.* = listing.keyOf(.{ row.key, i });
-    const table = ui.with(.{ .key = .from("calls"), .size = .small }).tableOf(.from(@as([]const Ui.Column, &call_columns)), .from(@as([]const u64, keys)), .init(t, call));
-    table.show(.from(&[_]u64{keys[place.of(row.frames)]}));
+    const table = ui.with(.{ .key = .from("calls"), .size = .small }).tableOf(@as([]const Ui.Column, &call_columns), @as([]const u64, keys), .init(t, call));
+    table.show(&[_]u64{keys[place.of(row.frames)]});
 }
 
 fn call(t: *Traces, ui: Ui.View, i: u64) void {
@@ -188,8 +188,8 @@ fn call(t: *Traces, ui: Ui.View, i: u64) void {
     if (i >= row.frames.len) return;
     const f: place.Frame = .read(row.frames[@intCast(i)]);
     const where = place.of(row.frames);
-    ui.with(.{ .tone = if (i == where) .main else if (i < where) .quiet else .soft }).text(.from(f.function));
-    ui.with(.{ .tone = .quiet }).text(.from(f.at));
+    ui.with(.{ .tone = if (i == where) .main else if (i < where) .quiet else .soft }).text(f.function);
+    ui.with(.{ .tone = .quiet }).text(f.at);
 }
 
 fn ask(t: *Traces) void {
@@ -205,7 +205,7 @@ fn look(t: *Traces, now: u64) !void {
     defer t.ask();
     t.rows.restart();
     t.rates.begin(now);
-    const found = (try rt.await(io, asked)).slice();
+    const found = (try rt.await(io, asked));
     t.answered = true;
     const a = t.rows.arena.allocator();
     for (found) |one| {

@@ -101,7 +101,7 @@ fn list(p: *Phases, ui: Ui.View) void {
 fn take(p: *Phases) !void {
     const a = p.rows.arena.allocator();
     p.rates.begin(units.nanos(p.shared.api));
-    for (p.shared.api.phases().loops().slice()) |*l| {
+    for (p.shared.api.phases().loops()) |*l| {
         const loop = listing.keyOf(.{l.name.slice()});
         try p.add(.{
             .key = loop,

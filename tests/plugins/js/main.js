@@ -31,7 +31,7 @@ function change() {
     wraith.memory().write(at, code.assemble("mov eax, 1\nret", at));
     wraith.addresses().add("Example.made", "0x" + at.toString(16));
     util.assert(Example.code() === 1);
-    const patch = code.patch(at, "mov eax, 2", { expect: "mov eax, 1" });
+    const patch = code.patchAsm(at, "mov eax, 2", { expect: "mov eax, 1" });
     util.assert(Example.code() === 2);
     patch.drop();
 

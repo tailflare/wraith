@@ -65,7 +65,7 @@ pub fn follow(f: *Finding, now: f64, query: W.AssetQuery) bool {
 }
 
 fn take(f: *Finding, p: Asking) !void {
-    const found = (try rt.await(io, p)).slice();
+    const found = (try rt.await(io, p));
     try f.numbers.ensureTotalCapacity(f.a, found.len);
     f.numbers.clearRetainingCapacity();
     f.numbers.appendSliceAssumeCapacity(found);

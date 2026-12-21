@@ -67,8 +67,8 @@ pub fn open(p: *Scene, shared: *Shared) void {
         .new = .{ .entities = &p.entities },
         .filter = .{ .entities = &p.entities },
         .over = Over.create(shared.a, shared.api) catch null,
-        .following = shared.api.scope(.from("Scene tracking")),
-        .tree = shared.api.scope(.from("Scene tree")),
+        .following = shared.api.scope("Scene tracking"),
+        .tree = shared.api.scope("Scene tree"),
     };
     p.view.open(shared, p, .{ .key = .from("scene"), .title = .from("Scene"), .icon = .from("users") });
     p.inspector = .{ .entities = &p.entities, .new = &p.new, .reference = Reference.open(&p.entities, shared.api, p.over) catch null };
@@ -288,23 +288,23 @@ pub fn build(p: *Scene, a: std.mem.Allocator, ui_: Ui.View) !void {
     const ui = ui_.with(.{ .spacing = 0 }).column();
     const top = ui.toolbar();
     if (p.over) |o| {
-        top.with(.{ .key = .from("pick"), .icon = .from("crosshair"), .on = o.isPicking(), .tip = .from("Click something in the game to select it. Ctrl adds or removes") }).button(.empty, .init(p, togglePicking));
-        inline for (gizmo_modes) |m| top.with(.{ .key = .from(m.label), .icon = .from(m.icon), .on = o.options.mode == m.mode, .tip = .from(try lib_view.keys.tipped(a, m.tip, @field(p.shared.keys.scene.now, m.key).slice())) }).button(.empty, try lib_view.handlers.press(a, setMode, .{ p, @as(W.GizmoMode, m.mode) }));
-        top.with(.{ .key = .from("axes"), .icon = .from("globe"), .on = o.options.axes.get() != null, .tip = .from(axes_tip ++ ". Scaling always uses the local axes") }).button(.empty, .init(p, toggleAxes));
-        if (p.entities.picks.items.len > 1) top.with(.{ .key = .from("pivot"), .width = 84, .tip = .from(pivot_tip) }).choice(.empty, .from(&[_]skry.String{ .from(pivots[0].label), .from(pivots[1].label), .from(pivots[2].label) }), @intCast(@backingInt(o.options.pivot)), .init(p, pickPivot));
-        top.with(.{ .key = .from("bones"), .icon = .from("bone"), .on = o.showsBones(), .tip = .from(bones_tip) }).button(.empty, .init(p, toggleBones));
+        top.with(.{ .key = .from("pick"), .icon = .from("crosshair"), .on = o.isPicking(), .tip = .from("Click something in the game to select it. Ctrl adds or removes") }).button("", .init(p, togglePicking));
+        inline for (gizmo_modes) |m| top.with(.{ .key = .from(m.label), .icon = .from(m.icon), .on = o.options.mode == m.mode, .tip = .from(try lib_view.keys.tipped(a, m.tip, @field(p.shared.keys.scene.now, m.key).slice())) }).button("", try lib_view.handlers.press(a, setMode, .{ p, @as(W.GizmoMode, m.mode) }));
+        top.with(.{ .key = .from("axes"), .icon = .from("globe"), .on = o.options.axes.get() != null, .tip = .from(axes_tip ++ ". Scaling always uses the local axes") }).button("", .init(p, toggleAxes));
+        if (p.entities.picks.items.len > 1) top.with(.{ .key = .from("pivot"), .width = 84, .tip = .from(pivot_tip) }).choice("", &[_]skry.String{ .from(pivots[0].label), .from(pivots[1].label), .from(pivots[2].label) }, @intCast(@backingInt(o.options.pivot)), .init(p, pickPivot));
+        top.with(.{ .key = .from("bones"), .icon = .from("bone"), .on = o.showsBones(), .tip = .from(bones_tip) }).button("", .init(p, toggleBones));
     }
-    top.with(.{ .grow = 1 }).search(.from("Search"), .from(p.search.get()), .init(p, setSearch));
+    top.with(.{ .grow = 1 }).search("Search", p.search.get(), .init(p, setSearch));
     try p.filter.put(a, top, p);
 
-    const t = ui.with(.{ .size = .small }).tableOf(.from(&[_]Ui.Column{.{ .sorts = false }}), .from(@as([]const u64, p.keys.items)), .init(p, row));
+    const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, p.keys.items), .init(p, row));
     // Wait until it's been read
-    if (p.made != null) t.empty(.from("No matches."));
-    t.tree(.from(@as([]const Ui.Shape, p.shapes.items)));
+    if (p.made != null) t.empty("No matches.");
+    t.tree(@as([]const Ui.Shape, p.shapes.items));
     t.picked(.init(p, setPicks));
     t.opened(.init(p, fold));
     t.folded(.init(p, setFolded));
-    t.show(.from(@as([]const u64, p.shows.items)));
+    t.show(@as([]const u64, p.shows.items));
     try O.inView(p, a, ui_, try p.offers(a));
 }
 
@@ -312,18 +312,18 @@ fn row(p: *Scene, ui: Ui.View, i: u64) void {
     if (i >= p.rows.items.len) return;
     const one = p.rows.items[@intCast(i)];
     // Only shown as a parent of others
-    ui.with(.{ .tone = if (p.isSearching() and !p.matches(one)) .quiet else .plain }).text(one.name);
+    ui.with(.{ .tone = if (p.isSearching() and !p.matches(one)) .quiet else .plain }).text(one.name.slice());
 }
 
-fn setPicks(p: *Scene, all: skry.ConstSlice(u64)) void {
+fn setPicks(p: *Scene, all: []const u64) void {
     const a = p.shared.a;
     p.shows.clearRetainingCapacity();
     if (all.len == 0) return p.unpick();
     // Already selected ones keep their order, followed by the new ones
     var picks: std.ArrayList(W.EntityId) = .empty;
     defer picks.deinit(a);
-    for (p.entities.picks.items) |one| if (std.mem.findScalar(u64, all.slice(), keyOf(.{one})) != null) picks.append(a, one) catch return;
-    for (all.slice()) |key| {
+    for (p.entities.picks.items) |one| if (std.mem.findScalar(u64, all, keyOf(.{one})) != null) picks.append(a, one) catch return;
+    for (all) |key| {
         const one = p.entityOf(key) orelse continue;
         if (std.mem.findScalar(W.EntityId, picks.items, one) == null) picks.append(a, one) catch return;
     }
@@ -331,8 +331,8 @@ fn setPicks(p: *Scene, all: skry.ConstSlice(u64)) void {
     p.inspectIt();
 }
 
-fn setSearch(p: *Scene, text: skry.String) void {
-    p.search.set(p.shared.a, text.slice()) catch return;
+fn setSearch(p: *Scene, text: []const u8) void {
+    p.search.set(p.shared.a, text) catch return;
     p.again();
 }
 
@@ -350,8 +350,8 @@ pub fn turnType(p: *Scene, name: []const u8) void {
     p.again();
 }
 
-pub fn setTypeSearch(p: *Scene, text: skry.String) void {
-    p.filter.search.set(p.shared.a, text.slice()) catch {};
+pub fn setTypeSearch(p: *Scene, text: []const u8) void {
+    p.filter.search.set(p.shared.a, text) catch {};
 }
 
 fn setFolded(p: *Scene, key: u64, _: bool) void {

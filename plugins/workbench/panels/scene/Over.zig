@@ -92,7 +92,7 @@ const Both = struct {
 
 pub fn create(a: std.mem.Allocator, api: W.Api) error{OutOfMemory}!*Over {
     const x = try a.create(Over);
-    x.* = .{ .a = a, .api = api, .scene = api.scene(), .marking = api.scope(.from("Marking")), .picking = api.scope(.from("Picking")) };
+    x.* = .{ .a = a, .api = api, .scene = api.scene(), .marking = api.scope("Marking"), .picking = api.scope("Picking") };
     return x;
 }
 
@@ -146,21 +146,21 @@ pub fn setGizmo(x: *Over, options: W.GizmoOptions) void {
 }
 
 /// Writes each one's new position while dragging, and makes an undo step when released.
-fn moved(x: *Over, to: skry.ConstSlice(W.Transform), done: bool) void {
+fn moved(x: *Over, to: []const W.Transform, done: bool) void {
     const mode = blk: {
         x.lock.lockUncancelable(io);
         defer x.lock.unlock(io);
         const placed = x.shared.placed.items;
         if (placed.len != to.len) return;
-        for (placed, to.slice()) |one, at| x.scene.components(W.Transform).set(one, at).check() catch {};
+        for (placed, to) |one, at| x.scene.components(W.Transform).set(one, at) catch {};
         break :blk x.shared.mode;
     };
-    if (done) x.api.history().step(.from(switch (mode) {
+    if (done) x.api.history().step(switch (mode) {
         .move => "Move",
         .rotate => "Turn",
         .scale => "Scale",
         _ => "Gizmo",
-    }));
+    });
 }
 
 pub fn showsBones(x: *Over) bool {
@@ -321,7 +321,7 @@ fn placeGizmo(x: *Over, picked: []const W.EntityId, shown: bool) bool {
         x.options.snapMove = metre / 4;
         x.gizmo.set(x.options);
     }
-    x.gizmo.place(.from(x.at.items));
+    x.gizmo.place(x.at.items);
     return true;
 }
 
@@ -390,7 +390,7 @@ fn drawBones(x: *Over, d: Ui.Draw, world: W.WorldDraw) void {
 fn bonesOf(x: *Over, d: Ui.Draw, world: W.WorldDraw, view: W.SceneView, entity: W.EntityId) void {
     const skeleton = x.scene.components(W.Skeleton).read(view, entity) orelse return;
     const pose = x.scene.components(W.Pose).read(view, entity) orelse return;
-    world.skeleton(skeleton.bones, .from(pose.bones.items().slice()), .{ .color = d.colors().second });
+    world.skeleton(skeleton.bones.slice(), pose.bones.items(), .{ .color = d.colors().second });
 }
 
 /// Its box, or where it is if it has none, and its name.
@@ -404,11 +404,11 @@ fn mark(x: *Over, d: Ui.Draw, world: W.WorldDraw, view: W.SceneView, entity: W.E
         world.box(b.min, b.max, color, thickness);
         above = .init((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2);
     }
-    const to = world.project(above).get() orelse return;
+    const to = world.project(above) orelse return;
     const name = scene.components(W.Name).read(view, entity) orelse return;
     const style: Ui.TextStyle = .{ .color = color, .glow = 4, .glowColor = 0x000000FF };
-    const size = d.measure(name.text, style);
-    _ = d.text(.{ .x = to.x - size.x / 2, .y = to.y - size.y - 6 }, name.text, style);
+    const size = d.measure(name.text.slice(), style);
+    _ = d.text(.{ .x = to.x - size.x / 2, .y = to.y - size.y - 6 }, name.text.slice(), style);
 }
 
 /// What a click along `ray` is on.
@@ -417,5 +417,5 @@ fn nearest(x: *Over, view: W.SceneView, ray: W.Ray) ?W.EntityId {
     defer x.picking.leave(in);
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
-    return view.hit(ray, .from(x.with.items)).get();
+    return view.hit(ray, x.with.items);
 }

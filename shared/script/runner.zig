@@ -41,39 +41,31 @@ pub fn Runner(comptime Engine: type) type {
 
         var plugin: Plugin = .{};
 
-        fn entry() callconv(.c) W.PluginMain {
-            return .from(&plugin);
-        }
-
         comptime {
-            @export(&entry, .{ .name = std.mem.span(W.entry) });
-        }
-
-        pub fn apiLevel(_: *Plugin) u32 {
-            return W.api_level;
+            W.entry.give(&plugin);
         }
 
         pub fn start(p: *Plugin, wraith: W.Api) Skry.Promise(W.StartError) {
             p.heap = .{ .heap = wraith.heap() };
             p.runtime = wraith.runtime();
-            wraith.runScripts(.from(Engine.language), .from(p));
-            return rt.settled(p.runtime, Skry.Promise(W.StartError), .from(@as(W.StartError.Error!void, {}))) catch .none;
+            wraith.runScripts(Engine.language, .from(p));
+            return .ready(p.runtime, {});
         }
 
         pub fn stop(p: *Plugin) Skry.Done {
-            return rt.settled(p.runtime, Skry.Done, {}) catch .none;
+            return .ready(p.runtime);
         }
 
         pub fn load(_: *Plugin, source: W.ScriptSource, wraith: W.Api) W.Script {
             const s = open(source, wraith) catch |err| {
-                if (err == error.OutOfMemory) wraith.log().write(.err, .from("out of memory to start it"));
+                if (err == error.OutOfMemory) wraith.log().write(.err, "out of memory to start it");
                 return .none;
             };
             return .from(s);
         }
 
         fn open(source: W.ScriptSource, wraith: W.Api) error{ OutOfMemory, Failed }!*Script {
-            var heap: sync.Heap = .{ .heap = wraith.scope(.from(Engine.language)).heap() };
+            var heap: sync.Heap = .{ .heap = wraith.scope(Engine.language).heap() };
             const s = try heap.allocator().create(Script);
             errdefer heap.allocator().destroy(s);
             s.* = .{ .source = source, .runtime = wraith.runtime(), .heap = heap, .engine = undefined };
@@ -125,7 +117,7 @@ pub fn Runner(comptime Engine: type) type {
             const Promise = Skry.Promise(W.ScriptError);
 
             fn settled(b: *Block, result: W.ScriptError.Error!void) Promise {
-                return rt.settled(b.script.runtime, Promise, .from(result)) catch .none;
+                return .ready(b.script.runtime, result);
             }
 
             pub fn start(b: *Block) Promise {
@@ -142,9 +134,9 @@ pub fn Runner(comptime Engine: type) type {
                 defer arena.deinit();
                 const a = arena.allocator();
                 const file = s.source.file();
-                const blob = s.source.read(.empty, file).get() catch |err| return rt.explain(s.runtime, error.Failed, "{s}", .{try whyOf(a, s.runtime, err)});
+                const blob = s.source.read("", file) catch |err| return rt.explain(s.runtime, error.Failed, "{s}", .{try whyOf(a, s.runtime, err)});
                 defer blob.owner.drop();
-                if (try s.engine.run(a, file.slice(), blob.bytes.slice())) |why| return rt.explain(s.runtime, error.Failed, "{s}", .{why});
+                if (try s.engine.run(a, file, blob.bytes.slice())) |why| return rt.explain(s.runtime, error.Failed, "{s}", .{why});
             }
 
             pub fn stop(b: *Block) Promise {
@@ -153,14 +145,14 @@ pub fn Runner(comptime Engine: type) type {
                 return b.settled({});
             }
 
-            pub fn act(b: *Block, name: skry.String) Promise {
-                if (b.of) |x| return x.act(name.slice());
+            pub fn act(b: *Block, name: []const u8) Promise {
+                if (b.of) |x| return x.act(name);
                 return b.settled(rt.explain(b.script.runtime, error.Failed, "only Skry has actions", .{}));
             }
 
-            pub fn made(b: *Block, name: skry.String) usize {
+            pub fn made(b: *Block, name: []const u8) usize {
                 const x = b.of orelse return 0;
-                return Engine.Parts.Hooks.madeAt(x.core, x.core.names.get(name.slice()) orelse return 0) orelse 0;
+                return Engine.Parts.Hooks.madeAt(x.core, x.core.names.get(name) orelse return 0) orelse 0;
             }
 
             pub fn drop(b: *Block) void {
@@ -179,16 +171,16 @@ pub fn whyOf(a: Allocator, runtime: rt.Runtime, err: anyerror) error{OutOfMemory
 
 /// A script's unit in `a`, and this platform's variant of it.
 pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemory, Failed }!struct { *const lang.Unit, usize } {
-    const sources = source.sources().slice();
+    const sources = source.sources();
     const inputs = try a.alloc(lang.CheckInput, sources.len);
     for (sources, inputs) |s, *in| in.* = .{ .path = s.path.slice(), .source = s.text.slice(), .private = s.is_private, .outside = s.is_outside };
-    const given = source.libraries().slice();
+    const given = source.libraries();
     const skbs = try a.alloc(lang.skb.Library, given.len);
     for (given, skbs) |l, *to| to.* = .{ .name = l.name.slice(), .text = l.skb.slice() };
     var why: []const u8 = "";
     const read = lang.skb.readAll(a, skbs, &why) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
-        log.write(.err, .from(try std.fmt.allocPrint(a, "can't read what it uses: {s}", .{if (why.len > 0) why else @errorName(err)})));
+        log.write(.err, try std.fmt.allocPrint(a, "can't read what it uses: {s}", .{if (why.len > 0) why else @errorName(err)}));
         return error.Failed;
     };
     const libraries = try a.alloc(lang.CheckLibrary, skbs.len);
@@ -202,17 +194,17 @@ pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemo
                 const at = lang.location(inputs[p.file].source, p.at);
                 break :blk try std.fmt.allocPrint(a, "{s}:{d}:{d}: {s}", .{ inputs[p.file].path, at.line, at.column, p.message });
             };
-            log.write(.err, .from(text));
+            log.write(.err, text);
         }
         return error.Failed;
     };
     const tags = try a.alloc([]const u8, unit.targets.len);
-    for (unit.targets, tags) |set, *tag| tag.* = source.target(.from(set.name)).optional() orelse {
-        log.write(.err, .from(try std.fmt.allocPrint(a, "can't tell which of {s}'s games this is. Pick it in the workbench's title bar", .{set.name})));
+    for (unit.targets, tags) |set, *tag| tag.* = source.target(set.name) orelse {
+        log.write(.err, try std.fmt.allocPrint(a, "can't tell which of {s}'s games this is. Pick it in the workbench's title bar", .{set.name}));
         return error.Failed;
     };
     const variant = unit.variant(dyn.platform.?, tags) orelse {
-        log.write(.err, .from("its .skry has nothing for this platform"));
+        log.write(.err, "its .skry has nothing for this platform");
         return error.Failed;
     };
     return .{ unit, variant };

@@ -175,7 +175,7 @@ const Pairs = struct {
         @memcpy(p.unit[0..p.unit_len], range.unit.slice());
         const one = testing.allocator.create(One) catch return;
         one.* = .{ .of = value };
-        ui.with(.{ .grow = 1 }).number(.from(p.says), value.get().might, range, .owned(one, One.might, One.drop));
+        ui.with(.{ .grow = 1 }).number(p.says, value.get().might, range, .owned(one, One.might, One.drop));
     }
 
     pub fn summary(_: *Pairs, _: Stats) skry.String {
@@ -189,7 +189,7 @@ const Pairs = struct {
 
 const Grids = struct {
     pub fn draw(_: *Grids, ui: Ui.View, value: W.Shown(Grid)) void {
-        ui.text(if (value.canSet()) .from("can be set") else .from("can't be"));
+        ui.text(if (value.canSet()) "can be set" else "can't be");
     }
 
     pub fn summary(_: *Grids, value: Grid) skry.String {

@@ -137,7 +137,7 @@ pub fn close(p: *Debug) void {
 pub fn build(p: *Debug, _: std.mem.Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(p, list));
     const corner = ui.corner();
-    corner.with(.{ .key = .from("showing"), .width = 124 }).choice(.empty, .from(@as([]const wraith.skry.String, &shown)), p.showing, .init(p, setShowing));
+    corner.with(.{ .key = .from("showing"), .width = 124 }).choice("", @as([]const wraith.skry.String, &shown), p.showing, .init(p, setShowing));
     switch (p.showing) {
         inline 0, 1 => |i| {
             p.rowsOf(i).search(corner);
@@ -165,7 +165,7 @@ fn listed(p: *Debug, ui: Ui.View, comptime i: u32, comptime take: fn (*Debug) an
     const rows = p.rowsOf(i);
     rows.restart();
     take(p) catch {};
-    ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .size = .small, .tone = .soft }).text(.from(p.said.items));
+    ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .size = .small, .tone = .soft }).text(p.said.items);
     rows.table(ui.with(.{ .key = .from(names[i]) }).column(), none, .none) catch {};
 }
 
@@ -202,9 +202,9 @@ fn takeEntities(p: *Debug) anyerror!void {
     if (view.table == null) return;
     defer view.drop();
     const a = p.entities.arena.allocator();
-    for (view.entities().slice()) |one| {
+    for (view.entities()) |one| {
         const label = try std.fmt.allocPrint(a, "{d} {s}", .{ @backingInt(one.entity), one.name.slice() });
-        for ((view.components(one.entity).get() catch continue).slice()) |c| {
+        for ((view.components(one.entity) catch continue)) |c| {
             const component = try p.entities.text(c.name.slice());
             try p.entities.add(.{ .key = listing.keyOf(.{ @backingInt(one.entity), component }), .entity = @backingInt(one.entity), .label = label, .component = component, .generation = c.generation, .value = try valueOf(a, c) });
         }

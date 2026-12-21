@@ -54,8 +54,8 @@ pub fn build(p: *Threads, _: std.mem.Allocator, ui: Ui.View) !void {
         .threads => p.running.rows.search(corner),
         .tasks => p.tasks.rows.search(corner),
     }
-    corner.with(.{ .on = p.shows == .threads, .tip = .from("Every thread in the process") }).button(.from("Threads"), .init(p, set("shows", .threads)));
-    corner.with(.{ .on = p.shows == .tasks, .tip = .from("Tasks from Wraith and its plugins") }).button(.from("Tasks"), .init(p, set("shows", .tasks)));
+    corner.with(.{ .on = p.shows == .threads, .tip = .from("Every thread in the process") }).button("Threads", .init(p, set("shows", .threads)));
+    corner.with(.{ .on = p.shows == .tasks, .tip = .from("Tasks from Wraith and its plugins") }).button("Tasks", .init(p, set("shows", .tasks)));
 }
 
 fn set(comptime what: []const u8, comptime to: @FieldType(Threads, what)) fn (*Threads) void {
@@ -77,10 +77,10 @@ fn list(p: *Threads, ui: Ui.View) void {
     const right = sides.with(.{ .key = .from("beside"), .grow = 0.4 }).column();
     if (p.shows == .tasks) return p.stack.build(right, one);
     const tools = right.toolbar();
-    tools.with(.{ .on = p.beside == .stack }).button(.from("Call stack"), .init(p, set("beside", .stack)));
-    tools.with(.{ .on = p.beside == .registers }).button(.from("Registers"), .init(p, set("beside", .registers)));
+    tools.with(.{ .on = p.beside == .stack }).button("Call stack", .init(p, set("beside", .stack)));
+    tools.with(.{ .on = p.beside == .registers }).button("Registers", .init(p, set("beside", .registers)));
     if (p.beside == .stack) return p.stack.build(right, one);
-    const cpu = p.shared.api.debugger().registers(one.thread).get() orelse return right.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .tone = .quiet }).text(.from(CallStack.no_thread));
+    const cpu = p.shared.api.debugger().registers(one.thread) orelse return right.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .tone = .quiet }).text(CallStack.no_thread);
     p.grid.build(right, &cpu, null);
 }
 

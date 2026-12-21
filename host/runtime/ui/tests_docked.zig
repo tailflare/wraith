@@ -60,37 +60,37 @@ const Docks = struct {
 
     fn buildList(d: *Docks, ui: Ui.View) void {
         d.called(&d.lists);
-        ui.text(.from("A list"));
+        ui.text("A list");
     }
 
     fn buildMore(d: *Docks, ui: Ui.View) void {
         d.called(&d.mores);
-        ui.text(.from("More"));
+        ui.text("More");
     }
 
     fn buildFile(d: *Docks, ui: Ui.View) void {
         d.called(&d.files);
-        ui.text(.from("A file"));
+        ui.text("A file");
     }
 
     fn buildEmpty(d: *Docks, ui: Ui.View) void {
         d.called(&d.empties);
-        ui.text(.from("Nothing's open"));
+        ui.text("Nothing's open");
     }
 
     fn buildBar(d: *Docks, ui: Ui.View) void {
         d.called(&d.bars);
-        ui.text(.from("example"));
+        ui.text("example");
     }
 
     fn work(d: *Docks, at: W.Layout) void {
         const sides = at.across(0.3);
-        sides.tabs(.from(&[_]skry.String{.from("list")}));
+        sides.tabs(&[_]skry.String{.from("list")});
         sides.documents(.init(d, buildEmpty));
     }
 
     fn look(_: *Docks, at: W.Layout) void {
-        at.tabs(.from(&[_]skry.String{ .from("more"), .from("missing") }));
+        at.tabs(&[_]skry.String{ .from("more"), .from("missing") });
     }
 
     /// Waits for two more frames, so that one has started since.
@@ -119,8 +119,8 @@ test "a docked tool's panels are where its modes have them, and all it's given i
     d.list = d.tool.add(.{ .key = .from("list"), .title = .from("List"), .live = true }, .init(&d, Docks.buildList));
     d.more = d.tool.add(.{ .key = .from("more"), .title = .from("More") }, .init(&d, Docks.buildMore));
     d.tool.bar(.init(&d, Docks.buildBar));
-    d.tool.mode(.from("work"), .init(&d, Docks.work));
-    d.tool.mode(.from("look"), .init(&d, Docks.look));
+    d.tool.mode("work", .init(&d, Docks.work));
+    d.tool.mode("look", .init(&d, Docks.look));
     try reaches(&d.lists, 3);
     try reaches(&d.empties, 1);
     try reaches(&d.bars, 3);
@@ -146,8 +146,8 @@ test "a docked tool's panels are where its modes have them, and all it's given i
     try testing.expect(d.file.isSeen() and d.file.isUsed() and d.list.isSeen() and !d.more.isSeen());
     try testing.expectEqual(0, d.tool.currentMode());
     d.file.setUnsaved(true);
-    d.file.setCount(.from(3));
-    d.file.setTitle(.from("other.txt"));
+    d.file.setCount(3);
+    d.file.setTitle("other.txt");
     d.file.setOpen(false);
     try d.wait();
     try testing.expect(!d.file.isOpen() and !d.file.isSeen());

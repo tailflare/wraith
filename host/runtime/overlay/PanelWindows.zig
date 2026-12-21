@@ -122,8 +122,8 @@ pub const Window = struct {
         x.panel.?.changed();
     }
 
-    pub fn setTitle(x: *Window, title: skry.String) void {
-        const copy = x.a.dupe(u8, title.slice()) catch return;
+    pub fn setTitle(x: *Window, title: []const u8) void {
+        const copy = x.a.dupe(u8, title) catch return;
         x.lock.lock();
         defer x.lock.unlock();
         if (x.title) |t| x.a.free(t);
@@ -235,7 +235,7 @@ const Title = struct {
     text: []const u8 = "",
 
     fn build(t: *Title, ui: Ui.View) void {
-        ui.text(.from(t.text));
+        ui.text(t.text);
     }
 
     fn due(_: *Title) void {}
@@ -256,7 +256,7 @@ test "its window's as its plugin has it, and goes with it" {
     const page = p.find(1).?;
     try std.testing.expect(page.frame != null);
     one.run();
-    one.setTitle(.from("First"));
+    one.setTitle("First");
     two.setOpen(true);
     // As the player closes it
     windows.close(page);

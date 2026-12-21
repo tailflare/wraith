@@ -37,7 +37,7 @@ pub fn Page(comptime T: type) type {
 
         fn build(p: *Self, ui: Ui.View) void {
             _ = p.arena.reset(.retain_capacity);
-            p.of.build(p.arena.allocator(), ui) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory."));
+            p.of.build(p.arena.allocator(), ui) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
         }
     };
 }

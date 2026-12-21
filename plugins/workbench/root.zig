@@ -20,17 +20,13 @@ const Plugin = struct {
     project: Edits = undefined,
     workbench: ?*Workbench = null,
 
-    pub fn apiLevel(_: *Plugin) u32 {
-        return W.api_level;
-    }
-
     pub fn start(p: *Plugin, given: W.Api) Skry.Promise(W.StartError) {
         p.api = given;
         p.heaps = .init(given);
         builtin.log_a = p.heaps.get(.main);
         builtin.log = given.log();
-        builtin.tasks = .{ .tasks = given.tasks() };
-        return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(p.open())) catch .none;
+        builtin.tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
+        return .ready(given.runtime(), p.open());
     }
 
     fn open(p: *Plugin) W.StartError.Error!void {
@@ -51,19 +47,14 @@ const Plugin = struct {
             p.project.close();
         }
         p.workbench = null;
-        return rt.settled(p.api.runtime(), Skry.Done, {}) catch .none;
+        return .ready(p.api.runtime());
     }
 };
 
 var plugin: Plugin = .{};
 
-export fn wraith_plugin() callconv(.c) W.PluginMain {
-    return .from(&plugin);
-}
-
 comptime {
-    const entry: W.Entry = &wraith_plugin;
-    _ = entry;
+    W.entry.give(&plugin);
 }
 
 test {

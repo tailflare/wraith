@@ -143,7 +143,7 @@ pub fn bonesOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) []const W.
 }
 
 pub fn worldsOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) []const Mat4d {
-    return if (scene.components(W.Pose).read(view, entity)) |x| x.bones.items().slice() else &.{};
+    return if (scene.components(W.Pose).read(view, entity)) |x| x.bones.items() else &.{};
 }
 
 pub fn editsOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) []const W.BoneOverride {
@@ -253,8 +253,8 @@ fn put(a: std.mem.Allocator, all: *std.ArrayList(W.BoneOverride), edit: W.BoneOv
 /// Without any it's removed.
 pub fn set(scene: W.Scene, entity: W.EntityId, all: []const W.BoneOverride, chains: []const W.IkChain) !void {
     const overrides = scene.components(W.SkeletonOverride);
-    if (all.len > 0 or chains.len > 0) return overrides.set(entity, .{ .bones = .from(all), .chains = .from(chains) }).check();
-    overrides.remove(entity).check() catch |err| if (err != error.NotFound) return err;
+    if (all.len > 0 or chains.len > 0) return overrides.set(entity, .{ .bones = .from(all), .chains = .from(chains) });
+    overrides.remove(entity) catch |err| if (err != error.NotFound) return err;
 }
 
 /// What an `onTop` one does to its bone, in its own axes.

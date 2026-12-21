@@ -17,8 +17,7 @@ error TimeoutError {
     Cancelled,
 }
 
-/// The plugin's tasks, on Wraith's threads unless they `enter` a phase or go `toWindow`. Waiting frees the thread. Unloading cancels them and waits.
-/// A task belongs to the `Scope` it started in, which names it in the debugger and timings.
+/// The plugin's tasks, on Wraith's threads. Waiting frees the thread, and unloading cancels them.
 trait Tasks {
     /// Runs `work` as a task. Any thread. If it can't, returns false and drops `work`.
     fn spawn(work: fn() void) bool;
@@ -43,8 +42,7 @@ trait Tasks {
     ///     tasks.timeout(work, 2000)
     [Parks] fn timeout(work: fn() void, ms: u32) TimeoutError!void;
 
-    /// Carries on during the next `T`, on its thread: call it in a task, or await it.
-    /// `CantMove` off fibers in native code: await it, or use `within`.
+    /// Carries on during the next `T`, on its thread. Off fibers, await it or use `within`.
     [Parks] fn toPhase<T: struct>(when: When) PhaseError!void;
 
     /// Carries on on the game window's thread.
@@ -80,6 +78,9 @@ trait Tasks {
 
     /// Takes `lock`, suspending this task while another has it, or blocking a thread that isn't a task. False if `cancelable` and this task was cancelled while it waited.
     [Parks] fn lock(lock: *Lock, cancelable: bool) bool;
+
+    /// Takes `lock` if nobody has it. Any thread.
+    fn tryLock(lock: *Lock) bool;
 
     /// Lets the next waiting for `lock` take it. Any thread.
     fn unlock(lock: *Lock) void;

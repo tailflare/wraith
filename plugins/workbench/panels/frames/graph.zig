@@ -55,7 +55,7 @@ pub fn draw(d: Ui.Draw, a: std.mem.Allocator, size: Vec2f, g: Graph, points: *Po
         } else points.appendAssumeCapacity(now);
         ago += g.times[i] / 1000;
     }
-    if (points.items.len > 1) d.path(.from(@as([]const Vec2f, points.items)), d.colors().accent, 2, false);
+    if (points.items.len > 1) d.path(@as([]const Vec2f, points.items), d.colors().accent, 2, false);
 
     var edge = std.math.inf(f32);
     ago = 0;
@@ -73,7 +73,7 @@ pub fn draw(d: Ui.Draw, a: std.mem.Allocator, size: Vec2f, g: Graph, points: *Po
         edge = p.x;
         var buf: [32]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{d:.1}", .{g.times[i]}) catch "";
-        const wide = d.measure(.from(text), .{ .font = .code, .size = 11 }).x;
+        const wide = d.measure(text, .{ .font = .code, .size = 11 }).x;
         _ = label.put(d, .{ .x = if (p.x + 9 + wide > plot.x) p.x - 9 - wide else p.x + 9, .y = p.y - label.high / 2 }, 0, .left, d.colors().soft, text);
     }
 

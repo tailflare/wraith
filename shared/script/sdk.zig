@@ -165,7 +165,7 @@ pub fn isOwned(u: *const Unit, t: Unit.TypeId) bool {
 /// Whether scripts can use it. Not yet supported for ones found by their namespace's loader.
 pub fn isFound(u: *const Unit, d: Unit.DeclId) bool {
     return switch (u.decl(d).kind) {
-        .function => |f| f.found != .table and !f.signature.variadic,
+        .function => |f| f.found != .table and f.found != .entry and !f.signature.variadic,
         .static => |s| s.found != .table,
         else => false,
     };

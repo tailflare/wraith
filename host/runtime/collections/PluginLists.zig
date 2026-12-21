@@ -69,7 +69,7 @@ pub fn deinit(p: *PluginLists) void {
 pub fn say(p: *PluginLists, comptime fmt: []const u8, args: anytype) void {
     const text = std.fmt.allocPrint(p.a, "a list of " ++ fmt, args) catch return;
     defer p.a.free(text);
-    if (p.things.api.table != null) p.things.api.log().write(.err, .from(text));
+    if (p.things.api.table != null) p.things.api.log().write(.err, text);
 }
 
 pub fn make(p: *PluginLists, T: Skry.TypeId) list.Any {

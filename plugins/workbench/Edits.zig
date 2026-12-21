@@ -49,7 +49,7 @@ const every = std.time.ns_per_s;
 /// What wasn't saved is back once it has. In a task, before the project's scripts run.
 pub fn open(e: *Edits, a: Allocator, api: W.Api) !void {
     e.* = .{ .a = a, .api = api };
-    if (api.project().folder().optional()) |f| e.folder = try a.dupe(u8, f);
+    if (api.project().folder()) |f| e.folder = try a.dupe(u8, f);
     errdefer e.free();
     if (e.folder != null) api.tasks().blocking(.init(e, restore));
     e.group = api.tasks().group();
@@ -125,20 +125,20 @@ pub fn dataOf(files: []const File, path: []const u8) ?[]const u8 {
 /// Its current files, allocated with `a`, an arena.
 pub fn all(e: *const Edits, a: Allocator) ![]File {
     const p = e.project();
-    const listed = p.list(.empty, .empty).slice();
+    const listed = p.list("", "");
     const paths = try a.alloc([]const u8, listed.len);
     for (listed, paths) |from, *to| to.* = try a.dupe(u8, from.slice());
     var out: std.ArrayList(File) = try .initCapacity(a, paths.len);
     for (paths) |path| {
         // Gone since
-        const data = p.read(.from(path)).get() catch continue;
-        out.appendAssumeCapacity(.{ .path = path, .data = try a.dupe(u8, data.slice()) });
+        const data = p.read(path) catch continue;
+        out.appendAssumeCapacity(.{ .path = path, .data = try a.dupe(u8, data) });
     }
     return out.items;
 }
 
 fn replace(e: *const Edits, a: Allocator, files: []const File) !void {
-    try e.project().replace(.from(try disk.given(a, files))).check();
+    try e.project().replace(try disk.given(a, files));
 }
 
 fn copies(e: *Edits) void {
@@ -189,7 +189,7 @@ fn isSaved(e: *Edits, a: Allocator, now: u32) !void {
 
 /// No files.
 pub fn clear(e: *Edits) !void {
-    try e.project().replace(.empty).check();
+    try e.project().replace(&.{});
 }
 
 // As a package
@@ -204,8 +204,9 @@ pub const Identity = struct {
 /// What its `plugin.skry` says, allocated with `a`, an arena. Empty if it can't be read.
 pub fn identity(e: *const Edits, a: Allocator) Identity {
     const p = e.project();
-    const name = (p.name().get() catch return .{}).optional() orelse return .{};
-    const plugin = (p.plugin().get() catch return .{}).get() orelse return .{};
+    const name = p.name() catch return .{};
+    if (name.len == 0) return .{};
+    const plugin = (p.plugin() catch return .{}) orelse return .{};
     return .{ .name = a.dupe(u8, name) catch return .{}, .version = a.dupe(u8, plugin.version.slice()) catch return .{} };
 }
 
@@ -217,22 +218,22 @@ pub fn identify(e: *Edits, title: []const u8, as: Identity) !void {
     const p = e.project();
     const was = try e.textOf(a, plugin_file);
     e.describe(title, as) catch |err| {
-        if (was) |x| p.write(.from(plugin_file), .from(x)).check() catch {} else p.remove(.from(plugin_file));
+        if (was) |x| p.write(plugin_file, x) catch {} else p.remove(plugin_file);
         return err;
     };
 }
 
 fn textOf(e: *const Edits, a: Allocator, path: []const u8) !?[]const u8 {
-    const text = e.project().read(.from(path)).get() catch |err| return if (err == error.NotFound) null else err;
-    return try a.dupe(u8, text.slice());
+    const text = e.project().read(path) catch |err| return if (err == error.NotFound) null else err;
+    return try a.dupe(u8, text);
 }
 
 fn describe(e: *Edits, title: []const u8, as: Identity) !void {
     const p = e.project();
-    try p.setTitle(.from(title)).check();
-    try p.setName(.from(as.name)).check();
-    try p.setVersion(.from(as.version)).check();
-    _ = try p.plugin().get();
+    try p.setTitle(title);
+    try p.setName(as.name);
+    try p.setVersion(as.version);
+    _ = try p.plugin();
 }
 
 fn exportTo(e: *Edits, a: Allocator, path: []const u8) !void {
@@ -266,11 +267,11 @@ pub fn merge(e: *Edits, package: *const W.PluginPackage, takes: bool) !usize {
     const here = try e.all(a);
     const p = e.project();
     if (here.len == 0) {
-        try p.replace(package.files).check();
+        try p.replace(package.files.slice());
         return 0;
     }
     var scripts: std.ArrayList([]const u8) = .empty;
-    if ((try p.plugin().get()).get()) |x| for (x.scripts.slice()) |s| try scripts.append(a, try a.dupe(u8, s.slice()));
+    if ((try p.plugin())) |x| for (x.scripts.slice()) |s| try scripts.append(a, try a.dupe(u8, s.slice()));
     const had = scripts.items.len;
     for (package.plugin.scripts.slice()) |s| try add(a, &scripts, s.slice());
 
@@ -288,7 +289,7 @@ pub fn merge(e: *Edits, package: *const W.PluginPackage, takes: bool) !usize {
     try e.replace(a, files.items);
     if (scripts.items.len > had) try e.setScripts(scripts.items);
     for (package.files.slice()) |f| if (std.mem.eql(u8, f.path.slice(), addresses_file)) {
-        return (try e.api.addressList().merge(.from(f.data.slice()), package.plugin.title).get()).len;
+        return (try e.api.addressList().merge(f.data.slice(), package.plugin.title.slice())).len;
     };
     return 0;
 }
@@ -303,7 +304,7 @@ pub fn setScripts(e: *Edits, paths: []const []const u8) !void {
     const to = try e.a.alloc(skry.String, paths.len);
     defer e.a.free(to);
     for (paths, to) |path, *x| x.* = .from(path);
-    try e.project().setScripts(.from(to)).check();
+    try e.project().setScripts(to);
 }
 
 // File operations, one at a time

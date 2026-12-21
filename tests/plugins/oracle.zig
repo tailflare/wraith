@@ -61,12 +61,12 @@ var described: [64]u8 = undefined;
 
 export fn describe(shape: O.Shape) skry.String {
     defer done(shape);
-    return .from(std.fmt.bufPrint(&described, "a {s}", .{shape.name().slice()}) catch unreachable);
+    return .from(std.fmt.bufPrint(&described, "a {s}", .{shape.name()}) catch unreachable);
 }
 
 export fn checked(shape: O.Shape, limit: u32) skry.Result(O.OracleError, u32) {
     defer done(shape);
-    return shape.check(limit);
+    return .from(shape.check(limit));
 }
 
 extern "kernel32" fn Sleep(ms: u32) callconv(.winapi) void;
@@ -77,7 +77,7 @@ export fn waited(shape: O.Shape, n: u32) skry.Result(O.OracleError, u32) {
     defer p.drop();
     while (!p.settled()) Sleep(1);
     var out: skry.Result(O.OracleError, u32) = undefined;
-    p.take(&out).check() catch return .from(error.Failed);
+    p.take(&out) catch return .from(error.Failed);
     return out;
 }
 

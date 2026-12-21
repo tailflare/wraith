@@ -68,8 +68,8 @@ pub fn build(n: *Notices, ui: Ui.View) void {
     const card = ui.with(.{ .key = .from("notices"), .spacing = 2 }).card();
     inline for (lines, 0..) |l, i| if (now & (1 << i) != 0) {
         const row = card.with(.{ .key = .from(l[0]), .spacing = 4 }).row();
-        row.with(.{ .tone = .warning, .size = .small }).text(.from(l[2]));
-        row.with(.{ .size = .small, .tone = .quiet, .icon = .from("x"), .tip = .from("Hide in this game") }).button(.empty, .init(n, closes(l[0])));
+        row.with(.{ .tone = .warning, .size = .small }).text(l[2]);
+        row.with(.{ .size = .small, .tone = .quiet, .icon = .from("x"), .tip = .from("Hide in this game") }).button("", .init(n, closes(l[0])));
     };
 }
 

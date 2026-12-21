@@ -56,30 +56,30 @@ fn changed(p: *Prompt, _: bool) void {
 
 /// Highlights in the language of the script it runs in.
 pub fn follow(p: *Prompt) void {
-    p.editor.setLanguage(.from(if (p.of.scripts.picked) |one| one.language else ""));
+    p.editor.setLanguage(if (p.of.scripts.picked) |one| one.language else "");
 }
 
-fn completes(p: *Prompt, text: skry.String, caret: u32) Words.Completions {
+fn completes(p: *Prompt, text: []const u8, caret: u32) Words.Completions {
     const one = p.of.scripts.picked orelse return .none;
-    const from, const to = lib_view.names.around(text.slice(), caret);
-    return p.words.ask(p.of.shared.api.runtime(), one.session, text.slice()[from..to]);
+    const from, const to = lib_view.names.around(text, caret);
+    return p.words.ask(p.of.shared.api.runtime(), one.session, text[from..to]);
 }
 
-fn entered(p: *Prompt, text: skry.String) bool {
+fn entered(p: *Prompt, text: []const u8) bool {
     if (p.of.scripts.picked) |one| if (!one.session.isComplete(text)) return false;
-    p.enter(text.slice());
+    p.enter(text);
     return true;
 }
 
 /// Whether or not it's whole.
 pub fn run(p: *Prompt) void {
-    p.enter(p.editor.text().slice());
+    p.enter(p.editor.text());
 }
 
 fn enter(p: *Prompt, code: []const u8) void {
     p.remember(code);
     p.of.enter(code);
-    p.editor.set(.empty);
+    p.editor.set("");
 }
 
 /// To be recalled.
@@ -95,14 +95,14 @@ fn remember(p: *Prompt, code: []const u8) void {
 fn recall(p: *Prompt, by: i32) void {
     const n = p.history.items.len;
     if (if (by < 0) p.at == 0 else p.at >= n) return;
-    if (p.at == n) p.draft.set(p.a, p.editor.text().slice()) catch return;
+    if (p.at == n) p.draft.set(p.a, p.editor.text()) catch return;
     if (by < 0) p.at -= 1 else p.at += 1;
-    p.editor.set(.from(if (p.at == n) p.draft.get() else p.history.items[p.at]));
+    p.editor.set(if (p.at == n) p.draft.get() else p.history.items[p.at]);
 }
 
 /// `code` to be changed and run, with the keyboard.
 pub fn set(p: *Prompt, code: []const u8) void {
-    p.editor.set(.from(code));
+    p.editor.set(code);
     p.at = p.history.items.len;
     const end = p.editor.caret();
     p.editor.select(.{ .start = end, .end = end });
@@ -118,11 +118,11 @@ const Fake = struct {
         return .from(f.in.get());
     }
 
-    pub fn set(f: *Fake, to: skry.String) void {
-        f.in.set(testing.allocator, to.slice()) catch unreachable;
+    pub fn set(f: *Fake, to: []const u8) void {
+        f.in.set(testing.allocator, to) catch unreachable;
     }
 
-    pub fn replace(_: *Fake, _: Ui.TextRange, _: skry.String) void {}
+    pub fn replace(_: *Fake, _: Ui.TextRange, _: []const u8) void {}
 
     pub fn caret(_: *Fake) u32 {
         return 0;
@@ -133,8 +133,8 @@ const Fake = struct {
     }
 
     pub fn select(_: *Fake, _: Ui.TextRange) void {}
-    pub fn mark(_: *Fake, _: skry.ConstSlice(Ui.Mark)) void {}
-    pub fn setLanguage(_: *Fake, _: skry.String) void {}
+    pub fn mark(_: *Fake, _: []const Ui.Mark) void {}
+    pub fn setLanguage(_: *Fake, _: []const u8) void {}
     pub fn drop(_: *Fake) void {}
 };
 
@@ -149,9 +149,9 @@ test "what was entered is gone through, and what was being typed is there after 
     }
     for ([_][]const u8{ "one", "two", "two", " " }) |code| p.remember(code);
     try testing.expectEqual(2, p.history.items.len);
-    p.editor.set(.from("typed"));
+    p.editor.set("typed");
     for ([_]struct { i32, []const u8 }{ .{ 1, "typed" }, .{ -1, "two" }, .{ -1, "one" }, .{ -1, "one" }, .{ 1, "two" }, .{ 1, "typed" } }) |x| {
         p.recall(x[0]);
-        try testing.expectEqualStrings(x[1], p.editor.text().slice());
+        try testing.expectEqualStrings(x[1], p.editor.text());
     }
 }

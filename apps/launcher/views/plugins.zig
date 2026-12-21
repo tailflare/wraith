@@ -17,7 +17,7 @@ pub fn show(p: Page, page: Ui.View) !void {
     const l = &m.plugins;
     const ui, const head = p.titled(page, "PLUGINS");
     head.gap();
-    head.button(.from("ON THE SITE"), try p.press(follow, .{ m, try std.fmt.allocPrint(p.a, "{s}/plugins", .{site(l)}) }));
+    head.button("ON THE SITE", try p.press(follow, .{ m, try std.fmt.allocPrint(p.a, "{s}/plugins", .{site(l)}) }));
     const updates = l.updates();
     if (updates > 0) head.with(.{ .tone = .main, .enabled = !l.isBusy("") }).button(try p.print("UPDATE ALL · {d}", .{updates}), try p.press(Plugins.update, .{ l, "" }));
 
@@ -35,7 +35,7 @@ pub fn show(p: Page, page: Ui.View) !void {
         bar.with(.{ .size = .small, .on = l.show == show_ }).button(try p.print("{s} {d}", .{ label, count }), try p.press(Plugins.setShow, .{ l, show_ }));
     }
     bar.gap();
-    bar.with(.{ .width = 260 }).field(.from("Find a plugin"), .from(l.find.items), try p.typed(Plugins.setFind, .{l}), .none, .none);
+    bar.with(.{ .width = 260 }).field("Find a plugin", l.find.items, try p.typed(Plugins.setFind, .{l}), .none, .none);
 
     if (!l.all.heard) return p.note(ui, "Loading…");
     const shown = try l.picked(p.a, false);
@@ -49,7 +49,7 @@ pub fn show(p: Page, page: Ui.View) !void {
 
     const rest = try l.picked(p.a, true);
     if (rest.len == 0) return;
-    const fold = ui.box().with(.{ .folded = true, .spacing = 12 }).section(.from("BUILT-INS"));
+    const fold = ui.box().with(.{ .folded = true, .spacing = 12 }).section("BUILT-INS");
     for (rest) |one| try card(p, fold, one);
 }
 
@@ -58,10 +58,10 @@ fn offer(p: Page, ui: Ui.View) !void {
     const l = &p.m.plugins;
     if (l.offer.items.len == 0) return;
     const box = ui.with(.{ .tone = .main, .spacing = 10 }).card();
-    if (!l.all.heard) return box.text(.from("Loading…"));
+    if (!l.all.heard) return box.text("Loading…");
     const one = l.listingOf(l.offer.items) orelse {
         box.text(try p.print("There's no plugin {s} in the catalog.", .{l.offer.items}));
-        return box.button(.from("OK"), .init(l, Plugins.dismiss));
+        return box.button("OK", .init(l, Plugins.dismiss));
     };
     const about = &one.manifest.plugin;
     const version = if (l.offer_version.items.len > 0) l.offer_version.items else one.manifest.plugin.version.slice();
@@ -69,17 +69,17 @@ fn offer(p: Page, ui: Ui.View) !void {
     if (l.isBusy(one.id.slice())) return box.text(try p.print("Installing {s} {s}…", .{ about.title.slice(), version }));
     if (have != null and std.mem.eql(u8, have.?, version)) {
         box.text(try p.print("{s} {s} is installed.", .{ about.title.slice(), version }));
-        return box.button(.from("OK"), .init(l, Plugins.dismiss));
+        return box.button("OK", .init(l, Plugins.dismiss));
     }
     box.heading(try p.print("Install {s} {s}?", .{ about.title.slice(), version }));
     if (about.author.optional()) |by| box.with(.{ .size = .small, .tone = .quiet }).text(try p.print("by {s}", .{by}));
-    if (about.summary.optional()) |summary| box.text(.from(summary));
-    box.with(.{ .size = .small, .tone = .quiet }).text(try forWhat(p, one));
+    if (about.summary.optional()) |summary| box.text(summary);
+    box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, one)).slice());
     if (have) |v| box.text(try p.print("You have {s}.", .{v}));
-    if (try alsoInstalls(p, one)) |also| box.text(also);
+    if (try alsoInstalls(p, one)) |also| box.text(also.slice());
     const acts = box.with(.{ .spacing = 10 }).row();
-    acts.with(.{ .tone = .main }).button(.from("INSTALL"), .init(l, Plugins.installOffered));
-    acts.button(.from("NOT NOW"), .init(l, Plugins.dismiss));
+    acts.with(.{ .tone = .main }).button("INSTALL", .init(l, Plugins.installOffered));
+    acts.button("NOT NOW", .init(l, Plugins.dismiss));
 }
 
 /// Like "Also installs Granite.", for what it depends on that isn't installed, directly or through others.
@@ -122,20 +122,20 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     const top = c.with(.{ .spacing = 14 }).row();
     const name = top.with(.{ .grow = 1, .spacing = 2 }).column();
     const about = &one.manifest.plugin;
-    name.heading(about.title);
-    name.with(.{ .size = .small, .tone = .quiet }).text(if (about.author.optional()) |by| try p.print("by {s} · {s}", .{ by, one.manifest.plugin.version.slice() }) else one.manifest.plugin.version);
+    name.heading(about.title.slice());
+    name.with(.{ .size = .small, .tone = .quiet }).text(if (about.author.optional()) |by| try p.print("by {s} · {s}", .{ by, one.manifest.plugin.version.slice() }) else one.manifest.plugin.version.slice());
     try chips(p, top.with(.{ .spacing = 6 }).flow(), one);
-    if (about.summary.optional()) |summary| c.text(.from(summary));
+    if (about.summary.optional()) |summary| c.text(summary);
     if (one.disabled.optional()) |why| c.with(.{ .tone = .danger }).text(try p.print("Turned off on the site: {s}", .{why}));
 
     const foot = c.with(.{ .spacing = 10 }).row();
-    foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text(try forWhat(p, one));
+    foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text((try forWhat(p, one)).slice());
     const busy = l.isBusy(id);
-    if (busy) return foot.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…"));
+    if (busy) return foot.with(.{ .size = .small, .tone = .main }).text("WORKING…");
     if (Plugins.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}), try p.press(Plugins.update, .{ l, id }));
-    if (one.installed.optional() == null and !one.builtin) foot.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ l, id }));
+    if (one.installed.optional() == null and !one.builtin) foot.with(.{ .tone = .main }).button("INSTALL", try p.press(Plugins.install, .{ l, id }));
     try uninstallButton(p, foot, one);
-    if (one.page.optional()) |page| foot.button(.from("ON THE SITE"), try p.press(follow, .{ p.m, try p.a.dupe(u8, page) }));
+    if (one.page.optional()) |page| foot.button("ON THE SITE", try p.press(follow, .{ p.m, try p.a.dupe(u8, page) }));
     try uninstallWarning(p, c, one);
 }
 
@@ -145,7 +145,7 @@ pub fn uninstallButton(p: Page, ui: Ui.View, one: *const W.PluginListing) !void 
     const l = &p.m.plugins;
     const id = try p.a.dupe(u8, one.id.slice());
     const ask = one.neededBy.slice().len > 0 or one.essential;
-    ui.with(.{ .tone = .danger, .on = std.mem.eql(u8, l.warning.items, id) }).button(.from(if (ask) "UNINSTALL…" else "UNINSTALL"), if (ask) try p.press(Plugins.warn, .{ l, id }) else try p.press(Plugins.uninstall, .{ l, id }));
+    ui.with(.{ .tone = .danger, .on = std.mem.eql(u8, l.warning.items, id) }).button(if (ask) "UNINSTALL…" else "UNINSTALL", if (ask) try p.press(Plugins.warn, .{ l, id }) else try p.press(Plugins.uninstall, .{ l, id }));
 }
 
 /// What uninstalling it means, if `uninstallButton` asked.
@@ -156,10 +156,10 @@ pub fn uninstallWarning(p: Page, ui: Ui.View, one: *const W.PluginListing) !void
     const box = ui.with(.{ .tone = .warning, .spacing = 10 }).card();
     const by = one.neededBy.slice().len;
     if (one.essential) box.text(try p.print("Wraith needs {s}, so it's installed again the next time you play a game it's for.", .{one.manifest.plugin.title.slice()}));
-    if (by > 0) box.text(try neededSaid(p, one));
+    if (by > 0) box.text((try neededSaid(p, one)).slice());
     const acts = box.with(.{ .spacing = 10 }).row();
-    acts.with(.{ .tone = .danger }).button(.from(if (by == 0) "UNINSTALL ANYWAY" else if (by == 1) "UNINSTALL BOTH" else "UNINSTALL ALL"), try p.press(Plugins.uninstall, .{ l, id }));
-    acts.button(.from(if (by == 0) "KEEP IT" else "KEEP THEM"), .init(l, Plugins.unwarn));
+    acts.with(.{ .tone = .danger }).button(if (by == 0) "UNINSTALL ANYWAY" else if (by == 1) "UNINSTALL BOTH" else "UNINSTALL ALL", try p.press(Plugins.uninstall, .{ l, id }));
+    acts.button(if (by == 0) "KEEP IT" else "KEEP THEM", .init(l, Plugins.unwarn));
 }
 
 /// Like "Granblue Relink relies on Granite and won't start without it, so it's uninstalled too."
@@ -172,10 +172,10 @@ fn neededSaid(p: Page, one: *const W.PluginListing) !Str {
 }
 
 fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
-    if (one.essential) ui.with(.{ .size = .small, .tone = .warning }).tag(.from("ESSENTIAL"));
-    if (one.builtin) ui.with(.{ .size = .small, .tone = .second }).tag(.from("BUILT-IN"));
+    if (one.essential) ui.with(.{ .size = .small, .tone = .warning }).tag("ESSENTIAL");
+    if (one.builtin) ui.with(.{ .size = .small, .tone = .second }).tag("BUILT-IN");
     if (Plugins.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}));
-    if (one.byHand) ui.with(.{ .size = .small }).tag(.from("BY HAND")) else if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag(.from("INSTALLED"));
+    if (one.byHand) ui.with(.{ .size = .small }).tag("BY HAND") else if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag("INSTALLED");
 }
 
 /// Whether it's for every game using its engine.

@@ -36,7 +36,7 @@ pub fn follow(x: *Tweaks) void {
     x.copies +%= 1;
     _ = x.arena.reset(.retain_capacity);
     x.all = &.{};
-    x.all = (copied(x.arena.allocator(), x.api.list()) catch return).slice();
+    x.all = (copied(x.arena.allocator(), x.api.list()) catch return);
 }
 
 pub fn of(x: *const Tweaks, id: []const u8) ?*const W.TweakInfo {
@@ -46,7 +46,7 @@ pub fn of(x: *const Tweaks, id: []const u8) ?*const W.TweakInfo {
 
 /// Moves `moved` to `at`, in the same group.
 pub fn drop(x: *const Tweaks, moved: *const W.TweakInfo, at: *const W.TweakInfo, after: bool) W.TweakError.Error!void {
-    return x.api.move(moved.id, .from(if (after) next(x.all, moved, at) else at.id.slice())).check();
+    return x.api.move(moved.id.slice(), if (after) next(x.all, moved, at) else at.id.slice());
 }
 
 /// The one after `at` in the same group, skipping `moved`, or empty.
@@ -68,7 +68,7 @@ pub fn isChanged(t: *const W.TweakInfo) bool {
 /// Its shortcut as written, in `a`, or empty.
 pub fn keyOf(a: std.mem.Allocator, input: W.Input, t: *const W.TweakInfo) []const u8 {
     const key = t.key.get() orelse return "";
-    return a.dupe(u8, input.chordText(key).slice()) catch "";
+    return a.dupe(u8, input.chordText(key)) catch "";
 }
 
 /// The project's file at `path` has any.

@@ -52,7 +52,7 @@ pub fn follow(p: *Log) void {
 }
 
 pub fn build(p: *Log, _: std.mem.Allocator, ui: Ui.View) !void {
-    ui.lines(p.log.limit(), .from("Messages from Wraith and its plugins show here."), .init(p, since), .init(p, cleared));
+    ui.lines(p.log.limit(), "Messages from Wraith and its plugins show here.", .init(p, since), .init(p, cleared));
 }
 
 fn since(p: *Log, from: u64) Ui.LinesPage {

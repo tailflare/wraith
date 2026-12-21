@@ -1,11 +1,21 @@
-//! Copies of borrowed values, with their Skry types.
+//! Copies of borrowed values, with Skry's types or Zig's.
 
 const std = @import("std");
 
 /// `x`, and what its text and lists point at, with `a`. What other pointers do isn't.
 pub fn copied(a: std.mem.Allocator, x: anytype) error{OutOfMemory}!@TypeOf(x) {
     const T = @TypeOf(x);
-    if (@typeInfo(T) != .@"struct") return x;
+    switch (@typeInfo(T)) {
+        .pointer => |p| {
+            if (p.size != .slice) return x;
+            const to = try a.dupe(p.child, x);
+            for (to) |*item| item.* = try copied(a, item.*);
+            return to;
+        },
+        .optional => return if (x) |y| try copied(a, y) else null,
+        .@"struct" => {},
+        else => return x,
+    }
     if (@hasDecl(T, "slice")) {
         // Null isn't empty
         if (x.optional() == null) return x;
@@ -67,4 +77,9 @@ test copied {
     try std.testing.expectEqualStrings("before", x.held.is.text.slice());
     try std.testing.expectEqual(null, x.none.optional());
     try std.testing.expect(x.other.is == .none and x.n == 3);
+
+    const names: []const Text = &.{.from(&buf)};
+    const many = try copied(arena.allocator(), @as(?[]const Text, names));
+    buf = "again!".*;
+    try std.testing.expectEqualStrings("after!", many.?[0].slice());
 }

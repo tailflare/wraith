@@ -39,7 +39,7 @@ pub fn show(p: Page, ui: Ui.View) !void {
 }
 
 fn back(p: Page, ui: Ui.View) !void {
-    ui.with(.{ .size = .small }).button(.from("← LIBRARY"), try p.press(Model.go, .{ p.m, Model.Screen.library, "" }));
+    ui.with(.{ .size = .small }).button("← LIBRARY", try p.press(Model.go, .{ p.m, Model.Screen.library, "" }));
 }
 
 /// What it is, and playing it.
@@ -53,11 +53,11 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
     try back(p, ui);
 
     const tags = ui.with(.{ .spacing = 8 }).flow();
-    tags.with(.{ .tone = .main }).tag(if (g.added) .from("ADDED BY HAND") else try p.upper(g.store.slice()));
+    tags.with(.{ .tone = .main }).tag(if (g.added) "ADDED BY HAND" else try p.upper(g.store.slice()));
     try p.found(tags, .usual, g.engine.get(), g.anticheat.slice());
     if (archOf(g, s)) |arch| tags.tag(try p.upper(@tagName(arch)));
     const without = m.attachableOf(id);
-    if (s != null) tags.with(.{ .tone = .main, .on = true }).tag(.from("ATTACHED")) else if (without != null) tags.tag(.from("NOT ATTACHED"));
+    if (s != null) tags.with(.{ .tone = .main, .on = true }).tag("ATTACHED") else if (without != null) tags.tag("NOT ATTACHED");
 
     ui.with(.{ .size = .big }).title(try p.upper(words.nameOf(g)));
     const when = if (s) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (without) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (g.lastPlayed.get()) |at| try std.fmt.allocPrint(p.a, "Last played {s}", .{try words.ago(p.a, at)}) else "Never played";
@@ -65,21 +65,21 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
     try line.appendSlice(p.a, when);
     if (g.build.optional()) |build| try line.print(p.a, " · build {s}", .{build});
     if (s == null) try changesSaid(p, &line);
-    ui.with(.{ .size = .big }).text(.from(line.items));
+    ui.with(.{ .size = .big }).text(line.items);
 
     const acts = ui.with(.{ .spacing = 12 }).flow();
     const main = acts.with(.{ .size = .big, .tone = .main, .enabled = m.play.starting == null and m.running.busy == 0 });
     const waiting = if (m.play.starting) |x| if (std.mem.eql(u8, x.id, id)) x else null else null;
     if (s) |x| {
-        main.button(.from("RELOAD"), try p.press(Running.enter, .{ &m.running, x.pid, m.prefs.of(id).console }));
-        acts.with(.{ .size = .big, .tone = .second, .enabled = m.running.busy == 0 }).button(.from("DETACH"), try p.press(Running.takeOut, .{ &m.running, x.pid }));
+        main.button("RELOAD", try p.press(Running.enter, .{ &m.running, x.pid, m.prefs.of(id).console }));
+        acts.with(.{ .size = .big, .tone = .second, .enabled = m.running.busy == 0 }).button("DETACH", try p.press(Running.takeOut, .{ &m.running, x.pid }));
     } else if (waiting) |x| {
         const checking = if (m.plugins.daemonWork()) |w| w.doing == .checking else false;
-        main.button(.from(if (checking) "CHECKING PLUGINS…" else x.what), .none);
-        acts.with(.{ .size = .big }).button(.from("CANCEL"), .init(&m.play, Play.giveUp));
+        main.button(if (checking) "CHECKING PLUGINS…" else x.what, .none);
+        acts.with(.{ .size = .big }).button("CANCEL", .init(&m.play, Play.giveUp));
     } else {
-        if (without != null) main.button(.from("ATTACH"), try p.press(Play.attach, .{ &m.play, id })) else main.button(.from("PLAY"), try p.press(Play.play, .{ &m.play, id }));
-        if (g.added) acts.with(.{ .size = .big, .tone = .danger }).button(.from("REMOVE"), try p.press(Model.removeGame, .{ m, id }));
+        if (without != null) main.button("ATTACH", try p.press(Play.attach, .{ &m.play, id })) else main.button("PLAY", try p.press(Play.play, .{ &m.play, id }));
+        if (g.added) acts.with(.{ .size = .big, .tone = .danger }).button("REMOVE", try p.press(Model.removeGame, .{ m, id }));
     }
 }
 
@@ -184,8 +184,8 @@ fn listingOf(game: *const Game, id: []const u8) ?*const W.PluginListing {
 fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
     const game = &p.m.game;
     const top = ui.with(.{ .spacing = 14 }).row();
-    top.with(.{ .grow = 1 }).heading(.from("PLUGINS IN THIS GAME"));
-    if (game.pid != 0) top.with(.{ .size = .small }).button(.from("RELOAD PLUGINS"), try p.press(Game.reloadPlugins, .{ game, "" }));
+    top.with(.{ .grow = 1 }).heading("PLUGINS IN THIS GAME");
+    if (game.pid != 0) top.with(.{ .size = .small }).button("RELOAD PLUGINS", try p.press(Game.reloadPlugins, .{ game, "" }));
     if (!game.listed.heard and !game.plugins.heard) return p.note(ui, "Loading…");
     const rows = try rowsOf(p);
     var mine: usize = 0;
@@ -200,22 +200,22 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
     for (game.listed.items) |*l| if (l.installed.optional() == null and !l.builtin) try more.append(p.a, l);
     if (more.items.len > 0) {
         const head = ui.with(.{ .spacing = 14 }).row();
-        head.with(.{ .grow = 1 }).heading(try p.print("MORE FOR {s}", .{(try p.upper(words.nameOf(g))).slice()}));
-        head.with(.{ .size = .small }).button(.from("ALL PLUGINS"), try p.press(Model.go, .{ p.m, Model.Screen.plugins, "" }));
+        head.with(.{ .grow = 1 }).heading(try p.print("MORE FOR {s}", .{try p.upper(words.nameOf(g))}));
+        head.with(.{ .size = .small }).button("ALL PLUGINS", try p.press(Model.go, .{ p.m, Model.Screen.plugins, "" }));
         for (more.items) |l| {
             const id = try p.a.dupe(u8, l.id.slice());
             const c = ui.with(.{ .key = l.id }).card().with(.{ .spacing = 14 }).row();
             const about = c.with(.{ .grow = 1, .spacing = 2 }).column();
             about.heading(try p.print("{s} {s}", .{ l.manifest.plugin.title.slice(), l.manifest.plugin.version.slice() }));
             if (l.manifest.plugin.summary.optional()) |summary| p.note(about, summary);
-            if (p.m.plugins.isBusy(id)) c.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…")) else c.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ &p.m.plugins, id }));
+            if (p.m.plugins.isBusy(id)) c.with(.{ .size = .small, .tone = .main }).text("WORKING…") else c.with(.{ .tone = .main }).button("INSTALL", try p.press(Plugins.install, .{ &p.m.plugins, id }));
         }
     }
 
     var others: usize = 0;
     for (rows) |r| others += @intFromBool(!r.fits);
     if (others > 0) {
-        const fold = ui.with(.{ .folded = true, .spacing = 10 }).section(.from("FOR OTHER GAMES"));
+        const fold = ui.with(.{ .folded = true, .spacing = 10 }).section("FOR OTHER GAMES");
         for (rows) |r| if (!r.fits) try row(p, fold, r);
     }
 
@@ -223,7 +223,7 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
     var builtins: usize = 0;
     for (rows) |r| builtins += @intFromBool(r.kind == .builtin and r.on);
     if (builtins > 0) {
-        const fold = ui.with(.{ .folded = true, .spacing = 10 }).section(.from("BUILT-INS"));
+        const fold = ui.with(.{ .folded = true, .spacing = 10 }).section("BUILT-INS");
         for (rows) |r| if (r.kind == .builtin and r.on) try row(p, fold, r);
     }
 }
@@ -233,33 +233,33 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
     const id = try p.a.dupe(u8, r.id);
     const c = ui.with(.{ .key = .from(r.id), .tone = if (r.on) .main else .plain, .spacing = 6 }).card();
     const head = c.with(.{ .spacing = 10 }).row();
-    head.with(.{ .grow = 1 }).heading(.from(r.title));
+    head.with(.{ .grow = 1 }).heading(r.title);
     const tags = head.with(.{ .spacing = 6 }).flow();
-    tags.with(.{ .size = .small }).tag(.from(r.version));
+    tags.with(.{ .size = .small }).tag(r.version);
     if (listingOf(game, r.id)) |l| if (Plugins.hasUpdate(l) and !l.off) tags.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{l.manifest.plugin.version.slice()}));
     switch (r.kind) {
         .dev => {
-            tags.with(.{ .size = .small, .tone = .warning }).tag(.from("DEV FOLDER"));
-            if (r.replaces) |was| tags.with(.{ .size = .small, .tone = .second }).tag(.from(if (was == .builtin) "REPLACES BUILT-IN" else "REPLACES INSTALLED"));
+            tags.with(.{ .size = .small, .tone = .warning }).tag("DEV FOLDER");
+            if (r.replaces) |was| tags.with(.{ .size = .small, .tone = .second }).tag(if (was == .builtin) "REPLACES BUILT-IN" else "REPLACES INSTALLED");
         },
-        .by_hand => tags.with(.{ .size = .small }).tag(.from("BY HAND")),
-        .essential => tags.with(.{ .size = .small, .tone = .warning }).tag(.from("ESSENTIAL")),
+        .by_hand => tags.with(.{ .size = .small }).tag("BY HAND"),
+        .essential => tags.with(.{ .size = .small, .tone = .warning }).tag("ESSENTIAL"),
         else => {},
     }
     if (r.state) |state| if (state != .running and r.on) tags.with(.{ .size = .small, .tone = if (state == .failed) .danger else .plain }).tag(try p.upper(std.enums.tagName(W.PluginState, state) orelse "?"));
-    if (r.kind == .dev and r.state != null and r.on) head.with(.{ .size = .small, .tip = try p.print("Start {s} again from its newest files", .{r.title}) }).button(.from("RELOAD"), try p.press(Game.reloadPlugins, .{ game, id }));
+    if (r.kind == .dev and r.state != null and r.on) head.with(.{ .size = .small, .tip = .from(try p.print("Start {s} again from its newest files", .{r.title})) }).button("RELOAD", try p.press(Game.reloadPlugins, .{ game, id }));
     const warning = std.mem.eql(u8, game.warning.items, r.id);
     const tip = try p.print("{s} {s}", .{ if (r.on) "Turn off" else "Turn on", r.title });
     if ((r.kind == .builtin or r.kind == .essential) and r.on) {
-        head.with(.{ .size = .small, .tone = .danger, .on = warning }).button(.from("TURN OFF…"), try p.press(Game.warn, .{ game, id }));
+        head.with(.{ .size = .small, .tone = .danger, .on = warning }).button("TURN OFF…", try p.press(Game.warn, .{ game, id }));
     } else if (r.warned() and r.on) {
-        head.with(.{ .tip = tip }).toggle(.from(""), true, try p.toggled(askOff, .{ game, id }));
-    } else head.with(.{ .tip = tip }).toggle(.from(""), r.on, try p.toggled(Game.setPlugin, .{ game, id }));
-    if (r.problem) |why| c.with(.{ .tone = .danger }).text(.from(why)) else if (r.summary) |summary| p.note(c, summary);
+        head.with(.{ .tip = .from(tip) }).toggle("", true, try p.toggled(askOff, .{ game, id }));
+    } else head.with(.{ .tip = .from(tip) }).toggle("", r.on, try p.toggled(Game.setPlugin, .{ game, id }));
+    if (r.problem) |why| c.with(.{ .tone = .danger }).text(why) else if (r.summary) |summary| p.note(c, summary);
     // From the list of every game's, so it names those for other games that go with it
     if (r.kind == .installed) if (p.m.plugins.listingOf(r.id)) |l| {
         if (p.m.plugins.isBusy(id)) {
-            c.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…"));
+            c.with(.{ .size = .small, .tone = .main }).text("WORKING…");
         } else {
             const foot = c.with(.{ .spacing = 10 }).row();
             foot.gap();
@@ -278,10 +278,10 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
     for (r.needed_by, 0..) |name, i| try said.print(p.a, "{s}{s}", .{ if (i == 0) " " else if (i + 1 == r.needed_by.len) " and " else ", ", name });
     if (r.needed_by.len > 0) try said.appendSlice(p.a, if (r.needed_by.len == 1) " needs it, so it stops too." else " need it, so they stop too.");
     const box = c.with(.{ .tone = .warning, .spacing = 10 }).card();
-    box.text(.from(said.items));
+    box.text(said.items);
     const acts = box.with(.{ .spacing = 10 }).row();
-    acts.with(.{ .tone = .danger }).button(.from("TURN OFF ANYWAY"), try p.press(Game.setPlugin, .{ game, id, false }));
-    acts.button(.from("KEEP IT ON"), .init(game, Game.unwarn));
+    acts.with(.{ .tone = .danger }).button("TURN OFF ANYWAY", try p.press(Game.setPlugin, .{ game, id, false }));
+    acts.button("KEEP IT ON", .init(game, Game.unwarn));
 }
 
 fn askOff(game: *Game, id: []const u8, on: bool) void {
@@ -297,7 +297,7 @@ fn updates(p: Page, ui: Ui.View) !void {
     const box = p.box(ui, "WHEN YOU PLAY");
     for (p.m.game.listed.items) |*l| if (startsWith(l)) {
         const line = box.row();
-        line.with(.{ .grow = 1 }).text(l.manifest.plugin.title);
+        line.with(.{ .grow = 1 }).text(l.manifest.plugin.title.slice());
         const version = l.manifest.plugin.version.slice();
         line.with(.{ .size = .small, .tone = .main }).text(if (l.installed.optional()) |was| try p.print("{s} → {s}", .{ was, version }) else try p.print("Installs {s}", .{version}));
     };
@@ -326,30 +326,30 @@ fn startsWith(l: *const W.PluginListing) bool {
 fn details(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) !void {
     const box = p.box(ui, "DETAILS");
     const engine = p.fact(box, "ENGINE");
-    if (g.engine.get()) |e| try gaveAway(p, engine, try words.detected(p.a, e), e.file.optional() orelse "Said by a plugin") else engine.text(.from("Unknown"));
+    if (g.engine.get()) |e| try gaveAway(p, engine, try words.detected(p.a, e), e.file.optional() orelse "Said by a plugin") else engine.text("Unknown");
     const guards = p.fact(box, "ANTI-CHEAT");
     for (g.anticheat.slice()) |one| try gaveAway(p, guards, one.label.slice(), one.file.slice());
-    if (g.anticheat.slice().len == 0) guards.text(.from("None found"));
-    p.fact(box, "ARCHITECTURE").text(.from(if (archOf(g, s)) |arch| @tagName(arch) else "Unknown"));
+    if (g.anticheat.slice().len == 0) guards.text("None found");
+    p.fact(box, "ARCHITECTURE").text(if (archOf(g, s)) |arch| @tagName(arch) else "Unknown");
 }
 
 /// With the file that says so.
 fn gaveAway(_: Page, ui: Ui.View, what: []const u8, file: []const u8) !void {
-    ui.text(.from(what));
-    ui.with(.{ .size = .small, .tone = .quiet }).text(.from(file));
+    ui.text(what);
+    ui.with(.{ .size = .small, .tone = .quiet }).text(file);
 }
 
 fn starts(p: Page, ui: Ui.View, g: *const W.Install) !void {
     const box = p.box(ui, "LAUNCH");
     const exe = p.fact(box, "EXE").row();
-    exe.with(.{ .size = .small, .grow = 1 }).text(.from(words.exeOf(g, p.m.prefs.of(g.id.slice()).exe) orelse "Any exe in its folder"));
-    exe.with(.{ .size = .small }).button(.from("CHANGE"), try p.press(Play.askExe, .{ &p.m.play, g.id.slice() }));
+    exe.with(.{ .size = .small, .grow = 1 }).text(words.exeOf(g, p.m.prefs.of(g.id.slice()).exe) orelse "Any exe in its folder");
+    exe.with(.{ .size = .small }).button("CHANGE", try p.press(Play.askExe, .{ &p.m.play, g.id.slice() }));
     p.fact(box, "STARTED BY").with(.{ .size = .small }).text(if (g.launch.start.get()) |start| switch (start) {
-        .store, .exe => |by| by,
-        .none => .from("Unknown"),
-    } else .from("Unknown"));
-    p.fact(box, "FOLDER").with(.{ .size = .small }).text(g.dir);
-    p.fact(box, "ID").with(.{ .size = .small }).text(g.id);
+        .store, .exe => |by| by.slice(),
+        .none => "Unknown",
+    } else "Unknown");
+    p.fact(box, "FOLDER").with(.{ .size = .small }).text(g.dir.slice());
+    p.fact(box, "ID").with(.{ .size = .small }).text(g.id.slice());
 }
 
 /// How Play and Reload go about it, and other ways in.
@@ -357,22 +357,22 @@ fn advanced(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) 
     const m = p.m;
     const id = g.id.slice();
     const o = m.prefs.of(id);
-    const box = ui.box().with(.{ .folded = true, .spacing = 16 }).section(.from("ADVANCED"));
+    const box = ui.box().with(.{ .folded = true, .spacing = 16 }).section("ADVANCED");
     p.setting(box, "Open a console with the log", o.console, if (s == null) "" else "Takes effect after a reload.", "", try p.toggled(Prefs.setConsole, .{ &m.prefs, id }));
 
     const start = p.fact(box, "START WITH").with(.{ .spacing = 8 }).column();
-    start.choice(.from(""), .from(&[_]Str{ .from("Store"), .from("Exe"), .from("I'll start it") }), @backingInt(o.start), try p.picked(setStart, .{ &m.prefs, id }));
+    start.choice("", &[_]Str{ .from("Store"), .from("Exe"), .from("I'll start it") }, @backingInt(o.start), try p.picked(setStart, .{ &m.prefs, id }));
     p.note(start, switch (o.start) {
         .usual => "",
         .exe => "",
         .wait => "Play waits for the game to start, then attaches.",
     });
-    if (o.start == .exe) start.field(.from("Arguments, like -windowed"), .from(o.args), try p.typed(Prefs.setArgs, .{ &m.prefs, id }), .none, .none);
+    if (o.start == .exe) start.field("Arguments, like -windowed", o.args, try p.typed(Prefs.setArgs, .{ &m.prefs, id }), .none, .none);
 
     if (s == null and m.attachableOf(id) == null) {
         const in = p.fact(box, "ALREADY RUNNING").row();
-        in.with(.{ .grow = 1, .tone = .quiet }).text(.from("Attach without restarting the game."));
-        in.with(.{ .tone = .second, .enabled = m.play.starting == null }).button(.from("ATTACH"), try p.press(Play.attach, .{ &m.play, id }));
+        in.with(.{ .grow = 1, .tone = .quiet }).text("Attach without restarting the game.");
+        in.with(.{ .tone = .second, .enabled = m.play.starting == null }).button("ATTACH", try p.press(Play.attach, .{ &m.play, id }));
     }
     const beside = m.game.proxy;
     p.setting(box, "Proxy DLL", beside != null, if (beside) |one| try std.fmt.allocPrint(p.a, "{s}.dll beside the game loads Wraith on every launch.", .{@tagName(one.dll)}) else "A DLL beside the game that loads Wraith on every launch.", "", .init(&m.game, Game.setProxy));

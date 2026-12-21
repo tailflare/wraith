@@ -105,9 +105,9 @@ fn into(p: *Play, id: []const u8, how: enum { play, attach }, ignore_anticheat: 
 
     const what = if (how == .attach) "ATTACHING…" else if (o.start == .wait) "WAITING…" else "STARTING…";
     p.starting = .{ .id = p.m.a.dupe(u8, id) catch return, .what = what };
-    const entering: Entering = if (how == .attach) d.attach(.from(id), .from(o.exe), o.console, ignore_anticheat) else switch (o.start) {
-        .usual => d.play(.from(id), .from(o.exe), o.console, ignore_anticheat),
-        .wait => d.watch(.from(exe orelse g.dir.slice()), o.console),
+    const entering: Entering = if (how == .attach) d.attach(id, o.exe, o.console, ignore_anticheat) else switch (o.start) {
+        .usual => d.play(id, o.exe, o.console, ignore_anticheat),
+        .wait => d.watch(exe orelse g.dir.slice(), o.console),
         .exe => p.launch(d, exe.?, o.args, o.console),
     };
     const call = p.m.calls.ask(entering, p, heardIn);
@@ -121,7 +121,7 @@ pub fn launch(p: *Play, d: C.Daemon, exe: []const u8, args: []const u8, console:
     const typed = words.split(arena.allocator(), args) catch return .none;
     const list = arena.allocator().alloc(Str, typed.len) catch return .none;
     for (typed, list) |one, *to| to.* = .from(one);
-    return d.launch(.from(exe), .from(list), console);
+    return d.launch(exe, list, console);
 }
 
 fn heardIn(p: *Play, answer: ?C.Injected) void {
@@ -194,7 +194,7 @@ pub fn askExe(p: *Play, id: []const u8) void {
     const e = &p.asking.exe;
     e.id = e.arena.allocator().dupe(u8, id) catch return p.close();
     if (words.exeOf(g, p.m.prefs.of(id).exe)) |exe| p.chooseExe(exe);
-    _ = p.m.calls.ask(d.exes(.from(id)), p, heardExes);
+    _ = p.m.calls.ask(d.exes(id), p, heardExes);
     p.m.changed();
 }
 
@@ -207,7 +207,7 @@ fn exes(p: *Play) ?*Exes {
 
 fn heardExes(p: *Play, answer: ?Calls.Answer(@TypeOf(C.Daemon.exes(undefined, undefined)))) void {
     const e = p.exes() orelse return;
-    e.list.set(p.m.a, p.m.unit, if (answer) |list| list.slice() else &.{});
+    e.list.set(p.m.a, p.m.unit, if (answer) |list| list else &.{});
     // The player's own pick might not be one of them
     if (e.chosen) |c| if (!has(e, c)) {
         e.other = c;

@@ -31,16 +31,15 @@ pub const Older = struct {
 pub const Main = struct { plugin: W.PluginMain, older: ?*Older = null };
 
 /// The library's `PluginMain`, if the API `deps` has, the folder of the `.skb` it was built with, works with this
-/// Wraith. On `OtherApi`, `why` has the reason. Runs none of its code except for the API level.
+/// Wraith. On `OtherApi`, `why` has the reason. Runs none of its code until it's known to work.
 pub fn find(a: std.mem.Allocator, io: std.Io, api: *const Api, library: anytype, deps_folder: ?[]const u8, why: *[]const u8) Error!Main {
-    const main = (library.find(W.Entry, W.entry) orelse return error.NotAPlugin)();
+    const older = try check(a, io, api, deps_folder orelse return refuse(a, why, no_info, .{}), why);
+    errdefer if (older) |o| o.destroy();
+    const main = (library.find(W.entry.Fn, W.entry.name) orelse return error.NotAPlugin)();
     if (main.table == null) return error.NotAPlugin;
-    const level = main.apiLevel();
-    if (level != W.api_level) return refuse(a, why, "{s}", .{if (level < W.api_level) needs_update else needs_wraith});
-    const older = try check(a, io, api, deps_folder orelse return refuse(a, why, no_info, .{}), why) orelse return .{ .plugin = main };
-    errdefer older.destroy();
-    const plugin = older.bridge.cross(W.PluginMain, .old, "Wraith.PluginMain", main) catch |err| return cant(a, why, err);
-    return .{ .plugin = plugin, .older = older };
+    const o = older orelse return .{ .plugin = main };
+    const plugin = o.bridge.cross(W.PluginMain, .old, "Wraith.PluginMain", main) catch |err| return cant(a, why, err);
+    return .{ .plugin = plugin, .older = o };
 }
 
 const needs_update = "it's for an older Wraith and needs an update";
@@ -56,8 +55,7 @@ fn cant(a: std.mem.Allocator, why: *[]const u8, err: anyerror) Error {
     return if (err == error.OutOfMemory) error.OutOfMemory else refuse(a, why, "can't compare its API with Wraith's: {t}", .{err});
 }
 
-/// Checks that a plugin built with the `.skb` in `path` can run with Wraith's API. Returns the bridge between them, if
-/// needed.
+/// Checks a plugin built with the `.skb` in `path` runs with this API.
 fn check(a: std.mem.Allocator, io: std.Io, api: *const Api, path: []const u8, why: *[]const u8) Error!?*Older {
     const cwd = std.Io.Dir.cwd();
     const name = try std.fs.path.join(a, &.{ path, "Wraith.skb" });
@@ -80,7 +78,21 @@ fn check(a: std.mem.Allocator, io: std.Io, api: *const Api, path: []const u8, wh
         error.OutOfMemory => error.OutOfMemory,
         else => refuse(a, why, "can't read its API info, so it may need a newer Wraith: {s}", .{if (problem.len > 0) problem else @errorName(err)}),
     };
+    const level = levelOf(&older.unit);
+    if (level != W.api_level) return refuse(a, why, "{s}", .{if (level < W.api_level) needs_update else needs_wraith});
     return against(a, api, older, why);
+}
+
+/// The `api_level` `u` has, 0 if it has none.
+fn levelOf(u: *const lang.Unit) i128 {
+    const id = u.find("Wraith.api_level") orelse return 0;
+    return switch (u.decl(id).kind) {
+        .constant => |c| switch (c.value) {
+            .int => |v| v,
+            else => 0,
+        },
+        else => 0,
+    };
 }
 
 /// `older` if a plugin built with its unit needs it to run with Wraith's API, null if it needs nothing. Unless it's
@@ -115,21 +127,15 @@ const testing = std.testing;
 
 /// A library with `main`'s export.
 const Fake = struct {
-    main: ?W.Entry,
+    main: ?W.entry.Fn,
 
     fn find(f: Fake, comptime T: type, name: [*:0]const u8) ?T {
         _ = name;
-        return if (T == W.Entry) f.main else null;
+        return if (T == W.entry.Fn) f.main else null;
     }
 };
 
 const TestMain = struct {
-    level: u32,
-
-    pub fn apiLevel(m: *TestMain) u32 {
-        return m.level;
-    }
-
     pub fn start(_: *TestMain, _: W.Api) @import("wraith").Skry.Promise(W.StartError) {
         return .none;
     }
@@ -139,35 +145,63 @@ const TestMain = struct {
     }
 };
 
-var test_main: TestMain = .{ .level = 0 };
+var test_main: TestMain = .{};
 
 fn testEntry() callconv(.c) W.PluginMain {
     return .from(&test_main);
 }
 
+/// The API's own files with `from` replaced by `to`, checked in `a`.
+fn changed(a: std.mem.Allocator, from: []const u8, to: []const u8) !lang.Unit {
+    const used = try Api.librariesOf(a, try Api.read(a));
+    const wraith = used[used.len - 1].unit;
+    var inputs: std.ArrayList(lang.CheckInput) = .empty;
+    var found: usize = 0;
+    for (wraith.files) |f| if (f.library == null) {
+        found += std.mem.count(u8, f.source, from);
+        try inputs.append(a, .{ .path = f.path, .source = try std.mem.replaceOwned(u8, a, f.source, from, to) });
+    };
+    try testing.expectEqual(1, found);
+    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    return lang.check(a, inputs.items, .{ .name = "Wraith", .libraries = used[0 .. used.len - 1] }, &diagnostics);
+}
+
 test "a plugin of another level isn't started, nor one that can't say what it was built with" {
     var api: Api = try .init(testing.allocator);
     defer api.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "Wraith.skb", .data = Api.wraith_skb });
-    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-    defer testing.allocator.free(folder);
-    for ([_]struct { u32, ?[]const u8, []const u8 }{
-        .{ W.api_level, folder, "" },
-        .{ W.api_level - 1, folder, needs_update },
-        .{ W.api_level + 1, folder, needs_wraith },
-        .{ W.api_level, null, no_info },
-        .{ W.api_level, "example-missing", no_info },
+    // The API as built, and of the levels either side, each with the libraries it uses
+    const levels = [_][]const u8{ "same", "older", "newer" };
+    for (levels, [_]i128{ 0, -1, 1 }) |name, by| {
+        const dir = try tmp.dir.createDirPathOpen(testing.io, name, .{});
+        defer dir.close(testing.io);
+        for (Api.skbs) |l| try dir.writeFile(testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.skb", .{l.name}), .data = l.text });
+        if (by == 0) continue;
+        const level = "const api_level: u32 = ";
+        const unit = try changed(a, try std.fmt.allocPrint(a, "{s}{d};", .{ level, W.api_level }), try std.fmt.allocPrint(a, "{s}{d};", .{ level, W.api_level + by }));
+        var text: std.Io.Writer.Allocating = .init(a);
+        try lang.skb.write(a, unit, &text.writer);
+        try dir.writeFile(testing.io, .{ .sub_path = "Wraith.skb", .data = text.written() });
+    }
+    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
+    for ([_]struct { ?[]const u8, []const u8 }{
+        .{ try std.fs.path.join(a, &.{ folder, "same" }), "" },
+        .{ try std.fs.path.join(a, &.{ folder, "older" }), needs_update },
+        .{ try std.fs.path.join(a, &.{ folder, "newer" }), needs_wraith },
+        .{ null, no_info },
+        .{ "example-missing", no_info },
     }) |x| {
-        test_main.level = x[0];
         var why: []const u8 = "";
         defer testing.allocator.free(why);
-        if (find(testing.allocator, testing.io, &api, Fake{ .main = testEntry }, x[1], &why)) |_| {} else |err| try testing.expectEqual(error.OtherApi, err);
-        try testing.expectEqualStrings(x[2], why);
+        if (find(testing.allocator, testing.io, &api, Fake{ .main = testEntry }, x[0], &why)) |_| {} else |err| try testing.expectEqual(error.OtherApi, err);
+        try testing.expectEqualStrings(x[1], why);
     }
     var why: []const u8 = "";
-    try testing.expectError(error.NotAPlugin, find(testing.allocator, testing.io, &api, Fake{ .main = null }, folder, &why));
+    try testing.expectError(error.NotAPlugin, find(testing.allocator, testing.io, &api, Fake{ .main = null }, try std.fs.path.join(a, &.{ folder, "same" }), &why));
 }
 
 test "one built with another API of the level is told what it needs" {
@@ -181,19 +215,7 @@ test "one built with another API of the level is told what it needs" {
     }) |x| {
         const older = try testing.allocator.create(Older);
         older.* = .{ .a = testing.allocator, .arena = .init(testing.allocator), .unit = undefined, .bridge = undefined };
-        const a = older.arena.allocator();
-        // The API's own files, changed, with what it uses
-        const used = try Api.librariesOf(a, try Api.read(a));
-        const wraith = used[used.len - 1].unit;
-        var inputs: std.ArrayList(lang.CheckInput) = .empty;
-        var found: usize = 0;
-        for (wraith.files) |f| if (f.library == null) {
-            found += std.mem.count(u8, f.source, x[0]);
-            try inputs.append(a, .{ .path = f.path, .source = try std.mem.replaceOwned(u8, a, f.source, x[0], x[1]) });
-        };
-        try testing.expectEqual(1, found);
-        var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-        older.unit = try lang.check(a, inputs.items, .{ .name = "Wraith", .libraries = used[0 .. used.len - 1] }, &diagnostics);
+        older.unit = try changed(older.arena.allocator(), x[0], x[1]);
         var why: []const u8 = "";
         defer testing.allocator.free(why);
         if (against(testing.allocator, &api, older, &why)) |needed| {
@@ -202,16 +224,5 @@ test "one built with another API of the level is told what it needs" {
             if (needed) |o| o.destroy();
         } else |err| try testing.expectEqual(error.OtherApi, err);
         try testing.expectEqualStrings(x[2], why);
-    }
-}
-
-test "what gives the level is first in both tables, in every level" {
-    var api: Api = try .init(testing.allocator);
-    defer api.deinit();
-    for ([_][]const u8{ "Wraith.PluginMain", "Wraith.Api" }) |name| {
-        const t = api.unit.decl(api.decl(name)).kind.trait;
-        try testing.expectEqual(0, t.bases.len);
-        try testing.expectEqualStrings("apiLevel", t.functions[0].name);
-        try testing.expectEqual(0, t.functions[0].slot);
     }
 }

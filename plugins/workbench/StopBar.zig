@@ -29,14 +29,14 @@ fn describe(x: *StopBar, a: std.mem.Allocator, ui: Ui.View) !void {
     const bar = ui.with(.{ .spacing = 6, .padding = 5 }).row();
     const where = bar.with(.{ .key = .from("where"), .grow = 1, .tip = .from("Show where") }).row();
     where.press(.init(x, show));
-    where.with(.{ .tone = if (crashed) .danger else .warning, .grow = 1, .cut = true }).text(.from(d.line(a, one)));
-    bar.with(.{ .key = .from("run"), .icon = .from("play"), .tone = .main, .enabled = d.can(.run), .tip = .from(try tipped(a, if (crashed) "Try the same thing again" else Debugging.run_tip, d.keys.run.slice())) }).button(.from("Continue"), .init(x, run));
+    where.with(.{ .tone = if (crashed) .danger else .warning, .grow = 1, .cut = true }).text(d.line(a, one));
+    bar.with(.{ .key = .from("run"), .icon = .from("play"), .tone = .main, .enabled = d.can(.run), .tip = .from(try tipped(a, if (crashed) "Try the same thing again" else Debugging.run_tip, d.keys.run.slice())) }).button("Continue", .init(x, run));
     if (!crashed) inline for (Debugging.steps) |s| {
-        bar.with(.{ .key = .from(s.label), .enabled = d.can(s.how), .tip = .from(try tipped(a, s.tip, @field(d.keys, s.key).slice())) }).button(.from(s.label), try handlers.press(a, Debugging.go, .{ d, @as(W.ResumeHow, s.how) }));
+        bar.with(.{ .key = .from(s.label), .enabled = d.can(s.how), .tip = .from(try tipped(a, s.tip, @field(d.keys, s.key).slice())) }).button(s.label, try handlers.press(a, Debugging.go, .{ d, @as(W.ResumeHow, s.how) }));
     };
-    bar.with(.{ .key = .from("skip"), .enabled = d.can(.skip), .tip = .from(try tipped(a, Debugging.skip_tip, d.keys.skip.slice())) }).button(.from("Skip it"), .init(x, skip));
-    if (crashed) bar.with(.{ .key = .from("crash"), .tone = .danger, .enabled = d.can(.crash), .tip = .from(Debugging.crash_tip) }).button(.from("Let it crash"), .init(x, crash));
-    if (d.stopped.len > 1) bar.with(.{ .key = .from("all"), .tip = .from("") }).button(.from("Continue all threads"), .init(d, Debugging.goAll));
+    bar.with(.{ .key = .from("skip"), .enabled = d.can(.skip), .tip = .from(try tipped(a, Debugging.skip_tip, d.keys.skip.slice())) }).button("Skip it", .init(x, skip));
+    if (crashed) bar.with(.{ .key = .from("crash"), .tone = .danger, .enabled = d.can(.crash), .tip = .from(Debugging.crash_tip) }).button("Let it crash", .init(x, crash));
+    if (d.stopped.len > 1) bar.with(.{ .key = .from("all"), .tip = .from("") }).button("Continue all threads", .init(d, Debugging.goAll));
 }
 
 fn show(x: *StopBar) void {

@@ -414,19 +414,19 @@ fn sizeOf(d: *const Unit.Decl, variant: usize) ?u32 {
 
 // `Wraith.TypeSource`, with results in `a`
 
-pub fn list(v: *SkryTypes, _: Allocator, _: *Problem) Error!skry.ConstSlice(W.Declared) {
-    return .from(v.whole.list);
+pub fn list(v: *SkryTypes, _: Allocator, _: *Problem) Error![]const W.Declared {
+    return v.whole.list;
 }
 
-pub fn outline(v: *SkryTypes, a: Allocator, name: skry.String, why: *Problem) Error!W.TypeOutline {
+pub fn outline(v: *SkryTypes, a: Allocator, name: []const u8, why: *Problem) Error!W.TypeOutline {
     const w = &v.whole;
-    const d = try w.find(name.slice(), why);
+    const d = try w.find(name, why);
     return w.outlineOf(a, d) catch error.Failed;
 }
 
-pub fn address(v: *SkryTypes, _: Allocator, name: skry.String, why: *Problem) Error!usize {
+pub fn address(v: *SkryTypes, _: Allocator, name: []const u8, why: *Problem) Error!usize {
     const w = &v.whole;
-    const d = try w.find(name.slice(), why);
+    const d = try w.find(name, why);
     if (w.unit.attribute(d.attributes, "Wraith.At")) |at| if (at.arg(0, w.variant)) |text| {
         return v.names.eval(v.owner, text.string, &.{}, why) catch error.NotFound;
     };
@@ -435,10 +435,10 @@ pub fn address(v: *SkryTypes, _: Allocator, name: skry.String, why: *Problem) Er
     return error.Unsupported;
 }
 
-pub fn call(v: *SkryTypes, a: Allocator, name: skry.String, args: skry.ConstSlice(skry.String), why: *Problem) Error!skry.String {
+pub fn call(v: *SkryTypes, a: Allocator, name: []const u8, args: []const skry.String, why: *Problem) Error![]const u8 {
     const w = &v.whole;
     const u = w.unit;
-    const d = try w.find(name.slice(), why);
+    const d = try w.find(name, why);
     if (d.kind != .function or d.kind.function.signature.variadic) {
         why.print("{s} {s}", .{ d.name, if (d.kind == .function) "takes any number of arguments, which text can't give" else "isn't a function" });
         return error.Unsupported;
@@ -449,7 +449,7 @@ pub fn call(v: *SkryTypes, a: Allocator, name: skry.String, args: skry.ConstSlic
         return error.Unsupported;
     }
     const given = a.alloc(dyn.Value, args.len) catch return error.Failed;
-    for (given, args.slice(), sig.params) |*to, text, p| {
+    for (given, args, sig.params) |*to, text, p| {
         to.* = dyn.fill.make(a, u, w.variant, p.type) catch return error.Failed;
         var bad: Problem = .init(a);
         said.read(a, to.*, text.slice(), .{ .names = v.names, .owner = v.owner }, &bad) catch |err| {
@@ -494,10 +494,10 @@ pub fn call(v: *SkryTypes, a: Allocator, name: skry.String, args: skry.ConstSlic
         var calling: Calling = .{ .plan = &plan, .at = at, .args = pointers, .out = out.ptr };
         v.fibers.runOffFiber(&calling, Calling.run);
     }
-    return .from(answer(a, out, v.names, why) catch |err| return if (err == error.Gave) error.Failed else {
+    return answer(a, out, v.names, why) catch |err| return if (err == error.Gave) error.Failed else {
         why.set("");
         return error.Failed;
-    });
+    };
 }
 
 /// `out` as text, or if it's an error, `why` says which.

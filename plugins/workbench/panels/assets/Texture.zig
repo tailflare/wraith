@@ -173,14 +173,14 @@ fn fail(t: *Texture, to: *Text, err: anyerror) void {
 fn make(t: *Texture, want: Want) !void {
     const fresh = t.image.table == null or !want.isSame(t.has);
     if (fresh) {
-        const image = try (try rt.await(io, t.shared.api.assets().open(want.number, want.item, want.layer))).get();
+        const image = try rt.await(io, t.shared.api.assets().open(want.number, want.item, want.layer));
         t.put(&t.image, image);
     }
     if (fresh or t.level.table == null or want.level != t.has.level) {
-        const one = try (try rt.await(io, t.image.edited(.{ .level = .from(want.level) }))).get();
+        const one = try rt.await(io, t.image.edited(.{ .level = .from(want.level) }));
         defer one.drop();
         // Only once, as shading it again reuses the memory
-        const level = try (try rt.await(io, one.withLevels())).get();
+        const level = try rt.await(io, one.withLevels());
         const ranges = rangesOf(level);
         t.put(&t.level, level);
         t.lock.lockUncancelable(io);
@@ -189,10 +189,10 @@ fn make(t: *Texture, want: Want) !void {
         t.has = .{ .number = want.number, .item = want.item, .layer = want.layer, .turn = want.turn, .level = want.level };
     }
     if (t.isStale(want)) return;
-    const shaded = try (try rt.await(io, t.level.edited(want.look))).get();
+    const shaded = try rt.await(io, t.level.edited(want.look));
     defer shaded.drop();
     if (t.isStale(want)) return;
-    const picture = try (try rt.await(io, shaded.picture())).get();
+    const picture = try rt.await(io, shaded.picture());
     if (t.isStale(want)) return picture.drop();
     t.put(&t.picture, picture);
     t.lock.lockUncancelable(io);
@@ -222,7 +222,7 @@ fn put(t: *Texture, to: anytype, x: @TypeOf(to.*)) void {
 }
 
 fn rangesOf(image: W.Image) Ranges {
-    const pixels = image.pixels().slice();
+    const pixels = image.pixels();
     const info = image.info();
     // Skips its smaller levels
     const n = @as(usize, info.size.width) * info.size.height;
@@ -254,9 +254,9 @@ fn save(t: *Texture, as: W.ImageFile) !void {
     var look = t.has.look;
     look.exposure = 0;
     look.level = .from(0);
-    const image = if (whole) from else try (try rt.await(io, from.edited(look))).get();
+    const image = if (whole) from else try rt.await(io, from.edited(look));
     defer if (!whole) image.drop();
-    const file = try (try rt.await(io, image.encode(as))).get();
+    const file = try rt.await(io, image.encode(as));
     defer file.owner.drop();
 
     var arena: std.heap.ArenaAllocator = .init(t.shared.a);
@@ -270,8 +270,8 @@ fn save(t: *Texture, as: W.ImageFile) !void {
     };
     const path = try std.fmt.allocPrint(a, "Wraith/Textures/{s}{s}.{s}", .{ name, level, @tagName(as) });
     const files = t.shared.api.files();
-    try (try rt.await(io, files.write(.pictures, .from(path), file.bytes))).check();
-    const full = try a.dupe(u8, (try files.fullPath(.pictures, .from(path)).get()).slice());
+    try rt.await(io, files.write(.pictures, path, file.bytes.slice()));
+    const full = try a.dupe(u8, (try files.fullPath(.pictures, path)));
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
     try t.saved.set(t.shared.a, full);
@@ -285,37 +285,37 @@ pub fn build(t: *Texture, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !vo
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
     const look = t.wanted.look;
-    tools.with(.{ .key = .from("fit"), .size = .small, .on = t.zoom == 0, .tip = .from("All") }).button(.from("Fit"), .init(t, fit));
-    tools.with(.{ .key = .from("one"), .size = .small, .on = t.zoom == 1, .tip = .from("Actual size") }).button(.from("1:1"), .init(t, oneToOne));
+    tools.with(.{ .key = .from("fit"), .size = .small, .on = t.zoom == 0, .tip = .from("All") }).button("Fit", .init(t, fit));
+    tools.with(.{ .key = .from("one"), .size = .small, .on = t.zoom == 1, .tip = .from("Actual size") }).button("1:1", .init(t, oneToOne));
     for ([_][]const u8{ "R", "G", "B", "A" }, [_]bool{ look.red, look.green, look.blue, look.alpha }, 0..) |label, on, i|
-        tools.with(.{ .key = .from(label), .size = .small, .on = on, .tip = .from(if (i == 3) "Alpha" else "Shows one channel in grey") }).button(.from(label), try press(a, flipChannel, .{ t, i }));
+        tools.with(.{ .key = .from(label), .size = .small, .on = on, .tip = .from(if (i == 3) "Alpha" else "Shows one channel in grey") }).button(label, try press(a, flipChannel, .{ t, i }));
     if (t.image.table != null) {
         const info = t.image.info();
         const levels = try a.alloc(skry.String, info.levels);
         for (levels, 0..) |*to, i| to.* = .from(units.say(a, "Mip {d}: {d} x {d}", .{ i, side(info.size.width, i), side(info.size.height, i) }));
-        tools.with(.{ .key = .from("level"), .width = 200 }).choice(.empty, .from(@as([]const skry.String, levels)), @min(t.wanted.level, info.levels - 1), .init(t, setLevel));
-        const menu = tools.with(.{ .key = .from("export"), .size = .small }).menu(.from("Export"));
+        tools.with(.{ .key = .from("level"), .width = 200 }).choice("", @as([]const skry.String, levels), @min(t.wanted.level, info.levels - 1), .init(t, setLevel));
+        const menu = tools.with(.{ .key = .from("export"), .size = .small }).menu("Export");
         for ([_]W.ImageFile{ .png, .exr, .dds }, [_][]const u8{ "PNG", "EXR", "DDS" }, [_][]const u8{ "Current mip and channels in 8 bits. HDR is tone mapped", "Current mip and channels in full HDR", "The whole texture with every mip" }) |as, label, tip|
-            menu.with(.{ .tip = .from(tip) }).command(.from(label), .empty, try press(a, exportAs, .{ t, as }));
+            menu.with(.{ .tip = .from(tip) }).command(label, &.{}, try press(a, exportAs, .{ t, as }));
     }
 
-    const sheet = tools.with(.{ .key = .from("view"), .size = .small, .on = look.exposure != 0 or look.isFlipped or t.filter != .auto, .tip = .from("Display") }).popup(.from("View"), 320);
-    sheet.with(.{ .tip = .from("Filtering. Auto is sharp zoomed in and smooth zoomed out") }).choice(.from("Filter"), .from(&[_]skry.String{ .from("Auto"), .from("Nearest"), .from("Smooth") }), @backingInt(t.filter), .init(t, setFilter));
+    const sheet = tools.with(.{ .key = .from("view"), .size = .small, .on = look.exposure != 0 or look.isFlipped or t.filter != .auto, .tip = .from("Display") }).popup("View", 320);
+    sheet.with(.{ .tip = .from("Filtering. Auto is sharp zoomed in and smooth zoomed out") }).choice("Filter", &[_]skry.String{ .from("Auto"), .from("Nearest"), .from("Smooth") }, @backingInt(t.filter), .init(t, setFilter));
     const exposure = sheet.with(.{ .key = .from("exposure"), .spacing = 6 }).row();
-    exposure.with(.{ .grow = 1, .tip = .from("Exposure in stops") }).slider(.from("Exposure"), look.exposure, .{ .min = -8, .max = 8, .step = 0.1 }, .init(t, setExposure));
-    exposure.with(.{ .size = .small, .enabled = look.exposure != 0, .tip = .from("Reset") }).button(.from("0"), .init(t, resetExposure));
-    sheet.with(.{ .tip = .from("For games that store it inverted") }).toggle(.from("Flip vertically"), look.isFlipped, .init(t, setFlipped));
-    sheet.with(.{ .tip = .from("Read it from the game again") }).button(.from("Reload"), .init(t, again));
+    exposure.with(.{ .grow = 1, .tip = .from("Exposure in stops") }).slider("Exposure", look.exposure, .{ .min = -8, .max = 8, .step = 0.1 }, .init(t, setExposure));
+    exposure.with(.{ .size = .small, .enabled = look.exposure != 0, .tip = .from("Reset") }).button("0", .init(t, resetExposure));
+    sheet.with(.{ .tip = .from("For games that store it inverted") }).toggle("Flip vertically", look.isFlipped, .init(t, setFlipped));
+    sheet.with(.{ .tip = .from("Read it from the game again") }).button("Reload", .init(t, again));
 
     if (t.problem.get().len > 0) {
         const row = ui.with(.{ .key = .from("problem"), .padding = 4 }).row();
-        row.with(.{ .tone = .danger, .grow = 1 }).text(.from(try a.dupe(u8, t.problem.get())));
+        row.with(.{ .tone = .danger, .grow = 1 }).text(try a.dupe(u8, t.problem.get()));
     }
     if (t.told.get().len > 0) {
         const row = ui.with(.{ .key = .from("told"), .padding = 4, .spacing = 8 }).row();
-        row.with(.{ .tone = .soft, .grow = 1, .cut = true }).text(.from(try a.dupe(u8, t.told.get())));
-        if (t.saved.get().len > 0) row.with(.{ .size = .small }).button(.from("Show"), .init(t, showSaved));
-        row.with(.{ .size = .small, .icon = .from("x"), .tone = .quiet }).button(.empty, .init(t, hideTold));
+        row.with(.{ .tone = .soft, .grow = 1, .cut = true }).text(try a.dupe(u8, t.told.get()));
+        if (t.saved.get().len > 0) row.with(.{ .size = .small }).button("Show", .init(t, showSaved));
+        row.with(.{ .size = .small, .icon = .from("x"), .tone = .quiet }).button("", .init(t, hideTold));
     }
 }
 
@@ -333,7 +333,7 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) void 
     const says: Vec2f = .{ .x = 8, .y = room.y + 4 };
     const busy = t.working;
     if (t.picture.table == null or t.level.table == null or room.x < 8 or room.y < 8) {
-        _ = given.text(says, .from(if (busy) "Opening..." else ""), style);
+        _ = given.text(says, if (busy) "Opening..." else "", style);
         return;
     }
     const d = given.within(.zero, room);
@@ -367,14 +367,14 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) void 
 
     const at = area.at.sub(from).scale(1 / scale);
     if (!area.over or at.x < 0 or at.y < 0 or at.x >= size.x or at.y >= size.y) {
-        _ = given.text(says, .from(units.say(a, "{d} x {d}, {d:.0}%{s}", .{ info.size.width, info.size.height, scale * 100, if (busy) ", updating..." else "" })), style);
+        _ = given.text(says, units.say(a, "{d} x {d}, {d:.0}%{s}", .{ info.size.width, info.size.height, scale * 100, if (busy) ", updating..." else "" }), style);
         return;
     }
     const x: u32 = @trunc(at.x);
     const down: u32 = @trunc(at.y);
     const y = if (look.isFlipped) info.size.height - 1 - down else down;
     const p = pixelAt(t.level, info, @as(usize, y) * info.size.width + x);
-    _ = given.text(says, .from(units.say(a, "{d}, {d}   R {d:.3}  G {d:.3}  B {d:.3}  A {d:.3}{s}", .{ x, y, p[0], p[1], p[2], p[3], if (busy) "   Updating..." else "" })), style);
+    _ = given.text(says, units.say(a, "{d}, {d}   R {d:.3}  G {d:.3}  B {d:.3}  A {d:.3}{s}", .{ x, y, p[0], p[1], p[2], p[3], if (busy) "   Updating..." else "" }), style);
 }
 
 /// The new center when zooming by `by`, keeping what's at `at` in place.
@@ -383,7 +383,7 @@ fn zoomed(pan: Vec2f, at: Vec2f, by: f32) Vec2f {
 }
 
 fn pixelAt(image: W.Image, info: W.ImageInfo, i: usize) [4]f32 {
-    const pixels = image.pixels().slice();
+    const pixels = image.pixels();
     var out: [4]f32 = undefined;
     if (info.format == .r8g8b8a8_unorm) {
         for (&out, pixels[i * 4 ..][0..4]) |*o, v| o.* = @as(f32, @floatFromInt(v)) / 255;
@@ -419,7 +419,7 @@ fn checks(a: std.mem.Allocator, d: Ui.Draw, from: Vec2f, size: Vec2f, room: Vec2
             for ([_]u32{ 0, 1, 2, 0, 2, 3 }) |i| indices.append(a, first + i) catch return;
         }
     }
-    d.mesh(.from(@as([]const Ui.DrawVertex, corners.items)), .from(@as([]const u32, indices.items)));
+    d.mesh(@as([]const Ui.DrawVertex, corners.items), @as([]const u32, indices.items));
 }
 
 /// What it is, for the Inspector.
@@ -432,7 +432,7 @@ pub fn inspect(t: *Texture, a: std.mem.Allocator, f: Facts) void {
     is.say("Size", .plain, units.say(a, "{d} x {d}", .{ info.size.width, info.size.height }));
     is.say("Format", .plain, formatName(a, info.format));
     is.say("Mips", .plain, units.count(a, info.levels));
-    is.say("In memory", .plain, units.size(a, t.image.pixels().slice().len));
+    is.say("In memory", .plain, units.size(a, t.image.pixels().len));
     is.say("sRGB", .plain, if (isSrgb(info.format)) "yes" else "no");
     if (t.level.table == null) return;
     is.say("See-through", .plain, if (t.ranges[3][0] < 1) "yes" else "no");

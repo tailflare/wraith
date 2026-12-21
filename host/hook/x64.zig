@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const Cpu = @import("host_asm").Cpu;
+const context = @import("context.zig");
 
 /// The call's registers, then the result's. Above it are the stub's hook, the return address and the shadow space.
 pub const Frame = extern struct {
@@ -250,6 +251,56 @@ comptime {
         \\.text
         \\.att_syntax prefix
     );
+}
+
+/// Where a detour with a context gets its arguments.
+pub const Plan = struct {
+    hidden: bool,
+
+    /// Which of the first four places are floats, in XMM.
+    floats: [4]bool,
+};
+
+pub fn plan(shape: context.Shape) error{Unsupported}!Plan {
+    if (shape.convention == .vectorcall) return error.Unsupported;
+    var p: Plan = .{ .hidden = shape.result.hidden(), .floats = @splat(false) };
+    const first = @intFromBool(p.hidden);
+    for (shape.params, first..) |v, i| if (i < 4) {
+        p.floats[i] = v.kind == .float;
+    };
+    return p;
+}
+
+/// `f` and its stack arguments with `value` put in. Gives the stack arguments' count.
+pub fn shift(f: *const Frame, args: [*]const usize, count: usize, value: usize, p: Plan, out: *Frame, out_args: []usize) usize {
+    out.* = f.*;
+    const at = @intFromBool(p.hidden);
+    for (0..4) |i| {
+        if (i < at) continue;
+        if (i == at) {
+            general(out, i).* = value;
+            continue;
+        }
+        if (p.floats[i - 1]) out.xmm[i] = f.xmm[i - 1] else general(out, i).* = general(f, i - 1).*;
+    }
+    out_args[0] = if (p.floats[3]) std.mem.readInt(u64, f.xmm[3][0..8], .little) else f.r9;
+    @memcpy(out_args[1 .. count + 1], args[0..count]);
+    return count + 1;
+}
+
+/// Puts what the detour gave, from `from`, back in `f`.
+pub fn unshift(f: *Frame, from: *const Frame, _: Plan) void {
+    f.rax = from.rax;
+    f.xmm[0] = from.xmm[0];
+}
+
+fn general(f: anytype, i: usize) @TypeOf(&f.rcx) {
+    return switch (i) {
+        0 => &f.rcx,
+        1 => &f.rdx,
+        2 => &f.r8,
+        else => &f.r9,
+    };
 }
 
 /// The frame of the call an exception's leaving, from what its handler is given.

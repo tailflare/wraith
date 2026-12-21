@@ -55,13 +55,13 @@ pub fn build(n: *NewComponent, a: std.mem.Allocator, ui: Ui.View) !void {
     if (!n.asking) return;
     // It can go while it's asked
     const one = n.entities.of(n.entities.picked) orelse return n.cancel();
-    const d = ui.with(.{ .key = .from("new component"), .width = wide }).dialog(.from("ADD COMPONENT"), .init(n, cancel));
+    const d = ui.with(.{ .key = .from("new component"), .width = wide }).dialog("ADD COMPONENT", .init(n, cancel));
     const many = n.entities.picks.items.len;
-    d.with(.{ .tone = .quiet }).text(.from(if (many > 1) units.say(a, "To {s} and {d} more", .{ one.name.slice(), many - 1 }) else units.say(a, "To {s}", .{one.name.slice()})));
+    d.with(.{ .tone = .quiet }).text(if (many > 1) units.say(a, "To {s} and {d} more", .{ one.name.slice(), many - 1 }) else units.say(a, "To {s}", .{one.name.slice()}));
     n.rows = try n.found(a);
     // What there is can change while it's open
     n.at = @min(n.at, n.rows.len -| 1);
-    d.with(.{ .key = .from(units.say(a, "asked {d}", .{n.asked})), .on = true }).finder(.from("Search by name"), .from(n.search.get()), .{
+    d.with(.{ .key = .from(units.say(a, "asked {d}", .{n.asked})), .on = true }).finder("Search by name", n.search.get(), .{
         .count = n.rows.len,
         .height = row_h,
         .at = n.at,
@@ -71,8 +71,8 @@ pub fn build(n: *NewComponent, a: std.mem.Allocator, ui: Ui.View) !void {
     }, .init(n, row), .init(n, typed), .init(n, moved), .init(n, picked));
     const answers = d.with(.{ .key = .from("answers"), .spacing = 6 }).row();
     answers.gap();
-    answers.with(.{ .tone = .main, .enabled = n.rows.len > 0 }).button(.from("Add"), .init(n, add));
-    answers.button(.from("Cancel"), .init(n, cancel));
+    answers.with(.{ .tone = .main, .enabled = n.rows.len > 0 }).button("Add", .init(n, add));
+    answers.button("Cancel", .init(n, cancel));
 }
 
 fn row(n: *NewComponent, ui: Ui.View, i: u64) void {
@@ -81,12 +81,12 @@ fn row(n: *NewComponent, ui: Ui.View, i: u64) void {
     const missing = n.entities.missing(is);
     const says = if (is.applied == .unneeded) "Not needed in this game." else if (is.applied != .yes) "Not used by any plugin in this game." else if (missing) |what| units.say(n.a, "Missing {s}.", .{what}) else is.help.slice();
     const in = ui.with(.{ .grow = 1, .spacing = 1 }).column();
-    in.with(.{ .cut = true }).text(is.label);
-    in.with(.{ .cut = true, .size = .small, .tone = if (is.applied == .yes and missing != null) .warning else .quiet }).text(.from(says));
+    in.with(.{ .cut = true }).text(is.label.slice());
+    in.with(.{ .cut = true, .size = .small, .tone = if (is.applied == .yes and missing != null) .warning else .quiet }).text(says);
 }
 
-fn typed(n: *NewComponent, text: skry.String) void {
-    n.search.set(n.entities.shared.a, text.slice()) catch return;
+fn typed(n: *NewComponent, text: []const u8) void {
+    n.search.set(n.entities.shared.a, text) catch return;
     n.at = 0;
 }
 

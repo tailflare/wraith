@@ -140,9 +140,9 @@ pub fn close(p: *Memory) void {
 pub fn build(p: *Memory, _: std.mem.Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(p, list));
     const corner = ui.corner();
-    corner.with(.{ .tip = .from(Traces.tip) }).toggle(.from("Trace"), p.traces.on, .init(&p.traces, Traces.setOn));
+    corner.with(.{ .tip = .from(Traces.tip) }).toggle("Trace", p.traces.on, .init(&p.traces, Traces.setOn));
     p.rows.search(corner);
-    ui.with(.{ .on = p.traces.on, .tip = .from(Traces.tip) }).command(.from("Trace"), .empty, .init(&p.traces, Traces.toggle));
+    ui.with(.{ .on = p.traces.on, .tip = .from(Traces.tip) }).command("Trace", &.{}, .init(&p.traces, Traces.toggle));
 }
 
 fn list(p: *Memory, ui: Ui.View) void {

@@ -77,7 +77,7 @@ fn define(x: *Inspector, row: Row) void {
         in: W.Addresses,
 
         pub fn has(n: @This(), at: usize) bool {
-            return n.in.nameOf(at).optional() != null;
+            return n.in.nameOf(at) != null;
         }
     };
     const a = x.arena.allocator();

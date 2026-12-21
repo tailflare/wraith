@@ -46,10 +46,10 @@ pub const LicensesWindow = struct {
 
     fn build(l: *LicensesWindow, ui: Ui.View) void {
         _ = l.arena.reset(.retain_capacity);
-        l.list.build(l.arena.allocator(), ui, .init(l, open)) catch ui.with(.{ .tone = .danger }).text(.from("Out of memory."));
+        l.list.build(l.arena.allocator(), ui, .init(l, open)) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
     }
 
-    fn open(l: *LicensesWindow, url: String) void {
-        os.process.open(l.arena.allocator(), url.slice()) catch |err| std.log.warn("can't open {s}: {t}", .{ url.slice(), err });
+    fn open(l: *LicensesWindow, url: []const u8) void {
+        os.process.open(l.arena.allocator(), url) catch |err| std.log.warn("can't open {s}: {t}", .{ url, err });
     }
 };

@@ -32,6 +32,9 @@ const Game = @This();
 /// `fn(cpu: *Cpu) void`, as the API hands it over.
 pub const MidCallback = @typeInfo(@TypeOf(W.Hooks.mid)).@"fn".param_types[2].?;
 
+/// A hook's detour, which the host sees as `fn() void`.
+pub const Detour = @typeInfo(@typeInfo(@FieldType(W.Hooks.Table, "add")).pointer.child).@"fn".param_types[3].?;
+
 a: std.mem.Allocator,
 
 /// Its plugin, by its id.
@@ -224,8 +227,14 @@ pub const Change = struct {
     game: *Game,
     what: hook.Patch.Replacement,
 
+    /// Patches made with it, in `game.a`, undone with it.
+    also: []hook.Patch.Replacement = &.{},
+
     /// What a mid hook calls.
     callback: MidCallback = .none,
+
+    /// What a hook calls.
+    detour: Detour = .none,
     node: std.DoublyLinkedList.Node = .{},
 
     /// In `changes`, under the lock.
@@ -271,8 +280,17 @@ pub const Change = struct {
 
     /// False if a call's never left it. Then it's left there doing nothing.
     fn undo(c: *Change) bool {
-        if (!c.what.destroy()) return false;
+        // Newest first
+        var done = true;
+        var i = c.also.len;
+        while (i > 0) {
+            i -= 1;
+            done = c.also[i].destroy() and done;
+        }
+        if (!c.what.destroy() or !done) return false;
+        c.game.a.free(c.also);
         c.callback.drop();
+        c.detour.drop();
         return true;
     }
 };
@@ -431,9 +449,17 @@ pub const Harness = struct {
         hook.setRunner(&h.runner);
     }
 
-    /// What `r` gave, saying why if it failed.
-    pub fn get(h: *Harness, r: anytype) !@FieldType(@TypeOf(r), "value") {
-        return r.get() catch |err| {
+    /// What `r`, an error union, gave, saying why if it failed.
+    pub fn get(h: *Harness, r: anytype) !@typeInfo(@TypeOf(r)).error_union.payload {
+        return r catch |err| {
+            std.debug.print("{t}: {s}\n", .{ err, rt.explanation(h.runtime, err) });
+            return err;
+        };
+    }
+
+    /// As `get`, for an error code.
+    pub fn check(h: *Harness, e: anytype) !void {
+        return e catch |err| {
             std.debug.print("{t}: {s}\n", .{ err, rt.explanation(h.runtime, err) });
             return err;
         };

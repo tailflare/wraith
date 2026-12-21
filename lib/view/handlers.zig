@@ -78,8 +78,8 @@ pub fn searched(a: std.mem.Allocator, comptime func: anytype, args: anytype) !Se
 
 fn textual(comptime F: type, a: std.mem.Allocator, comptime func: anytype, args: anytype) !F {
     return .init(try bound(a, args), struct {
-        fn call(b: *const @TypeOf(args), text: String) void {
-            @call(.auto, func, b.* ++ .{@as([]const u8, text.slice())});
+        fn call(b: *const @TypeOf(args), text: []const u8) void {
+            @call(.auto, func, b.* ++ .{@as([]const u8, text)});
         }
     }.call);
 }

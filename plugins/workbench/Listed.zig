@@ -47,12 +47,12 @@ pub fn change(x: *Listed, title: []const u8, comptime run: anytype, args: anytyp
     return gave;
 }
 
-fn note(x: *Listed, title: []const u8, before: skry.ConstSlice(Row), after: skry.ConstSlice(Row)) void {
-    if (same(before.slice(), after.slice())) return;
+fn note(x: *Listed, title: []const u8, before: []const Row, after: []const Row) void {
+    if (same(before, after)) return;
     x.count += 1;
     const history = x.api.history();
-    history.changes(Workbench.ListChange, Workbench.ListRows).changed(.{ .number = x.count }, .from(Workbench.ListRows{ .rows = before }), .from(Workbench.ListRows{ .rows = after }));
-    history.step(.from(title));
+    history.changes(Workbench.ListChange, Workbench.ListRows).changed(.{ .number = x.count }, Workbench.ListRows{ .rows = .from(before) }, Workbench.ListRows{ .rows = .from(after) });
+    history.step(title);
 }
 
 /// Sets the entry to the typed text, as a step called `title`.
@@ -68,13 +68,13 @@ pub fn setValue(x: *Listed, title: []const u8, entry: *const W.ListEntry, typed:
     const before = both[0 .. both.len / 2];
     const after = both[both.len / 2 ..];
     const at = list.read(id).address.get();
-    const had = if (at) |to| !std.meta.isError(memory.read(to, .from(before)).check()) else false;
-    try list.setValue(id, .from(typed)).check();
+    const had = if (at) |to| !std.meta.isError(memory.read(to, before)) else false;
+    try list.setValue(id, typed);
     if (!had) return;
-    try memory.read(at.?, .from(after)).check();
+    try memory.read(at.?, after);
     const history = x.api.history();
-    history.changes(Workbench.ListedValue, Workbench.WrittenBytes).changed(.{ .id = id }, .from(Workbench.WrittenBytes{ .bytes = .from(before) }), .from(Workbench.WrittenBytes{ .bytes = .from(after) }));
-    history.step(.from(title));
+    history.changes(Workbench.ListedValue, Workbench.WrittenBytes).changed(.{ .id = id }, Workbench.WrittenBytes{ .bytes = .from(before) }, Workbench.WrittenBytes{ .bytes = .from(after) });
+    history.step(title);
 }
 
 /// Returns each undo or redo once.
@@ -95,9 +95,9 @@ fn handle(x: *Listed) void {
 }
 
 /// Any thread.
-fn putRows(x: *Listed, _: Workbench.ListChange, from: skry.Opt(Workbench.ListRows), to: skry.Opt(Workbench.ListRows)) void {
-    const left = from.get().?.rows.slice();
-    const rows = to.get().?.rows.slice();
+fn putRows(x: *Listed, _: Workbench.ListChange, from: ?Workbench.ListRows, to: ?Workbench.ListRows) void {
+    const left = from.?.rows.slice();
+    const rows = to.?.rows.slice();
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
     x.rowsBack(left, rows) catch |err| return x.failed(err);
@@ -111,21 +111,21 @@ fn rowsBack(x: *Listed, left: []const Row, to: []const Row) !void {
     var arena: std.heap.ArenaAllocator = .init(x.a);
     defer arena.deinit();
     const list = x.api.addressList();
-    const now = list.rows().slice();
+    const now = list.rows();
     if (!same(now, left)) return error.NotAsLeft;
     // Keeps what's folded
     const rows = try arena.allocator().dupe(Row, to);
     for (rows) |*r| if (find(now, r.entry.id)) |is| {
         r.entry.expanded = is.entry.expanded;
     };
-    try list.replace(.from(rows)).check();
+    try list.replace(rows);
 }
 
 /// Where it is now. Any thread.
-fn putValue(x: *Listed, of: Workbench.ListedValue, from: skry.Opt(Workbench.WrittenBytes), to: skry.Opt(Workbench.WrittenBytes)) void {
+fn putValue(x: *Listed, of: Workbench.ListedValue, from: ?Workbench.WrittenBytes, to: ?Workbench.WrittenBytes) void {
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
-    x.valueBack(of.id, from.get().?.bytes.slice(), to.get().?.bytes) catch |err| return x.failed(err);
+    x.valueBack(of.id, from.?.bytes.slice(), to.?.bytes) catch |err| return x.failed(err);
     x.undone = of.id;
 }
 
@@ -134,9 +134,9 @@ fn valueBack(x: *Listed, id: u64, left: []const u8, to: skry.ConstSlice(u8)) !vo
     const at = x.api.addressList().read(id).address.get() orelse return error.NotAsLeft;
     const now = try x.a.alloc(u8, left.len);
     defer x.a.free(now);
-    try memory.read(at, .from(now)).check();
+    try memory.read(at, now);
     if (!std.mem.eql(u8, now, left)) return error.NotAsLeft;
-    try memory.write(at, to).check();
+    try memory.write(at, to.slice());
 }
 
 fn failed(x: *Listed, err: anyerror) void {

@@ -47,29 +47,29 @@ fn describe(x: *Shapes, in: Ui.View) !void {
     const scene = x.api.scene();
     switch (scene.components(W.BlendShapesOverride).applied()) {
         .yes => {},
-        .unneeded => return ui.with(.{ .tone = .quiet }).text(.from("This game has no blend shapes.")),
-        else => return ui.with(.{ .tone = .quiet }).text(.from("Blend shapes aren't supported in this game.")),
+        .unneeded => return ui.with(.{ .tone = .quiet }).text("This game has no blend shapes."),
+        else => return ui.with(.{ .tone = .quiet }).text("Blend shapes aren't supported in this game."),
     }
-    ui.search(.from("Search"), .from(x.search.get()), .init(x, setSearch));
-    ui.toggle(.from("Same name on every mesh"), x.linked, .init(x, setLinked));
+    ui.search("Search", x.search.get(), .init(x, setSearch));
+    ui.toggle("Same name on every mesh", x.linked, .init(x, setLinked));
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
     var tops: std.ArrayList(W.EntityId) = .empty;
-    for (x.picker.all().slice()) |pick| {
+    for (x.picker.all()) |pick| {
         const top = pose.topOf(scene, v, pick.entity);
         if (std.mem.findScalar(W.EntityId, tops.items, top) == null) try tops.append(a, top);
     }
     var any = false;
-    for (v.having(.from("Wraith.BlendShapes")).slice()) |entity| {
+    for (v.having("Wraith.BlendShapes")) |entity| {
         if (std.mem.findScalar(W.EntityId, tops.items, pose.topOf(scene, v, entity)) == null) continue;
         const shapes = (scene.components(W.BlendShapes).read(v, entity) orelse continue).shapes.slice();
         if (shapes.len == 0) continue;
         any = true;
-        const weights = if (scene.components(W.BlendWeights).read(v, entity)) |w| w.weights.items().slice() else &.{};
+        const weights = if (scene.components(W.BlendWeights).read(v, entity)) |w| w.weights.items() else &.{};
         try x.shown(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{@backingInt(entity)})), .spacing = 6 }).column(), entity, shapes, weights, editsOf(scene, v, entity));
     }
-    if (!any) ui.with(.{ .tone = .quiet }).text(.from(if (tops.items.len == 0) "Nothing selected." else "No blend shapes."));
+    if (!any) ui.with(.{ .tone = .quiet }).text(if (tops.items.len == 0) "Nothing selected." else "No blend shapes.");
 }
 
 /// A section for each of its meshes, or with `linked` one list by name.
@@ -77,7 +77,7 @@ fn shown(x: *Shapes, ui: Ui.View, of: W.EntityId, shapes: []const W.BlendShape, 
     const a = x.arena.allocator();
     const reset = try a.create(Row);
     reset.* = .{ .of = x, .entity = of, .shapes = &.{} };
-    ui.with(.{ .key = .from("reset"), .enabled = edits.len > 0, .tip = .from("Back to the game's") }).reset(.from("Reset"), .init(reset, resetAll));
+    ui.with(.{ .key = .from("reset"), .enabled = edits.len > 0, .tip = .from("Back to the game's") }).reset("Reset", .init(reset, resetAll));
     const wanted = x.search.get();
     if (x.linked) {
         var names: std.ArrayList([]const u8) = .empty;
@@ -99,7 +99,7 @@ fn shown(x: *Shapes, ui: Ui.View, of: W.EntityId, shapes: []const W.BlendShape, 
         for (shapes, 0..) |s, i| {
             if (!std.mem.eql(u8, s.mesh.slice(), mesh)) continue;
             if (wanted.len > 0 and std.ascii.findIgnoreCase(s.name.slice(), wanted) == null) continue;
-            const section = in orelse ui.with(.{ .key = .from(mesh), .spacing = 4 }).section(.from(if (mesh.len > 0) mesh else "Mesh"));
+            const section = in orelse ui.with(.{ .key = .from(mesh), .spacing = 4 }).section(if (mesh.len > 0) mesh else "Mesh");
             in = section;
             const ids = try a.dupe(W.PartId, &.{s.id});
             try x.slider(section.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{i})) }), of, s, s.name.slice(), ids, weightOf(edits, weights, s, i));
@@ -110,15 +110,15 @@ fn shown(x: *Shapes, ui: Ui.View, of: W.EntityId, shapes: []const W.BlendShape, 
 fn slider(x: *Shapes, at: Ui.View, of: W.EntityId, s: W.BlendShape, label: []const u8, ids: []const W.PartId, weight: f64) !void {
     const row = try x.arena.allocator().create(Row);
     row.* = .{ .of = x, .entity = of, .shapes = ids };
-    if (s.toggle) at.toggle(.from(label), weight >= 0.5, .init(row, setOn)) else at.slider(.from(label), weight, .{ .min = 0, .max = 1, .step = 0.01 }, .init(row, setWeight));
+    if (s.toggle) at.toggle(label, weight >= 0.5, .init(row, setOn)) else at.slider(label, weight, .{ .min = 0, .max = 1, .step = 0.01 }, .init(row, setWeight));
 }
 
 fn weightOf(edits: []const W.BlendShapeOverride, weights: []const f64, s: W.BlendShape, i: usize) f64 {
     return if (find(edits, s.id)) |e| e.weight else if (i < weights.len) weights[i] else 0;
 }
 
-fn setSearch(x: *Shapes, to: skry.String) void {
-    x.search.set(x.a, to.slice()) catch return;
+fn setSearch(x: *Shapes, to: []const u8) void {
+    x.search.set(x.a, to) catch return;
 }
 
 fn setLinked(x: *Shapes, on: bool) void {
@@ -149,7 +149,7 @@ fn setWeight(r: *Row, to: f64) void {
 
 fn resetAll(r: *Row) void {
     const x = r.of;
-    x.api.scene().components(W.BlendShapesOverride).remove(r.entity).check() catch |err| if (err != error.NotFound) std.log.warn("can't reset the blend shapes: {t}", .{err});
+    x.api.scene().components(W.BlendShapesOverride).remove(r.entity) catch |err| if (err != error.NotFound) std.log.warn("can't reset the blend shapes: {t}", .{err});
     x.steps.did("Reset blend shapes");
 }
 
@@ -170,7 +170,7 @@ fn put(r: *Row, to: f64) !void {
             break;
         } else try all.append(x.a, .{ .shape = shape, .weight = to });
     }
-    try scene.components(W.BlendShapesOverride).set(r.entity, .{ .shapes = .from(@as([]const W.BlendShapeOverride, all.items)) }).check();
+    try scene.components(W.BlendShapesOverride).set(r.entity, .{ .shapes = .from(@as([]const W.BlendShapeOverride, all.items)) });
 }
 
 fn set(r: *Row, to: f64) void {

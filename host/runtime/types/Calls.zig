@@ -94,7 +94,7 @@ pub const Stub = struct {
         const s: *Stub = @ptrCast(@alignCast(data.?));
         if (!s.to.enter()) return @memset(@as([*]u8, @ptrCast(result))[0..s.plan.ret_size], 0);
         defer s.to.leave();
-        s.to.invoke(.{ skry.ConstSlice(*anyopaque).from(args), result });
+        s.to.invoke(.{ args, result });
     }
 
     fn of(t: *Things.Thing) *Stub {
@@ -134,7 +134,7 @@ pub const Caller = struct {
     thing: Things.Thing,
     plan: dyn.Plan,
 
-    pub fn create(things: *Things, plugin: []const u8, params: []const skry.String, result: skry.String, why: *Problem) Error!*Caller {
+    pub fn create(things: *Things, plugin: []const u8, params: []const skry.String, result: []const u8, why: *Problem) Error!*Caller {
         const seen = try checkedOf(plugin, why);
         defer seen.checked.unref();
         const u = seen.unit;
@@ -143,7 +143,7 @@ pub const Caller = struct {
         const a = arena.allocator();
         const taken = a.alloc(Unit.Param, params.len) catch return error.Failed;
         for (params, taken) |p, *to| to.* = .{ .name = "", .type = try typeNamed(a, u, plugin, p.slice(), why) };
-        const sig: Unit.Signature = .{ .params = taken, .ret = try typeNamed(a, u, plugin, result.slice(), why) };
+        const sig: Unit.Signature = .{ .params = taken, .ret = try typeNamed(a, u, plugin, result, why) };
         const c = gpa.create(Caller) catch return error.Failed;
         errdefer gpa.destroy(c);
         c.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .plan = undefined };
@@ -153,8 +153,8 @@ pub const Caller = struct {
         return c;
     }
 
-    pub fn call(c: *Caller, target: usize, args: skry.ConstSlice(*const anyopaque), result: *anyopaque) void {
-        dyn.call(&c.plan, target, args.slice(), result);
+    pub fn call(c: *Caller, target: usize, args: []const *const anyopaque, result: *anyopaque) void {
+        dyn.call(&c.plan, target, args, result);
     }
 
     pub fn drop(c: *Caller) void {

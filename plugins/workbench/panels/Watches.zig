@@ -131,8 +131,8 @@ pub fn build(x: *Watches, a: std.mem.Allocator, ui: Ui.View) !void {
     const ours = running + x.hardware();
     const others = if (used > ours) units.say(a, ", {d} by other plugins", .{used - ours}) else "";
     const corner = ui.corner();
-    corner.with(.{ .tone = if (used == registers) .warning else .quiet }).text(.from(units.say(a, "{d} of {d} debug registers in use{s}", .{ used, registers, others })));
-    corner.with(.{ .enabled = running > 0, .tip = .from("Keeps the results") }).button(.from("Stop all"), .init(x, stopAll));
+    corner.with(.{ .tone = if (used == registers) .warning else .quiet }).text(units.say(a, "{d} of {d} debug registers in use{s}", .{ used, registers, others }));
+    corner.with(.{ .enabled = running > 0, .tip = .from("Keeps the results") }).button("Stop all", .init(x, stopAll));
 }
 
 /// Breakpoints that have a register.
@@ -203,11 +203,11 @@ fn commands(x: *Watches, ui: Ui.View) !void {
     const one = x.rows.picked();
     const has = one != null;
     const on = has and one.?.on;
-    ui.with(.{ .enabled = has, .tip = .from(if (on) "Keeps the results" else "Clears the results. If all four are in use, the oldest watch stops") }).command(.from(if (on) "Stop" else "Start again"), x.shared.keys.panel.now.turn, try handlers.press(a, turn, .{ x, !on }));
-    ui.with(.{ .enabled = has }).command(.from("Delete"), x.shared.keys.panel.now.delete, .init(x, delete));
+    ui.with(.{ .enabled = has, .tip = .from(if (on) "Keeps the results" else "Clears the results. If all four are in use, the oldest watch stops") }).command(if (on) "Stop" else "Start again", x.shared.keys.panel.now.turn.slice(), try handlers.press(a, turn, .{ x, !on }));
+    ui.with(.{ .enabled = has }).command("Delete", x.shared.keys.panel.now.delete.slice(), .init(x, delete));
     ui.line();
-    ui.with(.{ .enabled = x.shared.watching.running() > 0, .tip = .from("Keeps the results") }).command(.from("Stop all"), .empty, .init(x, stopAll));
-    ui.with(.{ .enabled = x.shared.watching.all.items.len > 0 }).command(.from("Delete all watches"), .empty, .init(x, deleteAll));
+    ui.with(.{ .enabled = x.shared.watching.running() > 0, .tip = .from("Keeps the results") }).command("Stop all", &.{}, .init(x, stopAll));
+    ui.with(.{ .enabled = x.shared.watching.all.items.len > 0 }).command("Delete all watches", &.{}, .init(x, deleteAll));
     ui.line();
     x.rows.copying(ui, x.shared.keys.panel.now.copy);
     ui.line();

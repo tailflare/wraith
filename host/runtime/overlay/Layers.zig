@@ -262,13 +262,13 @@ pub const World = struct {
         return at;
     }
 
-    pub fn lines(w: *World, points: skry.ConstSlice(Vec3d), color: u32, thickness: f32) void {
-        const all = points.slice();
+    pub fn lines(w: *World, points: []const Vec3d, color: u32, thickness: f32) void {
+        const all = points;
         for (0..all.len / 2) |i| w.line(all[i * 2], all[i * 2 + 1], color, thickness);
     }
 
-    pub fn path(w: *World, points: skry.ConstSlice(Vec3d), color: u32, thickness: f32, closed: bool) void {
-        const all = points.slice();
+    pub fn path(w: *World, points: []const Vec3d, color: u32, thickness: f32, closed: bool) void {
+        const all = points;
         if (all.len < 2) return;
         for (all[0 .. all.len - 1], all[1..]) |a, b| w.line(a, b, color, thickness);
         if (closed) w.line(all[all.len - 1], all[0], color, thickness);
@@ -290,14 +290,14 @@ pub const World = struct {
         w.on.circle(w.projected(at) orelse return, radius, color, 0);
     }
 
-    pub fn text(w: *World, at: Vec3d, said: skry.String, style: Ui.TextStyle) void {
+    pub fn text(w: *World, at: Vec3d, said: []const u8, style: Ui.TextStyle) void {
         _ = w.on.text(w.projected(at) orelse return, said, style);
     }
 
-    pub fn skeleton(w: *World, bones: skry.ConstSlice(W.Bone), pose: skry.ConstSlice(math.Mat4d), style: W.SkeletonStyle) void {
+    pub fn skeleton(w: *World, bones: []const W.Bone, pose: []const math.Mat4d, style: W.SkeletonStyle) void {
         const n = @min(bones.len, pose.len);
-        const places = pose.slice()[0..n];
-        for (bones.slice()[0..n], places) |*bone, *at| {
+        const places = pose[0..n];
+        for (bones[0..n], places) |*bone, *at| {
             const joint = at.getTranslation();
             if (style.joints > 0) w.point(joint, style.joints, style.color);
             const on = bone.parent.get() orelse continue;

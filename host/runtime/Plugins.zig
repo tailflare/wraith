@@ -1243,9 +1243,8 @@ pub const Control = struct {
         return pair.promise;
     }
 
-    pub fn set(c: *Control, id: skry.String, on: bool) wraith.Skry.Promise(W.PluginError) {
-        const result: W.PluginError = if (c.plugins.set(id.slice(), on)) @fromBackingInt(@intCast(0)) else .NotFound;
-        return rt.settled(c.plugins.runtime, wraith.Skry.Promise(W.PluginError), result) catch .none;
+    pub fn set(c: *Control, id: []const u8, on: bool) wraith.Skry.Promise(W.PluginError) {
+        return .ready(c.plugins.runtime, if (c.plugins.set(id, on)) {} else error.NotFound);
     }
 
     /// `Provided` handles these for each plugin, as they involve two.
@@ -1257,20 +1256,20 @@ pub const Control = struct {
         return .none;
     }
 
-    pub fn locate(_: *Control, _: skry.String, _: W.DeclFinder) wraith.Skry.Owned {
+    pub fn locate(_: *Control, _: []const u8, _: W.DeclFinder) wraith.Skry.Owned {
         return .none;
     }
 
-    pub fn writePackage(c: *Control, path: skry.String, these: skry.ConstSlice(W.FileData)) wraith.Skry.Promise(W.PackageError) {
-        return rt.settled(c.plugins.runtime, wraith.Skry.Promise(W.PackageError), W.PackageError.from(Packages.write(c.plugins, path.slice(), these.slice()))) catch .none;
+    pub fn writePackage(c: *Control, path: []const u8, these: []const W.FileData) wraith.Skry.Promise(W.PackageError) {
+        return .ready(c.plugins.runtime, Packages.write(c.plugins, path, these));
     }
 
-    pub fn readPackage(c: *Control, path: skry.String) wraith.Skry.Promise(Packages.Result) {
-        return Packages.start(c.plugins, Packages.Result, path.slice());
+    pub fn readPackage(c: *Control, path: []const u8) wraith.Skry.Promise(Packages.Result) {
+        return Packages.start(c.plugins, Packages.Result, path);
     }
 
-    pub fn installPackage(c: *Control, path: skry.String) wraith.Skry.Promise(W.PackageError) {
-        return Packages.start(c.plugins, W.PackageError, path.slice());
+    pub fn installPackage(c: *Control, path: []const u8) wraith.Skry.Promise(W.PackageError) {
+        return Packages.start(c.plugins, W.PackageError, path);
     }
 
     pub const Listed = skry.Result(W.CatalogError, skry.Slice(W.PluginListing));
@@ -1283,23 +1282,23 @@ pub const Control = struct {
         return d.available();
     }
 
-    pub fn install(c: *Control, id: skry.String) wraith.Skry.Promise(Changed) {
+    pub fn install(c: *Control, id: []const u8) wraith.Skry.Promise(Changed) {
         const d = c.daemon() orelse return c.noDaemon(Changed);
         return d.install(id);
     }
 
-    pub fn update(c: *Control, id: skry.String) wraith.Skry.Promise(Changed) {
+    pub fn update(c: *Control, id: ?[]const u8) wraith.Skry.Promise(Changed) {
         const d = c.daemon() orelse return c.noDaemon(Changed);
         return d.update(id);
     }
 
-    pub fn uninstall(c: *Control, id: skry.String) wraith.Skry.Promise(Changed) {
+    pub fn uninstall(c: *Control, id: []const u8) wraith.Skry.Promise(Changed) {
         const d = c.daemon() orelse return c.noDaemon(Changed);
         return d.uninstall(id);
     }
 
     /// The daemon gives the game its plugins again, with these to start again.
-    pub fn reload(c: *Control, id: skry.String) wraith.Skry.Promise(W.PluginError) {
+    pub fn reload(c: *Control, id: ?[]const u8) wraith.Skry.Promise(W.PluginError) {
         const d = c.daemon() orelse return c.noDaemon(W.PluginError);
         return d.reloadPlugins(id);
     }
@@ -1311,19 +1310,19 @@ pub const Control = struct {
 
     /// What's being done to plugins, which never changes without the daemon.
     pub fn work(c: *Control) wraith.Skry.Promise(W.PluginWork) {
-        const d = c.daemon() orelse return rt.failed(c.plugins.runtime, wraith.Skry.Promise(W.PluginWork), .gone) catch .none;
+        const d = c.daemon() orelse return .failed(c.plugins.runtime, error.gone);
         return d.pluginWork();
     }
 
     /// The daemon hears of this game's list changing too, so it tells of it with the rest.
     pub fn changes(c: *Control, from: u64) wraith.Skry.Promise(W.PluginsChanged) {
-        const d = c.daemon() orelse return rt.failed(c.plugins.runtime, wraith.Skry.Promise(W.PluginsChanged), .gone) catch .none;
+        const d = c.daemon() orelse return .failed(c.plugins.runtime, error.gone);
         return d.pluginChanges(from);
     }
 
     fn noDaemon(c: *Control, comptime R: type) wraith.Skry.Promise(R) {
         const r = c.plugins.runtime;
-        return rt.settled(r, wraith.Skry.Promise(R), R.from(rt.explain(r, error.Failed, "Wraith's daemon can't be reached", .{}))) catch .none;
+        return .ready(r, rt.explain(r, error.Failed, "Wraith's daemon can't be reached", .{}));
     }
 };
 

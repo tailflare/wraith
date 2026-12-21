@@ -44,29 +44,29 @@ fn fieldAt(of: Of, is: []const u8) W.SyntaxField {
 }
 
 pub fn retype(x: *Building, of: Of, to: []const u8) !void {
-    try x.change(of, .setFieldType, .{ str(of.name), str(to), skry.Opt(u32).from(of.next_at) });
+    try x.change(of, .setFieldType, .{ of.name, to, of.next_at });
     x.step("Change the type of", of.name);
 }
 
 pub fn rename(x: *Building, of: Of, to: []const u8) !void {
-    try x.change(of, .rename, .{ str(of.name), str(to) });
+    try x.change(of, .rename, .{ of.name, to });
     x.step("Rename", of.name);
 }
 
 /// A step once all that go are gone, with `step`.
 pub fn remove(x: *Building, of: Of) !void {
-    try x.change(of, .remove, .{ str(of.name), skry.Opt(u32).from(of.next_at) });
+    try x.change(of, .remove, .{ of.name, of.next_at });
 }
 
 /// Empty, `value` is one past the last's.
 pub fn addMember(x: *Building, of: Of, value: []const u8) !void {
-    try x.change(of, .addMember, .{ str(of.name), str(value) });
+    try x.change(of, .addMember, .{ of.name, value });
     x.step("Add", of.name);
 }
 
 /// Empty for one past the last.
 pub fn setMember(x: *Building, of: Of, value: []const u8) !void {
-    try x.change(of, .setMember, .{ str(of.name), str(value) });
+    try x.change(of, .setMember, .{ of.name, value });
     x.step("Change", of.name);
 }
 
@@ -90,11 +90,11 @@ pub fn newStruct(x: *Building, of: Of, name: []const u8, adds: bool) !void {
     const a = x.shared.a;
     const before = try x.read(of.file);
     defer a.free(before);
-    const with = try x.edited(before, of, .addStruct, .{ str(name), @as(u32, new_size) });
+    const with = try x.edited(before, of, .addStruct, .{ name, @as(u32, new_size) });
     defer a.free(with);
     const pointer = try std.fmt.allocPrint(a, "*{s}", .{name});
     defer a.free(pointer);
-    const after = try if (adds) x.edited(with, of, .addField, .{fieldAt(of, pointer)}) else x.edited(with, of, .setFieldType, .{ str(of.name), str(pointer), skry.Opt(u32).from(of.next_at) });
+    const after = try if (adds) x.edited(with, of, .addField, .{fieldAt(of, pointer)}) else x.edited(with, of, .setFieldType, .{ of.name, pointer, of.next_at });
     defer a.free(after);
     try x.write(of.file, before, after);
     x.step("Add", name);
@@ -105,15 +105,11 @@ pub fn step(x: *Building, what: []const u8, name: []const u8) void {
     const a = x.shared.a;
     const title = std.mem.concat(a, u8, &.{ what, if (name.len > 0) " " else "", name }) catch return;
     defer a.free(title);
-    x.shared.api.history().step(.from(title));
-}
-
-fn str(text: []const u8) skry.String {
-    return .from(text);
+    x.shared.api.history().step(title);
 }
 
 fn read(x: *Building, file: []const u8) ![]u8 {
-    return x.shared.a.dupe(u8, (try x.shared.api.project().read(.from(file)).get()).slice());
+    return x.shared.a.dupe(u8, (try x.shared.api.project().read(file)));
 }
 
 fn change(x: *Building, of: Of, comptime how: std.meta.DeclEnum(W.Syntax), args: anytype) !void {
@@ -125,23 +121,23 @@ fn change(x: *Building, of: Of, comptime how: std.meta.DeclEnum(W.Syntax), args:
 }
 
 fn edited(x: *Building, text: []const u8, of: Of, comptime how: std.meta.DeclEnum(W.Syntax), args: anytype) ![]u8 {
-    const e = try @call(.auto, @field(W.Syntax, @tagName(how)), .{ x.shared.api.syntax(), str(text), str(of.type) } ++ args).get();
+    const e = try @call(.auto, @field(W.Syntax, @tagName(how)), .{ x.shared.api.syntax(), text, of.type } ++ args);
     return std.mem.concat(x.shared.a, u8, &.{ text[0..e.start], e.text.slice(), text[e.end..] });
 }
 
 /// Refuses a change that would break the file, unless it's already broken.
 fn check(x: *Building, file: []const u8, before: []const u8, after: []const u8) !void {
     const project = x.shared.api.project();
-    const found = (try project.check(str(file), str(after)).get()).slice();
+    const found = try project.check(file, after);
     if (found.len == 0) return;
     // Valid until the next call
     try x.wrong.set(x.shared.a, found[0].message.slice());
-    if ((try project.check(str(file), str(before)).get()).len == 0) return error.Wrong;
+    if ((try project.check(file, before)).len == 0) return error.Wrong;
 }
 
 fn write(x: *Building, file: []const u8, before: []const u8, after: []const u8) !void {
     if (std.mem.eql(u8, before, after)) return;
     try x.check(file, before, after);
-    try x.shared.api.project().write(str(file), .from(after)).check();
+    try x.shared.api.project().write(file, after);
     x.shared.rewrites.note(x.shared, file, before, after);
 }

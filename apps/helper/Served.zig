@@ -82,9 +82,9 @@ fn crashLater(s: *Served, at: *const L.Crash, resolver: rt.Resolver) void {
 
 const Ended = Skry.Promise(L.DumpError);
 
-pub fn dump(s: *Served, pid: u32, path: skry.String) Ended {
+pub fn dump(s: *Served, pid: u32, path: []const u8) Ended {
     const pair = rt.make(s.runtime, Ended) catch return .none;
-    const copy = rt.holding(&pair.resolver).dupe(u8, path.slice()) catch {
+    const copy = rt.holding(&pair.resolver).dupe(u8, path) catch {
         pair.resolver.fail(.internal);
         return pair.promise;
     };
@@ -104,15 +104,15 @@ fn dumpLater(s: *Served, pid: u32, path: []const u8, resolver: rt.Resolver) void
 
 fn readFile(context: *anyopaque, a: std.mem.Allocator, path: []const u8, why: *[]const u8) W.FilesError.Error![]const u8 {
     const s: *Served = @ptrCast(@alignCast(context));
-    const given = rt.await(s.io, s.files.read(.from(path))) catch |err| {
-        why.* = @errorName(err);
-        return error.Failed;
-    };
-    const data = given.get() catch |err| {
+    const data = rt.await(s.io, s.files.read(path)) catch |err| {
+        if (rt.isFailure(err)) {
+            why.* = @errorName(err);
+            return error.Failed;
+        }
         why.* = a.dupe(u8, rt.explanation(s.runtime, err)) catch "";
-        return err;
+        return @errorCast(err);
     };
-    return a.dupe(u8, data.slice()) catch error.Failed;
+    return a.dupe(u8, data) catch error.Failed;
 }
 
 fn shader(s: *Served, a: std.mem.Allocator, source: W.ShaderSource) W.ShaderError.Error!W.ShaderCompiled {

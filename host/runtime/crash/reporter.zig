@@ -124,7 +124,7 @@ fn tell() !L.AfterCrash {
         break;
     };
     var answer: L.AfterCrash = undefined;
-    try asked.take(&answer).check();
+    try asked.take(&answer);
     return answer;
 }
 

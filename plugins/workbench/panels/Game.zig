@@ -42,8 +42,8 @@ pub fn close(p: *Game) void {
 }
 
 pub fn build(p: *Game, _: std.mem.Allocator, ui: Ui.View) !void {
-    if (p.live.table == null) p.live = p.shared.api.graphics().live(.from("game"));
-    if (p.live.table != null) p.live.drawings(ui.corner().menu(.from("Shown")));
+    if (p.live.table == null) p.live = p.shared.api.graphics().live("game");
+    if (p.live.table != null) p.live.drawings(ui.corner().menu("Shown"));
     ui.canvas(0, .init(p, draw));
 }
 
@@ -59,13 +59,13 @@ fn draw(p: *Game, d: Ui.Draw, all: Vec2f) void {
     if (room.x >= 8 and room.y >= 8) {
         d.rect(.zero, room, 0x000000FF, 0, 0);
         // Ask for it here, as the game is only copied while something draws it
-        const size: Vec2f = if (p.live.size().get()) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
+        const size: Vec2f = if (p.live.size()) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
         const drawn = size.scale(@min(room.x / size.x, room.y / size.y));
         p.live.draw(d, room.sub(drawn).scale(0.5), drawn);
     }
     for (p.lines, 0..) |line, i| {
         const y = room.y + 4 + @as(f32, @floatFromInt(i)) * row_h;
-        _ = d.text(.{ .x = 8, .y = y }, .from(line), .{ .font = .code, .size = 12, .color = if (i == 0) colors.soft else colors.dim, .room = all.x - 16, .fit = .cut });
+        _ = d.text(.{ .x = 8, .y = y }, line, .{ .font = .code, .size = 12, .color = if (i == 0) colors.soft else colors.dim, .room = all.x - 16, .fit = .cut });
     }
 }
 
@@ -79,12 +79,12 @@ fn take(p: *Game, now: u64) !void {
     const frames = try p.rates.of(@backingInt(Counted.frames), api.time().frames().count());
     const copied = try p.rates.of(@backingInt(Counted.copied), s.copied);
     const missed = try p.rates.of(@backingInt(Counted.missed), s.missed);
-    const size = p.live.size().get() orelse {
+    const size = p.live.size() orelse {
         p.lines[0] = s.problem.optional() orelse "Waiting for the game to draw.";
         return;
     };
-    const format = if (api.graphics().frame().get()) |f| f.format.slice() else "";
-    p.lines[0] = units.say(a, "{d} x {d}  {s}  {s}  {s} old", .{ size.width, size.height, Environment.deviceName(p.shared), format, time(a, p.live.age().get() orelse 0) });
+    const format = if (api.graphics().frame()) |f| f.format.slice() else "";
+    p.lines[0] = units.say(a, "{d} x {d}  {s}  {s}  {s} old", .{ size.width, size.height, Environment.deviceName(p.shared), format, time(a, p.live.age() orelse 0) });
     p.lines[1] = units.say(a, "Game {d:.0} fps  Copied {d:.0}/s  Missed {d:.0}/s  Render thread {s}  GPU {s}", .{
         frames, copied, missed, time(a, s.cpu), if (s.gpu.get()) |t| time(a, t) else "unknown",
     });

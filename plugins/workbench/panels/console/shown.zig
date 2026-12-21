@@ -37,7 +37,7 @@ pub fn draw(t: *Transcript, d: Ui.Draw, size: Vec2f, none: []const u8) ?[]const 
     const start: usize = @trunc(t.top / row_h);
     const end = @min(start + @as(usize, @trunc(g.high / row_h)) + 2, t.rows.items.len);
     for (@min(start, end)..end) |i| drawRow(t, g, @as(f32, @floatFromInt(i)) * row_h - t.top, i, over == i);
-    if (t.rows.items.len == 0) _ = d.text(.{ .x = pad, .y = 8 }, .from(none), .{ .color = g.colors.dim, .room = size.x - 2 * pad, .fit = .wrap });
+    if (t.rows.items.len == 0) _ = d.text(.{ .x = pad, .y = 8 }, none, .{ .color = g.colors.dim, .room = size.x - 2 * pad, .fit = .wrap });
     if (!t.following) newest(t, d, g);
     return again;
 }
@@ -51,12 +51,12 @@ fn scroll(t: *Transcript, d: Ui.Draw, g: Drawing, area: Ui.Area) void {
     var by = area.wheel * Span.wheel_rows * row_h;
     if (area.held) by += area.edge;
     if (d.focused()) {
-        if (d.pressed(fixed("PageUp"))) by -= g.high - row_h;
-        if (d.pressed(fixed("PageDown"))) by += g.high - row_h;
-        if (d.pressed(fixed("Home"))) by -= all;
+        if (d.pressed(fixed("PageUp").slice())) by -= g.high - row_h;
+        if (d.pressed(fixed("PageDown").slice())) by += g.high - row_h;
+        if (d.pressed(fixed("Home").slice())) by -= all;
     }
     if (by != 0) to(t, t.top + by, most);
-    if (most > 0) if (d.scrollbar(1, .{ .x = g.wide, .y = 0 }, .{ .x = Span.wide, .y = g.high }, t.top, g.high, all).get()) |there| to(t, @floatCast(there), most);
+    if (most > 0) if (d.scrollbar(1, .{ .x = g.wide, .y = 0 }, .{ .x = Span.wide, .y = g.high }, t.top, g.high, all)) |there| to(t, @floatCast(there), most);
     t.top = std.math.clamp(t.top, 0, most);
 }
 
@@ -72,9 +72,9 @@ fn newest(t: *Transcript, d: Ui.Draw, g: Drawing) void {
     const color = if (grab.hovered) g.colors.accent else g.colors.text;
     d.rect(at, size, g.colors.card, 0, 0);
     d.rect(at, size, if (grab.hovered) g.colors.accent else g.colors.lineStrong, 0, 1);
-    d.icon(.from("arrow-down"), .{ .x = at.x + 15, .y = at.y + size.y / 2 }, 12, color);
+    d.icon("arrow-down", .{ .x = at.x + 15, .y = at.y + size.y / 2 }, 12, color);
     const style: Ui.TextStyle = .{ .size = 13, .color = color };
-    _ = d.text(.{ .x = at.x + 27, .y = at.y + (size.y - d.measure(.from("Newest"), style).y) / 2 }, .from("Newest"), style);
+    _ = d.text(.{ .x = at.x + 27, .y = at.y + (size.y - d.measure("Newest", style).y) / 2 }, "Newest", style);
     if (grab.pressed) t.following = true;
 }
 
@@ -101,9 +101,9 @@ fn drawRow(t: *Transcript, g: Drawing, y: f32, i: usize, over: bool) void {
         // Where it ran, if that isn't plain
         if (t.mixed) {
             var tag: Ui.TextStyle = .{ .size = 12, .color = colors.dim, .fit = .cut };
-            const all = d.measure(.from(b.from.title), tag);
+            const all = d.measure(b.from.title, tag);
             tag.room = @min(@ceil(all.x) + 1, g.wide / 3);
-            _ = d.text(.{ .x = right - tag.room, .y = y + (row_h - all.y) / 2 }, .from(b.from.title), tag);
+            _ = d.text(.{ .x = right - tag.room, .y = y + (row_h - all.y) / 2 }, b.from.title, tag);
             right -= tag.room + 8;
         }
     }
@@ -133,7 +133,7 @@ fn drawRow(t: *Transcript, g: Drawing, y: f32, i: usize, over: bool) void {
 
 fn drawValue(g: Drawing, y: f32, v: *const Value, from: f32, right: f32, over: bool) void {
     const colors = &g.colors;
-    if (v.id != 0) g.code.d.icon(.from(if (v.open) "chevron-down" else "chevron-right"), .{ .x = from - mark_w + 6, .y = y + row_h / 2 }, 12, if (over) colors.text else colors.dim);
+    if (v.id != 0) g.code.d.icon(if (v.open) "chevron-down" else "chevron-right", .{ .x = from - mark_w + 6, .y = y + row_h / 2 }, 12, if (over) colors.text else colors.dim);
     var x = from;
     if (v.name.len > 0) {
         x = part(g, y, x, right, colors.secondLight, v.name);

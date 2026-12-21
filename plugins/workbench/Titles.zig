@@ -41,7 +41,7 @@ pub fn of(t: *Titles, id: []const u8) []const u8 {
 
 fn ask(t: *Titles) !void {
     t.fresh = true;
-    const all = (try rt.await(io, t.api.plugins().list())).slice();
+    const all = (try rt.await(io, t.api.plugins().list()));
     t.by_id.clearRetainingCapacity();
     for (all) |p| try t.by_id.put(t.a, try t.names.intern(p.id.slice()), try t.names.intern(p.title.slice()));
 }
