@@ -160,8 +160,8 @@ pub fn listingOf(p: *const Plugins, id: []const u8) ?*const W.PluginListing {
 pub fn hasUpdate(l: *const W.PluginListing) bool {
     if (l.builtin or l.byHand) return false;
     const have = l.installed.optional() orelse return false;
-    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.manifest.version.slice());
-    const next = std.SemanticVersion.parse(l.manifest.version.slice()) catch return false;
+    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.manifest.plugin.version.slice());
+    const next = std.SemanticVersion.parse(l.manifest.plugin.version.slice()) catch return false;
     return next.order(now) == .gt;
 }
 

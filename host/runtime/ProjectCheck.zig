@@ -159,9 +159,7 @@ fn checkPublic(x: *ProjectCheck, a: Allocator, sources: *PluginSkry.Sources, all
     const is_part = for (sources.files) |f| {
         if (f.is_broken) break true;
     } else false;
-    for (checked.inputs) |in| {
-        if (in.library == null) break;
-    } else return if (!is_part) x.dropTypes();
+    if (checked.inputs.len == 0) return if (!is_part) x.dropTypes();
     // Till they're right, they're as they last were
     if (checked.unit == null or checked.variant == null or (x.types != null and (is_part or x.types_hash == checked.hash))) return;
     try x.give(&x.types, source_id, checked, false);

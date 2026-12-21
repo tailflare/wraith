@@ -4,7 +4,7 @@ const std = @import("std");
 const testing = std.testing;
 const io = testing.io;
 const kit = @import("lib_ui");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const wraith = @import("wraith");
 const Harness = @import("../Harness.zig");
 const PluginDrawers = @import("PluginDrawers.zig");
@@ -60,11 +60,11 @@ const Test = struct {
         try t.h.init(true);
         t.api = try .init(a);
         for (&t.plugins, &t.h.plugins) |*p, *in| {
-            p.* = .{ .skry = .{ .id = in.things.id, .targets = null }, .checked = undefined, .drawers = .{ .things = &in.things } };
+            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .targets = null }, .checked = undefined, .drawers = .{ .things = &in.things } };
             var problem: []const u8 = "";
             defer a.free(problem);
             errdefer std.debug.print("{s}\n", .{problem});
-            const sources = try p.skry.read(io, &.{.{ .id = "", .path = path }}, null, a, &problem);
+            const sources = try p.skry.read(io, &.{.{ .id = "", .name = "Example", .path = path }}, null, a, &problem);
             defer sources.unref();
             p.checked = try sources.check(null);
             for (p.checked.problems) |x| std.debug.print("{s}\n", .{x.message});

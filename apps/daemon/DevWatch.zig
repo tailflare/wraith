@@ -166,7 +166,7 @@ fn check(w: *DevWatch, act: bool) void {
     const a = arena.allocator();
     const io = w.d.io();
     var found: std.ArrayList(plugins.Found) = .empty;
-    for (w.folders.items) |f| plugins.scan(a, io, f.path, true, &found) catch return;
+    for (w.folders.items) |f| plugins.scan(a, &w.d.unit, io, f.path, true, &found) catch return;
     var now: std.ArrayList(Stamp) = .empty;
     for (found.items) |f| if (f.read == .ok) now.append(a, .{ .folder = f.folder, .id = f.read.ok.id, .stamp = stampOf(a, io, f.folder) }) catch return;
 

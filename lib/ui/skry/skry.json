@@ -1,7 +1,6 @@
 {
   "name": "Wraith.Ui",
-  "version": "0.0.0",
   "libraries": {
-    "Wraith.Math": { "path": "../../math/skry" }
+    "Wraith.Math": {}
   }
 }

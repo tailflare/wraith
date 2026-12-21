@@ -11,7 +11,7 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 const Log = @import("shared_log");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const Plugins = @import("Plugins.zig");
 const Locating = @import("Locating.zig");
 const Game = @import("game/Game.zig");
@@ -25,6 +25,7 @@ const Store = @import("settings/Store.zig");
 const HostPlugin = @import("HostPlugin.zig");
 const Fibers = @import("host_fibers").Fibers;
 const skry_rt = @import("skry_rt");
+const lang = @import("skry_lang");
 const rt = @import("skry_rt_zig");
 
 /// What tests' plugins run in.
@@ -96,13 +97,19 @@ pub const Harness = struct {
         while (entries.next()) |e| std.debug.print("{s}: {s}\n", .{ e.scope, e.message });
     }
 
-    /// Makes a plugin folder for `id`, with `fields` in its `Wraith.Plugin` and the `.skry` files from `also`.
-    pub fn folder(h: *Harness, name: []const u8, id: []const u8, fields: []const u8, also: ?[]const u8) ![]const u8 {
+    /// Makes a plugin folder for `id`, or for a namespace like `Example.Top`, with `fields` in its `Wraith.Plugin`. With
+    /// `library`, it has that library's files too, and is named as it is.
+    pub fn folder(h: *Harness, name: []const u8, id: []const u8, fields: []const u8, library: ?[]const u8) ![]const u8 {
         const a = h.arena.allocator();
         try h.tmp.dir.createDirPath(io, name);
-        try h.write(name, "skry.json", try std.fmt.allocPrint(a, "{{ \"name\": \"{s}\", \"version\": \"1.2\", \"libraries\": {{ \"Wraith\": {{}}, \"SkryRt\": {{}} }} }}", .{id}));
-        try h.write(name, "plugin.skry", try std.fmt.allocPrint(a, "namespace {s};\nconst plugin: Wraith.Plugin = {{ {s} }};\n", .{ id, fields }));
-        if (also) |from| try copyFolder(a, from, ".skry", h.tmp.dir, name);
+        var why: []const u8 = "";
+        errdefer if (why.len > 0) std.debug.print("{s}\n", .{why});
+        const namespace = if (library) |from| (try lang.library.manifest(a, io, std.Io.Dir.cwd(), from, &why)).name else id;
+        const is_namespace = !std.mem.eql(u8, id, try std.ascii.allocLowerString(a, id));
+        const given = if (is_namespace) "" else try std.fmt.allocPrint(a, "id: \"{s}\", ", .{id});
+        try h.write(name, "plugin.skry", try std.fmt.allocPrint(a, "namespace {s};\nconst plugin: Wraith.Plugin = {{ {s}version: \"1.2\", {s} }};\n", .{ namespace, given, fields }));
+        if (library) |from| try copyFolder(a, from, ".skry", h.tmp.dir, name);
+        try h.withDeps(name);
         return std.fs.path.join(a, &.{ ".zig-cache", "tmp", &h.tmp.sub_path, name });
     }
 
@@ -130,14 +137,21 @@ pub const Harness = struct {
         const cwd = std.Io.Dir.cwd();
         try h.tmp.dir.createDirPath(io, id);
         const from = try std.fmt.allocPrint(a, "plugins/{s}", .{id});
-        for ([_][]const u8{ ".skry", "skry.json" }) |ending| try copyFolder(a, from, ending, h.tmp.dir, id);
+        try copyFolder(a, from, ".skry", h.tmp.dir, id);
         const arch = if (@import("builtin").cpu.arch == .x86) "x86" else "x64";
         try cwd.copyFile(code, h.tmp.dir, try std.fmt.allocPrint(a, "{s}/wraith-{s}_{s}.dll", .{ id, id, arch }), io, .{});
         // For where it allocates to have names
         const pdb = try std.fmt.allocPrint(a, "{s}.pdb", .{code[0 .. code.len - ".dll".len]});
         cwd.copyFile(pdb, h.tmp.dir, try std.fmt.allocPrint(a, "{s}/{s}", .{ id, std.fs.path.basename(pdb) }), io, .{}) catch {};
         if (std.mem.eql(u8, id, "managed")) try cwd.copyFile("plugins/managed/wraith-clr.runtimeconfig.json", h.tmp.dir, "managed/wraith-clr.runtimeconfig.json", io, .{});
+        try h.withDeps(id);
         return std.fs.path.join(a, &.{ ".zig-cache", "tmp", &h.tmp.sub_path, id });
+    }
+
+    /// Gives folder `name` the `deps` its code was built with.
+    fn withDeps(h: *Harness, name: []const u8) !void {
+        const a = h.arena.allocator();
+        try copyFolder(a, std.fs.path.dirname(fakes.wraith_skb).?, ".skb", h.tmp.dir, try std.fs.path.join(a, &.{ name, "deps" }));
     }
 
     /// The files in `from` that end with `ending`, in `to` of `dir`.
@@ -414,16 +428,15 @@ test "a package is read, with why one can't be or isn't installed" {
     const control: @import("wraith").Wraith.Plugins = .from(&h.plugins.control);
     const path = try std.fs.path.join(a, &.{ try h.tmp.dir.realPathFileAlloc(io, ".", a), "tools.wrp" });
     var why: []const u8 = "";
-    try h.tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try @import("shared_plugins").Package.pack(a, &.{
-        .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", scripts: { \"main.lua\" } };" },
-        .{ .path = "skry.json", .data = "{ \"name\": \"Example.Tools\", \"version\": \"1.2\" }" },
+    try h.tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try @import("shared_plugins").Package.pack(a, &h.api, &.{
+        .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.2\", scripts: { \"main.lua\" } };" },
         .{ .path = "main.lua", .data = "print('hi')" },
     }, &.{}, &why) });
     defer skry_rt.letGo();
     const p = try (try rt.await(io, control.readPackage(.from(path)))).get();
     try testing.expectEqualStrings("example.tools", p.id.slice());
     try testing.expectEqualStrings("main.lua", p.plugin.scripts.slice()[0].slice());
-    try testing.expectEqualStrings("print('hi')", p.files.slice()[2].data.slice());
+    try testing.expectEqualStrings("print('hi')", p.files.slice()[1].data.slice());
     try testing.expectEqual(null, p.installed.optional());
     try testing.expectError(error.NotFound, (try rt.await(io, control.readPackage(.from("tools.wrp")))).get());
     const again = try std.fs.path.join(a, &.{ try h.tmp.dir.realPathFileAlloc(io, ".", a), "again.wrp" });
@@ -621,7 +634,7 @@ const Finding = struct {
 
     const Library = struct {
         pub fn find(_: Library, comptime T: type, name: [*:0]const u8) ?T {
-            return if (std.mem.eql(u8, std.mem.span(name), "example_base_Find_set_locator")) &setLocator else null;
+            return if (std.mem.eql(u8, std.mem.span(name), "Example_Find_set_locator")) &setLocator else null;
         }
     };
 
@@ -666,9 +679,9 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     errdefer h.show();
     const plugins = &h.plugins;
     try plugins.read(io, try h.fake("base", "example.base", fakes.c, ""), .{});
-    try h.write("base", "find.skry", "namespace example.base;\n[Locates, On(fn)] attribute Find { name: string }\n");
+    try h.write("base", "find.skry", "namespace Example;\n[Locates, On(fn)] attribute Find { name: string }\n");
     try plugins.read(io, try h.fake("top", "example.top", fakes.zig, "{ id: \"example.base\" }"), .{});
-    try h.write("top", "top.skry", "namespace example.top;\n[example.base.Find(\"one\")] fn found(n: i32) i32;\n");
+    try h.write("top", "top.skry", "namespace example.top;\n[Example.Find(\"one\")] fn found(n: i32) i32;\n");
     try plugins.start();
     plugins.idle();
     const base = plugins.named("example.base").?.plugin.?;
@@ -684,9 +697,9 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     try testing.expectEqual(0, Finding.located.?(Finding.context, "example.top.found", &where, &slot));
     try testing.expectEqual(1, slot);
     // Only the plugin declaring it finds it
-    try testing.expectEqual(null, api.plugins().locate(.from("example.base.Find"), by).table);
+    try testing.expectEqual(null, api.plugins().locate(.from("Example.Find"), by).table);
     try testing.expectEqual(1, slot);
-    const held = W.Api.from(&base.lifetime.handed).plugins().locate(.from("example.base.Find"), by);
+    const held = W.Api.from(&base.lifetime.handed).plugins().locate(.from("Example.Find"), by);
     try testing.expect(held.table != null);
     try testing.expectEqual(0, slot);
 
@@ -711,7 +724,7 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     finding.caller.drop();
 
     // Told once the code it found for goes
-    const again = W.Api.from(&base.lifetime.handed).plugins().locate(.from("example.base.Find"), by);
+    const again = W.Api.from(&base.lifetime.handed).plugins().locate(.from("Example.Find"), by);
     try testing.expect(Finding.located.?(Finding.context, "example.top.found", &where, &slot) != 0);
     Locating.forget(top, &top.lifetime.asked);
     try testing.expectEqual(0, slot);

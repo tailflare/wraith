@@ -45,7 +45,7 @@ pub const Api = opaque {
     pub fn plugin(x: *Api) skry.Result(W.ProjectError, skry.Opt(W.Plugin)) {
         const g = x.game();
         const a = Answers.fresh() catch |err| return .from(explained(g, err, ""));
-        const found = Manifest.read(a, x.project()) catch |err| return .from(explained(g, err, ""));
+        const found = Manifest.read(a, g.api, x.project()) catch |err| return .from(explained(g, err, ""));
         return .from(skry.Opt(W.Plugin).from(switch (found orelse return .from(skry.Opt(W.Plugin).none)) {
             .ok => |d| d.plugin.*,
             .bad => |why| return .from(rt.explain(g.runtime, error.NotAPlugin, "{f}", .{why})),
@@ -61,6 +61,24 @@ pub const Api = opaque {
         const all = a.alloc([]const u8, paths.len) catch |err| return .from(@as(Project.Error!void, explained(x.game(), err, "")));
         for (paths.slice(), all) |from, *to| to.* = from.slice();
         return x.say(.{ .scripts = all });
+    }
+
+    pub fn name(x: *Api) skry.Result(W.ProjectError, skry.String) {
+        const g = x.game();
+        const a = Answers.fresh() catch |err| return .from(explained(g, err, ""));
+        const found = Manifest.read(a, g.api, x.project()) catch |err| return .from(explained(g, err, ""));
+        return .from(switch (found orelse return .from(skry.String.empty)) {
+            .ok => |d| skry.String.from(d.name),
+            .bad => |why| return .from(rt.explain(g.runtime, error.NotAPlugin, "{f}", .{why})),
+        });
+    }
+
+    pub fn setName(x: *Api, to: skry.String) W.ProjectError {
+        return x.say(.{ .name = to.slice() });
+    }
+
+    pub fn setVersion(x: *Api, version: skry.String) W.ProjectError {
+        return x.say(.{ .version = version.slice() });
     }
 
     fn say(x: *Api, what: Manifest.Change) W.ProjectError {

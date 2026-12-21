@@ -46,10 +46,11 @@ pub fn build(b: *std.Build) void {
     for (builtins) |id| {
         const folder = b.fmt("plugins/{s}", .{id});
         const to = b.fmt("bin/plugins/{s}", .{id});
-        common.shipFile(b, b.path(b.fmt("{s}/skry.json", .{folder})), to);
-        // For the site's reference, beside Wraith's
-        const api, const api_file = v.pluginJson(folder);
-        common.distStep(b).dependOn(&b.addInstallFileWithDir(api, .{ .custom = "dist/docs/api" }, api_file).step);
+        // What it's built with, and its own for the site's reference, beside Wraith's
+        const skb, const name = v.pluginSkb(folder);
+        common.shipFolder(b, skb, to);
+        const own = b.fmt("{s}.skb", .{name});
+        common.distStep(b).dependOn(&b.addInstallFileWithDir(skb.path(b, own), .{ .custom = "dist/docs/api" }, own).step);
         // Skip folders that belong to something else
         for (common.filesIn(b, folder, ".skry")) |file| if (std.fs.path.dirname(file) == null) {
             common.shipFile(b, b.path(b.fmt("{s}/{s}", .{ folder, file })), to);
@@ -74,7 +75,7 @@ pub fn build(b: *std.Build) void {
     launcher.add(layers, tests);
     setup.add(layers, tests);
     sdk.add(b, v);
-    js.addTests(b, tests, typesTool(.{ .b = b, .target = b.graph.host, .optimize = .safe }, v, "js"), v.math_folder, v.gpu_folder);
+    js.addTests(b, tests, typesTool(.{ .b = b, .target = b.graph.host, .optimize = .safe }, v, "js"), v.example.skb.path(b, "deps"));
 
     // The installed `wraith.exe`, so it starts the daemon from beside it
     const run = std.Build.Step.Run.create(b, "run wraith");
@@ -106,6 +107,8 @@ pub fn build(b: *std.Build) void {
 
     // A 64-bit daemon gets into 32-bit games with the 32-bit runtime, installed beside it
     if (main.target.result.cpu.arch == .x86_64) installInGame(.init(main.x86(), v), tests, boot);
+    // What a plugin's built with, for the fake plugin's `deps`
+    boot.options.addOptionPath("wraith_skb", v.example.skb.path(b, "deps/Wraith.skb"));
     daemon_tests.addImport("test_boot", boot.options.createModule());
     daemon_tests.addImport("lib_devices", layers.lib.devices);
 }
@@ -244,6 +247,8 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
     const options = b.addOptions();
     for (builtins, plugins) |id, p| options.addOptionPath(id, p.getEmittedBin());
     options.addOptionPath("zig", zig.getEmittedBin());
+    // What every fake's built with, for its `deps`
+    options.addOptionPath("wraith_skb", v.example.skb.path(b, "deps/Wraith.skb"));
 
     // Found by name, so it needs its own folder
     const oracle = l.plugin("tests/plugins/oracle.zig");

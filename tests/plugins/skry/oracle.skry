@@ -1,5 +1,5 @@
 /// What script languages are tested against: every kind of value and object, both ways. Implemented in `tests/plugins/oracle.zig`.
-namespace Oracle;
+namespace Example.Oracle;
 
 enum Color { red, green, blue }
 bitfield Flags: u8 { on: bool, level: u8: 3 }

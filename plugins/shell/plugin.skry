@@ -2,6 +2,7 @@ namespace Wraith.Shell;
 
 const plugin: Wraith.Plugin = {
     title: "Shell",
+    version: "0.0.0",
     summary: "Wraith's in-game overlay.",
     author: "Wraith",
     native: { x64: "wraith-shell_x64.dll", x86: "wraith-shell_x86.dll" },

@@ -1,15 +1,14 @@
 //! What the daemon and a game's runtime say to each other: the link conversation's types and unit.
 
 const std = @import("std");
-const Unit = @import("shared_api");
-const sources = @import("sources");
+const Unit = @import("shared_units");
 
 /// Generated from `link.skry`.
 pub const Link = @import("wraith_link").Wraith.Link;
 
 /// The conversation's unit, which has the API's too, for RPC.
 pub fn unit(gpa: std.mem.Allocator) Unit.Error!Unit {
-    return .of(gpa, &(Unit.libraries ++ .{sources.Link}));
+    return .of(gpa, "Wraith.Link");
 }
 
 test "the link's traits can cross" {

@@ -266,8 +266,8 @@ fn infoOf(p: *const PluginsPage, id: []const u8) ?*const W.PluginInfo {
 fn hasUpdate(l: *const W.PluginListing) bool {
     if (l.builtin or l.byHand) return false;
     const have = l.installed.optional() orelse return false;
-    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.manifest.version.slice());
-    const next = std.SemanticVersion.parse(l.manifest.version.slice()) catch return false;
+    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.manifest.plugin.version.slice());
+    const next = std.SemanticVersion.parse(l.manifest.plugin.version.slice()) catch return false;
     return next.order(now) == .gt;
 }
 
@@ -389,7 +389,7 @@ fn detail(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.Plug
     if (!one.off) acts.with(.{ .enabled = p.reloading.table == null }).button(.from("RELOAD"), try handlers.press(a, reload, .{ p, id }));
     const x = l orelse return;
     const working = p.isWorking();
-    if (hasUpdate(x)) acts.with(.{ .tone = .main, .enabled = !working }).button(.from(try std.fmt.allocPrint(a, "UPDATE {s}", .{x.manifest.version.slice()})), try handlers.press(a, update, .{ p, id }));
+    if (hasUpdate(x)) acts.with(.{ .tone = .main, .enabled = !working }).button(.from(try std.fmt.allocPrint(a, "UPDATE {s}", .{x.manifest.plugin.version.slice()})), try handlers.press(a, update, .{ p, id }));
     if (x.page.optional()) |page| acts.button(.from("ON THE SITE"), try handlers.press(a, follow, .{ p, try a.dupe(u8, page) }));
     if (x.installed.optional() != null and !x.builtin and !x.byHand and !x.essential) {
         const warning = std.mem.eql(u8, p.uninstall_warning.items, id);
@@ -419,7 +419,7 @@ fn getMore(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
         const id = try a.dupe(u8, l.id.slice());
         const c = list.with(.{ .key = l.id }).card().with(.{ .spacing = 12 }).row();
         const about = c.with(.{ .grow = 1, .spacing = 2 }).column();
-        about.heading(.from(try std.fmt.allocPrint(a, "{s} {s}", .{ l.manifest.plugin.title.slice(), l.manifest.version.slice() })));
+        about.heading(.from(try std.fmt.allocPrint(a, "{s} {s}", .{ l.manifest.plugin.title.slice(), l.manifest.plugin.version.slice() })));
         if (l.manifest.plugin.summary.optional()) |summary| about.with(.{ .tone = .quiet }).text(.from(summary));
         if (std.mem.eql(u8, p.busy.items, id)) {
             c.with(.{ .size = .small, .tone = .main }).text(.from("INSTALLING…"));

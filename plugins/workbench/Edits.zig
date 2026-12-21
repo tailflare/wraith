@@ -19,7 +19,6 @@ const log = std.log.scoped(.project);
 /// In its folder, where what starts with a dot isn't a file of its.
 const copy_name = ".unsaved.wrp";
 const plugin_file = "plugin.skry";
-const library_file = "skry.json";
 const addresses_file = "addresses.wraith";
 
 a: Allocator,
@@ -202,10 +201,12 @@ pub const Identity = struct {
     version: []const u8 = "",
 };
 
-/// Reads its `skry.json`, allocated with `a`, an arena. Empty if it can't be read.
+/// What its `plugin.skry` says, allocated with `a`, an arena. Empty if it can't be read.
 pub fn identity(e: *const Edits, a: Allocator) Identity {
-    const text = e.project().read(.from(library_file)).get() catch return .{};
-    return std.json.parseFromSliceLeaky(Identity, a, text.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch .{};
+    const p = e.project();
+    const name = (p.name().get() catch return .{}).optional() orelse return .{};
+    const plugin = (p.plugin().get() catch return .{}).get() orelse return .{};
+    return .{ .name = a.dupe(u8, name) catch return .{}, .version = a.dupe(u8, plugin.version.slice()) catch return .{} };
 }
 
 /// Sets these in it, like a package has. Doesn't change it if they're invalid.
@@ -214,11 +215,9 @@ pub fn identify(e: *Edits, title: []const u8, as: Identity) !void {
     defer arena.deinit();
     const a = arena.allocator();
     const p = e.project();
-    const was: [2]?[]const u8 = .{ try e.textOf(a, library_file), try e.textOf(a, plugin_file) };
-    e.describe(a, was[0], title, as) catch |err| {
-        for ([_][]const u8{ library_file, plugin_file }, was) |path, text| {
-            if (text) |x| p.write(.from(path), .from(x)).check() catch {} else p.remove(.from(path));
-        }
+    const was = try e.textOf(a, plugin_file);
+    e.describe(title, as) catch |err| {
+        if (was) |x| p.write(.from(plugin_file), .from(x)).check() catch {} else p.remove(.from(plugin_file));
         return err;
     };
 }
@@ -228,23 +227,12 @@ fn textOf(e: *const Edits, a: Allocator, path: []const u8) !?[]const u8 {
     return try a.dupe(u8, text.slice());
 }
 
-fn describe(e: *Edits, a: Allocator, library: ?[]const u8, title: []const u8, as: Identity) !void {
+fn describe(e: *Edits, title: []const u8, as: Identity) !void {
     const p = e.project();
-    try p.write(.from(library_file), .from(try named(a, library, as))).check();
     try p.setTitle(.from(title)).check();
+    try p.setName(.from(as.name)).check();
+    try p.setVersion(.from(as.version)).check();
     _ = try p.plugin().get();
-}
-
-/// `text`, which may be a `skry.json`, with these set and the rest unchanged.
-fn named(a: Allocator, text: ?[]const u8, as: Identity) ![]const u8 {
-    var fields: std.json.ObjectMap = .empty;
-    if (text) |t| if (std.json.parseFromSliceLeaky(std.json.Value, a, t, .{ .allocate = .alloc_always })) |v| {
-        if (v == .object) fields = v.object;
-    } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-    try fields.put(a, "name", .{ .string = as.name });
-    try fields.put(a, "version", .{ .string = as.version });
-    const out = try std.json.Stringify.valueAlloc(a, std.json.Value{ .object = fields }, .{ .whitespace = .indent_2 });
-    return std.mem.concat(a, u8, &.{ out, "\n" });
 }
 
 fn exportTo(e: *Edits, a: Allocator, path: []const u8) !void {
@@ -254,7 +242,7 @@ fn exportTo(e: *Edits, a: Allocator, path: []const u8) !void {
 
 /// What says what a package is, or is merged some other way.
 fn isApart(path: []const u8) bool {
-    for ([_][]const u8{ plugin_file, library_file, addresses_file }) |x| if (std.mem.eql(u8, path, x)) return true;
+    for ([_][]const u8{ plugin_file, addresses_file }) |x| if (std.mem.eql(u8, path, x)) return true;
     return false;
 }
 
@@ -365,17 +353,4 @@ fn run(e: *Edits) void {
     e.failed = if (result) null else |err| err;
     e.why.clearRetainingCapacity();
     if (e.failed) |err| e.why.appendSlice(e.a, rt.explanation(e.api.runtime(), err)) catch {};
-}
-
-const testing = std.testing;
-
-test "a package's name goes in a skry.json with the rest left there" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const as: Identity = .{ .name = "Example.Tools", .version = "1.2" };
-    const alone = "{\n  \"name\": \"Example.Tools\",\n  \"version\": \"1.2\"\n}\n";
-    try testing.expectEqualStrings(alone, try named(a, null, as));
-    try testing.expectEqualStrings(alone, try named(a, "nope", as));
-    try testing.expectEqualStrings("{\n  \"name\": \"Example.Tools\",\n  \"libraries\": {},\n  \"version\": \"1.2\"\n}\n", try named(a, "{ \"name\": \"Old\", \"libraries\": {} }", as));
 }

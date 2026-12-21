@@ -10,7 +10,7 @@ comptime {
 pub const Roots = @import("Roots.zig");
 pub const daemon = @import("daemon.zig");
 pub const Line = @import("Line.zig");
-pub const Unit = @import("shared_api");
+pub const Unit = @import("shared_units");
 
 test {
     std.testing.refAllDecls(@This());

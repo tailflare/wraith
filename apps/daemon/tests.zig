@@ -80,8 +80,7 @@ const Running = struct {
     /// A folder in its home holding a plugin `id`.
     fn plugin(r: *Running, folder: []const u8, id: []const u8) ![]u8 {
         try r.tmp.dir.createDirPath(testing.io, folder);
-        try r.write(folder, "skry.json", "{{ \"name\": \"{s}\", \"version\": \"1.0.0\", \"libraries\": {{ \"Wraith\": {{}}, \"SkryRt\": {{}} }} }}", .{id});
-        try r.write(folder, "plugin.skry", "namespace {s};\nconst plugin: Wraith.Plugin = {{ title: \"T\" }};", .{id});
+        try r.write(folder, "plugin.skry", "namespace {s};\nconst plugin: Wraith.Plugin = {{ title: \"T\", version: \"1.0.0\" }};", .{id});
         return std.fs.path.join(testing.allocator, &.{ r.home, folder });
     }
 };
@@ -329,15 +328,15 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     const top = try tmp.dir.realPathFileAlloc(io, ".", a);
     const pair = installing.keys.generate(io);
     var why: []const u8 = "";
+    const api = try core.Unit.init(a);
     const files = [_]@import("lib_files").File{
-        .{ .path = "plugin.skry", .data = "namespace Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\" };" },
-        .{ .path = "skry.json", .data = "{ \"name\": \"Tools\", \"version\": \"1.0\" }" },
+        .{ .path = "plugin.skry", .data = "namespace Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\" };" },
     };
-    const bytes = try plugins.Package.pack(a, &files, &.{}, &why);
+    const bytes = try plugins.Package.pack(a, &api, &files, &.{}, &why);
     try tmp.dir.writeFile(io, .{ .sub_path = "tools-1.0.wrp", .data = bytes });
     var sha: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
-    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":false,\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
+    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":false,\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
     for ([_][2][]const u8{ .{ "plugins.json", index }, .{ "games.json", "{}" } }) |f| {
         try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.sig", .{f[0]}), .data = &try installing.keys.sign(f[1], &pair.secret) });
@@ -345,8 +344,7 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
 
     // One that comes with Wraith
     try tmp.dir.createDirPath(io, "bin/plugins/shell");
-    try tmp.dir.writeFile(io, .{ .sub_path = "bin/plugins/shell/skry.json", .data = "{ \"name\": \"wraith.shell\", \"version\": \"1.0.0\", \"libraries\": { \"Wraith\": {}, \"SkryRt\": {} } }" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "bin/plugins/shell/plugin.skry", .data = "namespace wraith.shell;\nconst plugin: Wraith.Plugin = { title: \"Shell\" };" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/plugins/shell/plugin.skry", .data = "namespace Wraith.Shell;\nconst plugin: Wraith.Plugin = { title: \"Shell\", version: \"1.0.0\" };" });
 
     var r: Running = undefined;
     // Not its home, where plugins are installed
@@ -617,7 +615,7 @@ test "a dev plugin reloads as it's rebuilt, unless it's set not to" {
 
     // Built again, perhaps before the watch had seen it first, so again till it's heard
     for (0..10) |i| {
-        try r.write("dev\\mine", "plugin.skry", "namespace example.mine;\nconst plugin: Wraith.Plugin = {{ title: \"T{d}\" }};", .{i});
+        try r.write("dev\\mine", "plugin.skry", "namespace example.mine;\nconst plugin: Wraith.Plugin = {{ title: \"T{d}\", version: \"1.0.0\" }};", .{i});
         for (0..100) |_| {
             if (fake_runtime.restarted.load(.acquire) > 0) break;
             os.thread.sleepMs(20);
@@ -627,7 +625,7 @@ test "a dev plugin reloads as it's rebuilt, unless it's set not to" {
 
     _ = try (try rt.await(cli.io(), daemon.setDevPluginReloads(.from("example.mine"), false))).get();
     const before = fake_runtime.restarted.load(.acquire);
-    try r.write("dev\\mine", "plugin.skry", "namespace example.mine;\nconst plugin: Wraith.Plugin = {{ title: \"Still\" }};", .{});
+    try r.write("dev\\mine", "plugin.skry", "namespace example.mine;\nconst plugin: Wraith.Plugin = {{ title: \"Still\", version: \"1.0.0\" }};", .{});
     os.thread.sleepMs(1500);
     try testing.expectEqual(before, fake_runtime.restarted.load(.acquire));
 }
@@ -726,10 +724,14 @@ test "a plugin draws on a game's frames, which go on once Wraith's out" {
         path.* = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, p, a);
     };
     try r.write("fake", "plugin.skry",
-        \\namespace Example.Fake;
-        \\const plugin: Wraith.Plugin = {{ title: "Example", native: {{ x64: {f}, x86: {f} }} }};
+        \\namespace Example;
+        \\const plugin: Wraith.Plugin = {{ title: "Example", version: "1.0.0", id: "example.fake", native: {{ x64: {f}, x86: {f} }} }};
     , .{ std.json.fmt(native[0], .{}), std.json.fmt(native[1], .{}) });
     for ([_][]const u8{ "example.skry", "oracle.skry" }) |file| try std.Io.Dir.cwd().copyFile(try std.fs.path.join(a, &.{ "tests/plugins/skry", file }), r.tmp.dir, try std.fs.path.join(a, &.{ "fake", file }), testing.io, .{});
+    const deps = try std.Io.Dir.cwd().openDir(testing.io, std.fs.path.dirname(test_boot.wraith_skb).?, .{ .iterate = true });
+    defer deps.close(testing.io);
+    var skbs = deps.iterate();
+    while (try skbs.next(testing.io)) |f| if (f.kind == .file) try deps.copyFile(f.name, r.tmp.dir, try std.fs.path.join(a, &.{ "fake", "deps", f.name }), testing.io, .{ .make_path = true });
     try r.daemon.settings.addDev(folder);
     var cli: Client = undefined;
     try cli.connect(r.name(), try commands.unit(testing.allocator));

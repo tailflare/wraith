@@ -6,6 +6,7 @@ const build_info = @import("build_info");
 const installing = @import("shared_install");
 const lib_files = @import("lib_files");
 const plugins = @import("shared_plugins");
+const Api = @import("shared_units");
 
 pub fn main(init: std.process.Init) !u8 {
     const a = init.arena.allocator();
@@ -41,7 +42,8 @@ pub fn main(init: std.process.Init) !u8 {
 
 /// Writes each built-in's `plugin.json` into its folder in `framework/bin/plugins`, and a copy to `docs/plugins/<id>.json`, with Wraith's as `wraith.json`.
 fn describe(a: std.mem.Allocator, io: std.Io, dist: []const u8) !void {
-    const manifest = try plugins.Manifest.write(a, &plugins.wraith(build_info.version), &.{});
+    const api = try Api.init(a);
+    const manifest = try plugins.Manifest.write(a, &api, &plugins.wraith(build_info.version), &.{});
     try lib_files.writeOne(a, io, try std.fs.path.join(a, &.{ dist, "docs", "plugins", "wraith.json" }), manifest);
 
     const from = try std.fs.path.join(a, &.{ dist, "framework", "bin", "plugins" });
@@ -52,12 +54,12 @@ fn describe(a: std.mem.Allocator, io: std.Io, dist: []const u8) !void {
         if (e.kind != .directory) continue;
         const folder = try std.fs.path.join(a, &.{ from, e.name });
         var why: []const u8 = "";
-        const text = plugins.Package.describe(a, try lib_files.read(a, io, folder), build_info.version, &why) catch |err| {
+        const text = plugins.Package.describe(a, &api, try lib_files.read(a, io, folder), build_info.version, &why) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             std.debug.print("{s}: {s}\n", .{ folder, why });
             return error.Failed;
         };
-        const id = (try plugins.Manifest.read(a, text)).?.id.slice();
+        const id = (try plugins.Manifest.read(a, &api, text)).?.id.slice();
         try lib_files.writeOne(a, io, try std.fs.path.join(a, &.{ folder, plugins.Manifest.file_name }), text);
         try lib_files.writeOne(a, io, try std.fs.path.join(a, &.{ dist, "docs", "plugins", try std.fmt.allocPrint(a, "{s}.json", .{id}) }), text);
     }

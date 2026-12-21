@@ -4,7 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const L = @import("shared_link").Link;
 const lang = @import("skry_lang");
 const Files = @import("../files/Files.zig");
@@ -101,7 +101,7 @@ pub fn readLibrary(plugins: *Plugins, runtime: rt.Runtime, io: std.Io, a: Alloca
     defer sources.unref();
     const found = Library.of(sources, path) orelse return rt.explain(runtime, error.NotFound, "{s} doesn't use a library with {s}", .{ id, path });
     if (found.file.len > 0) {
-        const folder = if (found.index) |i| sources.loaded.folders[i] else if (std.mem.eql(u8, id, plugins.project.id())) {
+        const folder = if (found.index) |i| sources.libraries[i].folder else if (std.mem.eql(u8, id, plugins.project.id())) {
             return plugins.host.player.project.read(a, found.file) catch |err| if (err == error.NotFound) rt.explain(runtime, error.NotFound, "can't find {s} in the project", .{found.file}) else error.Failed;
         } else plugins.named(id).?.folder;
         // Wraith's own have none
@@ -112,13 +112,16 @@ pub fn readLibrary(plugins: *Plugins, runtime: rt.Runtime, io: std.Io, a: Alloca
     }
     const checked = sources.check(null) catch return error.Failed;
     defer checked.unref();
-    const is_broken = if (found.index) |i| sources.broken[i] else for (sources.files) |f| {
+    const is_broken = if (found.index) |i| sources.libraries[i].unit == null else for (sources.files) |f| {
         if (f.is_broken) break true;
     } else false;
     const unit = if (checked.unit) |*u| u else null;
     if (unit == null or is_broken) return rt.explain(runtime, error.Failed, "{s}", .{checked.why(x) catch return error.Failed});
     var out: std.Io.Writer.Allocating = .init(x);
-    lang.slang.write(x, unit.?, .{ .module = .{ .library = if (found.index) |i| @intCast(i) else null } }, &out.writer, &why) catch |err| return if (err == error.Unsupported) rt.explain(runtime, error.Failed, "{s}", .{why}) else error.Failed;
+    const library: ?u32 = if (found.index) |i| for (unit.?.libraries, 0..) |l, n| {
+        if (std.mem.eql(u8, l.name, sources.libraries[i].name)) break @intCast(n);
+    } else return rt.explain(runtime, error.NotFound, "{s} doesn't use {s}", .{ id, sources.libraries[i].name }) else null;
+    lang.slang.write(x, unit.?, .{ .module = .{ .library = library } }, &out.writer, &why) catch |err| return if (err == error.Unsupported) rt.explain(runtime, error.Failed, "{s}", .{why}) else error.Failed;
     return a.dupe(u8, out.written()) catch error.Failed;
 }
 
@@ -133,9 +136,9 @@ const Library = struct {
     fn of(sources: *const PluginSkry.Sources, path: []const u8) ?Library {
         var best: ?Library = null;
         var longest: usize = 0;
-        for (0..sources.loaded.libraries.len + 1) |i| {
-            const index: ?usize = if (i == sources.loaded.libraries.len) null else i;
-            const name = if (index) |n| sources.loaded.libraries[n] else sources.name;
+        for (0..sources.libraries.len + 1) |i| {
+            const index: ?usize = if (i == sources.libraries.len) null else i;
+            const name = if (index) |n| sources.libraries[n].name else sources.name;
             if (name.len <= longest) continue;
             const file = after(name, path) orelse continue;
             longest = name.len;

@@ -24,6 +24,7 @@ const ListApi = @import("../player/ListApi.zig").Api;
 const TargetsApi = @import("../player/TargetsApi.zig").Api;
 const SyntaxApi = @import("../player/Syntax.zig").Api;
 const Log = @import("shared_log");
+const Api = @import("shared_units");
 const W = wraith.Wraith;
 
 const Game = @This();
@@ -46,6 +47,9 @@ names: *Names,
 
 /// Their project and list, for this game.
 player: *Player,
+
+/// What `plugin.skry` is read with.
+api: *const Api,
 
 /// Guards the fields below.
 lock: os.sync.Mutex = .{},
@@ -406,6 +410,7 @@ pub const Harness = struct {
     log: Log,
     names: Names,
     player: Player,
+    api: Api,
     game: Game,
 
     pub fn init(h: *Harness) !void {
@@ -417,7 +422,8 @@ pub const Harness = struct {
         try h.names.init(a);
         h.names.wakeOn(&h.fibers);
         h.player.init(a, &h.fibers, &h.log, &h.names);
-        h.game = .{ .a = a, .owner = .{ .id = "example.game" }, .log = &h.log, .runtime = h.runtime, .tasks = &h.tasks, .names = &h.names, .player = &h.player };
+        h.api = try .init(a);
+        h.game = .{ .a = a, .owner = .{ .id = "example.game" }, .log = &h.log, .runtime = h.runtime, .tasks = &h.tasks, .names = &h.names, .player = &h.player, .api = &h.api };
         h.game.enter();
         try mem.probe.init();
         h.originals.take(&h.fibers, &.{});
@@ -438,6 +444,7 @@ pub const Harness = struct {
         h.game.close();
         h.tasks.wait();
         h.game.deinit();
+        h.api.deinit();
         h.player.deinit();
         h.names.deinit();
         h.log.deinit();

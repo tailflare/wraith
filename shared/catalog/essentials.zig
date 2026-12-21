@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const plugins = @import("shared_plugins");
+const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
 
 const Index = plugins.Index;
@@ -67,7 +68,7 @@ pub fn indexJson(a: std.mem.Allocator, all: []const [4][]const u8) error{OutOfMe
     for (all, 0..) |p, i| {
         if (i > 0) try out.append(a, ',');
         try out.print(a,
-            \\{{"id":"{0s}","essential":{1s},"releases":[{{"manifest":{{"id":"{0s}","name":"{0s}","version":"1.0.0","apiLevel":{4d},"plugin":{{"title":"{0s}","summary":null,"author":null,"native":null,"dotnet":null,"supersedes":[{3s}]}},"games":[{2s}],"files":[]}},"file":"{0s}-1.0.0.wrp","size":0,"sha256":"","date":"2026-12-18T00:00:00Z"}}]}}
+            \\{{"id":"{0s}","essential":{1s},"releases":[{{"manifest":{{"id":"{0s}","name":"{0s}","apiLevel":{4d},"plugin":{{"title":"{0s}","version":"1.0.0","summary":null,"author":null,"native":null,"dotnet":null,"supersedes":[{3s}]}},"games":[{2s}],"files":[]}},"file":"{0s}-1.0.0.wrp","size":0,"sha256":"","date":"2026-12-18T00:00:00Z"}}]}}
         , .{ p[0], p[1], p[2], p[3], W.api_level });
     }
     try out.appendSlice(a, "],\"disabled\":[],\"pulled\":[]}");
@@ -85,7 +86,8 @@ test "a game's essentials: its own and its engine's, not every game's, and not o
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const index = (try Index.read(a, try indexJson(a, &.{
+    const api = try Api.init(a);
+    const index = (try Index.read(a, &api, try indexJson(a, &.{
         .{ "unity", "true", unity_tag, "" },
         .{ "fix", "true", game_tag, "\"unity\"" },
         .{ "everywhere", "true", "", "" },

@@ -3,7 +3,7 @@
 const std = @import("std");
 const V = @import("wraith").Skry;
 const skry = @import("wraith").skry;
-const O = @import("wraith_tests_plugins").Oracle;
+const O = @import("wraith_tests_plugins").Example.Oracle;
 
 export fn echo(point: O.Point) O.Point {
     return point;

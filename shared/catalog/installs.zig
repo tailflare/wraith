@@ -5,6 +5,7 @@ const std = @import("std");
 const files = @import("lib_files");
 const install = @import("shared_install");
 const plugins = @import("shared_plugins");
+const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
 const catalog = @import("root.zig");
 const essentials = @import("essentials.zig");
@@ -40,6 +41,9 @@ pub const Installed = struct {
 
 /// Where plugins go.
 pub const Place = struct {
+    /// What plugins are read with.
+    api: *const Api,
+
     /// Where they're installed, `Roots.plugins`.
     plugins: []const u8,
 
@@ -74,9 +78,9 @@ pub const Change = struct {
 };
 
 /// The plugins in `folder` with what's recorded of each. `a` is an arena, here and below.
-pub fn installed(a: Allocator, io: std.Io, folder: []const u8) error{OutOfMemory}![]Installed {
+pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8) error{OutOfMemory}![]Installed {
     var found: std.ArrayList(plugins.Found) = .empty;
-    try plugins.scan(a, io, folder, false, &found);
+    try plugins.scan(a, api, io, folder, false, &found);
     var out: std.ArrayList(Installed) = .empty;
     for (found.items) |f| {
         const d = switch (f.read) {
@@ -123,12 +127,12 @@ fn addIn(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: 
         const dep_id = dep.id.slice();
         if (isBuiltin(place, dep_id)) continue;
         const min = dep.min.optional();
-        if (find(try installed(a, io, place.plugins), dep_id)) |have| {
+        if (find(try installed(a, place.api, io, place.plugins), dep_id)) |have| {
             if (min == null or !plugins.older(have.version, min.?)) continue;
             if (have.record == null) return why.fail("{s} needs {s} {s} or newer, and the one put there by hand is {s}", .{ id, dep_id, min.?, have.version });
         }
         try addIn(a, io, c, place, dep_id, null, false, changes, seen, why);
-        const now = find(try installed(a, io, place.plugins), dep_id) orelse return why.fail("{s} needs {s}, which didn't install", .{ id, dep_id });
+        const now = find(try installed(a, place.api, io, place.plugins), dep_id) orelse return why.fail("{s} needs {s}, which didn't install", .{ id, dep_id });
         if (min != null and plugins.older(now.version, min.?)) return why.fail("{s} needs {s} {s} or newer, and the catalog's newest is {s}", .{ id, dep_id, min.?, now.version });
     }
     try put(a, io, place, r, essential, changes, why);
@@ -138,7 +142,7 @@ fn addIn(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: 
 fn release(c: *const catalog.Catalog, id: []const u8, version: ?[]const u8, why: *Why) Error!*const W.IndexedRelease {
     const p = Index.find(&c.plugins, id) orelse return why.fail("{s} isn't in the catalog", .{id});
     if (Index.pick(p, version)) |r| {
-        if (r.manifest.apiLevel != W.api_level) return why.fail("{s} {s} is for another Wraith, of API level {d}, not {d}", .{ id, r.manifest.version.slice(), r.manifest.apiLevel, W.api_level });
+        if (r.manifest.apiLevel != W.api_level) return why.fail("{s} {s} is for another Wraith, of API level {d}, not {d}", .{ id, r.manifest.plugin.version.slice(), r.manifest.apiLevel, W.api_level });
         return r;
     }
     if (version) |v| return why.fail("{s} has no version {s} in the catalog", .{ id, v });
@@ -167,8 +171,8 @@ test "downloads say they're the daemon's" {
 /// Downloads `r`, checks it and installs it, unless it's installed already.
 fn put(a: Allocator, io: std.Io, place: Place, r: *const W.IndexedRelease, essential: bool, changes: *std.ArrayList(Change), why: *Why) Error!void {
     const id = r.manifest.id.slice();
-    const version = r.manifest.version.slice();
-    const was = find(try installed(a, io, place.plugins), id);
+    const version = r.manifest.plugin.version.slice();
+    const was = find(try installed(a, place.api, io, place.plugins), id);
     const keep_essential = essential or (if (was) |w| if (w.record) |x| x.essential else false else false);
     const record: Record = .{ .version = version, .sha256 = r.sha256.slice(), .essential = keep_essential };
     const record_text = try std.json.Stringify.valueAlloc(a, record, .{});
@@ -186,7 +190,7 @@ fn put(a: Allocator, io: std.Io, place: Place, r: *const W.IndexedRelease, essen
     place.report.getting(place.report.ctx, id, r.manifest.plugin.title.slice(), was == null);
     try install.fetch.download(a, io, try fromDaemon(a, r.file.slice()), r.size, r.sha256.slice(), to, .{ .ctx = place.report.ctx, .func = place.report.progress }, why);
     var text: []const u8 = "";
-    const package = plugins.Package.read(a, io, to, &text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s}", .{text});
+    const package = plugins.Package.read(a, place.api, io, to, &text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s}", .{text});
     if (!std.mem.eql(u8, package.definition.id, id) or !std.mem.eql(u8, package.definition.version, version)) return why.fail("{s}'s package is {s} {s}, not {s}", .{ r.file.slice(), package.definition.id, package.definition.version, version });
 
     package.install(a, io, place.plugins, &text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s}", .{text});
@@ -219,7 +223,7 @@ pub fn needing(a: Allocator, all: []const Installed, id: []const u8) error{OutOf
 /// for is played.
 pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why) Error![]Change {
     if (isBuiltin(place, id)) return why.fail("{s} comes with Wraith, so it can only be turned off", .{id});
-    const all = try installed(a, io, place.plugins);
+    const all = try installed(a, place.api, io, place.plugins);
     const have = find(all, id) orelse return why.fail("{s} isn't installed", .{id});
     try removable(have, why);
     const above = try needing(a, all, id);
@@ -269,7 +273,7 @@ pub fn keep(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, h
     for (try essentials.forGame(a, &c.plugins, here)) |r| {
         const id = r.manifest.id.slice();
         if (isBuiltin(place, id)) continue;
-        if (find(try installed(a, io, place.plugins), id)) |have| if (have.record == null) continue;
+        if (find(try installed(a, place.api, io, place.plugins), id)) |have| if (have.record == null) continue;
         const done = add(a, io, c, place, id, null, true, &why) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             try problems.append(a, why.text);
@@ -277,13 +281,13 @@ pub fn keep(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, h
         };
         try changes.appendSlice(a, done);
     }
-    for (try installed(a, io, place.plugins)) |*have| {
+    for (try installed(a, place.api, io, place.plugins)) |*have| {
         const record = have.record orelse continue;
         const pulled = Index.pulled(&c.plugins, record.sha256) != null;
         if (!pulled) {
             if (!(all or Index.disabled(&c.plugins, record.sha256) != null) or !fits(have, here)) continue;
             const newest = Index.pick(Index.find(&c.plugins, have.id) orelse continue, null) orelse continue;
-            if (!plugins.older(have.version, newest.manifest.version.slice())) continue;
+            if (!plugins.older(have.version, newest.manifest.plugin.version.slice())) continue;
         }
         const done = add(a, io, c, place, have.id, null, record.essential, &why) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -311,6 +315,7 @@ const testing = std.testing;
 /// A test catalog of packages it makes in `top`.
 const Site = struct {
     a: Allocator,
+    api: *const Api,
     io: std.Io,
     top: []const u8,
     releases: std.ArrayList(u8) = .empty,
@@ -322,10 +327,9 @@ const Site = struct {
         const a = s.a;
         var why: []const u8 = "";
         const all = [_]files.File{
-            .{ .path = "plugin.skry", .data = try std.fmt.allocPrint(a, "namespace {s};\nuse Wraith;\n{s}\nconst plugin: Plugin = {{ title: \"{s}\"{s} }};", .{ name, targets, name, more }) },
-            .{ .path = "skry.json", .data = try std.fmt.allocPrint(a, "{{ \"name\": \"{s}\", \"version\": \"{s}\" }}", .{ name, version }) },
+            .{ .path = "plugin.skry", .data = try std.fmt.allocPrint(a, "namespace {s};\nuse Wraith;\n{s}\nconst plugin: Plugin = {{ title: \"{s}\", version: \"{s}\"{s} }};", .{ name, targets, name, version, more }) },
         };
-        const bytes = try plugins.Package.pack(a, &all, &.{}, &why);
+        const bytes = try plugins.Package.pack(a, s.api, &all, &.{}, &why);
         const id = try std.ascii.allocLowerString(a, name);
         const path = try std.fs.path.join(a, &.{ s.top, try std.fmt.allocPrint(a, "{s}-{s}.wrp", .{ id, version }) });
         try std.Io.Dir.cwd().writeFile(s.io, .{ .sub_path = path, .data = bytes });
@@ -333,18 +337,18 @@ const Site = struct {
         std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
         const hex = std.fmt.bytesToHex(sha, .lower);
         if (s.releases.items.len > 0) try s.releases.append(a, ',');
-        try s.releases.print(a, "{{\"id\":\"{s}\",\"essential\":{},\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}", .{ id, essential, try plugins.Package.describe(a, &all, null, &why), std.json.fmt(path, .{}), bytes.len, &hex });
+        try s.releases.print(a, "{{\"id\":\"{s}\",\"essential\":{},\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}", .{ id, essential, try plugins.Package.describe(a, s.api, &all, null, &why), std.json.fmt(path, .{}), bytes.len, &hex });
         return try a.dupe(u8, &hex);
     }
 
     fn catalogOf(s: *Site) !catalog.Catalog {
         const text = try std.fmt.allocPrint(s.a, "{{\"plugins\":[{s}],\"disabled\":[{s}],\"pulled\":[{s}]}}", .{ s.releases.items, s.disabled, s.pulled });
-        return .{ .plugins = (try Index.read(s.a, text)).?, .games = "{}" };
+        return .{ .plugins = (try Index.read(s.a, s.api, text)).?, .games = "{}" };
     }
 };
 
 fn versionOf(a: Allocator, io: std.Io, place: Place, id: []const u8) !?[]const u8 {
-    return if (find(try installed(a, io, place.plugins), id)) |i| i.version else null;
+    return if (find(try installed(a, place.api, io, place.plugins), id)) |i| i.version else null;
 }
 
 test "installed with what it needs, essentials kept, taken down ones taken out, and only what the catalog put there removed" {
@@ -355,8 +359,9 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const place: Place = .{ .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }), .builtins = &.{"wraith.shell"} };
-    var site: Site = .{ .a = a, .io = io, .top = top };
+    const api = try Api.init(a);
+    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }), .builtins = &.{"wraith.shell"} };
+    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
     var why: Why = .{ .a = a };
 
     _ = try site.publish("Base", "1.0", false, "", "");
@@ -374,8 +379,7 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
 
     // One put there by hand stays
     try tmp.dir.createDirPath(io, "plugins/mine");
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\" };" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/skry.json", .data = "{ \"name\": \"Mine\", \"version\": \"1.0\" }" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\" };" });
     try testing.expectError(error.Failed, remove(a, io, place, "mine", &why));
 
     // A Unity game gets its essential, and again once it's uninstalled
@@ -433,8 +437,9 @@ test "taking one out takes out what depends on it, unless one of those can't be"
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const place: Place = .{ .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
-    var site: Site = .{ .a = a, .io = io, .top = top };
+    const api = try Api.init(a);
+    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
+    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
     var why: Why = .{ .a = a };
 
     _ = try site.publish("Base", "1.0", false, "", "");
@@ -455,8 +460,7 @@ test "taking one out takes out what depends on it, unless one of those can't be"
     // One put there by hand needs it, so nothing goes
     _ = try add(a, io, &c, place, "mid", null, false, &why);
     try tmp.dir.createDirPath(io, "plugins/mine");
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", depends: { { id: \"mid\" } } };" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/skry.json", .data = "{ \"name\": \"Mine\", \"version\": \"1.0\" }" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\", depends: { { id: \"mid\" } } };" });
     try testing.expectError(error.Failed, remove(a, io, place, "base", &why));
     try testing.expect(std.mem.startsWith(u8, why.text, "mine needs base, and mine wasn't installed from the catalog"));
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "base")).?);

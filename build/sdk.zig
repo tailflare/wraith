@@ -1,7 +1,7 @@
 //! The SDK: what a plugin builds against, in `sdk/` in each install and zipped on its own as `sdk-<version>.zip`.
 //! `wraith sdk` makes a project's bindings from it.
 //!
-//! - `skry/<library>/`: the Skry libraries plugins use, Wraith's API among them.
+//! - `skb/`: the `.skb` of each library plugins use, the API's among them.
 //! - `zig/`: what Zig plugins need besides: `lib/math`, which they get `Wraith.Math` as, `skry_rt_zig` to await with, and
 //!   `sdk/zig`: `wraith_sdk/`, the `build.zig` their bindings build with, and `new/`, the project `wraith new` makes.
 
@@ -11,15 +11,8 @@ const Skry = @import("skry.zig").Skry;
 
 const LazyPath = std.Build.LazyPath;
 
-/// Each library by its name, and its folder.
 pub fn add(b: *std.Build, v: Skry) void {
-    for ([_]struct { []const u8, LazyPath }{
-        .{ "Wraith", b.path("api") },
-        .{ "Wraith.Math", v.math_folder },
-        .{ "Wraith.Gpu", v.gpu_folder },
-        .{ "Wraith.Ui", b.path(Skry.ui_dir) },
-        .{ "SkryRt", v.rt },
-    }) |library| folder(b, library[1], b.fmt("skry/{s}", .{library[0]}), &.{ ".skry", ".json" });
+    folder(b, v.example.skb.path(b, "deps"), "skb", &.{".skb"});
     file(b, b.path("lib/math/root.zig"), "zig", "lib_math.zig");
     file(b, v.rt.path(b, "zig/root.zig"), "zig", "skry_rt_zig.zig");
     for ([_][]const u8{ ".zig", ".tmpl" }) |ext| for (common.filesIn(b, "sdk/zig", ext)) |path| {

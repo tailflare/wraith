@@ -177,18 +177,28 @@ pub fn whyOf(a: Allocator, runtime: rt.Runtime, err: anyerror) error{OutOfMemory
     return a.dupe(u8, if (why.len > 0) why else @errorName(err));
 }
 
-/// A script's unit in `a`, checked from every file it sees, and this platform's variant of it.
+/// A script's unit in `a`, and this platform's variant of it.
 pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemory, Failed }!struct { *const lang.Unit, usize } {
     const sources = source.sources().slice();
     const inputs = try a.alloc(lang.CheckInput, sources.len);
-    var libraries: std.ArrayList([]const u8) = .empty;
-    for (sources, inputs) |s, *in| in.* = .{ .path = s.path.slice(), .source = s.text.slice(), .library = if (s.library.optional()) |l| try indexOf(a, &libraries, l) else null, .private = s.is_private, .outside = s.is_outside };
+    for (sources, inputs) |s, *in| in.* = .{ .path = s.path.slice(), .source = s.text.slice(), .private = s.is_private, .outside = s.is_outside };
+    const given = source.libraries().slice();
+    const skbs = try a.alloc(lang.skb.Library, given.len);
+    for (given, skbs) |l, *to| to.* = .{ .name = l.name.slice(), .text = l.skb.slice() };
+    var why: []const u8 = "";
+    const read = lang.skb.readAll(a, skbs, &why) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        log.write(.err, .from(try std.fmt.allocPrint(a, "can't read what it uses: {s}", .{if (why.len > 0) why else @errorName(err)})));
+        return error.Failed;
+    };
+    const libraries = try a.alloc(lang.CheckLibrary, skbs.len);
+    for (skbs, read, libraries) |l, u, *to| to.* = .{ .name = l.name, .unit = u };
     var problems: std.ArrayList(lang.CheckDiagnostic) = .empty;
     const unit = try a.create(lang.Unit);
-    unit.* = lang.check(a, inputs, .{ .libraries = libraries.items }, &problems) catch |err| {
+    unit.* = lang.check(a, inputs, .{ .libraries = libraries }, &problems) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         for (problems.items) |p| {
-            const text = if (p.file == lang.no_file) p.message else blk: {
+            const text = if (p.file >= inputs.len) p.message else blk: {
                 const at = lang.location(inputs[p.file].source, p.at);
                 break :blk try std.fmt.allocPrint(a, "{s}:{d}:{d}: {s}", .{ inputs[p.file].path, at.line, at.column, p.message });
             };
@@ -206,12 +216,6 @@ pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemo
         return error.Failed;
     };
     return .{ unit, variant };
-}
-
-fn indexOf(a: Allocator, names: *std.ArrayList([]const u8), name: []const u8) error{OutOfMemory}!u32 {
-    for (names.items, 0..) |n, i| if (std.mem.eql(u8, n, name)) return @intCast(i);
-    try names.append(a, name);
-    return @intCast(names.items.len - 1);
 }
 
 /// A file `require` names: one of the script's own, or a plugin's it depends on.

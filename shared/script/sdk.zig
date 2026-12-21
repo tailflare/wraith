@@ -21,17 +21,21 @@ pub fn main(comptime L: type, init: std.process.Init) !u8 {
             out = args.next();
         } else if (std.mem.eql(u8, arg, "--library")) {
             const given = args.next() orelse "";
-            const eq = std.mem.indexOfScalar(u8, given, '=') orelse return usage(L);
-            try libraries.append(a, .{ .name = given[0..eq], .dir = given[eq + 1 ..] });
+            const eq = std.mem.findScalar(u8, given, '=') orelse return usage(L);
+            const path = given[eq + 1 ..];
+            try libraries.append(a, .{ .name = given[0..eq], .from = if (std.mem.endsWith(u8, path, ".skb")) .{ .skb = path } else .{ .folder = path } });
         } else try inputs.append(a, arg);
     }
     const dir = out orelse return usage(L);
 
     var files: Files(L) = .{ .a = a };
-    if (inputs.items.len == 0) {
-        const unit = try checked(a, io, null, libraries.items) orelse return 1;
-        try files.add(&unit, "");
-    }
+    if (inputs.items.len == 0) for (libraries.items) |l| {
+        const unit = switch (l.from) {
+            .skb => |path| try readSkb(a, io, path) orelse return 1,
+            else => (try checked(a, io, .{ .given = l.name }, libraries.items) orelse return 1)[0],
+        };
+        try files.add(unit, try lang.library.fileName(a, l.name));
+    };
     for (inputs.items) |path| {
         if (std.mem.endsWith(u8, path, ".json")) {
             const unit = lang.json.read(a, try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(256 << 20))) catch |err| {
@@ -40,9 +44,8 @@ pub fn main(comptime L: type, init: std.process.Init) !u8 {
             };
             try files.add(&unit, std.fs.path.stem(path));
         } else {
-            const unit = try checked(a, io, path, libraries.items) orelse return 1;
-            var problem: []const u8 = "";
-            try files.add(&unit, try lang.library.fileName(a, (try lang.library.manifest(a, io, std.Io.Dir.cwd(), path, &problem)).name));
+            const unit, const name = try checked(a, io, .{ .folder = path }, libraries.items) orelse return 1;
+            try files.add(unit, try lang.library.fileName(a, name));
         }
     }
 
@@ -59,25 +62,36 @@ fn write(comptime L: type, a: Allocator, io: std.Io, dir: []const u8, name: []co
 }
 
 fn usage(comptime L: type) u8 {
-    std.debug.print("usage: {s} --out <folder> [--library <name>=<folder>]... [<a .skry library's folder or unit.json>]...\n", .{L.tool});
+    std.debug.print("usage: {s} --out <folder> [--library <name>=<folder or .skb>]... [<a .skry library's folder or unit.json>]...\n", .{L.tool});
     return 2;
 }
 
-/// Parses and checks the library in `folder`, as scripts see it. Null after printing why.
-fn checked(a: Allocator, io: std.Io, folder: ?[]const u8, libraries: []const lang.library.Given) !?Unit {
+/// Parses and checks `root`, as scripts see it, with its name. Null after printing why.
+fn checked(a: Allocator, io: std.Io, root: lang.library.Root, libraries: []const lang.library.Given) !?struct { *const Unit, []const u8 } {
     var problem: []const u8 = "";
-    const loaded = lang.library.loadAll(a, io, std.Io.Dir.cwd(), folder, libraries, &problem) catch |err| {
+    const loaded = lang.library.load(a, io, std.Io.Dir.cwd(), root, libraries, &problem) catch |err| {
         std.debug.print("{s}\n", .{if (problem.len > 0) problem else @errorName(err)});
         return null;
     };
     var problems: std.ArrayList(lang.Problem) = .empty;
-    return lang.unitOf(a, loaded.inputs, .{ .libraries = loaded.libraries }, &problems) catch |err| switch (err) {
+    const units = lang.units(a, loaded, &.{}, &problems) catch |err| switch (err) {
         error.Failed => {
             for (problems.items) |p| std.debug.print("{s}:{d}:{d}: {s}\n", .{ p.path orelse "", p.line, p.column, p.message });
             return null;
         },
         else => |e| return e,
     };
+    return .{ units[units.len - 1], loaded.root().name };
+}
+
+fn readSkb(a: Allocator, io: std.Io, path: []const u8) !?*const Unit {
+    var problem: []const u8 = "";
+    const unit = try a.create(Unit);
+    unit.* = lang.skb.readFolder(a, io, std.Io.Dir.cwd(), std.fs.path.dirname(path) orelse ".", std.fs.path.stem(path), &problem) catch |err| {
+        std.debug.print("{s}: {s}\n", .{ path, if (problem.len > 0) problem else @errorName(err) });
+        return null;
+    };
+    return unit;
 }
 
 /// The files of types, by name: each library's in its own, once, and a unit's own in `stem`'s.

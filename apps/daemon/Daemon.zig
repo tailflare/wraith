@@ -683,7 +683,7 @@ fn devBuilds(d: *Daemon, a: std.mem.Allocator, folders: []const []const u8) erro
     var found: std.ArrayList(plugins.Found) = .empty;
     var in: std.ArrayList(usize) = .empty;
     for (folders, 0..) |folder, i| {
-        try plugins.scan(a, d.io(), folder, true, &found);
+        try plugins.scan(a, &d.unit, d.io(), folder, true, &found);
         while (in.items.len < found.items.len) try in.append(a, i);
     }
     const out = try a.alloc(DevBuild, found.items.len);
@@ -701,9 +701,9 @@ const Others = struct {
 
     fn of(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!Others {
         var found: std.ArrayList(plugins.Found) = .empty;
-        try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
+        try plugins.scan(a, &d.unit, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
         const builtins = found.items.len;
-        try plugins.scan(a, d.io(), try d.options.roots.plugins(a), false, &found);
+        try plugins.scan(a, &d.unit, d.io(), try d.options.roots.plugins(a), false, &found);
         return .{ .found = found.items, .builtins = builtins };
     }
 
@@ -1021,9 +1021,9 @@ fn catalogPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C
     const catalog = @import("shared_catalog");
     const folder = d.options.roots.catalog(a) catch return null;
     var why: installing.Why = .{ .a = a };
-    const c = catalog.getSaved(a, d.io(), d.options.catalog, folder, &why) catch |err| switch (err) {
+    const c = catalog.getSaved(a, &d.unit, d.io(), d.options.catalog, folder, &why) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => catalog.get(a, d.io(), d.options.catalog, folder, &why) catch |e| switch (e) {
+        else => catalog.get(a, &d.unit, d.io(), d.options.catalog, folder, &why) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return null,
         },

@@ -6,7 +6,6 @@ struct PluginManifest {
 
     /// Its namespace, like `Example.Tools`.
     name: string,
-    version: string,
 
     /// The `api_level` it was packed with.
     apiLevel: u32,

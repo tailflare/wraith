@@ -60,7 +60,7 @@ fn read(p: *Plugins, a: std.mem.Allocator, path: []const u8) Error!W.PluginPacka
     const d = &package.definition;
     const files = a.alloc(W.FileData, package.files.len) catch |err| return explained(p, err, "");
     for (package.files, files) |from, *to| to.* = .{ .path = .from(from.path), .data = .from(from.data) };
-    const installed: ?[]const u8 = if (folderOf(p, a) catch |err| return explained(p, err, "")) |folder| folders.Package.installed(a, p.host.fibers.io(), folder, d.id) catch |err| return explained(p, err, "") else null;
+    const installed: ?[]const u8 = if (folderOf(p, a) catch |err| return explained(p, err, "")) |folder| folders.Package.installed(a, p.host.api, p.host.fibers.io(), folder, d.id) catch |err| return explained(p, err, "") else null;
     return .{ .id = .from(d.id), .version = .from(d.version), .plugin = d.plugin.*, .files = .from(files), .installed = .from(installed) };
 }
 
@@ -73,7 +73,7 @@ pub fn write(p: *Plugins, path: []const u8, files: []const W.FileData) Error!voi
     const all = a.alloc(lib_files.File, files.len) catch |err| return explained(p, err, "");
     for (files, all) |from, *to| to.* = .{ .path = from.path.slice(), .data = from.data.slice() };
     var why: []const u8 = "";
-    const bytes = folders.Package.pack(a, all, &.{}, &why) catch |err| return explained(p, err, why);
+    const bytes = folders.Package.pack(a, p.host.api, all, &.{}, &why) catch |err| return explained(p, err, why);
     lib_files.writeOne(a, p.host.fibers.io(), path, bytes) catch |err| return rt.explain(p.runtime, error.Failed, "can't write {s}: {t}", .{ path, err });
 }
 
@@ -93,7 +93,7 @@ fn install(p: *Plugins, path: []const u8) Error!void {
 fn open(p: *Plugins, a: std.mem.Allocator, path: []const u8) Error!folders.Package {
     if (!std.fs.path.isAbsolute(path)) return needsWhole(p);
     var why: []const u8 = "";
-    return folders.Package.read(a, p.host.fibers.io(), path, &why) catch |err| return explained(p, err, why);
+    return folders.Package.read(a, p.host.api, p.host.fibers.io(), path, &why) catch |err| return explained(p, err, why);
 }
 
 fn needsWhole(p: *const Plugins) Error {

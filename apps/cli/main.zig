@@ -72,6 +72,8 @@ const usage_text =
     \\  publish [--site <url>] [<folder>]
     \\                             Pack a plugin and upload it to the site. Only from GitHub
     \\                             Actions so far, with id-token: write
+    \\                             sdk, build, pack and publish take --fork <id>=<folder or
+    \\                             .skb>, to build against that copy of a dependency
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
     \\  dev reload [<id>] on|off   Whether dev plugins, or one, reload as they're rebuilt
     \\  dev use <id> installed|dev Load a plugin's installed or built-in copy in place of
@@ -129,7 +131,8 @@ pub fn main(init: std.process.Init) !u8 {
     const making = std.mem.eql(u8, args[1], "new");
     const doing = std.meta.stringToEnum(Sdk.Doing, args[1]);
     if (making or doing != null) {
-        const sdk: Sdk = .{ .a = a, .io = init.io, .out = out, .wrong = wrong };
+        const api = try core.Unit.init(a);
+        const sdk: Sdk = .{ .a = a, .io = init.io, .out = out, .wrong = wrong, .api = &api };
         const good = (if (making) New.run(sdk, args[2..]) else sdk.run(args[2..], doing.?)) catch |err| {
             if (err == error.Usage) try wrong.writeAll(usage_text) else try wrong.print("failed: {t}\n", .{err});
             return if (err == error.Usage) 2 else 1;
@@ -544,7 +547,7 @@ fn available(c: Cli, args: []const []const u8) !void {
     const list = try (try c.await(c.daemon.available(.from(game)))).get();
     if (list.len == 0) return c.out.writeAll("None.\n");
     for (list.slice()) |p| {
-        try c.out.print("{s} {s}  {s}", .{ p.id.slice(), p.manifest.version.slice(), p.manifest.plugin.title.slice() });
+        try c.out.print("{s} {s}  {s}", .{ p.id.slice(), p.manifest.plugin.version.slice(), p.manifest.plugin.title.slice() });
         if (p.installed.optional()) |v| try c.out.print("  (installed: {s})", .{v});
         if (p.essential) try c.out.writeAll("  (essential)");
         if (p.builtin) try c.out.writeAll("  (built in)") else if (p.byHand) try c.out.writeAll("  (by hand)");

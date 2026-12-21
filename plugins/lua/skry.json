@@ -1,7 +1,0 @@
-{
-  "name": "Wraith.Lua",
-  "version": "0.0.0",
-  "libraries": {
-    "Wraith": {}
-  }
-}

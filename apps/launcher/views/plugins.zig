@@ -64,7 +64,7 @@ fn offer(p: Page, ui: Ui.View) !void {
         return box.button(.from("OK"), .init(l, Plugins.dismiss));
     };
     const about = &one.manifest.plugin;
-    const version = if (l.offer_version.items.len > 0) l.offer_version.items else one.manifest.version.slice();
+    const version = if (l.offer_version.items.len > 0) l.offer_version.items else one.manifest.plugin.version.slice();
     const have = one.installed.optional();
     if (l.isBusy(one.id.slice())) return box.text(try p.print("Installing {s} {s}…", .{ about.title.slice(), version }));
     if (have != null and std.mem.eql(u8, have.?, version)) {
@@ -123,7 +123,7 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     const name = top.with(.{ .grow = 1, .spacing = 2 }).column();
     const about = &one.manifest.plugin;
     name.heading(about.title);
-    name.with(.{ .size = .small, .tone = .quiet }).text(if (about.author.optional()) |by| try p.print("by {s} · {s}", .{ by, one.manifest.version.slice() }) else one.manifest.version);
+    name.with(.{ .size = .small, .tone = .quiet }).text(if (about.author.optional()) |by| try p.print("by {s} · {s}", .{ by, one.manifest.plugin.version.slice() }) else one.manifest.plugin.version);
     try chips(p, top.with(.{ .spacing = 6 }).flow(), one);
     if (about.summary.optional()) |summary| c.text(.from(summary));
     if (one.disabled.optional()) |why| c.with(.{ .tone = .danger }).text(try p.print("Turned off on the site: {s}", .{why}));
@@ -132,7 +132,7 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text(try forWhat(p, one));
     const busy = l.isBusy(id);
     if (busy) return foot.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…"));
-    if (Plugins.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.version.slice()}), try p.press(Plugins.update, .{ l, id }));
+    if (Plugins.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}), try p.press(Plugins.update, .{ l, id }));
     if (one.installed.optional() == null and !one.builtin) foot.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ l, id }));
     try uninstallButton(p, foot, one);
     if (one.page.optional()) |page| foot.button(.from("ON THE SITE"), try p.press(follow, .{ p.m, try p.a.dupe(u8, page) }));
@@ -174,7 +174,7 @@ fn neededSaid(p: Page, one: *const W.PluginListing) !Str {
 fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (one.essential) ui.with(.{ .size = .small, .tone = .warning }).tag(.from("ESSENTIAL"));
     if (one.builtin) ui.with(.{ .size = .small, .tone = .second }).tag(.from("BUILT-IN"));
-    if (Plugins.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.manifest.version.slice()}));
+    if (Plugins.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}));
     if (one.byHand) ui.with(.{ .size = .small }).tag(.from("BY HAND")) else if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag(.from("INSTALLED"));
 }
 

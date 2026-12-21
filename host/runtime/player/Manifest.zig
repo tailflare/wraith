@@ -4,6 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const lang = @import("skry_lang");
 const folders = @import("shared_plugins");
+const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
 const Project = @import("Project.zig");
 const Text = @import("Syntax.zig").Text;
@@ -13,14 +14,17 @@ const Allocator = std.mem.Allocator;
 pub const Error = error{ OutOfMemory, NotAPlugin };
 
 /// Null without a `plugin.skry`. All of it's `a`'s, for an arena.
-pub fn read(a: Allocator, project: *Project) error{OutOfMemory}!?folders.Read {
+pub fn read(a: Allocator, api: *const Api, project: *Project) error{OutOfMemory}!?folders.Read {
     const text = project.read(a, folders.file_name) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
-    const library: folders.Library = if (project.read(a, folders.library_file)) |x| try .parse(a, x) else |err| if (err == error.OutOfMemory) return error.OutOfMemory else .{ .name = "Project", .version = "0" };
-    return try folders.parse(a, library.name, library.version, text);
+    return try folders.parse(a, api, text);
 }
 
 pub const Change = union(enum) {
     title: []const u8,
+    version: []const u8,
+
+    /// The namespace of its plugin.
+    name: []const u8,
 
     /// The paths of what runs with the game.
     scripts: []const []const u8,
@@ -42,6 +46,7 @@ fn begin(a: Allocator, title: []const u8, exe: []const u8) error{OutOfMemory}![]
         \\
         \\const plugin: Plugin = {{
         \\    title: {s},
+        \\    version: "0.0.0",
         \\}};
         \\
         \\targets Game {{ [Exes({s})] {s}: {s} }}
@@ -79,6 +84,7 @@ fn changed(a: Allocator, source: []const u8, to: Change, why: *[]const u8) Error
         why.* = folders.file_name ++ " has no Wraith.Plugin constant";
         return error.NotAPlugin;
     };
+    if (to == .name) return renamed(a, source, ast.items, to.name, why);
     const literal = item.kind.constant.value;
     if (literal.kind != .literal) {
         why.* = folders.file_name ++ "'s plugin has to be written with { }";
@@ -86,8 +92,9 @@ fn changed(a: Allocator, source: []const u8, to: Change, why: *[]const u8) Error
     }
     const name = @tagName(to);
     const value = switch (to) {
-        .title => |x| try quoted(a, x),
+        .title, .version => |x| try quoted(a, x),
         .scripts => |paths| try listed(a, paths),
+        .name => unreachable,
     };
     const fields = literal.kind.literal;
     for (fields, 0..) |f, i| {
@@ -105,6 +112,24 @@ fn changed(a: Allocator, source: []const u8, to: Change, why: *[]const u8) Error
     const line = source[lineStart(source, last.at)..last.at];
     const alone = std.mem.trim(u8, line, " \t").len == 0;
     return std.fmt.allocPrint(a, "{s},{s}{s}{s}: {s}{s}{s}", .{ source[0..end], if (alone) "\n" else " ", if (alone) line else "", name, value, if (alone) "," else "", source[from..] });
+}
+
+/// `source` with its `namespace X;` named `to`.
+fn renamed(a: Allocator, source: []const u8, items: []const lang.Ast.Item, to: []const u8, why: *[]const u8) Error![]const u8 {
+    for (items) |item| if (item.kind == .namespace and item.kind.namespace.items == null) {
+        var token = lang.lex.next(source, item.at);
+        while (!std.mem.eql(u8, token.text(source), "namespace")) token = lang.lex.next(source, token.end);
+        const from = lang.lex.next(source, token.end).start;
+        var end = from;
+        while (true) {
+            const next = lang.lex.next(source, end);
+            if (next.tag == .semicolon or next.tag == .eof) break;
+            end = next.end;
+        }
+        return std.mem.concat(a, u8, &.{ source[0..from], to, source[end..] });
+    };
+    why.* = folders.file_name ++ " needs a namespace line to be renamed";
+    return error.NotAPlugin;
 }
 
 /// Puts each path on its own line if there are several.
@@ -186,20 +211,25 @@ test "one's made for the game it's in, with what's said of it" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try testing.expectEqual(null, try read(a, project));
+    var api: Api = try .init(testing.allocator);
+    defer api.deinit();
+    try testing.expectEqual(null, try read(a, &api, project));
     var why: []const u8 = "";
     try change(a, project, "2 swords.exe", .{ .scripts = &.{"a.lua"} }, &why);
-    const d = (try read(a, project)).?.ok;
-    try testing.expectEqualStrings("project", d.id);
+    const d = (try read(a, &api, project)).?.ok;
+    try testing.expectEqualStrings("g2swords", d.id);
+    try testing.expectEqualStrings("0.0.0", d.version);
     try testing.expectEqualStrings("2 swords", d.plugin.title.slice());
     try testing.expectEqualStrings("a.lua", d.plugin.scripts.slice()[0].slice());
     try testing.expectEqualStrings("G2Swords", d.games[0].tags[0].name);
     try testing.expect(d.games[0].tags[0].is(.{ .exe = "2 Swords.exe" }));
 
-    try project.write("skry.json", "{ \"name\": \"Example.Swords\", \"version\": \"1.2\" }");
+    try change(a, project, "2 swords.exe", .{ .name = "Example.Swords" }, &why);
+    try change(a, project, "2 swords.exe", .{ .version = "1.2" }, &why);
     try change(a, project, "2 swords.exe", .{ .title = "Swords" }, &why);
-    const then = (try read(a, project)).?.ok;
+    const then = (try read(a, &api, project)).?.ok;
     try testing.expectEqualStrings("example.swords", then.id);
     try testing.expectEqualStrings("Swords", then.plugin.title.slice());
+    try testing.expectEqualStrings("1.2", then.version);
     try testing.expectEqual(1, then.plugin.scripts.len);
 }

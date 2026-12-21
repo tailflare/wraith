@@ -5,10 +5,16 @@ namespace Wraith;
 ///     namespace Example.Tools;
 ///     use Wraith;
 ///
-///     const plugin: Plugin = { title: "Tools", scripts: { "main.lua" } };
+///     const plugin: Plugin = { title: "Tools", version: "1.0.0", scripts: { "main.lua" } };
 ///     targets Game { [Exes("game.exe")] First, [Exes("game2.exe")] Second: x64 }
 struct Plugin {
     title: string,
+
+    /// Like `1.2.0`.
+    version: string,
+
+    /// Its namespace in lower case, unless this says otherwise.
+    id: ?string,
     summary: ?string,
     author: ?string,
 

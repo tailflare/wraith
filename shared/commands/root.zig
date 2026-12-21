@@ -1,15 +1,14 @@
 //! What the CLI and the launcher ask of the daemon: the commands conversation's types and unit.
 
 const std = @import("std");
-const Unit = @import("shared_api");
-const sources = @import("sources");
+const Unit = @import("shared_units");
 
 /// Generated from `commands.skry`.
 pub const Commands = @import("wraith_commands").Wraith.Commands;
 
 /// The conversation's unit, which has the link's and the API's too, for RPC.
 pub fn unit(gpa: std.mem.Allocator) Unit.Error!Unit {
-    return .of(gpa, &(Unit.libraries ++ .{ sources.Link, sources.Commands }));
+    return .of(gpa, "Wraith.Commands");
 }
 
 test "the daemon's traits can cross" {

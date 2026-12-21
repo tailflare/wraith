@@ -3,7 +3,7 @@
 const std = @import("std");
 const lang = @import("skry_lang");
 const dyn = @import("skry_dyn");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
 
 pub const games = @import("games.zig");
@@ -11,27 +11,15 @@ pub const Manifest = @import("Manifest.zig");
 pub const Index = @import("Index.zig");
 pub const Package = @import("Package.zig");
 
-/// In each plugin's folder, which is a Skry library, beside its `skry.json`.
+/// In each plugin's folder, which is a Skry library named by its namespace.
 pub const file_name = "plugin.skry";
 
-pub const library_file = "skry.json";
-
-/// What a plugin uses from its `skry.json`.
-pub const Library = struct {
-    name: []const u8 = "",
-    version: ?[]const u8 = null,
-
-    /// Parses `text` in `a`, an arena. Has no name if it's invalid.
-    pub fn parse(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}!Library {
-        return std.json.parseFromSliceLeaky(Library, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else .{};
-    }
-};
-
-/// What a plugin's library says of it.
+/// What a plugin's `plugin.skry` says of it.
 pub const Definition = struct {
-    /// Its library's name in lower case.
+    /// Its library's name in lower case, unless it says another.
     id: []const u8,
 
+    /// Its library's: the namespace of its `Wraith.Plugin`.
     name: []const u8,
     version: []const u8,
     plugin: *const W.Plugin,
@@ -39,6 +27,29 @@ pub const Definition = struct {
     /// The games in `plugin.skry`, or none for every game.
     games: []const games.Set = &.{},
 };
+
+/// A `skry.json` for plugin `d`, built, so Skry's tools read its folder as a library. It uses the API's and `uses`.
+pub fn libraryFile(a: std.mem.Allocator, d: Definition, uses: []const []const u8) error{OutOfMemory}![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(a);
+    var w: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .whitespace = .indent_2 } };
+    w.beginObject() catch return error.OutOfMemory;
+    w.objectField("name") catch return error.OutOfMemory;
+    w.write(d.name) catch return error.OutOfMemory;
+    w.objectField("libraries") catch return error.OutOfMemory;
+    w.beginObject() catch return error.OutOfMemory;
+    for (Api.names) |name| {
+        w.objectField(name) catch return error.OutOfMemory;
+        w.write(.{}) catch return error.OutOfMemory;
+    }
+    for (uses) |name| {
+        w.objectField(name) catch return error.OutOfMemory;
+        w.write(.{}) catch return error.OutOfMemory;
+    }
+    w.endObject() catch return error.OutOfMemory;
+    w.endObject() catch return error.OutOfMemory;
+    out.writer.writeByte('\n') catch return error.OutOfMemory;
+    return out.written();
+}
 
 /// Wraith itself at `version`, as `api/plugin.skry` declares it.
 pub fn wraith(version: []const u8) Definition {
@@ -53,10 +64,10 @@ pub const Problem = union(enum) {
     /// How many `Wraith.Plugin`s it has, if not one.
     count: usize,
 
-    /// Its library's name.
+    /// The namespace of its `Wraith.Plugin`.
     bad_name: []const u8,
 
-    /// A dependency's.
+    /// Its own or a dependency's.
     bad_id: []const u8,
 
     no_title,
@@ -92,10 +103,10 @@ pub const Problem = union(enum) {
         switch (p) {
             .text => |t| try w.writeAll(t),
             .count => |n| if (n == 0) try w.writeAll(file_name ++ " has no Wraith.Plugin constant") else try w.print(file_name ++ " needs one Wraith.Plugin constant, not {d}", .{n}),
-            .bad_name => |n| try w.print("skry.json: \"{s}\" isn't a valid name. Use one like Example.Tools", .{n}),
+            .bad_name => |n| try w.print(file_name ++ ": \"{s}\" isn't a valid namespace. Use one like Example.Tools", .{n}),
             .bad_id => |id| try w.print(file_name ++ ": \"{s}\" isn't a valid id. Use one like example.tools", .{id}),
             .no_title => try w.writeAll(file_name ++ ": missing title"),
-            .no_version => try w.writeAll("skry.json: missing version"),
+            .no_version => try w.writeAll(file_name ++ ": missing version"),
             .bad_version => |v| try w.print("\"{s}\" isn't a valid version. Use one like 1.2.0", .{v}),
             .no_code => try w.writeAll(file_name ++ ": its code has no library"),
             .two_codes => try w.writeAll(file_name ++ ": it has both native and dotnet"),
@@ -116,7 +127,7 @@ pub const Read = union(enum) {
 };
 
 /// The plugin in `folder`, or null if it has none. What it holds is in `a`.
-pub fn read(a: std.mem.Allocator, io: std.Io, folder: []const u8) std.mem.Allocator.Error!?Read {
+pub fn read(a: std.mem.Allocator, api: *const Api, io: std.Io, folder: []const u8) std.mem.Allocator.Error!?Read {
     const cwd = std.Io.Dir.cwd();
     const path = try std.fs.path.join(a, &.{ folder, file_name });
     const text = cwd.readFileAlloc(io, path, a, .limited(1 << 20)) catch |err| switch (err) {
@@ -124,32 +135,29 @@ pub fn read(a: std.mem.Allocator, io: std.Io, folder: []const u8) std.mem.Alloca
         error.FileNotFound => return null,
         else => return .{ .bad = .{ .text = try std.fmt.allocPrint(a, file_name ++ ": can't read it: {t}", .{err}) } },
     };
-    var why: []const u8 = "";
-    const l = lang.library.manifest(a, io, cwd, folder, &why) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return .{ .bad = .{ .text = if (why.len > 0) why else try std.fmt.allocPrint(a, "skry.json: can't read it: {t}", .{err}) } },
-    };
-    return try parse(a, l.name, l.version, text);
+    return try parse(a, api, text);
 }
 
-/// The plugin `text` says it is, in the library `name`. All of it's `a`'s.
-pub fn parse(a: std.mem.Allocator, name: []const u8, version: ?[]const u8, text: []const u8) std.mem.Allocator.Error!Read {
+/// The plugin `text` says it is, checked with `api`. All of it's `a`'s.
+pub fn parse(a: std.mem.Allocator, api: *const Api, text: []const u8) std.mem.Allocator.Error!Read {
     var arena: std.heap.ArenaAllocator = .init(a);
     defer arena.deinit();
     const x = arena.allocator();
     var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-    var unit = Api.check(x, &Api.libraries, .{ .path = file_name, .source = text }, &diagnostics) catch |err| return wrong(a, text, err, diagnostics.items);
+    var unit = api.check(x, .{ .path = file_name, .source = text }, &diagnostics) catch |err| return wrong(a, text, err, diagnostics.items);
     const variant = hereIn(&unit) orelse blk: {
         // None of its games are on this platform, which its constant doesn't need
-        unit = Api.check(x, &Api.libraries, .{ .path = file_name, .source = try games.without(x, text) }, &diagnostics) catch |err| return wrong(a, text, err, diagnostics.items);
+        unit = api.check(x, .{ .path = file_name, .source = try games.without(x, text) }, &diagnostics) catch |err| return wrong(a, text, err, diagnostics.items);
         break :blk hereIn(&unit).?;
     };
 
     const kind = unit.decl(unit.find("Wraith.Plugin").?).type.?;
     var found: ?lang.Unit.Value = null;
+    var full: []const u8 = "";
     var count: usize = 0;
     for (unit.decls) |*d| if (d.source.file == 0 and d.kind == .constant and d.kind.constant.type == kind) {
         found = d.kind.constant.value;
+        full = d.name;
         count += 1;
     };
     if (count != 1) return .{ .bad = .{ .count = count } };
@@ -158,9 +166,12 @@ pub fn parse(a: std.mem.Allocator, name: []const u8, version: ?[]const u8, text:
         error.OutOfMemory => return error.OutOfMemory,
         else => return .{ .bad = .{ .text = try std.fmt.allocPrint(a, file_name ++ ": {t}", .{err}) } },
     };
-    const id = try std.ascii.allocLowerString(a, name);
-    const d: Definition = .{ .id = id, .name = try a.dupe(u8, name), .version = version orelse return .{ .bad = .no_version }, .plugin = @ptrCast(@alignCast(value.ptr)), .games = try games.in(a, text) };
-    if (!isId(id)) return .{ .bad = .{ .bad_name = name } };
+    const name = try a.dupe(u8, full[0 .. std.mem.findScalarLast(u8, full, '.') orelse 0]);
+    const plugin: *const W.Plugin = @ptrCast(@alignCast(value.ptr));
+    const id = plugin.id.optional() orelse try std.ascii.allocLowerString(a, name);
+    const d: Definition = .{ .id = id, .name = name, .version = plugin.version.slice(), .plugin = plugin, .games = try games.in(a, text) };
+    if (!isId(try std.ascii.allocLowerString(a, name))) return .{ .bad = .{ .bad_name = name } };
+    if (!isId(id)) return .{ .bad = .{ .bad_id = id } };
     if (check(d)) |p| return .{ .bad = p };
     if (checkFeatures(d)) |p| return .{ .bad = p };
     return .{ .ok = d };
@@ -219,9 +230,10 @@ fn wrong(a: std.mem.Allocator, text: []const u8, err: error{ OutOfMemory, CheckF
 }
 
 fn check(d: Definition) ?Problem {
-    if (!isVersion(d.version)) return .{ .bad_version = d.version };
     const p = d.plugin;
     if (p.title.optional() == null) return .no_title;
+    if (d.version.len == 0) return .no_version;
+    if (!isVersion(d.version)) return .{ .bad_version = d.version };
     for (p.depends.slice()) |x| {
         if (!isId(x.id.slice())) return .{ .bad_id = x.id.slice() };
         if (x.min.optional()) |min| if (!isVersion(min)) return .{ .bad_version = min };
@@ -288,12 +300,12 @@ pub const Found = struct {
 
 /// The plugins in `dir`: itself, or each folder in it. Empty if it doesn't exist. Allocated in `a`.
 /// If `built`, it's a dev folder: a project that `wraith build` has built is its `dist`, and they're found at any depth.
-pub fn scan(a: std.mem.Allocator, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
-    if (try readIn(a, io, dir, built)) |f| return out.append(a, f);
-    try scanIn(a, io, dir, built, out);
+pub fn scan(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
+    if (try readIn(a, api, io, dir, built)) |f| return out.append(a, f);
+    try scanIn(a, api, io, dir, built, out);
 }
 
-fn scanIn(a: std.mem.Allocator, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
+fn scanIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
     var d = std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return;
     defer d.close(io);
     var it = d.iterate();
@@ -302,9 +314,9 @@ fn scanIn(a: std.mem.Allocator, io: std.Io, dir: []const u8, built: bool, out: *
         if (e.kind != .directory or e.name[0] == '.') continue;
         if (built and isBuildFolder(e.name)) continue;
         const sub = try std.fs.path.join(a, &.{ dir, e.name });
-        if (try readIn(a, io, sub, built)) |f| {
+        if (try readIn(a, api, io, sub, built)) |f| {
             try out.append(a, f);
-        } else if (built) try scanIn(a, io, sub, built, out);
+        } else if (built) try scanIn(a, api, io, sub, built, out);
     }
 }
 
@@ -315,12 +327,12 @@ fn isBuildFolder(name: []const u8) bool {
 }
 
 /// The plugin in `dir`, or in its `dist` if `built` and it has one.
-fn readIn(a: std.mem.Allocator, io: std.Io, dir: []const u8, built: bool) std.mem.Allocator.Error!?Found {
+fn readIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool) std.mem.Allocator.Error!?Found {
     if (built) {
         const dist = try std.fs.path.join(a, &.{ dir, "dist" });
-        if (try read(a, io, dist)) |r| return .{ .folder = dist, .read = r };
+        if (try read(a, api, io, dist)) |r| return .{ .folder = dist, .read = r };
     }
-    return .{ .folder = dir, .read = try read(a, io, dir) orelse return null };
+    return .{ .folder = dir, .read = try read(a, api, io, dir) orelse return null };
 }
 
 /// Lowercase words of letters and digits, joined by dots or dashes, like `example.free-cam`.
@@ -384,10 +396,10 @@ test "ids" {
     }
 }
 
-fn expectProblem(name: []const u8, version: ?[]const u8, text: []const u8, expected: []const u8) !void {
+fn expectProblem(api: *const Api, text: []const u8, expected: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const r = try parse(arena.allocator(), name, version, text);
+    const r = try parse(arena.allocator(), api, text);
     errdefer if (r == .ok) std.debug.print("no problems: {s}\n", .{text});
     try testing.expect(r == .bad);
     try testing.expectFmt(expected, "{f}", .{r.bad});
@@ -396,11 +408,13 @@ fn expectProblem(name: []const u8, version: ?[]const u8, text: []const u8, expec
 test "what a plugin says it is" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const r = try parse(arena.allocator(), "Example.Tools", "1.2",
+    const api = try Api.init(arena.allocator());
+    const r = try parse(arena.allocator(), &api,
         \\namespace Example.Tools;
         \\use Wraith;
         \\const plugin: Plugin = {
         \\    title: "Tools",
+        \\    version: "1.2",
         \\    native: { x64: "tools.dll", unloads: false },
         \\    depends: { { id: "example.base", min: "1.0" }, { id: "example.other" } },
         \\    features: { "example.tools.paint", "example.tools.paint.fill", "example.other.thing" },
@@ -430,28 +444,30 @@ test "Wraith's own features" {
 }
 
 test "what's wrong with a plugin" {
+    var api = try Api.init(testing.allocator);
+    defer api.deinit();
     const start = "namespace N; use Wraith;\n";
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: ", "plugin.skry:2:28: expected a value, found the end of the file");
-    try expectProblem("N", "1", start ++ "const a: Plugin = {};", "plugin.skry: missing title");
-    try expectProblem("N", "1", start ++ "const a: i32 = 1;", "plugin.skry has no Wraith.Plugin constant");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\" }; const b: Plugin = { title: \"T\" };", "plugin.skry needs one Wraith.Plugin constant, not 2");
-    const whole = start ++ "const a: Plugin = { title: \"T\" };";
-    try expectProblem("Not a name", "1", whole, "skry.json: \"Not a name\" isn't a valid name. Use one like Example.Tools");
-    try expectProblem("N", null, whole, "skry.json: missing version");
-    try expectProblem("N", "x", whole, "\"x\" isn't a valid version. Use one like 1.2.0");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", depends: { { id: \"No\" } } };", "plugin.skry: \"No\" isn't a valid id. Use one like example.tools");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", native: {} };", "plugin.skry: its code has no library");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", depends: { { id: \"unity\" } }, supersedes: { \"unity\" } };", "plugin.skry: it can't supersede \"unity\", itself or one it depends on");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", supersedes: { \"n\" } };", "plugin.skry: it can't supersede \"n\", itself or one it depends on");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has both native and dotnet");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", scripts: { \"a.wrs\", \"main\" } };", "plugin.skry: \"main\" needs a language at the end, like main.lua");
-    inline for (.{ "posing", "Wraith.Studio.Posing" }) |name| try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", features: { \"" ++ name ++ "\" } };", "plugin.skry: \"" ++ name ++ "\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
-    try expectProblem("N", "1", start ++ "targets G { [Without(\"x\")] T }\nconst a: Plugin = { title: \"T\" };", "plugin.skry: \"x\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", without: { \"n.paint\" } };", "plugin.skry: \"n.paint\" isn't in its declares");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: ", "plugin.skry:2:28: expected a value, found the end of the file");
+    try expectProblem(&api, start ++ "const a: Plugin = {};", "plugin.skry: missing title");
+    try expectProblem(&api, start ++ "const a: i32 = 1;", "plugin.skry has no Wraith.Plugin constant");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\" }; const b: Plugin = { title: \"T\", version: \"1\" };", "plugin.skry needs one Wraith.Plugin constant, not 2");
+    try expectProblem(&api, "use Wraith;\nconst a: Plugin = { title: \"T\", version: \"1\" };", "plugin.skry: \"\" isn't a valid namespace. Use one like Example.Tools");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\" };", "plugin.skry: missing version");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"x\" };", "\"x\" isn't a valid version. Use one like 1.2.0");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", id: \"Bad\" };", "plugin.skry: \"Bad\" isn't a valid id. Use one like example.tools");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", depends: { { id: \"No\" } } };", "plugin.skry: \"No\" isn't a valid id. Use one like example.tools");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: {} };", "plugin.skry: its code has no library");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", depends: { { id: \"unity\" } }, supersedes: { \"unity\" } };", "plugin.skry: it can't supersede \"unity\", itself or one it depends on");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", supersedes: { \"n\" } };", "plugin.skry: it can't supersede \"n\", itself or one it depends on");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has both native and dotnet");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", scripts: { \"a.wrs\", \"main\" } };", "plugin.skry: \"main\" needs a language at the end, like main.lua");
+    inline for (.{ "posing", "Wraith.Studio.Posing" }) |name| try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", features: { \"" ++ name ++ "\" } };", "plugin.skry: \"" ++ name ++ "\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
+    try expectProblem(&api, start ++ "targets G { [Without(\"x\")] T }\nconst a: Plugin = { title: \"T\", version: \"1\" };", "plugin.skry: \"x\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", without: { \"n.paint\" } };", "plugin.skry: \"n.paint\" isn't in its declares");
     const one = "{ id: \"paint\", title: \"P\", summary: \"\" }";
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", declares: { { id: \"Paint\", title: \"P\", summary: \"\" } } };", "plugin.skry: \"Paint\" isn't a valid feature id. Use one like posing or posing.ik");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", declares: { " ++ one ++ ", " ++ one ++ " } };", "plugin.skry: \"paint\" is declared twice");
-    try expectProblem("N", "1", start ++ "const a: Plugin = { title: \"T\", declares: { { id: \"paint.fill\", title: \"P\", summary: \"\" } } };", "plugin.skry: \"paint.fill\" needs the feature it's part of declared too");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", declares: { { id: \"Paint\", title: \"P\", summary: \"\" } } };", "plugin.skry: \"Paint\" isn't a valid feature id. Use one like posing or posing.ik");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", declares: { " ++ one ++ ", " ++ one ++ " } };", "plugin.skry: \"paint\" is declared twice");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", declares: { { id: \"paint.fill\", title: \"P\", summary: \"\" } } };", "plugin.skry: \"paint.fill\" needs the feature it's part of declared too");
 }
 
 test "plugins found in a folder, or the folder itself" {
@@ -459,20 +475,21 @@ test "plugins found in a folder, or the folder itself" {
     defer arena.deinit();
     const a = arena.allocator();
     const io = testing.io;
+    const api = try Api.init(a);
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    for ([_][3][]const u8{
-        .{ "one", "{ \"name\": \"Example.One\", \"version\": \"1.0.0\" }", "namespace Example.One;\nconst plugin: Wraith.Plugin = { title: \"One\" };" },
-        .{ "two", "{ \"name\"", "namespace Example.Two;" },
+    for ([_][2][]const u8{
+        .{ "one", "namespace Example.One;\nconst plugin: Wraith.Plugin = { title: \"One\", version: \"1.0.0\" };" },
+        .{ "two", "namespace Example.Two;" },
     }) |plugin| {
         try tmp.dir.createDirPath(io, plugin[0]);
-        for ([_][]const u8{ "skry.json", file_name }, plugin[1..]) |name, text| try tmp.dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ plugin[0], name }), .data = text });
+        try tmp.dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ plugin[0], file_name }), .data = plugin[1] });
     }
     try tmp.dir.createDirPath(io, "empty");
 
     var found: std.ArrayList(Found) = .empty;
-    try scan(a, io, top, false, &found);
+    try scan(a, &api, io, top, false, &found);
     try testing.expectEqual(2, found.items.len);
     std.mem.sort(Found, found.items, {}, struct {
         fn less(_: void, x: Found, y: Found) bool {
@@ -484,30 +501,30 @@ test "plugins found in a folder, or the folder itself" {
 
     // A plugin's own folder is that plugin
     found.clearRetainingCapacity();
-    try scan(a, io, try std.fs.path.join(a, &.{ top, "one" }), false, &found);
+    try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "one" }), false, &found);
     try testing.expectEqual(1, found.items.len);
 
     // A built project is its `dist`, if asked for
-    for ([_][]const u8{ "skry.json", file_name }) |name| try tmp.dir.copyFile(try std.fs.path.join(a, &.{ "one", name }), tmp.dir, try std.fs.path.join(a, &.{ "one", "dist", name }), io, .{ .make_path = true });
+    try tmp.dir.copyFile(try std.fs.path.join(a, &.{ "one", file_name }), tmp.dir, try std.fs.path.join(a, &.{ "one", "dist", file_name }), io, .{ .make_path = true });
     for ([_]bool{ false, true }) |built| {
         found.clearRetainingCapacity();
-        try scan(a, io, try std.fs.path.join(a, &.{ top, "one" }), built, &found);
+        try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "one" }), built, &found);
         try testing.expectEqualStrings(if (built) "dist" else "one", std.fs.path.basename(found.items[0].folder));
     }
 
     // A dev folder's are found at any depth, but in what tools make
-    for ([_][]const u8{ "games/three", "zig-out/four" }) |dir| for ([_][]const u8{ "skry.json", file_name }) |name| {
-        try tmp.dir.copyFile(try std.fs.path.join(a, &.{ "one", name }), tmp.dir, try std.fs.path.join(a, &.{ dir, name }), io, .{ .make_path = true });
-    };
+    for ([_][]const u8{ "games/three", "zig-out/four" }) |dir| {
+        try tmp.dir.copyFile(try std.fs.path.join(a, &.{ "one", file_name }), tmp.dir, try std.fs.path.join(a, &.{ dir, file_name }), io, .{ .make_path = true });
+    }
     for ([_]bool{ false, true }) |built| {
         found.clearRetainingCapacity();
-        try scan(a, io, top, built, &found);
+        try scan(a, &api, io, top, built, &found);
         try testing.expectEqual(@as(usize, if (built) 3 else 2), found.items.len);
     }
 
     // Nothing in a folder that doesn't exist
     found.clearRetainingCapacity();
-    try scan(a, io, try std.fs.path.join(a, &.{ top, "gone" }), true, &found);
+    try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "gone" }), true, &found);
     try testing.expectEqual(0, found.items.len);
 }
 

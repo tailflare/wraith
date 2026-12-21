@@ -1,5 +1,5 @@
 -- Every kind of value both ways, and objects made and taken, against tests/plugins/oracle.zig
-local O = Oracle
+local O = Example.Oracle
 
 local function raises(text, f, ...)
     local ok, why = pcall(f, ...)
@@ -13,7 +13,7 @@ assert(p.id == 9 and p.x == 3 and p.y == 1.5 and p.color == "green" and p.note =
 assert(p.flags.on == true and p.flags.level == 5)
 assert(O.echo({ id = 1, y = 0, flags = {}, note = "hi", color = "blue" }).note == "hi")
 raises("needs its y", O.echo, { id = 1, flags = {} })
-raises("Oracle.Color has no pink", O.echo, { id = 1, y = 0, flags = {}, color = "pink" })
+raises("Example.Oracle.Color has no pink", O.echo, { id = 1, y = 0, flags = {}, color = "pink" })
 raises("echo's point", O.echo, 5)
 raises("fit", O.echo, { id = -1, y = 0, flags = {} })
 
@@ -37,7 +37,7 @@ mob.flags = { on = false }
 assert(mob.at.x == 8 and mob.at.y == 9 and mob.flags.on == false and mob.flags.level == 2)
 local nxt = O.hurt(mob, 30)
 assert(mob.hp == 70 and nxt == mob.next and nxt.hp == 7 and nxt.next == nil)
-assert(O.Mob.at(O.addresses.mob()) == mob and O.Mob.size > 0 and O.Mob.name == "Oracle.Mob")
+assert(O.Mob.at(O.addresses.mob()) == mob and O.Mob.size > 0 and O.Mob.name == "Example.Oracle.Mob")
 assert(O.Mob.at(0) == nil and mob.nothing == nil)
 raises("can't read 4 bytes", function() return O.Mob.at(16).hp end)
 
@@ -82,6 +82,6 @@ raises("TooBig", function() square:check(11) end)
 raises("call side with ':'", function() square.side() end)
 assert(O.same(square):area(1) == 9)
 assert(O.measure(square) == 18)
-raises("expected a Oracle.Shape", O.measure, wraith)
+raises("expected a Example.Oracle.Shape", O.measure, wraith)
 
 print("oracle done")

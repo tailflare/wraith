@@ -5,7 +5,7 @@ const testing = std.testing;
 const io = testing.io;
 const os = @import("lib_os");
 const kit = @import("lib_ui");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
 const Game = @import("../game/Game.zig");
@@ -109,7 +109,7 @@ const Test = struct {
         t.scene.beat_ns = 0;
         for (&t.plugins, &t.h.plugins, skrys) |*p, *in, text| {
             try t.tmp.dir.writeFile(io, .{ .sub_path = "example.skry", .data = text });
-            p.* = .{ .skry = .{ .id = in.things.id, .targets = null }, .checked = undefined, .history = .{ .history = &t.history, .things = &in.things, .pending = .{ .a = a } }, .scene = .{ .pending = &p.history.pending, .scene = &t.scene, .views = .init(a), .things = &in.things, .game = &p.game, .arena = .init(a) }, .game = .{
+            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .targets = null }, .checked = undefined, .history = .{ .history = &t.history, .things = &in.things, .pending = .{ .a = a } }, .scene = .{ .pending = &p.history.pending, .scene = &t.scene, .views = .init(a), .things = &in.things, .game = &p.game, .arena = .init(a) }, .game = .{
                 .a = a,
                 .owner = .{ .id = in.things.id },
                 .log = &t.h.log,
@@ -117,11 +117,12 @@ const Test = struct {
                 .tasks = &in.tasks,
                 .names = &t.names,
                 .player = undefined,
+                .api = &t.api,
             } };
             var problem: []const u8 = "";
             defer a.free(problem);
             errdefer std.debug.print("{s}\n", .{problem});
-            const sources = try p.skry.read(io, &.{.{ .id = "", .path = path }}, null, a, &problem);
+            const sources = try p.skry.read(io, &.{.{ .id = "", .name = "Example", .path = path }}, null, a, &problem);
             defer sources.unref();
             p.checked = try sources.check(null);
             for (p.checked.problems) |x| std.debug.print("{s}\n", .{x.message});

@@ -7,6 +7,7 @@ const build_info = @import("build_info");
 const files = @import("lib_files");
 const install = @import("shared_install");
 const plugins = @import("shared_plugins");
+const Api = @import("shared_units");
 const games = @import("shared_games");
 const W = @import("wraith").Wraith;
 
@@ -68,16 +69,16 @@ pub fn picture(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const
 }
 
 /// The copy saved in `folder` last, without asking the site.
-pub fn getSaved(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
-    return read(a, io, folder, source.key, why);
+pub fn getSaved(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
+    return read(a, api, io, folder, source.key, why);
 }
 
 /// The site's, saved in `folder` once it's checked, or the copy saved there last if the site's can't be had.
 /// `a` is an arena.
-pub fn get(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
-    if (fresh(a, io, source, folder, why)) |c| return c else |err| if (err == error.OutOfMemory) return err;
+pub fn get(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
+    if (fresh(a, api, io, source, folder, why)) |c| return c else |err| if (err == error.OutOfMemory) return err;
     const failed = why.text;
-    var c = read(a, io, folder, source.key, why) catch |err| {
+    var c = read(a, api, io, folder, source.key, why) catch |err| {
         if (err == error.Failed) why.text = failed;
         return err;
     };
@@ -85,14 +86,14 @@ pub fn get(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const u8,
     return c;
 }
 
-fn fresh(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
+fn fresh(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
     var got: [2]Signed = undefined;
     for (&got, [_][]const u8{ plugins_name, games_name }) |*s, name| {
         const url = try std.mem.join(a, "/", &.{ source.url, name });
         s.* = .{ .name = name, .text = try install.fetch.text(a, io, url, why), .signature = try install.fetch.text(a, io, try sigOf(a, url), why) };
         install.keys.verify(s.text, s.signature, source.key) catch return why.fail("{s} isn't signed by the catalog's key", .{url});
     }
-    const c = try parse(a, got[0].text, got[1].text, source.url, why);
+    const c = try parse(a, api, got[0].text, got[1].text, source.url, why);
     for (got) |s| {
         const path = try std.fs.path.join(a, &.{ folder, s.name });
         files.writeOne(a, io, path, s.text) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
@@ -103,20 +104,20 @@ fn fresh(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const u8, w
 }
 
 /// The copy saved in `folder`, checked again, as what's saved could have been changed.
-fn read(a: std.mem.Allocator, io: std.Io, folder: []const u8, key: []const u8, why: *Why) Error!Catalog {
+fn read(a: std.mem.Allocator, api: *const Api, io: std.Io, folder: []const u8, key: []const u8, why: *Why) Error!Catalog {
     var texts: [2][]const u8 = undefined;
     for (&texts, [_][]const u8{ plugins_name, games_name }) |*t, name| {
         const path = try std.fs.path.join(a, &.{ folder, name });
         t.* = try install.fetch.text(a, io, path, why);
         install.keys.verify(t.*, try install.fetch.text(a, io, try sigOf(a, path), why), key) catch return why.fail("{s} isn't signed by the catalog's key", .{path});
     }
-    return parse(a, texts[0], texts[1], folder, why);
+    return parse(a, api, texts[0], texts[1], folder, why);
 }
 
 const Signed = struct { name: []const u8, text: []const u8, signature: []const u8 };
 
-fn parse(a: std.mem.Allocator, plugins_text: []const u8, games_text: []const u8, from: []const u8, why: *Why) Error!Catalog {
-    const index = try plugins.Index.read(a, plugins_text) orelse return why.fail("{s} has a {s} Wraith can't read", .{ from, plugins_name });
+fn parse(a: std.mem.Allocator, api: *const Api, plugins_text: []const u8, games_text: []const u8, from: []const u8, why: *Why) Error!Catalog {
+    const index = try plugins.Index.read(a, api, plugins_text) orelse return why.fail("{s} has a {s} Wraith can't read", .{ from, plugins_name });
     return .{ .plugins = index, .games = games_text };
 }
 
@@ -132,7 +133,7 @@ test {
 }
 
 const plugins_json =
-    \\{"plugins":[{"id":"tools","essential":false,"releases":[{"manifest":{"id":"tools","name":"Tools","version":"1.0.0","apiLevel":1,"plugin":{"title":"Tools","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},"file":"https://example.com/tools-1.0.0.wrp","size":3,"sha256":"aa","date":"2026-12-18T00:00:00Z"}]}],"disabled":[],"pulled":[]}
+    \\{"plugins":[{"id":"tools","essential":false,"releases":[{"manifest":{"id":"tools","name":"Tools","apiLevel":1,"plugin":{"title":"Tools","version":"1.0.0","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},"file":"https://example.com/tools-1.0.0.wrp","size":3,"sha256":"aa","date":"2026-12-18T00:00:00Z"}]}],"disabled":[],"pulled":[]}
 ;
 const games_json =
     \\{"games":{"example-game":{"wide":"pictures/2cea274d0bedc39ec4ab6ba9e59ec889e3ed6fb56a1cf088a64d9b383378dc97.jpg"}},
@@ -162,28 +163,29 @@ test "the site's is checked and saved, the saved copy used when the site can't b
     const source: Source = .{ .url = try std.fs.path.join(a, &.{ top, "site" }), .key = &pair.public };
     const saved = try std.fs.path.join(a, &.{ top, "saved" });
     var why: Why = .{ .a = a };
+    const api = try Api.init(a);
 
-    const c = try get(a, io, source, saved, &why);
+    const c = try get(a, &api, io, source, saved, &why);
     try testing.expectEqual(null, c.offline);
-    try testing.expectEqualStrings("1.0.0", plugins.Index.pick(plugins.Index.find(&c.plugins, "tools").?, null).?.manifest.version.slice());
+    try testing.expectEqualStrings("1.0.0", plugins.Index.pick(plugins.Index.find(&c.plugins, "tools").?, null).?.manifest.plugin.version.slice());
     const ids = try c.idsOf(a, "steam.1");
     try testing.expectEqual(3, ids.len);
 
     // The site's gone
     const gone: Source = .{ .url = try std.fs.path.join(a, &.{ top, "nowhere" }), .key = &pair.public };
-    const offline = try get(a, io, gone, saved, &why);
+    const offline = try get(a, &api, io, gone, saved, &why);
     try testing.expect(offline.offline != null);
     try testing.expectEqualStrings(games_json, offline.games);
 
     // Signed by another key: the saved copy, which is still good, is used
     const other = install.keys.generate(io);
     try publish(io, site, &other.secret, games_name, "{}");
-    const forged = try get(a, io, source, saved, &why);
+    const forged = try get(a, &api, io, source, saved, &why);
     try testing.expect(std.mem.indexOf(u8, forged.offline.?, "isn't signed") != null);
     try testing.expectEqualStrings(games_json, forged.games);
 
     // And with nothing good saved, it fails with why the site's wasn't used
-    try testing.expectError(error.Failed, get(a, io, source, try std.fs.path.join(a, &.{ top, "empty" }), &why));
+    try testing.expectError(error.Failed, get(a, &api, io, source, try std.fs.path.join(a, &.{ top, "empty" }), &why));
     try testing.expect(std.mem.indexOf(u8, why.text, "isn't signed") != null);
 }
 

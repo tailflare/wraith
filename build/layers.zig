@@ -125,8 +125,8 @@ pub const Shared = struct {
     /// The logo, the version resource and the exes' manifest.
     resources: *Module,
 
-    /// The API as a Skry unit.
-    api: *Module,
+    /// Skry units read at run time: the API's and Wraith's own conversations.
+    units: *Module,
 
     /// Games on disk: what their files say, and which install an exe is.
     games: *Module,
@@ -196,26 +196,26 @@ pub const Shared = struct {
 
     pub fn init(t: T, v: Skry, types: *Module, api: *Module, rt: Runtime, lib: Lib, build_info: *Module) Shared {
         const skry = v.dyn(t);
-        const unit = t.module("shared/api/root.zig", .{ .skry_lang = skry.lang, .skry_dyn = skry.dyn });
+        const unit = t.module("shared/units/root.zig", .{ .skry_lang = skry.lang, .skry_dyn = skry.dyn });
         const sources = t.moduleAt(v.sources, .{ .skry_lang = skry.lang });
         unit.addImport("sources", sources);
         const link_zig = t.moduleAt(v.link, .{ .skry = types, .wraith = api });
-        const core = t.module("shared/core/root.zig", .{ .lib_os = lib.os, .build_info = build_info, .shared_api = unit, .skry_dyn = skry.dyn, .skry_rpc = rt.rpc, .skry_rt_zig = rt.zig });
-        const link = t.module("shared/link/root.zig", .{ .skry_rpc = rt.rpc, .shared_api = unit, .sources = sources, .wraith_link = link_zig });
+        const core = t.module("shared/core/root.zig", .{ .lib_os = lib.os, .build_info = build_info, .shared_units = unit, .skry_dyn = skry.dyn, .skry_rpc = rt.rpc, .skry_rt_zig = rt.zig });
+        const link = t.module("shared/link/root.zig", .{ .skry_rpc = rt.rpc, .shared_units = unit, .wraith_link = link_zig });
         const commands_zig = t.moduleAt(v.commands, .{ .skry = types, .wraith = api, .wraith_link = link_zig });
-        const commands = t.module("shared/commands/root.zig", .{ .skry_rpc = rt.rpc, .shared_api = unit, .sources = sources, .wraith_commands = commands_zig });
+        const commands = t.module("shared/commands/root.zig", .{ .skry_rpc = rt.rpc, .shared_units = unit, .wraith_commands = commands_zig });
         const crash = t.module("shared/crash/root.zig", .{ .lib_os = lib.os });
         const resources = t.module("shared/resources/root.zig", .{});
         const tweaks = t.module("shared/tweaks/Tweaks.zig", .{ .lib_memory = lib.memory, .wraith = api });
         const settings = t.module("shared/settings/Settings.zig", .{ .lib_view = lib.view, .wraith = api, .wraith_ui = lib.ui_types });
-        const plugins = t.module("shared/plugins/root.zig", .{ .lib_files = lib.files, .shared_api = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang });
+        const plugins = t.module("shared/plugins/root.zig", .{ .lib_files = lib.files, .shared_units = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang });
         const install = t.module("shared/install/root.zig", .{ .lib_os = lib.os, .lib_files = lib.files, .build_info = build_info, .wraith = api });
         const games = t.module("shared/games/root.zig", .{ .lib_os = lib.os, .wraith = api });
         const sdk = t.module("sdk/zig/wraith_sdk/root.zig", .{ .wraith = api });
         return .{
             .crash = crash,
             .resources = resources,
-            .api = unit,
+            .units = unit,
             .games = games,
             .plugins = plugins,
             .log_lines = t.module("shared/log/lines.zig", .{ .wraith = api, .wraith_ui = lib.ui_types }),
@@ -228,7 +228,7 @@ pub const Shared = struct {
             .themes = t.module("shared/themes/Themes.zig", .{ .shared_resources = resources, .wraith = api, .lib_ui = lib.ui }),
             .install = install,
             .install_current = t.module("shared/install/current.zig", .{}),
-            .catalog = t.module("shared/catalog/root.zig", .{ .lib_files = lib.files, .build_info = build_info, .wraith = api, .shared_install = install, .shared_plugins = plugins, .shared_games = games }),
+            .catalog = t.module("shared/catalog/root.zig", .{ .lib_files = lib.files, .build_info = build_info, .wraith = api, .shared_install = install, .shared_plugins = plugins, .shared_games = games, .shared_units = unit }),
             .updating = t.module("shared/updating/root.zig", .{ .lib_ui = lib.ui, .lib_gpu = lib.gpu, .lib_math = lib.math }),
             .licenses = common.licensesModule(t.b),
             .about = t.module("shared/about/root.zig", .{ .lib_os = lib.os, .lib_ui = lib.ui, .lib_window = lib.window, .lib_view = lib.view, .wraith_ui = lib.ui_types, .shared_licenses = common.licensesModule(t.b) }),
@@ -241,7 +241,7 @@ pub const Shared = struct {
     }
 
     pub fn all(s: Shared) [19]*Module {
-        return .{ s.resources, s.shaders, s.crash, s.log, s.log_lines, s.screenshots, s.api, s.games, s.plugins, s.builtin, s.tweaks, s.settings, s.themes, s.install, s.catalog, s.updating, s.core, s.link, s.commands };
+        return .{ s.resources, s.shaders, s.crash, s.log, s.log_lines, s.screenshots, s.units, s.games, s.plugins, s.builtin, s.tweaks, s.settings, s.themes, s.install, s.catalog, s.updating, s.core, s.link, s.commands };
     }
 };
 
@@ -332,7 +332,7 @@ pub const Layers = struct {
             .skry_dyn = skry.dyn,
             .skry_rt = l.rt.rt,
             .skry_rt_zig = l.rt.zig,
-            .shared_api = l.shared.api,
+            .shared_units = l.shared.units,
             .wraith_sdk = l.shared.sdk,
             .shared_plugins = l.shared.plugins,
             .shared_core = l.shared.core,
@@ -476,7 +476,7 @@ pub const Layers = struct {
             .shared_commands = l.shared.commands,
             .shared_games = l.shared.games,
             .shared_plugins = l.shared.plugins,
-            .shared_api = l.shared.api,
+            .shared_units = l.shared.units,
             .wraith = l.api,
             .skry_dyn = l.v.dyn(l.t).dyn,
             .skry_rt = l.rt.rt,

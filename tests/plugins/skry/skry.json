@@ -1,6 +1,5 @@
 {
-  "name": "Wraith.Tests.Plugins",
-  "version": "0.0.0",
+  "name": "Example",
   "libraries": {
     "Wraith": {},
     "Wraith.Ui": {},

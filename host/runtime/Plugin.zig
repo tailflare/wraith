@@ -8,7 +8,7 @@ const wraith = @import("wraith");
 const W = wraith.Wraith;
 const skry_rt = @import("skry_rt");
 const rt = @import("skry_rt_zig");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const Game = @import("game/Game.zig");
 const Display = @import("Display.zig");
 const About = @import("About.zig");
@@ -162,6 +162,9 @@ pub const Options = struct {
 
     /// Its own folder first, with an empty id, then each dependency's.
     folders: []const PluginSkry.Folder = &.{},
+
+    /// The `.skb` of each library its code was built with, as `entry.deps` in its folder.
+    deps: ?[]const u8 = null,
 
     /// What its code sees, if it's more than Wraith's.
     checked: ?*PluginSkry.Checked = null,
@@ -355,7 +358,7 @@ const Opening = struct {
         errdefer p.lifetime.forgetSlots();
         var why: []const u8 = "";
         defer p.host.a.free(why);
-        const main = entry.find(p.host.a, p.host.api, library, &why) catch |err| {
+        const main = entry.find(p.host.a, p.host.fibers.io(), p.host.api, library, o.options.deps, &why) catch |err| {
             if (err == error.OtherApi) try o.say(why);
             return err;
         };
@@ -559,14 +562,14 @@ test "the same plugin in each language starts, works on a task, finds what's at 
         // NativeAOT's neither unload nor run on fibers
         const native = !std.mem.eql(u8, language, "cs");
         var why: []const u8 = "";
-        var all: PluginSkry = .{ .id = id, .targets = null };
+        var all: PluginSkry = .{ .id = id, .api = &h.api, .targets = null };
         defer all.deinit();
-        const folders: []const PluginSkry.Folder = &.{.{ .id = "", .path = "tests/plugins/skry" }};
+        const folders: []const PluginSkry.Folder = &.{.{ .id = "", .name = "Example", .path = "tests/plugins/skry" }};
         const sources = try all.read(h.fibers.io(), folders, null, std.testing.allocator, &why);
         defer sources.unref();
         const checked = try sources.check(null);
         defer checked.unref();
-        var t: Life = .{ .host = h.host(), .options = .{ .id = id, .code = .{ .native = .{ .path = path, .unloads = native, .fibers = native } }, .folders = folders, .checked = checked } };
+        var t: Life = .{ .host = h.host(), .options = .{ .id = id, .code = .{ .native = .{ .path = path, .unloads = native, .fibers = native } }, .folders = folders, .deps = std.fs.path.dirname(fakes.wraith_skb).?, .checked = checked } };
         // As a game runs them, and from a thread
         var group: Fibers.Group = .{};
         try group.start(&h.fibers, &t, Life.run);
@@ -620,7 +623,7 @@ test "a closed plugin's calls are refused" {
     var h: Harness = undefined;
     try h.init();
     defer h.deinit();
-    const p = try load(h.host(), .{ .id = "example.fake", .code = .{ .native = .{ .path = fakes.zig } } });
+    const p = try load(h.host(), .{ .id = "example.fake", .code = .{ .native = .{ .path = fakes.zig } }, .deps = std.fs.path.dirname(fakes.wraith_skb).? });
     defer p.unload();
     skry_rt.close(&p.lifetime.owner);
     try std.testing.expect(!p.start());
@@ -632,7 +635,7 @@ test "a plugin that can't unload stays loaded, stopped" {
     var h: Harness = undefined;
     try h.init();
     defer h.deinit();
-    const p = try load(h.host(), .{ .id = "example.fake", .code = .{ .native = .{ .path = fakes.c, .unloads = false } } });
+    const p = try load(h.host(), .{ .id = "example.fake", .code = .{ .native = .{ .path = fakes.c, .unloads = false } }, .deps = std.fs.path.dirname(fakes.wraith_skb).? });
     p.unload();
     const left = (try os.Library.loaded(std.testing.allocator, fakes.c)).?;
     left.close();

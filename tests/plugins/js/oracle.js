@@ -1,6 +1,6 @@
 // Tests every kind of value both ways, and objects given and received, against tests/plugins/oracle.zig
 const { assert, raises, rejects } = require("./util");
-const O = Oracle;
+const O = Example.Oracle;
 
 exports.run = async () => {
     // Structs, defaults, bitfields, optionals and 64 bits
@@ -10,7 +10,7 @@ exports.run = async () => {
     assert(O.echo({ id: 1, y: 0, flags: {}, note: "hi", color: "blue" }).note === "hi");
     assert(O.echo({ id: 1, y: 0, flags: {}, big: 2 ** 52 }).big === 2 ** 52);
     raises("needs its y", () => O.echo({ id: 1, flags: {} }));
-    raises("Oracle.Color has no pink", () => O.echo({ id: 1, y: 0, flags: {}, color: "pink" }));
+    raises("Example.Oracle.Color has no pink", () => O.echo({ id: 1, y: 0, flags: {}, color: "pink" }));
     raises("echo's point", () => O.echo(5));
     raises("fit", () => O.echo({ id: -1, y: 0, flags: {} }));
     raises("expected an integer", () => O.echo({ id: 1.5, y: 0, flags: {} }));
@@ -38,8 +38,8 @@ exports.run = async () => {
     assert(mob.at.x === 8 && mob.at.y === 9 && mob.flags.on === false && mob.flags.level === 2);
     const next = O.hurt(mob, 30);
     assert(mob.hp === 70 && +next === +mob.next && next.hp === 7 && next.next === null);
-    assert(+O.Mob.at(O.addresses.mob()) === +mob && O.Mob.size > 0 && O.Mob.name === "Oracle.Mob");
-    assert(O.Mob.at(0) === null && mob.nothing === undefined && `${mob}`.startsWith("Oracle.Mob 0x"));
+    assert(+O.Mob.at(O.addresses.mob()) === +mob && O.Mob.size > 0 && O.Mob.name === "Example.Oracle.Mob");
+    assert(O.Mob.at(0) === null && mob.nothing === undefined && `${mob}`.startsWith("Example.Oracle.Mob 0x"));
     raises("can't read 4 bytes", () => O.Mob.at(16).hp);
 
     // Functions as arguments, and held after the call
@@ -78,13 +78,13 @@ exports.run = async () => {
 
     // The oracle's, and where its base is wanted
     const square = O.square(3);
-    assert(square.side() === 3 && square.area(2) === 18 && square.name() === "square" && `${square}` === "Oracle.Square");
+    assert(square.side() === 3 && square.area(2) === 18 && square.name() === "square" && `${square}` === "Example.Oracle.Square");
     raises("TooBig", () => square.check(11));
     const { side } = square;
     raises("call side on its object", () => side());
     assert(O.same(square).area(1) === 9 && +O.same(square) === +square);
     assert(O.measure(square) === 18);
-    raises("expected a Oracle.Shape", () => O.measure(wraith));
+    raises("expected a Example.Oracle.Shape", () => O.measure(wraith));
 
     // Promises settle in order while their work runs
     const order = [];

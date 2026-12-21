@@ -17,6 +17,7 @@ const skry = wraith.skry;
 const ScriptSource = @This();
 
 pub const SkrySource = rt.api.SkryRt.Source;
+pub const SkryLibrary = rt.api.SkryRt.Library;
 
 /// All of it.
 arena: std.heap.ArenaAllocator,
@@ -35,7 +36,8 @@ player: *Player,
 
 /// Its own folder first, with an empty id.
 folders: []const Folder,
-list: []const SkrySource,
+skry_files: []const SkrySource,
+skry_libraries: []const SkryLibrary,
 
 /// What its code sees, which its lifetime outlives.
 checked: *const PluginSkry.Checked,
@@ -62,14 +64,18 @@ pub const Options = struct {
 
 pub fn create(a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, managed: *PluginManaged, o: Options) error{OutOfMemory}!*ScriptSource {
     const s = try a.create(ScriptSource);
-    s.* = .{ .arena = .init(a), .io = io, .runtime = runtime, .managed = managed, .main = "", .running = o.running, .player = o.player, .folders = &.{}, .list = &.{}, .checked = o.checked, .plugin = o.plugin, .files = o.files };
+    s.* = .{ .arena = .init(a), .io = io, .runtime = runtime, .managed = managed, .main = "", .running = o.running, .player = o.player, .folders = &.{}, .skry_files = &.{}, .skry_libraries = &.{}, .checked = o.checked, .plugin = o.plugin, .files = o.files };
     errdefer s.destroy();
     const copies = s.arena.allocator();
     s.main = try copies.dupe(u8, o.main);
     const folders = try copies.alloc(Folder, o.folders.len);
-    for (folders, o.folders) |*to, from| to.* = .{ .id = try copies.dupe(u8, from.id), .path = try copies.dupe(u8, from.path) };
+    for (folders, o.folders) |*to, from| {
+        const uses = try copies.alloc([]const u8, from.uses.len);
+        for (uses, from.uses) |*u, name| u.* = try copies.dupe(u8, name);
+        to.* = .{ .id = try copies.dupe(u8, from.id), .name = try copies.dupe(u8, from.name), .path = try copies.dupe(u8, from.path), .uses = uses };
+    }
     s.folders = folders;
-    s.list = try o.checked.list(copies);
+    s.skry_files, s.skry_libraries = try o.checked.list(copies);
     return s;
 }
 
@@ -88,7 +94,11 @@ pub fn isSkry(s: *ScriptSource) bool {
 }
 
 pub fn sources(s: *ScriptSource) skry.ConstSlice(SkrySource) {
-    return .from(s.list);
+    return .from(s.skry_files);
+}
+
+pub fn libraries(s: *ScriptSource) skry.ConstSlice(SkryLibrary) {
+    return .from(s.skry_libraries);
 }
 
 pub fn target(s: *ScriptSource, set: skry.String) skry.String {

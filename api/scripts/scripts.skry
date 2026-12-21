@@ -47,8 +47,11 @@ trait ScriptSource {
     /// Whether the file is Skry, the last of `sources`, with code that runs one part at a time.
     fn isSkry() bool;
 
-    /// Every `.skry` the code can use, with dependencies first. Its own have no library.
+    /// Its own `.skry`, the code's file last if it's Skry.
     fn sources() []const SkryRt.Source;
+
+    /// The `.skb` of every library its `.skry` can use.
+    fn libraries() []const SkryRt.Library;
 
     /// This game's tag in the family `set`, like `Targets.current`.
     fn target(set: string) ?string;

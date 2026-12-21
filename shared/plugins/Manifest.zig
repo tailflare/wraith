@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const dyn = @import("skry_dyn");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const wraith = @import("wraith");
 const File = @import("lib_files").File;
 const plugins = @import("root.zig");
@@ -14,10 +14,8 @@ const Allocator = std.mem.Allocator;
 pub const file_name = "plugin.json";
 
 /// Its text, for `d` with `files`. It's `a`'s, for an arena.
-pub fn write(a: Allocator, d: *const plugins.Definition, files: []const File) error{ OutOfMemory, Failed }![]const u8 {
+pub fn write(a: Allocator, api: *const Api, d: *const plugins.Definition, files: []const File) error{ OutOfMemory, Failed }![]const u8 {
     const m = try of(a, d, files);
-    var api = Api.init(a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
-    defer api.deinit();
     var out: std.Io.Writer.Allocating = .init(a);
     dyn.json.write(&out.writer, .at(&api.unit, api.variant, api.typeOf("Wraith.PluginManifest"), @ptrCast(@constCast(&m))), .{ .whitespace = .indent_2 }) catch |err| return if (err == error.WriteFailed) error.OutOfMemory else error.Failed;
     out.writer.writeByte('\n') catch return error.OutOfMemory;
@@ -25,9 +23,7 @@ pub fn write(a: Allocator, d: *const plugins.Definition, files: []const File) er
 }
 
 /// Parses `text`, or null if it's invalid. Allocated in `a`, an arena.
-pub fn read(a: Allocator, text: []const u8) error{OutOfMemory}!?W.PluginManifest {
-    var api = Api.init(a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
-    defer api.deinit();
+pub fn read(a: Allocator, api: *const Api, text: []const u8) error{OutOfMemory}!?W.PluginManifest {
     const value = dyn.json.read(a, &api.unit, api.variant, api.typeOf("Wraith.PluginManifest"), text, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     return @as(*const W.PluginManifest, @ptrCast(@alignCast(value.ptr))).*;
 }
@@ -56,12 +52,13 @@ pub fn of(a: Allocator, d: *const plugins.Definition, files: []const File) error
     };
     const listed = try a.alloc(W.PackedFile, files.len);
     for (files, listed) |f, *to| to.* = .{ .path = .from(f.path), .size = f.data.len, .sha256 = .from(try a.dupe(u8, &hashOf(f.data))) };
+    var plugin = d.plugin.*;
+    plugin.version = .from(d.version);
     return .{
         .id = .from(d.id),
         .name = .from(d.name),
-        .version = .from(d.version),
         .apiLevel = W.api_level,
-        .plugin = d.plugin.*,
+        .plugin = plugin,
         .games = .from(games.items),
         .files = .from(listed),
     };

@@ -33,7 +33,7 @@ fn load(host: Plugin.Host) !*Plugin {
     var why: []const u8 = "";
     defer a.free(why);
     errdefer if (why.len > 0) host.log.write(.err, "wraith", why);
-    var skry: PluginSkry = .{ .id = "", .targets = null };
+    var skry: PluginSkry = .{ .id = "", .api = host.api, .targets = null };
     defer skry.deinit();
     const sources = try skry.read(host.fibers.io(), &.{}, null, a, &why);
     defer sources.unref();

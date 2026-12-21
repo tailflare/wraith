@@ -1,7 +1,0 @@
-{
-  "name": "Wraith.Managed",
-  "version": "0.0.0",
-  "libraries": {
-    "Wraith": {}
-  }
-}

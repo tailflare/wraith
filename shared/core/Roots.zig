@@ -62,6 +62,11 @@ pub fn sdks(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "sdk" });
 }
 
+/// Local: plugins `wraith sdk` downloaded, each in `<version>\<id>`.
+pub fn dependencies(r: Roots, a: std.mem.Allocator) Error![]u8 {
+    return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "dependencies" });
+}
+
 /// Local: the last good copy of the site's catalog, and the plugins downloaded from it.
 pub fn catalog(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "catalog" });

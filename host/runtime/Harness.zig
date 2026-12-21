@@ -6,11 +6,12 @@ const Fibers = @import("host_fibers").Fibers;
 const hook = @import("host_hook");
 const wraith = @import("wraith");
 const skry_rt = @import("skry_rt");
+const lang = @import("skry_lang");
 const rt = @import("skry_rt_zig");
 const Searches = @import("game/Searches.zig");
 const Display = @import("Display.zig");
 const Log = @import("shared_log");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const Declared = @import("settings/Declared.zig");
 const PluginSkry = @import("PluginSkry.zig");
 const PluginSettings = @import("settings/PluginSettings.zig");
@@ -45,6 +46,7 @@ settings: Store,
 plugins: [2]Plugin,
 
 pub const Plugin = struct {
+    api: *const Api,
     tasks: Tasks,
     things: Things,
     settings: PluginSettings,
@@ -75,9 +77,14 @@ pub const Plugin = struct {
         var problem: []const u8 = "";
         defer a.free(problem);
         errdefer if (problem.len > 0) std.debug.print("{s}\n", .{problem});
-        var skry: PluginSkry = .{ .id = p.things.id, .targets = null };
+        var skry: PluginSkry = .{ .id = p.things.id, .api = p.api, .targets = null };
         defer skry.deinit();
-        const sources = try skry.read(io, &.{.{ .id = "", .path = folder }}, null, a, &problem);
+        var arena: std.heap.ArenaAllocator = .init(a);
+        defer arena.deinit();
+        var why: []const u8 = "";
+        errdefer if (why.len > 0) std.debug.print("{s}\n", .{why});
+        const name = (try lang.library.manifest(arena.allocator(), io, std.Io.Dir.cwd(), folder, &why)).name;
+        const sources = try skry.read(io, &.{.{ .id = "", .name = name, .path = folder }}, null, a, &problem);
         defer sources.unref();
         return sources.check(null);
     }
@@ -157,6 +164,7 @@ pub fn init(h: *Harness, on_fibers: bool) !void {
     h.chosen = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
     h.settings = .{ .a = a, .chosen = &h.chosen, .runtime = h.runtime, .log = &h.log, .input = &h.display.input };
     for (&h.plugins, [_][]const u8{ "example.first", "example.second" }) |*p, id| p.* = .{
+        .api = &h.api,
         .tasks = .{ .a = a, .things = &p.things, .fibers = &h.fibers, .runtime = h.runtime, .on_fibers = on_fibers, .time = try usage.timing.find(id, .task, "") },
         .things = .{ .display = &h.display, .id = id, .tasks = &p.tasks, .settings = &p.settings },
         .settings = .{ .store = &h.settings, .things = &p.things },

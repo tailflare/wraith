@@ -87,12 +87,12 @@ test "a file's languages share its data and functions, hook, and stop last first
         \\namespace Mine;
         \\
         \\static hits: i32 = 3;
-        \\static spot: Oracle.Spot = { x: 0, y: 2 };
+        \\static spot: Example.Oracle.Spot = { x: 0, y: 2 };
         \\
         \\fn twice(n: i32 = 4) i32 lua { return n * 2 }
         \\
         \\[Export("oracle.dll")]
-        \\fn hurt(mob: *Oracle.Mob, by: i32) ?*Oracle.Mob js {
+        \\fn hurt(mob: *Example.Oracle.Mob, by: i32) ?*Example.Oracle.Mob js {
         \\    data.hits += by;
         \\    return original(mob, 1);
         \\}
@@ -118,9 +118,9 @@ test "a file's languages share its data and functions, hook, and stop last first
         \\    code js { print(`inner ${there} ${data.hits} ${data.spot.x}`); }
         \\
         \\    code lua {
-        \\        Oracle.mob.hp = 50
-        \\        Oracle.hurt(Oracle.mob, 10)
-        \\        print('inner lua ' .. Oracle.mob.hp .. ' ' .. twice(3) .. ' ' .. name())
+        \\        Example.Oracle.mob.hp = 50
+        \\        Example.Oracle.hurt(Example.Oracle.mob, 10)
+        \\        print('inner lua ' .. Example.Oracle.mob.hp .. ' ' .. twice(3) .. ' ' .. name())
         \\        function stop() print('inner lua off') end
         \\    }
         \\}

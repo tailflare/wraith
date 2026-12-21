@@ -162,7 +162,7 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
             .on_fibers = o.on_fibers,
             .time = try usage.timing.find(id, .task, ""),
         },
-        .game = .{ .a = game, .owner = .{ .id = id }, .log = h.log, .runtime = plugin.runtime, .tasks = &l.tasks, .names = h.names, .player = h.player },
+        .game = .{ .a = game, .owner = .{ .id = id }, .log = h.log, .runtime = plugin.runtime, .tasks = &l.tasks, .names = h.names, .player = h.player, .api = h.api },
         .things = .{ .display = h.display, .id = id, .tasks = &l.tasks, .api = .from(&l.handed), .settings = &l.settings },
         .settings = .{ .store = h.settings, .things = &l.things },
         .managed = .{ .game = &l.game, .things = &l.things },

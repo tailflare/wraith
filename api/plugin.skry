@@ -3,6 +3,7 @@ namespace Wraith;
 /// Wraith itself, as the plugin `wraith`. Its features are ones any game's plugin can give it.
 const plugin: Plugin = {
     title: "Wraith Runtime",
+    version: "0.0.0",
     summary: "Runs plugins in games.",
     author: "Wraith",
     declares: {

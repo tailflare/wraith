@@ -36,6 +36,15 @@ trait Project {
     /// Has it say which of its files run with the game, likewise, in the order they start.
     fn setScripts(paths: []const string) ProjectError!void;
 
+    /// Its plugin's library, the namespace of its `Wraith.Plugin`, or null if it has none.
+    fn name() ProjectError!?string;
+
+    /// Renames that namespace, likewise.
+    fn setName(name: string) ProjectError!void;
+
+    /// Sets the version in its `plugin.skry`, likewise.
+    fn setVersion(version: string) ProjectError!void;
+
     /// The contents of the file at `path`.
     fn read(path: string) ProjectError![]const u8;
 

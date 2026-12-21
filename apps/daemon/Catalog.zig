@@ -23,7 +23,7 @@ const Error = C.BootError.Error;
 
 /// The site's, or the copy saved last if it can't be had.
 fn get(d: *Daemon, a: std.mem.Allocator, why: *Why) Why.Error!catalog.Catalog {
-    const c = try catalog.get(a, d.io(), d.options.catalog, d.options.roots.catalog(a) catch |err| return why.fail("can't find where the catalog's saved: {t}", .{err}), why);
+    const c = try catalog.get(a, &d.unit, d.io(), d.options.catalog, d.options.roots.catalog(a) catch |err| return why.fail("can't find where the catalog's saved: {t}", .{err}), why);
     if (c.offline) |reason| log.info("using the catalog saved last, as {s}", .{reason});
     return c;
 }
@@ -51,8 +51,8 @@ fn engineTags(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]const plugi
         for (r.manifest.games.slice()) |*g| if (g.engine.optional() != null) try out.append(a, try catalog.essentials.tagOf(a, g));
     };
     var found: std.ArrayList(plugins.Found) = .empty;
-    if (placeOf(d, a)) |place| try plugins.scan(a, d.io(), place.plugins, false, &found) else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-    try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
+    if (placeOf(d, a)) |place| try plugins.scan(a, &d.unit, d.io(), place.plugins, false, &found) else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+    try plugins.scan(a, &d.unit, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
     for (found.items) |f| switch (f.read) {
         .ok => |def| for (def.games) |set| for (set.tags) |t| if (t.engine != null) try out.append(a, t),
         .bad => {},
@@ -64,7 +64,7 @@ fn engineTags(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]const plugi
 pub fn savedIndex(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!?W.PluginIndex {
     var why: Why = .{ .a = a };
     const folder = d.options.roots.catalog(a) catch return null;
-    const c = catalog.getSaved(a, d.io(), d.options.catalog, folder, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    const c = catalog.getSaved(a, &d.unit, d.io(), d.options.catalog, folder, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     return c.plugins;
 }
 
@@ -78,10 +78,11 @@ pub fn disabledWhy(d: *Daemon, a: std.mem.Allocator, index: ?*const W.PluginInde
 /// Where plugins go, and Wraith's own, which are left alone.
 fn placeOf(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }!installs.Place {
     var found: std.ArrayList(plugins.Found) = .empty;
-    try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
+    try plugins.scan(a, &d.unit, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
     var builtins: std.ArrayList([]const u8) = .empty;
     for (found.items) |f| if (f.read == .ok) try builtins.append(a, f.read.ok.id);
     return .{
+        .api = &d.unit,
         .plugins = try d.options.roots.plugins(a),
         .downloads = try std.fs.path.join(a, &.{ try d.options.roots.catalog(a), "downloads" }),
         .builtins = builtins.items,
@@ -143,11 +144,11 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
     const yours = try heresOf(d, a, c);
     const off: []const []const u8 = if (game) |id| try d.settings.offIn(a, id) else &.{};
     const place = placeOf(d, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
-    const have = try installs.installed(a, d.io(), place.plugins);
+    const have = try installs.installed(a, &d.unit, d.io(), place.plugins);
     var local: std.ArrayList(plugins.Found) = .empty;
-    try plugins.scan(a, d.io(), place.plugins, false, &local);
+    try plugins.scan(a, &d.unit, d.io(), place.plugins, false, &local);
     var built: std.ArrayList(plugins.Found) = .empty;
-    try plugins.scan(a, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &built);
+    try plugins.scan(a, &d.unit, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &built);
 
     var out: std.ArrayList(W.PluginListing) = .empty;
     for (c.plugins.plugins.slice()) |*p| {
@@ -292,14 +293,14 @@ fn change(d: *Daemon, a: std.mem.Allocator, what: Change) (Error || error{OutOfM
 /// `one`, or every plugin the catalog installed, to its newest. Stops at the first that can't be.
 fn update(a: std.mem.Allocator, io: std.Io, c: *const catalog.Catalog, place: installs.Place, one: ?[]const u8, why: *Why) Why.Error![]const installs.Change {
     var done: std.ArrayList(installs.Change) = .empty;
-    for (try installs.installed(a, io, place.plugins)) |have| {
+    for (try installs.installed(a, place.api, io, place.plugins)) |have| {
         if (one) |id| if (!std.mem.eql(u8, have.id, id)) continue;
         const record = have.record orelse if (one != null) return why.fail("{s} wasn't installed from the catalog", .{have.id}) else continue;
         const newest = plugins.Index.pick(plugins.Index.find(&c.plugins, have.id) orelse continue, null) orelse continue;
-        if (!plugins.older(have.version, newest.manifest.version.slice())) continue;
+        if (!plugins.older(have.version, newest.manifest.plugin.version.slice())) continue;
         try done.appendSlice(a, try installs.add(a, io, c, place, have.id, null, record.essential, why));
     }
-    if (one) |id| if (done.items.len == 0 and try plugins.Package.installed(a, io, place.plugins, id) == null) return why.fail("{s} isn't installed", .{id});
+    if (one) |id| if (done.items.len == 0 and try plugins.Package.installed(a, place.api, io, place.plugins, id) == null) return why.fail("{s} isn't installed", .{id});
     return done.items;
 }
 

@@ -77,7 +77,7 @@ pub fn run(s: Sdk, args: []const []const u8) !bool {
         try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
         return false;
     };
-    switch (try plugins.read(s.a, s.io, whole) orelse unreachable) {
+    switch (try plugins.read(s.a, s.api, s.io, whole) orelse unreachable) {
         .ok => |d| return s.generate(whole, d),
         .bad => |p| {
             try s.wrong.print("{s}: {f}\n", .{ whole, p });

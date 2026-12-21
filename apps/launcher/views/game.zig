@@ -206,7 +206,7 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
             const id = try p.a.dupe(u8, l.id.slice());
             const c = ui.with(.{ .key = l.id }).card().with(.{ .spacing = 14 }).row();
             const about = c.with(.{ .grow = 1, .spacing = 2 }).column();
-            about.heading(try p.print("{s} {s}", .{ l.manifest.plugin.title.slice(), l.manifest.version.slice() }));
+            about.heading(try p.print("{s} {s}", .{ l.manifest.plugin.title.slice(), l.manifest.plugin.version.slice() }));
             if (l.manifest.plugin.summary.optional()) |summary| p.note(about, summary);
             if (p.m.plugins.isBusy(id)) c.with(.{ .size = .small, .tone = .main }).text(.from("WORKING…")) else c.with(.{ .tone = .main }).button(.from("INSTALL"), try p.press(Plugins.install, .{ &p.m.plugins, id }));
         }
@@ -236,7 +236,7 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
     head.with(.{ .grow = 1 }).heading(.from(r.title));
     const tags = head.with(.{ .spacing = 6 }).flow();
     tags.with(.{ .size = .small }).tag(.from(r.version));
-    if (listingOf(game, r.id)) |l| if (Plugins.hasUpdate(l) and !l.off) tags.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{l.manifest.version.slice()}));
+    if (listingOf(game, r.id)) |l| if (Plugins.hasUpdate(l) and !l.off) tags.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{l.manifest.plugin.version.slice()}));
     switch (r.kind) {
         .dev => {
             tags.with(.{ .size = .small, .tone = .warning }).tag(.from("DEV FOLDER"));
@@ -298,7 +298,7 @@ fn updates(p: Page, ui: Ui.View) !void {
     for (p.m.game.listed.items) |*l| if (startsWith(l)) {
         const line = box.row();
         line.with(.{ .grow = 1 }).text(l.manifest.plugin.title);
-        const version = l.manifest.version.slice();
+        const version = l.manifest.plugin.version.slice();
         line.with(.{ .size = .small, .tone = .main }).text(if (l.installed.optional()) |was| try p.print("{s} → {s}", .{ was, version }) else try p.print("Installs {s}", .{version}));
     };
 }

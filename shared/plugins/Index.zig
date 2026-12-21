@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const dyn = @import("skry_dyn");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
 const plugins = @import("root.zig");
 
@@ -11,9 +11,7 @@ const Allocator = std.mem.Allocator;
 pub const file_name = "plugins.json";
 
 /// Parses `text`, or null if it isn't one. Allocated in `a`, an arena.
-pub fn read(a: Allocator, text: []const u8) error{OutOfMemory}!?W.PluginIndex {
-    var api = Api.init(a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
-    defer api.deinit();
+pub fn read(a: Allocator, api: *const Api, text: []const u8) error{OutOfMemory}!?W.PluginIndex {
     const value = dyn.json.read(a, &api.unit, api.variant, api.typeOf("Wraith.PluginIndex"), text, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     return @as(*const W.PluginIndex, @ptrCast(@alignCast(value.ptr))).*;
 }
@@ -28,13 +26,13 @@ pub fn find(index: *const W.PluginIndex, id: []const u8) ?*const W.IndexedPlugin
 pub fn pick(p: *const W.IndexedPlugin, version: ?[]const u8) ?*const W.IndexedRelease {
     var best: ?*const W.IndexedRelease = null;
     for (p.releases.slice()) |*r| {
-        const v = r.manifest.version.slice();
+        const v = r.manifest.plugin.version.slice();
         if (version) |wanted| {
             if (std.mem.eql(u8, v, wanted)) return r;
             continue;
         }
         if (r.manifest.apiLevel != W.api_level) continue;
-        if (best == null or plugins.older(best.?.manifest.version.slice(), v)) best = r;
+        if (best == null or plugins.older(best.?.manifest.plugin.version.slice(), v)) best = r;
     }
     return best;
 }
@@ -61,7 +59,7 @@ test "read, picked by API level and version, and what's taken down" {
     defer arena.deinit();
     const a = arena.allocator();
     const release =
-        \\{"manifest":{"id":"tools","name":"Tools","version":"VERSION","apiLevel":LEVEL,"plugin":{"title":"Tools","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},
+        \\{"manifest":{"id":"tools","name":"Tools","apiLevel":LEVEL,"plugin":{"title":"Tools","version":"VERSION","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},
         \\ "file":"https://example.com/tools-VERSION.wrp","size":3,"sha256":"SHA","date":"2026-12-18T00:00:00Z"}
     ;
     var releases: std.ArrayList(u8) = .empty;
@@ -73,15 +71,16 @@ test "read, picked by API level and version, and what's taken down" {
         try releases.appendSlice(a, text);
     }
     const text = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":true,\"releases\":[{s}]}}],\"disabled\":[{{\"sha256\":\"DD\",\"why\":\"Broken by a patch\"}}],\"pulled\":[{{\"sha256\":\"EE\",\"why\":\"Unsafe\"}}]}}", .{releases.items});
-    const index = (try read(a, text)) orelse return error.TestUnexpectedResult;
+    const api = try Api.init(a);
+    const index = (try read(a, &api, text)) orelse return error.TestUnexpectedResult;
     const p = find(&index, "tools") orelse return error.TestUnexpectedResult;
     try testing.expect(p.essential and find(&index, "other") == null);
-    try testing.expectEqualStrings("1.10.0", pick(p, null).?.manifest.version.slice());
-    try testing.expectEqualStrings("1.2.0", pick(p, "1.2.0").?.manifest.version.slice());
+    try testing.expectEqualStrings("1.10.0", pick(p, null).?.manifest.plugin.version.slice());
+    try testing.expectEqualStrings("1.2.0", pick(p, "1.2.0").?.manifest.plugin.version.slice());
     try testing.expectEqual(null, pick(p, "3.0.0"));
     try testing.expectEqualStrings("Broken by a patch", disabled(&index, "dd").?.why.slice());
     try testing.expect(disabled(&index, "ee") == null and disabled(&index, "aa") == null);
     try testing.expectEqualStrings("Unsafe", pulled(&index, "ee").?.why.slice());
     try testing.expect(pulled(&index, "dd") == null);
-    try testing.expectEqual(null, try read(a, "{\"plugins\":3}"));
+    try testing.expectEqual(null, try read(a, &api, "{\"plugins\":3}"));
 }

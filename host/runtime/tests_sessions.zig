@@ -130,7 +130,7 @@ test "a console keeps what it's told, and shows what code gives" {
             .{ .{ .lua = "error('broken')", .js = "throw new Error('broken')" }, .{ .lua = "raised console:1: broken", .js = "raised " } },
             .{ .{ .lua = "x = = 1", .js = "x = = 1" }, .same("raised ") },
             .{ .{ .lua = "print('said here')", .js = "print('said here')" }, .same("") },
-            .{ .same("Oracle.answer"), .same("number 42") },
+            .{ .same("Example.Oracle.answer"), .same("number 42") },
             .{ .{ .lua = "#{1, 2}", .js = "{a: 1, b: 2}" }, .{ .lua = "number 2", .js = "object {\"a\":1,\"b\":2}" } },
             .{ .{ .lua = "require('./util')", .js = "require('./util')" }, .same("raised ") },
         };
@@ -146,7 +146,7 @@ test "a console keeps what it's told, and shows what code gives" {
         const starts = (Both{ .lua = "[1]=number 10, [2]=number 20, a=number 1, b=table ", .js = "a=number 1, b=object {\"c\":2}" }).in(language);
         if (!std.mem.startsWith(u8, made, starts)) try testing.expectEqualStrings(starts, made);
         // By its type, its statics only named
-        const oracle = try t.inside(s, "Oracle");
+        const oracle = try t.inside(s, "Example.Oracle");
         for ([_][]const u8{ "answer=number 42", "Mob=struct", "echo=function", "mob=static" }) |part| {
             errdefer std.debug.print("{s} in {s}\n", .{ part, oracle });
             try testing.expect(std.mem.indexOf(u8, oracle, part) != null);
@@ -171,7 +171,7 @@ test "a console knows what isn't all there, and what a word could be" {
         const suggestions = [_]struct { Both, Both }{
             .{ .same("thin"), .same("thing") },
             .{ .same("thing.fi"), .same("thing.fifth thing.first") },
-            .{ .same("Oracle.an"), .same("Oracle.answer") },
+            .{ .same("Example.Oracle.an"), .same("Example.Oracle.answer") },
             .{ .{ .lua = "wraith:scrip", .js = "wraith.scrip" }, .{ .lua = "wraith:scripts", .js = "wraith.scripts" } },
             .{ .{ .lua = "thing:f", .js = "thing.fift" }, .{ .lua = "thing:fifth", .js = "thing.fifth" } },
             .{ .same("gone.x"), .same("") },

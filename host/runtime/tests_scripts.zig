@@ -276,7 +276,7 @@ test "the project's scripts run with the game, one that can't holding up no othe
     errdefer h.show();
     const plugins = &h.plugins;
     const project = &h.player.project;
-    try project.write("plugin.skry", "namespace Mine;\nuse Wraith;\nconst plugin: Plugin = { title: \"Mine\", scripts: { \"gone.lua\", \"a.lua\", \"b.wrs\" } };");
+    try project.write("plugin.skry", "namespace Mine;\nuse Wraith;\nconst plugin: Plugin = { title: \"Mine\", version: \"1.0\", scripts: { \"gone.lua\", \"a.lua\", \"b.wrs\" } };");
     try project.write("shared.skry", "namespace Shared;\nconst much: i32 = 7;");
     try project.write("a.lua", "print('a ' .. require('./c').word .. ' ' .. Shared.much)\nfunction stop() print('a stops') end");
     try project.write("b.wrs", "namespace B;\ncode js { print(`b ${Shared.much}`); }");

@@ -88,6 +88,10 @@ pub fn find(u: *Uses, r: *Running, d: *const Unit.Decl, a: Allocator, why: *[]co
 /// For a console, which keeps nothing running: where `d` is now.
 pub fn peek(u: *Uses, c: *const Checked, d: *const Unit.Decl, plugin: []const u8, a: Allocator, why: *[]const u8) Error!usize {
     const files = u.filesOf();
+    if (d.source.file >= c.inputs.len) {
+        why.* = try std.fmt.allocPrint(a, "{s} isn't in the plugin's own files", .{d.name});
+        return error.NotThere;
+    }
     const in = c.inputs[d.source.file];
     const key = try (ScriptFile.Place{ .plugin = plugin, .path = in.path }).keyIn(a);
     files.lock.lock();

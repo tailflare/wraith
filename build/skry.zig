@@ -63,7 +63,7 @@ pub const Skry = struct {
     /// `SkryRt`'s folder, with its `.skry`.
     rt: LazyPath,
 
-    /// Every `.skry` needed at run time, embedded as Zig.
+    /// The `.skb` of the API and Wraith's own conversations, and of what they use, embedded as Zig.
     sources: LazyPath,
 
     /// Wraith's own conversations, `shared/link` and `shared/commands`, as Zig.
@@ -88,7 +88,7 @@ pub const Skry = struct {
     clr: struct { zig: LazyPath, cs: LazyPath },
 
     /// What the runtime's tests' plugins find in the game, in each language.
-    example: struct { zig: LazyPath, c: LazyPath, cpp: LazyPath, rust: LazyPath, cs: LazyPath },
+    example: struct { zig: LazyPath, c: LazyPath, cpp: LazyPath, rust: LazyPath, cs: LazyPath, skb: LazyPath },
 
     /// skry_rt's `SkryRt` for each language except Zig, which has it built in.
     rt_c: LazyPath,
@@ -134,6 +134,7 @@ pub const Skry = struct {
         const rt = dep.path("rt");
         const example = b.path("tests/plugins/skry");
         const with_api: []const skry_build.Library = b.allocator.dupe(skry_build.Library, &.{ uses[0], math, gpu, ui, .{ .name = "Wraith", .dir = b.path("api") } }) catch @panic("OOM");
+        const commands_skb = skry_build.generate(b, tool, .{ .as = .skb, .name = "commands", .library = b.path("shared/commands"), .libraries = uses });
         return .{
             .b = b,
             .tool = tool,
@@ -153,7 +154,7 @@ pub const Skry = struct {
             .api_json = skry_build.generate(b, tool, .{ .as = .json, .name = "Wraith.json", .library = b.path("api"), .libraries = uses }),
             .with_api = with_api,
             .rt = rt,
-            .sources = sourcesOf(b, dep, math.dir, gpu.dir),
+            .sources = sourcesOf(b, commands_skb),
             .link = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_link.zig", .library = b.path("shared/link"), .libraries = uses }),
             .commands = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_commands.zig", .library = b.path("shared/commands"), .libraries = uses }),
             .api_c = skry_build.generate(b, tool, .{ .as = .{ .c = .{} }, .name = "wraith.h", .library = b.path("api"), .libraries = uses }),
@@ -163,15 +164,16 @@ pub const Skry = struct {
             .skry_rust = skry_build.skryCrate(b, tool),
             .api_cs = skry_build.generate(b, tool, .{ .as = .{ .cs = .{} }, .name = "wraith.cs", .library = b.path("api"), .libraries = uses }),
             .skry_cs = skry_build.skryCs(b, tool),
-            .shell = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_shell.zig", .library = b.path("plugins/shell"), .libraries = with_api }),
-            .studio = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_studio.zig", .library = b.path("plugins/studio"), .libraries = with_api }),
-            .workbench = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_workbench.zig", .library = b.path("plugins/workbench"), .libraries = with_api }),
+            .shell = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_shell.zig", .library = builtin(b, "plugins/shell")[0], .libraries = with_api }),
+            .studio = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_studio.zig", .library = builtin(b, "plugins/studio")[0], .libraries = with_api }),
+            .workbench = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_workbench.zig", .library = builtin(b, "plugins/workbench")[0], .libraries = with_api }),
             .clr = .{
                 .zig = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_managed_clr.zig", .library = b.path("plugins/managed/clr") }),
                 .cs = skry_build.generate(b, tool, .{ .as = .{ .cs = .{} }, .name = "wraith_managed_clr.cs", .library = b.path("plugins/managed/clr") }),
             },
             .example = .{
                 .zig = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "wraith_tests_plugins.zig", .library = example, .libraries = with_api }),
+                .skb = skry_build.generate(b, tool, .{ .as = .skb, .name = "example", .library = example, .libraries = with_api }),
                 .c = skry_build.generate(b, tool, .{ .as = .{ .c = .{} }, .name = "wraith_tests_plugins.h", .library = example, .libraries = with_api }),
                 .cpp = skry_build.generate(b, tool, .{ .as = .{ .cpp = .{} }, .name = "wraith_tests_plugins.hpp", .library = example, .libraries = with_api }),
                 .rust = skry_build.generate(b, tool, .{ .as = .{ .rust = .{} }, .name = "wraith_tests_plugins.rs", .library = example, .libraries = with_api }),
@@ -197,46 +199,64 @@ pub const Skry = struct {
         };
     }
 
-    /// A module with each library's `.skry` embedded, as `lang.library.Given`s by name.
-    fn sourcesOf(b: *std.Build, dep: *std.Build.Dependency, math: LazyPath, gpu: LazyPath) LazyPath {
+    /// A module with the `.skb` of each library in `skbs`, a folder with `Wraith.Commands.skb` and those it uses.
+    fn sourcesOf(b: *std.Build, skbs: LazyPath) LazyPath {
         const out = b.addWriteFiles();
-        const Library = struct { name: []const u8, dir: LazyPath, files: []const []const u8, uses: []const u8 };
         var text: std.ArrayList(u8) = .empty;
-        text.appendSlice(b.allocator, "const Given = @import(\"skry_lang\").library.Given;\n") catch @panic("OOM");
-        for ([_]Library{
-            .{ .name = "SkryRt", .dir = dep.path("rt"), .files = &.{"rt.skry"}, .uses = "" },
-            .{ .name = "Wraith.Math", .dir = math, .files = filesWith(b, math_dir, math_file), .uses = "" },
-            .{ .name = "Wraith.Gpu", .dir = gpu, .files = filesWith(b, gpu_dir, gpu_file), .uses = "" },
-            .{ .name = "Wraith.Ui", .dir = b.path(ui_dir), .files = common.filesIn(b, ui_dir, ".skry"), .uses = "\"Wraith.Math\"" },
-            .{ .name = "Wraith", .dir = b.path("api"), .files = common.filesIn(b, "api", ".skry"), .uses = "\"SkryRt\", \"Wraith.Math\", \"Wraith.Gpu\", \"Wraith.Ui\"" },
-            .{ .name = "Wraith.Link", .dir = b.path("shared/link"), .files = common.filesIn(b, "shared/link", ".skry"), .uses = "\"Wraith\"" },
-            .{ .name = "Wraith.Commands", .dir = b.path("shared/commands"), .files = common.filesIn(b, "shared/commands", ".skry"), .uses = "\"Wraith\", \"Wraith.Link\"" },
-        }) |l| {
-            text.print(b.allocator, "\npub const {s}: Given = .{{ .name = \"{s}\", .files = .{{ .libraries = &.{{{s}}}, .inputs = &.{{\n", .{ std.mem.cutPrefix(u8, l.name, "Wraith.") orelse l.name, l.name, l.uses }) catch @panic("OOM");
-            for (l.files) |found| {
-                const path = b.fmt("{s}/{s}", .{ l.name, found });
-                std.mem.replaceScalar(u8, path, '\\', '/');
-                _ = out.addCopyFile(l.dir.path(b, found), path);
-                text.print(b.allocator, "    .{{ .path = \"{s}\", .source = @embedFile(\"{s}\") }},\n", .{ path, path }) catch @panic("OOM");
-            }
-            text.appendSlice(b.allocator, "} } };\n") catch @panic("OOM");
+        text.appendSlice(b.allocator, "const Library = @import(\"skry_lang\").skb.Library;\n\n/// Each library's, those it uses first.\npub const skbs = [_]Library{\n") catch @panic("OOM");
+        for ([_][]const u8{ "SkryRt", "Wraith.Math", "Wraith.Gpu", "Wraith.Ui", "Wraith", "Wraith.Link", "Wraith.Commands" }) |name| {
+            const file = b.fmt("{s}.skb", .{name});
+            _ = out.addCopyFile(skbs.path(b, if (std.mem.eql(u8, name, "Wraith.Commands")) file else b.fmt("deps/{s}", .{file})), file);
+            text.print(b.allocator, "    .{{ .name = \"{s}\", .text = @embedFile(\"{s}\") }},\n", .{ name, file }) catch @panic("OOM");
         }
+        text.appendSlice(b.allocator, "};\n\n/// The API's, as plugins built with it have it in their `deps`.\npub const wraith_skb = @embedFile(\"Wraith.skb\");\n") catch @panic("OOM");
         return out.add("sources.zig", text.items);
     }
 
     /// `skry_lang` and `skry_dyn` for `t`, for units, and calls and objects at run time.
-    /// A built-in plugin's declarations as Skry's JSON, naming what it uses, for the site's reference, and its file
-    /// name, its library's, like `Wraith.Studio.json`.
-    pub fn pluginJson(v: Skry, folder: []const u8) struct { LazyPath, []const u8 } {
+    /// A built-in plugin's `.skb` folder: its own, for the site's reference, and in `deps` what it's built with. With
+    /// its library's name, like `Wraith.Studio`.
+    pub fn pluginSkb(v: Skry, folder: []const u8) struct { LazyPath, []const u8 } {
         const b = v.b;
-        const manifest = b.fmt("{s}/skry.json", .{folder});
+        const library, const name = builtin(b, folder);
+        return .{ skry_build.generate(b, v.tool, .{ .as = .skb, .name = std.fs.path.basename(folder), .library = library, .libraries = v.with_api }), name };
+    }
+
+    /// A built-in plugin's folder as a library: its `.skry` and a `skry.json` made from its `plugin.skry`. With its name.
+    pub fn builtin(b: *std.Build, folder: []const u8) struct { LazyPath, []const u8 } {
+        const manifest = b.fmt("{s}/plugin.skry", .{folder});
         b.dependOnFileContents(b.path(manifest));
         const root = b.package.root;
         const path = if (root.sub_path.len == 0) manifest else b.pathJoin(&.{ root.sub_path, manifest });
         const text = root.root_dir.handle.readFileAlloc(b.graph.io, path, b.allocator, .unlimited) catch |err| std.debug.panic("{s}: {t}", .{ manifest, err });
-        const name = (std.json.parseFromSliceLeaky(struct { name: []const u8 }, b.allocator, text, .{ .ignore_unknown_fields = true }) catch |err| std.debug.panic("{s}: {t}", .{ manifest, err })).name;
-        const file = b.fmt("{s}.json", .{name});
-        return .{ skry_build.generate(b, v.tool, .{ .as = .json, .name = file, .library = b.path(folder), .libraries = v.with_api, .json_libraries = false }), file };
+        const ast = skry_build.syntax.parse(b.allocator, text, null) catch |err| std.debug.panic("{s}: {t}", .{ manifest, err });
+        const name = pluginIn(b, ast.items, "") orelse std.debug.panic("{s} has no Wraith.Plugin", .{manifest});
+        const out = b.addWriteFiles();
+        for (common.filesIn(b, folder, ".skry")) |file| if (std.fs.path.dirname(file) == null) {
+            _ = out.addCopyFile(b.path(b.fmt("{s}/{s}", .{ folder, file })), file);
+        };
+        _ = out.add("skry.json", b.fmt("{{ \"name\": \"{s}\", \"libraries\": {{ \"SkryRt\": {{}}, \"Wraith.Math\": {{}}, \"Wraith.Gpu\": {{}}, \"Wraith.Ui\": {{}}, \"Wraith\": {{}} }} }}\n", .{name}));
+        return .{ out.getDirectory(), name };
+    }
+
+    /// The namespace of the `Wraith.Plugin` in `items`, which are in `around`.
+    fn pluginIn(b: *std.Build, items: []const skry_build.syntax.Ast.Item, around: []const u8) ?[]const u8 {
+        var at = around;
+        for (items) |item| switch (item.kind) {
+            .namespace => |n| {
+                const name = std.mem.join(b.allocator, ".", n.name) catch @panic("OOM");
+                const full = if (at.len == 0) name else b.fmt("{s}.{s}", .{ at, name });
+                if (n.items) |inside| {
+                    if (pluginIn(b, inside, full)) |x| return x;
+                } else at = full;
+            },
+            .constant => |x| if (x.type.kind == .name) {
+                const p = x.type.kind.name.path;
+                if (std.mem.eql(u8, p[p.len - 1], "Plugin")) return at;
+            },
+            else => {},
+        };
+        return null;
     }
 
     pub fn dyn(_: Skry, t: T) struct { lang: *Module, dyn: *Module } {
@@ -281,16 +301,9 @@ pub const Skry = struct {
 
     /// A library's folder: `folder`'s `.skry`, and the types `r` reflects as `r.name`.
     fn withReflected(b: *std.Build, tool: *std.Build.Step.Compile, folder: []const u8, r: skry_build.Reflect) LazyPath {
-        const out = b.addWriteFiles();
-        _ = out.addCopyDirectory(b.path(folder), "", .{});
-        _ = out.addCopyFile(skry_build.reflect(b, tool, r), r.name);
-        return out.getDirectory();
+        return skry_build.withReflected(b, tool, b.path(folder), r);
     }
 
-    /// `folder`'s `.skry` and `reflected`, the files of a library `withReflected` made.
-    fn filesWith(b: *std.Build, folder: []const u8, reflected: []const u8) []const []const u8 {
-        return std.mem.concat(b.allocator, []const u8, &.{ common.filesIn(b, folder, ".skry"), &.{reflected} }) catch @panic("OOM");
-    }
     pub const ui_dir = "lib/ui/skry";
     pub const gpu_dir = "lib/gpu/skry";
     const shaders_dir = "lib/gpu/shaders";

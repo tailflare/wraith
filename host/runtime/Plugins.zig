@@ -8,12 +8,13 @@ const folders = @import("shared_plugins");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const Log = @import("shared_log");
-const Api = @import("shared_api");
+const Api = @import("shared_units");
 const Fibers = @import("host_fibers").Fibers;
 const Manifest = @import("player/Manifest.zig");
 const Packages = @import("Packages.zig");
 const Link = @import("shared_link").Link;
 const Plugin = @import("Plugin.zig");
+const entry = @import("entry.zig");
 const Answers = @import("game/Answers.zig");
 const ScriptFile = @import("ScriptFile.zig");
 const ProjectCheck = @import("ProjectCheck.zig");
@@ -188,7 +189,7 @@ pub fn init(p: *Plugins, runtime: rt.Runtime, host: Plugin.Host) error{OutOfMemo
     const m = try arena.allocator().create(W.Plugin);
     m.* = .{ .title = .from(project_title) };
     const id = ScriptFile.Place.project;
-    e.* = .{ .arena = arena, .folder = "", .from = "", .definition = .{ .id = id, .name = id, .version = "", .plugin = m }, .skry = .{ .id = id, .targets = &host.player.targets }, .source = .dev, .off = false, .saved_off = false };
+    e.* = .{ .arena = arena, .folder = "", .from = "", .definition = .{ .id = id, .name = id, .version = "", .plugin = m }, .skry = .{ .id = id, .api = host.api, .targets = &host.player.targets }, .source = .dev, .off = false, .saved_off = false };
     try p.list.append(p.a, e);
     p.project = e;
     p.checks = .{ .plugins = p };
@@ -268,7 +269,7 @@ fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Alloc
     errdefer arena.deinit();
     const a = arena.allocator();
     const from = how.from orelse folder;
-    const r = try folders.read(a, io, folder) orelse {
+    const r = try folders.read(a, p.host.api, io, folder) orelse {
         p.print(.err, "{s}: no {s}", .{ from, folders.file_name });
         arena.deinit();
         return null;
@@ -282,7 +283,7 @@ fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Alloc
         },
     };
     const e = try p.a.create(Entry);
-    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .from = try a.dupe(u8, from), .definition = definition, .skry = .{ .id = definition.id, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off, .replaces = how.replaces, .disabled = if (how.disabled) |why| try a.dupe(u8, why) else null };
+    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .from = try a.dupe(u8, from), .definition = definition, .skry = .{ .id = definition.id, .api = p.host.api, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off, .replaces = how.replaces, .disabled = if (how.disabled) |why| try a.dupe(u8, why) else null };
     e.arena = arena;
     return e;
 }
@@ -382,7 +383,11 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
                 p.host.player.targets.withdraw(e.definition.games);
                 e.skry.deinit();
                 e.arena.deinit();
-                e.* = .{ .arena = n.arena, .folder = n.folder, .from = n.from, .definition = n.definition, .skry = n.skry, .source = n.source, .off = e.off, .saved_off = e.saved_off, .replaces = n.replaces, .disabled = n.disabled };
+                const now: Entry = .{ .arena = n.arena, .folder = n.folder, .from = n.from, .definition = n.definition, .skry = n.skry, .source = n.source, .off = e.off, .saved_off = e.saved_off, .replaces = n.replaces, .disabled = n.disabled };
+                // Its last task may still be leaving its group
+                inline for (@typeInfo(Entry).@"struct".field_names) |name| if (comptime !std.mem.eql(u8, name, "task")) {
+                    @field(e, name) = @field(now, name);
+                };
                 p.a.destroy(n);
                 p.print(.info, "{s} {s} is from {s} now", .{ e.id(), e.definition.version, e.from });
                 try p.host.player.targets.offer(e.definition.games);
@@ -405,7 +410,7 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
         }
         // Its checks may have read folders that changed
         e.skry.deinit();
-        e.skry = .{ .id = e.id(), .targets = &p.host.player.targets };
+        e.skry = .{ .id = e.id(), .api = p.host.api, .targets = &p.host.player.targets };
     }
     try p.order();
     for (p.changed_answers.items) |r| rt.resolve(r, {});
@@ -761,7 +766,7 @@ fn bringUp(p: *Plugins, e: *Entry) void {
 /// Runs its scripts in order, then adds its tweaks. False on failure, with the reason in `why`.
 fn startFiles(p: *Plugins, a: std.mem.Allocator, e: *const Entry, why: *[]const u8) error{OutOfMemory}!bool {
     const is_project = e == p.project;
-    const m = if (!is_project) e.definition.plugin else if (try Manifest.read(a, &p.host.player.project)) |r| switch (r) {
+    const m = if (!is_project) e.definition.plugin else if (try Manifest.read(a, p.host.api, &p.host.player.project)) |r| switch (r) {
         .ok => |d| d.plugin,
         .bad => |bad| {
             p.host.log.print(.err, "wraith.project", "{f}", .{bad});
@@ -807,6 +812,7 @@ fn loadIn(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) std.me
         else
             .none,
         .folders = see.folders.items,
+        .deps = try std.fs.path.join(a, &.{ e.folder, entry.deps }),
         .checked = checked,
         .depends = see.plugins.items,
         .problem = .{ a, why },
@@ -884,13 +890,25 @@ pub fn seenBy(p: *Plugins, a: std.mem.Allocator, id: []const u8) error{OutOfMemo
 fn seen(p: *Plugins, a: std.mem.Allocator, e: *const Entry, out: *Seen) std.mem.Allocator.Error!void {
     for (out.folders.items) |f| if (std.mem.eql(u8, f.id, e.id())) return;
     if (e == p.project) {
-        try out.folders.append(a, .{ .id = e.id(), .path = "" });
-        for (p.list.items) |x| if (x != e and p.host.player.targets.mark(x.definition.games) != null) try out.folders.append(a, .{ .id = x.id(), .path = x.folder });
+        var all: std.ArrayList([]const u8) = .empty;
+        try out.folders.append(a, .{ .id = try a.dupe(u8, e.id()), .name = try a.dupe(u8, e.definition.name), .path = "" });
+        for (p.list.items) |x| if (x != e and p.host.player.targets.mark(x.definition.games) != null) {
+            try out.folders.append(a, try folderOf(p, a, x));
+            try all.append(a, out.folders.getLast().name);
+        };
+        out.folders.items[0].uses = all.items;
         return;
     }
     if (e.plugin) |x| try out.plugins.append(a, x);
-    try out.folders.append(a, .{ .id = e.id(), .path = e.folder });
+    try out.folders.append(a, try folderOf(p, a, e));
     for (e.needs) |at| try p.seen(a, p.list.items[at], out);
+}
+
+/// A copy in `a`, as `e` can go once the lock's let go.
+fn folderOf(p: *Plugins, a: std.mem.Allocator, e: *const Entry) std.mem.Allocator.Error!PluginSkry.Folder {
+    const uses = try a.alloc([]const u8, e.needs.len);
+    for (uses, e.needs) |*name, at| name.* = try a.dupe(u8, p.list.items[at].definition.name);
+    return .{ .id = try a.dupe(u8, e.id()), .name = try a.dupe(u8, e.definition.name), .path = try a.dupe(u8, e.folder), .uses = uses };
 }
 
 /// Its task, while it's `stopping`.
