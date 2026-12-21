@@ -75,6 +75,13 @@ pub fn build(b: *std.Build) void {
     launcher.add(layers, tests);
     setup.add(layers, tests);
     sdk.add(b, v);
+    const compat = b.step("api-compat", "Check the API's .skb against the last release's, in -Dlast");
+    if (b.option([]const u8, "last", "The last release's sdk/skb folder, for api-compat")) |last| {
+        const run = b.addRunArtifact(b.addExecutable(.{ .name = "api_compat", .root_module = host.t.module("build/api_compat.zig", .{ .skry_lang = v.dyn(host.t).lang }) }));
+        run.addDirectoryArg(.{ .cwd_relative = last });
+        run.addDirectoryArg(v.example.skb.path(b, "deps"));
+        compat.dependOn(&run.step);
+    } else compat.dependOn(&b.addFail("api-compat needs -Dlast").step);
     js.addTests(b, tests, typesTool(.{ .b = b, .target = b.graph.host, .optimize = .safe }, v, "js"), v.example.skb.path(b, "deps"));
 
     // The installed `wraith.exe`, so it starts the daemon from beside it

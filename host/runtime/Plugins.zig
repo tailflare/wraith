@@ -189,7 +189,7 @@ pub fn init(p: *Plugins, runtime: rt.Runtime, host: Plugin.Host) error{OutOfMemo
     const m = try arena.allocator().create(W.Plugin);
     m.* = .{ .title = .from(project_title) };
     const id = ScriptFile.Place.project;
-    e.* = .{ .arena = arena, .folder = "", .from = "", .definition = .{ .id = id, .name = id, .version = "", .plugin = m }, .skry = .{ .id = id, .api = host.api, .targets = &host.player.targets }, .source = .dev, .off = false, .saved_off = false };
+    e.* = .{ .arena = arena, .folder = "", .from = "", .definition = .{ .id = id, .name = id, .version = "", .plugin = m }, .skry = .{ .id = id, .api = host.api, .bridges = host.bridges, .targets = &host.player.targets }, .source = .dev, .off = false, .saved_off = false };
     try p.list.append(p.a, e);
     p.project = e;
     p.checks = .{ .plugins = p };
@@ -283,7 +283,7 @@ fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Alloc
         },
     };
     const e = try p.a.create(Entry);
-    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .from = try a.dupe(u8, from), .definition = definition, .skry = .{ .id = definition.id, .api = p.host.api, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off, .replaces = how.replaces, .disabled = if (how.disabled) |why| try a.dupe(u8, why) else null };
+    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .from = try a.dupe(u8, from), .definition = definition, .skry = .{ .id = definition.id, .api = p.host.api, .bridges = p.host.bridges, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off, .replaces = how.replaces, .disabled = if (how.disabled) |why| try a.dupe(u8, why) else null };
     e.arena = arena;
     return e;
 }
@@ -410,7 +410,7 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
         }
         // Its checks may have read folders that changed
         e.skry.deinit();
-        e.skry = .{ .id = e.id(), .api = p.host.api, .targets = &p.host.player.targets };
+        e.skry = .{ .id = e.id(), .api = p.host.api, .bridges = p.host.bridges, .targets = &p.host.player.targets };
     }
     try p.order();
     for (p.changed_answers.items) |r| rt.resolve(r, {});

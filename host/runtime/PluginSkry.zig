@@ -12,6 +12,8 @@ const Definition = @import("tweaks/Definition.zig");
 const Project = @import("player/Project.zig");
 const ScriptFile = @import("ScriptFile.zig");
 const Targets = @import("player/Targets.zig");
+const entry = @import("entry.zig");
+const Bridges = @import("Bridges.zig");
 const Allocator = std.mem.Allocator;
 const Problem = ScriptFile.Problem;
 
@@ -26,6 +28,9 @@ id: []const u8,
 
 /// The API's units, which every plugin uses.
 api: *const Api,
+
+/// Told when a unit of its goes.
+bridges: *Bridges,
 
 /// The game's families. Null in tests.
 targets: ?*Targets,
@@ -59,7 +64,7 @@ pub fn deinit(s: *PluginSkry) void {
 /// Reads the files, its own folder first. The project's are in memory, so its folder has no path.
 pub fn read(s: *PluginSkry, io: std.Io, folders: []const Folder, project: ?*Project, problem_a: Allocator, problem: *[]const u8) Error!*Sources {
     const x = try gpa.create(Sources);
-    x.* = .{ .of = s, .arena = .init(gpa), .sees_all = project != null };
+    x.* = .{ .of = s, .api = s.api, .bridges = s.bridges, .arena = .init(gpa), .sees_all = project != null };
     errdefer x.unref();
     var why: []const u8 = "";
     x.fill(io, folders, project, &why) catch |err| {
@@ -82,6 +87,10 @@ pub fn forget(s: *PluginSkry, path: []const u8) void {
 pub const Sources = struct {
     refs: os.atomic.Value(u32) = .init(1),
     of: *PluginSkry,
+
+    /// Its plugin's, as it can outlive that.
+    api: *const Api,
+    bridges: *Bridges,
     arena: std.heap.ArenaAllocator,
 
     /// It doesn't depend on the ones it sees, so broken ones are skipped.
@@ -161,13 +170,14 @@ pub const Sources = struct {
 
     pub fn unref(s: *Sources) void {
         if (s.refs.fetchSub(1, .acq_rel) != 1) return;
+        for (s.libraries) |l| if (l.unit) |u| if (std.mem.findScalar(*const lang.Unit, s.api.all, u) == null) s.bridges.forget(u);
         s.arena.deinit();
         gpa.destroy(s);
     }
 
     fn fill(s: *Sources, io: std.Io, given: []const Folder, project: ?*Project, problem: *[]const u8) Error!void {
         const a = s.arena.allocator();
-        const api = s.of.api;
+        const api = s.api;
         const folders = try a.alloc(Folder, given.len);
         for (given, folders) |f, *to| to.* = try copyOf(a, f);
         const loaded = load(a, io, api, folders, problem) catch |err| switch (err) {
@@ -266,15 +276,29 @@ pub const Sources = struct {
     /// The first of `folders` with what it uses, or the API alone. Each library is read once.
     fn load(a: Allocator, io: std.Io, api: *const Api, folders: []const Folder, problem: *[]const u8) Error!lang.library.Loaded {
         const root: Folder = if (folders.len > 0) folders[0] else .{ .id = "", .name = "", .path = "" };
+        // What it was built with, as `deps` has it. A real build has all it uses there
+        const deps = if (root.path.len > 0) try std.fs.path.join(a, &.{ try std.fs.path.resolve(a, &.{root.path}), entry.deps }) else "";
         var given: std.ArrayList(lang.library.Given) = .empty;
-        for (Api.skbs, api.all) |l, u| try given.append(a, .{ .name = l.name, .from = .{ .unit = u } });
+        for (Api.skbs, api.all) |l, u| {
+            const built = try builtIn(a, io, deps, l.name);
+            const same = if (built) |path| std.mem.eql(u8, try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited), l.text) else true;
+            try given.append(a, .{ .name = l.name, .from = if (same) .{ .unit = u } else .{ .skb = built.? } });
+        }
         if (folders.len > 1) for (folders[1..]) |f| {
             for (given.items) |g| {
                 if (std.mem.eql(u8, g.name, f.name)) break;
-            } else try given.append(a, try givenOf(a, io, f));
+            } else try given.append(a, if (try builtIn(a, io, deps, f.name)) |path| .{ .name = f.name, .from = .{ .skb = path } } else try givenOf(a, io, f));
         };
         try given.append(a, .{ .name = root.name, .from = .{ .folder = if (root.path.len > 0) try std.fs.path.resolve(a, &.{root.path}) else "" }, .uses = try usesOf(a, root) });
         return lang.library.load(a, io, std.Io.Dir.cwd(), .{ .given = root.name }, given.items, problem);
+    }
+
+    /// Library `name`'s `.skb` in `deps`, if it's there.
+    fn builtIn(a: Allocator, io: std.Io, deps: []const u8, name: []const u8) error{OutOfMemory}!?[]const u8 {
+        if (deps.len == 0) return null;
+        const path = try std.fs.path.join(a, &.{ deps, try std.fmt.allocPrint(a, "{s}.skb", .{name}) });
+        std.Io.Dir.cwd().access(io, path, .{}) catch return null;
+        return path;
     }
 
     /// The first of `folders` with those of the rest that can be read.
@@ -469,6 +493,7 @@ pub const Checked = struct {
     pub fn unref(shared: *const Checked) void {
         const c = @constCast(shared);
         if (c.refs.fetchSub(1, .acq_rel) != 1) return;
+        if (c.unit) |*u| c.sources.bridges.forget(u);
         c.sources.unref();
         c.arena.deinit();
         gpa.destroy(c);

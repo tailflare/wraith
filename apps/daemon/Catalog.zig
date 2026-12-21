@@ -140,7 +140,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
     };
     const empty: catalog.Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = "" };
     const c = if (got) |*x| x else &empty;
-    const here: ?Here = if (game) |id| try hereOf(a, c, try d.installOf(a, id), null) else null;
+    const here: ?Here = if (game) |id| try hereOf(a, c, try d.inspectedOf(a, id), null) else null;
     const yours = try heresOf(d, a, c);
     const off: []const []const u8 = if (game) |id| try d.settings.offIn(a, id) else &.{};
     const place = placeOf(d, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;

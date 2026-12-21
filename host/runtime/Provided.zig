@@ -3,6 +3,7 @@
 const std = @import("std");
 const os = @import("lib_os");
 const skry_rt = @import("skry_rt");
+const lang = @import("skry_lang");
 const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const skry = wraith.skry;
@@ -142,8 +143,60 @@ pub fn get(p: *Provided, T: Skry.TypeId) Skry.Any {
 fn in(p: *Provided, from: *Plugin, T: Skry.TypeId, name: []const u8) ?Skry.Any {
     const g = from.provided.find(name, isNamed) orelse return null;
     if (g.of.hash == T.hash) return g.it;
-    log.warn("{s} was built with another version of {s} than {s} has", .{ p.plugin.id, name, from.id });
-    return null;
+    var arena: std.heap.ArenaAllocator = .init(p.plugin.host.a);
+    defer arena.deinit();
+    var why: []const u8 = "out of memory";
+    const b = p.bridgeTo(arena.allocator(), from, .{ T, g.of }, &why) catch |err| {
+        if (err == error.OutOfMemory) why = "out of memory";
+        log.warn("{s} can't get {s} from {s}: {s}", .{ p.plugin.id, name, from.id, why });
+        return null;
+    };
+    return b.cross(Skry.Any, .new, name, g.it) catch |err| {
+        log.warn("{s} can't get {s} from {s}: {t}", .{ p.plugin.id, name, from.id, err });
+        return null;
+    };
+}
+
+/// A library's unit as one plugin sees it.
+const Side = struct { name: []const u8, unit: *const lang.Unit, variant: usize };
+
+/// The bridge from the library with trait `of[0]` as `p`'s code was built with it, its old side, to `from`'s `of[1]`.
+/// `why` is in `a`.
+fn bridgeTo(p: *Provided, a: std.mem.Allocator, from: *Plugin, of: [2]Skry.TypeId, why: *[]const u8) error{ OutOfMemory, Failed }!*skry_rt.Bridge {
+    const mine = try sideOf(a, p.plugin, of[0], why);
+    const theirs = try sideOf(a, from, of[1], why);
+    const found = try p.plugin.host.bridges.between(a, .{ .unit = mine.unit, .variant = mine.variant }, .{ .unit = theirs.unit, .variant = theirs.variant }, why) orelse return error.Failed;
+    if (found.first != .old) return fail(a, why, "it needs a newer {s}", .{mine.name});
+    return found.bridge;
+}
+
+/// The library `plugin`'s code has trait `T` from.
+fn sideOf(a: std.mem.Allocator, plugin: *Plugin, T: Skry.TypeId, why: *[]const u8) error{ OutOfMemory, Failed }!Side {
+    const name = T.name.slice();
+    const c = plugin.checked orelse return fail(a, why, "{s} has no Skry library", .{plugin.id});
+    const seen = c.seen() orelse return fail(a, why, "{s} can't run its Skry", .{plugin.id});
+    const u = seen.unit;
+    const d = u.find(name) orelse return fail(a, why, "{s} has no {s}", .{ plugin.id, name });
+    if (u.decl(d).hash != T.hash) return fail(a, why, "{s}'s code wasn't built with the {s} it has", .{ plugin.id, name });
+    const library = u.libraries[u.libraryOf(d) orelse return .{ .name = c.sources.name, .unit = u, .variant = seen.variant }].name;
+    for (c.sources.libraries) |l| if (std.mem.eql(u8, l.name, library)) {
+        const has = l.unit orelse break;
+        return .{ .name = l.name, .unit = has, .variant = try variantLike(a, u, seen.variant, has) orelse return fail(a, why, "{s} doesn't support this game", .{library}) };
+    };
+    return fail(a, why, "{s} can't read {s}", .{ plugin.id, library });
+}
+
+/// `to`'s variant with the same platform and tags as `from`'s `v`.
+fn variantLike(a: std.mem.Allocator, from: *const lang.Unit, v: usize, to: *const lang.Unit) error{OutOfMemory}!?usize {
+    const x = from.variants[v];
+    const tags = try a.alloc([]const u8, x.tags.len);
+    for (x.tags, from.targets, tags) |t, targets, *name| name.* = targets.tags[t].name;
+    return to.variant(x.platform, tags);
+}
+
+fn fail(a: std.mem.Allocator, why: *[]const u8, comptime fmt: []const u8, args: anytype) error{ OutOfMemory, Failed } {
+    why.* = try std.fmt.allocPrint(a, fmt, args);
+    return error.Failed;
 }
 
 // Everyone's

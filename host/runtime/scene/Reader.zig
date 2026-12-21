@@ -353,7 +353,7 @@ pub fn readOne(x: *Reader, one: W.EntityId, h: *const PluginScene.Handle, to: [*
     var arena: std.heap.ArenaAllocator = .init(first.allocator());
     defer arena.deinit();
     const a = arena.allocator();
-    const value = try Stored.converted(a, try x.now(a, one) orelse return false, &h.component);
+    const value = try Stored.converted(a, try x.now(a, one) orelse return false, &h.component) orelse return false;
     try h.give(value, to);
     return true;
 }
@@ -378,7 +378,7 @@ pub fn write(x: *Reader, entity: W.EntityId, value: dyn.Value, by: rt.Runtime) (
     var first: std.heap.BufferFirstAllocator = .init(&buffer, x.scene.a);
     var arena: std.heap.ArenaAllocator = .init(first.allocator());
     defer arena.deinit();
-    const to = try Stored.converted(arena.allocator(), value, &x.handle.component);
+    const to = try Stored.converted(arena.allocator(), value, &x.handle.component) orelse return rt.explain(by, error.Failed, "{s} is another version, which can't be converted", .{x.handle.component.name});
     if (x.how == .there) {
         const c = &x.handle.component;
         const had = try dyn.fill.make(arena.allocator(), c.unit, c.variant, c.type);

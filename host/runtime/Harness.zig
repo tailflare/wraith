@@ -12,6 +12,7 @@ const Searches = @import("game/Searches.zig");
 const Display = @import("Display.zig");
 const Log = @import("shared_log");
 const Api = @import("shared_units");
+const Bridges = @import("Bridges.zig");
 const Declared = @import("settings/Declared.zig");
 const PluginSkry = @import("PluginSkry.zig");
 const PluginSettings = @import("settings/PluginSettings.zig");
@@ -39,6 +40,7 @@ const a = std.testing.allocator;
 fibers: Fibers,
 runtime: rt.Runtime,
 api: Api,
+bridges: Bridges,
 display: Display,
 log: Log,
 chosen: Chosen,
@@ -47,6 +49,7 @@ plugins: [2]Plugin,
 
 pub const Plugin = struct {
     api: *const Api,
+    bridges: *Bridges,
     tasks: Tasks,
     things: Things,
     settings: PluginSettings,
@@ -77,7 +80,7 @@ pub const Plugin = struct {
         var problem: []const u8 = "";
         defer a.free(problem);
         errdefer if (problem.len > 0) std.debug.print("{s}\n", .{problem});
-        var skry: PluginSkry = .{ .id = p.things.id, .api = p.api, .targets = null };
+        var skry: PluginSkry = .{ .id = p.things.id, .api = p.api, .bridges = p.bridges, .targets = null };
         defer skry.deinit();
         var arena: std.heap.ArenaAllocator = .init(a);
         defer arena.deinit();
@@ -158,6 +161,7 @@ pub fn init(h: *Harness, on_fibers: bool) !void {
     h.runtime = .from(try skry_rt.Runtime.create(a));
     try h.fibers.init(a, .{ .workers = 2, .stack = 1 << 20 });
     h.api = try .init(a);
+    h.bridges = .{ .a = a };
     h.display.init(.of(a), &h.fibers);
     try h.display.graphics.declare(&h.api.unit, h.api.variant);
     h.log = .init(a);
@@ -165,6 +169,7 @@ pub fn init(h: *Harness, on_fibers: bool) !void {
     h.settings = .{ .a = a, .chosen = &h.chosen, .runtime = h.runtime, .log = &h.log, .input = &h.display.input };
     for (&h.plugins, [_][]const u8{ "example.first", "example.second" }) |*p, id| p.* = .{
         .api = &h.api,
+        .bridges = &h.bridges,
         .tasks = .{ .a = a, .things = &p.things, .fibers = &h.fibers, .runtime = h.runtime, .on_fibers = on_fibers, .time = try usage.timing.find(id, .task, "") },
         .things = .{ .display = &h.display, .id = id, .tasks = &p.tasks, .settings = &p.settings },
         .settings = .{ .store = &h.settings, .things = &p.things },
@@ -180,6 +185,7 @@ pub fn deinit(h: *Harness) void {
     h.chosen.deinit();
     if (!h.display.deinit(null) or !hook.deinit()) @panic("a call never left a hook");
     h.fibers.deinit();
+    h.bridges.deinit();
     h.api.deinit();
     h.log.deinit();
     Tasks.letGo();

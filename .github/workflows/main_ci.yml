@@ -109,3 +109,16 @@ jobs:
 
       - name: build
         run: zig build dist -Drelease -Doptimize=fast --summary all
+
+      # Plugins built with the last release keep working, unless the API level was raised
+      - name: check the API against the last release
+        shell: bash
+        run: |
+          last=$(curl -fsS https://repo.wraith.io/wraith/latest.json | jq -r .version)
+          curl -fsSL -o last-sdk.zip "https://repo.wraith.io/wraith/$last/sdk-$last.zip"
+          mkdir last-sdk && unzip -q last-sdk.zip -d last-sdk
+          if [ ! -d last-sdk/skb ]; then
+            echo "$last has no .skb to check against"
+            exit 0
+          fi
+          zig build api-compat "-Dlast=$PWD/last-sdk/skb" --summary none

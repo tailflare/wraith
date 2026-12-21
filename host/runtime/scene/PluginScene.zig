@@ -99,7 +99,7 @@ pub const Handle = struct {
 
     pub fn make(p: *PluginScene, T: Skry.TypeId, why: *[]const u8) Failure!Handle {
         const seen, const t = try typeIn(p.checked, T, why);
-        const component = try Component.of(p.arena.allocator(), .{ .unit = seen.unit, .variant = seen.variant, .checked = seen.checked }, t) orelse return failed(why, "not a Component");
+        const component = try Component.of(p.arena.allocator(), .{ .unit = seen.unit, .variant = seen.variant, .checked = seen.checked, .bridges = p.scene.bridges }, t) orelse return failed(why, "not a Component");
         if (!component.canBe()) return failed(why, "it contains a pointer, function or object, which breaks when the plugin unloads");
         return .{ .of = p, .kind = try p.scene.kindNamed(component.name), .component = component };
     }
@@ -266,7 +266,7 @@ pub const Handle = struct {
         if (x.unit == c.unit and x.type == c.type and x.variant == c.variant) return x.ptr;
         v.lock.lock();
         defer v.lock.unlock();
-        return (Stored.converted(v.arena.allocator(), x, c) catch return null).ptr;
+        return ((Stored.converted(v.arena.allocator(), x, c) catch return null) orelse return null).ptr;
     }
 
     fn generation(h: *Handle, entity: W.EntityId) u64 {
@@ -285,7 +285,7 @@ pub const Handle = struct {
             break :blk s;
         };
         defer s.unref();
-        try h.give(try s.as(try Answers.fresh(), &h.component), to);
+        try h.give(try s.as(try Answers.fresh(), &h.component) orelse return false, to);
         return true;
     }
 
@@ -370,9 +370,9 @@ pub const Handle = struct {
         defer arena.deinit();
         const a = arena.allocator();
         const c = &w.handle.component;
-        const was = if (now) |y| try Stored.converted(a, h.at(y), c) else try w.now(a, entity) orelse return false;
+        const was = (if (now) |y| try Stored.converted(a, h.at(y), c) else try w.now(a, entity)) orelse return false;
         if (x.keeps) try s.keepGames(h.kind, entity, c, was);
-        try h.give(try Stored.converted(a, try x.on(a, w, was), &h.component), to);
+        try h.give(try Stored.converted(a, try x.on(a, w, was), &h.component) orelse return false, to);
         return true;
     }
 
@@ -558,7 +558,7 @@ pub const Query = struct {
 
     pub fn make(p: *PluginScene, T: Skry.TypeId, why: *[]const u8) Failure!Query {
         const seen, const t = try typeIn(p.checked, T, why);
-        return .{ .of = p, .shape = try Rows.Shape.of(p.arena.allocator(), p.scene, .{ .unit = seen.unit, .variant = seen.variant, .checked = seen.checked }, t, why) };
+        return .{ .of = p, .shape = try Rows.Shape.of(p.arena.allocator(), p.scene, .{ .unit = seen.unit, .variant = seen.variant, .checked = seen.checked, .bridges = p.scene.bridges }, t, why) };
     }
 
     const table: W.Query(Skry.AnyValue).Table = .{ .open = open };
@@ -601,7 +601,7 @@ pub const Query = struct {
 pub fn see(p: *PluginScene, checked: ?PluginSkry.Checked.Seen) error{OutOfMemory}!void {
     p.checked = checked;
     const x = checked orelse return;
-    const all = try Scene.componentsIn(p.arena.allocator(), .{ .unit = x.unit, .variant = x.variant, .checked = x.checked }, false);
+    const all = try Scene.componentsIn(p.arena.allocator(), .{ .unit = x.unit, .variant = x.variant, .checked = x.checked, .bridges = p.scene.bridges }, false);
     for (all, 1..) |*c, n| {
         try p.scene.declare(c);
         p.declared = all[0..n];
@@ -887,6 +887,9 @@ const MadeType = struct {
     mapping: Skry.Owned = .none,
     declared: bool = false,
 
+    /// Its type's, in `arena`.
+    unit: ?*const Unit = null,
+
     pub fn add(m: *MadeType, entity: W.EntityId) W.SceneError {
         return .from(m.handle.add(entity, .{}));
     }
@@ -909,6 +912,7 @@ const MadeType = struct {
 
     fn destroy(m: *MadeType) void {
         m.end();
+        if (m.unit) |u| m.of.scene.bridges.forget(u);
         m.arena.deinit();
         m.of.scene.a.destroy(m);
     }
@@ -923,6 +927,7 @@ fn madeType(p: *PluginScene, name: []const u8, source: []const u8, type_: []cons
     m.* = .{ .of = p, .arena = .init(gpa), .handle = undefined };
     var handed = false;
     defer if (!handed) {
+        if (m.unit) |u| p.scene.bridges.forget(u);
         m.arena.deinit();
         gpa.destroy(m);
     };
@@ -951,9 +956,10 @@ fn madeType(p: *PluginScene, name: []const u8, source: []const u8, type_: []cons
         error.OutOfMemory => error.Failed,
         error.CheckFailed => rt.explain(runtime, error.Invalid, "can't make {s}, as its Skry has a problem: {s}\n{s}", .{ name, if (diagnostics.items.len > 0) diagnostics.items[0].message else "", text }),
     };
+    m.unit = unit;
     const variant = unit.variant(p.scene.platform, &.{}) orelse return rt.explain(runtime, error.Failed, "can't make {s} for this platform", .{name});
     const t = unit.decl(unit.find(name).?).type.?;
-    const component = (Component.of(a, .{ .unit = unit, .variant = variant }, t) catch return error.Failed).?;
+    const component = (Component.of(a, .{ .unit = unit, .variant = variant, .bridges = p.scene.bridges }, t) catch return error.Failed).?;
     m.handle = .{ .of = p, .kind = p.scene.kindNamed(component.name) catch return error.Failed, .component = component };
     p.scene.declare(&m.handle.component) catch return error.Failed;
     m.declared = true;

@@ -5,6 +5,7 @@ const lang = @import("skry_lang");
 const dyn = @import("skry_dyn");
 const wraith = @import("wraith");
 const Checked = @import("../PluginSkry.zig").Checked;
+const Bridges = @import("../Bridges.zig");
 const Field = @import("../settings/Field.zig");
 const list = @import("../collections/list.zig");
 const W = wraith.Wraith;
@@ -19,6 +20,9 @@ type: Unit.TypeId,
 
 /// Has the unit, null for the API's.
 checked: ?*const Checked,
+
+/// What another unit's values of it are converted through.
+bridges: *Bridges,
 
 /// Its bytes are all of it, with no text or lists.
 is_plain: bool,
@@ -132,7 +136,7 @@ fn reaches(u: *const Unit, t: Unit.TypeId, is: *const fn (*const Unit, Unit.Type
 }
 
 /// Where a library's are.
-pub const Source = struct { unit: *const Unit, variant: usize, checked: ?*const Checked = null };
+pub const Source = struct { unit: *const Unit, variant: usize, checked: ?*const Checked = null, bridges: *Bridges };
 
 /// Null if `t` isn't a component. Allocated in `a`, or part of the unit.
 pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Component {
@@ -161,6 +165,7 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
         .variant = variant,
         .type = t,
         .checked = from.checked,
+        .bridges = from.bridges,
         .is_plain = dyn.copy.plain(u, t),
         .lists = lists,
         .can_be_live = can_be_live,

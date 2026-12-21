@@ -57,7 +57,7 @@ const Heard = struct {
         var first: std.heap.BufferFirstAllocator = .init(&buffer, scene.a);
         var arena: std.heap.ArenaAllocator = .init(first.allocator());
         defer arena.deinit();
-        const value: ?*const Skry.AnyValue = if (now) |s| @ptrCast((try s.as(arena.allocator(), &h.handle.component)).ptr) else null;
+        const value: ?*const Skry.AnyValue = if (now) |s| @ptrCast((try s.as(arena.allocator(), &h.handle.component) orelse return).ptr) else null;
         try h.function.table.?.call(h.function.self, entity, value).check();
     }
 

@@ -11,6 +11,7 @@ const Things = @import("../Things.zig");
 const Field = @import("../settings/Field.zig");
 const Phases = @import("../graphics/Phases.zig");
 const Component = @import("Component.zig");
+const Bridges = @import("../Bridges.zig");
 const Applier = @import("Applier.zig");
 const Cameras = @import("Cameras.zig");
 const Rows = @import("Rows.zig");
@@ -42,6 +43,9 @@ const Scene = @This();
 
 a: Allocator,
 log: *Log,
+
+/// What components' values convert through.
+bridges: *Bridges,
 
 /// Goes up when the contents change, or which components can be added or applied.
 listed: os.atomic.Value(u64) = .init(1),
@@ -314,7 +318,7 @@ pub const Kind = struct {
             x.from.ref();
             return x.from;
         }
-        return k.hold(c, try x.off(a, c, try now.as(a, c)));
+        return k.hold(c, try x.off(a, c, try now.as(a, c) orelse return error.Invalid));
     }
 
     /// Calls every `apply` function that has something new.
@@ -349,14 +353,14 @@ const Edited = struct {
         x.to.unref();
     }
 
-    /// `now` with it done, in `a`.
+    /// `now` with it done, in `a`. Unchanged if it can't be converted.
     fn on(x: Edited, a: Allocator, c: *const Component, now: dyn.Value) error{OutOfMemory}!dyn.Value {
-        return Difference.of(a, now, try x.from.as(a, c), try x.to.as(a, c));
+        return Difference.of(a, now, try x.from.as(a, c) orelse return now, try x.to.as(a, c) orelse return now);
     }
 
-    /// `now` as it would be without it, in `a`.
+    /// `now` as it would be without it, in `a`. Unchanged if it can't be converted.
     fn off(x: Edited, a: Allocator, c: *const Component, now: dyn.Value) error{OutOfMemory}!dyn.Value {
-        return Difference.of(a, now, try x.to.as(a, c), try x.from.as(a, c));
+        return Difference.of(a, now, try x.to.as(a, c) orelse return now, try x.from.as(a, c) orelse return now);
     }
 };
 
@@ -393,7 +397,7 @@ const Set = struct {
 
     /// The result of applying it to `was`, partly in `a`. Null if it needs `was` and there isn't one.
     fn on(x: *const Set, a: Allocator, c: *const Component, was: ?dyn.Value) error{OutOfMemory}!?dyn.Value {
-        var now = if (x.value) |v| try v.as(a, c) else was orelse return null;
+        var now = (if (x.value) |v| try v.as(a, c) else was) orelse return null;
         for (x.by.items) |e| now = try e.on(a, c, now);
         return now;
     }
@@ -409,8 +413,8 @@ pub const Error = error{ OutOfMemory, NotFound, Invalid, ReadOnly };
 fn unheard(_: ?W.EntityId) void {}
 
 /// `unit` is the API's.
-pub fn init(s: *Scene, a: Allocator, log: *Log, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
-    s.* = .{ .a = a, .log = log, .arena = .init(a), .holding_arena = .init(a), .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
+pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
+    s.* = .{ .a = a, .log = log, .bridges = bridges, .arena = .init(a), .holding_arena = .init(a), .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
         .reading = usage.timing.find("", .scope, "Scene reading") catch null,
         .cached = usage.timing.find("", .scope, "Scene reading cached") catch null,
         .live = usage.timing.find("", .scope, "Scene reading live") catch null,
@@ -423,7 +427,7 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, unit: *const Unit, variant: usiz
     errdefer s.deinit();
     s.platform = unit.variants[variant].platform;
     try s.tree.init(a);
-    for (try componentsIn(s.arena.allocator(), .{ .unit = unit, .variant = variant }, true)) |*c| {
+    for (try componentsIn(s.arena.allocator(), .{ .unit = unit, .variant = variant, .bridges = bridges }, true)) |*c| {
         try s.declare(c);
         const k = s.kinds.get(c.name).?;
         if (std.mem.eql(u8, c.name, "Wraith.Name")) {
@@ -1190,7 +1194,7 @@ pub fn letGoOf(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId, by:
     s.lock.lock();
     defer s.lock.unlock();
     const x = k.edits.get(entity) orelse return;
-    const now = try pendingOf(a, k, c, entity) orelse try x.to.as(a, c);
+    const now = (try pendingOf(a, k, c, entity) orelse try x.to.as(a, c)) orelse return;
     const start = try startOf(a, k, c, entity, now) orelse return;
     try s.queue(a, k, c, entity, now, start, by);
     try s.holdAs(k, entity, null);
@@ -1246,12 +1250,12 @@ pub const Holding = struct {
         x.to.unref();
     }
 
-    /// `now`, the game's as `c`, with it on, in `a`.
+    /// `now`, the game's as `c`, with it on, in `a`. Unchanged if it can't be converted.
     pub fn on(x: Holding, a: Allocator, w: *Reader, now: dyn.Value) error{OutOfMemory}!dyn.Value {
         const c = &w.handle.component;
-        const to = try x.to.as(a, c);
+        const to = try x.to.as(a, c) orelse return now;
         if (x.held == .pinned or x.from == null) return to;
-        return w.edit(a, x.entity, now, try x.from.?.as(a, c), to);
+        return w.edit(a, x.entity, now, try x.from.?.as(a, c) orelse return now, to);
     }
 };
 
@@ -1494,7 +1498,7 @@ pub fn camera(s: *Scene) ?W.Camera {
     const one = (if (instead) |e| k.live.read(e) else null) orelse game_one orelse return null;
     var arena: std.heap.ArenaAllocator = .init(s.a);
     defer arena.deinit();
-    return @as(*const W.Camera, @ptrCast(@alignCast((Stored.converted(arena.allocator(), one.value, c) catch return null).ptr))).*;
+    return @as(*const W.Camera, @ptrCast(@alignCast(((Stored.converted(arena.allocator(), one.value, c) catch return null) orelse return null).ptr))).*;
 }
 
 /// Like `Wraith.Scene.drawnAs`.
@@ -1544,7 +1548,7 @@ fn lengthOf(s: *Scene, a: Allocator, entity: W.EntityId, clip: W.PartId) error{O
         break :held x;
     };
     defer stored.unref();
-    const clips: *const W.AnimationClips = @ptrCast(@alignCast((try stored.as(a, s.animation_clips)).ptr));
+    const clips: *const W.AnimationClips = @ptrCast(@alignCast((try stored.as(a, s.animation_clips) orelse return null).ptr));
     for (clips.clips.slice()) |c| if (c.id == clip) return c.length;
     return null;
 }
@@ -1562,8 +1566,8 @@ pub fn blend(s: *Scene, a: Allocator, entity: W.EntityId, weights: []f64) error{
     };
     defer shapes.unref();
     defer override.unref();
-    const shapes_now: *const W.BlendShapes = @ptrCast(@alignCast((try shapes.as(a, s.blend_shapes)).ptr));
-    const override_now: *const W.BlendShapesOverride = @ptrCast(@alignCast((try override.as(a, s.blend_shapes_override)).ptr));
+    const shapes_now: *const W.BlendShapes = @ptrCast(@alignCast((try shapes.as(a, s.blend_shapes) orelse return false).ptr));
+    const override_now: *const W.BlendShapesOverride = @ptrCast(@alignCast((try override.as(a, s.blend_shapes_override) orelse return false).ptr));
     return blending.apply(shapes_now.shapes.slice(), override_now.shapes.slice(), weights);
 }
 
@@ -1616,8 +1620,15 @@ fn posedOf(s: *Scene, a: Allocator, entity: W.EntityId) error{OutOfMemory}!?Pose
     const override = found.stored;
     errdefer skeleton.unref();
     errdefer override.unref();
-    const skeleton_now: *const W.Skeleton = @ptrCast(@alignCast((try skeleton.as(a, s.skeleton)).ptr));
-    const override_now: *const W.SkeletonOverride = @ptrCast(@alignCast((try override.as(a, s.skeleton_override)).ptr));
+    const skeleton_as = try skeleton.as(a, s.skeleton);
+    const override_as = try override.as(a, s.skeleton_override);
+    if (skeleton_as == null or override_as == null) {
+        skeleton.unref();
+        override.unref();
+        return null;
+    }
+    const skeleton_now: *const W.Skeleton = @ptrCast(@alignCast(skeleton_as.?.ptr));
+    const override_now: *const W.SkeletonOverride = @ptrCast(@alignCast(override_as.?.ptr));
     return .{ .skeleton = skeleton, .stored = override, .bones = skeleton_now.bones.slice(), .override = override_now, .generation = found.generation };
 }
 
@@ -1808,7 +1819,7 @@ pub fn edit(s: *Scene, entity: W.EntityId, component: []const u8, name: ?[]const
     }
     const now = k.wasSet(entity);
     if (name == null and now != null) return;
-    const was = if (now) |x| try x.as(a, c) else try c.start(a);
+    const was = (if (now) |x| try x.as(a, c) else null) orelse try c.start(a);
     const made = try Stored.create(s.a, c, if (name) |f| try c.edited(a, was, f, to) else was);
     defer made.unref();
     return s.change(k, entity, made, by);
@@ -1850,7 +1861,7 @@ pub fn alter(s: *Scene, entities_: []const W.EntityId, component: []const u8, to
 /// What an edit of `entity`'s starts from, in `a`. Under the lock.
 fn beforeOf(a: Allocator, k: *Kind, c: *const Component, entity: W.EntityId) error{OutOfMemory}!?dyn.Value {
     if (c.kind != .state) return pendingOf(a, k, c, entity);
-    return if (k.wasSet(entity)) |x| try x.as(a, c) else try c.start(a);
+    return (if (k.wasSet(entity)) |x| try x.as(a, c) else null) orelse try c.start(a);
 }
 
 /// The value with one part restored to the game's current one. Null if nothing was changed. Under the lock.
@@ -2002,10 +2013,10 @@ pub fn hit(s: *Scene, a: Allocator, ray: W.Ray, with: []const skry.String) error
     var all = places.live.each();
     each: while (all.next()) |one| {
         for (with) |name| if (!s.hasOne(one[0], name.slice())) continue :each;
-        const at = @as(*const W.Transform, @ptrCast(@alignCast((try Stored.converted(a, one[1], place)).ptr))).position;
+        const at = @as(*const W.Transform, @ptrCast(@alignCast((try Stored.converted(a, one[1], place) orelse continue).ptr))).position;
         var b: W.Bounds = .{ .min = at.sub(half), .max = at.add(half) };
         if (boxes) |k| if (k.newest()) |c| if (k.live.read(one[0])) |x| {
-            b = @as(*const W.Bounds, @ptrCast(@alignCast((try Stored.converted(a, x.value, c)).ptr))).*;
+            if (try Stored.converted(a, x.value, c)) |v| b = @as(*const W.Bounds, @ptrCast(@alignCast(v.ptr))).*;
         };
         const score = (reach(ray, b) orelse continue) + b.min.distance(b.max);
         if (score >= least) continue;
@@ -2068,12 +2079,13 @@ pub fn components(s: *Scene, a: Allocator, entity: W.EntityId) Error![]const W.C
         };
     }
     // The view keeps live frames and stored values from being reused
-    const out = try a.alloc(W.ComponentInfo, found.items.len);
-    for (found.items, out) |f, *x| {
-        x.* = try f.c.info(a, try Stored.converted(a, f.value, f.c), f.applied, f.can_set, f.generation);
+    var out: std.ArrayList(W.ComponentInfo) = try .initCapacity(a, found.items.len);
+    for (found.items) |f| {
+        var x = try f.c.info(a, try Stored.converted(a, f.value, f.c) orelse continue, f.applied, f.can_set, f.generation);
         x.held = .from(f.held);
+        out.appendAssumeCapacity(x);
     }
-    return out;
+    return out.items;
 }
 
 /// The axes and scale of the entity's world, from its nearest parent or the game.
@@ -2081,7 +2093,7 @@ pub fn worldOf(s: *Scene, a: Allocator, entity: W.EntityId) W.World {
     s.lock.lock();
     defer s.lock.unlock();
     const x = s.worlds.values.get(s.worldEntity(entity)) orelse return .{};
-    const v = x.as(a, s.world) catch return .{};
+    const v = (x.as(a, s.world) catch return .{}) orelse return .{};
     return @as(*const W.World, @ptrCast(@alignCast(v.ptr))).*;
 }
 
@@ -2200,7 +2212,7 @@ pub fn entities(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.EntityInfo
         to.* = .{ .entity = x.entity, .parent = x.parent, .name = .from("Game"), .plugin = .empty };
         if (x.entity == game) continue;
         if (x.by) |b| to.plugin = .from(b.id);
-        const text = if (s.names.values.read(x.entity)) |named| @as(*const W.Name, @ptrCast(@alignCast((try named.stored.as(a, s.name)).ptr))).text.slice() else "";
+        const text = if (s.names.values.read(x.entity)) |named| if (try named.stored.as(a, s.name)) |v| @as(*const W.Name, @ptrCast(@alignCast(v.ptr))).text.slice() else "" else "";
         to.name = .from(if (text.len > 0) text else try std.fmt.allocPrint(a, "Entity {d}", .{@backingInt(x.entity)}));
     }
     return out;
@@ -2291,7 +2303,7 @@ fn nudge(s: *Scene, k: *Kind, entity: W.EntityId, x: Edited) Error!void {
     // Take it off the total change too
     const was = k.edits.getPtr(entity);
     const from = if (was) |e| e.from else x.from;
-    const to = if (was) |e| try k.hold(c, try x.on(a, c, try e.to.as(a, c))) else blk: {
+    const to = if (was) |e| try k.hold(c, try x.on(a, c, try e.to.as(a, c) orelse return error.Invalid)) else blk: {
         x.to.ref();
         break :blk x.to;
     };

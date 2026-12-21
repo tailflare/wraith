@@ -1074,12 +1074,16 @@ const Played = struct {
     watched: ?Watch.Target = null,
 };
 
+/// Install `id` with what its folder says, like its engine and anti-cheat, and the engine plugins say it has.
+pub fn inspectedOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) boot.Error!W.Install {
+    var stated = [1]W.Install{stores.withFolder(a, d.io(), try d.installOf(a, id)) catch return error.Failed};
+    Catalog.stateEngines(d, a, &stated) catch return error.Failed;
+    return stated[0];
+}
+
 /// The install `p` names. Fails if it has anti-cheat, unless ignored.
 fn playable(d: *Daemon, a: std.mem.Allocator, p: *Play) boot.Error!W.Install {
-    // Its folder's anti-cheat too, not only what its store says
-    var stated = [1]W.Install{stores.withFolder(a, d.io(), try d.installOf(a, p.id)) catch return error.Failed};
-    Catalog.stateEngines(d, a, &stated) catch return error.Failed;
-    const install = stated[0];
+    const install = try d.inspectedOf(a, p.id);
     const name = install.name.optional() orelse p.id;
     if (install.anticheat.len != 0 and !p.ignore_anticheat) {
         return d.refuse(error.AntiCheat, "{s} has anti-cheat ({s})", .{ name, install.anticheat.slice()[0].label.slice() });

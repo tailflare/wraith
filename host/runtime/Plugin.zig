@@ -8,6 +8,7 @@ const wraith = @import("wraith");
 const W = wraith.Wraith;
 const skry_rt = @import("skry_rt");
 const rt = @import("skry_rt_zig");
+const Bridges = @import("Bridges.zig");
 const Api = @import("shared_units");
 const Game = @import("game/Game.zig");
 const Display = @import("Display.zig");
@@ -114,6 +115,9 @@ pub const Host = struct {
     a: std.mem.Allocator,
     fibers: *Fibers,
     api: *const Api,
+
+    /// Between units that differ.
+    bridges: *Bridges,
     log: *Log,
 
     /// Names in its game.
@@ -493,6 +497,7 @@ const Harness = struct {
     fibers: Fibers = undefined,
     api: Api = undefined,
     log: Log = .init(std.testing.allocator),
+    bridges: Bridges = .{ .a = std.testing.allocator },
     names: Game.Names = undefined,
     player: Game.Player = undefined,
     types: Types = undefined,
@@ -513,7 +518,7 @@ const Harness = struct {
         h.display.init(.of(std.testing.allocator), &h.fibers);
         h.settings = .{ .a = std.testing.allocator, .chosen = &h.player.chosen, .runtime = .none, .log = &h.log, .input = &h.display.input };
         h.history = .{ .a = std.testing.allocator, .log = &h.log };
-        try h.scene.init(std.testing.allocator, &h.log, &h.api.unit, h.api.variant);
+        try h.scene.init(std.testing.allocator, &h.log, &h.bridges, &h.api.unit, h.api.variant);
         try h.display.graphics.declare(&h.api.unit, h.api.variant);
     }
 
@@ -527,11 +532,12 @@ const Harness = struct {
         h.fibers.deinit();
         h.names.deinit();
         h.log.deinit();
+        h.bridges.deinit();
         h.api.deinit();
     }
 
     fn host(h: *Harness) Host {
-        return .{ .a = std.testing.allocator, .fibers = &h.fibers, .api = &h.api, .log = &h.log, .names = &h.names, .player = &h.player, .types = &h.types, .display = &h.display, .settings = &h.settings, .scene = &h.scene, .history = &h.history };
+        return .{ .a = std.testing.allocator, .fibers = &h.fibers, .api = &h.api, .log = &h.log, .bridges = &h.bridges, .names = &h.names, .player = &h.player, .types = &h.types, .display = &h.display, .settings = &h.settings, .scene = &h.scene, .history = &h.history };
     }
 
     fn said(h: *Harness, i: usize) []const u8 {
@@ -562,7 +568,7 @@ test "the same plugin in each language starts, works on a task, finds what's at 
         // NativeAOT's neither unload nor run on fibers
         const native = !std.mem.eql(u8, language, "cs");
         var why: []const u8 = "";
-        var all: PluginSkry = .{ .id = id, .api = &h.api, .targets = null };
+        var all: PluginSkry = .{ .id = id, .api = &h.api, .bridges = &h.bridges, .targets = null };
         defer all.deinit();
         const folders: []const PluginSkry.Folder = &.{.{ .id = "", .name = "Example", .path = "tests/plugins/skry" }};
         const sources = try all.read(h.fibers.io(), folders, null, std.testing.allocator, &why);

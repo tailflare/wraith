@@ -76,7 +76,7 @@ fn valueOf(comptime T: type, k: *const Scene.Kind, c: *const Component, entity: 
     // For another version of its type
     var buffer: [256]u8 align(16) = undefined;
     var fixed: std.heap.FixedBufferAllocator = .init(&buffer);
-    const v = x.as(fixed.allocator(), c) catch return null;
+    const v = (x.as(fixed.allocator(), c) catch return null) orelse return null;
     return @as(*const T, @ptrCast(@alignCast(v.ptr))).*;
 }
 

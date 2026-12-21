@@ -30,6 +30,7 @@ const Types = @import("types/Types.zig");
 const Display = @import("Display.zig");
 const Originals = @import("game/Originals.zig");
 const SigCache = @import("game/SigCache.zig");
+const Bridges = @import("Bridges.zig");
 const Plugins = @import("Plugins.zig");
 const HostPlugin = @import("HostPlugin.zig");
 const History = @import("history/History.zig");
@@ -49,6 +50,9 @@ fibers: Fibers,
 runtime: rt.Runtime,
 
 api: Api,
+
+/// Between plugins' units, and theirs and the API's.
+bridges: Bridges,
 log: Log,
 console: ?*LogConsole = null,
 plugins: Plugins = undefined,
@@ -118,12 +122,13 @@ pub fn start(init: *const L.Init) !*Runtime {
     errdefer gpa.free(pipe);
     const runtime: rt.Runtime = .from(try skry_rt.Runtime.create(usage.heap.named("promises")));
     errdefer runtime.drop();
-    r.* = .{ .fibers = undefined, .runtime = runtime, .api = try .init(usage.heap.named("api")), .log = .init(usage.heap.named("log")), .found = .init(gpa), .figures = .{ .runtime = runtime, .fibers = &r.fibers }, .about = undefined, .assets = undefined, .pipe = pipe, .unit = undefined };
+    r.* = .{ .fibers = undefined, .runtime = runtime, .api = try .init(usage.heap.named("api")), .bridges = .{ .a = usage.heap.named("bridges") }, .log = .init(usage.heap.named("log")), .found = .init(gpa), .figures = .{ .runtime = runtime, .fibers = &r.fibers }, .about = undefined, .assets = undefined, .pipe = pipe, .unit = undefined };
     errdefer r.found.deinit();
     r.about = try .init(r.found.allocator());
     r.assets = try .init(usage.heap.named("assets"));
     errdefer r.assets.deinit();
     errdefer r.api.deinit();
+    errdefer r.bridges.deinit();
     errdefer r.log.deinit();
     r.unit = try link.unit(usage.heap.named("link"));
     errdefer r.unit.deinit();
@@ -140,9 +145,9 @@ pub fn start(init: *const L.Init) !*Runtime {
     r.settings = .{ .a = usage.heap.named("settings"), .chosen = &r.player.chosen, .runtime = runtime, .log = &r.log, .input = &r.display.input };
     r.history = .{ .a = usage.heap.named("history"), .log = &r.log };
     errdefer r.history.deinit();
-    try r.scene.init(usage.heap.named("scene"), &r.log, &r.api.unit, r.api.variant);
+    try r.scene.init(usage.heap.named("scene"), &r.log, &r.bridges, &r.api.unit, r.api.variant);
     errdefer r.scene.deinit();
-    try r.plugins.init(runtime, .{ .a = usage.heap.named("plugins"), .fibers = &r.fibers, .api = &r.api, .log = &r.log, .names = &r.names, .player = &r.player, .types = &r.types, .display = &r.display, .settings = &r.settings, .scene = &r.scene, .history = &r.history, .usage = .from(&r.figures), .about = &r.about, .game_files = &r.game_files, .assets = &r.assets, .daemon = &r.daemon, .host_plugin = &r.host_plugin });
+    try r.plugins.init(runtime, .{ .a = usage.heap.named("plugins"), .fibers = &r.fibers, .api = &r.api, .bridges = &r.bridges, .log = &r.log, .names = &r.names, .player = &r.player, .types = &r.types, .display = &r.display, .settings = &r.settings, .scene = &r.scene, .history = &r.history, .usage = .from(&r.figures), .about = &r.about, .game_files = &r.game_files, .assets = &r.assets, .daemon = &r.daemon, .host_plugin = &r.host_plugin });
     errdefer r.plugins.deinit();
     try mem.probe.init();
     errdefer mem.probe.deinit();
@@ -220,6 +225,7 @@ pub fn finish(r: *Runtime, out: ?*handover.Writer) bool {
     r.unit.deinit();
     if (r.console) |c| c.close();
     r.log.deinit();
+    r.bridges.deinit();
     r.api.deinit();
     r.about.deinit();
     r.found.deinit();

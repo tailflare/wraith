@@ -240,7 +240,7 @@ fn put(x: *Rows, f: *const Shape.Part, seen: *Shape.Seen, row: []u8, e: W.Entity
     }
     const had = found orelse return false;
     if (seen.unit != had.unit or seen.type != had.type) seen.* = .{ .unit = had.unit, .type = had.type, .same = Stored.alike(.{ .unit = had.unit, .variant = had.variant, .type = had.type }, .{ .unit = c.unit, .variant = c.variant, .type = c.type }) };
-    const value = if (seen.same) had else Stored.converted(x.arena.allocator(), had, c) catch return false;
+    const value = if (seen.same) had else (Stored.converted(x.arena.allocator(), had, c) catch return false) orelse return false;
     @memcpy(at[0..w.size], value.ptr[0..w.size]);
     return true;
 }

@@ -104,12 +104,12 @@ const Test = struct {
         t.api = try .init(a);
         try t.names.init(a);
         t.history = .{ .a = a, .log = &t.h.log };
-        try t.scene.init(a, &t.h.log, &t.api.unit, t.api.variant);
+        try t.scene.init(a, &t.h.log, &t.h.bridges, &t.api.unit, t.api.variant);
         // Each update, so unread values are released in the next one
         t.scene.beat_ns = 0;
         for (&t.plugins, &t.h.plugins, skrys) |*p, *in, text| {
             try t.tmp.dir.writeFile(io, .{ .sub_path = "example.skry", .data = text });
-            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .targets = null }, .checked = undefined, .history = .{ .history = &t.history, .things = &in.things, .pending = .{ .a = a } }, .scene = .{ .pending = &p.history.pending, .scene = &t.scene, .views = .init(a), .things = &in.things, .game = &p.game, .arena = .init(a) }, .game = .{
+            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .bridges = &t.h.bridges, .targets = null }, .checked = undefined, .history = .{ .history = &t.history, .things = &in.things, .pending = .{ .a = a } }, .scene = .{ .pending = &p.history.pending, .scene = &t.scene, .views = .init(a), .things = &in.things, .game = &p.game, .arena = .init(a) }, .game = .{
                 .a = a,
                 .owner = .{ .id = in.things.id },
                 .log = &t.h.log,
@@ -333,29 +333,47 @@ test "a component's shown in a panel to change, with its steps to undo, and why 
     t.letGo();
 }
 
-test "two versions of a component have what's the same in both, and it outlives who set it" {
+test "a newer version of a component crosses the bridge both ways, and it outlives who set it" {
     var t: Test = undefined;
     try t.initWith(.{
         example_skry,
         \\namespace Example;
         \\use Wraith;
-        \\[Component(state)] struct Weather { sun: u8 = 3, name: string = "fine", wind: i32 = 7, rain: bool }
+        \\[Component(state)] struct Weather { rain: bool, wind: f32 = 0.5, name: string = "calm", sun: u8 = 3 }
     });
     defer t.deinit();
-    const Newer = extern struct { sun: u8, name: skry.String, wind: i32, rain: bool };
+    const Newer = extern struct { rain: bool, wind: f32, name: skry.String, sun: u8 };
     const mine = t.components(Weather, 0, "Example.Weather");
     const theirs = t.components(Newer, 1, "Example.Weather");
     try mine.set(game, .{ .rain = true, .wind = 0.25, .name = .from("wet") }).check();
     {
         const now = t.now(Newer, theirs, game).?;
-        try testing.expect(now.rain and now.sun == 3 and now.wind == 7);
+        try testing.expect(now.rain and now.sun == 3 and now.wind == 0.25);
         try testing.expectEqualStrings("wet", now.name.slice());
     }
-    try theirs.set(game, .{ .sun = 1, .name = .from("dry"), .wind = 2, .rain = false }).check();
+    try theirs.set(game, .{ .sun = 1, .name = .from("dry"), .wind = 0.75, .rain = false }).check();
     t.unload(1);
     const now = t.now(Weather, mine, game).?;
-    try testing.expect(!now.rain and now.wind == 0.5);
+    try testing.expect(!now.rain and now.wind == 0.75);
     try testing.expectEqualStrings("dry", now.name.slice());
+}
+
+test "a version of a component that breaks with another has none of its value" {
+    var t: Test = undefined;
+    try t.initWith(.{
+        example_skry,
+        \\namespace Example;
+        \\use Wraith;
+        \\[Component(state)] struct Weather { sun: u8 = 3, wind: i32 = 7 }
+    });
+    defer t.deinit();
+    const Other = extern struct { sun: u8, wind: i32 };
+    const mine = t.components(Weather, 0, "Example.Weather");
+    const theirs = t.components(Other, 1, "Example.Weather");
+    try mine.set(game, .{ .rain = true }).check();
+    std.testing.log_level = .err;
+    defer std.testing.log_level = .warn;
+    try testing.expectEqual(null, t.now(Other, theirs, game));
 }
 
 test "a component with a pointer in it isn't one" {

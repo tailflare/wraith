@@ -60,7 +60,7 @@ const Test = struct {
         try t.h.init(true);
         t.api = try .init(a);
         for (&t.plugins, &t.h.plugins) |*p, *in| {
-            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .targets = null }, .checked = undefined, .drawers = .{ .things = &in.things } };
+            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .bridges = &t.h.bridges, .targets = null }, .checked = undefined, .drawers = .{ .things = &in.things } };
             var problem: []const u8 = "";
             defer a.free(problem);
             errdefer std.debug.print("{s}\n", .{problem});

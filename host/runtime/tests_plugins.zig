@@ -23,6 +23,7 @@ const Scene = @import("scene/Scene.zig");
 const Assets = @import("assets/Assets.zig");
 const Store = @import("settings/Store.zig");
 const HostPlugin = @import("HostPlugin.zig");
+const Bridges = @import("Bridges.zig");
 const Fibers = @import("host_fibers").Fibers;
 const skry_rt = @import("skry_rt");
 const lang = @import("skry_lang");
@@ -34,6 +35,7 @@ pub const Harness = struct {
     tmp: testing.TmpDir,
     api: Api,
     log: Log,
+    bridges: Bridges,
     names: Game.Names,
     player: Game.Player,
     types: Types,
@@ -54,6 +56,7 @@ pub const Harness = struct {
         h.tmp = testing.tmpDir(.{});
         h.api = try .init(a);
         h.log = .init(a);
+        h.bridges = .{ .a = a };
         try h.names.init(a);
         h.runtime = .from(try skry_rt.Runtime.create(a));
         try h.fibers.init(a, .{ .workers = workers, .stack = Runtime.task_stack });
@@ -62,12 +65,12 @@ pub const Harness = struct {
         h.display.init(.of(a), &h.fibers);
         h.settings = .{ .a = a, .chosen = &h.player.chosen, .runtime = h.runtime, .log = &h.log, .input = &h.display.input };
         h.history = .{ .a = a, .log = &h.log };
-        try h.scene.init(a, &h.log, &h.api.unit, h.api.variant);
+        try h.scene.init(a, &h.log, &h.bridges, &h.api.unit, h.api.variant);
         try h.display.graphics.declare(&h.api.unit, h.api.variant);
         h.scene.follow(&h.display.graphics.phases);
         h.assets = try .init(a);
         h.host_plugin = .{};
-        try h.plugins.init(h.runtime, .{ .a = a, .fibers = &h.fibers, .api = &h.api, .log = &h.log, .names = &h.names, .player = &h.player, .types = &h.types, .display = &h.display, .settings = &h.settings, .scene = &h.scene, .history = &h.history, .assets = &h.assets, .host_plugin = &h.host_plugin });
+        try h.plugins.init(h.runtime, .{ .a = a, .fibers = &h.fibers, .api = &h.api, .log = &h.log, .bridges = &h.bridges, .names = &h.names, .player = &h.player, .types = &h.types, .display = &h.display, .settings = &h.settings, .scene = &h.scene, .history = &h.history, .assets = &h.assets, .host_plugin = &h.host_plugin });
     }
 
     pub fn deinit(h: *Harness) void {
@@ -86,6 +89,7 @@ pub const Harness = struct {
         h.runtime.drop();
         h.names.deinit();
         h.log.deinit();
+        h.bridges.deinit();
         h.api.deinit();
         h.tmp.cleanup();
         h.arena.deinit();
@@ -146,6 +150,17 @@ pub const Harness = struct {
         if (std.mem.eql(u8, id, "managed")) try cwd.copyFile("plugins/managed/wraith-clr.runtimeconfig.json", h.tmp.dir, "managed/wraith-clr.runtimeconfig.json", io, .{});
         try h.withDeps(id);
         return std.fs.path.join(a, &.{ ".zig-cache", "tmp", &h.tmp.sub_path, id });
+    }
+
+    /// The test plugins' library, with `oracle` for its `oracle.skry`.
+    fn example(h: *Harness, oracle: []const u8) !lang.Unit {
+        const a = h.arena.allocator();
+        const inputs = [_]lang.CheckInput{
+            .{ .path = "example.skry", .source = try std.Io.Dir.cwd().readFileAlloc(io, "tests/plugins/skry/example.skry", a, .unlimited) },
+            .{ .path = "oracle.skry", .source = oracle },
+        };
+        var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+        return lang.check(a, &inputs, .{ .name = "Example", .libraries = try h.api.libraries(a) }, &diagnostics);
     }
 
     /// Gives folder `name` the `deps` its code was built with.
@@ -604,6 +619,57 @@ test "what a plugin provides is had by those needing it, through others too, til
     }
     plugins.stop();
     plugins.idle();
+}
+
+test "what's provided with another version of its library crosses a bridge, unless what gets it is the newer" {
+    // Without `Square.side`, older
+    const square = "trait Square: Shape { fn side() f32; }";
+    for ([_]bool{ true, false }) |getter_older| {
+        var h: Harness = undefined;
+        try h.init(2);
+        defer h.deinit();
+        errdefer h.show();
+        const a = h.arena.allocator();
+        const plugins = &h.plugins;
+        const base = try h.fake("base", "example.base", fakes.cpp, "");
+        const top = try h.fake("top", "example.top", fakes.zig, "{ id: \"example.base\" }");
+        const oracle = try std.Io.Dir.cwd().readFileAlloc(io, "tests/plugins/skry/oracle.skry", a, .unlimited);
+        const older = try std.mem.replaceOwned(u8, a, oracle, square, "trait Square: Shape {}");
+        // The provider's from its files, what gets it from its `deps`
+        if (!getter_older) try h.write("base", "oracle.skry", older);
+        const units = [2]lang.Unit{ try h.example(older), try h.example(oracle) };
+        var text: std.Io.Writer.Allocating = .init(a);
+        try lang.skb.write(a, units[if (getter_older) 0 else 1], &text.writer);
+        try h.write("top", "deps/Example.skb", text.written());
+        try plugins.read(io, base, .{});
+        try plugins.read(io, top, .{});
+        try plugins.start();
+        plugins.idle();
+
+        const hashes = [2]u64{ units[0].decl(units[0].find("Example.Oracle.Square").?).hash, units[1].decl(units[1].find("Example.Oracle.Square").?).hash };
+        try testing.expect(hashes[0] != hashes[1]);
+        const of = struct {
+            fn of(hash: u64) Skry.TypeId {
+                return .{ .name = .from("Example.Oracle.Square"), .hash = hash };
+            }
+        }.of;
+        const given = W.Api.from(&plugins.named("example.base").?.plugin.?.lifetime.handed).plugins();
+        const getter = W.Api.from(&plugins.named("example.top").?.plugin.?.lifetime.handed).plugins();
+        var one: Skry.Any = undefined;
+        _ = given.table.?.provide(given.self, of(hashes[if (getter_older) 1 else 0]), .{ .self = &one, .table = @ptrCast(&one) });
+        const wanted = of(hashes[if (getter_older) 0 else 1]);
+        if (getter_older) {
+            const had = getter.table.?.get(getter.self, wanted);
+            try testing.expect(had.table != null);
+            try testing.expectEqual(had, getter.table.?.get(getter.self, wanted));
+        } else {
+            std.testing.log_level = .err;
+            defer std.testing.log_level = .warn;
+            try testing.expectEqual(null, getter.table.?.get(getter.self, wanted).table);
+        }
+        plugins.stop();
+        plugins.idle();
+    }
 }
 
 /// What a test plugin's `[Locates]` attribute is found by, made at run time.

@@ -5,6 +5,7 @@ const wraith = @import("wraith");
 const Api = @import("shared_units");
 const Player = @import("../player/Player.zig");
 const PluginSkry = @import("../PluginSkry.zig");
+const Bridges = @import("../Bridges.zig");
 const ScriptFile = @import("../ScriptFile.zig");
 const Definition = @import("Definition.zig");
 const Tweaks = @import("Tweaks.zig");
@@ -16,6 +17,7 @@ const path = "a.wrs";
 const Trial = struct {
     h: Player.Harness,
     api: Api,
+    bridges: Bridges,
     arena: std.heap.ArenaAllocator,
     tweaks: *Tweaks,
 
@@ -25,6 +27,7 @@ const Trial = struct {
     fn init(t: *Trial) !void {
         try t.h.init();
         t.api = try .init(testing.allocator);
+        t.bridges = .{ .a = testing.allocator };
         t.arena = .init(testing.allocator);
         t.tweaks = &t.h.player.tweaks;
         t.broken = "";
@@ -34,6 +37,7 @@ const Trial = struct {
     fn deinit(t: *Trial) void {
         t.tweaks.forget();
         t.h.deinit();
+        t.bridges.deinit();
         t.api.deinit();
         t.arena.deinit();
     }
@@ -49,7 +53,7 @@ const Trial = struct {
         try project.write(place.path, try std.fmt.allocPrint(a, "use Wraith;\n{s}", .{source}));
         defer project.remove(place.path);
         var why: []const u8 = "";
-        var all: PluginSkry = .{ .id = place.plugin, .api = &t.api, .targets = null };
+        var all: PluginSkry = .{ .id = place.plugin, .api = &t.api, .bridges = &t.bridges, .targets = null };
         defer all.deinit();
         const sources = try all.read(t.h.fibers.io(), &.{.{ .id = "", .name = "", .path = "" }}, project, a, &why);
         defer sources.unref();

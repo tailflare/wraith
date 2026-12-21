@@ -156,23 +156,20 @@ pub fn holds(s: *const Stored, x: dyn.Value) bool {
     return alike(.of(a), .of(x)) and (dyn.equal(a, x) catch false);
 }
 
-/// The value as `c`'s type. A different version of the type gets the matching fields, and defaults for the rest.
-pub fn as(s: *const Stored, a: Allocator, c: *const Component) error{OutOfMemory}!dyn.Value {
+/// The value as `c`'s type, as `converted` gives it.
+pub fn as(s: *const Stored, a: Allocator, c: *const Component) error{OutOfMemory}!?dyn.Value {
     return converted(a, s.value, c);
 }
 
-/// Converts a plugin's `x` to `c`'s type, in `a`, or returns `x` itself if they're the same.
-pub fn converted(a: Allocator, x: dyn.Value, c: *const Component) error{OutOfMemory}!dyn.Value {
+/// A plugin's `x` as `c`'s type, through their units' bridge, in `a`. `x` itself if it's the same. Null if neither
+/// version works as the other, which `Bridges` logs.
+pub fn converted(a: Allocator, x: dyn.Value, c: *const Component) error{OutOfMemory}!?dyn.Value {
     if (x.unit == c.unit and x.type == c.type and x.variant == c.variant) return x;
-    if (alike(.of(x), .{ .unit = c.unit, .variant = c.variant, .type = c.type })) return .at(c.unit, c.variant, c.type, x.ptr);
+    var why: []const u8 = "";
+    const found = try c.bridges.between(a, .{ .unit = x.unit, .variant = x.variant }, .{ .unit = c.unit, .variant = c.variant }, &why) orelse return null;
+    if (found.bridge.isAlike(found.first, x.type)) return .at(c.unit, c.variant, c.type, x.ptr);
     const out = try c.start(a);
-    for (c.fields) |*f| {
-        const from = x.field((x.fieldIndex(f.as.name) catch null) orelse continue) catch continue;
-        const to = out.field(f.index) catch continue;
-        if (!alike(.of(from), .of(to))) continue;
-        const n: usize = @intCast(to.size());
-        if (from.size() == n) @memcpy(to.ptr[0..n], from.ptr[0..n]);
-    }
+    found.bridge.convertValue(found.first, x, out) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     return out;
 }
 
