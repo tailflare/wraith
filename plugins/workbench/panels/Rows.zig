@@ -12,6 +12,7 @@
 //!     fn tip(row, column, a: Allocator) []const u8
 //!     fn put(row, column, ui) bool                    Draws it, or false for the text
 //!     fn before(a, b, sort) bool                      Instead of `order`
+//!     fn searches(column) bool                        Whether the filter looks in it
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -161,7 +162,10 @@ pub fn Rows(comptime Row: type) type {
             const wanted = s.filter.items;
             if (wanted.len == 0) return true;
             defer _ = s.said.reset(.retain_capacity);
-            for (0..s.columns.len) |i| if (std.ascii.findIgnoreCase(row.text(i, s.said.allocator()), wanted) != null) return true;
+            for (0..s.columns.len) |i| {
+                if (@hasDecl(Row, "searches")) if (!Row.searches(i)) continue;
+                if (std.ascii.findIgnoreCase(row.text(i, s.said.allocator()), wanted) != null) return true;
+            }
             return false;
         }
 
@@ -352,4 +356,31 @@ test "sorted and filtered, till they're copied again" {
     rows.restart();
     try rows.arrange();
     try testing.expectEqual(0, rows.keys.items.len);
+}
+
+const Costly = struct {
+    key: u64,
+    word: []const u8,
+
+    fn text(x: Costly, column: usize, _: std.mem.Allocator) []const u8 {
+        return if (column == 0) x.word else unreachable;
+    }
+
+    pub fn searches(column: usize) bool {
+        return column == 0;
+    }
+
+    fn order(a: Costly, b: Costly, _: usize) std.math.Order {
+        return words(a.word, b.word);
+    }
+};
+
+test "the filter doesn't read columns it doesn't search" {
+    const testing = std.testing;
+    var rows: Rows(Costly) = .init(testing.allocator, .none, &.{ .{ .title = .from("Word") }, .{ .title = .from("Value") } }, .{ .column = 0 });
+    defer rows.deinit();
+    for ([_][]const u8{ "banana", "cherry" }, 1..) |word, i| try rows.add(.{ .key = i, .word = word });
+    rows.setFilter("an");
+    try rows.arrange();
+    try testing.expectEqualSlices(u64, &.{1}, rows.keys.items);
 }

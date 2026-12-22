@@ -17,8 +17,21 @@ showing: u32 = 0,
 kinds: listing.Rows(KindRow),
 entities: listing.Rows(EntityRow),
 
+/// The scene's generation when `entities` was listed.
+listed_at: ?u64 = null,
+
+/// Components of the entities whose rows are drawn, since the last refresh.
+read: std.hash_map.Auto(W.EntityId, []const Read) = .empty,
+reading: std.heap.ArenaAllocator,
+
 /// The text above the table, read along with the rows.
 said: std.ArrayList(u8) = .empty,
+
+/// Live values stop updating if they aren't read for 250 ms.
+const entities_often = 200;
+
+/// One component's value, as text.
+const Read = struct { component: []const u8, generation: u64, value: []const u8 };
 
 const shown = [_]wraith.skry.String{ .from("Components"), .from("Entities") };
 
@@ -72,25 +85,31 @@ const KindRow = struct {
 const entity_columns = [_]Ui.Column{
     .{ .title = .from("Entity"), .part = 24, .digits = 10 },
     .{ .title = .from("Component"), .part = 20, .digits = 10 },
-    .{ .title = .from("Generation"), .part = 12, .digits = 6, .@"align" = .right, .down = true },
-    .{ .title = .from("Value"), .part = 44, .digits = 16 },
+    .{ .title = .from("Generation"), .part = 12, .digits = 6, .@"align" = .right, .sorts = false },
+    .{ .title = .from("Value"), .part = 44, .digits = 16, .sorts = false },
 };
 
 const EntityRow = struct {
     key: u64,
-    entity: u64,
+    panel: *Debug,
+    entity: W.EntityId,
     label: []const u8,
     component: []const u8,
-    generation: u64,
-    value: []const u8,
 
     pub fn text(r: EntityRow, column: usize, a: std.mem.Allocator) []const u8 {
         return switch (column) {
             0 => r.label,
             1 => r.component,
-            2 => units.count(a, r.generation),
-            else => r.value,
+            else => {
+                const now = r.panel.readOf(r.entity, r.component) orelse return "";
+                return if (column == 2) units.count(a, now.generation) else now.value;
+            },
         };
+    }
+
+    /// Reading every value slows the game.
+    pub fn searches(column: usize) bool {
+        return column < 2;
     }
 
     pub fn tone(_: EntityRow, column: usize) Ui.Tone {
@@ -98,12 +117,7 @@ const EntityRow = struct {
     }
 
     pub fn order(a: EntityRow, b: EntityRow, column: usize) std.math.Order {
-        const by = switch (column) {
-            0 => std.math.order(a.entity, b.entity),
-            1 => listing.words(a.component, b.component),
-            2 => std.math.order(a.generation, b.generation),
-            else => listing.words(a.value, b.value),
-        };
+        const by = if (column == 0) std.math.order(@backingInt(a.entity), @backingInt(b.entity)) else listing.words(a.component, b.component);
         return if (by == .eq) listing.words(a.component, b.component) else by;
     }
 };
@@ -123,6 +137,7 @@ pub fn open(p: *Debug, shared: *Shared) void {
         .shared = shared,
         .kinds = .init(shared.a, shared.api.clipboard(), &kind_columns, .{ .column = 0 }),
         .entities = .init(shared.a, shared.api.clipboard(), &entity_columns, .{ .column = 0 }),
+        .reading = .init(shared.a),
     };
     p.view.open(shared, p, .{ .key = .from("scene_debug"), .title = .from("Scene debug"), .icon = .from("bug") });
 }
@@ -131,11 +146,13 @@ pub fn close(p: *Debug) void {
     p.view.close();
     p.kinds.deinit();
     p.entities.deinit();
+    p.read.deinit(p.shared.a);
+    p.reading.deinit();
     p.said.deinit(p.shared.a);
 }
 
 pub fn build(p: *Debug, _: std.mem.Allocator, ui: Ui.View) !void {
-    ui.live(described.often, .init(p, list));
+    ui.live(if (p.showing == 1) entities_often else described.often, .init(p, list));
     const corner = ui.corner();
     corner.with(.{ .key = .from("showing"), .width = 124 }).choice("", @as([]const wraith.skry.String, &shown), p.showing, .init(p, setShowing));
     switch (p.showing) {
@@ -163,7 +180,6 @@ fn list(p: *Debug, ui: Ui.View) void {
 
 fn listed(p: *Debug, ui: Ui.View, comptime i: u32, comptime take: fn (*Debug) anyerror!void, none: []const u8) void {
     const rows = p.rowsOf(i);
-    rows.restart();
     take(p) catch {};
     ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .size = .small, .tone = .soft }).text(p.said.items);
     rows.table(ui.with(.{ .key = .from(names[i]) }).column(), none, .none) catch {};
@@ -186,6 +202,7 @@ fn say(p: *Debug, f: W.SceneFigures) !void {
 }
 
 fn takeKinds(p: *Debug) anyerror!void {
+    p.kinds.restart();
     const f = p.shared.api.scene().figures();
     try p.say(f);
     for (f.kinds.slice()) |k| {
@@ -194,21 +211,50 @@ fn takeKinds(p: *Debug) anyerror!void {
     }
 }
 
-/// From a view, with live values from the newest frame.
+/// Lists them again if any came or went. Values are read as rows are drawn.
 fn takeEntities(p: *Debug) anyerror!void {
+    p.read.clearRetainingCapacity();
+    _ = p.reading.reset(.retain_capacity);
     const api = p.shared.api.scene();
     try p.say(api.figures());
     const view = api.view();
     if (view.table == null) return;
     defer view.drop();
+    const generation = view.generation();
+    if (p.listed_at == generation) return;
+    p.listed_at = null;
+    p.entities.restart();
     const a = p.entities.arena.allocator();
-    for (view.entities()) |one| {
-        const label = try std.fmt.allocPrint(a, "{d} {s}", .{ @backingInt(one.entity), one.name.slice() });
-        for ((view.components(one.entity) catch continue)) |c| {
-            const component = try p.entities.text(c.name.slice());
-            try p.entities.add(.{ .key = listing.keyOf(.{ @backingInt(one.entity), component }), .entity = @backingInt(one.entity), .label = label, .component = component, .generation = c.generation, .value = try valueOf(a, c) });
+    var labels: std.hash_map.Auto(W.EntityId, []const u8) = .empty;
+    defer labels.deinit(p.shared.a);
+    for (view.entities()) |one| try labels.put(p.shared.a, one.entity, try std.fmt.allocPrint(a, "{d} {s}", .{ @backingInt(one.entity), one.name.slice() }));
+    for (view.types()) |one| {
+        const component = try p.entities.text(one.name.slice());
+        for (view.having(component)) |entity| {
+            const label = labels.get(entity) orelse continue;
+            try p.entities.add(.{ .key = listing.keyOf(.{ @backingInt(entity), component }), .panel = p, .entity = entity, .label = label, .component = component });
         }
     }
+    p.listed_at = generation;
+}
+
+/// `entity`'s `component`, or null without a value yet. Lasts until the next refresh.
+fn readOf(p: *Debug, entity: W.EntityId, component: []const u8) ?Read {
+    const all = p.read.get(entity) orelse (p.readAll(entity) catch return null);
+    for (all) |one| if (std.mem.eql(u8, one.component, component)) return one;
+    return null;
+}
+
+fn readAll(p: *Debug, entity: W.EntityId) ![]const Read {
+    const view = p.shared.api.scene().view();
+    if (view.table == null) return error.OutOfMemory;
+    defer view.drop();
+    const a = p.reading.allocator();
+    const from: []const W.ComponentInfo = view.components(entity) catch &.{};
+    const all = try a.alloc(Read, from.len);
+    for (all, from) |*to, c| to.* = .{ .component = try a.dupe(u8, c.name.slice()), .generation = c.generation, .value = try valueOf(a, c) };
+    try p.read.put(p.shared.a, entity, all);
+    return all;
 }
 
 /// Its fields with their values, in `a`.
