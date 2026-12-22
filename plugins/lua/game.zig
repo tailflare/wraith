@@ -209,7 +209,8 @@ fn viewIndex(state: ?*c.lua_State) callconv(.c) c_int {
     const v = self(View, L, view_meta);
     return values.guarded(L, struct {
         fn run(cx: *Call, view: View, key: []const u8) Fail!c_int {
-            return @intFromBool(try G.inView(cx, view, key) != null);
+            if (try G.inView(cx, view, key) != null) return 1;
+            return pushPart(cx.on, .{ .function = try G.methodOf(cx, view, key) orelse return 0 });
         }
     }.run, .{ v, keyOf(L) orelse return 0 });
 }

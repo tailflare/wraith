@@ -84,7 +84,8 @@ const Writer = struct {
             },
             .static => |s| {
                 try doc(w.a, out, "    ", x.doc);
-                try out.print(w.a, "    let {s}: {s};\n\n", .{ leaf, try w.tsType(s.type) });
+                // Null till the game's made it
+                try out.print(w.a, "    let {s}: {s}{s};\n\n", .{ leaf, try w.tsType(s.type), if (s.instance) " | null" else "" });
             },
             else => unreachable,
         }

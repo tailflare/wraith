@@ -1,8 +1,9 @@
 //! `wraith-lua-sdk.exe`: writes LuaLS annotations for a script's `.skry`.
-//! Each library gets a `<library>.lua`, and the runtime's own are in `runtime.lua`.
+//! Each library gets a `<library>.lua`, and the runtime's own are in `runtime.lua`. `check` compiles Lua files.
 
 const std = @import("std");
 const sdk = @import("script_sdk");
+const lua = @import("lua");
 const Unit = sdk.Unit;
 
 const Allocator = std.mem.Allocator;
@@ -19,7 +20,29 @@ const Language = struct {
     pub const runtime = @embedFile("runtime.lua");
     pub const File = Declarations;
     pub const declare = declareIn;
+    pub const check = checkFiles;
 };
+
+/// Compiles each file, saying what doesn't. False if any doesn't.
+fn checkFiles(a: Allocator, io: std.Io, paths: []const []const u8) !bool {
+    const L = lua.luaL_newstate() orelse return error.OutOfMemory;
+    defer lua.lua_close(L);
+    var whole = true;
+    for (paths) |path| {
+        const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| {
+            std.debug.print("{s}: can't read it: {t}\n", .{ path, err });
+            whole = false;
+            continue;
+        };
+        const name = try std.fmt.allocPrintSentinel(a, "@{s}", .{path}, 0);
+        if (lua.luaL_loadbufferx(L, text.ptr, text.len, name.ptr, "t") != lua.LUA_OK) {
+            std.debug.print("{s}\n", .{lua.lua_tolstring(L, -1, null)});
+            whole = false;
+        }
+        lua.lua_settop(L, 0);
+    }
+    return whole;
+}
 
 const Declarations = struct {
     types: std.ArrayList(u8) = .empty,
@@ -28,12 +51,16 @@ const Declarations = struct {
     tables: std.array_hash_map.String(bool) = .empty,
     code: std.ArrayList(u8) = .empty,
 
+    /// Types whose views have methods, each declared once.
+    viewed: std.StringHashMapUnmanaged(void) = .empty,
+
     pub fn text(f: *Declarations, a: Allocator) Error![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         try out.appendSlice(a, f.types.items);
-        // Classes, so a name that isn't in one is flagged. A struct's own name is its views' class
+        // Classes, so a name that isn't in one is flagged. A struct's own name is its views' class.
+        // LuaLS infers a generic's `T` from a `---@type`, never from what a class inherits
         for (f.tables.keys(), f.tables.values()) |t, is_struct| {
-            if (is_struct) try out.print(a, "\n---@class {s}.struct : Wraith.Script.Struct<{s}>\n{s} = {{}}\n", .{ t, t, t }) else try out.print(a, "\n---@class {s}\n{s} = {{}}\n", .{ t, t });
+            if (is_struct) try out.print(a, "\n---@class {s}.struct : Wraith.Script.Struct<{s}>\n{s} = {{}}\n\n---@type Wraith.Script.Struct<{s}>\n{s} = {{}}\n", .{ t, t, t, t, t }) else try out.print(a, "\n---@class {s}\n{s} = {{}}\n", .{ t, t });
         }
         try out.appendSlice(a, f.code.items);
         return out.items;
@@ -63,11 +90,14 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
         .function => |f| {
             try file.code.append(a, '\n');
             try code.function(ns, ".", leaf, x.doc, f.signature);
+            if (sdk.takesThis(u, f.signature, ns)) try code.method(file, ns, leaf, x.doc, f.signature);
         },
-        inline .static, .constant => |v| {
+        inline .static, .constant => |v, kind| {
             try file.code.append(a, '\n');
             try code.doc(x.doc);
-            try file.code.print(a, "---@type {s}\n{s} = nil\n", .{ try code.luaType(v.type), try member(a, ns, ".", leaf) });
+            // Nil till the game's made it
+            const optional = if (kind == .static and v.instance) "?" else "";
+            try file.code.print(a, "---@type {s}{s}\n{s} = nil\n", .{ try code.luaType(v.type), optional, try member(a, ns, ".", leaf) });
         },
         else => {
             try w.declare(x);
@@ -140,11 +170,18 @@ const Writer = struct {
             .trait => |t| {
                 try w.print("---@class {s}", .{name});
                 for (t.bases, 0..) |b, i| try w.print("{s}{s}", .{ if (i == 0) " : " else ", ", try w.luaType(b) });
+                try w.print("\n", .{});
+                for (t.functions) |m| if (w.isField(x, m)) {
+                    const sig = if (m.async_version) |i| t.functions[i].signature else m.signature;
+                    try w.print("---\n", .{});
+                    try w.describe(m.doc, sig);
+                    try w.print("---@field {s} {s}\n", .{ try key(a, m.name), try w.funOn(name, sig) });
+                };
                 // What its methods are on
                 const on = try a.dupe(u8, x.name);
                 std.mem.replaceScalar(u8, on, '.', '_');
-                try w.print("\nlocal {s} = {{}}\n", .{on});
-                for (t.functions) |m| if (m.async_of == null and sdk.isCallable(m)) {
+                try w.print("local {s} = {{}}\n", .{on});
+                for (t.functions) |m| if (m.async_of == null and sdk.isCallable(m) and !w.isField(x, m)) {
                     try w.print("\n", .{});
                     // One that parks is waited for as its async version is
                     var of = w;
@@ -154,6 +191,16 @@ const Writer = struct {
             },
             .function, .static, .constant, .attribute, .table => unreachable,
         }
+    }
+
+    /// Whether `m` is declared as a field: LuaLS gives a callback its `T` only there.
+    fn isField(w: Writer, x: *const Unit.Decl, m: Unit.Trait.Method) bool {
+        if (x.generics.len == 0 or m.generics.len > 0 or m.async_of != null or !sdk.isCallable(m)) return false;
+        for (sdk.paramsOf(m.signature)) |p| {
+            const t = w.u.resolved(p.type);
+            if ((if (t == .optional) w.u.resolved(t.optional) else t) == .function) return true;
+        }
+        return false;
     }
 
     fn fields(w: Writer, x: *const Unit.Decl, c: Unit.Container) Error!void {
@@ -172,13 +219,7 @@ const Writer = struct {
     }
 
     fn function(w: Writer, on: []const u8, sep: []const u8, name: []const u8, text: ?[]const u8, sig: Unit.Signature) Error!void {
-        const a = w.a;
-        // A blank line between each
-        var parts: std.ArrayList([]const u8) = .empty;
-        if (text) |t| try parts.append(a, std.mem.trim(u8, t, " \n"));
-        if (sdk.promised(w.u, sig.ret) != null) try parts.append(a, "Suspends the calling task until it's done, like an await.");
-        if (sdk.errorSet(w.u, sig.ret)) |set| try parts.append(a, try std.fmt.allocPrint(a, "Raises {s}'s errors by name.", .{try w.luaType(set)}));
-        if (parts.items.len > 0) try w.doc(try std.mem.join(a, "\n\n", parts.items));
+        try w.describe(text, sig);
         if (w.generic) |g| try w.print("---@generic {s}\n", .{g});
         const needed = sdk.needed(w.u, sig);
         for (sdk.paramsOf(sig), 0..) |p, i| try w.print("---@param {s}{s} {s}\n", .{ try sdk.unreserved(w.a, p.name, &reserved), if (i >= needed) "?" else "", try w.paramType(p) });
@@ -187,6 +228,31 @@ const Writer = struct {
         var names: std.ArrayList(u8) = .empty;
         for (sdk.paramsOf(sig), 0..) |p, i| try names.print(w.a, "{s}{s}", .{ if (i > 0) ", " else "", try sdk.unreserved(w.a, p.name, &reserved) });
         try w.print("{s}\n", .{try stub(w.a, on, sep, name, names.items)});
+    }
+
+    /// A function's doc, and how it waits and fails.
+    fn describe(w: Writer, text: ?[]const u8, sig: Unit.Signature) Error!void {
+        const a = w.a;
+        // A blank line between each
+        var parts: std.ArrayList([]const u8) = .empty;
+        if (text) |t| try parts.append(a, std.mem.trim(u8, t, " \n"));
+        if (sdk.promised(w.u, sig.ret) != null) try parts.append(a, "Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.");
+        if (sdk.errorSet(w.u, sig.ret)) |set| try parts.append(a, try std.fmt.allocPrint(a, "Raises a `Wraith.Script.Error` of {s}.", .{try w.luaType(set)}));
+        if (parts.items.len > 0) try w.doc(try std.mem.join(a, "\n\n", parts.items));
+    }
+
+    /// A type's function on its views, `view:name(...)`, taking it as `this`.
+    fn method(w: Writer, file: *Declarations, on: []const u8, name: []const u8, text: ?[]const u8, sig: Unit.Signature) Error!void {
+        const local = try w.a.dupe(u8, on);
+        std.mem.replaceScalar(u8, local, '.', '_');
+        if (!file.viewed.contains(on)) {
+            try file.viewed.put(w.a, on, {});
+            try w.print("\n---@class {s}\nlocal {s} = {{}}\n", .{ on, local });
+        }
+        var rest = sig;
+        rest.params = sig.params[1..];
+        try w.print("\n", .{});
+        try w.function(local, ":", name, text, rest);
     }
 
     fn doc(w: Writer, text: ?[]const u8) Error!void {
@@ -238,9 +304,16 @@ const Writer = struct {
     }
 
     fn funType(w: Writer, sig: Unit.Signature) Error![]const u8 {
+        return w.funOn(null, sig);
+    }
+
+    /// A function's type, a method's with the type it's on.
+    fn funOn(w: Writer, on: ?[]const u8, sig: Unit.Signature) Error![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         try out.appendSlice(w.a, "fun(");
-        for (sdk.paramsOf(sig), 0..) |p, i| try out.print(w.a, "{s}{s}: {s}", .{ if (i > 0) ", " else "", try sdk.unreserved(w.a, p.name, &reserved), try w.paramType(p) });
+        if (on) |t| try out.print(w.a, "self: {s}", .{t});
+        const needed = sdk.needed(w.u, sig);
+        for (sdk.paramsOf(sig), 0..) |p, i| try out.print(w.a, "{s}{s}{s}: {s}", .{ if (i > 0 or on != null) ", " else "", try sdk.unreserved(w.a, p.name, &reserved), if (on != null and i >= needed) "?" else "", try w.paramType(p) });
         try out.append(w.a, ')');
         const gives = try w.resultType(sig);
         if (!std.mem.eql(u8, gives, "nil")) try out.print(w.a, ": {s}", .{gives});
@@ -340,6 +413,9 @@ test "a script's types and game code, as LuaLS annotations" {
         \\/// Kills one.
         \\[Export("t.dll")] fn kill(who: *Vec) Lost!?*Vec;
         \\[Export("t.dll")] static count: u32;
+        \\struct Mob { hp: u32, [Export("t.dll")] fn heal(by: u32) u32; [Export("t.dll")] static fn spawn() *Mob; }
+        \\[Locates, On(struct)] attribute Where { at: string }
+        \\[Where("boss")] struct Boss { hp: u32 }
     );
     try sdk.expectParts(try files.names.getPtr("t").?.text(a), &.{
         "--- A point.\n---@class T.Vec\n---@field x number\n---@field y? number\n---@field label? string?\n",
@@ -348,21 +424,25 @@ test "a script's types and game code, as LuaLS annotations" {
         "---@class T.Bits\n---@field on? boolean\n---@field level? integer\n",
         "---@class T.Mover\nlocal T_Mover = {}\n\n---@param end_ T.Vec\n---@param by? number?\n---@return integer\nfunction T_Mover:move(end_, by) end\n",
         "T_Mover[\"repeat\"] = function(self) end\n",
-        "---@class T.Box<T>\nlocal T_Box = {}\n\n---@return T?\nfunction T_Box:get() end\n\n---@return T\nfunction T_Box:first() end\n",
-        "---@param value T\n---@param old? T?\n---@param work? (fun(value: T): T?)\nfunction T_Box:set(value, old, work) end\n",
+        "---@class T.Box<T>\n---\n---@field set fun(self: T.Box<T>, value: T, old?: T?, work?: (fun(value: T): T?))\nlocal T_Box = {}\n\n---@return T?\nfunction T_Box:get() end\n\n---@return T\nfunction T_Box:first() end\n",
         "---@generic T\n---@param T Wraith.Script.Struct<T>\n---@param name string\n---@return T.Box<T>\nfunction T_Root:box(T, name) end\n",
-        "\n\n--- Suspends the calling task until it's done, like an await.\nfunction T_Mover:later() end\n",
-        "--- Looks for it.\n---\n--- Suspends the calling task until it's done, like an await.\n---\n--- Raises T.Lost's errors by name.\n---@param name string\n---@return T.Vec?\nfunction T_Mover:find(name) end\n",
-        "\n\n--- Suspends the calling task until it's done, like an await.\n---@param ms integer\n---@return boolean\nfunction T_Mover:rest(ms) end\n",
+        "\n\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\nfunction T_Mover:later() end\n",
+        "--- Looks for it.\n---\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\n---\n--- Raises a `Wraith.Script.Error` of T.Lost.\n---@param name string\n---@return T.Vec?\nfunction T_Mover:find(name) end\n",
+        "\n\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\n---@param ms integer\n---@return boolean\nfunction T_Mover:rest(ms) end\n",
         "---@return string\nfunction T_Mover:data() end\n",
         "---@param changed? (fun(count: integer): boolean)?\n",
         "---@return Skry.Map<string, integer>\n",
-        "\n---@class T\nT = {}\n\n---@class T.Vec.struct : Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n\n---@class T.addresses\nT.addresses = {}\n",
+        "\n---@class T\nT = {}\n\n---@class T.Vec.struct : Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n\n---@type Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n\n---@class T.addresses\nT.addresses = {}\n",
         "---@param address Wraith.Script.Address\n---@return T.Vec?\nfunction T.Vec.at(address) end\n",
         "---@type integer\nT.most = nil\n",
-        "--- Kills one.\n---\n--- Raises T.Lost's errors by name.\n---@param who T.Vec\n---@return T.Vec?\nfunction T.kill(who) end\n\n---@return integer\nfunction T.addresses.kill() end\n",
+        "--- Kills one.\n---\n--- Raises a `Wraith.Script.Error` of T.Lost.\n---@param who T.Vec\n---@return T.Vec?\nfunction T.kill(who) end\n\n---@return integer\nfunction T.addresses.kill() end\n",
         "---@type integer\nT.count = nil\n",
+        "---@param this T.Mob\n---@param by integer\n---@return integer\nfunction T.Mob.heal(this, by) end\n",
+        "\n---@class T.Mob\nlocal T_Mob = {}\n\n---@param by integer\n---@return integer\nfunction T_Mob:heal(by) end\n",
+        "---@return T.Mob\nfunction T.Mob.spawn() end\n",
+        "---@type T.Boss?\nT.Boss.instance = nil\n",
     });
+    try std.testing.expectEqual(null, std.mem.indexOf(u8, try files.names.getPtr("t").?.text(a), "T_Mob:spawn"));
     // Lua's own aren't named
     const skry_text = try files.names.getPtr("skry").?.text(a);
     for ([_][]const u8{ "Skry.Blob", "Skry.Promise", "Skry.Done" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, n));

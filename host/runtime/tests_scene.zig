@@ -40,7 +40,7 @@ test "a plugin's script sets state and applies it, and hears it's gone before it
         try h.init(2);
         defer h.deinit();
         errdefer h.show();
-        const folder = try h.folder("rains", "example.rains", try std.fmt.allocPrint(h.arena.allocator(), "title: \"Rains\", scripts: {{ \"{s}\" }}", .{name}), null);
+        const folder = try h.folder("rains", "example.rains", try std.fmt.allocPrint(h.arena.allocator(), "title: \"Rains\", wrs: {{ \"{s}\" }}", .{name}), null);
         try h.write("rains", "weather.skry",
             \\namespace Example;
             \\use Wraith;

@@ -256,7 +256,7 @@ test "a plugin's tweaks are there while it runs, and come out as it stops" {
 /// A plugin with `script`, in `name`'s language, that attaches to its tweaks.
 fn startAttaching(h: *Harness, comptime runner: []const u8, name: []const u8, script: []const u8) !void {
     const a = h.arena.allocator();
-    const folder = try h.folder("does", "example.does", try std.fmt.allocPrint(a, "title: \"Does\", scripts: {{ \"{s}\" }}", .{name}), null);
+    const folder = try h.folder("does", "example.does", try std.fmt.allocPrint(a, "title: \"Does\", wrs: {{ \"{s}\" }}", .{name}), null);
     try h.write("does", "items.skry",
         \\namespace Example;
         \\use Wraith;

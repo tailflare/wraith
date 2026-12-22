@@ -40,6 +40,16 @@ assert(mob.hp == 70 and nxt == mob.next and nxt.hp == 7 and nxt.next == nil)
 assert(O.Mob.at(O.addresses.mob()) == mob and O.Mob.size > 0 and O.Mob.name == "Example.Oracle.Mob")
 assert(O.Mob.at(0) == nil and mob.nothing == nil)
 raises("can't read 4 bytes", function() return O.Mob.at(16).hp end)
+assert(mob:heal(5) == 75 and mob.hp == 75 and nxt:heal(1) == 8 and mob.missing == nil)
+mob.hp = 70
+local floats = O.lanes.floats
+floats[1] = floats[1] + 0.5
+O.lanes.floats = floats
+assert(O.lanes.floats[1] == 1.5 and O.lanes.floats[4] == 4 and O.lanes.bits[1] == 0x3FC00000)
+assert(O.Boss.instance == nil)
+O.boss = mob
+assert(O.Boss.instance.hp == 70)
+O.boss = nil
 
 -- Functions taken, and kept past the call
 assert(O.apply(function(n) return n * 2 end, 21) == 42)
@@ -56,6 +66,7 @@ function shape:name() return "lua shape" end
 function shape:check(limit)
     if limit > 10 then error("TooBig: past ten") end
     if limit == 0 then error("whatever") end
+    if limit == 5 then error({ error = "Missing", message = "five" }) end
     return limit + 1
 end
 function shape:later(n)
@@ -67,9 +78,12 @@ assert(O.measure(shape) == 4 and O.describe(shape) == "a lua shape")
 assert(O.checked(shape, 3) == 4)
 raises("TooBig: past ten", O.checked, shape, 11)
 raises("Failed", O.checked, shape, 0)
+raises("Missing: five", O.checked, shape, 5)
+local ok, e = pcall(O.checked, shape, 5)
+assert(not ok and e.error == "Missing" and e.message == "five", tostring(e))
 assert(O.waited(shape, 4) == 8)
 raises("Missing", O.waited, shape, 0)
-assert(O.dropped() == 7)
+assert(O.dropped() == 9)
 -- It's itself again, through a class too
 assert(O.same(shape) == shape and O.same(nil) == nil)
 local derived = setmetatable({}, { __index = shape })
@@ -82,6 +96,43 @@ raises("TooBig", function() square:check(11) end)
 raises("call side with ':'", function() square.side() end)
 assert(O.same(square):area(1) == 9)
 assert(O.measure(square) == 18)
+ok, e = pcall(square.check, square, 11)
+assert(not ok and e.error == "TooBig" and tostring(e):find("TooBig", 1, true), tostring(e))
+do
+    local s <close> = O.square(2)
+    assert(s:side() == 2)
+end
+assert(square:side() == 0)
 raises("expected a Example.Oracle.Shape", O.measure, wraith)
+
+-- Coroutines: async calls in them yield, and their promises are awaited
+local tasks = wraith:tasks()
+local order = {}
+local a = wraith:async(function(n)
+    tasks:delay(20)
+    order[#order + 1] = "a"
+    return n, n * 2
+end, 3)
+local b = wraith:async(function()
+    order[#order + 1] = "b"
+    return "b"
+end)
+assert(tostring(a) == "Promise (pending)" and tostring(b) == "Promise (done)")
+local x, y = a:await()
+assert(x == 3 and y == 6 and b:await() == "b" and order[1] == "b" and order[2] == "a")
+local failing = wraith:async(function()
+    tasks:delay(1)
+    error({ error = "Missing", message = "gone" })
+end)
+ok, e = pcall(failing.await, failing)
+assert(not ok and e.error == "Missing", tostring(e))
+local outer = wraith:async(function()
+    return wraith:async(function()
+        tasks:delay(1)
+        return 7
+    end):await() + 1
+end)
+assert(outer:await() == 8)
+raises("call async with ':'", wraith.async, function() end)
 
 print("oracle done")

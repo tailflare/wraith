@@ -1,7 +1,30 @@
 
---- This plugin's Wraith.
+--- This script's Wraith, in `.wrs` code and consoles. A plugin's `lua` file gets it in `start` instead.
 ---@type Wraith.Api
 wraith = nil
+
+---@class Wraith.Api
+local Api = {}
+
+--- Runs `f(...)` as a coroutine of its own, whose async calls yield it rather than suspend the task.
+---@param f fun(...): ...
+---@param ... any
+---@return Wraith.Promise
+function Api:async(f, ...) end
+
+--- What `wraith:async` gives.
+---@class Wraith.Promise
+local Promise = {}
+
+--- What its function returned, or its error raised. Yields a coroutine of `wraith:async`, else suspends the task.
+---@return any ...
+function Promise:await() end
+
+--- An error of a Skry error set, as raised. `tostring` gives `where: error: message`.
+---@class Wraith.Script.Error
+---@field error string Its name, like `NotFound`.
+---@field message string What it says, else its name.
+---@field where string Where it was raised.
 
 --- Writes to its log.
 ---@param ... any

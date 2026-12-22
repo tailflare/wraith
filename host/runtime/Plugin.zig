@@ -33,6 +33,7 @@ const Store = @import("settings/Store.zig");
 const PluginSkry = @import("PluginSkry.zig");
 const Provided = @import("Provided.zig");
 const HostPlugin = @import("HostPlugin.zig");
+const ScriptSource = @import("ScriptSource.zig");
 
 const Plugin = @This();
 
@@ -47,6 +48,13 @@ code: union(enum) {
         assembly: W.DotnetAssembly,
 
         /// Whose code loaded it.
+        runner: *Plugin,
+    },
+    script: struct {
+        script: W.Script,
+        source: *ScriptSource,
+
+        /// Whose code runs it.
         runner: *Plugin,
     },
 } = .none,
@@ -162,7 +170,7 @@ pub const Options = struct {
     id: []const u8,
 
     title: []const u8 = "",
-    code: union(enum) { none, native: Native, dotnet: Dotnet },
+    code: union(enum) { none, native: Native, dotnet: Dotnet, script: Script },
 
     /// Its own folder first, with an empty id, then each dependency's.
     folders: []const PluginSkry.Folder = &.{},
@@ -195,6 +203,15 @@ pub const Options = struct {
         /// Keeps running until this has unloaded.
         runner: *Plugin,
     };
+
+    pub const Script = struct {
+        /// In its folder.
+        path: []const u8,
+        language: []const u8,
+
+        /// Keeps running until this has unloaded.
+        runner: *Plugin,
+    };
 };
 
 pub fn load(h: Host, o: Options) Error!*Plugin {
@@ -209,6 +226,7 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
         .native => |n| .{ n.unloads, n.fibers },
         // The collector looks for objects only on threads' own stacks
         .dotnet => .{ true, false },
+        .script => |x| .{ true, x.runner.lifetime.tasks.on_fibers },
     };
     const runtime: rt.Runtime = .from(try skry_rt.Runtime.create((try usage.heap.find(id, "promises")).allocator()));
     errdefer runtime.drop();
@@ -243,6 +261,7 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
             if (o.code == .dotnet) h.fibers.runOnThread(&opening, Opening.run) else h.fibers.runBlocking(&opening, Opening.run);
             try opening.result;
         },
+        .script => |x| try p.openScript(x, o),
     }
     p.timed("load", started);
     return p;
@@ -295,6 +314,45 @@ fn declareTypes(p: *Plugin, o: Options) Error!void {
     };
 }
 
+/// Runs its code with `x.runner`, which gives its `PluginMain`.
+fn openScript(p: *Plugin, x: Options.Script, o: Options) Error!void {
+    const h = p.host;
+    const with = x.runner.runnerOf(x.language) orelse return error.NoRunner;
+    const source: *ScriptSource = try .create(h.a, h.fibers.io(), p.runtime, &p.lifetime.managed, .{
+        .main = x.path,
+        .folders = o.folders,
+        .checked = o.checked.?,
+        .player = h.player,
+        .plugin = p.id,
+        .files = &h.scripts.?.files,
+    });
+    errdefer source.destroy();
+    var opening: OpeningScript = .{ .plugin = p, .runner = with, .source = source };
+    p.lifetime.tasks.runHere(&opening, OpeningScript.run);
+    const script = opening.script orelse return error.NotAPlugin;
+    errdefer p.lifetime.tasks.runHere(script, W.Script.drop);
+    if (opening.main.table == null) return error.NotAPlugin;
+    p.plugin = try p.lifetime.guards.wrap(W.PluginMain, "Wraith.PluginMain", opening.main);
+    p.code = .{ .script = .{ .script = script, .source = source, .runner = x.runner } };
+}
+
+const OpeningScript = struct {
+    plugin: *Plugin,
+    runner: W.ScriptRunner,
+    source: *ScriptSource,
+    script: ?W.Script = null,
+    main: W.PluginMain = .none,
+
+    fn run(o: *OpeningScript) void {
+        defer Tasks.letGo();
+        const api: W.Api = .from(&o.plugin.lifetime.handed);
+        const script = o.runner.load(.from(o.source), api);
+        if (script.table == null) return;
+        o.script = script;
+        o.main = script.plugin(api);
+    }
+};
+
 /// What it runs `language` with.
 pub fn runnerOf(p: *Plugin, language: []const u8) ?W.ScriptRunner {
     p.runners_lock.lock();
@@ -335,7 +393,7 @@ const Opening = struct {
                 try o.enter(assembly);
                 o.plugin.code = .{ .dotnet = .{ .assembly = assembly.assembly, .runner = n.runner } };
             },
-            .none => unreachable,
+            .none, .script => unreachable,
         }
     }
 
@@ -393,10 +451,20 @@ pub fn unload(p: *Plugin) void {
     h.fibers.runBlocking(&p.lifetime, Lifetime.close);
     if (!p.lifetime.wait() or p.is_stuck) {
         // What it runs on stays with it
-        if (p.code == .dotnet) p.code.dotnet.runner.unloads = false;
+        switch (p.code) {
+            .dotnet => |x| x.runner.unloads = false,
+            .script => |x| x.runner.unloads = false,
+            else => {},
+        }
         return p.host.log.write(.err, p.id, "a call is still in one of its hooks, so it stays loaded");
     }
     if (p.declared) |s| h.types.remove(s);
+    // Its stand-ins are in its lifetime
+    if (p.code == .script) {
+        p.lifetime.tasks.runHere(p.code.script.script, W.Script.drop);
+        Tasks.letGo();
+        p.code.script.source.destroy();
+    }
     for (p.runners.items) |x| h.a.free(x.language);
     p.runners.deinit(h.a);
     p.lifetime.deinit();

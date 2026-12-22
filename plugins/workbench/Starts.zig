@@ -43,7 +43,7 @@ fn read(x: *Starts, text: []const u8) !void {
     const a = next.allocator();
     const copy = try a.dupe(u8, text);
     const plugin: ?W.Plugin = if (text.len > 0) (try x.project.plugin()) else null;
-    const scripts = if (plugin) |p| p.scripts.slice() else &.{};
+    const scripts = if (plugin) |p| p.wrs.slice() else &.{};
     const paths = try a.alloc([]const u8, scripts.len);
     for (scripts, paths) |s, *to| to.* = try a.dupe(u8, s.slice());
     x.arena.deinit();
@@ -65,7 +65,7 @@ pub fn set(x: *const Starts, path: []const u8, on: bool) !void {
     defer to.deinit(a);
     for (x.paths) |p| if (!std.mem.eql(u8, p, path)) try to.append(a, p);
     if (on) try to.append(a, path);
-    try x.edits.setScripts(to.items);
+    try x.edits.setWrs(to.items);
 }
 
 /// The file at `path` has moved to `to`, or is gone if that's null.
@@ -78,5 +78,5 @@ pub fn moved(x: *Starts, path: []const u8, to: ?[]const u8) !void {
     for (all) |*p| if (std.mem.eql(u8, p.*, path)) {
         p.* = there;
     };
-    try x.edits.setScripts(all);
+    try x.edits.setWrs(all);
 }

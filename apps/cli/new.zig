@@ -110,7 +110,7 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
         return false;
     } else try q.choose(Language, "Language", .zig);
     switch (language) {
-        .zig, .c, .cpp, .rust, .cs => {},
+        .zig, .c, .cpp, .rust, .cs, .lua => {},
         else => {
             try s.wrong.print("{t} can't be made yet\n", .{language});
             return false;
@@ -131,7 +131,8 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
             install = null;
         }
     };
-    const arch: Arch = if (install) |g| (if (g.arch.get()) |x| (if (x == .x86) .x86 else .x64) else .x64) else c.arch orelse try q.choose(Arch, "Architecture", .both);
+    // Lua runs at any
+    const arch: Arch = if (install) |g| (if (g.arch.get()) |x| (if (x == .x86) .x86 else .x64) else .x64) else c.arch orelse if (language == .lua) .both else try q.choose(Arch, "Architecture", .both);
     const targets = if (install) |g| try targetsOf(s.a, g, arch) else if (c.engine) |e| try engineTargets(s.a, e, arch) else "";
 
     var fingerprint: [4]u8 = undefined;
@@ -144,7 +145,7 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
         .{ "$id", id },
         .{ "$title", try skryString(s.a, title) },
         .{ "$author", try skryString(s.a, author) },
-        .{ "$code", try codeOf(s.a, id, arch, if (language == .cs) c.runtime else null) },
+        .{ "$code", if (language == .lua) "    lua: \"src/plugin.lua\"," else try codeOf(s.a, id, arch, if (language == .cs) c.runtime else null) },
         .{ "$wraith", build_info.version },
         .{ "$targets", targets },
         .{ "$fingerprint", try std.fmt.allocPrint(s.a, "0x{x}", .{(@as(u64, std.hash.Crc32.hash(id)) << 32) | random}) },
@@ -187,6 +188,10 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
         try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
         return false;
     };
+    if (language == .lua) lib_files.writeOne(s.a, s.io, try std.fs.path.join(s.a, &.{ whole, ".luarc.json" }), luarc) catch |err| {
+        try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
+        return false;
+    };
     switch (try plugins.read(s.a, s.api, s.io, whole) orelse unreachable) {
         .ok => |d| if (!try s.generate(whole, d)) return false,
         .bad => |p| {
@@ -197,6 +202,16 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
     try s.out.print("Next: wraith build {s}, then wraith dev add {s} to load it from there\n", .{ whole, whole });
     return true;
 }
+
+/// For LuaLS, with the typings `wraith sdk` writes.
+const luarc =
+    \\{
+    \\    "runtime.version": "Lua 5.4",
+    \\    "workspace.library": [".wraith/lua"],
+    \\    "workspace.ignoreDir": ["dist", ".wraith"]
+    \\}
+    \\
+;
 
 /// Asks on stdin, each answer typed, or takes the defaults if `in` is null.
 const Asker = struct {

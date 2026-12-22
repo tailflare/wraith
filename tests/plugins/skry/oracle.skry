@@ -11,7 +11,7 @@ struct Base { id: u32 }
 struct Point: Base { x: i32 = 3, y: f32, color: Color = green, flags: Flags, note: ?string, big: u64 = 0 }
 
 /// What scripts see through views.
-struct Mob { hp: i32, at: Spot, spots: [2]Spot, next: ?*Mob, name: cstring, flags: Flags }
+struct Mob { hp: i32, at: Spot, spots: [2]Spot, next: ?*Mob, name: cstring, flags: Flags, [Export("oracle.dll!Mob_heal")] fn heal(by: i32) i32; }
 struct Spot { x: f32, y: f32 }
 
 /// Implemented by a script, or made by the oracle.
@@ -54,5 +54,13 @@ const primes: []const u32 = { 2, 3, 5 };
 [Export("oracle.dll")] fn dropped() u32;
 
 [Export("oracle.dll")] static mob: Mob;
+
+/// Written whole, like a register's lanes.
+union Lanes { floats: [4]f32, bits: [4]u32 }
+[Export("oracle.dll")] static lanes: Lanes;
+
+/// Behind a pointer that starts null.
+[Wraith.At("[oracle.dll!boss]")] struct Boss { hp: i32 }
+[Export("oracle.dll")] static boss: ?*Mob;
 [Export("oracle.dll")] static count: i32;
 [Export("oracle.dll")] fn hurt(mob: *Mob, by: i32) ?*Mob;

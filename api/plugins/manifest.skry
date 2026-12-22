@@ -5,7 +5,7 @@ namespace Wraith;
 ///     namespace Example.Tools;
 ///     use Wraith;
 ///
-///     const plugin: Plugin = { title: "Tools", version: "1.0.0", scripts: { "main.lua" } };
+///     const plugin: Plugin = { title: "Tools", version: "1.0.0", lua: "src/plugin.lua" };
 ///     targets Game { [Exes("game.exe")] First, [Exes("game2.exe")] Second: x64 }
 struct Plugin {
     title: string,
@@ -24,8 +24,11 @@ struct Plugin {
     /// Or its C# code, or another .NET language.
     dotnet: ?DotnetCode,
 
-    /// Files to run in order at start, like `main.lua`. The file extension says the language. Tweaks don't need to be listed.
-    scripts: []string = {},
+    /// Or its Lua code: the file that returns its `PluginMain`, like `src/plugin.lua`.
+    lua: ?string,
+
+    /// Its files run at start, in order, each like a console in its language. A `.skry` with only tweaks needn't be listed.
+    wrs: []string = {},
 
     /// The languages it runs plugins in, like `lua`. `dotnet` is for `dotnet` code.
     runs: []string = {},

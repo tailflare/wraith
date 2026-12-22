@@ -116,7 +116,7 @@ fn expectScript(comptime language: []const u8, comptime runtime: []const u8) !vo
 
     const file = "main." ++ language;
     const script = try h.folder("script", "example.script", try std.fmt.allocPrint(a,
-        \\title: "Example", scripts: {{ "{s}" }}
+        \\title: "Example", wrs: {{ "{s}" }}
     , .{file}), "tests/plugins/managed/skry");
     try cwd.copyFile("tests/plugins/managed/" ++ file, h.tmp.dir, "script/" ++ file, io, .{});
     try plugins.read(io, try h.shipped("managed", fakes.managed), .{ .source = .builtin });

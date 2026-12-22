@@ -27,7 +27,7 @@ pub const Change = union(enum) {
     name: []const u8,
 
     /// The paths of what runs with the game.
-    scripts: []const []const u8,
+    wrs: []const []const u8,
 };
 
 /// Problems are written to `why`, with `a`, an arena. `exe` is the game's exe name.
@@ -93,7 +93,7 @@ fn changed(a: Allocator, source: []const u8, to: Change, why: *[]const u8) Error
     const name = @tagName(to);
     const value = switch (to) {
         .title, .version => |x| try quoted(a, x),
-        .scripts => |paths| try listed(a, paths),
+        .wrs => |paths| try listed(a, paths),
         .name => unreachable,
     };
     const fields = literal.kind.literal;
@@ -182,21 +182,21 @@ fn pluginIn(items: []const lang.Ast.Item) ?*const lang.Ast.Item {
 
 const testing = std.testing;
 
-test "its title and scripts are changed, and the rest left as it's written" {
+test "its title and wrs are changed, and the rest left as it's written" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var why: []const u8 = "";
-    const two: Change = .{ .scripts = &.{ "a.lua", "more/b.wrs" } };
-    const whole = "const plugin: Plugin = {\n    title: \"T\", // Its name\n    scripts: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n    summary: \"S\",\n};\n// The end\n";
+    const two: Change = .{ .wrs = &.{ "a.lua", "more/b.wrs" } };
+    const whole = "const plugin: Plugin = {\n    title: \"T\", // Its name\n    wrs: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n    summary: \"S\",\n};\n// The end\n";
     for ([_]struct { []const u8, Change, []const u8 }{
         .{ "const p: Plugin = { title: \"T\" };", .{ .title = "A \"b\"" }, "const p: Plugin = { title: \"A \\\"b\\\"\" };" },
-        .{ "const p: Plugin = { title: \"T\" };", .{ .scripts = &.{"a.lua"} }, "const p: Plugin = { title: \"T\", scripts: { \"a.lua\" } };" },
+        .{ "const p: Plugin = { title: \"T\" };", .{ .wrs = &.{"a.lua"} }, "const p: Plugin = { title: \"T\", wrs: { \"a.lua\" } };" },
         .{ "const p: Wraith.Plugin = {};", .{ .title = "T" }, "const p: Wraith.Plugin = {\n    title: \"T\",\n};" },
-        .{ "const p: Plugin = {\n    title: \"T\"\n};", two, "const p: Plugin = {\n    title: \"T\",\n    scripts: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n};" },
-        .{ "const plugin: Plugin = {\n    title: \"T\", // Its name\n    scripts: { \"old.lua\" },\n    summary: \"S\",\n};\n// The end\n", two, whole },
-        .{ whole, .{ .scripts = &.{} }, "const plugin: Plugin = {\n    title: \"T\", // Its name\n    scripts: {},\n    summary: \"S\",\n};\n// The end\n" },
-        .{ "namespace N {\n    const p: Plugin = { scripts: { \"a, }.lua\" }, title: \"T\" };\n}", .{ .scripts = &.{"b.lua"} }, "namespace N {\n    const p: Plugin = { scripts: { \"b.lua\" }, title: \"T\" };\n}" },
+        .{ "const p: Plugin = {\n    title: \"T\"\n};", two, "const p: Plugin = {\n    title: \"T\",\n    wrs: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n};" },
+        .{ "const plugin: Plugin = {\n    title: \"T\", // Its name\n    wrs: { \"old.lua\" },\n    summary: \"S\",\n};\n// The end\n", two, whole },
+        .{ whole, .{ .wrs = &.{} }, "const plugin: Plugin = {\n    title: \"T\", // Its name\n    wrs: {},\n    summary: \"S\",\n};\n// The end\n" },
+        .{ "namespace N {\n    const p: Plugin = { wrs: { \"a, }.lua\" }, title: \"T\" };\n}", .{ .wrs = &.{"b.lua"} }, "namespace N {\n    const p: Plugin = { wrs: { \"b.lua\" }, title: \"T\" };\n}" },
     }) |x| try testing.expectEqualStrings(x[2], try changed(a, x[0], x[1], &why));
     try testing.expectError(error.NotAPlugin, changed(a, "const p: i32 = 1;", two, &why));
     try testing.expectError(error.NotAPlugin, changed(a, "const p: Plugin = {", two, &why));
@@ -215,12 +215,12 @@ test "one's made for the game it's in, with what's said of it" {
     defer api.deinit();
     try testing.expectEqual(null, try read(a, &api, project));
     var why: []const u8 = "";
-    try change(a, project, "2 swords.exe", .{ .scripts = &.{"a.lua"} }, &why);
+    try change(a, project, "2 swords.exe", .{ .wrs = &.{"a.lua"} }, &why);
     const d = (try read(a, &api, project)).?.ok;
     try testing.expectEqualStrings("g2swords", d.id);
     try testing.expectEqualStrings("0.0.0", d.version);
     try testing.expectEqualStrings("2 swords", d.plugin.title.slice());
-    try testing.expectEqualStrings("a.lua", d.plugin.scripts.slice()[0].slice());
+    try testing.expectEqualStrings("a.lua", d.plugin.wrs.slice()[0].slice());
     try testing.expectEqualStrings("G2Swords", d.games[0].tags[0].name);
     try testing.expect(d.games[0].tags[0].is(.{ .exe = "2 Swords.exe" }));
 
@@ -231,5 +231,5 @@ test "one's made for the game it's in, with what's said of it" {
     try testing.expectEqualStrings("example.swords", then.id);
     try testing.expectEqualStrings("Swords", then.plugin.title.slice());
     try testing.expectEqualStrings("1.2", then.version);
-    try testing.expectEqual(1, then.plugin.scripts.len);
+    try testing.expectEqual(1, then.plugin.wrs.len);
 }

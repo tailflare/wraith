@@ -271,9 +271,9 @@ pub fn merge(e: *Edits, package: *const W.PluginPackage, takes: bool) !usize {
         return 0;
     }
     var scripts: std.ArrayList([]const u8) = .empty;
-    if ((try p.plugin())) |x| for (x.scripts.slice()) |s| try scripts.append(a, try a.dupe(u8, s.slice()));
+    if ((try p.plugin())) |x| for (x.wrs.slice()) |s| try scripts.append(a, try a.dupe(u8, s.slice()));
     const had = scripts.items.len;
-    for (package.plugin.scripts.slice()) |s| try add(a, &scripts, s.slice());
+    for (package.plugin.wrs.slice()) |s| try add(a, &scripts, s.slice());
 
     var files: std.ArrayList(File) = .empty;
     try files.appendSlice(a, here);
@@ -287,7 +287,7 @@ pub fn merge(e: *Edits, package: *const W.PluginPackage, takes: bool) !usize {
         } else try files.append(a, .{ .path = path, .data = f.data.slice() });
     }
     try e.replace(a, files.items);
-    if (scripts.items.len > had) try e.setScripts(scripts.items);
+    if (scripts.items.len > had) try e.setWrs(scripts.items);
     for (package.files.slice()) |f| if (std.mem.eql(u8, f.path.slice(), addresses_file)) {
         return (try e.api.addressList().merge(f.data.slice(), package.plugin.title.slice())).len;
     };
@@ -300,11 +300,11 @@ fn add(a: Allocator, paths: *std.ArrayList([]const u8), path: []const u8) !void 
 }
 
 /// Which of its files run with the game.
-pub fn setScripts(e: *Edits, paths: []const []const u8) !void {
+pub fn setWrs(e: *Edits, paths: []const []const u8) !void {
     const to = try e.a.alloc(skry.String, paths.len);
     defer e.a.free(to);
     for (paths, to) |path, *x| x.* = .from(path);
-    try e.project().setScripts(to);
+    try e.project().setWrs(to);
 }
 
 // File operations, one at a time

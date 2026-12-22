@@ -480,6 +480,9 @@ pub fn Script(comptime L: type) type {
             /// Why it failed, raised once its scratch is gone.
             message: []const u8 = "",
 
+            /// The error it failed with, if it's one of a set, which a language can raise as a value.
+            raised: ?Raised = null,
+
             /// Stand-ins made but not passed on yet.
             made: std.ArrayList(*Serve.Callback) = .empty,
 
@@ -535,7 +538,7 @@ pub fn Script(comptime L: type) type {
         };
 
         /// `o.name(...)`, or with no method, `o(...)`.
-        pub fn callObject(cx: *Call, o: *const Object, m: ?Method, given: L.Args) Fail!L.Ret {
+        pub fn callObject(cx: *Call, o: *Object, m: ?Method, given: L.Args) Fail!L.Ret {
             const core = cx.core;
             const u = core.unit;
             const life = o.life;
@@ -557,6 +560,8 @@ pub fn Script(comptime L: type) type {
                     cx.parks = x.method.async_of != null;
                     defer cx.parks = false;
                     const args = try marshal(cx, name, x.method.signature, if (x.method.static) null else o.pair[0], given);
+                    // Dropped by the script, so not again when it's collected
+                    if (o.owned and dispatch == .object and dropSlot(u, d) == x.slot) Core.given(o);
                     return call(cx, name, x.method.signature, plan, table[x.slot], args);
                 },
                 .function => |t| {
@@ -652,6 +657,8 @@ pub fn Script(comptime L: type) type {
         /// The error called `err`, with its explanation.
         pub fn raise(cx: *Call, name: []const u8, err: []const u8) Fail {
             const said = cx.core.runtime.explanation(err);
+            const a = cx.room.arena.allocator();
+            cx.raised = .{ .in = a.dupe(u8, name) catch "", .err = err, .said = a.dupe(u8, said) catch "" };
             return if (said.len > 0) cx.fail("{s}: {s}: {s}", .{ name, err, said }) else cx.fail("{s}: {s}", .{ name, err });
         }
 
@@ -1158,8 +1165,31 @@ pub fn zeroed(a: Allocator, n: usize) error{OutOfMemory}!*anyopaque {
     return mem.ptr;
 }
 
+/// An error of a set, as a call raised it.
+pub const Raised = struct {
+    /// The call it came from.
+    in: []const u8,
+
+    err: []const u8,
+
+    /// Its explanation, if it has one.
+    said: []const u8,
+};
+
+/// `name` if it's in `set`, else `Failed` or the first, saying `name` too.
+pub fn errorNamed(a: Allocator, u: *const Unit, set: TypeId, name: []const u8, said: []const u8) error{OutOfMemory}!Named {
+    const members = u.decl(u.resolved(set).decl).kind.error_set.members;
+    for (members) |m| if (std.mem.eql(u8, m.name, name)) return .{ .name = m.name, .said = said };
+    const whole = if (said.len > 0) try std.fmt.allocPrint(a, "{s}: {s}", .{ name, said }) else name;
+    for (members) |m| if (std.mem.eql(u8, m.name, "Failed")) return .{ .name = m.name, .said = whole };
+    return .{ .name = members[0].name, .said = whole };
+}
+
+/// A member of an error set, and what's said about it.
+pub const Named = struct { name: []const u8, said: []const u8 };
+
 /// The error in `set` that `text` starts with, like `Name` or `Name: explanation`. Defaults to `Failed`, or the first.
-pub fn errorOf(u: *const Unit, set: TypeId, text: []const u8) struct { name: []const u8, said: []const u8 } {
+pub fn errorOf(u: *const Unit, set: TypeId, text: []const u8) Named {
     const members = u.decl(u.resolved(set).decl).kind.error_set.members;
     for (members) |m| if (std.mem.startsWith(u8, text, m.name)) {
         const rest = text[m.name.len..];

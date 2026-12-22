@@ -133,7 +133,14 @@ export var mob: O.Mob = .{
     .flags = @bitCast(@as(u8, 0b101)),
 };
 var second: O.Mob = .{ .hp = 7, .at = .{ .x = 0, .y = 0 }, .spots = @splat(.{ .x = 0, .y = 0 }), .next = null, .name = "minion", .flags = @bitCast(@as(u8, 0)) };
+export var lanes: O.Lanes = .{ .floats = .{ 1, 2, 3, 4 } };
+export var boss: ?*O.Mob = null;
 export var count: i32 = 5;
+
+export fn Mob_heal(m: *O.Mob, by: i32) i32 {
+    m.hp += by;
+    return m.hp;
+}
 
 export fn hurt(m: *O.Mob, by: i32) ?*O.Mob {
     m.hp -= by;

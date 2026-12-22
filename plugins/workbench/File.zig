@@ -362,7 +362,7 @@ fn describes(f: *const File, a: std.mem.Allocator) ![]const u8 {
     if (p.plugin.author.optional()) |x| try out.print(a, ", by {s}", .{x});
     if (p.plugin.summary.optional()) |x| try out.print(a, "\n{s}", .{x});
     try out.print(a, "\nContains {s}", .{units.say(a, "{d} file{s}", .{ p.files.len, if (p.files.len == 1) "" else "s" })});
-    const scripts = p.plugin.scripts.slice();
+    const scripts = p.plugin.wrs.slice();
     for (scripts, 0..) |s, i| try out.print(a, "{s}{s}", .{ if (i == 0) ", runs " else if (i + 1 == scripts.len) " and " else ", ", s.slice() });
     try out.appendSlice(a, ".");
     if (!canMerge(p)) try out.appendSlice(a, " It has compiled code and can't be added to the project.");

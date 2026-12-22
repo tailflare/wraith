@@ -13,6 +13,10 @@ pub fn main(comptime L: type, init: std.process.Init) !u8 {
     const io = init.io;
     var args = try init.minimal.args.iterateAllocator(a);
     _ = args.skip();
+    if (@hasDecl(L, "check")) {
+        const all = try init.minimal.args.toSlice(a);
+        if (all.len > 1 and std.mem.eql(u8, all[1], "check")) return if (try L.check(a, io, all[2..])) 0 else 1;
+    }
     var out: ?[]const u8 = null;
     var inputs: std.ArrayList([]const u8) = .empty;
     var libraries: std.ArrayList(lang.library.Given) = .empty;
@@ -38,8 +42,9 @@ pub fn main(comptime L: type, init: std.process.Init) !u8 {
     };
     for (inputs.items) |path| {
         if (std.mem.endsWith(u8, path, ".json")) {
-            const unit = lang.json.read(a, try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(256 << 20))) catch |err| {
-                std.debug.print("{s}: {t}\n", .{ path, err });
+            var problem: []const u8 = "";
+            const unit = lang.json.read(a, try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(256 << 20)), &problem) catch |err| {
+                std.debug.print("{s}: {s}\n", .{ path, if (problem.len > 0) problem else @errorName(err) });
                 return 1;
             };
             try files.add(&unit, std.fs.path.stem(path));
@@ -63,6 +68,7 @@ fn write(comptime L: type, a: Allocator, io: std.Io, dir: []const u8, name: []co
 
 fn usage(comptime L: type) u8 {
     std.debug.print("usage: {s} --out <folder> [--library <name>=<folder or .skb>]... [<a .skry library's folder or unit.json>]...\n", .{L.tool});
+    if (@hasDecl(L, "check")) std.debug.print("       {s} check <file>...\n", .{L.tool});
     return 2;
 }
 
@@ -123,6 +129,12 @@ pub fn Files(comptime L: type) type {
 pub fn split(name: []const u8) struct { []const u8, []const u8 } {
     const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return .{ "", name };
     return .{ name[0..dot], name[dot + 1 ..] };
+}
+
+/// Whether `sig` is a function of type `on`, which its views take as `this`.
+pub fn takesThis(u: *const Unit, sig: Unit.Signature, on: []const u8) bool {
+    const d = u.find(on) orelse return false;
+    return isViewed(u, d) and sig.params.len > 0 and std.mem.eql(u8, sig.params[0].name, "this");
 }
 
 /// Whether `d` is one a script views memory as.

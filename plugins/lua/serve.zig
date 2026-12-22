@@ -1,10 +1,11 @@
-//! Native calls into Lua, each on a pooled Lua thread. Async functions run later in their own task.
+//! Native calls into Lua, each on a pooled Lua thread. Async functions run later, as coroutines.
 
 const std = @import("std");
 const script = @import("shared_script");
 const c = @import("lua");
 const values = @import("values.zig");
 const Engine = @import("Engine.zig");
+const runs = @import("runs.zig");
 
 const Core = values.Core;
 const Call = values.Call;
@@ -46,10 +47,13 @@ pub fn dropCallee(_: State, _: Callee) void {}
 /// Calls it with the arguments after it on the thread. Returns where its results are, or its error.
 pub fn invoke(cx: *Call, f: Callee, args: []const c_int) Fail!script.Invoked(c_int) {
     const T = cx.on;
+    values.forgetThrown(T);
     if (c.lua_pcallk(T, @as(c_int, @intCast(args.len)) + f.selves, 1, f.at - 1, 0, null) == c.LUA_OK) return .{ .ok = c.lua_gettop(T) };
     const full = values.topText(T);
     const message = if (std.mem.indexOf(u8, full, "\nstack traceback:")) |end| full[0..end] else full;
-    return .{ .thrown = .{ .message = script.withoutPosition(message), .full = full } };
+    const named = values.thrownError(T, cx.scratch);
+    values.forgetThrown(T);
+    return .{ .thrown = .{ .message = script.withoutPosition(message), .full = full, .err = if (named) |n| .{ .name = n.name, .said = n.said } else null } };
 }
 
 pub fn returned(T: State, at: c_int) c_int {
@@ -74,21 +78,25 @@ const Job = struct {
     pending: Pending,
     ran: bool = false,
 
+    /// As a coroutine, so its async calls yield rather than hold the task.
     fn run(j: *Job) void {
         j.ran = true;
         const core = j.pending.core;
         const e = Engine.of(core);
         e.enter();
         defer e.leave();
-        defer e.giveThread(j.T);
-        if (closed(core) or j.pending.life.is_over) return j.pending.fail();
-        var cx = core.begin(j.T) catch return j.pending.fail();
-        defer core.end(&cx);
-        cx.life = j.pending.life;
-        // They're on the thread already
-        const none: []const c_int = @as([*]const c_int, undefined)[0..j.args];
-        const outcome = invoke(&cx, j.callee, none) catch return j.pending.fail();
-        values.S.Serve.settle(&cx, j.pending, outcome);
+        if (closed(core) or j.pending.life.is_over) {
+            e.giveThread(j.T);
+            return j.pending.fail();
+        }
+        // A coroutine's results are all of its stack, so not the message handler below
+        c.lua_rotate(j.T, j.callee.at - 1, -1);
+        c.lua_settop(j.T, -2);
+        const n = j.callee.selves + @as(c_int, @intCast(j.args));
+        runs.start(e, j.T, j.pending.life, .{ .serve = j.pending }, null, n) catch {
+            e.giveThread(j.T);
+            j.pending.fail();
+        };
     }
 
     fn drop(j: *Job) void {

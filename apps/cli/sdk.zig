@@ -166,6 +166,7 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
         .{ "c/wraith_windows.h", "src/wraith_windows.h" },
         .{ "cpp/wraith_sdk_new.cpp", "src/wraith_sdk_new.cpp" },
     }) |x| if (!try s.copy(sdk, dir, x[0], x[1])) return false;
+    if (d.plugin.lua.optional() != null and !try s.luaTypes(folder, to, d.name, given.items)) return false;
     if (built_with == .cmake) {
         if (!try s.copy(sdk, dir, "native/wraith.cmake", "cmake/wraith.cmake")) return false;
         const n = d.plugin.native.get();
@@ -176,6 +177,34 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
     }
     try s.out.print("{s}\n", .{to});
     return true;
+}
+
+/// `.wraith/lua`: LuaLS annotations for each library, written by the Lua plugin's tool from the `.skb` written before.
+fn luaTypes(s: Sdk, folder: []const u8, to: []const u8, name: []const u8, given: []const lang.library.Given) !bool {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(s.a, &.{ try s.luaTool(), "--out", try std.fs.path.join(s.a, &.{ to, "lua" }) });
+    for (given) |g| {
+        const file = try std.fmt.allocPrint(s.a, "{s}.skb", .{g.name});
+        const path = if (std.mem.eql(u8, g.name, name)) try std.fs.path.join(s.a, &.{ to, skb_folder, file }) else try std.fs.path.join(s.a, &.{ to, skb_folder, "deps", file });
+        try argv.appendSlice(s.a, &.{ "--library", try std.fmt.allocPrint(s.a, "{s}={s}", .{ g.name, path }) });
+    }
+    return s.runIn(folder, argv.items);
+}
+
+/// The installed Lua plugin's `wraith-lua-sdk.exe`.
+fn luaTool(s: Sdk) ![]const u8 {
+    const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, s.a)) orelse ".";
+    return std.fs.path.join(s.a, &.{ bin, "plugins", "lua", "wraith-lua-sdk.exe" });
+}
+
+/// Compiles each of the plugin's Lua files.
+fn luaCheck(s: Sdk, folder: []const u8) !bool {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(s.a, &.{ try s.luaTool(), "check" });
+    var dir = try std.Io.Dir.cwd().openDir(s.io, folder, .{ .iterate = true });
+    defer dir.close(s.io);
+    try s.filesIn(dir, "", ".lua", &argv);
+    return s.runIn(folder, argv.items);
 }
 
 /// What a project's built with, by the file it has. Null if it isn't built.
@@ -483,28 +512,33 @@ fn download(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8, older
 /// Runs its build into `.wraith/out`, then makes `dist` what was built and the plugin's other files.
 fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
     const cwd = std.Io.Dir.cwd();
-    const with = buildOf(s.io, folder) orelse {
+    const is_lua = d.plugin.lua.optional() != null;
+    const built_with = buildOf(s.io, folder);
+    if (built_with == null and !is_lua) {
         try s.out.print("{s} has no build.zig, CMakeLists.txt, Cargo.toml or .csproj\n", .{folder});
         return true;
-    };
+    }
     const out = try std.fs.path.join(s.a, &.{ folder, ".wraith", "out" });
     // Neither cleans anything out of it
     cwd.deleteTree(s.io, out) catch {};
     try s.out.flush();
-    const ran = switch (with) {
-        .zig => try s.zigBuild(folder, out, debug),
-        .cmake => try s.cmakeBuild(folder, out, d, debug),
-        .cargo => try s.cargoBuild(folder, out, d, debug),
-        .dotnet => try s.dotnetBuild(folder, out, d, debug),
-    };
-    if (!ran) return false;
+    if (built_with) |with| {
+        const ran = switch (with) {
+            .zig => try s.zigBuild(folder, out, debug),
+            .cmake => try s.cmakeBuild(folder, out, d, debug),
+            .cargo => try s.cargoBuild(folder, out, d, debug),
+            .dotnet => try s.dotnetBuild(folder, out, d, debug),
+        };
+        if (!ran) return false;
+    }
+    if (is_lua and !try s.luaCheck(folder)) return false;
 
     var files: std.ArrayList(lib_files.File) = .empty;
     if (d.plugin.native.get()) |n| for ([_]?[]const u8{ n.x64.optional(), n.x86.optional() }) |named| {
         const dll = named orelse continue;
         const bin = try std.fs.path.join(s.a, &.{ out, "bin" });
         try files.append(s.a, .{ .path = dll, .data = cwd.readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ bin, dll }), s.a, .unlimited) catch |err| {
-            try s.wrong.print("{s}: {t} didn't make {s}, named in " ++ plugins.file_name ++ ": {t}\n", .{ folder, with, dll, err });
+            try s.wrong.print("{s}: {?t} didn't make {s}, named in " ++ plugins.file_name ++ ": {t}\n", .{ folder, built_with, dll, err });
             return false;
         } });
         // Its symbols, for crash reports. `wraith pack` puts them in `extra/`
@@ -699,10 +733,12 @@ fn others(s: Sdk, folder: []const u8, d: plugins.Definition, files: *std.ArrayLi
     for (d.plugin.depends.slice()) |x| try uses.append(s.a, (try s.find(folder, x.id.slice(), x.min.optional()) orelse return false).definition.name);
     try files.append(s.a, .{ .path = "skry.json", .data = try plugins.libraryFile(s.a, d, uses.items) });
     var names: std.ArrayList([]const u8) = .empty;
-    for (d.plugin.scripts.slice()) |script| try names.append(s.a, script.slice());
+    for (d.plugin.wrs.slice()) |script| try names.append(s.a, script.slice());
     var dir = try std.Io.Dir.cwd().openDir(s.io, folder, .{ .iterate = true });
     defer dir.close(s.io);
     try s.skryIn(dir, "", &names);
+    // Each file, as any can be required
+    if (d.plugin.lua.optional() != null) try s.filesIn(dir, "", ".lua", &names);
     for (names.items) |name| try files.append(s.a, .{ .path = name, .data = dir.readFileAlloc(s.io, name, s.a, .unlimited) catch |err| {
         try s.wrong.print("{s}: can't read {s}: {t}\n", .{ folder, name, err });
         return false;
@@ -727,7 +763,7 @@ pub const Packed = struct {
 /// Builds it for release, then writes `<id>-<version>.wrp` here. Null if it failed, having said why.
 fn pack(s: Sdk, folder: []const u8, d: plugins.Definition) !?Packed {
     var files: std.ArrayList(lib_files.File) = .empty;
-    if (buildOf(s.io, folder) != null) {
+    if (buildOf(s.io, folder) != null or d.plugin.lua.optional() != null) {
         if (!try s.build(folder, d, false)) return null;
         const dist = try std.fs.path.join(s.a, &.{ folder, "dist" });
         try files.appendSlice(s.a, lib_files.read(s.a, s.io, dist) catch |err| {
@@ -773,6 +809,29 @@ fn save(s: Sdk, path: []const u8, data: []const u8) !bool {
 }
 
 /// The `.skry` in `dir` as Skry finds them, skipping hidden folders.
+/// Each file in `dir` ending in `extension` that `out` hasn't, but in hidden folders, `dist` and other libraries.
+fn filesIn(s: Sdk, dir: std.Io.Dir, prefix: []const u8, extension: []const u8, out: *std.ArrayList([]const u8)) !void {
+    var it = dir.iterate();
+    while (try it.next(s.io)) |e| {
+        if (e.name[0] == '.' or (prefix.len == 0 and std.mem.eql(u8, e.name, "dist"))) continue;
+        const path = if (prefix.len > 0) try std.fmt.allocPrint(s.a, "{s}/{s}", .{ prefix, e.name }) else try s.a.dupe(u8, e.name);
+        switch (e.kind) {
+            .file => if (std.ascii.endsWithIgnoreCase(e.name, extension)) {
+                for (out.items) |had| {
+                    if (std.mem.eql(u8, had, path)) break;
+                } else try out.append(s.a, path);
+            },
+            .directory => {
+                var inner = try dir.openDir(s.io, e.name, .{ .iterate = true });
+                defer inner.close(s.io);
+                if (inner.access(s.io, "skry.json", .{})) |_| continue else |_| {}
+                try s.filesIn(inner, path, extension, out);
+            },
+            else => {},
+        }
+    }
+}
+
 fn skryIn(s: Sdk, dir: std.Io.Dir, prefix: []const u8, out: *std.ArrayList([]const u8)) !void {
     var it = dir.iterate();
     while (try it.next(s.io)) |e| {

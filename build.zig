@@ -131,7 +131,9 @@ pub fn build(b: *std.Build) void {
 fn typesTool(t: T, v: Skry, id: []const u8) *std.Build.Step.Compile {
     const b = t.b;
     const shared = t.module("shared/script/sdk.zig", .{ .skry_lang = v.dyn(t).lang });
-    return b.addExecutable(.{ .name = b.fmt("wraith-{s}-sdk", .{id}), .root_module = t.module(b.fmt("plugins/{s}/sdk.zig", .{id}), .{ .script_sdk = shared }) });
+    const root = t.module(b.fmt("plugins/{s}/sdk.zig", .{id}), .{ .script_sdk = shared });
+    if (std.mem.eql(u8, id, "lua")) root.addImport("lua", native.lua(t));
+    return b.addExecutable(.{ .name = b.fmt("wraith-{s}-sdk", .{id}), .root_module = root });
 }
 
 /// Plugins that ship with Wraith, each in `plugins/<id>`, its code `wraith-<id>_<arch>.dll`.

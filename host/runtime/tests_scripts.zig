@@ -13,7 +13,7 @@ const languages = .{ "lua", "js" };
 
 /// Loads a plugin in script `language`, with the `.skry` in `skry`.
 pub fn script(h: *Harness, comptime language: []const u8, skry: ?[]const u8) ![]const u8 {
-    return h.folder(language ++ "-script", "example." ++ language, "title: \"Example\", scripts: { \"main." ++ language ++ "\" }", skry);
+    return h.folder(language ++ "-script", "example." ++ language, "title: \"Example\", wrs: { \"main." ++ language ++ "\" }", skry);
 }
 
 test "plugins in script languages, run by the plugin that runs each" {
@@ -39,7 +39,7 @@ fn expectWhole(comptime language: []const u8) !void {
     }
     try plugins.read(io, at, .{});
     try plugins.read(io, try h.shipped(language, @field(fakes, language)), .{ .source = .builtin });
-    try plugins.read(io, try h.folder("other", "example.other", "title: \"Example\", scripts: { \"main.basic\" }", null), .{});
+    try plugins.read(io, try h.folder("other", "example.other", "title: \"Example\", wrs: { \"main.basic\" }", null), .{});
     try plugins.start();
     plugins.idle();
     const id = "example." ++ language;
@@ -230,7 +230,7 @@ test "a plugin's scripts start in order in any language, share what's its own, t
     defer h.deinit();
     errdefer h.show();
     const plugins = &h.plugins;
-    const at = try h.folder("many", "example.many", "title: \"Many\", scripts: { \"one.lua\", \"more/two.js\", \"three.wrs\" }", null);
+    const at = try h.folder("many", "example.many", "title: \"Many\", wrs: { \"one.lua\", \"more/two.js\", \"three.wrs\" }", null);
     try h.tmp.dir.createDirPath(io, "many/more");
     try h.write("many", "own.skry", "namespace Example.Many;\nconst much: i32 = 4;\n[Wraith.Saved] struct Options { n: i32 = 3 }");
     try h.write("many", "util.lua", "return { word = 'util' }");
@@ -269,6 +269,35 @@ test "a plugin's scripts start in order in any language, share what's its own, t
     try testing.expectEqual(2, h.times("one stops"));
 }
 
+test "a Lua plugin's file returns its PluginMain, which starts before its wrs and stops after" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const plugins = &h.plugins;
+    const at = try h.folder("moon", "example.moon", "title: \"Moon\", lua: \"src/plugin.lua\", wrs: { \"after.lua\" }", null);
+    try h.tmp.dir.createDirPath(io, "moon/src");
+    try h.write("moon", "src/plugin.lua", "local p = { word = 'started' }\nfunction p:start(wraith) wraith:log():write('info', self.word) end\nfunction p:stop() print('stopped') end\nreturn p");
+    try h.write("moon", "after.lua", "print('after')\nfunction stop() print('after stops') end");
+    try plugins.read(io, at, .{});
+    try plugins.read(io, try h.shipped("lua", fakes.lua), .{ .source = .builtin });
+    try plugins.start();
+    plugins.idle();
+    const e = plugins.named("example.moon").?;
+    try testing.expectEqual(.running, e.state);
+    try testing.expectEqualStrings("started\nafter\n", try saidBy(&h, e.id()));
+    try testing.expect(plugins.set(e.id(), false));
+    plugins.idle();
+    try testing.expectEqualStrings("started\nafter\nafter stops\nstopped\n", try saidBy(&h, e.id()));
+
+    // One whose file gives no table
+    try h.write("moon", "src/plugin.lua", "return 5");
+    try testing.expect(plugins.set(e.id(), true));
+    plugins.idle();
+    try testing.expectEqual(.skipped, e.state);
+    try h.heard("expected a table as a Wraith.PluginMain, not number");
+}
+
 test "the project's scripts run with the game, one that can't holding up no other, and one's run as it's asked for" {
     var h: Harness = undefined;
     try h.init(2);
@@ -276,13 +305,13 @@ test "the project's scripts run with the game, one that can't holding up no othe
     errdefer h.show();
     const plugins = &h.plugins;
     const project = &h.player.project;
-    try project.write("plugin.skry", "namespace Mine;\nuse Wraith;\nconst plugin: Plugin = { title: \"Mine\", version: \"1.0\", scripts: { \"gone.lua\", \"a.lua\", \"b.wrs\" } };");
+    try project.write("plugin.skry", "namespace Mine;\nuse Wraith;\nconst plugin: Plugin = { title: \"Mine\", version: \"1.0\", wrs: { \"gone.lua\", \"a.lua\", \"b.wrs\" } };");
     try project.write("shared.skry", "namespace Shared;\nconst much: i32 = 7;");
     try project.write("a.lua", "print('a ' .. require('./c').word .. ' ' .. Shared.much)\nfunction stop() print('a stops') end");
     try project.write("b.wrs", "namespace B;\ncode js { print(`b ${Shared.much}`); }");
     try project.write("c.lua", "return { word = 'c' }");
     // It's after every plugin, so it can use any
-    try plugins.read(io, try h.folder("slow", "example.slow", "title: \"Slow\", scripts: { \"main.js\" }", null), .{});
+    try plugins.read(io, try h.folder("slow", "example.slow", "title: \"Slow\", wrs: { \"main.js\" }", null), .{});
     try h.write("slow", "main.js", "const until = Date.now() + 200; while (Date.now() < until) {} print('slow is up');");
     inline for (languages) |l| try plugins.read(io, try h.shipped(l, @field(fakes, l)), .{ .source = .builtin });
     try plugins.start();

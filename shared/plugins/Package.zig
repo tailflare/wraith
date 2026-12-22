@@ -185,7 +185,7 @@ test "one's read, installed and replaced, and what isn't one says why" {
     var why: []const u8 = "";
     try testing.expectError(error.NotFound, read(a, &api, io, path, &why));
 
-    const manifest: File = .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\", scripts: { \"code/main.lua\" } };" };
+    const manifest: File = .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\", wrs: { \"code/main.lua\" } };" };
     const code: File = .{ .path = "code/main.lua", .data = "print('hi')" };
     const first = [_]File{ manifest, code, .{ .path = "gone.txt", .data = "" } };
     const second = [_]File{.{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.1\" };" }};

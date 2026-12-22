@@ -56,11 +56,11 @@ pub const Api = opaque {
         return x.say(.{ .title = title });
     }
 
-    pub fn setScripts(x: *Api, paths: []const skry.String) W.ProjectError {
+    pub fn setWrs(x: *Api, paths: []const skry.String) W.ProjectError {
         const a = Answers.fresh() catch |err| return .from(@as(Project.Error!void, explained(x.game(), err, "")));
         const all = a.alloc([]const u8, paths.len) catch |err| return .from(@as(Project.Error!void, explained(x.game(), err, "")));
         for (paths, all) |from, *to| to.* = from.slice();
-        return x.say(.{ .scripts = all });
+        return x.say(.{ .wrs = all });
     }
 
     pub fn name(x: *Api) skry.Result(W.ProjectError, skry.String) {
@@ -159,8 +159,8 @@ test "a plugin has the project's files, and hears why not" {
     try testing.expectEqual(0, x.list("", "").len);
 
     try testing.expectEqual(null, (try h.get(x.plugin())));
-    try x.setScripts(&[_]skry.String{ .from("a.lua"), .from("b.wrs") });
-    try testing.expectEqualStrings("b.wrs", (try h.get(x.plugin())).?.scripts.slice()[1].slice());
+    try x.setWrs(&[_]skry.String{ .from("a.lua"), .from("b.wrs") });
+    try testing.expectEqualStrings("b.wrs", (try h.get(x.plugin())).?.wrs.slice()[1].slice());
     try x.replace(&[_]W.FileData{.{ .path = .from("plugin.skry"), .data = .from("const a: i32 = 1;") }});
     try testing.expectError(error.NotAPlugin, x.plugin());
     try testing.expectError(error.NotAPlugin, x.setTitle("Mine"));

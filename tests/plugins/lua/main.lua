@@ -6,9 +6,9 @@ local function found()
     assert(Example.process() ~= 0 and Example.again() == Example.process())
     assert(Example.addresses.process() == Example.addresses.again())
     local ok, why = pcall(Example.nowhere)
-    assert(not ok and why:find("nowhere"), why)
+    assert(not ok and tostring(why):find("nowhere"), tostring(why))
     ok, why = pcall(Example.heal, nil, 1)
-    assert(not ok and why:find("NotRunning"), why)
+    assert(not ok and why.error == "NotRunning", tostring(why))
 end
 
 -- Its settings are as declared, then as changed, which it hears

@@ -34,7 +34,7 @@ trait Project {
     fn setTitle(title: string) ProjectError!void;
 
     /// Has it say which of its files run with the game, likewise, in the order they start.
-    fn setScripts(paths: []const string) ProjectError!void;
+    fn setWrs(paths: []const string) ProjectError!void;
 
     /// Its plugin's library, the namespace of its `Wraith.Plugin`, or null if it has none.
     fn name() ProjectError!?string;

@@ -29,6 +29,7 @@ pub const Options = struct {
 /// The plugin that runs `Engine.language`. An `Engine` has:
 /// - `open(e, Options) error{OutOfMemory}!void`, which runs nothing
 /// - `run(e, a, file, text) error{OutOfMemory}!?[]const u8`, which returns any problem
+/// - `main(e, file, text) error{OutOfMemory, Failed}!W.PluginMain`, a plugin's code, which logs any problem
 /// - `stop(e)`, after which nothing else runs
 /// - `Repl` and `Parts`, from its `core`
 /// - `close(e)`, once nothing calls into it
@@ -98,6 +99,22 @@ pub fn Runner(comptime Engine: type) type {
 
             pub fn repl(s: *Script) W.ScriptRepl {
                 return .from(Engine.Repl.create(&s.engine.core) catch return .none);
+            }
+
+            pub fn plugin(s: *Script, wraith: W.Api) W.PluginMain {
+                var arena: std.heap.ArenaAllocator = .init(s.heap.allocator());
+                defer arena.deinit();
+                const a = arena.allocator();
+                const file = s.source.file();
+                const blob = s.source.read("", file) catch |err| {
+                    wraith.log().write(.err, whyOf(a, s.runtime, err) catch "out of memory to start it");
+                    return .none;
+                };
+                defer blob.owner.drop();
+                return s.engine.main(file, blob.bytes.slice()) catch |err| {
+                    if (err == error.OutOfMemory) wraith.log().write(.err, "out of memory to start it");
+                    return .none;
+                };
             }
 
             pub fn drop(s: *Script) void {

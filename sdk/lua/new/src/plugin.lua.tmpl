@@ -1,0 +1,13 @@
+-- $Name: logs a line as it starts.
+
+---@class $Name : Wraith.PluginMain
+local Plugin = {}
+
+---@param wraith Wraith.Api
+function Plugin:start(wraith)
+    wraith:log():write("info", "Hello from $Name")
+end
+
+function Plugin:stop() end
+
+return Plugin

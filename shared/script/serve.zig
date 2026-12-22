@@ -16,7 +16,13 @@ pub fn Invoked(comptime Result: type) type {
 }
 
 /// What a script threw: its text with no position before it, and all of it with its stack.
-pub const Thrown = struct { message: []const u8, full: []const u8 };
+pub const Thrown = struct {
+    message: []const u8,
+    full: []const u8,
+
+    /// An error it threw by name, with what it says.
+    err: ?struct { name: []const u8, said: []const u8 } = null,
+};
 
 /// Memory for what results point to. Valid for a few more calls.
 pub const Answers = @import("lib_memory").Turns(8);
@@ -212,7 +218,8 @@ pub fn Serve(comptime L: type, comptime S: type) type {
                 .ok => |r| r,
                 .thrown => |t| {
                     if (!can_fail) return cx.fail("{s}: {s}", .{ name, t.full });
-                    const e = script.errorOf(core.unit, core.unit.resolved(x.type).error_union.set, t.message);
+                    const set = core.unit.resolved(x.type).error_union.set;
+                    const e = if (t.err) |named| try script.errorNamed(cx.scratch, core.unit, set, named.name, named.said) else script.errorOf(core.unit, set, t.message);
                     if (e.said.len > 0) core.runtime.explain(e.name, e.said);
                     const f = x.failure() catch |err| return cx.refuse(x, err);
                     return f.setMember(e.name) catch |err| cx.refuse(x, err);

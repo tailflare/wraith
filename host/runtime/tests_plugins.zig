@@ -444,13 +444,13 @@ test "a package is read, with why one can't be or isn't installed" {
     const path = try std.fs.path.join(a, &.{ try h.tmp.dir.realPathFileAlloc(io, ".", a), "tools.wrp" });
     var why: []const u8 = "";
     try h.tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try @import("shared_plugins").Package.pack(a, &h.api, &.{
-        .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.2\", scripts: { \"main.lua\" } };" },
+        .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.2\", wrs: { \"main.lua\" } };" },
         .{ .path = "main.lua", .data = "print('hi')" },
     }, &.{}, &why) });
     defer skry_rt.letGo();
     const p = try rt.await(io, control.readPackage(path));
     try testing.expectEqualStrings("example.tools", p.id.slice());
-    try testing.expectEqualStrings("main.lua", p.plugin.scripts.slice()[0].slice());
+    try testing.expectEqualStrings("main.lua", p.plugin.wrs.slice()[0].slice());
     try testing.expectEqualStrings("print('hi')", p.files.slice()[1].data.slice());
     try testing.expectEqual(null, p.installed.optional());
     try testing.expectError(error.NotFound, rt.await(io, control.readPackage("tools.wrp")));

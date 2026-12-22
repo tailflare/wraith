@@ -103,6 +103,18 @@ pub fn Game(comptime S: type, comptime L: type) type {
             return try read(cx, f.type, f.at, f.count);
         }
 
+        /// `view.key` when it's not a field: the type's function `key` taking `this`.
+        pub fn methodOf(cx: *Call, view: View, key: []const u8) Fail!?DeclId {
+            const u = cx.core.unit;
+            const full = try std.fmt.allocPrint(cx.scratch, "{s}.{s}", .{ u.decl(view.type).name, key });
+            const d = cx.core.names.get(full) orelse return null;
+            const sig = switch (u.decl(d).kind) {
+                .function => |f| f.signature,
+                else => return null,
+            };
+            return if (sig.params.len > 0 and std.mem.eql(u8, sig.params[0].name, "this")) d else null;
+        }
+
         /// `view.key = v`. Fields missing from a record stay unchanged.
         pub fn setInView(cx: *Call, view: View, key: []const u8, v: L.Value) Fail!void {
             const f = try fieldOf(cx, view, key) orelse return cx.fail("{s} has no field {s}", .{ cx.core.unit.decl(view.type).name, key });
@@ -272,10 +284,13 @@ pub fn Game(comptime S: type, comptime L: type) type {
         }
 
         fn readStatic(cx: *Call, d: DeclId) Fail!L.Value {
-            const t = cx.core.unit.decl(d).kind.static.type;
+            const s = cx.core.unit.decl(d).kind.static;
+            const at = try addressOf(cx, d);
             // Only a place, so it's where it is
-            if (cx.core.unit.resolved(t) == .void) return L.uint(cx.on, try addressOf(cx, d));
-            return read(cx, t, try addressOf(cx, d), null);
+            if (cx.core.unit.resolved(s.type) == .void) return L.uint(cx.on, at);
+            // The game hasn't made it yet
+            if (s.instance and at == 0) return L.nil(cx.on);
+            return read(cx, s.type, at, null);
         }
     };
 }

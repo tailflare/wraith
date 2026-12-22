@@ -95,6 +95,12 @@ pub fn open(e: *Engine, o: script.Options) error{OutOfMemory}!void {
 }
 
 /// Runs the script until its first await. Later errors are logged. Its global `tick` runs before each game tick.
+/// Manifests can't name JS code yet.
+pub fn main(e: *Engine, _: []const u8, _: []const u8) error{ OutOfMemory, Failed }!script.W.PluginMain {
+    e.core.log(.err, "JS plugins can't be loaded yet");
+    return error.Failed;
+}
+
 pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8) error{OutOfMemory}!?[]const u8 {
     e.enter();
     defer e.leave();

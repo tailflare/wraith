@@ -58,9 +58,9 @@ pub fn stop() void {
     live.clearAndFree(a);
 }
 
-/// `walked` from `caller` on, as what's above it is how it was asked for. If the walk didn't reach it, it's last.
+/// `walked` from just below `caller`, a frame higher once the allocator's call is inlined. If the walk didn't reach it, it's last.
 fn startAt(walked: []const usize, caller: usize, out: *[Trace.depth]usize) usize {
-    const from = if (caller == 0) walked else if (std.mem.findScalar(usize, walked, caller)) |i| walked[i..] else {
+    const from = if (caller == 0) walked else if (std.mem.findScalar(usize, walked, caller)) |i| walked[i -| 1..] else {
         const n = @min(walked.len, Trace.depth - 1);
         @memcpy(out[0..n], walked[0..n]);
         out[n] = caller;
@@ -73,7 +73,8 @@ fn startAt(walked: []const usize, caller: usize, out: *[Trace.depth]usize) usize
 
 test startAt {
     var out: [Trace.depth]usize = undefined;
-    try std.testing.expectEqualSlices(usize, &.{ 3, 4 }, out[0..startAt(&.{ 1, 2, 3, 4 }, 3, &out)]);
+    try std.testing.expectEqualSlices(usize, &.{ 2, 3, 4 }, out[0..startAt(&.{ 1, 2, 3, 4 }, 3, &out)]);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, out[0..startAt(&.{ 1, 2 }, 1, &out)]);
     try std.testing.expectEqualSlices(usize, &.{ 1, 2, 9 }, out[0..startAt(&.{ 1, 2 }, 9, &out)]);
     try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, out[0..startAt(&.{ 1, 2 }, 0, &out)]);
 }

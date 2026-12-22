@@ -16,6 +16,9 @@ trait Script: Skry.Owned {
 
     /// Runs typed code in it. Null if out of memory.
     fn repl() ?ScriptRepl;
+
+    /// Runs its whole file, a plugin's code, and gives the `PluginMain` that returns. Null on failure, which gets logged.
+    fn plugin(wraith: Api) ?PluginMain;
 }
 
 /// Code that starts and stops together. Dropped once it has stopped and nothing it made is running.

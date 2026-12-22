@@ -41,6 +41,10 @@ exports.run = async () => {
     assert(+O.Mob.at(O.addresses.mob()) === +mob && O.Mob.size > 0 && O.Mob.name === "Example.Oracle.Mob");
     assert(O.Mob.at(0) === null && mob.nothing === undefined && `${mob}`.startsWith("Example.Oracle.Mob 0x"));
     raises("can't read 4 bytes", () => O.Mob.at(16).hp);
+    assert(O.Boss.instance === null);
+    O.boss = mob;
+    assert(O.Boss.instance.hp === 70);
+    O.boss = null;
 
     // Functions as arguments, and held after the call
     assert(O.apply((n) => n * 2, 21) === 42);

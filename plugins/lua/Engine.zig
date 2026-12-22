@@ -7,6 +7,7 @@ const atomic = @import("lib_atomic");
 const script = @import("shared_script");
 const c = @import("lua");
 const values = @import("values.zig");
+const runs = @import("runs.zig");
 
 const Engine = @This();
 const Core = values.Core;
@@ -37,6 +38,9 @@ stopping: atomic.Value(bool) = .init(false),
 
 /// Threads stand-ins run on, idle.
 idle: std.ArrayList(State) = .empty,
+
+/// Coroutines that haven't finished, by thread.
+running: std.AutoHashMapUnmanaged(State, *runs.Run) = .empty,
 
 pub fn of(core: *Core) *Engine {
     return @fieldParentPtr("core", core);
@@ -100,6 +104,28 @@ pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8)
     return if (parts.startTicking(L, 1, 2)) null else try a.dupe(u8, values.topText(L));
 }
 
+/// A plugin's code, which returns its `PluginMain`.
+pub fn main(e: *Engine, file: []const u8, text: []const u8) error{ OutOfMemory, Failed }!script.W.PluginMain {
+    e.enter();
+    defer e.leave();
+    const L = e.L;
+    defer c.lua_settop(L, 0);
+    c.lua_pushcclosure(L, values.traced, 0);
+    if (!values.compile(L, file, text) or c.lua_pcallk(L, 0, 1, 1, 0, null) != c.LUA_OK) {
+        e.core.log(.err, values.topText(L));
+        return error.Failed;
+    }
+    var cx = try e.core.begin(L);
+    defer e.core.end(&cx);
+    const pair = e.core.standIn(&cx, c.lua_gettop(L), .{ .trait = e.core.names.get("Wraith.PluginMain").? }) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        e.core.log(.err, cx.message);
+        return error.Failed;
+    };
+    cx.handOver();
+    return .{ .self = @ptrFromInt(pair[0]), .table = @ptrFromInt(pair[1]) };
+}
+
 /// Its global `stop`, if it has one, once it isn't ticking.
 pub fn stop(e: *Engine) void {
     e.enter();
@@ -116,6 +142,7 @@ pub fn stop(e: *Engine) void {
 
 pub fn close(e: *Engine) void {
     Repl.closeAll(&e.core);
+    runs.freeAll(e);
     c.lua_close(e.L);
     e.idle.deinit(e.core.gpa);
     e.core.deinit();
