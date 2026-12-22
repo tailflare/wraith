@@ -95,7 +95,9 @@ pub const Problem = union(enum) {
 
     /// A script whose name doesn't end with a language.
     no_language: []const u8,
-    not_lua: []const u8,
+
+    /// Its code's file, not in the language of the field it's in.
+    wrong_language: Script,
 
     /// One it supersedes that it depends on, or is itself.
     supersedes_needed: []const u8,
@@ -110,14 +112,14 @@ pub const Problem = union(enum) {
             .no_version => try w.writeAll(file_name ++ ": missing version"),
             .bad_version => |v| try w.print("\"{s}\" isn't a valid version. Use one like 1.2.0", .{v}),
             .no_code => try w.writeAll(file_name ++ ": its code has no library"),
-            .two_codes => try w.writeAll(file_name ++ ": it has more than one of native, dotnet and lua"),
+            .two_codes => try w.writeAll(file_name ++ ": it has more than one of native, dotnet, lua and js"),
             .not_feature => |n| try w.print(file_name ++ ": \"{s}\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing", .{n}),
             .not_declared => |n| try w.print(file_name ++ ": \"{s}\" isn't in its declares", .{n}),
             .bad_feature => |n| try w.print(file_name ++ ": \"{s}\" isn't a valid feature id. Use one like posing or posing.ik", .{n}),
             .twice => |n| try w.print(file_name ++ ": \"{s}\" is declared twice", .{n}),
             .no_parent => |n| try w.print(file_name ++ ": \"{s}\" needs the feature it's part of declared too", .{n}),
             .no_language => |s| try w.print(file_name ++ ": \"{s}\" needs a language at the end, like main.lua", .{s}),
-            .not_lua => |s| try w.print(file_name ++ ": lua is \"{s}\", which isn't a .lua", .{s}),
+            .wrong_language => |s| try w.print(file_name ++ ": {s} is \"{s}\", which isn't a .{s}", .{ s.language, s.path, s.language }),
             .supersedes_needed => |id| try w.print(file_name ++ ": it can't supersede \"{s}\", itself or one it depends on", .{id}),
         }
     }
@@ -243,12 +245,14 @@ fn check(d: Definition) ?Problem {
     if (p.native.get()) |n| if (n.x64.optional() == null and n.x86.optional() == null) return .no_code;
     if (p.dotnet.get()) |n| if (n.x64.optional() == null and n.x86.optional() == null) return .no_code;
     for (p.wrs.slice()) |s| if (!isSkry(s.slice()) and languageOf(s.slice()).len == 0) return .{ .no_language = s.slice() };
-    if (p.lua.optional()) |x| if (!std.ascii.endsWithIgnoreCase(x, ".lua")) return .{ .not_lua = x };
+    for ([_]?[]const u8{ p.lua.optional(), p.js.optional() }, [_][]const u8{ lua, js }) |path, language| if (path) |x| {
+        if (!std.ascii.eqlIgnoreCase(languageOf(x), language)) return .{ .wrong_language = .{ .path = x, .language = language } };
+    };
     for (p.supersedes.slice()) |x| {
         if (!isId(x.slice())) return .{ .bad_id = x.slice() };
         if (std.mem.eql(u8, x.slice(), d.id) or dependsOn(p, x.slice())) return .{ .supersedes_needed = x.slice() };
     }
-    const codes = @as(u8, @intFromBool(p.native.get() != null)) + @intFromBool(p.dotnet.get() != null) + @intFromBool(p.lua.optional() != null);
+    const codes = @as(u8, @intFromBool(p.native.get() != null)) + @intFromBool(p.dotnet.get() != null) + @intFromBool(p.lua.optional() != null) + @intFromBool(p.js.optional() != null);
     return if (codes > 1) .two_codes else null;
 }
 
@@ -270,6 +274,19 @@ pub const dotnet = "dotnet";
 /// What one that runs Lua plugins says.
 pub const lua = "lua";
 
+/// What one that runs JavaScript plugins says.
+pub const js = "js";
+
+/// A file, and what it's written in.
+pub const Script = struct { path: []const u8, language: []const u8 };
+
+/// The file with `m`'s code, if it's in a script language.
+pub fn scriptOf(m: *const W.Plugin) ?Script {
+    if (m.lua.optional()) |path| return .{ .path = path, .language = lua };
+    if (m.js.optional()) |path| return .{ .path = path, .language = js };
+    return null;
+}
+
 /// What its name says the script at `path` is in, or empty if it doesn't.
 pub fn languageOf(path: []const u8) []const u8 {
     const ending = std.fs.path.extension(path);
@@ -290,7 +307,7 @@ pub fn isPrivate(path: []const u8) bool {
 pub fn runBy(a: std.mem.Allocator, m: *const W.Plugin) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     if (m.dotnet.get() != null) try out.append(a, dotnet);
-    if (m.lua.optional() != null) try out.append(a, lua);
+    if (scriptOf(m)) |s| try out.append(a, s.language);
     for (m.wrs.slice()) |s| {
         if (isSkry(s.slice())) continue;
         const language = languageOf(s.slice());
@@ -467,10 +484,11 @@ test "what's wrong with a plugin" {
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: {} };", "plugin.skry: its code has no library");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", depends: { { id: \"unity\" } }, supersedes: { \"unity\" } };", "plugin.skry: it can't supersede \"unity\", itself or one it depends on");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", supersedes: { \"n\" } };", "plugin.skry: it can't supersede \"n\", itself or one it depends on");
-    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has more than one of native, dotnet and lua");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has more than one of native, dotnet, lua and js");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", wrs: { \"a.wrs\", \"main\" } };", "plugin.skry: \"main\" needs a language at the end, like main.lua");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", lua: \"main.js\" };", "plugin.skry: lua is \"main.js\", which isn't a .lua");
-    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, lua: \"a.lua\" };", "plugin.skry: it has more than one of native, dotnet and lua");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", js: \"main.ts\" };", "plugin.skry: js is \"main.ts\", which isn't a .js");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, lua: \"a.lua\" };", "plugin.skry: it has more than one of native, dotnet, lua and js");
     inline for (.{ "posing", "Wraith.Studio.Posing" }) |name| try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", features: { \"" ++ name ++ "\" } };", "plugin.skry: \"" ++ name ++ "\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
     try expectProblem(&api, start ++ "targets G { [Without(\"x\")] T }\nconst a: Plugin = { title: \"T\", version: \"1\" };", "plugin.skry: \"x\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", without: { \"n.paint\" } };", "plugin.skry: \"n.paint\" isn't in its declares");

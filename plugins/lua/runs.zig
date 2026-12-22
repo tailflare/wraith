@@ -1,6 +1,7 @@
 //! Coroutines whose async calls yield instead of parking their task, resumed as tasks once what they wait for settles.
 //! `wraith:async(f)` runs `f` as one and gives a `Promise`, and a Lua implementation of an async function runs as one.
 //! Elsewhere, like in a call that has to answer at once or in the script's own coroutines, async calls park the task.
+//! `[Parks]` calls do the same, and one that moves its caller resumes the coroutine where it ends up.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -48,6 +49,12 @@ const Awaiting = struct {
     inner: ?script.TypeId,
     life: *script.Life,
     of: ?script.DeclId,
+
+    /// Where it resumes. Null for where the promise settled.
+    queue: script.Skry.Queue,
+
+    /// Its arguments, if they're used until it settles.
+    room: ?*script.Room,
 };
 
 /// What `wraith:async` gives.
@@ -77,7 +84,7 @@ pub fn yieldable(cx: *Call) ?*Run {
 /// From `awaited`: `cx`'s call yields until `promise` settles.
 pub fn await(cx: *Call, run: *Run, what: []const u8, inner: ?script.TypeId, promise: *const anyopaque) c_int {
     const p: *const script.AnyPromise = @ptrCast(@alignCast(promise));
-    run.awaiting = .{ .promise = p.*, .what = what, .inner = inner, .life = cx.life, .of = cx.of };
+    run.awaiting = .{ .promise = p.*, .what = what, .inner = inner, .life = cx.life, .of = cx.of, .queue = cx.continuesOn(run.life.tasks), .room = cx.takeRoom() };
     return yielding;
 }
 
@@ -91,6 +98,7 @@ fn awaitedResumed(state: ?*c.lua_State, _: c_int, _: c.lua_KContext) callconv(.c
     const run = Engine.extra(L).*.running.get(L).?;
     const w = run.awaiting.?;
     run.awaiting = null;
+    giveRoom(run.e, w);
     return values.guarded(L, struct {
         fn take(cx: *Call, a: Awaiting) Fail!c_int {
             cx.life = a.life;
@@ -99,6 +107,10 @@ fn awaitedResumed(state: ?*c.lua_State, _: c_int, _: c.lua_KContext) callconv(.c
             return values.Lang.ret(cx.on, try values.S.taken(cx, a.what, a.inner, &a.promise));
         }
     }.take, .{w});
+}
+
+fn giveRoom(e: *Engine, w: Awaiting) void {
+    if (w.room) |room| e.core.rooms.give(room);
 }
 
 /// Starts a run of what's on `T`: a function and its `n` arguments.
@@ -117,7 +129,7 @@ fn drive(run: *Run, from: ?State, n: c_int) void {
     const status = c.lua_resume(T, from, n, &got);
     if (status == c.LUA_YIELD) {
         c.lua_settop(T, -got - 1);
-        if (run.awaiting) |w| return w.promise.then(.owned(run, ready, gone), run.life.tasks.queue());
+        if (run.awaiting) |w| return w.promise.then(.owned(run, ready, gone), w.queue);
         if (run.on_promise) return;
         _ = c.lua_pushstring(T, "coroutine.yield() outside of a coroutine of its own");
         return finish(run, from, c.LUA_ERRRUN, 1);
@@ -125,14 +137,17 @@ fn drive(run: *Run, from: ?State, n: c_int) void {
     finish(run, from, status, got);
 }
 
-/// As a task, once the promise it awaits has settled.
+/// Once the promise it awaits has settled.
 fn ready(run: *Run) void {
     run.resumed = true;
     const e = run.e;
     e.enter();
     defer e.leave();
     if (e.stopping.load(.acquire) or run.life.is_over) {
-        if (run.awaiting) |w| w.promise.drop();
+        if (run.awaiting) |w| {
+            w.promise.drop();
+            giveRoom(e, w);
+        }
         run.awaiting = null;
         _ = c.lua_pushstring(run.T, "its script has stopped");
         return finish(run, null, c.LUA_ERRRUN, 1);
@@ -342,7 +357,10 @@ pub fn install(L: State) void {
 pub fn freeAll(e: *Engine) void {
     var it = e.running.valueIterator();
     while (it.next()) |run| {
-        if (run.*.awaiting) |w| if (!run.*.resumed) w.promise.drop();
+        if (run.*.awaiting) |w| if (!run.*.resumed) {
+            w.promise.drop();
+            giveRoom(e, w);
+        };
         if (run.*.ends == .serve) run.*.ends.serve.fail();
         e.core.gpa.destroy(run.*);
     }

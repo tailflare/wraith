@@ -47,51 +47,99 @@ pub fn fullPath(f: *Files, from: W.FilesFrom, path: []const u8) W.FilesError.Err
     return full;
 }
 
-pub fn read(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, Skry.Blob)) {
+pub fn read(f: *Files, from: W.FilesFrom, path: []const u8) Error!Skry.Blob {
+    return jobs.wait(f.tasks, Error, f.readAsync(from, path));
+}
+
+pub fn readAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, Skry.Blob)) {
     return f.start(skry.Result(W.FilesError, Skry.Blob), .{ from, path }, readAt);
 }
 
-pub fn write(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) Skry.Promise(W.FilesError) {
+pub fn write(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) Error!void {
+    return jobs.wait(f.tasks, Error, f.writeAsync(from, path, data));
+}
+
+pub fn writeAsync(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path, data }, writeAt);
 }
 
-pub fn append(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) Skry.Promise(W.FilesError) {
+pub fn append(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) Error!void {
+    return jobs.wait(f.tasks, Error, f.appendAsync(from, path, data));
+}
+
+pub fn appendAsync(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path, data }, appendAt);
 }
 
-pub fn list(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(W.FileInfo))) {
+pub fn list(f: *Files, from: W.FilesFrom, path: []const u8) Error![]const W.FileInfo {
+    return jobs.wait(f.tasks, Error, f.listAsync(from, path));
+}
+
+pub fn listAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(W.FileInfo))) {
     return f.start(skry.Result(W.FilesError, skry.ConstSlice(W.FileInfo)), .{ from, path }, listAt);
 }
 
-pub fn info(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, W.FileInfo)) {
+pub fn info(f: *Files, from: W.FilesFrom, path: []const u8) Error!W.FileInfo {
+    return jobs.wait(f.tasks, Error, f.infoAsync(from, path));
+}
+
+pub fn infoAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, W.FileInfo)) {
     return f.start(skry.Result(W.FilesError, W.FileInfo), .{ from, path }, infoAt);
 }
 
-pub fn remove(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.FilesError) {
+pub fn remove(f: *Files, from: W.FilesFrom, path: []const u8) Error!void {
+    return jobs.wait(f.tasks, Error, f.removeAsync(from, path));
+}
+
+pub fn removeAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path }, removeAt);
 }
 
-pub fn move(f: *Files, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path: []const u8) Skry.Promise(W.FilesError) {
+pub fn move(f: *Files, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path: []const u8) Error!void {
+    return jobs.wait(f.tasks, Error, f.moveAsync(from, path, to, to_path));
+}
+
+pub fn moveAsync(f: *Files, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path, to, to_path }, moveAt);
 }
 
-pub fn makeFolder(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.FilesError) {
+pub fn makeFolder(f: *Files, from: W.FilesFrom, path: []const u8) Error!void {
+    return jobs.wait(f.tasks, Error, f.makeFolderAsync(from, path));
+}
+
+pub fn makeFolderAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path }, makeFolderAt);
 }
 
-pub fn version(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, W.FileVersion)) {
+pub fn version(f: *Files, from: W.FilesFrom, path: []const u8) Error!W.FileVersion {
+    return jobs.wait(f.tasks, Error, f.versionAsync(from, path));
+}
+
+pub fn versionAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, W.FileVersion)) {
     return f.start(skry.Result(W.FilesError, W.FileVersion), .{ from, path }, versionAt);
 }
 
-pub fn readZip(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(W.FileData))) {
+pub fn readZip(f: *Files, from: W.FilesFrom, path: []const u8) Error![]const W.FileData {
+    return jobs.wait(f.tasks, Error, f.readZipAsync(from, path));
+}
+
+pub fn readZipAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, skry.ConstSlice(W.FileData))) {
     return f.start(skry.Result(W.FilesError, skry.ConstSlice(W.FileData)), .{ from, path }, readZipAt);
 }
 
-pub fn writeZip(f: *Files, from: W.FilesFrom, path: []const u8, these: []const W.FileData) Skry.Promise(W.FilesError) {
+pub fn writeZip(f: *Files, from: W.FilesFrom, path: []const u8, these: []const W.FileData) Error!void {
+    return jobs.wait(f.tasks, Error, f.writeZipAsync(from, path, these));
+}
+
+pub fn writeZipAsync(f: *Files, from: W.FilesFrom, path: []const u8, these: []const W.FileData) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path, these }, writeZipAt);
 }
 
-pub fn show(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.FilesError) {
+pub fn show(f: *Files, from: W.FilesFrom, path: []const u8) Error!void {
+    return jobs.wait(f.tasks, Error, f.showAsync(from, path));
+}
+
+pub fn showAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path }, showAt);
 }
 
@@ -321,43 +369,43 @@ test "files are written whole, added to, read, listed, moved and removed, inside
     var it: Files = .{ .tasks = &h.plugins[0].tasks, .id = "example.first", .folder = root, .about = null };
     const f: W.Files = .from(&it);
 
-    try rt.await(on, f.write(.plugin, "saves/a.txt", "one"));
-    try rt.await(on, f.append(.plugin, "saves/a.txt", " two"));
-    const blob = try rt.await(on, f.read(.plugin, "saves/a.txt"));
+    try f.write(.plugin, "saves/a.txt", "one");
+    try f.append(.plugin, "saves/a.txt", " two");
+    const blob = try f.read(.plugin, "saves/a.txt");
     defer blob.owner.drop();
     try testing.expectEqualStrings("one two", blob.bytes.slice());
-    const all = (try rt.await(on, f.list(.plugin, "saves")));
+    const all = (try f.list(.plugin, "saves"));
     try testing.expectEqual(1, all.len);
     try testing.expectEqualStrings("a.txt", all[0].name.slice());
     try testing.expectEqual(7, all[0].size);
     const modified = all[0].modified;
-    const one = try rt.await(on, f.info(.plugin, "saves/a.txt"));
+    const one = try f.info(.plugin, "saves/a.txt");
     try testing.expectEqual(one.modified, modified);
-    const folders = (try rt.await(on, f.list(.plugin, ".")));
+    const folders = (try f.list(.plugin, "."));
     try testing.expectEqual(1, folders.len);
     try testing.expect(folders[0].isFolder);
 
-    try testing.expectError(error.WrongKind, rt.await(on, f.read(.plugin, "saves")));
-    try testing.expectError(error.NotEmpty, rt.await(on, f.remove(.plugin, "saves")));
-    try testing.expectError(error.Exists, rt.await(on, f.move(.plugin, "saves/a.txt", .plugin, "saves")));
-    try rt.await(on, f.move(.plugin, "saves/a.txt", .plugin, "old/b.txt"));
-    try testing.expectError(error.NotFound, rt.await(on, f.info(.plugin, "saves/a.txt")));
-    try rt.await(on, f.remove(.plugin, "saves"));
-    try rt.await(on, f.makeFolder(.plugin, "x/y"));
-    try testing.expect((try rt.await(on, f.info(.plugin, "x/y"))).isFolder);
+    try testing.expectError(error.WrongKind, f.read(.plugin, "saves"));
+    try testing.expectError(error.NotEmpty, f.remove(.plugin, "saves"));
+    try testing.expectError(error.Exists, f.move(.plugin, "saves/a.txt", .plugin, "saves"));
+    try f.move(.plugin, "saves/a.txt", .plugin, "old/b.txt");
+    try testing.expectError(error.NotFound, f.info(.plugin, "saves/a.txt"));
+    try f.remove(.plugin, "saves");
+    try f.makeFolder(.plugin, "x/y");
+    try testing.expect((try f.info(.plugin, "x/y")).isFolder);
 
-    try rt.await(on, f.writeZip(.plugin, "x/all.zip", &[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }}));
-    const zipped = (try rt.await(on, f.readZip(.plugin, "x/all.zip")));
+    try f.writeZip(.plugin, "x/all.zip", &[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }});
+    const zipped = (try f.readZip(.plugin, "x/all.zip"));
     try testing.expectEqual(1, zipped.len);
     try testing.expectEqualStrings("in/a.txt", zipped[0].path.slice());
     try testing.expectEqualStrings("one", zipped[0].data.slice());
-    try rt.await(on, f.write(.plugin, "x/b.txt", "not one"));
-    try testing.expectError(error.Failed, rt.await(on, f.readZip(.plugin, "x/b.txt")));
-    try testing.expectEqualStrings("", (try rt.await(on, f.version(.plugin, "x/b.txt"))).version.slice());
+    try f.write(.plugin, "x/b.txt", "not one");
+    try testing.expectError(error.Failed, f.readZip(.plugin, "x/b.txt"));
+    try testing.expectEqualStrings("", (try f.version(.plugin, "x/b.txt")).version.slice());
     const system = (try os.module.pathOf(a, os.module.findBase("kernel32.dll").?)).?;
     defer a.free(system);
-    try testing.expect((try rt.await(on, f.version(.plugin, system))).version.slice().len > 0);
-    try testing.expectError(error.NotFound, rt.await(on, f.version(.plugin, "x/none")));
+    try testing.expect((try f.version(.plugin, system)).version.slice().len > 0);
+    try testing.expectError(error.NotFound, f.version(.plugin, "x/none"));
 
     try testing.expectError(error.InvalidPath, f.fullPath(.plugin, "../other"));
     try testing.expectError(error.InvalidPath, f.fullPath(.plugin, ""));

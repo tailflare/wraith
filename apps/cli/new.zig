@@ -109,13 +109,6 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
         try s.wrong.writeAll("--lang is needed: zig, c, cpp, rust, cs, lua, js or ts\n");
         return false;
     } else try q.choose(Language, "Language", .zig);
-    switch (language) {
-        .zig, .c, .cpp, .rust, .cs, .lua => {},
-        else => {
-            try s.wrong.print("{t} can't be made yet\n", .{language});
-            return false;
-        },
-    }
     if (language == .c or language == .cpp) c.build = c.build orelse try q.choose(Build, "Built with", .cmake);
     if (language == .cs) c.runtime = c.runtime orelse try q.choose(Runtime, "Runtime: aot needs no .NET in the game, clr reloads", .aot);
 
@@ -131,8 +124,13 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
             install = null;
         }
     };
-    // Lua runs at any
-    const arch: Arch = if (install) |g| (if (g.arch.get()) |x| (if (x == .x86) .x86 else .x64) else .x64) else c.arch orelse if (language == .lua) .both else try q.choose(Arch, "Architecture", .both);
+    // Scripts run at any
+    const script: ?[]const u8 = switch (language) {
+        .lua => plugins.lua,
+        .js, .ts => plugins.js,
+        else => null,
+    };
+    const arch: Arch = if (install) |g| (if (g.arch.get()) |x| (if (x == .x86) .x86 else .x64) else .x64) else c.arch orelse if (script != null) .both else try q.choose(Arch, "Architecture", .both);
     const targets = if (install) |g| try targetsOf(s.a, g, arch) else if (c.engine) |e| try engineTargets(s.a, e, arch) else "";
 
     var fingerprint: [4]u8 = undefined;
@@ -145,7 +143,7 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
         .{ "$id", id },
         .{ "$title", try skryString(s.a, title) },
         .{ "$author", try skryString(s.a, author) },
-        .{ "$code", if (language == .lua) "    lua: \"src/plugin.lua\"," else try codeOf(s.a, id, arch, if (language == .cs) c.runtime else null) },
+        .{ "$code", if (script) |x| try std.fmt.allocPrint(s.a, "    {s}: \"src/plugin.{s}\",", .{ x, x }) else try codeOf(s.a, id, arch, if (language == .cs) c.runtime else null) },
         .{ "$wraith", build_info.version },
         .{ "$targets", targets },
         .{ "$fingerprint", try std.fmt.allocPrint(s.a, "0x{x}", .{(@as(u64, std.hash.Crc32.hash(id)) << 32) | random}) },
@@ -183,7 +181,7 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
     };
     // Apart, as `write` leaves out names with a dot
     const zig_built = language == .zig or c.build == .zig;
-    const ignored = if (zig_built) "dist/\n.zig-cache/\nzig-out/\n" else if (language == .rust) "dist/\ntarget/\nCargo.lock\n" else if (language == .cs) "dist/\nbin/\nobj/\n" else "dist/\n";
+    const ignored = if (zig_built) "dist/\n.zig-cache/\nzig-out/\n" else if (language == .rust) "dist/\ntarget/\nCargo.lock\n" else if (language == .cs) "dist/\nbin/\nobj/\n" else if (language == .ts) "dist/\nnode_modules/\n" else "dist/\n";
     lib_files.writeOne(s.a, s.io, try std.fs.path.join(s.a, &.{ whole, ".gitignore" }), ignored) catch |err| {
         try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
         return false;

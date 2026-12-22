@@ -9,7 +9,7 @@ function raises(text, f) {
     let why;
     try { f(); } catch (e) { why = e; }
     assert(why !== undefined, `it didn't throw: ${text}`);
-    assert(why.message.includes(text), why.message);
+    assert(String(why).includes(text), String(why));
 }
 
 const named = (list, name) => list.find((x) => x.name === name);

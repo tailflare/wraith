@@ -55,7 +55,11 @@ pub fn invoke(cx: *Call, f: Callee, args: []const Value) Fail!script.Invoked(Val
 }
 
 fn thrown(cx: *Call, exc: Value) script.Thrown {
-    return .{ .message = qjs.thrownText(cx.on, exc, cx.scratch, false), .full = qjs.thrownText(cx.on, exc, cx.scratch, true) };
+    return .{
+        .message = qjs.thrownText(cx.on, exc, cx.scratch, false),
+        .full = qjs.thrownText(cx.on, exc, cx.scratch, true),
+        .err = if (qjs.named(cx.on, exc, cx.scratch)) |n| .{ .name = n.name, .said = n.said } else null,
+    };
 }
 
 pub fn returned(ctx: Context, given: Value) Value {

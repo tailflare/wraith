@@ -34,7 +34,7 @@ pub fn awaited(cx: *Call, name: []const u8, inner: ?script.TypeId, promise: *con
         _ = host.cancel();
         return error.OutOfMemory;
     };
-    w.* = .{ .e = e, .life = cx.life, .name = name, .inner = inner, .promise = host, .settle = settle, .parks = cx.parks };
+    w.* = .{ .e = e, .life = cx.life, .name = name, .inner = inner, .promise = host, .settle = settle, .moves = cx.moves() };
     _ = e.waiting.fetchAdd(1, .acq_rel);
     if (host.settled()) {
         w.finish(cx);
@@ -43,7 +43,8 @@ pub fn awaited(cx: *Call, name: []const u8, inner: ?script.TypeId, promise: *con
     }
     e.waiters.append(&w.node);
     w.listed = true;
-    host.then(.owned(w, Waiter.run, Waiter.gone), if (cx.parks) .none else cx.core.tasks.queue());
+    w.room = cx.takeRoom();
+    host.then(.owned(w, Waiter.run, Waiter.gone), cx.continuesOn(cx.core.tasks));
     return given;
 }
 
@@ -75,7 +76,7 @@ fn settleWith(cx: *Call, settle: [2]Value, outcome: Fail!?Value) void {
     var which: usize = 0;
     const v = if (outcome) |given| values.Lang.ret(ctx, given) else |err| blk: {
         which = 1;
-        break :blk qjs.newError(ctx, if (err == error.Raise) cx.message else "out of memory");
+        break :blk if (err == error.Raise) values.failure(cx) else qjs.newError(ctx, "out of memory");
     };
     c.JS_FreeValue(ctx, qjs.got(ctx, c.JS_Call(ctx, settle[which], qjs.undefined_value, 1, @constCast(&v))));
     c.JS_FreeValue(ctx, v);
@@ -101,7 +102,10 @@ const Waiter = struct {
     listed: bool = false,
 
     /// It carries on where the host's was settled.
-    parks: bool,
+    moves: bool,
+
+    /// Its arguments, if they're used until it settles.
+    room: ?*script.Room = null,
 
     /// Held by native code, and by its task that will continue.
     refs: atomic.Value(u32) = .init(1),
@@ -110,7 +114,7 @@ const Waiter = struct {
     is_moving: bool = false,
 
     fn run(w: *Waiter) void {
-        if (w.parks or w.life == &w.e.core.life) return w.settled();
+        if (w.moves or w.life == &w.e.core.life) return w.settled();
         const e = w.e;
         {
             e.enter();
@@ -166,6 +170,7 @@ const Waiter = struct {
             defer e.leave();
             if (w.listed) w.abandon();
         }
+        if (w.room) |room| e.core.rooms.give(room);
         e.core.gpa.destroy(w);
         _ = e.waiting.fetchSub(1, .release);
     }

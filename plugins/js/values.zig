@@ -7,9 +7,9 @@ const qjs = @import("qjs.zig");
 const Engine = @import("Engine.zig");
 const game = @import("game.zig");
 const hooks = @import("hooks.zig");
+const modules = @import("modules.zig");
 const parts = @import("parts.zig");
 const promises = @import("promises.zig");
-const require = @import("require.zig");
 const serve = @import("serve.zig");
 const typed = @import("typed.zig");
 
@@ -75,6 +75,11 @@ pub const Lang = struct {
     pub fn methodName(core: *const Core, m: script.Method) ?[]const u8 {
         if (m.method.async_version != null) return null;
         return if (m.method.async_of) |of| core.unit.decl(m.trait).kind.trait.functions[of].name else m.method.name;
+    }
+
+    /// `methodName` picks async versions already.
+    pub fn canYield(_: *Call) bool {
+        return false;
     }
 
     pub fn enter(core: *Core) void {
@@ -307,7 +312,7 @@ pub fn attach(comptime T: type, e: *Engine, v: JSValue, x: T) error{OutOfMemory}
     _ = c.JS_SetOpaque(v, at);
 }
 
-/// `wraith`, each namespace the script sees, `print`, `console` and `require`.
+/// `wraith`, each namespace the script sees, `print`, `console` and what `import` does.
 pub fn install(e: *Engine) error{OutOfMemory}!void {
     const core = &e.core;
     const ctx = e.ctx;
@@ -330,9 +335,7 @@ pub fn install(e: *Engine) error{OutOfMemory}!void {
     qjs.set(ctx, global, "wraith", core.api(ctx, &core.life));
     try game.install(e, global);
     installPrint(ctx, global);
-    // No prototype, so any key's its own
-    e.modules = c.JS_NewObjectProto(ctx, qjs.null_value);
-    qjs.set(ctx, global, "require", require.make(ctx, .{ .path = e.source.file() }));
+    modules.install(e);
 }
 
 /// Runs `run(cx, args...)` in its own call, with the lock JS runs under, and throws its errors.
@@ -343,8 +346,17 @@ pub fn guarded(context: ?*c.JSContext, comptime run: anytype, args: anytype) JSV
     defer core.end(&cx);
     return @call(.auto, run, .{&cx} ++ args) catch |err| switch (err) {
         error.OutOfMemory => c.JS_ThrowOutOfMemory(ctx),
-        error.Raise => qjs.throw(ctx, cx.message),
+        error.Raise => c.JS_Throw(ctx, failure(&cx)),
     };
+}
+
+/// Why a call failed, as an Error. One of a set has its `name`, `message` and `where`, the call it's from.
+pub fn failure(cx: *Call) JSValue {
+    const r = cx.raised orelse return qjs.newError(cx.on, cx.message);
+    const e = qjs.newError(cx.on, if (r.said.len > 0) r.said else r.err);
+    qjs.set(cx.on, e, "name", qjs.string(cx.on, r.err));
+    qjs.set(cx.on, e, "where", qjs.string(cx.on, r.in));
+    return e;
 }
 
 fn finalize(jrt: ?*c.JSRuntime, v: JSValue) callconv(.c) void {
@@ -374,8 +386,24 @@ fn protoOf(e: *Engine, d: script.DeclId) error{OutOfMemory}!JSValue {
         qjs.set(ctx, proto, name, c.JS_NewCClosure(ctx, callMethod, name, null, @intCast(m.method.signature.params.len), @intCast(@backingInt(d)), @constCast(m)));
     }
     if (std.mem.eql(u8, e.core.unit.decl(d).name, "Wraith.Hooks")) hooks.addExtras(ctx, proto);
+    addDispose(ctx, proto);
     e.protos.putAssumeCapacity(d, proto);
     return proto;
+}
+
+/// `using x = ...` drops it as it goes out of scope.
+fn addDispose(ctx: qjs.Context, proto: JSValue) void {
+    const drop = qjs.get(ctx, proto, "drop");
+    if (!c.JS_IsFunction(ctx, drop)) return c.JS_FreeValue(ctx, drop);
+    const global = c.JS_GetGlobalObject(ctx);
+    defer c.JS_FreeValue(ctx, global);
+    const symbols = qjs.get(ctx, global, "Symbol");
+    defer c.JS_FreeValue(ctx, symbols);
+    const dispose = qjs.get(ctx, symbols, "dispose");
+    defer c.JS_FreeValue(ctx, dispose);
+    const atom = c.JS_ValueToAtom(ctx, dispose);
+    defer c.JS_FreeAtom(ctx, atom);
+    if (c.JS_SetProperty(ctx, proto, atom, drop) < 0) qjs.forget(ctx);
 }
 
 /// `object.name(...)`.

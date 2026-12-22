@@ -110,5 +110,5 @@ error ShaderError {
 /// Any thread.
 trait Shaders {
     /// Compiles a shader. Mistakes in it go in `messages`, not errors. Results are cached.
-    async fn compile(source: ShaderSource) ShaderError!ShaderCompiled;
+    [Parks] fn compile(source: ShaderSource) ShaderError!ShaderCompiled;
 }

@@ -59,25 +59,25 @@ trait Image: Skry.Owned {
     fn pixels() []const u8;
 
     /// Converts it to another format. Tone maps HDR if the format can't hold it.
-    async fn convert(to: Gpu.Format) ImageError!Image;
+    [Parks] fn convert(to: Gpu.Format) ImageError!Image;
 
     /// With every level below the first made from it.
-    async fn withLevels() ImageError!Image;
+    [Parks] fn withLevels() ImageError!Image;
 
     /// Applies `edit`. The result is `rgba8`, or `rgba16f` if it's HDR or floats.
-    async fn edited(edit: ImageEdit) ImageError!Image;
+    [Parks] fn edited(edit: ImageEdit) ImageError!Image;
 
     /// A picture for `Ui.Draw`, smooth at any size. Makes smaller levels if there are none. HDR is tone mapped.
-    async fn picture() ImageError!Ui.Picture;
+    [Parks] fn picture() ImageError!Ui.Picture;
 
     /// Encodes it as a file. DDS and KTX2 keep everything, other formats only the first level.
-    async fn encode(as: ImageFile) ImageError!Skry.Blob;
+    [Parks] fn encode(as: ImageFile) ImageError!Skry.Blob;
 }
 
 /// Any thread.
 trait Images {
     /// Decodes `file` to `to`, or its own format by default. Float images are `scrgb`.
-    async fn decode(file: []const u8, to: ?Gpu.Format) ImageError!Image;
+    [Parks] fn decode(file: []const u8, to: ?Gpu.Format) ImageError!Image;
 
     /// One of `pixels`, which are copied, laid out as `Image.pixels` has them.
     fn make(info: ImageInfo, pixels: []const u8) ImageError!Image;

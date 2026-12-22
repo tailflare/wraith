@@ -87,7 +87,7 @@ public static unsafe class Sdk
         global::Wraith.Lock* At => (global::Wraith.Lock*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(word));
 
         /// Suspends till it has it. Dispose what it gives to unlock.
-        public Task<Held> LockAsync() => Tasks.lockAsync(At, false).ContinueWith(_ => new Held(this), TaskContinuationOptions.ExecuteSynchronously);
+        public Task<Held> LockAsync() => Tasks.@lock(At, false).ContinueWith(_ => new Held(this), TaskContinuationOptions.ExecuteSynchronously);
 
         public bool TryLock(out Held held)
         {

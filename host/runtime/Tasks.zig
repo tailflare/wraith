@@ -30,7 +30,7 @@ fibers: *Fibers,
 /// Its plugin's, for game phases and the game window's thread. Null without a game.
 things: ?*Things = null,
 
-/// Makes `delay`'s promises.
+/// Makes `delayAsync`'s promises.
 runtime: rt.Runtime,
 
 /// Whether its code can run on a fiber.
@@ -303,7 +303,11 @@ pub fn blockingAsync(t: *Tasks, work: Work) Skry.Done {
     return parks.later(t, blocking, .{ t, work });
 }
 
-pub fn delay(t: *Tasks, ms: u32) Skry.Done {
+pub fn delay(t: *Tasks, ms: u32) void {
+    if (!t.sleep(@as(i64, ms) * std.time.ns_per_ms)) t.recancel();
+}
+
+pub fn delayAsync(t: *Tasks, ms: u32) Skry.Done {
     return Delay.start(t, ms) catch .none;
 }
 
@@ -874,9 +878,9 @@ test "delays settle in time, end when given up on, and are gone as it closes" {
     try h.init(true);
     const w: W.Tasks = .from(&h.tasks);
     const before = os.time.nanos();
-    try rt.await(testing.io, w.delay(20));
+    try rt.await(testing.io, w.delayAsync(20));
     try testing.expect(os.time.nanos() - before >= 20 * std.time.ns_per_ms);
-    try testing.expect(!w.delay(60_000).cancel());
+    try testing.expect(!w.delayAsync(60_000).cancel());
     // The first is still ending itself, and the second ended when cancelled
     for (0..500) |_| {
         if (h.tasks.live.load(.acquire) == 0) break;
@@ -885,13 +889,13 @@ test "delays settle in time, end when given up on, and are gone as it closes" {
 
     // Its waiter carries on as a task
     var d: Doing = .{ .tasks = w };
-    const short = w.delay(1);
+    const short = w.delayAsync(1);
     short.then(.init(&d, Doing.once), .none);
     try d.reached(1);
     try short.take();
     short.drop();
 
-    const long = w.delay(60_000);
+    const long = w.delayAsync(60_000);
     h.deinit();
     try testing.expect(long.settled());
     try testing.expectError(error.gone, long.take());
@@ -947,6 +951,9 @@ const Waiter = struct {
         _ = w.protect(false);
         x.heard = w.checkCancel() and !w.checkCancel();
         w.recancel();
+        // `delay` ends early, and says it again
+        w.recancel();
+        w.delay(60_000);
         x.told_again = w.checkCancel();
     }
 };

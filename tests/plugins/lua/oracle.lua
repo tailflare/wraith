@@ -134,5 +134,8 @@ local outer = wraith:async(function()
 end)
 assert(outer:await() == 8)
 raises("call async with ':'", wraith.async, function() end)
+-- What can wait in place yields too
+local rested = wraith:async(function() return tasks:sleep(1000000) end)
+assert(tostring(rested) == "Promise (pending)" and rested:await() == true)
 
 print("oracle done")

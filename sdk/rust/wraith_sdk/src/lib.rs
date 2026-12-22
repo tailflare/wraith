@@ -103,7 +103,7 @@ unsafe impl lock_api::RawMutex for RawLock {
     type GuardMarker = lock_api::GuardSend;
 
     fn lock(&self) {
-        tasks().lock(self.0.get(), false);
+        tasks().lockSync(self.0.get(), false);
     }
 
     fn try_lock(&self) -> bool {

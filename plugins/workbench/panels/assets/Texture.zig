@@ -177,10 +177,10 @@ fn make(t: *Texture, want: Want) !void {
         t.put(&t.image, image);
     }
     if (fresh or t.level.table == null or want.level != t.has.level) {
-        const one = try rt.await(io, t.image.edited(.{ .level = .from(want.level) }));
+        const one = try t.image.edited(.{ .level = .from(want.level) });
         defer one.drop();
         // Only once, as shading it again reuses the memory
-        const level = try rt.await(io, one.withLevels());
+        const level = try one.withLevels();
         const ranges = rangesOf(level);
         t.put(&t.level, level);
         t.lock.lockUncancelable(io);
@@ -189,10 +189,10 @@ fn make(t: *Texture, want: Want) !void {
         t.has = .{ .number = want.number, .item = want.item, .layer = want.layer, .turn = want.turn, .level = want.level };
     }
     if (t.isStale(want)) return;
-    const shaded = try rt.await(io, t.level.edited(want.look));
+    const shaded = try t.level.edited(want.look);
     defer shaded.drop();
     if (t.isStale(want)) return;
-    const picture = try rt.await(io, shaded.picture());
+    const picture = try shaded.picture();
     if (t.isStale(want)) return picture.drop();
     t.put(&t.picture, picture);
     t.lock.lockUncancelable(io);
@@ -254,9 +254,9 @@ fn save(t: *Texture, as: W.ImageFile) !void {
     var look = t.has.look;
     look.exposure = 0;
     look.level = .from(0);
-    const image = if (whole) from else try rt.await(io, from.edited(look));
+    const image = if (whole) from else try from.edited(look);
     defer if (!whole) image.drop();
-    const file = try rt.await(io, image.encode(as));
+    const file = try image.encode(as);
     defer file.owner.drop();
 
     var arena: std.heap.ArenaAllocator = .init(t.shared.a);
@@ -270,7 +270,7 @@ fn save(t: *Texture, as: W.ImageFile) !void {
     };
     const path = try std.fmt.allocPrint(a, "Wraith/Textures/{s}{s}.{s}", .{ name, level, @tagName(as) });
     const files = t.shared.api.files();
-    try rt.await(io, files.write(.pictures, path, file.bytes.slice()));
+    try files.write(.pictures, path, file.bytes.slice());
     const full = try a.dupe(u8, (try files.fullPath(.pictures, path)));
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);

@@ -175,7 +175,7 @@ fn look(d: *Dotnet) bool {
 
 /// In its folder.
 fn has(d: *Dotnet, name: []const u8) bool {
-    _ = rt.await(io, d.api.files().info(.game, name)) catch return false;
+    _ = d.api.files().info(.game, name) catch return false;
     return true;
 }
 

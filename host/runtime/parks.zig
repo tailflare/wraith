@@ -10,7 +10,7 @@ const Skry = wraith.Skry;
 pub fn later(tasks: *Tasks, comptime function: anytype, args: anytype) Promise(Given(function)) {
     const L = Later(function, @TypeOf(args));
     const l = tasks.a.create(L) catch return .none;
-    l.* = .{ .tasks = tasks, .args = args };
+    l.* = .{ .a = tasks.a, .tasks = tasks, .args = args };
     return .from(l);
 }
 
@@ -27,6 +27,9 @@ fn Promise(comptime T: type) type {
 fn Later(comptime function: anytype, comptime Args: type) type {
     const T = Given(function);
     return struct {
+        /// What it's freed with, as it can outlive `tasks`.
+        a: std.mem.Allocator,
+
         tasks: *Tasks,
         args: Args,
         result: T = undefined,
@@ -46,7 +49,7 @@ fn Later(comptime function: anytype, comptime Args: type) type {
         const Self = @This();
 
         fn unref(l: *Self) void {
-            if (l.refs.fetchSub(1, .acq_rel) == 1) l.tasks.a.destroy(l);
+            if (l.refs.fetchSub(1, .acq_rel) == 1) l.a.destroy(l);
         }
 
         fn run(l: *Self) void {

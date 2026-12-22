@@ -77,7 +77,7 @@ const Code = struct { lua: []const u8, js: []const u8 };
 const Case = struct {
     main: Code,
 
-    /// Files it requires, by name with no extension.
+    /// Files it requires or imports, by name with no extension.
     files: []const struct { []const u8, Code } = &.{},
 
     /// Its `.skry`, if it's not empty.
@@ -130,24 +130,45 @@ test "a script that can't start says where and why" {
     const cases = [_]Case{
         .{ .main = .{ .lua = "\nerror('broken')", .js = "\nthrow new Error('broken')" }, .says = .{ .lua = "main.lua:2: broken", .js = "main.js:2:" } },
         .{ .main = .{ .lua = "\nx = = 1", .js = "\nlet x = = 1" }, .says = .{ .lua = "main.lua:2: unexpected symbol", .js = "main.js:2:" } },
-        .{ .main = .{ .lua = "require('./gone')", .js = "require('./gone')" }, .says = .{ .lua = "gone.lua", .js = "gone.js" } },
-        .{ .main = .{ .lua = "require('example.gone')", .js = "require('example.gone')" }, .says = .{ .lua = "example.gone", .js = "example.gone" } },
+        .{ .main = .{ .lua = "require('./gone')", .js = "await import('./gone')" }, .says = .{ .lua = "gone.lua", .js = "gone.js" } },
+        .{ .main = .{ .lua = "require('example.gone')", .js = "await import('example.gone')" }, .says = .{ .lua = "example.gone", .js = "example.gone" } },
         .{
-            .main = .{ .lua = "require('./a')", .js = "require('./a')" },
+            .main = .{ .lua = "require('./a')", .js = "await import('./a')" },
             .files = &.{.{ "a", .{ .lua = "\nerror('broken')", .js = "\nthrow new Error('broken')" } }},
             .says = .{ .lua = "a.lua:2: broken", .js = "a.js:2:" },
-        },
-        .{
-            .main = .{ .lua = "require('./a')", .js = "require('./a')" },
-            .files = &.{
-                .{ "a", .{ .lua = "require('./b')", .js = "require('./b')" } },
-                .{ "b", .{ .lua = "require('./a')", .js = "require('./a')" } },
-            },
-            .says = .{ .lua = "a.lua requires itself", .js = "a.js requires itself" },
         },
         .{ .main = .{ .lua = "", .js = "" }, .skry = "namespace Mine;\nstruct S { x: Missing }\n", .state = .skipped, .says = .{ .lua = "mine.skry:2:", .js = "mine.skry:2:" } },
     };
     inline for (languages) |language| for (cases) |case| try expectCase(language, case);
+    try expectCase("lua", .{
+        .main = .{ .lua = "require('./a')", .js = "" },
+        .files = &.{ .{ "a", .{ .lua = "require('./b')", .js = "" } }, .{ "b", .{ .lua = "require('./a')", .js = "" } } },
+        .says = .{ .lua = "a.lua requires itself", .js = "" },
+    });
+}
+
+test "JS modules import each other, again once one's failed, and while another's running" {
+    const cases = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
+        .{ "await import('./a')", "import { b } from './b'; export const a = 1; print('a saw ' + b);", "import { a } from './a'; export const b = 2;", "a saw 2" },
+        // What it loaded goes with it, so the second try's the same
+        .{ "for (const n of [1, 2]) await import('./a').catch((e) => print(n + ' ' + e.message));", "import './b'; import './gone';", "import './a';", "2 gone.js" },
+        .{ "for (const n of [1, 2]) await import('./a').catch((e) => print(n + ' ' + e.message));", "import { c } from './b';", "export const b = 1;", "2 Could not find export 'c'" },
+        .{
+            "globalThis.done = false; wraith.tasks().spawn(async () => { const p = import('./b'); done = true; print('b has ' + (await p).b); }); await import('./a');",
+            "while (!done) wraith.time().real(); export const a = 3;",
+            "import { a } from './a'; export const b = a + 1;",
+            "b has 4",
+        },
+    };
+    for (cases) |x| {
+        errdefer std.debug.print("{s}\n", .{x[0]});
+        try expectCase("js", .{
+            .main = .{ .lua = "", .js = x[0] },
+            .files = &.{ .{ "a", .{ .lua = "", .js = x[1] } }, .{ "b", .{ .lua = "", .js = x[2] } } },
+            .state = .running,
+            .says = .{ .lua = "", .js = x[3] },
+        });
+    }
 }
 
 test "a script's ended whatever it's doing" {
@@ -269,18 +290,36 @@ test "a plugin's scripts start in order in any language, share what's its own, t
     try testing.expectEqual(2, h.times("one stops"));
 }
 
-test "a Lua plugin's file returns its PluginMain, which starts before its wrs and stops after" {
+test "a plugin's Lua or JS file gives its PluginMain, which starts before its wrs and stops after" {
+    try expectMain("lua", .{
+        .main = "local p = { word = require('./word') }\nfunction p:start(wraith) wraith:log():write('info', self.word) end\nfunction p:stop() print('stopped') end\nreturn p",
+        .word = "return 'started'",
+        .after = "print('after')\nfunction stop() print('after stops') end",
+        .none = "return 5",
+        .problem = "expected a table as a Wraith.PluginMain, not number",
+    });
+    try expectMain("js", .{
+        .main = "import { word } from './word';\nawait null;\nexport default new (class { word = word; start(wraith) { wraith.log().write('info', this.word); } async stop() { print('stopped'); } })();",
+        .word = "export const word = 'started';",
+        .after = "print('after');\nfunction stop() { print('after stops'); }",
+        .none = "export const start = 5;",
+        .problem = "src/plugin.js has no default export",
+    });
+}
+
+fn expectMain(comptime language: []const u8, code: struct { main: []const u8, word: []const u8, after: []const u8, none: []const u8, problem: []const u8 }) !void {
     var h: Harness = undefined;
     try h.init(2);
     defer h.deinit();
     errdefer h.show();
     const plugins = &h.plugins;
-    const at = try h.folder("moon", "example.moon", "title: \"Moon\", lua: \"src/plugin.lua\", wrs: { \"after.lua\" }", null);
+    const at = try h.folder("moon", "example.moon", "title: \"Moon\", " ++ language ++ ": \"src/plugin." ++ language ++ "\", wrs: { \"after." ++ language ++ "\" }", null);
     try h.tmp.dir.createDirPath(io, "moon/src");
-    try h.write("moon", "src/plugin.lua", "local p = { word = 'started' }\nfunction p:start(wraith) wraith:log():write('info', self.word) end\nfunction p:stop() print('stopped') end\nreturn p");
-    try h.write("moon", "after.lua", "print('after')\nfunction stop() print('after stops') end");
+    try h.write("moon", "src/plugin." ++ language, code.main);
+    try h.write("moon", "src/word." ++ language, code.word);
+    try h.write("moon", "after." ++ language, code.after);
     try plugins.read(io, at, .{});
-    try plugins.read(io, try h.shipped("lua", fakes.lua), .{ .source = .builtin });
+    try plugins.read(io, try h.shipped(language, @field(fakes, language)), .{ .source = .builtin });
     try plugins.start();
     plugins.idle();
     const e = plugins.named("example.moon").?;
@@ -290,12 +329,12 @@ test "a Lua plugin's file returns its PluginMain, which starts before its wrs an
     plugins.idle();
     try testing.expectEqualStrings("started\nafter\nafter stops\nstopped\n", try saidBy(&h, e.id()));
 
-    // One whose file gives no table
-    try h.write("moon", "src/plugin.lua", "return 5");
+    // One whose file gives none
+    try h.write("moon", "src/plugin." ++ language, code.none);
     try testing.expect(plugins.set(e.id(), true));
     plugins.idle();
     try testing.expectEqual(.skipped, e.state);
-    try h.heard("expected a table as a Wraith.PluginMain, not number");
+    try h.heard(code.problem);
 }
 
 test "the project's scripts run with the game, one that can't holding up no other, and one's run as it's asked for" {

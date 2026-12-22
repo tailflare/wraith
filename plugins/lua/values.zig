@@ -81,6 +81,11 @@ pub const Lang = struct {
         return if (m.method.async_of != null) null else m.method.name;
     }
 
+    /// Whether what it calls can yield its coroutine.
+    pub fn canYield(cx: *Call) bool {
+        return runs.yieldable(cx) != null;
+    }
+
     pub fn enter(core: *Core) void {
         Engine.of(core).enter();
     }

@@ -80,7 +80,7 @@ impl Fake {
             if HEARD.load(Ordering::Acquire) {
                 break;
             }
-            wraith.tasks().sleep(1_000_000);
+            wraith.tasks().sleepSync(1_000_000);
         }
         look.get(&mut now);
         let right = HEARD.load(Ordering::Acquire) && now.scale == 2.5;
@@ -134,7 +134,7 @@ impl Fake {
         let entered = scope.enter();
         let heap = wraith.heap();
         let memory = heap.alloc(64, 16, 0);
-        if !memory.is_null() && wraith.tasks().sleep(1_000_000) {
+        if !memory.is_null() && wraith.tasks().sleepSync(1_000_000) {
             let changed = Fake::found(wraith) && Fake::saves(wraith) && Fake::opened(wraith) && Fake::change(wraith).unwrap_or(false);
             wraith.log().write(Level::info, if changed { "worked" } else { "couldn't change code" });
         }
@@ -156,7 +156,7 @@ impl PluginMainInterface for Fake {
         }
         if let Some(group) = wraith.tasks().group() {
             group.start(move || Fake::work(wraith));
-            group.wait();
+            group.waitSync();
         }
         Ok(())
     }
@@ -189,15 +189,15 @@ impl Drawing {
     fn hop(wraith: Api) {
         let phases = wraith.phases();
         let tasks = wraith.tasks();
-        if tasks.toPhase::<DrawUi>(When::before).is_err() {
+        if tasks.toPhaseSync::<DrawUi>(When::before).is_err() {
             return;
         }
         let before = phases.isOn::<Render>() && !tasks.isOnWorker();
-        if tasks.toPhase::<Present>(When::after).is_err() {
+        if tasks.toPhaseSync::<Present>(When::after).is_err() {
             return;
         }
         let after = phases.isOn::<Render>();
-        if tasks.toWorker().is_err() {
+        if tasks.toWorkerSync().is_err() {
             return;
         }
         let right = before && after && tasks.isOnWorker();

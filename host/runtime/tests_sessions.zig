@@ -132,7 +132,7 @@ test "a console keeps what it's told, and shows what code gives" {
             .{ .{ .lua = "print('said here')", .js = "print('said here')" }, .same("") },
             .{ .same("Example.Oracle.answer"), .same("number 42") },
             .{ .{ .lua = "#{1, 2}", .js = "{a: 1, b: 2}" }, .{ .lua = "number 2", .js = "object {\"a\":1,\"b\":2}" } },
-            .{ .{ .lua = "require('./util')", .js = "require('./util')" }, .same("raised ") },
+            .{ .{ .lua = "require('./util')", .js = "await import('./util')" }, .same("raised ") },
         };
         for (cases) |c| {
             const want = c[1].in(language);

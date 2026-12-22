@@ -72,11 +72,11 @@ struct Fake : Wraith::PluginMain::Interface {
     void hop() {
         auto phases = wraith.phases();
         auto tasks = wraith.tasks();
-        if (!tasks.toPhase<Wraith::DrawUi>(Wraith::When::before)) return;
+        if (!tasks.toPhaseSync<Wraith::DrawUi>(Wraith::When::before)) return;
         bool before = phases.isOn<Wraith::Render>() && !tasks.isOnWorker();
-        if (!tasks.toPhase<Wraith::Present>(Wraith::When::after)) return;
+        if (!tasks.toPhaseSync<Wraith::Present>(Wraith::When::after)) return;
         bool after = phases.isOn<Wraith::Render>();
-        if (!tasks.toWorker()) return;
+        if (!tasks.toWorkerSync()) return;
         say(before && after && tasks.isOnWorker() ? "hopped" : "hopped wrong");
     }
 
@@ -142,7 +142,7 @@ struct Fake : Wraith::PluginMain::Interface {
         now.scale = 2.5f;
         now.title = "second";
         look.set(now);
-        for (int i = 0; i < 5000 && !heard; i++) wraith.tasks().sleep(1000000);
+        for (int i = 0; i < 5000 && !heard; i++) wraith.tasks().sleepSync(1000000);
         now = look.get();
         bool right = heard && now.scale == 2.5f;
         now.scale = 1.5f;
@@ -195,7 +195,7 @@ struct Fake : Wraith::PluginMain::Interface {
         auto entered = scope.enter();
         auto heap = wraith.heap();
         void *memory = heap.alloc(64, 16, 0);
-        if (memory && wraith.tasks().sleep(1000000)) wraith.log().write(Wraith::Level::info, found() && saves() && opened() && change() ? "worked" : "couldn't change code");
+        if (memory && wraith.tasks().sleepSync(1000000)) wraith.log().write(Wraith::Level::info, found() && saves() && opened() && change() ? "worked" : "couldn't change code");
         if (memory) heap.free(memory, 64, 16, 0);
         scope.leave(entered);
     }
@@ -208,7 +208,7 @@ struct Fake : Wraith::PluginMain::Interface {
         if (!bind()) say("couldn't bind F8");
         auto group = wraith.tasks().group();
         group->start([this] { work(); });
-        group->wait();
+        group->waitSync();
         group.reset();
         return Skry::Promise<Wraith::StartError>::from(&started);
     }

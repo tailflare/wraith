@@ -61,7 +61,11 @@ const Image = struct {
         return .from(i.bytes);
     }
 
-    pub fn convert(i: *Image, to: gpu.Format) Skry.Promise(Made) {
+    pub fn convert(i: *Image, to: gpu.Format) Error!W.Image {
+        return jobs.wait(i.thing.things.tasks, Error, i.convertAsync(to));
+    }
+
+    pub fn convertAsync(i: *Image, to: gpu.Format) Skry.Promise(Made) {
         return jobs.start(i.thing.things.tasks, Made, &i.thing, .{ i, to }, struct {
             fn run(x: *Image, as: gpu.Format, _: Allocator) Made {
                 const things = x.thing.things;
@@ -72,7 +76,11 @@ const Image = struct {
         }.run);
     }
 
-    pub fn withLevels(i: *Image) Skry.Promise(Made) {
+    pub fn withLevels(i: *Image) Error!W.Image {
+        return jobs.wait(i.thing.things.tasks, Error, i.withLevelsAsync());
+    }
+
+    pub fn withLevelsAsync(i: *Image) Skry.Promise(Made) {
         return jobs.start(i.thing.things.tasks, Made, &i.thing, .{i}, struct {
             fn run(x: *Image, _: Allocator) Made {
                 const things = x.thing.things;
@@ -82,7 +90,11 @@ const Image = struct {
         }.run);
     }
 
-    pub fn edited(i: *Image, edit: W.ImageEdit) Skry.Promise(Made) {
+    pub fn edited(i: *Image, edit: W.ImageEdit) Error!W.Image {
+        return jobs.wait(i.thing.things.tasks, Error, i.editedAsync(edit));
+    }
+
+    pub fn editedAsync(i: *Image, edit: W.ImageEdit) Skry.Promise(Made) {
         return jobs.start(i.thing.things.tasks, Made, &i.thing, .{ i, edit }, struct {
             fn run(x: *Image, e: W.ImageEdit, _: Allocator) Made {
                 const things = x.thing.things;
@@ -97,7 +109,11 @@ const Image = struct {
         }.run);
     }
 
-    pub fn picture(i: *Image) Skry.Promise(Pictured) {
+    pub fn picture(i: *Image) Error!Ui.Picture {
+        return jobs.wait(i.thing.things.tasks, Error, i.pictureAsync());
+    }
+
+    pub fn pictureAsync(i: *Image) Skry.Promise(Pictured) {
         return jobs.start(i.thing.things.tasks, Pictured, &i.thing, .{i}, struct {
             fn run(x: *Image, _: Allocator) Pictured {
                 return .from(Picture.of(x) catch |err| return .from(explained(x.thing.things, err)));
@@ -107,7 +123,11 @@ const Image = struct {
 
     const File = skry.Result(W.ImageError, Skry.Blob);
 
-    pub fn encode(i: *Image, as: W.ImageFile) Skry.Promise(File) {
+    pub fn encode(i: *Image, as: W.ImageFile) Error!Skry.Blob {
+        return jobs.wait(i.thing.things.tasks, Error, i.encodeAsync(as));
+    }
+
+    pub fn encodeAsync(i: *Image, as: W.ImageFile) Skry.Promise(File) {
         return jobs.start(i.thing.things.tasks, File, &i.thing, .{ i, as }, struct {
             fn run(x: *Image, kind: W.ImageFile, _: Allocator) File {
                 return .from(x.fileOf(kind) catch |err| return .from(explained(x.thing.things, err)));
@@ -184,7 +204,11 @@ pub fn handOver(given: W.Image, to: *Things) error{ OutOfMemory, Closing, NotOur
 
 /// A plugin's `Things`, as its `Wraith.Images`.
 pub const Api = opaque {
-    pub fn decode(x: *Api, file: []const u8, to: ?gpu.Format) Skry.Promise(Made) {
+    pub fn decode(x: *Api, file: []const u8, to: ?gpu.Format) Error!W.Image {
+        return jobs.wait(@as(*Things, @ptrCast(@alignCast(x))).tasks, Error, x.decodeAsync(file, to));
+    }
+
+    pub fn decodeAsync(x: *Api, file: []const u8, to: ?gpu.Format) Skry.Promise(Made) {
         const things: *Things = @ptrCast(@alignCast(x));
         return jobs.start(things.tasks, Made, null, .{ things, file, to }, struct {
             fn run(t: *Things, bytes: []const u8, as: ?gpu.Format, _: Allocator) Made {
@@ -423,30 +447,30 @@ test "pixels become an image, files of it and back, and one nobody drops goes wi
     const image = try all.make(what, bytes);
     defer image.drop();
     try testing.expectEqualSlices(u8, bytes, image.pixels());
-    const swapped = try rt.await(io, image.convert(.b8g8r8a8_unorm));
+    const swapped = try image.convert(.b8g8r8a8_unorm);
     try testing.expectEqual([4]u8{ 0, 0, 255, 255 }, swapped.pixels()[0..4].*);
     try testing.expectEqual(.b8g8r8a8_unorm, swapped.info().format);
 
-    const file = try rt.await(io, image.encode(.png));
+    const file = try image.encode(.png);
     defer file.owner.drop();
-    const back = try rt.await(io, all.decode(file.bytes.slice(), .r8g8b8a8_unorm));
+    const back = try all.decode(file.bytes.slice(), .r8g8b8a8_unorm);
     defer back.drop();
     try testing.expectEqualSlices(u8, bytes, back.pixels());
 
-    const flipped = try rt.await(io, image.edited(.{ .red = false, .isFlipped = true }));
+    const flipped = try image.edited(.{ .red = false, .isFlipped = true });
     try testing.expectEqual([4]u8{ 0, 0, 0, 255 }, flipped.pixels()[0..4].*);
-    const picture = try rt.await(io, flipped.picture());
+    const picture = try flipped.picture();
     try testing.expectEqual(2, picture.size().x);
     picture.drop();
     // Nobody drops this one
-    _ = try rt.await(io, flipped.picture());
+    _ = try flipped.picture();
 
     const given = try handOver(flipped, &h.plugins[1].things);
     defer given.drop();
     try testing.expectEqual(16, given.pixels().len);
 
     try testing.expectError(error.Unreadable, all.make(what, bytes[0..4]));
-    try testing.expectError(error.Unsupported, rt.await(io, all.decode("nothing", null)));
+    try testing.expectError(error.Unsupported, all.decode("nothing", null));
     try testing.expectError(error.NoFrames, rt.await(io, capture(&h.plugins[0].things, true)));
     try testing.expectError(error.NoFrames, rt.await(io, read(&h.plugins[0].things, .{ .handle = 1 })));
 }

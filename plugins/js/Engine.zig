@@ -9,6 +9,7 @@ const atomic = @import("lib_atomic");
 const script = @import("shared_script");
 const qjs = @import("qjs.zig");
 const values = @import("values.zig");
+const modules = @import("modules.zig");
 const promises = @import("promises.zig");
 
 const Engine = @This();
@@ -51,8 +52,7 @@ classes: values.Classes = .{},
 /// Each trait's prototype, its functions on it.
 protos: std.hash_map.Auto(script.DeclId, Value) = .empty,
 
-/// What `require` ran, by key.
-modules: Value = qjs.undefined_value,
+imports: modules.State = .{},
 
 /// What stops its `tick`, if it has one and is whole.
 ticking: Value = qjs.undefined_value,
@@ -94,13 +94,57 @@ pub fn open(e: *Engine, o: script.Options) error{OutOfMemory}!void {
     try values.install(e);
 }
 
-/// Runs the script until its first await. Later errors are logged. Its global `tick` runs before each game tick.
-/// Manifests can't name JS code yet.
-pub fn main(e: *Engine, _: []const u8, _: []const u8) error{ OutOfMemory, Failed }!script.W.PluginMain {
-    e.core.log(.err, "JS plugins can't be loaded yet");
+/// A plugin's code, whose default export is its `PluginMain`.
+pub fn main(e: *Engine, file: []const u8, text: []const u8) error{ OutOfMemory, Failed }!script.W.PluginMain {
+    e.enter();
+    defer e.leave();
+    const ctx = e.ctx;
+    var arena: std.heap.ArenaAllocator = .init(e.core.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const module = try modules.compile(e, a, file, text);
+    if (c.JS_IsException(module)) return e.failed();
+    const loaded: *c.JSModuleDef = @ptrFromInt(qjs.pointer(module));
+    const promise = modules.run(e, module);
+    if (c.JS_IsException(promise)) return e.failed();
+    defer c.JS_FreeValue(ctx, promise);
+    // What it throws is logged below
+    c.JS_PromiseMarkAsHandled(ctx, promise);
+    e.forgetRejected(promise);
+    if (!e.settled(promise)) return error.Failed;
+    if (c.JS_PromiseState(ctx, promise) == c.JS_PROMISE_REJECTED) {
+        const why = c.JS_PromiseResult(ctx, promise);
+        defer c.JS_FreeValue(ctx, why);
+        e.logError(why);
+        return error.Failed;
+    }
+    const exports = c.JS_GetModuleNamespace(ctx, loaded);
+    if (c.JS_IsException(exports)) return e.failed();
+    defer c.JS_FreeValue(ctx, exports);
+    const given = qjs.get(ctx, exports, "default");
+    defer c.JS_FreeValue(ctx, given);
+    if (c.JS_IsUndefined(given)) {
+        e.core.log(.err, try std.fmt.allocPrint(a, "{s} has no default export, which is its PluginMain, like export default {{ async start(wraith) {{}}, async stop() {{}} }}", .{file}));
+        return error.Failed;
+    }
+    var cx = try e.core.begin(ctx);
+    defer e.core.end(&cx);
+    const pair = e.core.standIn(&cx, given, .{ .trait = e.core.names.get("Wraith.PluginMain").? }) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        e.core.log(.err, cx.message);
+        return error.Failed;
+    };
+    cx.handOver();
+    return .{ .self = @ptrFromInt(pair[0]), .table = @ptrFromInt(pair[1]) };
+}
+
+/// Logs what was thrown.
+fn failed(e: *Engine) error{Failed} {
+    e.logThrown();
     return error.Failed;
 }
 
+/// Runs the script until its first await. Later errors are logged. Its global `tick` runs before each game tick.
 pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8) error{OutOfMemory}!?[]const u8 {
     e.enter();
     defer e.leave();
@@ -193,7 +237,7 @@ fn freeValues(e: *Engine) void {
     e.protos.deinit(gpa);
     for (e.rejected.items) |r| for (r) |v| c.JS_FreeValue(ctx, v);
     e.rejected.deinit(gpa);
-    c.JS_FreeValue(ctx, e.modules);
+    e.imports.deinit(e);
     c.JS_FreeValue(ctx, e.ticking);
     var callbacks = e.core.callbacks;
     while (callbacks) |cb| : (callbacks = cb.next) c.JS_FreeValue(ctx, cb.held);
@@ -277,12 +321,12 @@ fn stackEnd() usize {
     };
 }
 
-/// Runs promise reactions and similar, until there are none left.
+/// Runs promise reactions and imports, until there are none left.
 fn runJobs(e: *Engine) void {
     while (!e.stopping.load(.acquire)) {
         var ctx: ?*c.JSContext = null;
         const ran = c.JS_ExecutePendingJob(e.jrt, &ctx);
-        if (ran == 0) return;
+        if (ran == 0 and !modules.importNext(e)) return;
         if (ran < 0) e.logThrown();
     }
 }

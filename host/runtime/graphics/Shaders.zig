@@ -36,7 +36,11 @@ daemon: ?*const L.Daemon,
 
 // `Wraith.Shaders`
 
-pub fn compile(s: *Shaders, source: W.ShaderSource) Skry.Promise(Compiled) {
+pub fn compile(s: *Shaders, source: W.ShaderSource) Error!W.ShaderCompiled {
+    return jobs.wait(s.things.tasks, Error, s.compileAsync(source));
+}
+
+pub fn compileAsync(s: *Shaders, source: W.ShaderSource) Skry.Promise(Compiled) {
     return jobs.start(s.things.tasks, Compiled, null, .{ s, source }, struct {
         fn run(x: *Shaders, asked: W.ShaderSource, held: Allocator) Compiled {
             return .from(x.ask(asked, held));
@@ -173,7 +177,6 @@ const testing = std.testing;
 
 test "a shader's asked of the daemon by its whole path, for the game's graphics API" {
     const Harness = @import("../Harness.zig");
-    const io = testing.io;
     const a = testing.allocator;
     const Daemon = struct {
         runtime: rt.Runtime,
@@ -240,33 +243,33 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
     const s: W.Shaders = .from(&it);
     var source: W.ShaderSource = .{ .file = .from("fx/a.slang"), .entry = .from("psMain") };
 
-    try testing.expectError(error.Unsupported, rt.await(io, s.compile(source)));
+    try testing.expectError(error.Unsupported, s.compile(source));
     h.display.graphics.api = .d3d8;
-    try testing.expectError(error.Unsupported, rt.await(io, s.compile(source)));
+    try testing.expectError(error.Unsupported, s.compile(source));
     try testing.expectEqualStrings("can't compile shaders for d3d8", rt.explanation(h.runtime, error.Unsupported));
     h.display.graphics.api = .d3d10;
-    const made = try rt.await(io, s.compile(source));
+    const made = try s.compile(source);
     try testing.expectEqualStrings("bytes", made.bytecode.optional().?);
     try testing.expectEqualStrings("C:\\plugin\\fx\\a.slang", served.asked.file.slice());
     try testing.expectEqual(.dxbc, served.asked.target.get().?);
     try testing.expectEqualStrings("sm_4_0", served.asked.profile.slice());
 
     source.target = .from(.spirv);
-    _ = try rt.await(io, s.compile(source));
+    _ = try s.compile(source);
     try testing.expectEqual(.spirv, served.asked.target.get().?);
     source.entry = .from("gone");
-    try testing.expectError(error.NotFound, rt.await(io, s.compile(source)));
+    try testing.expectError(error.NotFound, s.compile(source));
     try testing.expectEqualStrings("no such file", rt.explanation(h.runtime, error.NotFound));
     source.file = .from("../a.slang");
-    try testing.expectError(error.Failed, rt.await(io, s.compile(source)));
+    try testing.expectError(error.Failed, s.compile(source));
 
     // The project, which has no folder
     files.folder = null;
     project.folder = try a.dupe(u8, "C:\\projects\\kai");
     source.entry = .from("psMain");
-    try testing.expectError(error.Failed, rt.await(io, s.compile(source)));
+    try testing.expectError(error.Failed, s.compile(source));
     source.file = .from("fx/b.slang");
-    _ = try rt.await(io, s.compile(source));
+    _ = try s.compile(source);
     try testing.expectEqualStrings("C:\\projects\\kai\\fx\\b.slang", served.asked.file.slice());
 }
 

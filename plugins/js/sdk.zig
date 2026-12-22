@@ -1,9 +1,10 @@
 //! `wraith-js-sdk.exe`: writes TypeScript declarations for a script's `.skry` or unit.
 //! Each library gets a `<library>.d.ts` with global namespaces, and the runtime's own are in `runtime.d.ts`.
-//! `SkryTraits` lists traits by name, for functions that take one.
+//! `SkryTraits` lists traits by name, for functions that take one. `check` compiles JS modules.
 
 const std = @import("std");
 const sdk = @import("script_sdk");
+const qjs = @import("qjs.zig");
 const Unit = sdk.Unit;
 
 const Allocator = std.mem.Allocator;
@@ -20,7 +21,43 @@ const Language = struct {
     pub const runtime = @embedFile("runtime.d.ts");
     pub const File = Declarations;
     pub const declare = declareIn;
+    pub const check = checkFiles;
 };
+
+/// Compiles each file as a module, saying what doesn't. False if any doesn't.
+fn checkFiles(a: Allocator, io: std.Io, paths: []const []const u8) !bool {
+    const c = qjs.c;
+    const jrt = c.JS_NewRuntime() orelse return error.OutOfMemory;
+    defer c.JS_FreeRuntime(jrt);
+    c.JS_SetModuleLoaderFunc(jrt, null, anyModule, null);
+    var whole = true;
+    for (paths) |path| {
+        const text = std.Io.Dir.cwd().readFileAllocOptions(io, path, a, .unlimited, .of(u8), 0) catch |err| {
+            std.debug.print("{s}: can't read it: {t}\n", .{ path, err });
+            whole = false;
+            continue;
+        };
+        const ctx = c.JS_NewContext(jrt) orelse return error.OutOfMemory;
+        defer c.JS_FreeContext(ctx);
+        const module = c.JS_Eval(ctx, text.ptr, text.len, try a.dupeSentinel(u8, path, 0), c.JS_EVAL_TYPE_MODULE | c.JS_EVAL_FLAG_COMPILE_ONLY);
+        defer c.JS_FreeValue(ctx, module);
+        if (!c.JS_IsException(module)) continue;
+        const why = c.JS_GetException(ctx);
+        defer c.JS_FreeValue(ctx, why);
+        std.debug.print("{s}\n", .{qjs.thrownText(ctx, why, a, true)});
+        whole = false;
+    }
+    return whole;
+}
+
+/// Stands in for what's imported, as only the file itself is compiled.
+fn anyModule(ctx: ?*qjs.c.JSContext, name: [*c]const u8, _: ?*anyopaque) callconv(.c) ?*qjs.c.JSModuleDef {
+    return qjs.c.JS_NewCModule(ctx, name, struct {
+        fn init(_: ?*qjs.c.JSContext, _: ?*qjs.c.JSModuleDef) callconv(.c) c_int {
+            return 0;
+        }
+    }.init);
+}
 
 /// A file's declarations, each namespace's together.
 const Declarations = struct {
@@ -55,6 +92,10 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
     const w: Writer = .{ .a = a, .u = u };
     if (sdk.isFound(u, d)) {
         try w.gameCode(try file.in(a, ns), leaf, x);
+        if (x.kind == .function and sdk.takesThis(u, x.kind.function.signature, ns)) {
+            const outer, const of = sdk.split(ns);
+            try w.method(try file.in(a, outer), of, leaf, x);
+        }
         // Where it is
         const addresses = try file.in(a, try std.fmt.allocPrint(a, "{s}.addresses", .{ns}));
         return addresses.print(a, "    function {s}(): number | bigint;\n", .{leaf});
@@ -62,6 +103,7 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
     const text = try w.declText(leaf, x) orelse return;
     try (try file.in(a, ns)).appendSlice(a, text);
     if (x.kind == .trait and x.generics.len == 0 and x.kind.trait.dispatch == .object and !u.isSkry(d)) try file.traits.append(a, x.name);
+    if (try w.givenText(d)) |given| try (try file.in(a, x.name)).appendSlice(a, given);
     if (sdk.isViewed(u, d)) {
         const s = try file.in(a, x.name);
         try s.print(a, "    /** A view of the one at `address`, or null for null or 0. */\n    function at(address: Wraith.Script.Address): {s} | null;\n    const size: number;\n    const name: string;\n\n", .{x.name});
@@ -74,6 +116,11 @@ const Writer = struct {
 
     /// The generic function this signature is from.
     generic: ?[]const u8 = null,
+
+    /// Those whose fields are being written, as one can have its own type in it.
+    within: ?*const Within = null,
+
+    const Within = struct { decl: Unit.DeclId, up: ?*const Within };
 
     /// A function to call or static to read.
     fn gameCode(w: Writer, out: *std.ArrayList(u8), leaf: []const u8, x: *const Unit.Decl) Error!void {
@@ -89,6 +136,79 @@ const Writer = struct {
             },
             else => unreachable,
         }
+    }
+
+    /// Type `of`'s function on its views, `view.name(...)`, taking it as `this`.
+    fn method(w: Writer, out: *std.ArrayList(u8), of: []const u8, name: []const u8, x: *const Unit.Decl) Error!void {
+        var sig = x.kind.function.signature;
+        sig.params = sig.params[1..];
+        try out.print(w.a, "    interface {s} {{\n", .{of});
+        try w.functionDoc(out, "        ", x.doc, sig);
+        try out.print(w.a, "        {s}({s}): {s};\n    }}\n\n", .{ name, try w.paramList(sig, true), try w.resultType(sig) });
+    }
+
+    /// `d` as a call's given it, for its namespace, if that takes more than JS reads.
+    fn givenText(w: Writer, d: Unit.DeclId) Error!?[]const u8 {
+        const a = w.a;
+        const x = w.u.decl(d);
+        if (!try w.isLooser(d)) return null;
+        const generics = try params(a, x.*) orelse return null;
+        var out: std.ArrayList(u8) = .empty;
+        try out.appendSlice(a, "    /** One a script writes, without what has a default. */\n");
+        switch (x.kind) {
+            .bitfield => try out.print(a, "    type Given = Partial<{s}>;\n\n", .{x.name}),
+            .@"union" => |c| if (c.base != null) {
+                try out.print(a, "    type Given{s} =", .{generics});
+                for (c.fields) |f| {
+                    if (f.type) |t| try out.print(a, "\n        | {{ {s}: {s} }}", .{ f.name, try w.givenType(t) }) else try out.print(a, "\n        | \"{s}\"", .{f.name});
+                }
+                try out.appendSlice(a, ";\n\n");
+            } else try w.givenFields(&out, generics, x, c),
+            .@"struct" => |c| try w.givenFields(&out, generics, x, c),
+            else => unreachable,
+        }
+        return out.items;
+    }
+
+    fn givenFields(w: Writer, out: *std.ArrayList(u8), generics: []const u8, x: *const Unit.Decl, c: Unit.Container) Error!void {
+        try out.print(w.a, "    interface Given{s}", .{generics});
+        if (c.base) |b| try out.print(w.a, " extends {s}", .{try w.givenType(b)});
+        try out.appendSlice(w.a, " {\n");
+        for (c.fields) |f| try out.print(w.a, "        {s}{s}: {s};\n", .{ f.name, if (sdk.isLeftOut(w.u, x, f)) "?" else "", try w.givenType(f.type.?) });
+        try out.appendSlice(w.a, "    }\n\n");
+    }
+
+    /// Whether `d` has a `Given`: a call takes more than JS reads, or it has functions a script doesn't write.
+    fn isLooser(w: Writer, d: Unit.DeclId) Error!bool {
+        var at = w.within;
+        while (at) |x| : (at = x.up) if (x.decl == d) return false;
+        const inside: Within = .{ .decl = d, .up = w.within };
+        var in = w;
+        in.within = &inside;
+        const x = w.u.decl(d);
+        const c = switch (x.kind) {
+            .bitfield => |c| return c.fields.len > 0,
+            .@"struct", .@"union" => |c| c,
+            else => return false,
+        };
+        if (std.mem.eql(u8, x.name, "Skry.Blob") or try params(w.a, x.*) == null) return false;
+        const is_tagged = x.kind == .@"union" and c.base != null;
+        if (!is_tagged) {
+            if (c.base) |b| if (try in.isGivenLooser(b)) return true;
+            for (w.u.decls) |f| if (f.kind == .function) {
+                const ns, _ = sdk.split(f.name);
+                if (std.mem.eql(u8, ns, x.name) and sdk.takesThis(w.u, f.kind.function.signature, ns)) return true;
+            };
+        }
+        for (c.fields) |f| {
+            if (!is_tagged and sdk.isLeftOut(w.u, x, f)) return true;
+            if (f.type) |t| if (try in.isGivenLooser(t)) return true;
+        }
+        return false;
+    }
+
+    fn isGivenLooser(w: Writer, t: Unit.TypeId) Error!bool {
+        return !std.mem.eql(u8, try w.givenType(t), try w.tsType(t));
     }
 
     /// A type or constant inside its namespace, or null for what JS doesn't hold.
@@ -111,7 +231,7 @@ const Writer = struct {
                 for (c.fields) |f| {
                     try doc(a, &out, "        ", f.doc);
                     const is_bool = f.type != null and u.resolved(f.type.?) == .bool;
-                    try out.print(a, "        {s}?: {s};\n", .{ f.name, if (is_bool) "boolean" else "number" });
+                    try out.print(a, "        {s}: {s};\n", .{ f.name, if (is_bool) "boolean" else "number" });
                 }
                 try out.appendSlice(a, "    }\n\n");
             },
@@ -155,6 +275,7 @@ const Writer = struct {
                         try of.paramList(m.signature, true),
                         try of.resultType(m.signature),
                     });
+                    if (std.mem.eql(u8, m.name, "drop") and sdk.paramsOf(m.signature).len == 0) try out.appendSlice(a, "\n        /** For `using`, which drops it at the block's end. */\n        [Symbol.dispose](): void;\n");
                 }
                 try out.appendSlice(a, "    }\n\n");
             },
@@ -167,7 +288,7 @@ const Writer = struct {
         try out.appendSlice(w.a, " {\n");
         for (c.fields) |f| {
             try doc(w.a, out, "        ", f.doc);
-            try out.print(w.a, "        {s}{s}: {s};\n", .{ f.name, if (sdk.isLeftOut(w.u, x, f)) "?" else "", try w.tsType(f.type.?) });
+            try out.print(w.a, "        {s}{s}: {s};\n", .{ f.name, if (f.only.count() < x.only.count()) "?" else "", try w.tsType(f.type.?) });
         }
         try out.appendSlice(w.a, "    }\n\n");
     }
@@ -175,7 +296,7 @@ const Writer = struct {
     /// `text`, then the errors a call throws.
     fn functionDoc(w: Writer, out: *std.ArrayList(u8), pad: []const u8, text: ?[]const u8, sig: Unit.Signature) Error!void {
         const set = sdk.errorSet(w.u, sig.ret) orelse return doc(w.a, out, pad, text);
-        const fails = try std.fmt.allocPrint(w.a, "Throws {s}'s errors by name.", .{try w.tsType(set)});
+        const fails = try std.fmt.allocPrint(w.a, "Throws a `Wraith.Script.Error` of {s}.", .{try w.tsType(set)});
         try doc(w.a, out, pad, if (text) |t| try std.fmt.allocPrint(w.a, "{s}\n\n{s}", .{ std.mem.trimEnd(u8, t, " \n"), fails }) else fails);
     }
 
@@ -222,14 +343,29 @@ const Writer = struct {
 
     /// `t` as a call's given it: more than JS is ever handed back.
     fn givenType(w: Writer, t: Unit.TypeId) Error![]const u8 {
+        const a = w.a;
         const u = w.u;
+        if (sdk.promised(u, t)) |inner| return if (inner) |v| std.fmt.allocPrint(a, "Promise<{s}>", .{try w.givenType(v)}) else w.tsType(t);
         return switch (u.resolved(t)) {
-            .optional => |c| if (u.resolved(c) == .function) w.tsType(t) else std.fmt.allocPrint(w.a, "{s} | null", .{try w.givenType(c)}),
-            .slice => |s| if (sdk.isByte(u, s.child)) "Uint8Array | string" else w.tsType(t),
+            .optional => |c| std.fmt.allocPrint(a, "{s} | null", .{try grouping(a, try w.givenType(c))}),
+            .slice => |s| if (sdk.isByte(u, s.child)) "Uint8Array | string" else std.fmt.allocPrint(a, "{s}[]", .{try grouping(a, try w.givenType(s.child))}),
+            .array => |x| std.fmt.allocPrint(a, "{s}[]", .{try grouping(a, try w.givenType(x.child))}),
+            .error_union => |eu| w.givenType(eu.payload),
+            .pointer => |p| if (sdk.pointee(u, p.child)) |d| w.givenDecl(d) else w.tsType(t),
+            // JS's own, which gives what it returns
+            .function => |f| if (f.result != null) w.tsType(t) else std.fmt.allocPrint(a, "({s}) => {s}", .{ try w.paramList(f, false), try w.givenType(f.ret) }),
             // A script's own needs no `drop`
-            .decl => if (sdk.isOwned(u, t)) std.fmt.allocPrint(w.a, "Wraith.Script.Given<{s}>", .{try w.tsType(t)}) else w.tsType(t),
+            .decl => |d| if (sdk.isOwned(u, t)) std.fmt.allocPrint(a, "Wraith.Script.Given<{s}>", .{try w.tsType(t)}) else w.givenDecl(d),
             else => w.tsType(t),
         };
+    }
+
+    fn givenDecl(w: Writer, d: Unit.DeclId) Error![]const u8 {
+        const name = try w.declName(d);
+        const of = if (w.u.decl(d).instance) |i| i.of else d;
+        if (!try w.isLooser(of)) return name;
+        const generic = std.mem.findScalar(u8, name, '<') orelse name.len;
+        return std.fmt.allocPrint(w.a, "{s}.Given{s}", .{ name[0..generic], name[generic..] });
     }
 
     /// A declaration by its full name, an instance with its arguments.
@@ -255,9 +391,12 @@ const Writer = struct {
 
     /// In parentheses when `[]` would bind to only part of it.
     fn grouped(w: Writer, t: Unit.TypeId) Error![]const u8 {
-        const text = try w.tsType(t);
-        if (std.mem.indexOfScalar(u8, text, '|') == null and std.mem.indexOf(u8, text, "=>") == null) return text;
-        return std.fmt.allocPrint(w.a, "({s})", .{text});
+        return grouping(w.a, try w.tsType(t));
+    }
+
+    fn grouping(a: Allocator, text: []const u8) Error![]const u8 {
+        if (std.mem.findScalar(u8, text, '|') == null and std.mem.find(u8, text, "=>") == null) return text;
+        return std.fmt.allocPrint(a, "({s})", .{text});
     }
 
     /// The parameters of a function JS calls if `given`, else of one that's called with them.
@@ -334,6 +473,8 @@ const test_source =
     \\/// Kills one.
     \\[Export("t.dll")] fn kill(who: *Vec, held: ?Held) Lost!?*Vec;
     \\[Export("t.dll")] static count: u32;
+    \\struct Mob { hp: u32, [Export("t.dll")] fn heal(by: u32) u32; [Export("t.dll")] static fn spawn() *Mob; }
+    \\[Export("t.dll")] fn place(mob: Mob) void;
 ;
 
 test "a script's types and game code, as TypeScript declarations" {
@@ -344,12 +485,13 @@ test "a script's types and game code, as TypeScript declarations" {
     const text = try files.names.getPtr("t").?.text(a);
     const skry_text = try files.names.getPtr("skry").?.text(a);
     try sdk.expectParts(text, &.{
-        "declare namespace T {\n    /** A point. */\n    interface Vec {\n        x: number;\n        y?: number;\n        label?: string | null;\n    }\n",
+        "declare namespace T {\n    /** A point. */\n    interface Vec {\n        x: number;\n        y: number;\n        label: string | null;\n    }\n",
+        "    interface Given {\n        x: number;\n        y?: number;\n        label?: string | null;\n    }\n",
         "    type Job =\n        | \"warrior\"\n        | \"mage\";\n",
         "    type Start =\n        | { store: string }\n        | \"none\";\n",
-        "        move(new_: T.Vec, by?: number | null): number;\n",
+        "        move(new_: T.Vec.Given, by?: number | null): number;\n",
         "        later(): Promise<number | bigint>;\n",
-        "        /** Throws T.Lost's errors by name. */\n        find(name: string): Promise<T.Vec>;\n",
+        "        /** Throws a `Wraith.Script.Error` of T.Lost. */\n        find(name: string): Promise<T.Vec>;\n",
         "        wait(ms: number): Promise<boolean>;\n        all(): (number | bigint)[];\n",
         "        data(): Uint8Array;\n",
         "        get(): T | null;\n        first(): T;\n        set(value: T, old?: T | null, work?: ((value: T) => T | null) | null): void;\n",
@@ -358,14 +500,18 @@ test "a script's types and game code, as TypeScript declarations" {
         "        pairs(): Skry.Map<string, number>;\n    }\n",
         "    interface Held extends Skry.Owned {\n",
         "        fill(data: Uint8Array | string): void;\n",
-        "    /**\n     * Kills one.\n     *\n     * Throws T.Lost's errors by name.\n     */\n    function kill(who: T.Vec, held?: Wraith.Script.Given<T.Held> | null): T.Vec | null;\n",
+        "    /**\n     * Kills one.\n     *\n     * Throws a `Wraith.Script.Error` of T.Lost.\n     */\n    function kill(who: T.Vec.Given, held?: Wraith.Script.Given<T.Held> | null): T.Vec | null;\n",
         "    let count: number;\n",
-        "declare namespace T.addresses {\n    function kill(): number | bigint;\n    function count(): number | bigint;\n}\n",
+        "declare namespace T.addresses {\n    function kill(): number | bigint;\n    function count(): number | bigint;\n    function place(): number | bigint;\n}\n",
+        "    interface Mob {\n        heal(by: number): number;\n    }\n",
+        "    function heal(this_: T.Mob.Given, by: number): number;\n",
+        "    function spawn(): T.Mob;\n",
+        "    function place(mob: T.Mob.Given): void;\n",
         "declare namespace T.Vec {\n",
         "    function at(address: Wraith.Script.Address): T.Vec | null;\n    const size: number;\n    const name: string;\n",
         "interface SkryTraits {\n    \"T.Mover\": T.Mover;\n    \"T.Held\": T.Held;\n    \"T.Root\": T.Root;\n}\n",
     });
     // Skry's own, once, in their own file
-    try sdk.expectParts(skry_text, &.{"    interface Map<K, V> {\n        entries: Skry.Entry<K, V>[];\n    }\n"});
+    try sdk.expectParts(skry_text, &.{ "    interface Map<K, V> {\n        entries: Skry.Entry<K, V>[];\n    }\n", "        [Symbol.dispose](): void;\n" });
     for ([_][]const u8{ "Blob", "Promise", "Done" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, try std.fmt.allocPrint(a, "interface {s}", .{n})));
 }

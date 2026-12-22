@@ -1,5 +1,7 @@
 
-/** This plugin's Wraith. */
+/// <reference lib="esnext.disposable" />
+
+/** This script's Wraith, in `.wrs` code and consoles. A plugin's `js` file gets it in `start` instead. */
 declare const wraith: Wraith.Api;
 
 /** Writes to its log. */
@@ -14,9 +16,6 @@ interface Console {
 }
 
 declare var console: Console;
-
-/** Runs a file once, giving its `module.exports`: `./x` is `x.js` beside this one, a bare id that plugin's `lib.js`. */
-declare function require(name: string): any;
 
 declare namespace Wraith {
     interface Hooks {
@@ -34,13 +33,25 @@ declare namespace Wraith {
 /** What the runtime adds to the API. */
 declare namespace Wraith.Script {
     /** An address, or a view, which is where it is. */
-    type Address = number | bigint | object | null;
+    type Address = number | bigint | object | null | undefined;
 
     /** A struct itself, like `Example.Weather`, for what's asked of its type. */
     interface Struct<T> { at(address: Address): T | null; }
 
     /** A script's own object in place of a `T`, which needs no `drop`. */
-    type Given<T> = Omit<T, "drop"> & { drop?(): void };
+    type Given<T> = Omit<T, "drop" | typeof Symbol.dispose> & { drop?(): void };
+
+    /** An error of a Skry error set, as thrown. A script's own throws one with an Error whose `name` is one of the set's. */
+    interface Error extends globalThis.Error {
+        /** The error's name, like `NotFound`. */
+        name: string;
+
+        /** What it says, else its name. */
+        message: string;
+
+        /** The call it's from. */
+        where: string;
+    }
 
     interface HookOptions {
         /** What the handler's `context` parameter gets. */

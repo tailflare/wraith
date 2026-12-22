@@ -132,7 +132,7 @@ fn typesTool(t: T, v: Skry, id: []const u8) *std.Build.Step.Compile {
     const b = t.b;
     const shared = t.module("shared/script/sdk.zig", .{ .skry_lang = v.dyn(t).lang });
     const root = t.module(b.fmt("plugins/{s}/sdk.zig", .{id}), .{ .script_sdk = shared });
-    if (std.mem.eql(u8, id, "lua")) root.addImport("lua", native.lua(t));
+    if (std.mem.eql(u8, id, "lua")) root.addImport("lua", native.lua(t)) else root.addImport("quickjs", native.quickjs(t));
     return b.addExecutable(.{ .name = b.fmt("wraith-{s}-sdk", .{id}), .root_module = root });
 }
 

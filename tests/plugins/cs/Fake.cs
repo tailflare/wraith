@@ -31,9 +31,9 @@ sealed class Fake : IPluginMain
     {
         var group = wraith.tasks().group();
         group.start(Work);
-        var all = await group.waitAsync();
+        var all = await group.wait();
         group.Dispose();
-        if (!all || !await wraith.tasks().sleepAsync(1_000_000)) wraith.log().write(Level.err, "couldn't wait"u8);
+        if (!all || !await wraith.tasks().sleep(1_000_000)) wraith.log().write(Level.err, "couldn't wait"u8);
         done.Set();
     }
 
@@ -178,13 +178,22 @@ sealed class Drawing(Api wraith) : IRenderer
     {
         var phases = wraith.phases();
         var tasks = wraith.tasks();
-        if (await tasks.toPhaseAsync<DrawUi>(When.before) != default) return;
-        // The tests draw on a worker at times, which off fibers is both
-        var before = phases.isOn<Render>();
-        if (await tasks.toPhaseAsync<Present>(When.after) != default) return;
-        var after = phases.isOn<Render>();
-        await tasks.toWorkerAsync();
-        wraith.log().write(Level.info, before && after && tasks.isOnWorker() ? "hopped"u8 : "hopped wrong"u8);
+        var right = false;
+        try
+        {
+            await tasks.toPhase<DrawUi>(When.before);
+            // The tests draw on a worker at times, which off fibers is both
+            var before = phases.isOn<Render>();
+            await tasks.toPhase<Present>(When.after);
+            var after = phases.isOn<Render>();
+            // It starts once it's awaited, however long that takes
+            var back = tasks.toWorker();
+            System.Threading.Thread.Sleep(50);
+            await back;
+            right = before && after && tasks.isOnWorker();
+        }
+        catch (SkryException<PhaseError>) { }
+        wraith.log().write(Level.info, right ? "hopped"u8 : "hopped wrong"u8);
     }
 
     /// On the game's frames, once for each device, then hops from one with none.

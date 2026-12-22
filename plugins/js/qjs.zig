@@ -75,11 +75,6 @@ pub fn set(ctx: Context, o: Value, name: [*:0]const u8, v: Value) void {
     if (c.JS_SetPropertyStr(ctx, o, name, v) < 0) forget(ctx);
 }
 
-/// `text` thrown as an Error, for a function to return.
-pub fn throw(ctx: Context, text: []const u8) Value {
-    return c.JS_Throw(ctx, newError(ctx, text));
-}
-
 pub fn newError(ctx: Context, text: []const u8) Value {
     const e = c.JS_NewError(ctx);
     set(ctx, e, "message", string(ctx, text));
@@ -97,10 +92,35 @@ pub fn arg(given: []const Value, i: usize) Value {
     return if (i < given.len) given[i] else undefined_value;
 }
 
-/// What `thrown` says: an Error's message, its stack after if `stack`, else it as text. In `a`.
+/// An Error with a name of its own, like `NotFound`, and what else it says.
+pub const Named = struct { name: []const u8, said: []const u8 };
+
+/// `v`'s name if it's an Error given one, not only its class's. In `a`.
+pub fn named(ctx: Context, v: Value, a: std.mem.Allocator) ?Named {
+    if (!c.JS_IsError(v)) return null;
+    const atom = c.JS_NewAtom(ctx, "name");
+    defer c.JS_FreeAtom(ctx, atom);
+    const own = c.JS_GetOwnProperty(ctx, null, v, atom);
+    if (own < 0) forget(ctx);
+    if (own <= 0) return null;
+    const name = partOf(ctx, v, "name", a);
+    const said = partOf(ctx, v, "message", a);
+    return if (name.len == 0) null else .{ .name = name, .said = if (std.mem.eql(u8, name, said)) "" else said };
+}
+
+/// What `thrown` says: an Error's name if it has its own, and message, its stack after if `stack`, else it as text. In `a`.
 pub fn thrownText(ctx: Context, thrown: Value, a: std.mem.Allocator, stack: bool) []const u8 {
     if (!c.JS_IsError(thrown)) return textOf(ctx, thrown, a);
-    const message = partOf(ctx, thrown, "message", a);
+    const said = partOf(ctx, thrown, "message", a);
+    const where = partOf(ctx, thrown, "where", a);
+    var pieces: [3][]const u8 = undefined;
+    var n: usize = 0;
+    const own = named(ctx, thrown, a);
+    for ([_][]const u8{ where, if (own) |x| x.name else "", if (own) |x| x.said else said }) |piece| if (piece.len > 0) {
+        pieces[n] = piece;
+        n += 1;
+    };
+    const message = std.mem.join(a, ": ", pieces[0..n]) catch said;
     if (!stack) return message;
     const trace = std.mem.trimEnd(u8, partOf(ctx, thrown, "stack", a), "\n");
     if (trace.len == 0) return message;

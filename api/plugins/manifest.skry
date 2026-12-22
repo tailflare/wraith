@@ -27,6 +27,9 @@ struct Plugin {
     /// Or its Lua code: the file that returns its `PluginMain`, like `src/plugin.lua`.
     lua: ?string,
 
+    /// Or its JavaScript: the module whose default export is its `PluginMain`, like `src/plugin.js`. TypeScript's is what it's built to.
+    js: ?string,
+
     /// Its files run at start, in order, each like a console in its language. A `.skry` with only tweaks needn't be listed.
     wrs: []string = {},
 

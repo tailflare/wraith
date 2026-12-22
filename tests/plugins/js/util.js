@@ -1,21 +1,21 @@
-exports.said = (text) => print(text);
+export const said = (text) => print(text);
 
-exports.assert = (ok, why) => {
+export const assert = (ok, why) => {
     if (!ok) throw new Error(`assertion failed: ${why}`);
 };
 
 function expect(text, why) {
-    exports.assert(why !== undefined, `it didn't throw: ${text}`);
-    exports.assert(why.message.includes(text), why.message);
+    assert(why !== undefined, `it didn't throw: ${text}`);
+    assert(String(why).includes(text), why);
 }
 
-exports.raises = (text, f) => {
+export const raises = (text, f) => {
     let why;
     try { f(); } catch (e) { why = e; }
     expect(text, why);
 };
 
-exports.rejects = async (text, promise) => {
+export const rejects = async (text, promise) => {
     let why;
     try { await promise; } catch (e) { why = e; }
     expect(text, why);

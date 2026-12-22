@@ -99,7 +99,10 @@ fn getProperty(context: ?*c.JSContext, o: Value, atom: c.JSAtom, _: Value) callc
             const found: ?G.Part = switch (thing) {
                 .space => |s| try G.inSpace(cx, s, key),
                 .structure => |d| try G.inStruct(cx, d, key),
-                .view => |v| if (try G.inView(cx, v, key)) |field| .{ .value = field } else null,
+                .view => |v| if (try G.inView(cx, v, key)) |field| .{ .value = field } else if (try G.methodOf(cx, v, key)) |d|
+                    .{ .value = c.JS_NewCClosure(cx.on, callOnView, "method", null, 0, @intCast(@backingInt(d)), null) }
+                else
+                    null,
                 .addresses => |s| {
                     const d = try G.located(cx, s, key) orelse return common(cx.on, key);
                     return c.JS_NewCClosure(cx.on, addressOf, "address", null, 0, @intCast(@backingInt(d)), null);
@@ -173,6 +176,16 @@ fn viewOf(ctx: ?*c.JSContext, _: Value, argc: c_int, argv: [*c]Value, magic: c_i
 
 fn callGame(ctx: ?*c.JSContext, function: Value, _: Value, argc: c_int, argv: [*c]Value, _: c_int) callconv(.c) Value {
     return values.guarded(ctx, G.callFunction, .{ functionAt(ctx.?, function).?, qjs.args(argc, argv) });
+}
+
+/// `view.name(...)`, for a function of its type's that takes it as `this`.
+fn callOnView(ctx: ?*c.JSContext, this: Value, argc: c_int, argv: [*c]Value, magic: c_int, _: ?*anyopaque) callconv(.c) Value {
+    return values.guarded(ctx, struct {
+        fn run(cx: *Call, d: DeclId, view: Value, given: []const Value) Fail!Value {
+            if (viewAt(cx.on, view) == null) return cx.fail("call {s} on its view", .{script.lastName(cx.core.unit.decl(d).name)});
+            return G.callFunction(cx, d, try std.mem.concat(cx.scratch, Value, &.{ &.{view}, given }));
+        }
+    }.run, .{ @as(DeclId, @fromBackingInt(@intCast(magic))), this, qjs.args(argc, argv) });
 }
 
 /// The current address of `this`.

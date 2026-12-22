@@ -1,0 +1,10 @@
+// $Name: logs a line as it starts.
+
+/** @type {Wraith.PluginMain} */
+export default {
+    async start(wraith) {
+        wraith.log().write('info', 'Hello from $Name');
+    },
+
+    async stop() {},
+};

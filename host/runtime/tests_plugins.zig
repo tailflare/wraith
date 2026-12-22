@@ -121,7 +121,7 @@ pub const Harness = struct {
         try h.tmp.dir.writeFile(io, .{ .sub_path = try std.fs.path.join(h.arena.allocator(), &.{ folder_name, name }), .data = text });
     }
 
-    /// A folder for the fake at `code`. One depending on another sees what that declares.
+    /// A folder with its own copy of the fake at `code`. One depending on another sees what that declares.
     pub fn fake(h: *Harness, name: []const u8, id: []const u8, code: []const u8, depends: []const u8) ![]const u8 {
         return h.fakeWith(name, id, code, depends, "");
     }
@@ -129,10 +129,13 @@ pub const Harness = struct {
     /// `fake`, with more of its `Wraith.Plugin`'s fields, like `supersedes: { "example.base" }`.
     pub fn fakeWith(h: *Harness, name: []const u8, id: []const u8, code: []const u8, depends: []const u8, more: []const u8) ![]const u8 {
         const a = h.arena.allocator();
-        const path = std.json.fmt(try std.Io.Dir.cwd().realPathFileAlloc(io, code, a), .{});
-        return h.folder(name, id, try std.fmt.allocPrint(a,
-            \\title: "Example", native: {{ x64: {f}, x86: {f} }}, depends: {{ {s} }}{s}{s}
-        , .{ path, path, depends, if (more.len > 0) ", " else "", more }), if (depends.len == 0) "tests/plugins/skry" else null);
+        const dll = std.fs.path.basename(code);
+        const made = try h.folder(name, id, try std.fmt.allocPrint(a,
+            \\title: "Example", native: {{ x64: "{s}", x86: "{s}" }}, depends: {{ {s} }}{s}{s}
+        , .{ dll, dll, depends, if (more.len > 0) ", " else "", more }), if (depends.len == 0) "tests/plugins/skry" else null);
+        // Two plugins loading one file would share its globals
+        try std.Io.Dir.cwd().copyFile(code, h.tmp.dir, try std.fs.path.join(a, &.{ name, dll }), io, .{});
+        return made;
     }
 
     /// A built-in plugin as it ships, its `.skry` and `code` beside it.

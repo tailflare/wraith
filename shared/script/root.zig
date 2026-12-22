@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Pool = @import("lib_memory").Pool;
-const Room = @import("lib_memory").Room;
+pub const Room = @import("lib_memory").Room;
 const answer_room = @import("lib_memory").answer_room;
 const atomic = @import("lib_atomic");
 const lang = @import("skry_lang");
@@ -259,7 +259,7 @@ pub fn Script(comptime L: type) type {
             /// Ends `cx`, with the lock held. Frees stand-ins made for a call that never happened.
             pub fn end(core: *Core, cx: *Call) void {
                 for (cx.made.items) |cb| core.discard(cb);
-                core.rooms.give(cx.room);
+                if (!cx.is_room_taken) core.rooms.give(cx.room);
             }
 
             pub fn log(core: *Core, level: W.Level, text: []const u8) void {
@@ -495,8 +495,25 @@ pub fn Script(comptime L: type) type {
             /// What `Skry.AnyValue` is while a generic's functions are called.
             of: ?DeclId = null,
 
-            /// Calling the async version of a `[Parks]` function, so waiting continues where it settles.
-            parks: bool = false,
+            /// The `[Parks]` function's async version it's calling.
+            async_version: ?*const Unit.Trait.Method = null,
+            is_room_taken: bool = false,
+
+            /// Its arguments' memory if the call's promise needs it until it settles, to give back to `rooms`.
+            pub fn takeRoom(cx: *Call) ?*Room {
+                if (cx.async_version == null) return null;
+                cx.is_room_taken = true;
+                return cx.room;
+            }
+
+            /// Where the call's promise continues: where it settled if it moves its caller, else as a task.
+            pub fn continuesOn(cx: *const Call, tasks: W.Tasks) Skry.Queue {
+                return if (cx.moves()) .none else tasks.queue();
+            }
+
+            pub fn moves(cx: *const Call) bool {
+                return if (cx.async_version) |m| m.moves else false;
+            }
 
             pub fn fail(cx: *Call, comptime fmt: []const u8, args: anytype) Fail {
                 cx.message = std.fmt.allocPrint(cx.room.arena.allocator(), fmt, args) catch "out of memory";
@@ -552,17 +569,25 @@ pub fn Script(comptime L: type) type {
             }
             switch (o.type) {
                 .trait => |d| {
-                    const x = m orelse return cx.fail("can't call a {s}", .{u.decl(d).name});
+                    const named = m orelse return cx.fail("can't call a {s}", .{u.decl(d).name});
+                    const x = if (L.canYield(cx)) asyncOf(u, named) else named;
                     const dispatch = u.decl(d).kind.trait.dispatch;
                     const table: [*]const usize = @ptrFromInt(if (dispatch == .object) o.pair[1] else @as(*const usize, @ptrFromInt(o.pair[0])).*);
-                    const name = x.method.name;
+                    // As the script calls it
+                    const name = if (x.method.async_of) |of| u.decl(x.trait).kind.trait.functions[of].name else x.method.name;
                     const plan = try core.planOf(cx, name, .{ .method = x.method }, x.method.signature, dispatch);
-                    cx.parks = x.method.async_of != null;
-                    defer cx.parks = false;
+                    cx.async_version = if (x.method.async_of != null) x.method else null;
+                    defer cx.async_version = null;
                     const args = try marshal(cx, name, x.method.signature, if (x.method.static) null else o.pair[0], given);
                     // Dropped by the script, so not again when it's collected
                     if (o.owned and dispatch == .object and dropSlot(u, d) == x.slot) Core.given(o);
-                    return call(cx, name, x.method.signature, plan, table[x.slot], args);
+                    const gave = try call(cx, name, x.method.signature, plan, table[x.slot], args);
+                    // Ends the script's own loops. Waiting again would only end at once
+                    if (x.method.async_version != null and core.tasks.checkCancel()) {
+                        core.tasks.recancel();
+                        return cx.fail("{s}: cancelled", .{name});
+                    }
+                    return gave;
                 },
                 .function => |t| {
                     const sig = u.resolved(t).function;
@@ -571,6 +596,12 @@ pub fn Script(comptime L: type) type {
                     return call(cx, "function", sig, plan, @as([*]const usize, @ptrFromInt(o.pair[1]))[1], args);
                 },
             }
+        }
+
+        /// Its async version if it has `[Parks]`, else itself.
+        fn asyncOf(u: *const Unit, m: Method) Method {
+            const version = &u.decl(m.trait).kind.trait.functions[m.method.async_version orelse return m];
+            return .{ .method = version, .slot = m.slot + version.slot - m.method.slot, .trait = m.trait };
         }
 
         fn isOver(cx: *Call, o: *const Object) Fail {

@@ -495,7 +495,7 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
             count += 1;
         };
         const m = e.definition.plugin;
-        const code: ?[]const u8 = if (m.dotnet.get() != null) folders.dotnet else if (m.lua.optional() != null) folders.lua else null;
+        const code: ?[]const u8 = if (m.dotnet.get() != null) folders.dotnet else if (folders.scriptOf(m)) |s| s.language else null;
         if (code) |language| if (p.runnerOf(language)) |at| {
             e.runner = @intCast(at);
         };
@@ -538,7 +538,7 @@ pub fn titleOfOnlyCode(p: *Plugins, a: std.mem.Allocator, place: ScriptFile.Plac
     p.lock.lock();
     defer p.lock.unlock();
     const m = (p.named(place.plugin) orelse return null).definition.plugin;
-    if (m.native.get() != null or m.dotnet.get() != null or m.lua.optional() != null or m.wrs.len != 1 or !std.mem.eql(u8, m.wrs.slice()[0].slice(), place.path)) return null;
+    if (m.native.get() != null or m.dotnet.get() != null or folders.scriptOf(m) != null or m.wrs.len != 1 or !std.mem.eql(u8, m.wrs.slice()[0].slice(), place.path)) return null;
     return try a.dupe(u8, m.title.slice());
 }
 
@@ -801,7 +801,8 @@ fn loadIn(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) std.me
     };
     // The project's own has no id
     see.folders.items[0].id = "";
-    const path = if (fileOf(m) orelse m.lua.optional()) |f| try std.fs.path.resolve(a, &.{ e.folder, f }) else e.id();
+    const script = folders.scriptOf(m);
+    const path = if (fileOf(m) orelse if (script) |s| s.path else null) |f| try std.fs.path.resolve(a, &.{ e.folder, f }) else e.id();
     const checked = p.checkedFor(a, e, why) catch |err| return .{ path, if (err == error.OutOfMemory) error.OutOfMemory else error.BadSkry };
     defer if (checked) |c| c.unref();
     const o: Plugin.Options = .{
@@ -809,8 +810,8 @@ fn loadIn(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) std.me
         .title = m.title.slice(),
         .code = if (m.dotnet.get() != null)
             .{ .dotnet = .{ .path = path, .if_none = m.dotnet.value.ifNone, .runner = runner.? } }
-        else if (m.lua.optional()) |lua|
-            .{ .script = .{ .path = lua, .language = folders.lua, .runner = runner.? } }
+        else if (script) |s|
+            .{ .script = .{ .path = s.path, .language = s.language, .runner = runner.? } }
         else if (m.native.get() != null)
             .{ .native = .{ .path = path, .unloads = m.native.value.unloads, .fibers = m.native.value.fibers } }
         else
@@ -829,7 +830,7 @@ fn checkedFor(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) Pl
     const sources = try p.readSkry(e.id(), a, why);
     defer sources.unref();
     const m = e.definition.plugin;
-    if (!sources.declares() and m.native.get() == null and m.dotnet.get() == null and m.lua.optional() == null) return null;
+    if (!sources.declares() and m.native.get() == null and m.dotnet.get() == null and folders.scriptOf(m) == null) return null;
     const c = try sources.check(null);
     errdefer c.unref();
     // Its `.wrs` files report their problems when they run

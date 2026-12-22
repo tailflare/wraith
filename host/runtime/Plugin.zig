@@ -39,6 +39,9 @@ const Plugin = @This();
 
 host: Host,
 id: []const u8,
+
+/// Where it's installed, if it is.
+folder: ?[]const u8,
 code: union(enum) {
     /// Not loaded yet, or only scripts.
     none,
@@ -221,6 +224,8 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
     errdefer a.destroy(p);
     const id = try a.dupe(u8, o.id);
     errdefer a.free(id);
+    const folder = if (o.folders.len > 0 and o.folders[0].path.len > 0) try a.dupe(u8, o.folders[0].path) else null;
+    errdefer if (folder) |f| a.free(f);
     const unloads, const on_fibers = switch (o.code) {
         .none => .{ true, true },
         .native => |n| .{ n.unloads, n.fibers },
@@ -233,6 +238,7 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
     p.* = .{
         .host = h,
         .id = id,
+        .folder = folder,
         .unloads = unloads,
         .runtime = runtime,
         .lifetime = undefined,
@@ -241,7 +247,7 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
     };
     errdefer a.free(p.depends);
     errdefer p.provided.deinit();
-    try p.lifetime.init(p, .{ .id = id, .on_fibers = on_fibers, .checked = o.checked, .of = id, .folder = if (o.folders.len > 0 and o.folders[0].path.len > 0) o.folders[0].path else null });
+    try p.lifetime.init(p, .{ .id = id, .on_fibers = on_fibers, .checked = o.checked, .of = id, .folder = folder });
     errdefer p.lifetime.deinit();
     if (o.checked) |x| {
         x.ref();
@@ -486,6 +492,7 @@ pub fn unload(p: *Plugin) void {
     p.timed("unload", started);
     h.a.free(p.why);
     h.a.free(p.id);
+    if (p.folder) |f| h.a.free(f);
     h.a.destroy(p);
 }
 

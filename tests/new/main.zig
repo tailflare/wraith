@@ -14,6 +14,8 @@ const cases = [_]Case{
     .{ .name = "NewCsAot", .args = &.{ "--lang", "cs", "--runtime", "aot" } },
     .{ .name = "NewCsClr", .args = &.{ "--lang", "cs", "--runtime", "clr" } },
     .{ .name = "NewLua", .args = &.{ "--lang", "lua" } },
+    .{ .name = "NewJs", .args = &.{ "--lang", "js" } },
+    .{ .name = "NewTs", .args = &.{ "--lang", "ts" } },
 };
 
 pub fn main(init: std.process.Init) !u8 {

@@ -105,14 +105,14 @@ fn save(s: *Screenshots, a: std.mem.Allocator, image: W.Image, folder: []const u
     const exr = try std.mem.concat(a, u8, &.{ path, ".exr" });
 
     const with_exr = want.exr and image.info().colorSpace != .srgb;
-    const linear: @TypeOf(image.encode(.exr)) = if (with_exr) image.encode(.exr) else .none;
+    const linear: @TypeOf(image.encodeAsync(.exr)) = if (with_exr) image.encodeAsync(.exr) else .none;
     // Tone mapped once, for both that need it
     const flat = made: {
         errdefer if (with_exr) linear.drop();
-        break :made try rt.await(io, image.convert(.b8g8r8a8_unorm));
+        break :made try image.convert(.b8g8r8a8_unorm);
     };
     defer flat.drop();
-    const small = flat.encode(.png);
+    const small = flat.encodeAsync(.png);
     if (want.copies) s.copy(flat) catch |err| try wrong.print(a, "Couldn't copy it: {s}\n", .{s.why(err)});
     const saved = write(files, small, png);
     const failed: ?[]const u8 = if (saved) null else |err| try a.dupe(u8, s.why(err));
@@ -140,14 +140,14 @@ fn pathIn(s: *Screenshots, a: std.mem.Allocator, folder: []const u8) ![]const u8
     while (true) : (n += 1) {
         const path = try std.fs.path.join(a, &.{ folder, try names.nameOf(a, what, at, n) });
         // Another taken in the same second
-        _ = rt.await(io, s.api.files().info(.pictures, try std.mem.concat(a, u8, &.{ path, ".png" }))) catch |err| return if (rt.isFailure(err)) err else path;
+        _ = s.api.files().info(.pictures, try std.mem.concat(a, u8, &.{ path, ".png" })) catch |err| return if (err == error.NotFound) path else err;
     }
 }
 
 fn write(files: W.Files, encoding: anytype, path: []const u8) !void {
     const file = try rt.await(io, encoding);
     defer file.owner.drop();
-    try rt.await(io, files.write(.pictures, path, file.bytes.slice()));
+    try files.write(.pictures, path, file.bytes.slice());
 }
 
 fn copy(s: *Screenshots, image: W.Image) !void {

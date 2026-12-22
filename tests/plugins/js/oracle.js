@@ -1,8 +1,8 @@
 // Tests every kind of value both ways, and objects given and received, against tests/plugins/oracle.zig
-const { assert, raises, rejects } = require("./util");
+import { assert, raises, rejects } from "./util";
 const O = Example.Oracle;
 
-exports.run = async () => {
+export async function run() {
     // Structs, defaults, bitfields, optionals and 64 bits
     const p = O.echo({ id: 9, y: 1.5, flags: { on: true, level: 5 }, big: 2n ** 64n - 1n });
     assert(p.id === 9 && p.x === 3 && p.y === 1.5 && p.color === "green" && p.note === null && p.big === 2n ** 64n - 1n, p);
@@ -41,6 +41,13 @@ exports.run = async () => {
     assert(+O.Mob.at(O.addresses.mob()) === +mob && O.Mob.size > 0 && O.Mob.name === "Example.Oracle.Mob");
     assert(O.Mob.at(0) === null && mob.nothing === undefined && `${mob}`.startsWith("Example.Oracle.Mob 0x"));
     raises("can't read 4 bytes", () => O.Mob.at(16).hp);
+    assert(mob.heal(5) === 75 && mob.hp === 75 && next.heal(1) === 8 && mob.missing === undefined);
+    raises("call heal on its view", () => (0, mob.heal)(5));
+    mob.hp = 70;
+    const floats = O.lanes.floats;
+    floats[0] += 0.5;
+    O.lanes.floats = floats;
+    assert(O.lanes.floats[0] === 1.5 && O.lanes.floats[3] === 4 && O.lanes.bits[0] === 0x3FC00000);
     assert(O.Boss.instance === null);
     O.boss = mob;
     assert(O.Boss.instance.hp === 70);
@@ -61,6 +68,7 @@ exports.run = async () => {
         check(limit) {
             if (limit > 10) throw new Error("TooBig: past ten");
             if (limit === 0) throw new Error("whatever");
+            if (limit === 5) throw Object.assign(new Error("five"), { name: "Missing" });
             return limit + 1;
         }
         async later(n) {
@@ -99,5 +107,18 @@ exports.run = async () => {
     assert(order.join() === "early,late");
     await rejects("later: out of memory", square.later(1));
 
+    // Errors by name, and what's dropped at a block's end
+    let why;
+    try { O.checked(shape, 5); } catch (e) { why = e; }
+    assert(why instanceof Error && why.name === "Missing" && why.message === "five" && why.where === "Example.Oracle.checked", why);
+    raises("Missing: five", () => O.checked(shape, 5));
+    await square.later(1).catch((e) => { why = e; });
+    assert(why.message.startsWith("later"), why);
+    {
+        using small = O.square(2);
+        assert(small.side() === 2);
+    }
+    assert(square.side() === 0);
+
     print("oracle done");
-};
+}

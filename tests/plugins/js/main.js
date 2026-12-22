@@ -1,5 +1,5 @@
 // The test plugin in JS. Logs when it starts, after its first await, when it draws and when it stops
-const util = require("./util");
+const util = await import("./util");
 
 function found() {
     wraith.addresses().add("Example.named", "kernel32.dll!GetCurrentProcessId");
@@ -163,13 +163,24 @@ async function hop() {
     util.said(before && after && tasks.isOnWorker() ? "hopped" : "hopped wrong");
 }
 
+// Its own file
+async function reads() {
+    const files = wraith.files();
+    const whole = await files.read("plugin", "main.js");
+    util.assert(whole.length > 0 && (await files.info("plugin", "main.js")).size === whole.length);
+    let why;
+    await files.read("plugin", "gone.js").catch((e) => { why = e; });
+    util.assert(why?.name === "NotFound", why);
+}
+
 async function work() {
     await wraith.tasks().delay(1);
     found();
     await saves();
     await opened();
     change();
-    await require("./oracle").run();
+    await reads();
+    await (await import("./oracle")).run();
     util.said("worked");
 }
 
