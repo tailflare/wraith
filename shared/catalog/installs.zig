@@ -146,8 +146,7 @@ fn release(c: *const catalog.Catalog, id: []const u8, version: ?[]const u8, why:
         return r;
     }
     if (version) |v| return why.fail("{s} has no version {s} in the catalog", .{ id, v });
-    for (p.releases.slice()) |*r| if (r.manifest.apiLevel > W.api_level) return why.fail("{s} needs a newer Wraith", .{id});
-    return why.fail("{s} hasn't been updated for this Wraith yet", .{id});
+    return why.fail("{s} has no version for this Wraith", .{id});
 }
 
 /// `url` saying the daemon asked for it, so the site counts it apart.

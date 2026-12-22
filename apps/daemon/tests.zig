@@ -347,7 +347,7 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     var sha: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
     const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":false,\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
-    for ([_][2][]const u8{ .{ "plugins.json", index }, .{ "games.json", "{}" } }) |f| {
+    for ([_][2][]const u8{ .{ plugins.Index.file_name, index }, .{ "games.json", "{}" } }) |f| {
         try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.sig", .{f[0]}), .data = &try installing.keys.sign(f[1], &pair.secret) });
     }

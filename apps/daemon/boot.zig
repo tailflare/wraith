@@ -144,13 +144,10 @@ pub const Loader = struct {
         return l.into(p, .{ .held = at_entry }, console);
     }
 
-    /// Starts it with `start`, waits for `target`, then attaches. Null if `stop` is set first.
-    pub fn watch(l: Loader, target: Watch.Target, start: W.Start, console: bool, stop: anytype) Error!?C.Injected {
-        // Watching first, so it can't start unseen
-        var w = Watch.init(l.gpa, target) catch return error.Failed;
-        defer w.deinit();
+    /// Starts it with `start`, waits for `w` to see it, then attaches. Null if `stop` is set first.
+    pub fn watch(l: Loader, w: *Watch, start: W.Start, console: bool, stop: anytype) Error!?C.Injected {
         try l.startPlain(start, &.{});
-        return l.next(&w, console, stop, null);
+        return l.next(w, console, stop, null);
     }
 
     /// As the player would, without Wraith: by its store's link, or an exe with `args`.
@@ -173,13 +170,13 @@ pub const Loader = struct {
     }
 
     /// If the game closes soon after attaching, its store may have restarted it, so attaches to the new one, up to a few times.
-    pub fn follow(l: Loader, target: Watch.Target, pid: u32, console: bool, stop: anytype) void {
-        var w = Watch.init(l.gpa, target) catch return;
-        defer w.deinit();
+    /// `w` is from before `pid` started, so one that starts at any time since is seen.
+    pub fn follow(l: Loader, w: *Watch, pid: u32, console: bool, stop: anytype) void {
         var last = pid;
         for (0..max_restarts) |_| {
+            w.ignore(last) catch return;
             if (!exitsSoon(last, restart_window_ms, stop)) return;
-            const got = (l.next(&w, console, stop, restart_start_ms) catch return) orelse return;
+            const got = (l.next(w, console, stop, restart_start_ms) catch |err| return log.warn("can't attach to what {d} started over as: {t}", .{ last, err })) orelse return;
             last = got.pid;
         }
     }

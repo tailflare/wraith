@@ -43,7 +43,7 @@ struct PackedFile {
     sha256: string,
 }
 
-/// The site's `catalog/plugins.json`: each published plugin and its releases. `plugins.json.sig` beside it signs it with the hub index key.
+/// The site's `catalog/plugins-<API level>.json`: each published plugin and its releases of that level. The `.sig` beside it signs it with the hub index key.
 struct PluginIndex {
     plugins: []IndexedPlugin,
 

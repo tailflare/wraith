@@ -1,4 +1,4 @@
-//! The site's `plugins.json`: a `Wraith.PluginIndex` of every published plugin and its releases.
+//! The site's `plugins-<API level>.json`: a `Wraith.PluginIndex` of every published plugin and its releases of that level.
 
 const std = @import("std");
 const dyn = @import("skry_dyn");
@@ -8,12 +8,37 @@ const plugins = @import("root.zig");
 
 const Allocator = std.mem.Allocator;
 
-pub const file_name = "plugins.json";
+pub const file_name = std.fmt.comptimePrint("plugins-{d}.json", .{W.api_level});
 
-/// Parses `text`, or null if it isn't one. Allocated in `a`, an arena.
+/// Parses `text`, or null if it isn't one. Leaves out releases that need a newer Wraith to read. Allocated in `a`, an arena.
 pub fn read(a: Allocator, api: *const Api, text: []const u8) error{OutOfMemory}!?W.PluginIndex {
-    const value = dyn.json.read(a, &api.unit, api.variant, api.typeOf("Wraith.PluginIndex"), text, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
-    return @as(*const W.PluginIndex, @ptrCast(@alignCast(value.ptr))).*;
+    var tree = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    try leaveOutUnknown(a, api, &tree);
+    return @as(*const W.PluginIndex, @ptrCast(@alignCast((try valueOf(a, api, "Wraith.PluginIndex", tree) orelse return null).ptr))).*;
+}
+
+fn valueOf(a: Allocator, api: *const Api, name: []const u8, j: std.json.Value) error{OutOfMemory}!?dyn.Value {
+    const x = dyn.fill.make(a, &api.unit, api.variant, api.typeOf(name)) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    dyn.json.readValue(a, x, j, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    return x;
+}
+
+/// A field added to manifests since would otherwise fail the whole index.
+fn leaveOutUnknown(a: Allocator, api: *const Api, tree: *std.json.Value) error{OutOfMemory}!void {
+    if (tree.* != .object) return;
+    const list = tree.object.getPtr("plugins") orelse return;
+    if (list.* != .array) return;
+    for (list.array.items) |*p| {
+        if (p.* != .object) continue;
+        const releases = p.object.getPtr("releases") orelse continue;
+        if (releases.* != .array) continue;
+        var n: usize = 0;
+        for (releases.array.items) |r| if (try valueOf(a, api, "Wraith.IndexedRelease", r) != null) {
+            releases.array.items[n] = r;
+            n += 1;
+        };
+        releases.array.shrinkRetainingCapacity(n);
+    }
 }
 
 /// Plugin `id`'s, if it has any.
@@ -83,4 +108,9 @@ test "read, picked by API level and version, and what's taken down" {
     try testing.expectEqualStrings("Unsafe", pulled(&index, "ee").?.why.slice());
     try testing.expect(pulled(&index, "dd") == null);
     try testing.expectEqual(null, try read(a, &api, "{\"plugins\":3}"));
+
+    // The newest has a field this Wraith doesn't know, so the one before it's picked
+    const newer = try std.mem.replaceOwned(u8, a, text, "\"version\":\"1.10.0\"", "\"version\":\"1.10.0\",\"added\":1");
+    const known = (try read(a, &api, newer)) orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("1.9.0", pick(find(&known, "tools").?, null).?.manifest.plugin.version.slice());
 }

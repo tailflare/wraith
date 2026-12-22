@@ -587,11 +587,16 @@ fn printChanges(c: Cli, changes: []const W.PluginChange) !void {
 
 fn update(c: Cli, args: []const []const u8) !void {
     if (args.len > 1) return error.Usage;
-    const changes = try c.await(c.daemon.updatePlugins(if (args.len == 1) args[0] else null));
-    try printChanges(c, changes);
     if (args.len == 1) {
+        const changes = try c.await(c.daemon.updatePlugins(args[0]));
+        try printChanges(c, changes);
         if (changes.len == 0) try c.out.print("{s} is the newest.\n", .{args[0]});
         return;
+    }
+    // Wraith still updates if they can't, as a newer one may be what they need
+    if (c.await(c.daemon.updatePlugins(null))) |changes| try printChanges(c, changes) else |err| {
+        const why = rt.explanation(c.runtime, err);
+        try c.out.print("Can't update plugins: {s}\n", .{if (why.len > 0) why else @errorName(err)});
     }
     try c.await(c.daemon.checkUpdates());
     const now = try c.await(c.daemon.updates());

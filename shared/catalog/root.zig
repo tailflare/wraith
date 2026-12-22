@@ -1,4 +1,4 @@
-//! The site's catalog: `plugins.json`, the plugins Wraith gets, and `games.json`, every game's pictures and every id
+//! The site's catalog: `plugins-<API level>.json`, the plugins Wraith gets, and `games.json`, every game's pictures and every id
 //! it goes by.
 //! Each is signed by a `.sig` beside it. The last good copies are saved, so being offline doesn't stop anything.
 
@@ -132,9 +132,9 @@ test {
     _ = installs;
 }
 
-const plugins_json =
-    \\{"plugins":[{"id":"tools","essential":false,"releases":[{"manifest":{"id":"tools","name":"Tools","apiLevel":1,"plugin":{"title":"Tools","version":"1.0.0","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},"file":"https://example.com/tools-1.0.0.wrp","size":3,"sha256":"aa","date":"2026-12-18T00:00:00Z"}]}],"disabled":[],"pulled":[]}
-;
+const plugins_json = std.fmt.comptimePrint(
+    \\{{"plugins":[{{"id":"tools","essential":false,"releases":[{{"manifest":{{"id":"tools","name":"Tools","apiLevel":{d},"plugin":{{"title":"Tools","version":"1.0.0","summary":null,"author":null,"native":null,"dotnet":null}},"games":[],"files":[]}},"file":"https://example.com/tools-1.0.0.wrp","size":3,"sha256":"aa","date":"2026-12-18T00:00:00Z"}}]}}],"disabled":[],"pulled":[]}}
+, .{W.api_level});
 const games_json =
     \\{"games":{"example-game":{"wide":"pictures/2cea274d0bedc39ec4ab6ba9e59ec889e3ed6fb56a1cf088a64d9b383378dc97.jpg"}},
     \\"ids":{"steam.1":"example-game","example-game":"example-game","old-example":"example-game"}}

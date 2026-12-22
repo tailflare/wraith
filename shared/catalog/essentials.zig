@@ -61,7 +61,7 @@ fn stoodIn(all: []const *const W.IndexedRelease, r: *const W.IndexedRelease) boo
 
 const testing = std.testing;
 
-/// A `plugins.json` with a release of each, as `{ id, essential, games, supersedes }`.
+/// A `plugins-<API level>.json` with a release of each, as `{ id, essential, games, supersedes }`.
 pub fn indexJson(a: std.mem.Allocator, all: []const [4][]const u8) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, "{\"plugins\":[");

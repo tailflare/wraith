@@ -4,7 +4,7 @@ namespace Wraith;
 error StartError { Failed }
 
 /// The API level, raised for each breaking change. Within a level, only add things, with struct fields and enum values at the end.
-const api_level: u32 = 1;
+const api_level: u32 = 2;
 
 /// What a plugin's library gives Wraith when it's loaded.
 trait PluginMain {

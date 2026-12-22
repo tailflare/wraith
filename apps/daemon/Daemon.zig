@@ -1068,10 +1068,10 @@ fn binOf(a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const u8 {
     return std.fs.path.dirname(exe) orelse error.Unexpected;
 }
 
-/// What `play` injected into, and what it watched for.
+/// What `play` injected into, and the watch that saw it start.
 const Played = struct {
     in: C.Injected,
-    watched: ?Watch.Target = null,
+    watch: ?Watch = null,
 };
 
 /// Install `id` with what its folder says, like its engine and anti-cheat, and the engine plugins say it has.
@@ -1103,8 +1103,14 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver) boot.Error!?Played {
     };
     if (stores.startsGame(plan)) return .{ .in = try d.loader().launch(stores.exeOf(plan.start).?, &.{}, p.console) };
     const target: Watch.Target = if (plan.gameExe.optional()) |exe| .{ .path = exe } else .{ .folder = install.dir.slice() };
-    const in = try d.loader().watch(target, plan.start, p.console, Stop{ .daemon = d, .resolver = resolver }) orelse return null;
-    return .{ .in = in, .watched = target };
+    // Watching first, so it can't start unseen
+    var w = Watch.init(d.gpa, target) catch return error.Failed;
+    errdefer w.deinit();
+    const in = try d.loader().watch(&w, plan.start, p.console, Stop{ .daemon = d, .resolver = resolver }) orelse {
+        w.deinit();
+        return null;
+    };
+    return .{ .in = in, .watch = w };
 }
 
 /// Attaches to `p`'s running game, using the player's exe or the best match.
@@ -1454,13 +1460,15 @@ const Served = struct {
             const in = got orelse return resolver.fail(.cancelled);
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(in, console)));
         }
+        var w = Watch.init(d.gpa, .{ .path = l.exe }) catch return resolver.fail(.internal);
+        defer w.deinit();
         const injected = d.loader().launch(l.exe, l.args, console) catch |err| {
             const why = if (err == error.NotFound) d.refuse(err, "{s} doesn't exist", .{l.exe}) else d.refuse(err, "can't start {s} with Wraith attached: {t}", .{ l.exe, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, console)));
         // Its store may start it over, as Steam does one it didn't start
-        d.loader().follow(.{ .path = l.exe }, injected.pid, console, Stop{ .daemon = d });
+        d.loader().follow(&w, injected.pid, console, Stop{ .daemon = d });
     }
 
     pub fn attach(s: *Served, id: []const u8, exe: ?[]const u8, console: bool, ignore_anticheat: bool) Booted {
@@ -1491,13 +1499,15 @@ const Served = struct {
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer d.gpa.free(text);
         const target: Watch.Target = .of(d.io(), text);
-        const got = d.loader().watch(target, stores.start_none, console, Stop{ .daemon = d, .resolver = resolver }) catch |err| {
+        var w = Watch.init(d.gpa, target) catch return resolver.fail(.internal);
+        defer w.deinit();
+        const got = d.loader().watch(&w, stores.start_none, console, Stop{ .daemon = d, .resolver = resolver }) catch |err| {
             const why = d.refuse(err, "can't attach to {s}: {t}", .{ text, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
         const injected = got orelse return resolver.fail(.cancelled);
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, console)));
-        d.loader().follow(target, injected.pid, console, Stop{ .daemon = d });
+        d.loader().follow(&w, injected.pid, console, Stop{ .daemon = d });
     }
 
     pub fn unload(s: *Served, pid: u32) Ended {
@@ -1744,9 +1754,10 @@ const Served = struct {
             const why = if (rt.explanation(d.runtime, err).len > 0) err else d.refuse(err, "can't play {s}: {t}", .{ p.id, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
-        const played = got orelse return resolver.fail(.cancelled);
+        var played = got orelse return resolver.fail(.cancelled);
+        defer if (played.watch) |*w| w.deinit();
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(played.in, p.console)));
-        if (played.watched) |target| d.loader().follow(target, played.in.pid, p.console, Stop{ .daemon = d });
+        if (played.watch) |*w| d.loader().follow(w, played.in.pid, p.console, Stop{ .daemon = d });
     }
 
     pub fn proxy(s: *Served, exe: []const u8) Skry.Promise(skry.Result(C.BootError, skry.Opt(C.Proxy))) {
