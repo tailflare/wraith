@@ -88,6 +88,7 @@ pub const Uploads = struct {
             .headers = .{ .content_type = .{ .override = content_type } },
             .extra_headers = &.{.{ .name = "Authorization", .value = try std.fmt.allocPrint(u.s.a, "Bearer {s}", .{key}) }},
             .response_writer = &answer.writer,
+            .keep_alive = false,
         }) catch |err| {
             try u.s.wrong.print("can't reach {s}: {t}\n", .{ url, err });
             return null;
@@ -116,6 +117,7 @@ pub const Uploads = struct {
             .location = .{ .url = try std.fmt.allocPrint(a, "{s}&audience={s}", .{ from, audience }) },
             .extra_headers = &.{.{ .name = "Authorization", .value = try std.fmt.allocPrint(a, "bearer {s}", .{key}) }},
             .response_writer = &answer.writer,
+            .keep_alive = false,
         }) catch |err| {
             try u.s.wrong.print("can't get a token from GitHub: {t}\n", .{err});
             return null;
