@@ -19,7 +19,9 @@ const G = values.S.Game;
 /// What a game object is. Names are the core's.
 pub const Thing = union(enum) {
     space: []const u8,
-    structure: DeclId,
+
+    /// A struct or trait itself.
+    type: DeclId,
     view: script.View,
 
     /// A namespace's addresses.
@@ -81,7 +83,7 @@ pub fn valueOf(ctx: Context, part: G.Part) Value {
     return switch (part) {
         .value => |v| v,
         .function => |d| made(DeclId, ctx, d, Engine.from(ctx).classes.game_function),
-        .structure => |d| make(ctx, .{ .structure = d }),
+        .type => |d| make(ctx, .{ .type = d }),
         .space => |name| make(ctx, .{ .space = name }),
         .addresses => |name| make(ctx, .{ .addresses = name }),
         .at => |d| c.JS_NewCClosure(ctx, viewOf, "at", null, 1, @intCast(@backingInt(d)), null),
@@ -98,7 +100,7 @@ fn getProperty(context: ?*c.JSContext, o: Value, atom: c.JSAtom, _: Value) callc
         fn run(cx: *Call, thing: Thing, key: []const u8) Fail!Value {
             const found: ?G.Part = switch (thing) {
                 .space => |s| try G.inSpace(cx, s, key),
-                .structure => |d| try G.inStruct(cx, d, key),
+                .type => |d| try G.inType(cx, d, key),
                 .view => |v| if (try G.inView(cx, v, key)) |field| .{ .value = field } else if (try G.methodOf(cx, v, key)) |d|
                     .{ .value = c.JS_NewCClosure(cx.on, callOnView, "method", null, 0, @intCast(@backingInt(d)), null) }
                 else
@@ -133,7 +135,7 @@ fn setProperty(context: ?*c.JSContext, o: Value, atom: c.JSAtom, v: Value, _: Va
                 .space => |s| try G.setInSpace(cx, s, key, value),
                 .view => |x| try G.setInView(cx, x, key, value),
                 .data => |part| try values.S.Parts.setData(cx, part, key, value),
-                .structure, .addresses => return cx.fail("can't set {s}", .{key}),
+                .type, .addresses => return cx.fail("can't set {s}", .{key}),
             }
             return qjs.undefined_value;
         }
@@ -148,7 +150,7 @@ fn toString(context: ?*c.JSContext, this: Value, _: c_int, _: [*c]Value) callcon
     return qjs.string(ctx, switch (t.*) {
         .space, .addresses => |s| s,
         .data => "data",
-        .structure => |d| core.unit.decl(d).name,
+        .type => |d| core.unit.decl(d).name,
         .view => |v| {
             const said = G.viewText(core, core.gpa, v) catch return c.JS_ThrowOutOfMemory(ctx);
             defer core.gpa.free(said);

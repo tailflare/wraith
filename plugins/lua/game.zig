@@ -18,7 +18,7 @@ const State = *c.lua_State;
 const view_meta = "wraith.view";
 const function_meta = "wraith.function";
 const space_meta = "wraith.space";
-const struct_meta = "wraith.struct";
+const type_meta = "wraith.type";
 const addresses_meta = "wraith.addresses";
 const data_meta = "wraith.data";
 
@@ -37,7 +37,7 @@ pub fn install(L: State, core: *values.Core) void {
         .{ view_meta, &.{ .{ "__index", viewIndex }, .{ "__newindex", viewSet }, .{ "__eq", viewEqual }, .{ "__tostring", viewString } } },
         .{ function_meta, &.{ .{ "__call", callGame }, .{ "__tostring", declString } } },
         .{ space_meta, &.{ .{ "__index", spaceIndex }, .{ "__newindex", spaceSet }, .{ "__tostring", spaceString } } },
-        .{ struct_meta, &.{ .{ "__index", structIndex }, .{ "__tostring", declString } } },
+        .{ type_meta, &.{ .{ "__index", typeIndex }, .{ "__tostring", declString } } },
         .{ addresses_meta, &.{.{ "__index", addressIndex }} },
         .{ data_meta, &.{ .{ "__index", dataIndex }, .{ "__newindex", dataSet } } },
     };
@@ -80,7 +80,7 @@ pub fn viewAt(L: State, at: c_int) ?View {
 pub fn knownAt(L: State, at: c_int) ?values.S.Names.Known {
     if (viewAt(L, at)) |v| return .{ .view = v.type };
     if (c.luaL_testudata(L, at, space_meta)) |p| return .{ .space = @as(*Space, @ptrCast(@alignCast(p))).name };
-    if (c.luaL_testudata(L, at, struct_meta)) |p| return .{ .structure = @as(*Declared, @ptrCast(@alignCast(p))).d };
+    if (c.luaL_testudata(L, at, type_meta)) |p| return .{ .type = @as(*Declared, @ptrCast(@alignCast(p))).d };
     return null;
 }
 
@@ -100,7 +100,7 @@ pub fn pushPart(L: State, part: ?G.Part) c_int {
     switch (part orelse return 0) {
         .value => {},
         .function => |d| new(Declared, L, .{ .d = d }, function_meta),
-        .structure => |d| new(Declared, L, .{ .d = d }, struct_meta),
+        .type => |d| new(Declared, L, .{ .d = d }, type_meta),
         .space => |name| new(Space, L, .{ .name = name }, space_meta),
         .addresses => |name| new(Space, L, .{ .name = name }, addresses_meta),
         .at => |d| {
@@ -172,19 +172,19 @@ fn dataSet(state: ?*c.lua_State) callconv(.c) c_int {
     }.run, .{ self(Data, L, data_meta).part, keyOf(L) orelse "" });
 }
 
-// Structs
+// Structs and traits
 
-fn structIndex(state: ?*c.lua_State) callconv(.c) c_int {
+fn typeIndex(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
-    const s = self(Declared, L, struct_meta);
+    const s = self(Declared, L, type_meta);
     return values.guarded(L, struct {
         fn run(cx: *Call, d: DeclId, key: []const u8) Fail!c_int {
-            return pushPart(cx.on, try G.inStruct(cx, d, key));
+            return pushPart(cx.on, try G.inType(cx, d, key));
         }
     }.run, .{ s.d, keyOf(L) orelse return 0 });
 }
 
-/// A struct's or function's name.
+/// A type's or function's name.
 fn declString(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     const r: *Declared = @ptrCast(@alignCast(c.lua_touserdata(L, 1).?));

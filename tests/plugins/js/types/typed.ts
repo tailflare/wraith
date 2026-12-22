@@ -42,6 +42,12 @@ const echoed: boolean = Example.Oracle.echo({ id: 1, y: 2, flags: {} }).flags.on
 Example.Oracle.echo(Example.Oracle.echo({ id: 1, y: 2, flags: { on: echoed } }));
 console.warn('done');
 
+// A trait itself, for what's asked of it
+const provided = wraith.plugins().provide(Example.Oracle.Shape, { area: (scale) => scale, name: () => 'mine', check: (limit) => limit, later: async (n) => n });
+provided?.drop();
+const got: Example.Oracle.Shape | null = wraith.plugins().get(Example.Oracle.Shape);
+got?.area(2).toFixed();
+
 // @ts-expect-error a static's of its type
 Example.Oracle.count = 'six';
 // @ts-expect-error a constant can't be set
@@ -58,3 +64,7 @@ mob.heal(mob);
 Example.Oracle.measure(wraith);
 // @ts-expect-error there's no such function
 Example.Oracle.nothing();
+// @ts-expect-error not all of a shape
+wraith.plugins().provide(Example.Oracle.Shape, { area: (scale) => scale });
+// @ts-expect-error a struct isn't a trait
+wraith.plugins().get(Example.Oracle.Mob);

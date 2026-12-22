@@ -62,12 +62,12 @@ pub fn open(plugins: *Plugins, runner: *Plugins.Entry, checked: *PluginSkry.Chec
     errdefer gpa.destroy(s);
     s.* = .{ .plugins = plugins, .about = about, .runner = runner, .lifetime = undefined, .source = undefined, .raw = .none, .guarded = .none };
     const l = &s.lifetime;
-    try l.init(see.plugin, .{ .id = about.scope, .on_fibers = runner.plugin.?.lifetime.tasks.on_fibers, .checked = checked, .of = about.plugin, .folder = see.plugin.lifetime.files.folder });
+    try l.init(see.plugin, .{ .id = about.scope, .on_fibers = runner.plugin.?.lifetime.tasks.on_fibers, .checked = checked, .of = about.plugin, .folder = see.plugin.folder });
     errdefer _ = l.end();
     try l.settings.see(null, see.settings);
     s.source = try .create(gpa, plugins.host.fibers.io(), see.plugin.runtime, &l.managed, .{
         .main = if (about.kind == .file) about.kind.file.file.place.path else "",
-        .folders = see.folders,
+        .folder = see.plugin.folder,
         .checked = checked,
         .running = if (about.kind == .file) about.kind.file else null,
         .player = plugins.host.player,

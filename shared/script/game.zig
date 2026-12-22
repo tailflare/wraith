@@ -18,7 +18,9 @@ pub fn Game(comptime S: type, comptime L: type) type {
         pub const Part = union(enum) {
             value: L.Value,
             function: DeclId,
-            structure: DeclId,
+
+            /// A struct or trait itself.
+            type: DeclId,
             space: []const u8,
 
             /// `addresses` in a namespace.
@@ -58,10 +60,10 @@ pub fn Game(comptime S: type, comptime L: type) type {
                 .function => .{ .function = d },
                 .static => .{ .value = try readStatic(cx, d) },
                 .alias => |t| switch (u.resolved(t)) {
-                    .decl => |to| if (core.isLaidOut(to)) .{ .structure = to } else null,
+                    .decl => |to| if (core.isType(to)) .{ .type = to } else null,
                     else => null,
                 },
-                else => if (core.isLaidOut(d)) .{ .structure = d } else null,
+                else => if (core.isType(d)) .{ .type = d } else null,
             };
         }
 
@@ -81,11 +83,12 @@ pub fn Game(comptime S: type, comptime L: type) type {
             try write(cx, t, try addressOf(cx, d), v);
         }
 
-        /// `T.key`: what every struct has, then its own declarations.
-        pub fn inStruct(cx: *Call, d: DeclId, key: []const u8) Fail!?Part {
+        /// `T.key`: what every struct or trait has, then its own declarations.
+        pub fn inType(cx: *Call, d: DeclId, key: []const u8) Fail!?Part {
             const x = cx.core.unit.decl(d);
-            if (std.mem.eql(u8, key, "at")) return .{ .at = d };
-            if (std.mem.eql(u8, key, "size")) return .{ .value = L.uint(cx.on, x.layout[cx.core.variant].?.size) };
+            const is_struct = x.kind != .trait;
+            if (is_struct and std.mem.eql(u8, key, "at")) return .{ .at = d };
+            if (is_struct and std.mem.eql(u8, key, "size")) return .{ .value = L.uint(cx.on, x.layout[cx.core.variant].?.size) };
             if (std.mem.eql(u8, key, "name")) return .{ .value = L.text(cx.on, x.name) };
             return inSpace(cx, x.name, key);
         }

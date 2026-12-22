@@ -62,8 +62,8 @@ trait ScriptSource {
     /// The address of the `Managed` function `name`, or of something another file makes. Can suspend, as it runs that file first.
     fn located(name: string) ScriptFileError!usize;
 
-    /// Reads `path` from its folder, or from `plugin`'s, which it must depend on.
-    fn read(plugin: string, path: string) ScriptFileError!Skry.Blob;
+    /// Reads `path` from its plugin's folder.
+    fn read(path: string) ScriptFileError!Skry.Blob;
 }
 
 /// Something a script has, as a line of a tree.

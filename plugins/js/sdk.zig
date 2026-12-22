@@ -1,6 +1,6 @@
 //! `wraith-js-sdk.exe`: writes TypeScript declarations for a script's `.skry` or unit.
 //! Each library gets a `<library>.d.ts` with global namespaces, and the runtime's own are in `runtime.d.ts`.
-//! `SkryTraits` lists traits by name, for functions that take one. `check` compiles JS modules.
+//! `check` compiles JS modules.
 
 const std = @import("std");
 const sdk = @import("script_sdk");
@@ -62,17 +62,11 @@ fn anyModule(ctx: ?*qjs.c.JSContext, name: [*c]const u8, _: ?*anyopaque) callcon
 /// A file's declarations, each namespace's together.
 const Declarations = struct {
     namespaces: std.array_hash_map.String(std.ArrayList(u8)) = .empty,
-    traits: std.ArrayList([]const u8) = .empty,
 
     pub fn text(f: *Declarations, a: Allocator) Error![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         for (f.namespaces.keys(), f.namespaces.values()) |ns, body| {
             try out.print(a, "\ndeclare namespace {s} {{\n{s}\n}}\n", .{ ns, std.mem.trimEnd(u8, body.items, "\n") });
-        }
-        if (f.traits.items.len > 0) {
-            try out.appendSlice(a, "\ninterface SkryTraits {\n");
-            for (f.traits.items) |t| try out.print(a, "    \"{s}\": {s};\n", .{ t, t });
-            try out.appendSlice(a, "}\n");
         }
         return out.items;
     }
@@ -102,7 +96,8 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
     }
     const text = try w.declText(leaf, x) orelse return;
     try (try file.in(a, ns)).appendSlice(a, text);
-    if (x.kind == .trait and x.generics.len == 0 and x.kind.trait.dispatch == .object and !u.isSkry(d)) try file.traits.append(a, x.name);
+    // `type` is only for TypeScript to know its `T`
+    if (sdk.isAskedFor(u, d)) try (try file.in(a, x.name)).print(a, "    const name: string;\n    const type: {s} | undefined;\n\n", .{x.name});
     if (try w.givenText(d)) |given| try (try file.in(a, x.name)).appendSlice(a, given);
     if (sdk.isViewed(u, d)) {
         const s = try file.in(a, x.name);
@@ -115,7 +110,7 @@ const Writer = struct {
     u: *const Unit,
 
     /// The generic function this signature is from.
-    generic: ?[]const u8 = null,
+    generic: ?Unit.OfType = null,
 
     /// Those whose fields are being written, as one can have its own type in it.
     within: ?*const Within = null,
@@ -268,10 +263,10 @@ const Writer = struct {
                     m.name = f.name;
                     try w.functionDoc(&out, "        ", m.doc, m.signature);
                     var of = w;
-                    if (m.generics.len > 0) of.generic = m.generics[0].name;
+                    if (m.generics.len > 0) of.generic = m.generics[0];
                     try out.print(a, "        {s}{s}({s}): {s};\n", .{
                         m.name,
-                        if (of.generic) |g| try std.fmt.allocPrint(a, "<{s}>", .{g}) else "",
+                        if (of.generic) |g| try std.fmt.allocPrint(a, "<{s}>", .{g.name}) else "",
                         try of.paramList(m.signature, true),
                         try of.resultType(m.signature),
                     });
@@ -362,6 +357,8 @@ const Writer = struct {
 
     fn givenDecl(w: Writer, d: Unit.DeclId) Error![]const u8 {
         const name = try w.declName(d);
+        // A generic's trait, which could be owned
+        if (w.generic) |g| if (g.can_be == .trait and std.mem.eql(u8, name, g.name)) return std.fmt.allocPrint(w.a, "Wraith.Script.Given<{s}>", .{name});
         const of = if (w.u.decl(d).instance) |i| i.of else d;
         if (!try w.isLooser(of)) return name;
         const generic = std.mem.findScalar(u8, name, '<') orelse name.len;
@@ -373,8 +370,7 @@ const Writer = struct {
         const a = w.a;
         const x = w.u.decl(d);
         if (std.mem.eql(u8, x.name, "Skry.Blob")) return "Uint8Array";
-        if (sdk.isAnyValue(x)) return w.generic orelse "any";
-        if (w.generic) |g| if (std.mem.eql(u8, x.name, "Skry.TypeId")) return std.fmt.allocPrint(a, "Wraith.Script.Struct<{s}>", .{g});
+        if (try sdk.genericName(a, x, w.generic)) |name| return name;
         const i = x.instance orelse return x.name;
         var out: std.ArrayList(u8) = .empty;
         try out.print(a, "{s}<", .{try w.declName(i.of)});
@@ -468,7 +464,7 @@ const test_source =
     \\}
     \\trait Held: Skry.Owned { fn fill(data: []const u8) void; }
     \\trait Box<T> { fn get() ?T; fn first() T; fn set(value: T, old: ?T, work: ?fn(value: T) ?T) void; }
-    \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; }
+    \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; fn take<T: trait>() ?T; }
     \\
     \\/// Kills one.
     \\[Export("t.dll")] fn kill(who: *Vec, held: ?Held) Lost!?*Vec;
@@ -495,7 +491,7 @@ test "a script's types and game code, as TypeScript declarations" {
         "        wait(ms: number): Promise<boolean>;\n        all(): (number | bigint)[];\n",
         "        data(): Uint8Array;\n",
         "        get(): T | null;\n        first(): T;\n        set(value: T, old?: T | null, work?: ((value: T) => T | null) | null): void;\n",
-        "    interface Root {\n        box<T>(T: Wraith.Script.Struct<T>, name: string): T.Box<T>;\n    }\n",
+        "    interface Root {\n        box<T>(T: Wraith.Script.Struct<T>, name: string): T.Box<T>;\n",
         "        watch(changed: (count: number) => void): void;\n",
         "        pairs(): Skry.Map<string, number>;\n    }\n",
         "    interface Held extends Skry.Owned {\n",
@@ -509,7 +505,8 @@ test "a script's types and game code, as TypeScript declarations" {
         "    function place(mob: T.Mob.Given): void;\n",
         "declare namespace T.Vec {\n",
         "    function at(address: Wraith.Script.Address): T.Vec | null;\n    const size: number;\n    const name: string;\n",
-        "interface SkryTraits {\n    \"T.Mover\": T.Mover;\n    \"T.Held\": T.Held;\n    \"T.Root\": T.Root;\n}\n",
+        "        give<T>(T: Wraith.Script.Trait<T>, it: Wraith.Script.Given<T>): void;\n        take<T>(T: Wraith.Script.Trait<T>): T | null;\n",
+        "declare namespace T.Mover {\n    const name: string;\n    const type: T.Mover | undefined;\n}\n",
     });
     // Skry's own, once, in their own file
     try sdk.expectParts(skry_text, &.{ "    interface Map<K, V> {\n        entries: Skry.Entry<K, V>[];\n    }\n", "        [Symbol.dispose](): void;\n" });

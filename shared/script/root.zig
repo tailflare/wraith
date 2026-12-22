@@ -22,7 +22,7 @@ pub const sync = @import("sync.zig");
 const runner = @import("runner.zig");
 pub const Runner = runner.Runner;
 pub const Options = runner.Options;
-pub const Required = runner.Required;
+pub const fileBeside = runner.fileBeside;
 pub const whyOf = runner.whyOf;
 pub const unitOf = runner.unitOf;
 pub const panic = @import("shared_builtin").panic;
@@ -55,7 +55,7 @@ pub const Object = struct {
     pair: [2]usize,
     type: Type,
 
-    /// What its `Skry.AnyValue`s are: the `T` a generic function was asked for.
+    /// What its `Skry.AnyValue`s or `Skry.Any`s are: the `T` a generic function was asked for.
     of: ?DeclId = null,
 
     /// The script frees this function value when it's collected.
@@ -328,7 +328,7 @@ pub fn Script(comptime L: type) type {
                 errdefer if (identity) |id| {
                     _ = core.objects.remove(id);
                 };
-                cb.* = .{ .held = try L.hold(cx.on, v), .kind = kind, .of = cx.of, .life = cx.life, .identity = identity, .answers = .init(core.gpa), .next = core.callbacks };
+                cb.* = .{ .held = try L.hold(cx.on, v), .kind = kind, .of = if (identity) |id| id.of else cx.of, .life = cx.life, .identity = identity, .answers = .init(core.gpa), .next = core.callbacks };
                 if (core.callbacks) |head| head.prev = cb;
                 core.callbacks = cb;
                 cx.made.appendAssumeCapacity(cb);
@@ -454,6 +454,13 @@ pub fn Script(comptime L: type) type {
             }
 
             /// Whether memory can be viewed as `d`: a struct or untagged union, laid out here.
+            /// Whether scripts have `d` itself, to ask for it or for what's in it: a struct, or a trait of Skry's own.
+            pub fn isType(core: *const Core, d: DeclId) bool {
+                const x = core.unit.decl(d);
+                if (x.kind == .trait) return x.generics.len == 0 and x.instance == null and x.kind.trait.dispatch == .object and !core.unit.isSkry(d);
+                return core.isLaidOut(d);
+            }
+
             pub fn isLaidOut(core: *const Core, d: DeclId) bool {
                 const x = core.unit.decl(d);
                 switch (x.kind) {
@@ -492,8 +499,11 @@ pub fn Script(comptime L: type) type {
             /// Reading game memory, so pointers are checked first.
             in_game: bool = false,
 
-            /// What `Skry.AnyValue` is while a generic's functions are called.
+            /// What `Skry.AnyValue`, or `Skry.Any` for a trait, is while a generic's functions are called.
             of: ?DeclId = null,
+
+            /// The generic it's calling asks for a trait.
+            asks_trait: bool = false,
 
             /// The `[Parks]` function's async version it's calling.
             async_version: ?*const Unit.Trait.Method = null,
@@ -525,16 +535,21 @@ pub fn Script(comptime L: type) type {
                 cx.made.clearRetainingCapacity();
             }
 
-            /// `t`, or the actual type if it's `Skry.AnyValue`.
+            /// `t`, or the actual type if it stands in for `T`.
             pub fn actual(cx: *const Call, t: TypeId) TypeId {
-                const u = cx.core.unit;
-                return if (isAnyValue(u, t)) u.decl(cx.of orelse return t).type orelse t else t;
+                return if (cx.standsIn(t)) cx.core.unit.decl(cx.of.?).type orelse t else t;
             }
 
-            /// What `d`'s `Skry.AnyValue`s are, null if it has none.
+            /// Whether `t` is what the `T` asked for is in a table.
+            fn standsIn(cx: *const Call, t: TypeId) bool {
+                const u = cx.core.unit;
+                return isNamed(u, t, if (u.decl(cx.of orelse return false).kind == .trait) "Skry.Any" else "Skry.AnyValue");
+            }
+
+            /// What `d`'s stand-ins for `T` are, null if it has none.
             fn ofTrait(cx: *const Call, d: DeclId) ?DeclId {
                 const i = cx.core.unit.decl(d).instance orelse return null;
-                for (i.args) |arg| if (arg == .type and isAnyValue(cx.core.unit, arg.type)) return cx.of;
+                for (i.args) |arg| if (arg == .type and cx.standsIn(arg.type)) return cx.of;
                 return null;
             }
 
@@ -578,6 +593,8 @@ pub fn Script(comptime L: type) type {
                     const plan = try core.planOf(cx, name, .{ .method = x.method }, x.method.signature, dispatch);
                     cx.async_version = if (x.method.async_of != null) x.method else null;
                     defer cx.async_version = null;
+                    cx.asks_trait = x.method.generics.len > 0 and x.method.generics[0].can_be == .trait;
+                    defer cx.asks_trait = false;
                     const args = try marshal(cx, name, x.method.signature, if (x.method.static) null else o.pair[0], given);
                     // Dropped by the script, so not again when it's collected
                     if (o.owned and dispatch == .object and dropSlot(u, d) == x.slot) Core.given(o);
@@ -650,7 +667,7 @@ pub fn Script(comptime L: type) type {
                     dyn.fill.fill(cx.scratch, x, value) catch |err| return cx.refuse(x, err);
                     continue;
                 };
-                (if (p.lent) fetchLent(cx, v, x) else if (isTypeId(cx.core.unit, p.type)) fetchType(cx, v, x) else fetch(cx, v, x)) catch |err|
+                (if (p.lent) fetchLent(cx, v, x) else if (isNamed(cx.core.unit, p.type, "Skry.TypeId")) fetchType(cx, v, x) else fetch(cx, v, x)) catch |err|
                     return if (err == error.Raise) cx.fail("{s}'s {s}: {s}", .{ name, p.name, cx.message }) else err;
             }
             return args;
@@ -666,9 +683,11 @@ pub fn Script(comptime L: type) type {
 
         /// Which type a generic function's asked for, and what its `T` is from here on.
         fn fetchType(cx: *Call, v: Val, x: Value) Fail!void {
-            const d = L.structAt(cx.on, v) orelse return wanted(cx, "a struct", v);
-            cx.of = d;
+            const what = if (cx.asks_trait) "a trait" else "a struct";
+            const d = L.typeAt(cx.on, v) orelse return wanted(cx, what, v);
             const named = cx.core.unit.decl(d);
+            if ((named.kind == .trait) != cx.asks_trait) return cx.fail("expected {s}, not {s}", .{ what, named.name });
+            cx.of = d;
             @as(*Skry.TypeId, @ptrCast(@alignCast(x.ptr))).* = .{ .name = .from(named.name), .hash = named.hash };
         }
 
@@ -765,7 +784,7 @@ pub fn Script(comptime L: type) type {
                 .array => return pushList(cx, x, @intCast(try x.len())),
                 .function => return core.object(on, .{ .pair = try pairOf(x), .type = .{ .function = x.type }, .of = cx.of, .owned = cx.owned, .life = cx.life }),
                 .trait => {
-                    const d = x.decl().?;
+                    const d = u.resolved(cx.actual(x.type)).decl;
                     if (isNative(u, d)) return error.WrongKind;
                     return core.object(on, .{ .pair = try pairOf(x), .type = .{ .trait = d }, .of = cx.ofTrait(d), .life = cx.life });
                 },
@@ -915,7 +934,7 @@ pub fn Script(comptime L: type) type {
                     try x.setPair(.{ .self = pair[0], .table = pair[1] });
                 },
                 .trait => {
-                    const d = x.decl().?;
+                    const d = u.resolved(cx.actual(x.type)).decl;
                     if (isNative(u, d)) return error.WrongKind;
                     const pair = if (L.objectAt(on, v)) |o| try asTrait(cx, o, d) else try core.standIn(cx, v, .{ .trait = d });
                     try x.setPair(.{ .self = pair[0], .table = pair[1] });
@@ -978,7 +997,7 @@ pub fn Script(comptime L: type) type {
         /// Item `i` of `x`, as its actual type.
         fn itemOf(cx: *Call, x: Value, i: usize) Value.Error!Value {
             const t = cx.core.unit.resolved(x.type);
-            if (t != .slice or !isAnyValue(cx.core.unit, t.slice.child)) return x.element(i);
+            if (t != .slice or !cx.standsIn(t.slice.child)) return x.element(i);
             const to = cx.actual(t.slice.child);
             return cx.core.valueAt(to, @ptrFromInt(@as(usize, @intCast(x.word(0))) + i * cx.core.sizeOf(to)));
         }
@@ -1084,15 +1103,9 @@ pub fn Script(comptime L: type) type {
     };
 }
 
-/// Whether it's what a generic function's `T` is in its table.
-fn isAnyValue(u: *const Unit, t: TypeId) bool {
+fn isNamed(u: *const Unit, t: TypeId, name: []const u8) bool {
     const to = u.resolved(t);
-    return to == .decl and std.mem.eql(u8, u.decl(to.decl).name, "Skry.AnyValue");
-}
-
-fn isTypeId(u: *const Unit, t: TypeId) bool {
-    const to = u.resolved(t);
-    return to == .decl and std.mem.eql(u8, u.decl(to.decl).name, "Skry.TypeId");
+    return to == .decl and std.mem.eql(u8, u.decl(to.decl).name, name);
 }
 
 /// What `t` points at: a lent `T`, or where a result's to go.

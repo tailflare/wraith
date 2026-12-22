@@ -1,4 +1,4 @@
-//! ES modules: `./x` is `x.js` beside the file, a plain id that plugin's `lib.js`. Each runs once per script.
+//! ES modules: `./x` is `x.js` beside the file. Each runs once per script.
 //! QuickJS can't load one while another's code is out on a call, so `import()` waits for its turn.
 
 const std = @import("std");
@@ -11,14 +11,13 @@ const c = qjs.c;
 const Value = qjs.Value;
 const Call = values.Call;
 const Fail = script.Fail;
-const Required = script.Required;
 
 /// An `import()` that hasn't been done yet.
 const Import = struct { base: [:0]const u8, name: [:0]const u8, token: Value };
 
 pub const State = struct {
-    /// Whose file each loaded module is, by its name.
-    files: std.StringHashMapUnmanaged(Required) = .empty,
+    /// Each loaded module's file, which is its name.
+    files: std.StringHashMapUnmanaged(void) = .empty,
 
     waiting: std.ArrayList(Import) = .empty,
 
@@ -101,13 +100,12 @@ fn normalize(ctx: ?*c.JSContext, base: [*c]const u8, name: [*c]const u8, _: ?*an
     const given = values.guarded(ctx, struct {
         fn run(cx: *Call, from: []const u8, wanted: []const u8) Fail!Value {
             const e = Engine.of(cx.core);
-            const a = cx.core.arena.allocator();
             // Anything else is the script's own code
-            const in = e.imports.files.get(from) orelse Required{ .path = e.source.file() };
-            const r = try Required.of(cx.scratch, in, wanted, ".js");
-            const key = try r.key(cx.scratch);
-            if (!e.imports.files.contains(key)) try e.imports.files.put(cx.core.gpa, try a.dupe(u8, key), .{ .plugin = try a.dupe(u8, r.plugin), .path = try a.dupe(u8, r.path) });
-            return qjs.string(cx.on, key);
+            const in = if (e.imports.files.contains(from)) from else e.source.file();
+            const file = try script.fileBeside(cx.scratch, in, wanted, ".js") orelse
+                return cx.fail("can't import \"{s}\", only its plugin's own files, like \"./util\". Bundle packages into them", .{wanted});
+            if (!e.imports.files.contains(file)) try e.imports.files.put(cx.core.gpa, try cx.core.arena.allocator().dupe(u8, file), {});
+            return qjs.string(cx.on, file);
         }
     }.run, .{ std.mem.span(base), std.mem.span(name) });
     if (c.JS_IsException(given)) return null;
@@ -117,14 +115,13 @@ fn normalize(ctx: ?*c.JSContext, base: [*c]const u8, name: [*c]const u8, _: ?*an
     return c.js_strndup(ctx, text.ptr, text.len);
 }
 
-/// The module called `key`, compiled. Null if it threw.
+/// The module in the file `key`, compiled. Null if it threw.
 fn load(ctx: ?*c.JSContext, key: [*c]const u8, _: ?*anyopaque) callconv(.c) ?*c.JSModuleDef {
     const module = values.guarded(ctx, struct {
         fn run(cx: *Call, name: []const u8) Fail!Value {
             const e = Engine.of(cx.core);
             const a = cx.scratch;
-            const r = e.imports.files.get(name).?;
-            const blob = e.source.read(r.plugin, r.path) catch |err| return cx.fail("{s}: {s}", .{ name, try script.whyOf(a, cx.core.runtime, err) });
+            const blob = e.source.read(name) catch |err| return cx.fail("{s}: {s}", .{ name, try script.whyOf(a, cx.core.runtime, err) });
             defer blob.owner.drop();
             return e.evaluate(a, name, blob.bytes.slice(), c.JS_EVAL_TYPE_MODULE | c.JS_EVAL_FLAG_COMPILE_ONLY);
         }

@@ -30,8 +30,7 @@ function Promise:await() end
 ---@param ... any
 function print(...) end
 
---- Runs a file once, giving what it returned: `./x` is `x.lua` beside this one, a bare id that
---- plugin's `lib.lua`.
+--- Runs a file once, giving what it returned: `./x` is `x.lua` beside this one.
 ---@param name string
 ---@return any
 function require(name) end
@@ -41,6 +40,9 @@ function require(name) end
 
 --- A struct itself, like `Example.Weather`, for what's asked of its type.
 ---@class Wraith.Script.Struct<T>
+
+--- A trait itself, like `Example.Counter`, for what's asked of its type.
+---@class Wraith.Script.Trait<T>
 
 ---@class Wraith.Script.HookOptions
 ---@field context? any What the handler's `context` parameter gets.

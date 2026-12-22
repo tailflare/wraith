@@ -799,8 +799,6 @@ fn loadIn(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) std.me
         try p.seen(a, e, &see);
         break :blk if (e.runner) |at| p.list.items[at].plugin.? else null;
     };
-    // The project's own has no id
-    see.folders.items[0].id = "";
     const script = folders.scriptOf(m);
     const path = if (fileOf(m) orelse if (script) |s| s.path else null) |f| try std.fs.path.resolve(a, &.{ e.folder, f }) else e.id();
     const checked = p.checkedFor(a, e, why) catch |err| return .{ path, if (err == error.OutOfMemory) error.OutOfMemory else error.BadSkry };
@@ -816,7 +814,7 @@ fn loadIn(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) std.me
             .{ .native = .{ .path = path, .unloads = m.native.value.unloads, .fibers = m.native.value.fibers } }
         else
             .none,
-        .folders = see.folders.items,
+        .folder = if (e.folder.len > 0) try a.dupe(u8, e.folder) else null,
         .deps = try std.fs.path.join(a, &.{ e.folder, entry.deps }),
         .checked = checked,
         .depends = see.plugins.items,
@@ -871,10 +869,6 @@ const Seen = struct {
 /// What code in the files of the plugin called `id` is run with.
 pub const SeenBy = struct {
     plugin: *Plugin,
-
-    /// Its own folder, with an empty id, then its dependencies'.
-    folders: []const PluginSkry.Folder,
-
     settings: []const *const PluginSettings,
 };
 
@@ -885,10 +879,9 @@ pub fn seenBy(p: *Plugins, a: std.mem.Allocator, id: []const u8) error{OutOfMemo
     defer p.lock.unlock();
     const e = p.named(id).?;
     try p.seen(a, e, &see);
-    see.folders.items[0].id = "";
     const settings = try a.alloc(*const PluginSettings, see.plugins.items.len);
     for (settings, see.plugins.items) |*to, x| to.* = &x.lifetime.settings;
-    return .{ .plugin = e.plugin.?, .folders = see.folders.items, .settings = settings };
+    return .{ .plugin = e.plugin.?, .settings = settings };
 }
 
 /// Its folder, then each dependency's. The project sees every plugin, but depends on none.

@@ -38,6 +38,9 @@ declare namespace Wraith.Script {
     /** A struct itself, like `Example.Weather`, for what's asked of its type. */
     interface Struct<T> { at(address: Address): T | null; }
 
+    /** A trait itself, like `Example.Counter`, for what's asked of its type. */
+    interface Trait<T> { readonly name: string; readonly type: T | undefined; }
+
     /** A script's own object in place of a `T`, which needs no `drop`. */
     type Given<T> = Omit<T, "drop" | typeof Symbol.dispose> & { drop?(): void };
 

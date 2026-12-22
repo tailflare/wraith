@@ -131,7 +131,7 @@ test "a script that can't start says where and why" {
         .{ .main = .{ .lua = "\nerror('broken')", .js = "\nthrow new Error('broken')" }, .says = .{ .lua = "main.lua:2: broken", .js = "main.js:2:" } },
         .{ .main = .{ .lua = "\nx = = 1", .js = "\nlet x = = 1" }, .says = .{ .lua = "main.lua:2: unexpected symbol", .js = "main.js:2:" } },
         .{ .main = .{ .lua = "require('./gone')", .js = "await import('./gone')" }, .says = .{ .lua = "gone.lua", .js = "gone.js" } },
-        .{ .main = .{ .lua = "require('example.gone')", .js = "await import('example.gone')" }, .says = .{ .lua = "example.gone", .js = "example.gone" } },
+        .{ .main = .{ .lua = "require('example.gone')", .js = "await import('example.gone')" }, .says = .{ .lua = "can't require \"example.gone\"", .js = "can't import \"example.gone\"" } },
         .{
             .main = .{ .lua = "require('./a')", .js = "await import('./a')" },
             .files = &.{.{ "a", .{ .lua = "\nerror('broken')", .js = "\nthrow new Error('broken')" } }},
@@ -169,6 +169,39 @@ test "JS modules import each other, again once one's failed, and while another's
             .says = .{ .lua = "", .js = x[3] },
         });
     }
+}
+
+test "what a script plugin provides is had by one that depends on it, in any language" {
+    const provides: Code = .{
+        .lua = "local n = 0\nheld = wraith:plugins():provide(Mine.Counter, { add = function(_, by) n = n + by return n end })\nassert(held)",
+        .js = "let n = 0; globalThis.held = wraith.plugins().provide(Mine.Counter, { add: (by) => n += by }); if (!held) throw new Error('not provided');",
+    };
+    const gets: Code = .{
+        .lua = "local c = wraith:plugins():get(Mine.Counter)\nprint('counted ' .. c:add(2) .. ' ' .. c:add(3))",
+        .js = "const c = wraith.plugins().get(Mine.Counter); print(`counted ${c.add(2)} ${c.add(3)}`);",
+    };
+    inline for (languages) |from| inline for (languages) |to| {
+        errdefer std.debug.print("{s} to {s}\n", .{ from, to });
+        var h: Harness = undefined;
+        try h.init(2);
+        defer h.deinit();
+        errdefer h.show();
+        const plugins = &h.plugins;
+        const a = h.arena.allocator();
+        try h.tmp.dir.createDirPath(io, "skry");
+        try h.write("skry", "skry.json", "{ \"name\": \"Mine\" }");
+        try h.write("skry", "mine.skry", "namespace Mine;\ntrait Counter { fn add(by: u32) u32; }\n");
+        const provider = try h.folder("provider", "example.provider", "title: \"Provider\", wrs: { \"main." ++ from ++ "\" }", try h.tmp.dir.realPathFileAlloc(io, "skry", a));
+        try h.write("provider", "main." ++ from, @field(provides, from));
+        const getter = try h.folder("getter", "example.getter", "title: \"Getter\", wrs: { \"main." ++ to ++ "\" }, depends: { { id: \"example.provider\" } }", null);
+        try h.write("getter", "main." ++ to, @field(gets, to));
+        for ([_][]const u8{ getter, provider }) |f| try plugins.read(io, f, .{});
+        inline for (languages) |l| try plugins.read(io, try h.shipped(l, @field(fakes, l)), .{ .source = .builtin });
+        try plugins.start();
+        try h.heard("counted 2 5");
+        plugins.stop();
+        plugins.idle();
+    };
 }
 
 test "a script's ended whatever it's doing" {

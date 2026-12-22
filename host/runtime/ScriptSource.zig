@@ -34,8 +34,8 @@ main: []const u8,
 running: ?*ScriptFile.Running,
 player: *Player,
 
-/// Its own folder first, with an empty id.
-folders: []const Folder,
+/// Its plugin's, which outlives it. Null for the project's.
+folder: ?[]const u8,
 skry_files: []const SkrySource,
 skry_libraries: []const SkryLibrary,
 
@@ -46,13 +46,10 @@ checked: *const PluginSkry.Checked,
 plugin: []const u8,
 files: *ScriptFiles,
 
-pub const Folder = PluginSkry.Folder;
-
 pub const Options = struct {
     main: []const u8,
 
-    /// Its own first, then each it depends on, through others too.
-    folders: []const Folder,
+    folder: ?[]const u8,
 
     /// What its code sees.
     checked: *const PluginSkry.Checked,
@@ -64,17 +61,10 @@ pub const Options = struct {
 
 pub fn create(a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, managed: *PluginManaged, o: Options) error{OutOfMemory}!*ScriptSource {
     const s = try a.create(ScriptSource);
-    s.* = .{ .arena = .init(a), .io = io, .runtime = runtime, .managed = managed, .main = "", .running = o.running, .player = o.player, .folders = &.{}, .skry_files = &.{}, .skry_libraries = &.{}, .checked = o.checked, .plugin = o.plugin, .files = o.files };
+    s.* = .{ .arena = .init(a), .io = io, .runtime = runtime, .managed = managed, .main = "", .running = o.running, .player = o.player, .folder = o.folder, .skry_files = &.{}, .skry_libraries = &.{}, .checked = o.checked, .plugin = o.plugin, .files = o.files };
     errdefer s.destroy();
     const copies = s.arena.allocator();
     s.main = try copies.dupe(u8, o.main);
-    const folders = try copies.alloc(Folder, o.folders.len);
-    for (folders, o.folders) |*to, from| {
-        const uses = try copies.alloc([]const u8, from.uses.len);
-        for (uses, from.uses) |*u, name| u.* = try copies.dupe(u8, name);
-        to.* = .{ .id = try copies.dupe(u8, from.id), .name = try copies.dupe(u8, from.name), .path = try copies.dupe(u8, from.path), .uses = uses };
-    }
-    s.folders = folders;
     s.skry_files, s.skry_libraries = try o.checked.list(copies);
     return s;
 }
@@ -152,15 +142,8 @@ fn others(s: *const ScriptSource, name: []const u8) ?*const lang.Unit.Decl {
     return if (is_made and u.files[d.source.file].library == null and s.checked.file() != d.source.file) d else null;
 }
 
-pub fn read(s: *ScriptSource, plugin: []const u8, path: []const u8) W.ScriptFileError.Error!Skry.Blob {
-    return s.blobOf(plugin, path);
-}
-
-fn blobOf(s: *ScriptSource, plugin: []const u8, path: []const u8) W.ScriptFileError.Error!Skry.Blob {
-    const folder = for (s.folders, 0..) |f, i| {
-        if (if (plugin.len == 0) i == 0 else std.mem.eql(u8, f.id, plugin)) break f;
-    } else return rt.explain(s.runtime, error.NotFound, "it doesn't depend on {s}", .{plugin});
-    if (s.running != null and s.running.?.file.place.isProject() and plugin.len == 0) {
+pub fn read(s: *ScriptSource, path: []const u8) W.ScriptFileError.Error!Skry.Blob {
+    if (s.running != null and s.running.?.file.place.isProject()) {
         var arena: std.heap.ArenaAllocator = .init(s.arena.child_allocator);
         defer arena.deinit();
         const text = s.player.project.read(arena.allocator(), path) catch |err| return switch (err) {
@@ -169,12 +152,12 @@ fn blobOf(s: *ScriptSource, plugin: []const u8, path: []const u8) W.ScriptFileEr
         };
         return s.blobWith(text);
     }
-    if (folder.path.len == 0) return rt.explain(s.runtime, error.NotFound, "a console can only use plugins' files, like \"example.library\"", .{});
+    const folder = s.folder orelse return rt.explain(s.runtime, error.NotFound, "a console has no folder to find {s} in", .{path});
     if (!within(path)) return rt.explain(s.runtime, error.NotFound, "{s} isn't in its folder", .{path});
     var arena: std.heap.ArenaAllocator = .init(s.arena.child_allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const full = std.fs.path.join(a, &.{ folder.path, path }) catch return error.Unreadable;
+    const full = std.fs.path.join(a, &.{ folder, path }) catch return error.Unreadable;
     const text = std.Io.Dir.cwd().readFileAlloc(s.io, full, a, .limited(64 << 20)) catch |err| return switch (err) {
         error.FileNotFound => rt.explain(s.runtime, error.NotFound, "can't find {s}", .{full}),
         else => rt.explain(s.runtime, error.Unreadable, "{s}: {t}", .{ full, err }),

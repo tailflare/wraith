@@ -47,21 +47,27 @@ fn checkFiles(a: Allocator, io: std.Io, paths: []const []const u8) !bool {
 const Declarations = struct {
     types: std.ArrayList(u8) = .empty,
 
-    /// Tables for game code, parents first, with whether each is a struct and its contents.
-    tables: std.array_hash_map.String(bool) = .empty,
+    /// Tables for game code and types themselves, parents first.
+    tables: std.array_hash_map.String(Is) = .empty,
     code: std.ArrayList(u8) = .empty,
 
     /// Types whose views have methods, each declared once.
     viewed: std.StringHashMapUnmanaged(void) = .empty,
 
+    const Is = enum { space, @"struct", trait };
+
     pub fn text(f: *Declarations, a: Allocator) Error![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         try out.appendSlice(a, f.types.items);
-        // Classes, so a name that isn't in one is flagged. A struct's own name is its views' class.
+        // Classes, so a name that isn't in one is flagged. A type's own name is its values' class.
         // LuaLS infers a generic's `T` from a `---@type`, never from what a class inherits
-        for (f.tables.keys(), f.tables.values()) |t, is_struct| {
-            if (is_struct) try out.print(a, "\n---@class {s}.struct : Wraith.Script.Struct<{s}>\n{s} = {{}}\n\n---@type Wraith.Script.Struct<{s}>\n{s} = {{}}\n", .{ t, t, t, t, t }) else try out.print(a, "\n---@class {s}\n{s} = {{}}\n", .{ t, t });
-        }
+        for (f.tables.keys(), f.tables.values()) |t, is| switch (is) {
+            .space => try out.print(a, "\n---@class {s}\n{s} = {{}}\n", .{ t, t }),
+            inline else => |k| {
+                const class = if (k == .trait) "Trait" else "Struct";
+                try out.print(a, "\n---@class {s}.{t} : Wraith.Script.{s}<{s}>\n{s} = {{}}\n\n---@type Wraith.Script.{s}<{s}>\n{s} = {{}}\n", .{ t, k, class, t, t, class, t, t });
+            },
+        };
         try out.appendSlice(a, f.code.items);
         return out.items;
     }
@@ -70,7 +76,7 @@ const Declarations = struct {
         if (f.tables.contains(name)) return;
         const in, _ = sdk.split(name);
         if (in.len > 0) try f.table(a, in);
-        try f.tables.put(a, name, false);
+        try f.tables.put(a, name, .space);
     }
 };
 
@@ -82,6 +88,10 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
     const ns, const leaf = sdk.split(x.name);
     const w: Writer = .{ .a = a, .u = u, .out = &file.types };
     const is_code = sdk.isFound(u, d) or sdk.isViewed(u, d) or x.kind == .constant;
+    if (ns.len > 0 and sdk.isAskedFor(u, d)) {
+        try file.table(a, x.name);
+        file.tables.getPtr(x.name).?.* = .trait;
+    }
     if (ns.len == 0 or !is_code) return w.declare(x);
 
     try file.table(a, ns);
@@ -102,7 +112,7 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
         else => {
             try w.declare(x);
             try file.table(a, x.name);
-            file.tables.getPtr(x.name).?.* = true;
+            file.tables.getPtr(x.name).?.* = .@"struct";
             try file.code.print(a, "\n---@type integer\n{s}.size = nil\n\n---@type string\n{s}.name = nil\n\n--- A view of the one at `address`, or nil for nil or 0.\n---@param address Wraith.Script.Address\n---@return {s}?\nfunction {s}.at(address) end\n", .{ x.name, x.name, x.name, x.name });
             return;
         },
@@ -121,7 +131,7 @@ const Writer = struct {
     out: *std.ArrayList(u8),
 
     /// The generic function this signature is from.
-    generic: ?[]const u8 = null,
+    generic: ?Unit.OfType = null,
 
     fn print(w: Writer, comptime fmt: []const u8, args: anytype) Error!void {
         try w.out.print(w.a, fmt, args);
@@ -185,7 +195,7 @@ const Writer = struct {
                     try w.print("\n", .{});
                     // One that parks is waited for as its async version is
                     var of = w;
-                    if (m.generics.len > 0) of.generic = m.generics[0].name;
+                    if (m.generics.len > 0) of.generic = m.generics[0];
                     try of.function(on, ":", m.name, m.doc, if (m.async_version) |i| t.functions[i].signature else m.signature);
                 };
             },
@@ -220,7 +230,7 @@ const Writer = struct {
 
     fn function(w: Writer, on: []const u8, sep: []const u8, name: []const u8, text: ?[]const u8, sig: Unit.Signature) Error!void {
         try w.describe(text, sig);
-        if (w.generic) |g| try w.print("---@generic {s}\n", .{g});
+        if (w.generic) |g| try w.print("---@generic {s}\n", .{g.name});
         const needed = sdk.needed(w.u, sig);
         for (sdk.paramsOf(sig), 0..) |p, i| try w.print("---@param {s}{s} {s}\n", .{ try sdk.unreserved(w.a, p.name, &reserved), if (i >= needed) "?" else "", try w.paramType(p) });
         const gives = try w.resultType(sig);
@@ -324,8 +334,7 @@ const Writer = struct {
     fn declName(w: Writer, d: Unit.DeclId) Error![]const u8 {
         const x = w.u.decl(d);
         if (std.mem.eql(u8, x.name, "Skry.Blob")) return "string";
-        if (sdk.isAnyValue(x)) return w.generic orelse "any";
-        if (w.generic) |g| if (std.mem.eql(u8, x.name, "Skry.TypeId")) return std.fmt.allocPrint(w.a, "Wraith.Script.Struct<{s}>", .{g});
+        if (try sdk.genericName(w.a, x, w.generic)) |name| return name;
         const i = x.instance orelse return x.name;
         var out: std.ArrayList(u8) = .empty;
         try out.print(w.a, "{s}<", .{try w.declName(i.of)});
@@ -407,7 +416,7 @@ test "a script's types and game code, as LuaLS annotations" {
         \\    fn pairs() Skry.Map<string, u32>;
         \\}
         \\trait Box<T> { fn get() ?T; fn first() T; fn set(value: T, old: ?T, work: ?fn(value: T) ?T) void; }
-        \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; }
+        \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; fn take<T: trait>() ?T; }
         \\const most: u32 = 4;
         \\
         \\/// Kills one.
@@ -426,13 +435,16 @@ test "a script's types and game code, as LuaLS annotations" {
         "T_Mover[\"repeat\"] = function(self) end\n",
         "---@class T.Box<T>\n---\n---@field set fun(self: T.Box<T>, value: T, old?: T?, work?: (fun(value: T): T?))\nlocal T_Box = {}\n\n---@return T?\nfunction T_Box:get() end\n\n---@return T\nfunction T_Box:first() end\n",
         "---@generic T\n---@param T Wraith.Script.Struct<T>\n---@param name string\n---@return T.Box<T>\nfunction T_Root:box(T, name) end\n",
+        "---@generic T\n---@param T Wraith.Script.Trait<T>\n---@param it T\nfunction T_Root:give(T, it) end\n\n---@generic T\n---@param T Wraith.Script.Trait<T>\n---@return T?\nfunction T_Root:take(T) end\n",
+        "\n---@class T.Mover.trait : Wraith.Script.Trait<T.Mover>\nT.Mover = {}\n\n---@type Wraith.Script.Trait<T.Mover>\nT.Mover = {}\n",
         "\n\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\nfunction T_Mover:later() end\n",
         "--- Looks for it.\n---\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\n---\n--- Raises a `Wraith.Script.Error` of T.Lost.\n---@param name string\n---@return T.Vec?\nfunction T_Mover:find(name) end\n",
         "\n\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\n---@param ms integer\n---@return boolean\nfunction T_Mover:rest(ms) end\n",
         "---@return string\nfunction T_Mover:data() end\n",
         "---@param changed? (fun(count: integer): boolean)?\n",
         "---@return Skry.Map<string, integer>\n",
-        "\n---@class T\nT = {}\n\n---@class T.Vec.struct : Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n\n---@type Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n\n---@class T.addresses\nT.addresses = {}\n",
+        "\n---@class T\nT = {}\n\n---@class T.Vec.struct : Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n\n---@type Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n",
+        "\n---@class T.addresses\nT.addresses = {}\n",
         "---@param address Wraith.Script.Address\n---@return T.Vec?\nfunction T.Vec.at(address) end\n",
         "---@type integer\nT.most = nil\n",
         "--- Kills one.\n---\n--- Raises a `Wraith.Script.Error` of T.Lost.\n---@param who T.Vec\n---@return T.Vec?\nfunction T.kill(who) end\n\n---@return integer\nfunction T.addresses.kill() end\n",

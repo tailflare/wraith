@@ -175,8 +175,8 @@ pub const Options = struct {
     title: []const u8 = "",
     code: union(enum) { none, native: Native, dotnet: Dotnet, script: Script },
 
-    /// Its own folder first, with an empty id, then each dependency's.
-    folders: []const PluginSkry.Folder = &.{},
+    /// Where it's installed, if it is.
+    folder: ?[]const u8 = null,
 
     /// The `.skb` of each library its code was built with, as `entry.deps` in its folder.
     deps: ?[]const u8 = null,
@@ -224,7 +224,7 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
     errdefer a.destroy(p);
     const id = try a.dupe(u8, o.id);
     errdefer a.free(id);
-    const folder = if (o.folders.len > 0 and o.folders[0].path.len > 0) try a.dupe(u8, o.folders[0].path) else null;
+    const folder = if (o.folder) |f| try a.dupe(u8, f) else null;
     errdefer if (folder) |f| a.free(f);
     const unloads, const on_fibers = switch (o.code) {
         .none => .{ true, true },
@@ -254,7 +254,7 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
         p.checked = x;
     }
     errdefer if (p.checked) |x| x.unref();
-    try p.nameAddresses(o);
+    try p.nameAddresses();
     try p.seeSettings(o);
     try p.declareTypes(o);
     errdefer if (p.declared) |s| h.types.remove(s);
@@ -274,12 +274,12 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
 }
 
 /// Adds the names from its own address list, like a project's.
-fn nameAddresses(p: *Plugin, o: Options) error{OutOfMemory}!void {
-    if (o.folders.len == 0 or o.folders[0].path.len == 0) return;
+fn nameAddresses(p: *Plugin) error{OutOfMemory}!void {
+    const folder = p.folder orelse return;
     var arena: std.heap.ArenaAllocator = .init(p.host.a);
     defer arena.deinit();
     const a = arena.allocator();
-    const path = try std.fs.path.join(a, &.{ o.folders[0].path, AddressList.path });
+    const path = try std.fs.path.join(a, &.{ folder, AddressList.path });
     const text = std.Io.Dir.cwd().readFileAlloc(p.host.fibers.io(), path, a, .unlimited) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.FileNotFound => return,
@@ -326,7 +326,7 @@ fn openScript(p: *Plugin, x: Options.Script, o: Options) Error!void {
     const with = x.runner.runnerOf(x.language) orelse return error.NoRunner;
     const source: *ScriptSource = try .create(h.a, h.fibers.io(), p.runtime, &p.lifetime.managed, .{
         .main = x.path,
-        .folders = o.folders,
+        .folder = p.folder,
         .checked = o.checked.?,
         .player = h.player,
         .plugin = p.id,
@@ -650,7 +650,7 @@ test "the same plugin in each language starts, works on a task, finds what's at 
         defer sources.unref();
         const checked = try sources.check(null);
         defer checked.unref();
-        var t: Life = .{ .host = h.host(), .options = .{ .id = id, .code = .{ .native = .{ .path = path, .unloads = native, .fibers = native } }, .folders = folders, .deps = std.fs.path.dirname(fakes.wraith_skb).?, .checked = checked } };
+        var t: Life = .{ .host = h.host(), .options = .{ .id = id, .code = .{ .native = .{ .path = path, .unloads = native, .fibers = native } }, .folder = folders[0].path, .deps = std.fs.path.dirname(fakes.wraith_skb).?, .checked = checked } };
         // As a game runs them, and from a thread
         var group: Fibers.Group = .{};
         try group.start(&h.fibers, &t, Life.run);

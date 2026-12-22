@@ -50,10 +50,10 @@ pub const Lang = struct {
     pub const hookObject = hooks.hookObject;
     pub const viewAt = game.viewAt;
 
-    /// The struct itself, like `Example.Weather`.
-    pub fn structAt(L: On, at: c_int) ?script.DeclId {
+    /// The struct or trait itself, like `Example.Weather`.
+    pub fn typeAt(L: On, at: c_int) ?script.DeclId {
         const known = game.knownAt(L, at) orelse return null;
-        return if (known == .structure) known.structure else null;
+        return if (known == .type) known.type else null;
     }
     pub const language = Engine.language;
     pub const PartWriter = parts.Writer;
@@ -359,7 +359,7 @@ pub fn install(L: State, e: *Engine) void {
     c.lua_setfield(L, -2, "__tostring");
     c.lua_rawsetp(L, c.LUA_REGISTRYINDEX, &error_mark);
     runs.install(L);
-    require.push(L, .{ .path = e.source.file() });
+    require.push(L, e.source.file());
     c.lua_setglobal(L, "require");
 }
 

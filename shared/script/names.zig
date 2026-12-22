@@ -16,8 +16,8 @@ pub fn Names(comptime S: type, comptime L: type) type {
             trait: DeclId,
             space: []const u8,
 
-            /// A struct itself.
-            structure: DeclId,
+            /// A struct or trait itself.
+            type: DeclId,
 
             /// Memory viewed as a struct.
             view: DeclId,
@@ -25,7 +25,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
 
         pub const Name = struct {
             name: []const u8,
-            kind: enum { function, static, constant, @"struct", namespace, field },
+            kind: enum { function, static, constant, @"struct", trait, namespace, field },
         };
 
         /// What `key` is in `of`. Null if its type doesn't say, like a function's.
@@ -37,17 +37,17 @@ pub fn Names(comptime S: type, comptime L: type) type {
                 .view => |d| return typed(core, for (try fieldsOf(cx.scratch, core, d)) |f| {
                     if (std.mem.eql(u8, f.name, key)) break f.type;
                 } else return null),
-                .space, .structure => {},
+                .space, .type => {},
             }
             const full = try std.fmt.allocPrint(cx.scratch, "{s}.{s}", .{ spaceOf(core, of), key });
             if (core.names.get(full)) |d| switch (u.decl(d).kind) {
                 .static => |s| return typed(core, s.type),
                 .function, .constant => return null,
                 .alias => |t| switch (u.resolved(t)) {
-                    .decl => |to| if (core.isLaidOut(to)) return .{ .structure = to },
+                    .decl => |to| if (core.isType(to)) return .{ .type = to },
                     else => {},
                 },
-                else => if (core.isLaidOut(d)) return .{ .structure = d },
+                else => if (core.isType(d)) return .{ .type = d },
             };
             return if (core.spaces.getKey(full)) |same| .{ .space = same } else null;
         }
@@ -86,7 +86,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
                 .trait => |d| for (try script.methodsOf(a, core.unit, d, core.variant)) |m| {
                     if (L.methodName(core, m)) |name| try out.append(a, .{ .name = name, .kind = .function });
                 },
-                .space, .structure => {
+                .space, .type => {
                     const space = spaceOf(core, of);
                     var decls = core.names.iterator();
                     while (decls.next()) |e| {
@@ -96,12 +96,12 @@ pub fn Names(comptime S: type, comptime L: type) type {
                     var spaces = core.spaces.keyIterator();
                     while (spaces.next()) |n| {
                         const name = within(space, n.*) orelse continue;
-                        // A struct's own is the struct
+                        // A type's own is the type
                         const same = core.names.get(n.*);
                         if (same != null and kindOf(core, same.?) != null) continue;
                         try out.append(a, .{ .name = name, .kind = .namespace });
                     }
-                    if (of == .structure) try out.append(a, .{ .name = "at", .kind = .function });
+                    if (of == .type and core.isLaidOut(of.type)) try out.append(a, .{ .name = "at", .kind = .function });
                 },
             }
             std.mem.sort(Name, out.items, {}, inOrder);
@@ -115,10 +115,10 @@ pub fn Names(comptime S: type, comptime L: type) type {
                 .static => .static,
                 .constant => .constant,
                 .alias => |t| switch (u.resolved(t)) {
-                    .decl => |to| if (core.isLaidOut(to)) .@"struct" else null,
+                    .decl => |to| kindOf(core, to),
                     else => null,
                 },
-                else => if (core.isLaidOut(d)) .@"struct" else null,
+                else => if (!core.isType(d)) null else if (u.decl(d).kind == .trait) .trait else .@"struct",
             };
         }
 

@@ -162,10 +162,10 @@ pub fn Repl(comptime S: type, comptime L: type) type {
                 },
                 // A static's only named, as reading one can run the game's code
                 .function, .static => try to.say(n.name, "", @tagName(n.kind)),
-                .constant, .@"struct", .namespace => {
+                .constant, .@"struct", .trait, .namespace => {
                     const part = try S.Game.inSpace(cx, switch (known) {
                         .space => |space| space,
-                        .structure => |d| cx.core.unit.decl(d).name,
+                        .type => |d| cx.core.unit.decl(d).name,
                         .trait, .view => unreachable,
                     }, n.name) orelse continue;
                     const got = L.partOf(cx.on, part);
@@ -193,7 +193,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
                 const kind = if (known) |k| switch (k) {
                     .trait, .view => |d| u.decl(d).name,
                     .space => "namespace",
-                    .structure => "struct",
+                    .type => |d| if (u.decl(d).kind == .trait) "trait" else "struct",
                 } else L.typeName(cx.on, v);
                 try to.say(name, if (known != null and known.? == .trait) "" else try L.described(cx, v), kind);
                 if (known == null and !L.hasMore(cx.on, v)) return;

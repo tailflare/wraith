@@ -62,7 +62,7 @@ pub fn create(r: *Running, part: u32, scripts: []const *Script) error{OutOfMemor
     for (scripts) |s| on_fibers = on_fibers and s.lifetime.tasks.on_fibers;
     const l = try gpa.create(Lifetime);
     errdefer gpa.destroy(l);
-    try l.init(see.plugin, .{ .id = f.scope(), .on_fibers = on_fibers, .checked = r.skry, .of = f.place.plugin, .folder = see.plugin.lifetime.files.folder });
+    try l.init(see.plugin, .{ .id = f.scope(), .on_fibers = on_fibers, .checked = r.skry, .of = f.place.plugin, .folder = see.plugin.folder });
     errdefer _ = l.end();
     try l.settings.see(null, see.settings);
     b.lifetime = l;

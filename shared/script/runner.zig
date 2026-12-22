@@ -106,7 +106,7 @@ pub fn Runner(comptime Engine: type) type {
                 defer arena.deinit();
                 const a = arena.allocator();
                 const file = s.source.file();
-                const blob = s.source.read("", file) catch |err| {
+                const blob = s.source.read(file) catch |err| {
                     wraith.log().write(.err, whyOf(a, s.runtime, err) catch "out of memory to start it");
                     return .none;
                 };
@@ -151,7 +151,7 @@ pub fn Runner(comptime Engine: type) type {
                 defer arena.deinit();
                 const a = arena.allocator();
                 const file = s.source.file();
-                const blob = s.source.read("", file) catch |err| return rt.explain(s.runtime, error.Failed, "{s}", .{try whyOf(a, s.runtime, err)});
+                const blob = s.source.read(file) catch |err| return rt.explain(s.runtime, error.Failed, "{s}", .{try whyOf(a, s.runtime, err)});
                 defer blob.owner.drop();
                 if (try s.engine.run(a, file, blob.bytes.slice())) |why| return rt.explain(s.runtime, error.Failed, "{s}", .{why});
             }
@@ -227,37 +227,19 @@ pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemo
     return .{ unit, variant };
 }
 
-/// A file `require` names: one of the script's own, or a plugin's it depends on.
-pub const Required = struct {
-    /// Whose folder, empty for its own.
-    plugin: []const u8 = "",
-    path: []const u8,
+/// The file `name` is to code in the file `from`, like `./util` beside it. Null if `name` isn't a path like that.
+pub fn fileBeside(a: Allocator, from: []const u8, name: []const u8, extension: []const u8) error{OutOfMemory}!?[:0]const u8 {
+    if (!std.mem.startsWith(u8, name, "./") and !std.mem.startsWith(u8, name, "../")) return null;
+    const file = if (std.mem.endsWith(u8, name, extension)) name else try std.mem.concat(a, u8, &.{ name, extension });
+    return try a.dupeSentinel(u8, try std.fs.path.resolvePosix(a, &.{ std.fs.path.dirnamePosix(from) orelse ".", file }), 0);
+}
 
-    /// `name` as code in `from` means it: `./util` beside it, and a bare id that plugin's `lib`.
-    pub fn of(a: Allocator, from: Required, name: []const u8, extension: []const u8) error{OutOfMemory}!Required {
-        const beside = std.mem.startsWith(u8, name, "./") or std.mem.startsWith(u8, name, "../");
-        if (!beside) return .{ .plugin = try a.dupe(u8, name), .path = try std.mem.concat(a, u8, &.{ "lib", extension }) };
-        const file = if (std.mem.endsWith(u8, name, extension)) name else try std.mem.concat(a, u8, &.{ name, extension });
-        return .{ .plugin = try a.dupe(u8, from.plugin), .path = try std.fs.path.resolvePosix(a, &.{ std.fs.path.dirnamePosix(from.path) orelse ".", file }) };
-    }
-
-    /// Names it, once for each file.
-    pub fn key(r: Required, a: Allocator) error{OutOfMemory}![:0]const u8 {
-        if (r.plugin.len == 0) return a.dupeSentinel(u8, r.path, 0);
-        return std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ r.plugin, r.path }, 0);
-    }
-};
-
-test "what a script requires" {
+test fileBeside {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const main: Required = .{ .path = "main.lua" };
-    try std.testing.expectEqualStrings("util.lua", try (try Required.of(a, main, "./util", ".lua")).key(a));
-    const inner = try Required.of(a, main, "./more/inner.lua", ".lua");
-    try std.testing.expectEqualStrings("more/inner.lua", inner.path);
-    try std.testing.expectEqualStrings("util.lua", (try Required.of(a, inner, "../util", ".lua")).path);
-    const library = try Required.of(a, main, "example.lib", ".lua");
-    try std.testing.expectEqualStrings("example.lib/lib.lua", try library.key(a));
-    try std.testing.expectEqualStrings("example.lib/util.lua", try (try Required.of(a, library, "./util", ".lua")).key(a));
+    try std.testing.expectEqualStrings("util.lua", (try fileBeside(a, "main.lua", "./util", ".lua")).?);
+    try std.testing.expectEqualStrings("more/inner.lua", (try fileBeside(a, "main.lua", "./more/inner.lua", ".lua")).?);
+    try std.testing.expectEqualStrings("util.lua", (try fileBeside(a, "more/inner.lua", "../util", ".lua")).?);
+    try std.testing.expectEqual(null, try fileBeside(a, "main.lua", "example.lib", ".lua"));
 }

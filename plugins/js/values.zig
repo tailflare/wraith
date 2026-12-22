@@ -43,10 +43,10 @@ pub const Lang = struct {
     pub const functionAt = game.functionAt;
     pub const viewAt = game.viewAt;
 
-    /// The struct itself, like `Example.Weather`.
-    pub fn structAt(ctx: On, v: JSValue) ?script.DeclId {
+    /// The struct or trait itself, like `Example.Weather`.
+    pub fn typeAt(ctx: On, v: JSValue) ?script.DeclId {
         const t = game.thingAt(ctx, v) orelse return null;
-        return if (t.* == .structure) t.structure else null;
+        return if (t.* == .type) t.type else null;
     }
     pub const paramNames = hooks.paramNames;
     pub const hookObject = hooks.hookObject;

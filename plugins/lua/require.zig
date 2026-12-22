@@ -1,4 +1,4 @@
-//! `require(name)`: `./x` runs `x.lua` beside the file, a plain id runs that plugin's `lib.lua`. Each runs once per script, and its result is reused.
+//! `require(name)`: `./x` runs `x.lua` beside the file. Each runs once per script, and its result is reused.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -8,17 +8,15 @@ const Engine = @import("Engine.zig");
 
 const Call = values.Call;
 const Fail = script.Fail;
-const Required = script.Required;
 const State = *c.lua_State;
 
 /// What each gave, in the registry, by key.
 const modules = "wraith.modules";
 
-/// A `require` for code in `from`, on top.
-pub fn push(L: State, from: Required) void {
-    _ = c.lua_pushlstring(L, from.plugin.ptr, from.plugin.len);
-    _ = c.lua_pushlstring(L, from.path.ptr, from.path.len);
-    c.lua_pushcclosure(L, require, 2);
+/// A `require` for code in the file `from`, on top.
+pub fn push(L: State, from: []const u8) void {
+    _ = c.lua_pushlstring(L, from.ptr, from.len);
+    c.lua_pushcclosure(L, require, 1);
 }
 
 fn require(state: ?*c.lua_State) callconv(.c) c_int {
@@ -30,10 +28,10 @@ fn load(cx: *Call) Fail!c_int {
     const core = cx.core;
     const e = Engine.of(core);
     const a = cx.scratch;
-    if (c.lua_type(L, 1) != c.LUA_TSTRING) return cx.fail("require takes a name, like \"./util\" or \"example.library\"", .{});
-    const from: Required = .{ .plugin = values.textAt(L, values.upvalue(1)), .path = values.textAt(L, values.upvalue(2)) };
-    const r = try Required.of(a, from, values.textAt(L, 1), ".lua");
-    const key = try r.key(a);
+    if (c.lua_type(L, 1) != c.LUA_TSTRING) return cx.fail("require takes a path, like \"./util\"", .{});
+    const name = values.textAt(L, 1);
+    const key = try script.fileBeside(a, values.textAt(L, values.upvalue(1)), name, ".lua") orelse
+        return cx.fail("can't require \"{s}\", only its plugin's own files, like \"./util\"", .{name});
     _ = c.luaL_getsubtable(L, c.LUA_REGISTRYINDEX, modules);
     const loaded = c.lua_gettop(L);
     _ = c.lua_pushstring(L, key.ptr);
@@ -42,14 +40,14 @@ fn load(cx: *Call) Fail!c_int {
     if (core.requiring.contains(key)) return cx.fail("{s} requires itself", .{key});
     try core.requiring.put(core.gpa, key, {});
     defer _ = core.requiring.remove(key);
-    const blob = e.source.read(r.plugin, r.path) catch |err| return cx.fail("{s}: {s}", .{ key, try script.whyOf(a, core.runtime, err) });
+    const blob = e.source.read(key) catch |err| return cx.fail("{s}: {s}", .{ key, try script.whyOf(a, core.runtime, err) });
     defer blob.owner.drop();
     c.lua_pushcclosure(L, values.traced, 0);
     const handler = c.lua_gettop(L);
     if (!values.compile(L, key, blob.bytes.slice())) return cx.fail("{s}", .{values.topText(L)});
     // Its own `require` over the global one
     c.lua_createtable(L, 0, 1);
-    push(L, r);
+    push(L, key);
     c.lua_setfield(L, -2, "require");
     c.lua_createtable(L, 0, 2);
     _ = c.lua_rawgeti(L, c.LUA_REGISTRYINDEX, c.LUA_RIDX_GLOBALS);

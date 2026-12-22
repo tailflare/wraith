@@ -243,14 +243,24 @@ pub fn lentOf(u: *const Unit, t: Unit.TypeId) struct { type: Unit.TypeId, can_be
     };
 }
 
-/// Whether scripts can call it. Not if it asks for a trait, or more than one type.
+/// Whether scripts can call it. Not if it asks for more than one type.
 pub fn isCallable(m: Unit.Trait.Method) bool {
-    return m.generics.len == 0 or (m.generics.len == 1 and m.generics[0].can_be != .trait);
+    return m.generics.len <= 1;
 }
 
-/// Whether it's what a generic function's `T` is in its table.
-pub fn isAnyValue(d: *const Unit.Decl) bool {
-    return std.mem.eql(u8, d.name, "Skry.AnyValue");
+/// Whether a generic function can be asked for trait `d`, whose name is then a value. Skry's own aren't.
+pub fn isAskedFor(u: *const Unit, d: Unit.DeclId) bool {
+    const x = u.decl(d);
+    return x.kind == .trait and x.generics.len == 0 and x.instance == null and x.kind.trait.dispatch == .object and !u.isSkry(d);
+}
+
+/// What `d` is in the signature of a generic asking for `of`: its `T`, or what `T` itself is given as. Null for any other.
+pub fn genericName(a: Allocator, d: *const Unit.Decl, of: ?Unit.OfType) Error!?[]const u8 {
+    const g = of orelse return if (std.mem.eql(u8, d.name, "Skry.AnyValue")) "any" else null;
+    const is_trait = g.can_be == .trait;
+    if (std.mem.eql(u8, d.name, if (is_trait) "Skry.Any" else "Skry.AnyValue")) return g.name;
+    if (std.mem.eql(u8, d.name, "Skry.TypeId")) return try std.fmt.allocPrint(a, "Wraith.Script.{s}<{s}>", .{ if (is_trait) "Trait" else "Struct", g.name });
+    return null;
 }
 
 /// `name`, with `_` after it if it's one of `reserved`.

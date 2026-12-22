@@ -98,7 +98,7 @@ pub fn knownOf(ctx: Context, v: Value) ?Known {
     const t = game.thingAt(ctx, v) orelse return null;
     return switch (t.*) {
         .space => |space| .{ .space = space },
-        .structure => |d| .{ .structure = d },
+        .type => |d| .{ .type = d },
         .view => |x| .{ .view = x.type },
         .addresses, .data => null,
     };
