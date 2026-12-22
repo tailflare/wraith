@@ -45,3 +45,10 @@ pub fn publish(s: *const Site, version: []const u8) !void {
     var why: Why = .{ .a = s.a };
     try packing.pack(s.a, s.io, dist, (try s.source()).url, version, &s.key.secret, &why);
 }
+
+/// Everyone gets `version`, as the site makes it.
+pub fn makeCurrent(s: *const Site, version: []const u8) !void {
+    const path = try std.fs.path.join(s.a, &.{ (try s.source()).url, releases.current_name });
+    const said = try std.json.Stringify.valueAlloc(s.a, releases.Pointer{ .version = version }, .{});
+    try std.Io.Dir.cwd().writeFile(s.io, .{ .sub_path = path, .data = said });
+}

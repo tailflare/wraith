@@ -89,6 +89,7 @@ const usage_text =
     \\  install <id>[@<version>]   Install a plugin and what it needs
     \\  uninstall <id>             Uninstall a plugin you installed, and what needs it
     \\  update [<id>]              Update a plugin, or your plugins and then Wraith
+    \\  early-access [on|off]      Get Wraith's releases before everyone does
     \\  account                    Who's signed in on this PC
     \\  sign-in                    Sign in on the site, in the browser
     \\  sign-out                   Sign this PC out, here and on the site
@@ -243,6 +244,7 @@ const commands: std.StaticStringMap(Command) = .initComptime(.{
     .{ "startup", startup },
     .{ "stop", stop },
     .{ "update", update },
+    .{ "early-access", earlyAccess },
     .{ "available", available },
     .{ "install", installPlugin },
     .{ "uninstall", uninstallPlugin },
@@ -600,6 +602,12 @@ fn update(c: Cli, args: []const []const u8) !void {
     // Gone, so what's run next is the new one
     if (c.daemon_pid) |pid| _ = os.process.exitsWithin(pid, 30_000);
     try c.out.print("Updated to Wraith {s}.\n", .{newest});
+}
+
+fn earlyAccess(c: Cli, args: []const []const u8) !void {
+    const on = try onOff(args) orelse (try c.await(c.daemon.machine())).earlyAccess;
+    if (args.len > 0) try c.await(c.daemon.setEarlyAccess(on));
+    try c.out.writeAll(if (on) "Wraith updates to releases before everyone gets them.\n" else "Wraith updates to releases once everyone gets them.\n");
 }
 
 fn account(c: Cli, args: []const []const u8) !void {

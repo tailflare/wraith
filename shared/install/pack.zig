@@ -57,8 +57,7 @@ pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8,
     for (read[2]) |f| if (std.mem.eql(u8, f.path, wraith_path)) try p.write(&.{ version, "plugins", "wraith.json" }, f.data);
 
     // What points at the newest
-    try p.write(&.{releases.latest_name}, try std.json.Stringify.valueAlloc(a, releases.Latest{ .version = version }, .{}));
-    try p.write(&.{setup_name}, setup);
+    try p.write(&.{releases.latest_name}, try std.json.Stringify.valueAlloc(a, releases.Pointer{ .version = version }, .{}));
 }
 
 const plugins_path = "bin/plugins/";

@@ -115,6 +115,9 @@ struct Machine {
     startup: Startup,
     dev: []DevFolder,
 
+    /// Whether Wraith updates to releases before everyone gets them.
+    earlyAccess: bool,
+
     /// Whether dev plugins reload as they're rebuilt.
     devReloads: bool,
 }
@@ -152,7 +155,7 @@ struct Updates {
     /// Not a dev build, which nothing updates.
     canUpdate: bool,
 
-    /// The newest version, if it's newer than this.
+    /// The version to update to, if it's newer than this. A staged one only with early access.
     newest: ?string,
 
     step: UpdateStep,
@@ -181,7 +184,10 @@ trait Daemon {
     /// Looks for a newer version, which it also does daily.
     async fn checkUpdates() BootError!void;
 
-    /// Installs the newest version and answers, then restarts.
+    /// Whether it updates to releases before everyone gets them. Looks for one again.
+    async fn setEarlyAccess(on: bool) BootError!void;
+
+    /// Installs the version there is to update to and answers, then restarts.
     async fn updateWraith() BootError!void;
 
     /// Every game running Wraith.

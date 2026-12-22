@@ -237,6 +237,7 @@ test "an update's installed, told to who watches, and the daemon ends for the ne
     const install: installing.Install = .{ .dir = try std.fs.path.join(a, &.{ top, "install" }) };
     var why: installing.Why = .{ .a = a };
     try site.publish("1.0.0");
+    try site.makeCurrent("1.0.0");
     try install.add(a, io, source, try installing.releases.release(a, io, source, "1.0.0", &why), .{}, &why);
     try install.use(a, io, "1.0.0", &why);
 
@@ -258,7 +259,13 @@ test "an update's installed, told to who watches, and the daemon ends for the ne
     try testing.expectError(error.Failed, rt.await(launcher.io(), daemon.updateWraith()));
     try testing.expectEqualStrings("Wraith 1.0.0 is the newest", rt.explanation(launcher.runtime, error.Failed));
 
+    // A staged one's only for early access
     try site.publish("1.1.0");
+    try rt.await(launcher.io(), daemon.checkUpdates());
+    try testing.expectEqual(null, (try rt.await(launcher.io(), daemon.updates())).newest.optional());
+    try testing.expect(!(try rt.await(launcher.io(), daemon.machine())).earlyAccess);
+    try rt.await(launcher.io(), daemon.setEarlyAccess(true));
+    try testing.expect((try rt.await(launcher.io(), daemon.machine())).earlyAccess);
     try rt.await(launcher.io(), daemon.checkUpdates());
     const offered = try rt.await(launcher.io(), daemon.updates());
     try testing.expectEqualStrings("1.1.0", offered.newest.slice());
@@ -284,9 +291,12 @@ test "a newer one's installed by itself as the daemon starts, with no game in Wr
     const install: installing.Install = .{ .dir = try std.fs.path.join(a, &.{ top, "install" }) };
     var why: installing.Why = .{ .a = a };
     try site.publish("1.0.0");
+    try site.makeCurrent("1.0.0");
     try install.add(a, io, source, try installing.releases.release(a, io, source, "1.0.0", &why), .{}, &why);
     try install.use(a, io, "1.0.0", &why);
     try site.publish("1.1.0");
+    try site.makeCurrent("1.1.0");
+    try site.publish("1.2.0");
 
     var r: Running = undefined;
     try r.start("by-itself", .{ .install = install, .source = source });

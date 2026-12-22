@@ -1341,6 +1341,11 @@ const Served = struct {
         return s.daemon.laterIn(&s.daemon.updates.group, Ended, Updates.checkLater, .{&s.daemon.updates});
     }
 
+    pub fn setEarlyAccess(s: *Served, on: bool) Ended {
+        const d = s.daemon;
+        return .ready(d.runtime, d.updates.setEarlyAccess(on));
+    }
+
     pub fn updateWraith(s: *Served) Ended {
         return s.daemon.laterIn(&s.daemon.updates.group, Ended, Updates.updateLater, .{&s.daemon.updates});
     }
@@ -1801,6 +1806,7 @@ const Served = struct {
             .cli = .{ .dir = .from(bin), .onPath = desktop.onPath(a, bin) },
             .startup = .{ .command = .from(command), .on = desktop.startsWith(a, command) },
             .dev = .from(d.devFolders(a) catch return failed(pair)),
+            .earlyAccess = d.settings.earlyAccess() catch false,
             .devReloads = dev.reloads,
         });
         return pair.promise;

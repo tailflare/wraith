@@ -19,6 +19,9 @@ folders: Cached(C.DevFolder, "Wraith.Commands.DevFolder") = .{},
 /// Dev plugins reload as they're rebuilt, once known.
 reloads: ?bool = null,
 
+/// Wraith updates to releases before everyone gets them, once known.
+early_access: ?bool = null,
+
 pub fn deinit(x: *Machine) void {
     x.startup.clear();
     x.cli.clear();
@@ -38,16 +41,23 @@ fn heard(x: *Machine, answer: ?C.Machine) void {
     x.cli.set(x.m.a, x.m.unit, &.{now.cli});
     x.folders.set(x.m.a, x.m.unit, now.dev.slice());
     x.reloads = now.devReloads;
+    x.early_access = now.earlyAccess;
     x.m.changed();
 }
 
 pub fn setReloads(x: *Machine, on: bool) void {
     const d = x.m.daemon orelse return;
     x.reloads = on;
-    _ = x.m.calls.ask(d.setDevReloads(on), x, savedReloads);
+    _ = x.m.calls.ask(d.setDevReloads(on), x, saved);
 }
 
-fn savedReloads(x: *Machine, answer: ?void) void {
+pub fn setEarlyAccess(x: *Machine, on: bool) void {
+    const d = x.m.daemon orelse return;
+    x.early_access = on;
+    _ = x.m.calls.ask(d.setEarlyAccess(on), x, saved);
+}
+
+fn saved(x: *Machine, answer: ?void) void {
     if (answer == null) x.load();
 }
 

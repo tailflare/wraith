@@ -21,6 +21,9 @@ const Wide = struct {
     /// Its name in `Wraith.Theme`.
     theme: []const u8 = "",
 
+    /// Wraith updates to releases before everyone gets them.
+    earlyAccess: bool = false,
+
     /// Dev plugins reload as they're rebuilt.
     devReloads: bool = true,
 
@@ -74,6 +77,28 @@ pub fn setTheme(s: *Settings, to: W.Theme) Error!void {
     const path = try s.roots.settings(a);
     var wide = try s.read(Wide, a, path);
     wide.theme = std.enums.tagName(W.Theme, to) orelse return;
+    try s.write(a, path, wide);
+}
+
+/// Whether Wraith updates to releases before everyone gets them.
+pub fn earlyAccess(s: *Settings) error{OutOfMemory}!bool {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    return (try s.read(Wide, a, try s.roots.settings(a))).earlyAccess;
+}
+
+pub fn setEarlyAccess(s: *Settings, on: bool) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const path = try s.roots.settings(a);
+    var wide = try s.read(Wide, a, path);
+    wide.earlyAccess = on;
     try s.write(a, path, wide);
 }
 

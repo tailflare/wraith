@@ -12,9 +12,10 @@ name: release
 #   wraith/<version>/sdk-<version>.zip              what plugins build against
 #   wraith/<version>/release.json                   its version, and each zip's name, sha256 and size
 #   wraith/<version>/release.json.sig               release.json's signature, which updates check
-#   wraith/<version>/wraith-setup.exe               its setup
+#   wraith/<version>/wraith-setup.exe               its setup, for the site's download
 #   wraith/latest.json                              the newest's version. Prereleases leave it
-#   wraith/wraith-setup.exe                         the newest's setup, for the site's download
+#
+# It's staged then: only early access gets it, till /admin/site makes it current.
 #
 # Needs the R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY secrets, from an R2 token that can write to
 # the bucket, and WRAITH_RELEASE_KEY, the secret half of build/common.zig's `releases_key`. The Marketplace needs no
@@ -191,9 +192,6 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           if ($env:VERSION -match '-') { echo "A prerelease, so latest.json stays as it was"; exit 0 }
-          aws s3 cp zig-out\release\wraith-setup.exe "s3://$env:BUCKET/wraith/wraith-setup.exe" --endpoint-url $env:R2_ENDPOINT `
-            --content-type application/vnd.microsoft.portable-executable --cache-control no-cache
-          if ($LASTEXITCODE -ne 0) { exit 1 }
           aws s3 cp zig-out\release\latest.json "s3://$env:BUCKET/wraith/latest.json" --endpoint-url $env:R2_ENDPOINT `
             --content-type application/json --cache-control no-cache
           if ($LASTEXITCODE -ne 0) { exit 1 }

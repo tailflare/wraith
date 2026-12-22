@@ -1,6 +1,7 @@
 //! Wraith's releases, as `pack` lays them out and repo.wraith.io has them:
 //!
-//! - `latest.json`: the newest's version. Unsigned, so it only says which to read.
+//! - `latest.json`: the newest's version. Unsigned, as is the next, so they only say which to read.
+//! - `current.json`: the one everyone gets, which the site sets. A newer one is staged, for early access.
 //! - `<version>/release.json`: a `Release`, signed by `release.json.sig`.
 //! - `<version>/`: its files.
 
@@ -20,9 +21,26 @@ pub const Source = struct {
 
     /// Public.
     key: []const u8 = build_info.releases_key,
+
+    /// The site, which counts framework downloads if `url` isn't a folder.
+    site: []const u8 = build_info.site,
+
+    /// Who's downloading, which the site counts apart.
+    by: By = .daemon,
 };
 
-pub const Latest = struct { version: []const u8 };
+pub const By = enum { daemon, setup };
+
+/// `latest.json` or `current.json`.
+pub const Pointer = struct { version: []const u8 };
+
+pub const Which = enum {
+    /// What everyone gets.
+    current,
+
+    /// Staged ones too, for early access.
+    newest,
+};
 
 pub const Release = struct {
     version: []const u8,
@@ -56,15 +74,16 @@ pub const File = struct {
 };
 
 pub const latest_name = "latest.json";
+pub const current_name = "current.json";
 pub const release_name = "release.json";
 pub const signature_name = "release.json.sig";
 
 pub const Progress = fetch.Progress;
 
-/// The newest's version. `a` is an arena, here and below.
-pub fn latest(a: std.mem.Allocator, io: std.Io, source: Source, why: *Why) Error![]const u8 {
-    const url = try join(a, &.{ source.url, latest_name });
-    const version = (try parse(Latest, a, try fetch.text(a, io, url, why), url, why)).version;
+/// The version of the current or newest one. `a` is an arena, here and below.
+pub fn find(a: std.mem.Allocator, io: std.Io, source: Source, which: Which, why: *Why) Error![]const u8 {
+    const url = try join(a, &.{ source.url, if (which == .current) current_name else latest_name });
+    const version = (try parse(Pointer, a, try fetch.text(a, io, url, why), url, why)).version;
     if (!current.isVersion(version)) return why.fail("{s} has a bad version, {s}", .{ url, version });
     return version;
 }
@@ -84,6 +103,27 @@ pub fn release(a: std.mem.Allocator, io: std.Io, source: Source, version: []cons
 /// `file` of `version` into `to`, which is deleted if it isn't what the release says.
 pub fn download(a: std.mem.Allocator, io: std.Io, source: Source, version: []const u8, file: File, to: []const u8, progress: Progress, why: *Why) Error!void {
     try fetch.download(a, io, try join(a, &.{ source.url, version, file.name }), file.size, file.sha256, to, progress, why);
+}
+
+/// `r`'s framework into `to`, like `download`, but through the site, so it's counted.
+pub fn downloadFramework(a: std.mem.Allocator, io: std.Io, source: Source, r: Release, to: []const u8, progress: Progress, why: *Why) Error!void {
+    const url = try frameworkUrl(a, source, r);
+    try fetch.download(a, io, url, r.framework.size, r.framework.sha256, to, progress, why);
+}
+
+fn frameworkUrl(a: std.mem.Allocator, source: Source, r: Release) error{OutOfMemory}![]const u8 {
+    if (!std.mem.startsWith(u8, source.url, "https://")) return join(a, &.{ source.url, r.version, r.framework.name });
+    return std.fmt.allocPrint(a, "{s}/wraith/{s}/download?source={t}", .{ source.site, r.version, source.by });
+}
+
+test frameworkUrl {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const file: File = .{ .name = "framework-1.2.0.zip", .sha256 = "", .size = 0 };
+    const r: Release = .{ .version = "1.2.0", .framework = file, .symbols = file, .docs = file, .sdk = file, .builtins = &.{} };
+    const web: Source = .{ .url = "https://repo.example.com/wraith", .site = "https://example.com", .by = .setup };
+    try std.testing.expectEqualStrings("https://example.com/wraith/1.2.0/download?source=setup", try frameworkUrl(arena.allocator(), web, r));
+    try std.testing.expectEqualStrings("C:/site/1.2.0/framework-1.2.0.zip", try frameworkUrl(arena.allocator(), .{ .url = "C:/site" }, r));
 }
 
 fn parse(comptime T: type, a: std.mem.Allocator, said: []const u8, url: []const u8, why: *Why) Error!T {

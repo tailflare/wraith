@@ -45,7 +45,7 @@ pub const Choices = struct {
     /// A shortcut on the desktop, or none, taking out one that's there.
     on_desktop: bool,
     places: Places,
-    source: releases.Source = .{},
+    source: releases.Source = .{ .by = .setup },
 };
 
 pub const Step = enum(u8) { finding, downloading, installing, registering };
@@ -68,10 +68,10 @@ pub fn registered(a: std.mem.Allocator, io: std.Io, places: Places) error{OutOfM
     return if (try i.version(a, io) != null) i else null;
 }
 
-/// The newest release into `c.dir`, made current and registered. Gives its version. `a` is an arena.
+/// The current release into `c.dir`, made current and registered. Gives its version. `a` is an arena.
 pub fn install(a: std.mem.Allocator, io: std.Io, c: Choices, report: Report, why: *Why) Error![]const u8 {
     report.step(report.ctx, .finding, "");
-    const version = try releases.latest(a, io, c.source, why);
+    const version = try releases.find(a, io, c.source, .current, why);
     const release = try releases.release(a, io, c.source, version, why);
     report.step(report.ctx, .downloading, version);
     const i: Install = .{ .dir = c.dir };
@@ -221,6 +221,8 @@ test "installed from a signed release, registered, and taken out again" {
     const top = try tmp.dir.realPathFileAlloc(io, ".", a);
     const site: installing.FakeSite = .init(a, io, top);
     try site.publish("1.2.3");
+    try site.makeCurrent("1.2.3");
+    try site.publish("1.3.0");
 
     const key = try std.fmt.allocPrint(a, "Software\\WraithTest-{d}", .{std.os.windows.GetCurrentProcessId()});
     const places: Places = .{

@@ -75,7 +75,7 @@ pub fn add(i: Install, a: std.mem.Allocator, io: std.Io, source: releases.Source
     const zip = try std.fmt.allocPrint(a, ".{s}.zip", .{r.version});
     const partial = try std.fmt.allocPrint(a, ".{s}.partial", .{r.version});
     defer dir.deleteFile(io, zip) catch {};
-    try releases.download(a, io, source, r.version, r.framework, try std.fs.path.join(a, &.{ versions, zip }), report.progress, why);
+    try releases.downloadFramework(a, io, source, r, try std.fs.path.join(a, &.{ versions, zip }), report.progress, why);
     if (report.unpacking) |u| u.func(u.ctx);
     dir.deleteTree(io, partial) catch {};
     defer dir.deleteTree(io, partial) catch {};

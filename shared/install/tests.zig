@@ -35,7 +35,7 @@ test "each release is added, used, and replaces the last" {
     for ([_][]const u8{ "1.9.0", "1.10.0", "1.11.0-alpha.1" }) |v| {
         errdefer std.debug.print("{s}\n", .{why.text});
         try site.publish(v);
-        try testing.expectEqualStrings(v, try releases.latest(a, io, source, &why));
+        try testing.expectEqualStrings(v, try releases.find(a, io, source, .newest, &why));
         const r = try releases.release(a, io, source, v, &why);
         var seen: Seen = .{};
         try install.add(a, io, source, r, .{ .progress = .{ .ctx = &seen, .func = Seen.hear } }, &why);
@@ -86,8 +86,12 @@ test "a release that isn't Wraith's, or a download that isn't the release's, is 
     const source = try site.source();
     const install: Install = .{ .dir = try std.fs.path.join(a, &.{ top, "install" }) };
     var why: Why = .{ .a = a };
-    try testing.expectError(error.Failed, releases.latest(a, io, source, &why));
+    for ([_]releases.Which{ .current, .newest }) |w| try testing.expectError(error.Failed, releases.find(a, io, source, w, &why));
     try site.publish("2.0.0");
+    // Only staged so far
+    try testing.expectError(error.Failed, releases.find(a, io, source, .current, &why));
+    try site.makeCurrent("2.0.0");
+    try testing.expectEqualStrings("2.0.0", try releases.find(a, io, source, .current, &why));
     const other = keys.generate(io);
     try testing.expectError(error.Failed, releases.release(a, io, .{ .url = source.url, .key = &other.public }, "2.0.0", &why));
     try testing.expectError(error.Failed, releases.release(a, io, source, "9.9.9", &why));

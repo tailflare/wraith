@@ -44,6 +44,10 @@ pub fn show(p: Page, page: Ui.View) !void {
         .from(try p.print("wraith plugins {s} reload", .{pid.slice()})),
         .from(try p.print("wraith plugins {s}", .{pid.slice()})),
     }) |line| term.with(.{ .size = .small }).text(line.slice());
+
+    const next = parts.with(.{ .width = 330, .grow = 1, .top = true, .spacing = 14 }).box();
+    next.heading("NEXT VERSION");
+    p.setting(next, "Early access", machine.early_access, "Get new versions of Wraith before everyone does, to build and test your plugins with.", "Some plugins might not work until they're updated too.", .init(machine, Machine.setEarlyAccess));
 }
 
 fn plugin(p: Page, ui: Ui.View, x: *const C.DevPlugin) !void {

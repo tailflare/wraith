@@ -90,6 +90,18 @@ pub fn checkLater(u: *Updates, resolver: rt.Resolver) void {
     rt.resolve(resolver, C.BootError.from(u.check()));
 }
 
+/// Whether it gets releases before everyone does. What it's offering changes once it's looked again.
+pub fn setEarlyAccess(u: *Updates, on: bool) Error!void {
+    const d = u.daemon;
+    d.settings.setEarlyAccess(on) catch |err| return d.refuse(error.Failed, "can't save early access: {t}", .{err});
+    d.changes.mark(.machine);
+    if (d.options.install != null) u.group.concurrent(d.io(), recheck, .{u}) catch {};
+}
+
+fn recheck(u: *Updates) void {
+    u.check() catch {};
+}
+
 pub fn updateLater(u: *Updates, resolver: rt.Resolver) void {
     const updated = u.update(.now);
     rt.resolve(resolver, C.BootError.from(if (updated) |_| {} else |err| err));
@@ -140,11 +152,12 @@ fn refuse(u: *Updates, err: installing.Why.Error, why: *const installing.Why) Er
     return u.daemon.refuse(error.Failed, "{s}", .{if (err == error.OutOfMemory) "out of memory" else why.text});
 }
 
-/// The newest version, if it's newer than this one.
+/// The version to update to, if it's newer than this one.
 fn look(u: *Updates, a: std.mem.Allocator, why: *installing.Why) installing.Why.Error!?[]const u8 {
     u.to(.checking);
     u.checked.store(os.time.nanos(), .monotonic);
-    const found = try releases.latest(a, u.daemon.io(), u.daemon.options.source, why);
+    const which: releases.Which = if (try u.daemon.settings.earlyAccess()) .newest else .current;
+    const found = try releases.find(a, u.daemon.io(), u.daemon.options.source, which, why);
     const newer = installing.isNewer(found, u.version);
     const copy = if (newer) try u.daemon.gpa.dupe(u8, found) else null;
     u.lock.lock();
