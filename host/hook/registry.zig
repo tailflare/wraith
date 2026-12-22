@@ -102,16 +102,17 @@ pub fn add(spec: Spec) !*Hook {
     var created = false;
     const t = find(kind, address) orelse t: {
         // Inside another's patch, which can't be read as code
-        if (overlapsAny(.{ .start = address, .len = 1 })) return error.AlreadyHooked;
+        if (mem.claims.refuses(.hook, address, 1, spec.options.by.who())) return error.AlreadyHooked;
         const t = switch (kind) {
-            .code => try Target.createCode(gpa, address, spec.replace),
+            .code => try Target.createCode(gpa, address, spec.replace, spec.options.by.name),
             .slot => try Target.createSlot(gpa, address),
         };
         // Overlapping patches would relocate each other and put back stale bytes
-        if (overlapsAny(t.patchedRange())) {
+        const range = t.patchedRange();
+        t.claimed = mem.claims.add(.hook, range.start, range.len, spec.options.by.who()) catch |err| {
             t.discard(gpa);
-            return error.AlreadyHooked;
-        }
+            return if (err == error.Claimed) error.AlreadyHooked else err;
+        };
         if (kind == .code) t.patch() catch |err| {
             t.discard(gpa);
             return err;
@@ -134,7 +135,7 @@ pub fn add(spec: Spec) !*Hook {
         .function, .slot, .mid => gate.stub_len,
         .inject => if (given) |g| g.code.len else injectRoom(address, spec.code.?, spec.replace, spec.reach),
     };
-    var stub = if (given) |g| g else try mem.Placement.place(.{ .target = if (kind == .slot) 0 else address, .code = room, .reach = spec.reach, .jump = false });
+    var stub = if (given) |g| g else try mem.Placement.place(.{ .target = if (kind == .slot) 0 else address, .code = room, .reach = spec.reach, .jump = false, .owner = spec.options.by.name });
     given = null;
     errdefer stub.free();
 
@@ -283,20 +284,21 @@ fn freeLeft() void {
     }
 }
 
-/// Writes `bytes` at `address`, unless a hook's patch or another patch is there.
+/// Writes `bytes` at `address`, unless it's claimed by something that can't share it.
 pub fn addPatch(address: usize, bytes: []const u8, by: Hook.By) !*Patch {
     const library = os.Library.hold(address);
     errdefer if (library) |l| l.close();
     lock.lock();
     defer lock.unlock();
-    if (overlapsAny(.{ .start = address, .len = bytes.len })) return error.AlreadyHooked;
+    const claimed = mem.claims.add(.patch, address, bytes.len, by.who()) catch |err| return if (err == error.Claimed) error.AlreadyHooked else err;
+    errdefer mem.claims.drop(claimed);
     try patches.ensureUnusedCapacity(gpa, 1);
     const p = try gpa.create(Patch);
     errdefer gpa.destroy(p);
     const copies = try gpa.alloc(u8, bytes.len * 2);
     errdefer gpa.free(copies);
     @memcpy(copies[0..bytes.len], bytes);
-    p.* = .{ .id = next_id.fetchAdd(1, .monotonic), .address = address, .bytes = copies[0..bytes.len], .original = copies[bytes.len..], .by = by, .library = library };
+    p.* = .{ .id = next_id.fetchAdd(1, .monotonic), .address = address, .bytes = copies[0..bytes.len], .original = copies[bytes.len..], .by = by, .library = library, .claimed = claimed };
     try p.apply();
     patches.appendAssumeCapacity(p);
     return p;
@@ -313,6 +315,7 @@ pub fn removePatch(p: *Patch) void {
     if (patches.items.len == 0) patches.clearAndFree(gpa);
     if (!p.restore()) log.warn("Something else overwrote the patch at 0x{x}, leaving it", .{p.address});
     library = p.library;
+    if (p.claimed) |c| mem.claims.drop(c);
     gpa.free(p.bytes.ptr[0 .. p.bytes.len * 2]);
     gpa.destroy(p);
 }
@@ -363,9 +366,9 @@ pub fn found(a: std.mem.Allocator, start: usize, len: usize) error{OutOfMemory}!
             const r = t.patchedRange();
             if (overlap(r, want)) try out.append(a, .{ .start = r.start, .len = r.len, .placed = false, .hook = one.hook.kind, .of = t.address, .owner = try a.dupe(u8, one.owner), .left = true });
         };
-        for (t.placedRanges()) |r| {
-            if (r.len != 0 and overlap(r, want)) try out.append(a, .{ .start = r.start, .len = r.len, .placed = true, .hook = null, .of = t.address });
-        }
+        // Its relay is in the claim table
+        const r = t.placedRanges()[0];
+        if (r.len != 0 and overlap(r, want)) try out.append(a, .{ .start = r.start, .len = r.len, .placed = true, .hook = null, .of = t.address });
     }
     for (left.items) |one| {
         const r = one.hook.range();
@@ -388,13 +391,6 @@ pub fn resetTimes() void {
 fn find(kind: Target.Kind, address: usize) ?*Target {
     for (targets.items) |t| if (t.kind == kind and t.address == address) return t;
     return null;
-}
-
-/// Over a target's patched bytes or a patch.
-fn overlapsAny(r: os.freeze.CodeRange) bool {
-    for (targets.items) |t| if (overlap(t.patchedRange(), r)) return true;
-    for (patches.items) |p| if (overlap(p.range(), r)) return true;
-    return false;
 }
 
 fn overlap(a: os.freeze.CodeRange, b: os.freeze.CodeRange) bool {

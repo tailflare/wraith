@@ -22,6 +22,10 @@ pub const Thrown = struct {
 
     /// An error it threw by name, with what it says.
     err: ?struct { name: []const u8, said: []const u8 } = null,
+
+    fn isCancelled(t: Thrown) bool {
+        return std.mem.eql(u8, (t.err orelse return false).name, script.cancelled);
+    }
 };
 
 /// Memory for what results point to. Valid for a few more calls.
@@ -99,11 +103,11 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             if (kind.type == .function and slot == 0) return core.bury(cb);
             const dropped = kind.drop == slot;
             defer if (dropped) core.bury(cb);
-            const name, const sig = switch (kind.type) {
-                .function => |t| .{ "a function", core.unit.resolved(t).function },
+            const name, const sig, const default = switch (kind.type) {
+                .function => |t| .{ "a function", core.unit.resolved(t).function, null },
                 .trait => blk: {
                     const m = kind.methods[slot] orelse return;
-                    break :blk .{ m.method.name, m.method.signature };
+                    break :blk .{ m.method.name, m.method.signature, m.method.default };
                 },
             };
             const x = core.valueAt(sig.ret, result);
@@ -119,11 +123,10 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             cx.life = cb.life;
             cx.of = cb.of;
             const out = outOf(&cx, sig, args[1..]);
-            serve(&cx, cb, .{ .name = name, .sig = sig, .args = args[1..], .out = out, .optional = dropped }, x, &taken) catch |err| {
+            serve(&cx, cb, .{ .name = name, .sig = sig, .args = args[1..], .out = out, .default = if (dropped) .{ .items = &.{} } else default }, x, &taken) catch |err| {
                 @memset(x.ptr[0..core.sizeOf(sig.ret)], 0);
                 if (out) |o| @memset(o.x.ptr[0..core.sizeOf(o.x.type)], 0);
-                // Ended as it stops, which is nothing wrong
-                if (!L.closed(core) and !cb.life.is_over) core.log(.err, if (err == error.Raise) cx.message else "out of memory");
+                logFailure(&cx, err);
             };
         }
 
@@ -133,8 +136,8 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             args: []const *anyopaque,
             out: ?Out,
 
-            /// It's fine if this function is missing, like `drop`.
-            optional: bool,
+            /// What it gives if the script leaves it out, like `drop`. Null if it's needed.
+            default: ?Unit.Value,
         };
 
         /// Where to write a generic's `T`.
@@ -165,7 +168,8 @@ pub fn Serve(comptime L: type, comptime S: type) type {
                 return L.serveAsync(cx, callee, args, pending);
             }
             const callee, const args = try prepare(cx, cb, method, c) orelse {
-                return if (!c.optional) cx.fail("its {s} has no {s}", .{ cb.kind.name, c.name });
+                const v = c.default orelse return cx.fail("its {s} has no {s}", .{ cb.kind.name, c.name });
+                return dyn.fill.result(cx.scratch, result, v) catch |err| cx.refuse(result, err);
             };
             const outcome = try L.invoke(cx, callee, args);
             cx.scratch = cb.answers.next();
@@ -217,7 +221,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             const gave = switch (outcome) {
                 .ok => |r| r,
                 .thrown => |t| {
-                    if (!can_fail) return cx.fail("{s}: {s}", .{ name, t.full });
+                    if (!can_fail) return threw(cx, name, t);
                     const set = core.unit.resolved(x.type).error_union.set;
                     const e = if (t.err) |named| try script.errorNamed(cx.scratch, core.unit, set, named.name, named.said) else script.errorOf(core.unit, set, t.message);
                     if (e.said.len > 0) core.runtime.explain(e.name, e.said);
@@ -238,18 +242,29 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             S.fetch(cx, v, if (out) |o| o.x else to) catch |err| return if (err == error.Raise) cx.fail("{s} returned the wrong type: {s}", .{ name, cx.message }) else err;
         }
 
+        fn threw(cx: *S.Call, name: []const u8, t: Thrown) Fail {
+            cx.was_cancelled = t.isCancelled();
+            return cx.fail("{s}: {s}", .{ name, t.full });
+        }
+
+        /// Being stopped or cancelled is nothing wrong.
+        fn logFailure(cx: *S.Call, err: Fail) void {
+            if (L.closed(cx.core) or cx.life.is_over or cx.was_cancelled) return;
+            cx.core.log(.err, if (err == error.Raise) cx.message else "out of memory");
+        }
+
         /// Under the lock: the promise settled with what the script gave, or threw.
         pub fn settle(cx: *S.Call, p: Pending, outcome: Invoked(L.Result)) void {
             cx.life = p.life;
             settleWith(cx, p, outcome) catch |err| {
-                if (!L.closed(cx.core) and !p.life.is_over) cx.core.log(.err, if (err == error.Raise) cx.message else "out of memory");
-                p.fail();
+                logFailure(cx, err);
+                p.resolver.fail(if (cx.was_cancelled) .cancelled else .internal);
             };
         }
 
         fn settleWith(cx: *S.Call, p: Pending, outcome: Invoked(L.Result)) Fail!void {
             const t = p.type orelse {
-                if (outcome == .thrown) return cx.fail("{s}: {s}", .{ p.name, outcome.thrown.full });
+                if (outcome == .thrown) return threw(cx, p.name, outcome.thrown);
                 L.dropResult(cx.on, outcome.ok);
                 const none: u8 = 0;
                 return p.resolver.resolve(&none);

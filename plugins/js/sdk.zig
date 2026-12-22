@@ -360,6 +360,11 @@ const Writer = struct {
         // A generic's trait, which could be owned
         if (w.generic) |g| if (g.can_be == .trait and std.mem.eql(u8, name, g.name)) return std.fmt.allocPrint(w.a, "Wraith.Script.Given<{s}>", .{name});
         const of = if (w.u.decl(d).instance) |i| i.of else d;
+        if (sdk.hasDefaults(w.u.decl(of))) {
+            var names: std.ArrayList(u8) = .empty;
+            for (w.u.decl(of).kind.trait.functions) |m| if (m.default != null) try names.print(w.a, "{s}\"{s}\"", .{ if (names.items.len > 0) " | " else "", m.name });
+            return std.fmt.allocPrint(w.a, "Wraith.Script.Partly<{s}, {s}>", .{ name, names.items });
+        }
         if (!try w.isLooser(of)) return name;
         const generic = std.mem.findScalar(u8, name, '<') orelse name.len;
         return std.fmt.allocPrint(w.a, "{s}.Given{s}", .{ name[0..generic], name[generic..] });
@@ -460,8 +465,10 @@ const test_source =
     \\    fn all() []u64;
     \\    fn data() []u8;
     \\    fn watch(changed: fn(count: u32) void) void;
+    \\    fn hear(by: Heard<Vec>) void;
     \\    fn pairs() Skry.Map<string, u32>;
     \\}
+    \\trait Heard<T> { fn came(value: T) void; fn left() bool = true; }
     \\trait Held: Skry.Owned { fn fill(data: []const u8) void; }
     \\trait Box<T> { fn get() ?T; fn first() T; fn set(value: T, old: ?T, work: ?fn(value: T) ?T) void; }
     \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; fn take<T: trait>() ?T; }
@@ -486,6 +493,7 @@ test "a script's types and game code, as TypeScript declarations" {
         "    type Job =\n        | \"warrior\"\n        | \"mage\";\n",
         "    type Start =\n        | { store: string }\n        | \"none\";\n",
         "        move(new_: T.Vec.Given, by?: number | null): number;\n",
+        "        hear(by: Wraith.Script.Partly<T.Heard<T.Vec>, \"left\">): void;\n",
         "        later(): Promise<number | bigint>;\n",
         "        /** Throws a `Wraith.Script.Error` of T.Lost. */\n        find(name: string): Promise<T.Vec>;\n",
         "        wait(ms: number): Promise<boolean>;\n        all(): (number | bigint)[];\n",

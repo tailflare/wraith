@@ -13,10 +13,12 @@ const Skry = wraith.Skry;
 const skry = wraith.skry;
 const skry_rt = @import("skry_rt");
 const rt = @import("skry_rt_zig");
+const Calls = @import("game/Calls.zig");
 const Game = @import("game/Game.zig");
 const ScopedLog = @import("ScopedLog.zig");
 const Clipboard = @import("files/Clipboard.zig");
 const Files = @import("files/Files.zig");
+const ScriptFile = @import("ScriptFile.zig");
 const GameFiles = @import("files/GameFiles.zig");
 const PluginAssets = @import("assets/PluginAssets.zig");
 const Frames = @import("graphics/Frames.zig");
@@ -102,6 +104,9 @@ lists: PluginLists,
 /// Every plugin's types.
 types: PluginTypes,
 
+/// Its calls by signatures made at run time.
+calls: Calls,
+
 /// Its hold on frames, input and our windows.
 things: Things,
 
@@ -162,8 +167,8 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
             .on_fibers = o.on_fibers,
             .time = try usage.timing.find(id, .task, ""),
         },
-        .game = .{ .a = game, .owner = .{ .id = id }, .log = h.log, .runtime = plugin.runtime, .tasks = &l.tasks, .names = h.names, .player = h.player, .api = h.api },
-        .things = .{ .display = h.display, .id = id, .tasks = &l.tasks, .api = .from(&l.handed), .settings = &l.settings },
+        .game = .{ .a = game, .owner = .{ .id = id }, .plugin = o.of, .log = h.log, .runtime = plugin.runtime, .tasks = &l.tasks, .names = h.names, .player = h.player, .api = h.api, .calls = &l.calls },
+        .things = .{ .display = h.display, .id = id, .plugin = o.of, .title = plugin.title, .tasks = &l.tasks, .about = h.about, .api = .from(&l.handed), .settings = &l.settings },
         .settings = .{ .store = h.settings, .things = &l.things },
         .managed = .{ .game = &l.game, .things = &l.things },
         .tweaks = .{ .game = &l.game, .things = &l.things, .plugin = o.of, .arena = .init(game) },
@@ -173,11 +178,12 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
         .details = .{ .things = &l.things, .scene = &l.scene },
         .lists = .{ .things = &l.things, .a = game },
         .types = .{ .types = h.types, .things = &l.things, .runtime = plugin.runtime },
+        .calls = .{ .things = &l.things, .api = h.api },
         .provided = .{ .plugin = plugin, .things = &l.things },
         .scripts = .{ .things = &l.things, .plugins = h.scripts },
         .assets = .{ .things = &l.things, .assets = h.assets },
-        .files = .{ .tasks = &l.tasks, .id = plugin.id, .folder = o.folder, .about = h.about },
-        .shaders = .{ .things = &l.things, .files = &l.files, .plugin = o.of, .project = &h.player.project, .api = h.api, .daemon = h.daemon },
+        .files = .{ .tasks = &l.tasks, .things = &l.things, .id = plugin.id, .folder = o.folder, .project = if (std.mem.eql(u8, o.of, ScriptFile.Place.project)) &h.player.project else null, .about = h.about },
+        .shaders = .{ .things = &l.things, .files = &l.files, .plugin = o.of, .api = h.api, .daemon = h.daemon },
         .handed = .{ .lifetime = l },
     };
     if (o.checked) |x| {
@@ -186,6 +192,7 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
         l.drawers.checked = l.managed.checked;
         l.lists.checked = l.managed.checked;
         l.history.checked = l.managed.checked;
+        l.calls.checked = l.managed.checked;
     }
     l.guards = try .create(h.a, &h.api.unit, h.api.variant, &l.owner);
     errdefer l.guards.drop();
@@ -220,6 +227,7 @@ pub fn forgetSlots(l: *Lifetime) void {
 /// Cancels its tasks, removes its hooks and patches, and refuses new calls. May block.
 pub fn close(l: *Lifetime) void {
     l.tasks.cancel();
+    l.tweaks.close();
     l.game.close();
     l.things.close();
     skry_rt.close(&l.owner);
@@ -255,7 +263,7 @@ pub fn deinit(l: *Lifetime) void {
     l.lists.deinit();
     l.game.deinit();
     l.things.deinit();
-    l.types.deinit();
+    l.calls.deinit();
     l.settings.deinit();
     l.guards.drop();
 }

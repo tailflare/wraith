@@ -85,7 +85,7 @@ const Console = struct {
             }
         };
         const checked = p.checkedForConsole(c.arena.allocator(), why) catch |err| {
-            p.letRunnerGo(runner);
+            p.letGo(runner);
             return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
         };
         defer checked.unref();
@@ -98,7 +98,7 @@ const Console = struct {
         p.wake.set();
         while (true) {
             const seen = c.bell.seen();
-            if (c.isTold() or p.isLeaving(runner, null)) break;
+            if (c.isTold() or p.isLeaving(runner, null) or script.lifetime.provided.leaving() != null) break;
             c.bell.wait(seen, null);
         }
         c.setScript(null);

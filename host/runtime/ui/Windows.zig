@@ -8,6 +8,7 @@ const gfx = @import("host_gfx");
 const lib = @import("host_input");
 const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
+const Docked = @import("Docked.zig");
 const Input = @import("../input/Input.zig");
 const HeldMouse = @import("HeldMouse.zig");
 const ToolLoops = @import("ToolLoops.zig");
@@ -56,6 +57,30 @@ monitors_stale: Atomic(bool) = .init(true),
 
 /// Who has the mouse, if anyone. It's hidden over our windows then.
 held: Atomic(?*HeldMouse) = .init(null),
+
+/// The docked tool that's in use.
+front: Front = .{},
+
+pub const Front = struct {
+    lock: os.sync.Mutex = .{},
+    tool: ?*Docked = null,
+
+    /// Whether `x` has the focus. False once it's ending.
+    pub fn say(f: *Front, x: *Docked, focused: bool) void {
+        f.lock.lock();
+        defer f.lock.unlock();
+        if (focused) f.tool = x else if (f.tool == x) f.tool = null;
+    }
+
+    /// With a reference.
+    pub fn take(f: *Front) ?*Docked {
+        f.lock.lock();
+        defer f.lock.unlock();
+        const x = f.tool orelse return null;
+        x.thing.ref();
+        return x;
+    }
+};
 
 /// Once no plugin's left.
 pub fn deinit(s: *Windows) void {

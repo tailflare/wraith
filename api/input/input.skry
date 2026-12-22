@@ -3,7 +3,7 @@ namespace Wraith;
 enum InputDevice { keyboard, mouse, pad }
 
 /// The default keys, like `Key("Ctrl+F8")`. A `[]const Ui.Chord` setting can have several, like `Key("Ctrl+F8, Pad1.Back")`.
-[On(field, namespace, fn, struct)]
+[On(field, namespace, struct)]
 attribute Key { chords: string }
 
 /// The API an input came through.
@@ -88,6 +88,12 @@ error InputError {
 
     /// The task waiting was cancelled.
     Cancelled,
+
+    /// The game's window isn't, or a mode has that device.
+    NotInFront,
+
+    /// No such controller, or it isn't an XInput one.
+    NoPad,
 }
 
 bitfield InputDevices: u8 { keyboard: bool, mouse: bool, pads: bool }
@@ -262,4 +268,16 @@ trait Input {
 
     /// What `chord` reads back.
     fn chordText(chord: Ui.Chord) string;
+
+    /// Holds a key or mouse button down, as if the player did, until dropped or the game isn't in front. Any thread.
+    fn press(control: Ui.Control) InputError!Skry.Owned;
+
+    /// Presses a key or mouse button for 50 ms, long enough for a game to see.
+    [Parks] fn tap(control: Ui.Control) InputError!void;
+
+    /// Moves the mouse or turns its wheel, as if the player did. Any thread.
+    fn turn(axis: Ui.MouseAxis, amount: f32) InputError!void;
+
+    /// Runs a controller's slow and fast motors, 0 to 1, whatever the game sets, until dropped. The newest wins.
+    fn rumble(pad: u8, slow: f32, fast: f32) InputError!Skry.Owned;
 }

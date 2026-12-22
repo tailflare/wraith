@@ -32,7 +32,8 @@ pub fn show(p: Page, page: Ui.View) !void {
         if (f.plugins.slice().len == 0 and f.problems.slice().len == 0) p.note(one, "No plugins found");
     }
 
-    const command = parts.with(.{ .width = 330, .grow = 1, .top = true, .spacing = 14 }).box();
+    const right = parts.with(.{ .width = 330, .grow = 1, .top = true, .spacing = 20 }).column();
+    const command = right.with(.{ .spacing = 14 }).box();
     command.heading("THE WRAITH COMMAND");
     p.note(command, "Everything here, and more, from a terminal.");
     const term = command.with(.{ .spacing = 6 }).card();
@@ -45,7 +46,7 @@ pub fn show(p: Page, page: Ui.View) !void {
         .from(try p.print("wraith plugins {s}", .{pid.slice()})),
     }) |line| term.with(.{ .size = .small }).text(line.slice());
 
-    const next = parts.with(.{ .width = 330, .grow = 1, .top = true, .spacing = 14 }).box();
+    const next = right.with(.{ .spacing = 14 }).box();
     next.heading("NEXT VERSION");
     p.setting(next, "Early access", machine.early_access, "Get new versions of Wraith before everyone does, to build and test your plugins with.", "Some plugins might not work until they're updated too.", .init(machine, Machine.setEarlyAccess));
 }

@@ -88,7 +88,6 @@ pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, options: 
     const thread = app.shown.thread;
     try thread.run(app, addTray);
     defer thread.run(app, removeTray) catch {};
-    app.model.front.owner = app.shown.on.handle;
     try client.start(&app.model, .{ .ctx = app, .func = stepped });
     defer client.stop();
     window.Single.mark(app.shown.on.handle, name);

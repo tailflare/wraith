@@ -1,6 +1,6 @@
 //! A `.wrs`'s JS. Each part is an async function inside its parent's scope.
 //! `data` has the statics in scope, and functions are called by name. A hook's code has `original`.
-//! `tick` runs before each game tick, and `stop` when the part stops. Each part has its own `wraith`, so what it makes goes with it.
+//! `start` runs after its code, `tick` before each game tick, `changed` as a value changes and `stop` when the part stops. Each part has its own `wraith`, so what it makes goes with it.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -29,9 +29,8 @@ pub const Writer = struct {
     pub fn head(how: Writer, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.writeAll("(async function($part){const data=$part.data,wraith=$part.wraith,{");
         for (how.names) |n| try w.print("{s},", .{n});
-        try w.writeAll("}=$part.functions;{$part.run=$code=>eval($code);" ++
-            "$part.tick=()=>typeof tick===\"function\"?tick:undefined;" ++
-            "$part.stop=()=>typeof stop===\"function\"?stop:undefined;");
+        try w.writeAll("}=$part.functions;{$part.run=$code=>eval($code);");
+        inline for (.{ "start", "tick", "changed", "stop" }) |n| try w.writeAll("$part." ++ n ++ "=()=>typeof " ++ n ++ "===\"function\"?" ++ n ++ ":undefined;");
     }
 
     pub fn open(how: Writer, w: *std.Io.Writer, f: script.PartFunction) std.Io.Writer.Error!void {
@@ -101,21 +100,31 @@ pub fn run(cx: *Call, held: Value, parent: ?Value, file: []const u8, text: []con
     defer c.JS_FreeValue(ctx, promise);
     if (c.JS_IsException(promise)) return thrown(cx, file);
     try settle(cx, promise, file);
+    try callOwn(cx, held, parent, "start");
     try startTicking(cx, held, parent);
 }
 
-/// `stop`, which can be one to wait for.
+pub fn changed(cx: *Call, held: Value, parent: ?Value) Fail!void {
+    return callOwn(cx, held, parent, "changed");
+}
+
+/// Calls its own `name`, if it has one, and waits for the Promise it may give.
+fn callOwn(cx: *Call, held: Value, parent: ?Value, name: [*:0]const u8) Fail!void {
+    const ctx = cx.on;
+    const function = functionOf(ctx, held, parent, name) orelse return;
+    defer c.JS_FreeValue(ctx, function);
+    const given = c.JS_Call(ctx, function, qjs.undefined_value, 0, null);
+    defer c.JS_FreeValue(ctx, given);
+    if (c.JS_IsException(given)) return thrown(cx, "");
+    if (c.JS_IsPromise(given)) try settle(cx, given, "");
+}
+
 pub fn end(cx: *Call, held: Value, parent: ?Value) Fail!void {
     const ctx = cx.on;
     const ticking = qjs.get(ctx, held, "ticking");
     defer c.JS_FreeValue(ctx, ticking);
     untick(ctx, ticking);
-    const stop = functionOf(ctx, held, parent, "stop") orelse return;
-    defer c.JS_FreeValue(ctx, stop);
-    const given = c.JS_Call(ctx, stop, qjs.undefined_value, 0, null);
-    defer c.JS_FreeValue(ctx, given);
-    if (c.JS_IsException(given)) return thrown(cx, "");
-    if (c.JS_IsPromise(given)) try settle(cx, given, "");
+    try callOwn(cx, held, parent, "stop");
 }
 
 /// Its own function `name`, not one from the code around it.

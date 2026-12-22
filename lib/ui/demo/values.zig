@@ -28,8 +28,8 @@ pub fn draw(w: *kit.Widgets, r: Rect) void {
 fn build(ui: Ui.View) void {
     const top = ui.row();
     top.with(.{ .grow = 1, .tone = .quiet }).text("Entity 5, from granbluerelink");
-    top.with(.{ .tone = .quiet, .icon = .from("eye"), .on = true }).button(.empty, .none);
-    top.with(.{ .tone = .quiet, .icon = .from("plus") }).button(.empty, .none);
+    top.with(.{ .tone = .quiet, .icon = .from("eye"), .on = true }).button("", .none);
+    top.with(.{ .tone = .quiet, .icon = .from("plus") }).button("", .none);
     ui.heading("Camera");
 
     const place = ui.section("Transform");
@@ -38,33 +38,33 @@ fn build(ui: Ui.View) void {
     vector(place, "Scale", false, &.{ 1, 1, 1 }, "");
 
     const camera = ui.section("Camera");
-    camera.corner().with(.{ .tone = .quiet, .icon = .from("x") }).button(.empty, .none);
+    camera.corner().with(.{ .tone = .quiet, .icon = .from("x") }).button("", .none);
     const view = camera.with(.{ .size = .small }).section("View");
     view.corner().with(.{ .tone = .quiet, .grow = 1 }).text("4 by 4");
     for (0..4) |i| {
         const row = view.with(.{ .spacing = 4 }).row();
-        for (0..4) |j| row.with(.{ .grow = 1 }).number(.empty, if (i == j) 1 else 0, .{}, .none);
+        for (0..4) |j| row.with(.{ .grow = 1 }).number("", if (i == j) 1 else 0, .{}, .none);
     }
     camera.with(.{ .size = .small, .folded = true }).section("Projection").corner().with(.{ .tone = .quiet, .grow = 1 }).text("4 by 4");
     const fov = camera.named("Field of view");
-    fov.with(.{ .grow = 1 }).slider(.empty, 1.2, .{ .min = 0, .max = 3, .step = 0.01, .unit = .from("rad") }, .none);
-    fov.with(.{ .tone = .quiet, .icon = .from("undo-2") }).button(.empty, .none);
-    camera.named("Near").with(.{ .grow = 1 }).number(.empty, number, .{}, setNumber);
-    camera.named("Level").with(.{ .grow = 1 }).number(.empty, 34, .{ .step = 1 }, .none);
+    fov.with(.{ .grow = 1 }).slider("", 1.2, .{ .min = 0, .max = 3, .step = 0.01, .unit = .from("rad") }, .none);
+    fov.with(.{ .tone = .quiet, .icon = .from("undo-2") }).button("", .none);
+    camera.named("Near").with(.{ .grow = 1 }).number("", number, .{}, .from(setNumber));
+    camera.named("Level").with(.{ .grow = 1 }).number("", 34, .{ .step = 1 }, .none);
 
     const other = ui.section("Follow");
-    other.corner().with(.{ .tone = .quiet, .icon = .from("x") }).button(.empty, .none);
+    other.corner().with(.{ .tone = .quiet, .icon = .from("x") }).button("", .none);
     other.with(.{ .tone = .warning }).text("This needs Health, which isn't here.");
-    other.named("Keeps its height").with(.{ .grow = 1 }).toggle(.empty, on, setOn);
-    other.named("Says").with(.{ .grow = 1 }).field(.empty, "Hello", .none, .none, .none);
+    other.named("Keeps its height").with(.{ .grow = 1 }).toggle("", on, .from(setOn));
+    other.named("Says").with(.{ .grow = 1 }).field("", "Hello", .none, .none, .none);
     const target = other.named("Target");
-    target.with(.{ .grow = 1 }).find(.empty, "Ferry", 2, .none, .none);
-    target.with(.{ .tone = .quiet, .icon = .from("arrow-right") }).button(.empty, .none);
-    target.with(.{ .tone = .quiet, .icon = .from("crosshair") }).button(.empty, .none);
-    other.named("Up").with(.{ .grow = 1 }).choice(.empty, &[_]String{ .from("X"), .from("Y") }, 1, .none);
+    target.with(.{ .grow = 1 }).find("", "Ferry", 2, .none, .none);
+    target.with(.{ .tone = .quiet, .icon = .from("arrow-right") }).button("", .none);
+    target.with(.{ .tone = .quiet, .icon = .from("crosshair") }).button("", .none);
+    other.named("Up").with(.{ .grow = 1 }).choice("", &[_]String{ .from("X"), .from("Y") }, 1, .none);
     const none = other.named("Second");
     none.with(.{ .grow = 1, .tone = .quiet }).text("None");
-    none.with(.{ .tone = .quiet, .icon = .from("plus") }).button(.empty, .none);
+    none.with(.{ .tone = .quiet, .icon = .from("plus") }).button("", .none);
 }
 
 fn setNumber(to: f64) void {
@@ -79,6 +79,6 @@ fn vector(ui: Ui.View, label: []const u8, back: bool, values: []const f64, unit:
     const s = ui.with(.{ .size = .small, .folded = true }).section(label);
     const corner = s.corner();
     for (values, [_][]const u8{ "X", "Y", "Z" }, [_]Ui.Tone{ .danger, .success, .main }) |v, l, tone| corner.with(.{ .grow = 1, .tone = tone }).number(l, v, .{ .unit = .from(unit) }, .none);
-    if (back) corner.with(.{ .tone = .quiet, .icon = .from("undo-2") }).button(.empty, .none);
+    if (back) corner.with(.{ .tone = .quiet, .icon = .from("undo-2") }).button("", .none);
     s.named("X").text("1");
 }

@@ -11,6 +11,7 @@ pub const Router = @import("Router.zig");
 pub const Input = @import("Input.zig");
 pub const Focus = @import("Focus.zig");
 pub const Ime = @import("Ime.zig");
+pub const Sender = @import("Sender.zig");
 pub const messages = @import("messages.zig");
 
 pub const W = wraith.Wraith;

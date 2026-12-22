@@ -135,7 +135,8 @@ fn check(x: *Building, file: []const u8, before: []const u8, after: []const u8) 
     if ((try project.check(file, before)).len == 0) return error.Wrong;
 }
 
-fn write(x: *Building, file: []const u8, before: []const u8, after: []const u8) !void {
+/// Writes the file, if what's changed doesn't break it.
+pub fn write(x: *Building, file: []const u8, before: []const u8, after: []const u8) !void {
     if (std.mem.eql(u8, before, after)) return;
     try x.check(file, before, after);
     try x.shared.api.project().write(file, after);

@@ -1,6 +1,7 @@
 //! Controls for changing a setting or tweak value, except keys and entities.
 
 const std = @import("std");
+const copied = @import("lib_memory").copied;
 const handlers = @import("lib_view").handlers;
 const wraith = @import("wraith");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -41,4 +42,51 @@ pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const
         },
         .keys, .entity => {},
     }
+}
+
+/// A button to pick a path with, if `v` is one. `set` is called in a task, with copies of `args`. `gpa` outlives the pick.
+pub fn browse(a: std.mem.Allocator, gpa: std.mem.Allocator, ui: Ui.View, api: W.Api, tag: []const u8, v: *const W.SettingInfo, comptime set: anytype, args: anytype) !void {
+    const path = v.path.get() orelse return;
+    const Ask = struct {
+        arena: std.heap.ArenaAllocator,
+        api: W.Api,
+        options: W.PathOptions,
+        args: @TypeOf(args),
+
+        const Ask = @This();
+
+        fn start(from: std.mem.Allocator, to: W.Api, options: W.PathOptions, with: @TypeOf(args)) void {
+            const x = from.create(Ask) catch return;
+            x.* = .{ .arena = .init(from), .api = to, .options = undefined, .args = undefined };
+            x.options = copied(x.arena.allocator(), options) catch return x.drop();
+            x.args = copied(x.arena.allocator(), with) catch return x.drop();
+            _ = to.tasks().spawn(.owned(x, run, drop));
+        }
+
+        fn run(x: *Ask) void {
+            const picked = x.api.files().pickPath(x.options) catch return;
+            // A null one is empty here
+            if (picked.len == 0) return;
+            @call(.auto, set, x.args ++ .{W.SettingValue.of(.{ .text = .from(picked) })});
+        }
+
+        fn drop(x: *Ask) void {
+            const from = x.arena.child_allocator;
+            x.arena.deinit();
+            from.destroy(x);
+        }
+    };
+    const kinds = try a.alloc(W.FileKind, @intFromBool(v.extensions.len > 0));
+    for (kinds) |*k| k.* = .{ .extensions = .from(v.extensions.slice()) };
+    const now: skry.String = switch (v.value.get() orelse return) {
+        .text => |t| t,
+        else => return,
+    };
+    const options: W.PathOptions = .{ .what = if (path == .folder) .folder else .open, .title = v.label, .kinds = .from(kinds), .start = now, .tag = .from(tag) };
+    ui.with(.{ .key = .from("browse"), .tone = .quiet, .icon = .from("folder"), .tip = .from("Browse") }).button("", try handlers.press(a, Ask.start, .{ gpa, api, try copied(a, options), args }));
+}
+
+/// For `browse`, a tweak's value. In a task.
+pub fn setTweak(api: W.Api, id: skry.String, name: skry.String, to: W.SettingValue) void {
+    api.tweaks().set(id.slice(), name.slice(), to) catch |err| std.log.warn("can't change {s}: {t}", .{ name.slice(), err });
 }

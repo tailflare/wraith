@@ -45,13 +45,14 @@ fn rank(kind: W.ClaimKind) u8 {
         .changed => 1,
         .changedBefore => 2,
         .code, .memory => 3,
+        .reserved => 5,
         else => 4,
     };
 }
 
 pub fn color(kind: W.ClaimKind, colors: Ui.Colors) u32 {
     return switch (kind) {
-        .code, .memory => colors.success,
+        .code, .memory, .relay, .cave, .reserved => colors.success,
         .changed, .changedBefore => colors.hot,
         .breakpoint => colors.dangerLight,
         else => colors.warn,
@@ -61,7 +62,7 @@ pub fn color(kind: W.ClaimKind, colors: Ui.Colors) u32 {
 /// As `color`, where it's described.
 pub fn tone(kind: W.ClaimKind) Ui.Tone {
     return switch (kind) {
-        .code, .memory => .success,
+        .code, .memory, .relay, .cave, .reserved => .success,
         .changed, .changedBefore => .main,
         .breakpoint => .danger,
         else => .warning,
@@ -82,10 +83,13 @@ pub fn say(a: std.mem.Allocator, titles: *Titles, claim: *const W.Claim) []const
         .patch => "patch",
         .memory => "memory",
         .breakpoint => "breakpoint",
+        .relay => "relay",
+        .cave => "cave",
+        .reserved => "reserved place",
         else => if (claim.hook.get()) |hook| (if (hook == .inject) "injected code" else "hook code") else "code",
     };
     // Code shared by the hooks on one address has no owner
-    if (claim.kind == .code and claim.plugin.slice().len == 0) return what;
+    if (claim.plugin.slice().len == 0) return what;
     return units.say(a, "{s}'s {s}", .{ titles.of(claim.plugin.slice()), what });
 }
 

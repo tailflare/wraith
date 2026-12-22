@@ -10,8 +10,8 @@ const Native = sys.Win32.System.Native;
 const F = sys.Win32.Foundation;
 const Information = sys.Win32.System.SystemInformation;
 
-/// Stack size for our threads, as the game's default can be too small for std's 64 KiB path buffers. Smaller on x86, where a game may only have 2 GB of address space.
-pub const stack_reserve: usize = if (builtin.cpu.arch == .x86) 2 << 20 else 64 << 20;
+/// Stack size for our threads, as the game's default can be too small. No more than needed, as it takes space near the game's code.
+pub const stack_reserve: usize = if (builtin.cpu.arch == .x86) 2 << 20 else 4 << 20;
 
 /// Joined or detached once.
 pub const Thread = struct {
@@ -21,6 +21,18 @@ pub const Thread = struct {
     pub fn join(t: Thread) void {
         _ = Threading.WaitForSingleObject(t.handle, Threading.INFINITE);
         t.detach();
+    }
+
+    /// False if it's still running after `ms`. Else it's joined.
+    pub fn joinWithin(t: Thread, ms: u32) bool {
+        if (Threading.WaitForSingleObject(t.handle, ms) != .WAIT_OBJECT_0) return false;
+        t.detach();
+        return true;
+    }
+
+    /// What it's waiting on a drive for fails, if it is.
+    pub fn cancelIo(t: Thread) void {
+        _ = sys.Win32.System.IO.CancelSynchronousIo(t.handle);
     }
 
     pub fn detach(t: Thread) void {

@@ -105,7 +105,7 @@ pub fn build(b: *std.Build) void {
         tests.add(&.{tool.root_module});
     }
     // How Wraith's UI looks, outside a game
-    const demo_root = main.module("lib/ui/demo/main.zig", .{ .lib_imgui = layers.lib.imgui, .lib_ui = layers.lib.ui, .lib_math = layers.lib.math, .lib_gpu = layers.lib.gpu, .lib_os = layers.lib.os, .wraith_ui = layers.lib.ui_types });
+    const demo_root = main.module("lib/ui/demo/main.zig", .{ .lib_imgui = layers.lib.imgui, .lib_ui = layers.lib.ui, .lib_math = layers.lib.math, .lib_gpu = layers.lib.gpu, .lib_os = layers.lib.os, .lib_picker = layers.lib.picker, .lib_view = layers.lib.view, .wraith_ui = layers.lib.ui_types });
     demo_root.addImport("shared_resources", layers.shared.resources);
     const demo = b.addRunArtifact(b.addExecutable(.{ .name = "ui-demo", .root_module = demo_root }));
     tests.add(&.{demo_root});

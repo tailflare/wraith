@@ -30,6 +30,7 @@ hooks: std.ArrayList(*Hook) = .empty,
 resume_addr: usize = 0,
 /// A function's `[jump through cell | cell | trampoline]`.
 place: ?mem.Placement = null,
+claimed: ?*mem.claims.Claim = null,
 patch_len: u8 = 0,
 stolen_len: u8 = 0,
 patch_bytes: [asm_.max_jmp_len]u8 = @splat(0),
@@ -40,13 +41,16 @@ const head_room = 16;
 const cell_offset = 8;
 
 /// Prepares a patch of at least `replace` bytes of whole instructions, through a cell that leads to the original. `patch` applies it.
-pub fn createCode(gpa: std.mem.Allocator, address: usize, replace: u8) !*Target {
+pub fn createCode(gpa: std.mem.Allocator, address: usize, replace: u8, owner: []const u8) !*Target {
     if (!mem.isReadable(address, 1)) return error.InvalidAddress;
-    var place = try mem.Placement.place(.{ .target = address, .code = head_room + trampolineRoom(address, replace) });
+    var place, const rel = moveOut(address, replace, false, owner) catch |err| switch (err) {
+        // Some code can't run far away, or has no room for a long jump
+        error.UnsupportedInstruction, error.FunctionTooSmall => moveOut(address, replace, true, owner) catch return err,
+        else => return err,
+    };
     errdefer place.free();
     const base = @intFromPtr(place.code.ptr);
     const tramp = base + head_room;
-    const rel = try relocate.buildTrampoline(address, @max(place.jumpLen(), replace), tramp, place.code[head_room..]);
     const targeted = if (replace > 0) replace else rel.firstLen();
     const resume_offset = rel.after(targeted) orelse return error.SplitsInstruction;
     place.code[0..asm_.jmp_through_len].* = asm_.encodeJmpThrough(base, base + cell_offset) orelse return error.OutOfReach;
@@ -70,6 +74,13 @@ pub fn createCode(gpa: std.mem.Allocator, address: usize, replace: u8) !*Target 
         .original_bytes = rel.original_bytes,
     };
     return t;
+}
+
+/// Places its code and moves the instructions the patch covers there.
+fn moveOut(address: usize, replace: u8, only_near: bool, owner: []const u8) !struct { mem.Placement, relocate.RelocateResult } {
+    var place = try mem.Placement.place(.{ .target = address, .code = head_room + trampolineRoom(address, replace), .only_near = only_near, .owner = owner });
+    errdefer place.free();
+    return .{ place, try relocate.buildTrampoline(address, @max(place.jumpLen(), replace), @intFromPtr(place.code.ptr) + head_room, place.code[head_room..]) };
 }
 
 /// A target for the function pointer at `address`. Hooks replace the pointer.
@@ -100,6 +111,7 @@ pub fn setHead(t: *Target, old: usize, new: usize) !void {
 /// Frees a function's code that was never patched in.
 pub fn discard(t: *Target, gpa: std.mem.Allocator) void {
     if (t.place) |*place| place.free();
+    if (t.claimed) |c| mem.claims.drop(c);
     t.hooks.deinit(gpa);
     gpa.destroy(t);
 }
@@ -107,18 +119,18 @@ pub fn discard(t: *Target, gpa: std.mem.Allocator) void {
 /// Restores the function and frees its code, once it has no hooks. Leaks the code if something may still reach it.
 pub fn destroy(t: *Target, gpa: std.mem.Allocator) void {
     std.debug.assert(t.hooks.items.len == 0);
+    defer gpa.destroy(t);
     t.hooks.deinit(gpa);
-    if (t.place) |*place| if (t.unpatch()) {
-        var guard = t.freezeLeft() catch |err| {
-            log.err("Couldn't safely free the hook code for 0x{x} ({}), leaking it", .{ t.address, err });
-            return gpa.destroy(t);
-        };
+    // Still claimed if it's still patched
+    if (t.place != null and !t.unpatch()) return;
+    if (t.claimed) |c| mem.claims.drop(c);
+    if (t.place) |*place| {
+        var guard = t.freezeLeft() catch |err| return log.err("Couldn't safely free the hook code for 0x{x} ({}), leaking it", .{ t.address, err });
         const restored = place.unlink();
         guard.deinit();
         place.free();
         if (!restored) log.warn("Couldn't restore the code cave for 0x{x}", .{t.address});
-    };
-    gpa.destroy(t);
+    }
 }
 
 /// Bytes it overwrites. For a slot, the pointer.
@@ -131,7 +143,7 @@ pub fn placedRanges(t: *const Target) [2]os.freeze.CodeRange {
     const p = t.place orelse return @splat(.{ .start = 0, .len = 0 });
     return .{
         .{ .start = @intFromPtr(p.code.ptr), .len = p.code.len },
-        .{ .start = p.relay, .len = if (p.relay != 0) asm_.abs_jmp_len else 0 },
+        .{ .start = p.relay, .len = if (p.relay != 0) asm_.jmp_through_len else 0 },
     };
 }
 

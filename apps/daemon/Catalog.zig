@@ -20,6 +20,9 @@ const log = std.log.scoped(.daemon);
 
 const Error = C.BootError.Error;
 
+/// A catalog with nothing in it.
+const none: catalog.Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = "" };
+
 /// The site's, or the copy saved last if it can't be had.
 fn get(d: *Daemon, a: std.mem.Allocator, why: *Why) Why.Error!catalog.Catalog {
     const c = try catalog.get(a, &d.unit, d.io(), d.options.catalog, d.options.roots.catalog(a) catch |err| return why.fail("can't find where the catalog's saved: {t}", .{err}), why);
@@ -80,11 +83,14 @@ fn placeOf(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }!in
     try plugins.scan(a, &d.unit, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
     var builtins: std.ArrayList([]const u8) = .empty;
     for (found.items) |f| if (f.read == .ok) try builtins.append(a, f.read.ok.id);
+    var dev: std.ArrayList([]const u8) = .empty;
+    for (try d.devBuilds(a, try d.settings.devFolders(a))) |b| if (b.twin == null) try dev.append(a, b.id orelse continue);
     return .{
         .api = &d.unit,
         .plugins = try d.options.roots.plugins(a),
         .downloads = try std.fs.path.join(a, &.{ try d.options.roots.catalog(a), "downloads" }),
         .builtins = builtins.items,
+        .dev = dev.items,
         .report = d.work.report(),
     };
 }
@@ -136,8 +142,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             break :blk null;
         },
     };
-    const empty: catalog.Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = "" };
-    const c = if (got) |*x| x else &empty;
+    const c = if (got) |*x| x else &none;
     const here: ?Here = if (game) |id| try hereOf(a, c, try d.inspectedOf(a, id), null) else null;
     const yours = try heresOf(d, a, c);
     const off: []const []const u8 = if (game) |id| try d.settings.offIn(a, id) else &.{};
@@ -243,12 +248,22 @@ pub fn installLater(d: *Daemon, id: []const u8, version: ?[]const u8, resolver: 
     changeLater(d, .{ .install = .{ id, version } }, resolver);
 }
 
+pub fn installPackageLater(d: *Daemon, path: []const u8, resolver: rt.Resolver) void {
+    changeLater(d, .{ .package = path }, resolver);
+}
+
 pub fn updateLater(d: *Daemon, id: ?[]const u8, resolver: rt.Resolver) void {
     changeLater(d, .{ .update = id }, resolver);
 }
 
 const Change = union(enum) {
     install: struct { []const u8, ?[]const u8 },
+
+    /// The path of a `.wrp`.
+    package: []const u8,
+
+    /// What the project depends on.
+    needed: []const W.Dependency,
 
     /// One, or all the catalog installed.
     update: ?[]const u8,
@@ -270,22 +285,46 @@ fn change(d: *Daemon, a: std.mem.Allocator, what: Change) (Error || error{OutOfM
     defer d.changing_plugins.unlock(io);
     switch (what) {
         .install => |x| d.work.begin(.installing, x[0], ""),
+        .package, .needed => d.work.begin(.installing, "", ""),
         .update => |one| d.work.begin(.updating, one orelse "", ""),
     }
     defer d.work.end();
     var why: Why = .{ .a = a };
-    const c = get(d, a, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else refuse(d, &why);
     const place = placeOf(d, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
+    // These may need nothing from it
+    var missing: ?[]const u8 = null;
+    const c = get(d, a, &why) catch |err| blk: {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        switch (what) {
+            .package, .needed => {},
+            .install, .update => return refuse(d, &why),
+        }
+        missing = why.text;
+        break :blk none;
+    };
     const done = switch (what) {
+        .package => |path| package(a, io, &c, place, path, &why),
+        .needed => |depends| installs.addNeeded(a, io, &c, place, "the project", depends, &why),
         .install => |x| installs.add(a, io, &c, place, x[0], x[1], false, &why),
         .update => |one| update(a, io, &c, place, one, &why),
-    } catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else refuse(d, &why);
+    } catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        if (missing) |text| why.text = try std.fmt.allocPrint(a, "{s}. Wraith can't get the catalog: {s}", .{ why.text, text });
+        return refuse(d, &why);
+    };
     for (done) |x| log.info("{s} {s}{s}{s}", .{ x.id, x.version orelse "taken out", if (x.was != null) ", was " else "", x.was orelse "" });
     if (done.len > 0) {
         d.reload();
         d.changes.mark(.plugins);
     }
     return done;
+}
+
+fn package(a: std.mem.Allocator, io: std.Io, c: *const catalog.Catalog, place: installs.Place, path: []const u8, why: *Why) Why.Error![]const installs.Change {
+    if (!std.fs.path.isAbsolute(path)) return why.fail("enter a full path, like C:\\games\\mine.wrp", .{});
+    var text: []const u8 = "";
+    const p = plugins.Package.read(a, place.api, io, path, &text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s}", .{text});
+    return installs.addPackage(a, io, c, place, &p, why);
 }
 
 /// `one`, or every plugin the catalog installed, to its newest. Stops at the first that can't be.
@@ -347,6 +386,14 @@ pub const GameChanged = skry.Result(W.CatalogError, skry.Slice(W.PluginChange));
 
 pub fn installForLater(d: *Daemon, id: []const u8, resolver: rt.Resolver) void {
     changeForLater(d, .{ .install = .{ id, null } }, resolver);
+}
+
+pub fn installPackageForLater(d: *Daemon, path: []const u8, resolver: rt.Resolver) void {
+    changeForLater(d, .{ .package = path }, resolver);
+}
+
+pub fn installNeededForLater(d: *Daemon, depends: []const W.Dependency, resolver: rt.Resolver) void {
+    changeForLater(d, .{ .needed = depends }, resolver);
 }
 
 pub fn updateForLater(d: *Daemon, id: ?[]const u8, resolver: rt.Resolver) void {

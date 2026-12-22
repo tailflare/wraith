@@ -30,7 +30,25 @@ pub const Options = struct {
 const guessed_sizes = [_]u16{ 4, 8, 1, 2, 16, 32, 64, 10, 6, 0, 28, 14, 108, 94, 512, 576 };
 
 pub fn encode(insn: *const Instruction, address: usize, options: Options) error{CannotEncode}!Encoded {
+    if (leadingByte(insn)) |byte| {
+        var rest = insn.*;
+        rest.waits = false;
+        rest.prefixes.rep = false;
+        rest.prefixes.repe = false;
+        var out = try encode(&rest, address +% 1, options);
+        @memmove(out.bytes[1..][0..out.len], out.bytes[0..out.len]);
+        out.bytes[0] = byte;
+        out.len += 1;
+        return out;
+    }
     return encodeMasked(insn, address, options) catch |err| (farBranch(insn, address) orelse err);
+}
+
+/// What Zydis doesn't take as part of the instruction: a `wait`, or `rep ret`'s prefix, which does nothing.
+fn leadingByte(insn: *const Instruction) ?u8 {
+    if (insn.waits) return 0x9B;
+    const is_ret = insn.mnemonic.id == zydis.ZYDIS_MNEMONIC_RET;
+    return if (is_ret and (insn.prefixes.rep or insn.prefixes.repe)) 0xF3 else null;
 }
 
 fn encodeMasked(insn: *const Instruction, address: usize, options: Options) error{CannotEncode}!Encoded {
@@ -153,14 +171,15 @@ fn encodeExact(insn: *const Instruction, address: usize, options: Options) error
         break :sizes sizes_buf[0..n];
     };
     const ip_relative: []const bool = if (root.is64 and mem_index != null and isAbsolute(insn.operands[mem_index.?].mem)) &.{ true, false } else &.{false};
-    const reps: []const u64 = if (insn.prefixes.rep) &.{ zydis.ZYDIS_ATTRIB_HAS_REP, zydis.ZYDIS_ATTRIB_HAS_REPE } else &.{0};
+    // `rep` and `repe` are the same byte, and which one Zydis wants depends on the instruction
+    const reps: []const u64 = if (insn.prefixes.rep or insn.prefixes.repe) &.{ zydis.ZYDIS_ATTRIB_HAS_REP, zydis.ZYDIS_ATTRIB_HAS_REPE } else &.{0};
     const Width = @FieldType(zydis.ZydisEncoderRequest, "branch_width");
     const widths: []const Width = if (options.long_branch) &.{ zydis.ZYDIS_BRANCH_WIDTH_32, zydis.ZYDIS_BRANCH_WIDTH_NONE } else &.{zydis.ZYDIS_BRANCH_WIDTH_NONE};
 
     for (widths) |width| for (reps) |rep| for (ip_relative) |rip| for (sizes) |size| for ([_]bool{ false, true }) |reinterpret| {
         var attempt = request;
         attempt.branch_width = width;
-        if (rep != 0) attempt.prefixes = (request.prefixes & ~@as(u64, zydis.ZYDIS_ATTRIB_HAS_REP)) | rep;
+        if (rep != 0) attempt.prefixes = (request.prefixes & ~@as(u64, zydis.ZYDIS_ATTRIB_HAS_REP | zydis.ZYDIS_ATTRIB_HAS_REPE)) | rep;
         if (mem_index) |i| {
             attempt.operands[i].mem.size = size;
             if (rip) attempt.operands[i].mem.base = zydis.ZYDIS_REGISTER_RIP;

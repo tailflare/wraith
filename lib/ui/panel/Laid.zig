@@ -141,7 +141,7 @@ pub fn show(l: *Laid, p: *Panel, w: *Widgets, all: Rect) void {
     root.at = .{ .x = p.padding.x, .y = p.padding.y, .w = @max(c.ImGui_GetContentRegionAvail().x - 2 * p.padding.x, 1), .h = 0 };
     root.at.h = layout.place(root, root.at.w);
     const left = r.h - 2 * p.padding.y - root.at.h;
-    if (left > 0 and Layout.fills(root)) Layout.stretch(root, left);
+    if (Layout.fills(root)) Layout.stretch(root, @max(left, 0));
     painting.paint(root, held.from);
     if (!p.docked) over.commands(&painting, tree) else if (!c.ImGui_IsPopupOpen(null, c.ImGuiPopupFlags_AnyPopup)) {
         l.used = if (painting.row orelse painting.menu) |n| n.id else null;

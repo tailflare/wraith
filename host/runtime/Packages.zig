@@ -1,4 +1,4 @@
-//! `Wraith.Plugins`' packages. Each is read or installed in its own task.
+//! `Wraith.Plugins`' packages. Each is read in its own task, and the daemon installs them.
 
 const std = @import("std");
 const usage = @import("lib_usage");
@@ -17,8 +17,8 @@ const gpa = usage.heap.named("plugins");
 pub const Result = skry.Result(W.PackageError, W.PluginPackage);
 const Error = W.PackageError.Error;
 
-/// `T` is `Result` to read the one at `path`, or the error alone to install it.
-pub fn start(p: *Plugins, comptime T: type, path: []const u8) Skry.Promise(T) {
+/// Reads the one at `path`, in its own task.
+pub fn startRead(p: *Plugins, path: []const u8) Skry.Promise(Result) {
     const Job = struct {
         plugins: *Plugins,
         resolver: rt.Resolver,
@@ -29,15 +29,12 @@ pub fn start(p: *Plugins, comptime T: type, path: []const u8) Skry.Promise(T) {
                 gpa.free(j.path);
                 gpa.destroy(j);
             }
-            if (T == Result) {
-                // What it points at is held with it
-                const a = rt.holding(&j.resolver);
-                return rt.resolve(j.resolver, Result.from(read(j.plugins, a, j.path) catch |err| return rt.resolve(j.resolver, Result.from(err))));
-            }
-            rt.resolve(j.resolver, W.PackageError.from(install(j.plugins, j.path)));
+            // What it points at is held with it
+            const a = rt.holding(&j.resolver);
+            rt.resolve(j.resolver, Result.from(read(j.plugins, a, j.path) catch |err| return rt.resolve(j.resolver, Result.from(err))));
         }
     };
-    const pair = rt.make(p.runtime, Skry.Promise(T)) catch return .none;
+    const pair = rt.make(p.runtime, Skry.Promise(Result)) catch return .none;
     const job = gpa.create(Job) catch {
         pair.resolver.fail(.internal);
         return pair.promise;
@@ -75,19 +72,6 @@ pub fn write(p: *Plugins, path: []const u8, files: []const W.FileData) Error!voi
     var why: []const u8 = "";
     const bytes = folders.Package.pack(a, p.host.api, all, &.{}, &why) catch |err| return explained(p, err, why);
     lib_files.writeOne(a, p.host.fibers.io(), path, bytes) catch |err| return rt.explain(p.runtime, error.Failed, "can't write {s}: {t}", .{ path, err });
-}
-
-fn install(p: *Plugins, path: []const u8) Error!void {
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const package = try open(p, a, path);
-    const id = package.definition.id;
-    if (p.isBuiltIn(id)) return rt.explain(p.runtime, error.BuiltIn, "{s} comes with Wraith, so you can't install it", .{id});
-    const folder = folderOf(p, a) catch |err| return explained(p, err, "");
-    var why: []const u8 = "";
-    package.install(a, p.host.fibers.io(), folder orelse return explained(p, error.Failed, "can't install it, the game isn't known"), &why) catch |err| return explained(p, err, why);
-    p.host.log.print(.info, "wraith.plugins", "installed {s} {s}", .{ id, package.definition.version });
 }
 
 fn open(p: *Plugins, a: std.mem.Allocator, path: []const u8) Error!folders.Package {

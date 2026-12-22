@@ -21,7 +21,8 @@ pub fn labelWidth(w: *const Widgets, text: []const u8) f32 {
 pub fn labelRoom(w: *const Widgets, small: bool, wide: f32, text: []const u8) f32 {
     if (text.len == 0) return 0;
     if (small) return @round(@min(@max(wide * 0.36, 70), 170));
-    return @round(@max(@min(w.labelWidth(text), wide / 2), if (wide > 400) wide * 0.4 else 0));
+    const least: f32 = if (wide > 400) 0.4 else if (wide > 240) 0.42 else 0;
+    return @round(@max(@min(w.labelWidth(text), wide / 2), wide * least));
 }
 
 /// Returns the space after it.

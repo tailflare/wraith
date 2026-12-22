@@ -172,7 +172,7 @@ pub const Tile = struct {
         s.lock.lock();
         defer s.lock.unlock();
         try s.tiles.ensureUnusedCapacity(s.a, 1);
-        try things.add(&t.thing);
+        try things.addProviding(&t.thing, .{ .kind = .tile, .name = copy.label.slice() });
         s.last +%= 1;
         t.id = s.last;
         s.place(t);

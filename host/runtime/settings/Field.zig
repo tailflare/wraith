@@ -101,7 +101,7 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
         .optional => |child| if (x.entities and isEntity(u, child)) {
             out.optional = true;
             out.kind = .entity;
-            out.has = try componentsOf(a, u, x.attributes, "Wraith.Has");
+            out.has = try namesOf(a, u, x.attributes, "Wraith.Has");
         } else if (enumOf(u, child)) |e| {
             out.optional = true;
             const nothing = if (u.attribute(x.attributes, "Wraith.Nothing")) |n| string(n, 0) else null;
@@ -109,15 +109,15 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
         },
         .decl => if (x.entities and isEntity(u, x.type)) {
             out.kind = .entity;
-            out.has = try componentsOf(a, u, x.attributes, "Wraith.Has");
+            out.has = try namesOf(a, u, x.attributes, "Wraith.Has");
         } else if (enumOf(u, x.type)) |e| try out.members(a, u, variant, e, null),
         else => {},
     }
     return out;
 }
 
-/// The components its `Has` or `Needs` says, in full.
-pub fn componentsOf(a: Allocator, u: *const Unit, attributes: []const Unit.Attribute, name: []const u8) error{OutOfMemory}![]const []const u8 {
+/// What its attribute called `name` names, like the components of its `Has`, in full.
+pub fn namesOf(a: Allocator, u: *const Unit, attributes: []const Unit.Attribute, name: []const u8) error{OutOfMemory}![]const []const u8 {
     const items = switch (argument(u.attribute(attributes, name) orelse return &.{}, 0) orelse return &.{}) {
         .items => |i| i,
         else => return &.{},

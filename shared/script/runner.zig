@@ -30,6 +30,7 @@ pub const Options = struct {
 /// - `open(e, Options) error{OutOfMemory}!void`, which runs nothing
 /// - `run(e, a, file, text) error{OutOfMemory}!?[]const u8`, which returns any problem
 /// - `main(e, file, text) error{OutOfMemory, Failed}!W.PluginMain`, a plugin's code, which logs any problem
+/// - `prelude(e, a, file) error{OutOfMemory}!?[]const u8`, which runs one like a file it imports and returns any problem
 /// - `stop(e)`, after which nothing else runs
 /// - `Repl` and `Parts`, from its `core`
 /// - `close(e)`, once nothing calls into it
@@ -69,7 +70,7 @@ pub fn Runner(comptime Engine: type) type {
             var heap: sync.Heap = .{ .heap = wraith.scope(Engine.language).heap() };
             const s = try heap.allocator().create(Script);
             errdefer heap.allocator().destroy(s);
-            s.* = .{ .source = source, .runtime = wraith.runtime(), .heap = heap, .engine = undefined };
+            s.* = .{ .source = source, .runtime = wraith.runtime(), .heap = heap, .engine = undefined, .preparing = .{ .tasks = wraith.tasks() } };
             const gpa = s.heap.allocator();
             var arena: std.heap.ArenaAllocator = .init(gpa);
             const unit, const variant = unitOf(arena.allocator(), source, wraith.log()) catch |err| {
@@ -86,6 +87,20 @@ pub fn Runner(comptime Engine: type) type {
             runtime: rt.Runtime,
             heap: sync.Heap,
             engine: Engine,
+
+            /// Held while its preludes run, which the first block to start does.
+            preparing: sync.Lock,
+            is_prepared: bool = false,
+
+            fn prepare(s: *Script) error{ OutOfMemory, Failed }!void {
+                s.preparing.lock();
+                defer s.preparing.unlock();
+                if (s.is_prepared) return;
+                var arena: std.heap.ArenaAllocator = .init(s.heap.allocator());
+                defer arena.deinit();
+                for (s.source.preludes()) |file| if (try s.engine.prelude(arena.allocator(), file.slice())) |why| return rt.explain(s.runtime, error.Failed, "{s}", .{why});
+                s.is_prepared = true;
+            }
 
             pub fn block(s: *Script, part: u32, wraith: W.Api) W.ScriptBlock {
                 const a = s.heap.allocator();
@@ -138,11 +153,13 @@ pub fn Runner(comptime Engine: type) type {
             }
 
             pub fn start(b: *Block) Promise {
+                b.script.prepare() catch |err| return b.failed(err);
                 if (b.of) |x| return x.start();
-                return b.settled(b.runWhole() catch |err| switch (err) {
-                    error.OutOfMemory => rt.explain(b.script.runtime, error.Failed, "out of memory", .{}),
-                    error.Failed => error.Failed,
-                });
+                return b.settled(b.runWhole() catch |err| return b.failed(err));
+            }
+
+            fn failed(b: *Block, err: error{ OutOfMemory, Failed }) Promise {
+                return b.settled(if (err == error.OutOfMemory) rt.explain(b.script.runtime, error.Failed, "out of memory", .{}) else error.Failed);
             }
 
             fn runWhole(b: *Block) error{ OutOfMemory, Failed }!void {
@@ -162,9 +179,8 @@ pub fn Runner(comptime Engine: type) type {
                 return b.settled({});
             }
 
-            pub fn act(b: *Block, name: []const u8) Promise {
-                if (b.of) |x| return x.act(name);
-                return b.settled(rt.explain(b.script.runtime, error.Failed, "only Skry has actions", .{}));
+            pub fn changed(b: *Block) Promise {
+                return if (b.of) |x| x.changed() else b.settled({});
             }
 
             pub fn made(b: *Block, name: []const u8) usize {
@@ -227,11 +243,14 @@ pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemo
     return .{ unit, variant };
 }
 
-/// The file `name` is to code in the file `from`, like `./util` beside it. Null if `name` isn't a path like that.
+/// The file `name` is to code in the file `from`, like `./util` beside it, in the same plugin. Null if `name` isn't a path like that.
 pub fn fileBeside(a: Allocator, from: []const u8, name: []const u8, extension: []const u8) error{OutOfMemory}!?[:0]const u8 {
     if (!std.mem.startsWith(u8, name, "./") and !std.mem.startsWith(u8, name, "../")) return null;
     const file = if (std.mem.endsWith(u8, name, extension)) name else try std.mem.concat(a, u8, &.{ name, extension });
-    return try a.dupeSentinel(u8, try std.fs.path.resolvePosix(a, &.{ std.fs.path.dirnamePosix(from) orelse ".", file }), 0);
+    // A prelude's has its plugin first
+    const plugin = if (std.mem.findScalar(u8, from, ':')) |at| at + 1 else 0;
+    const path = try std.fs.path.resolvePosix(a, &.{ std.fs.path.dirnamePosix(from[plugin..]) orelse ".", file });
+    return try std.mem.concatWithSentinel(a, u8, &.{ from[0..plugin], path }, 0);
 }
 
 test fileBeside {
@@ -241,5 +260,7 @@ test fileBeside {
     try std.testing.expectEqualStrings("util.lua", (try fileBeside(a, "main.lua", "./util", ".lua")).?);
     try std.testing.expectEqualStrings("more/inner.lua", (try fileBeside(a, "main.lua", "./more/inner.lua", ".lua")).?);
     try std.testing.expectEqualStrings("util.lua", (try fileBeside(a, "more/inner.lua", "../util", ".lua")).?);
+    try std.testing.expectEqualStrings("example.tools:util.lua", (try fileBeside(a, "example.tools:init.lua", "./util", ".lua")).?);
+    try std.testing.expectEqualStrings("example.tools:util.lua", (try fileBeside(a, "example.tools:lua/init.lua", "../util", ".lua")).?);
     try std.testing.expectEqual(null, try fileBeside(a, "main.lua", "example.lib", ".lua"));
 }

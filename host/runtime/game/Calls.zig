@@ -1,5 +1,4 @@
-//! `Types.stub` and `Types.caller`: native code made at run time from a plugin's Skry, for plugins that find their own
-//! `[Locates]` attributes and can't make it themselves.
+//! `Code.caller` and `Code.stub`: a plugin's calls to and from native code by signatures known at run time.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,20 +8,44 @@ const dyn = @import("skry_dyn");
 const wraith = @import("wraith");
 const Locating = @import("../Locating.zig");
 const PluginSkry = @import("../PluginSkry.zig");
-const Problem = @import("../game/Names.zig").Problem;
+const Problem = @import("Names.zig").Problem;
 const Things = @import("../Things.zig");
+const Api = @import("shared_units");
 const W = wraith.Wraith;
-const skry = wraith.skry;
 const Unit = lang.Unit;
-const Error = W.TypeError.Error;
+const Error = error{ NotFound, Unsupported, Failed };
+
+const Calls = @This();
 
 const gpa = usage.heap.named("calls");
 
-/// What `Types.stub` hands its arguments to.
-pub const To = @typeInfo(@TypeOf(W.Types.stub)).@"fn".param_types[3].?;
+things: *Things,
+
+/// Wraith's own, for code that sees no more.
+api: *const Api,
+
+/// What its code sees.
+checked: ?PluginSkry.Checked.Seen = null,
+entries: Entries = .{},
+
+/// Once its things are gone.
+pub fn deinit(c: *Calls) void {
+    c.entries.deinit();
+}
+
+pub fn caller(c: *Calls, signature: W.CallSignature, why: *Problem) Error!W.Caller {
+    return .from(try Caller.create(c, signature, why));
+}
+
+pub fn stub(c: *Calls, plugin: []const u8, decl: []const u8, to: To, why: *Problem) Error!W.CallStub {
+    return .from(try Stub.create(c, plugin, decl, to, why));
+}
+
+/// What `Code.stub` hands its arguments to.
+pub const To = @typeInfo(@TypeOf(W.Code.stub)).@"fn".param_types[3].?;
 
 /// Where a plugin's stubs' entries are, freed once its code's gone.
-pub const Entries = struct {
+const Entries = struct {
     lock: os.sync.Mutex = .{},
     stubs: dyn.Stubs = .{},
 
@@ -35,31 +58,50 @@ pub const Entries = struct {
     }
 };
 
-/// The unit of plugin `id`, whose code has to be asking for something found by a plugin, held till `unref`.
-fn checkedOf(id: []const u8, why: *Problem) Error!PluginSkry.Checked.Seen {
-    return Locating.checkedOf(id) orelse {
+/// The unit types are named in, held till `unref`.
+const Sees = struct {
+    unit: *const Unit,
+    variant: usize,
+    checked: ?*const PluginSkry.Checked,
+
+    fn unref(s: Sees) void {
+        if (s.checked) |c| c.unref();
+    }
+};
+
+/// This plugin's own if `id` is empty, else that of one asking for something found by a plugin.
+fn seen(c: *const Calls, id: []const u8, why: *Problem) Error!Sees {
+    if (id.len == 0) {
+        const s = c.checked orelse return .{ .unit = &c.api.unit, .variant = c.api.variant, .checked = null };
+        s.checked.ref();
+        return .{ .unit = s.unit, .variant = s.variant, .checked = s.checked };
+    }
+    const s = Locating.checkedOf(id) orelse {
         why.print("{s} isn't running, or asks for nothing a plugin finds", .{id});
         return error.NotFound;
     };
+    return .{ .unit = s.unit, .variant = s.variant, .checked = s.checked };
 }
 
 /// Native code with function `decl`'s signature, handing its arguments to `to`.
-pub const Stub = struct {
+const Stub = struct {
     thing: Things.Thing,
     entries: *Entries,
-    checked: PluginSkry.Checked.Seen,
+    sees: Sees,
     plan: dyn.Plan,
     closure: *dyn.Closure,
     to: Things.Callback(To),
     retired: std.DoublyLinkedList.Node = .{},
 
-    pub fn create(things: *Things, entries: *Entries, plugin: []const u8, decl: []const u8, to: To, why: *Problem) Error!*Stub {
+    fn create(c: *Calls, plugin: []const u8, decl: []const u8, to: To, why: *Problem) Error!*Stub {
         errdefer to.drop();
-        const seen = try checkedOf(plugin, why);
-        errdefer seen.checked.unref();
-        const u = seen.unit;
+        const things = c.things;
+        const entries = &c.entries;
+        const sees = try c.seen(plugin, why);
+        errdefer sees.unref();
+        const u = sees.unit;
         const d = u.decl(u.find(decl) orelse {
-            why.print("{s} has no {s}", .{ plugin, decl });
+            why.print("{s} isn't in {s}'s Skry", .{ decl, if (plugin.len > 0) plugin else "this plugin" });
             return error.NotFound;
         });
         if (d.kind != .function) {
@@ -68,9 +110,9 @@ pub const Stub = struct {
         }
         const s = gpa.create(Stub) catch return error.Failed;
         errdefer gpa.destroy(s);
-        s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .entries = entries, .checked = seen, .plan = undefined, .closure = undefined, .to = .init(things, to) };
+        s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .entries = entries, .sees = sees, .plan = undefined, .closure = undefined, .to = .init(things, to) };
         errdefer s.to.forget();
-        s.plan = dyn.Plan.make(gpa, u, d.kind.function.signature, seen.variant, &.{}) catch |err| return unsupported(err, decl, why);
+        s.plan = dyn.Plan.make(gpa, u, d.kind.function.signature, sees.variant, &.{}) catch |err| return unsupported(err, decl, why);
         errdefer s.plan.deinit(gpa);
         {
             entries.lock.lock();
@@ -118,7 +160,7 @@ pub const Stub = struct {
     fn free(s: *Stub) void {
         s.closure.destroy(gpa, &s.entries.stubs);
         s.plan.deinit(gpa);
-        s.checked.checked.unref();
+        s.sees.unref();
         gpa.destroy(s);
     }
 };
@@ -130,24 +172,27 @@ fn release(e: *Entries, c: *dyn.Closure) void {
 }
 
 /// Calls native code with one signature, planned once.
-pub const Caller = struct {
+const Caller = struct {
     thing: Things.Thing,
     plan: dyn.Plan,
 
-    pub fn create(things: *Things, plugin: []const u8, params: []const skry.String, result: []const u8, why: *Problem) Error!*Caller {
-        const seen = try checkedOf(plugin, why);
-        defer seen.checked.unref();
-        const u = seen.unit;
+    fn create(calls: *Calls, signature: W.CallSignature, why: *Problem) Error!*Caller {
+        const things = calls.things;
+        const plugin = signature.plugin.slice();
+        const params = signature.params.slice();
+        const sees = try calls.seen(plugin, why);
+        defer sees.unref();
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
+        const u = try withPlain(a, sees.unit);
         const taken = a.alloc(Unit.Param, params.len) catch return error.Failed;
-        for (params, taken) |p, *to| to.* = .{ .name = "", .type = try typeNamed(a, u, plugin, p.slice(), why) };
-        const sig: Unit.Signature = .{ .params = taken, .ret = try typeNamed(a, u, plugin, result, why) };
+        for (params, taken) |p, *to| to.* = .{ .name = "", .type = try typeNamed(a, &u, p.slice(), why) };
+        const sig: Unit.Signature = .{ .params = taken, .ret = try typeNamed(a, &u, signature.result.slice(), why), .convention = conventionOf(signature.convention) orelse return error.Unsupported };
         const c = gpa.create(Caller) catch return error.Failed;
         errdefer gpa.destroy(c);
         c.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .plan = undefined };
-        c.plan = dyn.Plan.make(gpa, u, sig, seen.variant, &.{}) catch |err| return unsupported(err, "its signature", why);
+        c.plan = dyn.Plan.make(gpa, &u, sig, sees.variant, &.{}) catch |err| return unsupported(err, "its signature", why);
         errdefer c.plan.deinit(gpa);
         things.add(&c.thing) catch return error.Failed;
         return c;
@@ -174,8 +219,33 @@ pub const Caller = struct {
     }
 };
 
+/// `u` with every type that has no name of its own, as it only has those it uses.
+fn withPlain(a: std.mem.Allocator, u: *const Unit) Error!Unit {
+    var out = u.*;
+    out.types = std.mem.concat(a, Unit.Type, &.{ u.types, &plain }) catch return error.Failed;
+    return out;
+}
+
+const plain = blk: {
+    var list: []const Unit.Type = &.{ .void, .bool, .usize, .isize, .{ .float = 32 }, .{ .float = 64 } };
+    for ([_]u8{ 8, 16, 32, 64 }) |bits| list = list ++ [_]Unit.Type{ .{ .int = .{ .signed = true, .bits = bits } }, .{ .int = .{ .signed = false, .bits = bits } } };
+    break :blk list[0..list.len].*;
+};
+
+/// Null for one that isn't of the enum.
+fn conventionOf(c: W.CallConvention) ?Unit.Convention {
+    return switch (c) {
+        .c => .c,
+        .system => .system,
+        .stdcall => .stdcall,
+        .thiscall => .thiscall,
+        .fastcall => .fastcall,
+        else => null,
+    };
+}
+
 /// The type spelled `name` in `u`, like `i32`, `*Transform` or `Math.Vec3f`.
-fn typeNamed(a: std.mem.Allocator, u: *const Unit, plugin: []const u8, name: []const u8, why: *Problem) Error!Unit.TypeId {
+fn typeNamed(a: std.mem.Allocator, u: *const Unit, name: []const u8, why: *Problem) Error!Unit.TypeId {
     if (u.find(name)) |d| if (u.decl(d).type) |t| return t;
     var out: std.Io.Writer.Allocating = .init(a);
     for (0..u.types.len) |i| {
@@ -184,7 +254,7 @@ fn typeNamed(a: std.mem.Allocator, u: *const Unit, plugin: []const u8, name: []c
         u.spell(&out.writer, t) catch return error.Failed;
         if (std.mem.eql(u8, out.written(), name)) return t;
     }
-    why.print("{s} isn't a type in {s}'s Skry", .{ name, plugin });
+    why.print("{s} isn't a type here", .{name});
     return error.NotFound;
 }
 

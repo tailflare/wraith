@@ -64,6 +64,23 @@ test "single instructions" {
     try testing.expectEqualSlices(u8, &.{ 0xEB, 0x0E }, one.slice());
 }
 
+test "shorter ways to write one" {
+    try expectBytes(&.{ 0xDE, 0xC1 }, "faddp");
+    try expectBytes(&.{ 0xDE, 0xCA }, "fmulp st(2)");
+    try expectBytes(&.{ 0xDD, 0xD8 }, "fstp st");
+    try expectBytes(&.{ 0x9B, 0xDF, 0xE0 }, "fstsw ax");
+    try expectBytes(&.{ 0x9B, 0xDB, 0xE3 }, "finit");
+    try expectBytes(&.{ 0xF3, 0xA4 }, "repe movsb");
+    try expectBytes(&.{ 0xF3, 0xA6 }, "repe cmpsb");
+    try expectBytes(&.{ 0xF3, 0xC3 }, "rep ret");
+    const base = if (is64) "rbx" else "ebx";
+    try expectBytes(if (is64) &.{ 0x48, 0x8B, 0x43, 0x18 } else &.{ 0x8B, 0x43, 0x18 }, "mov " ++ (if (is64) "rax" else "eax") ++ ", [" ++ base ++ "+3*8]");
+    try expectBytes(&.{ 0x8B, 0x04, 0xCB }, "mov eax, [" ++ base ++ "+8*" ++ (if (is64) "rcx" else "ecx") ++ "]");
+    if (!is64) return;
+    try expectBytes(&.{ 0x66, 0x48, 0x0F, 0x6E, 0xC8 }, "movd xmm1, rax");
+    try expectBytes(&.{ 0x66, 0x48, 0x0F, 0x7E, 0xC8 }, "movd rax, xmm1");
+}
+
 test "expect compares disassembly, so any encoding matches" {
     // mov eax, ecx two ways, then add eax, 0x98 with a 4-byte immediate
     const code = [_]u8{ 0x89, 0xC8, 0x8B, 0xC1, 0x05, 0x98, 0, 0, 0, 0xC3 };

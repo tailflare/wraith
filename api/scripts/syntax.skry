@@ -38,6 +38,9 @@ struct SyntaxPart {
 
     /// The default of a field or variable, if it has one.
     value: ?SyntaxValue,
+
+    /// The type of a field or variable as written, or empty.
+    type: string = "",
 }
 
 /// Replaces `start` to `end` with `text`.
@@ -79,6 +82,24 @@ trait Syntax {
     fn setAttribute(text: string, start: u32, attribute: SyntaxAttribute) SyntaxError!SyntaxEdit;
 
     fn removeAttribute(text: string, start: u32, name: string) SyntaxError!SyntaxEdit;
+
+    /// The declarations directly in the namespace that starts at `start`, or in the file for null.
+    fn inside(text: string, start: ?u32) SyntaxError![]const SyntaxPart;
+
+    /// Adds a whole declaration to that namespace, or to the file. Variables go before code.
+    fn add(text: string, start: ?u32, declaration: string) SyntaxError!SyntaxEdit;
+
+    /// Renames the declaration, but not where it's used.
+    fn setName(text: string, start: u32, to: string) SyntaxError!SyntaxEdit;
+
+    /// Changes the type of a field or variable.
+    fn setType(text: string, start: u32, to: string) SyntaxError!SyntaxEdit;
+
+    /// Changes its `///` lines. Empty removes them.
+    fn setDoc(text: string, start: u32, doc: string) SyntaxError!SyntaxEdit;
+
+    /// Removes the declaration, with what's in it.
+    fn removeDeclaration(text: string, start: u32) SyntaxError!SyntaxEdit;
 
     // Types use full names, like `Game.Car`. If `nextAt` is given, the field after the changed one stays at that offset.
 

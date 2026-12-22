@@ -80,7 +80,7 @@ pub fn setWatch(r: *Running, text: []const u8) void {
 }
 
 pub fn pickFolder(r: *Running) void {
-    r.m.pick(.{ .title = "Wait for a game in this folder", .folder = true }, r, setWatch);
+    r.m.pick("WAIT FOR A GAME IN", .{ .what = .folder, .tag = "programs" }, r, setWatch);
 }
 
 pub fn watch(r: *Running) void {
@@ -107,7 +107,7 @@ pub fn setExe(r: *Running, text: []const u8) void {
 }
 
 pub fn browse(r: *Running) void {
-    r.m.pick(.{ .title = "Launch an exe with Wraith attached", .filters = Model.programs }, r, pickedExe);
+    r.m.pick("LAUNCH WITH WRAITH", .{ .kinds = Model.programs, .tag = "programs" }, r, pickedExe);
 }
 
 fn pickedExe(r: *Running, path: []const u8) void {

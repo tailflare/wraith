@@ -138,6 +138,8 @@ trait Daemon {
     /// As `Wraith.Plugins`, for its game.
     async fn available() Wraith.CatalogError![]Wraith.PluginListing;
     async fn install(id: string) Wraith.CatalogError![]Wraith.PluginChange;
+    async fn installPackage(path: string) Wraith.CatalogError![]Wraith.PluginChange;
+    async fn installNeeded(depends: []const Wraith.Dependency) Wraith.CatalogError![]Wraith.PluginChange;
     async fn update(id: ?string) Wraith.CatalogError![]Wraith.PluginChange;
     async fn uninstall(id: string) Wraith.CatalogError![]Wraith.PluginChange;
 

@@ -490,6 +490,9 @@ pub fn Script(comptime L: type) type {
             /// The error it failed with, if it's one of a set, which a language can raise as a value.
             raised: ?Raised = null,
 
+            /// What the script threw was only that it was cancelled.
+            was_cancelled: bool = false,
+
             /// Stand-ins made but not passed on yet.
             made: std.ArrayList(*Serve.Callback) = .empty,
 
@@ -602,7 +605,7 @@ pub fn Script(comptime L: type) type {
                     // Ends the script's own loops. Waiting again would only end at once
                     if (x.method.async_version != null and core.tasks.checkCancel()) {
                         core.tasks.recancel();
-                        return cx.fail("{s}: cancelled", .{name});
+                        return raise(cx, name, cancelled);
                     }
                     return gave;
                 },
@@ -718,12 +721,12 @@ pub fn Script(comptime L: type) type {
             defer cx.owned = false;
             const t = inner orelse {
                 const done: *const Skry.Done = @ptrCast(@alignCast(promise));
-                done.take() catch |err| return raise(cx, name, @errorName(err));
+                done.take() catch |err| return raise(cx, name, failureName(err));
                 return null;
             };
             const into = try zeroed(cx.scratch, cx.core.sizeOf(t));
             const p: *const AnyPromise = @ptrCast(@alignCast(promise));
-            p.take(@ptrCast(into)) catch |err| return raise(cx, name, @errorName(err));
+            p.take(@ptrCast(into)) catch |err| return raise(cx, name, failureName(err));
             return give(cx, name, cx.core.valueAt(t, into));
         }
 
@@ -1207,6 +1210,13 @@ pub fn zeroed(a: Allocator, n: usize) error{OutOfMemory}!*anyopaque {
     const mem = try a.alignedAlloc(u8, .@"16", @max(n, 16));
     @memset(mem, 0);
     return mem.ptr;
+}
+
+/// The error a wait raises as its task, or what it waits for, is cancelled.
+pub const cancelled = "Cancelled";
+
+fn failureName(err: anyerror) []const u8 {
+    return if (err == error.cancelled) cancelled else @errorName(err);
 }
 
 /// An error of a set, as a call raised it.

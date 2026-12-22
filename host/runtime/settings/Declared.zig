@@ -202,7 +202,7 @@ fn groupOf(d: *Declared, a: Allocator, x: *const Unit.Decl) error{OutOfMemory}!?
     };
 }
 
-fn scopeOf(u: *const Unit, attributes: []const Unit.Attribute) ?Scope {
+pub fn scopeOf(u: *const Unit, attributes: []const Unit.Attribute) ?Scope {
     const x = u.attribute(attributes, "Wraith.Scope") orelse return null;
     return switch (As.argument(x, 0) orelse return null) {
         .member => |m| @fromBackingInt(@intCast(m)),

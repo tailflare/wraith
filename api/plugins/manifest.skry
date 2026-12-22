@@ -53,6 +53,9 @@ struct Plugin {
 
     /// Plugins it replaces wherever it runs, like `unity` for a Unity game the Unity plugin breaks. Not ones it depends on. Two that name each other both run.
     supersedes: []string = {},
+
+    /// Scripts run before the code of each file that `use`s its namespace, like `lua/init.lua`, if it has any in that language.
+    preludes: []string = {},
 }
 
 /// The game's exes, like `game.exe`. Only needed with a `GameId` for copies outside stores, or to tell several games apart.

@@ -1,7 +1,7 @@
 //! Shows Wraith's UI without a game: `zig build ui-demo`. Options, after `--`:
 //!
 //! - `--bar left`, `--bar right`, `--developer bottom`: other bars.
-//! - `--canvas`, `--panel`, `--tab <n>`, `--values`, `--dock`: what to show.
+//! - `--canvas`, `--panel`, `--tab <n>`, `--values`, `--dock`, `--picker <open|save|folder>`: what to show.
 //! - `--shot <bmp>`, `--size <w>,<h>`: save a picture.
 //! - `--mouse <x>,<y>`, `--click`, `--menu`, `--drag <x>,<y>`: mouse input for it.
 //! - `--scale <n>`, `--theme <n>`: display scale and theme.
@@ -16,6 +16,7 @@ const camera = @import("camera.zig");
 const canvas = @import("canvas.zig");
 const dock = @import("dock.zig");
 const overlay = @import("overlay.zig");
+const picker = @import("picker.zig");
 const values = @import("values.zig");
 const settings = @import("settings.zig");
 const paint = kit.paint;
@@ -25,7 +26,7 @@ const Rect = paint.Rect;
 
 /// The index of one of our themes.
 var theme: usize = 0;
-var page: enum { overlay, canvas, panel, values, dock } = .overlay;
+var page: enum { overlay, canvas, panel, values, dock, picker } = .overlay;
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -39,6 +40,10 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, arg, "--values")) page = .values;
         if (std.mem.eql(u8, arg, "--tab")) camera.tab = try std.fmt.parseInt(u32, args.next() orelse "", 10);
         if (std.mem.eql(u8, arg, "--dock")) page = .dock;
+        if (std.mem.eql(u8, arg, "--picker")) {
+            page = .picker;
+            picker.what = std.meta.stringToEnum(@TypeOf(picker.what), args.next() orelse "") orelse return error.NoSuchPicker;
+        }
         if (std.mem.eql(u8, arg, "--bar")) settings.bar = std.meta.stringToEnum(kit.Bar.Place, args.next() orelse "") orelse return error.NoSuchPlace;
         if (std.mem.eql(u8, arg, "--developer")) settings.developer = std.meta.stringToEnum(kit.Ui.DevBarPlace, args.next() orelse "") orelse return error.NoSuchPlace;
         if (std.mem.eql(u8, arg, "--shot")) shot = args.next();
@@ -67,6 +72,8 @@ pub fn main(init: std.process.Init) !void {
     defer overlay.close();
     try dock.open(init.gpa);
     defer dock.close();
+    if (page == .picker) try picker.open(init.gpa);
+    defer picker.close();
     var system: kit.fonts.System = .open(init.io);
     defer system.close(init.io);
     o.surface = .{ .system = &system, .theme = try Theme.parse(arena, resources.themes[theme].json) };
@@ -115,6 +122,10 @@ fn draw(_: *anyopaque, s: *Surface) void {
             values.draw(w, all);
         },
         .dock => dock.draw(w, all),
+        .picker => {
+            w.p.fill(all, w.theme.colors.bg);
+            picker.draw(w, all);
+        },
     }
     c.ImGui_End();
     if (page == .overlay) overlay.draw(w, all);

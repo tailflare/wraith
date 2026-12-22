@@ -198,6 +198,45 @@ test "a slider's dragged by its steps, and only the last of them's heard" {
     try testing.expect(x.value > 2 and x.value < 8 and x.value == @round(x.value));
 }
 
+/// A slider that takes any value.
+const Slid = struct {
+    value: f64,
+
+    fn build(x: *Slid, ui: Ui.View) void {
+        ui.slider("", x.value, .{ .min = 0, .max = 1 }, .init(x, set));
+    }
+
+    fn set(x: *Slid, to: f64) void {
+        x.value = to;
+    }
+
+    /// Its value once it's dragged from `from` to `to`.
+    fn dragged(start: f64, from: f32, to: f32) !f64 {
+        var x: Slid = .{ .value = start };
+        var t: Test = undefined;
+        try t.init(&x, Slid.build);
+        defer t.deinit();
+        t.at(from, 14);
+        t.s.button(.left, true);
+        t.frames(1);
+        t.s.mouse(.{ .x = to, .y = 14 });
+        t.frames(2);
+        return x.value;
+    }
+};
+
+test "a slider's held by all of its handle, past either end of its line" {
+    const a = try Slid.dragged(0.5, 60, 50);
+    const b = try Slid.dragged(0.5, 60, 100);
+    const wide: f32 = @floatCast(50 / (b - a));
+    const left = 50 - @as(f32, @floatCast(a)) * wide;
+    const middle = left + wide / 2;
+    try testing.expectApproxEqAbs(0.5, try Slid.dragged(0, left - 4, middle), 0.01);
+    try testing.expectApproxEqAbs(0.5, try Slid.dragged(1, left + wide + 4, middle), 0.01);
+    // Past the handle there's nothing to hold
+    try testing.expectEqual(1, try Slid.dragged(1, left + wide + 8, middle));
+}
+
 fn write(t: *Test, text: []const u8, last: c.ImGuiKey) void {
     for (text) |letter| {
         t.s.char(letter);
@@ -824,6 +863,33 @@ test "a table in a section has what's left of the panel while that's open" {
     t.click(60, 12);
     t.frames(60);
     try testing.expect(t.p.tree.?.root.first.?.first.?.at.h < 60);
+}
+
+test "what scrolls is as tall as it can be with a table in it, and else as tall as its contents" {
+    const Two = struct {
+        fn build(_: *@This(), ui: Ui.View) void {
+            const a = ui.scroll(90);
+            a.text("Above");
+            _ = a.tableOf(&[_]Ui.Column{.{ .sorts = false }}, &[_]u64{1}, .init(@as(*u8, &spare), row));
+            ui.scroll(90).text("Alone");
+        }
+
+        var spare: u8 = 0;
+
+        fn row(_: *u8, ui: Ui.View, _: u64) void {
+            ui.text("One");
+        }
+    };
+    var x: Two = .{};
+    var t: Test = undefined;
+    try t.init(&x, Two.build);
+    defer t.deinit();
+    t.frames(3);
+    const first = t.p.tree.?.root.first.?;
+    try testing.expectEqual(90, first.at.h);
+    // In whole pixels
+    try testing.expectApproxEqAbs(90, first.last.?.at.bottom(), 1);
+    try testing.expect(first.next.?.at.h < 40);
 }
 
 test "a table's sorted, picked, opened and folded, with only what's seen built" {
@@ -1758,6 +1824,52 @@ test "what's over a canvas has the mouse there, and several numbers are dragged 
     // Already true for the first one
     write(&t, "4", c.ImGuiKey_Enter);
     try testing.expectEqual([3]f64{ 4, 4, 4 }, x.given);
+}
+
+/// Two things put exactly somewhere, one in the other, before a usual one.
+const Put = struct {
+    clicks: [2]u32 = @splat(0),
+
+    fn build(x: *Put, ui: Ui.View) void {
+        const group = ui.with(.{ .at = .from(math.Rect{ .x = 100, .y = 60, .width = 120, .height = 300 }) }).column();
+        group.with(.{ .at = .from(math.Rect{ .x = 10, .y = 20, .width = 70, .height = 25 }) }).button("In", .init(x, in));
+        _ = group.with(.{ .at = .from(math.Rect{ .x = 0, .y = 50, .width = 120, .height = 90 }) }).scroll(0);
+        ui.with(.{ .width = 80 }).button("After", .init(x, after));
+        _ = ui.with(.{ .width = 80 }).scroll(0);
+    }
+
+    fn in(x: *Put) void {
+        x.clicks[0] += 1;
+    }
+
+    fn after(x: *Put) void {
+        x.clicks[1] += 1;
+    }
+};
+
+test "what's put exactly somewhere takes no room, is as big as it's said to be, and can be scrolled to" {
+    var x: Put = .{};
+    var t: Test = undefined;
+    try t.init(&x, Put.build);
+    defer t.deinit();
+    t.frames(2);
+    const root = &t.p.tree.?.root;
+    const group = root.first.?;
+    const button = Tree.laid(root.first).?;
+    try testing.expectEqual(group.next, button);
+    try testing.expectEqual(0, button.at.y);
+    // What fills the rest isn't kept from it by what's over it
+    try testing.expectEqual(360, root.last.?.at.bottom());
+    try testing.expectEqual(100, group.at.x);
+    try testing.expectEqual(300, group.at.h);
+    try testing.expectEqual(360, root.at.h);
+    try testing.expectEqual(25, group.first.?.at.h);
+    try testing.expectEqual(90, group.last.?.at.h);
+    const pad = t.p.padding;
+    t.click(pad.x + 100 + 10 + 60, pad.y + 60 + 20 + 12);
+    t.click(pad.x + 20, pad.y + 10);
+    t.frames(2);
+    try testing.expectEqual([2]u32{ 1, 1 }, x.clicks);
 }
 
 const Placed = struct {

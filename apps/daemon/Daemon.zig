@@ -276,6 +276,27 @@ const Conn = struct {
         return pair.promise;
     }
 
+    pub fn installPackage(c: *Conn, path: []const u8) Skry.Promise(Catalog.GameChanged) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, path) catch return failed(pair);
+        d.group.concurrent(d.io(), Catalog.installPackageForLater, .{ d, copy, pair.resolver }) catch Catalog.installPackageForLater(d, copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn installNeeded(c: *Conn, depends: []const W.Dependency) Skry.Promise(Catalog.GameChanged) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
+        const a = rt.holding(&pair.resolver);
+        const copy = a.alloc(W.Dependency, depends.len) catch return failed(pair);
+        for (depends, copy) |x, *to| to.* = .{
+            .id = .from(a.dupe(u8, x.id.slice()) catch return failed(pair)),
+            .min = .from(if (x.min.optional()) |m| a.dupe(u8, m) catch return failed(pair) else null),
+        };
+        d.group.concurrent(d.io(), Catalog.installNeededForLater, .{ d, copy, pair.resolver }) catch Catalog.installNeededForLater(d, copy, pair.resolver);
+        return pair.promise;
+    }
+
     pub fn update(c: *Conn, id: ?[]const u8) Skry.Promise(Catalog.GameChanged) {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
@@ -679,7 +700,7 @@ const DevBuild = struct {
 };
 
 /// Every build in the dev folders, in their order.
-fn devBuilds(d: *Daemon, a: std.mem.Allocator, folders: []const []const u8) error{OutOfMemory}![]DevBuild {
+pub fn devBuilds(d: *Daemon, a: std.mem.Allocator, folders: []const []const u8) error{OutOfMemory}![]DevBuild {
     var found: std.ArrayList(plugins.Found) = .empty;
     var in: std.ArrayList(usize) = .empty;
     for (folders, 0..) |folder, i| {
@@ -1903,6 +1924,14 @@ const Served = struct {
         const id_copy = a.dupe(u8, id) catch return failed(pair);
         const version_copy = if (version) |v| a.dupe(u8, v) catch return failed(pair) else null;
         d.group.concurrent(d.io(), Catalog.installLater, .{ d, id_copy, version_copy, pair.resolver }) catch Catalog.installLater(d, id_copy, version_copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn installPackage(s: *Served, path: []const u8) Skry.Promise(Catalog.Changed) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, path) catch return failed(pair);
+        d.group.concurrent(d.io(), Catalog.installPackageLater, .{ d, copy, pair.resolver }) catch Catalog.installPackageLater(d, copy, pair.resolver);
         return pair.promise;
     }
 

@@ -228,8 +228,8 @@ pub fn chooseExe(p: *Play, path: []const u8) void {
 pub fn browseExe(p: *Play) void {
     const e = p.exes() orelse return;
     const g = p.m.gameOf(e.id) orelse return;
-    const title = std.fmt.allocPrint(e.arena.allocator(), "Which exe is {s}?", .{words.nameOf(g)}) catch return;
-    p.m.pick(.{ .title = title, .filters = Model.programs }, p, pickedExe);
+    const title = std.fmt.allocPrint(e.arena.allocator(), "WHICH EXE IS {s}?", .{words.nameOf(g)}) catch return;
+    p.m.pick(title, .{ .kinds = Model.programs, .start = words.exeOf(g, null) orelse "", .tag = "programs" }, p, pickedExe);
 }
 
 fn pickedExe(p: *Play, path: []const u8) void {

@@ -109,6 +109,9 @@ losing: Atomic(u32) = .init(0),
 game_mouse: Things.Newest(W.GameMouse, unheardMouse),
 pads_withheld: Things.Newest(bool, unheard),
 
+/// What plugins run the controllers' motors at.
+rumbles: std.ArrayList(*Rumble) = .empty,
+
 /// The value of `pads_withheld` when modes last changed. Guarded by `lock`.
 pads_game: bool = false,
 
@@ -157,6 +160,7 @@ pub fn deinit(i: *Input) bool {
     i.typing_ours.deinit(i.a);
     i.game_mouse.deinit();
     i.pads_withheld.deinit();
+    i.rumbles.deinit(i.a);
     return true;
 }
 
@@ -192,6 +196,7 @@ pub fn deliver(i: *Input) void {
     const frame = i.delivered.fetchAdd(1, .acq_rel) + 1;
     if (i.hooked) |h| {
         h.settleButtons();
+        h.sender.settle();
         const held = i.hold.load(.acquire);
         h.wantCursor(if (held) .hidden else if (i.cursor.load(.acquire)) .shown else .game);
         h.holdCursor(held and h.isInFront());
@@ -917,6 +922,112 @@ const Context = struct {
     }
 };
 
+/// A key or mouse button a plugin holds down for the game.
+const Press = struct {
+    thing: Things.Thing,
+    sender: *lib.Sender,
+    a: std.mem.Allocator,
+    control: Control,
+
+    fn create(things: *Things, control: Control) (lib.Sender.Error || error{ OutOfMemory, Closing })!*Press {
+        const i = &things.display.input;
+        const h = i.hooked orelse return error.NotInFront;
+        const p = try i.a.create(Press);
+        errdefer i.a.destroy(p);
+        p.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .sender = &h.sender, .a = i.a, .control = control };
+        try p.sender.press(control);
+        errdefer p.sender.release(control);
+        try things.add(&p.thing);
+        return p;
+    }
+
+    pub fn drop(p: *Press) void {
+        p.thing.drop();
+    }
+
+    fn of(t: *Things.Thing) *Press {
+        return @alignCast(@fieldParentPtr("thing", t));
+    }
+
+    fn end(t: *Things.Thing) void {
+        const p = of(t);
+        p.sender.release(p.control);
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const p = of(t);
+        p.a.destroy(p);
+    }
+};
+
+/// A plugin's say on a controller's motors.
+const Rumble = struct {
+    thing: Things.Thing,
+    input: *Input,
+    pad: u8,
+    motors: lib.Sender.Vibration,
+
+    fn create(things: *Things, pad: u8, motors: lib.Sender.Vibration) error{ OutOfMemory, Closing, NoPad }!*Rumble {
+        const i = &things.display.input;
+        const h = i.hooked orelse return error.NoPad;
+        if (pad >= h.sender.ours.len) return error.NoPad;
+        const r = try i.a.create(Rumble);
+        errdefer i.a.destroy(r);
+        r.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .input = i, .pad = pad, .motors = motors };
+        i.lock.lock();
+        defer i.lock.unlock();
+        try i.rumbles.ensureUnusedCapacity(i.a, 1);
+        if (!h.sender.rumble(pad, motors)) return error.NoPad;
+        errdefer i.settleRumble(pad);
+        try things.add(&r.thing);
+        i.rumbles.appendAssumeCapacity(r);
+        return r;
+    }
+
+    pub fn drop(r: *Rumble) void {
+        r.thing.drop();
+    }
+
+    fn of(t: *Things.Thing) *Rumble {
+        return @alignCast(@fieldParentPtr("thing", t));
+    }
+
+    fn end(t: *Things.Thing) void {
+        const r = of(t);
+        const i = r.input;
+        i.lock.lock();
+        defer i.lock.unlock();
+        _ = i.rumbles.orderedRemove(std.mem.indexOfScalar(*Rumble, i.rumbles.items, r).?);
+        i.settleRumble(r.pad);
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const r = of(t);
+        r.input.a.destroy(r);
+    }
+};
+
+/// The newest's, or the game's own without one. Under `lock`.
+fn settleRumble(i: *Input, pad: u8) void {
+    var newest: ?lib.Sender.Vibration = null;
+    for (i.rumbles.items) |r| if (r.pad == pad) {
+        newest = r.motors;
+    };
+    _ = i.hooked.?.sender.rumble(pad, newest);
+}
+
+fn codeOf(err: (lib.Sender.Error || error{ OutOfMemory, Closing, NoPad })) W.InputError.Error {
+    return switch (err) {
+        error.Invalid => error.Invalid,
+        error.NotInFront => error.NotInFront,
+        error.NoPad => error.NoPad,
+        error.OutOfMemory, error.Closing => error.Unloading,
+    };
+}
+
+/// How long a `tap` is, over a frame at 30 fps.
+const tap_ms = 50;
+
 /// A plugin's `Things`, as its `Wraith.Input`.
 pub const Api = opaque {
     fn things(x: *Api) *Things {
@@ -1036,6 +1147,31 @@ pub const Api = opaque {
         const valid = lib.Chord.held(c) orelse return .empty;
         const a = Answers.fresh() catch return .empty;
         return .from(std.fmt.allocPrint(a, "{f}", .{valid}) catch return .empty);
+    }
+
+    pub fn press(x: *Api, control: Ui.Control) W.InputError.Error!Skry.Owned {
+        const c = Control.of(control) orelse return error.Invalid;
+        return .from(Press.create(x.things(), c) catch |err| return codeOf(err));
+    }
+
+    pub fn tap(x: *Api, control: Ui.Control) W.InputError {
+        const held = x.press(control) catch |err| return .from(@as(W.InputError.Error!void, err));
+        defer held.drop();
+        return if (x.things().tasks.sleep(tap_ms * std.time.ns_per_ms)) @fromBackingInt(0) else .Cancelled;
+    }
+
+    pub fn tapAsync(x: *Api, control: Ui.Control) Skry.Promise(W.InputError) {
+        return parks.later(x.things().tasks, tap, .{ x, control });
+    }
+
+    pub fn turn(x: *Api, axis: Ui.MouseAxis, amount: f32) W.InputError.Error!void {
+        const h = x.of().hooked orelse return error.NotInFront;
+        return h.sender.turn(axis, amount) catch |err| codeOf(err);
+    }
+
+    pub fn rumble(x: *Api, pad: u8, slow: f32, fast: f32) W.InputError.Error!Skry.Owned {
+        const speed = lib.Sender.speed;
+        return .from(Rumble.create(x.things(), pad, .{ .wLeftMotorSpeed = speed(slow), .wRightMotorSpeed = speed(fast) }) catch |err| return codeOf(err));
     }
 };
 

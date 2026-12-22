@@ -9,7 +9,10 @@ const hook = @import("host_hook");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
 const Answers = @import("Answers.zig");
+const Calls = @import("Calls.zig");
 const Game = @import("Game.zig");
+const Reservation = @import("Reservation.zig");
+const Problem = @import("Names.zig").Problem;
 const available = @import("Memory.zig").available;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -32,6 +35,9 @@ const Asm = struct {
 
     /// It uses `original` where that doesn't exist, so it has to go elsewhere.
     no_original: bool = false,
+
+    /// It uses data out of reach of where it's built.
+    far: bool = false,
     diagnostic: intel.Diagnostic,
 
     /// What was wrong with its `expect`.
@@ -56,20 +62,26 @@ const Asm = struct {
             if (std.mem.eql(u8, name, "resume")) return s.resume_at;
         }
         for (a.data, 0..) |d, i| for (d.names.slice()) |n| if (std.mem.eql(u8, n.name.slice(), name)) {
-            if (i < a.placed.len and a.placed[i].data.len > 0) return @intFromPtr(a.placed[i].data.ptr) + n.offset;
+            if (i < a.placed.len and a.placed[i].data.len > 0) return a.seen(@intFromPtr(a.placed[i].data.ptr) + n.offset);
             // A trial build before placing it, which assumes it goes near the code
             return (a.site orelse return null).code + n.offset;
         };
-        for (a.names) |n| if (std.mem.eql(u8, n.name.slice(), name)) return n.address;
-        return a.game.names.resolve(&a.game.owner, name);
+        for (a.names) |n| if (std.mem.eql(u8, n.name.slice(), name)) return a.seen(n.address);
+        return a.seen(a.game.names.resolve(&a.game.owner, name) orelse return null);
+    }
+
+    fn seen(a: *Asm, at: usize) usize {
+        if (a.site) |s| a.far = a.far or @max(at, s.code) - @min(at, s.code) >= asm_.near_range;
+        return at;
     }
 
     fn build(context: ?*anyopaque, site: hook.Hook.InjectSite, out: []u8) anyerror!usize {
         const a: *Asm = @ptrCast(@alignCast(context.?));
         a.site = site;
         a.no_original = false;
+        a.far = false;
         return intel.assembleInto(gpa, a.source, out, .{ .address = site.code, .resolver = a.resolver() }, &a.diagnostic) catch |err|
-            if (err == error.UnknownName and a.no_original) error.NeedsCave else err;
+            if ((err == error.UnknownName and a.no_original) or (err == error.CannotEncode and a.far and site.original == null)) error.NeedsCave else err;
     }
 
     fn builder(a: *Asm) hook.Hook.InjectBuild {
@@ -92,7 +104,8 @@ const Asm = struct {
             for (insn.operands[0..insn.operand_count]) |op| {
                 if (op != .mem) continue;
                 const at = resolve(a, op.mem.disp.name orelse continue) orelse continue;
-                if (@max(at, address) - @min(at, address) < asm_.near_range) try list.append(arena, at);
+                // Data we placed far away is in reach once the code's beside it
+                if (@max(at, address) - @min(at, address) < asm_.near_range or mem.Placement.holds(at)) try list.append(arena, at);
             }
         }
         return list.items;
@@ -137,6 +150,25 @@ pub const Code = opaque {
         return .from(c.allocated(size, near));
     }
 
+    pub fn allocAt(c: *Code, address: usize, size: u32) skry.Result(W.CodeError, usize) {
+        const got = Game.Held.makeAt(c.game().by().who().plugin, size, address) catch |err| return .from(switch (err) {
+            error.InUse => c.fail(error.Failed, "0x{x} is in use", .{address}),
+            else => c.fail(error.Failed, "can't allocate {d} bytes at 0x{x}: {t}", .{ size, address, err }),
+        });
+        return .from(c.held(got));
+    }
+
+    pub fn reserve(c: *Code, places: []const W.ReservedPlace, buffers: []const W.ReservedBuffer) W.CodeError.Error!W.Reservation {
+        for (places) |p| if (p.size == 0) return c.fail(error.Failed, "can't reserve 0 bytes at 0x{x}", .{p.address});
+        for (buffers) |b| if (b.size == 0) return c.fail(error.Failed, "can't allocate 0 bytes", .{});
+        var failure: Reservation.Failure = .{};
+        return .from(Reservation.create(c.game(), places, buffers, &failure) catch |err| return switch (err) {
+            error.OutOfMemory => c.outOfMemory(),
+            error.Claimed => c.fail(error.AlreadyPatched, "0x{x} is already used{s}", .{ places[failure.index].address, c.game().blocker(.reserved, places[failure.index].address, places[failure.index].size) }),
+            else => c.fail(error.Failed, "can't allocate {d} bytes: {t}", .{ buffers[failure.index].size, err }),
+        });
+    }
+
     pub fn free(c: *Code, address: usize) void {
         if (c.game().letGo(address)) |h| h.free();
     }
@@ -171,6 +203,19 @@ pub const Code = opaque {
 
     pub fn findAccess(c: *Code, start: usize, search: W.AccessSearch) Skry.Promise(skry.Result(W.CodeError, skry.Opt(W.FoundAccess))) {
         return Scan(skry.Result(W.CodeError, skry.Opt(W.FoundAccess))).start(c.game(), .{ .address = start, .search = search }, Finding.access);
+    }
+
+    pub fn caller(c: *Code, taken: W.CallSignature) Error!W.Caller {
+        var why: Problem = .init(Answers.fresh() catch return c.outOfMemory());
+        return c.game().calls.?.caller(taken, &why) catch |err| c.fail(err, "{s}", .{why.message()});
+    }
+
+    pub fn stub(c: *Code, plugin: []const u8, decl: []const u8, to: Calls.To) Error!W.CallStub {
+        var why: Problem = .init(Answers.fresh() catch {
+            to.drop();
+            return c.outOfMemory();
+        });
+        return c.game().calls.?.stub(plugin, decl, to, &why) catch |err| c.fail(err, "{s}", .{why.message()});
     }
 
     fn game(c: *Code) *Game {
@@ -369,14 +414,15 @@ pub const Code = opaque {
 
     fn allocated(c: *Code, size: u32, near: usize) Error!usize {
         if (size == 0) return c.fail(error.Failed, "can't allocate 0 bytes", .{});
-        const made = if (near != 0) os.memory.allocNear(near, size) else if (os.memory.allocAny(size)) |p| @as(?os.memory.PageSlice, p) else |err| err;
-        const got = (made catch |err| return c.fail(error.Failed, "can't allocate {d} bytes: {t}", .{ size, err })) orelse
-            return c.fail(error.OutOfReach, "no room for {d} bytes near 0x{x}", .{ size, near });
-        c.game().hold(.{ .pages = got }) catch {
-            os.memory.free(got);
+        return c.held(Game.Held.make(c.game().by().who().plugin, size, near) catch |err| return c.fail(error.Failed, "can't allocate {d} bytes: {t}", .{ size, err }));
+    }
+
+    fn held(c: *Code, got: Game.Held) Error!usize {
+        c.game().hold(got) catch {
+            got.free();
             return c.outOfMemory();
         };
-        return @intFromPtr(got.ptr);
+        return got.start();
     }
 
     fn disassembled(c: *Code, address: usize, count: u32, source: W.CodeSource) Error!skry.ConstSlice(W.Instruction) {
@@ -430,7 +476,7 @@ pub const Code = opaque {
             },
             error.InvalidPattern => c.fail(error.InvalidPattern, "can't parse the expected bytes", .{}),
             error.InvalidExpect => c.fail(error.InvalidPattern, "expected asm, line {d}: {s}", .{ a.problem.diagnostic.line, a.problem.diagnostic.message() }),
-            error.AlreadyHooked => c.fail(error.AlreadyPatched, "0x{x} is already hooked or patched{s}", .{ address, Game.holder(address) }),
+            error.AlreadyHooked => c.fail(error.AlreadyPatched, "0x{x} is already hooked, patched or reserved{s}", .{ address, Game.holder(address) }),
             error.TargetModified => c.fail(error.Changed, "0x{x} changed while it was being checked", .{address}),
             error.SplitsInstruction => c.fail(error.SplitsInstruction, "the size ends inside an instruction at 0x{x}", .{address}),
             error.OutOfReach => c.fail(error.OutOfReach, "no room near 0x{x}", .{address}),
@@ -584,7 +630,7 @@ test "patches go in, run what they replaced, say what's wrong, and are put back"
     try testing.expectEqual(7, p.run());
     try testing.expectError(error.AlreadyPatched, c.patchAsm(p.code(), "mov eax, 2", .{}));
     var buf: [128]u8 = undefined;
-    try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "0x{x} is already hooked or patched, by example.game", .{p.at()}), rt.explanation(h.runtime, error.AlreadyPatched));
+    try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "0x{x} is already hooked, patched or reserved, by example.game", .{p.at()}), rt.explanation(h.runtime, error.AlreadyPatched));
     try testing.expectEqual(null, bytes.original());
     bytes.drop();
     try testing.expectEqual(1, p.run());
@@ -709,6 +755,21 @@ test "memory and placed code are the plugin's till they're freed or it unloads" 
     try testing.expectEqual(1, p.run());
     try testing.expect(mem.probe.load(u32, tracked) != 0x12345678);
     try testing.expect(!mem.Placement.holds(at));
+}
+
+test "memory for code goes far with none near" {
+    if (@sizeOf(usize) != 8) return error.SkipZigTest;
+    var h: Game.Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    defer mem.Placement.tiers = .full;
+    const c = h.game.code();
+    const from = @intFromPtr(&Game.Harness.init);
+    mem.Placement.tiers = .initMany(&.{ .far, .cave });
+    // More than any cave has
+    const at = try h.get(c.alloc(4096, from));
+    const beside = try h.get(c.alloc(4096, from));
+    try testing.expect(@max(at, beside) - @min(at, beside) < asm_.near_range);
 }
 
 test "instructions say what they are" {

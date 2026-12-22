@@ -36,7 +36,7 @@ pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f64)
     const said = @max(said_w, @min(@ceil(widest + s.width(unit)) + 18, r.w / 2));
     var to = value;
     var part: f32 = if (wide > 0) @floatCast(std.math.clamp((value - range.min) / wide, 0, 1)) else 0;
-    if (w.track("track", .{ .x = r.x + 5, .y = r.y + 4, .w = @max(r.w - said - 10, 20), .h = r.h - 8 }, &part)) to = snapped(range, range.min + part * wide);
+    if (w.track("track", .{ .x = r.x + knob_reach, .y = r.y + 4, .w = @max(r.w - said - 2 * knob_reach, 20), .h = r.h - 8 }, &part)) to = snapped(range, range.min + part * wide);
     const instead = c.ImGui_IsItemDeactivated() and Widgets.typesInstead();
     const line: Rect = .{ .x = r.right() - said, .y = r.y, .w = said, .h = r.h };
     const me = c.ImGui_GetID("value");
@@ -119,10 +119,13 @@ fn face(w: *Widgets, r: Rect, tag: []const u8, tint: paint.Color, text: []const 
     w.p.outline(.rect(r), if (held) t.accent else paint.mix(t.line, t.accent, lit), 1);
 }
 
-/// Only the draggable track. True when `value`, from 0 to 1, changes.
+/// Half as wide as a track's handle, which goes that far past its ends.
+const knob_reach = 5;
+
+/// Only the draggable track, and its handle. True when `value`, from 0 to 1, changes.
 pub fn track(w: *Widgets, id: [*:0]const u8, r: Rect, value: *f32) bool {
     const t = &w.theme.colors;
-    const s = w.item(id, r, false);
+    const s = w.item(id, .{ .x = r.x - knob_reach, .y = r.y, .w = r.w + 2 * knob_reach, .h = r.h }, false);
     const before = value.*;
     if (s.held and !Widgets.typesInstead()) value.* = std.math.clamp((c.ImGui_GetIO().*.MousePos.x - r.x) / r.w, 0, 1);
     const line: Rect = .{ .x = r.x, .y = r.y + r.h / 2 - 3, .w = r.w, .h = 6 };
@@ -131,7 +134,7 @@ pub fn track(w: *Widgets, id: [*:0]const u8, r: Rect, value: *f32) bool {
     w.p.fill(line, t.well);
     w.p.outline(.rect(line), t.lineStrong, 1);
     w.p.across(.{ .x = line.x, .y = line.y, .w = done, .h = line.h }, &.{ .{ .at = 0, .color = t.second }, .{ .at = 1, .color = t.accent } });
-    const knob: Rect = .{ .x = r.x + done - 5, .y = r.y + r.h / 2 - 9, .w = 10, .h = 18 };
+    const knob: Rect = .{ .x = r.x + done - knob_reach, .y = r.y + r.h / 2 - 9, .w = 2 * knob_reach, .h = 18 };
     w.p.glow(Shape.rect(knob).slice(), fade(t.accent, 0.35 + 0.4 * lit), 12);
     w.p.fillShape(.cut(knob, 4, 4), paint.mix(t.accent, t.accentLight, lit));
     return value.* != before;

@@ -13,6 +13,7 @@ const skry = wraith.skry;
 const Log = @import("shared_log");
 const Api = @import("shared_units");
 const Plugins = @import("Plugins.zig");
+const Tasks = @import("Tasks.zig");
 const Locating = @import("Locating.zig");
 const Game = @import("game/Game.zig");
 const Types = @import("types/Types.zig");
@@ -156,14 +157,14 @@ pub const Harness = struct {
     }
 
     /// The test plugins' library, with `oracle` for its `oracle.skry`.
-    fn example(h: *Harness, oracle: []const u8) !lang.Unit {
+    pub fn example(h: *Harness, oracle: []const u8, libraries: []const lang.CheckLibrary) !lang.Unit {
         const a = h.arena.allocator();
         const inputs = [_]lang.CheckInput{
             .{ .path = "example.skry", .source = try std.Io.Dir.cwd().readFileAlloc(io, "tests/plugins/skry/example.skry", a, .unlimited) },
             .{ .path = "oracle.skry", .source = oracle },
         };
         var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-        return lang.check(a, &inputs, .{ .name = "Example", .libraries = try h.api.libraries(a) }, &diagnostics);
+        return lang.check(a, &inputs, .{ .name = "Example", .libraries = libraries }, &diagnostics);
     }
 
     /// Gives folder `name` the `deps` its code was built with.
@@ -437,7 +438,7 @@ test "the daemon's new list starts what's new, stops what's gone, and moves one 
     try testing.expect(plugins.settled);
 }
 
-test "a package is read, with why one can't be or isn't installed" {
+test "a package is read, with why one can't be" {
     var h: Harness = undefined;
     try h.init(2);
     defer h.deinit();
@@ -461,9 +462,8 @@ test "a package is read, with why one can't be or isn't installed" {
     try rt.await(io, control.writePackage(again, p.files.slice()));
     try testing.expectEqualStrings("1.2", (try rt.await(io, control.readPackage(again))).version.slice());
     try testing.expectError(error.NotAPlugin, rt.await(io, control.writePackage(again, &.{})));
-    // There's no game, so nowhere for it
+    // There's no daemon to install one or for the catalog's
     try testing.expectError(error.Failed, rt.await(io, control.installPackage(path)));
-    // Nor a daemon for the catalog's
     try testing.expectError(error.Failed, rt.await(io, control.available()));
     try testing.expectEqualStrings("Wraith's daemon can't be reached", rt.explanation(h.runtime, error.Failed));
     try testing.expectError(error.Failed, rt.await(io, control.reload(null)));
@@ -640,7 +640,7 @@ test "what's provided with another version of its library crosses a bridge, unle
         const older = try std.mem.replaceOwned(u8, a, oracle, square, "trait Square: Shape {}");
         // The provider's from its files, what gets it from its `deps`
         if (!getter_older) try h.write("base", "oracle.skry", older);
-        const units = [2]lang.Unit{ try h.example(older), try h.example(oracle) };
+        const units = [2]lang.Unit{ try h.example(older, try h.api.libraries(a)), try h.example(oracle, try h.api.libraries(a)) };
         var text: std.Io.Writer.Allocating = .init(a);
         try lang.skb.write(a, units[if (getter_older) 0 else 1], &text.writer);
         try h.write("top", "deps/Example.skb", text.written());
@@ -716,10 +716,10 @@ const Finding = struct {
         f.decl = try f.a.dupe(u8, found.decl.slice());
         f.param = try f.a.dupe(u8, found.params.slice()[0].type.slice());
         f.name = @as(*const Where, @ptrCast(@alignCast(where))).name.slice();
-        const types = f.api.types();
+        const code = f.api.code();
         const params = [_]skry.String{.from("i32")};
-        f.caller = try types.caller(found.plugin.slice(), &params, "i32");
-        f.stub = try types.stub(found.plugin.slice(), found.decl.slice(), .init(f, handle));
+        f.caller = try code.caller(.{ .params = .from(&params), .result = .from("i32"), .plugin = found.plugin });
+        f.stub = try code.stub(found.plugin.slice(), found.decl.slice(), .init(f, handle));
         return f.stub.address();
     }
 
@@ -741,10 +741,47 @@ const Finding = struct {
     }
 };
 
+fn takesMany(a: u8, b: f32, c: i64, d: f64, e: usize) callconv(if (@import("builtin").cpu.arch == .x86) .{ .x86_stdcall = .{} } else .c) f64 {
+    return @as(f64, @floatFromInt(a)) + b * 10 + @as(f64, @floatFromInt(c)) * 100 + d * 1000 + @as(f64, @floatFromInt(e)) * 10000;
+}
+
+fn method(this: *const u32, n: i32) callconv(if (@import("builtin").cpu.arch == .x86) .{ .x86_thiscall = .{} } else .c) i32 {
+    return @as(i32, @intCast(this.*)) - n;
+}
+
+test "any plugin calls native code by a signature it has at run time, in its convention" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    defer Tasks.letGo();
+    errdefer h.show();
+    try h.plugins.read(io, try h.fake("base", "example.base", fakes.c, ""), .{});
+    try h.plugins.start();
+    h.plugins.idle();
+    const base = h.plugins.named("example.base").?.plugin.?;
+    const code = W.Api.from(&base.lifetime.handed).code();
+
+    const many = try code.caller(.{ .params = .from(&[_]skry.String{ .from("u8"), .from("f32"), .from("i64"), .from("f64"), .from("usize") }), .result = .from("f64"), .convention = .system });
+    defer many.drop();
+    var gave: f64 = 0;
+    many.call(@intFromPtr(&takesMany), &.{ &@as(u8, 1), &@as(f32, 2), &@as(i64, 3), &@as(f64, 4), &@as(usize, 5) }, &gave);
+    try testing.expectEqual(54321, gave);
+
+    const on = try code.caller(.{ .params = .from(&[_]skry.String{ .from("usize"), .from("i32") }), .result = .from("i32"), .convention = .thiscall });
+    defer on.drop();
+    var left: i32 = 0;
+    const object: u32 = 50;
+    on.call(@intFromPtr(&method), &.{ &@intFromPtr(&object), &@as(i32, 8) }, &left);
+    try testing.expectEqual(42, left);
+
+    try testing.expectError(error.NotFound, code.caller(.{ .params = .from(&[_]skry.String{.from("Nothing")}) }));
+}
+
 test "a plugin finds its own Locates attribute for those using it, with native code made at run time" {
     var h: Harness = undefined;
     try h.init(2);
     defer h.deinit();
+    defer Tasks.letGo();
     errdefer h.show();
     const plugins = &h.plugins;
     try plugins.read(io, try h.fake("base", "example.base", fakes.c, ""), .{});

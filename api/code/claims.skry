@@ -22,6 +22,15 @@ enum ClaimKind {
 
     /// Already unlike the exe on disk as Wraith started.
     changedBefore,
+
+    /// A small jump to code that's far away, or the pointer it goes through.
+    relay,
+
+    /// Padding of the game's that Wraith keeps something in.
+    cave,
+
+    /// Somewhere a plugin's about to write, from `Code.reserve`.
+    reserved,
 }
 
 /// The kind of hook.

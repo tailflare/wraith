@@ -119,7 +119,7 @@ pub fn with(v: *Builder, o: Ui.With) Ui.View {
         v.failed();
         return .from(v);
     };
-    out.next = .{ .id = 0, .what = .gap, .tone = o.tone, .enabled = o.enabled, .tip = v.copy(o.tip.slice()), .grow = o.grow, .width = o.width, .on = o.on, .partly = o.partly, .cut = o.cut, .size = o.size, .padding = o.padding, .top = o.top, .folded = o.folded, .spacing = o.spacing, .aspect = o.aspect, .spill = o.spill };
+    out.next = .{ .id = 0, .what = .gap, .tone = o.tone, .enabled = o.enabled, .tip = v.copy(o.tip.slice()), .grow = o.grow, .width = o.width, .on = o.on, .partly = o.partly, .cut = o.cut, .size = o.size, .padding = o.padding, .top = o.top, .folded = o.folded, .spacing = o.spacing, .aspect = o.aspect, .spill = o.spill, .set = if (o.at.get()) |r| .{ .x = @floatFromInt(r.x), .y = @floatFromInt(r.y), .w = @floatFromInt(r.width), .h = @floatFromInt(r.height) } else null };
     out.icon = icon_named(o.icon.slice());
     out.key = v.copy(o.key.slice());
     return .from(out);

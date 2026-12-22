@@ -71,6 +71,9 @@ pub const Loop = struct {
     /// When its round started, in `os.time.nanos`.
     since: u64 = 0,
 
+    /// How many phases have started in its round.
+    started: u32 = 0,
+
     /// Its rounds, `here` for all but Wraith's.
     rounds: *os.atomic.Value(u64),
 
@@ -125,6 +128,9 @@ pub const Phase = struct {
 
     at: u64 = 0,
     took: u64 = 0,
+
+    /// Which it was in its last round, by when they started.
+    order: u32 = 0,
 
     /// Wraith's own, before anything else is run for it.
     opens: ?Hook = null,
@@ -420,6 +426,8 @@ fn begin(p: *Phases, e: *Phase) void {
         e.runs += 1;
         e.since = os.time.nanos();
         e.at = e.since -| l.since;
+        e.order = l.started;
+        l.started += 1;
     }
     p.callThose(e.moment(.on).?);
 }
@@ -455,6 +463,7 @@ fn enterRound(p: *Phases, e: *Phase) bool {
     l.starting = false;
     l.round += 1;
     l.since = os.time.nanos();
+    l.started = 0;
     e.ran = l.round;
     p.lock.unlock();
     _ = l.rounds.fetchAdd(1, .monotonic);
@@ -591,8 +600,16 @@ pub fn infos(p: *Phases, a: std.mem.Allocator) error{OutOfMemory}![]W.LoopInfo {
     var had: std.ArrayList(*const Loop) = .empty;
     for (p.loops.items) |l| {
         if (l.declared == 0) continue;
-        var phases: std.ArrayList(W.PhaseInfo) = .empty;
-        for (p.all.items) |e| if (e.loop == l and e.declared > 0) try phases.append(a, .{
+        var sorted: std.ArrayList(*const Phase) = .empty;
+        for (p.all.items) |e| if (e.loop == l and e.declared > 0) try sorted.append(a, e);
+        std.mem.sort(*const Phase, sorted.items, {}, struct {
+            fn sooner(_: void, x: *const Phase, y: *const Phase) bool {
+                if (x.runs == 0 or y.runs == 0) return x.runs > y.runs;
+                return x.order < y.order;
+            }
+        }.sooner);
+        const phases = try a.alloc(W.PhaseInfo, sorted.items.len);
+        for (phases, sorted.items) |*to, e| to.* = .{
             .name = .from(try a.dupe(u8, e.name)),
             .help = .from(try a.dupe(u8, e.help)),
             .before = try placed(a, e.place, false),
@@ -603,13 +620,7 @@ pub fn infos(p: *Phases, a: std.mem.Allocator) error{OutOfMemory}![]W.LoopInfo {
             .at = millis(e.at),
             .took = millis(e.took),
             .work = .from(try workIn(a, e)),
-        });
-        std.mem.sort(W.PhaseInfo, phases.items, {}, struct {
-            fn sooner(_: void, x: W.PhaseInfo, y: W.PhaseInfo) bool {
-                if (x.runs == 0 or y.runs == 0) return x.runs > y.runs;
-                return x.at < y.at;
-            }
-        }.sooner);
+        };
         // Next to the one it names, or that names it, if that exists
         const at = for (had.items, 0..) |x, i| {
             if (l.place) |to| if (to.of == x) break i + @intFromBool(to.after);
@@ -623,7 +634,7 @@ pub fn infos(p: *Phases, a: std.mem.Allocator) error{OutOfMemory}![]W.LoopInfo {
             .after = try placed(a, l.place, true),
             .rounds = l.rounds.load(.monotonic),
             .thread = l.thread.load(.monotonic),
-            .phases = .from(phases.items),
+            .phases = .from(phases),
         });
     }
     return out.items;
@@ -758,7 +769,7 @@ pub const Provided = struct {
         p.lock.lock();
         defer p.lock.unlock();
         try phase.providers.ensureUnusedCapacity(p.a, 1);
-        try things.add(&x.thing);
+        try things.addProviding(&x.thing, .{ .kind = .phase, .name = phase.name });
         phase.providers.appendAssumeCapacity(x);
         phase.provider.store(x, .release);
         p.settle();

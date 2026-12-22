@@ -105,7 +105,7 @@ fn tryCreate(x: *Docked, options: W.DockPanelOptions, build: Build) !*DockPanel 
     p.build = .init(things, build);
     things.begin();
     x.thing.ref();
-    things.add(&p.thing) catch |err| {
+    things.addProviding(&p.thing, .{ .kind = .panel, .name = options.key.slice() }) catch |err| {
         p.build.end();
         p.letGo();
         p.thing.unref();

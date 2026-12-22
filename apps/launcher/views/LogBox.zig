@@ -24,6 +24,9 @@ pid: ?u32 = null,
 /// Over the rest.
 lock: os.sync.Mutex = .{},
 shown: bool = false,
+
+/// Only its top shows.
+folded: bool,
 sources: Sources,
 
 const Sources = struct {
@@ -33,12 +36,19 @@ const Sources = struct {
 };
 
 pub fn init(a: std.mem.Allocator, m: *Model) LogBox {
-    return .{ .a = a, .m = m, .lines = .init(a), .sources = .{ .arena = .init(a) } };
+    return .{ .a = a, .m = m, .lines = .init(a), .folded = m.prefs.saved.foldLog, .sources = .{ .arena = .init(a) } };
 }
 
 pub fn deinit(b: *LogBox) void {
     b.lines.deinit();
     b.sources.arena.deinit();
+}
+
+/// Saves whether it's folded.
+pub fn run(b: *LogBox) void {
+    b.lock.lock();
+    defer b.lock.unlock();
+    if (b.folded != b.m.prefs.saved.foldLog) b.m.prefs.set(.foldLog, b.folded);
 }
 
 /// What the model knows has changed.
@@ -76,11 +86,15 @@ fn find(b: *LogBox, to: *Sources) !void {
 pub fn room(b: *LogBox, r: Rect) Rect {
     b.lock.lock();
     defer b.lock.unlock();
-    return if (b.shown) .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h - highOf(r) } else r;
+    return if (b.shown) .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h - b.highOn(r) } else r;
 }
 
-fn highOf(r: Rect) f32 {
-    return @round(r.h * 0.42);
+/// Under it on the page.
+const below = 24;
+
+/// How much of page `r` it takes.
+fn highOn(b: *const LogBox, r: Rect) f32 {
+    return if (b.folded) Tools.along_h + 3 + below else @round(r.h * 0.42);
 }
 
 /// Draws it on page `r`, if that's the Develop page.
@@ -92,8 +106,7 @@ pub fn draw(b: *LogBox, ui: *kit.Widgets, r: Rect) void {
     defer read.clear();
     for (read.items) |e| b.lines.add(.of(&log_lines.of(&e)));
 
-    const high = highOf(r);
-    const below = 24;
+    const high = b.highOn(r);
     const all: Rect = .{ .x = r.x + Page.edge, .y = r.bottom() - high, .w = @max(r.w - 2 * Page.edge, 1), .h = @max(high - below, 1) };
     c.ImGui_SetNextWindowPos(.{ .x = all.x, .y = all.y }, c.ImGuiCond_Always);
     c.ImGui_SetNextWindowSize(.{ .x = all.w, .y = all.h }, c.ImGuiCond_Always);
@@ -107,19 +120,33 @@ pub fn draw(b: *LogBox, ui: *kit.Widgets, r: Rect) void {
     ui.p = ui.painter(c.ImGui_GetWindowDrawList().?);
     const t = &ui.theme.colors;
     ui.p.fill(all, t.panel);
-    b.lines.drawWhole(ui, .{ .x = all.x + 1, .y = all.y + 2, .w = all.w - 2, .h = all.h - 3 }, "Messages from Wraith and its plugins show here.", .{ .ctx = b, .func = tools });
+    const in: Rect = .{ .x = all.x + 1, .y = all.y + 2, .w = all.w - 2, .h = all.h - 3 };
+    if (b.folded) {
+        var top: Tools = .along(ui, in);
+        b.title(&top);
+    } else b.lines.drawWhole(ui, in, "Messages from Wraith and its plugins show here.", .{ .ctx = b, .func = tools });
     ui.p.outline(.rect(all), t.line, 1);
     ui.neon(.{ .x = all.x, .y = all.y, .w = all.w, .h = 2 });
 }
 
 fn tools(ctx: *anyopaque, t: *Tools) void {
     const b: *LogBox = @ptrCast(@alignCast(ctx));
-    var style = t.w.strong(14).in(t.w.theme.colors.text);
-    style.caps = true;
-    t.w.p.textIn(style, t.take(@ceil(style.width("Log")) + 4), .left, "Log");
+    b.title(t);
     var i = std.mem.indexOfScalar(?u32, b.sources.pids, b.pid) orelse 0;
     if (!t.pick("source", std.math.clamp(t.r.w - 340, 100, 260), b.sources.names, &i)) return;
     b.pid = b.sources.pids[i];
     b.lines.clear();
     b.m.logs.pick(b.pid);
+}
+
+/// Its name, and the button that folds it.
+fn title(b: *LogBox, t: *Tools) void {
+    const icon: u21 = if (b.folded) kit.icon.named("chevron-up") else kit.icon.named("chevron-down");
+    if (t.button(if (b.folded) "Show the log" else "Fold the log", .{ .bare = true, .icon = icon })) {
+        b.folded = !b.folded;
+        Model.bell.set();
+    }
+    var style = t.w.strong(14).in(t.w.theme.colors.text);
+    style.caps = true;
+    t.w.p.textIn(style, t.take(@ceil(style.width("Log")) + 4), .left, "Log");
 }

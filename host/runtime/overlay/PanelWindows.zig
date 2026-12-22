@@ -8,6 +8,8 @@ const wraith = @import("wraith");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const Rect = kit.paint.Rect;
+const math = @import("lib_math");
+const Vec2f = math.Vec2f;
 
 const PanelWindows = @This();
 
@@ -36,16 +38,25 @@ pub const Window = struct {
     /// Its plugin's, and the window's.
     refs: os.atomic.RefCount(u32) = .init(2),
 
-    /// Held while it's painted, for `panel`, and over `title`.
+    /// Held while it's painted, for `panel`, and over `title`, `shape` and `rect`.
     lock: os.sync.Mutex = .{},
 
     /// Null once its plugin's done with it.
     panel: ?*kit.Panel,
     title: ?[]const u8 = null,
+
+    /// What its plugin last asked for, until it's applied.
+    shape: ?Shape = null,
+
+    /// Its contents', at the last frame.
+    rect: ?Rect = null,
     open: os.atomic.Value(bool),
 
     /// What its plugin last asked for, until it's applied.
     wanted: os.atomic.Value(Wanted) = .init(.nothing),
+
+    /// The player closed it, which its plugin hasn't heard yet.
+    closed: os.atomic.Value(bool) = .init(false),
 
     // The render thread's
     id: u32 = 0,
@@ -58,6 +69,7 @@ pub const Window = struct {
     tile: bool,
 
     const Wanted = enum(u8) { nothing, open, closed };
+    const Shape = struct { at: ?Vec2f, size: Vec2f };
 
     fn create(a: std.mem.Allocator, o: W.PanelOptions, build: Build, due: Due) error{OutOfMemory}!*Window {
         const x = try a.create(Window);
@@ -130,8 +142,28 @@ pub const Window = struct {
         x.title = copy;
     }
 
+    /// Null while it's closed.
+    pub fn rectNow(x: *Window) ?math.Rect {
+        x.lock.lock();
+        defer x.lock.unlock();
+        const r = if (x.shape) |s| Rect{ .x = if (s.at) |at| at.x else if (x.rect) |now| now.x else return null, .y = if (s.at) |at| at.y else x.rect.?.y, .w = s.size.x, .h = s.size.y } else x.rect orelse return null;
+        return .{ .x = @round(r.x), .y = @round(r.y), .width = @round(r.w), .height = @round(r.h) };
+    }
+
+    pub fn setShape(x: *Window, at: ?Vec2f, size: math.Size) void {
+        x.lock.lock();
+        defer x.lock.unlock();
+        const before = if (x.shape) |s| s.at else null;
+        x.shape = .{ .at = at orelse before, .size = .{ .x = @floatFromInt(size.width), .y = @floatFromInt(size.height) } };
+    }
+
     pub fn isOpen(x: *Window) bool {
         return x.open.load(.acquire);
+    }
+
+    /// Whether the player's closed it since the last call.
+    pub fn wasClosed(x: *Window) bool {
+        return x.closed.swap(false, .acq_rel);
     }
 
     pub fn setOpen(x: *Window, open: bool) void {
@@ -217,11 +249,19 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
         x.title = null;
         windows.rename(page, title);
     }
+    if (x.shape) |s| {
+        x.shape = null;
+        windows.shape(page, s.at, s.size);
+    }
     switch (x.wanted.swap(.nothing, .acq_rel)) {
-        .nothing => x.open.store(page.frame != null, .release),
+        .nothing => if (x.open.swap(page.frame != null, .acq_rel) and page.frame == null) {
+            x.closed.store(true, .release);
+            x.due.call(.{});
+        },
         .open => windows.open(page) catch |err| log.err("{s} can't open: {t}", .{ page.title, err }),
         .closed => windows.close(page),
     }
+    x.rect = windows.contentsOf(page);
     panel.setOpen(page.frame != null);
     return true;
 }
@@ -257,12 +297,17 @@ test "its window's as its plugin has it, and goes with it" {
     try std.testing.expect(page.frame != null);
     one.run();
     one.setTitle("First");
+    try std.testing.expectEqual(null, two.rectNow());
+    two.setShape(.{ .x = 50, .y = 60 }, .{ .width = 300, .height = 200 });
     two.setOpen(true);
     // As the player closes it
     windows.close(page);
     p.follow(&windows);
     try std.testing.expectEqualStrings("First", page.title);
+    try std.testing.expectEqual(math.Rect{ .x = 50, .y = 60, .width = 300, .height = 200 }, two.rectNow().?);
+    try std.testing.expectEqual(null, one.rectNow());
     try std.testing.expect(!one.isOpen() and two.isOpen());
+    try std.testing.expect(one.wasClosed() and !one.wasClosed() and !two.wasClosed());
     one.drop();
     p.follow(&windows);
     try std.testing.expectEqual(1, windows.pages.items.len);

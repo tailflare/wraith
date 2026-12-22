@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
+const mem = @import("host_mem");
 const testing = std.testing;
 const Tasks = @import("Tasks.zig");
 const Trial = @import("tests_script_files.zig").Trial;
@@ -66,7 +67,7 @@ const Playing = struct {
     }
 
     fn set(x: *Playing, name: []const u8, on: bool) !void {
-        try x.t.h.player.tweaks.setOn((try x.one(name)).?.id.slice(), on);
+        try x.t.h.player.tweaks.setOn((try x.one(name)).?.id.slice(), on, null);
     }
 };
 
@@ -97,8 +98,12 @@ const source =
     \\        }
     \\    }
     \\
-    \\    [Action] fn go() void js { print(`went ${data.much}`); }
-    \\    [Action] fn fails() void lua { error('cannot') }
+    \\    [Tweak(mode: once)] namespace go {
+    \\        code js { print(`went ${data.much}`); }
+    \\    }
+    \\    [Tweak(mode: once)] namespace fails {
+    \\        code lua { error('cannot') }
+    \\    }
     \\    [Tweak] namespace Wrong {
     \\        [Patch("@")] code asm {
     \\            mov eax, 2
@@ -161,25 +166,112 @@ test "tweaks patch the game while they're on, with the groups they're in" {
     try tweaks.run((try x.one("fails")).?.id.slice());
     try testing.expect(std.mem.startsWith(u8, (try x.becomes("fails", .failed)).problem.slice(), "cannot"));
 
-    try tweaks.allOff(null);
+    tweaks.allOff(null);
     _ = try x.becomes("Fun", .off);
     try testing.expectEqual(1, page.run());
 
     try x.set("Wrong", true);
     const wrong = try x.becomes("Wrong", .failed);
     errdefer std.debug.print("it said {s}\n", .{wrong.problem.slice()});
-    try testing.expect(std.mem.find(u8, wrong.problem.slice(), "nothere.dll") != null and std.mem.endsWith(u8, wrong.problem.slice(), "(line 32)"));
+    try testing.expect(std.mem.find(u8, wrong.problem.slice(), "nothere.dll") != null and std.mem.endsWith(u8, wrong.problem.slice(), "(line 36)"));
     try testing.expectEqual(1, page.run());
     Tasks.letGo();
 }
 
-test "an edit waits for what's on to be run again, and what's saved as on starts by itself" {
+const lifetime_lua =
+    \\    code lua { function changed() print('group ' .. data.much) end }
+    \\    [Tweak] namespace Stays {
+    \\        static n: i32 = 1;
+    \\        code lua {
+    \\            print('body')
+    \\            function start() print('start ' .. data.n) end
+    \\            function changed() print('n ' .. data.n .. ' ' .. data.much) if data.n == 13 then error('unlucky') end end
+    \\            function stop() print('stop') end
+    \\        }
+    \\    }
+    \\    [Tweak(mode: once)] namespace Runs {
+    \\        [Patch("@")] code bytes { B8 05 00 00 00 }
+    \\        code lua { function start() print('once') end function changed() print('never') end function stop() print('undone') end }
+    \\    }
+;
+
+const lifetime_js =
+    \\    code js { function changed() { print(`group ${data.much}`); } }
+    \\    [Tweak] namespace Stays {
+    \\        static n: i32 = 1;
+    \\        code js {
+    \\            print('body');
+    \\            async function start() { await null; print(`start ${data.n}`); }
+    \\            function changed() { print(`n ${data.n} ${data.much}`); if (data.n === 13) throw new Error('unlucky'); }
+    \\            function stop() { print('stop'); }
+    \\        }
+    \\    }
+    \\    [Tweak(mode: once)] namespace Runs {
+    \\        [Patch("@")] code bytes { B8 05 00 00 00 }
+    \\        code js { function start() { print('once'); } function changed() { print('never'); } function stop() { print('undone'); } }
+    \\    }
+;
+
+test "a tweak's code starts, hears of its values and its group's, and stops, and one that runs once is undone" {
+    inline for (.{ lifetime_lua, lifetime_js }) |code| {
+        var x: Playing = undefined;
+        try x.init();
+        defer x.deinit();
+        errdefer x.t.h.show();
+        const h = &x.t.h;
+        const tweaks = &h.player.tweaks;
+        try x.write("use Wraith;\n[Group] namespace G {\n    static much: i32 = 1;\n" ++ code ++ "\n}");
+        const stays = (try x.becomes("/Stays", .off)).id.slice();
+        try tweaks.setOn(stays, true, null);
+        _ = try x.becomes("/Stays", .running);
+        try tweaks.set(stays, "n", .of(.{ .number = 2 }));
+        try h.heard("n 2 1");
+        try testing.expectEqual(0, h.times("group 1"));
+        // Its own first, then what's in it
+        try tweaks.set("/G", "much", .of(.{ .number = 3 }));
+        try h.heard("group 3");
+        try h.heard("n 2 3");
+
+        const runs = (try x.one("/Runs")).?.id.slice();
+        for (1..3) |n| {
+            try tweaks.press(runs);
+            for (0..1000) |_| {
+                h.plugins.step();
+                if (h.times("undone") == n and (try x.one("/Runs")).?.state == .off) break;
+                os.thread.sleepMs(5);
+            } else return error.TestUnexpectedResult;
+            try testing.expectEqual(n, h.times("once"));
+            try testing.expectEqual(1, x.page.run());
+        }
+        try testing.expectEqual(0, h.times("never"));
+        _ = try x.becomes("/Stays", .running);
+
+        try tweaks.set(stays, "n", .of(.{ .number = 13 }));
+        const failed = try x.becomes("/Stays", .failed);
+        try testing.expect(std.mem.find(u8, failed.problem.slice(), "unlucky") != null);
+        try h.heard("stop");
+
+        const wanted = [_][]const u8{ "body", "start 1", "n 2 1", "group 3", "n 2 3", "once", "undone", "once", "undone", "n 13 3", "stop" };
+        var n: usize = 0;
+        var i: usize = 0;
+        while (h.log.at(i)) |e| : (i += 1) for (wanted) |text| if (std.mem.eql(u8, e.message, text)) {
+            try testing.expect(n < wanted.len);
+            try testing.expectEqualStrings(wanted[n], text);
+            n += 1;
+            break;
+        };
+        try testing.expectEqual(wanted.len, n);
+        Tasks.letGo();
+    }
+}
+
+test "an edit waits for what's on to be run again, and what's set to start with the game does" {
     var x: Playing = undefined;
     try x.init();
     defer x.deinit();
     errdefer x.t.h.show();
     const page = x.page;
-    try x.t.h.player.chosen.write(.tweaks, "{\"on\":[\"" ++ path ++ "/A\"]}");
+    try x.t.h.player.chosen.write(.tweaks, "{\"atLaunch\":[\"" ++ path ++ "/A\"]}");
     try x.write("use Wraith;\n[Tweak] namespace A {\n[Patch(\"@\")] code bytes { B8 02 00 00 00 }\n}\n[Tweak] namespace B { static n: i32 = 0; }");
     _ = try x.becomes("/A", .running);
     try testing.expectEqual(2, page.run());
@@ -216,6 +308,173 @@ test "an edit waits for what's on to be run again, and what's saved as on starts
     Tasks.letGo();
 }
 
+test "tweaks start in the order they were turned on, each once all of its groups' code is done" {
+    var x: Playing = undefined;
+    try x.init();
+    defer x.deinit();
+    errdefer x.t.h.show();
+    const h = &x.t.h;
+    try h.player.chosen.write(.tweaks, "{\"atLaunch\":[\"" ++ path ++ "/Second/B\",\"" ++ path ++ "/First/A\",\"" ++ path ++ "/Second/C\"]}");
+    try x.write(
+        \\use Wraith;
+        \\[Group] namespace First {
+        \\    [Tweak] namespace A {
+        \\        code lua { print('in A') }
+        \\    }
+        \\    namespace Later {
+        \\        code lua { print('in First') }
+        \\    }
+        \\}
+        \\[Group] namespace Second {
+        \\    [Tweak] namespace C {
+        \\        code lua { print('in C') }
+        \\    }
+        \\    [Tweak] namespace B {
+        \\        code lua { print('in B') }
+        \\    }
+        \\    namespace Later {
+        \\        code lua { wraith:tasks():delay(50) print('in Second') }
+        \\    }
+        \\}
+        \\namespace Shared {
+        \\    code lua { print('in all') }
+        \\}
+    );
+    _ = try x.becomes("/C", .running);
+    const wanted = [_][]const u8{ "in all", "in Second", "in B", "in First", "in A", "in C" };
+    var n: usize = 0;
+    var i: usize = 0;
+    while (h.log.at(i)) |e| : (i += 1) if (std.mem.startsWith(u8, e.message, "in ")) {
+        try testing.expect(n < wanted.len);
+        try testing.expectEqualStrings(wanted[n], e.message);
+        n += 1;
+    };
+    try testing.expectEqual(wanted.len, n);
+    Tasks.letGo();
+}
+
+test "what a tweak's tasks were waiting for as it goes off isn't logged as an error" {
+    inline for (.{
+        "code lua { local t = wraith:tasks() t:spawn(function() print('waits') t:delay(600000) end) }",
+        "code js { const t = wraith.tasks(); t.spawn(async () => { print('waits'); await t.delay(600000); }); }",
+    }) |code| {
+        var x: Playing = undefined;
+        try x.init();
+        defer x.deinit();
+        errdefer x.t.h.show();
+        try x.write("use Wraith;\n[Tweak] namespace A {\n" ++ code ++ "\n}");
+        _ = try x.becomes("/A", .off);
+        try x.set("/A", true);
+        _ = try x.becomes("/A", .running);
+        try x.t.h.heard("waits");
+        try x.set("/A", false);
+        _ = try x.becomes("/A", .off);
+        x.t.h.plugins.idle();
+        var i: usize = 0;
+        while (x.t.h.log.at(i)) |e| : (i += 1) try testing.expect(e.level != .err);
+        Tasks.letGo();
+    }
+}
+
+test "one turned off while it's starting is stopped, and holds up nothing" {
+    var x: Playing = undefined;
+    try x.init();
+    defer x.deinit();
+    errdefer x.t.h.show();
+    try x.write(
+        \\use Wraith;
+        \\[Tweak] namespace A {
+        \\    code lua { print('waits') wraith:tasks():delay(600000) }
+        \\}
+        \\[Tweak] namespace B {
+        \\    code lua { print('ran') }
+        \\}
+    );
+    _ = try x.becomes("/A", .off);
+    try x.set("/A", true);
+    try x.t.h.heard("waits");
+    try x.set("/B", true);
+    try x.set("/A", false);
+    _ = try x.becomes("/B", .running);
+    const off = try x.becomes("/A", .off);
+    try testing.expectEqual(0, off.problem.len);
+    Tasks.letGo();
+}
+
+test "code outside a file's tweaks runs with them all off, till the file's stopped" {
+    var x: Playing = undefined;
+    try x.init();
+    defer x.deinit();
+    errdefer x.t.h.show();
+    try x.write(
+        \\use Wraith;
+        \\static n: i32 = 0;
+        \\code lua { data.n = data.n + 1 print('root on ' .. data.n) function stop() print('root off') end }
+        \\[Tweak] namespace A {
+        \\    code lua { print('A on') function stop() print('A off') end }
+        \\}
+    );
+    _ = try x.becomes("/A", .off);
+    // One that isn't run is only in for its tweaks
+    try x.set("/A", true);
+    try x.t.h.heard("A on");
+    try x.set("/A", false);
+    try x.t.h.heard("root off");
+
+    x.t.scripts.run(path);
+    try x.t.becomes(.running);
+    try testing.expectEqual(2, x.t.h.times("root on 1"));
+    try testing.expectEqual(.off, (try x.one("/A")).?.state);
+    for (0..2) |_| {
+        try x.set("/A", true);
+        _ = try x.becomes("/A", .running);
+        try x.set("/A", false);
+        _ = try x.becomes("/A", .off);
+    }
+    try x.t.becomes(.running);
+    try testing.expectEqual(3, x.t.h.times("A on"));
+    try testing.expectEqual(1, x.t.h.times("root off"));
+    x.t.scripts.stop(path);
+    try x.t.becomes(null);
+    try testing.expectEqual(2, x.t.h.times("root off"));
+    Tasks.letGo();
+}
+
+test "a plugin's file finds its tweaks as it starts, and they go on after its code" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const folder = try h.folder("finds", "example.finds", "title: \"Finds\", wrs: { \"items.wrs\", \"last.wrs\" }", null);
+    try h.write("finds", "items.wrs",
+        \\use Wraith;
+        \\code lua {
+        \\    local all = wraith:tweaks():list()
+        \\    print('found ' .. #all)
+        \\    wraith:tweaks():setOn(all[1].id, true)
+        \\    print('it is ' .. wraith:tweaks():list()[1].state)
+        \\}
+        \\[Tweak] namespace A {
+        \\    code lua { print('A on') }
+        \\}
+    );
+    try h.write("finds", "last.wrs", "code lua { print('last') }");
+    try h.plugins.read(testing.io, folder, .{});
+    try h.plugins.read(testing.io, try h.shipped("lua", @import("test_plugins").lua), .{ .source = .builtin });
+    try h.plugins.start();
+    h.plugins.idle();
+    _ = try becomes(&h, "example.finds:items.wrs/A", .running);
+    const wanted = [_][]const u8{ "found 1", "it is starting", "last", "A on" };
+    var n: usize = 0;
+    var i: usize = 0;
+    while (h.log.at(i)) |e| : (i += 1) for (wanted) |text| if (std.mem.eql(u8, e.message, text)) {
+        try testing.expectEqualStrings(wanted[n], text);
+        n += 1;
+    };
+    try testing.expectEqual(wanted.len, n);
+    Tasks.letGo();
+}
+
 test "a plugin's tweaks are there while it runs, and come out as it stops" {
     var page: Page = try .init();
     defer os.memory.free(page.bytes);
@@ -236,7 +495,7 @@ test "a plugin's tweaks are there while it runs, and come out as it stops" {
     try testing.expectEqualStrings(id, (try tweaks.list(a))[0].id.slice());
 
     for (0..2) |_| {
-        try tweaks.setOn(id, true);
+        try tweaks.setOn(id, true, null);
         for (0..1000) |_| {
             plugins.step();
             if (page.run() == 9) break;
@@ -262,7 +521,7 @@ fn startAttaching(h: *Harness, comptime runner: []const u8, name: []const u8, sc
         \\use Wraith;
         \\[Group("Items")] namespace Items {
         \\    [Tweak("More"), Key("F6")] struct More { [Range(1, 100)] times: f32 = 2, [Choices({ "1: One", "2: Two" })] which: i32 = 2 }
-        \\    [Action] struct Give { item: i32 = 7 }
+        \\    [Tweak(mode: once)] struct Give { item: i32 = 7 }
         \\    [Tweak] struct Never {}
         \\}
     );
@@ -287,26 +546,36 @@ const more = "example.does:items.skry/Example/Items/More";
 const give = "example.does:items.skry/Example/Items/Give";
 
 const does_lua =
-    \\local giving = wraith:tweaks():action(Example.Items.Give)
-    \\more = wraith:tweaks():of(Example.Items.More):attach(function(on, v)
-    \\    print((on and 'on ' or 'off ') .. v.times .. ' ' .. v.which)
-    \\    if on and v.times == 13 then error('unlucky') end
-    \\end)
-    \\give = giving:attach(function(v) print('gave ' .. v.item) end)
+    \\local giving = wraith:tweaks():of(Example.Items.Give)
+    \\local code = {}
+    \\function code:start(v)
+    \\    print('on ' .. v.times .. ' ' .. v.which)
+    \\end
+    \\function code:changed(v)
+    \\    print('now ' .. v.times .. ' ' .. v.which)
+    \\    if v.times == 13 then error('unlucky') end
+    \\end
+    \\function code:stop() print('off') end
+    \\more = wraith:tweaks():of(Example.Items.More):attach(code)
+    \\give = giving:attach({ start = function(_, v) print('gave ' .. v.item) end })
     \\giving:setChoices('item', { '5: Potion', '9: Elixir' })
 ;
 
 const does_js =
-    \\const giving = wraith.tweaks().action(Example.Items.Give);
-    \\let more = wraith.tweaks().of(Example.Items.More).attach((on, v) => {
-    \\    print(`${on ? 'on' : 'off'} ${v.times} ${v.which}`);
-    \\    if (on && v.times === 13) throw new Error('unlucky');
+    \\const giving = wraith.tweaks().of(Example.Items.Give);
+    \\let more = wraith.tweaks().of(Example.Items.More).attach({
+    \\    start(v) { print(`on ${v.times} ${v.which}`); },
+    \\    changed(v) {
+    \\        print(`now ${v.times} ${v.which}`);
+    \\        if (v.times === 13) throw new Error('unlucky');
+    \\    },
+    \\    stop() { print('off'); },
     \\});
-    \\let give = giving.attach(v => print(`gave ${v.item}`));
+    \\let give = giving.attach({ start(v) { print(`gave ${v.item}`); } });
     \\giving.setChoices('item', ['5: Potion', '9: Elixir']);
 ;
 
-test "a plugin's code does its tweaks: as they go on and off and their values change, and one it can't goes off" {
+test "a plugin's code does its tweaks: as they start, change and stop, and one it can't goes off" {
     inline for (.{ "lua", "js" }, .{ "main.lua", "main.js" }, .{ does_lua, does_js }) |runner, name, script| {
         var h: Harness = undefined;
         try h.init(2);
@@ -320,15 +589,15 @@ test "a plugin's code does its tweaks: as they go on and off and their values ch
         try testing.expectEqual(3, all.len);
         try testing.expectEqualStrings("Does", all[0].pluginTitle.slice());
         try testing.expectEqualStrings("More", all[1].title.slice());
-        try testing.expect(all[1].key.get() != null and all[1].values.len == 2 and all[2].kind == .action);
+        try testing.expect(all[1].key.get() != null and all[1].values.len == 2 and all[2].mode == .once);
 
-        try tweaks.setOn(more, true);
+        try tweaks.setOn(more, true, null);
         _ = try becomes(&h, more, .running);
         _ = try becomes(&h, "example.does:/Example/Items", .running);
         const first = if (comptime std.mem.eql(u8, runner, "lua")) "on 2.0 2" else "on 2 2";
         try testing.expectEqual(1, h.times(first));
         try tweaks.set(more, "which", .of(.{ .choice = 0 }));
-        try h.heard(if (comptime std.mem.eql(u8, runner, "lua")) "on 2.0 1" else "on 2 1");
+        try h.heard(if (comptime std.mem.eql(u8, runner, "lua")) "now 2.0 1" else "now 2 1");
         // Turning another on tells it nothing
         try tweaks.run(give);
         try h.heard("gave 5");
@@ -342,9 +611,9 @@ test "a plugin's code does its tweaks: as they go on and off and their values ch
         try tweaks.set(more, "times", .of(.{ .number = 13 }));
         const failed = try becomes(&h, more, .failed);
         try testing.expect(std.mem.find(u8, failed.problem.slice(), "unlucky") != null);
-        try h.heard("off 13");
+        try h.heard("off");
         try tweaks.set(more, "times", .of(.{ .number = 4 }));
-        try tweaks.setOn(more, true);
+        try tweaks.setOn(more, true, null);
         _ = try becomes(&h, more, .running);
         // However soon after it failed, it's only running once its code's been told
         try testing.expectEqual(1, h.times(if (comptime std.mem.eql(u8, runner, "lua")) "on 4.0 1" else "on 4 1"));
@@ -352,7 +621,7 @@ test "a plugin's code does its tweaks: as they go on and off and their values ch
         // It's off before the plugin stops, and on again with it
         try testing.expect(h.plugins.set("example.does", false));
         h.plugins.idle();
-        try h.heard("off 4");
+        try testing.expectEqual(2, h.times("off"));
         try testing.expectEqual(0, (try tweaks.list(a)).len);
         try testing.expect(h.plugins.set("example.does", true));
         h.plugins.idle();
@@ -380,17 +649,79 @@ test "code attaches to a tweak of asm by its id, and hears of it once it's in" {
     , .{@intFromPtr(page.bytes.ptr)}) });
     try startAttaching(&h, "lua", "main.lua",
         \\local id = 'example.does:made.wrs/Made'
-        \\made = wraith:tweaks():attach(id, function(on, values) print((on and 'made on ' or 'made off ') .. values[1].name) end)
+        \\made = wraith:tweaks():attach(id, { start = function(_, values) print('made on ' .. values[1].name) end, stop = function() print('made off') end })
     );
     const id = "example.does:made.wrs/Made";
-    try tweaks.setOn(id, true);
+    try tweaks.setOn(id, true, null);
     _ = try becomes(&h, id, .running);
     try testing.expectEqual(9, page.run());
     try testing.expectEqual(1, h.times("made on n"));
-    try tweaks.setOn(id, false);
+    try tweaks.setOn(id, false, null);
     _ = try becomes(&h, id, .off);
     try testing.expectEqual(1, page.run());
-    try testing.expectEqual(1, h.times("made off n"));
+    try testing.expectEqual(1, h.times("made off"));
+    Tasks.letGo();
+}
+
+noinline fn patched(x: u32) callconv(.c) u32 {
+    var n = x;
+    asm volatile (""
+        : [n] "+r" (n),
+    );
+    return n *% 3 +% 1;
+}
+
+/// 7, with room for a patch in place.
+fn roomy() callconv(.naked) u32 {
+    asm volatile (
+        \\mov $7, %%eax
+        \\.rept 12
+        \\nop
+        \\.endr
+        \\ret
+    );
+}
+
+test "asm and its data go far away together, with no memory free near the game's code" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const a = h.arena.allocator();
+    const tweaks = &h.player.tweaks;
+    mem.Placement.tiers = .initMany(&.{ .cave, .far, .anywhere });
+    defer mem.Placement.tiers = .full;
+    try h.tmp.dir.createDirPath(testing.io, "does");
+    try h.tmp.dir.writeFile(testing.io, .{ .sub_path = "does/made.wrs", .data = try std.fmt.allocPrint(a,
+        \\use Wraith;
+        \\[Tweak("Made")] namespace Made {{
+        \\    static first: i32 = 40;
+        \\    static blank: [4]i32 = {{}};
+        \\    static second: i32 = 2;
+        \\    [Patch("0x{x}")] code asm {{
+        \\        mov eax, [first]
+        \\        add eax, [blank]
+        \\        add eax, [second]
+        \\        ret
+        \\    }}
+        \\    [Patch("0x{x}", size: 12)] code asm {{
+        \\        add eax, [first]
+        \\    }}
+        \\}}
+    , .{ @intFromPtr(&patched), @intFromPtr(&roomy) + 5 }) });
+    const seven: *const fn () callconv(.c) u32 = @ptrCast(&roomy);
+    try startAttaching(&h, "lua", "main.lua", "print('started')");
+    const id = "example.does:made.wrs/Made";
+    try testing.expectEqual(16, patched(5));
+    try testing.expectEqual(7, seven());
+    try tweaks.setOn(id, true, null);
+    _ = try becomes(&h, id, .running);
+    try testing.expectEqual(42, patched(5));
+    try testing.expectEqual(47, seven());
+    try tweaks.setOn(id, false, null);
+    _ = try becomes(&h, id, .off);
+    try testing.expectEqual(16, patched(5));
+    try testing.expectEqual(7, seven());
     Tasks.letGo();
 }
 
@@ -400,6 +731,31 @@ fn refusals(h: *Harness, language: []const u8) usize {
     var i: usize = 0;
     while (h.log.at(i)) |e| : (i += 1) n += @intFromBool(std.mem.startsWith(u8, e.message, language) and std.mem.endsWith(u8, e.message, "this Wraith.Api is gone, its script has stopped"));
     return n;
+}
+
+test "a script of the project's can reserve and patch its file's statics" {
+    var x: Playing = undefined;
+    try x.init();
+    defer x.deinit();
+    errdefer x.t.h.show();
+    try x.write(
+        \\use Wraith;
+        \\[Tweak] namespace Fill {
+        \\    static room: [16]u8 = {};
+        \\    code lua {
+        \\        local at = wraith:addresses():get('Fill.room')
+        \\        held = wraith:code():reserve({ { address = at, size = 8 } }, {})
+        \\        wraith:code():patchBytes(at + 8, '\x02', {})
+        \\        print('filled')
+        \\    }
+        \\}
+    );
+    _ = try x.becomes("/Fill", .off);
+    try x.set("/Fill", true);
+    _ = try x.becomes("/Fill", .running);
+    try testing.expectEqual(1, x.t.h.times("filled"));
+    try x.set("/Fill", false);
+    _ = try x.becomes("/Fill", .off);
 }
 
 test "what a tweak's own code makes goes as it goes off, and what it left of its `wraith` is no use" {
@@ -430,8 +786,12 @@ test "what a tweak's own code makes goes as it goes off, and what it left of its
         \\        function stop() { wraith.id(); print('js stop'); }
         \\    }
         \\}
-        \\[Action] fn lua_after() void lua { print('lua ' .. select(2, pcall(function() return left.wraith:id() end))) }
-        \\[Action] fn js_after() void js { try { left.wraith.id(); print('js has it'); } catch (e) { print(`js ${e.message}`); } }
+        \\[Tweak(mode: once)] namespace lua_after {
+        \\    code lua { print('lua ' .. select(2, pcall(function() return left.wraith:id() end))) }
+        \\}
+        \\[Tweak(mode: once)] namespace js_after {
+        \\    code js { try { left.wraith.id(); print('js has it'); } catch (e) { print(`js ${e.message}`); } }
+        \\}
     );
     _ = try x.becomes("/Stay", .off);
     try x.set("/Stay", true);

@@ -7,6 +7,7 @@ const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
 const ByType = @import("../ByType.zig");
 const Tasks = @import("../Tasks.zig");
+const Providers = @import("../Providers.zig");
 const Things = @import("../Things.zig");
 const Declared = @import("Declared.zig");
 const Store = @import("Store.zig");
@@ -24,6 +25,9 @@ sees: []const *Store.Entry = &.{},
 
 /// Whether the first of `sees` is its own.
 declares: bool = false,
+
+/// Its own, as what it provides.
+provides: []const *Providers.Item = &.{},
 
 /// A plugin's hold on its settings.
 objects: ByType.ByType(PluginSettings, Object) = .{},
@@ -81,10 +85,7 @@ pub const Object = struct {
 
     fn changed_(self: ?*anyopaque, f: Changed) callconv(.c) Skry.Owned {
         const o = given(self);
-        return Watch.create(o.settings, o, .{ .one = f }) catch {
-            f.drop();
-            return .none;
-        };
+        return o.settings.watch(.{ .one = .{ .of = o, .function = f } });
     }
 
     fn snapshot(o: *const Object) *Declared.Snapshot {
@@ -97,113 +98,78 @@ pub const Object = struct {
 };
 
 /// What hears a change: of one group, or of any.
-const Heard = union(enum) {
-    one: Changed,
+pub const Heard = union(enum) {
+    one: struct { of: *Object, function: Changed },
     any: Tasks.Work,
 
-    pub fn call(h: Heard, args: struct { ?*Declared.Snapshot }) void {
+    pub fn call(h: Heard, _: @TypeOf(.{})) void {
         switch (h) {
-            .one => |f| f.table.?.call(f.self, @ptrCast(args[0].?.value.ptr)),
+            .one => |x| {
+                const now = x.of.snapshot();
+                defer now.unref();
+                x.function.table.?.call(x.function.self, @ptrCast(now.value.ptr));
+            },
             .any => |f| f.call(.{}),
         }
     }
 
+    /// Whether it hears of `g`, or of plugins coming and going for null.
+    pub fn isOf(g: ?*const Declared.Group, h: *const Heard) bool {
+        return switch (h.*) {
+            .one => |x| x.of.group == g,
+            .any => true,
+        };
+    }
+
     pub fn drop(h: Heard) void {
         switch (h) {
-            inline else => |f| f.drop(),
+            .one => |x| x.function.drop(),
+            .any => |f| f.drop(),
         }
     }
 };
 
-/// Something that hears changes, in a task of its plugin's, one at a time.
-pub const Watch = struct {
-    thing: Things.Thing,
-    store: *Store,
-
-    /// What it hears, null for any.
-    of: ?*Object,
-    heard: Things.Callback(Heard),
-
-    // Under the store's lock
-    again: bool = false,
-    telling: bool = false,
-
-    fn create(o: *PluginSettings, one: ?*Object, heard: Heard) error{ OutOfMemory, Closing }!Skry.Owned {
-        const s = o.store;
-        const w = try s.a.create(Watch);
-        errdefer s.a.destroy(w);
-        // Its holder's reference, and that of whatever lists it
-        w.* = .{ .thing = .{ .things = o.things, .end = end, .destroy = destroy, .refs = .init(2) }, .store = s, .of = one, .heard = .init(o.things, heard) };
-        errdefer w.heard.forget();
-        s.lock.lock();
-        defer s.lock.unlock();
-        try s.watches.ensureUnusedCapacity(s.a, 1);
-        try o.things.add(&w.thing);
-        s.watches.appendAssumeCapacity(w);
-        return .from(w);
-    }
-
-    pub fn drop(w: *Watch) void {
-        w.thing.drop();
-    }
-
-    /// Under the store's lock.
-    pub fn tell(w: *Watch) void {
-        w.again = true;
-        if (w.telling) return;
-        w.thing.ref();
-        w.telling = w.thing.things.tasks.serve(w, run);
-        if (!w.telling) w.thing.unref();
-    }
-
-    fn run(w: *Watch) void {
-        defer w.thing.unref();
-        while (w.next()) |now| {
-            defer if (now) |x| x.unref();
-            w.heard.call(.{now});
-        }
-    }
-
-    /// Its group's new value, if it should be called again.
-    fn next(w: *Watch) ??*Declared.Snapshot {
-        w.store.lock.lock();
-        defer w.store.lock.unlock();
-        w.telling = w.again;
-        w.again = false;
-        if (!w.telling) return null;
-        const one = w.of orelse return @as(?*Declared.Snapshot, null);
-        one.group.value.ref();
-        return one.group.value;
-    }
-
-    fn of_(t: *Things.Thing) *Watch {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
-    fn end(t: *Things.Thing) void {
-        const w = of_(t);
-        {
-            w.store.lock.lock();
-            defer w.store.lock.unlock();
-            _ = w.store.watches.orderedRemove(std.mem.indexOfScalar(*Watch, w.store.watches.items, w).?);
-        }
-        w.heard.end();
-        t.unref();
-    }
-
-    fn destroy(t: *Things.Thing) void {
-        const w = of_(t);
-        const a = w.store.a;
-        a.destroy(w);
-    }
-};
+fn watch(o: *PluginSettings, heard: Heard) Skry.Owned {
+    return o.store.watches.add(o.store.a, o.things, heard) catch {
+        heard.drop();
+        return .none;
+    };
+}
 
 /// Call when none of its plugin's code runs, before it's unloaded.
 pub fn deinit(o: *PluginSettings) void {
     const a = o.store.a;
     o.objects.deinit(a);
+    o.withdraw();
     if (o.declares) o.store.remove(o.sees[0]);
     a.free(o.sees);
+}
+
+/// Lists its own as provided.
+fn provide(o: *PluginSettings) error{OutOfMemory}!void {
+    if (!o.declares or o.things.id.len == 0) return;
+    const all = &o.things.display.providers;
+    const groups = o.sees[0].declared.groups;
+    const items = try o.store.a.alloc(*Providers.Item, groups.len);
+    errdefer o.store.a.free(items);
+    var made: usize = 0;
+    errdefer for (items[0..made]) |x| all.free(x);
+    for (groups, items) |*g, *x| {
+        x.* = (try all.make(o.things, .{ .kind = .settings, .name = g.name })).?;
+        made += 1;
+    }
+    for (items) |x| all.put(x);
+    o.provides = items;
+    if (items.len > 0) all.moved();
+}
+
+fn withdraw(o: *PluginSettings) void {
+    if (o.provides.len == 0) return;
+    const all = &o.things.display.providers;
+    for (o.provides) |x| all.remove(x);
+    o.store.a.free(o.provides);
+    o.provides = &.{};
+    all.moved();
 }
 
 /// Adds its `Saved` structs, with the ones from `depends`.
@@ -224,6 +190,7 @@ pub fn see(o: *PluginSettings, declared: ?*Declared, depends: []const *const Plu
     @memcpy(sees[sees.len - seen.items.len ..], seen.items);
     seen.deinit(a);
     o.sees = sees;
+    o.provide() catch o.say("out of memory to list its settings as provided", .{});
 }
 
 pub fn say(o: *const PluginSettings, comptime fmt: []const u8, args: anytype) void {
@@ -266,8 +233,5 @@ pub fn setScope(o: *PluginSettings, name: W.SettingName, scope: W.SettingScope) 
 }
 
 pub fn changed(o: *PluginSettings, heard: Tasks.Work) Skry.Owned {
-    return Watch.create(o, null, .{ .any = heard }) catch {
-        heard.drop();
-        return .none;
-    };
+    return o.watch(.{ .any = heard });
 }

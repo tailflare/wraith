@@ -70,7 +70,8 @@ const Find = struct {
 };
 
 test "the first claims the name, and the next hands over to its window" {
-    const name = "WraithSingleTest";
+    // The x86 and x64 tests can run at once
+    const name = "WraithSingleTest." ++ @tagName(@import("builtin").cpu.arch);
     var first = (try claim(name)) orelse return error.TestUnexpectedResult;
     defer first.release();
     try std.testing.expectEqual(null, try claim(name));

@@ -23,15 +23,29 @@ fn require(state: ?*c.lua_State) callconv(.c) c_int {
     return values.guarded(state.?, load, .{});
 }
 
+/// Runs the prelude whose key it's given, unless it has been.
+pub fn prelude(state: ?*c.lua_State) callconv(.c) c_int {
+    return values.guarded(state.?, struct {
+        fn run(cx: *Call) Fail!c_int {
+            return loadKey(cx, try cx.scratch.dupeSentinel(u8, values.textAt(cx.on, 1), 0));
+        }
+    }.run, .{});
+}
+
 fn load(cx: *Call) Fail!c_int {
+    const L = cx.on;
+    if (c.lua_type(L, 1) != c.LUA_TSTRING) return cx.fail("require takes a path, like \"./util\"", .{});
+    const name = values.textAt(L, 1);
+    const key = try script.fileBeside(cx.scratch, values.textAt(L, values.upvalue(1)), name, ".lua") orelse
+        return cx.fail("can't require \"{s}\", only its plugin's own files, like \"./util\"", .{name});
+    return loadKey(cx, key);
+}
+
+/// Leaves what the file `key` gave on top.
+fn loadKey(cx: *Call, key: [:0]const u8) Fail!c_int {
     const L = cx.on;
     const core = cx.core;
     const e = Engine.of(core);
-    const a = cx.scratch;
-    if (c.lua_type(L, 1) != c.LUA_TSTRING) return cx.fail("require takes a path, like \"./util\"", .{});
-    const name = values.textAt(L, 1);
-    const key = try script.fileBeside(a, values.textAt(L, values.upvalue(1)), name, ".lua") orelse
-        return cx.fail("can't require \"{s}\", only its plugin's own files, like \"./util\"", .{name});
     _ = c.luaL_getsubtable(L, c.LUA_REGISTRYINDEX, modules);
     const loaded = c.lua_gettop(L);
     _ = c.lua_pushstring(L, key.ptr);
@@ -40,7 +54,7 @@ fn load(cx: *Call) Fail!c_int {
     if (core.requiring.contains(key)) return cx.fail("{s} requires itself", .{key});
     try core.requiring.put(core.gpa, key, {});
     defer _ = core.requiring.remove(key);
-    const blob = e.source.read(key) catch |err| return cx.fail("{s}: {s}", .{ key, try script.whyOf(a, core.runtime, err) });
+    const blob = e.source.read(key) catch |err| return cx.fail("{s}: {s}", .{ key, try script.whyOf(cx.scratch, core.runtime, err) });
     defer blob.owner.drop();
     c.lua_pushcclosure(L, values.traced, 0);
     const handler = c.lua_gettop(L);

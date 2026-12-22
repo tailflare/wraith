@@ -49,10 +49,8 @@ pub fn keyOfDik(dik: u8) ?Ui.Key {
 }
 
 pub fn dikOfKey(key: Ui.Key) ?u8 {
-    const scan = Keyboard.MapVirtualKeyW(messages.vkOf(key), .MAPVK_VK_TO_VSC_EX);
-    if (scan == 0) return null;
-    const e0 = scan & 0xFF00 == 0xE000 or key == .keypadEnter;
-    return @as(u8, @truncate(scan & 0x7F)) | (if (e0) @as(u8, 0x80) else 0);
+    const scan = messages.scanOf(key) orelse return null;
+    return (scan.code & 0x7F) | (if (scan.extended) @as(u8, 0x80) else 0);
 }
 
 /// Windows' system mouse or keyboard, through either interface.
@@ -315,6 +313,9 @@ const tests = struct {
         try testing.expectEqual(0x9D, dikOfKey(.rightCtrl).?);
         try testing.expectEqual(0x9C, dikOfKey(.keypadEnter).?);
         try testing.expectEqual(0x1C, dikOfKey(.enter).?);
+        try testing.expectEqual(0xCB, dikOfKey(.left).?);
+        try testing.expectEqual(0x4B, dikOfKey(.keypad4).?);
+        try testing.expectEqual(0xB7, dikOfKey(.printScreen).?);
     }
 
     test "mouse state, by part" {

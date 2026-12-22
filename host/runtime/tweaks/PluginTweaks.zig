@@ -1,4 +1,4 @@
-//! `Wraith.Tweaks` for one plugin, with its `Tweak` and `Action` structs.
+//! `Wraith.Tweaks` for one plugin, with its `Tweak` structs.
 
 const std = @import("std");
 const dyn = @import("skry_dyn");
@@ -40,27 +40,16 @@ handles: ByType.ByType(PluginTweaks, Handle) = .{},
 
 /// Any type's, as every one has the same table.
 const Switch = W.TweakSwitch(Skry.AnyValue);
-const Action = W.TweakAction(Skry.AnyValue);
 
-/// The attached function, by kind.
-pub const Function = union(enum) {
-    tweak: @typeInfo(@TypeOf(Switch.attach)).@"fn".param_types[1].?,
-    action: @typeInfo(@TypeOf(Action.attach)).@"fn".param_types[1].?,
-
-    pub fn drop(f: Function) void {
-        switch (f) {
-            inline else => |x| x.drop(),
-        }
-    }
-};
-
-/// What a `TweakSwitch`'s or `TweakAction`'s data pointer is.
+/// What a `TweakSwitch`'s data pointer is.
 pub const Handle = struct {
     of: *PluginTweaks,
-    kind: W.TweakKind,
 
     /// As in `Definition`.
     id: []const u8,
+
+    /// Its struct's, in full.
+    name: []const u8,
     type: Unit.TypeId,
     fields: []const Definition.HandleField,
 
@@ -71,39 +60,34 @@ pub const Handle = struct {
         const d = u.decl(u.resolved(t).decl);
         const file = &u.files[d.source.file];
         if (file.library != null) return ByType.failed(why, "it belongs to another plugin");
-        const x = try Definition.Handle.of(a, u, seen.variant, d) orelse return ByType.failed(why, "it isn't a Tweak or Action");
+        const x = try Definition.Handle.of(a, u, seen.variant, d) orelse return ByType.failed(why, "it isn't a Tweak");
         const key = try (ScriptFile.Place{ .plugin = p.plugin, .path = file.path }).keyIn(a);
-        return .{ .of = p, .kind = x.kind, .id = try Definition.idOf(a, key, d.name), .type = x.type, .fields = x.fields };
+        return .{ .of = p, .id = try Definition.idOf(a, key, d.name), .name = d.name, .type = x.type, .fields = x.fields };
     }
 
     fn given(self: ?*anyopaque) *Handle {
         return @ptrCast(@alignCast(self));
     }
 
-    /// The table for `T`, with `kind`'s functions.
-    fn Table(comptime T: type, comptime kind: std.meta.Tag(Function)) type {
-        return struct {
-            const table: T.Table = .{ .attach = attachOne, .setChoices = choicesOf };
+    const table: Switch.Table = .{ .attach = attachOne, .setChoices = choicesOf };
 
-            /// For what can't be had.
-            const nothing: T.Table = .{ .attach = attachNone, .setChoices = choicesOfNone };
+    /// For what can't be had.
+    const nothing: Switch.Table = .{ .attach = attachNone, .setChoices = choicesOfNone };
 
-            fn attachNone(_: ?*anyopaque, f: @FieldType(Function, @tagName(kind))) callconv(.c) Skry.Owned {
-                f.drop();
-                return .none;
-            }
+    fn attachNone(_: ?*anyopaque, _: Attachment.Typed) callconv(.c) Skry.Owned {
+        return .none;
+    }
 
-            fn choicesOfNone(_: ?*anyopaque, _: skry.String, _: skry.ConstSlice(skry.String)) callconv(.c) void {}
+    fn choicesOfNone(_: ?*anyopaque, _: skry.String, _: skry.ConstSlice(skry.String)) callconv(.c) void {}
 
-            fn attachOne(self: ?*anyopaque, f: @FieldType(Function, @tagName(kind))) callconv(.c) Skry.Owned {
-                const h = given(self);
-                return h.of.attached(h.id, .{ .typed = .{ .function = @unionInit(Function, @tagName(kind), f), .handle = h } });
-            }
+    fn attachOne(self: ?*anyopaque, code: Attachment.Typed) callconv(.c) Skry.Owned {
+        const h = given(self);
+        if (code.table == null) return .none;
+        return h.of.attached(h.id, .{ .typed = .{ .code = code, .handle = h } });
+    }
 
-            fn choicesOf(self: ?*anyopaque, name: skry.String, choices: skry.ConstSlice(skry.String)) callconv(.c) void {
-                given(self).setChoices(name.slice(), choices.slice());
-            }
-        };
+    fn choicesOf(self: ?*anyopaque, name: skry.String, choices: skry.ConstSlice(skry.String)) callconv(.c) void {
+        given(self).setChoices(name.slice(), choices.slice());
     }
 
     fn setChoices(h: *Handle, name: []const u8, choices: []const skry.String) void {
@@ -114,17 +98,12 @@ pub const Handle = struct {
         h.of.tweaks().setChoices(h.id, name, choices) catch h.of.say("out of memory for {s}'s choices", .{h.id});
     }
 
-    /// Calls `f` with its values as the player has them.
-    pub fn call(h: *Handle, f: Function, c: *Attachment.Call) anyerror!void {
-        const a = c.arena.allocator();
+    /// Its values as the player has them, in `a`.
+    pub fn values(h: *Handle, a: std.mem.Allocator) !*const Skry.AnyValue {
         const checked = &h.of.checked.?;
-        const values = try dyn.fill.make(a, checked.unit, checked.variant, h.type);
-        for (h.fields) |*x| try h.of.tweaks().fill(a, h.id, &x.field, values.field(x.index) catch continue);
-        const it: *const Skry.AnyValue = @ptrCast(values.ptr);
-        try switch (f) {
-            .tweak => |x| x.table.?.call(x.self, c.on, it).check(),
-            .action => |x| x.table.?.call(x.self, it).check(),
-        };
+        const made = try dyn.fill.make(a, checked.unit, checked.variant, h.type);
+        for (h.fields) |*x| try h.of.tweaks().fill(a, h.id, &x.field, made.field(x.index) catch continue);
+        return @ptrCast(made.ptr);
     }
 };
 
@@ -145,11 +124,10 @@ pub fn say(p: *PluginTweaks, comptime fmt: []const u8, args: anytype) void {
     p.game.log.print(.err, p.game.owner.id, fmt, args);
 }
 
-/// Calls `heard` for the tweak `id` until the result is dropped.
-fn attached(p: *PluginTweaks, id: []const u8, heard: Attachment.Heard) Skry.Owned {
-    return Attachment.create(p.things, p.tweaks(), id, heard) catch |err| {
+/// Uses `code` for the tweak `id` until the result is dropped.
+fn attached(p: *PluginTweaks, id: []const u8, code: Attachment.Code) Skry.Owned {
+    return Attachment.create(p.things, p.tweaks(), id, code) catch |err| {
         if (err == error.OutOfMemory) p.say("out of memory to attach to {s}", .{id});
-        heard.drop();
         return .none;
     };
 }
@@ -157,20 +135,7 @@ fn attached(p: *PluginTweaks, id: []const u8, heard: Attachment.Heard) Skry.Owne
 // `Wraith.Tweaks`
 
 pub fn of(p: *PluginTweaks, T: Skry.TypeId) Switch {
-    const tables = Handle.Table(Switch, .tweak);
-    return if (p.handleOf(T, .tweak)) |h| .{ .self = h, .table = &tables.table } else .{ .self = p, .table = &tables.nothing };
-}
-
-pub fn action(p: *PluginTweaks, T: Skry.TypeId) Action {
-    const tables = Handle.Table(Action, .action);
-    return if (p.handleOf(T, .action)) |h| .{ .self = h, .table = &tables.table } else .{ .self = p, .table = &tables.nothing };
-}
-
-fn handleOf(p: *PluginTweaks, T: Skry.TypeId, kind: W.TweakKind) ?*Handle {
-    const h = p.handles.get(p.game.a, p, T) orelse return null;
-    if (h.kind == kind) return h;
-    p.say("{s} is {s}", .{ T.name.slice(), if (kind == .tweak) "an Action, so use action" else "a Tweak, so use of" });
-    return null;
+    return if (p.handles.get(p.game.a, p, T)) |h| .{ .self = h, .table = &Handle.table } else .{ .self = p, .table = &Handle.nothing };
 }
 
 pub fn list(p: *PluginTweaks) skry.ConstSlice(W.TweakInfo) {
@@ -179,7 +144,7 @@ pub fn list(p: *PluginTweaks) skry.ConstSlice(W.TweakInfo) {
 }
 
 pub fn setOn(p: *PluginTweaks, id: []const u8, on: bool) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().setOn(id, on), "is an action, so run it"));
+    return .from(p.said(id, "", p.tweaks().setOn(id, on, .{ .who = p, .name = if (p.things.title.len > 0) p.things.title else p.things.id }), "runs once, so run it"));
 }
 
 pub fn isOn(p: *PluginTweaks, id: []const u8) bool {
@@ -187,7 +152,7 @@ pub fn isOn(p: *PluginTweaks, id: []const u8) bool {
 }
 
 pub fn run(p: *PluginTweaks, id: []const u8) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().run(id), "is a tweak, so turn it on or off"));
+    return .from(p.said(id, "", p.tweaks().run(id), "isn't one that runs once, so turn it on or off"));
 }
 
 pub fn press(p: *PluginTweaks, id: []const u8) W.TweakError {
@@ -195,7 +160,7 @@ pub fn press(p: *PluginTweaks, id: []const u8) W.TweakError {
 }
 
 pub fn allOff(p: *PluginTweaks) void {
-    p.tweaks().allOff(null) catch p.say("out of memory to turn the tweaks off", .{});
+    p.tweaks().allOff(null);
 }
 
 pub fn set(p: *PluginTweaks, id: []const u8, name: []const u8, value: W.SettingValue) W.TweakError {
@@ -218,12 +183,21 @@ pub fn move(p: *PluginTweaks, id: []const u8, before: []const u8) W.TweakError {
     return .from(p.said(id, "", p.tweaks().move(id, before), "isn't in the same group as the one it should go before"));
 }
 
-pub fn attach(p: *PluginTweaks, id: []const u8, heard: Attachment.Any) Skry.Owned {
-    return p.attached(id, .{ .any = heard });
+pub fn setAtLaunch(p: *PluginTweaks, id: []const u8, on: bool) W.TweakError {
+    return .from(p.said(id, "", p.tweaks().setAtLaunch(id, on), "runs once, so it can't be on"));
+}
+
+/// What it turned on goes off.
+pub fn close(p: *PluginTweaks) void {
+    p.tweaks().turnOffBy(p);
+}
+
+pub fn attach(p: *PluginTweaks, id: []const u8, code: Attachment.Any) Skry.Owned {
+    return if (code.table == null) .none else p.attached(id, .{ .any = code });
 }
 
 pub fn changes(p: *PluginTweaks) u32 {
-    return p.tweaks().changes.load(.acquire);
+    return p.tweaks().changesNow();
 }
 
 /// Its error, explained.

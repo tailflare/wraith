@@ -28,7 +28,6 @@ files: *Files,
 
 /// Whose shaders they are, by its id.
 plugin: []const u8,
-project: *Project,
 api: *const Api,
 
 /// Null in a test with none.
@@ -64,13 +63,9 @@ fn ask(s: *Shaders, asked: W.ShaderSource, held: Allocator) Error!W.ShaderCompil
     return @as(*const W.ShaderCompiled, @ptrCast(@alignCast(copy.value.ptr))).*;
 }
 
-/// The project's files are as if they were in its folder.
+/// The project's are as if they were in its folder, for `readFile`.
 fn pathOf(s: *Shaders, a: Allocator, path: []const u8) Error![]const u8 {
     const r = s.things.tasks.runtime;
-    if (s.files.folder == null and path.len > 0 and !std.fs.path.isAbsolute(path)) if (s.project.folder) |folder| {
-        const full = std.fs.path.resolve(a, &.{ folder, path }) catch return error.Failed;
-        return if (os.path.within(folder, full)) full else rt.explain(r, error.Failed, "{s} is outside the project", .{path});
-    };
     const full = s.files.fullPath(.plugin, path) catch |err| return rt.explain(r, error.Failed, "{s}", .{rt.explanation(r, err)});
     return a.dupe(u8, full) catch error.Failed;
 }
@@ -104,9 +99,10 @@ pub fn readLibrary(plugins: *Plugins, runtime: rt.Runtime, io: std.Io, a: Alloca
     defer sources.unref();
     const found = Library.of(sources, path) orelse return rt.explain(runtime, error.NotFound, "{s} doesn't use a library with {s}", .{ id, path });
     if (found.file.len > 0) {
-        const folder = if (found.index) |i| sources.libraries[i].folder else if (std.mem.eql(u8, id, plugins.project.id())) {
+        const is_project = if (found.index) |i| plugins.isProjects(sources.libraries[i].name) else std.mem.eql(u8, id, plugins.project.id());
+        const folder = if (is_project) {
             return plugins.host.player.project.read(a, found.file) catch |err| if (err == error.NotFound) rt.explain(runtime, error.NotFound, "can't find {s} in the project", .{found.file}) else error.Failed;
-        } else plugins.named(id).?.folder;
+        } else if (found.index) |i| sources.libraries[i].folder else plugins.named(id).?.folder;
         // Wraith's own have none
         if (folder.len == 0) return rt.explain(runtime, error.NotFound, "can't find {s}", .{path});
         const full = std.fs.path.resolve(x, &.{ folder, found.file }) catch return error.Failed;
@@ -199,6 +195,12 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
         pub fn install(_: *@This(), _: []const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
             return .none;
         }
+        pub fn installNeeded(_: *@This(), _: []const W.Dependency) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
+            return .none;
+        }
+        pub fn installPackage(_: *@This(), _: []const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
+            return .none;
+        }
         pub fn update(_: *@This(), _: ?[]const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
             return .none;
         }
@@ -239,7 +241,7 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
     var files: Files = .{ .tasks = &p.tasks, .id = "example.first", .folder = "C:\\plugin", .about = null };
     var project: Project = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
     defer project.deinit();
-    var it: Shaders = .{ .things = &p.things, .files = &files, .plugin = "example.first", .project = &project, .api = &api, .daemon = &daemon };
+    var it: Shaders = .{ .things = &p.things, .files = &files, .plugin = "example.first", .api = &api, .daemon = &daemon };
     const s: W.Shaders = .from(&it);
     var source: W.ShaderSource = .{ .file = .from("fx/a.slang"), .entry = .from("psMain") };
 
@@ -265,6 +267,7 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
 
     // The project, which has no folder
     files.folder = null;
+    files.project = &project;
     project.folder = try a.dupe(u8, "C:\\projects\\kai");
     source.entry = .from("psMain");
     try testing.expectError(error.Failed, s.compile(source));

@@ -69,6 +69,7 @@ pub fn changed(s: *Screens) void {
 
 /// What the player did is done, and the page built again as it needs to be.
 pub fn run(s: *Screens) void {
+    s.log_box.run();
     s.panel.run();
 }
 

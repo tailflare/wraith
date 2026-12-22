@@ -29,6 +29,9 @@ struct MemoryRegion {
     section: string,
 }
 
+/// Addresses from `start`, `size` of them.
+struct AddressRange { start: usize, size: usize }
+
 /// What a value is: a number, text, or bytes like `48 8B ?? 05`.
 enum ValueKind { i8, u8, i16, u16, i32, u32, i64, u64, f32, f64, text, utf16, bytes }
 
@@ -110,4 +113,7 @@ trait Memory {
 
     /// The first of `names` loaded, suspending till one is. Null if cancelled.
     [Parks] fn awaitModule(names: []const string) ?Module;
+
+    /// Every range with no memory in it, nor any reserved, by start.
+    fn freeRanges() []const AddressRange;
 }

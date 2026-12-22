@@ -39,6 +39,7 @@ const Plugin = @This();
 
 host: Host,
 id: []const u8,
+title: []const u8,
 
 /// Where it's installed, if it is.
 folder: ?[]const u8,
@@ -224,6 +225,8 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
     errdefer a.destroy(p);
     const id = try a.dupe(u8, o.id);
     errdefer a.free(id);
+    const title = try a.dupe(u8, o.title);
+    errdefer a.free(title);
     const folder = if (o.folder) |f| try a.dupe(u8, f) else null;
     errdefer if (folder) |f| a.free(f);
     const unloads, const on_fibers = switch (o.code) {
@@ -238,6 +241,7 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
     p.* = .{
         .host = h,
         .id = id,
+        .title = title,
         .folder = folder,
         .unloads = unloads,
         .runtime = runtime,
@@ -492,6 +496,7 @@ pub fn unload(p: *Plugin) void {
     p.timed("unload", started);
     h.a.free(p.why);
     h.a.free(p.id);
+    h.a.free(p.title);
     if (p.folder) |f| h.a.free(f);
     h.a.destroy(p);
 }

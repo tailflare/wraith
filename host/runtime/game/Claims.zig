@@ -1,4 +1,4 @@
-//! `Wraith.Claims`: who changed what in the game's memory. Stores nothing and asks the hooks, breakpoints and others.
+//! `Wraith.Claims`: who changed what in the game's memory. From the claim table, with what the hooks and breakpoints add.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -66,7 +66,26 @@ fn ours(a: std.mem.Allocator, start: usize, size: usize, out: *Found) error{OutO
         .running = f.running,
         .left = f.left,
     });
-    try Game.heldIn(a, start, size, out);
+    // Hooks and patches are above, with their calls
+    for (try mem.claims.found(a, start, size)) |c| try out.append(a, .{
+        .start = c.start,
+        .size = c.len,
+        .kind = switch (c.kind) {
+            .hook, .patch, .code => continue,
+            .memory => .memory,
+            .relay => .relay,
+            .cave => .cave,
+            .reserved => .reserved,
+        },
+        .plugin = .from(c.owner),
+        .hook = .from(null),
+        .hooked = .from(null),
+        .depth = 0,
+        .calls = 0,
+        .total = 0,
+        .running = 0,
+        .left = false,
+    });
 }
 
 /// Changes to the exe's code, except for the first `known` of `out`, which are Wraith's.
@@ -129,10 +148,10 @@ const Run = struct {
     }
 };
 
-/// Under one of Wraith's own, or in padding it keeps things in.
+/// Under one of Wraith's own.
 fn covered(known: []const W.Claim, address: usize) bool {
     for (known) |c| if (address >= c.start and address - c.start < c.size) return true;
-    return mem.Placement.holds(address);
+    return false;
 }
 
 const testing = std.testing;

@@ -60,6 +60,9 @@ fn instructionAt(c: *Cursor) Error!Instruction {
     var insn: Instruction = .{ .mnemonic = undefined, .prefixes = prefixes };
     if (root.Mnemonic.parse(word)) |m| {
         insn.mnemonic = m;
+    } else if (waiting(word)) |m| {
+        insn.mnemonic = m;
+        insn.waits = true;
     } else if (std.ascii.eqlIgnoreCase(word, "retf")) {
         insn.mnemonic = .named("ret");
         insn.far = true;
@@ -93,7 +96,32 @@ fn instructionAt(c: *Cursor) Error!Instruction {
         if (!c.eat(',')) return c.fail(error.InvalidSyntax, "expected `,` between operands", .{});
         c.skipSpace();
     }
+    usualOperands(&insn);
     return insn;
+}
+
+/// `fstsw` for `fnstsw`, and the others that wait first.
+fn waiting(word: []const u8) ?root.Mnemonic {
+    inline for (.{ "stsw", "stcw", "init", "clex", "save", "stenv" }) |name| {
+        if (std.ascii.eqlIgnoreCase(word, "f" ++ name)) return .named("fn" ++ name);
+    }
+    return null;
+}
+
+/// `faddp` alone is `faddp st(1), st(0)`, and `movd` with a 64-bit register is `movq`.
+fn usualOperands(insn: *Instruction) void {
+    const pops = [_]root.Mnemonic{ .named("faddp"), .named("fmulp"), .named("fsubp"), .named("fsubrp"), .named("fdivp"), .named("fdivrp") };
+    for (pops) |m| {
+        if (insn.mnemonic.id != m.id or insn.operand_count > 1) continue;
+        if (insn.operand_count == 0) insn.operands[0] = .{ .reg = .named("st1") };
+        insn.operands[1] = .{ .reg = .named("st0") };
+        insn.operand_count = 2;
+        return;
+    }
+    if (insn.mnemonic.id != root.Mnemonic.named("movd").id) return;
+    for (insn.ops()) |op| {
+        if (op == .reg and op.reg.bits() == 64 and std.ascii.toLower(op.reg.text()[0]) == 'r') insn.mnemonic = .named("movq");
+    }
 }
 
 fn prefix(p: *root.Prefixes, word: []const u8) bool {
@@ -157,6 +185,7 @@ fn operand(c: *Cursor) Error!root.Operand {
         const name = [_]u8{ 's', 't', digit };
         return .{ .reg = Register.parse(&name).? };
     }
+    if (std.ascii.eqlIgnoreCase(reg_word, "st")) return .{ .reg = .named("st0") };
     if (Register.parse(reg_word)) |r| return .{ .reg = r };
     c.i = reg_start;
     const v = try value(c);
@@ -191,8 +220,18 @@ fn memory(c: *Cursor) Error!root.Mem {
         first = false;
         c.skipSpace();
 
-        if (try c.number()) |n| {
+        if (try c.number()) |first_number| {
+            var n = first_number;
             c.skipSpace();
+            // `3*8`
+            while (c.eat('*')) {
+                c.skipSpace();
+                n *%= try c.number() orelse {
+                    c.i = std.mem.lastIndexOfScalar(u8, c.s[0..c.i], '*').?;
+                    break;
+                };
+                c.skipSpace();
+            }
             if (c.eat('*')) {
                 // `8*rcx`
                 c.skipSpace();

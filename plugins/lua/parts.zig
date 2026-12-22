@@ -1,6 +1,6 @@
 //! A `.wrs`'s Lua. Each part has its own environment inside its parent's, so it sees its parent's globals.
 //! `data` has the statics in scope, and functions are called by name. A hook's code has `original`.
-//! `tick` runs before each game tick, and `stop` when the part stops. Each part has its own `wraith`, so what it makes goes with it.
+//! `start` runs after its code, `tick` before each game tick, `changed` as a value changes and `stop` when the part stops. Each part has its own `wraith`, so what it makes goes with it.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -103,7 +103,7 @@ pub fn run(cx: *Call, held: c_int, _: ?c_int, file: []const u8, text: []const u8
     c.lua_settop(L, -2);
     if (c.lua_pcallk(L, 2, 0, top + 1, 0, null) != c.LUA_OK) return raised(cx);
     _ = c.lua_rawgeti(L, c.LUA_REGISTRYINDEX, held);
-    if (!startTicking(L, top + 1, top + 2)) return raised(cx);
+    if (!callOwn(L, top + 1, top + 2, "start") or !startTicking(L, top + 1, top + 2)) return raised(cx);
 }
 
 /// `__hook(name, function)` and `__made(name, function)`.
@@ -153,6 +153,16 @@ pub fn stopTicking(L: State, traced: c_int, env: c_int) void {
     c.lua_settop(L, top);
 }
 
+pub fn changed(cx: *Call, held: c_int, _: ?c_int) Fail!void {
+    const L = cx.on;
+    c.luaL_checkstack(L, 16, null);
+    const top = c.lua_gettop(L);
+    defer c.lua_settop(L, top);
+    c.lua_pushcclosure(L, values.traced, 0);
+    _ = c.lua_rawgeti(L, c.LUA_REGISTRYINDEX, held);
+    if (!callOwn(L, top + 1, top + 2, "changed")) return raised(cx);
+}
+
 /// Calls `stop`, whatever ticking returned.
 pub fn end(cx: *Call, held: c_int, _: ?c_int) Fail!void {
     const L = cx.on;
@@ -162,8 +172,12 @@ pub fn end(cx: *Call, held: c_int, _: ?c_int) Fail!void {
     c.lua_pushcclosure(L, values.traced, 0);
     _ = c.lua_rawgeti(L, c.LUA_REGISTRYINDEX, held);
     stopTicking(L, top + 1, top + 2);
-    if (!pushOwn(L, top + 2, "stop")) return;
-    if (c.lua_pcallk(L, 0, 0, top + 1, 0, null) != c.LUA_OK) return raised(cx);
+    if (!callOwn(L, top + 1, top + 2, "stop")) return raised(cx);
+}
+
+/// Calls the environment's own `name`, if it has one, with `traced` at that index. On failure returns false with the error on the stack.
+pub fn callOwn(L: State, traced: c_int, env: c_int, name: [*:0]const u8) bool {
+    return !pushOwn(L, env, name) or c.lua_pcallk(L, 0, 0, traced, 0, null) == c.LUA_OK;
 }
 
 /// The function `name` from the environment at `env` itself, not from one around it.

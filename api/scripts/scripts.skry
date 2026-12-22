@@ -23,14 +23,14 @@ trait Script: Skry.Owned {
 
 /// Code that starts and stops together. Dropped once it has stopped and nothing it made is running.
 trait ScriptBlock: Skry.Owned {
-    /// Starts it. It can use everything its parents defined.
+    /// Runs it, then its `start()`. It can use everything its parents defined.
     async fn start() ScriptError!void;
 
     /// Runs its `stop()` while everything it made still works. None of its code runs after that.
     async fn stop() ScriptError!void;
 
-    /// Runs its function `name`, which takes no arguments, while it's started.
-    async fn act(name: string) ScriptError!void;
+    /// Runs its `changed()`, as a value changed while it's started.
+    async fn changed() ScriptError!void;
 
     /// The address of its function `name`, or 0. Valid as long as its `Script`. Doesn't suspend.
     fn made(name: string) usize;
@@ -62,8 +62,11 @@ trait ScriptSource {
     /// The address of the `Managed` function `name`, or of something another file makes. Can suspend, as it runs that file first.
     fn located(name: string) ScriptFileError!usize;
 
-    /// Reads `path` from its plugin's folder.
+    /// Reads `path` from its plugin's folder, or one of `preludes` or a file beside it from that plugin's.
     fn read(path: string) ScriptFileError!Skry.Blob;
+
+    /// Files to run before any of its code, in order, like `example.tools:lua/init.lua`.
+    fn preludes() []const string;
 }
 
 /// Something a script has, as a line of a tree.

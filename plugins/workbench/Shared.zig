@@ -61,6 +61,9 @@ editing: lib_view.Text = .{},
 /// The entity selected in Scene.
 picked: W.EntityId = W.game_entity,
 
+/// The Inspector shows tweaks as the player gets them, not to edit.
+plays: bool = false,
+
 /// The tweak the cursor's in in a file, by its row's key, or 0.
 at_tweak: u64 = 0,
 
@@ -355,6 +358,7 @@ pub fn whyFrom(api: W.Api, err: anyerror) []const u8 {
         error.AsmThere => "it has asm written over it. Use Restore original first",
         error.ChangedSince => "the file has changed since",
         error.NotAsLeft => "it has changed since",
+        error.NotANumber => "not a number",
         error.NotASize => "not a number of bytes",
         error.HalfAByte => "a byte is missing a digit",
         error.NoLanguage => "no script plugin is on",

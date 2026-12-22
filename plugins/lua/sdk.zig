@@ -185,7 +185,7 @@ const Writer = struct {
                     const sig = if (m.async_version) |i| t.functions[i].signature else m.signature;
                     try w.print("---\n", .{});
                     try w.describe(m.doc, sig);
-                    try w.print("---@field {s} {s}\n", .{ try key(a, m.name), try w.funOn(name, sig) });
+                    try w.print("---@field {s}{s} {s}\n", .{ try key(a, m.name), if (m.default != null) "?" else "", try w.funOn(name, sig) });
                 };
                 // What its methods are on
                 const on = try a.dupe(u8, x.name);
@@ -203,9 +203,11 @@ const Writer = struct {
         }
     }
 
-    /// Whether `m` is declared as a field: LuaLS gives a callback its `T` only there.
+    /// Whether `m` is declared as a field: LuaLS gives a callback, or a script's own, its `T` only there.
     fn isField(w: Writer, x: *const Unit.Decl, m: Unit.Trait.Method) bool {
-        if (x.generics.len == 0 or m.generics.len > 0 or m.async_of != null or !sdk.isCallable(m)) return false;
+        if (m.generics.len > 0 or m.async_of != null or !sdk.isCallable(m)) return false;
+        if (sdk.hasDefaults(x)) return true;
+        if (x.generics.len == 0) return false;
         for (sdk.paramsOf(m.signature)) |p| {
             const t = w.u.resolved(p.type);
             if ((if (t == .optional) w.u.resolved(t.optional) else t) == .function) return true;
@@ -415,6 +417,7 @@ test "a script's types and game code, as LuaLS annotations" {
         \\    fn watch(changed: ?fn(count: u32) bool) void;
         \\    fn pairs() Skry.Map<string, u32>;
         \\}
+        \\trait Heard<T> { fn came(value: T) void; fn left() bool = true; }
         \\trait Box<T> { fn get() ?T; fn first() T; fn set(value: T, old: ?T, work: ?fn(value: T) ?T) void; }
         \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; fn take<T: trait>() ?T; }
         \\const most: u32 = 4;
@@ -434,6 +437,7 @@ test "a script's types and game code, as LuaLS annotations" {
         "---@class T.Mover\nlocal T_Mover = {}\n\n---@param end_ T.Vec\n---@param by? number?\n---@return integer\nfunction T_Mover:move(end_, by) end\n",
         "T_Mover[\"repeat\"] = function(self) end\n",
         "---@class T.Box<T>\n---\n---@field set fun(self: T.Box<T>, value: T, old?: T?, work?: (fun(value: T): T?))\nlocal T_Box = {}\n\n---@return T?\nfunction T_Box:get() end\n\n---@return T\nfunction T_Box:first() end\n",
+        "---@class T.Heard<T>\n---\n---@field came fun(self: T.Heard<T>, value: T)\n---\n---@field left? fun(self: T.Heard<T>): boolean\n",
         "---@generic T\n---@param T Wraith.Script.Struct<T>\n---@param name string\n---@return T.Box<T>\nfunction T_Root:box(T, name) end\n",
         "---@generic T\n---@param T Wraith.Script.Trait<T>\n---@param it T\nfunction T_Root:give(T, it) end\n\n---@generic T\n---@param T Wraith.Script.Trait<T>\n---@return T?\nfunction T_Root:take(T) end\n",
         "\n---@class T.Mover.trait : Wraith.Script.Trait<T.Mover>\nT.Mover = {}\n\n---@type Wraith.Script.Trait<T.Mover>\nT.Mover = {}\n",

@@ -245,6 +245,7 @@ fn check(d: Definition) ?Problem {
     if (p.native.get()) |n| if (n.x64.optional() == null and n.x86.optional() == null) return .no_code;
     if (p.dotnet.get()) |n| if (n.x64.optional() == null and n.x86.optional() == null) return .no_code;
     for (p.wrs.slice()) |s| if (!isSkry(s.slice()) and languageOf(s.slice()).len == 0) return .{ .no_language = s.slice() };
+    for (p.preludes.slice()) |s| if (isSkry(s.slice()) or languageOf(s.slice()).len == 0) return .{ .no_language = s.slice() };
     for ([_]?[]const u8{ p.lua.optional(), p.js.optional() }, [_][]const u8{ lua, js }) |path, language| if (path) |x| {
         if (!std.ascii.eqlIgnoreCase(languageOf(x), language)) return .{ .wrong_language = .{ .path = x, .language = language } };
     };
@@ -287,6 +288,19 @@ pub fn scriptOf(m: *const W.Plugin) ?Script {
     return null;
 }
 
+/// The languages `m` has files of its own code in, which its code or its preludes are.
+pub fn languagesIn(a: std.mem.Allocator, m: *const W.Plugin) error{OutOfMemory}![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    if (scriptOf(m)) |s| try out.append(a, s.language);
+    for (m.preludes.slice()) |s| {
+        const language = languageOf(s.slice());
+        for (out.items) |x| {
+            if (std.mem.eql(u8, x, language)) break;
+        } else try out.append(a, language);
+    }
+    return out.items;
+}
+
 /// What its name says the script at `path` is in, or empty if it doesn't.
 pub fn languageOf(path: []const u8) []const u8 {
     const ending = std.fs.path.extension(path);
@@ -324,25 +338,57 @@ pub const Found = struct {
 };
 
 /// The plugins in `dir`: itself, or each folder in it. Empty if it doesn't exist. Allocated in `a`.
-/// If `built`, it's a dev folder: a project that `wraith build` has built is its `dist`, and they're found at any depth.
+/// If `built`, it's a dev folder: a project that `wraith build` has built is its `dist`, and they're found at any depth,
+/// but in folders a `.wraithignore` lists.
 pub fn scan(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
     if (try readIn(a, api, io, dir, built)) |f| return out.append(a, f);
-    try scanIn(a, api, io, dir, built, out);
+    var ignored: std.ArrayList([]const u8) = .empty;
+    try scanIn(a, api, io, dir, built, &ignored, out);
 }
 
-fn scanIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
+fn scanIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool, ignored: *std.ArrayList([]const u8), out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
     var d = std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return;
     defer d.close(io);
+    if (built) try readIgnored(a, io, dir, ignored);
     var it = d.iterate();
     while (it.next(io) catch null) |e| {
         // Unfinished ones start with a dot
         if (e.kind != .directory or e.name[0] == '.') continue;
         if (built and isBuildFolder(e.name)) continue;
         const sub = try std.fs.path.join(a, &.{ dir, e.name });
+        if (isIgnored(ignored.items, sub)) continue;
         if (try readIn(a, api, io, sub, built)) |f| {
             try out.append(a, f);
-        } else if (built) try scanIn(a, api, io, sub, built, out);
+        } else if (built) try scanIn(a, api, io, sub, built, ignored, out);
     }
+}
+
+pub const ignore_name = ".wraithignore";
+
+/// Adds the folders `dir`'s `.wraithignore` lists, a line each, like `examples` or `games/old`. `#` starts a comment.
+fn readIgnored(a: std.mem.Allocator, io: std.Io, dir: []const u8, ignored: *std.ArrayList([]const u8)) std.mem.Allocator.Error!void {
+    const path = try std.fs.path.join(a, &.{ dir, ignore_name });
+    const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.FileNotFound => return,
+        else => return std.log.scoped(.plugins).warn("can't read {s}: {t}", .{ path, err }),
+    };
+    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+    while (lines.next()) |l| {
+        const line = std.mem.trim(u8, l, " \t");
+        if (line.len == 0 or line[0] == '#') continue;
+        var folder = dir;
+        var names = std.mem.tokenizeAny(u8, line, "/\\");
+        while (names.next()) |name| if (!std.mem.eql(u8, name, ".")) {
+            folder = try std.fs.path.join(a, &.{ folder, name });
+        };
+        try ignored.append(a, folder);
+    }
+}
+
+fn isIgnored(ignored: []const []const u8, folder: []const u8) bool {
+    for (ignored) |x| if (std.ascii.eqlIgnoreCase(x, folder)) return true;
+    return false;
 }
 
 /// What tools make, which has no plugins of its own.
@@ -486,6 +532,7 @@ test "what's wrong with a plugin" {
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", supersedes: { \"n\" } };", "plugin.skry: it can't supersede \"n\", itself or one it depends on");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has more than one of native, dotnet, lua and js");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", wrs: { \"a.wrs\", \"main\" } };", "plugin.skry: \"main\" needs a language at the end, like main.lua");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", preludes: { \"a.lua\", \"b.wrs\" } };", "plugin.skry: \"b.wrs\" needs a language at the end, like main.lua");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", lua: \"main.js\" };", "plugin.skry: lua is \"main.js\", which isn't a .lua");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", js: \"main.ts\" };", "plugin.skry: js is \"main.ts\", which isn't a .js");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, lua: \"a.lua\" };", "plugin.skry: it has more than one of native, dotnet, lua and js");
@@ -549,6 +596,18 @@ test "plugins found in a folder, or the folder itself" {
         try scan(a, &api, io, top, built, &found);
         try testing.expectEqual(@as(usize, if (built) 3 else 2), found.items.len);
     }
+
+    // Nor in what it says to ignore, unless that's the dev folder itself
+    try tmp.dir.writeFile(io, .{ .sub_path = ignore_name, .data = "# Only to read\r\n\r\nTwo/\r\n./games/three\r\nnowhere\r\n" });
+    for ([_]bool{ false, true }) |built| {
+        found.clearRetainingCapacity();
+        try scan(a, &api, io, top, built, &found);
+        try testing.expectEqual(@as(usize, if (built) 1 else 2), found.items.len);
+    }
+    try testing.expectEqualStrings("example.one", found.items[0].read.ok.id);
+    found.clearRetainingCapacity();
+    try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "games" }), true, &found);
+    try testing.expectEqual(1, found.items.len);
 
     // Nothing in a folder that doesn't exist
     found.clearRetainingCapacity();

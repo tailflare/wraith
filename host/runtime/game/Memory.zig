@@ -97,6 +97,14 @@ pub const Memory = opaque {
         return m.regionsOf(module_name, all);
     }
 
+    pub fn freeRanges(_: *Memory) skry.ConstSlice(W.AddressRange) {
+        const a = Answers.fresh() catch return .empty;
+        var out: std.ArrayList(W.AddressRange) = .empty;
+        var at: usize = 0;
+        while (os.memory.freeFrom(at)) |r| : (at = r.start + r.len) out.append(a, .{ .start = r.start, .size = r.len }) catch return .empty;
+        return .from(out.items);
+    }
+
     pub fn main(_: *Memory) W.Module {
         return moduleOf(mem.Module.main());
     }
@@ -358,6 +366,13 @@ test "regions and modules say where things are" {
     const name = m.main().name;
     const parts = (try m.regions(name.slice(), false));
     try testing.expect(parts.len > 1 and parts[0].start == exe.base);
+
+    const taken = try os.memory.allocAny(1 << 16);
+    defer os.memory.free(taken);
+    const at = @intFromPtr(taken.ptr);
+    const free = m.freeRanges();
+    try testing.expect(free.len > 0);
+    for (free) |f| try testing.expect(f.size > 0 and (at < f.start or at - f.start >= f.size));
 }
 
 test "reads come from the copy asked for, as far as it goes" {

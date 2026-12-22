@@ -8,6 +8,7 @@ const script = @import("shared_script");
 const c = @import("lua");
 const values = @import("values.zig");
 const runs = @import("runs.zig");
+const require = @import("require.zig");
 
 const Engine = @This();
 const Core = values.Core;
@@ -92,7 +93,7 @@ fn openLibraries(L: State) void {
     }
 }
 
-/// Its globals are the script's: `tick` runs before each of the game's ticks.
+/// Its globals are the script's: `start` runs once it has, and `tick` before each of the game's ticks.
 pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8) error{OutOfMemory}!?[]const u8 {
     e.enter();
     defer e.leave();
@@ -101,7 +102,18 @@ pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8)
     c.lua_pushcclosure(L, values.traced, 0);
     if (!values.compile(L, file, text) or c.lua_pcallk(L, 0, 0, 1, 0, null) != c.LUA_OK) return try a.dupe(u8, values.topText(L));
     _ = c.lua_rawgeti(L, c.LUA_REGISTRYINDEX, c.LUA_RIDX_GLOBALS);
-    return if (parts.startTicking(L, 1, 2)) null else try a.dupe(u8, values.topText(L));
+    return if (parts.callOwn(L, 1, 2, "start") and parts.startTicking(L, 1, 2)) null else try a.dupe(u8, values.topText(L));
+}
+
+/// The globals it sets are the script's.
+pub fn prelude(e: *Engine, a: std.mem.Allocator, file: []const u8) error{OutOfMemory}!?[]const u8 {
+    e.enter();
+    defer e.leave();
+    const L = e.L;
+    defer c.lua_settop(L, 0);
+    c.lua_pushcclosure(L, require.prelude, 0);
+    _ = c.lua_pushlstring(L, file.ptr, file.len);
+    return if (c.lua_pcallk(L, 1, 0, 0, 0, null) == c.LUA_OK) null else try a.dupe(u8, values.topText(L));
 }
 
 /// A plugin's code, which returns its `PluginMain`.
@@ -185,8 +197,7 @@ fn checkTurn(state: ?*c.lua_State, _: ?*c.lua_Debug) callconv(.c) void {
     const tasks = e.core.tasks;
     if (tasks.checkCancel()) {
         tasks.recancel();
-        _ = c.lua_pushstring(L, "cancelled");
-        _ = c.lua_error(L);
+        _ = values.cancel(L);
     }
     e.yieldTurn();
 }

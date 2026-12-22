@@ -14,10 +14,11 @@ pub fn add(l: Layers, tests: common.Tests) void {
     common.ship(b, exe, "install");
 
     // Small, as it's all PATH needs
-    const shim = b.addExecutable(.{ .name = "wraith", .root_module = l.t.module("apps/setup/shim.zig", .{ .lib_os = l.lib.os, .install_current = l.shared.install_current }) });
+    const shim_module = l.t.module("apps/setup/shim.zig", .{ .lib_os = l.lib.os, .install_current = l.shared.install_current });
+    const shim = b.addExecutable(.{ .name = "wraith", .root_module = shim_module });
     common.addResources(b, shim, "Wraith command line", b.path("shared/resources/wraith.manifest"));
     common.ship(b, shim, "install/bin");
-    tests.add(&.{module(l)});
+    tests.add(&.{ module(l), shim_module });
 
     // Into `zig-out/tools`, as it isn't shipped. Fast, as it packs hundreds of megabytes
     const host: Layers = .init(.{ .b = b, .target = b.graph.host, .optimize = .ReleaseFast }, l.v);
@@ -34,6 +35,8 @@ pub fn add(l: Layers, tests: common.Tests) void {
 fn module(l: Layers) *std.Build.Module {
     const m = l.app("apps/setup/main.zig");
     m.addImport("lib_ui", l.lib.ui);
+    m.addImport("lib_picker", l.lib.picker);
+    m.addImport("wraith_ui", l.lib.ui_types);
     m.addImport("lib_gpu", l.lib.gpu);
     m.addImport("lib_imgui", l.lib.imgui);
     m.addImport("shared_updating", l.shared.updating);

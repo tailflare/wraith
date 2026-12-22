@@ -210,7 +210,10 @@ fn lets(p: *const Claims, claim: W.Claim) bool {
         0 => true,
         1 => kind == .hook or claim.left,
         2 => kind == .patch,
-        3 => kind == .code or kind == .memory,
+        3 => switch (kind) {
+            .code, .memory, .relay, .cave, .reserved => true,
+            else => false,
+        },
         4 => kind == .breakpoint,
         else => kind == .changed or kind == .changedBefore,
     };
@@ -219,7 +222,7 @@ fn lets(p: *const Claims, claim: W.Claim) bool {
 /// It's over the game's own.
 fn changes(claim: W.Claim) bool {
     return switch (claim.kind) {
-        .code, .memory, .breakpoint => false,
+        .code, .memory, .breakpoint, .reserved => false,
         else => true,
     };
 }
@@ -238,6 +241,9 @@ fn what(claim: W.Claim) []const u8 {
         .code => "code",
         .memory => "memory",
         .breakpoint => "breakpoint",
+        .relay => "relay",
+        .cave => "cave",
+        .reserved => "reserved",
         .changed, .changedBefore => "outside",
         _ => "",
     };

@@ -255,7 +255,14 @@ const Pass = struct {
         if (p.first) {
             // After the search, which is Wraith's own too
             const images = try Game.images(a);
-            try e.first(try mem.Search.spans(a, .{ .writable = s.options.writable, .mapped = s.options.mapped }, try ours(a, images)), p.compare, p.value, p.to);
+            const o = s.options;
+            const spans = try mem.Search.spans(a, .{
+                .writable = o.writable,
+                .mapped = o.mapped,
+                .from = o.from,
+                .to = if (o.to == 0) std.math.maxInt(usize) else o.to,
+            }, try ours(a, images));
+            try e.first(spans, p.compare, p.value, p.to);
         }
         // From here to `end` nothing's allocated, as a stopped thread may hold a lock
         try looking.start(all);
@@ -464,6 +471,18 @@ test "a value is searched for as it changes, with the game stopped or not, and u
         try testing.expectEqual(0x5EA2C411, t.find(s, value));
     }
     try testing.expectEqualStrings("1.5", t.h.plugins[0].searches().show(.f32, std.mem.asBytes(&@as(f32, 1.5))));
+}
+
+test "only the memory asked for is searched" {
+    var t: Trial = undefined;
+    try t.init();
+    defer t.deinit();
+    const start = @intFromPtr(t.values.ptr);
+    const s = try t.open(.{ .kind = .u32, .from = start + 4 * 100, .to = start + 4 * 200 });
+    defer s.drop();
+    @memset(t.values, 0x5EA2C413);
+    try testing.expectEqual(100, try t.got(s.first(.equal, "0x5EA2C413", "")));
+    try testing.expectEqual(start + 4 * 100, s.hits(0, 1)[0].address);
 }
 
 test "an unknown value is found by how it changes" {

@@ -7,12 +7,14 @@ const Shell = sys.Win32.UI.Shell;
 const Com = sys.Win32.System.Com;
 
 /// One of the user's folders, wherever they've moved it.
-pub const Folder = enum { desktop, pictures, start_menu };
+pub const Folder = enum { desktop, documents, downloads, pictures, start_menu };
 
 /// Null if they have none.
 pub fn folderAlloc(gpa: std.mem.Allocator, folder: Folder) error{OutOfMemory}!?[]u8 {
     var id = switch (folder) {
         .desktop => Shell.FOLDERID_Desktop,
+        .documents => Shell.FOLDERID_Documents,
+        .downloads => Shell.FOLDERID_Downloads,
         .pictures => Shell.FOLDERID_Pictures,
         .start_menu => Shell.FOLDERID_Programs,
     };

@@ -46,6 +46,7 @@ test {
     _ = @import("audio/Audio.zig");
     _ = @import("time/Clocks.zig");
     _ = @import("files/GameFiles.zig");
+    _ = @import("files/Picking.zig");
     _ = @import("assets/Names.zig");
     _ = @import("assets/PluginAssets.zig");
     _ = @import("files/record.zig");

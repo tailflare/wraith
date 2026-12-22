@@ -770,6 +770,71 @@ test "the IME's held on for our text, and the game's choice waits" {
     try testing.expectEqual(null, context(rig.hwnd));
 }
 
+test "what's sent goes only to a game in front, and is let go of once by the last holding it, or as the game isn't" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    defer Focus.setForegroundForTests(null);
+    const s = &rig.input.sender;
+    const sent = &s.sent_for_tests;
+    const left: Control = .key(.left);
+
+    try testing.expectError(error.NotInFront, s.press(left));
+    Focus.setForegroundForTests(rig.hwnd);
+    try testing.expectError(error.Invalid, s.press(.padButton(0, .a)));
+    try testing.expectEqual(0, sent.items.len);
+
+    try s.press(left);
+    try s.press(left);
+    s.release(left);
+    try testing.expectEqual(1, sent.items.len);
+    const down = sent.items[0].Anonymous.ki;
+    try testing.expectEqual(K.VIRTUAL_KEY.VK_LEFT, down.wVk);
+    try testing.expectEqual(0x4B, down.wScan);
+    try testing.expect(down.dwFlags.KEYEVENTF_EXTENDEDKEY and !down.dwFlags.KEYEVENTF_KEYUP);
+    s.release(left);
+    try testing.expectEqual(2, sent.items.len);
+    try testing.expect(sent.items[1].Anonymous.ki.dwFlags.KEYEVENTF_KEYUP);
+
+    // Another program has the focus, so it's let go now and not again
+    try s.press(.mouseButton(.x2));
+    s.settle();
+    try testing.expectEqual(3, sent.items.len);
+    Focus.setForegroundForTests(null);
+    s.settle();
+    s.release(.mouseButton(.x2));
+    try testing.expectEqual(4, sent.items.len);
+    try testing.expect(sent.items[3].Anonymous.mi.dwFlags.MOUSEEVENTF_XUP and sent.items[3].Anonymous.mi.mouseData == 2);
+
+    Focus.setForegroundForTests(rig.hwnd);
+    try s.turn(.wheelY, -1.5);
+    try testing.expectEqual(-180, @as(i32, @bitCast(sent.items[4].Anonymous.mi.mouseData)));
+    rig.input.capture(.mouse, cam);
+    try testing.expectError(error.NotInFront, s.turn(.moveX, 5));
+    try s.press(left);
+    s.release(left);
+}
+
+const Motors = struct { left: u16 = 0, right: u16 = 0 };
+var motors: Motors = .{};
+
+fn setMotors(_: u32, v: *input.Sender.Vibration) callconv(.winapi) u32 {
+    motors = .{ .left = v.wLeftMotorSpeed, .right = v.wRightMotorSpeed };
+    return xinput.success;
+}
+
+test "the game's motors run as it sets them, but while ours count" {
+    var s: input.Sender = .{};
+    var v: input.Sender.Vibration = .{ .wLeftMotorSpeed = 5 };
+    try testing.expectEqual(xinput.success, s.gameSets(&setMotors, 1, &v));
+    try testing.expectEqual(5, motors.left);
+    s.ours[1] = .{ .wRightMotorSpeed = input.Sender.speed(1) };
+    v.wLeftMotorSpeed = 7;
+    _ = s.gameSets(&setMotors, 1, &v);
+    try testing.expectEqual(Motors{ .right = 65535 }, motors);
+    try testing.expectEqual(7, s.game[1].wLeftMotorSpeed);
+}
+
 test "XInput's hooked as it loads, and hides what the game doesn't own" {
     var rig: Rig = undefined;
     try rig.init();

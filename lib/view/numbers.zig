@@ -20,6 +20,14 @@ pub fn commas(buf: *[26]u8, n: u64) []const u8 {
     }
 }
 
+/// Of a file, like `1.5 GB`.
+pub fn size(a: std.mem.Allocator, bytes: u64) error{OutOfMemory}![]const u8 {
+    const n: f64 = @floatFromInt(bytes);
+    if (bytes >= 1 << 30) return std.fmt.allocPrint(a, "{d:.1} GB", .{n / (1 << 30)});
+    if (bytes >= 1 << 20) return std.fmt.allocPrint(a, "{d:.0} MB", .{n / (1 << 20)});
+    return std.fmt.allocPrint(a, "{d:.0} KB", .{if (bytes == 0) 0 else @max(n / 1024, 1)});
+}
+
 test commas {
     var buf: [26]u8 = undefined;
     try std.testing.expectEqualStrings("0", commas(&buf, 0));

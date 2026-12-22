@@ -20,6 +20,7 @@ original: []u8,
 by: Hook.By = .{},
 /// As a hook's.
 library: ?os.Library = null,
+claimed: ?*mem.claims.Claim = null,
 
 pub const Options = struct {
     /// A byte pattern or asm the code there has to be, see `expected`.
@@ -302,7 +303,7 @@ pub fn replaceAll(data: []const Data, code: []const Code, options: AllOptions, b
         }
         failure.index = null;
         failure.bytes = mem.Placement.groupSize(parts[0..count]);
-        try mem.Placement.placeGroup(.{ .parts = parts[0..count], .near = options.near, .reach = options.reach, .readers = readers.items }, placed[0..count]);
+        try mem.Placement.placeGroup(.{ .parts = parts[0..count], .near = options.near, .reach = options.reach, .readers = readers.items, .owner = by.who().plugin }, placed[0..count]);
         @memcpy(data_out, placed[0..data.len]);
 
         var moved = false;

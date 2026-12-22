@@ -20,6 +20,8 @@ pub const near_reaches_all = !is64;
 /// ~2GB less 64KB, so 64KB-granular allocations stay in `rel32` reach.
 pub const near_range: usize = if (is64) 0x7FFF_0000 else std.math.maxInt(usize);
 const alloc_granularity: usize = 0x10000;
+/// Out of `rel32` reach of where modules load, below and above.
+const far_from: usize = 0x40_0000_0000;
 
 const committed: Memory.VIRTUAL_ALLOCATION_TYPE = .{ .MEM_COMMIT = true, .MEM_RESERVE = true };
 const runnable: Flags = .{ .PAGE_EXECUTE_READWRITE = true };
@@ -61,19 +63,31 @@ fn allocBetween(raw_min: usize, raw_max: usize, aligned: usize) error{Unexpected
     const min = std.mem.alignForward(usize, raw_min, alloc_granularity);
     const max = std.mem.alignBackward(usize, raw_max, alloc_granularity);
     if (max <= min + aligned) return null;
-    var requirements: Memory.MEM_ADDRESS_REQUIREMENTS = .{ .LowestStartingAddress = @ptrFromInt(min), .HighestEndingAddress = @ptrFromInt(max - 1) };
-    var parameter: Memory.MEM_EXTENDED_PARAMETER = .{
-        .Anonymous1 = .{ ._bitfield = .{ .Type = @intCast(@backingInt(Memory.MEM_EXTENDED_PARAMETER_TYPE.MemExtendedParameterAddressRequirements)) } },
-        .Anonymous2 = .{ .Pointer = &requirements },
-    };
-    if (Memory.VirtualAlloc2(process(), null, aligned, committed, @bitCast(runnable), &parameter, 1)) |p| {
-        const bytes: [*]align(page_size) u8 = @ptrCast(@alignCast(p));
-        return bytes[0..aligned];
-    }
+    const p = allocWhere(.{ .LowestStartingAddress = @ptrFromInt(min), .HighestEndingAddress = @ptrFromInt(max - 1) }, aligned, runnable);
+    if (p) |bytes| return bytes;
     return switch (F.GetLastError()) {
         .ERROR_NOT_ENOUGH_MEMORY, .ERROR_INVALID_ADDRESS, .ERROR_OUTOFMEMORY => null,
         else => error.Unexpected,
     };
+}
+
+fn allocWhere(where: Memory.MEM_ADDRESS_REQUIREMENTS, aligned: usize, flags: Flags) ?PageSlice {
+    var requirements = where;
+    var parameter: Memory.MEM_EXTENDED_PARAMETER = .{
+        .Anonymous1 = .{ ._bitfield = .{ .Type = @intCast(@backingInt(Memory.MEM_EXTENDED_PARAMETER_TYPE.MemExtendedParameterAddressRequirements)) } },
+        .Anonymous2 = .{ .Pointer = &requirements },
+    };
+    const p = Memory.VirtualAlloc2(process(), null, aligned, committed, @bitCast(flags), &parameter, 1) orelse return null;
+    const bytes: [*]align(page_size) u8 = @ptrCast(@alignCast(p));
+    return bytes[0..aligned];
+}
+
+/// Pages for data, out of reach of modules' code. Null on x86, where nothing is.
+pub fn allocFar(size: usize, alignment: usize) ?[*]align(page_size) u8 {
+    if (!is64 or size == 0 or size > std.math.maxInt(usize) - page_size) return null;
+    const where: Memory.MEM_ADDRESS_REQUIREMENTS = .{ .LowestStartingAddress = @ptrFromInt(far_from), .Alignment = if (alignment > alloc_granularity) alignment else 0 };
+    const bytes = allocWhere(where, std.mem.alignForward(usize, size, page_size), .{ .PAGE_READWRITE = true }) orelse return null;
+    return bytes.ptr;
 }
 
 /// RWX pages anywhere, for when `allocNear` finds no space.
@@ -83,6 +97,30 @@ pub fn allocAny(size: usize) error{ InvalidSize, Unexpected }!PageSlice {
     const p = Memory.VirtualAlloc(null, aligned, committed, runnable) orelse return error.Unexpected;
     const bytes: [*]align(page_size) u8 = @ptrCast(@alignCast(p));
     return bytes[0..aligned];
+}
+
+/// RWX pages from `at`, rounded down to where one can start, for `size` bytes after it. Null if some are in use.
+pub fn allocAt(at: usize, size: usize) error{InvalidSize}!?PageSlice {
+    const start = std.mem.alignBackward(usize, at, alloc_granularity);
+    const end = std.math.add(usize, at, size) catch return error.InvalidSize;
+    // 0 would be anywhere
+    if (size == 0 or start == 0 or end > std.math.maxInt(usize) - page_size) return error.InvalidSize;
+    const len = std.mem.alignForward(usize, end - start, page_size);
+    const p = Memory.VirtualAlloc(@ptrFromInt(start), len, committed, runnable) orelse return null;
+    const bytes: [*]align(page_size) u8 = @ptrCast(@alignCast(p));
+    return bytes[0..len];
+}
+
+test allocAt {
+    const taken = try allocAny(page_size);
+    const at = @intFromPtr(taken.ptr);
+    try std.testing.expectEqual(null, try allocAt(at, 64));
+    free(taken);
+    const pages = (try allocAt(at + 16, 64)) orelse return error.InUse;
+    defer free(pages);
+    try std.testing.expectEqual(at, @intFromPtr(pages.ptr));
+    try std.testing.expectEqual(page_size, pages.len);
+    try std.testing.expectError(error.InvalidSize, allocAt(at, 0));
 }
 
 pub fn free(pages: PageSlice) void {
@@ -213,6 +251,20 @@ pub fn regionFrom(at: usize) ?Region {
 /// The first committed region at or after `at`, readable or not.
 pub fn committedFrom(at: usize) ?Region {
     return walkFrom(at, false);
+}
+
+pub const Free = struct { start: usize, len: usize };
+
+/// The first range at or after `at` that's neither committed nor reserved.
+pub fn freeFrom(at: usize) ?Free {
+    var cur = at;
+    while (true) {
+        const info = query(cur) orelse return null;
+        const end = std.math.add(usize, @intFromPtr(info.BaseAddress), info.RegionSize) catch return null;
+        if (info.State.MEM_FREE) return .{ .start = @max(@intFromPtr(info.BaseAddress), cur), .len = end - @max(@intFromPtr(info.BaseAddress), cur) };
+        if (end <= cur) return null;
+        cur = end;
+    }
 }
 
 /// The committed region `at` is in, from its own start.

@@ -93,7 +93,7 @@ pub fn add(d: *Drawers, h: *PluginDrawers.Handle, given: Given) error{ OutOfMemo
     d.lock.lock();
     defer d.lock.unlock();
     try d.all.ensureUnusedCapacity(d.a, 1);
-    try things.add(&x.thing);
+    try things.addProviding(&x.thing, .{ .kind = .drawer, .name = h.name });
     d.all.appendAssumeCapacity(x);
     return x;
 }

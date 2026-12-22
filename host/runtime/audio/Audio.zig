@@ -65,11 +65,20 @@ const Voice = struct {
         a.destroy(v);
     }
 
+    /// Reads a system sound. False if there isn't one.
+    fn load(v: *Voice, a: std.mem.Allocator) bool {
+        if (v.sound != .system) return true;
+        // Read first, as `v.sound` is already the new one while it's being set
+        const wav = systemAlloc(a, v.sound.system) orelse return false;
+        v.sound = .{ .wav = wav };
+        return true;
+    }
+
     /// False once it's over.
     fn step(v: *Voice, a: std.mem.Allocator) bool {
         if (v.stopped.load(.acquire)) return false;
         if (v.stream) |*s| return s.fill(&v.wav, v.volume) catch false;
-        if (v.sound == .system) v.sound = .{ .wav = systemAlloc(a, v.sound.system) orelse return false };
+        if (!v.load(a)) return false;
         v.wav = Wav.parse(v.sound.wav) catch return false;
         v.stream = wasapi.Stream.open(&v.wav, v.volume) catch {
             log.warn("can't play a sound, no speakers found or they refused it", .{});
@@ -369,4 +378,12 @@ test "what Windows plays through is hooked, where there are speakers" {
     try testing.expect(hook.deinit() and clear);
     f.result catch |err| return if (err == error.NoAudio) error.SkipZigTest else err;
     try testing.expect(f.m.hooked);
+}
+
+test "a system sound is read, or there's none" {
+    const a = std.testing.allocator;
+    var v: Voice = .{ .refs = .init(1), .things = null, .sound = .{ .system = .default }, .volume = 1 };
+    if (!v.load(a)) return;
+    defer a.free(v.sound.wav);
+    _ = try Wav.parse(v.sound.wav);
 }

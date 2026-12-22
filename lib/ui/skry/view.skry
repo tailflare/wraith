@@ -51,6 +51,9 @@ struct With {
 
     /// How far past its edges a canvas may draw, like a glow.
     spill: f32 = 0,
+
+    /// Exactly there in its place, over the others and taking none of their room. A size of 0 is what it needs.
+    at: ?Math.Rect = null,
 }
 
 struct Choice {
@@ -249,7 +252,7 @@ trait View {
     /// A row after its label, lined up with other controls.
     fn named(label: string) View;
 
-    /// Scrolls past `height`. With 0 it fills the rest of the panel.
+    /// Scrolls past `height`, which a table or anything else that fills is as tall as. With 0 it fills the rest of the panel.
     fn scroll(height: f32) View;
 
     /// Puts the first thing above the second, with a divider to drag, filling the rest of the panel. The first gets `part` of the height, but no more than its rows need. Double click the divider to reset it.
@@ -294,6 +297,8 @@ trait View {
 
     /// A button for something slow. Shows it's busy and can't be clicked until it's done, then the panel is rebuilt.
     fn action(label: string, run: fn() Skry.Done) void;
+
+    /// A switch after its label. `small` is a tick box before it.
     fn toggle(label: string, on: bool, changed: fn(on: bool) void) void;
 
     /// Dragged, or typed by clicking its value. Typed values can be between its steps.

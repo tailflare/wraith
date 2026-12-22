@@ -49,6 +49,9 @@ pub const Folder = struct {
 
     /// The libraries of the plugins it uses, by name. The API's it always does.
     uses: []const []const u8 = &.{},
+
+    /// The project's files, as they're in memory. Null for one in its folder.
+    inputs: ?[]const lang.CheckInput = null,
 };
 
 /// Call when nothing is checking it. Results stay valid until they're released.
@@ -146,7 +149,7 @@ pub const Sources = struct {
 
         fn anyRuns(items: []const lang.Ast.Item) bool {
             for (items) |item| {
-                for (item.attributes) |x| for ([_][]const u8{ "Tweak", "Group", "Action" }) |name| {
+                for (item.attributes) |x| for ([_][]const u8{ "Tweak", "Group" }) |name| {
                     if (std.mem.eql(u8, x.name[x.name.len - 1], name)) return true;
                 };
                 switch (item.kind) {
@@ -207,51 +210,96 @@ pub const Sources = struct {
     fn copyOf(a: Allocator, f: Folder) error{OutOfMemory}!Folder {
         const uses = try a.alloc([]const u8, f.uses.len);
         for (f.uses, uses) |u, *to| to.* = try a.dupe(u8, u);
-        return .{ .id = try a.dupe(u8, f.id), .name = try a.dupe(u8, f.name), .path = try a.dupe(u8, f.path), .uses = uses };
+        const inputs_copy = if (f.inputs) |all| try a.dupe(lang.CheckInput, all) else null;
+        if (inputs_copy) |all| for (all) |*in| {
+            in.path = try a.dupe(u8, in.path);
+            in.source = try a.dupe(u8, in.source);
+        };
+        return .{ .inputs = inputs_copy, .id = try a.dupe(u8, f.id), .name = try a.dupe(u8, f.name), .path = try a.dupe(u8, f.path), .uses = uses };
     }
 
-    /// Checks the libraries given as folders, leaving out broken ones.
+    /// Checks the libraries given as folders, and those built with other versions of what's here. Leaves out broken ones.
     fn checkLibraries(s: *Sources, found: []const lang.library.Library) error{OutOfMemory}!void {
         const a = s.arena.allocator();
         const out = try a.alloc(Library, found.len);
-        var problems: std.ArrayList(Problem) = .empty;
+        var checking: Checking = .{ .a = a, .found = found, .out = out };
+        for (0..found.len) |i| try checking.library(i);
         var h: std.hash.Wyhash = .init(0);
-        for (found, out) |l, *to| {
-            to.* = .{ .name = l.name, .folder = l.folder, .unit = l.unit, .skb = l.skb, .inputs = l.inputs };
-            if (to.unit == null) checked: {
-                const used = try a.alloc(lang.CheckLibrary, l.uses.len);
-                for (l.uses, used) |i, *u| u.* = .{ .name = out[i].name, .unit = out[i].unit orelse break :checked };
-                var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-                const unit = try a.create(lang.Unit);
-                unit.* = lang.check(a, l.inputs, .{ .name = l.name, .libraries = used }, &diagnostics) catch |err| {
-                    if (err == error.OutOfMemory) return error.OutOfMemory;
-                    for (diagnostics.items) |d| {
-                        if (d.file >= l.inputs.len) {
-                            try problems.append(a, .{ .message = try std.fmt.allocPrint(a, "{s}: {s}", .{ l.name, d.message }) });
-                            continue;
-                        }
-                        const in = l.inputs[d.file];
-                        const at = lang.location(in.source, d.at);
-                        try problems.append(a, .{ .file = in.path, .line = @intCast(at.line), .column = @intCast(at.column), .message = d.message });
-                    }
-                    break :checked;
-                };
-                to.unit = unit;
-            }
+        for (out) |*to| {
             if (to.skb.len == 0) to.skb = for (Api.skbs) |x| {
-                if (std.mem.eql(u8, x.name, l.name)) break x.text;
+                if (std.mem.eql(u8, x.name, to.name)) break x.text;
             } else if (to.unit) |u| written: {
                 var text: std.Io.Writer.Allocating = .init(a);
                 lang.skb.write(a, u.*, &text.writer) catch return error.OutOfMemory;
                 break :written text.written();
             } else "";
-            h.update(l.name);
+            h.update(to.name);
             h.update(to.skb);
         }
         s.libraries = out;
-        s.problems = problems.items;
+        s.problems = checking.problems.items;
         s.libraries_hash = h.final();
     }
+
+    /// Makes each library's unit. Each is after those it uses.
+    const Checking = struct {
+        a: Allocator,
+        found: []const lang.library.Library,
+        out: []Library,
+        problems: std.ArrayList(Problem) = .empty,
+
+        fn library(x: *Checking, i: usize) error{OutOfMemory}!void {
+            const l = x.found[i];
+            const to = &x.out[i];
+            to.* = .{ .name = l.name, .folder = l.folder, .unit = l.unit, .skb = l.skb, .inputs = l.inputs };
+            if (isApis(l.name)) return;
+            var used: std.ArrayList(lang.CheckLibrary) = .empty;
+            for (l.uses) |u| {
+                const unit = x.out[u].unit orelse {
+                    to.unit = null;
+                    to.skb = "";
+                    return x.say("{s} can't be used, as it uses {s}", .{ l.name, x.out[u].name });
+                };
+                try used.append(x.a, .{ .name = x.out[u].name, .unit = unit });
+            }
+            const built = l.unit orelse {
+                to.unit = try x.check(l.name, l.inputs, used.items);
+                return;
+            };
+            var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+            to.unit = lang.rebuilt(x.a, l.name, built, used.items, &diagnostics) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.CheckFailed => null,
+            };
+            if (to.unit == built) return;
+            to.skb = "";
+            for (diagnostics.items) |d| try x.say("{s} has to be rebuilt before its types can be used: {s}", .{ l.name, d.message });
+        }
+
+        /// Null if it's wrong, as `problems` says.
+        fn check(x: *Checking, name: []const u8, files: []const lang.CheckInput, used: []const lang.CheckLibrary) error{OutOfMemory}!?*const lang.Unit {
+            var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+            const unit = try x.a.create(lang.Unit);
+            unit.* = lang.check(x.a, files, .{ .name = name, .libraries = used }, &diagnostics) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                for (diagnostics.items) |d| {
+                    if (d.file >= files.len) {
+                        try x.say("{s}: {s}", .{ name, d.message });
+                        continue;
+                    }
+                    const in = files[d.file];
+                    const at = lang.location(in.source, d.at);
+                    try x.problems.append(x.a, .{ .file = in.path, .line = @intCast(at.line), .column = @intCast(at.column), .message = d.message });
+                }
+                return null;
+            };
+            return unit;
+        }
+
+        fn say(x: *Checking, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void {
+            try x.problems.append(x.a, .{ .message = try std.fmt.allocPrint(x.a, fmt, args) });
+        }
+    };
 
     /// A library's are only its `.skry`, so these are read here.
     fn addPrivate(a: Allocator, io: std.Io, root: []const u8, files: *std.ArrayList(File)) Error!void {
@@ -290,7 +338,12 @@ pub const Sources = struct {
             } else try given.append(a, if (try builtIn(a, io, deps, f.name)) |path| .{ .name = f.name, .from = .{ .skb = path } } else try givenOf(a, io, f));
         };
         try given.append(a, .{ .name = root.name, .from = .{ .folder = if (root.path.len > 0) try std.fs.path.resolve(a, &.{root.path}) else "" }, .uses = try usesOf(a, root) });
-        return lang.library.load(a, io, std.Io.Dir.cwd(), .{ .given = root.name }, given.items, problem);
+        const found = try lang.library.load(a, io, std.Io.Dir.cwd(), .{ .given = root.name }, given.items, problem);
+        const all = try a.dupe(lang.library.Library, found.libraries);
+        for (folders) |f| if (f.inputs) |its| for (all) |*l| {
+            if (l.unit == null and std.mem.eql(u8, l.name, f.name)) l.inputs = its;
+        };
+        return .{ .libraries = all, .read = found.read };
     }
 
     /// Library `name`'s `.skb` in `deps`, if it's there.
@@ -320,6 +373,7 @@ pub const Sources = struct {
 
     /// The library `f` is: its `.skb` if it's built, else its folder.
     fn givenOf(a: Allocator, io: std.Io, f: Folder) Error!lang.library.Given {
+        if (f.inputs != null) return .{ .name = f.name, .from = .{ .folder = "" }, .uses = try usesOf(a, f) };
         const folder = try std.fs.path.resolve(a, &.{f.path});
         const skb = try std.fs.path.join(a, &.{ folder, try std.fmt.allocPrint(a, "{s}.skb", .{f.name}) });
         const built = if (std.Io.Dir.cwd().access(io, skb, .{})) |_| true else |_| false;
@@ -513,9 +567,9 @@ pub const Checked = struct {
         return if (p.file.len > 0) std.fmt.allocPrint(a, "{s}:{d}:{d}: {s}", .{ p.file, p.line, p.column, p.message }) else a.dupe(u8, p.message);
     }
 
-    /// Whether `p` is in the main file or in no file.
+    /// Whether `p` is in the main file, or in none and stops it.
     pub fn isAbout(c: *const Checked, p: Problem) bool {
-        return p.file.len == 0 or (if (c.file()) |f| std.mem.eql(u8, p.file, c.inputs[f].path) else false);
+        return (p.file.len == 0 and c.unit == null) or (if (c.file()) |f| std.mem.eql(u8, p.file, c.inputs[f].path) else false);
     }
 
     /// The main file's index in the unit.
@@ -542,8 +596,13 @@ pub const Checked = struct {
             c.problems = problems.items;
             c.left_out = left_out.items;
         }
+        if (try s.usedLibraries(a)) |libraries| try c.checkWith(a, whole, libraries, &problems, &left_out);
+        // Its own come first, for `why`
         for (s.problems) |p| try add(a, &problems, p);
-        const libraries = try s.usedLibraries(a) orelse return;
+    }
+
+    fn checkWith(c: *Checked, a: Allocator, whole: ?*Sources.File, libraries: []const lang.CheckLibrary, problems: *std.ArrayList(Problem), left_out: *std.ArrayList([]const u8)) error{OutOfMemory}!void {
+        const s = c.sources;
         while (true) {
             c.inputs = try s.inputs(a, whole);
             var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
@@ -552,12 +611,12 @@ pub const Checked = struct {
                 const before = left_out.items.len;
                 for (diagnostics.items) |d| {
                     if (d.file >= c.inputs.len) {
-                        try add(a, &problems, .{ .message = d.message });
+                        try add(a, problems, .{ .message = d.message });
                         continue;
                     }
                     const in = c.inputs[d.file];
                     const at = lang.location(in.source, d.at);
-                    try add(a, &problems, .{ .file = in.path, .line = @intCast(at.line), .column = @intCast(at.column), .message = d.message });
+                    try add(a, problems, .{ .file = in.path, .line = @intCast(at.line), .column = @intCast(at.column), .message = d.message });
                     const f = s.named(in.path).?;
                     if (f == whole or f.is_broken) continue;
                     s.leaveOut(f.path);

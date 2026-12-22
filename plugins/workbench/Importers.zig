@@ -9,6 +9,7 @@ const Edits = @import("Edits.zig");
 const disk = @import("disk.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
+const String = wraith.skry.String;
 const Allocator = std.mem.Allocator;
 
 const Importers = @This();
@@ -92,6 +93,21 @@ pub fn listed(x: *Importers, a: Allocator) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     for (x.kinds.items) |k| try out.print(a, ", or a {s} (.{s})", .{ k.title, k.extension });
     return out.items;
+}
+
+/// All of them together, then `first` and each alone, in `a`.
+pub fn kindsWith(x: *Importers, a: Allocator, first: W.FileKind) error{OutOfMemory}![]const W.FileKind {
+    x.lock.lockUncancelable(io);
+    defer x.lock.unlock(io);
+    const all = try a.alloc(String, x.kinds.items.len + 1);
+    all[0] = first.extensions.slice()[0];
+    for (all[1..], x.kinds.items) |*to, k| to.* = .from(try a.dupe(u8, k.extension));
+    if (all.len == 1) return a.dupe(W.FileKind, &.{first});
+    const out = try a.alloc(W.FileKind, all.len + 1);
+    out[0] = .{ .name = .from("All kinds"), .extensions = .from(all) };
+    out[1] = first;
+    for (out[2..], all[1..], x.kinds.items) |*to, *e, k| to.* = .{ .name = .from(try a.dupe(u8, k.title)), .extensions = .from(e[0..1]) };
+    return out;
 }
 
 /// What the file at `path` has for the project, in `a`, an arena. Needs a thread that can block.

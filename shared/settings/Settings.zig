@@ -181,6 +181,7 @@ fn groupRows(s: *Settings, a: Allocator, part: Ui.View, g: *const W.SettingGroup
         const id = try std.fmt.allocPrint(a, "{s}.{s}", .{ g.name.slice(), i.name.slice() });
         const row = part.with(.{ .key = .from(id), .spacing = 8 }).row();
         if (i.value.get().? == .keys) try keyRow(s, a, row, g, i, i.label, keys) else try value.describe(a, row.with(.{ .grow = 1, .tip = i.help }).column(), i.label, i, setValue, .{ s, try At.of(a, g, i) });
+        try value.browse(a, s.a, row, s.api, id, i, setPath, .{ s.api, try At.of(a, g, i) });
         try after(s, a, row, g, i);
     }
 }
@@ -305,6 +306,11 @@ fn setKey(s: *Settings, at: At, id: u64, n: usize, text: []const u8) void {
 }
 
 // What the player does
+
+/// In a task.
+fn setPath(api: W.Api, at: At, to: W.SettingValue) void {
+    done(at.name, api.settings().set(at.name, to));
+}
 
 fn set(s: *Settings, name: W.SettingName, to: W.SettingValue) void {
     done(name, s.api.settings().set(name, to));

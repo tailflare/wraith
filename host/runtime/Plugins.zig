@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const os = @import("lib_os");
 const wraith = @import("wraith");
 const folders = @import("shared_plugins");
+const lang = @import("skry_lang");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const Log = @import("shared_log");
@@ -16,6 +17,7 @@ const Link = @import("shared_link").Link;
 const Plugin = @import("Plugin.zig");
 const entry = @import("entry.zig");
 const Answers = @import("game/Answers.zig");
+const Tasks = @import("Tasks.zig");
 const ScriptFile = @import("ScriptFile.zig");
 const ProjectCheck = @import("ProjectCheck.zig");
 const Consoles = @import("Consoles.zig");
@@ -24,6 +26,7 @@ const ScriptFiles = @import("ScriptFiles.zig");
 const Session = @import("Sessions.zig").Session;
 const PluginSettings = @import("settings/PluginSettings.zig");
 const PluginSkry = @import("PluginSkry.zig");
+const ScriptSource = @import("ScriptSource.zig");
 const rt = @import("skry_rt_zig");
 
 const Plugins = @This();
@@ -36,7 +39,7 @@ runtime: rt.Runtime,
 /// What each is loaded with.
 host: Plugin.Host,
 
-/// In the order they start, once `start` has ordered them, the project last.
+/// In the order they start, once `start` has ordered them, the project after all but those that need it.
 list: std.ArrayList(*Entry) = .empty,
 
 /// What runs the project's files and plugins' scripts.
@@ -50,8 +53,17 @@ scripts: std.ArrayList(*Script) = .empty,
 /// Of the project's Skry, which sees theirs.
 checks: ProjectCheck = undefined,
 
-/// The project, whose files are in memory. Can use any plugin, so it starts last and stops first.
+/// The project, whose files are in memory. Can use any plugin but those that need it, so it starts after the rest and stops before them.
 project: *Entry = undefined,
+
+/// The plugin the project is, in place of an installed one with its id. Null without a `plugin.skry`. Under the lock.
+is: ?Identity = null,
+
+/// What it's to be, once what that changes has stopped. Under the lock.
+turns: union(enum) { stays, into: ?Identity } = .stays,
+
+/// The project's Skry that bridges are made with, till it's stopped. Under the lock.
+bridged: std.ArrayList(*PluginSkry.Checked) = .empty,
 
 /// Whether they're all stopping, last first.
 stopping: bool = false,
@@ -89,6 +101,40 @@ const scope = "wraith.plugins";
 pub const project_title = "Project";
 
 pub const State = W.PluginState;
+
+/// What a `plugin.skry` says a plugin is.
+const Identity = struct {
+    arena: std.heap.ArenaAllocator.State = .{},
+    id: []const u8,
+    name: []const u8,
+    version: []const u8,
+
+    /// The ids of those it depends on.
+    depends: []const skry.String,
+
+    fn copy(x: Identity, gpa: std.mem.Allocator) error{OutOfMemory}!Identity {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        const depends = try a.alloc(skry.String, x.depends.len);
+        for (depends, x.depends) |*to, d| to.* = .from(try a.dupe(u8, d.slice()));
+        var out: Identity = .{ .id = try a.dupe(u8, x.id), .name = try a.dupe(u8, x.name), .version = try a.dupe(u8, x.version), .depends = depends };
+        out.arena = arena.state;
+        return out;
+    }
+
+    fn free(x: Identity, gpa: std.mem.Allocator) void {
+        x.arena.promote(gpa).deinit();
+    }
+
+    fn eql(x: ?Identity, y: ?Identity) bool {
+        const s = x orelse return y == null;
+        const t = y orelse return false;
+        if (s.depends.len != t.depends.len) return false;
+        for (s.depends, t.depends) |d, e| if (!std.mem.eql(u8, d.slice(), e.slice())) return false;
+        return std.mem.eql(u8, s.id, t.id) and std.mem.eql(u8, s.name, t.name) and std.mem.eql(u8, s.version, t.version);
+    }
+};
 
 pub const Hook = struct {
     context: *anyopaque,
@@ -181,6 +227,7 @@ pub fn init(p: *Plugins, runtime: rt.Runtime, host: Plugin.Host) error{OutOfMemo
     p.consoles = .{ .plugins = p };
     p.host.plugins = .from(&p.control);
     p.host.scripts = p;
+    host.player.tweaks.providers = &host.display.providers;
     host.player.targets.listener = .{ .ctx = p, .changed = retarget };
     const e = try p.a.create(Entry);
     errdefer p.a.destroy(e);
@@ -221,6 +268,10 @@ pub fn deinit(p: *Plugins) void {
         p.drop(e);
     }
     p.list.deinit(p.a);
+    std.debug.assert(p.bridged.items.len == 0);
+    p.bridged.deinit(p.a);
+    p.turn(.stays);
+    if (p.is) |x| x.free(p.a);
     for (p.added.items) |e| p.drop(e);
     p.added.deinit(p.a);
     for (p.changed_answers.items) |r| r.fail(.gone);
@@ -361,7 +412,7 @@ fn isAt(p: *Plugins, folder: []const u8) bool {
 
 /// Whether the daemon's last list hasn't taken effect yet. Under the lock.
 fn changing(p: *const Plugins) bool {
-    if (p.added.items.len > 0 or p.changed_answers.items.len > 0) return true;
+    if (p.added.items.len > 0 or p.changed_answers.items.len > 0 or p.turns == .into) return true;
     for (p.list.items) |e| if (e.next != .stays) return true;
     return false;
 }
@@ -401,6 +452,12 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
         p.list.appendAssumeCapacity(e);
     }
     p.added.clearRetainingCapacity();
+    if (p.turns == .into) {
+        if (p.is) |x| x.free(p.a);
+        p.is = p.turns.into;
+        p.turns = .stays;
+        if (p.is) |x| p.print(.info, "the project is {s} now", .{x.id});
+    }
     for (p.list.items) |e| {
         if (e == p.project or e.state == .running) continue;
         // What it needed may be here now
@@ -423,9 +480,55 @@ pub fn start(p: *Plugins) std.mem.Allocator.Error!void {
     // Its files can run before its turn to start
     const project = p.project;
     project.plugin = Plugin.load(p.host, .{ .id = project.id(), .title = project_title, .code = .none }) catch return error.OutOfMemory;
+    try p.identify();
     p.checks.ask();
     p.host.player.tweaks.begin(.{ .ctx = p, .wake = wakeFile });
     p.step();
+}
+
+/// Reads which plugin the project is, as its `plugin.skry` may have changed. One that's wrong changes nothing.
+pub fn identify(p: *Plugins) error{OutOfMemory}!void {
+    var arena: std.heap.ArenaAllocator = .init(p.a);
+    defer arena.deinit();
+    const now: ?Identity = if (try Manifest.read(arena.allocator(), p.host.api, &p.host.player.project)) |r| switch (r) {
+        .ok => |d| blk: {
+            const depends = try arena.allocator().alloc(skry.String, d.plugin.depends.len);
+            for (depends, d.plugin.depends.slice()) |*to, x| to.* = x.id;
+            break :blk .{ .id = d.id, .name = d.name, .version = d.version, .depends = depends };
+        },
+        .bad => return,
+    } else null;
+    p.lock.lock();
+    defer p.lock.unlock();
+    if (p.turns == .into and Identity.eql(p.turns.into, now)) return;
+    p.turn(if (Identity.eql(p.is, now)) .stays else .{ .into = if (now) |x| try x.copy(p.a) else null });
+    p.wake.set();
+}
+
+/// Under the lock.
+fn turn(p: *Plugins, to: @FieldType(Plugins, "turns")) void {
+    if (p.turns == .into) if (p.turns.into) |x| x.free(p.a);
+    p.turns = to;
+}
+
+/// Whether the project's in place of `e`, or is about to be.
+fn isTaken(p: *const Plugins, e: *const Entry) bool {
+    if (e == p.project) return false;
+    if (p.is) |x| if (std.mem.eql(u8, x.id, e.id())) return true;
+    if (p.turns == .into) if (p.turns.into) |x| return std.mem.eql(u8, x.id, e.id());
+    return false;
+}
+
+/// Whether it depends on the project, through others too.
+fn needsProject(p: *const Plugins, e: *const Entry) bool {
+    for (e.needs) |at| if (p.list.items[at] == p.project or p.needsProject(p.list.items[at])) return true;
+    return false;
+}
+
+/// The index of what a plugin that depends on `id` gets.
+fn neededAt(p: *const Plugins, id: []const u8) ?usize {
+    if (p.is) |x| if (std.mem.eql(u8, x.id, id)) return std.mem.findScalar(*Entry, p.list.items, p.project);
+    return p.indexOf(id);
 }
 
 /// A file's tweaks may have been turned on or off.
@@ -444,12 +547,15 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
     @memset(placed, false);
     for (p.list.items) |e| {
         for (e.definition.plugin.depends.slice()) |dep| {
-            const other = p.named(dep.id.slice()) orelse {
-                p.skip(e, "{s} needs {s}, which isn't installed", .{ e.id(), dep.id.slice() });
-                break;
-            };
-            if (dep.min.optional()) |min| if (folders.older(other.definition.version, min)) {
-                p.skip(e, "{s} needs {s} {s} or later, not {s}", .{ e.id(), dep.id.slice(), min, other.definition.version });
+            const other = p.list.items[
+                p.neededAt(dep.id.slice()) orelse {
+                    p.skip(e, "{s} needs {s}, which isn't installed", .{ e.id(), dep.id.slice() });
+                    break;
+                }
+            ];
+            const version = if (other == p.project) p.is.?.version else other.definition.version;
+            if (dep.min.optional()) |min| if (folders.older(version, min)) {
+                p.skip(e, "{s} needs {s} {s} or later, not {s}", .{ e.id(), dep.id.slice(), min, version });
                 break;
             };
         }
@@ -463,9 +569,9 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
     while (sorted.items.len < n) {
         var progress = false;
         for (p.list.items, 0..) |e, i| {
-            if (placed[i] or (e == p.project and sorted.items.len < n - 1)) continue;
+            if (placed[i] or e == p.project) continue;
             const ready = for (e.definition.plugin.depends.slice()) |dep| {
-                const at = p.indexOf(dep.id.slice()) orelse continue;
+                const at = p.neededAt(dep.id.slice()) orelse continue;
                 if (!placed[at]) break false;
             } else for (e.languages) |language| {
                 if (p.runnerOf(language)) |at| if (!placed[at]) break false;
@@ -476,7 +582,14 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
             progress = true;
         }
         if (progress) continue;
-        for (p.list.items, 0..) |e, i| if (!placed[i] and e != p.project) {
+        // After all but those that need it
+        const project = std.mem.findScalar(*Entry, p.list.items, p.project).?;
+        if (!placed[project]) {
+            placed[project] = true;
+            sorted.appendAssumeCapacity(p.project);
+            continue;
+        }
+        for (p.list.items, 0..) |e, i| if (!placed[i]) {
             p.skip(e, "{s} depends on itself through its dependencies", .{e.id()});
             placed[i] = true;
             sorted.appendAssumeCapacity(e);
@@ -486,7 +599,7 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
     for (p.list.items) |e| {
         const needs = try e.arena.allocator().alloc(u32, e.definition.plugin.depends.len + e.languages.len);
         var count: usize = 0;
-        for (e.definition.plugin.depends.slice()) |dep| if (p.indexOf(dep.id.slice())) |at| {
+        for (e.definition.plugin.depends.slice()) |dep| if (p.neededAt(dep.id.slice())) |at| {
             needs[count] = @intCast(at);
             count += 1;
         };
@@ -509,14 +622,6 @@ fn runnerOf(p: *const Plugins, language: []const u8) ?usize {
         if (std.mem.eql(u8, x.slice(), language)) return i;
     };
     return null;
-}
-
-/// Whether `id`'s one of Wraith's own.
-pub fn isBuiltIn(p: *Plugins, id: []const u8) bool {
-    p.lock.lock();
-    defer p.lock.unlock();
-    const e = p.named(id) orelse return false;
-    return e.source == .builtin;
 }
 
 /// The title of the plugin called `id`, in `a`.
@@ -567,6 +672,9 @@ pub fn pluginOf(p: *Plugins, id: []const u8) *Plugin {
 /// Moves each on as far as it can go now, then says which were turned off or on.
 pub fn step(p: *Plugins) void {
     var is_news = false;
+
+    // The project was running before one of them was
+    var came = false;
     {
         p.lock.lock();
         defer p.lock.unlock();
@@ -578,6 +686,8 @@ pub fn step(p: *Plugins) void {
                 moved = did or moved;
             }
             if (!moved and p.changing() and !p.pending()) {
+                // The project sees others now
+                came = came or p.turns == .into;
                 p.apply() catch p.print(.err, "out of memory to change the plugins", .{});
                 moved = true;
             }
@@ -585,6 +695,7 @@ pub fn step(p: *Plugins) void {
         for (p.list.items, 0..) |e, i| {
             const now: @TypeOf(e.heard) = .{ .state = e.state, .wanted = p.wanted(i) };
             if (std.meta.eql(e.heard, now)) continue;
+            if (now.state == .running and e.heard.state != .running and e != p.project and p.project.heard.state == .running) came = true;
             e.heard = now;
             is_news = true;
         }
@@ -598,6 +709,10 @@ pub fn step(p: *Plugins) void {
         p.files.ringAll();
         p.consoles.ringAll();
         if (p.on_listed) |h| h.call(h.context);
+    }
+    if (came) {
+        p.checks.ask();
+        p.files.retry() catch p.print(.err, "out of memory to run the project's files again", .{});
     }
     p.consoles.sweep();
     while (p.changed()) |e| if (p.on_set) |h| h.call(h.context, e.id(), !e.saved_off);
@@ -626,7 +741,7 @@ pub fn idle(p: *Plugins) void {
 /// Whether a plugin is still starting. Ignores ones waiting for the game's .NET. Under the lock.
 fn coming(p: *const Plugins) bool {
     for (p.list.items, 0..) |e, i| {
-        if (e == p.project or p.waits(e)) continue;
+        if (e == p.project or p.waits(e) or p.needsProject(e)) continue;
         if (e.state == .starting or (e.state == .found and p.wanted(i))) return true;
     }
     return false;
@@ -657,8 +772,12 @@ pub fn running(p: *Plugins, e: *const Entry) bool {
 /// Not stopping, not off, for this game, not superseded, and nothing it needs isn't.
 fn wanted(p: *const Plugins, i: usize) bool {
     const e = p.list.items[i];
-    if (p.stopping or e.off or e.disabled != null or e.next != .stays or !p.fits(e) or p.standIn(e) != null) return false;
-    for (e.needs) |at| if (!p.wanted(at)) return false;
+    if (p.stopping or e.off or e.disabled != null or e.next != .stays or !p.fits(e) or p.isTaken(e) or p.standIn(e) != null) return false;
+    for (e.needs) |at| {
+        // They start again once it is what it's to be
+        if (p.list.items[at] == p.project and p.turns == .into) return false;
+        if (!p.wanted(at)) return false;
+    }
     return true;
 }
 
@@ -687,6 +806,7 @@ fn replaces(by: *const Entry, e: *const Entry) bool {
 fn misfit(p: *const Plugins, a: std.mem.Allocator, e: *const Entry) error{OutOfMemory}!?[]const u8 {
     if (e.disabled) |why| return try std.fmt.allocPrint(a, "Turned off on the site: {s}", .{why});
     if (e.off) return null;
+    if (p.isTaken(e)) return "The project is in its place";
     if (p.standIn(e)) |by| return try std.fmt.allocPrint(a, "{s} supersedes it", .{by.id()});
     if (p.host.player.targets.mark(e.definition.games) != null) return null;
     var out: std.ArrayList(u8) = .empty;
@@ -765,7 +885,7 @@ fn bringUp(p: *Plugins, e: *Entry) void {
     p.settle(e, if (told) .stopped else .failed);
 }
 
-/// Runs its scripts in order, then adds its tweaks. False on failure, with the reason in `why`.
+/// Runs its scripts in order, then its active tweaks. False on failure, with the reason in `why`.
 fn startFiles(p: *Plugins, a: std.mem.Allocator, e: *const Entry, why: *[]const u8) error{OutOfMemory}!bool {
     const is_project = e == p.project;
     const m = if (!is_project) e.definition.plugin else if (try Manifest.read(a, p.host.api, &p.host.player.project)) |r| switch (r) {
@@ -775,6 +895,8 @@ fn startFiles(p: *Plugins, a: std.mem.Allocator, e: *const Entry, why: *[]const 
             return true;
         },
     } else return true;
+    // Listed first, so its scripts can find them
+    if (!is_project) try p.checks.readPlugin(e.id(), .starting);
     for (m.wrs.slice()) |path| {
         const key = try (ScriptFile.Place{ .plugin = e.id(), .path = path.slice() }).keyIn(a);
         try p.files.run(key);
@@ -785,7 +907,7 @@ fn startFiles(p: *Plugins, a: std.mem.Allocator, e: *const Entry, why: *[]const 
         return false;
     }
     // Project files are read while they're being edited
-    if (!is_project) try p.checks.readPlugin(e.id());
+    if (!is_project) try p.checks.readPlugin(e.id(), .ready);
     return true;
 }
 
@@ -870,6 +992,9 @@ const Seen = struct {
 pub const SeenBy = struct {
     plugin: *Plugin,
     settings: []const *const PluginSettings,
+
+    /// Of each plugin it sees.
+    preludes: []const ScriptSource.Preludes,
 };
 
 /// In `a`, while any file of its runs. The project's are run with the settings of none.
@@ -881,16 +1006,24 @@ pub fn seenBy(p: *Plugins, a: std.mem.Allocator, id: []const u8) error{OutOfMemo
     try p.seen(a, e, &see);
     const settings = try a.alloc(*const PluginSettings, see.plugins.items.len);
     for (settings, see.plugins.items) |*to, x| to.* = &x.lifetime.settings;
-    return .{ .plugin = e.plugin.?, .settings = settings };
+    var preludes: std.ArrayList(ScriptSource.Preludes) = .empty;
+    for (see.folders.items) |f| {
+        const given = p.named(f.id).?.definition.plugin.preludes.slice();
+        if (given.len == 0) continue;
+        const files = try a.alloc([]const u8, given.len);
+        for (files, given) |*to, x| to.* = try a.dupe(u8, x.slice());
+        try preludes.append(a, .{ .plugin = f.id, .library = f.name, .folder = f.path, .files = files });
+    }
+    return .{ .plugin = e.plugin.?, .settings = settings, .preludes = preludes.items };
 }
 
-/// Its folder, then each dependency's. The project sees every plugin, but depends on none.
+/// Its folder, then each dependency's. The project sees every plugin that doesn't need it, but depends on none.
 fn seen(p: *Plugins, a: std.mem.Allocator, e: *const Entry, out: *Seen) std.mem.Allocator.Error!void {
     for (out.folders.items) |f| if (std.mem.eql(u8, f.id, e.id())) return;
-    if (e == p.project) {
+    if (e == p.project and out.folders.items.len == 0) {
         var all: std.ArrayList([]const u8) = .empty;
         try out.folders.append(a, .{ .id = try a.dupe(u8, e.id()), .name = try a.dupe(u8, e.definition.name), .path = "" });
-        for (p.list.items) |x| if (x != e and p.host.player.targets.mark(x.definition.games) != null) {
+        for (p.list.items) |x| if (x != e and !p.isTaken(x) and !p.needsProject(x) and p.host.player.targets.mark(x.definition.games) != null) {
             try out.folders.append(a, try folderOf(p, a, x));
             try all.append(a, out.folders.getLast().name);
         };
@@ -899,14 +1032,66 @@ fn seen(p: *Plugins, a: std.mem.Allocator, e: *const Entry, out: *Seen) std.mem.
     }
     if (e.plugin) |x| try out.plugins.append(a, x);
     try out.folders.append(a, try folderOf(p, a, e));
-    for (e.needs) |at| try p.seen(a, p.list.items[at], out);
+    for (if (e == p.project) try p.neededByProject(a) else e.needs) |at| try p.seen(a, p.list.items[at], out);
 }
 
 /// A copy in `a`, as `e` can go once the lock's let go.
 fn folderOf(p: *Plugins, a: std.mem.Allocator, e: *const Entry) std.mem.Allocator.Error!PluginSkry.Folder {
-    const uses = try a.alloc([]const u8, e.needs.len);
-    for (uses, e.needs) |*name, at| name.* = try a.dupe(u8, p.list.items[at].definition.name);
+    const needs = if (e == p.project) try p.neededByProject(a) else e.needs;
+    const uses = try a.alloc([]const u8, needs.len);
+    for (uses, needs) |*name, at| name.* = try a.dupe(u8, p.libraryOf(p.list.items[at]));
+    if (e == p.project) return .{ .id = try a.dupe(u8, e.id()), .name = try a.dupe(u8, p.libraryOf(e)), .path = "", .uses = uses, .inputs = try p.projectSkry(a) };
     return .{ .id = try a.dupe(u8, e.id()), .name = try a.dupe(u8, e.definition.name), .path = try a.dupe(u8, e.folder), .uses = uses };
+}
+
+/// Whether the library called `name` is the project's, for others.
+pub fn isProjects(p: *Plugins, name: []const u8) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return if (p.is) |x| std.mem.eql(u8, x.name, name) else false;
+}
+
+/// The name of its Skry library.
+fn libraryOf(p: *const Plugins, e: *const Entry) []const u8 {
+    return if (e == p.project) p.is.?.name else e.definition.name;
+}
+
+/// The indexes of those the project depends on, but for any that needs it, in `a`.
+fn neededByProject(p: *const Plugins, a: std.mem.Allocator) error{OutOfMemory}![]const u32 {
+    var out: std.ArrayList(u32) = .empty;
+    for (p.is.?.depends) |d| {
+        const at = p.indexOf(d.slice()) orelse continue;
+        if (!p.needsProject(p.list.items[at])) try out.append(a, @intCast(at));
+    }
+    return out.items;
+}
+
+/// The project's `.skry`, as other plugins see it, in `a`.
+fn projectSkry(p: *Plugins, a: std.mem.Allocator) error{OutOfMemory}![]const lang.CheckInput {
+    const project = &p.host.player.project;
+    var out: std.ArrayList(lang.CheckInput) = .empty;
+    for (try project.list(a, "", "")) |path| {
+        if (!folders.isSkry(path) or folders.isPrivate(path)) continue;
+        const source = project.read(a, path) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else continue;
+        try out.append(a, .{ .path = path, .source = source });
+    }
+    return out.items;
+}
+
+/// The project's Skry now, there till it has stopped, to bridge what it provides. On failure, `why` has the reason.
+pub fn checkedToBridge(p: *Plugins, a: std.mem.Allocator, why: *[]const u8) PluginSkry.Error!*const PluginSkry.Checked {
+    const c = try p.checkedForConsole(a, why);
+    p.lock.lock();
+    defer p.lock.unlock();
+    if (std.mem.findScalar(*PluginSkry.Checked, p.bridged.items, c) != null) {
+        c.unref();
+        return c;
+    }
+    p.bridged.append(p.a, c) catch |err| {
+        c.unref();
+        return err;
+    };
+    return c;
 }
 
 /// Its task, while it's `stopping`.
@@ -924,6 +1109,9 @@ fn takeDown(p: *Plugins, e: *Entry) void {
     plugin.stop();
     plugin.unload();
     e.plugin = null;
+    if (e != p.project) return;
+    for (p.bridged.items) |c| c.unref();
+    p.bridged.clearRetainingCapacity();
 }
 
 fn settle(p: *Plugins, e: *Entry, state: State) void {
@@ -999,7 +1187,7 @@ fn retire(p: *Plugins, i: usize) bool {
         else => return false,
     }
     if (e.users > 0) return false;
-    if (p.stopping and e != p.project and (p.project.state == .running or busy(p.project.state))) return false;
+    if (p.stopping and e != p.project and !p.needsProject(e) and (p.project.state == .running or busy(p.project.state))) return false;
     for (p.list.items[i + 1 ..]) |later| {
         if (std.mem.indexOfScalar(u32, later.needs, @intCast(i)) == null) continue;
         if (later.state == .running or busy(later.state)) return false;
@@ -1029,17 +1217,15 @@ pub fn set(p: *Plugins, id: []const u8, on: bool) bool {
 pub fn infos(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.PluginInfo {
     p.lock.lock();
     defer p.lock.unlock();
-    // The project's last, once they're in order
-    const plugins = for (p.list.items, 0..) |e, i| {
-        if (e == p.project) break p.list.items[0..i];
-    } else p.list.items;
-    const out = try a.alloc(W.PluginInfo, plugins.len);
-    for (out, plugins, 0..) |*o, e, i| {
+    const plugins = p.list.items;
+    var out: std.ArrayList(W.PluginInfo) = try .initCapacity(a, plugins.len);
+    for (plugins, 0..) |e, i| {
+        if (e == p.project) continue;
         var by: std.ArrayList(skry.String) = .empty;
         for (plugins[i + 1 ..]) |later| {
-            if (!later.off and std.mem.indexOfScalar(u32, later.needs, @intCast(i)) != null) try by.append(a, .from(later.id()));
+            if (later != p.project and !later.off and std.mem.indexOfScalar(u32, later.needs, @intCast(i)) != null) try by.append(a, .from(later.id()));
         }
-        o.* = .{
+        out.appendAssumeCapacity(.{
             .id = .from(try a.dupe(u8, e.id())),
             .title = .from(try a.dupe(u8, e.definition.plugin.title.slice())),
             .version = .from(try a.dupe(u8, e.definition.version)),
@@ -1051,9 +1237,9 @@ pub fn infos(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.Plug
             .neededBy = .from(by.items),
             .replaces = .from(e.replaces),
             .fits = e.definition.games.len == 0 or p.host.player.targets.mark(e.definition.games) != null,
-        };
+        });
     }
-    return out;
+    return out.items;
 }
 
 // For `Sessions`
@@ -1177,7 +1363,7 @@ pub const Use = union(enum) {
     /// Not started yet. Files and consoles are woken when it has.
     coming,
 
-    /// Stays loaded until `letRunnerGo`.
+    /// Stays loaded until `letGo`.
     ready: *Entry,
 };
 
@@ -1185,8 +1371,8 @@ pub fn useRunner(p: *Plugins, language: []const u8) Use {
     p.lock.lock();
     defer p.lock.unlock();
     const at = p.runnerOf(language) orelse return .none;
-    if (!p.wanted(at)) return .none;
     const e = p.list.items[at];
+    if (!p.wanted(at) or p.needsProject(e)) return .none;
     switch (e.state) {
         .running => {},
         .skipped, .failed, .failing => return .none,
@@ -1196,7 +1382,22 @@ pub fn useRunner(p: *Plugins, language: []const u8) Use {
     return .{ .ready = e };
 }
 
-pub fn letRunnerGo(p: *Plugins, e: *Entry) void {
+/// The next running plugin from `at` on that the project can use, loaded until `letGo`.
+pub fn useNext(p: *Plugins, at: *usize) ?*Entry {
+    p.lock.lock();
+    defer p.lock.unlock();
+    while (at.* < p.list.items.len) {
+        const i = at.*;
+        at.* += 1;
+        const e = p.list.items[i];
+        if (e == p.project or p.needsProject(e) or e.state != .running or e.plugin == null or !p.wanted(i)) continue;
+        e.users += 1;
+        return e;
+    }
+    return null;
+}
+
+pub fn letGo(p: *Plugins, e: *Entry) void {
     {
         p.lock.lock();
         defer p.lock.unlock();
@@ -1205,11 +1406,11 @@ pub fn letRunnerGo(p: *Plugins, e: *Entry) void {
     p.wake.set();
 }
 
-/// Whether `runner` is stopping, so the files and consoles it runs have to end.
-pub fn isLeaving(p: *Plugins, runner: *const Entry, id: ?[]const u8) bool {
+/// Whether `used` is stopping, so the files and consoles using it have to end.
+pub fn isLeaving(p: *Plugins, used: *const Entry, id: ?[]const u8) bool {
     p.lock.lock();
     defer p.lock.unlock();
-    const at: u32 = @intCast(std.mem.findScalar(*Entry, p.list.items, @constCast(runner)).?);
+    const at: u32 = @intCast(std.mem.findScalar(*Entry, p.list.items, @constCast(used)).?);
     if (p.wanted(at)) return false;
     const of = p.named(id orelse return true).?;
     return !p.stopping and std.mem.findScalar(u32, of.needs, at) == null;
@@ -1258,16 +1459,25 @@ pub const Control = struct {
         return .none;
     }
 
+    pub fn providers(c: *Control, T: wraith.Skry.TypeId) skry.ConstSlice(W.Provider) {
+        return c.plugins.host.display.providers.answer(T.name.slice());
+    }
+
+    pub fn provided(c: *Control) skry.ConstSlice(W.Provider) {
+        return c.plugins.host.display.providers.answer(null);
+    }
+
+    pub fn providedChanged(_: *Control, heard: Tasks.Work) wraith.Skry.Owned {
+        heard.drop();
+        return .none;
+    }
+
     pub fn writePackage(c: *Control, path: []const u8, these: []const W.FileData) wraith.Skry.Promise(W.PackageError) {
         return .ready(c.plugins.runtime, Packages.write(c.plugins, path, these));
     }
 
     pub fn readPackage(c: *Control, path: []const u8) wraith.Skry.Promise(Packages.Result) {
-        return Packages.start(c.plugins, Packages.Result, path);
-    }
-
-    pub fn installPackage(c: *Control, path: []const u8) wraith.Skry.Promise(W.PackageError) {
-        return Packages.start(c.plugins, W.PackageError, path);
+        return Packages.startRead(c.plugins, path);
     }
 
     pub const Listed = skry.Result(W.CatalogError, skry.Slice(W.PluginListing));
@@ -1283,6 +1493,16 @@ pub const Control = struct {
     pub fn install(c: *Control, id: []const u8) wraith.Skry.Promise(Changed) {
         const d = c.daemon() orelse return c.noDaemon(Changed);
         return d.install(id);
+    }
+
+    pub fn installPackage(c: *Control, path: []const u8) wraith.Skry.Promise(Changed) {
+        const d = c.daemon() orelse return c.noDaemon(Changed);
+        return d.installPackage(path);
+    }
+
+    pub fn installNeeded(c: *Control, depends: []const W.Dependency) wraith.Skry.Promise(Changed) {
+        const d = c.daemon() orelse return c.noDaemon(Changed);
+        return d.installNeeded(depends);
     }
 
     pub fn update(c: *Control, id: ?[]const u8) wraith.Skry.Promise(Changed) {

@@ -12,6 +12,8 @@ const resources = @import("shared_resources");
 const installing = @import("shared_install");
 const updating = @import("shared_updating");
 const about = @import("shared_about");
+const Picker = @import("lib_picker").Picker;
+const Ui = @import("wraith_ui").Wraith.Ui;
 const Setup = @import("Setup.zig");
 
 const Install = installing.Install;
@@ -192,10 +194,9 @@ const App = struct {
     delete_data: bool,
     open_after: bool = false,
 
-    /// Guards `dir`, which the folder picker's thread sets.
+    /// Guards `dir`, which the work reads.
     lock: os.sync.Mutex = .{},
     dir: std.ArrayList(u8) = .empty,
-    picking: atomic.Value(bool) = .init(false),
 
     page: atomic.Value(Page) = .init(.ask),
     step: atomic.Value(Setup.Step) = .init(.finding),
@@ -208,6 +209,13 @@ const App = struct {
     why: []const u8 = "",
     thread: ?std.Thread = null,
 
+    // The window's thread's, while the folder's picked
+    picker: ?*Picker = null,
+    picking: ?*kit.Panel = null,
+
+    /// The picker has something new to show.
+    picker_news: atomic.Value(bool) = .init(false),
+
     window: *kit.Window = undefined,
     logo: *gpu.Image = undefined,
 
@@ -217,6 +225,7 @@ const App = struct {
 
     fn deinit(app: *App) void {
         if (app.licenses) |*l| l.deinit();
+        app.dropPicker();
         app.join();
         if (app.arena) |*x| x.deinit();
         app.dir.deinit(app.gpa);
@@ -332,24 +341,55 @@ const App = struct {
         app.done.store(done, .monotonic);
     }
 
-    /// A `Wraith` folder in the one picked, unless it's one already. On its own thread, as the picker waits.
-    fn pickFolder(app: *App) void {
-        if (app.picking.swap(true, .acq_rel)) return;
-        const t = std.Thread.spawn(.{}, picker, .{ app, app.window.on.handle }) catch return app.picking.store(false, .release);
-        t.detach();
+    // Picking the folder, on the window's thread
+
+    fn startPicker(app: *App) !void {
+        if (app.picker != null) return;
+        const now = app.dirNow(app.gpa);
+        defer app.gpa.free(now);
+        app.picker = try .create(app.gpa, .{ .what = .folder, .start = std.fs.path.dirname(now) orelse "", .high = 200 }, .{ .ctx = app, .func = heardPicker });
+        app.picking = kit.Panel.create(.{ .a = app.gpa, .build = .init(app, describePicker), .wake = .{ .ctx = app, .func = woken } }) catch |err| {
+            app.dropPicker();
+            return err;
+        };
     }
 
-    fn picker(app: *App, owner: window.Handle) void {
-        defer app.picking.store(false, .release);
-        _ = Com.CoInitializeEx(null, @bitCast(Com.COINIT{ .COINIT_APARTMENTTHREADED = true }));
-        defer Com.CoUninitialize();
-        var arena: std.heap.ArenaAllocator = .init(app.gpa);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const now = app.dirNow(a);
-        const picked = (window.pick.pick(a, owner, .{ .title = "Install folder", .folder = true, .start = std.fs.path.dirname(now) }) catch return) orelse return;
-        const dir = if (std.ascii.eqlIgnoreCase(std.fs.path.basename(picked), "Wraith")) picked else std.fs.path.join(a, &.{ picked, "Wraith" }) catch return;
-        app.setDir(dir) catch {};
+    fn dropPicker(app: *App) void {
+        if (app.picking) |p| p.destroy();
+        app.picking = null;
+        if (app.picker) |p| p.destroy();
+        app.picker = null;
+    }
+
+    /// On its reader's thread.
+    fn heardPicker(ctx: *anyopaque) void {
+        const app: *App = @ptrCast(@alignCast(ctx));
+        app.picker_news.store(true, .release);
+    }
+
+    fn woken(_: *anyopaque) void {}
+
+    fn describePicker(app: *App, ui: Ui.View) void {
+        const p = app.picker.?;
+        p.build(ui.with(.{ .width = 660, .spacing = 10 }).dialog("INSTALL FOLDER", .init(p, Picker.cancel)));
+    }
+
+    /// Shows the picker, if it's open.
+    fn pick(app: *App, ui: *kit.Widgets, all: Rect) void {
+        const panel = app.picking orelse return;
+        if (app.picker_news.swap(false, .acq_rel)) panel.changed();
+        panel.run();
+        const answer = app.picker.?.answer orelse return panel.show(ui, all);
+        if (answer.path) |path| app.setPicked(path) catch |err| log.err("can't use {s}: {t}", .{ path, err });
+        app.dropPicker();
+    }
+
+    /// A `Wraith` folder in `picked`, unless it's one already.
+    fn setPicked(app: *App, picked: []const u8) !void {
+        if (std.ascii.eqlIgnoreCase(std.fs.path.basename(picked), "Wraith")) return app.setDir(picked);
+        const dir = try std.fs.path.join(app.gpa, &.{ picked, "Wraith" });
+        defer app.gpa.free(dir);
+        try app.setDir(dir);
     }
 
     // The window's thread's
@@ -365,6 +405,7 @@ const App = struct {
         c.ImGui_PopStyleVar();
         defer c.ImGui_End();
         ui.begin();
+        defer app.pick(ui, all);
         updating.backdrop(ui, all);
         const middle = all.x + all.w / 2;
         const side = 120;
@@ -411,7 +452,7 @@ const App = struct {
         y = updating.line(ui, middle, y + 8, print(ui, "Installs to {s}. No admin rights needed.", .{dir}));
         ticked(ui, "desktop", middle, y + 24, "Put a shortcut on the desktop", &app.on_desktop);
         ticked(ui, "path", middle, y + 52, "Add the wraith command to PATH", &app.on_path);
-        if (ui.button("folder", .{ .x = foot.x, .y = foot.y, .w = 180, .h = foot.h }, .plain, if (app.picking.load(.acquire)) "PICKING…" else "CHANGE FOLDER")) app.pickFolder();
+        if (ui.button("folder", .{ .x = foot.x, .y = foot.y, .w = 180, .h = foot.h }, .plain, "CHANGE FOLDER")) app.startPicker() catch |err| log.err("can't pick a folder: {t}", .{err});
         if (ui.button("go", .{ .x = foot.right() - 180, .y = foot.y, .w = 180, .h = foot.h }, .main, "INSTALL")) app.start();
     }
 

@@ -387,5 +387,6 @@ test {
     _ = @import("panels/files/Tree.zig");
     _ = @import("panels/files/NewFile.zig");
     _ = @import("panels/files/Tweak.zig");
+    _ = @import("panels/files/Writing.zig");
     inline for (@typeInfo(Panels).@"struct".field_types) |T| _ = T;
 }

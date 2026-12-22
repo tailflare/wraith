@@ -80,7 +80,10 @@ fn check(a: std.mem.Allocator, io: std.Io, api: *const Api, path: []const u8, wh
     };
     const level = levelOf(&older.unit);
     if (level != W.api_level) return refuse(a, why, "{s}", .{if (level < W.api_level) needs_update else needs_wraith});
-    return against(a, api, older, why);
+    if (try against(a, api, older, why)) return older;
+    older.arena.deinit();
+    a.destroy(older);
+    return null;
 }
 
 /// The `api_level` `u` has, 0 if it has none.
@@ -95,32 +98,20 @@ fn levelOf(u: *const lang.Unit) i128 {
     };
 }
 
-/// `older` if a plugin built with its unit needs it to run with Wraith's API, null if it needs nothing. Unless it's
-/// given back, it's destroyed.
-fn against(a: std.mem.Allocator, api: *const Api, older: *Older, why: *[]const u8) Error!?*Older {
+/// Whether a plugin built with `older`'s unit needs its bridge, made here, to run with Wraith's API.
+fn against(a: std.mem.Allocator, api: *const Api, older: *Older, why: *[]const u8) Error!bool {
     const in = older.arena.allocator();
     const changes = try lang.compat.compare(in, &older.unit, &api.unit);
-    if (changes.breaks.len == 0 and !changes.none()) {
+    if (changes.none()) return false;
+    if (changes.breaks.len == 0) {
         const variant = older.unit.variant(dyn.platform.?, &.{}).?;
         var problems: std.ArrayList([]const u8) = .empty;
-        const bridge = skry_rt.Bridge.create(a, &older.unit, variant, &api.unit, api.variant, in, &problems) catch |err| return gone(older, cant(a, why, err));
-        older.bridge = bridge orelse return gone(older, refuse(a, why, "it was built for an older Wraith. Rebuild it: {s}", .{try std.mem.join(in, ", ", problems.items)}));
-        return older;
+        const bridge = skry_rt.Bridge.create(a, &older.unit, variant, &api.unit, api.variant, in, &problems) catch |err| return cant(a, why, err);
+        older.bridge = bridge orelse return refuse(a, why, "it was built for an older Wraith. Rebuild it: {s}", .{try std.mem.join(in, ", ", problems.items)});
+        return true;
     }
-    defer {
-        older.arena.deinit();
-        a.destroy(older);
-    }
-    if (changes.none()) return null;
     if ((try lang.compat.compare(in, &api.unit, &older.unit)).breaks.len == 0) return refuse(a, why, "{s}", .{needs_wraith});
     return refuse(a, why, "Wraith's API has changed. Rebuild it: {s}", .{try std.mem.join(in, ", ", changes.breaks)});
-}
-
-/// Destroys `older`, giving `err`.
-fn gone(older: *Older, err: Error) Error {
-    older.arena.deinit();
-    older.a.destroy(older);
-    return err;
 }
 
 const testing = std.testing;
@@ -187,11 +178,19 @@ test "a plugin of another level isn't started, nor one that can't say what it wa
         try lang.skb.write(a, unit, &text.writer);
         try dir.writeFile(testing.io, .{ .sub_path = "Wraith.skb", .data = text.written() });
     }
+    // Another API of the same level, which is refused only once it's been compared
+    const other = try tmp.dir.createDirPathOpen(testing.io, "other", .{});
+    defer other.close(testing.io);
+    for (Api.skbs) |l| try other.writeFile(testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.skb", .{l.name}), .data = l.text });
+    var text: std.Io.Writer.Allocating = .init(a);
+    try lang.skb.write(a, try changed(a, "fn about() About;", "fn about() About; fn another() u32;"), &text.writer);
+    try other.writeFile(testing.io, .{ .sub_path = "Wraith.skb", .data = text.written() });
     const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
     for ([_]struct { ?[]const u8, []const u8 }{
         .{ try std.fs.path.join(a, &.{ folder, "same" }), "" },
         .{ try std.fs.path.join(a, &.{ folder, "older" }), needs_update },
         .{ try std.fs.path.join(a, &.{ folder, "newer" }), needs_wraith },
+        .{ try std.fs.path.join(a, &.{ folder, "other" }), needs_wraith },
         .{ null, no_info },
         .{ "example-missing", no_info },
     }) |x| {
@@ -215,13 +214,18 @@ test "one built with another API of the level is told what it needs" {
     }) |x| {
         const older = try testing.allocator.create(Older);
         older.* = .{ .a = testing.allocator, .arena = .init(testing.allocator), .unit = undefined, .bridge = undefined };
+        var is_bridged = false;
+        defer if (is_bridged) older.destroy() else {
+            older.arena.deinit();
+            testing.allocator.destroy(older);
+        };
         older.unit = try changed(older.arena.allocator(), x[0], x[1]);
         var why: []const u8 = "";
         defer testing.allocator.free(why);
         if (against(testing.allocator, &api, older, &why)) |needed| {
             // Only one with less needs one
-            try testing.expectEqual(x[1].len == 0, needed != null);
-            if (needed) |o| o.destroy();
+            is_bridged = needed;
+            try testing.expectEqual(x[1].len == 0, needed);
         } else |err| try testing.expectEqual(error.OtherApi, err);
         try testing.expectEqualStrings(x[2], why);
     }

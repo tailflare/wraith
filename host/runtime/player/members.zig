@@ -226,7 +226,7 @@ fn offsetOf(m: *const Ast.Item) ?u32 {
 }
 
 /// Expands `span` to include its comma, and its lines if nothing else is on them.
-fn withComma(source: []const u8, span: Span) Span {
+pub fn withComma(source: []const u8, span: Span) Span {
     var out = span;
     const comma = spaceEnd(source, out.end);
     const has = comma < source.len and source[comma] == ',';
@@ -251,13 +251,13 @@ fn spaceEnd(source: []const u8, at: u32) u32 {
     return @intCast(std.mem.findNonePos(u8, source, at, " \t\r") orelse source.len);
 }
 
-fn startsLine(source: []const u8, at: u32) bool {
+pub fn startsLine(source: []const u8, at: u32) bool {
     const before = std.mem.trimEnd(u8, source[0..at], " \t");
     return before.len == 0 or before[before.len - 1] == '\n';
 }
 
 /// What its line starts with.
-fn marginAt(source: []const u8, at: u32) []const u8 {
+pub fn marginAt(source: []const u8, at: u32) []const u8 {
     const start = if (std.mem.findScalarLast(u8, source[0..at], '\n')) |n| n + 1 else 0;
     const line = source[start..];
     return line[0 .. std.mem.findNone(u8, line, " \t") orelse line.len];

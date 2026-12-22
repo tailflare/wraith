@@ -1,4 +1,4 @@
-//! Native windows: subclassing others, making our own on their own threads, tray icons, file pickers and single instances. Generic.
+//! Native windows: subclassing others, making our own on their own threads, tray icons and single instances. Generic.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,7 +21,6 @@ pub const Thread = @import("Thread.zig");
 pub const Window = @import("Window.zig");
 pub const Tray = @import("Tray.zig");
 pub const Single = @import("Single.zig");
-pub const pick = @import("pick.zig");
 pub const display = @import("display.zig");
 
 pub const Handle = F.HWND;

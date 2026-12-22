@@ -69,6 +69,23 @@ pub fn vkOf(key: Ui.Key) u8 {
     return vk_codes[input.keyIndex(key)];
 }
 
+pub const Scan = struct { code: u8, extended: bool };
+
+/// Null for a key the keyboard layout has no code for.
+pub fn scanOf(key: Ui.Key) ?Scan {
+    if (key == .printScreen) return .{ .code = 0x37, .extended = true };
+    const scan = sys.Win32.UI.Input.KeyboardAndMouse.MapVirtualKeyW(vkOf(key), .MAPVK_VK_TO_VSC_EX);
+    if (scan == 0) return null;
+    return .{
+        .code = @truncate(scan),
+        .extended = switch (key) {
+            // Windows answers with the number pad's
+            .left, .right, .up, .down, .pageUp, .pageDown, .home, .end, .insert, .delete, .keypadEnter => true,
+            else => scan & 0xFF00 == 0xE000,
+        },
+    };
+}
+
 /// The mouse buttons', in `MouseButton`'s order.
 pub const button_vks = [_]u8{ @backingInt(VK.VK_LBUTTON), @backingInt(VK.VK_RBUTTON), @backingInt(VK.VK_MBUTTON), @backingInt(VK.VK_XBUTTON1), @backingInt(VK.VK_XBUTTON2) };
 

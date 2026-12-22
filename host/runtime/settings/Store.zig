@@ -12,6 +12,7 @@ const Chosen = @import("../player/Chosen.zig");
 const Declared = @import("Declared.zig");
 const Field = @import("Field.zig");
 const PluginSettings = @import("PluginSettings.zig");
+const Things = @import("../Things.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
@@ -36,7 +37,7 @@ lock: os.sync.Mutex = .{},
 
 /// Running plugins' that have any.
 all: std.ArrayList(*Entry) = .empty,
-watches: std.ArrayList(*PluginSettings.Watch) = .empty,
+watches: Things.Watches(PluginSettings.Heard) = .{},
 
 /// One plugin's.
 pub const Entry = struct {
@@ -51,7 +52,7 @@ pub const Key = struct {
 
 /// Once no plugin's left.
 pub fn deinit(s: *Store) void {
-    std.debug.assert(s.all.items.len == 0 and s.watches.items.len == 0);
+    std.debug.assert(s.all.items.len == 0);
     s.all.deinit(s.a);
     s.watches.deinit(s.a);
 }
@@ -158,9 +159,7 @@ fn changed(s: *Store, g: *const Declared.Group) void {
 
 /// Notifies listeners of `g`, or every listener for null, when plugins are added or removed.
 fn told(s: *Store, g: ?*const Declared.Group) void {
-    s.lock.lock();
-    defer s.lock.unlock();
-    for (s.watches.items) |w| if (w.of == null or w.of.?.group == g) w.tell();
+    s.watches.tell(g, PluginSettings.Heard.isOf);
 }
 
 /// The keys it is now, in `a`.

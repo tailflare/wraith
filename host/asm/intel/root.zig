@@ -161,6 +161,8 @@ pub const Instruction = struct {
     /// AVX-512 `{k1}`, plus `{z}`
     mask: ?Register = null,
     zeroing: bool = false,
+    /// Starts with a `wait`, as `fstsw` does over `fnstsw`
+    waits: bool = false,
     operands: [max_operands]Operand = undefined,
     operand_count: u8 = 0,
 

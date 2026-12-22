@@ -288,7 +288,7 @@ fn awaitPromise(state: ?*c.lua_State) callconv(.c) c_int {
         if (tasks.futexWait(&p.state.raw, 0, -1, true)) continue;
         tasks.recancel();
         e.enter();
-        return c.luaL_error(L, "cancelled");
+        return values.cancel(L);
     }
     e.enter();
     return settled(L, p);
@@ -318,9 +318,10 @@ fn collect(state: ?*c.lua_State) callconv(.c) c_int {
     const p: *Promise = @ptrCast(@alignCast(c.lua_touserdata(L, 1).?));
     const e = Engine.extra(L).*;
     if (p.state.load(.acquire) == 2 and !p.seen) {
+        _ = c.lua_rawgeti(L, c.LUA_REGISTRYINDEX, p.value);
         _ = c.lua_rawgeti(L, c.LUA_REGISTRYINDEX, p.trace);
-        e.core.log(.err, values.textAt(L, -1));
-        c.lua_settop(L, -2);
+        if (!values.isCancelled(L, -2)) e.core.log(.err, values.textAt(L, -1));
+        c.lua_settop(L, -3);
     }
     c.luaL_unref(L, c.LUA_REGISTRYINDEX, p.value);
     c.luaL_unref(L, c.LUA_REGISTRYINDEX, p.trace);

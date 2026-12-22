@@ -14,6 +14,7 @@ const Tools = @import("ui/Tools.zig");
 const Overlay = @import("overlay/Overlay.zig");
 const Drawers = @import("drawers/Drawers.zig");
 const Details = @import("scene/Details.zig");
+const Providers = @import("Providers.zig");
 
 const Display = @This();
 
@@ -25,6 +26,9 @@ overlay: Overlay,
 drawers: Drawers,
 details: Details,
 editors: Editors,
+
+/// What its plugins provide.
+providers: Providers,
 
 pub const Heaps = struct {
     graphics: std.mem.Allocator,
@@ -49,6 +53,7 @@ pub fn init(d: *Display, heaps: Heaps, fibers: *Fibers) void {
     d.drawers = .init(heaps.overlay);
     d.details = .init(heaps.overlay);
     d.editors = .init(heaps.overlay);
+    d.providers = .{ .a = heaps.overlay };
     d.graphics.input = &d.input;
     d.graphics.layers = &d.overlay.layers;
 }
@@ -66,6 +71,7 @@ pub fn deinit(d: *Display, out: ?*Writer) bool {
     d.drawers.deinit();
     d.details.deinit();
     d.editors.deinit();
+    d.providers.deinit();
     const silent = d.audio.deinit();
     // Its frames deliver input, so they end first
     return d.graphics.deinit(out) and d.input.deinit() and silent;
@@ -80,5 +86,6 @@ test {
     _ = Editors;
     _ = Overlay;
     _ = Drawers;
+    _ = Providers;
     _ = @import("drawers/PluginDrawers.zig");
 }

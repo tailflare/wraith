@@ -152,8 +152,6 @@ error PackageError {
     /// It isn't a plugin.
     NotAPlugin,
 
-    /// One with its id comes with Wraith.
-    BuiltIn,
     Failed,
 }
 
@@ -190,6 +188,38 @@ trait DeclFinder {
     fn forget(plugin: string) void;
 }
 
+/// How a plugin provides something.
+enum ProviderKind {
+    /// Applies a component's state to the game.
+    applies,
+
+    /// Has a component's values from the game.
+    reads,
+    phase,
+
+    /// A trait's object, for other plugins.
+    api,
+
+    /// Draws a type's values.
+    drawer,
+    tweak,
+    settings,
+    panel,
+    tile,
+    tool,
+}
+
+/// Something a plugin provides, until it's dropped or the plugin stops.
+struct Provider {
+    /// Its id and title.
+    plugin: string,
+    title: string,
+    kind: ProviderKind,
+
+    /// The full name of its type, like `Wraith.HideHud`. A panel's or tool's is its key, and a tile's is its label.
+    name: string,
+}
+
 /// What a plugin gets: the plugins in its game, as anyone may control them, and packages of them.
 trait Plugins: PluginControl {
     /// Provides `it` to plugins that depend on this one, until dropped. The newest wins.
@@ -204,8 +234,11 @@ trait Plugins: PluginControl {
     /// Reads the `.wrp` at `path`, a full path.
     async fn readPackage(path: string) PackageError!PluginPackage;
 
-    /// Installs the `.wrp` at `path`, replacing any with the same id. Loads the next time a game starts.
-    async fn installPackage(path: string) PackageError!void;
+    /// Installs the `.wrp` at `path`, a full path, after what it depends on from the catalog. It replaces any with its id. Running games start it.
+    async fn installPackage(path: string) CatalogError![]PluginChange;
+
+    /// Installs those of `depends` that aren't here, or are too old, from the catalog, or none if any can't be. Running games start them.
+    async fn installNeeded(depends: []const Dependency) CatalogError![]PluginChange;
 
     /// The plugins for this game: the catalog's, built-ins and those installed without it.
     async fn available() CatalogError![]PluginListing;
@@ -227,4 +260,15 @@ trait Plugins: PluginControl {
 
     /// Finds what's declared with `attribute`, one of this plugin's own `[Locates]` attributes, like `Unity.Unity`, in every plugin using it, this one included. Null if it isn't this plugin's, or another finds it. Dropping it forgets what it found, to be found again.
     fn locate(attribute: string, by: DeclFinder) ?Skry.Owned;
+
+    /// Every plugin providing `T`, the newest first. Wraith's own aren't in it.
+    ///
+    ///     for (api.plugins().providers(Wraith.HideHud)) |x| log(x.title);
+    fn providers<T>() []const Provider;
+
+    /// As `providers`, of everything.
+    fn provided() []const Provider;
+
+    /// Calls `heard` in a task after `provided` changes, until the result is dropped. Quick changes are merged.
+    fn providedChanged(heard: fn() void) ?Skry.Owned;
 }

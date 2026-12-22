@@ -14,6 +14,7 @@ const Things = @import("../Things.zig");
 const DockPanel = @import("DockPanel.zig");
 const Mode = @import("DockMode.zig");
 const Build = @import("Panels.zig").Build;
+const Picking = @import("../files/Picking.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -91,6 +92,9 @@ plain: Mode,
 at: usize = 0,
 strips: std.EnumArray(Part, ?*Strip) = .initFill(null),
 
+/// Paths being picked over it, the newest last. Each has a reference.
+picks: std.ArrayList(*Picking) = .empty,
+
 /// Held while it's drawn.
 on: *Tool = undefined,
 
@@ -142,6 +146,9 @@ const Ask = union(enum) {
     put_back,
     part: struct { which: Part, strip: *Strip },
 
+    /// Has a reference.
+    pick: *Picking,
+
     /// It isn't done.
     fn forget(one: Ask, x: *Docked) void {
         switch (one) {
@@ -157,6 +164,7 @@ const Ask = union(enum) {
             },
             .add_mode => |m| m.destroy(),
             .part => |p| x.letGoPart(p.strip),
+            .pick => |p| p.leave(),
             .mode, .put_back => {},
         }
     }
@@ -186,7 +194,7 @@ fn tryCreate(things: *Things, options: W.ToolOptions, framed: Frame) !*Docked {
         x.themes = try .read(x.arena.allocator());
         x.name = try x.arena.allocator().dupe(u8, options.title.slice());
         x.plain = .init(a, things);
-        try things.add(&x.thing);
+        try things.addProviding(&x.thing, .{ .kind = .tool, .name = options.key.slice() });
         break :make x;
     };
     x.framed = .init(things, framed);
@@ -261,6 +269,7 @@ fn destroy(t: *Things.Thing) void {
 fn ended(ctx: *anyopaque) void {
     const x = of(ctx);
     const things = x.thing.things;
+    things.display.windows.front.say(x, false);
     x.lock.lock();
     x.over = true;
     std.mem.swap(std.ArrayList(Ask), &x.asks, &x.doing);
@@ -276,6 +285,8 @@ fn ended(ctx: *anyopaque) void {
     for (had.items) |p| p.letGo();
     had.deinit(x.a);
     for (&x.strips.values) |one| if (one) |s| x.letGoPart(s);
+    for (x.picks.items) |p| p.leave();
+    x.picks.deinit(x.a);
     x.pages.deinit(x.a);
     x.grips.deinit(x.a);
     x.gripped.deinit(x.a);
@@ -534,6 +545,7 @@ fn do(x: *Docked, one: Ask) void {
             s.* = p.strip;
             return;
         },
+        .pick => |p| return x.picks.append(x.a, p) catch p.leave(),
         .focus => |p| if (!p.build.isOver()) x.show(p) catch {},
         .open => |o| if (!o.panel.build.isOver()) {
             if (!o.open) x.dock().remove(&o.panel.page) else if (x.dock().find(&o.panel.page) == null) x.show(o.panel) catch {};
@@ -602,6 +614,7 @@ fn changedState(ctx: *anyopaque, state: Ui.TileState) void {
         defer x.lock.unlock();
         if (x.tile.table != null) x.tile.setState(state);
     }
+    x.thing.things.display.windows.front.say(x, state.open and state.focused);
     if (!state.open and x.seen) x.tell(false);
 }
 
@@ -666,11 +679,20 @@ fn draw(ctx: *anyopaque, tool: *Tool, s: *kit.Surface) void {
     d.draw(w, inside.inset(Dock.gap));
     if (x.closing != 0) d.closeIn(x.closing);
     x.closing = 0;
-    if (x.strips.get(.bar)) |b| b.view.hear(w);
-    if (d.used) |p| if (p.document != null and !c.ImGui_IsPopupOpen(null, c.ImGuiPopupFlags_AnyPopup) and x.closesTab(w)) d.close(p);
+    const asks = x.picks.items.len > 0;
+    if (x.strips.get(.bar)) |b| if (!asks) b.view.hear(w);
+    if (!asks) if (d.used) |p| if (p.document != null and !c.ImGui_IsPopupOpen(null, c.ImGuiPopupFlags_AnyPopup) and x.closesTab(w)) d.close(p);
     x.drawBar(w, .{ .x = 0, .y = 0, .w = all.w, .h = frame.high });
     if (x.strips.get(.status)) |one| drawStatus(one, w, .{ .x = 0, .y = inside.bottom(), .w = all.w, .h = low });
     frame.finish(w, c.ImGui_GetMainViewport().?, all, .{ .lit = x.lit, .whole = x.maximized });
+    var i: usize = 0;
+    while (i < x.picks.items.len) {
+        const p = x.picks.items[i];
+        if (p.draw(w, all)) i += 1 else {
+            _ = x.picks.orderedRemove(i);
+            p.leave();
+        }
+    }
     x.lock.lock();
     defer x.lock.unlock();
     for (x.holds.items) |p| p.drew(d);

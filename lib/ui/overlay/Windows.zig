@@ -11,6 +11,9 @@ const Windows = @This();
 
 pub const bar_h = 41;
 
+/// How far outside its edges a window can be grabbed, or inside for one outside the game.
+pub const reach = 5;
+
 /// How near an edge of the screen a window's dragged to go to it.
 const near = 12;
 
@@ -293,6 +296,38 @@ pub fn rectOf(w: *const Windows, f: *const Frame) Rect {
         .maximized => if (f.out) (if (w.screenOf(f.rect)) |s| s.area else w.all) else w.all,
         else => |s| w.rectIn(s),
     };
+}
+
+/// How far its contents are from its sides and its bottom. Its edges are held there when it's outside the game.
+fn sideOf(f: *const Frame) f32 {
+    return if (f.out and !f.fixed() and f.state != .maximized) reach else 1;
+}
+
+/// Where its page is, in `r`, which is all of it.
+pub fn contents(f: *const Frame, r: Rect) Rect {
+    const side = sideOf(f);
+    return .{ .x = r.x + side, .y = r.y + bar_h, .w = @max(r.w - 2 * side, 1), .h = @max(r.h - bar_h - side, 1) };
+}
+
+/// Null while it's closed.
+pub fn contentsOf(w: *const Windows, p: *const Page) ?Rect {
+    const f = p.frame orelse return null;
+    return contents(f, w.rectOf(f));
+}
+
+/// Sizes a page's window so its contents are `size`, and moves them to `at` if that's given.
+pub fn shape(_: *Windows, p: *Page, at: ?Vec2f, size: Vec2f) void {
+    const side = if (p.frame) |f| sideOf(f) else 1;
+    const all: Vec2f = .{ .x = size.x + 2 * side, .y = size.y + bar_h + side };
+    const to: ?Vec2f = if (at) |v| .{ .x = v.x - side, .y = v.y - bar_h } else null;
+    if (p.frame) |f| f.state = .free;
+    if (if (p.frame) |f| &f.rect else if (p.rect) |*r| r else null) |r| {
+        const from = to orelse Vec2f{ .x = r.x, .y = r.y };
+        r.* = .{ .x = from.x, .y = from.y, .w = all.x, .h = all.y };
+        return;
+    }
+    p.of.size = all;
+    p.of.at = to orelse p.of.at;
 }
 
 /// The one the middle of its title's on, or any that it's on.
@@ -595,6 +630,22 @@ test "dragged by its title, to a side, and off it at its own size" {
     try t.expect(0, .{ 0, 0, 1000, 800 });
     t.w.maximize(f);
     try t.expect(0, .{ 400, 190, 400, 300 });
+}
+
+test "shaped by its contents, open or not" {
+    var t: Test = try .init();
+    defer t.w.deinit();
+    const p = t.pages[0];
+    t.w.maximize(p.frame.?);
+    t.w.shape(p, null, .{ .x = 200, .y = 150 });
+    try t.expect(0, .{ 100, 100, 202, 150 + bar_h + 1 });
+    t.w.shape(p, .{ .x = 50, .y = 90 }, .{ .x = 300, .y = 100 });
+    try testing.expectEqual(Rect{ .x = 50, .y = 90, .w = 300, .h = 100 }, t.w.contentsOf(p).?);
+    t.w.close(p);
+    try testing.expectEqual(null, t.w.contentsOf(p));
+    t.w.shape(p, null, .{ .x = 320, .y = 110 });
+    try t.w.open(p);
+    try testing.expectEqual(Rect{ .x = 50, .y = 90, .w = 320, .h = 110 }, t.w.contentsOf(p).?);
 }
 
 test "one of one size goes to no side, and isn't sized" {

@@ -33,6 +33,7 @@ const Handle = window.Handle;
 const Message = window.Message;
 const Method = hook.Method;
 const Router = input.Router;
+const Sender = input.Sender;
 const Control = input.Control;
 const Origin = input.Origin;
 const Owner = input.Owner;
@@ -127,6 +128,7 @@ game_input: Atomic(?*GameInput) = .init(null),
 pads: ?*Pads = null,
 focus: ?*Focus = null,
 ime: ?*Ime = null,
+sender: Sender = .{},
 
 const release_words = (Control.count + 63) / 64;
 
@@ -141,6 +143,7 @@ const RawData = Method(getRawInputData);
 const RawBuffer = Method(getRawInputBuffer);
 pub const PadState = Method(xinputGetState);
 const PadKeystroke = Method(xinputGetKeystroke);
+const PadMotors = Method(xinputSetState);
 
 /// What runs on the window thread, as `task_msg`'s wParam.
 pub const Task = enum(usize) {
@@ -260,10 +263,13 @@ pub fn destroy(self: *Input) bool {
     inline for (.{ &self.dinput, &self.gaming, &self.game_input }) |api| if (api.load(.acquire)) |a| {
         if (!a.destroy(self.allocator)) clear = false;
     };
-    inline for (.{ KeyState, KeyboardState, GetCursor, CursorPos, CursorShape, CursorShown, Clip, RawData, RawBuffer, PadState, PadKeystroke }) |Of| {
+    inline for (.{ KeyState, KeyboardState, GetCursor, CursorPos, CursorShape, CursorShown, Clip, RawData, RawBuffer, PadState, PadKeystroke, PadMotors }) |Of| {
         if (!Of.remove()) clear = false;
     }
-    if (clear) self.allocator.destroy(self);
+    if (clear) {
+        self.sender.deinit();
+        self.allocator.destroy(self);
+    }
     return clear;
 }
 
@@ -895,8 +901,15 @@ fn hookXInput(ctx: *anyopaque, base: usize) void {
     for ([_]?usize{ os.module.findExport(base, "XInputGetState"), os.module.findOrdinal(base, xinput.get_state_ex_ordinal) }) |target| {
         _ = PadState.add(self, target orelse continue, input.hooking) catch |err| log.warn("can't hide controllers from the game: {t}", .{err});
     }
+    if (os.module.findExport(base, "XInputSetState")) |motors| {
+        _ = PadMotors.add(self, motors, input.hooking) catch |err| log.warn("can't share controllers' motors with the game: {t}", .{err});
+    }
     const keystroke = os.module.findExport(base, "XInputGetKeystroke") orelse return;
     _ = PadKeystroke.add(self, keystroke, input.hooking) catch |err| log.warn("can't hide controller keystrokes from the game: {t}", .{err});
+}
+
+fn xinputSetState(self: *Input, original: Sender.SetState, user: u32, vibration: *Sender.Vibration) u32 {
+    return self.sender.gameSets(original, user, vibration);
 }
 
 /// Hidden pads stay connected but at rest, so games don't ask for them back.

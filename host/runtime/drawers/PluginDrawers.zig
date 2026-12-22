@@ -36,6 +36,9 @@ pub const Handle = struct {
     of: *PluginDrawers,
     type: Stored.Type,
 
+    /// Its type's, in full.
+    name: []const u8,
+
     const table: Api.Table = .{ .add = add, .show = show };
 
     /// The table for ones that failed, with the `PluginDrawers` as data.
@@ -43,7 +46,7 @@ pub const Handle = struct {
 
     pub fn make(p: *PluginDrawers, T: Skry.TypeId, why: *[]const u8) ByType.Error!Handle {
         const seen, const t = try ByType.typeIn(p.checked, T, why);
-        return .{ .of = p, .type = .{ .unit = seen.unit, .variant = seen.variant, .type = t } };
+        return .{ .of = p, .type = .{ .unit = seen.unit, .variant = seen.variant, .type = t }, .name = T.name.slice() };
     }
 
     fn add(self: ?*anyopaque, given: Drawers.Given) callconv(.c) Skry.Owned {

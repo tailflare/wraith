@@ -99,7 +99,7 @@ fn join(h: *Applier) error{ OutOfMemory, Closing }!void {
     s.lock.lock();
     defer s.lock.unlock();
     try h.kind.appliers.ensureUnusedCapacity(s.a, 1);
-    try h.thing.things.add(&h.thing);
+    try h.thing.things.addProviding(&h.thing, .{ .kind = .applies, .name = h.kind.name, .is_none = h.heard == null });
     h.kind.appliers.appendAssumeCapacity(h);
     s.moved();
     h.kind.tell();

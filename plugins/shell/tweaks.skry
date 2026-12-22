@@ -1,0 +1,4 @@
+namespace Wraith.Shell;
+
+/// Hides the game's own UI.
+[Tweak("Hide HUD"), Provided(Wraith.HideHud), Scope(global)] struct HideHud;

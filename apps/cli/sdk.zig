@@ -166,7 +166,7 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
         .{ "c/wraith_windows.h", "src/wraith_windows.h" },
         .{ "cpp/wraith_sdk_new.cpp", "src/wraith_sdk_new.cpp" },
     }) |x| if (!try s.copy(sdk, dir, x[0], x[1])) return false;
-    if (plugins.scriptOf(d.plugin)) |code| if (!try s.scriptTypes(code.language, folder, to, d.name, given.items)) return false;
+    for (try plugins.languagesIn(s.a, d.plugin)) |language| if (!try s.scriptTypes(language, folder, to, d.name, given.items)) return false;
     if (built_with == .cmake) {
         if (!try s.copy(sdk, dir, "native/wraith.cmake", "cmake/wraith.cmake")) return false;
         const n = d.plugin.native.get();
@@ -533,9 +533,9 @@ fn download(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8, older
 /// Runs its build into `.wraith/out`, then makes `dist` what was built and the plugin's other files.
 fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
     const cwd = std.Io.Dir.cwd();
-    const script = plugins.scriptOf(d.plugin);
+    const languages = try plugins.languagesIn(s.a, d.plugin);
     const built_with = buildOf(s.io, folder);
-    if (built_with == null and script == null) {
+    if (built_with == null and languages.len == 0) {
         try s.out.print("{s} has no build.zig, CMakeLists.txt, Cargo.toml, .csproj or tsconfig.json\n", .{folder});
         return true;
     }
@@ -553,7 +553,7 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
         };
         if (!ran) return false;
     }
-    if (script) |code| if (!try s.scriptCheck(code.language, folder, d)) return false;
+    for (languages) |language| if (!try s.scriptCheck(language, folder, d)) return false;
 
     var files: std.ArrayList(lib_files.File) = .empty;
     if (d.plugin.native.get()) |n| for ([_]?[]const u8{ n.x64.optional(), n.x86.optional() }) |named| {
@@ -770,26 +770,39 @@ fn others(s: Sdk, folder: []const u8, d: plugins.Definition, files: *std.ArrayLi
     try s.skryIn(dir, "", &names);
     var given: std.ArrayList(ScriptFile) = .empty;
     for (names.items) |name| try given.append(s.a, .{ .path = name, .from = name });
-    if (plugins.scriptOf(d.plugin)) |code| {
-        const scripts = try s.scriptFiles(code.language, folder, d);
-        for (scripts) |f| {
-            if (std.mem.eql(u8, f.path, code.path)) break;
-        } else {
-            try s.wrong.print("{s}: {s}, named in " ++ plugins.file_name ++ ", isn't there\n", .{ folder, code.path });
-            return false;
-        }
-        try given.appendSlice(s.a, scripts);
-    }
+    const had = given.items.len;
+    for (try plugins.languagesIn(s.a, d.plugin)) |language| try given.appendSlice(s.a, try s.scriptFiles(language, folder, d));
+    var needed: std.ArrayList([]const u8) = .empty;
+    if (plugins.scriptOf(d.plugin)) |code| try needed.append(s.a, code.path);
+    for (d.plugin.preludes.slice()) |x| try needed.append(s.a, x.slice());
+    for (needed.items) |path| for (given.items[had..]) |f| {
+        if (std.mem.eql(u8, f.path, path)) break;
+    } else {
+        try s.wrong.print("{s}: {s}, named in " ++ plugins.file_name ++ ", isn't there\n", .{ folder, path });
+        return false;
+    };
     for (given.items) |f| try files.append(s.a, .{ .path = f.path, .data = dir.readFileAlloc(s.io, f.from, s.a, .unlimited) catch |err| {
         try s.wrong.print("{s}: can't read {s}: {t}\n", .{ folder, f.from, err });
         return false;
     } });
+    if (dir.access(s.io, assets_folder, .{})) |_| {
+        const assets = try lib_files.read(s.a, s.io, try std.fs.path.join(s.a, &.{ folder, assets_folder }));
+        for (assets) |f| {
+            const path = try std.fmt.allocPrint(s.a, assets_folder ++ "/{s}", .{f.path});
+            for (given.items) |g| {
+                if (std.mem.eql(u8, g.path, path)) break;
+            } else try files.append(s.a, .{ .path = path, .data = f.data });
+        }
+    } else |_| {}
     for ([_][]const u8{ "README.md", "CHANGELOG.md", "LICENSE" }) |name| try files.append(s.a, .{ .path = name, .data = dir.readFileAlloc(s.io, name, s.a, .unlimited) catch |err| switch (err) {
         error.FileNotFound => continue,
         else => |e| return e,
     } });
     return true;
 }
+
+/// Whatever's in it is installed with the plugin.
+const assets_folder = "assets";
 
 /// Where `generate` writes in `.wraith` the plugin's own `.skb` and its `deps`.
 const skb_folder = "skb";
@@ -804,7 +817,7 @@ pub const Packed = struct {
 /// Builds it for release, then writes `<id>-<version>.wrp` here. Null if it failed, having said why.
 fn pack(s: Sdk, folder: []const u8, d: plugins.Definition) !?Packed {
     var files: std.ArrayList(lib_files.File) = .empty;
-    if (buildOf(s.io, folder) != null or plugins.scriptOf(d.plugin) != null) {
+    if (buildOf(s.io, folder) != null or (try plugins.languagesIn(s.a, d.plugin)).len > 0) {
         if (!try s.build(folder, d, false)) return null;
         const dist = try std.fs.path.join(s.a, &.{ folder, "dist" });
         try files.appendSlice(s.a, lib_files.read(s.a, s.io, dist) catch |err| {

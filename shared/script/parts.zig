@@ -226,9 +226,8 @@ pub fn Parts(comptime S: type, comptime L: type) type {
                 return answer(b.core, L.enterOver, end, b);
             }
 
-            /// Runs its function `name`, its own, which takes nothing.
-            pub fn act(b: *Block, name: []const u8) Promise {
-                return answer(b.core, L.enter, calling, .{ b, name });
+            pub fn changed(b: *Block) Promise {
+                return answer(b.core, L.enter, valueChanged, b);
             }
 
             /// Call when nothing made through its `wraith` is running.
@@ -247,12 +246,12 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             }
         };
 
-        fn calling(cx: *Call, what: struct { *Block, []const u8 }) Fail!void {
-            const b, const name = what;
-            if (b.life.is_over) return cx.fail("it has stopped", .{});
+        /// Its `changed()`, if it has one.
+        fn valueChanged(cx: *Call, b: *Block) Fail!void {
+            const core = cx.core;
+            const held = (core.parts.get(b.part) orelse return).held;
             cx.life = b.life;
-            const hk = cx.core.made.get(try functionOf(cx, b.part, name)) orelse return cx.fail("can't find {s}", .{name});
-            return S.Hooks.act(cx, hk);
+            try L.partChanged(cx, held, parentOf(core, b.part));
         }
 
         /// Already exists, as the lock is released while it waits

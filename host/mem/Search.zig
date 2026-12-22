@@ -524,6 +524,10 @@ pub const Include = struct {
 
     /// Files and memory shared with other programs, which can be huge.
     mapped: bool = false,
+
+    /// Only memory from here, up to `to`.
+    from: usize = 0,
+    to: usize = std.math.maxInt(usize),
 };
 
 /// Readable memory matching `include`, without `skip`. Leaves out guard pages and uncached memory.
@@ -534,13 +538,14 @@ pub fn spans(gpa: Allocator, include: Include, skip: []const Span) Allocator.Err
     var at: usize = 0;
     var out: std.ArrayList(Span) = .empty;
     errdefer out.deinit(gpa);
-    var cur: usize = 0;
+    var cur = include.from;
     while (os.memory.regionFrom(cur)) |r| {
         const stop = r.start + r.len;
-        if (stop <= r.start) break;
+        if (stop <= r.start or r.start >= include.to or include.to <= include.from) break;
         cur = stop;
         if (r.uncached or (include.writable and !r.writable) or (!include.mapped and r.kind == .mapped)) continue;
-        try cutOut(gpa, &out, .{ .start = r.start, .len = r.len }, sorted, &at);
+        const start = @max(r.start, include.from);
+        try cutOut(gpa, &out, .{ .start = start, .len = @min(stop, include.to) - start }, sorted, &at);
     }
     return out.toOwnedSlice(gpa);
 }
@@ -588,6 +593,18 @@ test "skips cut spans, overlapping, nested and past the end" {
         .{ .start = 135, .len = 55 },
         .{ .start = 300, .len = 10 },
     }, out.items);
+}
+
+test "only the memory asked for is searched" {
+    const all = try testing.allocator.alloc(u8, 3 << 16);
+    defer testing.allocator.free(all);
+    const from = @intFromPtr(all.ptr) + 100;
+    const got = try spans(testing.allocator, .{ .from = from, .to = from + (1 << 16) }, &.{});
+    defer testing.allocator.free(got);
+    try testing.expectEqualSlices(Span, &.{.{ .start = from, .len = 1 << 16 }}, got);
+    const none = try spans(testing.allocator, .{ .from = from, .to = from }, &.{});
+    defer testing.allocator.free(none);
+    try testing.expectEqual(0, none.len);
 }
 
 /// A search on one thread, with its file in its own folder.

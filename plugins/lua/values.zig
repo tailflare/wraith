@@ -59,6 +59,7 @@ pub const Lang = struct {
     pub const PartWriter = parts.Writer;
     pub const newPart = parts.new;
     pub const runPart = parts.run;
+    pub const partChanged = parts.changed;
     pub const endPart = parts.end;
     pub const separators = typed.separators;
     pub const method_separator = typed.method_separator;
@@ -111,7 +112,7 @@ pub const Lang = struct {
         letGo(cx.core);
         const settled = script.sync.settled(cx.core.tasks, p.*);
         takeBack(cx.core, {});
-        if (!settled) return cx.fail("{s}: cancelled", .{what});
+        if (!settled) return S.raise(cx, what, script.cancelled);
         defer p.drop();
         return ret(cx.on, try S.taken(cx, what, inner, promise));
     }
@@ -384,6 +385,19 @@ pub fn guarded(L: State, comptime run: anytype, args: anytype) c_int {
     };
     core.end(&cx);
     return if (given == runs.yielding) runs.yieldNow(L) else given;
+}
+
+/// Raises that its task was cancelled.
+pub fn cancel(L: State) c_int {
+    pushError(L, .{ .in = "its task", .err = script.cancelled, .said = "" });
+    return c.lua_error(L);
+}
+
+pub fn isCancelled(L: State, at: c_int) bool {
+    if (!isError(L, at)) return false;
+    _ = c.lua_getfield(L, at, "error");
+    defer c.lua_settop(L, -2);
+    return std.mem.eql(u8, textAt(L, -1), script.cancelled);
 }
 
 /// An error of a set as Lua has it: `{ error = "NotFound", message = "no apple", where = "main.lua:3: Example.find" }`.

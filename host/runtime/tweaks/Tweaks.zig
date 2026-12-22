@@ -1,7 +1,7 @@
 //! The project's and plugins' tweaks, and their states. Whoever runs the files asks what's `wanted` and reports back. Any thread.
 //!
 //! A group's shared code runs while its switch or anything in it is on. If that fails, everything in it fails.
-//! Failed tweaks turn off, but stay saved as on, so they're tried again next time.
+//! Failed tweaks turn off, but stay in `on`, so they're tried again as their file changes.
 //! Groups with the same name in a plugin share an id and a switch.
 
 const std = @import("std");
@@ -19,6 +19,7 @@ const Attachment = @import("Attachment.zig");
 const Bell = @import("../Bell.zig");
 const Field = @import("../settings/Field.zig");
 const Definition = @import("Definition.zig");
+const Providers = @import("../Providers.zig");
 const Checked = @import("../PluginSkry.zig").Checked;
 const Saved = @import("Saved.zig");
 const W = wraith.Wraith;
@@ -46,6 +47,12 @@ lock: os.sync.Mutex = .{},
 /// By path, which for a plugin's is its `ScriptFile.key`.
 files: std.ArrayList(*File) = .empty,
 saved: Saved,
+
+/// What's on by id, in the order it was turned on.
+on: std.array_hash_map.String(On) = .empty,
+
+/// Each file's path and tweak that has been here this run, joined by a 0.
+seen: std.hash_map.String(void) = .empty,
 runner: ?Runner = null,
 
 /// What code's attached, in order.
@@ -54,11 +61,17 @@ attached: std.ArrayList(*Attachment) = .empty,
 /// Choices set by code.
 choices: std.ArrayList(Choices) = .empty,
 
+/// What a `Provided` one needs, null in tests without plugins.
+providers: ?*Providers = null,
+
 /// Told when a file's tweaks may have changed, with no lock held.
 pub const Runner = struct {
     ctx: *anyopaque,
     wake: *const fn (ctx: *anyopaque, path: []const u8) void,
 };
+
+/// What turned one on, null for the player.
+const On = struct { who: ?*const anyopaque = null, name: []const u8 = "" };
 
 const Choices = struct {
     arena: std.heap.ArenaAllocator,
@@ -85,6 +98,7 @@ const File = struct {
     /// By entry.
     states: []State,
     live: ?Live = null,
+    stage: Stage,
 
     fn free(f: *File) void {
         for (f.states) |*s| s.say("") catch {};
@@ -103,9 +117,8 @@ const State = struct {
     /// Its code is running.
     is_up: bool = false,
 
-    /// An action that should run, and then one that is running.
+    /// One that runs once was asked to, and hasn't finished.
     is_asked: bool = false,
-    is_acting: bool = false,
 
     fn say(s: *State, why: []const u8) error{OutOfMemory}!void {
         const copy = if (why.len > 0) try gpa.dupe(u8, why) else "";
@@ -156,10 +169,20 @@ pub fn deinit(t: *Tweaks) void {
     for (t.choices.items) |*x| x.arena.deinit();
     t.choices.deinit(gpa);
     t.saved.deinit();
+    t.forgetOn();
+    t.on.deinit(gpa);
+    var seen = t.seen.keyIterator();
+    while (seen.next()) |k| gpa.free(k.*);
+    t.seen.deinit(gpa);
 }
 
 fn moved(t: *Tweaks) void {
     _ = t.changes.fetchAdd(1, .release);
+}
+
+/// Different once any tweak changed, or who provides what they need.
+pub fn changesNow(t: *const Tweaks) u32 {
+    return t.changes.load(.acquire) +% if (t.providers) |p| p.changes.load(.acquire) else 0;
 }
 
 /// The saved choices changed.
@@ -216,12 +239,18 @@ fn wake(t: *Tweaks, path: []const u8) void {
     if (runner) |r| r.wake(r.ctx, path);
 }
 
+pub const Stage = enum {
+    /// Its plugin's files are still starting, so none run yet.
+    starting,
+    ready,
+};
+
 /// Updates the tweaks in the file at `path`. Each keeps its state by id.
-pub fn define(t: *Tweaks, path: []const u8, plugin_title: []const u8, checked: *Checked) error{OutOfMemory}!void {
+pub fn define(t: *Tweaks, path: []const u8, plugin_title: []const u8, checked: *Checked, stage: Stage) error{OutOfMemory}!void {
     const defined = checked.defined;
     const f = try gpa.create(File);
     checked.ref();
-    f.* = .{ .arena = .init(gpa), .checked = checked, .path = "", .plugin = "", .plugin_title = "", .unit = &checked.unit.?, .variant = checked.variant.?, .defined = defined, .states = &.{} };
+    f.* = .{ .arena = .init(gpa), .checked = checked, .path = "", .plugin = "", .plugin_title = "", .unit = &checked.unit.?, .variant = checked.variant.?, .defined = defined, .states = &.{}, .stage = stage };
     errdefer f.free();
     const a = f.arena.allocator();
     f.path = try a.dupe(u8, path);
@@ -242,6 +271,7 @@ pub fn define(t: *Tweaks, path: []const u8, plugin_title: []const u8, checked: *
             if (std.mem.order(u8, x.path, f.path) == .gt) break i;
         } else t.files.items.len;
         t.files.insertAssumeCapacity(at, f);
+        t.launch(f) catch t.log.write(.err, "wraith.tweaks", "out of memory to turn on what's on at launch");
     }
     t.moved();
     t.wake(path);
@@ -252,7 +282,9 @@ pub fn undefine(t: *Tweaks, path: []const u8) void {
     {
         t.lock.lock();
         defer t.lock.unlock();
-        (t.remove(path) orelse return).free();
+        const f = t.remove(path) orelse return;
+        defer f.free();
+        for (f.defined.entries) |e| if (t.find(e.id) == null) t.turnOff(e.id);
     }
     t.moved();
     t.wake(path);
@@ -328,21 +360,25 @@ fn find(t: *const Tweaks, id: []const u8) ?Found {
 
 /// Its box.
 fn boxOf(t: *const Tweaks, f: *const File, i: usize) bool {
-    return !f.states[i].is_failed and t.saved.isOn(f.defined.entries[i].id);
+    return !f.states[i].is_failed and t.on.contains(f.defined.entries[i].id);
 }
 
 fn isWanted(t: *const Tweaks, f: *const File, i: usize) bool {
+    return f.stage == .ready and t.isAsked(f, i);
+}
+
+/// Whether it should run once its plugin's files have started.
+fn isAsked(t: *const Tweaks, f: *const File, i: usize) bool {
     if (f.defined.entries[i].is_handle and !t.isAttached(f.defined.entries[i].id)) return false;
     return switch (f.defined.entries[i].kind) {
-        .tweak => t.boxOf(f, i),
-        .action => f.states[i].is_asked or f.states[i].is_acting,
+        .tweak => if (f.defined.entries[i].mode == .once) f.states[i].is_asked else t.boxOf(f, i),
         .group => t.boxOf(f, i) or t.isPartOn(f, i),
         else => false,
     };
 }
 
 fn isPartOn(t: *const Tweaks, f: *const File, group: usize) bool {
-    for (f.defined.entries, 0..) |e, i| if (e.parent) |p| if (p == group and t.isWanted(f, i)) return true;
+    for (f.defined.entries, 0..) |e, i| if (e.parent) |p| if (p == group and t.isAsked(f, i)) return true;
     return false;
 }
 
@@ -351,9 +387,10 @@ fn isAttached(t: *const Tweaks, id: []const u8) bool {
     return false;
 }
 
-/// A handle with nothing attached, or a group with only those.
+/// A handle with nothing attached, one with something nobody provides, or a group with only those.
 fn isHidden(t: *const Tweaks, f: *const File, i: usize) bool {
     const e = &f.defined.entries[i];
+    for (e.provided) |name| if (!(t.providers orelse return true).has(name)) return true;
     if (e.is_handle) return !t.isAttached(e.id);
     if (e.kind != .group) return false;
     var any = false;
@@ -422,12 +459,12 @@ fn isPluginBefore(x: *const File, y: *const File) bool {
     return (if (order == .eq) std.mem.order(u8, x.plugin, y.plugin) else order) == .lt;
 }
 
-fn infoOf(t: *Tweaks, a: Allocator, x: Found) error{OutOfMemory}!W.TweakInfo {
+pub fn infoOf(t: *Tweaks, a: Allocator, x: Found) error{OutOfMemory}!W.TweakInfo {
     const e = x.entry();
     const f = x.file;
     const how = t.howIs(e.id);
-    const on = e.kind != .action and how.box;
-    const key = t.saved.key(e.id);
+    const on = e.mode != .once and how.box;
+    const key = if (e.key_scope == .global) try t.globalKey(a, e.id) else t.saved.key(e.id);
     const values = try t.valuesIn(a, e.id);
     var places: std.ArrayList(W.TweakPlace) = .empty;
     var chord = e.key;
@@ -441,6 +478,7 @@ fn infoOf(t: *Tweaks, a: Allocator, x: Found) error{OutOfMemory}!W.TweakInfo {
         .id = .from(e.id),
         .parent = .from(if (e.parent) |p| f.defined.entries[p].id else ""),
         .kind = e.kind,
+        .mode = e.mode,
         .title = .from(e.title),
         .help = .from(e.help),
         .plugin = .from(f.plugin),
@@ -453,7 +491,27 @@ fn infoOf(t: *Tweaks, a: Allocator, x: Found) error{OutOfMemory}!W.TweakInfo {
         .state = how.state,
         .problem = .from(how.problem),
         .values = .from(values),
+        .providers = .from(try t.providersOf(a, e)),
+        .atLaunch = t.saved.isAtLaunch(e.id),
+        .onBy = .from(if (!on) "" else if (t.on.get(e.id)) |by| by.name else ""),
     }));
+}
+
+/// The titles of who provides what `e` needs, each once.
+fn providersOf(t: *const Tweaks, a: Allocator, e: *const Definition.Entry) error{OutOfMemory}![]const skry.String {
+    const all = t.providers orelse return &.{};
+    var out: std.ArrayList(skry.String) = .empty;
+    for (e.provided) |name| next: for (try all.list(a, name)) |x| {
+        for (out.items) |had| if (std.mem.eql(u8, had.slice(), x.title.slice())) continue :next;
+        try out.append(a, x.title);
+    };
+    return out.items;
+}
+
+/// The key saved for `id` in every game, in `a`.
+fn globalKey(t: *const Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}!?[]const u8 {
+    const text = try t.chosen.read(a, .tweakKey(&.{ "tweakKeys", id })) orelse return null;
+    return std.json.parseFromSliceLeaky([]const u8, a, text, .{}) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
 }
 
 const How = struct { box: bool = true, is_part_on: bool = false, state: W.TweakState = .off, problem: []const u8 = "" };
@@ -473,9 +531,9 @@ fn howIs(t: *const Tweaks, id: []const u8) How {
         if (out.problem.len == 0) out.problem = s.problem;
         has_failed = has_failed or s.is_failed;
         any_up = any_up or s.is_up;
-        if (!t.isWanted(x.file, x.index)) continue;
+        if (!t.isAsked(x.file, x.index)) continue;
         any_wanted = true;
-        any_coming = any_coming or !(s.is_up or s.is_acting);
+        any_coming = any_coming or !(s.is_up or x.entry().mode == .once);
     }
     out.state = if (has_failed) .failed else if (!any_wanted) (if (any_up) .stopping else .off) else if (any_coming) .starting else .running;
     return out;
@@ -535,7 +593,7 @@ pub fn isOn(t: *Tweaks, id: []const u8) bool {
     t.lock.lock();
     defer t.lock.unlock();
     const x = t.find(id) orelse return false;
-    return x.entry().kind != .action and t.howIs(id).box;
+    return x.entry().mode != .once and t.howIs(id).box;
 }
 
 /// Changes the saved choices, one change at a time.
@@ -563,18 +621,21 @@ const Edit = struct {
     }
 };
 
-/// Clicks its box.
-pub fn setOn(t: *Tweaks, id: []const u8, on: bool) Error!void {
-    var edit: Edit = .begin(t);
-    defer edit.end();
-    const a = edit.arena.allocator();
+/// A script or plugin that turns one on, till its lifetime's over.
+pub const Caller = struct { who: *const anyopaque, name: []const u8 };
+
+/// Clicks its box. `by` is null for the player.
+pub fn setOn(t: *Tweaks, id: []const u8, on: bool, by: ?Caller) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
     var ids: std.ArrayList([]const u8) = .empty;
     var paths: std.ArrayList([]const u8) = .empty;
     {
         t.lock.lock();
         defer t.lock.unlock();
         const x = t.find(id) orelse return error.NotFound;
-        if (x.entry().kind == .action) return error.Invalid;
+        if (x.entry().mode == .once) return error.Invalid;
         try t.follow(a, x.entry().id, on, &ids, &paths);
         // Tries its parents again too
         var all = t.each(id);
@@ -582,12 +643,92 @@ pub fn setOn(t: *Tweaks, id: []const u8, on: bool) Error!void {
             var at = y.entry().parent;
             while (at) |p| : (at = y.file.defined.entries[p].parent) y.file.states[p].again();
         };
+        for (ids.items) |x_id| if (on) try t.turnOn(x_id, by) else t.turnOff(x_id);
     }
-    var all = try edit.all();
-    all.on = try with(a, all.on, ids.items, on);
-    try edit.write(all);
     t.moved();
     for (paths.items) |p| t.wake(p);
+}
+
+/// Last in the order, unless it's on already. What the player also turned on is the player's. Under the lock.
+fn turnOn(t: *Tweaks, id: []const u8, by: ?Caller) error{OutOfMemory}!void {
+    if (t.on.getPtr(id)) |is| {
+        if (by != null) return;
+        gpa.free(is.name);
+        is.* = .{};
+        return;
+    }
+    const key = try gpa.dupe(u8, id);
+    errdefer gpa.free(key);
+    const name = try gpa.dupe(u8, if (by) |b| b.name else "");
+    errdefer gpa.free(name);
+    try t.on.put(gpa, key, .{ .who = if (by) |b| b.who else null, .name = name });
+}
+
+/// Under the lock.
+fn turnOff(t: *Tweaks, id: []const u8) void {
+    const was = t.on.fetchOrderedRemove(id) orelse return;
+    gpa.free(was.key);
+    gpa.free(was.value.name);
+}
+
+/// `who` is over, so what it turned on goes off.
+pub fn turnOffBy(t: *Tweaks, who: *const anyopaque) void {
+    {
+        t.lock.lock();
+        defer t.lock.unlock();
+        var any = false;
+        var i = t.on.count();
+        while (i > 0) {
+            i -= 1;
+            if (t.on.values()[i].who != who) continue;
+            const id = t.on.keys()[i];
+            var all = t.each(id);
+            while (all.next()) |x| x.state().clear();
+            t.turnOff(id);
+            any = true;
+        }
+        if (!any) return;
+    }
+    t.moved();
+    t.wakeAll();
+}
+
+/// Turns on what's set to as the game starts, the first time each is in `f`. Under the lock.
+fn launch(t: *Tweaks, f: *const File) error{OutOfMemory}!void {
+    const d = &f.defined;
+    const is_new = try gpa.alloc(bool, d.entries.len);
+    defer gpa.free(is_new);
+    for (d.entries, is_new) |e, *new| {
+        const key = try std.mem.concat(gpa, u8, &.{ f.path, "\x00", e.id });
+        errdefer gpa.free(key);
+        const at = try t.seen.getOrPut(gpa, key);
+        new.* = !at.found_existing;
+        if (at.found_existing) gpa.free(key);
+    }
+    for (t.saved.all.atLaunch) |id| if (d.named(id)) |i| if (is_new[i]) try t.launchIn(d, i);
+}
+
+fn launchIn(t: *Tweaks, d: *const Definition, i: u32) error{OutOfMemory}!void {
+    const e = &d.entries[i];
+    if (e.mode == .once) return;
+    try t.turnOn(e.id, null);
+    if (e.kind != .group or (e.follow != .both and e.follow != .on)) return;
+    for (d.entries, 0..) |x, k| if (x.parent == i) try t.launchIn(d, @intCast(k));
+}
+
+pub fn setAtLaunch(t: *Tweaks, id: []const u8, on: bool) Error!void {
+    var edit: Edit = .begin(t);
+    defer edit.end();
+    {
+        t.lock.lock();
+        defer t.lock.unlock();
+        const x = t.find(id) orelse return error.NotFound;
+        if (x.entry().mode == .once) return error.Invalid;
+    }
+    var all = try edit.all();
+    all.atLaunch = try with(edit.arena.allocator(), all.atLaunch, &.{id}, on);
+    try edit.write(all);
+    t.moved();
 }
 
 /// The tweak `id` and the contents that follow its switch, with their files. Call with the lock held.
@@ -605,7 +746,7 @@ fn follow(t: *Tweaks, a: Allocator, id: []const u8, on: bool, ids: *std.ArrayLis
             else => false,
         };
         if (x.entry().kind != .group or !goes) continue;
-        for (x.file.defined.entries) |e| if (e.parent == x.index and e.kind != .action) try t.follow(a, e.id, on, ids, paths);
+        for (x.file.defined.entries) |e| if (e.parent == x.index and e.mode != .once) try t.follow(a, e.id, on, ids, paths);
     }
 }
 
@@ -623,28 +764,30 @@ fn isOneOf(ids: []const []const u8, id: []const u8) bool {
 }
 
 /// Everything off, or all in the file at `path`.
-pub fn allOff(t: *Tweaks, path: ?[]const u8) error{OutOfMemory}!void {
-    var edit: Edit = .begin(t);
-    defer edit.end();
-    const a = edit.arena.allocator();
-    var ids: std.ArrayList([]const u8) = .empty;
+pub fn allOff(t: *Tweaks, path: ?[]const u8) void {
     {
         t.lock.lock();
         defer t.lock.unlock();
         for (t.files.items) |f| if (path == null or std.mem.eql(u8, path.?, f.path)) for (f.defined.entries, f.states) |e, *s| {
             s.clear();
             s.is_asked = false;
-            try ids.append(a, try a.dupe(u8, e.id));
+            t.turnOff(e.id);
         };
+        if (path == null) t.forgetOn();
     }
-    var all = try edit.all();
-    all.on = if (path == null) &.{} else try with(a, all.on, ids.items, false);
-    try edit.write(all);
     t.moved();
     t.wakeAll();
 }
 
-/// Runs an action, unless it's running.
+fn forgetOn(t: *Tweaks) void {
+    for (t.on.keys(), t.on.values()) |id, x| {
+        gpa.free(id);
+        gpa.free(x.name);
+    }
+    t.on.clearRetainingCapacity();
+}
+
+/// Runs one with `once`, unless it's running.
 pub fn run(t: *Tweaks, id: []const u8) Error!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -652,10 +795,10 @@ pub fn run(t: *Tweaks, id: []const u8) Error!void {
         t.lock.lock();
         defer t.lock.unlock();
         const x = t.find(id) orelse return error.NotFound;
-        if (x.entry().kind != .action) return error.Invalid;
+        if (x.entry().mode != .once) return error.Invalid;
         if (t.isHidden(x.file, x.index)) return error.NotFound;
         const s = x.state();
-        if (s.is_asked or s.is_acting) return;
+        if (s.is_asked) return;
         s.clear();
         s.is_asked = true;
         break :blk try arena.allocator().dupe(u8, x.file.path);
@@ -665,13 +808,13 @@ pub fn run(t: *Tweaks, id: []const u8) Error!void {
 }
 
 pub fn press(t: *Tweaks, id: []const u8) Error!void {
-    const is_action, const on = blk: {
+    const runs_once, const on = blk: {
         t.lock.lock();
         defer t.lock.unlock();
         const x = t.find(id) orelse return error.NotFound;
-        break :blk .{ x.entry().kind == .action, t.howIs(id).box };
+        break :blk .{ x.entry().mode == .once, t.howIs(id).box };
     };
-    return if (is_action) t.run(id) else t.setOn(id, !on);
+    return if (runs_once) t.run(id) else t.setOn(id, !on, null);
 }
 
 /// Null for its default, and with no `name` for all of its.
@@ -724,17 +867,22 @@ pub fn setKey(t: *Tweaks, id: []const u8, to: Key) Error!void {
     var edit: Edit = .begin(t);
     defer edit.end();
     const a = edit.arena.allocator();
-    {
+    const scope = blk: {
         t.lock.lock();
         defer t.lock.unlock();
-        _ = t.find(id) orelse return error.NotFound;
+        break :blk (t.find(id) orelse return error.NotFound).entry().key_scope;
+    };
+    const text: ?[]const u8 = switch (to) {
+        .chord => |c| try std.fmt.allocPrint(a, "{f}", .{Chord.of(c) orelse return error.Invalid}),
+        .none => "",
+        .default => null,
+    };
+    if (scope == .global) {
+        try t.chosen.write(.tweakKey(&.{ "tweakKeys", id }), if (text) |x| try std.json.Stringify.valueAlloc(a, x, .{}) else null);
+        return t.moved();
     }
     var all = try edit.all();
-    switch (to) {
-        .chord => |c| try all.keys.map.put(a, id, try std.fmt.allocPrint(a, "{f}", .{Chord.of(c) orelse return error.Invalid})),
-        .none => try all.keys.map.put(a, id, ""),
-        .default => _ = all.keys.map.orderedRemove(id),
-    }
+    if (text) |x| try all.keys.map.put(a, id, x) else _ = all.keys.map.orderedRemove(id);
     try edit.write(all);
     t.moved();
 }
@@ -782,6 +930,27 @@ pub fn wanted(t: *Tweaks, path: []const u8, entries: []const Definition.Entry, o
         is.* = t.isWanted(f, i);
     };
     return t.isAnyWanted(f);
+}
+
+/// When each of `d`'s entries starts: in the order they were turned on, each after its groups.
+pub fn turnsOf(t: *Tweaks, a: Allocator, d: *const Definition) error{OutOfMemory}![]const u32 {
+    const turns = try a.alloc(u32, d.entries.len);
+    @memset(turns, std.math.maxInt(u32));
+    var next: u32 = 0;
+    {
+        t.lock.lock();
+        defer t.lock.unlock();
+        for (t.on.keys()) |id| if (d.named(id)) |i| takeTurn(d, turns, i, &next);
+    }
+    for (0..turns.len) |i| takeTurn(d, turns, @intCast(i), &next);
+    return turns;
+}
+
+fn takeTurn(d: *const Definition, turns: []u32, i: u32, next: *u32) void {
+    if (turns[i] != std.math.maxInt(u32)) return;
+    if (d.entries[i].parent) |p| takeTurn(d, turns, p, next);
+    turns[i] = next.*;
+    next.* += 1;
 }
 
 pub fn anyWanted(t: *Tweaks, path: []const u8) bool {
@@ -835,30 +1004,13 @@ pub fn failed(t: *Tweaks, path: []const u8, id: ?[]const u8, why: []const u8) vo
     t.moved();
 }
 
-/// The index in `entries` of an action to run in the running file at `path`.
-pub fn takeAsked(t: *Tweaks, path: []const u8, entries: []const Definition.Entry) ?u32 {
-    t.lock.lock();
-    defer t.lock.unlock();
-    const f = t.fileOf(path) orelse return null;
-    for (entries, 0..) |e, at| {
-        const s = &f.states[f.defined.named(e.id) orelse continue];
-        if (!s.is_asked) continue;
-        s.is_asked = false;
-        s.is_acting = true;
-        t.moved();
-        return @intCast(at);
-    }
-    return null;
-}
-
-/// The action's done, or couldn't be for what `why` says.
-pub fn acted(t: *Tweaks, id: []const u8, why: ?[]const u8) void {
+/// One with `once` has run, and can again.
+pub fn finished(t: *Tweaks, path: []const u8, id: []const u8) void {
     {
         t.lock.lock();
         defer t.lock.unlock();
-        const s = (t.find(id) orelse return).state();
-        s.is_acting = false;
-        if (why) |x| s.fail(x);
+        const f = t.fileOf(path) orelse return;
+        f.states[f.defined.named(id) orelse return].is_asked = false;
     }
     t.moved();
 }
@@ -901,10 +1053,7 @@ pub fn detach(t: *Tweaks, path: []const u8) void {
         defer t.lock.unlock();
         const f = t.fileOf(path) orelse return;
         f.live = null;
-        for (f.states) |*s| {
-            s.is_up = false;
-            s.is_acting = false;
-        }
+        for (f.states) |*s| s.is_up = false;
     }
     t.moved();
 }
@@ -917,7 +1066,10 @@ pub fn addAttachment(t: *Tweaks, x: *Attachment) error{ OutOfMemory, Closing }!v
         t.lock.lock();
         defer t.lock.unlock();
         try t.attached.ensureUnusedCapacity(gpa, 1);
-        try x.thing.things.add(&x.thing);
+        try x.thing.things.addProviding(&x.thing, .{ .kind = .tweak, .name = switch (x.code.func) {
+            .any => x.id,
+            .typed => |one| one.handle.name,
+        } });
         t.attached.appendAssumeCapacity(x);
     }
     t.moved();
@@ -929,6 +1081,10 @@ pub fn removeAttachment(t: *Tweaks, x: *Attachment) void {
         t.lock.lock();
         defer t.lock.unlock();
         _ = t.attached.orderedRemove(std.mem.findScalar(*Attachment, t.attached.items, x).?);
+        // Another that's attached later doesn't run what was asked of this one
+        if (!t.isAttached(x.id)) if (t.find(x.id)) |f| if (f.entry().is_handle) {
+            f.state().is_asked = false;
+        };
     }
     t.moved();
     t.wakeFor(x.id);
@@ -964,12 +1120,12 @@ pub fn isLeaving(t: *Tweaks, x: *const Attachment) bool {
     return x.leaving != null or std.mem.findScalar(*Attachment, t.attached.items, @constCast(x)) == null;
 }
 
-/// Starts `c` as a task in its plugin. False if that's gone, or ending along with `c.on`.
+/// Starts `c` as a task in its plugin. False if that's gone, or ending and this isn't its `stop`.
 pub fn serve(t: *Tweaks, c: *Attachment.Call) bool {
     t.lock.lock();
     defer t.lock.unlock();
     // Its plugin stays while it's listed
-    if (std.mem.findScalar(*Attachment, t.attached.items, c.of) == null or (c.on and c.of.leaving != null)) return false;
+    if (std.mem.findScalar(*Attachment, t.attached.items, c.of) == null or (c.what != .stop and c.of.leaving != null)) return false;
     return c.of.thing.things.tasks.serve(c, Attachment.Call.run);
 }
 

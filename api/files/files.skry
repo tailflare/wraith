@@ -11,7 +11,7 @@ enum FilesFrom {
     /// The plugin's cache, which can be deleted at any time.
     cache,
 
-    /// The folder the plugin is installed in.
+    /// The plugin's own files, in the folder it's installed in. The project's are as they are in the workbench.
     plugin,
 
     /// The game's folder.
@@ -46,7 +46,7 @@ struct FileInfo {
     isFolder: bool,
     size: u64,
 
-    /// Milliseconds since 1970.
+    /// Milliseconds since 1970, or 0 for the project's.
     modified: i64,
 }
 
@@ -103,4 +103,7 @@ trait Files {
 
     /// Shows it in Explorer.
     [Parks] fn show(from: FilesFrom, path: string) FilesError!void;
+
+    /// Asks the player for a file or folder, over the tool they're using or the game. Null if they cancel.
+    [Parks] fn pickPath(options: PathOptions) FilesError!?string;
 }

@@ -133,6 +133,11 @@ pub fn addedGames(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "machine", "games.zon" });
 }
 
+/// Local: the folders files were last picked from.
+pub fn pickedFolders(r: Roots, a: std.mem.Allocator) Error![]u8 {
+    return std.fs.path.join(a, &.{ r.local, "machine", "folders.json" });
+}
+
 /// Local: folders of plugins in development.
 pub fn devPlugins(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "machine", "dev_plugins.zon" });
@@ -163,6 +168,7 @@ test Roots {
     try std.testing.expectEqualStrings("L:\\logs\\wraith", try r.logs(a, null));
     try std.testing.expectEqualStrings("L:\\searches", try r.searches(a));
     try std.testing.expectEqualStrings("L:\\machine\\games.zon", try r.addedGames(a));
+    try std.testing.expectEqualStrings("L:\\machine\\folders.json", try r.pickedFolders(a));
     const user: Roots = try .ofUser(a);
     try std.testing.expect(!std.mem.eql(u8, user.roaming, user.local));
 }

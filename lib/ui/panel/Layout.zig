@@ -45,9 +45,9 @@ pub fn natural(x: *const Layout, n: *const Node) f32 {
         else => {},
     };
     if (n.tool) switch (n.what) {
-        .button => |b| return if (n.tone == .quiet) @max(18, @ceil(x.w.body(13).width(b.label)) + 4) else Toolbar.buttonWidth(x.w, b.label),
+        .button => |b| return if (n.tone == .quiet) quietWidth(x.w, b.label) else Toolbar.buttonWidth(x.w, b.label),
         .action => |b| return Toolbar.buttonWidth(x.w, b.label),
-        .menu => |label| return Toolbar.buttonWidth(x.w, label),
+        .menu => |label| return if (n.tone == .quiet) quietWidth(x.w, label) else Toolbar.buttonWidth(x.w, label),
         .popup => |v| return Toolbar.buttonWidth(x.w, v.label),
         .toggle => |v| return Toolbar.tickWidth(x.w, v.label),
         .choice => |v| return x.w.labelWidth(v.label) + x.w.filterWidth(true, if (v.picked < v.options.len) v.options[v.picked] else ""),
@@ -64,7 +64,7 @@ pub fn natural(x: *const Layout, n: *const Node) f32 {
         .action => |b| buttonWidth(x.w, n, b.label),
         .menu => |label| buttonWidth(x.w, n, label),
         .popup => |v| buttonWidth(x.w, n, v.label),
-        .toggle => |v| x.w.labelWidth(v.label) + Widgets.switch_w,
+        .toggle => |v| if (n.size == .small) Toolbar.tickWidth(x.w, v.label) else x.w.labelWidth(v.label) + Widgets.switch_w,
         .slider => |v| x.w.labelWidth(v.label) + Widgets.slider_w,
         inline .number, .numbers => |v| if (n.beside or n.tool) Widgets.named_number_w else x.w.labelWidth(v.label) + Widgets.number_w,
         .search => Toolbar.search_w,
@@ -90,6 +90,10 @@ pub fn natural(x: *const Layout, n: *const Node) f32 {
     };
 }
 
+fn quietWidth(w: *const Widgets, label: []const u8) f32 {
+    return @max(18, @ceil(w.body(13).width(label)) + 4);
+}
+
 fn buttonWidth(w: *const Widgets, n: *const Node, label: []const u8) f32 {
     return if (n.size == .small) w.filterWidth(false, label) else w.buttonWidth(n.size == .big, looks.kind(n), label);
 }
@@ -102,7 +106,7 @@ fn needs(x: *const Layout, n: *const Node) f32 {
 fn widest(x: *const Layout, n: *const Node) f32 {
     var most: f32 = 0;
     var it = n.first;
-    while (it) |child| : (it = child.next) most = @max(most, x.natural(child));
+    while (it) |child| : (it = child.next) most = @max(most, if (child.set) |r| r.x + if (r.w > 0) r.w else x.natural(child) else x.natural(child));
     return most;
 }
 
@@ -131,7 +135,8 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
         },
         .number, .numbers, .search => if (n.size == .small) Toolbar.tool_h else Widgets.control_h,
         .choice => if (n.size == .small) Widgets.filter_h else Widgets.control_h,
-        .toggle, .slider, .field, .pick, .find, .chord, .tabs => Widgets.control_h,
+        .toggle => if (n.size == .small) Toolbar.tool_h else Widgets.control_h,
+        .slider, .field, .pick, .find, .chord, .tabs => Widgets.control_h,
         .bar => Widgets.progress_h,
         .gap => looks.gap,
         .command, .commands, .line, .press, .dialog, .backdrop, .corner => 0,
@@ -150,16 +155,20 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
             break :toolbar all_h;
         },
         .canvas => |v| if (n.aspect > 0) @round(wide / n.aspect) else v.height,
-        .row => x.across(n, n.first, null, 0, wide),
+        .row => @max(x.across(n, n.first, null, 0, wide), x.put(n, 0, 0)),
         .named => |label| named: {
             const left = x.w.labelRoom(n.tool, wide, label);
             const high = @max(x.across(n, n.first, null, 0, @max(wide - left, 1)), x.rowHeight(n));
             break :named x.centred(n.first, left, 0, high);
         },
-        .flow => x.flow(n, wide),
+        .flow => @max(x.flow(n, wide), x.put(n, 0, 0)),
         .column, .card, .box, .over => x.down(n, 0, 0, wide),
         .scroll => |most| scroll: {
             n.content = x.down(n, 0, 0, wide - looks.bar);
+            if (n.content < most and anyFills(n.first)) {
+                share(n, most);
+                n.content = most;
+            }
             break :scroll @min(n.content, if (most > 0) most else least_lines);
         },
         .split => |*v| split: {
@@ -188,7 +197,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
             if (open == 0 or Tree.laid(n.first) == null) break :section top;
             break :section top + Widgets.smooth(open) * (apart + x.down(n, left, top + apart, @max(wide - left, 1)));
         },
-        .grid => |least| x.grid(n, least, wide),
+        .grid => |least| @max(x.grid(n, least, wide), x.put(n, 0, 0)),
         .live => |v| if (v.part) |part| x.down(&part.root, 0, 0, wide) else 0,
         .list => |v| list: {
             x.rowsIn(v, 0, wide);
@@ -230,7 +239,7 @@ fn titled(x: *const Layout, n: *Node, wide: f32) f32 {
     const least = if (n.size == .small) x.rowHeight(n) else Widgets.section_h;
     const corner = n.corner orelse return least;
     corner.spacing = if (n.tool) @min(corner.spacing, Toolbar.gap) else corner.spacing;
-    const left = if (n.size == .small) x.w.labelRoom(n.tool, wide, n.what.section) else @max(wide - x.total(corner), x.w.labelWidth(n.what.section) + 20);
+    const left = if (n.size == .small) x.w.labelRoom(n.tool, wide, n.what.section) + @as(f32, if (n.tool) 0 else Widgets.fold_inset + 4) else @max(wide - x.total(corner), x.w.labelWidth(n.what.section) + 20);
     const room = @max(wide - left, 1);
     const high = @max(x.across(corner, corner.first, null, 0, room), least);
     _ = x.centred(corner.first, 0, 0, high);
@@ -294,10 +303,20 @@ pub fn stretch(n: *Node, more: f32) void {
         },
         else => return,
     };
+    share(in, n.at.h);
+}
+
+/// Makes what fills `in` as tall as it can be, for all of it to be `high`.
+fn share(in: *Node, high: f32) void {
     var count: f32 = 0;
+    var low: f32 = 0;
     var it = Tree.laid(in.first);
-    while (it) |child| : (it = Tree.laid(child.next)) count += if (fills(child)) 1 else 0;
-    const each = @floor(more / @max(count, 1));
+    while (it) |child| : (it = Tree.laid(child.next)) {
+        count += if (fills(child)) 1 else 0;
+        low = child.at.bottom() + edgeOf(in);
+    }
+    // What's put exactly somewhere can go lower than the rest, which still have all of it
+    const each = @floor(@max(high - low, 0) / @max(count, 1));
     var lower: f32 = 0;
     it = Tree.laid(in.first);
     while (it) |child| : (it = Tree.laid(child.next)) {
@@ -341,17 +360,21 @@ fn whole(n: *const Node) f32 {
 
 /// It has something that takes what height there is.
 pub fn fills(n: *const Node) bool {
-    var it = switch (n.what) {
-        .table, .lines, .split => return true,
-        .scroll => |most| return most == 0,
-        .editor => |v| return v.height == 0,
-        .canvas => |v| return v.height == 0 and n.aspect == 0,
-        .column, .card, .box, .row => n.first,
-        .section => if (n.unfolded) n.first else return false,
-        .live => |v| (v.part orelse return false).root.first,
-        else => return false,
+    return switch (n.what) {
+        .table, .lines, .split => true,
+        .scroll => |most| most == 0,
+        .editor => |v| v.height == 0,
+        .canvas => |v| v.height == 0 and n.aspect == 0,
+        .column, .card, .box, .row => anyFills(n.first),
+        .section => n.unfolded and anyFills(n.first),
+        .live => |v| anyFills((v.part orelse return false).root.first),
+        else => false,
     };
-    while (it) |child| : (it = child.next) if (fills(child)) return true;
+}
+
+fn anyFills(first: ?*Node) bool {
+    var it = first;
+    while (Tree.laid(it)) |child| : (it = child.next) if (fills(child)) return true;
     return false;
 }
 
@@ -381,7 +404,24 @@ pub fn down(x: *const Layout, n: *Node, left: f32, top: f32, wide: f32) f32 {
         it = Tree.laid(child.next);
         if (it != null) y += n.spacing;
     }
-    return y;
+    return @max(y, x.put(n, left, top));
+}
+
+/// Puts what `With.at` places exactly there in `n`, from `left` and `top`. Returns how far down it goes.
+fn put(x: *const Layout, n: *Node, left: f32, top: f32) f32 {
+    var low: f32 = 0;
+    var it = n.first;
+    while (it) |child| : (it = child.next) {
+        const r = child.set orelse continue;
+        if (!child.isSeen()) continue;
+        const w = if (r.w > 0) r.w else x.natural(child);
+        const needed = x.place(child, w);
+        child.at = .{ .x = left + r.x, .y = top + r.y, .w = w, .h = needed };
+        if (r.h > 0 and fills(child)) stretch(child, @max(r.h - needed, 0));
+        if (r.h > 0) child.at.h = r.h;
+        low = @max(low, r.y + child.at.h);
+    }
+    return low;
 }
 
 /// Lines of them, as many on each as fit.
@@ -422,7 +462,7 @@ pub fn across(x: *const Layout, in: *const Node, first: ?*Node, end: ?*Node, top
     while (it != end) : (it = Tree.laid(it.?.next)) {
         const child = it.?;
         if (left > 0 and grow > 0) child.at.w += left * grows(child) / grow;
-        if (left < 0 and shrinks(child)) child.at.w = @max(child.at.w * (1 + left / soft), 20);
+        if (left < 0 and shrinks(child)) child.at.w = @max(child.at.w * (1 + left / soft), @min(child.at.w, 20));
         child.at = .{ .x = at, .y = 0, .w = child.at.w, .h = if (child.what == .gap) 0 else x.place(child, child.at.w) };
         at += child.at.w + in.spacing;
         high = @max(high, child.at.h);

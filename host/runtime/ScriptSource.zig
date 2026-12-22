@@ -46,6 +46,22 @@ checked: *const PluginSkry.Checked,
 plugin: []const u8,
 files: *ScriptFiles,
 
+/// Those of the plugins its file `use`s, with the files in its language.
+used: []const Preludes = &.{},
+
+/// Those files, each as `read` takes it.
+first: []const skry.String = &.{},
+
+/// A plugin's.
+pub const Preludes = struct {
+    plugin: []const u8,
+
+    /// Its namespace.
+    library: []const u8,
+    folder: []const u8,
+    files: []const []const u8,
+};
+
 pub const Options = struct {
     main: []const u8,
 
@@ -57,6 +73,10 @@ pub const Options = struct {
     player: *Player,
     plugin: []const u8,
     files: *ScriptFiles,
+
+    /// For its preludes, of those each plugin it sees has. Only Skry has any.
+    language: []const u8 = "",
+    preludes: []const Preludes = &.{},
 };
 
 pub fn create(a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, managed: *PluginManaged, o: Options) error{OutOfMemory}!*ScriptSource {
@@ -66,7 +86,34 @@ pub fn create(a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, managed: *P
     const copies = s.arena.allocator();
     s.main = try copies.dupe(u8, o.main);
     s.skry_files, s.skry_libraries = try o.checked.list(copies);
+    if (s.isSkry()) try s.findPreludes(s.skry_files[s.skry_files.len - 1].text.slice(), o.language, o.preludes);
     return s;
+}
+
+/// In the order `text` `use`s them.
+fn findPreludes(s: *ScriptSource, text: []const u8, language: []const u8, all: []const Preludes) error{OutOfMemory}!void {
+    if (all.len == 0) return;
+    const a = s.arena.allocator();
+    var scratch: std.heap.ArenaAllocator = .init(s.arena.child_allocator);
+    defer scratch.deinit();
+    // It's been checked, so it parses
+    const ast = lang.parse(scratch.allocator(), text, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else {};
+    var used: std.ArrayList(Preludes) = .empty;
+    var first: std.ArrayList(skry.String) = .empty;
+    for (ast.items) |item| {
+        if (item.kind != .use) continue;
+        const name = try std.mem.join(scratch.allocator(), ".", item.kind.use);
+        next: for (all) |x| {
+            if (!std.mem.startsWith(u8, name, x.library) or (name.len > x.library.len and name[x.library.len] != '.')) continue;
+            for (used.items) |had| if (std.mem.eql(u8, had.plugin, x.plugin)) continue :next;
+            const plugin = try a.dupe(u8, x.plugin);
+            const before = first.items.len;
+            for (x.files) |f| if (std.mem.eql(u8, plugins.languageOf(f), language)) try first.append(a, .from(try std.fmt.allocPrint(a, "{s}:{s}", .{ plugin, f })));
+            if (first.items.len > before) try used.append(a, .{ .plugin = plugin, .library = "", .folder = try a.dupe(u8, x.folder), .files = &.{} });
+        }
+    }
+    s.used = used.items;
+    s.first = first.items;
 }
 
 pub fn destroy(s: *ScriptSource) void {
@@ -142,7 +189,12 @@ fn others(s: *const ScriptSource, name: []const u8) ?*const lang.Unit.Decl {
     return if (is_made and u.files[d.source.file].library == null and s.checked.file() != d.source.file) d else null;
 }
 
+pub fn preludes(s: *ScriptSource) skry.ConstSlice(skry.String) {
+    return .from(s.first);
+}
+
 pub fn read(s: *ScriptSource, path: []const u8) W.ScriptFileError.Error!Skry.Blob {
+    if (std.mem.findScalar(u8, path, ':')) |at| for (s.used) |x| if (std.mem.eql(u8, x.plugin, path[0..at])) return s.readIn(x.folder, path[at + 1 ..]);
     if (s.running != null and s.running.?.file.place.isProject()) {
         var arena: std.heap.ArenaAllocator = .init(s.arena.child_allocator);
         defer arena.deinit();
@@ -153,6 +205,10 @@ pub fn read(s: *ScriptSource, path: []const u8) W.ScriptFileError.Error!Skry.Blo
         return s.blobWith(text);
     }
     const folder = s.folder orelse return rt.explain(s.runtime, error.NotFound, "a console has no folder to find {s} in", .{path});
+    return s.readIn(folder, path);
+}
+
+fn readIn(s: *ScriptSource, folder: []const u8, path: []const u8) W.ScriptFileError.Error!Skry.Blob {
     if (!within(path)) return rt.explain(s.runtime, error.NotFound, "{s} isn't in its folder", .{path});
     var arena: std.heap.ArenaAllocator = .init(s.arena.child_allocator);
     defer arena.deinit();

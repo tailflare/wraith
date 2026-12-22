@@ -70,12 +70,7 @@ pub fn exeOf(g: *const W.Install, picked: ?[]const u8) ?[]const u8 {
     return picked orelse g.launch.gameExe.optional();
 }
 
-pub fn size(a: std.mem.Allocator, bytes: u64) error{OutOfMemory}![]const u8 {
-    const n: f64 = @floatFromInt(bytes);
-    if (bytes >= 1 << 30) return std.fmt.allocPrint(a, "{d:.1} GB", .{n / (1 << 30)});
-    if (bytes >= 1 << 20) return std.fmt.allocPrint(a, "{d:.0} MB", .{n / (1 << 20)});
-    return std.fmt.allocPrint(a, "{d:.0} KB", .{@max(n / 1024, 1)});
-}
+pub const size = @import("lib_view").numbers.size;
 
 /// `path` relative to `folder`, if it's inside.
 pub fn within(folder: []const u8, path: []const u8) []const u8 {

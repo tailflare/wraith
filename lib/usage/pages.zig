@@ -2,19 +2,20 @@
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
+const blocks = @import("blocks.zig");
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 
 /// Pages are taken in no less than this, starting at a multiple of it.
-const block = 64 << 10;
+const block = blocks.size;
 
 pub const Span = struct { start: usize, len: usize };
 
 /// Straight from pages, for what counts heaps and so can't be in one.
-pub const allocator = Recorded(std.heap.page_allocator, 1).allocator;
+pub const allocator = Recorded(blocks.paged, 1).allocator;
 
-/// `std.heap.smp_allocator`, which packs smaller allocations into blocks and never returns those. Each block starts with its first allocation.
-pub const small = Recorded(std.heap.smp_allocator, block / 2 + 1).allocator;
+/// `blocks`, which packs smaller allocations into blocks and never returns those. Each block starts with its first allocation.
+pub const small = Recorded(blocks.allocator, block / 2 + 1).allocator;
 
 var lock: atomic.SpinLock = .{};
 
@@ -87,7 +88,7 @@ fn taken(start: usize, len: usize) void {
         spans.items[i].len = @max(spans.items[i].len, len);
         return;
     }
-    spans.insert(std.heap.page_allocator, i, .{ .start = start, .len = len }) catch {};
+    spans.insert(blocks.paged, i, .{ .start = start, .len = len }) catch {};
 }
 
 fn given(start: usize) void {
@@ -109,7 +110,7 @@ fn place(start: usize) usize {
 pub fn release() void {
     lock.lock();
     defer lock.unlock();
-    spans.clearAndFree(std.heap.page_allocator);
+    spans.clearAndFree(blocks.paged);
 }
 
 const testing = std.testing;

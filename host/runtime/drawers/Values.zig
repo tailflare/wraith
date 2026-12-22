@@ -12,6 +12,7 @@ const Panel = @import("lib_ui").Panel;
 const Relay = @import("Relay.zig");
 const list = @import("../collections/list.zig");
 const Stored = @import("../scene/Stored.zig");
+const Picking = @import("../files/Picking.zig");
 const Things = @import("../Things.zig");
 const Checked = @import("../PluginSkry.zig").Checked;
 const wraith = @import("wraith");
@@ -460,7 +461,11 @@ pub const Build = struct {
                 for (options, p.as.choices) |*o, c| o.* = .from(c);
                 ui.choice("", options, i, .owned(using, Act.picked, Act.drop));
             },
-            .text => |t| ui.field("", t.slice(), .owned(using, Act.typed, Act.drop), .none, .none),
+            .text => |t| {
+                const in = if (p.as.path == null) ui else ui.with(.{ .spacing = 4 }).row();
+                in.with(.{ .key = .from("text"), .grow = 1 }).field("", t.slice(), .owned(using, Act.typed, Act.drop), .none, .none);
+                if (p.as.path != null) in.with(.{ .key = .from("pick"), .tone = .quiet, .icon = .from("folder"), .tip = .from("Browse") }).button("", .owned(try b.acting(p), Act.pick, Act.drop));
+            },
             .keys, .entity => {
                 using.drop();
                 b.say(ui, try b.brief(p.value));
@@ -658,6 +663,37 @@ const Act = struct {
     fn typed(x: *Act, text: []const u8) void {
         x.set(.of(.{ .text = .from(text) }));
     }
+
+    /// Asks for a path.
+    fn pick(x: *Act) void {
+        x.b.refs.retain();
+        x.startPick() catch |err| {
+            x.drop();
+            if (err != error.Closing) std.log.warn("can't pick {s}: {t}", .{ x.p.as.label, err });
+        };
+    }
+
+    fn startPick(x: *Act) !void {
+        const scratch = &x.b.root.drawers.scratch;
+        const room = try scratch.take();
+        defer scratch.give(room);
+        const extensions = try room.arena.allocator().alloc(skry.String, x.p.as.extensions.len);
+        for (extensions, x.p.as.extensions) |*to, e| to.* = .from(e);
+        const kinds = [_]W.FileKind{.{ .extensions = .from(extensions) }};
+        const now = if (x.p.as.shown(x.p.value)) |v| v.get() else null;
+        try Picking.start(x.b.root.things, .{
+            .what = if (x.p.as.path == .folder) .folder else .open,
+            .kinds = if (extensions.len > 0) .from(&kinds) else .empty,
+            .start = if (now) |v| v.text else .empty,
+            .tag = .from(x.p.name),
+        }, .{ .ctx = x, .func = pickedPath });
+    }
+
+    fn pickedPath(ctx: *anyopaque, how: Picking.How) void {
+        const x: *Act = @ptrCast(@alignCast(ctx));
+        defer x.drop();
+        if (how == .picked) if (how.picked) |path| x.typed(path);
+    }
 };
 
 /// A `Wraith.Shown` of a type that only its drawer's plugin may have.
@@ -743,7 +779,7 @@ pub const Shown = struct {
     /// Asked for when it's drawn, on the thread that builds it.
     fn needed(s: *Shown) error{OutOfMemory}!skry.ConstSlice(skry.String) {
         const a = s.b.arena.allocator();
-        const names = try Field.componentsOf(a, s.p.value.unit, s.p.attributes, "Wraith.Has");
+        const names = try Field.namesOf(a, s.p.value.unit, s.p.attributes, "Wraith.Has");
         const out = try a.alloc(skry.String, names.len);
         for (out, names) |*to, one| to.* = .from(one);
         return .from(out);

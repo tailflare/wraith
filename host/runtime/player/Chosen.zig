@@ -46,6 +46,11 @@ pub const Place = struct {
     path: []const []const u8,
 
     pub const tweaks: Place = .{ .in = .game, .path = &.{"tweaks"} };
+    /// A tweak's key in every game, by `tweakKeys` and its id.
+    pub fn tweakKey(path: *const [2][]const u8) Place {
+        return .{ .in = .all, .path = path };
+    }
+
     pub const games: Place = .{ .in = .game, .path = &.{"games"} };
 };
 
@@ -109,6 +114,7 @@ fn load(c: *Chosen, a: std.mem.Allocator, in: For, path: []const u8) !void {
 
 /// How many names a path has after its first.
 fn depthOf(part: []const u8) u32 {
+    if (std.mem.eql(u8, part, "tweakKeys")) return 1;
     // Its plugin, whether it's values or scopes, then its group and its own
     return if (std.mem.eql(u8, part, "settings")) 4 else 0;
 }

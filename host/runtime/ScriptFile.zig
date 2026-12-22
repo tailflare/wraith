@@ -4,6 +4,7 @@ const std = @import("std");
 const lang = @import("skry_lang");
 const dyn = @import("skry_dyn");
 const os = @import("lib_os");
+const mem = @import("host_mem");
 const usage = @import("lib_usage");
 const Fibers = @import("host_fibers").Fibers;
 const wraith = @import("wraith");
@@ -50,7 +51,7 @@ woken: bool = false,
 /// Asked to stop.
 told: bool = false,
 
-/// Runs on its own, not just for files using it. If it has tweaks, they decide.
+/// Its code outside tweaks and groups runs, not just for files using it.
 is_on: bool = false,
 
 /// It's to stop for good, with its plugin.
@@ -106,7 +107,7 @@ pub const Problem = struct {
     column: u32 = 0,
     message: []const u8,
 
-    /// The id of the broken tweak, group or action, if it's about one.
+    /// The id of the broken tweak or group, if it's about one.
     of: []const u8 = "",
 
     /// Extra details for the log, after `message`, like the call stack.
@@ -233,11 +234,17 @@ pub const Running = struct {
     skry: ?*Checked = null,
     checked: Checked.Seen = undefined,
 
-    /// Its tweaks, if any. If it has some, only active ones run.
+    /// Its tweaks, if any. Only active ones run.
     defined: Definition = .{ .entries = &.{}, .parts = &.{}, .mistakes = &.{} },
+
+    /// It has something to run with every tweak off.
+    has_shared: bool = false,
 
     /// Which were wanted in the last check.
     in: []bool = &.{},
+
+    /// The `Tweaks.hashOf` each one's values, as its code last heard.
+    heard: []u64 = &.{},
     live: Tweaks.Live = undefined,
 
     /// The languages it has code in.
@@ -249,8 +256,11 @@ pub const Running = struct {
     /// The address of each of its own statics, by name.
     statics: std.hash_map.String(usize) = .empty,
 
-    /// They're in this, if its asm's to reach them.
-    near: ?os.memory.PageSlice = null,
+    /// Whose its statics' names are, in `Names`.
+    named: Names.Owner = .{ .id = "" },
+
+    /// Where they are, if its asm's to reach them.
+    placed: []mem.Placement = &.{},
 
     /// Something of it never ended, so what that uses stays.
     is_stuck: bool = false,
@@ -270,9 +280,8 @@ pub const Running = struct {
     /// Where each static of another file's that it uses is, by name, as that stays while this runs.
     others: std.hash_map.String(usize) = .empty,
 
-    /// Attachments told their tweak is on, in order, after its blocks have started.
+    /// Attachments that started, in order, after their tweak's blocks.
     told: std.ArrayList(Told) = .empty,
-    acts: std.ArrayList(Act) = .empty,
 
     /// Why it ended, if it failed.
     why: []const u8 = "",
@@ -280,29 +289,6 @@ pub const Running = struct {
     /// An attachment, with a reference, and the `Tweaks.hashOf` its last values.
     const Told = struct { attachment: *Attachment, entry: u32, values: u64 };
 
-    /// An action running, by its entry.
-    const Act = struct {
-        work: union(enum) { job: *Block.Job, call: *Attachment.Call },
-        entry: u32,
-
-        fn isDone(x: Act) bool {
-            return switch (x.work) {
-                inline else => |w| w.done.load(.acquire),
-            };
-        }
-
-        fn stop(x: Act, f: *Fibers) void {
-            switch (x.work) {
-                inline else => |w| w.stop.ask(f),
-            }
-        }
-
-        fn destroy(x: Act) void {
-            switch (x.work) {
-                inline else => |w| w.destroy(),
-            }
-        }
-    };
     const Error = error{ OutOfMemory, Failed };
     const Looked = enum { moved, settled, over };
 
@@ -319,6 +305,7 @@ pub const Running = struct {
             if (!f.files.look(f)) return;
             if (try r.broken()) |path| return r.fail("{s}, which it uses, failed", .{path});
             for (r.scripts.items) |s| if (f.files.plugins.isLeaving(s.runner, f.place.plugin)) return r.fail("its {s} stopped with the plugin that runs it", .{s.about.language});
+            if (r.leaving()) |id| return r.fail("{s}, which it uses, stopped", .{id});
             switch (try r.settle()) {
                 .moved => continue,
                 .over => if (r.leaves()) return else continue,
@@ -329,13 +316,20 @@ pub const Running = struct {
         }
     }
 
+    /// The id of a plugin its code uses that's stopping.
+    fn leaving(r: *Running) ?[]const u8 {
+        for (r.scripts.items) |s| if (s.lifetime.provided.leaving()) |id| return id;
+        for (r.blocks.items) |b| if (b.lifetime.provided.leaving()) |id| return id;
+        return null;
+    }
+
     /// Whether it should run: on its own, for its tweaks or for another file.
     fn isWanted(r: *Running) bool {
         const f = r.file;
         const any = r.isTweaks() and r.tweaks().anyWanted(f.key);
         f.files.lock.lock();
         defer f.files.lock.unlock();
-        return any or (f.is_on and !r.isTweaks()) or f.files.uses.isUsed(f);
+        return any or (f.is_on and r.has_shared) or f.files.uses.isUsed(f);
     }
 
     fn setRunning(r: *Running, to: ?*Running) void {
@@ -410,7 +404,7 @@ pub const Running = struct {
         const a = r.arena.allocator();
         var problems: std.ArrayList(Problem) = .empty;
         const now = try r.read(a, &problems) orelse {
-            for (problems.items) |problem| r.file.say(problem);
+            if (!r.file.isTold()) for (problems.items) |problem| r.file.say(problem);
             r.why = try mistakeIn(a, problems.items[0]);
             return error.Failed;
         };
@@ -419,6 +413,24 @@ pub const Running = struct {
         r.defined = now.defined;
         r.in = try a.alloc(bool, r.defined.entries.len);
         @memset(r.in, false);
+        r.heard = try a.alloc(u64, r.defined.entries.len);
+        r.has_shared = !r.isTweaks() or r.hasShared();
+    }
+
+    /// Whether any code block or hook is outside its tweaks and groups.
+    fn hasShared(r: *const Running) bool {
+        const u = r.checked.unit;
+        const variant = r.checked.variant;
+        for (u.namespaces, r.defined.parts) |*n, entry| {
+            if (entry != null or !r.isOwn(n.source.file)) continue;
+            for (n.code) |code| if (code.only.contains(variant)) return true;
+            for (n.decls) |d| {
+                const x = u.decl(d);
+                if (x.kind != .function or x.kind.function.found == .made) continue;
+                if (x.kind.function.code) |code| if (code.only.contains(variant)) return true;
+            }
+        }
+        return false;
     }
 
     /// Whether the file is unchanged since it ran. If it changed, everything restarts, or `why` says what's wrong.
@@ -446,24 +458,24 @@ pub const Running = struct {
     fn makeStatics(r: *Running) Error!void {
         const a = r.arena.allocator();
         const u = r.checked.unit;
-        var room: usize = 0;
-        for (u.decls) |*d| if (r.isMade(d)) {
-            room = statics_alignment.forward(room) + @as(usize, @intCast(u.mem(d.kind.static.type, r.checked.variant).size));
-        };
-        if (room > 0) if (try r.asmAt()) |at| {
-            r.near = (os.memory.allocNear(at, room) catch null) orelse return r.fail("no free memory near 0x{x} for its data, which its asm needs", .{at});
-        };
-        var used: usize = 0;
+        const near = for (u.decls) |*d| {
+            if (r.isMade(d)) break try r.asmAt();
+        } else null;
+        if (near) |at| try r.placeStatics(at);
+        var next: usize = 0;
         for (u.decls) |*d| {
             if (!r.isMade(d)) continue;
             const t = d.kind.static.type;
-            const x = if (r.near) |pages| blk: {
-                used = statics_alignment.forward(used);
-                defer used += @intCast(u.mem(t, r.checked.variant).size);
-                break :blk dyn.Value.at(u, r.checked.variant, t, pages.ptr + used);
+            const x = if (near != null) blk: {
+                const p = r.placed[next];
+                next += 1;
+                // A cave had padding in it
+                @memset(p.data, 0);
+                break :blk dyn.Value.at(u, r.checked.variant, t, p.data.ptr);
             } else try dyn.fill.make(a, u, r.checked.variant, t);
             if (d.kind.static.default) |v| dyn.fill.fill(a, x, v) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else r.fail("{s} can't start with its initial value: {t}", .{ d.name, err });
             try r.statics.put(a, d.name, @intFromPtr(x.ptr));
+            try r.names().put(&r.named, d.name, try std.fmt.allocPrint(a, "0x{x}", .{@intFromPtr(x.ptr)}));
         }
         var values: std.ArrayList(Tweaks.Live.Value) = .empty;
         for (r.defined.entries) |*e| for (e.values) |*v| if (v.static) |s| {
@@ -473,18 +485,38 @@ pub const Running = struct {
         if (r.isTweaks()) try r.tweaks().attach(r.file.key, r.live);
     }
 
-    const statics_alignment: std.mem.Alignment = .@"16";
+    /// Places its statics together, so asm that goes beside one reaches them all.
+    fn placeStatics(r: *Running, near: usize) Error!void {
+        const a = r.arena.allocator();
+        const u = r.checked.unit;
+        var parts: std.ArrayList(mem.Placement.Part) = .empty;
+        for (u.decls) |*d| {
+            if (!r.isMade(d)) continue;
+            const size: usize = @intCast(u.mem(d.kind.static.type, r.checked.variant).size);
+            try parts.append(a, .{ .len = @max(size, 1) });
+        }
+        const out = try a.alloc(mem.Placement, parts.items.len);
+        mem.Placement.placeGroup(.{ .parts = parts.items, .near = near, .owner = r.file.place.plugin }, out) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => r.fail("its statics can't have their {d} bytes: {t}", .{ mem.Placement.groupSize(parts.items), err }),
+        };
+        r.placed = out;
+    }
+
+    fn names(r: *Running) *Names {
+        return r.file.files.plugins.host.names;
+    }
 
     /// An address near its asm: the first place that's found, or the game's exe.
     fn asmAt(r: *Running) error{OutOfMemory}!?usize {
         const u = r.checked.unit;
         var any = false;
-        const names = try r.foundStatics();
+        const found = try r.foundStatics();
         for (u.namespaces) |*n| if (r.isOwn(n.source.file)) for (n.code) |code| {
             if (!std.mem.eql(u8, code.language, "asm") or !code.only.contains(r.checked.variant)) continue;
             any = true;
             const where = u.attribute(code.attributes, "Wraith.Patch") orelse u.attribute(code.attributes, "Wraith.Inject") orelse continue;
-            return try r.find(where, names) orelse continue;
+            return try r.find(where, found) orelse continue;
         };
         return if (any) os.module.mainBase() else null;
     }
@@ -505,33 +537,33 @@ pub const Running = struct {
     }
 
     /// The address for `where`, if it's found.
-    fn find(r: *Running, where: *const Unit.Attribute, names: []const W.AddressName) error{OutOfMemory}!?usize {
+    fn find(r: *Running, where: *const Unit.Attribute, first: []const W.AddressName) error{OutOfMemory}!?usize {
         const text = switch (where.arg(0, r.checked.variant) orelse return null) {
             .string => |s| s,
             else => return null,
         };
         var problem: Names.Problem = .init(r.arena.allocator());
-        return r.file.files.plugins.host.names.eval(&.{ .id = r.file.scope() }, text, names, &problem) catch null;
+        return r.names().eval(&.{ .id = r.file.scope() }, text, first, &problem) catch null;
     }
 
     fn findLanguages(r: *Running) Error!void {
-        var names: std.ArrayList([]const u8) = .empty;
-        if (r.file.isPlain()) try names.append(r.arena.allocator(), plugins.languageOf(r.file.place.path));
+        var list: std.ArrayList([]const u8) = .empty;
+        if (r.file.isPlain()) try list.append(r.arena.allocator(), plugins.languageOf(r.file.place.path));
         for (r.checked.unit.namespaces) |n| if (r.isOwn(n.source.file)) {
-            for (n.code) |code| try r.addLanguage(&names, code);
+            for (n.code) |code| try r.addLanguage(&list, code);
             for (n.decls) |d| {
                 const x = r.checked.unit.decl(d);
-                if (x.kind == .function) if (x.kind.function.code) |code| try r.addLanguage(&names, code);
+                if (x.kind == .function) if (x.kind.function.code) |code| try r.addLanguage(&list, code);
             }
         };
-        if (names.items.len == 0 and !r.isTweaks() and r.file.isOn()) return r.fail("no code to run. Add some, like code js {{ ... }}", .{});
-        r.languages = names.items;
+        if (list.items.len == 0 and !r.isTweaks() and r.file.isOn()) return r.fail("no code to run. Add some, like code js {{ ... }}", .{});
+        r.languages = list.items;
     }
 
-    fn addLanguage(r: *Running, names: *std.ArrayList([]const u8), code: Unit.Code) error{OutOfMemory}!void {
+    fn addLanguage(r: *Running, list: *std.ArrayList([]const u8), code: Unit.Code) error{OutOfMemory}!void {
         if (!code.only.contains(r.checked.variant)) return;
-        for (names.items) |n| if (std.mem.eql(u8, n, code.language)) return;
-        try names.append(r.arena.allocator(), code.language);
+        for (list.items) |n| if (std.mem.eql(u8, n, code.language)) return;
+        try list.append(r.arena.allocator(), code.language);
     }
 
     /// The open script for `language`, or null.
@@ -598,16 +630,21 @@ pub const Running = struct {
             r.endBlock(b);
             return .moved;
         }
-        if (!any) return if (r.acts.items.len == 0) .over else .settled;
+        if (!any) return .over;
 
-        for (entries, wanted, r.in) |e, now, *was| {
+        // Once for all of them, as it reads every library
+        const any_new = for (wanted, r.in) |now, was| {
+            if (now and !was) break true;
+        } else false;
+        var why: []const u8 = "";
+        if (any_new and !try r.isCurrent(a, &why)) {
+            if (why.len > 0) for (entries, wanted, r.in) |e, now, was| if (now and !was) r.tweaks().failed(path, e.id, why);
+            return .moved;
+        }
+        for (entries, wanted, r.in, r.heard) |e, now, *was, *heard| {
             if (now and !was.*) {
-                var why: []const u8 = "";
-                if (!try r.isCurrent(a, &why)) {
-                    if (why.len > 0) r.tweaks().failed(path, e.id, why);
-                    return .moved;
-                }
                 try r.tweaks().restart(r.live, e.id);
+                heard.* = try r.tweaks().hashOf(a, e.id);
                 r.file.forget(e.id);
             }
             was.* = now;
@@ -617,28 +654,46 @@ pub const Running = struct {
                 try r.begin(0, r.languages);
                 return .moved;
             }
-        } else for (r.checked.unit.namespaces, 0..) |*n, part| {
-            if (!r.isOwn(n.source.file) or r.hasBegun(@intCast(part))) continue;
-            if (if (r.defined.parts[part]) |e| !wanted[e] else !any) continue;
-            const languages = try r.languagesOf(n);
-            if (languages.len == 0) continue;
-            try r.begin(@intCast(part), languages);
+        } else if (try r.nextPart(wanted, any)) |next| {
+            try r.begin(next.part, next.languages);
             return .moved;
         }
         if (!r.isTweaks()) return r.settled();
-        if (try r.tellOn(wanted)) return .moved;
+        if (try r.tellOn(wanted) or try r.finishOnce(wanted) or try r.tellChanged(wanted)) return .moved;
         r.tweaks().setUp(path, entries, wanted);
-        return if (try r.act()) .moved else r.settled();
+        return r.settled();
     }
 
-    /// Works out which tweaks and groups should run. Returns whether any should.
+    const Next = struct { part: u32, languages: []const []const u8 };
+
+    /// The code to start next: what's shared, then tweaks in turn, each after all of its groups'.
+    fn nextPart(r: *Running, wanted: []const bool, any: bool) error{OutOfMemory}!?Next {
+        const turns: []const u32 = if (r.isTweaks()) try r.tweaks().turnsOf(r.scratch.allocator(), &r.defined) else &.{};
+        var best: ?Next = null;
+        var best_turn: u32 = 0;
+        for (r.checked.unit.namespaces, 0..) |*n, i| {
+            const part: u32 = @intCast(i);
+            if (!r.isOwn(n.source.file) or r.hasBegun(part)) continue;
+            const entry = r.defined.parts[i];
+            if (if (entry) |e| !wanted[e] else !any) continue;
+            const turn = if (entry) |e| turns[e] + 1 else 0;
+            if (best != null and turn >= best_turn) continue;
+            const languages = try r.languagesOf(n);
+            if (languages.len == 0) continue;
+            best = .{ .part = part, .languages = languages };
+            best_turn = turn;
+        }
+        return best;
+    }
+
+    /// Works out which tweaks and groups should run. Returns whether its shared code should.
     fn look(r: *Running, wanted: []bool) bool {
         const f = r.file;
         const any = r.isTweaks() and r.tweaks().wanted(f.key, r.defined.entries, wanted);
         f.files.lock.lock();
         defer f.files.lock.unlock();
         f.files.uses.want(r, wanted);
-        return any or (f.is_on and !r.isTweaks()) or f.files.uses.isUsed(f);
+        return any or (f.is_on and r.has_shared) or f.files.uses.isUsed(f);
     }
 
     fn settled(r: *Running) Looked {
@@ -649,7 +704,7 @@ pub const Running = struct {
         return .settled;
     }
 
-    /// Tells one attachment its tweak is off, last first. False if there are none left.
+    /// Stops one attachment whose tweak is off, last first. False if there are none left.
     fn tellOff(r: *Running, wanted: []const bool) error{OutOfMemory}!bool {
         const t = r.tweaks();
         var i = r.told.items.len;
@@ -669,7 +724,7 @@ pub const Running = struct {
             _ = r.tweaks().setTold(x.attachment, false);
             x.attachment.thing.unref();
         }
-        if (try r.tell(x.attachment, false)) |why| r.file.files.plugins.host.log.print(.err, r.file.scope(), "couldn't turn off {s}: {s}", .{ r.defined.entries[x.entry].title, why });
+        if (try r.tell(x.attachment, .stop)) |why| r.file.files.plugins.host.log.print(.err, r.file.scope(), "couldn't turn off {s}: {s}", .{ r.defined.entries[x.entry].title, why });
     }
 
     /// Tells attachments from `things`, which is ending, that their tweaks are off. Parks until they've run.
@@ -698,7 +753,7 @@ pub const Running = struct {
         return false;
     }
 
-    /// Tells one that its tweak's on, or on with other values. False if they all know.
+    /// Starts one whose tweak's on, or tells it a value changed. False if they all know.
     fn tellOn(r: *Running, wanted: []const bool) Error!bool {
         const t = r.tweaks();
         const a = r.scratch.allocator();
@@ -719,7 +774,7 @@ pub const Running = struct {
                     x.thing.ref();
                     r.told.appendAssumeCapacity(.{ .attachment = x, .entry = @intCast(at), .values = values });
                 }
-                const why = try r.tell(x, true) orelse return true;
+                const why = try r.tell(x, if (told == null) .start else .changed) orelse return true;
                 if (r.file.isEnding()) return true;
                 // One that never went on has nothing to undo
                 if (told == null) {
@@ -736,13 +791,13 @@ pub const Running = struct {
     }
 
     /// Why it couldn't be told, in `scratch`, or null.
-    fn tell(r: *Running, x: *Attachment, on: bool) error{OutOfMemory}!?[]const u8 {
+    fn tell(r: *Running, x: *Attachment, what: Attachment.Call.What) error{OutOfMemory}!?[]const u8 {
         const f = r.file;
-        const c: *Attachment.Call = try .create(x, on, &f.bell);
+        const c: *Attachment.Call = try .create(x, what, &f.bell);
         defer c.destroy();
         // Its plugin is gone, along with its work
         if (!r.tweaks().serve(c)) return null;
-        r.finish(&c.done, &c.stop, if (on) null else Block.patience);
+        r.finish(&c.done, &c.stop, if (what == .stop) Block.patience else null, null);
         return if (c.why) |why| try r.scratch.allocator().dupe(u8, why) else null;
     }
 
@@ -775,7 +830,7 @@ pub const Running = struct {
         const why = try b.start(r.scratch.allocator(), languages) orelse return;
         r.endBlock(b);
         // Being stopped isn't a failure
-        if (f.isEnding()) return;
+        if (f.isEnding() or !r.isPartWanted(part)) return;
         var problem = problemOf(f.place.path, why);
         const entry: ?*const Definition.Entry = if (r.entryOf(part)) |e| &r.defined.entries[e] else null;
         if (entry) |e| problem.of = e.id;
@@ -805,62 +860,49 @@ pub const Running = struct {
         _ = r.blocks.orderedRemove(std.mem.findScalar(*Block, r.blocks.items, b).?);
     }
 
-    /// Reports a finished action, or starts a requested one. False if there's neither.
-    fn act(r: *Running) Error!bool {
-        const f = r.file;
-        for (r.acts.items, 0..) |x, i| if (x.isDone()) {
-            _ = r.acts.swapRemove(i);
-            try r.ended(x);
-            return true;
-        };
-        const at = r.tweaks().takeAsked(f.key, r.defined.entries) orelse return false;
-        const e = &r.defined.entries[at];
-        if (e.is_handle) {
-            try r.actAttached(e, at);
-            return true;
+    /// Undoes one that runs once, as it has. False if there's none.
+    fn finishOnce(r: *Running, wanted: []const bool) error{OutOfMemory}!bool {
+        const at = for (r.defined.entries, wanted, 0..) |e, is, i| {
+            if (is and e.mode == .once) break i;
+        } else return false;
+        var i = r.told.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (r.told.items[i].entry == at) try r.untell(r.told.orderedRemove(i));
         }
-        const u = r.checked.unit;
-        const language = for (u.namespaces[e.part].decls) |d| {
-            const x = u.decl(d);
-            if (x.kind != .function or !x.only.contains(r.checked.variant) or !std.mem.endsWith(u8, x.name, e.function)) continue;
-            if (x.name.len == e.function.len or x.name[x.name.len - e.function.len - 1] == '.') break x.kind.function.code.?.language;
-        } else unreachable;
-        try r.acts.ensureUnusedCapacity(r.arena.allocator(), 1);
-        for (r.blocks.items) |b| if (b.part == e.part) if (try b.act(language, e.function)) |job| {
-            r.acts.appendAssumeCapacity(.{ .work = .{ .job = job }, .entry = at });
-            return true;
-        };
-        r.tweaks().acted(e.id, "its script has stopped");
+        i = r.blocks.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (r.entryOf(r.blocks.items[i].part) == @as(u32, @intCast(at))) r.endBlock(r.blocks.items[i]);
+        }
+        r.in[at] = false;
+        r.tweaks().finished(r.file.key, r.defined.entries[at].id);
         return true;
     }
 
-    /// The last attached is what does it.
-    fn actAttached(r: *Running, e: *const Definition.Entry, at: u32) error{OutOfMemory}!void {
-        const t = r.tweaks();
-        const f = r.file;
-        try r.acts.ensureUnusedCapacity(r.arena.allocator(), 1);
-        const all = try t.attachedTo(r.scratch.allocator(), e.id);
-        defer for (all) |x| x.thing.unref();
-        if (all.len > 0) {
-            const c: *Attachment.Call = try .create(all[all.len - 1], true, &f.bell);
-            if (t.serve(c)) return r.acts.appendAssumeCapacity(.{ .work = .{ .call = c }, .entry = at });
-            c.destroy();
+    /// Tells the code in one tweak or group, and all in it, that a value changed. False if they all know.
+    fn tellChanged(r: *Running, wanted: []const bool) error{OutOfMemory}!bool {
+        const a = r.scratch.allocator();
+        const at: u32 = for (r.defined.entries, wanted, r.heard, 0..) |*e, is, *heard, i| {
+            if (!is or e.values.len == 0) continue;
+            const now = try r.tweaks().hashOf(a, e.id);
+            if (now == heard.*) continue;
+            heard.* = now;
+            break @intCast(i);
+        } else return false;
+        for (r.blocks.items) |b| {
+            const of = r.entryOf(b.part) orelse continue;
+            if (of != at and !r.defined.isIn(of, at)) continue;
+            const why = try b.changed(a) orelse continue;
+            if (r.file.isEnding()) return true;
+            const id = r.defined.entries[of].id;
+            var problem = problemOf(r.file.place.path, why);
+            problem.of = id;
+            r.file.say(problem);
+            r.tweaks().failed(r.file.key, id, try mistakeIn(a, problem));
+            return true;
         }
-        t.acted(e.id, "its plugin has stopped");
-    }
-
-    fn ended(r: *Running, x: Act) error{OutOfMemory}!void {
-        defer x.destroy();
-        const e = &r.defined.entries[x.entry];
-        const said = switch (x.work) {
-            inline else => |w| w.why,
-        };
-        const why = said orelse return r.tweaks().acted(e.id, null);
-        if (r.file.isTold()) return r.tweaks().acted(e.id, null);
-        var problem: Problem = if (x.work == .call) .{ .line = e.line, .message = why } else problemOf(r.file.place.path, why);
-        problem.of = e.id;
-        r.file.say(problem);
-        r.tweaks().acted(e.id, if (x.work == .call) why else try mistakeIn(r.scratch.allocator(), problem));
+        return true;
     }
 
     /// The languages `n` has code in, in order.
@@ -894,14 +936,21 @@ pub const Running = struct {
         return first;
     }
 
-    /// Parks until `done`. With `ns`, asks it to stop after that long.
-    pub fn finish(r: *Running, done: *const atomic.Value(bool), stop: *Fibers.Stop, ns: ?u64) void {
+    /// Whether `part` should still run, as it can be turned off while it starts.
+    fn isPartWanted(r: *Running, part: u32) bool {
+        const wanted = r.scratch.allocator().alloc(bool, r.defined.entries.len) catch return true;
+        const any = r.look(wanted);
+        return if (r.entryOf(part)) |e| wanted[e] else any or r.file.isPlain();
+    }
+
+    /// Parks until `done`. With `ns`, asks it to stop after that long. With `part`, once that shouldn't run.
+    pub fn finish(r: *Running, done: *const atomic.Value(bool), stop: *Fibers.Stop, ns: ?u64, part: ?u32) void {
         const f = r.file;
         var left = ns;
         while (true) {
             const seen = f.bell.seen();
             if (done.load(.acquire)) return;
-            if (ns == null and f.isEnding()) stop.ask(f.bell.fibers);
+            if (ns == null and (f.isEnding() or (part != null and !r.isPartWanted(part.?)))) stop.ask(f.bell.fibers);
             const before = usage.timing.now();
             f.bell.wait(seen, left);
             if (left) |*some| {
@@ -917,26 +966,18 @@ pub const Running = struct {
     fn end(r: *Running) void {
         const f = r.file;
         const log = f.files.plugins.host.log;
-        for (r.acts.items) |x| x.stop(f.bell.fibers);
-        for (r.acts.items) |x| {
-            while (true) {
-                const seen = f.bell.seen();
-                if (x.isDone()) break;
-                f.bell.wait(seen, null);
-            }
-            r.tweaks().acted(r.defined.entries[x.entry].id, null);
-            x.destroy();
-        }
+        for (r.defined.entries, r.in) |e, in| if (in and e.mode == .once) r.tweaks().finished(f.key, e.id);
         r.endUses();
         while (r.told.pop()) |x| r.untell(x) catch log.write(.err, f.scope(), "out of memory");
         while (r.blocks.items.len > 0) r.endBlock(r.blocks.items[r.blocks.items.len - 1]);
         r.endScripts();
         if (r.isTweaks()) r.tweaks().detach(f.key);
+        r.names().removeOwner(&r.named);
         r.scratch.deinit();
         // Running code may still use all of this
         if (r.is_stuck) return;
         r.others.deinit(gpa);
-        if (r.near) |pages| os.memory.free(pages);
+        for (r.placed) |*p| p.free();
         if (r.skry) |c| c.unref();
         r.arena.deinit();
     }

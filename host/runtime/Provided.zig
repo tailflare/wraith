@@ -12,6 +12,7 @@ const Skry = wraith.Skry;
 const Packages = @import("Packages.zig");
 const Plugin = @import("Plugin.zig");
 const Plugins = @import("Plugins.zig");
+const Tasks = @import("Tasks.zig");
 const Things = @import("Things.zig");
 const Locating = @import("Locating.zig");
 
@@ -26,6 +27,9 @@ things: *Things,
 
 /// Each provided object's guards, freed with it, as its dependents may hold the object till then.
 guarded: std.ArrayList(*Guarded) = .empty,
+
+/// Plugins the project's code got something from, which stay loaded till it ends.
+using: std.ArrayList(*Plugins.Entry) = .empty,
 
 lock: os.sync.Mutex = .{},
 
@@ -43,6 +47,26 @@ pub fn deinit(p: *Provided) void {
         a.destroy(g);
     }
     p.guarded.deinit(a);
+    p.letGo();
+    p.using.deinit(a);
+}
+
+/// Its code never ended, so what it uses never unloads.
+pub fn stay(p: *Provided) void {
+    for (p.using.items) |e| e.plugin.?.is_stuck = true;
+    p.letGo();
+}
+
+fn letGo(p: *Provided) void {
+    while (p.using.pop()) |e| p.plugin.host.scripts.?.letGo(e);
+}
+
+/// The id of a plugin it uses that's stopping, so its code has to end.
+pub fn leaving(p: *Provided) ?[]const u8 {
+    p.lock.lock();
+    defer p.lock.unlock();
+    for (p.using.items) |e| if (p.plugin.host.scripts.?.isLeaving(e, p.plugin.id)) return e.id();
+    return null;
 }
 
 /// What one plugin gives, the newest of a trait counting.
@@ -71,7 +95,7 @@ pub fn provide(p: *Provided, T: Skry.TypeId, it: Skry.Any) Skry.Owned {
         skry_rt.close(&g.guarded.owner);
         return .none;
     };
-    return .from(Provision.create(p.plugin.host.a, p.things, said, g.guarded) catch {
+    return .from(Provision.create(p.plugin.host.a, p.things, T.name.slice(), said, g.guarded) catch {
         said.drop();
         skry_rt.close(&g.guarded.owner);
         return .none;
@@ -104,11 +128,11 @@ const Provision = struct {
     said: *List.Said,
     guarded: *Guarded,
 
-    fn create(a: std.mem.Allocator, things: *Things, said: *List.Said, guarded: *Guarded) error{ OutOfMemory, Closing }!*Provision {
+    fn create(a: std.mem.Allocator, things: *Things, name: []const u8, said: *List.Said, guarded: *Guarded) error{ OutOfMemory, Closing }!*Provision {
         const x = try a.create(Provision);
         errdefer a.destroy(x);
         x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .a = a, .said = said, .guarded = guarded };
-        try things.add(&x.thing);
+        try things.addProviding(&x.thing, .{ .kind = .api, .name = name });
         return x;
     }
 
@@ -137,7 +161,36 @@ pub fn get(p: *Provided, T: Skry.TypeId) Skry.Any {
     const name = T.name.slice();
     if (p.in(p.plugin, T, name)) |it| return it;
     for (p.plugin.depends) |d| if (p.in(d, T, name)) |it| return it;
-    return .none;
+    return p.fromAny(T, name) orelse .none;
+}
+
+/// The project's code uses any plugin.
+fn fromAny(p: *Provided, T: Skry.TypeId, name: []const u8) ?Skry.Any {
+    const all = p.plugin.host.scripts orelse return null;
+    if (!std.mem.eql(u8, p.plugin.id, all.project.id())) return null;
+    var at: usize = 0;
+    while (all.useNext(&at)) |e| {
+        const it = p.in(e.plugin.?, T, name) orelse {
+            all.letGo(e);
+            continue;
+        };
+        if (p.track(e)) return it;
+        all.letGo(e);
+        return null;
+    }
+    return null;
+}
+
+/// Takes over `e`'s use. False out of memory.
+fn track(p: *Provided, e: *Plugins.Entry) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    if (std.mem.findScalar(*Plugins.Entry, p.using.items, e) != null) {
+        p.plugin.host.scripts.?.letGo(e);
+        return true;
+    }
+    p.using.append(p.plugin.host.a, e) catch return false;
+    return true;
 }
 
 fn in(p: *Provided, from: *Plugin, T: Skry.TypeId, name: []const u8) ?Skry.Any {
@@ -146,12 +199,12 @@ fn in(p: *Provided, from: *Plugin, T: Skry.TypeId, name: []const u8) ?Skry.Any {
     var arena: std.heap.ArenaAllocator = .init(p.plugin.host.a);
     defer arena.deinit();
     var why: []const u8 = "out of memory";
-    const b = p.bridgeTo(arena.allocator(), from, .{ T, g.of }, &why) catch |err| {
+    const b, const theirs = p.bridgeTo(arena.allocator(), from, .{ T, g.of }, &why) catch |err| {
         if (err == error.OutOfMemory) why = "out of memory";
         log.warn("{s} can't get {s} from {s}: {s}", .{ p.plugin.id, name, from.id, why });
         return null;
     };
-    return b.cross(Skry.Any, .new, name, g.it) catch |err| {
+    return b.cross(Skry.Any, theirs, name, g.it) catch |err| {
         log.warn("{s} can't get {s} from {s}: {t}", .{ p.plugin.id, name, from.id, err });
         return null;
     };
@@ -160,20 +213,36 @@ fn in(p: *Provided, from: *Plugin, T: Skry.TypeId, name: []const u8) ?Skry.Any {
 /// A library's unit as one plugin sees it.
 const Side = struct { name: []const u8, unit: *const lang.Unit, variant: usize };
 
-/// The bridge from the library with trait `of[0]` as `p`'s code was built with it, its old side, to `from`'s `of[1]`.
+/// The bridge between the library with trait `of[0]` as `p`'s code sees it and `from`'s `of[1]`, and which side `from`'s is.
 /// `why` is in `a`.
-fn bridgeTo(p: *Provided, a: std.mem.Allocator, from: *Plugin, of: [2]Skry.TypeId, why: *[]const u8) error{ OutOfMemory, Failed }!*skry_rt.Bridge {
+fn bridgeTo(p: *Provided, a: std.mem.Allocator, from: *Plugin, of: [2]Skry.TypeId, why: *[]const u8) error{ OutOfMemory, Failed }!struct { *skry_rt.Bridge, skry_rt.Bridge.Side } {
     const mine = try sideOf(a, p.plugin, of[0], why);
     const theirs = try sideOf(a, from, of[1], why);
     const found = try p.plugin.host.bridges.between(a, .{ .unit = mine.unit, .variant = mine.variant }, .{ .unit = theirs.unit, .variant = theirs.variant }, why) orelse return error.Failed;
-    if (found.first != .old) return fail(a, why, "it needs a newer {s}", .{mine.name});
-    return found.bridge;
+    if (found.first == .old) return .{ found.bridge, .new };
+    // It's enough if only what the library uses is newer
+    if (!try hasAll(a, theirs.unit, mine.unit)) return fail(a, why, "it needs a newer {s}", .{mine.name});
+    return .{ found.bridge, .old };
+}
+
+/// Whether `there` can take the place of `here`, another version of its library, apart from what that uses.
+fn hasAll(a: std.mem.Allocator, there: *const lang.Unit, here: *const lang.Unit) error{OutOfMemory}!bool {
+    for (here.decls, 0..) |d, i| {
+        if (d.instance != null or d.visibility != .public or here.libraryOf(@fromBackingInt(@intCast(i))) != null) continue;
+        const at = there.find(d.name) orelse return false;
+        if ((try lang.compat.compareDecl(a, here, i, there, @backingInt(at))).breaks.len > 0) return false;
+    }
+    return true;
 }
 
 /// The library `plugin`'s code has trait `T` from.
 fn sideOf(a: std.mem.Allocator, plugin: *Plugin, T: Skry.TypeId, why: *[]const u8) error{ OutOfMemory, Failed }!Side {
     const name = T.name.slice();
-    const c = plugin.checked orelse return fail(a, why, "{s} has no Skry library", .{plugin.id});
+    const all = plugin.host.scripts;
+    const c = plugin.checked orelse if (all != null and plugin == all.?.project.plugin) all.?.checkedToBridge(a, why) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.Failed,
+    } else return fail(a, why, "{s} has no Skry library", .{plugin.id});
     const seen = c.seen() orelse return fail(a, why, "{s} can't run its Skry", .{plugin.id});
     const u = seen.unit;
     const d = u.find(name) orelse return fail(a, why, "{s} has no {s}", .{ plugin.id, name });
@@ -199,6 +268,22 @@ fn fail(a: std.mem.Allocator, why: *[]const u8, comptime fmt: []const u8, args: 
     return error.Failed;
 }
 
+pub fn providers(p: *Provided, T: Skry.TypeId) skry.ConstSlice(W.Provider) {
+    return p.things.display.providers.answer(T.name.slice());
+}
+
+pub fn provided(p: *Provided) skry.ConstSlice(W.Provider) {
+    return p.things.display.providers.answer(null);
+}
+
+pub fn providedChanged(p: *Provided, heard: Tasks.Work) Skry.Owned {
+    const all = &p.things.display.providers;
+    return all.watches.add(all.a, p.things, heard) catch {
+        heard.drop();
+        return .none;
+    };
+}
+
 // Everyone's
 
 pub fn list(p: *Provided) Skry.Promise(skry.Slice(W.PluginInfo)) {
@@ -217,8 +302,12 @@ pub fn readPackage(p: *Provided, path: []const u8) Skry.Promise(Packages.Result)
     return p.plugin.host.plugins.readPackage(path);
 }
 
-pub fn installPackage(p: *Provided, path: []const u8) Skry.Promise(W.PackageError) {
+pub fn installPackage(p: *Provided, path: []const u8) Skry.Promise(Plugins.Control.Changed) {
     return p.plugin.host.plugins.installPackage(path);
+}
+
+pub fn installNeeded(p: *Provided, depends: []const W.Dependency) Skry.Promise(Plugins.Control.Changed) {
+    return p.plugin.host.plugins.installNeeded(depends);
 }
 
 pub fn available(p: *Provided) Skry.Promise(Plugins.Control.Listed) {

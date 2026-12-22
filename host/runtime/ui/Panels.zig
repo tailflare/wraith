@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
+const math = @import("lib_math");
 const wraith = @import("wraith");
 const PanelWindows = @import("../overlay/PanelWindows.zig");
 const Tasks = @import("../Tasks.zig");
@@ -13,15 +14,17 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const log = std.log.scoped(.panels);
 
 pub const Build = @typeInfo(@TypeOf(W.Panels.add)).@"fn".param_types[2].?;
+const Closed = @typeInfo(@TypeOf(W.Panels.add)).@"fn".param_types[3].?;
 
 /// Runs its work soon, on any thread.
 pub const Due = Tasks.Work;
 
-/// A `Wraith.Panel`.
+/// A `Wraith.OverlayPanel`.
 pub const Panel = struct {
     thing: Things.Thing,
     a: std.mem.Allocator,
     build: Things.Callback(Build),
+    closed: ?Things.Callback(Closed),
 
     /// For `showing` and `over`.
     lock: os.sync.Mutex = .{},
@@ -35,25 +38,29 @@ pub const Panel = struct {
     /// Whether a task is running it, and whether to run it again after.
     const Work = enum(u8) { none, running, again };
 
-    /// Null with `build` dropped if it can't be.
-    fn window(things: *Things, options: W.PanelOptions, build: Build) ?*Panel {
-        const p = create(things, build) catch {
+    /// Null with `build` and `closed` dropped if it can't be.
+    fn window(things: *Things, options: W.PanelOptions, build: Build, closed: Closed) ?*Panel {
+        const p = create(things, options.key.slice(), build, closed) catch {
             build.drop();
+            if (closed.table != null) closed.drop();
             return null;
         };
         const one = things.display.overlay.panels.add(options, .init(p, describe), .init(p, due)) catch null;
         return p.show(one);
     }
 
-    /// `build` is still the caller's on an error.
-    fn create(things: *Things, build: Build) error{ OutOfMemory, Closing }!*Panel {
+    /// `build` and `closed` are still the caller's on an error.
+    fn create(things: *Things, key: []const u8, build: Build, closed: Closed) error{ OutOfMemory, Closing }!*Panel {
         const a = things.display.overlay.a;
         const p = try a.create(Panel);
         errdefer a.destroy(p);
         // References for its holder and itself until it ends
-        p.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .a = a, .build = .init(things, build) };
-        errdefer p.build.forget();
-        try things.add(&p.thing);
+        p.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .a = a, .build = .init(things, build), .closed = if (closed.table != null) .init(things, closed) else null };
+        errdefer {
+            p.build.forget();
+            if (p.closed) |*f| f.forget();
+        }
+        try things.addProviding(&p.thing, .{ .kind = .panel, .name = key });
         return p;
     }
 
@@ -108,11 +115,19 @@ pub const Panel = struct {
     fn run(p: *Panel) void {
         while (true) {
             if (p.take()) |showing| {
-                // Free its contents before telling the plugin that nothing calls it any more
-                const enters = p.build.enter();
-                defer if (enters) p.build.leave();
-                defer showing.release();
-                if (enters) showing.in.run();
+                const was_closed = closed: {
+                    // Free its contents before telling the plugin that nothing calls it any more
+                    const enters = p.build.enter();
+                    defer if (enters) p.build.leave();
+                    defer showing.release();
+                    if (enters) showing.in.run();
+                    break :closed showing.in.wasClosed();
+                };
+                // Out of the build, as it may drop the panel, which waits for that
+                if (was_closed) if (p.closed) |*f| if (f.enter()) {
+                    defer f.leave();
+                    f.invoke(.{});
+                };
             }
             if (p.work.cmpxchgStrong(.running, .none, .acq_rel, .monotonic) == null) break;
             p.work.store(.running, .release);
@@ -153,6 +168,24 @@ pub const Panel = struct {
         showing.in.setOpen(open);
     }
 
+    pub fn rect(p: *Panel) ?math.Rect {
+        const showing = p.take() orelse return null;
+        defer showing.release();
+        return showing.in.rectNow();
+    }
+
+    pub fn setSize(p: *Panel, size: math.Size) void {
+        const showing = p.take() orelse return;
+        defer showing.release();
+        showing.in.setShape(null, size);
+    }
+
+    pub fn setRect(p: *Panel, to: math.Rect) void {
+        const showing = p.take() orelse return;
+        defer showing.release();
+        showing.in.setShape(.{ .x = @floatFromInt(to.x), .y = @floatFromInt(to.y) }, .{ .width = to.width, .height = to.height });
+    }
+
     pub fn drop(p: *Panel) void {
         p.thing.drop();
     }
@@ -172,6 +205,7 @@ pub const Panel = struct {
         };
         if (showing) |x| x.release();
         p.build.end();
+        if (p.closed) |*f| f.end();
         t.unref();
     }
 
@@ -201,8 +235,8 @@ const Showing = struct {
 
 /// A plugin's `Things`, as its `Wraith.Panels`.
 pub const Api = opaque {
-    pub fn add(x: *Api, options: W.PanelOptions, build: Build) W.Panel {
+    pub fn add(x: *Api, options: W.PanelOptions, build: Build, closed: Closed) W.OverlayPanel {
         const things: *Things = @ptrCast(@alignCast(x));
-        return .from(Panel.window(things, options, build) orelse return .none);
+        return .from(Panel.window(things, options, build, closed) orelse return .none);
     }
 };

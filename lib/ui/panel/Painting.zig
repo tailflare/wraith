@@ -179,7 +179,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
         },
         .toggle => |v| {
             var on = if (x.unanswered(n)) |now| now.on else v.on;
-            if (n.tool) {
+            if (n.tool or n.size == .small) {
                 const now: Widgets.Ticked = if (n.partly and !on) .part else .of(on);
                 var t: Toolbar = .{ .w = x.w, .r = r };
                 if (t.ticked(v.label, now, "")) x.say(n, .{ .on = !on });

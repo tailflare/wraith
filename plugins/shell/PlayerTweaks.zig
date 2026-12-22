@@ -86,14 +86,14 @@ const Key = struct {
     of: *PlayerTweaks,
     id: []const u8,
     title: []const u8,
-    is_action: bool,
+    runs_once: bool,
 
     fn create(p: *PlayerTweaks, t: *const W.TweakInfo) error{OutOfMemory}!*Key {
         const k = try p.a.create(Key);
         errdefer p.a.destroy(k);
         const id = try p.a.dupe(u8, t.id.slice());
         errdefer p.a.free(id);
-        k.* = .{ .of = p, .id = id, .title = try p.a.dupe(u8, t.title.slice()), .is_action = t.kind == .action };
+        k.* = .{ .of = p, .id = id, .title = try p.a.dupe(u8, t.title.slice()), .runs_once = t.mode == .once };
         p.refs.retain();
         return k;
     }
@@ -118,8 +118,8 @@ const Key = struct {
         const tweaks = k.of.api.tweaks();
         try tweaks.press(k.id);
         if (!k.of.wants.says.load(.monotonic)) return;
-        const on = k.is_action or tweaks.isOn(k.id);
-        _ = k.of.api.toasts().push(.{ .kind = if (on) .success else .info, .title = .from(k.title), .text = .from(if (k.is_action) "Done" else if (on) "On" else "Off"), .seconds = 2 });
+        const on = k.runs_once or tweaks.isOn(k.id);
+        _ = k.of.api.toasts().push(.{ .kind = if (on) .success else .info, .title = .from(k.title), .text = .from(if (k.runs_once) "Done" else if (on) "On" else "Off"), .seconds = 2 });
     }
 };
 
@@ -225,11 +225,11 @@ fn line(d: Ui.Draw, at: Vec2f, said: []const u8, style: Ui.TextStyle) void {
     _ = d.text(.{ .x = at.x, .y = at.y + @round((row_h - d.measure(said, style).y) / 2) }, said, style);
 }
 
-/// How it's doing: filled while it's on, and pointed if it's only run.
+/// How it's doing: filled while it's on, and pointed if it runs once.
 fn mark(d: Ui.Draw, at: Vec2f, t: *const W.TweakInfo) void {
     const colors = d.colors();
     const color = if (t.state == .failed) colors.danger else if (!t.on) colors.dim else if (t.state == .running) colors.success else colors.warn;
-    if (t.kind == .action) return d.shape(&[_]Vec2f{ .{ .x = at.x - 3, .y = at.y - 4 }, .{ .x = at.x + 4, .y = at.y }, .{ .x = at.x - 3, .y = at.y + 4 } }, color);
+    if (t.mode == .once) return d.shape(&[_]Vec2f{ .{ .x = at.x - 3, .y = at.y - 4 }, .{ .x = at.x + 4, .y = at.y }, .{ .x = at.x - 3, .y = at.y + 4 } }, color);
     d.circle(at, 4, color, if (t.on or t.state == .failed) 0 else 1.5);
 }
 

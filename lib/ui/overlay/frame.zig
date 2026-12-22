@@ -16,7 +16,7 @@ const mix = paint.mix;
 const bar_h = Windows.bar_h;
 
 /// How far outside its edges a window can be grabbed, or inside for one outside the game, where the real window ends.
-const reach = 5;
+const reach = Windows.reach;
 const button_w = 42;
 
 /// Its cut corner, and the lines across it.
@@ -252,9 +252,7 @@ const Painting = struct {
         const w = x.w;
         const t = &w.theme.colors;
         const of = f.page();
-        // Its edges are held there when it's outside the game
-        const side: f32 = if (sized and f.out) reach else 1;
-        const in: Rect = .{ .x = r.x + side, .y = r.y + bar_h, .w = @max(r.w - 2 * side, 1), .h = @max(r.h - bar_h - side, 1) };
+        const in = Windows.contents(f, r);
         const back = w.p;
         defer w.p = back;
         c.ImGui_SetCursorScreenPos(.{ .x = in.x, .y = in.y });

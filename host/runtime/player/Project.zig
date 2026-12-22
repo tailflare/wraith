@@ -37,6 +37,9 @@ listeners: [3]?Listener = @splat(null),
 pub const Listener = struct {
     ctx: *anyopaque,
     changed: *const fn (ctx: *anyopaque, path: ?[]const u8) void,
+
+    /// Told first of each file that was removed, or replaced with another.
+    left: ?*const fn (ctx: *anyopaque, path: []const u8) void = null,
 };
 
 pub fn deinit(p: *Project) void {
@@ -73,15 +76,31 @@ pub fn read(p: *Project, a: std.mem.Allocator, path: []const u8) error{ OutOfMem
     return a.dupe(u8, p.all.items[p.find(path) orelse return error.NotFound].data);
 }
 
+pub fn has(p: *Project, path: []const u8) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return p.find(path) != null;
+}
+
 pub fn write(p: *Project, path: []const u8, data: []const u8) error{ OutOfMemory, InvalidPath }!void {
+    return p.put(path, data, false);
+}
+
+/// Adds to the end, or creates it.
+pub fn append(p: *Project, path: []const u8, data: []const u8) error{ OutOfMemory, InvalidPath }!void {
+    return p.put(path, data, true);
+}
+
+fn put(p: *Project, path: []const u8, data: []const u8, adds: bool) error{ OutOfMemory, InvalidPath }!void {
     if (!files.isValid(path)) return error.InvalidPath;
     {
-        const bytes = try p.a.dupe(u8, data);
-        errdefer p.a.free(bytes);
         p.lock.lock();
         defer p.lock.unlock();
         const at = p.placeOf(path);
-        if (p.find(path) != null) {
+        const is_there = p.find(path) != null;
+        const bytes = try std.mem.concat(p.a, u8, &.{ if (adds and is_there) p.all.items[at].data else "", data });
+        errdefer p.a.free(bytes);
+        if (is_there) {
             p.a.free(p.all.items[at].data);
             p.all.items[at].data = bytes;
         } else {
@@ -101,7 +120,17 @@ pub fn remove(p: *Project, path: []const u8) void {
         p.free(&.{p.all.orderedRemove(p.find(path) orelse return)});
         _ = p.changes.fetchAdd(1, .release);
     }
+    p.leave(path);
     p.told(path);
+}
+
+/// What `path` is called in it, whatever its case, as on disk. Allocated with `a`. Null if it isn't there.
+pub fn spelled(p: *Project, a: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?[]const u8 {
+    p.lock.lock();
+    defer p.lock.unlock();
+    if (p.find(path)) |i| return try a.dupe(u8, p.all.items[i].path);
+    for (p.all.items) |f| if (std.ascii.eqlIgnoreCase(f.path, path)) return try a.dupe(u8, f.path);
+    return null;
 }
 
 /// The paths in `folder` that end with `suffix`, allocated with `a`. Empty for every folder.
@@ -141,11 +170,24 @@ pub fn replace(p: *Project, these: []const File) error{ OutOfMemory, InvalidPath
         std.mem.swap(std.ArrayList(File), &p.all, &fresh);
         _ = p.changes.fetchAdd(1, .release);
     }
+    // Before the rest hear, as that can restart what ran
+    for (fresh.items) |was| if (!p.isAs(was)) p.leave(was.path);
     p.told(null);
 }
 
 fn told(p: *Project, path: ?[]const u8) void {
     for (p.listeners) |x| if (x) |l| l.changed(l.ctx, path);
+}
+
+fn leave(p: *Project, path: []const u8) void {
+    for (p.listeners) |x| if (x) |l| if (l.left) |left| left(l.ctx, path);
+}
+
+/// Whether `f` is in it, unchanged.
+fn isAs(p: *Project, f: File) bool {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return std.mem.eql(u8, p.all.items[p.find(f.path) orelse return false].data, f.data);
 }
 
 fn isIn(path: []const u8, folder: []const u8) bool {

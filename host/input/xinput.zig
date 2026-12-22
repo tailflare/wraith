@@ -121,6 +121,15 @@ pub fn find() ?GetState {
     return null;
 }
 
+/// `XInputSetState` from the newest DLL there is.
+pub fn findSet() ?X.XInputSetState_fn {
+    for (dll_names) |name| {
+        const base = os.module.systemBase(name) catch continue;
+        return @ptrFromInt(os.module.findExport(base, "XInputSetState") orelse continue);
+    }
+    return null;
+}
+
 const testing = std.testing;
 
 test "a pad in our terms" {

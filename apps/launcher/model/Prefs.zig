@@ -35,6 +35,9 @@ pub const Saved = struct {
     opacity: f32 = 0.9,
     showDevelop: bool = false,
 
+    /// Only the top of the Develop page's log shows.
+    foldLog: bool = false,
+
     /// Print Screen is the launcher's, to take screenshots of Windows with.
     screenshots: bool = false,
 

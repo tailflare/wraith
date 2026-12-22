@@ -34,6 +34,8 @@ pub const Module = @import("Module.zig");
 pub const Range = @import("Range.zig");
 /// RWX pages for code we write.
 pub const pages = @import("pages.zig");
+/// What's used in the game's memory, and whose it is.
+pub const claims = @import("claims.zig");
 /// Unused padding in a module's code.
 pub const caves = @import("caves.zig");
 /// Where a hook's relay and stub go: a cave, near pages or far.
@@ -53,5 +55,6 @@ test {
     _ = Location;
     _ = pages;
     _ = caves;
+    _ = claims;
     _ = Placement;
 }

@@ -85,6 +85,12 @@ pub const By = struct {
     /// Null is the host.
     owner: ?*const Owner = null,
     name: []const u8 = "",
+    /// Whose memory it's in, `name` if empty.
+    plugin: []const u8 = "",
+
+    pub fn who(by: By) mem.claims.Who {
+        return .{ .id = by.name, .plugin = if (by.plugin.len > 0) by.plugin else by.name };
+    }
 };
 
 /// Gets the registers, with the ip at the target. Moving it jumps there.

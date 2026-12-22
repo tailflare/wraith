@@ -10,13 +10,13 @@ const rt = @import("skry_rt_zig");
 const About = @import("../About.zig");
 const Answers = @import("../game/Answers.zig");
 const jobs = @import("../jobs.zig");
+const Picking = @import("Picking.zig");
+const Project = @import("../player/Project.zig");
 const Tasks = @import("../Tasks.zig");
+const Things = @import("../Things.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
-
-const sys = os.sys;
-const F = sys.Win32.Storage.FileSystem;
 
 const Files = @This();
 
@@ -26,11 +26,17 @@ const gpa = usage.heap.named("files");
 
 tasks: *Tasks,
 
+/// Null in tests, with nobody to ask.
+things: ?*Things = null,
+
 /// Whose `data` and the rest are.
 id: []const u8,
 
 /// Where it's installed, if it is.
 folder: ?[]const u8,
+
+/// If it's the project's code, which `plugin` is in, as it is in memory.
+project: ?*Project = null,
 
 /// Null in tests, with nowhere but whole paths and its own folder.
 about: ?*About,
@@ -143,6 +149,16 @@ pub fn showAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.
     return f.start(W.FilesError, .{ from, path }, showAt);
 }
 
+pub fn pickPath(f: *Files, options: W.PathOptions) Error!?[]const u8 {
+    const path = try jobs.wait(f.tasks, Error, f.pickPathAsync(options));
+    // Awaited, a null one is empty
+    return if (path.len > 0) path else null;
+}
+
+pub fn pickPathAsync(f: *Files, options: W.PathOptions) Picking.Asked.Promise {
+    return Picking.Asked.start(f, options);
+}
+
 const Call = struct {
     files: *Files,
 
@@ -170,7 +186,7 @@ fn start(f: *Files, comptime R: type, args: anytype, comptime work: anytype) Skr
 
 /// The folder `from` is.
 fn base(f: *const Files, a: Allocator, from: W.FilesFrom) ![]const u8 {
-    return (if (from == .plugin) f.folder else if (from == .pictures) try os.shell.folderAlloc(a, .pictures) else if (f.about) |about| try f.baseIn(a, from, about.get()) else null) orelse
+    return (if (from == .plugin) f.folder orelse (if (f.project) |p| p.folder else null) else if (from == .pictures) try os.shell.folderAlloc(a, .pictures) else if (f.about) |about| try f.baseIn(a, from, about.get()) else null) orelse
         rt.explain(f.tasks.runtime, error.InvalidPath, "no {s} folder here", .{std.enums.tagName(W.FilesFrom, from) orelse "such"});
 }
 
@@ -197,6 +213,33 @@ fn resolved(f: *const Files, a: Allocator, from: W.FilesFrom, path: []const u8) 
     return full;
 }
 
+/// A path in the project, as it has them. Null if `path` isn't in it. Empty for all of it.
+fn inProject(f: *const Files, a: Allocator, from: W.FilesFrom, path: []const u8) !?struct { *Project, []const u8 } {
+    const p = f.project orelse return null;
+    if (from != .plugin or path.len == 0 or std.fs.path.isAbsolute(path)) return null;
+    const root = "C:\\project";
+    const full = try std.fs.path.resolve(a, &.{ root, path });
+    if (full.len != root.len and !os.path.within(root, full)) return rt.explain(f.tasks.runtime, error.InvalidPath, "{s} is outside the project", .{path});
+    const said = try a.dupe(u8, std.mem.trimStart(u8, full[root.len..], "\\"));
+    std.mem.replaceScalar(u8, said, '\\', '/');
+    if (try p.spelled(a, said)) |file| return .{ p, file };
+    // Perhaps a folder, whatever its case
+    for (try p.list(a, "", "")) |one| if (one.len > said.len and one[said.len] == '/' and std.ascii.startsWithIgnoreCase(one, said)) return .{ p, one[0..said.len] };
+    return .{ p, said };
+}
+
+/// Why it has no file at `path`.
+fn notThere(p: *Project, a: Allocator, path: []const u8) error{ OutOfMemory, IsDir, FileNotFound } {
+    const under = p.list(a, path, "") catch |err| return err;
+    return if (path.len == 0 or under.len > 0) error.IsDir else error.FileNotFound;
+}
+
+/// All of a file.
+fn bytesOf(c: Call, from: W.FilesFrom, path: []const u8) ![]const u8 {
+    if (try c.files.inProject(c.a, from, path)) |x| return x[0].read(c.a, x[1]) catch |err| return if (err == error.NotFound) notThere(x[0], c.a, x[1]) else err;
+    return cwd().readFileAlloc(c.files.io(), try c.files.resolved(c.a, from, path), c.a, .unlimited);
+}
+
 /// `err` as the API's error, with an explanation where needed.
 fn explained(f: *const Files, err: anyerror) Error {
     const r = f.tasks.runtime;
@@ -219,6 +262,13 @@ fn explained(f: *const Files, err: anyerror) Error {
 const cwd = std.Io.Dir.cwd;
 
 fn readAt(c: Call, from: W.FilesFrom, path: []const u8) !Skry.Blob {
+    if (try c.files.inProject(c.a, from, path) != null) {
+        const data = try bytesOf(c, from, path);
+        const blob = c.files.tasks.runtime.blob(data.len);
+        if (blob.owner.table == null) return error.OutOfMemory;
+        @memcpy(@constCast(blob.bytes.slice()), data);
+        return blob;
+    }
     const on = c.files.io();
     const full = try c.files.resolved(c.a, from, path);
     const file = try cwd().openFile(on, full, .{});
@@ -235,10 +285,16 @@ fn readAt(c: Call, from: W.FilesFrom, path: []const u8) !Skry.Blob {
 }
 
 fn writeAt(c: Call, from: W.FilesFrom, path: []const u8, data: []const u8) !void {
+    if (try c.files.inProject(c.a, from, path)) |x| return x[0].write(x[1], data) catch |err| return badName(err);
     return files.writeOne(c.a, c.files.io(), try c.files.resolved(c.a, from, path), data);
 }
 
+fn badName(err: error{ OutOfMemory, InvalidPath }) error{ OutOfMemory, BadPathName } {
+    return if (err == error.InvalidPath) error.BadPathName else error.OutOfMemory;
+}
+
 fn appendAt(c: Call, from: W.FilesFrom, path: []const u8, data: []const u8) !void {
+    if (try c.files.inProject(c.a, from, path)) |x| return x[0].append(x[1], data) catch |err| return badName(err);
     const on = c.files.io();
     const full = try c.files.resolved(c.a, from, path);
     try cwd().createDirPath(on, std.fs.path.dirname(full) orelse full);
@@ -248,51 +304,54 @@ fn appendAt(c: Call, from: W.FilesFrom, path: []const u8, data: []const u8) !voi
     try file.writePositionalAll(on, data, (try file.stat(on)).size);
 }
 
-const directory = 0x10;
-const reparse_point = 0x400;
-
-/// 1970, as Windows counts from 1601 in 100 ns.
-const unix_epoch = 116_444_736_000_000_000;
-
 fn listAt(c: Call, from: W.FilesFrom, path: []const u8) !skry.ConstSlice(W.FileInfo) {
+    if (try c.files.inProject(c.a, from, path)) |x| return listProject(c, x[0], x[1]);
     const on = c.files.io();
     var dir = try cwd().openDir(on, try c.files.resolved(c.a, from, path), .{ .iterate = true });
     defer dir.close(on);
     var out: std.ArrayList(W.FileInfo) = .empty;
-    // Windows has their sizes in the folder, where `statFile` opens each
-    const Info = F.FILE_FULL_DIR_INFO;
-    const room = try c.a.alignedAlloc(u8, .of(Info), 64 << 10);
-    while (sys.ok(F.GetFileInformationByHandleEx(@fromBackingInt(@bitCast(@intFromPtr(dir.handle))), .FileFullDirectoryInfo, room.ptr, @intCast(room.len)))) {
-        var at: usize = 0;
-        while (true) {
-            const e: *const Info = @ptrCast(@alignCast(room.ptr + at));
-            const wide = @as([*]const u16, @ptrCast(&e.FileName))[0 .. e.FileNameLength / 2];
-            const name = try std.unicode.wtf16LeToWtf8Alloc(c.held, wide);
-            const attributes: u32 = e.FileAttributes;
-            if (attributes & reparse_point != 0) {
-                // The link's target, if it exists
-                if (dir.statFile(on, name, .{})) |stat| try out.append(c.a, infoOf(name, stat)) else |_| {}
-            } else if (!std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..")) try out.append(c.a, .{
-                .name = .from(name),
-                .isFolder = attributes & directory != 0,
-                .size = @intCast(e.EndOfFile),
-                .modified = @divFloor(e.LastWriteTime - unix_epoch, 10_000),
-            });
-            if (e.NextEntryOffset == 0) break;
-            at += e.NextEntryOffset;
-        }
+    for (try os.folder.entriesAlloc(c.held, dir)) |e| {
+        // A link is its target, if it exists
+        if (e.is_link) {
+            if (dir.statFile(on, e.name, .{})) |stat| try out.append(c.a, infoOf(e.name, stat)) else |_| {}
+        } else try out.append(c.a, .{ .name = .from(e.name), .isFolder = e.is_folder, .size = e.size, .modified = e.modified });
     }
-    const why = os.sys.Win32.Foundation.GetLastError();
-    if (why != .ERROR_NO_MORE_FILES and why != .ERROR_FILE_NOT_FOUND) return error.Unexpected;
-    std.mem.sort(W.FileInfo, out.items, {}, struct {
+    return sorted(c, out.items);
+}
+
+fn sorted(c: Call, all: []W.FileInfo) !skry.ConstSlice(W.FileInfo) {
+    std.mem.sort(W.FileInfo, all, {}, struct {
         fn before(_: void, x: W.FileInfo, y: W.FileInfo) bool {
             return std.ascii.orderIgnoreCase(x.name.slice(), y.name.slice()) == .lt;
         }
     }.before);
-    return .from(try c.held.dupe(W.FileInfo, out.items));
+    return .from(try c.held.dupe(W.FileInfo, all));
+}
+
+fn listProject(c: Call, p: *Project, folder: []const u8) !skry.ConstSlice(W.FileInfo) {
+    var out: std.array_hash_map.String(W.FileInfo) = .empty;
+    for (try p.list(c.a, "", "")) |path| {
+        if (folder.len > 0 and !(path.len > folder.len and path[folder.len] == '/' and std.mem.startsWith(u8, path, folder))) continue;
+        const rest = path[if (folder.len > 0) folder.len + 1 else 0..];
+        const end = std.mem.findScalar(u8, rest, '/');
+        const name = try c.held.dupe(u8, rest[0 .. end orelse rest.len]);
+        // Removed since it was listed
+        const size = if (end == null) (p.read(c.a, path) catch |err| if (err == error.NotFound) continue else return err).len else 0;
+        try out.put(c.a, name, .{ .name = .from(name), .isFolder = end != null, .size = size, .modified = 0 });
+    }
+    if (out.count() == 0 and folder.len > 0) return if (try p.spelled(c.a, folder) != null) error.NotDir else error.FileNotFound;
+    return sorted(c, out.values());
 }
 
 fn infoAt(c: Call, from: W.FilesFrom, path: []const u8) !W.FileInfo {
+    if (try c.files.inProject(c.a, from, path)) |x| {
+        const name: skry.String = .from(try c.held.dupe(u8, std.fs.path.basename(x[1])));
+        const data = x[0].read(c.a, x[1]) catch |err| switch (if (err == error.NotFound) notThere(x[0], c.a, x[1]) else err) {
+            error.IsDir => return .{ .name = name, .isFolder = true, .size = 0, .modified = 0 },
+            else => |e| return e,
+        };
+        return .{ .name = name, .isFolder = false, .size = data.len, .modified = 0 };
+    }
     const full = try c.files.resolved(c.a, from, path);
     return infoOf(try c.held.dupe(u8, std.fs.path.basename(full)), try cwd().statFile(c.files.io(), full, .{}));
 }
@@ -302,13 +361,35 @@ fn infoOf(name: []const u8, stat: std.Io.File.Stat) W.FileInfo {
 }
 
 fn removeAt(c: Call, from: W.FilesFrom, path: []const u8) !void {
+    if (try c.files.inProject(c.a, from, path)) |x| {
+        if (try x[0].spelled(c.a, x[1]) != null) return x[0].remove(x[1]);
+        const why = notThere(x[0], c.a, x[1]);
+        return if (why == error.IsDir) error.DirNotEmpty else why;
+    }
     const on = c.files.io();
     const full = try c.files.resolved(c.a, from, path);
     const stat = try cwd().statFile(on, full, .{});
     if (stat.kind == .directory) try cwd().deleteDir(on, full) else try cwd().deleteFile(on, full);
 }
 
+/// In, into or out of the project. A folder can't go into it from disk.
+fn moveProject(c: Call, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path: []const u8) !void {
+    if (infoAt(c, to, to_path)) |_| return error.PathAlreadyExists else |err| if (err != error.FileNotFound) return err;
+    const data = bytesOf(c, from, path) catch |err| {
+        const p, const folder = if (err == error.IsDir) try c.files.inProject(c.a, from, path) orelse return err else return err;
+        if (folder.len == 0) return err;
+        for (try p.list(c.a, folder, "")) |inner| {
+            try writeAt(c, to, try std.mem.concat(c.a, u8, &.{ to_path, inner[folder.len..] }), try p.read(c.a, inner));
+            p.remove(inner);
+        }
+        return;
+    };
+    try writeAt(c, to, to_path, data);
+    return removeAt(c, from, path);
+}
+
 fn moveAt(c: Call, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path: []const u8) !void {
+    if (try c.files.inProject(c.a, from, path) != null or try c.files.inProject(c.a, to, to_path) != null) return moveProject(c, from, path, to, to_path);
     const on = c.files.io();
     const before = try c.files.resolved(c.a, from, path);
     const after = try c.files.resolved(c.a, to, to_path);
@@ -318,6 +399,8 @@ fn moveAt(c: Call, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path
 }
 
 fn makeFolderAt(c: Call, from: W.FilesFrom, path: []const u8) !void {
+    // The project's are there once they have a file
+    if (try c.files.inProject(c.a, from, path) != null) return;
     try cwd().createDirPath(c.files.io(), try c.files.resolved(c.a, from, path));
 }
 
@@ -334,8 +417,7 @@ fn versionAt(c: Call, from: W.FilesFrom, path: []const u8) !W.FileVersion {
 }
 
 fn readZipAt(c: Call, from: W.FilesFrom, path: []const u8) !skry.ConstSlice(W.FileData) {
-    const bytes = try cwd().readFileAlloc(c.files.io(), try c.files.resolved(c.a, from, path), c.a, .unlimited);
-    const there = try files.zip.read(c.held, bytes);
+    const there = try files.zip.read(c.held, try c.held.dupe(u8, try bytesOf(c, from, path)));
     const all = try c.held.alloc(W.FileData, there.len);
     for (there, all) |one, *to| to.* = .{ .path = .from(one.path), .data = .from(one.data) };
     return .from(all);
@@ -344,7 +426,7 @@ fn readZipAt(c: Call, from: W.FilesFrom, path: []const u8) !skry.ConstSlice(W.Fi
 fn writeZipAt(c: Call, from: W.FilesFrom, path: []const u8, these: []const W.FileData) !void {
     const all = try c.a.alloc(files.File, these.len);
     for (these, all) |one, *to| to.* = .{ .path = one.path.slice(), .data = one.data.slice() };
-    return files.writeOne(c.a, c.files.io(), try c.files.resolved(c.a, from, path), try files.zip.write(c.a, all, .stored));
+    return writeAt(c, from, path, try files.zip.write(c.a, all, .stored));
 }
 
 fn showAt(c: Call, from: W.FilesFrom, path: []const u8) !void {
@@ -413,4 +495,57 @@ test "files are written whole, added to, read, listed, moved and removed, inside
     try testing.expectEqualStrings("no data folder here", rt.explanation(h.runtime, error.InvalidPath));
     const full = try f.fullPath(.plugin, "x/y");
     try testing.expect(std.mem.startsWith(u8, full, root));
+}
+
+test "the project's code has its files as they are in memory" {
+    const Harness = @import("../Harness.zig");
+    const on = testing.io;
+    const a = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(on, ".", a);
+    defer a.free(root);
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    var project: Project = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
+    defer project.deinit();
+    var it: Files = .{ .tasks = &h.plugins[0].tasks, .id = "project", .folder = null, .project = &project, .about = null };
+    const f: W.Files = .from(&it);
+
+    // Before it's saved anywhere
+    try project.write("Files/a.txt", "one");
+    const blob = try f.read(.plugin, "files\\A.txt");
+    defer blob.owner.drop();
+    try testing.expectEqualStrings("one", blob.bytes.slice());
+    try testing.expectError(error.NotFound, f.read(.plugin, "Files/b.txt"));
+    try testing.expectError(error.WrongKind, f.read(.plugin, "Files"));
+    try testing.expectError(error.InvalidPath, f.read(.plugin, "../a.txt"));
+    try testing.expectError(error.InvalidPath, f.fullPath(.plugin, "Files/a.txt"));
+
+    try f.append(.plugin, "Files/a.txt", " two");
+    try f.write(.plugin, "Files/in/b.txt", "b");
+    const all = try f.list(.plugin, "files");
+    try testing.expectEqual(2, all.len);
+    try testing.expectEqualStrings("a.txt", all[0].name.slice());
+    try testing.expectEqual(7, all[0].size);
+    try testing.expect(all[1].isFolder);
+    try testing.expectEqual(1, (try f.list(.plugin, ".")).len);
+    try testing.expectError(error.NotFound, f.list(.plugin, "none"));
+    try testing.expect((try f.info(.plugin, "Files/in")).isFolder);
+    try testing.expectError(error.Exists, f.move(.plugin, "Files/a.txt", .plugin, "Files/in/b.txt"));
+    try f.move(.plugin, "Files/a.txt", .plugin, "c.txt");
+    try testing.expectError(error.NotFound, f.info(.plugin, "Files/a.txt"));
+    try testing.expectError(error.NotEmpty, f.remove(.plugin, "Files"));
+    try f.move(.plugin, "Files", .plugin, "Moved");
+    try testing.expectError(error.NotFound, f.info(.plugin, "Files"));
+    try f.remove(.plugin, "Moved/in/b.txt");
+    try f.writeZip(.plugin, "all.zip", &[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }});
+    try testing.expectEqualStrings("one", (try f.readZip(.plugin, "all.zip"))[0].data.slice());
+
+    // Whole paths are the folder's, which only has what's saved
+    project.folder = try a.dupe(u8, root);
+    const full = try f.fullPath(.plugin, "c.txt");
+    try testing.expect(std.mem.startsWith(u8, full, root));
+    try testing.expectError(error.NotFound, f.info(.plugin, full));
 }

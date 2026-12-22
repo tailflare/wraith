@@ -66,6 +66,7 @@ pub const Lang = struct {
     pub const PartWriter = parts.Writer;
     pub const newPart = parts.new;
     pub const runPart = parts.run;
+    pub const partChanged = parts.changed;
     pub const endPart = parts.end;
     pub const replaced = typed.replaced;
     pub const rawIn = typed.rawIn;

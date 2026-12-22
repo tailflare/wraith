@@ -15,6 +15,7 @@ pub fn releaseAll() void {
 }
 
 test {
+    _ = @import("blocks.zig");
     _ = heap;
     _ = timing;
     _ = traces;

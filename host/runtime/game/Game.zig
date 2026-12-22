@@ -13,6 +13,8 @@ const Answers = @import("Answers.zig");
 const Originals = @import("Originals.zig");
 const Tasks = @import("../Tasks.zig");
 const Memory = @import("Memory.zig").Memory;
+const Calls = @import("Calls.zig");
+const Reservation = @import("Reservation.zig");
 const Code = @import("Code.zig").Code;
 const Hooks = @import("Hooks.zig").Hooks;
 const Addresses = @import("Addresses.zig").Addresses;
@@ -39,6 +41,9 @@ a: std.mem.Allocator,
 
 /// Its plugin, by its id.
 owner: Names.Owner,
+
+/// The plugin its code belongs to, if that's another id, as a script's of the project is.
+plugin: []const u8 = "",
 log: *Log,
 
 /// Makes its promises and explains its errors.
@@ -54,6 +59,9 @@ player: *Player,
 /// What `plugin.skry` is read with.
 api: *const Api,
 
+/// Null in tests of only the game.
+calls: ?*Calls = null,
+
 /// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
@@ -66,6 +74,7 @@ closing: bool = false,
 
 /// Memory it has, by where it starts.
 held: std.hash_map.Auto(usize, Held) = .empty,
+reservations: std.DoublyLinkedList = .{},
 
 /// Reserved space.
 rooms: u32 = 0,
@@ -168,25 +177,6 @@ pub fn images(a: std.mem.Allocator) error{OutOfMemory}![]mem.Search.Span {
     return out.toOwnedSlice(a);
 }
 
-/// Adds plugins' memory in `size` bytes from `start` to `out`, allocated with `a`.
-pub fn heldIn(a: std.mem.Allocator, start: usize, size: usize, out: *std.ArrayList(W.Claim)) error{OutOfMemory}!void {
-    everyone.lock.lock();
-    defer everyone.lock.unlock();
-    var node = everyone.list.first;
-    while (node) |n| : (node = n.next) {
-        const g: *Game = @fieldParentPtr("node", n);
-        g.lock.lock();
-        defer g.lock.unlock();
-        var it = g.held.valueIterator();
-        while (it.next()) |h| {
-            const bytes = h.slice();
-            const at = @intFromPtr(bytes.ptr);
-            if (at >= start +| size or start >= at + bytes.len) continue;
-            try out.append(a, .{ .start = at, .size = bytes.len, .kind = .memory, .plugin = .from(try a.dupe(u8, g.owner.id)), .hook = .from(null), .hooked = .from(null), .depth = 0, .calls = 0, .total = 0, .running = 0, .left = false });
-        }
-    }
-}
-
 /// Removes its hooks and patches, newest first, and refuses more. Waits for running calls. May block.
 pub fn close(g: *Game) void {
     while (true) {
@@ -215,11 +205,12 @@ pub fn deinit(g: *Game) void {
     var it = g.held.valueIterator();
     while (it.next()) |h| h.free();
     g.held.deinit(g.a);
+    while (g.reservations.popFirst()) |n| Reservation.of(n).free();
 }
 
 /// Whose a hook or patch is.
 pub fn by(g: *Game) hook.Hook.By {
-    return .{ .owner = @ptrCast(g), .name = g.owner.id };
+    return .{ .owner = @ptrCast(g), .name = g.owner.id, .plugin = g.plugin };
 }
 
 /// A hook or patch, as its `Wraith.Hook` or `Wraith.Patch`.
@@ -324,14 +315,38 @@ pub fn track(g: *Game, c: *Change) error{Closing}!void {
 
 /// Memory we allocated.
 pub const Held = union(enum) {
-    pages: os.memory.PageSlice,
+    pages: struct { bytes: os.memory.PageSlice, claimed: *mem.claims.Claim },
     data: mem.Placement,
+
+    /// `size` bytes of 0 for `plugin`, near `near` if there's room. 0 is anywhere.
+    pub fn make(plugin: []const u8, size: usize, near: usize) !Held {
+        if (near != 0) {
+            const p = try mem.Placement.place(.{ .target = near, .data = size, .owner = plugin });
+            // A cave had padding in it
+            @memset(p.data, 0);
+            return .{ .data = p };
+        }
+        return claimed(plugin, try os.memory.allocAny(size));
+    }
+
+    /// The same, at `address`.
+    pub fn makeAt(plugin: []const u8, size: usize, address: usize) !Held {
+        return claimed(plugin, try os.memory.allocAt(address, size) orelse return error.InUse);
+    }
+
+    fn claimed(plugin: []const u8, bytes: os.memory.PageSlice) !Held {
+        errdefer os.memory.free(bytes);
+        return .{ .pages = .{ .bytes = bytes, .claimed = try mem.claims.add(.memory, @intFromPtr(bytes.ptr), bytes.len, .of(plugin)) } };
+    }
 
     pub fn free(h: Held) void {
         switch (h) {
-            .pages => |p| os.memory.free(p),
-            .data => |d| {
-                var x = d;
+            .pages => |p| {
+                mem.claims.drop(p.claimed);
+                os.memory.free(p.bytes);
+            },
+            .data => |p| {
+                var x = p;
                 x.free();
             },
         }
@@ -339,7 +354,7 @@ pub const Held = union(enum) {
 
     pub fn slice(h: Held) []const u8 {
         return switch (h) {
-            .pages => |p| p,
+            .pages => |p| p.bytes,
             .data => |d| d.data,
         };
     }
@@ -387,14 +402,20 @@ pub fn letGo(g: *Game, address: usize) ?Held {
     return if (g.held.fetchRemove(address)) |kv| kv.value else null;
 }
 
-/// Text like `, by example.other` for who hooked or patched `address`, or empty.
+/// Text like `, by example.other` for whose the code at `address` is, or empty.
 pub fn holder(address: usize) []const u8 {
     const a = Answers.fresh() catch return "";
-    for (hook.registry.found(a, address, mem.insn.max_len) catch return "") |f| {
-        if (f.placed or f.owner.len == 0) continue;
-        return std.fmt.allocPrint(a, ", by {s}", .{f.owner}) catch "";
+    for (mem.claims.found(a, address, mem.insn.max_len) catch return "") |c| {
+        if (c.owner.len > 0) return std.fmt.allocPrint(a, ", by {s}", .{c.owner}) catch "";
     }
     return "";
+}
+
+/// Text like `, by example.other` for whose claim keeps `g` out, or empty.
+pub fn blocker(g: *Game, kind: mem.claims.Kind, address: usize, size: usize) []const u8 {
+    const a = Answers.fresh() catch return "";
+    const c = (mem.claims.blocker(a, kind, address, size, g.by().who()) catch null) orelse return "";
+    return if (c.owner.len == 0) "" else std.fmt.allocPrint(a, ", by {s}", .{c.owner}) catch "";
 }
 
 /// Runs detours as tasks of their plugins'. `fibers` outlives it.

@@ -178,18 +178,6 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             return if (hk.enabled.load(.acquire)) hk.closure.code else null;
         }
 
-        /// Calls one of a part's own that takes nothing.
-        pub fn act(cx: *Call, hk: *Hooked) Fail!void {
-            const callee, const args = try prepare(cx, hk, hk.signature, &.{});
-            switch (try L.invoke(cx, callee, args)) {
-                .ok => |v| L.dropResult(cx.on, v),
-                .thrown => |t| {
-                    cx.message = t.full;
-                    return error.Raise;
-                },
-            }
-        }
-
         /// None of `life`'s handlers are called any more.
         pub fn disable(core: *Core, life: *const script.Life) void {
             var at = core.hooked;

@@ -298,6 +298,9 @@ trait Daemon {
     /// A plugin from the catalog, at `version` or its newest, after what it depends on.
     async fn installPlugin(id: string, version: ?string) BootError![]Wraith.PluginChange;
 
+    /// The `.wrp` at `path`, a full path, after what it depends on from the catalog.
+    async fn installPackage(path: string) BootError![]Wraith.PluginChange;
+
     /// A plugin the catalog installed, with every installed plugin that depends on it. An essential's installed again when a game it's for is played.
     async fn uninstallPlugin(id: string) BootError![]Wraith.PluginChange;
 

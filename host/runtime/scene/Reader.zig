@@ -161,7 +161,7 @@ fn create(handle: *PluginScene.Handle, how: How) error{ OutOfMemory, Closing, Ta
     defer s.lock.unlock();
     if (handle.mapped != null) return error.Taken;
     try s.readers.ensureUnusedCapacity(s.a, 1);
-    try things.add(&x.thing);
+    try things.addProviding(&x.thing, .{ .kind = .reads, .name = handle.kind.name });
     s.readers.appendAssumeCapacity(x);
     handle.mapped = x;
     if (x.isPlugins()) handle.kind.written_by += 1;

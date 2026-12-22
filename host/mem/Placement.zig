@@ -1,4 +1,4 @@
-//! Places code and its data in the game within reach of each other. Tries `near` pages, `cave` padding, a `far` zone with a relay, then `anywhere`.
+//! Places code and its data in the game within reach of each other. Tries `near` pages, a `far` zone with a small relay, `cave` padding, then `anywhere`.
 
 const Placement = @This();
 
@@ -9,15 +9,17 @@ const usage = @import("lib_usage");
 
 const pages = @import("pages.zig");
 const caves = @import("caves.zig");
+const claims = @import("claims.zig");
 
-pub const Tier = enum { near, cave, far, anywhere };
+/// In the order they're tried.
+pub const Tier = enum { near, far, cave, anywhere };
 pub const Tiers = std.EnumSet(Tier);
 
 /// How the target gets to the code.
 pub const Jump = enum {
     /// `jmp rel32`.
     near,
-    /// `jmp rel32` to an absolute jump in a cave near the target.
+    /// `jmp rel32` to a `jmp [pointer]` near the target, each in a cave.
     relay,
     /// An absolute jump, which takes more bytes at the target.
     absolute,
@@ -39,6 +41,10 @@ pub const Request = struct {
     wide: bool = false,
     /// Whether the target jumps to the code. Slot stubs don't.
     jump: bool = true,
+    /// Fails if it can't be in reach of the target.
+    only_near: bool = false,
+    /// The plugin it's claimed for. Empty for Wraith's own.
+    owner: []const u8 = "",
 };
 
 /// One of the things `placeGroup` puts side by side.
@@ -57,6 +63,8 @@ pub const Group = struct {
     reach: []const usize = &.{},
     /// Code that reads its data in place, which near and cave spots have to reach too.
     readers: []const usize = &.{},
+    /// Like `Request.owner`.
+    owner: []const u8 = "",
 };
 
 /// Empty if it didn't ask for any.
@@ -66,9 +74,11 @@ tier: Tier,
 jump: Jump = .near,
 /// The cave for a `.relay` jump.
 relay: usize = 0,
-/// The code's arena, shared with the data if they fit together, then the data's and the relay's.
-held: [3]?*Arena = @splat(null),
+/// The code's arena, shared with the data if they fit together, then the data's, the relay's and its pointer's.
+held: [4]?*Arena = @splat(null),
 linked: bool = false,
+/// Of its code and data. A relay's and a cave's are their arenas'.
+claimed: [2]?*claims.Claim = @splat(null),
 
 /// Tiers it may use. Tests narrow it to force one.
 pub var tiers: Tiers = .full;
@@ -79,7 +89,10 @@ pub var relays: bool = true;
 pub fn place(request: Request) !Placement {
     lock.lock();
     defer lock.unlock();
-    return placeLocked(request);
+    var p = try placeLocked(request);
+    errdefer p.drop();
+    try p.claim(request.owner);
+    return p;
 }
 
 /// Bytes `parts` take side by side.
@@ -122,6 +135,7 @@ pub fn placeGroup(group: Group, out: []Placement) !void {
         .points = points.items,
         .wide = has_data,
         .jump = false,
+        .owner = group.owner,
     });
     const arena = base.held[0].?;
     const start = @intFromPtr(if (has_code) base.code.ptr else base.data.ptr);
@@ -133,7 +147,7 @@ pub fn placeGroup(group: Group, out: []Placement) !void {
     for (group.parts, out) |part, *p| {
         at = std.mem.alignForward(usize, at, part.alignment);
         const bytes = bytesAt(start + at, part.len);
-        p.* = .{ .tier = base.tier, .held = .{ arena, null, null } };
+        p.* = .{ .tier = base.tier, .held = .{ arena, null, null, null } };
         if (part.target == 0) {
             p.data = bytes;
         } else {
@@ -143,23 +157,16 @@ pub fn placeGroup(group: Group, out: []Placement) !void {
         at += part.len;
     }
     arena.refs += @intCast(group.parts.len - 1);
-    if (base.tier != .far or !relays) return;
+    errdefer for (out) |*o| o.drop();
     for (group.parts, out) |part, *p| {
-        if (part.target == 0) continue;
-        const none: Span = .{};
-        const relay = findCave(part.target, arch.abs_jmp_len, &none) orelse continue;
-        p.held[2] = addCave(relay, arch.abs_jmp_len, true) catch |err| {
-            for (out) |*o| o.drop();
-            return err;
-        };
-        p.relay = relay;
-        p.jump = .relay;
+        try p.claim(group.owner);
+        if (part.target != 0 and base.tier == .far and relays) try p.addRelay(part.target, group.owner);
     }
 }
 
 fn placeLocked(request: Request) !Placement {
     for (std.enums.values(Tier)) |tier| {
-        if (!tiers.contains(tier)) continue;
+        if (!tiers.contains(tier) or (request.only_near and (tier == .far or tier == .anywhere))) continue;
         const found = switch (tier) {
             .near => try placeNear(request),
             .cave => try placeCave(request),
@@ -178,8 +185,11 @@ pub fn link(self: *Placement, target: usize, entry: usize) !arch.Jmp {
         .near => out.bytes[0..arch.near_jmp_len].* = arch.encodeNearJmp(target, entry) orelse return error.OutOfReach,
         .relay => {
             out.bytes[0..arch.near_jmp_len].* = arch.encodeNearJmp(target, self.relay) orelse return error.OutOfReach;
-            try sys.memory.writeCode(self.relay, &arch.encodeAbsJmp(entry));
+            const pointer = self.held[3].?.start;
+            const through = arch.encodeJmpThrough(self.relay, pointer) orelse return error.OutOfReach;
             self.linked = true;
+            try sys.memory.writeCode(pointer, std.mem.asBytes(&entry));
+            try sys.memory.writeCode(self.relay, &through);
         },
         .absolute => {
             out.bytes[0..arch.abs_jmp_len].* = arch.encodeAbsJmp(entry);
@@ -194,12 +204,18 @@ pub fn jumpLen(self: *const Placement) u8 {
     return if (self.jump == .absolute) arch.abs_jmp_len else arch.near_jmp_len;
 }
 
-/// Puts the relay cave back. Takes no locks, so it's fine with threads frozen.
+/// Puts the relay's caves back. Takes no locks, so it's fine with threads frozen.
 pub fn unlink(self: *Placement) bool {
     if (!self.linked) return true;
     self.linked = false;
-    sys.memory.writeCode(self.relay, &self.held[2].?.what.relay) catch return false;
-    return true;
+    var restored = true;
+    for (self.held[2..]) |held| {
+        const arena = held.?;
+        sys.memory.writeCode(arena.start, arena.what.relay[0..arena.len]) catch {
+            restored = false;
+        };
+    }
+    return restored;
 }
 
 /// Unlinks it too. Code there mustn't be running.
@@ -210,9 +226,31 @@ pub fn free(self: *Placement) void {
     self.drop();
 }
 
+fn claim(self: *Placement, owner: []const u8) !void {
+    for ([_][]u8{ self.code, self.data }, [_]claims.Kind{ .code, .memory }, &self.claimed) |bytes, kind, *c| {
+        if (bytes.len > 0) c.* = try claims.add(kind, @intFromPtr(bytes.ptr), bytes.len, .of(owner));
+    }
+}
+
 fn drop(self: *Placement) void {
+    for (self.claimed) |c| if (c) |x| claims.drop(x);
+    self.claimed = @splat(null);
     for (self.held) |a| if (a) |arena| arena.drop();
     self.held = @splat(null);
+}
+
+/// Only a relay near `from` that jumps to `to`. `free` puts its caves back.
+pub fn placeRelay(from: usize, to: usize, owner: []const u8) !Placement {
+    var p: Placement = .{ .tier = .far };
+    {
+        lock.lock();
+        defer lock.unlock();
+        try p.addRelay(from, owner);
+    }
+    if (p.jump != .relay) return error.OutOfReach;
+    errdefer p.free();
+    _ = try p.link(from, to);
+    return p;
 }
 
 /// Whether we placed something there, like data that code has to reach.
@@ -232,12 +270,14 @@ const Arena = struct {
     tier: Tier,
     /// A far page's zone, see `pages.zoneKey`.
     zone: usize = 0,
+    /// Null for a page, which only its parts claim.
+    claimed: ?*claims.Claim = null,
     what: union(enum) {
         page: pages.Slice,
         /// Writable, with its old contents.
         cave: struct { saved: []u8, was: sys.memory.Protection = .read_execute },
-        /// The bytes that were there before the jump. Written with `writeCode`, so protection doesn't change.
-        relay: [arch.abs_jmp_len]u8,
+        /// What a relay's jump or pointer replaced. Written with `writeCode`, so protection doesn't change.
+        relay: [max_relay]u8,
     },
 
     fn take(self: *Arena, len: usize, alignment: usize) ?usize {
@@ -277,6 +317,7 @@ const Arena = struct {
             },
             .relay => {},
         }
+        if (self.claimed) |c| claims.drop(c);
         gpa.destroy(self);
     }
 };
@@ -287,6 +328,9 @@ var arenas: std.ArrayList(*Arena) = .empty;
 
 /// Caves are padding, so only small things go in one.
 const max_cave = 1024;
+
+/// The longer of a relay's jump and pointer. They're apart, as some games only have short padding.
+const max_relay = @max(arch.jmp_through_len, @sizeOf(usize));
 
 /// What a spot has to be in rel32 reach of, all of it.
 const Span = struct {
@@ -313,7 +357,9 @@ const Span = struct {
     }
 
     fn page(self: Span, len: usize) !?pages.Slice {
-        return pages.allocNearSpan(self.lo, self.hi +| 1, len);
+        // Windows gives each its own 64 KB of space, so the rest is for what's placed later
+        const whole = std.mem.alignForward(usize, len, 1 << 16);
+        return try pages.allocNearSpan(self.lo, self.hi +| 1, whole) orelse pages.allocNearSpan(self.lo, self.hi +| 1, len);
     }
 };
 
@@ -360,7 +406,7 @@ fn bytesAt(at: usize, len: usize) []u8 {
 /// Code then data at `at`.
 fn together(r: Request, at: usize, arena: *Arena, tier: Tier) Placement {
     const layout = layoutOf(r);
-    return .{ .code = bytesAt(at, r.code), .data = bytesAt(at + layout.data_at, r.data), .tier = tier, .held = .{ arena, null, null } };
+    return .{ .code = bytesAt(at, r.code), .data = bytesAt(at + layout.data_at, r.data), .tier = tier, .held = .{ arena, null, null, null } };
 }
 
 const Filter = struct {
@@ -391,16 +437,33 @@ fn addPage(page: pages.Slice, tier: Tier, zone: usize) !*Arena {
     return arena;
 }
 
-fn addCave(at: usize, len: usize, relay: bool) !*Arena {
+/// Finds one with `findCave` and claims it, looking again if someone else just did.
+fn claimCave(kind: claims.Kind, near: usize, len: usize, span: *const Span, target: usize, owner: []const u8) !?*claims.Claim {
+    while (findCave(near, len, span, target)) |at| {
+        return claims.add(kind, at, len, .of(owner)) catch |err| switch (err) {
+            error.Claimed => continue,
+            error.OutOfMemory => |e| return e,
+        };
+    }
+    return null;
+}
+
+/// Takes over `claimed`, even if it fails.
+fn addCave(claimed: *claims.Claim) !*Arena {
+    errdefer claims.drop(claimed);
+    const at = claimed.start;
+    const len = claimed.len;
+    const relay = claimed.kind == .relay;
     const arena = try gpa.create(Arena);
     errdefer gpa.destroy(arena);
     const there: [*]const u8 = @ptrFromInt(at);
     if (relay) {
-        arena.* = .{ .start = at, .len = len, .refs = 1, .tier = .far, .what = .{ .relay = there[0..arch.abs_jmp_len].* } };
+        arena.* = .{ .start = at, .len = len, .refs = 1, .tier = .far, .claimed = claimed, .what = .{ .relay = undefined } };
+        @memcpy(arena.what.relay[0..len], there[0..len]);
     } else {
         const saved = try gpa.dupe(u8, there[0..len]);
         errdefer gpa.free(saved);
-        arena.* = .{ .start = at, .len = len, .tier = .cave, .what = .{ .cave = .{ .saved = saved } } };
+        arena.* = .{ .start = at, .len = len, .tier = .cave, .claimed = claimed, .what = .{ .cave = .{ .saved = saved } } };
         arena.what.cave.was = try makeWritable(at, len);
     }
     errdefer if (!relay) restoreProtection(at, len, arena.what.cave.was);
@@ -436,13 +499,15 @@ fn writableOn(page: usize) ?sys.memory.Protection {
     return null;
 }
 
-fn findCave(near: usize, len: usize, span: *const Span) ?usize {
-    return caves.findCodeCave(near, len, .{ .context = span, .accept = struct {
+/// One in reach of `span` that isn't claimed, and not where the jump at `target` goes.
+fn findCave(near: usize, len: usize, span: *const Span, target: usize) ?usize {
+    const Wanted = struct { span: *const Span, target: usize };
+    const wanted: Wanted = .{ .span = span, .target = target };
+    return caves.findCodeCave(near, len, .{ .context = &wanted, .accept = struct {
         fn accept(context: ?*const anyopaque, at: usize, n: usize) bool {
-            const s: *const Span = @ptrCast(@alignCast(context.?));
-            if (!s.reachedBy(at, n)) return false;
-            for (arenas.items) |a| if (a.overlaps(at, n)) return false;
-            return true;
+            const w: *const Wanted = @ptrCast(@alignCast(context.?));
+            const in_jump = at < w.target + arch.relocate.max_stolen_bytes and w.target < at + n;
+            return !in_jump and w.span.reachedBy(at, n) and claims.isFree(at, n);
         }
     }.accept });
 }
@@ -468,16 +533,16 @@ fn placeCave(r: Request) !?Placement {
     if (layout.total > max_cave) return null;
     const span = if (wide(r)) imageSpan(r) orelse targetSpan(r) else targetSpan(r);
     if (reuse(r, span, .{ .cave = true })) |t| return together(r, t[1], t[0], .cave);
-    if (try newCave(r.target, layout.total, layout.alignment, span)) |t| return together(r, t[1], t[0], .cave);
+    if (try newCave(r.target, layout.total, layout.alignment, span, r.owner)) |t| return together(r, t[1], t[0], .cave);
     if (r.code == 0 or r.data == 0) return null;
 
-    const code = (try newCave(r.target, r.code, 16, span)) orelse return null;
-    var p: Placement = .{ .code = bytesAt(code[1], r.code), .tier = .cave, .held = .{ code[0], null, null } };
+    const code = (try newCave(r.target, r.code, 16, span, r.owner)) orelse return null;
+    var p: Placement = .{ .code = bytesAt(code[1], r.code), .tier = .cave, .held = .{ code[0], null, null, null } };
     errdefer p.drop();
     var near_code: Span = .{};
     near_code.add(code[1]);
     near_code.add(code[1] + r.code);
-    const data = (try newCave(r.target, r.data, r.data_align, near_code)) orelse {
+    const data = (try newCave(r.target, r.data, r.data_align, near_code, r.owner)) orelse {
         p.drop();
         return null;
     };
@@ -486,10 +551,9 @@ fn placeCave(r: Request) !?Placement {
     return p;
 }
 
-fn newCave(near: usize, len: usize, alignment: usize, span: Span) !?struct { *Arena, usize } {
+fn newCave(near: usize, len: usize, alignment: usize, span: Span, owner: []const u8) !?struct { *Arena, usize } {
     const room = len + alignment - 1;
-    const at = findCave(near, room, &span) orelse return null;
-    const arena = try addCave(at, room, false);
+    const arena = try addCave(try claimCave(.cave, near, room, &span, near, owner) orelse return null);
     return .{ arena, arena.take(len, alignment).? };
 }
 
@@ -500,12 +564,21 @@ fn placeFar(r: Request) !?Placement {
     if (r.code == 0 or !r.jump) return p;
     p.jump = .absolute;
     if (!relays) return p;
-    const none: Span = .{};
-    const at = findCave(r.target, arch.abs_jmp_len, &none) orelse return p;
-    p.held[2] = try addCave(at, arch.abs_jmp_len, true);
-    p.relay = at;
-    p.jump = .relay;
+    try p.addRelay(r.target, r.owner);
     return p;
+}
+
+/// Gives far code a relay near `target`, if there are caves for one.
+fn addRelay(p: *Placement, target: usize, owner: []const u8) !void {
+    const none: Span = .{};
+    const jump = try addCave(try claimCave(.relay, target, arch.jmp_through_len, &none, target, owner) orelse return);
+    errdefer jump.drop();
+    var span: Span = .{};
+    span.add(jump.start);
+    p.held[3] = try addCave(try claimCave(.relay, jump.start, @sizeOf(usize), &span, target, owner) orelse return jump.drop());
+    p.held[2] = jump;
+    p.relay = jump.start;
+    p.jump = .relay;
 }
 
 fn placeAnywhere(r: Request) !?Placement {
@@ -668,6 +741,19 @@ const tests = struct {
         try testing.expect(reaches(@intFromPtr(out[1].code.ptr), @intFromPtr(out[0].data.ptr) + 599));
     }
 
+    test "far comes before a cave, unless it has to be near" {
+        defer reset();
+        tiers = .initMany(&.{ .cave, .far });
+        var out: [2]Placement = undefined;
+        try placeGroup(.{ .parts = &.{ .{ .len = 8 }, .{ .len = 8 } }, .near = @intFromPtr(&target) }, &out);
+        defer for (&out) |*p| p.free();
+        for (out) |p| try testing.expectEqual(Tier.far, p.tier);
+        try testing.expectEqual(out[0].held[0], out[1].held[0]);
+        var cave = place(.{ .target = @intFromPtr(&target), .data = 8, .only_near = true }) catch return error.SkipZigTest;
+        defer cave.free();
+        try testing.expectEqual(Tier.cave, cave.tier);
+    }
+
     test "a group's cave goes back when its last part does" {
         defer reset();
         only(.cave);
@@ -714,18 +800,43 @@ const tests = struct {
             defer p.free();
             if (p.jump != .relay) return error.SkipZigTest;
             try testing.expect(reaches(p.relay, at));
-            const before = @as(*const [arch.abs_jmp_len]u8, @ptrFromInt(p.relay)).*;
+            const there: *const [arch.jmp_through_len]u8 = @ptrFromInt(p.relay);
+            const pointer: *const [@sizeOf(usize)]u8 = @ptrFromInt(p.held[3].?.start);
+            const before = there.*;
+            const pointer_before = pointer.*;
             const jmp = try p.link(at, @intFromPtr(p.code.ptr));
             try testing.expectEqual(arch.near_jmp_len, jmp.len);
-            try testing.expectEqualSlices(u8, &arch.encodeAbsJmp(@intFromPtr(p.code.ptr)), @as(*const [arch.abs_jmp_len]u8, @ptrFromInt(p.relay)));
+            try testing.expectEqualSlices(u8, &arch.encodeJmpThrough(p.relay, @intFromPtr(pointer)).?, there);
+            try testing.expectEqual(@intFromPtr(p.code.ptr), std.mem.readInt(usize, pointer, .little));
             try testing.expect(p.unlink());
-            try testing.expectEqualSlices(u8, &before, @as(*const [arch.abs_jmp_len]u8, @ptrFromInt(p.relay)));
+            try testing.expectEqualSlices(u8, &before, there);
+            try testing.expectEqualSlices(u8, &pointer_before, pointer);
         }
         relays = false;
         var p = try place(.{ .target = at, .code = 16 });
         defer p.free();
         try testing.expectEqual(Jump.absolute, p.jump);
         try testing.expectEqual(arch.abs_jmp_len, (try p.link(at, @intFromPtr(p.code.ptr))).len);
+    }
+
+    test "a relay stays out of what its jump goes over" {
+        defer reset();
+        const gap = findCave(@intFromPtr(&target), arch.jmp_through_len, &.{}, 0) orelse return error.SkipZigTest;
+        var p = placeRelay(gap, @intFromPtr(&target), "") catch return error.SkipZigTest;
+        defer p.free();
+        for (p.held[2..]) |held| try testing.expect(!held.?.overlaps(gap, arch.near_jmp_len));
+    }
+
+    test "nothing goes where it's claimed" {
+        defer reset();
+        const at = @intFromPtr(&target);
+        const gap = findCave(at, arch.jmp_through_len, &.{}, at) orelse return error.SkipZigTest;
+        const claimed = try claims.add(.reserved, gap, arch.jmp_through_len, .of("a"));
+        defer claims.drop(claimed);
+        var p = placeRelay(at, at, "a") catch return error.SkipZigTest;
+        defer p.free();
+        for (p.held[2..]) |held| try testing.expect(!held.?.overlaps(gap, arch.jmp_through_len));
+        try testing.expect(!claims.isFree(p.relay, 1));
     }
 
     test "caves are held, writable while ours, and put back" {
@@ -743,7 +854,7 @@ const tests = struct {
         @memset(p.data, 0x5A);
 
         // It's reserved for us, and our own don't overlap
-        if (findCave(at, 16, &.{})) |other| try testing.expect(other + 16 <= start or other >= start + before.len);
+        if (findCave(at, 16, &.{}, at)) |other| try testing.expect(other + 16 <= start or other >= start + before.len);
         if (place(.{ .target = at, .data = 16 })) |placed| {
             var second = placed;
             const second_at = @intFromPtr(second.data.ptr);

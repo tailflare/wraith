@@ -43,7 +43,7 @@ opened: u32 = 0,
 /// For building a row.
 said: std.heap.ArenaAllocator,
 
-const Tweak = struct { title: []const u8, id: []const u8, says: []const u8, action: bool };
+const Tweak = struct { title: []const u8, id: []const u8, says: []const u8, once: bool };
 const Place = struct { name: []const u8, whose: []const u8, address: ?usize, code: bool };
 
 const Row = struct {
@@ -166,12 +166,8 @@ fn take(f: *Finder) !void {
     for (infos) |*one| if (one.plugin.len == 0) tweaks.appendAssumeCapacity(.{
         .title = try a.dupe(u8, one.title.slice()),
         .id = try a.dupe(u8, one.id.slice()),
-        .says = try std.fmt.allocPrint(a, "{s}, {s}", .{ switch (one.kind) {
-            .tweak => "Tweak",
-            .group => "Group",
-            else => "Action",
-        }, if (one.places.len > 0) one.places.slice()[0].file.slice() else "" }),
-        .action = one.kind == .action,
+        .says = try std.fmt.allocPrint(a, "{s}, {s}", .{ if (one.kind == .group) "Group" else "Tweak", if (one.places.len > 0) one.places.slice()[0].file.slice() else "" }),
+        .once = one.mode == .once,
     });
     f.tweaks = tweaks.items;
 }
@@ -241,7 +237,7 @@ fn mark(row: Row) []const u8 {
     return switch (row.what) {
         .page => |page| if (page.icon.len > 0) page.icon else "panel-left",
         .file => "file-code",
-        .tweak => |one| if (one.action) "play" else "sliders-horizontal",
+        .tweak => |one| if (one.once) "play" else "sliders-horizontal",
         .place => "map-pin",
         .declared => |one| if (one.is.kind == .function) "square-function" else "braces",
         .hex => "binary",

@@ -137,24 +137,18 @@ pub fn made(b: *const Block, language: []const u8, name: []const u8) usize {
     return 0;
 }
 
-/// Runs its function `name`. Null if that language has stopped. The caller waits for it and destroys it.
-pub fn act(b: *Block, language: []const u8, name: []const u8) error{OutOfMemory}!?*Job {
-    for (b.codes.items) |*c| {
-        if (!c.is_started or !std.mem.eql(u8, c.script.about.language, language)) continue;
-        const job: *Job = try .create(b, c, .act, name);
-        if (b.lifetime.tasks.serve(job, Job.run)) return job;
-        job.destroy();
-        return null;
-    }
+/// Tells its code a value changed. Why it couldn't, in `a`, or null.
+pub fn changed(b: *Block, a: Allocator) error{OutOfMemory}!?[]const u8 {
+    for (b.codes.items) |*c| if (c.is_started) if (try b.take(a, c, .changed)) |why| return why;
     return null;
 }
 
-/// Starts or stops `c`, as one of the lifetime's tasks. Why it couldn't, in `a`, or null.
+/// Runs `c`'s part of `what`, as one of the lifetime's tasks. Why it couldn't, in `a`, or null.
 fn take(b: *Block, a: Allocator, c: *Code, what: Job.What) error{OutOfMemory}!?[]const u8 {
-    const job: *Job = try .create(b, c, what, "");
+    const job: *Job = try .create(b, c, what);
     defer job.destroy();
     if (!b.lifetime.tasks.serve(job, Job.run)) return "its script has stopped";
-    b.running.finish(&job.done, &job.stop, if (what == .start) null else patience);
+    b.running.finish(&job.done, &job.stop, if (what == .stop) patience else null, if (what == .start) b.part else null);
     return if (job.why) |why| try a.dupe(u8, why) else null;
 }
 
@@ -181,6 +175,7 @@ pub fn end(b: *Block) bool {
     r.removeBlock(b);
     if (!has_ended) {
         b.lifetime.plugin.is_stuck = true;
+        if (b.whole == null) b.lifetime.provided.stay();
         if (b.whole) |s| r.forgetScript(s);
         return false;
     }
@@ -202,14 +197,11 @@ fn dropCodes(b: *Block) void {
     while (b.codes.pop()) |c| c.raw.drop();
 }
 
-/// One language's code starting or stopping, or one of its actions.
-pub const Job = struct {
+/// One language's code starting, stopping or hearing of a changed value.
+const Job = struct {
     block: *Block,
     code: *Code,
     what: What,
-
-    /// The action's function.
-    name: []const u8,
     arena: std.heap.ArenaAllocator,
     stop: Fibers.Stop = .{},
 
@@ -217,11 +209,11 @@ pub const Job = struct {
     why: ?[]const u8 = null,
     done: atomic.Value(bool) = .init(false),
 
-    const What = enum { start, stop, act };
+    const What = enum { start, changed, stop };
 
-    fn create(b: *Block, c: *Code, what: What, name: []const u8) error{OutOfMemory}!*Job {
+    fn create(b: *Block, c: *Code, what: What) error{OutOfMemory}!*Job {
         const j = try gpa.create(Job);
-        j.* = .{ .block = b, .code = c, .what = what, .name = name, .arena = .init(gpa) };
+        j.* = .{ .block = b, .code = c, .what = what, .arena = .init(gpa) };
         return j;
     }
 
@@ -247,8 +239,8 @@ pub const Job = struct {
         const code = j.code.guarded;
         rt.await(j.block.lifetime.tasks.fibers.io(), switch (j.what) {
             .start => code.start(),
+            .changed => code.changed(),
             .stop => code.stop(),
-            .act => code.act(j.name),
         }) catch |err| {
             const why = rt.explanation(j.block.lifetime.plugin.runtime, err);
             j.why = j.arena.allocator().dupe(u8, if (why.len > 0) why else @errorName(err)) catch "out of memory";

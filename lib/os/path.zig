@@ -55,6 +55,15 @@ pub const Ancestors = struct {
 
 /// Like `C:\`, one per fixed drive.
 pub fn fixedDrives(buf: *[26][3]u8) []const [3]u8 {
+    return drivesOf(buf, true);
+}
+
+/// As `fixedDrives`, with removable and network ones too.
+pub fn drives(buf: *[26][3]u8) []const [3]u8 {
+    return drivesOf(buf, false);
+}
+
+fn drivesOf(buf: *[26][3]u8, only_fixed: bool) []const [3]u8 {
     // Not in the metadata
     const drive_fixed = 3;
     const mask = FileSystem.GetLogicalDrives();
@@ -63,7 +72,7 @@ pub fn fixedDrives(buf: *[26][3]u8) []const [3]u8 {
         if (mask & (@as(u32, 1) << @intCast(i)) == 0) continue;
         const letter: u16 = 'A' + @as(u16, @intCast(i));
         const root = [_:0]u16{ letter, ':', '\\' };
-        if (FileSystem.GetDriveTypeW(&root) != drive_fixed) continue;
+        if (only_fixed and FileSystem.GetDriveTypeW(&root) != drive_fixed) continue;
         buf[n] = .{ @intCast(letter), ':', '\\' };
         n += 1;
     }
@@ -118,5 +127,7 @@ test same {
 
 test "a fixed drive" {
     var buf: [26][3]u8 = undefined;
-    try testing.expect(fixedDrives(&buf).len > 0);
+    const fixed = fixedDrives(&buf).len;
+    try testing.expect(fixed > 0);
+    try testing.expect(drives(&buf).len >= fixed);
 }

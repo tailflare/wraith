@@ -178,7 +178,7 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
         .filters = isSaid(said, 1),
         .hidden = u.attribute(d.attributes, "Wraith.Hidden") != null,
         .by_one = u.attribute(d.attributes, "Wraith.AppliedByOne") != null,
-        .has = try Field.componentsOf(a, u, d.attributes, "Wraith.Needs"),
+        .has = try Field.namesOf(a, u, d.attributes, "Wraith.Needs"),
         .at = if (u.attribute(d.attributes, "Wraith.At")) |x| if (x.arg(0, variant)) |text| .{ .name = try std.mem.concat(a, u8, &.{ d.name, ".instance" }), .text = text.string } else null else null,
         .fields = parts.items,
         .leaves = leaves.items,

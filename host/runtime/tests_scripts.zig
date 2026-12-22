@@ -204,6 +204,44 @@ test "what a script plugin provides is had by one that depends on it, in any lan
     };
 }
 
+test "the project's code has what any plugin provides, and ends if that stops" {
+    inline for (languages) |language| {
+        errdefer std.debug.print("{s}\n", .{language});
+        var h: Harness = undefined;
+        try h.init(2);
+        defer h.deinit();
+        errdefer h.show();
+        const plugins = &h.plugins;
+        const a = h.arena.allocator();
+        const provides: Code = .{
+            .lua = "held = wraith:plugins():provide(Mine.Counter, { add = function(_, by) return by + 1 end })\nassert(held)",
+            .js = "globalThis.held = wraith.plugins().provide(Mine.Counter, { add: (by) => by + 1 }); if (!held) throw new Error('not provided');",
+        };
+        const gets: Code = .{
+            .lua = "print('counted ' .. wraith:plugins():get(Mine.Counter):add(2))",
+            .js = "print(`counted ${wraith.plugins().get(Mine.Counter).add(2)}`);",
+        };
+        try h.tmp.dir.createDirPath(io, "skry");
+        try h.write("skry", "skry.json", "{ \"name\": \"Mine\" }");
+        try h.write("skry", "mine.skry", "namespace Mine;\ntrait Counter { fn add(by: u32) u32; }\n");
+        const provider = try h.folder("provider", "example.provider", "title: \"Provider\", wrs: { \"main." ++ language ++ "\" }", try h.tmp.dir.realPathFileAlloc(io, "skry", a));
+        try h.write("provider", "main." ++ language, @field(provides, language));
+        try h.player.project.write("plugin.skry", "namespace Own;\nuse Wraith;\nconst plugin: Plugin = { title: \"Own\", version: \"1.0\", wrs: { \"a.wrs\" } };");
+        try h.player.project.write("a.wrs", "namespace A;\ncode " ++ language ++ " { " ++ @field(gets, language) ++ " }");
+        try plugins.read(io, provider, .{});
+        inline for (languages) |l| try plugins.read(io, try h.shipped(l, @field(fakes, l)), .{ .source = .builtin });
+        try plugins.start();
+        try h.heard("counted 3");
+        plugins.idle();
+        try testing.expect(plugins.set("example.provider", false));
+        try h.heard("example.provider, which it uses, stopped");
+        plugins.idle();
+        try testing.expect(!plugins.running(plugins.named("example.provider").?));
+        plugins.stop();
+        plugins.idle();
+    }
+}
+
 test "a script's ended whatever it's doing" {
     const cases = [_]Case{
         // In its main file, with nothing else to run

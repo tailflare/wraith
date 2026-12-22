@@ -1,6 +1,8 @@
 //! The current page, and any question over it.
 
 const kit = @import("lib_ui");
+const Model = @import("../model/Model.zig");
+const Picker = @import("lib_picker").Picker;
 const Page = @import("Page.zig");
 const about = @import("about.zig");
 const account = @import("account.zig");
@@ -30,6 +32,12 @@ pub fn show(p: Page, ui: kit.Ui.View) !void {
         .account => account.show(p, body),
         .game => game.show(p, body),
     };
+    // Over any other question, which is asked again after
+    if (m.picker) |picker| {
+        picker.build(ui.with(.{ .key = .from("pick"), .width = 860, .spacing = 14 }).dialog(m.picker_title, .init(picker, Picker.cancel)));
+        if (picker.answer != null) Model.bell.set();
+        return;
+    }
     if (m.processes.is_open) try processes.show(p, ui);
     switch (m.play.asking) {
         .nothing => {},

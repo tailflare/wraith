@@ -5,6 +5,7 @@ const lang = @import("skry_lang");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
 const members = @import("members.zig");
+const parts = @import("parts.zig");
 const Answers = @import("../game/Answers.zig");
 const Game = @import("../game/Game.zig");
 const W = wraith.Wraith;
@@ -32,6 +33,32 @@ pub const Api = opaque {
 
     pub fn removeAttribute(x: *Api, text: []const u8, start: u32, name: []const u8) Edit {
         return x.edit(text, start, .{ .remove = name });
+    }
+
+    pub fn inside(x: *Api, text: []const u8, start: ?u32) Parts {
+        var t = x.reading(text) catch |err| return .from(err);
+        return .from(skry.ConstSlice(W.SyntaxPart).from(parts.inside(&t, start) catch |err| return .from(x.explained(&t, err))));
+    }
+
+    pub fn add(x: *Api, text: []const u8, start: ?u32, declaration: []const u8) Edit {
+        var t = x.reading(text) catch |err| return .from(err);
+        return .from(parts.add(&t, start, declaration) catch |err| return .from(x.explained(&t, err)));
+    }
+
+    pub fn setName(x: *Api, text: []const u8, start: u32, to: []const u8) Edit {
+        return x.changed(text, start, .{ .name = to });
+    }
+
+    pub fn setType(x: *Api, text: []const u8, start: u32, to: []const u8) Edit {
+        return x.changed(text, start, .{ .type = to });
+    }
+
+    pub fn setDoc(x: *Api, text: []const u8, start: u32, doc: []const u8) Edit {
+        return x.changed(text, start, .{ .doc = doc });
+    }
+
+    pub fn removeDeclaration(x: *Api, text: []const u8, start: u32) Edit {
+        return x.changed(text, start, .remove);
     }
 
     pub fn addField(x: *Api, text: []const u8, of: []const u8, field: W.SyntaxField) Edit {
@@ -64,6 +91,11 @@ pub const Api = opaque {
 
     pub fn addStruct(x: *Api, text: []const u8, of: []const u8, name: []const u8, size: u32) Edit {
         return x.make(text, of, .{ .add_struct = .{ .name = name, .size = size } });
+    }
+
+    fn changed(x: *Api, text: []const u8, start: u32, change: parts.Change) Edit {
+        var t = x.reading(text) catch |err| return .from(err);
+        return .from(parts.edit(&t, start, change) catch |err| return .from(x.explained(&t, err)));
     }
 
     fn make(x: *Api, text: []const u8, of: []const u8, change: members.Change) Edit {
@@ -216,7 +248,7 @@ pub const Text = struct {
         return if (outer.len == 0) joined else std.fmt.allocPrint(t.a, "{s}.{s}", .{ outer, joined });
     }
 
-    fn part(t: *const Text, item: *const Ast.Item, kind: W.SyntaxKind, name: []const u8) error{OutOfMemory}!W.SyntaxPart {
+    pub fn part(t: *const Text, item: *const Ast.Item, kind: W.SyntaxKind, name: []const u8) error{OutOfMemory}!W.SyntaxPart {
         return .{
             .kind = kind,
             .name = .from(name),
@@ -225,6 +257,10 @@ pub const Text = struct {
             .end = item.end,
             .attributes = .from(try t.attributes(item.attributes)),
             .value = if (t.valueOf(item)) |v| .from(try t.written(v)) else .none,
+            .type = .from(switch (item.kind) {
+                inline .static, .field => |x| if (x.type) |is| t.source[is.at..is.end] else "",
+                else => "",
+            }),
         };
     }
 
@@ -376,6 +412,7 @@ pub const Text = struct {
 
 test {
     _ = members;
+    _ = parts;
 }
 
 const testing = std.testing;
@@ -415,9 +452,9 @@ test "what the cursor's in, the outermost first" {
         .{ "x = 1", &.{ "Fun", "Fun.Top", "lua" } },
     }) |x| {
         errdefer std.debug.print("at {s}\n", .{x[0]});
-        const parts = try t.around(find(example, x[0]));
-        try testing.expectEqual(x[1].len, parts.len);
-        for (x[1], parts) |name, p| try testing.expectEqualStrings(name, p.name.slice());
+        const found = try t.around(find(example, x[0]));
+        try testing.expectEqual(x[1].len, found.len);
+        for (x[1], found) |name, p| try testing.expectEqualStrings(name, p.name.slice());
     }
     const most = (try t.around(find(example, "260")))[2];
     try testing.expectEqualStrings("260", most.value.get().?.text.slice());

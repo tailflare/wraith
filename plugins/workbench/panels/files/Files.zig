@@ -70,7 +70,7 @@ pub fn open(p: *Files, shared: *Shared) void {
         .arena = .init(a),
         .said = .init(a),
         .tree = .{ .a = a },
-        .tweak = .{ .shared = shared },
+        .tweak = .init(shared),
         .new = .{ .of = p },
     };
     p.view.open(shared, p, .{ .key = .from("project"), .title = .from("Project"), .icon = .from("folder-tree") });
@@ -194,7 +194,7 @@ fn put(p: *Files, in: Ui.View, row: *const Tree.Row) !void {
     const ui = in.with(.{ .grow = 1, .spacing = 4 }).row();
     if (row.tweak) |t| {
         const id = t.id.slice();
-        if (t.kind == .action) ui.with(.{ .key = .from("run"), .tone = .quiet, .icon = .from("play") }).button("", try handlers.press(a, run, .{ p, id })) else ui.with(.{ .key = .from("on"), .partly = t.isPartOn }).toggle("", t.on, try handlers.toggled(a, setOn, .{ p, id }));
+        if (t.mode == .once) ui.with(.{ .key = .from("run"), .tone = .quiet, .icon = .from("play") }).button("", try handlers.press(a, run, .{ p, id })) else ui.with(.{ .key = .from("on"), .partly = t.isPartOn }).toggle("", t.on, try handlers.toggled(a, setOn, .{ p, id }));
     } else if (!row.folder) ui.with(.{ .key = .from("file"), .icon = .from("file-code"), .tone = if (p.isEdited(row)) .main else .quiet }).text("");
     ui.with(.{ .key = .from("name"), .grow = 1, .cut = true, .tone = p.toneOf(row) }).text(row.name());
     const note = p.noteOf(a, row);
@@ -205,8 +205,8 @@ fn run(p: *Files, id: []const u8) void {
     p.did(p.shared.tweaks.api.run(id));
 }
 
-fn setOn(p: *Files, id: []const u8, on: bool) void {
-    p.did(p.shared.tweaks.api.setOn(id, on));
+fn setOn(p: *Files, id: []const u8, _: bool) void {
+    p.did(p.shared.tweaks.api.press(id));
 }
 
 fn isEdited(p: *const Files, row: *const Tree.Row) bool {
@@ -302,7 +302,7 @@ fn inspected(p: *Files) Shared.Inspected {
 
 fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Files = @ptrCast(@alignCast(ctx));
-    try p.tweak.build(a, ui, null);
+    try p.tweak.build(a, ui);
 }
 
 fn picked(p: *const Files) ?Tree.Row {

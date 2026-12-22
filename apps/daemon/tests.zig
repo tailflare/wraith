@@ -389,6 +389,17 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectEqualStrings("missing isn't in the catalog", rt.explanation(c.runtime, error.Failed));
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.uninstallPlugin("tools"))).len);
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.uninstallPlugin("tools")));
+
+    // A file of one, with what it needs
+    const needing = [_]@import("lib_files").File{
+        .{ .path = "plugin.skry", .data = "namespace Example.Shared;\nconst plugin: Wraith.Plugin = { title: \"Shared\", version: \"1.0\", depends: { { id: \"tools\" } } };" },
+    };
+    try tmp.dir.writeFile(io, .{ .sub_path = "shared.wrp", .data = try plugins.Package.pack(a, &api, &needing, &.{}, &why) });
+    const both = try rt.await(c.io(), daemon.installPackage(try std.fs.path.join(a, &.{ top, "shared.wrp" })));
+    try testing.expectEqual(2, both.len);
+    try testing.expectEqualStrings("tools", both[0].id.slice());
+    try testing.expectEqualStrings("example.shared", both[1].id.slice());
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.installPackage("shared.wrp")));
 }
 
 /// A game's runtime, as it hears of the theme.

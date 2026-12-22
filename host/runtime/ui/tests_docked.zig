@@ -186,3 +186,57 @@ test "a docked tool without modes has its panels as tabs, and is dropped with th
     d.list.drop();
     d.more.drop();
 }
+
+test "a path's picked over the docked tool in use, and let go as it's answered or the tool goes" {
+    const Picking = @import("../files/Picking.zig");
+    const Heard = struct {
+        times: os.atomic.Value(u32) = .init(0),
+
+        fn hear(ctx: *anyopaque, _: Picking.How) void {
+            const x: *@This() = @ptrCast(@alignCast(ctx));
+            _ = x.times.fetchAdd(1, .release);
+        }
+    };
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const api = try start(&h);
+    const things = &h.plugins.named("example.docks").?.plugin.?.lifetime.things;
+    var d: Docks = .{};
+    d.tool = api.tools().add(.{ .key = .from("docks"), .title = .from("Example docks"), .size = .{ .width = 640, .height = 400 } }, .init(&d, Docks.frame));
+    d.list = d.tool.add(.{ .key = .from("list"), .title = .from("List") }, .init(&d, Docks.buildList));
+    try reaches(&d.lists, 1);
+    // As if it had the focus, whoever has it here
+    const front = &h.display.windows.front;
+    const tool: *Docked = @ptrCast(@alignCast(d.tool.self.?));
+    front.say(tool, true);
+
+    var heard: Heard = .{};
+    const p = try Picking.create(things, .{}, .{ .ctx = &heard, .func = Heard.hear });
+    _ = p.held();
+    try p.open();
+    try until(p, {}, struct {
+        fn f(x: *Picking, _: void) bool {
+            return @atomicLoad(?*@import("lib_ui").Panel, &x.view, .acquire) != null;
+        }
+    }.f);
+    try d.wait();
+    try testing.expectEqual(0, heard.times.load(.acquire));
+    p.cancel();
+    try testing.expectEqual(1, heard.times.load(.acquire));
+    try until(p, {}, struct {
+        fn f(x: *Picking, _: void) bool {
+            return x.thing.refs.load(.acquire) == 1;
+        }
+    }.f);
+    p.thing.unref();
+
+    front.say(tool, true);
+    var left: Heard = .{};
+    try Picking.start(things, .{}, .{ .ctx = &left, .func = Heard.hear });
+    d.tool.drop();
+    try reaches(&left.times, 1);
+    try testing.expectEqual(null, front.take());
+    d.list.drop();
+}

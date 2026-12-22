@@ -10,6 +10,7 @@ const PluginSkry = @import("PluginSkry.zig");
 const folders = @import("shared_plugins");
 const ScriptFile = @import("ScriptFile.zig");
 const SkryTypes = @import("types/SkryTypes.zig");
+const Tweaks = @import("tweaks/Tweaks.zig");
 const Types = @import("types/Types.zig");
 const W = wraith.Wraith;
 const atomic = @import("lib_os").atomic;
@@ -40,6 +41,9 @@ files: std.hash_map.String(File) = .empty,
 types: ?*Types.Source = null,
 types_hash: u64 = 0,
 
+/// Of the plugins' problems last logged.
+said: u64 = 0,
+
 const File = struct {
     /// Of all that it was checked with. 0 before it has been.
     hash: u64 = 0,
@@ -61,6 +65,12 @@ pub fn listen(x: *ProjectCheck) void {
                 c.ask();
             }
         }.changed,
+        .left = struct {
+            fn left(ctx: *anyopaque, path: []const u8) void {
+                const c: *ProjectCheck = @ptrCast(@alignCast(ctx));
+                c.plugins.files.left(path);
+            }
+        }.left,
     };
     x.plugins.host.player.problems.checker = .{ .ctx = x, .check = struct {
         fn check(ctx: *anyopaque, a: Allocator, path: []const u8, text: []const u8) error{ OutOfMemory, NotFound }![]const W.FileProblem {
@@ -123,6 +133,7 @@ fn check(x: *ProjectCheck) error{OutOfMemory}!void {
     defer arena.deinit();
     const a = arena.allocator();
     const host = &x.plugins.host;
+    try x.plugins.identify();
     var problem: []const u8 = "";
     const sources = x.plugins.readSkry(source_id, a, &problem) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -156,6 +167,7 @@ fn checkPublic(x: *ProjectCheck, a: Allocator, sources: *PluginSkry.Sources, all
     defer checked.unref();
     // Plugins report theirs when they start
     for (checked.problems) |p| if (p.file.len == 0 or sources.named(p.file) != null) try add(a, all, p.file, p);
+    x.sayOnce(sources);
     const is_part = for (sources.files) |f| {
         if (f.is_broken) break true;
     } else false;
@@ -164,6 +176,16 @@ fn checkPublic(x: *ProjectCheck, a: Allocator, sources: *PluginSkry.Sources, all
     if (checked.unit == null or checked.variant == null or (x.types != null and (is_part or x.types_hash == checked.hash))) return;
     try x.give(&x.types, source_id, checked, false);
     x.types_hash = checked.hash;
+}
+
+/// Logs why plugins were left out, as no file shows it.
+fn sayOnce(x: *ProjectCheck, sources: *const PluginSkry.Sources) void {
+    var h: std.hash.Wyhash = .init(0);
+    for (sources.problems) |p| if (p.file.len == 0) h.update(p.message);
+    const now = h.final();
+    if (x.said == now) return;
+    x.said = now;
+    for (sources.problems) |p| if (p.file.len == 0) x.plugins.host.log.print(.warn, "wraith.project", "{s}", .{p.message});
 }
 
 /// Updates the private declarations of the main file in `checked`.
@@ -213,22 +235,22 @@ fn checkFile(x: *ProjectCheck, a: Allocator, sources: *PluginSkry.Sources, f: *P
     const file = at.value_ptr;
     if (file.hash == checked.hash) return;
     if (try f.runs(a)) |runs| try x.plugins.files.setRunnable(f.path, runs);
-    try x.tellTweaks(a, source_id, f.path, checked);
+    try x.tellTweaks(a, source_id, f.path, checked, .ready);
     if (checked.unit != null and checked.variant != null) try x.givePrivate(a, f.path, checked, &file.types);
     file.hash = checked.hash;
 }
 
 /// Updates `Tweaks` with a file's tweaks, if it has no errors.
-fn tellTweaks(x: *ProjectCheck, a: Allocator, id: []const u8, path: []const u8, checked: *PluginSkry.Checked) error{OutOfMemory}!void {
+fn tellTweaks(x: *ProjectCheck, a: Allocator, id: []const u8, path: []const u8, checked: *PluginSkry.Checked, stage: Tweaks.Stage) error{OutOfMemory}!void {
     if (checked.unit == null or checked.variant == null or checked.defined.mistakes.len > 0) return;
     const key = try (ScriptFile.Place{ .plugin = id, .path = path }).keyIn(a);
     const tweaks = &x.plugins.host.player.tweaks;
     if (checked.defined.entries.len == 0) return tweaks.undefine(key);
-    try tweaks.define(key, try x.plugins.pluginTitle(a, id), checked);
+    try tweaks.define(key, try x.plugins.pluginTitle(a, id), checked, stage);
 }
 
-/// Adds a started plugin's tweaks. Problems are logged.
-pub fn readPlugin(x: *ProjectCheck, id: []const u8) error{OutOfMemory}!void {
+/// Adds a plugin's tweaks, first as it starts and then once its files have. Logs problems once it has.
+pub fn readPlugin(x: *ProjectCheck, id: []const u8, stage: Tweaks.Stage) error{OutOfMemory}!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -243,8 +265,8 @@ pub fn readPlugin(x: *ProjectCheck, id: []const u8) error{OutOfMemory}!void {
         if (!(try f.runs(a) orelse true)) continue;
         const checked = try sources.check(f);
         defer checked.unref();
-        for (checked.problems) |p| if (checked.isAbout(p)) log.print(.err, id, "{s}:{d}:{d}: {s}", .{ f.path, p.line, p.column, p.message });
-        try x.tellTweaks(a, id, f.path, checked);
+        if (stage == .ready) for (checked.problems) |p| if (checked.isAbout(p)) log.print(.err, id, "{s}:{d}:{d}: {s}", .{ f.path, p.line, p.column, p.message });
+        try x.tellTweaks(a, id, f.path, checked, stage);
     }
 }
 

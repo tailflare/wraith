@@ -154,8 +154,23 @@ pub fn run(s: *ScriptFiles, path: []const u8) error{OutOfMemory}!void {
     try s.start(f);
 }
 
+/// Runs the project's that failed again, as what they needed may be here now.
+pub fn retry(s: *ScriptFiles) error{OutOfMemory}!void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var failed: std.ArrayList([]const u8) = .empty;
+    {
+        s.lock.lock();
+        defer s.lock.unlock();
+        for (s.all.items) |f| if (f.place.isProject() and f.state == .failed) try failed.append(a, try a.dupe(u8, f.key));
+    }
+    for (failed.items) |path| try s.run(path);
+}
+
 /// Call when its tweaks may have changed.
 pub fn wake(s: *ScriptFiles, path: []const u8) error{OutOfMemory}!void {
+    if (s.isGone(path)) return;
     const any = s.tweaks().anyWanted(path);
     s.lock.lock();
     defer s.lock.unlock();
@@ -188,10 +203,24 @@ pub fn start(s: *ScriptFiles, f: *ScriptFile) error{OutOfMemory}!void {
 
 /// Turns its tweaks off too.
 pub fn stop(s: *ScriptFiles, path: []const u8) void {
-    if (s.tweaks().has(path)) s.tweaks().allOff(path) catch s.plugins.host.log.print(.err, path, "out of memory to turn its tweaks off", .{});
+    if (s.tweaks().has(path)) s.tweaks().allOff(path);
     s.lock.lock();
     defer s.lock.unlock();
     s.end(s.named(path) orelse return);
+}
+
+/// The project's file at `path` is gone or replaced, so what ran of it ends, and starts again on what's there now.
+pub fn left(s: *ScriptFiles, path: []const u8) void {
+    s.lock.lock();
+    defer s.lock.unlock();
+    const f = s.named(path) orelse return;
+    if (s.isGone(path)) return s.end(f);
+    if (f.busy and !f.told) s.again(f);
+}
+
+fn isGone(s: *ScriptFiles, key: []const u8) bool {
+    const place: ScriptFile.Place = .of(key);
+    return place.isProject() and !s.plugins.host.player.project.has(place.path);
 }
 
 fn close(s: *ScriptFiles, id: []const u8) void {

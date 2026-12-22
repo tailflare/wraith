@@ -38,7 +38,19 @@ trait Panel: Skry.Owned {
     fn setOpen(open: bool) void;
 }
 
+/// A panel in a window over the game, sized by its contents, without its title. In pixels at 100% display scale.
+trait OverlayPanel: Panel {
+    /// Where its contents are, from the top left of the game. Null while it's closed.
+    fn rect() ?Math.Rect;
+
+    /// Sizes it from its top left, now or as it opens.
+    fn setSize(size: Math.Size) void;
+
+    /// Moves it too.
+    fn setRect(rect: Math.Rect) void;
+}
+
 trait Panels {
-    /// A window over the game with a tile on the bar. `build` runs in a task, now and after each change.
-    fn add(options: PanelOptions, build: fn(ui: Ui.View) void) ?Panel;
+    /// A window over the game with a tile on the bar. `build` runs in a task, now and after each change, and `closed` in one each time the player closes it.
+    fn add(options: PanelOptions, build: fn(ui: Ui.View) void, closed: ?fn() void) ?OverlayPanel;
 }

@@ -10,6 +10,7 @@ const Shared = @import("../../Shared.zig");
 const Source = @import("Source.zig");
 const Tweak = @import("Tweak.zig");
 const Written = @import("Written.zig");
+const attributes = @import("attributes.zig");
 const units = @import("../../units.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
@@ -49,7 +50,7 @@ pub const File = struct {
 };
 
 pub fn init(shared: *Shared, file: File, from: *Declarations) Cursor {
-    return .{ .shared = shared, .file = file, .from = from, .tweak = .{ .shared = shared }, .written = .{ .shared = shared }, .arena = .init(shared.a) };
+    return .{ .shared = shared, .file = file, .from = from, .tweak = .init(shared), .written = .{ .shared = shared }, .arena = .init(shared.a) };
 }
 
 pub fn deinit(x: *Cursor) void {
@@ -85,7 +86,10 @@ pub fn follow(x: *Cursor) void {
     for (parts, found) |*to, one| to.* = copied(x.arena.allocator(), one) catch return;
     x.parts = parts;
     x.read = b.changes;
-    if (was != std.hash.Wyhash.hash(0, x.last().?.name.slice())) x.written.clear();
+    const now = x.last().?;
+    if (was == std.hash.Wyhash.hash(0, now.name.slice())) return;
+    x.written.clear();
+    if (now.kind == .variable) x.tweak.writing.opens(attributes.shortOf(now.name.slice()));
 }
 
 /// Each frame, before anything's drawn.
@@ -127,24 +131,18 @@ pub fn build(x: *Cursor, a: std.mem.Allocator, ui: Ui.View, path: []const u8) !v
     if (x.made) |*made| try x.go(a, made);
     if (x.tweakAt(a, path)) |t| {
         x.tweak.show(t.id.slice());
-        return x.tweak.build(a, ui, .{ .ctx = x, .func = more });
+        return x.tweak.build(a, ui);
     }
     const part = x.last() orelse return ui.with(.{ .tone = .quiet }).text("Put the cursor in a declaration to see it here.");
     if (x.declared(a, path)) |one| return x.buildDeclared(ui, one);
     const f: Facts = .init(ui, a, x.shared, null);
     const name_is = part.name.slice();
-    const short = Written.shortOf(name_is);
+    const short = attributes.shortOf(name_is);
     _ = f.heading(units.say(a, "{s} in {s}", .{ wordOf(part.kind), std.fs.path.basenamePosix(path) }), short);
     if (name_is.len > short.len) f.note(.main, name_is);
     if (part.doc.len > 0) f.note(.soft, part.doc.slice());
     if (x.unseen()) f.note(.quiet, "Fix the file's errors to see its tweak.");
-    try more(x, &f);
-}
-
-/// Adds the file's declaration at the cursor to what's shown.
-fn more(ctx: *anyopaque, f: *const Facts) !void {
-    const x: *Cursor = @ptrCast(@alignCast(ctx));
-    if (x.changeable()) |part| try x.written.build(f, part, x);
+    if (x.changeable()) |at| try x.written.build(&f, at, x);
 }
 
 /// What can be changed there. It's only changed where it was read.
@@ -154,15 +152,15 @@ fn changeable(x: *const Cursor) ?*const W.SyntaxPart {
 }
 
 /// Typed text replaces it.
-pub fn typed(x: *Cursor, which: Written.Part, to: []const u8) void {
+pub fn typed(x: *Cursor, which: attributes.Which, to: []const u8) void {
     const part = x.changeable() orelse return;
     if (x.written.set(x.file.source, part, which, to)) x.file.changed(x.file.ctx);
 }
 
 /// It says it's a tweak, and isn't known as one yet.
 fn unseen(x: *const Cursor) bool {
-    for (x.parts) |*p| for (p.attributes.slice()) |*one| for ([_][]const u8{ "Tweak", "Group", "Action" }) |said| {
-        if (std.mem.eql(u8, Written.shortOf(one.name.slice()), said)) return true;
+    for (x.parts) |*p| for (p.attributes.slice()) |*one| for ([_][]const u8{ "Tweak", "Group" }) |said| {
+        if (std.mem.eql(u8, attributes.shortOf(one.name.slice()), said)) return true;
     };
     return false;
 }

@@ -4,9 +4,12 @@ const std = @import("std");
 const os = @import("lib_os");
 const debug = @import("host_debug");
 const W = @import("wraith").Wraith;
+const Skry = @import("wraith").Skry;
+const About = @import("About.zig");
 const Display = @import("Display.zig");
 const Tasks = @import("Tasks.zig");
 const Gate = @import("Gate.zig");
+const Providers = @import("Providers.zig");
 const PluginSettings = @import("settings/PluginSettings.zig");
 const PluginPhases = @import("graphics/PluginPhases.zig");
 
@@ -17,7 +20,14 @@ display: *Display,
 /// Its plugin, by its id.
 id: []const u8,
 
+/// The plugin its code belongs to, and its title. `id` if empty.
+plugin: []const u8 = "",
+title: []const u8 = "",
+
 tasks: *Tasks,
+
+/// Null in tests.
+about: ?*About = null,
 
 /// Its API, for things we make with it.
 api: W.Api = .none,
@@ -56,6 +66,9 @@ pub const Thing = struct {
     node: std.DoublyLinkedList.Node = .{},
     over: bool = false,
 
+    /// What its plugin provides with it, till it ends.
+    provides: ?*Providers.Item = null,
+
     pub fn ref(t: *Thing) void {
         _ = t.refs.fetchAdd(1, .monotonic);
     }
@@ -73,7 +86,9 @@ pub const Thing = struct {
         t.over = true;
         // `close` waits for it
         if (!over) s.begin();
+        const provided = s.withdraw(t);
         s.lock.unlock();
+        if (provided) s.display.providers.moved();
         if (!over) t.end(t);
         t.unref();
         if (!over) s.finish();
@@ -81,14 +96,17 @@ pub const Thing = struct {
 
     /// Ends it while its holder still has it. The caller needs a reference.
     pub fn expire(t: *Thing) void {
-        {
-            t.things.lock.lock();
-            defer t.things.lock.unlock();
+        const s = t.things;
+        const provided = blk: {
+            s.lock.lock();
+            defer s.lock.unlock();
             if (t.over) return;
             t.over = true;
-            t.things.all.remove(&t.node);
-            t.things.ended.append(&t.node);
-        }
+            s.all.remove(&t.node);
+            s.ended.append(&t.node);
+            break :blk s.withdraw(t);
+        };
+        if (provided) s.display.providers.moved();
         t.end(t);
     }
 };
@@ -99,6 +117,31 @@ pub fn add(s: *Things, t: *Thing) error{Closing}!void {
     defer s.lock.unlock();
     if (s.closing) return error.Closing;
     s.all.append(&t.node);
+}
+
+/// As `add`, and lists `what` as provided till `t` ends.
+pub fn addProviding(s: *Things, t: *Thing, what: Providers.What) error{ OutOfMemory, Closing }!void {
+    const p = &s.display.providers;
+    const x = try p.make(s, what) orelse return s.add(t);
+    {
+        s.lock.lock();
+        defer s.lock.unlock();
+        if (s.closing) {
+            p.free(x);
+            return error.Closing;
+        }
+        s.all.append(&t.node);
+        t.provides = x;
+        p.put(x);
+    }
+    p.moved();
+}
+
+/// Whether it provided anything, which it doesn't now. Under the lock.
+fn withdraw(s: *Things, t: *Thing) bool {
+    s.display.providers.remove(t.provides orelse return false);
+    t.provides = null;
+    return true;
 }
 
 /// Tracks `t`, which is ended by its owner, before this if the plugin unloads.
@@ -156,6 +199,8 @@ pub fn close(s: *Things) void {
 
 /// One that hasn't ended, with a reference, as its holder can drop it any time.
 fn take(s: *Things) ?*Thing {
+    var provided = false;
+    defer if (provided) s.display.providers.moved();
     s.lock.lock();
     defer s.lock.unlock();
     s.closing = true;
@@ -164,6 +209,7 @@ fn take(s: *Things) ?*Thing {
     t.over = true;
     s.ended.append(n);
     t.ref();
+    provided = s.withdraw(t);
     return t;
 }
 
@@ -257,6 +303,100 @@ pub fn Callback(comptime F: type) type {
             }.run);
         }
     };
+}
+
+/// What plugins hear changes with, each in a task of its plugin's, one at a time. Quick changes are merged.
+/// `F` is called with `.{}`, and dropped once it's over.
+pub fn Watches(comptime F: type) type {
+    return struct {
+        const Self = @This();
+
+        lock: os.sync.Mutex = .{},
+        all: std.ArrayList(*Watch) = .empty,
+
+        const Watch = struct {
+            thing: Thing,
+            of: *Self,
+            a: std.mem.Allocator,
+            heard: Callback(F),
+
+            // Under the lock
+            again: bool = false,
+            telling: bool = false,
+
+            pub fn drop(w: *Watch) void {
+                w.thing.drop();
+            }
+
+            fn run(w: *Watch) void {
+                defer w.thing.unref();
+                while (w.next()) w.heard.call(.{});
+            }
+
+            fn next(w: *Watch) bool {
+                w.of.lock.lock();
+                defer w.of.lock.unlock();
+                w.telling = w.again;
+                w.again = false;
+                return w.telling;
+            }
+
+            fn end(t: *Thing) void {
+                const w: *Watch = @alignCast(@fieldParentPtr("thing", t));
+                {
+                    w.of.lock.lock();
+                    defer w.of.lock.unlock();
+                    _ = w.of.all.orderedRemove(std.mem.findScalar(*Watch, w.of.all.items, w).?);
+                }
+                w.heard.end();
+                t.unref();
+            }
+
+            fn destroy(t: *Thing) void {
+                const w: *Watch = @alignCast(@fieldParentPtr("thing", t));
+                w.a.destroy(w);
+            }
+        };
+
+        /// Once none's left.
+        pub fn deinit(x: *Self, a: std.mem.Allocator) void {
+            std.debug.assert(x.all.items.len == 0);
+            x.all.deinit(a);
+        }
+
+        /// Owns `heard` once made. Always with the same `a`.
+        pub fn add(x: *Self, a: std.mem.Allocator, things: *Things, heard: F) error{ OutOfMemory, Closing }!Skry.Owned {
+            const w = try a.create(Watch);
+            errdefer a.destroy(w);
+            // Its holder's reference, and the list's
+            w.* = .{ .thing = .{ .things = things, .end = Watch.end, .destroy = Watch.destroy, .refs = .init(2) }, .of = x, .a = a, .heard = .init(things, heard) };
+            errdefer w.heard.forget();
+            x.lock.lock();
+            defer x.lock.unlock();
+            try x.all.ensureUnusedCapacity(a, 1);
+            try things.add(&w.thing);
+            x.all.appendAssumeCapacity(w);
+            return .from(w);
+        }
+
+        /// Tells those that `hears` says do, with `context`. Never waits for them.
+        pub fn tell(x: *Self, context: anytype, comptime hears: fn (@TypeOf(context), *const F) bool) void {
+            x.lock.lock();
+            defer x.lock.unlock();
+            for (x.all.items) |w| if (hears(context, &w.heard.func)) {
+                w.again = true;
+                if (w.telling) continue;
+                w.thing.ref();
+                w.telling = w.thing.things.tasks.serve(w, Watch.run);
+                if (!w.telling) w.thing.unref();
+            };
+        }
+    };
+}
+
+/// For `Watches.tell`, all of them.
+pub fn anyWatch(_: void, _: *const Tasks.Work) bool {
+    return true;
 }
 
 /// A value several plugins can set, where the newest wins until dropped. `apply` gets changes, or null for none.

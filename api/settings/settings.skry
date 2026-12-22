@@ -16,6 +16,7 @@ enum SettingScope {
 }
 
 /// Where a setting is saved by default, `global` if not given. On a struct, for all its fields.
+/// On a `Tweak` struct, where its key is, `game` if not given.
 [On(field, struct)]
 attribute Scope { scope: SettingScope }
 

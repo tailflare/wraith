@@ -169,6 +169,16 @@ test "patches and hooks can't overlap" {
     try testing.expectError(error.AlreadyHooked, Patch.create(at + 1, &.{0x90}, .{}, .{}));
 }
 
+test "a patch can't go over a relay" {
+    defer finish();
+    const at = @intFromPtr(&subTarget);
+    var p = mem.Placement.placeRelay(at, at, "") catch return error.SkipZigTest;
+    const relay = p.relay;
+    try testing.expectError(error.AlreadyHooked, Patch.create(relay + 2, &.{0x90}, .{}, .{}));
+    p.free();
+    (try Patch.create(relay + 2, &.{0x90}, .{}, .{})).destroy();
+}
+
 test "replace goes in place, or as an inject, and only over whole instructions" {
     defer finish();
     const page = try sums();

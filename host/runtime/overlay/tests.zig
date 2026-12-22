@@ -13,7 +13,7 @@ const testing = std.testing;
 
 /// A panel's plugin, which can drop it while it's being built.
 const Describes = struct {
-    panel: W.Panel = .none,
+    panel: W.OverlayPanel = .none,
     built: os.atomic.Value(u32) = .init(0),
     dropped: os.atomic.Value(u32) = .init(0),
     leaves: bool = false,
@@ -46,7 +46,7 @@ test "a panel's in a window, built in its plugin's tasks, and goes with it" {
         const panels = &h.display.overlay.panels;
         defer panels.forget();
         var d: Describes = .{};
-        d.panel = h.plugins[1].panels().add(.{ .key = .from("camera"), .title = .from("Camera") }, .owned(&d, Describes.build, Describes.drop));
+        d.panel = h.plugins[1].panels().add(.{ .key = .from("camera"), .title = .from("Camera") }, .owned(&d, Describes.build, Describes.drop), .none);
         try testing.expect(!d.panel.isOpen());
         d.panel.setOpen(true);
         panels.follow(&windows);
@@ -56,8 +56,24 @@ test "a panel's in a window, built in its plugin's tasks, and goes with it" {
         d.panel.changed();
         try reaches(&d.built, 2);
         d.panel.setTitle("Lens");
+        d.panel.setSize(.{ .width = 320, .height = 90 });
         panels.follow(&windows);
         try testing.expectEqualStrings("Lens", windows.pages.items[0].title);
+        try testing.expectEqual(320, d.panel.rect().?.width);
+        try testing.expectEqual(90, d.panel.rect().?.height);
+        // As the player closes it, which it hears of, but not as it closes it itself
+        var closes: Count = .{};
+        const other = h.plugins[1].panels().add(.{ .key = .from("other"), .title = .from("Other"), .open = true }, .init(&d, Describes.build), .init(&closes, Count.one));
+        panels.follow(&windows);
+        windows.close(windows.pages.items[1]);
+        panels.follow(&windows);
+        try reaches(&closes.n, 1);
+        other.setOpen(true);
+        panels.follow(&windows);
+        other.setOpen(false);
+        panels.follow(&windows);
+        other.drop();
+        try testing.expectEqual(1, closes.n.load(.monotonic));
         // Dropped during a build, so it's freed after
         d.leaves = true;
         d.panel.changed();
@@ -68,14 +84,14 @@ test "a panel's in a window, built in its plugin's tasks, and goes with it" {
             os.thread.sleepMs(1);
         } else return error.NeverGone;
         var e: Describes = .{};
-        _ = h.plugins[1].panels().add(.{ .key = .from("late"), .title = .from("Late") }, .owned(&e, Describes.build, Describes.drop));
+        _ = h.plugins[1].panels().add(.{ .key = .from("late"), .title = .from("Late") }, .owned(&e, Describes.build, Describes.drop), .none);
         panels.follow(&windows);
         try testing.expectEqual(1, windows.pages.items.len);
         h.plugins[1].unload();
         panels.follow(&windows);
         try testing.expectEqual(0, windows.pages.items.len);
         try testing.expectEqual(1, e.dropped.load(.monotonic));
-        try testing.expectEqual(null, h.plugins[1].panels().add(.{ .key = .from("no"), .title = .from("No") }, .owned(&e, Describes.build, Describes.drop)).table);
+        try testing.expectEqual(null, h.plugins[1].panels().add(.{ .key = .from("no"), .title = .from("No") }, .owned(&e, Describes.build, Describes.drop), .none).table);
         try testing.expectEqual(2, e.dropped.load(.monotonic));
     }
 }

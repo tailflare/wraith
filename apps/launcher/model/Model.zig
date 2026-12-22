@@ -2,7 +2,8 @@
 
 const std = @import("std");
 const os = @import("lib_os");
-const window = @import("lib_window");
+const core = @import("shared_core");
+const Picker = @import("lib_picker").Picker;
 const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const Unit = @import("shared_units");
@@ -14,7 +15,6 @@ const Game = @import("Game.zig");
 const Library = @import("Library.zig");
 const Logs = @import("Logs.zig");
 const Machine = @import("Machine.zig");
-const Picking = @import("Picking.zig");
 const Play = @import("Play.zig");
 const Plugins = @import("Plugins.zig");
 const Prefs = @import("Prefs.zig");
@@ -86,8 +86,13 @@ machine: Machine,
 logs: Logs,
 updates: Updates,
 account: Account,
-picking: ?*Picking = null,
+/// What the player's picking a path with, over any page, and who it's for.
+picker: ?*Picker = null,
+picker_title: []const u8 = "",
 picked: Picked = undefined,
+
+/// The picker has something new to show.
+picker_news: os.atomic.Value(bool) = .init(false),
 
 // The page `go` opens next, from any thread
 lock: os.sync.Mutex = .{},
@@ -120,9 +125,6 @@ pub const Front = struct {
 
     /// The licences are asked for, in their own window.
     licenses: *const fn (ctx: *anyopaque) void,
-
-    /// The window file dialogs open over.
-    owner: ?window.Handle = null,
 };
 
 /// In place, as its parts point at it. `prefs_path` outlives it.
@@ -150,7 +152,7 @@ pub fn init(m: *Model, a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, un
 
 pub fn deinit(m: *Model) void {
     m.calls.deinit();
-    if (m.picking) |p| p.letGo();
+    m.dropPicker();
     m.games.clear();
     m.sessions.clear();
     m.attachable.clear();
@@ -469,31 +471,56 @@ pub fn write(m: *Model, to: *std.ArrayList(u8), text: []const u8) void {
 
 // What the player picks
 
-pub const programs: []const window.pick.Filter = &.{.{ .name = "Programs", .spec = "*.exe" }};
+pub const programs: []const Picker.Kind = &.{.{ .name = "Programs", .extensions = &.{"exe"} }};
 
-/// Opens a file or folder dialog, unless one is open. Calls `then` with the choice.
-pub fn pick(m: *Model, options: window.pick.Options, ctx: anytype, comptime then: fn (@TypeOf(ctx), []const u8) void) void {
-    if (m.picking != null) return;
-    m.picking = Picking.start(m.front.owner, options, &bell) catch return;
+/// Has the player pick a path, unless they already are. Calls `then` with it.
+pub fn pick(m: *Model, title: []const u8, options: Picker.Options, ctx: anytype, comptime then: fn (@TypeOf(ctx), []const u8) void) void {
+    if (m.picker != null) return;
+    m.startPicker(title, options) catch |err| return m.say(if (err == error.OutOfMemory) "Out of memory." else "Windows won't start another thread.");
     m.picked = .{ .ctx = ctx, .func = struct {
         fn heard(to: *anyopaque, path: []const u8) void {
             then(@ptrCast(@alignCast(to)), path);
         }
     }.heard };
+    m.changed();
+}
+
+fn startPicker(m: *Model, title: []const u8, options: Picker.Options) !void {
+    var arena: std.heap.ArenaAllocator = .init(m.a);
+    defer arena.deinit();
+    var o = options;
+    o.memory = if (core.Roots.ofUser(arena.allocator())) |roots| try roots.pickedFolders(arena.allocator()) else |_| null;
+    const copy = try m.a.dupe(u8, title);
+    errdefer m.a.free(copy);
+    m.picker = try .create(m.a, o, .{ .ctx = m, .func = heardPicker });
+    m.picker_title = copy;
+}
+
+fn dropPicker(m: *Model) void {
+    const p = m.picker orelse return;
+    m.picker = null;
+    p.destroy();
+    m.a.free(m.picker_title);
+}
+
+/// On its reader's thread.
+fn heardPicker(ctx: *anyopaque) void {
+    const m: *Model = @ptrCast(@alignCast(ctx));
+    m.picker_news.store(true, .release);
+    bell.set();
 }
 
 fn hearPicked(m: *Model) void {
-    const p = m.picking orelse return;
-    if (!p.done.load(.acquire)) return;
-    m.picking = null;
-    defer p.letGo();
-    if (p.path) |path| m.picked.func(m.picked.ctx, path);
+    if (m.picker_news.swap(false, .acq_rel)) m.changed();
+    const answer = (m.picker orelse return).answer orelse return;
+    if (answer.path) |path| m.picked.func(m.picked.ctx, path);
+    m.dropPicker();
     m.changed();
 }
 
 /// One the player picks the exe of.
 pub fn addGame(m: *Model) void {
-    m.pick(.{ .title = "Add a game", .filters = programs }, m, pickedGame);
+    m.pick("ADD A GAME", .{ .kinds = programs, .tag = "programs" }, m, pickedGame);
 }
 
 fn pickedGame(m: *Model, exe: []const u8) void {

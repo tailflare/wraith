@@ -138,13 +138,36 @@ pub fn main(e: *Engine, file: []const u8, text: []const u8) error{ OutOfMemory, 
     return .{ .self = @ptrFromInt(pair[0]), .table = @ptrFromInt(pair[1]) };
 }
 
+/// The script sees what it sets on `globalThis`.
+pub fn prelude(e: *Engine, a: std.mem.Allocator, file: []const u8) error{OutOfMemory}!?[]const u8 {
+    e.enter();
+    defer e.leave();
+    const ctx = e.ctx;
+    const blob = e.source.read(file) catch |err| return try std.fmt.allocPrint(a, "{s}: {s}", .{ file, try script.whyOf(a, e.core.runtime, err) });
+    defer blob.owner.drop();
+    // What it imports is beside it
+    if (!e.imports.files.contains(file)) try e.imports.files.put(e.core.gpa, try e.core.arena.allocator().dupe(u8, file), {});
+    const module = try modules.compile(e, a, file, blob.bytes.slice());
+    if (c.JS_IsException(module)) return try e.takeThrown(a);
+    const promise = modules.run(e, module);
+    if (c.JS_IsException(promise)) return try e.takeThrown(a);
+    defer c.JS_FreeValue(ctx, promise);
+    c.JS_PromiseMarkAsHandled(ctx, promise);
+    e.forgetRejected(promise);
+    if (!e.settled(promise)) return "it's stopped";
+    if (c.JS_PromiseState(ctx, promise) != c.JS_PROMISE_REJECTED) return null;
+    const why = c.JS_PromiseResult(ctx, promise);
+    defer c.JS_FreeValue(ctx, why);
+    return try a.dupe(u8, qjs.thrownText(ctx, why, a, true));
+}
+
 /// Logs what was thrown.
 fn failed(e: *Engine) error{Failed} {
     e.logThrown();
     return error.Failed;
 }
 
-/// Runs the script until its first await. Later errors are logged. Its global `tick` runs before each game tick.
+/// Runs the script until its first await. Later errors are logged. Then its global `start` runs, and `tick` before each game tick.
 pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8) error{OutOfMemory}!?[]const u8 {
     e.enter();
     defer e.leave();
@@ -155,6 +178,14 @@ pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8)
     if (c.JS_PromiseState(e.ctx, promise) != c.JS_PROMISE_REJECTED) {
         const global = c.JS_GetGlobalObject(e.ctx);
         defer c.JS_FreeValue(e.ctx, global);
+        const start = qjs.get(e.ctx, global, "start");
+        defer c.JS_FreeValue(e.ctx, start);
+        if (c.JS_IsFunction(e.ctx, start)) {
+            const given = c.JS_Call(e.ctx, start, qjs.undefined_value, 0, null);
+            if (c.JS_IsException(given)) return try e.takeThrown(a);
+            c.JS_FreeValue(e.ctx, given);
+            e.runJobs();
+        }
         const tick = qjs.get(e.ctx, global, "tick");
         defer c.JS_FreeValue(e.ctx, tick);
         if (!c.JS_IsFunction(e.ctx, tick)) return null;
@@ -342,6 +373,7 @@ fn logError(e: *Engine, thrown: Value) void {
     if (e.stopping.load(.acquire)) return;
     var arena: std.heap.ArenaAllocator = .init(e.core.gpa);
     defer arena.deinit();
+    if (qjs.named(e.ctx, thrown, arena.allocator())) |n| if (std.mem.eql(u8, n.name, script.cancelled)) return;
     e.core.log(.err, qjs.thrownText(e.ctx, thrown, arena.allocator(), true));
 }
 

@@ -1,9 +1,10 @@
-//! The tweaks, groups and actions in a file, and any problems with them.
+//! The tweaks and groups in a file, and any problems with them.
 
 const std = @import("std");
 const lang = @import("skry_lang");
 const Chord = @import("host_input").Chord;
 const wraith = @import("wraith");
+const Declared = @import("../settings/Declared.zig");
 const Field = @import("../settings/Field.zig");
 const W = wraith.Wraith;
 const Unit = lang.Unit;
@@ -23,17 +24,21 @@ pub const Entry = struct {
     id: []const u8,
     parent: ?u32,
     kind: W.TweakKind,
+    mode: W.TweakMode = .toggle,
     title: []const u8,
     help: []const u8,
     line: u32,
     follow: W.ChildrenFollow = .both,
     key: ?Chord,
 
-    /// Its namespace, or an action's function's.
-    part: u32,
+    /// Where a key the player gives it is saved.
+    key_scope: W.SettingScope = .game,
 
-    /// An action's, in that.
-    function: []const u8 = "",
+    /// Full names of what has to be provided for it to be listed.
+    provided: []const []const u8 = &.{},
+
+    /// Its namespace.
+    part: u32,
 
     /// A struct that a plugin's code attaches to, without code of its own.
     is_handle: bool = false,
@@ -54,18 +59,15 @@ pub const Value = struct {
     field: Field,
 };
 
-/// A struct with `Tweak` or `Action`.
+/// A struct with `Tweak`.
 pub const Handle = struct {
-    kind: W.TweakKind,
-
     /// It, and its fields that are there.
     type: Unit.TypeId,
     fields: []const HandleField,
 
-    /// Null if it's neither, or generic.
+    /// Null if it isn't one, or is generic.
     pub fn of(a: Allocator, u: *const Unit, variant: usize, d: *const Unit.Decl) error{OutOfMemory}!?Handle {
-        if (d.kind != .@"struct") return null;
-        const kind: W.TweakKind = if (u.attribute(d.attributes, "Wraith.Tweak") != null) .tweak else if (u.attribute(d.attributes, "Wraith.Action") != null) .action else return null;
+        if (d.kind != .@"struct" or u.attribute(d.attributes, "Wraith.Tweak") == null) return null;
         const t = d.type orelse return null;
         const fields = d.kind.@"struct".fields;
         var out: std.ArrayList(HandleField) = .empty;
@@ -74,7 +76,7 @@ pub const Handle = struct {
             .type = f.type.?,
             .field = try .of(a, u, variant, .{ .name = f.name, .doc = f.doc, .attributes = f.attributes, .type = f.type.?, .default = f.default }),
         });
-        return .{ .kind = kind, .type = t, .fields = out.items };
+        return .{ .type = t, .fields = out.items };
     }
 };
 
@@ -162,6 +164,7 @@ const Reader = struct {
                 .id = if (tweak != null) id else group_id,
                 .parent = outer,
                 .kind = if (tweak != null) .tweak else .group,
+                .mode = if (tweak) |x| modeOf(x) else .toggle,
                 .title = Field.string(said, 0) orelse try Field.words(r.a, last(n.name)),
                 .help = n.doc orelse "",
                 .line = r.lineOf(at),
@@ -170,10 +173,11 @@ const Reader = struct {
                     else => .both,
                 } else .both,
                 .key = try r.keyOf(n.attributes, at),
+                .provided = try Field.namesOf(r.a, r.u, n.attributes, "Wraith.Provided"),
                 .part = index,
             }, at);
         } else {
-            for ([_][]const u8{ "Key", "Children" }) |x| {
+            for ([_][]const u8{ "Key", "Children", "Provided" }) |x| {
                 if (r.has(n.attributes, try std.fmt.allocPrint(r.a, "Wraith.{s}", .{x})) != null) try r.wrong(at, "{s} needs a Tweak or a Group, which {s} isn't", .{ x, n.name });
             }
         }
@@ -217,22 +221,6 @@ const Reader = struct {
             },
             .function => |f| {
                 if (f.code) |c| if (std.mem.eql(u8, c.language, "asm") or std.mem.eql(u8, c.language, "bytes")) try r.wrong(at, "{s} isn't a function, so use a code block with Patch", .{c.language});
-                const said = r.has(d.attributes, "Wraith.Action") orelse {
-                    if (r.has(d.attributes, "Wraith.Key") != null) try r.wrong(at, "Key needs an Action, which {s} isn't", .{d.name});
-                    return;
-                };
-                if (f.found != .made or f.code == null or f.signature.params.len > 0 or r.u.resolved(f.signature.ret) != .void) return r.wrong(at, "{s} is an Action, so it needs code, no arguments and no result", .{d.name});
-                _ = try r.add(.{
-                    .id = try r.idOf(d.name),
-                    .parent = owner,
-                    .kind = .action,
-                    .title = Field.string(said, 0) orelse try Field.words(r.a, last(d.name)),
-                    .help = d.doc orelse "",
-                    .line = r.lineOf(at),
-                    .key = try r.keyOf(d.attributes, at),
-                    .part = part,
-                    .function = last(d.name),
-                }, at);
             },
             .@"struct" => try r.handle(d, part),
             else => {},
@@ -243,25 +231,25 @@ const Reader = struct {
     fn handle(r: *Reader, d: *const Unit.Decl, part: ?u32) error{OutOfMemory}!void {
         if (!d.only.contains(r.variant)) return;
         const at = d.source.at;
-        const tweak = r.has(d.attributes, "Wraith.Tweak");
-        const said = tweak orelse r.has(d.attributes, "Wraith.Action") orelse {
-            if (part != null and r.has(d.attributes, "Wraith.Key") != null) try r.wrong(at, "Key needs a Tweak or an Action, which {s} isn't", .{d.name});
+        const said = r.has(d.attributes, "Wraith.Tweak") orelse {
+            if (part != null and r.has(d.attributes, "Wraith.Key") != null) try r.wrong(at, "Key needs a Tweak, which {s} isn't", .{d.name});
             return;
         };
         const id = try r.idOf(d.name);
         for (r.entries.items) |e| if (std.mem.eql(u8, e.id, id)) return;
         for (r.mistakes.items) |m| if (m.at == at) return;
-        const kind: W.TweakKind = if (tweak != null) .tweak else .action;
-        if (tweak != null and r.has(d.attributes, "Wraith.Action") != null) return r.wrong(at, "{s} is a Tweak or an Action, not both", .{d.name});
-        const made = try Handle.of(r.a, r.u, r.variant, d) orelse return r.wrong(at, "{s} is generic, so it can't be a Tweak or an Action", .{d.name});
+        const made = try Handle.of(r.a, r.u, r.variant, d) orelse return r.wrong(at, "{s} is generic, so it can't be a Tweak", .{d.name});
         const i = try r.add(.{
             .id = id,
             .parent = if (part) |p| r.parts[p] else null,
-            .kind = kind,
+            .kind = .tweak,
+            .mode = modeOf(said),
             .title = Field.string(said, 0) orelse try Field.words(r.a, last(d.name)),
             .help = d.doc orelse "",
             .line = r.lineOf(at),
             .key = try r.keyOf(d.attributes, at),
+            .provided = try Field.namesOf(r.a, r.u, d.attributes, "Wraith.Provided"),
+            .key_scope = Declared.scopeOf(r.u, d.attributes) orelse .game,
             .part = part orelse 0,
             .is_handle = true,
         }, at);
@@ -284,6 +272,13 @@ const Reader = struct {
         return @intCast(lang.location(r.source, at).line);
     }
 };
+
+fn modeOf(tweak: *const Unit.Attribute) W.TweakMode {
+    return switch (Field.argument(tweak, 1) orelse .null) {
+        .member => |m| @fromBackingInt(@intCast(m)),
+        else => .toggle,
+    };
+}
 
 fn last(name: []const u8) []const u8 {
     return if (std.mem.findScalarLast(u8, name, '.')) |i| name[i + 1 ..] else name;

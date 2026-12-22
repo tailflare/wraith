@@ -4,6 +4,8 @@ const std = @import("std");
 const copied = @import("lib_memory").copied;
 const W = @import("wraith").Wraith;
 
+pub const Play = @import("Play.zig");
+
 const Tweaks = @This();
 
 api: W.Tweaks,
@@ -104,4 +106,8 @@ pub fn says(x: *const Tweaks, a: std.mem.Allocator) []const u8 {
     const on = x.count(.on);
     const failed = x.count(.failed);
     return (if (failed > 0) std.fmt.allocPrint(a, "{d} on, {d} failed", .{ on, failed }) else std.fmt.allocPrint(a, "{d} on", .{on})) catch "";
+}
+
+test {
+    _ = Play;
 }

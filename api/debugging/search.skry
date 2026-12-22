@@ -51,6 +51,12 @@ struct SearchOptions {
 
     /// Pauses the game while a pass reads, so values don't change.
     pause: bool = false,
+
+    /// Only memory from here, up to `to`.
+    from: usize = 0,
+
+    /// 0 for the end of memory.
+    to: usize = 0,
 }
 
 struct SearchState {

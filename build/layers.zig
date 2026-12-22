@@ -64,6 +64,9 @@ pub const Lib = struct {
     /// What helps describe a panel through `Wraith.Ui`.
     view: *Module,
 
+    /// Picks files and folders, over `Wraith.Ui`.
+    picker: *Module,
+
     /// `Wraith.Ui`, generated, as `wraith_ui`.
     ui_types: *Module,
 
@@ -110,13 +113,14 @@ pub const Lib = struct {
             .images = t.module("lib/images/root.zig", .{ .texzel = texzel, .lib_math = math }),
             .ui = t.module("lib/ui/root.zig", .{ .lib_imgui = imgui, .lib_memory = memory, .lib_gpu = gpu, .lib_os = os, .lib_window = window, .lib_math = math, .lib_view = view, .wraith_ui = ui_types }),
             .view = view,
+            .picker = t.module("lib/picker/root.zig", .{ .lib_os = os, .lib_view = view, .wraith_ui = ui_types }),
             .ui_types = ui_types,
             .slang = t.moduleAt(v.slang, .{ .skry = types, .win32 = win32 }),
         };
     }
 
-    pub fn all(l: Lib) [15]*Module {
-        return .{ l.atomic, l.os, l.files, l.memory, l.usage, l.clr, l.handover, l.window, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view };
+    pub fn all(l: Lib) [16]*Module {
+        return .{ l.atomic, l.os, l.files, l.memory, l.usage, l.clr, l.handover, l.window, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view, l.picker };
     }
 };
 
@@ -206,8 +210,8 @@ pub const Shared = struct {
         const commands = t.module("shared/commands/root.zig", .{ .skry_rpc = rt.rpc, .shared_units = unit, .wraith_commands = commands_zig });
         const crash = t.module("shared/crash/root.zig", .{ .lib_os = lib.os });
         const resources = t.module("shared/resources/root.zig", .{});
-        const tweaks = t.module("shared/tweaks/Tweaks.zig", .{ .lib_memory = lib.memory, .wraith = api });
-        const settings = t.module("shared/settings/Settings.zig", .{ .lib_view = lib.view, .wraith = api, .wraith_ui = lib.ui_types });
+        const settings = t.module("shared/settings/Settings.zig", .{ .lib_memory = lib.memory, .lib_view = lib.view, .wraith = api, .wraith_ui = lib.ui_types });
+        const tweaks = t.module("shared/tweaks/Tweaks.zig", .{ .lib_memory = lib.memory, .lib_view = lib.view, .shared_settings = settings, .wraith = api, .wraith_ui = lib.ui_types, .skry_rt_zig = rt.zig });
         const plugins = t.module("shared/plugins/root.zig", .{ .lib_files = lib.files, .shared_units = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang });
         const install = t.module("shared/install/root.zig", .{ .lib_os = lib.os, .lib_files = lib.files, .build_info = build_info, .wraith = api });
         const games = t.module("shared/games/root.zig", .{ .lib_os = lib.os, .wraith = api });
@@ -344,6 +348,7 @@ pub const Layers = struct {
             .shared_themes = l.shared.themes,
             .lib_imgui = l.lib.imgui,
             .lib_ui = l.lib.ui,
+            .lib_picker = l.lib.picker,
         });
     }
 

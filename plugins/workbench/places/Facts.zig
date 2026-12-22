@@ -78,6 +78,11 @@ pub fn head(f: *const Facts, key: []const u8, label: []const u8) Facts {
     return f.in(part);
 }
 
+/// Rows about the one above.
+pub fn under(f: *const Facts, key: []const u8) Facts {
+    return f.in(f.ui.with(.{ .key = .from(key), .spacing = 4, .padding = 6 }).column());
+}
+
 /// The space after `label`, for more than plain text.
 pub fn room(f: *const Facts, label: []const u8) Ui.View {
     // One without has its room still

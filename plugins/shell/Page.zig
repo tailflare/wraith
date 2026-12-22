@@ -12,14 +12,14 @@ pub fn Page(comptime T: type) type {
 
         a: std.mem.Allocator,
         arena: std.heap.ArenaAllocator,
-        panel: W.Panel = .none,
+        panel: W.OverlayPanel = .none,
         of: T,
 
         pub fn open(a: std.mem.Allocator, api: W.Api, options: W.PanelOptions, of: T) !*Self {
             const p = try a.create(Self);
             p.* = .{ .a = a, .arena = .init(a), .of = of };
             // It's freed if it can't be added
-            const panel = api.panels().add(options, .owned(p, build, free));
+            const panel = api.panels().add(options, .owned(p, build, free), .none);
             if (panel.table == null) return error.Closing;
             p.panel = panel;
             return p;

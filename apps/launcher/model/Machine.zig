@@ -113,7 +113,7 @@ pub fn setCli(x: *Machine, on: bool) void {
 }
 
 pub fn addFolder(x: *Machine) void {
-    x.m.pick(.{ .title = "A folder of plugins to load from where they're built", .folder = true }, x, pickedFolder);
+    x.m.pick("A FOLDER OF PLUGINS", .{ .what = .folder, .tag = "dev plugins" }, x, pickedFolder);
 }
 
 fn pickedFolder(x: *Machine, folder: []const u8) void {

@@ -484,6 +484,34 @@ test "withheld controllers stay the game's" {
     try testing.expectEqualStrings("g", told.got());
 }
 
+test "what a plugin presses is let go as it's dropped, and one it can't says why" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    defer lib.Focus.setForegroundForTests(null);
+    const i = h.plugins[0].input();
+    const e = Control.key(.e).api();
+    try testing.expectError(error.NotInFront, i.press(e));
+    const game: window.Handle = @fromBackingInt(0x10);
+    // Only what sending uses
+    var hooked: lib.Input = .{ .allocator = testing.allocator, .listener = undefined, .router = h.display.input.unhooked, .task_msg = 0, .game_window = .init(0x10) };
+    defer hooked.sender.deinit();
+    h.display.input.hooked = &hooked;
+    defer h.display.input.hooked = null;
+    lib.Focus.setForegroundForTests(game);
+    try testing.expectError(error.Invalid, i.press(Control.padButton(0, .a).api()));
+    try testing.expectError(error.NoPad, i.rumble(9, 1, 1));
+    const sent = &hooked.sender.sent_for_tests;
+    const held = try i.press(e);
+    try testing.expectEqual(1, sent.items.len);
+    held.drop();
+    try testing.expectEqual(2, sent.items.len);
+    try i.tap(e);
+    try testing.expectEqual(4, sent.items.len);
+    try i.turn(.wheelY, 1);
+    try testing.expectEqual(5, sent.items.len);
+}
+
 test "holds say who has what" {
     var h: Harness = undefined;
     try h.init(true);

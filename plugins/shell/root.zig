@@ -7,6 +7,7 @@ const rt = @import("skry_rt_zig");
 const About = @import("About.zig");
 const Facts = @import("Facts.zig");
 const Log = @import("Log.zig");
+const HudTweak = @import("HudTweak.zig");
 const LicensesPage = @import("LicensesPage.zig");
 const Looks = @import("Looks.zig");
 const Muting = @import("Muting.zig");
@@ -28,6 +29,7 @@ const Shell = struct {
     heaps: builtin.Heaps(enum { main }) = undefined,
     looks: Looks = undefined,
     muting: Muting = undefined,
+    hud: HudTweak = undefined,
     shots: Screenshots = undefined,
     wants: PlayerTweaks.Wants = .{},
     facts: Facts = undefined,
@@ -71,6 +73,7 @@ const Shell = struct {
         const a = s.heaps.get(.main);
         s.looks.start(api, a);
         s.muting = .{ .api = api };
+        s.hud = .{ .api = api };
         s.shots = .{ .a = a, .api = api };
         s.frames = try PlayerTweaks.start(a, api, &s.wants);
         const ours = api.settings().of(Saved.Overlay);
@@ -91,6 +94,7 @@ const Shell = struct {
         for (s.changes) |x| if (x.table == null) return error.Closing;
         try s.shots.start();
         try s.muting.start();
+        try s.hud.attach();
         s.keys = api.input().context(true);
         if (s.keys.table == null) return error.Closing;
         _ = try s.keys.bindKey("Wraith.Shell.Screenshots.take", .{ .inTools = false }, .init(&s.shots, whenPressed(Screenshots.take)));
@@ -151,6 +155,7 @@ const Shell = struct {
             if (page.*) |p| p.close();
             page.* = null;
         }
+        s.hud.detach();
         s.muting.stop();
         s.shots.stop();
     }

@@ -174,6 +174,13 @@ pub fn isOwned(u: *const Unit, t: Unit.TypeId) bool {
     return false;
 }
 
+/// Whether scripts can leave some of a trait's functions out, as they have defaults.
+pub fn hasDefaults(x: *const Unit.Decl) bool {
+    if (x.kind != .trait) return false;
+    for (x.kind.trait.functions) |m| if (m.default != null) return true;
+    return false;
+}
+
 /// Whether scripts can use it. Not yet supported for ones found by their namespace's loader.
 pub fn isFound(u: *const Unit, d: Unit.DeclId) bool {
     return switch (u.decl(d).kind) {

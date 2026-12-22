@@ -54,7 +54,7 @@ pub const Error = error{
 
 /// Takes over `runner`, from `Plugins.useRunner`, even if this fails. Call from a task.
 pub fn open(plugins: *Plugins, runner: *Plugins.Entry, checked: *PluginSkry.Checked, about: About) Error!*Script {
-    errdefer plugins.letRunnerGo(runner);
+    errdefer plugins.letGo(runner);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const see = try plugins.seenBy(arena.allocator(), about.plugin);
@@ -73,6 +73,8 @@ pub fn open(plugins: *Plugins, runner: *Plugins.Entry, checked: *PluginSkry.Chec
         .player = plugins.host.player,
         .plugin = about.plugin,
         .files = &plugins.files,
+        .language = about.language,
+        .preludes = see.preludes,
     });
     errdefer s.source.destroy();
     const with = runner.plugin.?.runnerOf(about.language) orelse {
@@ -117,9 +119,10 @@ pub fn close(s: *Script) bool {
 /// Something of it's still running, so what that uses stays, with what runs its language.
 pub fn stay(s: *Script) void {
     s.source.running = null;
+    s.lifetime.provided.stay();
     s.runner.plugin.?.unloads = false;
     s.lifetime.plugin.is_stuck = true;
-    s.plugins.letRunnerGo(s.runner);
+    s.plugins.letGo(s.runner);
 }
 
 /// Once closed.
@@ -128,7 +131,7 @@ pub fn free(s: *Script) void {
     Tasks.letGo();
     s.source.destroy();
     s.lifetime.deinit();
-    s.plugins.letRunnerGo(s.runner);
+    s.plugins.letGo(s.runner);
     gpa.destroy(s);
 }
 

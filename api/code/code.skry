@@ -15,7 +15,7 @@ error CodeError {
     /// The bytes there don't match `expect`.
     UnexpectedBytes,
 
-    /// A hook or another patch is there.
+    /// Something that can't be shared is there, like a hook or another plugin's.
     AlreadyPatched,
 
     /// It changed while it was looked at.
@@ -33,6 +33,9 @@ error CodeError {
     /// No address was given, as its signature wasn't found.
     NotFound,
     Failed,
+
+    /// A type native code can't take or give, or a convention this platform doesn't have.
+    Unsupported,
 }
 
 enum PatchCodeKind { assembly, hex, bytes }
@@ -168,10 +171,59 @@ struct Placed {
     patches: []const Patch,
 }
 
+/// Bytes a plugin's about to write.
+struct ReservedPlace { address: usize, size: u32 }
+
+/// Memory for `reserve`, as `alloc`'s.
+struct ReservedBuffer { size: u32, near: usize = 0 }
+
+/// Places and memory only its plugin uses. All let go when it's dropped or its plugin unloads. Nothing may still be using them.
+trait Reservation: Skry.Owned {
+    /// Where each buffer is, in order.
+    fn buffers() []const usize;
+
+    /// Where a jump at `from` goes to get to `to`: `to` if it's in reach, else a small jump near `from`.
+    fn relay(from: usize, to: usize) CodeError!usize;
+}
+
 /// A change to the game's code. Undone when it's dropped or its plugin unloads.
 trait Patch: Skry.Owned {
     /// The target of `jmp original`, to run the replaced code. Null for bytes written in place.
     fn original() ?usize;
+}
+
+/// How a function takes its arguments. On x64 they're all the same.
+enum CallConvention {
+    c,
+
+    /// `stdcall` on x86, as Windows' own functions are.
+    system,
+    stdcall,
+
+    /// A method's, with its object as the first argument.
+    thiscall,
+    fastcall,
+}
+
+/// What a function takes and gives, its types spelled as in Skry, like `i32`. Pointers are `usize`.
+struct CallSignature {
+    params: []const string = {},
+    result: string = "void",
+    convention: CallConvention = c,
+
+    /// Whose types it can name, for a plugin this one finds things for. Empty for this one's.
+    plugin: string = "",
+}
+
+/// Native code made by `Code.stub`, until dropped.
+trait CallStub: Skry.Owned {
+    fn address() usize;
+}
+
+/// Calls native code with one signature, from `Code.caller`. Any thread.
+trait Caller: Skry.Owned {
+    /// Calls `target`, with `args` pointing at each argument, writing what it returns to `result`.
+    fn call(target: usize, args: []const *const void, result: *void) void;
 }
 
 /// Reads, writes and changes the game's code. Asm is Intel syntax. Any thread except one inside a hook being changed.
@@ -200,10 +252,13 @@ trait Code {
     /// Places data and the code that uses it close together. All or nothing. Free it with `free`.
     fn place(data: []const PlaceData, code: []const PlaceCode) CodeError!Placed;
 
-    /// Memory to read, write and run, within reach of `near`, or anywhere if 0.
+    /// Memory to read, write and run. Near `near` if there's room, else far, with the rest for that module. 0 is anywhere.
     fn alloc(size: u32, near: usize) CodeError!usize;
 
-    /// Frees memory from `alloc` or `place`. Nothing may still be using it.
+    /// Claims `places`, then makes `buffers`, which go nowhere that's claimed. All or nothing.
+    fn reserve(places: []const ReservedPlace, buffers: []const ReservedBuffer) CodeError!Reservation;
+
+    /// Frees what `alloc` or `place` gave. Nothing may still be using it.
     fn free(address: usize) void;
 
     /// Up to `count` instructions from `address`, at least one. Fewer if it reaches something that isn't code.
@@ -226,4 +281,13 @@ trait Code {
 
     /// The nearest instruction touching `search`, following calls from `start`, in the exe's copy.
     async fn findAccess(start: usize, search: AccessSearch) CodeError!?FoundAccess;
+
+    /// Calls native code whose signature is only known now.
+    fn caller(signature: CallSignature) CodeError!Caller;
+
+    /// Native code with the signature of function `decl` in `plugin`'s Skry, or this plugin's if empty. Gives `to` a pointer to each argument and where its result goes.
+    fn stub(plugin: string, decl: string, to: fn(args: []const *void, result: *void) void) CodeError!CallStub;
+
+    /// As `alloc`, at `address` exactly, which is rounded down to 64 KB. Fails if any of it is in use.
+    fn allocAt(address: usize, size: u32) CodeError!usize;
 }

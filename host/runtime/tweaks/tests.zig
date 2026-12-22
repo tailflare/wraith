@@ -8,6 +8,8 @@ const PluginSkry = @import("../PluginSkry.zig");
 const Bridges = @import("../Bridges.zig");
 const ScriptFile = @import("../ScriptFile.zig");
 const Definition = @import("Definition.zig");
+const Providers = @import("../Providers.zig");
+const Things = @import("../Things.zig");
 const Tweaks = @import("Tweaks.zig");
 const W = wraith.Wraith;
 const testing = std.testing;
@@ -65,7 +67,7 @@ const Trial = struct {
         }
         const mistakes = try a.dupe(Definition.Mistake, checked.defined.mistakes);
         for (mistakes) |*m| m.message = try a.dupe(u8, m.message);
-        if (mistakes.len == 0) try t.tweaks.define(at, title, checked);
+        if (mistakes.len == 0) try t.tweaks.define(at, title, checked, .ready);
         return mistakes;
     }
 
@@ -111,54 +113,103 @@ test "a group's box does what its Children says, and what it shares is in while 
         \\[Group] namespace G {
         \\    [Tweak] namespace A {}
         \\    [Group, Children(off)] namespace H { [Tweak] namespace B {} }
-        \\    [Action] fn go() void lua {}
+        \\    [Tweak(mode: once)] namespace Go {}
         \\}
         \\[Tweak("C")] namespace Other {}
     )).len);
     try t.expect("G- A- H- B- Go- C-");
-    try t.tweaks.setOn("a.wrs/G/H/B", true);
+    try t.tweaks.setOn("a.wrs/G/H/B", true, null);
     try t.expect("G~^ A- H~^ B+^ Go- C-");
     // H runs without its contents, which are still on
-    try t.tweaks.setOn("/G", true);
+    try t.tweaks.setOn("/G", true, null);
     try t.expect("G+^ A+^ H+^ B+^ Go- C-");
-    try t.tweaks.setOn("a.wrs/G/A", false);
+    try t.tweaks.setOn("a.wrs/G/A", false, null);
     try t.expect("G+^ A- H+^ B+^ Go- C-");
     // It's on, but its switch still applies to its contents
-    try t.tweaks.setOn("/G", true);
+    try t.tweaks.setOn("/G", true, null);
     try t.expect("G+^ A+^ H+^ B+^ Go- C-");
-    try t.tweaks.setOn("/G", false);
+    try t.tweaks.setOn("/G", false, null);
     try t.expect("G- A- H- B- Go- C-");
-    try t.tweaks.setOn("/G/H", true);
+    try t.tweaks.setOn("/G/H", true, null);
     try t.expect("G~^ A- H+^ B- Go- C-");
     try t.tweaks.press("a.wrs/Other");
     try t.expect("G~^ A- H+^ B- Go- C+^");
-    try t.tweaks.allOff(null);
+    t.tweaks.allOff(null);
     try t.expect("G- A- H- B- Go- C-");
-    try testing.expectEqual(0, t.tweaks.saved.all.on.len);
-    try testing.expectError(error.Invalid, t.tweaks.setOn("a.wrs/G/go", true));
+    try testing.expectEqual(0, t.tweaks.on.count());
+    try testing.expectError(error.Invalid, t.tweaks.setOn("a.wrs/G/Go", true, null));
     try testing.expectError(error.Invalid, t.tweaks.run("/G"));
-    try testing.expectError(error.NotFound, t.tweaks.setOn("a.wrs/X", true));
+    try testing.expectError(error.NotFound, t.tweaks.setOn("a.wrs/X", true, null));
 }
 
-test "an action has its groups in till it's done" {
+test "one that runs once has its groups in till it's done, and is never on" {
     var t: Trial = undefined;
     try t.init();
     defer t.deinit();
-    _ = try t.define("[Group] namespace G {\n[Action(\"Go\")] fn go() void lua {}\n}");
-    try t.tweaks.run("a.wrs/G/go");
-    try testing.expect((try t.list())[0].state == .running);
-    const entries = t.tweaks.files.items[0].defined.entries;
-    const at = t.tweaks.takeAsked(path, entries).?;
-    try testing.expectEqualStrings("a.wrs/G/go", entries[at].id);
-    try testing.expectEqual(null, t.tweaks.takeAsked(path, entries));
+    _ = try t.define("[Group] namespace G {\n[Tweak(\"Go\", once)] namespace go {}\n}");
+    const id = "a.wrs/G/go";
+    try testing.expect((try t.list())[1].mode == .once);
+    try t.expect("G- Go-");
+    try t.tweaks.press(id);
     try t.expect("G~^ Go-^");
-    t.tweaks.acted(entries[at].id, "no");
+    try testing.expect(!t.tweaks.isOn(id));
+    t.tweaks.finished(path, id);
     Trial.wake(&t, path);
+    try t.expect("G- Go-");
+    t.broken = id;
+    try t.tweaks.run(id);
     try t.expect("G- Go!");
-    try testing.expectEqualStrings("no", (try t.list())[1].problem.slice());
+    // It isn't run again by itself
+    t.broken = "";
+    t.tweaks.retry(path);
+    Trial.wake(&t, path);
+    try t.expect("G- Go-");
 }
 
-test "what fails goes off alone, or with its group's, and is still saved as on" {
+test "a struct's key can be every game's, and one with Provided is there while a plugin provides that" {
+    var t: Trial = undefined;
+    try t.init();
+    defer t.deinit();
+    _ = try t.define("[Tweak, Provided(Wraith.HideHud), Scope(global), Key(\"F5\")] struct Hide;\n[Tweak] struct Fast;\n[Tweak, Provided(Wraith.HideHud)] namespace Own {}");
+    const chosen = &t.h.player.chosen;
+    const a = t.arena.allocator();
+    const F9: Tweaks.Key = .{ .chord = (@import("host_input").Chord.parse("F9") orelse unreachable).api() };
+    try t.tweaks.setKey("a.wrs/Hide", F9);
+    try t.tweaks.setKey("a.wrs/Fast", F9);
+    try testing.expectEqual(1, t.tweaks.saved.all.keys.map.count());
+    try testing.expectEqualStrings("\"F9\"", (try chosen.read(a, .tweakKey(&.{ "tweakKeys", "a.wrs/Hide" }))).?);
+    const f = t.tweaks.files.items[0];
+    const at = f.defined.named("a.wrs/Hide").?;
+    var hide = try t.tweaks.infoOf(a, .{ .file = f, .index = at });
+    try testing.expect(!hide.isDefaultKey and hide.key.get() != null and hide.providers.len == 0);
+    try t.tweaks.setKey("a.wrs/Hide", .default);
+    // Listed only while it's provided, which says by whom
+    try t.expect("");
+    var providers: Providers = .{ .a = testing.allocator };
+    defer providers.deinit();
+    t.tweaks.providers = &providers;
+    defer t.tweaks.providers = null;
+    var plugin: Things = undefined;
+    plugin.id = "example.unreal";
+    plugin.plugin = "";
+    plugin.title = "Unreal";
+    const before = t.tweaks.changesNow();
+    const items = .{ (try providers.make(&plugin, .{ .kind = .applies, .name = "Wraith.HideHud" })).?, (try providers.make(&plugin, .{ .kind = .reads, .name = "Wraith.HideHud" })).? };
+    providers.put(items[0]);
+    providers.put(items[1]);
+    providers.moved();
+    try testing.expect(t.tweaks.changesNow() != before);
+    try t.expect("Own-");
+    hide = try t.tweaks.infoOf(a, .{ .file = f, .index = at });
+    try testing.expect(hide.isDefaultKey and hide.key.get() != null);
+    try testing.expectEqual(1, hide.providers.len);
+    try testing.expectEqualStrings("Unreal", hide.providers.slice()[0].slice());
+    providers.remove(items[0]);
+    providers.remove(items[1]);
+    try t.expect("");
+}
+
+test "what fails goes off alone, or with its group's, and stays on for when it can" {
     var t: Trial = undefined;
     try t.init();
     defer t.deinit();
@@ -167,8 +218,8 @@ test "what fails goes off alone, or with its group's, and is still saved as on" 
         \\[Tweak] namespace C {}
     ;
     _ = try t.define(source);
-    try t.tweaks.setOn("/G", true);
-    try t.tweaks.setOn("a.wrs/C", true);
+    try t.tweaks.setOn("/G", true, null);
+    try t.tweaks.setOn("a.wrs/C", true, null);
     t.broken = "a.wrs/G/A";
     t.tweaks.retry(path);
     Trial.wake(&t, path);
@@ -177,14 +228,52 @@ test "what fails goes off alone, or with its group's, and is still saved as on" 
     Trial.wake(&t, path);
     try t.expect("G! A! B! C+^");
     try testing.expectEqualStrings("broken", (try t.list())[2].problem.slice());
-    try testing.expectEqual(4, t.tweaks.saved.all.on.len);
+    try testing.expectEqual(4, t.tweaks.on.count());
 
     // How they are stays as the file's edited
     _ = try t.define(source ++ "\n[Tweak] namespace D {}");
     try t.expect("G! A! B! C+^ D-");
     t.broken = "";
-    try t.tweaks.setOn("a.wrs/G/B", true);
+    try t.tweaks.setOn("a.wrs/G/B", true, null);
     try t.expect("G+^ A! B+^ C+^ D-");
+}
+
+test "one goes on by itself only as the game starts, if it's set to, and what a script turned on goes off with it" {
+    var t: Trial = undefined;
+    try t.init();
+    defer t.deinit();
+    const source = "[Group] namespace G { [Tweak] namespace A {} [Tweak] namespace B {} }\n[Tweak] namespace C {}\n[Tweak(mode: once)] namespace D {}";
+    try t.h.player.chosen.write(.tweaks, "{\"atLaunch\":[\"a.wrs/C\",\"/G\"]}");
+    _ = try t.define(source);
+    try t.expect("G+^ A+^ B+^ C+^ D-");
+    try testing.expectEqualStrings("a.wrs/C", t.tweaks.on.keys()[0]);
+    try testing.expect((try t.list())[0].atLaunch and !(try t.list())[1].atLaunch);
+    // Not again as it's edited, once the player's turned it off
+    t.tweaks.allOff(null);
+    _ = try t.define(source ++ " ");
+    try t.expect("G- A- B- C- D-");
+    try t.tweaks.setAtLaunch("a.wrs/G/A", true);
+    try t.tweaks.setAtLaunch("/G", false);
+    try t.expect("G- A- B- C- D-");
+    try testing.expectError(error.Invalid, t.tweaks.setAtLaunch("a.wrs/D", true));
+    const saved = t.tweaks.saved.all.atLaunch;
+    try testing.expectEqual(2, saved.len);
+    try testing.expectEqualStrings("a.wrs/G/A", saved[1]);
+
+    const by: Tweaks.Caller = .{ .who = &t, .name = "Example" };
+    try t.tweaks.setOn("a.wrs/C", true, null);
+    try t.tweaks.setOn("a.wrs/C", true, by);
+    try t.tweaks.setOn("/G", true, by);
+    try testing.expectEqualStrings("Example", (try t.list())[1].onBy.slice());
+    try testing.expectEqual(0, (try t.list())[3].onBy.len);
+    // What the player turned on too stays
+    try t.tweaks.setOn("a.wrs/G/B", true, null);
+    t.tweaks.turnOffBy(&t);
+    try t.expect("G~^ A- B+^ C+^ D-");
+    // Gone from the project, it's off if it's back
+    t.tweaks.undefine(path);
+    _ = try t.define(source);
+    try t.expect("G- A- B- C- D-");
 }
 
 test "values, keys and order are the player's, and none of it's in the project" {
@@ -249,11 +338,9 @@ test "what a file says of them that can't be is said, and where" {
         .{ "[Tweak, Children(on)] namespace A {}", "Children, which needs a Group" },
         .{ "[Key(\"F5\")] namespace A {}", "Key needs a Tweak or a Group" },
         .{ "[Tweak, Key(\"Nope\")] namespace A {}", "Nope isn't a valid key" },
-        .{ "[Action] fn go(n: i32) void lua {}", "no arguments" },
         .{ "[Tweak] namespace A {\ncode asm { nop }\n}", "asm needs Patch or Inject" },
         .{ "[Tweak] namespace A {\n[Patch(\"1\")] code lua { x() }\n}", "Patch is for asm, not lua" },
         .{ "fn go() void asm { nop }", "isn't a function" },
-        .{ "[Tweak, Action] struct X {}", "X is a Tweak or an Action, not both" },
         .{ "[Tweak] namespace A { [Tweak] struct X {} }", "X is in the tweak A" },
     }) |c| {
         errdefer std.debug.print("in {s}\n", .{c[0]});
@@ -269,7 +356,7 @@ test "each plugin's are by themselves, the project's first, and a handle isn't t
     try t.init();
     defer t.deinit();
     _ = try t.defineAt("example.b:x.skry", "Alpha", "[Tweak] namespace B1 {} [Tweak] namespace B2 {}");
-    _ = try t.defineAt("example.a:x.skry", "Zed", "[Tweak] namespace A {}\n[Group] namespace G { [Tweak] struct One {} }\nnamespace H { [Action] struct Go {} }");
+    _ = try t.defineAt("example.a:x.skry", "Zed", "[Tweak] namespace A {}\n[Group] namespace G { [Tweak] struct One {} }\nnamespace H { [Tweak(mode: once)] struct Go {} }");
     _ = try t.define("[Tweak] namespace P {}");
     try t.expect("P- B1- B2- A-");
     const zed = t.tweaks.files.items[1].defined.entries;
@@ -304,17 +391,17 @@ test "a group of one name in two files is one, with one box, and each file's is 
     try testing.expectEqualStrings("b.wrs", g.places.slice()[1].file.slice());
     try testing.expect(g.values.len == 1 and g.key.get() != null);
 
-    try t.tweaks.setOn("/G", true);
+    try t.tweaks.setOn("/G", true, null);
     try t.expect("G+^ A+^ B+^ H+^ C+^ G- Z-");
-    try t.tweaks.setOn("/G", false);
-    try t.tweaks.setOn("b.wrs/G/B", true);
+    try t.tweaks.setOn("/G", false, null);
+    try t.tweaks.setOn("b.wrs/G/B", true, null);
     try t.expect("G~^ A- B+^ H- C- G- Z-");
     var up: [2]bool = undefined;
     try testing.expect(!t.tweaks.wanted(path, t.tweaks.files.items[0].defined.entries, &up));
 
     // If one file fails, so does the group, until it's turned on again
     t.broken = "b.wrs/G/B";
-    try t.tweaks.setOn("/G", true);
+    try t.tweaks.setOn("/G", true, null);
     try t.expect("G+^ A+^ B! H+^ C+^ G- Z-");
     t.tweaks.failed("b.wrs", "/G", "broken");
     Trial.wake(&t, "b.wrs");

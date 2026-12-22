@@ -4,10 +4,14 @@ const std = @import("std");
 const os = @import("lib_os");
 const testing = std.testing;
 const io = testing.io;
+const lang = @import("skry_lang");
 const fakes = @import("test_plugins");
+const Names = @import("game/Names.zig");
+const Plugins = @import("Plugins.zig");
 const Tasks = @import("Tasks.zig");
 const Harness = @import("tests_plugins.zig").Harness;
 const W = @import("wraith").Wraith;
+const Skry = @import("wraith").Skry;
 
 pub const path = "scripts/x.wrs";
 
@@ -21,12 +25,24 @@ pub const Trial = struct {
     }
 
     pub fn initWith(t: *Trial, comptime runners: anytype) !void {
+        try t.initWithout(runners);
+        errdefer t.h.deinit();
+        errdefer t.h.show();
+        try t.start();
+    }
+
+    /// Before its plugins start, so there can be more.
+    fn initWithout(t: *Trial, comptime runners: anytype) !void {
         const h = &t.h;
         try h.init(2);
         errdefer h.deinit();
         errdefer h.show();
         try h.plugins.read(io, try h.fake("asker", "example.asker", fakes.c, ""), .{});
         inline for (runners) |l| try h.plugins.read(io, try h.shipped(l, @field(fakes, l)), .{ .source = .builtin });
+    }
+
+    fn start(t: *Trial) !void {
+        const h = &t.h;
         try h.plugins.start();
         h.plugins.idle();
         t.scripts = .from(&h.plugins.named("example.asker").?.plugin.?.lifetime.scripts);
@@ -126,8 +142,14 @@ test "a file's languages share its data and functions, hook, and stop last first
         \\}
     );
     try t.becomes(.running);
+    // The address list can use its data by name while it runs
+    var why: Names.Problem = .init(testing.allocator);
+    defer why.deinit();
+    const hits = try t.h.names.eval(&.{ .id = "" }, "Mine.Inner.hits", &.{}, &why);
+    try testing.expectEqual(100, @as(*const i32, @ptrFromInt(hits)).*);
     t.scripts.stop(path);
     try t.becomes(null);
+    try testing.expectError(error.UnknownName, t.h.names.eval(&.{ .id = "" }, "Mine.Inner.hits", &.{}, &why));
     try testing.expectEqualStrings(
         \\lua 4
         \\js 4 42 8
@@ -259,6 +281,43 @@ test "one for a family of games asks which this is, and runs again as another's 
     try targets.pick("Trails", "Kuro");
     try t.h.heard("has extra");
     try t.becomes(.running);
+}
+
+test "what ran of a project ends as another takes its place, and starts again if its file is still there" {
+    var t: Trial = undefined;
+    try t.init();
+    defer t.deinit();
+    errdefer t.h.show();
+    const project = &t.h.player.project;
+    const targets = &t.h.player.targets;
+    try targets.pick("Trails", "Kai");
+    const code = "targets Trails {{ Kai, Kuro }}\ncode js {{ print('{s} runs'); function stop() {{ print('{s} ended'); }} }}";
+    const a = t.h.arena.allocator();
+    const first = try std.fmt.allocPrint(a, code, .{ "first", "first" });
+    try t.run(first);
+    try t.h.heard("first runs");
+    try t.becomes(.running);
+
+    // One that's the same goes on
+    const other: @import("lib_files").File = .{ .path = "notes.txt", .data = "" };
+    try project.replace(&.{ .{ .path = path, .data = first }, other });
+    try t.becomes(.running);
+    try testing.expectEqual(1, t.h.times("first runs"));
+    try testing.expectEqual(0, t.h.times("first ended"));
+
+    try project.replace(&.{ .{ .path = path, .data = try std.fmt.allocPrint(a, code, .{ "second", "second" }) }, other });
+    try t.h.heard("first ended");
+    try t.h.heard("second runs");
+    try t.becomes(.running);
+
+    // An empty one, then what would have run it again
+    try project.replace(&.{});
+    try targets.pick("Trails", "Kuro");
+    try t.h.heard("second ended");
+    try t.stopped();
+    try testing.expectEqual(1, t.h.times("second runs"));
+    var i: usize = 0;
+    while (t.h.log.at(i)) |e| : (i += 1) try testing.expect(std.mem.find(u8, e.message, "isn't in the project") == null);
 }
 
 /// What `id` lists once it's `count`, or 0 for once it's gone.
@@ -394,6 +453,304 @@ test "files see what's public in another, and what's wrong in one is said as it'
     project.remove("scripts/kai.wrs");
     wrong = try wrongIn(&t, 1, "Kai");
     try testing.expectEqualStrings(path, wrong[0].file.slice());
+}
+
+test "a plugin's preludes run once, before the code of files that use it" {
+    var t: Trial = undefined;
+    try t.initWithout(.{ "lua", "js" });
+    defer t.deinit();
+    errdefer t.h.show();
+    const h = &t.h;
+    try h.plugins.read(io, try h.folder("tools", "Example.Tools", "title: \"Tools\", preludes: { \"lua/init.lua\", \"init.js\" }", null), .{});
+    try h.tmp.dir.createDirPath(io, "tools/lua");
+    try h.write("tools", "lua/init.lua", "print('lua prelude')\nlocal by = require('./by')\nfunction times(n) return n * by end");
+    try h.write("tools", "lua/by.lua", "return 7");
+    try h.write("tools", "init.js", "import { by } from './by';\nprint('js prelude');\nglobalThis.times = n => n * by;");
+    try h.write("tools", "by.js", "export const by = 5;");
+    try t.start();
+    const uses =
+        \\use Example.Tools;
+        \\namespace Mine;
+        \\code lua { print('lua ' .. times(2)) }
+        \\code js { print(`js ${times(2)}`); }
+        \\namespace Inner {
+        \\    code lua { print('inner lua ' .. times(3)) }
+        \\    code js { print(`inner js ${times(3)}`); }
+        \\}
+    ;
+    try t.run(uses);
+    try t.becomes(.running);
+    for ([_][]const u8{ "lua prelude", "js prelude", "lua 14", "js 10", "inner lua 21", "inner js 15" }) |line| {
+        try h.heard(line);
+        try testing.expectEqual(1, h.times(line));
+    }
+
+    // One that doesn't use it has none
+    try t.run("namespace Mine;\ncode lua { print('times is ' .. type(times)) }\ncode js { print(`times is ${typeof times}`); }");
+    try h.heard("times is nil");
+    try h.heard("times is undefined");
+    try testing.expectEqual(1, h.times("lua prelude"));
+
+    // What's wrong in one is the file's
+    try h.write("tools", "lua/by.lua", "\nerror('broken')");
+    try t.run(uses);
+    try h.heard("example.tools:lua/by.lua:2: broken");
+    try h.write("tools", "lua/by.lua", "return 7");
+    try h.write("tools", "init.js", "\nthrow new Error('broken');");
+    try t.run(uses);
+    try h.heard("example.tools:init.js:2");
+}
+
+test "a plugin's script sees a built plugin that uses another one" {
+    var t: Trial = undefined;
+    try t.initWithout(.{"lua"});
+    defer t.deinit();
+    errdefer t.h.show();
+    const h = &t.h;
+    const a = h.arena.allocator();
+    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    const far = try lang.check(a, &.{.{ .path = "far.skry", .source = "namespace Example.Far;\nstruct Size { x: i32 }" }}, .{ .name = "Example.Far" }, &diagnostics);
+    const mid = try lang.check(a, &.{.{ .path = "mid.skry", .source = "namespace Example.Mid;\nstruct Box { size: Example.Far.Size }" }}, .{
+        .name = "Example.Mid",
+        .libraries = &.{.{ .name = "Example.Far", .unit = &far }},
+    }, &diagnostics);
+    try h.plugins.read(io, try h.folder("far", "Example.Far", "title: \"Far\"", null), .{});
+    try h.plugins.read(io, try h.folder("mid", "Example.Mid", "title: \"Mid\", depends: { { id: \"example.far\" } }", null), .{});
+    try h.plugins.read(io, try h.folder("top", "Example.Top", "title: \"Top\", depends: { { id: \"example.mid\" } }, wrs: { \"x.lua\" }", null), .{});
+    try h.tmp.dir.createDirPath(io, "mid/deps");
+    for ([_][]const u8{ "far/Example.Far.skb", "mid/deps/Example.Far.skb", "mid/Example.Mid.skb" }, [_]*const lang.Unit{ &far, &far, &mid }) |file, unit| {
+        var text: std.Io.Writer.Allocating = .init(a);
+        try lang.skb.write(a, unit.*, &text.writer);
+        try h.tmp.dir.writeFile(io, .{ .sub_path = file, .data = text.written() });
+    }
+    try h.write("top", "x.lua", "print('top runs, ' .. type(Example.Mid.Box))");
+    try t.start();
+    try h.heard("top runs, ");
+}
+
+/// The API as it'd be with `changes` made to its text, each from and to.
+fn otherApi(h: *Harness, changes: []const [2][]const u8) !*const lang.Unit {
+    const a = h.arena.allocator();
+    var files: std.ArrayList(lang.CheckInput) = .empty;
+    var made: usize = 0;
+    for (h.api.unit.files) |f| if (f.library == null) {
+        var text = f.source;
+        for (changes) |c| {
+            made += std.mem.count(u8, text, c[0]);
+            text = try std.mem.replaceOwned(u8, a, text, c[0], c[1]);
+        }
+        try files.append(a, .{ .path = f.path, .source = text });
+    };
+    try testing.expectEqual(changes.len, made);
+    const all = try h.api.libraries(a);
+    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    errdefer for (diagnostics.items) |d| std.debug.print("{s}\n", .{d.message});
+    const unit = try a.create(lang.Unit);
+    unit.* = try lang.check(a, files.items, .{ .name = "Wraith", .libraries = all[0 .. all.len - 1], .defines = h.api.unit.defined }, &diagnostics);
+    return unit;
+}
+
+/// A plugin called `name`, whose `source` was built with `api`.
+fn builtWith(h: *Harness, name: []const u8, source: []const u8, api: *const lang.Unit) !void {
+    const a = h.arena.allocator();
+    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    errdefer for (diagnostics.items) |d| std.debug.print("{s}\n", .{d.message});
+    const unit = try lang.check(a, &.{.{ .path = "its.skry", .source = source }}, .{ .name = name, .libraries = try librariesWith(h, api) }, &diagnostics);
+    try h.plugins.read(io, try h.folder(name, name, "title: \"Built\"", null), .{});
+    try writeSkb(h, name, "deps/Wraith.skb", api);
+    try writeSkb(h, name, try std.fmt.allocPrint(a, "{s}.skb", .{name}), &unit);
+}
+
+/// The API's libraries, with `api` for `Wraith`.
+fn librariesWith(h: *Harness, api: *const lang.Unit) ![]const lang.CheckLibrary {
+    const a = h.arena.allocator();
+    const out = try a.dupe(lang.CheckLibrary, try h.api.libraries(a));
+    out[out.len - 1].unit = api;
+    return out;
+}
+
+fn writeSkb(h: *Harness, folder: []const u8, file: []const u8, unit: *const lang.Unit) !void {
+    const a = h.arena.allocator();
+    var text: std.Io.Writer.Allocating = .init(a);
+    try lang.skb.write(a, unit.*, &text.writer);
+    try h.write(folder, file, text.written());
+}
+
+/// Without `SyntaxPart`'s last field and `Syntax`'s last function.
+fn olderApi(h: *Harness) !*const lang.Unit {
+    return otherApi(h, &.{
+        .{ "    /// The type of a field or variable as written, or empty.\n    type: string = \"\",\n", "" },
+        .{ "    /// An empty struct called `name`, after `type`, which sees it.\n    fn addStruct(text: string, type: string, name: string, size: u32) SyntaxError!SyntaxEdit;\n", "" },
+    });
+}
+
+test "what's provided crosses between plugins built with an older and a newer API, either way" {
+    const square = "trait Square: Shape { fn side() f32; }";
+    const more = "trait Square: Shape { fn side() f32; fn part() Wraith.SyntaxPart; }";
+    for ([_]bool{ true, false }) |getter_older| {
+        var h: Harness = undefined;
+        try h.init(2);
+        defer h.deinit();
+        errdefer h.show();
+        const a = h.arena.allocator();
+        const plugins = &h.plugins;
+        const older = try olderApi(&h);
+        const base = try h.fake("base", "example.base", fakes.cpp, "");
+        const top = try h.fake("top", "example.top", fakes.zig, "{ id: \"example.base\" }");
+        const oracle = try std.mem.replaceOwned(u8, a, try std.Io.Dir.cwd().readFileAlloc(io, "tests/plugins/skry/oracle.skry", a, .unlimited), square, more);
+        const units = [2]lang.Unit{ try h.example(oracle, try librariesWith(&h, older)), try h.example(oracle, try h.api.libraries(a)) };
+        try h.write("base", "oracle.skry", oracle);
+        try writeSkb(&h, "top", "deps/Example.skb", &units[if (getter_older) 0 else 1]);
+        try writeSkb(&h, if (getter_older) "top" else "base", "deps/Wraith.skb", older);
+        try plugins.read(io, base, .{});
+        try plugins.read(io, top, .{});
+        try plugins.start();
+        plugins.idle();
+
+        var of: [2]Skry.TypeId = undefined;
+        for (&of, &units) |*x, *u| x.* = .{ .name = .from("Example.Oracle.Square"), .hash = u.decl(u.find("Example.Oracle.Square").?).hash };
+        try testing.expect(of[0].hash != of[1].hash);
+        const given = W.Api.from(&plugins.named("example.base").?.plugin.?.lifetime.handed).plugins();
+        const getter = W.Api.from(&plugins.named("example.top").?.plugin.?.lifetime.handed).plugins();
+        var one: Skry.Any = undefined;
+        _ = given.table.?.provide(given.self, of[if (getter_older) 1 else 0], .{ .self = &one, .table = @ptrCast(&one) });
+        try testing.expect(getter.table.?.get(getter.self, of[if (getter_older) 0 else 1]).table != null);
+        plugins.stop();
+        plugins.idle();
+    }
+}
+
+test "a plugin built with an older API is used as it'd be built now, and one that broke is left out alone" {
+    var t: Trial = undefined;
+    try t.initWithout(.{"lua"});
+    defer t.deinit();
+    errdefer t.h.show();
+    const h = &t.h;
+    const older = try olderApi(h);
+    try testing.expect(older.decl(older.find("Wraith.Syntax").?).hash != h.api.unit.decl(h.api.unit.find("Wraith.Syntax").?).hash);
+    try builtWith(h, "Example.Older",
+        \\namespace Example.Older;
+        \\struct Holds { part: Wraith.SyntaxPart, after: i32 = 5 }
+        \\struct Box<T> { it: T, all: []const T }
+        \\struct Boxed { box: Box<Wraith.SyntaxPart> }
+        \\trait Reads { fn with(syntax: Wraith.Syntax, holds: Holds) bool; }
+    , older);
+    const broke = try otherApi(h, &.{.{ "    quoted: bool = false,\n", "    quoted: i64 = 0,\n" }});
+    try builtWith(h, "Example.Broke", "namespace Example.Broke;\nstruct Holds { value: Wraith.SyntaxValue }", broke);
+
+    // Its struct can be used with this API's
+    try h.player.project.write("a.wrs",
+        \\namespace A;
+        \\struct Both { theirs: Example.Older.Holds, ours: Wraith.SyntaxPart, boxed: Example.Older.Boxed, reads: ?*Example.Older.Reads }
+        \\static both: ?*Both = null;
+        \\code lua { print('older is ' .. type(Example.Older.Holds)) }
+    );
+    try h.player.project.write("b.wrs", "namespace B;\nstruct Uses { it: Example.Broke.Holds }\ncode lua { print('b runs') }");
+    try t.start();
+    t.scripts.run("a.wrs");
+    try h.heard("older is ");
+    try h.heard("Example.Broke has to be rebuilt before its types can be used: Example.Broke was built with another Wraith: ");
+
+    std.testing.log_level = .err;
+    defer std.testing.log_level = .warn;
+    t.scripts.run("b.wrs");
+    try h.heard("Example.Broke");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var why: []const u8 = "";
+    const sources = try h.plugins.readSkry("project", a, &why);
+    defer sources.unref();
+    try testing.expectEqual(1, sources.problems.len);
+    for (sources.files) |*f| {
+        const checked = try sources.check(f);
+        defer checked.unref();
+        try testing.expectEqual(std.mem.eql(u8, f.path, "a.wrs"), checked.unit != null);
+        const u = &(checked.unit orelse continue);
+        // The whole of this API's, not what it was built with
+        const part = u.decl(u.find("Wraith.SyntaxPart").?);
+        try testing.expectEqual(h.api.unit.decl(h.api.unit.find("Wraith.SyntaxPart").?).hash, part.hash);
+    }
+}
+
+test "the project takes the place of an installed plugin with its id, for what needs it too" {
+    var t: Trial = undefined;
+    try t.initWithout(.{"lua"});
+    defer t.deinit();
+    errdefer t.h.show();
+    const h = &t.h;
+    const project = &h.player.project;
+    try h.plugins.read(io, try h.folder("base", "Example.Base", "title: \"Base\", wrs: { \"on.lua\" }", null), .{});
+    try h.write("base", "base.skry", "namespace Example.Base;\nconst much: i32 = 1;");
+    try h.write("base", "on.lua", "print('installed runs')");
+    try h.plugins.read(io, try h.folder("top", "Example.Top", "title: \"Top\", depends: { { id: \"example.base\" } }, wrs: { \"on.wrs\" }", null), .{});
+    try h.write("top", "on.wrs", "namespace Example.Top;\ncode lua { print('top has ' .. Example.Base.much) }");
+    try t.start();
+    try h.heard("top has 1");
+    const base = h.plugins.named("example.base").?;
+    const top = h.plugins.named("example.top").?;
+
+    try project.replace(&.{
+        .{ .path = "plugin.skry", .data = "namespace Example.Base;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.3\" };" },
+        .{ .path = "base.skry", .data = "namespace Example.Base;\nconst much: i32 = 7;" },
+        .{ .path = "mine.wrs", .data = "namespace Example.Base.Mine;\ncode lua { print('mine has ' .. Example.Base.much) }" },
+    });
+    try h.heard("top has 7");
+    h.plugins.idle();
+    try testing.expectEqual(.off, base.state);
+    try testing.expectEqual(.running, top.state);
+    try testing.expectEqual(1, h.times("installed runs"));
+    t.scripts.run("mine.wrs");
+    try h.heard("mine has 7");
+    {
+        const control: W.Plugins = .from(&h.plugins.control);
+        defer @import("skry_rt").letGo();
+        const infos = try @import("skry_rt_zig").await(io, control.list());
+        try testing.expectEqual(h.plugins.list.items.len - 1, infos.len);
+        for (infos) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("The project is in its place", info.problem.optional().?);
+    }
+
+    // Gone, so the installed one is back
+    try project.replace(&.{});
+    for (0..500) |_| {
+        h.plugins.step();
+        if (h.times("installed runs") == 2 and h.times("top has 1") == 2) break;
+        os.thread.sleepMs(10);
+    }
+    h.plugins.idle();
+    try testing.expectEqual(2, h.times("top has 1"));
+    try testing.expectEqual(.running, base.state);
+    try testing.expectEqual(.running, top.state);
+
+    // With it back, they all still stop in order
+    try project.write("plugin.skry", "namespace Example.Base;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.3\" };");
+    for (0..500) |_| {
+        h.plugins.step();
+        if (base.state == .off and h.plugins.settled) break;
+        os.thread.sleepMs(10);
+    }
+    h.plugins.stop();
+    h.plugins.idle();
+    try testing.expect(h.plugins.settled);
+}
+
+test "a project file that failed runs again as a plugin it needs comes" {
+    var t: Trial = undefined;
+    try t.initWithout(.{ "lua", "js" });
+    defer t.deinit();
+    errdefer t.h.show();
+    const h = &t.h;
+    const late = try h.folder("late", "Example.Late", "title: \"Late\"", null);
+    try h.write("late", "late.skry", "namespace Example.Late;\nconst much: i32 = 7;");
+    try h.player.project.write("a.wrs", "namespace A;\nuse Example.Late;\ncode lua { print('has ' .. Example.Late.much) }");
+    try t.start();
+    t.scripts.run("a.wrs");
+    try t.becomes(.failed);
+    var found: std.ArrayList(Plugins.Found) = .empty;
+    for (h.plugins.list.items) |e| if (e != h.plugins.project) try found.append(h.arena.allocator(), .{ .folder = e.folder, .read = .{ .source = e.source } });
+    try found.append(h.arena.allocator(), .{ .folder = late, .read = .{} });
+    try h.plugins.change(io, found.items, null);
+    try h.heard("has 7");
 }
 
 test "a `.skry` runs too, and all but what's private in it is seen" {

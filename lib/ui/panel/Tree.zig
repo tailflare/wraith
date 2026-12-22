@@ -111,6 +111,9 @@ pub const Node = struct {
     aspect: f32 = 0,
     spill: f32 = 0,
     padding: f32 = 0,
+
+    /// Exactly where it was put, by `With.at`.
+    set: ?Rect = null,
     top: bool = false,
     folded: bool = false,
 
@@ -138,6 +141,14 @@ pub const Node = struct {
 
     /// A section that's fully open, set by layout.
     unfolded: bool = false,
+
+    /// It's something in its place, not a command or what floats over it.
+    pub fn isSeen(n: *const Node) bool {
+        return switch (n.what) {
+            .command, .commands, .line, .press, .dialog, .backdrop, .corner, .over => false,
+            else => true,
+        };
+    }
 };
 
 pub const Kind = std.meta.Tag(What);
@@ -145,10 +156,7 @@ pub const Kind = std.meta.Tag(What);
 /// `n`, or the first after it that takes up room.
 pub fn laid(n: ?*Node) ?*Node {
     var it = n;
-    while (it) |one| : (it = one.next) switch (one.what) {
-        .command, .commands, .line, .press, .dialog, .backdrop, .corner, .over => {},
-        else => return one,
-    };
+    while (it) |one| : (it = one.next) if (one.set == null and one.isSeen()) return one;
     return null;
 }
 

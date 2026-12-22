@@ -44,6 +44,9 @@ declare namespace Wraith.Script {
     /** A script's own object in place of a `T`, which needs no `drop`. */
     type Given<T> = Omit<T, "drop" | typeof Symbol.dispose> & { drop?(): void };
 
+    /** A script's own object in place of a `T`, which can leave out `K`. */
+    type Partly<T, K extends keyof T> = Omit<T, K> & { [P in K]?: T[P] };
+
     /** An error of a Skry error set, as thrown. A script's own throws one with an Error whose `name` is one of the set's. */
     interface Error extends globalThis.Error {
         /** The error's name, like `NotFound`. */

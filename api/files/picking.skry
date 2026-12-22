@@ -1,0 +1,36 @@
+namespace Wraith;
+
+/// What a path is picked for.
+enum PathFor {
+    /// A file that's there.
+    open,
+
+    /// A file that's new, or to be replaced. The player's asked first.
+    save,
+    folder,
+}
+
+/// Files the player can choose to see.
+struct FileKind {
+    /// Like `Pictures`. Can be empty.
+    name: string = "",
+
+    /// Like `png`. None for any file.
+    extensions: []const string,
+}
+
+struct PathOptions {
+    what: PathFor = open,
+
+    /// Empty for the usual one.
+    title: string = "",
+
+    /// The first is shown to start with, and a saved file gets its first extension. None for any file.
+    kinds: []const FileKind = {},
+
+    /// Where it opens: a full path, or a new file's name. Empty for where the last with this tag was picked.
+    start: string = "",
+
+    /// Picks with the same tag open where the last one was, in any plugin or game. Those without share one too.
+    tag: string = "",
+}

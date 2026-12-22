@@ -23,7 +23,7 @@ comptime {
 }
 
 const usage_text =
-    \\Usage: wraith [--quiet] <command>
+    \\Usage: wraith [--wraith <checkout or exe>] [--quiet] <command>
     \\
     \\  sessions                   List attached games
     \\  processes [--all]          List running processes, likely games starred. --all
@@ -86,7 +86,8 @@ const usage_text =
     \\  path [on|off]              Add wraith to your PATH
     \\  startup [on|off]           Start Wraith with Windows
     \\  available [--game <id>]    List the plugins you can install, or those for a game
-    \\  install <id>[@<version>]   Install a plugin and what it needs
+    \\  install <id>[@<version>]|<file.wrp>
+    \\                             Install a plugin and what it needs
     \\  uninstall <id>             Uninstall a plugin you installed, and what needs it
     \\  update [<id>]              Update a plugin, or your plugins and then Wraith
     \\  early-access [on|off]      Get Wraith's releases before everyone does
@@ -96,6 +97,7 @@ const usage_text =
     \\  stop                       Stop Wraith and detach from all games
     \\  --version
     \\  --zig-version              The Zig Wraith was built with
+    \\  --wraith <checkout or exe> Run that Wraith instead. Goes first
     \\  --quiet                    Only print errors
     \\
 ;
@@ -564,6 +566,7 @@ fn available(c: Cli, args: []const []const u8) !void {
 
 fn installPlugin(c: Cli, args: []const []const u8) !void {
     if (args.len != 1) return error.Usage;
+    if (std.ascii.endsWithIgnoreCase(args[0], ".wrp")) return printChanges(c, try c.await(c.daemon.installPackage(try c.whole(args[0]))));
     const at = std.mem.findScalar(u8, args[0], '@');
     const id = if (at) |i| args[0][0..i] else args[0];
     const version: ?[]const u8 = if (at) |i| args[0][i + 1 ..] else null;
