@@ -176,10 +176,16 @@ pub fn add(l: *AddressList, a: std.mem.Allocator, entries: []const W.ListEntry, 
 
 /// Adds another list in a group called `label`. Returns the names that were already taken.
 pub fn merge(l: *AddressList, a: std.mem.Allocator, text: []const u8, label: []const u8) Error![]const []const u8 {
+    var arena: std.heap.ArenaAllocator = .init(l.a);
+    defer arena.deinit();
+    return l.mergeRows(a, (try Tree.parse(arena.allocator(), text)).rows.items, label);
+}
+
+/// As `merge`, with a list's rows.
+pub fn mergeRows(l: *AddressList, a: std.mem.Allocator, from: []const W.ListRow, label: []const u8) Error![]const []const u8 {
     var e: Edit = try .begin(l);
     defer e.end();
-    const x = e.arena.allocator();
-    const taken = try e.tree.merge(try .parse(x, text), label);
+    const taken = try e.tree.merge(from, label);
     try e.write();
     const out = try a.alloc([]const u8, taken.len);
     for (taken, out) |name, *to| to.* = try a.dupe(u8, name);

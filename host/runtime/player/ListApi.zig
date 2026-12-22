@@ -42,7 +42,16 @@ pub const Api = opaque {
 
     pub fn merge(x: *Api, text: []const u8, label: []const u8) W.ListError.Error![]const skry.String {
         const a = Answers.fresh() catch |err| return x.explained(err, "");
-        const taken = x.list().merge(a, text, label) catch |err| return x.explained(err, "");
+        return x.named(a, x.list().merge(a, text, label));
+    }
+
+    pub fn mergeRows(x: *Api, from: []const W.ListRow, label: []const u8) W.ListError.Error![]const skry.String {
+        const a = Answers.fresh() catch |err| return x.explained(err, "");
+        return x.named(a, x.list().mergeRows(a, from, label));
+    }
+
+    fn named(x: *Api, a: std.mem.Allocator, given: AddressList.Error![]const []const u8) Error![]const skry.String {
+        const taken = given catch |err| return x.explained(err, "");
         const out = a.alloc(skry.String, taken.len) catch |err| return x.explained(err, "");
         for (taken, out) |name, *to| to.* = .from(name);
         return out;
@@ -158,6 +167,18 @@ test "the list names places, and reads and writes what's there, from the project
     try testing.expectEqual(2, x.rows().len);
     try testing.expectEqual(had[1].entry.id, x.rows()[1].entry.id);
     try testing.expectEqualStrings("Last", x.rows()[1].entry.label.slice());
+
+    // Rows are numbered again in a group, and lose names that are taken
+    try x.replace(&[_]W.ListRow{row("here", 0)});
+    const taken = try h.get(x.mergeRows(&[_]W.ListRow{ row("here", 0), row("there", 1) }, "Table"));
+    try testing.expectEqual(1, taken.len);
+    try testing.expectEqualStrings("here", taken[0].slice());
+    try testing.expectEqualStrings("Table", x.rows()[1].entry.label.slice());
+    try testing.expectEqualStrings("there", x.rows()[3].fullName.slice());
+}
+
+fn row(name: []const u8, depth: u32) W.ListRow {
+    return .{ .entry = .{ .name = .from(name), .location = .from("0x1000") }, .parent = 0, .depth = depth, .fullName = .empty };
 }
 
 const other: Names.Owner = .{ .id = "example.other" };

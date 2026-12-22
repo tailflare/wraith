@@ -28,6 +28,9 @@ pub const Change = union(enum) {
 
     /// The paths of what runs with the game.
     wrs: []const []const u8,
+
+    /// The plugins it needs.
+    depends: []const W.Dependency,
 };
 
 /// Problems are written to `why`, with `a`, an arena. `exe` is the game's exe name.
@@ -93,7 +96,8 @@ fn changed(a: Allocator, source: []const u8, to: Change, why: *[]const u8) Error
     const name = @tagName(to);
     const value = switch (to) {
         .title, .version => |x| try quoted(a, x),
-        .wrs => |paths| try listed(a, paths),
+        .wrs => |paths| try listed(a, try eachOf(a, paths, quoted)),
+        .depends => |all| try listed(a, try eachOf(a, all, dependency)),
         .name => unreachable,
     };
     const fields = literal.kind.literal;
@@ -132,16 +136,26 @@ fn renamed(a: Allocator, source: []const u8, items: []const lang.Ast.Item, to: [
     return error.NotAPlugin;
 }
 
-/// Puts each path on its own line if there are several.
-fn listed(a: Allocator, paths: []const []const u8) error{OutOfMemory}![]const u8 {
-    if (paths.len == 0) return "{}";
+/// Each of `all` as `spell` writes it.
+fn eachOf(a: Allocator, all: anytype, spell: fn (Allocator, std.meta.Elem(@TypeOf(all))) error{OutOfMemory}![]const u8) error{OutOfMemory}![]const []const u8 {
+    const out = try a.alloc([]const u8, all.len);
+    for (all, out) |x, *to| to.* = try spell(a, x);
+    return out;
+}
+
+fn dependency(a: Allocator, d: W.Dependency) error{OutOfMemory}![]const u8 {
+    const id = try quoted(a, d.id.slice());
+    const min = d.min.optional() orelse return std.fmt.allocPrint(a, "{{ id: {s} }}", .{id});
+    return std.fmt.allocPrint(a, "{{ id: {s}, min: {s} }}", .{ id, try quoted(a, min) });
+}
+
+/// Puts each value on its own line if there are several.
+fn listed(a: Allocator, values: []const []const u8) error{OutOfMemory}![]const u8 {
+    if (values.len == 0) return "{}";
+    if (values.len == 1) return std.fmt.allocPrint(a, "{{ {s} }}", .{values[0]});
     var out: std.ArrayList(u8) = .empty;
-    if (paths.len == 1) {
-        try out.print(a, "{{ {s} }}", .{try quoted(a, paths[0])});
-        return out.items;
-    }
     try out.appendSlice(a, "{\n");
-    for (paths) |p| try out.print(a, "        {s},\n", .{try quoted(a, p)});
+    for (values) |x| try out.print(a, "        {s},\n", .{x});
     try out.appendSlice(a, "    }");
     return out.items;
 }
@@ -187,6 +201,7 @@ test "its title and wrs are changed, and the rest left as it's written" {
     defer arena.deinit();
     const a = arena.allocator();
     var why: []const u8 = "";
+    const needs: Change = .{ .depends = &.{ .{ .id = .from("unity") }, .{ .id = .from("a.b"), .min = .from("1.2") } } };
     const two: Change = .{ .wrs = &.{ "a.lua", "more/b.wrs" } };
     const whole = "const plugin: Plugin = {\n    title: \"T\", // Its name\n    wrs: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n    summary: \"S\",\n};\n// The end\n";
     for ([_]struct { []const u8, Change, []const u8 }{
@@ -195,6 +210,7 @@ test "its title and wrs are changed, and the rest left as it's written" {
         .{ "const p: Wraith.Plugin = {};", .{ .title = "T" }, "const p: Wraith.Plugin = {\n    title: \"T\",\n};" },
         .{ "const p: Plugin = {\n    title: \"T\"\n};", two, "const p: Plugin = {\n    title: \"T\",\n    wrs: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n};" },
         .{ "const plugin: Plugin = {\n    title: \"T\", // Its name\n    wrs: { \"old.lua\" },\n    summary: \"S\",\n};\n// The end\n", two, whole },
+        .{ "const p: Plugin = {\n    title: \"T\",\n};", needs, "const p: Plugin = {\n    title: \"T\",\n    depends: {\n        { id: \"unity\" },\n        { id: \"a.b\", min: \"1.2\" },\n    },\n};" },
         .{ whole, .{ .wrs = &.{} }, "const plugin: Plugin = {\n    title: \"T\", // Its name\n    wrs: {},\n    summary: \"S\",\n};\n// The end\n" },
         .{ "namespace N {\n    const p: Plugin = { wrs: { \"a, }.lua\" }, title: \"T\" };\n}", .{ .wrs = &.{"b.lua"} }, "namespace N {\n    const p: Plugin = { wrs: { \"b.lua\" }, title: \"T\" };\n}" },
     }) |x| try testing.expectEqualStrings(x[2], try changed(a, x[0], x[1], &why));

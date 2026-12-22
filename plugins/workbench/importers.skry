@@ -1,0 +1,39 @@
+namespace Wraith.Workbench;
+use Wraith;
+
+/// Files the workbench can import into the project, besides `.wrp`.
+struct ImporterOptions {
+    /// What one is called, like `Cheat Engine table`.
+    title: string,
+
+    /// Without its dot, like `ct`. Any case.
+    extension: string,
+}
+
+/// The explanation is shown to the player.
+error ImportError {
+    /// It isn't one of these files, or it's damaged.
+    Unreadable,
+    Failed,
+}
+
+/// Takes what an importer makes of a file. All given is copied. Valid during the call.
+trait Importing {
+    /// A file for the project. `runs` has it run with the game, after those before it.
+    fn addFile(path: string, data: []const u8, runs: bool) void;
+
+    /// Addresses, after those before them. Their depths say which groups they're in, and their ids don't matter.
+    fn addAddresses(rows: []const ListRow) void;
+
+    /// A plugin the files need.
+    fn addDependency(dependency: Dependency) void;
+
+    /// Tells the player something once it's imported. Put anything long in a file.
+    fn say(text: string) void;
+}
+
+/// The workbench provides this to plugins that depend on it.
+trait Importers {
+    /// Adds a kind of file, until dropped. The newest wins. `read` can block, and gets the file's name and contents.
+    fn add(options: ImporterOptions, read: fn(name: string, data: []const u8, into: Importing) ImportError!void) ?Skry.Owned;
+}

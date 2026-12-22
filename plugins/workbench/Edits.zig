@@ -2,9 +2,11 @@
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
+const copied = @import("lib_memory").copied;
 const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const disk = @import("disk.zig");
+const Importers = @import("Importers.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const File = disk.File;
@@ -30,9 +32,9 @@ folder: ?[]const u8 = null,
 /// The value of `changes` when last saved, or 0 if it has changed since opening.
 saved: atomic.Value(u32) = .init(0),
 
-/// Held while its folder is read or written, and for `copied`, the value of `changes` at the last copy.
+/// Held while its folder is read or written, and for `copied_at`, the value of `changes` at the last copy.
 writing: std.Io.Mutex = .init,
-copied: u32 = 0,
+copied_at: u32 = 0,
 
 /// Copies unsaved changes, and runs what's in `doing`.
 group: W.TaskGroup = .none,
@@ -44,22 +46,30 @@ path: std.ArrayList(u8) = .empty,
 failed: ?anyerror = null,
 why: std.ArrayList(u8) = .empty,
 
+importers: Importers,
+
+/// What the last `.import` read, in `reading`, till the next.
+imported: Import = .{},
+reading: std.heap.ArenaAllocator,
+
 const every = std.time.ns_per_s;
 
 /// What wasn't saved is back once it has. In a task, before the project's scripts run.
 pub fn open(e: *Edits, a: Allocator, api: W.Api) !void {
-    e.* = .{ .a = a, .api = api };
+    e.* = .{ .a = a, .api = api, .importers = .{ .a = a, .api = api }, .reading = .init(a) };
     if (api.project().folder()) |f| e.folder = try a.dupe(u8, f);
     errdefer e.free();
     if (e.folder != null) api.tasks().blocking(.init(e, restore));
     e.group = api.tasks().group();
     if (e.group.table == null or !e.group.start(.init(e, copies))) return error.Unexpected;
+    e.importers.open();
 }
 
 /// What isn't saved is copied. In a task.
 pub fn close(e: *Edits) void {
     if (e.group.table != null) e.group.drop();
     e.group = .none;
+    e.importers.close();
     e.api.tasks().blocking(.init(e, copy));
     e.free();
 }
@@ -69,6 +79,7 @@ fn free(e: *Edits) void {
     e.folder = null;
     e.path.deinit(e.a);
     e.why.deinit(e.a);
+    e.reading.deinit();
 }
 
 fn project(e: *const Edits) W.Project {
@@ -93,7 +104,7 @@ fn restore(e: *Edits) void {
     const a = arena.allocator();
     if (e.readCopy(a)) |files| {
         e.replace(a, files) catch |err| return log.err("can't restore unsaved changes: {s}", .{e.said(err)});
-        e.copied = e.project().changes();
+        e.copied_at = e.project().changes();
         return log.info("restored unsaved changes", .{});
     } else |err| if (err != error.NotFound) log.err("lost unsaved changes, can't read {s} in {s}: {s}", .{ copy_name, e.folder.?, e.said(err) });
     // Something could have changed it since the game opened it
@@ -150,9 +161,9 @@ fn copy(e: *Edits) void {
     e.writing.lockUncancelable(io);
     defer e.writing.unlock(io);
     const now = e.project().changes();
-    if (!e.unsaved() or e.copied == now) return;
+    if (!e.unsaved() or e.copied_at == now) return;
     e.writeCopy() catch |err| return log.err("can't save unsaved changes to {s}: {s}", .{ e.folder.?, e.said(err) });
-    e.copied = now;
+    e.copied_at = now;
 }
 
 fn writeCopy(e: *Edits) !void {
@@ -183,7 +194,7 @@ fn revert(e: *Edits, a: Allocator) !void {
 /// As `changes` was `now`. Under `writing`.
 fn isSaved(e: *Edits, a: Allocator, now: u32) !void {
     e.saved.store(now, .release);
-    e.copied = 0;
+    e.copied_at = 0;
     try disk.remove(e.api.files(), try e.copyPath(a));
 }
 
@@ -247,51 +258,103 @@ fn isApart(path: []const u8) bool {
     return false;
 }
 
+// Importing
+
+/// What a file has for the project, a package or not.
+pub const Import = struct {
+    title: []const u8 = "",
+
+    /// A package's `plugin.skry` and addresses too.
+    files: []const File = &.{},
+
+    /// Which of them run with the game.
+    wrs: []const []const u8 = &.{},
+    depends: []const W.Dependency = &.{},
+
+    /// Addresses besides a package's.
+    rows: []const W.ListRow = &.{},
+
+    /// What to tell the player after.
+    said: []const u8 = "",
+};
+
+/// `package` as one, as long as it is and `a`, an arena.
+pub fn fromPackage(a: Allocator, package: *const W.PluginPackage) error{OutOfMemory}!Import {
+    const files = try a.alloc(File, package.files.len);
+    for (package.files.slice(), files) |f, *to| to.* = .{ .path = f.path.slice(), .data = f.data.slice() };
+    const wrs = try a.alloc([]const u8, package.plugin.wrs.len);
+    for (package.plugin.wrs.slice(), wrs) |s, *to| to.* = s.slice();
+    return .{ .title = package.plugin.title.slice(), .files = files, .wrs = wrs, .depends = package.plugin.depends.slice() };
+}
+
+/// It has no files.
+pub fn isEmpty(e: *const Edits) bool {
+    return e.project().list("", "").len == 0;
+}
+
 /// The paths of files that are in both but differ, allocated with `a`.
-pub fn clashes(e: *const Edits, a: Allocator, package: *const W.PluginPackage) ![]const []const u8 {
+pub fn clashes(e: *const Edits, a: Allocator, in: Import) ![]const []const u8 {
     const here = try e.all(a);
     var out: std.ArrayList([]const u8) = .empty;
-    for (package.files.slice()) |f| {
-        const path = f.path.slice();
-        const mine = dataOf(here, path) orelse continue;
-        if (!isApart(path) and !std.mem.eql(u8, mine, f.data.slice())) try out.append(a, path);
-    }
+    for (in.files) |f| for (here) |mine| {
+        if (!std.ascii.eqlIgnoreCase(mine.path, f.path)) continue;
+        if (!isApart(f.path) and !std.mem.eql(u8, mine.data, f.data)) try out.append(a, f.path);
+    };
     return out.items;
 }
 
-/// Adds the package's files, addresses and scripts. Addresses go in their own group. An empty project takes all of it, and `takes` replaces duplicates. Returns how many address names were taken.
-pub fn merge(e: *Edits, package: *const W.PluginPackage, takes: bool) !usize {
+/// Has the project be `in` and nothing else.
+pub fn become(e: *Edits, in: Import) !void {
+    var arena: std.heap.ArenaAllocator = .init(e.a);
+    defer arena.deinit();
+    const p = e.project();
+    try e.replace(arena.allocator(), in.files);
+    if (dataOf(in.files, plugin_file) == null) {
+        try p.setTitle(in.title);
+        if (in.wrs.len > 0) try e.setWrs(in.wrs);
+        if (in.depends.len > 0) try p.setDepends(in.depends);
+    }
+    if (in.rows.len > 0) try e.api.addressList().replace(in.rows);
+}
+
+/// Adds what `in` has, its addresses in their own group. `takes` replaces files there already. Returns how many address names were taken.
+pub fn merge(e: *Edits, in: Import, takes: bool) !usize {
     var arena: std.heap.ArenaAllocator = .init(e.a);
     defer arena.deinit();
     const a = arena.allocator();
-    const here = try e.all(a);
     const p = e.project();
-    if (here.len == 0) {
-        try p.replace(package.files.slice());
-        return 0;
-    }
     var scripts: std.ArrayList([]const u8) = .empty;
-    if ((try p.plugin())) |x| for (x.wrs.slice()) |s| try scripts.append(a, try a.dupe(u8, s.slice()));
-    const had = scripts.items.len;
-    for (package.plugin.wrs.slice()) |s| try add(a, &scripts, s.slice());
+    var depends: std.ArrayList(W.Dependency) = .empty;
+    if ((try p.plugin())) |x| {
+        const was = try copied(a, x);
+        for (was.wrs.slice()) |s| try scripts.append(a, s.slice());
+        try depends.appendSlice(a, was.depends.slice());
+    }
+    const had = .{ scripts.items.len, depends.items.len };
+    for (in.wrs) |s| try add(a, &scripts, s);
+    for (in.depends) |d| try depend(a, &depends, d);
 
     var files: std.ArrayList(File) = .empty;
-    try files.appendSlice(a, here);
-    for (package.files.slice()) |f| {
-        const path = f.path.slice();
-        if (isApart(path)) continue;
+    try files.appendSlice(a, try e.all(a));
+    for (in.files) |f| {
+        if (isApart(f.path)) continue;
         for (files.items) |*mine| {
-            if (!std.ascii.eqlIgnoreCase(mine.path, path)) continue;
-            if (takes) mine.data = f.data.slice();
+            if (!std.ascii.eqlIgnoreCase(mine.path, f.path)) continue;
+            if (takes) mine.data = f.data;
             break;
-        } else try files.append(a, .{ .path = path, .data = f.data.slice() });
+        } else try files.append(a, f);
     }
     try e.replace(a, files.items);
-    if (scripts.items.len > had) try e.setWrs(scripts.items);
-    for (package.files.slice()) |f| if (std.mem.eql(u8, f.path.slice(), addresses_file)) {
-        return (try e.api.addressList().merge(f.data.slice(), package.plugin.title.slice())).len;
-    };
-    return 0;
+    if (scripts.items.len > had[0]) try e.setWrs(scripts.items);
+    if (depends.items.len > had[1]) try p.setDepends(depends.items);
+    const list = e.api.addressList();
+    if (in.rows.len > 0) return (try list.mergeRows(in.rows, in.title)).len;
+    return if (dataOf(in.files, addresses_file)) |text| (try list.merge(text, in.title)).len else 0;
+}
+
+fn depend(a: Allocator, to: *std.ArrayList(W.Dependency), d: W.Dependency) !void {
+    for (to.items) |x| if (std.mem.eql(u8, x.id.slice(), d.id.slice())) return;
+    try to.append(a, d);
 }
 
 fn add(a: Allocator, paths: *std.ArrayList([]const u8), path: []const u8) !void {
@@ -309,7 +372,7 @@ pub fn setWrs(e: *Edits, paths: []const []const u8) !void {
 
 // File operations, one at a time
 
-pub const Doing = enum { save, revert, exportTo };
+pub const Doing = enum { save, revert, exportTo, import };
 
 /// `what`, with `path` if it needs one. The tool's, as is `done`.
 pub fn start(e: *Edits, what: Doing, path: []const u8) !void {
@@ -337,6 +400,12 @@ pub fn ended(e: *Edits) ?anyerror!void {
     return if (e.why.items.len > 0) rt.explain(e.api.runtime(), err, "{s}", .{e.why.items}) else err;
 }
 
+fn import(e: *Edits, path: []const u8) !void {
+    e.imported = .{};
+    _ = e.reading.reset(.free_all);
+    e.imported = try e.importers.importFile(e.reading.allocator(), path);
+}
+
 fn work(e: *Edits) void {
     e.api.tasks().blocking(.init(e, run));
     e.state.store(.done, .release);
@@ -350,6 +419,7 @@ fn run(e: *Edits) void {
         .save => e.save(a),
         .revert => e.revert(a),
         .exportTo => e.exportTo(a, e.path.items),
+        .import => e.import(e.path.items),
     };
     e.failed = if (result) null else |err| err;
     e.why.clearRetainingCapacity();

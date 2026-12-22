@@ -369,6 +369,7 @@ fn frame(b: *Workbench, seen: bool) void {
 }
 
 test {
+    _ = @import("Importers.zig");
     _ = @import("panels/Rows.zig");
     _ = @import("panels/frames/scale.zig");
     _ = @import("kinds.zig");

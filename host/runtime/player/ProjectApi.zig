@@ -81,6 +81,10 @@ pub const Api = opaque {
         return x.say(.{ .version = version });
     }
 
+    pub fn setDepends(x: *Api, depends: []const W.Dependency) W.ProjectError {
+        return x.say(.{ .depends = depends });
+    }
+
     fn say(x: *Api, what: Manifest.Change) W.ProjectError {
         const g = x.game();
         var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -161,6 +165,8 @@ test "a plugin has the project's files, and hears why not" {
     try testing.expectEqual(null, (try h.get(x.plugin())));
     try x.setWrs(&[_]skry.String{ .from("a.lua"), .from("b.wrs") });
     try testing.expectEqualStrings("b.wrs", (try h.get(x.plugin())).?.wrs.slice()[1].slice());
+    try x.setDepends(&[_]W.Dependency{.{ .id = .from("unity"), .min = .from("1.0.0") }});
+    try testing.expectEqualStrings("unity", (try h.get(x.plugin())).?.depends.slice()[0].id.slice());
     try x.replace(&[_]W.FileData{.{ .path = .from("plugin.skry"), .data = .from("const a: i32 = 1;") }});
     try testing.expectError(error.NotAPlugin, x.plugin());
     try testing.expectError(error.NotAPlugin, x.setTitle("Mine"));

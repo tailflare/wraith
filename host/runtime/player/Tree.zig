@@ -202,12 +202,12 @@ pub fn add(t: *Tree, entries: []const Entry, parent: u64, after: u64) Error![]u6
 }
 
 /// Adds another's rows in a group called `label`. Returns the names already taken, which the new rows lose.
-pub fn merge(t: *Tree, from: Tree, label: []const u8) Error![]const []const u8 {
-    if (from.rows.items.len == 0) return &.{};
+pub fn merge(t: *Tree, from: []const Row, label: []const u8) Error![]const []const u8 {
+    if (from.len == 0) return &.{};
     const before = t.rows.items.len;
     var id = t.top() + 1;
     try t.rows.append(t.a, .{ .entry = .{ .id = id, .group = true, .label = .from(try t.a.dupe(u8, label)) } });
-    for (from.rows.items) |r| {
+    for (from) |r| {
         id += 1;
         var entry = try copied(t.a, r.entry);
         entry.id = id;

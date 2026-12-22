@@ -98,4 +98,7 @@ trait AddressList {
 
     /// Goes up when `rows` may have changed.
     fn changes() u32;
+
+    /// As `merge`, with a list's rows. Their ids don't matter.
+    fn mergeRows(rows: []const ListRow, label: string) ListError![]const string;
 }

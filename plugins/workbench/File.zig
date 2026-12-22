@@ -37,12 +37,18 @@ asked: u32 = 0,
 reading: Reading = .none,
 installing: Installing = .none,
 
-/// The package to confirm, with the paths that are also in the project, in `arena`.
+/// The package to confirm, if it's one, in `arena`.
 arena: std.heap.ArenaAllocator,
 package: ?W.PluginPackage = null,
+
+/// What to confirm has, and which of its paths are also in the project, in `arena` or the project's.
+import: Edits.Import = .{},
 both: []const []const u8 = &.{},
 
-/// The project's become the package's.
+/// There's nothing in the project to add it to.
+is_first: bool = false,
+
+/// The project's files become its.
 takes: bool = false,
 
 /// Why the last couldn't be, else empty, or how it went.
@@ -52,7 +58,13 @@ told: Text = .{},
 /// The game's title, once it's known.
 game: Text = .{},
 
-const Then = enum { empty, revert };
+const Then = enum {
+    empty,
+    revert,
+
+    /// It becomes `import`.
+    import,
+};
 
 const Asking = enum {
     nothing,
@@ -60,7 +72,7 @@ const Asking = enum {
     /// Whether what isn't saved can go.
     unsaved,
 
-    /// Which package.
+    /// Which file.
     open,
 
     /// What to do with it.
@@ -88,6 +100,7 @@ pub fn deinit(f: *File) void {
 /// The package is done with.
 fn drop(f: *File) void {
     f.package = null;
+    f.import = .{};
     f.both = &.{};
     _ = f.arena.reset(.free_all);
 }
@@ -105,7 +118,7 @@ pub fn commands(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
     ui.with(.{ .enabled = idle and unsaved }).command("Save", f.shared.keys.any.now.save.slice(), .init(f, saveFirst));
     ui.with(.{ .enabled = idle and unsaved }).command("Revert to saved", &.{}, try handlers.press(a, want, .{ f, Then.revert }));
     ui.line();
-    ui.with(.{ .enabled = idle, .tip = .from("Open a .wrp in the project or install it") }).command("Import...", f.shared.keys.any.now.importFile.slice(), try handlers.press(a, ask, .{ f, Asking.open }));
+    ui.with(.{ .enabled = idle, .tip = .from("Add a file to the project, or start from it") }).command("Import...", f.shared.keys.any.now.importFile.slice(), try handlers.press(a, ask, .{ f, Asking.open }));
     ui.with(.{ .enabled = idle, .tip = .from("Save the project as a .wrp to share") }).command("Export...", f.shared.keys.any.now.exportProject.slice(), .init(f, askExport));
 }
 
@@ -132,6 +145,7 @@ fn go(f: *File) void {
     switch (f.then) {
         .revert => f.start(.revert),
         .empty => f.shared.project.clear() catch |err| f.fail(err),
+        .import => f.finish(if (f.shared.project.become(f.import)) |_| 0 else |err| err),
     }
 }
 
@@ -186,6 +200,7 @@ fn read(f: *File) void {
     f.problem.clear();
     f.settlePath() catch |err| return f.fail(err);
     f.drop();
+    if (!std.ascii.eqlIgnoreCase(std.fs.path.extension(f.path.get()), ".wrp")) return f.start(.import);
     f.reading = f.shared.api.plugins().readPackage(f.path.get());
 }
 
@@ -203,11 +218,23 @@ fn installIt(f: *File) void {
 }
 
 fn merge(f: *File) void {
-    const taken = f.shared.project.merge(&f.package.?, f.takes) catch |err| return f.fail(err);
-    f.drop();
+    f.finish(f.shared.project.merge(f.import, f.takes));
+}
+
+/// Imported, with how many address names were taken.
+fn finish(f: *File, how: anyerror!usize) void {
+    const taken = how catch |err| return f.fail(err);
     f.asking = .nothing;
-    if (taken == 0) return;
-    f.tell("Removed {d} address names the project already uses.", .{taken});
+    defer f.drop();
+    const said = f.import.said;
+    if (taken == 0) return if (said.len > 0) f.tell("{s}", .{said});
+    f.tell("Removed {d} address names the project already uses.{s}{s}", .{ taken, if (said.len > 0) "\n" else "", said });
+}
+
+fn startFresh(f: *File) void {
+    if (!f.is_first) return f.want(.import);
+    f.then = .import;
+    f.go();
 }
 
 fn tell(f: *File, comptime fmt: []const u8, args: anytype) void {
@@ -236,7 +263,19 @@ fn did(f: *File, how: anyerror!void) void {
     how catch |err| return f.fail(err);
     // Save first, then continue with the action
     if (f.asking == .unsaved and f.shared.project.doing == .save) return f.go();
+    if (f.shared.project.doing == .import) {
+        f.import = f.shared.project.imported;
+        return f.confirm() catch |err| f.fail(err);
+    }
     f.asking = .nothing;
+}
+
+/// Asks what to do with `import`.
+fn confirm(f: *File) !void {
+    f.takes = false;
+    f.is_first = f.shared.project.isEmpty();
+    f.both = try f.shared.project.clashes(f.arena.allocator(), f.import);
+    f.ask(.package);
 }
 
 fn took(f: *File) !void {
@@ -247,9 +286,8 @@ fn took(f: *File) !void {
     try p.take(&out);
     // It only exists until this thread gets something else
     f.package = try copied(f.arena.allocator(), try out.get());
-    f.takes = false;
-    f.both = try f.shared.project.clashes(f.arena.allocator(), &f.package.?);
-    f.ask(.package);
+    f.import = try Edits.fromPackage(f.arena.allocator(), &f.package.?);
+    try f.confirm();
 }
 
 /// Empty without the memory for it.
@@ -282,7 +320,7 @@ pub fn build(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
         try body.line("Version", "1.0.0", &f.version, false);
     }
     if (f.asking == .open or f.asking == .exporting) try body.line("File", "C:\\games\\example.wrp", &f.path, f.asking == .open);
-    if (f.asking == .package and f.both.len > 0 and canMerge(&f.package.?)) d.toggle("Replace existing", f.takes, .init(f, setTakes));
+    if (f.asking == .package and f.both.len > 0 and f.canMerge()) d.toggle("Replace existing", f.takes, .init(f, setTakes));
     body.say(.danger, f.problem.get());
     const row = d.with(.{ .key = .from("answers"), .spacing = 6 }).row();
     // Shown while it's busy
@@ -336,7 +374,7 @@ fn cancel(f: *File) void {
 fn heading(f: *const File) []const u8 {
     return switch (f.asking) {
         .unsaved => if (f.then == .revert) "REVERT?" else "SAVE CHANGES?",
-        .open => "IMPORT A PLUGIN",
+        .open => "IMPORT",
         .package => "IMPORT AS",
         .exporting => "EXPORT THE PROJECT",
         .told => "IMPORTED",
@@ -347,7 +385,7 @@ fn heading(f: *const File) []const u8 {
 fn says(f: *const File, a: std.mem.Allocator) []const u8 {
     return switch (f.asking) {
         .unsaved => if (f.then == .revert) "You'll lose your unsaved changes." else "You'll lose your changes if you don't save them.",
-        .open => "Full path of a .wrp file.",
+        .open => units.say(a, "Full path of a plugin (.wrp){s}.", .{f.shared.project.importers.listed(a) catch ""}),
         .package => f.describes(a) catch "",
         .exporting => "Exports a .wrp you can import or share.",
         .told => f.told.get(),
@@ -356,28 +394,34 @@ fn says(f: *const File, a: std.mem.Allocator) []const u8 {
 }
 
 fn describes(f: *const File, a: std.mem.Allocator) ![]const u8 {
-    const p = &f.package.?;
+    const in = f.import;
     var out: std.ArrayList(u8) = .empty;
-    try out.print(a, "{s} {s}", .{ p.plugin.title.slice(), p.version.slice() });
-    if (p.plugin.author.optional()) |x| try out.print(a, ", by {s}", .{x});
-    if (p.plugin.summary.optional()) |x| try out.print(a, "\n{s}", .{x});
-    try out.print(a, "\nContains {s}", .{units.say(a, "{d} file{s}", .{ p.files.len, if (p.files.len == 1) "" else "s" })});
-    const scripts = p.plugin.wrs.slice();
-    for (scripts, 0..) |s, i| try out.print(a, "{s}{s}", .{ if (i == 0) ", runs " else if (i + 1 == scripts.len) " and " else ", ", s.slice() });
+    try out.appendSlice(a, in.title);
+    if (f.package) |*p| {
+        try out.print(a, " {s}", .{p.version.slice()});
+        if (p.plugin.author.optional()) |x| try out.print(a, ", by {s}", .{x});
+        if (p.plugin.summary.optional()) |x| try out.print(a, "\n{s}", .{x});
+    }
+    try out.print(a, "\nContains {s}", .{units.say(a, "{d} file{s}", .{ in.files.len, if (in.files.len == 1) "" else "s" })});
+    if (in.rows.len > 0) try out.print(a, " and {s}", .{units.say(a, "{d} address{s}", .{ in.rows.len, if (in.rows.len == 1) "" else "es" })});
+    for (in.wrs, 0..) |s, i| try out.print(a, "{s}{s}", .{ if (i == 0) ", runs " else if (i + 1 == in.wrs.len) " and " else ", ", s });
     try out.appendSlice(a, ".");
-    if (!canMerge(p)) try out.appendSlice(a, " It has compiled code and can't be added to the project.");
-    if (p.installed.optional()) |x| try out.print(a, "\nReplaces the installed {s}.", .{if (x.len > 0) x else "one"});
+    for (in.depends, 0..) |d, i| try out.print(a, "{s}{s}", .{ if (i == 0) "\nNeeds " else ", ", d.id.slice() });
+    if (in.depends.len > 0) try out.appendSlice(a, ".");
+    if (!f.canMerge()) try out.appendSlice(a, " It has compiled code and can't be added to the project.");
+    if (f.package) |*p| if (p.installed.optional()) |x| try out.print(a, "\nReplaces the installed {s}.", .{if (x.len > 0) x else "one"});
     return out.items;
 }
 
 fn saysBoth(f: *const File, a: std.mem.Allocator) []const u8 {
-    if (f.asking != .package or f.both.len == 0 or !canMerge(&f.package.?)) return "";
+    if (f.asking != .package or f.both.len == 0 or !f.canMerge()) return "";
     const listed = std.mem.join(a, ", ", f.both) catch return "";
-    return units.say(a, "The project already has a different {s}.", .{listed});
+    return units.say(a, "The project already has a different {s}.{s}", .{ listed, if (f.takes) " Your changes to it will be lost." else "" });
 }
 
 /// A built package has nothing to edit.
-fn canMerge(p: *const W.PluginPackage) bool {
+fn canMerge(f: *const File) bool {
+    const p = if (f.package) |*x| x else return true;
     return p.plugin.native.get() == null and p.plugin.dotnet.get() == null;
 }
 
@@ -392,9 +436,15 @@ fn answers(f: *File, row: Ui.View) void {
         },
         .open => row.with(.{ .tone = .main, .enabled = f.isReady() }).button("Next", .init(f, read)),
         .package => {
-            const merges = canMerge(&f.package.?);
-            row.with(.{ .tone = if (merges) .main else .plain, .enabled = idle and merges, .tip = .from("Copies its files so you can edit them") }).button("Add to the project", .init(f, merge));
-            row.with(.{ .tone = if (merges) .plain else .main, .enabled = idle, .tip = .from("Loads it as its own plugin") }).button("Install as a plugin", .init(f, installIt));
+            const merges = f.canMerge();
+            const can = idle and merges;
+            if (f.is_first) {
+                row.with(.{ .tone = if (merges) .main else .plain, .enabled = can, .tip = .from("Copies its files so you can edit them") }).button("Import", .init(f, startFresh));
+            } else {
+                row.with(.{ .tone = if (merges) .main else .plain, .enabled = can, .tip = .from("Keeps what's in the project") }).button("Add to the project", .init(f, merge));
+                row.with(.{ .enabled = can, .tip = .from("Replaces everything in the project") }).button("Start fresh", .init(f, startFresh));
+            }
+            if (f.package != null) row.with(.{ .tone = if (merges) .plain else .main, .enabled = idle, .tip = .from("Loads it as its own plugin") }).button("Install as a plugin", .init(f, installIt));
         },
         .exporting => row.with(.{ .tone = .main, .enabled = f.isReady() }).button("Export", .init(f, exportIt)),
         else => {},

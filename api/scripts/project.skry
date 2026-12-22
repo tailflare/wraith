@@ -69,4 +69,7 @@ trait Project {
 
     /// Goes up when `problems` changes.
     fn checks() u32;
+
+    /// Has its `plugin.skry` depend on these plugins and no others.
+    fn setDepends(depends: []const Dependency) ProjectError!void;
 }
