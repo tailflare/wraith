@@ -1,6 +1,6 @@
 namespace Wraith;
 
-/// Where a function or static is, like `At(x86: game.exe + 0x10, x64: Sig("48 8B ?? ??", Rip))`. On a struct, it's where the pointer to its one instance is.
+/// Where a function or static is, like `At(x86: game.exe + 0x10, x64: Sig("48 8B ?? ??", Rip))`. On a struct, where its one instance is.
 [Locates, On(fn, static, struct)]
 attribute At { location: expr }
 
