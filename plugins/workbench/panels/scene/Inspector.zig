@@ -80,6 +80,12 @@ fn component(p: *Inspector, a: std.mem.Allocator, ui: Ui.View, x: *const W.Compo
     if (is_state and x.applied != .yes) {
         in.with(.{ .key = .from("note"), .tone = .quiet }).text(if (x.applied == .unneeded) "Not needed in this game." else "Not used by any plugin in this game.");
     } else if (e.missing(x)) |what| in.with(.{ .key = .from("note"), .tone = .warning }).text(try std.fmt.allocPrint(a, "Needs {s}, which is missing.", .{what}));
+    const drivers = x.drivers.slice();
+    if (drivers.len > 0) {
+        var who: std.ArrayList(u8) = .empty;
+        for (drivers, 0..) |d, i| try who.print(a, "{s}{s}", .{ if (i > 0) ", " else "", d.title.slice() });
+        in.with(.{ .key = .from("drivers"), .tone = .quiet }).text(try std.fmt.allocPrint(a, "Also changed by {s}", .{who.items}));
+    }
     e.api.show(in, e.picks.items, x.name.slice(), .init(one, Component.changed));
 }
 
@@ -101,9 +107,9 @@ const Component = struct {
         x.of.entities.letGoOf(x.name, x.label);
     }
 
-    fn changed(x: *Component, field: []const u8, problem: []const u8) void {
+    fn changed(x: *Component, _: []const u8, problem: []const u8) void {
         const e = x.of.entities;
-        if (problem.len > 0) e.failed(problem) else e.done("", field);
+        if (problem.len > 0) e.failed(problem) else e.problem.clear();
     }
 };
 

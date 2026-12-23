@@ -103,7 +103,9 @@ test "the game's update is between two frames if no plugin provides it, and what
         defer h.deinit();
         const t = h.phases();
         var x: Trace = .{};
-        listen(t, &x, &.{ W.Update, W.Bones, W.ReadScene }, "uvwbcdstr");
+        const checked = try declare(&h.plugins[0], engine);
+        defer gone(&h.plugins[0], checked);
+        listen(t, &x, &.{ W.Update, Bones, Read }, "uvwbcdstr");
         listen(t, &x, &.{ W.DrawUi, W.Present }, "DEFPQR");
         try testing.expect(!t.isOn(W.Render) and !t.isOn(W.Game));
         // There's been no update yet
@@ -162,7 +164,9 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     defer h.deinit();
     const t = h.phases();
     var x: Trace = .{};
-    listen(t, &x, &.{ W.Update, W.Bones, W.ReadScene }, "uvwbcdstr");
+    const checked = try declare(&h.plugins[0], engine);
+    defer gone(&h.plugins[0], checked);
+    listen(t, &x, &.{ W.Update, Bones, Read }, "uvwbcdstr");
     const update = t.provide(W.Update);
     try testing.expect(update.held());
     h.present();
@@ -175,7 +179,7 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     try testing.expectEqualStrings("uv-wbcdstr", x.got());
 
     // Its bones are ready later, and are late the one time it doesn't say
-    const bones = h.plugins[1].phases().provide(W.Bones);
+    const bones = h.plugins[1].phases().provide(Bones);
     update.begin();
     update.end();
     x.add('-');
@@ -188,15 +192,21 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     update.begin();
     try testing.expectEqualStrings("uvw-bcdstruv", x.got());
 
-    // If nobody says it ended, the next one starting ends it
+    // What it began it ends, though a newer one counts now
     const second = h.plugins[1].phases().provide(W.Update);
     try testing.expect(second.held() and !update.held());
     update.end();
+    try testing.expectEqualStrings("w", x.got());
+    update.begin();
     try testing.expectEqualStrings("", x.got());
     second.begin();
-    try testing.expectEqualStrings("wbcdstruv", x.got());
+    try testing.expectEqualStrings("bcdstruv", x.got());
+
+    // If nobody says it ended, the next one starting ends it
     h.plugins[1].unload();
     try testing.expect(update.held());
+    update.begin();
+    try testing.expectEqualStrings("wbcdstruv", x.got());
     update.end();
     try testing.expectEqualStrings("wbcdstr", x.got());
     update.drop();
@@ -213,7 +223,7 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     try testing.expect(game.thread != 0 and game.rounds == t.rounds(W.Game) and render.before.len == 0);
     const order = game.phases.slice();
     try testing.expectEqual(3, order.len);
-    for (order, [_][]const u8{ "Wraith.Update", "Wraith.Bones", "Wraith.ReadScene" }) |one, name| {
+    for (order, [_][]const u8{ "Wraith.Update", "Example.Bones", "Example.Read" }) |one, name| {
         try testing.expectEqualStrings(name, one.name.slice());
         try testing.expect(one.runs > 0 and one.provider.len == 0);
         try testing.expectEqual(3, one.work.len);
@@ -232,9 +242,11 @@ test "a provided phase runs nowhere till its provider first begins it" {
     defer h.deinit();
     const t = h.phases();
     var x: Trace = .{};
-    listen(t, &x, &.{ W.Update, W.Bones }, "uvwbcd");
+    const checked = try declare(&h.plugins[0], engine);
+    defer gone(&h.plugins[0], checked);
+    listen(t, &x, &.{ W.Update, Bones }, "uvwbcd");
     const update = t.provide(W.Update);
-    const bones = h.plugins[1].phases().provide(W.Bones);
+    const bones = h.plugins[1].phases().provide(Bones);
     for (0..3) |_| {
         update.begin();
         update.end();
@@ -246,6 +258,37 @@ test "a provided phase runs nowhere till its provider first begins it" {
     update.end();
     update.begin();
     try testing.expectEqualStrings("bcduvwbcduv", x.got());
+}
+
+/// Phases of an engine's own, in the game's loop.
+const engine =
+    \\namespace Example;
+    \\use Wraith;
+    \\[Phase(Game, after: Update)] struct Bones {}
+    \\[Phase(Game, after: Bones)] struct Read {}
+;
+
+const Bones = named("Bones");
+const Read = named("Read");
+
+/// Unloads the plugin, then releases what `declare` gave.
+fn gone(one: *Harness.Plugin, checked: anytype) void {
+    one.unload();
+    checked.unref();
+}
+
+/// Gives the plugin `text`'s loops and phases. End it with `gone`.
+fn declare(one: *Harness.Plugin, text: []const u8) !@typeInfo(@typeInfo(@TypeOf(Harness.Plugin.check)).@"fn".return_type.?).error_union.payload {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "example.skry", .data = text });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "skry.json", .data = "{ \"name\": \"Example\", \"libraries\": { \"Wraith\": {} } }" });
+    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(folder);
+    const checked = try one.check(testing.io, folder);
+    errdefer checked.unref();
+    try one.things.phases.see(&one.things, checked.seen());
+    return checked;
 }
 
 /// What a plugin's own library says of when its work is.
@@ -275,18 +318,11 @@ test "a plugin has loops and phases of its own, placed by anyone's, till it's go
     defer h.deinit();
     const one = &h.plugins[0];
     const t = one.phases();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "physics.skry", .data = physics });
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "skry.json", .data = "{ \"name\": \"Example\", \"libraries\": { \"Wraith\": {} } }" });
-    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-    defer testing.allocator.free(folder);
-    const checked = try one.check(testing.io, folder);
-    defer checked.unref();
-    try one.things.phases.see(&one.things, checked.seen());
+    const checked = try declare(one, physics);
+    defer gone(one, checked);
 
     var x: Trace = .{};
-    _ = t.on(W.ReadScene, x.work('s'));
+    _ = t.after(W.Update, x.work('s'));
     _ = t.before(W.DrawUi, x.work('d'));
     inline for (.{ "Step", "Contacts", "Settle", "Marks", "Solve", "Mix", "Play" }, "1325490") |name, c| {
         try testing.expect(t.on(named(name), x.work(c)).table != null);

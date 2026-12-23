@@ -118,4 +118,7 @@ trait Tool: Panel {
 trait Tools {
     /// Opens a tool. `frame` is called with true before each visible frame, and once with false when hidden.
     fn add(options: ToolOptions, frame: fn(seen: bool) void) ?Tool;
+
+    /// Opens another plugin's tool and brings it to the front. False if it has none called `key`.
+    fn focus(plugin: string, key: string) bool;
 }

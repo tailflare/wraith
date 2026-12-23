@@ -437,11 +437,20 @@ fn runWithin(t: *Tasks, T: Skry.TypeId, when: W.When, work: Work) W.PhaseError.E
         work.drop();
         return error.NoFrames;
     };
-    const p = &things.display.graphics.phases;
     const e = @as(*PluginPhases, @ptrCast(things)).phase(T) orelse {
         work.drop();
         return error.NoFrames;
     };
+    return t.withinPhase(e, when, work);
+}
+
+/// `within`, by the phase itself.
+pub fn withinPhase(t: *Tasks, e: *Phases.Phase, when: W.When, work: Work) W.PhaseError.Error!void {
+    const things = t.things orelse {
+        work.drop();
+        return error.NoFrames;
+    };
+    const p = &things.display.graphics.phases;
     const m = e.moment(when) orelse {
         work.drop();
         return error.NoFrames;

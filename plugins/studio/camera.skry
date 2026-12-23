@@ -1,77 +1,18 @@
 namespace Wraith.Studio;
 
-/// What turns the camera with the mouse.
-enum LookWith {
-    [Label("Right button")] right,
-    [Label("Middle button")] middle,
-    [Label("Left button")] left,
-
-    /// The cursor's hidden while it flies, but with the bar open.
-    [Label("Only when moving it")] always,
-}
-
-/// How the camera flies.
-[Saved, Label("Free camera")] struct Flying {
-    /// The wheel changes it as it flies, and how far it is as it orbits.
-    [Range(0.1, 100), Step(0.1), Unit(" m/s")]
-    speed: f64 = 3,
-
-    /// How long it takes to get to where it's told to be.
-    [Range(0, 2), Step(0.05), Unit(" s")]
-    smoothing: f64 = 0.3,
-
-    /// Over the game. The cursor's free the rest of the time.
-    [Label("Look with")]
-    look: LookWith = right,
-
-    [Label("Mouse sensitivity"), Range(0.01, 1), Step(0.01), Unit("° per pixel")]
-    mouse: f64 = 0.15,
-
-    [Label("Keyboard and stick turn speed"), Range(10, 360), Step(5), Unit("° per second")]
-    turning: f64 = 120,
-
-    [Label("Invert vertical look")]
-    inverted: bool = false,
-
-    /// Over the game, while it flies.
-    [Label("Show controls")]
-    controls: bool = true,
-}
-
-/// All but the first two only while it flies, or orbits.
-[Saved, Label("Free camera keys")] struct CameraKeys {
-    /// Flies the camera. Pressing it again leaves the camera where it is.
-    [Label("Fly or park"), Key("F6")]
-    fly: []const Ui.Chord,
-
+/// All but the first only while Studio flies the camera.
+[Saved, Label("Camera keys")] struct CameraKeys {
     [Label("Reset the camera"), Key("Shift+F6")]
     reset: []const Ui.Chord,
 
-    [Key("W")] forward: []const Ui.Chord,
-    [Key("S")] back: []const Ui.Chord,
-    [Key("A")] left: []const Ui.Chord,
-    [Key("D")] right: []const Ui.Chord,
-    [Key("E")] up: []const Ui.Chord,
-    [Key("Q")] down: []const Ui.Chord,
-    [Key("LeftShift, Pad1.RightShoulder")] faster: []const Ui.Chord,
-    [Key("LeftCtrl, Pad1.LeftShoulder")] slower: []const Ui.Chord,
-    [Key("Left")] turnLeft: []const Ui.Chord,
-    [Key("Right")] turnRight: []const Ui.Chord,
-    [Key("Up")] lookUp: []const Ui.Chord,
-    [Key("Down")] lookDown: []const Ui.Chord,
-    [Key("Z, Pad1.DpadLeft")] rollLeft: []const Ui.Chord,
-    [Key("C, Pad1.DpadRight")] rollRight: []const Ui.Chord,
-    [Key("Equal, Pad1.DpadUp")] zoomIn: []const Ui.Chord,
-    [Key("Minus, Pad1.DpadDown")] zoomOut: []const Ui.Chord,
-
-    /// Takes the roll out.
-    [Key("X, Pad1.Y")] level: []const Ui.Chord,
+    [Label("Stop flying"), Key("Escape")]
+    stop: []const Ui.Chord,
 
     /// Orbits the selection, if that isn't a camera.
-    [Label("Orbit or fly"), Key("O, Pad1.X")] orbit: []const Ui.Chord,
+    [Label("Orbit or fly"), Key("O, Pad1.X")]
+    orbit: []const Ui.Chord,
 
     /// Back to where the last flight started.
-    [Label("Previous view"), Key("Backspace")] previous: []const Ui.Chord,
-
-    [Label("Show or hide controls"), Key("H")] controls: []const Ui.Chord,
+    [Label("Previous view"), Key("Backspace")]
+    previous: []const Ui.Chord,
 }

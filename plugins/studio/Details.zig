@@ -54,12 +54,14 @@ what: []const u8 = "",
 /// Only cameras are selected.
 is_cameras: bool = false,
 
+extras: Extras,
+
 shown: ?u64 = null,
 
 const Tab = enum(u32) { bones, ik, shapes, animations, more };
 
 pub fn open(p: *Details, a: std.mem.Allocator, api: W.Api, tool: W.Tool, picker: W.Picker, cast: *const Cast, camera: *Camera, commands: *Commands, speed: *Speed, steps: *Steps, marks: *Marks) void {
-    p.* = .{ .a = a, .api = api, .picker = picker, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .marks = marks, .bones = .init(a, api, marks, picker), .ik = .init(a, api, picker, steps), .shapes = .init(a, api, picker, steps), .animations = .init(a, api, picker, steps), .sections = api.details(name), .arena = .init(a) };
+    p.* = .{ .a = a, .api = api, .picker = picker, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .marks = marks, .bones = .init(a, api, marks, picker), .ik = .init(a, api, picker, steps), .shapes = .init(a, api, picker, steps), .animations = .init(a, api, picker, steps), .sections = api.details(name), .extras = .{ .arena = .init(a) }, .arena = .init(a) };
     p.panel = tool.add(.{ .key = .from("details"), .title = .from("Details"), .icon = .from("sliders-horizontal") }, .init(p, build));
     p.bones.panel = p.panel;
 }
@@ -70,6 +72,7 @@ pub fn close(p: *Details) void {
     p.ik.deinit();
     p.shapes.deinit();
     p.animations.deinit();
+    p.extras.arena.deinit();
     p.arena.deinit();
 }
 
@@ -87,7 +90,7 @@ pub fn follow(p: *Details) void {
     var h: std.hash.Wyhash = .init(0);
     h.update(p.who);
     h.update(p.what);
-    std.hash.autoHash(&h, .{ p.picks.len, p.sections.generation(p.picks) });
+    std.hash.autoHash(&h, .{ p.picks.len, p.sections.generation(p.picks), p.extras.changes });
     for (p.picks) |pick| std.hash.autoHash(&h, .{ @backingInt(pick.entity), if (pick.part.get()) |id| @backingInt(id) else 0 });
     const now = h.final();
     if (p.shown == now) return;
@@ -129,6 +132,7 @@ fn read(p: *Details) !void {
         is_whole = is_whole and pose.isSame(pick, top.*);
         p.is_cameras = p.is_cameras and Camera.isCamera(v, pick.entity);
     }
+    try p.extras.look(v, if (p.is_cameras) p.picks else &.{});
     p.tops = try entitiesOf(a, tops);
     const once = tops[0..p.tops.len];
     for (once, p.tops) |*to, one| to.* = .{ .entity = one };
@@ -142,6 +146,68 @@ fn read(p: *Details) !void {
     if (is_on_one and first != p.tops[0]) p.what = try std.fmt.allocPrint(a, "{s} of {s}", .{ p.what, try p.cast.titleOf(a, &.{.{ .entity = first }}) });
 }
 
+/// What plugins' components that need a camera have for the selected ones, like an engine's own settings.
+const Extras = struct {
+    arena: std.heap.ArenaAllocator,
+    all: []const Extra = &.{},
+
+    /// What it's of, and how often that's changed.
+    of: u64 = 0,
+
+    changes: u64 = 0,
+
+    const Extra = struct { component: []const u8, title: []const u8 };
+
+    /// Only read again once the scene or the selection changes.
+    fn look(x: *Extras, v: W.SceneView, cameras: []const W.Pick) !void {
+        var h: std.hash.Wyhash = .init(0);
+        if (cameras.len > 0) std.hash.autoHash(&h, v.generation());
+        for (cameras) |pick| std.hash.autoHash(&h, @backingInt(pick.entity));
+        const now = h.final();
+        if (x.of == now) return;
+        x.all = &.{};
+        x.changes += 1;
+        _ = x.arena.reset(.retain_capacity);
+        const a = x.arena.allocator();
+        var out: std.ArrayList(Extra) = .empty;
+        for (cameras, 0..) |pick, i| {
+            const infos = try v.components(pick.entity);
+            if (i == 0) {
+                for (infos) |c| if (isExtra(&c)) try out.append(a, .{ .component = try a.dupe(u8, c.name.slice()), .title = try a.dupe(u8, c.label.slice()) });
+                continue;
+            }
+            var n = out.items.len;
+            while (n > 0) {
+                n -= 1;
+                const has = for (infos) |c| {
+                    if (std.mem.eql(u8, c.name.slice(), out.items[n].component)) break true;
+                } else false;
+                if (!has) _ = out.orderedRemove(n);
+            }
+        }
+        x.all = out.items;
+        x.of = now;
+    }
+
+    fn isExtra(c: *const W.ComponentInfo) bool {
+        if (std.mem.startsWith(u8, c.name.slice(), "Wraith.")) return false;
+        return for (c.has.slice()) |n| {
+            if (std.mem.eql(u8, n.slice(), "Wraith.Camera")) break true;
+        } else false;
+    }
+
+    fn build(x: *const Extras, p: *Details, ui: Ui.View) void {
+        if (x.all.len == 0) return;
+        const cameras = entitiesOf(p.a, p.picks) catch return;
+        defer p.a.free(cameras);
+        for (x.all) |one| p.api.scene().show(ui.with(.{ .key = .from(one.component), .spacing = 6 }).section(one.title), cameras, one.component, .from(changed));
+    }
+
+    fn changed(field: []const u8, problem: []const u8) void {
+        if (problem.len > 0) std.log.warn("can't change the camera's {s}: {s}", .{ field, problem });
+    }
+};
+
 /// After a click here it's rebuilt with the new selection, before the next `follow`.
 fn build(p: *Details, in: Ui.View) void {
     p.look();
@@ -153,6 +219,7 @@ fn build(p: *Details, in: Ui.View) void {
     if (p.is_cameras) {
         const rest = ui.with(.{ .key = .from("camera") }).scroll(0);
         p.camera.build(rest.with(.{ .key = .from("numbers"), .spacing = 6 }).column(), p.picks);
+        p.extras.build(p, rest);
         return p.sections.show(rest, p.picks);
     }
     p.speed.line(top.with(.{ .key = .from("speed") }), p.tops);

@@ -231,8 +231,10 @@ test "a slider's held by all of its handle, past either end of its line" {
     const wide: f32 = @floatCast(50 / (b - a));
     const left = 50 - @as(f32, @floatCast(a)) * wide;
     const middle = left + wide / 2;
-    try testing.expectApproxEqAbs(0.5, try Slid.dragged(0, left - 4, middle), 0.01);
-    try testing.expectApproxEqAbs(0.5, try Slid.dragged(1, left + wide + 4, middle), 0.01);
+    try testing.expectApproxEqAbs(0.5, try Slid.dragged(0, left - 4, middle - 4), 0.01);
+    try testing.expectApproxEqAbs(0.5, try Slid.dragged(1, left + wide + 4, middle + 4), 0.01);
+    // It's only moved from where it is
+    try testing.expectEqual(0.503, try Slid.dragged(0.503, middle + 4, middle + 4));
     // Past the handle there's nothing to hold
     try testing.expectEqual(1, try Slid.dragged(1, left + wide + 8, middle));
 }

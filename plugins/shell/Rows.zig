@@ -100,13 +100,16 @@ pub fn build(r: *Rows, tweaks: []const W.TweakInfo, filter: Filter, turned: *con
     }
 }
 
-/// `tweaks` with Wraith's own, the shell's, first and titled so. In `a`.
+/// `tweaks` with Wraith's own first, under one title. In `a`.
 pub fn arranged(a: std.mem.Allocator, tweaks: []const W.TweakInfo) error{OutOfMemory}![]const W.TweakInfo {
     var out: std.ArrayList(W.TweakInfo) = try .initCapacity(a, tweaks.len);
     for ([_]bool{ true, false }) |first| for (tweaks) |*t| {
-        if (std.mem.eql(u8, t.plugin.slice(), "wraith.shell") != first) continue;
+        const is_ours = std.mem.eql(u8, t.plugin.slice(), "wraith.shell");
+        if (is_ours != first) continue;
         out.appendAssumeCapacity(t.*);
-        if (first) out.items[out.items.len - 1].pluginTitle = .from("Wraith");
+        if (!first) continue;
+        out.items[out.items.len - 1].plugin = .from("wraith");
+        out.items[out.items.len - 1].pluginTitle = .from("Wraith");
     };
     return out.items;
 }

@@ -34,6 +34,10 @@ pub const What = struct {
 pub const Item = struct {
     things: *const Things,
     what: What,
+
+    /// What it's provided with, but for a setting.
+    thing: ?*Things.Thing = null,
+
     node: std.DoublyLinkedList.Node = .{},
 
     fn of(n: *std.DoublyLinkedList.Node) *Item {
@@ -104,6 +108,21 @@ pub fn list(p: *Providers, a: Allocator, name: ?[]const u8) error{OutOfMemory}![
         });
     }
     return out.items;
+}
+
+/// What `plugin` provides it with, the newest first, with a reference.
+pub fn find(p: *Providers, kind: W.ProviderKind, plugin: []const u8, name: []const u8) ?*Things.Thing {
+    p.lock.lock();
+    defer p.lock.unlock();
+    var at = p.all.last;
+    while (at) |n| : (at = n.prev) {
+        const x: *Item = .of(n);
+        if (x.what.kind != kind or !std.mem.eql(u8, x.things.id, plugin) or !std.mem.eql(u8, x.what.name, name)) continue;
+        const t = x.thing orelse continue;
+        t.ref();
+        return t;
+    }
+    return null;
 }
 
 pub fn has(p: *Providers, name: []const u8) bool {

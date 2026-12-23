@@ -168,6 +168,14 @@ pub const Moment = struct {
 
     ends: ?Hook = null,
 
+    /// The scene's edits that come off here, then those that go on, before all else.
+    off: os.atomic.Value(?*Edits) = .init(null),
+
+    on: os.atomic.Value(?*Edits) = .init(null),
+
+    /// Reads the scene, right after those.
+    reads: os.atomic.Value(?*const Hook) = .init(null),
+
     /// Run once each, before `callbacks`.
     posted: std.ArrayList(*Call) = .empty,
 
@@ -186,6 +194,9 @@ pub const Moment = struct {
 pub fn Place(comptime T: type) type {
     return struct { of: *T, after: bool };
 }
+
+/// What's done to the scene's edits at a point. Never freed while phases run.
+pub const Edits = struct { hook: Hook, next: ?*Edits = null };
 
 pub const Hook = struct { context: *anyopaque, call: *const fn (context: *anyopaque) void };
 
@@ -322,7 +333,7 @@ fn addLoop(p: *Phases, name: []const u8) error{OutOfMemory}!*Loop {
     errdefer p.a.free(copy);
     const l = try p.a.create(Loop);
     l.* = .{ .name = copy, .rounds = undefined };
-    l.rounds = if (std.mem.eql(u8, name, "Wraith.Render")) &p.frames else if (std.mem.eql(u8, name, "Wraith.Game")) &p.ticks else &l.here;
+    l.rounds = if (isNamed(W.Render, name)) &p.frames else if (isNamed(W.Game, name)) &p.ticks else &l.here;
     p.loops.appendAssumeCapacity(l);
     return l;
 }
@@ -332,12 +343,12 @@ fn addPhase(p: *Phases, name: []const u8, loop: *Loop) error{OutOfMemory}!*Phase
     const copy = try p.a.dupe(u8, name);
     errdefer p.a.free(copy);
     const e = try p.a.create(Phase);
-    const is_ui = std.mem.eql(u8, name, "Wraith.DrawUi");
-    const is_present = std.mem.eql(u8, name, "Wraith.Present");
+    const is_ui = isNamed(W.DrawUi, name);
+    const is_present = isNamed(W.Present, name);
     e.* = .{
         .name = copy,
         .loop = loop,
-        .is_ours = std.mem.eql(u8, loop.name, "Wraith.Render") and std.mem.startsWith(u8, name, "Wraith."),
+        .is_ours = isNamed(W.Render, loop.name) and std.mem.startsWith(u8, name, "Wraith."),
         .is_run = is_ui or is_present,
         .moments = @splat(.{ .tasks = .init(p.fibers) }),
     };
@@ -351,6 +362,23 @@ fn loopNamed(p: *Phases, name: []const u8) ?*Loop {
     return for (p.loops.items) |l| {
         if (std.mem.eql(u8, l.name, name)) break l;
     } else null;
+}
+
+/// Has `x` done there, from now on.
+pub fn addEdits(p: *Phases, list: *os.atomic.Value(?*Edits), x: *Edits) void {
+    p.lock.lock();
+    defer p.lock.unlock();
+    x.next = list.load(.monotonic);
+    list.store(x, .release);
+}
+
+/// Wraith's own `T`, once its API's declared.
+pub fn phaseOf(p: *Phases, comptime T: type) *Phase {
+    return p.named(T.skry_type.name.slice()).?;
+}
+
+fn isNamed(comptime T: type, name: []const u8) bool {
+    return std.mem.eql(u8, name, T.skry_type.name.slice());
 }
 
 pub fn named(p: *Phases, name: []const u8) ?*Phase {
@@ -409,7 +437,7 @@ fn pass(p: *Phases, e: *Phase) void {
 }
 
 /// `e` starts now, on this thread.
-fn begin(p: *Phases, e: *Phase) void {
+pub fn begin(p: *Phases, e: *Phase) void {
     // Whoever started it may be gone before it ended
     p.end(e);
     if (!p.enterRound(e)) return;
@@ -433,7 +461,7 @@ fn begin(p: *Phases, e: *Phase) void {
 }
 
 /// `e` is over, if it had started.
-fn end(p: *Phases, e: *Phase) void {
+pub fn end(p: *Phases, e: *Phase) void {
     {
         p.lock.lock();
         defer p.lock.unlock();
@@ -536,6 +564,11 @@ fn nextWhere(p: *Phases, i: *usize, of: anytype, comptime is: fn (*const Phase, 
 fn callThose(p: *Phases, m: *Moment) void {
     if (m.running.swap(true, .acquire)) return;
     defer m.running.store(false, .release);
+    for ([_]*os.atomic.Value(?*Edits){ &m.off, &m.on }) |list| {
+        var next = list.load(.acquire);
+        while (next) |x| : (next = x.next) x.hook.call(x.hook.context);
+    }
+    if (m.reads.load(.acquire)) |x| x.call(x.context);
     if (m.starts) |x| x.call(x.context);
     defer if (m.ends) |x| x.call(x.context);
     _ = m.tasks.poll();
@@ -761,6 +794,9 @@ pub const Provided = struct {
     /// Till its first `begin`, the phase runs nowhere.
     begun: os.atomic.Value(bool) = .init(false),
 
+    /// Between its `begin` and `end`, which counts even once a newer one's taken over.
+    is_in: os.atomic.Value(bool) = .init(false),
+
     pub fn create(things: *Things, phase: *Phase) error{ OutOfMemory, Closing }!*Provided {
         const p = &things.display.graphics.phases;
         const x = try p.a.create(Provided);
@@ -783,11 +819,12 @@ pub const Provided = struct {
     pub fn begin(x: *Provided) void {
         if (!x.held()) return;
         x.begun.store(true, .release);
+        x.is_in.store(true, .release);
         x.phases.begin(x.phase);
     }
 
     pub fn end(x: *Provided) void {
-        if (x.held()) x.phases.end(x.phase);
+        if (x.is_in.swap(false, .acq_rel)) x.phases.end(x.phase);
     }
 
     pub fn drop(x: *Provided) void {

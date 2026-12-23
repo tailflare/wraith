@@ -77,8 +77,6 @@ raises("no type with that name", types.outline, types, "", "Game.Nobody")
 
 -- Where things are
 assert(C.count == 3 and C.kills == 7 and C.deltaTime() == 0.25)
-assert(C.healthOffset == named(fields, "health").offset)
-raises("can't find CSharp.nothingOffset", function() return C.nothingOffset end)
 C.count = 4
 assert(C.count == 4 and wraith:addresses():find("Game.Player:count", {}) == C.addresses.count())
 raises("abstract", game.address, game, "Game.Thing:Think")

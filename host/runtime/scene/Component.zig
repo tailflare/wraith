@@ -60,6 +60,9 @@ at: ?struct { name: []const u8, text: []const u8 },
 
 fields: []const Part,
 
+/// Whether any of `fields` isn't the newest's.
+combines: bool,
+
 /// Every field, including ones in nested structs, like `position.x`.
 leaves: []const Leaf,
 
@@ -68,6 +71,8 @@ pub const Part = struct {
     index: u32,
 
     as: Field,
+
+    how: W.Combining,
 };
 
 pub const Leaf = struct {
@@ -156,6 +161,7 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
     for (d.kind.@"struct".fields, 0..) |*f, i| if (f.only.contains(variant) and f.type != null) try parts.append(a, .{
         .index = @intCast(i),
         .as = try .of(a, u, variant, .{ .name = f.name, .doc = f.doc, .attributes = f.attributes, .type = f.type.?, .default = f.default, .entities = true }),
+        .how = howOf(u, f.attributes, f.type.?),
     });
     var leaves: std.ArrayList(Leaf) = .empty;
     try gather(a, u, variant, d.kind.@"struct".fields, &.{}, null, &leaves);
@@ -181,7 +187,70 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
         .has = try Field.namesOf(a, u, d.attributes, "Wraith.Needs"),
         .at = if (u.attribute(d.attributes, "Wraith.At")) |x| if (x.arg(0, variant)) |text| .{ .name = try std.mem.concat(a, u8, &.{ d.name, ".instance" }), .text = text.string } else null else null,
         .fields = parts.items,
+        .combines = for (parts.items) |p| {
+            if (p.how != .newest) break true;
+        } else false,
         .leaves = leaves.items,
+    };
+}
+
+/// The first name its `Needs` or a field's `Has` gives that isn't a component.
+pub fn wrongName(c: *const Component) ?[]const u8 {
+    if (c.wrongIn(c.has)) |name| return name;
+    return for (c.fields) |*p| {
+        if (c.wrongIn(p.as.has)) |name| break name;
+    } else null;
+}
+
+fn wrongIn(c: *const Component, names: []const []const u8) ?[]const u8 {
+    return for (names) |name| {
+        const d = c.unit.find(name) orelse break name;
+        if (c.unit.attribute(c.unit.decl(d).attributes, "Wraith.Component") == null) break name;
+    } else null;
+}
+
+/// The newest's if it's of a type that can't be combined so.
+fn howOf(u: *const Unit, attributes: []const Unit.Attribute, t: Unit.TypeId) W.Combining {
+    const said = Field.argument(u.attribute(attributes, "Wraith.Combine") orelse return .newest, 0) orelse return .newest;
+    const how: W.Combining = switch (said) {
+        .member => |m| @fromBackingInt(@intCast(m)),
+        else => return .newest,
+    };
+    const can = switch (how) {
+        .multiply => u.resolved(t) == .float,
+        .any => u.resolved(t) == .bool,
+        else => false,
+    };
+    return if (can) how else .newest;
+}
+
+/// Puts `over`'s fields on `to`, both of it, by how each combines.
+pub fn combine(c: *const Component, to: dyn.Value, over: dyn.Value) void {
+    for (c.fields) |*p| {
+        const x = to.field(p.index) catch continue;
+        const y = over.field(p.index) catch continue;
+        const n: usize = @intCast(x.size());
+        switch (p.how) {
+            .multiply => if (n == 8) multiply(f64, x, y) else multiply(f32, x, y),
+            .any => x.ptr[0] |= y.ptr[0],
+            else => @memcpy(x.ptr[0..n], y.ptr[0..n]),
+        }
+    }
+}
+
+fn multiply(comptime F: type, to: dyn.Value, by: dyn.Value) void {
+    const x: *align(1) F = @ptrCast(to.ptr);
+    const y: *align(1) const F = @ptrCast(by.ptr);
+    x.* *= y.*;
+}
+
+/// Whether a drive's `x` changes field `p` of what's under it. `is_newest` if none over it has a value.
+pub fn changes(p: *const Part, x: dyn.Value, is_newest: bool) bool {
+    const y = x.field(p.index) catch return false;
+    return switch (p.how) {
+        .multiply => if (y.size() == 8) @as(*align(1) const f64, @ptrCast(y.ptr)).* != 1 else @as(*align(1) const f32, @ptrCast(y.ptr)).* != 1,
+        .any => y.ptr[0] != 0,
+        else => is_newest,
     };
 }
 
@@ -262,17 +331,17 @@ pub fn edited(c: *const Component, a: Allocator, x: dyn.Value, name: []const u8,
     return out;
 }
 
-/// `now`, a value of it, for showing and editing. All in `a`.
-pub fn info(c: *const Component, a: Allocator, now: dyn.Value, applied: W.Applied, can_set: bool, generation: u64) error{OutOfMemory}!W.ComponentInfo {
+/// `now`, a value of it, for showing and editing, without the fields it `lacks`. All in `a`.
+pub fn info(c: *const Component, a: Allocator, now: ?dyn.Value, applied: W.Applied, can_set: bool, generation: u64, lacks: []const []const u8) error{OutOfMemory}!W.ComponentInfo {
     const first = try c.start(a);
     var values: std.ArrayList(W.SettingInfo) = .empty;
-    for (c.leaves) |*l| {
-        if (l.as.hidden) continue;
-        const x = l.in(now) orelse continue;
+    if (now) |all| for (c.leaves) |*l| {
+        if (l.as.hidden or isIn(l.as.name, lacks)) continue;
+        const x = l.in(all) orelse continue;
         const value = l.as.shown(x) orelse continue;
         const is_default = if (l.in(first)) |was| dyn.equal(x, was) catch false else false;
         try values.append(a, try l.as.info(a, value, is_default, .game));
-    }
+    };
     return .{
         .name = try Field.copied(a, c.name),
         .label = try Field.copied(a, c.label),
@@ -284,6 +353,12 @@ pub fn info(c: *const Component, a: Allocator, now: dyn.Value, applied: W.Applie
         .values = .from(values.items),
         .generation = generation,
     };
+}
+
+/// Whether `name`, or what it's nested in, is one of `names`.
+fn isIn(name: []const u8, names: []const []const u8) bool {
+    for (names) |x| if (std.mem.startsWith(u8, name, x) and (name.len == x.len or name[x.len] == '.')) return true;
+    return false;
 }
 
 fn isSaid(x: *const Unit.Attribute, field: u32) bool {

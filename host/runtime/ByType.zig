@@ -64,9 +64,14 @@ pub fn typeIn(checked: ?Seen, T: Skry.TypeId, why: *[]const u8) Error!struct { S
 
 /// As `typeIn`, in `u`.
 pub fn named(u: *const Unit, T: Skry.TypeId, why: *[]const u8) Error!Unit.TypeId {
-    const d = u.decl(u.find(T.name.slice()) orelse return failed(why, "the plugin's Skry library has no such type"));
-    if (d.hash != T.hash) return failed(why, "the plugin was built with another version of it");
-    return d.type orelse failed(why, "it has no size");
+    return u.decl(try declared(u, T, why)).type orelse failed(why, "it has no size");
+}
+
+/// As `named`, for one that may have no size.
+pub fn declared(u: *const Unit, T: Skry.TypeId, why: *[]const u8) Error!Unit.DeclId {
+    const d = u.find(T.name.slice()) orelse return failed(why, "the plugin's Skry library has no such type");
+    if (u.decl(d).hash != T.hash) return failed(why, "the plugin was built with another version of it");
+    return d;
 }
 
 pub fn failed(why: *[]const u8, said: []const u8) error{Failed} {

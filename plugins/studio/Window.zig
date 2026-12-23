@@ -6,7 +6,7 @@ const wraith = @import("wraith");
 const Camera = @import("Camera.zig");
 const Cast = @import("Cast.zig");
 const Commands = @import("Commands.zig");
-const Freecam = @import("Freecam.zig");
+const Mover = @import("Mover.zig");
 const Details = @import("Details.zig");
 const Handles = @import("Handles.zig");
 const Marks = @import("Marks.zig");
@@ -23,7 +23,7 @@ const Window = @This();
 
 a: std.mem.Allocator,
 api: W.Api,
-freecam: *Freecam,
+mover: *Mover,
 camera: *Camera,
 speed: *Speed,
 steps: *Steps,
@@ -57,14 +57,14 @@ settings: atomic.Value(u32) = .init(0),
 /// What it was built with.
 shown: ?Shown = null,
 
-const Shown = struct { doing: Freecam.Doing, can: bool, orbits: bool, picking: bool, for_orbit: bool, up: bool, gizmo: W.GizmoMode, alignment: Handles.Align, around: bool, snaps: bool, active: ?W.EntityId, settings: u32 };
+const Shown = struct { state: Mover.State, flies: bool, can: bool, orbits: bool, picking: bool, for_orbit: bool, up: bool, gizmo: W.GizmoMode, alignment: Handles.Align, around: bool, snaps: bool, active: ?W.EntityId, settings: u32 };
 
 const io = @import("shared_builtin").io;
 
 /// Call `destroy` once nothing can `focus` it.
-pub fn create(a: std.mem.Allocator, api: W.Api, freecam: *Freecam, camera: *Camera, speed: *Speed, steps: *Steps, marks: *Marks, handles: *Handles) !*Window {
+pub fn create(a: std.mem.Allocator, api: W.Api, mover: *Mover, camera: *Camera, speed: *Speed, steps: *Steps, marks: *Marks, handles: *Handles) !*Window {
     const w = try a.create(Window);
-    w.* = .{ .a = a, .api = api, .freecam = freecam, .camera = camera, .speed = speed, .steps = steps, .marks = marks, .handles = handles, .commands = .{ .a = a, .api = api, .picker = .none, .camera = camera, .speed = speed, .steps = steps, .keys = .init(a) } };
+    w.* = .{ .a = a, .api = api, .mover = mover, .camera = camera, .speed = speed, .steps = steps, .marks = marks, .handles = handles, .commands = .{ .a = a, .api = api, .picker = .none, .camera = camera, .speed = speed, .steps = steps, .keys = .init(a) } };
     return w;
 }
 
@@ -126,9 +126,10 @@ fn frame(w: *Window, seen: bool) void {
     w.cast.follow();
     if (w.commands.look()) for ([_]W.DockPanel{ w.cast.panel, w.picture.panel, w.details.panel }) |one| if (one.table != null) one.changed();
     const shown: Shown = .{
-        .doing = w.freecam.doing.load(.acquire),
-        .can = w.freecam.isPossible(),
-        .orbits = w.freecam.orbits.load(.acquire),
+        .state = w.mover.state(),
+        .flies = w.mover.flies.load(.acquire),
+        .can = w.mover.isPossible(),
+        .orbits = w.mover.orbits.load(.acquire),
         .for_orbit = w.marks.for_orbit.load(.acquire),
         .picking = w.marks.picking.load(.acquire),
         .up = w.handles.up.load(.acquire),
@@ -136,7 +137,7 @@ fn frame(w: *Window, seen: bool) void {
         .alignment = w.handles.alignment.load(.acquire),
         .around = w.handles.around.load(.acquire),
         .snaps = w.handles.snaps.load(.acquire),
-        .active = w.freecam.activeCamera(),
+        .active = w.mover.activeCamera(),
         .settings = w.settings.load(.acquire),
     };
     const new_settings = if (w.shown) |was| was.settings != shown.settings else true;
@@ -155,12 +156,12 @@ fn frame(w: *Window, seen: bool) void {
 
 /// Makes its contents, the first time it's shown.
 fn make(w: *Window) void {
-    w.commands.picker = w.freecam.picker;
-    w.cast.open(w.a, w.api, w.tool, w.freecam.picker, &w.commands);
+    w.commands.picker = w.mover.picker;
+    w.cast.open(w.a, w.api, w.tool, w.mover.picker, &w.commands);
     w.notices = .{ .api = w.api };
     w.notices.read();
-    w.picture.open(w.api, w.tool, w.freecam, w.camera, &w.commands, w.marks, w.handles, &w.notices);
-    w.details.open(w.a, w.api, w.tool, w.freecam.picker, &w.cast, w.camera, &w.commands, w.speed, w.steps, w.marks);
+    w.picture.open(w.api, w.tool, w.mover, w.camera, &w.commands, w.marks, w.handles, &w.notices);
+    w.details.open(w.a, w.api, w.tool, w.mover.picker, &w.cast, w.camera, &w.commands, w.speed, w.steps, w.marks);
     w.speed_panel = w.tool.add(.{ .key = .from("speed"), .title = .from("Speed"), .icon = .from("gauge") }, .init(w.speed, Speed.build));
     w.settings_page = .init(w.a, w.api, "wraith.studio");
     w.settings_panel = w.tool.add(.{ .key = .from("settings"), .title = .from("Settings"), .icon = .from("settings"), .size = .{ .width = 560, .height = 420 } }, .init(&w.settings_page, SettingsPage.build));

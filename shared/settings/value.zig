@@ -9,10 +9,14 @@ const W = wraith.Wraith;
 const skry = wraith.skry;
 
 /// Calls `set` with `args` and the new value. `a` must last as long as the panel.
-pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const W.SettingInfo, comptime set: anytype, args: anytype) !void {
+pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const W.SettingInfo, comptime set: anytype, args: anytype) error{OutOfMemory}!void {
     const To = struct {
         fn toggled(with: @TypeOf(args), on: bool) void {
             @call(.auto, set, with ++ .{W.SettingValue.of(.{ .toggle = on })});
+        }
+
+        fn ticked(with: @TypeOf(args), to: W.SettingValue, _: bool) void {
+            @call(.auto, set, with ++ .{to});
         }
 
         fn picked(with: @TypeOf(args), n: u32) void {
@@ -27,7 +31,20 @@ pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const
             @call(.auto, set, with ++ .{W.SettingValue.of(.{ .number = to })});
         }
     };
-    switch (v.value.get() orelse return) {
+    const now = v.value.get() orelse return;
+    if (v.start.get()) |start| {
+        const row = ui.with(.{ .spacing = 4 }).row();
+        const box = row.with(.{ .key = .from("box"), .size = .small });
+        if (now == .none) {
+            box.toggle(label.slice(), false, try handlers.toggled(a, To.ticked, .{ args, start }));
+            return row.with(.{ .key = .from("nothing"), .tone = .quiet, .grow = 1 }).text(if (v.nothing.len > 0) v.nothing.slice() else "None");
+        }
+        box.toggle("", true, try handlers.toggled(a, To.ticked, .{ args, W.SettingValue.of(.none) }));
+        var is = v.*;
+        is.start = .none;
+        return describe(a, row.with(.{ .key = .from("value"), .grow = 1 }).column(), label, &is, set, args);
+    }
+    switch (now) {
         .toggle => |on| ui.toggle(label.slice(), on, try handlers.toggled(a, To.toggled, .{args})),
         .choice => |n| ui.choice(label.slice(), v.choices.slice(), n, try handlers.picked(a, To.picked, .{args})),
         .text => |t| ui.field(label.slice(), t.slice(), try handlers.typed(a, To.typed, .{args}), .none, .none),
@@ -40,7 +57,7 @@ pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const
             };
             ui.number(label.slice(), n, range, try handlers.numbered(a, To.numbered, .{args}));
         },
-        .keys, .entity => {},
+        .keys, .entity, .none => {},
     }
 }
 

@@ -5,6 +5,7 @@ const os = @import("lib_os");
 const math = @import("lib_math");
 const wraith = @import("wraith");
 const Scene = @import("Scene.zig");
+const CameraControls = @import("CameraControls.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
@@ -25,7 +26,7 @@ internal: ?*Scene = null,
 /// Its appliers and maps.
 owned: [6]Skry.Owned = @splat(.none),
 
-/// Runs `sync` once, after the next `ReadScene`, on the game's thread.
+/// Runs `sync` once, after the scene's next read, on the game's thread.
 queue: Skry.Queue = .none,
 
 posted: bool = false,
@@ -87,17 +88,21 @@ pub fn start(c: *Cameras, api: W.Api, internal: *Scene) void {
     c.internal = internal;
     c.names = .init(c.a);
     c.needs(internal, true) catch return log.err("out of memory for cameras", .{});
-    c.queue = api.phases().queue(W.ReadScene, .after);
-    internal.drawing.store(c, .release);
+    c.queue = api.phases().queue(W.Update, .after);
     const s = c.scene;
+    const cameras = s.components(W.Camera).map(.init(c, readCamera));
+    const transforms = s.components(W.Transform).map(.init(c, readTransform));
     c.owned = .{
-        s.components(W.Name).map(.init(c, readName), .none, .none),
-        s.components(W.AddedCamera).map(.init(c, readAdded), .none, .none),
-        s.components(W.Camera).map(.init(c, readCamera), .init(c, writeCamera), .none),
-        s.components(W.Transform).map(.init(c, readTransform), .init(c, writeTransform), .none),
+        s.components(W.Name).map(.init(c, readName)).asOwned(),
+        s.components(W.AddedCamera).map(.init(c, readAdded)).asOwned(),
+        cameras.asOwned(),
+        transforms.asOwned(),
         s.components(W.AddedCameras).apply(.init(c, applyAdded)),
         s.components(W.ActiveCameraOverride).apply(.from(applyShown)),
     };
+    // Nothing else moves them, so they stay where they're put
+    cameras.apply(W.Update, .after, .init(c, writeCamera)) catch {};
+    transforms.apply(W.Update, .after, .init(c, writeTransform)) catch {};
 }
 
 /// Whether the host's appliers of these count only while a plugin writes `Camera`.
@@ -114,7 +119,6 @@ fn needs(_: *Cameras, internal: *Scene, on: bool) error{OutOfMemory}!void {
 /// On the host's plugin's task.
 pub fn stop(c: *Cameras) void {
     const internal = c.internal orelse return;
-    internal.drawing.store(null, .release);
     if (c.queue.table != null) c.queue.drop();
     c.queue = .none;
     var i = c.owned.len;
@@ -223,9 +227,8 @@ fn make(c: *Cameras, w: Want) void {
     const from = w.like orelse c.active() orelse return log.warn("no camera to copy for {s}", .{w.name});
     const transforms = c.scene.components(W.Transform);
     const cameras = c.scene.components(W.Camera);
-    const place = transforms.edited(from, null) orelse transforms.raw(from) orelse return log.warn("{s}'s camera has no place to start from", .{w.name});
-    const raw = cameras.raw(from) orelse return log.warn("{s}'s camera can't be read", .{w.name});
-    const camera = cameras.edited(from, raw) orelse raw;
+    const place = transforms.raw(from) orelse return log.warn("{s}'s camera has no place to start from", .{w.name});
+    const camera = cameras.raw(from) orelse return log.warn("{s}'s camera can't be read", .{w.name});
     const world = math.Mat4d.transform(place.position, place.rotation, .one);
     const name = c.a.dupe(u8, w.name) catch return log.err("out of memory for a camera", .{});
     const handle = c.next;
@@ -256,21 +259,6 @@ fn make(c: *Cameras, w: Want) void {
         };
     }
     inline for (.{ W.Name, W.AddedCamera, W.Camera, W.Transform }) |T| c.scene.components(T).add(e, .{}) catch {};
-}
-
-/// Like `Wraith.Scene.drawnAs`. Any thread.
-pub fn drawnAs(c: *Cameras, camera: W.EntityId, place: W.Transform, lens: W.Camera) ?W.DrawnCamera {
-    const drawn = c.internal.?.drawnFrom(camera);
-    const transforms = c.scene.components(W.Transform);
-    const cameras = c.scene.components(W.Camera);
-    if (drawn == camera) {
-        const moved = transforms.edited(camera, place);
-        const changed = cameras.edited(camera, lens);
-        if (moved == null and changed == null) return null;
-        return .{ .place = moved orelse place, .lens = changed orelse lens };
-    }
-    const at = transforms.edited(drawn, null) orelse transforms.raw(drawn) orelse return null;
-    return .{ .place = at, .lens = cameras.edited(drawn, null) orelse cameras.raw(drawn) orelse lens };
 }
 
 fn active(c: *Cameras) ?W.EntityId {

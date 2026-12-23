@@ -316,7 +316,7 @@ fn change(h: *Handles, to: []const W.Transform) !void {
         const v = scene.view();
         if (v.table == null) return;
         defer v.drop();
-        return h.marks.freecam.setPoint(v.toWraith(h.items.items[0].entity, .{ .position = to[0].position, .rotation = .identity }).position);
+        return h.marks.mover.setPoint(v.toWraith(h.items.items[0].entity, .{ .position = to[0].position, .rotation = .identity }).position);
     }
     var edits: std.ArrayList(pose.Edit) = .empty;
     defer edits.deinit(h.a);

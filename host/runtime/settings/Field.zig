@@ -34,6 +34,12 @@ values: []const i128 = &.{},
 
 /// Can be empty, like an entity, text or a choice. A choice then has an extra first option that isn't in `values`.
 optional: bool = false,
+
+/// What an optional number is as its box is ticked, before its range.
+starts_at: f64 = 0,
+
+/// What empty is called, if it says.
+nothing: []const u8 = "",
 choices: []const []const u8 = &.{},
 path: ?W.PathKind = null,
 extensions: []const []const u8 = &.{},
@@ -102,18 +108,19 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
             out.optional = true;
             out.kind = .entity;
             out.has = try namesOf(a, u, x.attributes, "Wraith.Has");
-        } else if (u.resolved(child) == .string) {
+        } else {
             out = try .of(a, u, variant, .{ .name = x.name, .doc = x.doc, .attributes = x.attributes, .type = child, .default = x.default });
+            // Keys can be empty already
+            if (out.kind == .keys) out.kind = null;
             out.optional = true;
-        } else if (enumOf(u, child)) |e| {
-            out.optional = true;
-            const nothing = if (u.attribute(x.attributes, "Wraith.Nothing")) |n| string(n, 0) else null;
-            try out.members(a, u, variant, e, nothing orelse "None");
+            if (u.attribute(x.attributes, "Wraith.StartsAt")) |s| out.starts_at = number(s, 0) orelse 0;
+            if (u.attribute(x.attributes, "Wraith.Nothing")) |n| out.nothing = string(n, 0) orelse "";
+            if (out.kind == .choice) out.choices = try out.withNothing(a, out.choices);
         },
         .decl => if (x.entities and isEntity(u, x.type)) {
             out.kind = .entity;
             out.has = try namesOf(a, u, x.attributes, "Wraith.Has");
-        } else if (enumOf(u, x.type)) |e| try out.members(a, u, variant, e, null),
+        } else if (enumOf(u, x.type)) |e| try out.members(a, u, variant, e),
         else => {},
     }
     return out;
@@ -135,11 +142,14 @@ pub fn namesOf(a: Allocator, u: *const Unit, attributes: []const Unit.Attribute,
     return list.items;
 }
 
-/// An enum's, after `nothing` if it has that.
-fn members(f: *Field, a: Allocator, u: *const Unit, variant: usize, e: Unit.Enum, nothing: ?[]const u8) error{OutOfMemory}!void {
+/// An optional's choices, whose first is having none of `labels`.
+fn withNothing(f: *const Field, a: Allocator, labels: []const []const u8) error{OutOfMemory}![]const []const u8 {
+    return std.mem.concat(a, []const u8, &.{ &.{if (f.nothing.len > 0) f.nothing else "None"}, labels });
+}
+
+fn members(f: *Field, a: Allocator, u: *const Unit, variant: usize, e: Unit.Enum) error{OutOfMemory}!void {
     var values: std.ArrayList(i128) = .empty;
     var labels: std.ArrayList([]const u8) = .empty;
-    if (nothing) |n| try labels.append(a, n);
     for (e.members) |m| {
         if (!m.only.contains(variant)) continue;
         try values.append(a, m.value);
@@ -175,7 +185,7 @@ pub fn choose(f: *Field, a: Allocator, texts: []const []const u8) error{OutOfMem
     }
     f.kind = .choice;
     f.values = values;
-    f.choices = labels;
+    f.choices = if (f.optional) try f.withNothing(a, labels) else labels;
 }
 
 /// Sets zeroed `x` from JSON, ignoring fields it doesn't have, or to its default if `text` is null or invalid.
@@ -199,62 +209,86 @@ pub fn settle(f: *const Field, x: dyn.Value) void {
 
 /// `x`, one of its, as anyone edits it. Its text is `x`'s.
 pub fn shown(f: *const Field, x: dyn.Value) ?W.SettingValue {
-    return switch (f.kind orelse return null) {
-        .toggle => .of(.{ .toggle = x.boolean() catch return null }),
-        .number => .of(.{ .number = if (x.kind() == .float) x.decimal() catch return null else @floatFromInt(x.int() catch return null) }),
+    const kind = f.kind orelse return null;
+    const in = if (!f.optional) x else (x.some() catch return null) orelse return switch (kind) {
+        .choice => .of(.{ .choice = 0 }),
+        .text => .of(.{ .text = .empty }),
+        .entity => .of(.{ .entity = .none }),
+        else => .of(.none),
+    };
+    return switch (kind) {
+        .toggle => .of(.{ .toggle = in.boolean() catch return null }),
+        .number => .of(.{ .number = if (in.kind() == .float) in.decimal() catch return null else @floatFromInt(in.int() catch return null) }),
         .choice => blk: {
-            const in = if (f.optional) (x.some() catch return null) orelse break :blk .of(.{ .choice = 0 }) else x;
             const n = in.int() catch return null;
             break :blk for (f.values, @intFromBool(f.optional)..) |v, i| {
                 if (v == n) break .of(.{ .choice = @intCast(i) });
             } else null;
         },
-        .text => blk: {
-            const in = if (f.optional) (x.some() catch return null) orelse break :blk .of(.{ .text = .empty }) else x;
-            break :blk .of(.{ .text = .from(in.text() catch return null) });
-        },
-        .keys => .of(.{ .keys = .from(keysAt(x) catch return null) }),
+        .text => .of(.{ .text = .from(in.text() catch return null) }),
+        .keys => .of(.{ .keys = .from(keysAt(in) catch return null) }),
         .entity => blk: {
-            const in = if (f.optional) (x.some() catch return null) orelse break :blk .of(.{ .entity = .none }) else x;
             const n = in.int() catch return null;
             // Before it's set
             break :blk .of(.{ .entity = if (n == 0) .none else .from(@as(W.EntityId, @fromBackingInt(@intCast(n)))) });
         },
+        .none => null,
     };
+}
+
+/// What an optional number or toggle gets as its box is ticked. Null for anything else.
+pub fn start(f: *const Field) ?W.SettingValue {
+    if (!f.optional) return null;
+    return switch (f.kind orelse return null) {
+        .toggle => .of(.{ .toggle = false }),
+        .number => .of(.{ .number = f.within(f.starts_at) }),
+        else => null,
+    };
+}
+
+fn within(f: *const Field, n: f64) f64 {
+    return @min(@max(n, f.min orelse n), f.max orelse std.math.inf(f64));
 }
 
 /// Sets zeroed `x`, one of its, to `to`, a number within its range.
 pub fn edit(f: *const Field, a: Allocator, x: dyn.Value, to: W.SettingValue) error{ OutOfMemory, Invalid }!void {
     const v = to.get() orelse return error.Invalid;
+    if (v == .none) return if (f.optional) x.setNone() catch error.Invalid else error.Invalid;
     if (f.kind != std.meta.activeTag(v)) return error.Invalid;
+    // What's empty in a way of its own
+    if (f.optional) switch (v) {
+        .choice => |i| if (i == 0) return x.setNone() catch error.Invalid,
+        .text => |t| if (t.len == 0) return x.setNone() catch error.Invalid,
+        .entity => |e| if (e.get() == null) return x.setNone() catch error.Invalid,
+        else => {},
+    };
+    const in = if (f.optional) x.setSome() catch return error.Invalid else x;
     switch (v) {
-        .toggle => |b| x.setBool(b) catch return error.Invalid,
+        .toggle => |b| in.setBool(b) catch return error.Invalid,
         .number => |given| {
             if (!std.math.isFinite(given)) return error.Invalid;
-            const n = @min(@max(given, f.min orelse given), f.max orelse std.math.inf(f64));
-            (if (f.whole) x.setInt(@trunc(@round(std.math.clamp(n, -1e30, 1e30)))) else x.setFloat(n)) catch return error.Invalid;
+            const n = f.within(given);
+            (if (f.whole) in.setInt(@trunc(@round(std.math.clamp(n, -1e30, 1e30)))) else in.setFloat(n)) catch return error.Invalid;
         },
         .choice => |i| {
-            if (f.optional and i == 0) return x.setNone() catch error.Invalid;
             const n = i - @intFromBool(f.optional);
             if (n >= f.values.len) return error.Invalid;
-            (if (f.optional) x.setSome() catch return error.Invalid else x).setInt(f.values[n]) catch return error.Invalid;
+            in.setInt(f.values[n]) catch return error.Invalid;
         },
         .text => |t| {
-            if (f.optional and t.len == 0) return x.setNone() catch error.Invalid;
-            const in = if (f.optional) x.setSome() catch return error.Invalid else x;
             dyn.fill.text(a, in, t.slice()) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
         },
         .keys => |given| {
             const keys = try a.alloc(lib.Chord, given.slice().len);
             for (given.slice(), keys) |c, *k| k.* = lib.Chord.held(c) orelse return error.Invalid;
-            setKeys(a, x, keys) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
+            setKeys(a, in, keys) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
         },
         .entity => |given| {
             // A required one is 0 until it's set
-            const entity = given.get() orelse return if (f.optional) x.setNone() catch error.Invalid;
-            (if (f.optional) x.setSome() catch return error.Invalid else x).setInt(@backingInt(entity)) catch return error.Invalid;
+            const entity = given.get() orelse return;
+            in.setInt(@backingInt(entity)) catch return error.Invalid;
         },
+        .none => unreachable,
     }
 }
 
@@ -277,6 +311,8 @@ pub fn info(f: *const Field, a: Allocator, value: W.SettingValue, is_default: bo
         .extensions = try listed(a, f.extensions),
         .has = try listed(a, f.has),
         .optional = f.optional,
+        .start = .from(f.start()),
+        .nothing = try copied(a, f.nothing),
     };
 }
 

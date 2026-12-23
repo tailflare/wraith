@@ -1,4 +1,4 @@
-//! A component shown in a panel, kept up to date and editable. Can cover several entities.
+//! A component shown in a panel, kept up to date and editable, each change a step to undo. Can cover several entities.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -46,6 +46,7 @@ fn from(ctx: *anyopaque) *Drawn {
 fn drop(ctx: *anyopaque) void {
     const x = from(ctx);
     const a = x.of.scene.a;
+    x.of.history.settle();
     x.changed.drop();
     a.free(x.component);
     a.free(x.entities);
@@ -58,6 +59,7 @@ fn last(x: *const Drawn) W.EntityId {
 
 fn now(ctx: *anyopaque, a: Allocator) error{OutOfMemory}!?Values.Now {
     const x = from(ctx);
+    x.of.history.settle();
     var out = try x.of.scene.shownNow(a, x.entities, x.component) orelse return null;
     out.metre = Space.metre(x.of.scene.worldOf(a, x.last()));
     return out;
@@ -66,9 +68,10 @@ fn now(ctx: *anyopaque, a: Allocator) error{OutOfMemory}!?Values.Now {
 fn alter(ctx: *anyopaque, edit: *const Values.Edit) void {
     const x = from(ctx);
     const p = x.of;
-    p.said(x.last(), x.component, edit.label, p.scene.alter(x.entities, x.component, edit, p.pending)) catch |err| {
+    p.said(x.last(), x.component, edit.label, p.scene.alter(x.entities, x.component, edit, &p.history.pending)) catch |err| {
         const why = p.things.tasks.runtime.explanation(@errorName(err));
         return x.changed.call(.{ edit.label, if (why.len > 0) why else @errorName(err) });
     };
+    p.history.does(edit.label);
     x.changed.call(.{ edit.label, "" });
 }

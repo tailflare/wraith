@@ -81,7 +81,7 @@ pub fn init(g: *Graphics, a: std.mem.Allocator, fibers: *Fibers) void {
 /// Adds the phases from `unit`, the API's.
 pub fn declare(g: *Graphics, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
     try g.phases.declare(unit, variant, true);
-    g.phases.named("Wraith.DrawUi").?.opens = .{ .context = g, .call = copyLive };
+    g.phases.phaseOf(W.DrawUi).opens = .{ .context = g, .call = copyLive };
 }
 
 /// Hooks the game's graphics API. `early` if no game code has run yet. `from` is the previous runtime's state.

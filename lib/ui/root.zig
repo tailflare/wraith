@@ -30,6 +30,7 @@ pub const Editor = @import("panel/Editor.zig");
 pub const keyOf = @import("widgets/chords.zig").keyOf;
 pub const parts = @import("lib_view").parts;
 pub const handlers = @import("lib_view").handlers;
+pub const strip = @import("overlay/strip.zig");
 pub const Windows = @import("overlay/Windows.zig");
 pub const Toasts = @import("overlay/Toasts.zig");
 pub const Bar = @import("overlay/Bar.zig");

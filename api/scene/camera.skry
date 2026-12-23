@@ -19,7 +19,7 @@ struct Camera {
     screen: Math.Mat4d = {},
 }
 
-/// Where a camera's drawn from and how, as `Scene.drawnAs` gives it.
+/// Where a camera's drawn from and how.
 struct DrawnCamera {
     place: Transform,
     lens: Camera,

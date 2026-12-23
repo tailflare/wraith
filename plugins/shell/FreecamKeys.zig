@@ -1,13 +1,13 @@
-//! What does what while the camera flies, listed over the game as the player has the keys.
+//! What does what while Freecam flies, listed over the game as the player has the keys.
 
 const std = @import("std");
 const wraith = @import("wraith");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
-const Studio = @import("wraith_studio").Wraith.Studio;
+const Saved = @import("wraith_shell").Wraith.Shell;
 const W = wraith.Wraith;
 
-const Controls = @This();
+const FreecamKeys = @This();
 
 const Row = struct {
     label: []const u8,
@@ -16,9 +16,6 @@ const Row = struct {
     keys: []const []const u8 = &.{},
 
     mouse: enum { none, look, wheel } = .none,
-
-    /// What it does while orbiting, if that's different.
-    orbiting: ?[]const u8 = null,
 };
 
 const rows = [_]Row{
@@ -26,16 +23,13 @@ const rows = [_]Row{
     .{ .label = "Move", .keys = &.{ "forward", "left", "back", "right" } },
     .{ .label = "Up, down", .keys = &.{ "up", "down" } },
     .{ .label = "Faster, slower", .keys = &.{ "faster", "slower" } },
-    .{ .label = "Speed", .mouse = .wheel, .orbiting = "Closer, further" },
+    .{ .label = "Speed", .mouse = .wheel },
     .{ .label = "Turn", .keys = &.{ "turnLeft", "turnRight", "lookUp", "lookDown" } },
     .{ .label = "Roll", .keys = &.{ "rollLeft", "rollRight" } },
     .{ .label = "Zoom", .keys = &.{ "zoomIn", "zoomOut" } },
     .{ .label = "Level", .keys = &.{"level"} },
-    .{ .label = "Orbit", .keys = &.{"orbit"}, .orbiting = "Fly" },
-    .{ .label = "Previous view", .keys = &.{"previous"} },
-    .{ .label = "Park", .keys = &.{"fly"} },
-    .{ .label = "Reset", .keys = &.{"reset"} },
-    .{ .label = "Hide controls", .keys = &.{"controls"} },
+    .{ .label = "Park", .keys = &.{"park"} },
+    .{ .label = "Hide this", .keys = &.{"hide"} },
 };
 
 const most = 4;
@@ -49,21 +43,35 @@ const row_h = 18;
 const keys_at = 110;
 const wide = 300;
 
-pub fn follow(x: *Controls, keys: Studio.CameraKeys) void {
-    inline for (rows, &x.chords) |row, *chords| inline for (row.keys, 0..) |name, i| {
+pub fn follow(x: *FreecamKeys, keys: W.FlyingKeys) void {
+    x.put(keys);
+}
+
+pub fn followOurs(x: *FreecamKeys, keys: Saved.FreecamSettings) void {
+    x.put(keys);
+}
+
+fn put(x: *FreecamKeys, keys: anytype) void {
+    inline for (rows, &x.chords) |row, *chords| inline for (row.keys, 0..) |name, i| if (@hasField(@TypeOf(keys), name)) {
         const all = @field(keys, name).slice();
         chords[i] = if (all.len > 0) all[0] else null;
     };
 }
 
-pub fn draw(x: *const Controls, api: W.Api, d: Ui.Draw, look: Studio.LookWith, orbits: bool) void {
+pub fn draw(x: *const FreecamKeys, api: W.Api, d: Ui.Draw, look: W.LookWith) void {
     const colors = d.colors();
-    d.rect(at, .{ .x = wide, .y = rows.len * row_h + 2 * pad }, (colors.bg & 0xFFFFFF00) | 0xB0, 4, 0);
+    var shown: usize = 0;
+    for (&rows, &x.chords) |*row, *chords| shown += @intFromBool(row.mouse != .none or chords[0] != null);
+    d.rect(at, .{ .x = wide, .y = @as(f32, @floatFromInt(shown)) * row_h + 2 * pad }, (colors.bg & 0xFFFFFF00) | 0xB0, 4, 0);
     const label: Ui.TextStyle = .{ .size = 13, .color = colors.dim };
     const key: Ui.TextStyle = .{ .font = .code, .size = 12, .color = colors.text };
-    for (&rows, &x.chords, 0..) |*row, *chords, i| {
+    var i: usize = 0;
+    for (&rows, &x.chords) |*row, *chords| {
+        // One with no key has nothing to say
+        if (row.mouse == .none and chords[0] == null) continue;
+        defer i += 1;
         const y = at.y + pad + @as(f32, @floatFromInt(i)) * row_h;
-        _ = d.text(.{ .x = at.x + pad, .y = y }, if (orbits) row.orbiting orelse row.label else row.label, label);
+        _ = d.text(.{ .x = at.x + pad, .y = y }, row.label, label);
         var along = at.x + pad + keys_at;
         switch (row.mouse) {
             .look => _ = d.text(.{ .x = along, .y = y }, lookedWith(look), key),
@@ -75,7 +83,7 @@ pub fn draw(x: *const Controls, api: W.Api, d: Ui.Draw, look: Studio.LookWith, o
     }
 }
 
-pub fn lookedWith(look: Studio.LookWith) []const u8 {
+fn lookedWith(look: W.LookWith) []const u8 {
     return switch (look) {
         .middle => "Hold the middle button",
         .left => "Hold the left button",

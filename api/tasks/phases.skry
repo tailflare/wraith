@@ -43,7 +43,7 @@ struct LoopInfo {
 
 /// A `Phase`, whoever declares it.
 struct PhaseInfo {
-    /// In full, like `Wraith.Bones`.
+    /// In full, like `Wraith.Update`.
     name: string,
     help: string,
 
@@ -79,7 +79,7 @@ struct PhaseWork {
 
 /// Runs code in the game's phases. The phase's thread waits for each call, so waiting in one holds up the game.
 ///
-///     api.phases().after<Bones>(work)
+///     api.phases().after<Update>(work)
 trait Phases {
     /// Calls `work` before each `T`, until the result is dropped. Null if `T` isn't a `Phase`.
     fn before<T: struct>(work: fn() void) ?Skry.Owned;

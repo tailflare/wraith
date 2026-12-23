@@ -1,4 +1,4 @@
-//! A plugin's temporary override of an entity's value, until dropped. Guarded by the scene's lock.
+//! A plugin's temporary change to an entity's value, until dropped. Guarded by the scene's lock.
 
 const std = @import("std");
 const PluginScene = @import("PluginScene.zig");
@@ -13,19 +13,24 @@ thing: Things.Thing,
 handle: *const PluginScene.Handle,
 entity: W.EntityId,
 
-/// Null leaves it to its parent.
+/// What it's for.
+title: []const u8,
+
+/// Null is as if it weren't there.
 value: ?*Stored = null,
 
 /// Its entity is gone.
 gone: bool = false,
 
-pub fn create(handle: *const PluginScene.Handle, entity: W.EntityId) error{ OutOfMemory, Closing }!*Drive {
+pub fn create(handle: *const PluginScene.Handle, entity: W.EntityId, title: []const u8) error{ OutOfMemory, Closing }!*Drive {
     const s = handle.of.scene;
     const things = handle.of.things;
     const d = try s.a.create(Drive);
     errdefer s.a.destroy(d);
+    const copy = try s.a.dupe(u8, title);
+    errdefer s.a.free(copy);
     // Its holder's reference, and the scene's
-    d.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .handle = handle, .entity = entity };
+    d.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .handle = handle, .entity = entity, .title = copy };
     s.lock.lock();
     defer s.lock.unlock();
     try s.reserveDrive(handle.kind, entity);
@@ -69,5 +74,7 @@ fn end(t: *Things.Thing) void {
 
 fn destroy(t: *Things.Thing) void {
     const d: *Drive = @alignCast(@fieldParentPtr("thing", t));
-    d.handle.of.scene.a.destroy(d);
+    const a = d.handle.of.scene.a;
+    a.free(d.title);
+    a.destroy(d);
 }

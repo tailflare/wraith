@@ -17,6 +17,28 @@ pub fn of(a: Allocator, now: dyn.Value, from: dyn.Value, to: dyn.Value) error{Ou
     return out;
 }
 
+/// `now`, with what's still as in `with` as it is in `was`.
+pub fn back(a: Allocator, now: dyn.Value, with: dyn.Value, was: dyn.Value) error{OutOfMemory}!dyn.Value {
+    const out = try dyn.fill.make(a, now.unit, now.variant, now.type);
+    put(out, now);
+    undo(out, with, was) catch put(out, now);
+    return out;
+}
+
+fn undo(x: dyn.Value, with: dyn.Value, was: dyn.Value) dyn.Value.Error!void {
+    if (try dyn.equal(x, with)) return put(x, was);
+    switch (x.kind()) {
+        .array => for (0..@intCast(try x.len())) |i| try undo(try x.element(i), try with.element(i), try was.element(i)),
+        .@"struct" => {
+            // No part of one means anything alone
+            if (isQuat(x.unit.decl(x.decl().?).name)) return;
+            if (try x.base()) |b| try undo(b, (try with.base()).?, (try was.base()).?);
+            for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) try undo(try x.field(@intCast(i)), try with.field(@intCast(i)), try was.field(@intCast(i)));
+        },
+        else => {},
+    }
+}
+
 fn put(x: dyn.Value, to: dyn.Value) void {
     const n: usize = @intCast(x.size());
     @memcpy(x.ptr[0..n], to.ptr[0..n]);

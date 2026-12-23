@@ -1,0 +1,180 @@
+//! Who has the game's camera, as plugins take, move and drop it.
+
+const std = @import("std");
+const testing = std.testing;
+const Harness = @import("tests_plugins.zig").Harness;
+const Tasks = @import("Tasks.zig");
+const Vec3d = @import("lib_math").Vec3d;
+const W = @import("wraith").Wraith;
+
+const game = W.game_entity;
+
+/// A game with two cameras, by their entities' numbers.
+const Shots = struct {
+    scene: W.Scene,
+    ends: [2]W.EntityId = undefined,
+    places: [2]W.Transform = @splat(.{ .position = .zero, .rotation = .identity, .scale = .one }),
+    lenses: [2]W.Camera = @splat(std.mem.zeroes(W.Camera)),
+
+    fn which(s: *const Shots, entity: W.EntityId) usize {
+        return if (entity == s.ends[0]) 0 else 1;
+    }
+
+    fn read(s: *Shots, entity: W.EntityId, into: *W.Transform) bool {
+        into.* = s.places[s.which(entity)];
+        return true;
+    }
+
+    fn write(s: *Shots, entity: W.EntityId, value: W.Transform) W.SceneError.Error!void {
+        s.places[s.which(entity)] = value;
+    }
+
+    fn readLens(s: *Shots, entity: W.EntityId, into: *W.Camera) bool {
+        into.* = s.lenses[s.which(entity)];
+        return true;
+    }
+
+    fn writeLens(s: *Shots, entity: W.EntityId, value: W.Camera) W.SceneError.Error!void {
+        s.lenses[s.which(entity)] = value;
+    }
+};
+
+const Steps = struct {
+    h: *Harness,
+    api: W.Api,
+    result: anyerror!void = {},
+
+    /// The game's update, then its frame.
+    fn frame(s: *Steps) void {
+        const phases = &s.h.display.graphics.phases;
+        const update = phases.phaseOf(W.Update);
+        phases.begin(update);
+        phases.end(update);
+    }
+
+    fn run(s: *Steps) void {
+        defer Tasks.letGo();
+        s.result = s.steps() catch |err| failed: {
+            // It'd be lost on the way back from the task
+            if (@errorReturnTrace()) |trace| std.debug.dumpErrorReturnTrace(trace);
+            break :failed err;
+        };
+    }
+
+    fn steps(s: *Steps) !void {
+        const scene = s.api.scene();
+        var shots: Shots = .{ .scene = scene };
+        shots.places[0].position = .init(1, 2, 3);
+        shots.places[1].position = .init(100, 0, 0);
+        for (&shots.lenses) |*x| x.fov = 1;
+        const places = scene.components(W.Transform);
+        const lenses = scene.components(W.Camera);
+        const placed = places.map(.init(&shots, Shots.read));
+        if (placed.table == null) return error.NotMapped;
+        try placed.apply(W.Update, .after, .init(&shots, Shots.write));
+        try placed.rollback(W.Update, .before, .init(&shots, Shots.write));
+        defer placed.drop();
+        const lensed = lenses.map(.init(&shots, Shots.readLens));
+        if (lensed.table == null) return error.NotMapped;
+        try lensed.apply(W.Update, .after, .init(&shots, Shots.writeLens));
+        try lensed.rollback(W.Update, .before, .init(&shots, Shots.writeLens));
+        defer lensed.drop();
+        for (&shots.ends, 1..) |*e, i| {
+            e.* = scene.addEntity(.of(.{ .number = i }));
+            try places.add(e.*, .{});
+            try lenses.add(e.*, .{});
+        }
+        const cameras = s.api.cameras();
+        var pushed = scene.pushActiveCamera(shots.ends[0]);
+        s.frame();
+        try testing.expectEqual(shots.ends[0], cameras.active().?);
+        try testing.expect(cameras.canMove());
+        try testing.expectEqualStrings("", cameras.controlledBy());
+
+        // It starts where the camera is, and goes where it's put
+        const first = cameras.control("First");
+        s.frame();
+        try testing.expect(first.view().?.position.approxEql(.init(1, 2, 3), 1e-9));
+        try testing.expectEqual(shots.ends[0], first.camera().?);
+        first.set(.{ .position = .init(5, 5, 5), .angles = .zero, .fov = .from(0.5) });
+        s.frame();
+        try testing.expect(shots.places[0].position.approxEql(.init(5, 5, 5), 1e-9));
+        try testing.expectEqual(0.5, shots.lenses[0].fov);
+
+        // Over the next camera too, with the last one the game's again
+        shots.places[0].position = .init(1, 2, 3);
+        pushed.drop();
+        pushed = scene.pushActiveCamera(shots.ends[1]);
+        defer pushed.drop();
+        // Found, then driven once the game's is known
+        for (0..3) |_| s.frame();
+        try testing.expect(shots.places[1].position.approxEql(.init(5, 5, 5), 1e-9));
+        shots.places[0].position = .init(1, 2, 3);
+        s.frame();
+        try testing.expect(shots.places[0].position.approxEql(.init(1, 2, 3), 1e-9));
+
+        // It goes on once there's one again
+        pushed.drop();
+        for (0..2) |_| s.frame();
+        try testing.expect(cameras.active() == null and first.camera() == null);
+        shots.places[1].position = .init(100, 0, 0);
+        pushed = scene.pushActiveCamera(shots.ends[1]);
+        for (0..3) |_| s.frame();
+        try testing.expect(shots.places[1].position.approxEql(.init(5, 5, 5), 1e-9));
+
+        // The newest has it, and the first carries on from where that left it
+        const second = cameras.control("Second");
+        try testing.expectEqualStrings("Second", cameras.controlledBy());
+        try testing.expect(!first.isActive() and second.isActive());
+        s.frame();
+        try testing.expect(second.view().?.position.approxEql(.init(5, 5, 5), 1e-9));
+        try testing.expect(first.camera() == null);
+        second.set(.{ .position = .init(7, 0, 0), .angles = .zero, .fov = .none });
+        s.frame();
+        second.drop();
+        s.frame();
+        try testing.expect(first.view().?.position.approxEql(.init(7, 0, 0), 1e-9));
+
+        // A flight's steered, stays where it's dropped, and a dropped control's camera is let go
+        const flight = first.fly(.calls);
+        var at: f64 = 7;
+        flight.steer(.init(&at, struct {
+            fn along(x: *f64, _: W.FlightInput) ?W.CameraView {
+                x.* += 1;
+                return .{ .position = .init(x.*, 0, 0), .angles = .zero, .fov = .from(1) };
+            }
+        }.along));
+        s.frame();
+        s.frame();
+        try testing.expect(first.view().?.position.approxEql(.init(9, 0, 0), 1e-9));
+        flight.steer(.none);
+        flight.drop();
+        s.frame();
+        try testing.expect(shots.places[1].position.approxEql(.init(9, 0, 0), 1e-9));
+        first.drop();
+        s.frame();
+        shots.places[1].position = .init(100, 0, 0);
+        s.frame();
+        try testing.expect(shots.places[1].position.approxEql(.init(100, 0, 0), 1e-9));
+        try testing.expectEqualStrings("", cameras.controlledBy());
+    }
+};
+
+test "the newest to take the camera has it, over whichever is the game's, and it goes back in turn" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    try h.plugins.read(testing.io, try h.folder("shots", "example.shots", "title: \"Shots\"", "tests/plugins/skry"), .{});
+    try h.host_plugin.start(h.plugins.host);
+    defer h.host_plugin.stop();
+    try h.plugins.start();
+    h.plugins.idle();
+    h.scene.beat_ns = 0;
+    const lifetime = &h.plugins.named("example.shots").?.plugin.?.lifetime;
+    var s: Steps = .{ .h = &h, .api = lifetime.things.api };
+    lifetime.tasks.runHere(&s, Steps.run);
+    h.plugins.stop();
+    h.plugins.idle();
+    try s.result;
+}

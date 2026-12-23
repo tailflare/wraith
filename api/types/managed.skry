@@ -1,18 +1,15 @@
 namespace Wraith;
 
-/// A C# method, like `Managed("Game.Player:Heal")`. Instance methods take the object first. Return a `ManagedError` union to handle failures.
+/// A C# method, like `Managed("Game.Player:Heal")`, or an instance field, like `Managed("Game.Player::health")`. Instance methods take the object first. Return a `ManagedError` union to handle failures.
 ///
-///     [Managed("Game.Player:Heal")] fn heal(player: *Player, amount: f32) void;
+///     opaque Player {
+///         [Managed("Game.Player::health")] health: i32,
+///         [Managed("Game.Player:Heal")] fn heal(this, amount: f32) void;
+///     }
 ///
-/// Hooks go on the method's code, so they miss calls that .NET inlined.
-[Locates, On(fn)]
-attribute Managed { method: string }
-
-/// Where a C# field is in its class's objects, header included, as a `u32` static. Looked for again while the game's C# isn't running.
-///
-///     [ManagedOffset("Game.Player::health")] static healthOffset: u32;
-[Locates, On(static)]
-attribute ManagedOffset { field: string }
+/// Hooks go on the method's code, so they miss calls that .NET inlined. Fields are looked for again while the game's C# isn't running.
+[Locates, On(fn, field)]
+attribute Managed { member: string }
 
 /// The explanation has the details, like what the method threw.
 error ManagedError {

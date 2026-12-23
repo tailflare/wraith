@@ -453,14 +453,19 @@ pub fn Script(comptime L: type) type {
                 return @intCast(core.unit.mem(t, core.variant).size);
             }
 
-            /// Whether memory can be viewed as `d`: a struct or untagged union, laid out here.
             /// Whether scripts have `d` itself, to ask for it or for what's in it: a struct, or a trait of Skry's own.
             pub fn isType(core: *const Core, d: DeclId) bool {
                 const x = core.unit.decl(d);
                 if (x.kind == .trait) return x.generics.len == 0 and x.instance == null and x.kind.trait.dispatch == .object and !core.unit.isSkry(d);
-                return core.isLaidOut(d);
+                return core.isViewed(d);
             }
 
+            /// Whether a pointer to `d` is a view of it: it's laid out, or one of the game's own opaque ones.
+            pub fn isViewed(core: *const Core, d: DeclId) bool {
+                return core.isLaidOut(d) or (core.unit.decl(d).kind == .@"opaque" and !core.unit.isSkry(d));
+            }
+
+            /// Whether memory can be viewed as `d`: a struct or untagged union, laid out here.
             pub fn isLaidOut(core: *const Core, d: DeclId) bool {
                 const x = core.unit.decl(d);
                 switch (x.kind) {
@@ -771,7 +776,7 @@ pub fn Script(comptime L: type) type {
                     const child = u.resolved(cx.actual(u.resolved(x.type).pointer.child));
                     if (child == .decl) {
                         // A struct's is a view of it
-                        if (core.isLaidOut(child.decl)) return if (at == 0) L.nil(on) else L.view(on, .{ .at = at, .type = child.decl });
+                        if (core.isViewed(child.decl)) return if (at == 0) L.nil(on) else L.view(on, .{ .at = at, .type = child.decl });
                         if (isNative(u, child.decl)) return core.object(on, .{ .pair = .{ at, 0 }, .type = .{ .trait = child.decl }, .life = cx.life });
                     }
                     return number(cx, at);

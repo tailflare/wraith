@@ -197,13 +197,30 @@ struct Located {
     result: TypeParam,
 }
 
-/// Finds the declarations with one of a plugin's `[Locates]` attributes, the first time each is called, on that thread.
-trait DeclFinder {
-    /// Where `found` is, 0 for nowhere, null to ask again.
-    fn locate(found: Located, where: *const void) ?usize;
+enum FoundKind { nowhere, address, place, call }
 
-    /// `plugin`'s code is going, so what was made for it can go too.
-    fn forget(plugin: string) void;
+/// What a `DeclFinder` found. Wraith holds it till the finder's dropped or what uses it stops.
+union Found: FoundKind {
+    nowhere,
+
+    /// The finder's to keep.
+    address: usize,
+
+    /// Where a field is.
+    place: Skry.FieldPlace,
+
+    call: FoundCall,
+}
+
+struct FoundCall {
+    /// Called in place of the function, with a pointer to each argument and where its result goes.
+    run: fn(args: []const *void, result: *void) void,
+}
+
+/// Finds the declarations with one of a plugin's `[Locates]` attributes, the first time each is used, on that thread.
+trait DeclFinder {
+    /// Null to be asked again later.
+    fn locate(found: Located, where: *const void) ?Found;
 }
 
 /// How a plugin provides something.
@@ -279,7 +296,7 @@ trait Plugins: PluginControl {
     /// What the daemon's doing to plugins.
     async fn work() PluginWork;
 
-    /// Finds what's declared with `attribute`, one of this plugin's own `[Locates]` attributes, like `Unity.Unity`, in every plugin using it, this one included. Null if it isn't this plugin's, or another finds it. Dropping it forgets what it found, to be found again.
+    /// Finds what's declared with `attribute`, one of this plugin's own `[Locates]` attributes, like `UnityPlugin.Unity`, in every plugin using it, this one included. Null if it isn't this plugin's, or another finds it. Dropping it forgets what it found, to be found again.
     fn locate(attribute: string, by: DeclFinder) ?Skry.Owned;
 
     /// Every plugin providing `T`, the newest first. Wraith's own aren't in it.

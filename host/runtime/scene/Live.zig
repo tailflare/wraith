@@ -21,6 +21,9 @@ size: u32 = 0,
 /// When each slot was last read, so only used ones are updated. In chunks that never move.
 marks: std.ArrayList(*[chunk]os.atomic.Value(u64)) = .empty,
 
+/// Slots whose entity had no value when last read. Under the scene's lock.
+missing: std.DynamicBitSetUnmanaged = .{},
+
 /// The number of the frame's round.
 round: os.atomic.Value(u64) = .init(1),
 
@@ -66,7 +69,7 @@ pub const Frame = struct {
     }
 };
 
-/// Whose it is, and how its value's laid out. Null for one that has none.
+/// Whose it is if it was read, and how its value's laid out. Null for one that has none.
 pub const Entry = struct { entity: W.EntityId, of: ?*const Component };
 
 pub const Found = struct { value: dyn.Value, generation: u64 };
@@ -77,6 +80,7 @@ pub fn deinit(l: *Live, a: Allocator) void {
     for (l.retired.items) |f| destroyFrame(a, f);
     for (l.marks.items) |c| a.destroy(c);
     l.marks.deinit(a);
+    l.missing.deinit(a);
     l.slots.deinit(a);
     l.free.deinit(a);
     l.spare.deinit(a);
@@ -139,6 +143,7 @@ pub fn slotOf(l: *Live, a: Allocator, entity: W.EntityId) error{OutOfMemory}!u32
         c.* = @splat(.init(0));
         try l.marks.append(a, c);
     }
+    if (l.size == l.missing.bit_length) try l.missing.resize(a, l.size + chunk, false);
     const at = try l.slots.getOrPut(a, entity);
     if (at.found_existing) {
         at.value_ptr.readers += 1;
@@ -149,6 +154,7 @@ pub fn slotOf(l: *Live, a: Allocator, entity: W.EntityId) error{OutOfMemory}!u32
         break :new l.size - 1;
     };
     at.value_ptr.* = .{ .at = i, .readers = 1 };
+    l.missing.unset(i);
     return i;
 }
 
@@ -175,6 +181,24 @@ pub fn those(l: *Live, a: Allocator) error{OutOfMemory}![]const W.EntityId {
 
 pub fn has(l: *const Live, entity: W.EntityId) bool {
     return l.slots.contains(entity);
+}
+
+/// Whether it has a value, or hasn't been read yet.
+pub fn mayHave(l: *const Live, entity: W.EntityId) bool {
+    return !l.missing.isSet((l.slots.get(entity) orelse return false).at);
+}
+
+/// Notes which of `slots`, read into `f`, have no value. True if that changed.
+pub fn note(l: *Live, f: *const Frame, slots: []const u32) bool {
+    var changed = false;
+    for (slots) |i| {
+        const e = f.entries.items[i];
+        const is_missing = e.of == null;
+        if (@backingInt(e.entity) == 0 or l.missing.isSet(i) == is_missing) continue;
+        l.missing.setValue(i, is_missing);
+        changed = true;
+    }
+    return changed;
 }
 
 pub fn count(l: *const Live) usize {

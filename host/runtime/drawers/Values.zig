@@ -38,9 +38,12 @@ pub const Source = struct {
 pub const Now = struct {
     value: dyn.Value,
 
-    /// What it can be put back to, and what that is, for its button.
+    /// What it can be put back to right now.
     start: ?dyn.Value = null,
-    start_is: []const u8 = "Default",
+
+    /// What that is, for its button. Null if it can never be put back.
+    start_is: ?[]const u8 = null,
+
     can_set: bool = true,
 
     /// Lists can have items added and removed, as nothing else has their memory.
@@ -54,6 +57,9 @@ pub const Now = struct {
 
     /// Returns the unit with its type, and a reference for the caller. Null for the API's.
     checked: ?*const Checked = null,
+
+    /// Fields the game doesn't have, which aren't shown, by their names in it.
+    lacks: []const []const u8 = &.{},
 };
 
 /// One change, somewhere in a value.
@@ -305,6 +311,14 @@ pub const Build = struct {
         differs: bool = false,
     };
 
+    /// `name` is in full.
+    fn isLacking(b: *const Build, name: []const u8) bool {
+        const whole = b.root.name.len + 1;
+        if (name.len <= whole) return false;
+        for (b.now.lacks) |x| if (std.mem.eql(u8, x, name[whole..])) return true;
+        return false;
+    }
+
     fn step(b: *Build, p: *const Place, i: u32) error{OutOfMemory}![]const u32 {
         return std.mem.concat(b.arena.allocator(), u32, &.{ p.path, &.{i} });
     }
@@ -323,7 +337,9 @@ pub const Build = struct {
                 if (try x.base()) |from| try b.fields(ui, &.{ .path = try b.step(p, base_step), .attributes = &.{}, .as = p.as, .name = p.name, .value = from, .start = if (p.start) |s| s.base() catch null else null });
                 for (try x.fields(), 0..) |*f, i| {
                     if (!f.only.contains(x.variant) or f.type == null or x.unit.attribute(f.attributes, "Wraith.Hidden") != null) continue;
-                    try b.item(ui, try b.place(p, @intCast(i), .{ .name = f.name, .doc = f.doc, .attributes = f.attributes, .type = f.type.?, .default = f.default, .entities = true }, try std.mem.join(a, ".", &.{ p.name, f.name }), try x.field(@intCast(i)), if (p.start) |s| s.field(@intCast(i)) catch null else null));
+                    const name = try std.mem.join(a, ".", &.{ p.name, f.name });
+                    if (b.isLacking(name)) continue;
+                    try b.item(ui, try b.place(p, @intCast(i), .{ .name = f.name, .doc = f.doc, .attributes = f.attributes, .type = f.type.?, .default = f.default, .entities = true }, name, try x.field(@intCast(i)), if (p.start) |s| s.field(@intCast(i)) catch null else null));
                 }
             },
             .@"union" => {
@@ -415,9 +431,11 @@ pub const Build = struct {
         if (p.value.kind() == .optional and p.as.kind != .choice and p.as.kind != .text) {
             const in = try p.value.some() orelse {
                 const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label.slice());
+                const as = try a.create(Field);
+                as.* = p.as;
+                try b.box(row, &p, false, if (as.start()) |s| .{ .setting = .{ .as = as, .value = s } } else .some);
                 row.with(.{ .grow = 1, .tone = .quiet }).text(nothingOf(&p) orelse "None");
-                if (b.now.can_set) row.with(.{ .tone = .quiet, .icon = .from("plus"), .tip = .from("Add a value") }).button("", try b.act(&p, .some));
-                return b.ends(row, &p);
+                return b.ends(row, &p, true);
             };
             const start = if (p.start) |s| s.some() catch null else null;
             const help = p.as.help;
@@ -437,13 +455,15 @@ pub const Build = struct {
             const summed = try b.summary(d, x);
             const said = summed orelse {
                 const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label.slice());
+                if (p.in_optional) try b.box(row, &p, true, .none);
                 if (b.draw(row, d, &p)) p.differs = false;
-                return b.ends(row, &p);
+                return b.ends(row, &p, true);
             };
             const in = section.section(label.slice());
             const corner = in.with(.{ .spacing = 4 }).corner();
+            if (p.in_optional) try b.box(corner, &p, true, .none);
             corner.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(if (said.len > 0) said else try b.brief(x));
-            try b.ends(corner, &p);
+            try b.ends(corner, &p, false);
             _ = b.draw(in, d, &p);
             if (hasFields(x)) try b.fields(in.with(.{ .size = .small, .folded = true }).section("Fields"), &p);
             return;
@@ -451,13 +471,15 @@ pub const Build = struct {
         if (p.as.kind == null and hasFields(x)) {
             const in = section.section(label.slice());
             const corner = in.with(.{ .spacing = 4 }).corner();
+            if (p.in_optional) try b.box(corner, &p, true, .none);
             if (retyped) corner.with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(try b.brief(x)) else corner.with(.{ .tone = .warning, .grow = 1 }).text("Its layout doesn't match its SameAs type");
-            try b.ends(corner, &p);
+            try b.ends(corner, &p, false);
             return b.fields(in, &p);
         }
         const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label.slice());
+        if (p.in_optional) try b.box(row, &p, true, .none);
         if (try b.control(row.with(.{ .grow = 1 }), &p)) p.differs = false;
-        try b.ends(row, &p);
+        try b.ends(row, &p, true);
     }
 
     fn differs(b: *const Build, p: *const Place) bool {
@@ -465,14 +487,24 @@ pub const Build = struct {
         return false;
     }
 
-    /// The buttons at the end of a row: reset and clear.
-    fn ends(b: *Build, row: Ui.View, p: *const Place) Error!void {
+    /// Whether an optional has a value. `to` is the other way.
+    fn box(b: *Build, row: Ui.View, p: *const Place, on: bool, to: Edit.To) Error!void {
+        const x = try b.acting(p);
+        x.to = to;
+        row.with(.{ .key = .from("box"), .size = .small, .enabled = b.now.can_set }).toggle("", on, .owned(x, Act.ticked, Act.drop));
+    }
+
+    /// The buttons at the end of a row: reset, add and remove. With `is_steady` reset is always there, so a drag that changes the value doesn't move what's dragged.
+    fn ends(b: *Build, row: Ui.View, p: *const Place, is_steady: bool) Error!void {
         if (p.differs) row.with(.{ .key = .from("differs"), .tone = .quiet, .icon = .from("equal-not"), .tip = .from("The selected items have different values") }).text("");
         if (!b.now.can_set) return;
-        if (p.start) |s| if (!(dyn.equal(p.value, s) catch true)) row.with(.{ .key = .from("back") }).reset(b.now.start_is, try b.act(p, .{ .back = s }));
+        if (b.now.start_is) |start_is| {
+            const start = p.start orelse p.value;
+            const is_changed = !(dyn.equal(p.value, start) catch true);
+            if (is_changed or is_steady) row.with(.{ .key = .from("back"), .enabled = is_changed }).reset(start_is, try b.act(p, .{ .back = start }));
+        }
         if (b.canResize(p.value)) row.with(.{ .key = .from("add"), .tone = .quiet, .icon = .from("plus"), .tip = .from("Add") }).button("", try b.act(p, .add));
         if (p.in_list) row.with(.{ .key = .from("remove"), .tone = .quiet, .icon = .from("x"), .tip = .from("Remove") }).button("", try b.act(p, .remove));
-        if (p.in_optional) row.with(.{ .key = .from("none"), .tone = .quiet, .icon = .from("x"), .tip = .from("None") }).button("", try b.act(p, .none));
     }
 
     /// This value and the others edited with it. Only this one if any of the others is missing.
@@ -520,7 +552,7 @@ pub const Build = struct {
                 in.with(.{ .key = .from("text"), .grow = 1 }).field(if (p.as.optional) nothingOf(p) orelse "" else "", t.slice(), .owned(using, Act.typed, Act.drop), .none, .none);
                 if (p.as.path != null) in.with(.{ .key = .from("pick"), .tone = .quiet, .icon = .from("folder"), .tip = .from("Browse") }).button("", .owned(try b.acting(p), Act.pick, Act.drop));
             },
-            .keys, .entity => {
+            .keys, .entity, .none => {
                 using.drop();
                 b.say(ui, try b.brief(p.value));
             },
@@ -676,6 +708,10 @@ const Act = struct {
     }
 
     fn clicked(x: *Act) void {
+        x.make(x.to);
+    }
+
+    fn ticked(x: *Act, _: bool) void {
         x.make(x.to);
     }
 

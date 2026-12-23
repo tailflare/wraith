@@ -85,6 +85,7 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
     const x = u.decl(d);
     // Text, and an async call's value
     if (std.mem.eql(u8, x.name, "Skry.Blob") or sdk.isPromise(x)) return;
+    if (sdk.isOfField(u, d)) return;
     const ns, const leaf = sdk.split(x.name);
     const w: Writer = .{ .a = a, .u = u, .out = &file.types };
     const is_code = sdk.isFound(u, d) or sdk.isViewed(u, d) or x.kind == .constant;
@@ -113,7 +114,8 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
             try w.declare(x);
             try file.table(a, x.name);
             file.tables.getPtr(x.name).?.* = .@"struct";
-            try file.code.print(a, "\n---@type integer\n{s}.size = nil\n\n---@type string\n{s}.name = nil\n\n--- A view of the one at `address`, or nil for nil or 0.\n---@param address Wraith.Script.Address\n---@return {s}?\nfunction {s}.at(address) end\n", .{ x.name, x.name, x.name, x.name });
+            if (x.kind != .@"opaque") try file.code.print(a, "\n---@type integer\n{s}.size = nil\n", .{x.name});
+            try file.code.print(a, "\n---@type string\n{s}.name = nil\n\n--- A view of the one at `address`, or nil for nil or 0.\n---@param address Wraith.Script.Address\n---@return {s}?\nfunction {s}.at(address) end\n", .{ x.name, x.name, x.name });
             return;
         },
     }
@@ -176,7 +178,10 @@ const Writer = struct {
             },
             .thin => |t| try w.print("---@alias {s} {s}\n", .{ name, try w.luaType(t.backing) }),
             .alias => |t| try w.print("---@alias {s} {s}\n", .{ name, try w.luaType(t) }),
-            .@"opaque" => try w.print("---@class {s}\n", .{name}),
+            .@"opaque" => {
+                try w.print("---@class {s}\n", .{name});
+                for (try sdk.fieldsOfOpaque(a, w.u, w.u.find(x.name).?)) |f| try w.fieldLine(f.name, f.doc, false, try w.luaType(f.type));
+            },
             .trait => |t| {
                 try w.print("---@class {s}", .{name});
                 for (t.bases, 0..) |b, i| try w.print("{s}{s}", .{ if (i == 0) " : " else ", ", try w.luaType(b) });
@@ -220,9 +225,13 @@ const Writer = struct {
     }
 
     fn field(w: Writer, f: Unit.Field, left_out: bool, t: []const u8) Error!void {
-        try w.print("---@field {s}{s} {s}", .{ try key(w.a, f.name), if (left_out) "?" else "", t });
+        return w.fieldLine(f.name, f.doc, left_out, t);
+    }
+
+    fn fieldLine(w: Writer, name: []const u8, said: ?[]const u8, left_out: bool, t: []const u8) Error!void {
+        try w.print("---@field {s}{s} {s}", .{ try key(w.a, name), if (left_out) "?" else "", t });
         // On its line, so it's one line
-        if (f.doc) |text| {
+        if (said) |text| {
             const line = try w.a.dupe(u8, std.mem.trim(u8, text, " \n"));
             std.mem.replaceScalar(u8, line, '\n', ' ');
             try w.print(" {s}", .{line});

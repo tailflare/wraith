@@ -4,10 +4,10 @@ namespace Wraith;
 [Component(state), AppliedByOne, Needs(SpeedRange), Icon("gauge")]
 struct Speed {
     /// As a part of normal.
-    [Range(0, 10), Step(0.05)] simulation: f64 = 1,
+    [Range(0, 10), Step(0.05), Combine(multiply)] simulation: f64 = 1,
 
     /// Stopped, carrying on at `simulation` after.
-    paused: bool = false,
+    [Combine(any)] paused: bool = false,
 }
 
 /// What its speed can be.

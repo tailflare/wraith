@@ -45,6 +45,7 @@ const PluginTypes = @import("types/PluginTypes.zig");
 const Plugin = @import("Plugin.zig");
 const PluginHistory = @import("history/PluginHistory.zig");
 const PluginScene = @import("scene/PluginScene.zig");
+const CameraControls = @import("scene/CameraControls.zig");
 const PluginDrawers = @import("drawers/PluginDrawers.zig");
 const PluginDetails = @import("scene/PluginDetails.zig");
 const PluginLists = @import("collections/PluginLists.zig");
@@ -116,8 +117,8 @@ settings: PluginSettings,
 /// The plugins in its game.
 provided: Provided,
 
-/// What its code asks plugins it depends on to find.
-asked: std.ArrayList(*Locating.Asked) = .empty,
+/// Where what its Skry declares is.
+locating: Locating,
 
 /// The scripts in its game.
 scripts: Sessions.Api,
@@ -168,12 +169,12 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
             .time = try usage.timing.find(id, .task, ""),
         },
         .game = .{ .a = game, .owner = .{ .id = id }, .plugin = o.of, .log = h.log, .runtime = plugin.runtime, .tasks = &l.tasks, .names = h.names, .player = h.player, .api = h.api, .calls = &l.calls },
-        .things = .{ .display = h.display, .id = id, .plugin = o.of, .title = plugin.title, .tasks = &l.tasks, .about = h.about, .api = .from(&l.handed), .settings = &l.settings },
+        .things = .{ .display = h.display, .id = id, .plugin = o.of, .title = plugin.title, .tasks = &l.tasks, .depends = plugin.needs, .about = h.about, .api = .from(&l.handed), .settings = &l.settings },
         .settings = .{ .store = h.settings, .things = &l.things },
         .managed = .{ .game = &l.game, .things = &l.things },
         .tweaks = .{ .game = &l.game, .things = &l.things, .plugin = o.of, .arena = .init(game) },
         .history = .{ .history = h.history, .things = &l.things, .pending = .{ .a = h.history.a } },
-        .scene = .{ .pending = &l.history.pending, .scene = h.scene, .views = .init(h.scene.a), .game = &l.game, .things = &l.things, .arena = .init(game), .types = h.types },
+        .scene = .{ .history = &l.history, .scene = h.scene, .views = .init(h.scene.a), .locating = &l.locating, .game = &l.game, .things = &l.things, .arena = .init(game), .types = h.types },
         .drawers = .{ .things = &l.things },
         .details = .{ .things = &l.things, .scene = &l.scene },
         .lists = .{ .things = &l.things, .a = game },
@@ -185,6 +186,7 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
         .files = .{ .tasks = &l.tasks, .things = &l.things, .id = plugin.id, .folder = o.folder, .project = if (std.mem.eql(u8, o.of, ScriptFile.Place.project)) &h.player.project else null, .about = h.about },
         .shaders = .{ .things = &l.things, .files = &l.files, .plugin = o.of, .api = h.api, .daemon = h.daemon },
         .handed = .{ .lifetime = l },
+        .locating = .{ .lifetime = l },
     };
     if (o.checked) |x| {
         l.managed.checked = x.seen();
@@ -209,18 +211,9 @@ fn offFiber(context: *anyopaque, call: skry_rt.Guards.Call) void {
     t.runOffFiber(call, skry_rt.Guards.Call.run);
 }
 
-/// What its library's generated code looks up is found by Wraith, whatever its language.
-pub fn setLocators(l: *Lifetime, library: anytype) void {
-    if (library.find(*const @TypeOf(W.At.setLocator), W.At.set_locator_symbol)) |set| set(&l.game, Game.locate);
-    if (library.find(*const @TypeOf(W.Managed.setLocator), W.Managed.set_locator_symbol)) |set| set(&l.managed, PluginManaged.locate);
-    if (library.find(*const @TypeOf(W.ManagedOffset.setLocator), W.ManagedOffset.set_locator_symbol)) |set| set(&l.managed, PluginManaged.locateOffset);
-    Locating.ask(l.provided.plugin, library, &l.asked);
-}
-
-/// Its library's going, and its slots with it.
-pub fn forgetSlots(l: *Lifetime) void {
-    l.managed.forgetSlots();
-    Locating.forget(l.provided.plugin, &l.asked);
+/// Its library's going, with what it keeps addresses in.
+pub fn forgetLibrary(l: *Lifetime) void {
+    l.locating.forget();
     l.game.names.removeOwner(&l.game.owner);
 }
 
@@ -251,7 +244,7 @@ pub fn end(l: *Lifetime) bool {
 
 /// Frees the rest, once nothing of it runs.
 pub fn deinit(l: *Lifetime) void {
-    Locating.forget(l.provided.plugin, &l.asked);
+    l.locating.deinit();
     // Before its Skry, which the guards read
     l.provided.deinit();
     l.managed.deinit();
@@ -373,6 +366,10 @@ const Handed = struct {
 
     pub fn scene(h: *Handed) W.Scene {
         return .from(&h.lifetime.scene);
+    }
+
+    pub fn cameras(h: *Handed) W.Cameras {
+        return .from(@as(*CameraControls.Api, @ptrCast(&h.lifetime.scene)));
     }
 
     pub fn history(h: *Handed) W.History {

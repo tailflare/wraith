@@ -1299,7 +1299,7 @@ pub fn infos(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.Plug
         if (e == p.project) continue;
         var by: std.ArrayList(skry.String) = .empty;
         for (plugins[i + 1 ..]) |later| {
-            if (later != p.project and !later.off and std.mem.indexOfScalar(u32, later.needs, @intCast(i)) != null) try by.append(a, .from(later.id()));
+            if (later != p.project and !later.off and std.mem.indexOfScalar(u32, later.needs, @intCast(i)) != null) try by.append(a, .from(try a.dupe(u8, later.id())));
         }
         out.appendAssumeCapacity(.{
             .id = .from(try a.dupe(u8, e.id())),
@@ -1649,6 +1649,7 @@ test {
     _ = @import("tests_scripts.zig");
     _ = @import("tests_sessions.zig");
     _ = @import("tests_script_files.zig");
+    _ = @import("tests_cameras.zig");
     _ = @import("tests_scene.zig");
     _ = @import("tests_tweaks.zig");
     _ = @import("ui/tests_docked.zig");

@@ -96,6 +96,29 @@ test "a panel's in a window, built in its plugin's tasks, and goes with it" {
     }
 }
 
+test "a strip needs no window, is built while it's open, and goes with its plugin" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    var windows: kit.Windows = .init(testing.allocator);
+    defer windows.deinit();
+    const panels = &h.display.overlay.panels;
+    defer panels.forget();
+    var d: Describes = .{};
+    const strip = h.plugins[1].panels().strip(.{ .key = .from("flying"), .open = false }, .owned(&d, Describes.build, Describes.drop));
+    panels.follow(&windows);
+    try testing.expect(!panels.anyStrip() and !strip.isOpen());
+    strip.setOpen(true);
+    panels.follow(&windows);
+    try testing.expect(panels.anyStrip());
+    try reaches(&d.built, 1);
+    try testing.expectEqual(0, windows.pages.items.len);
+    h.plugins[1].unload();
+    panels.follow(&windows);
+    try testing.expect(!panels.anyStrip());
+    try testing.expectEqual(1, d.dropped.load(.monotonic));
+}
+
 const Count = struct {
     n: os.atomic.Value(u32) = .init(0),
 

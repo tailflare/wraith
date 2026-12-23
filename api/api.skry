@@ -57,6 +57,9 @@ trait Api {
     /// The game's entities, and changes to them.
     fn scene() Scene;
 
+    /// The game's camera, to move or fly it.
+    fn cameras() Cameras;
+
     /// Real time and game time.
     fn time() Time;
 

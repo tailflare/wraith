@@ -3,7 +3,9 @@
 const std = @import("std");
 const lang = @import("skry_lang");
 const dyn = @import("skry_dyn");
+const wraith = @import("wraith");
 const script = @import("root.zig");
+const sdk = @import("sdk.zig");
 
 const Unit = lang.Unit;
 const DeclId = Unit.DeclId;
@@ -51,6 +53,8 @@ pub fn Game(comptime S: type, comptime L: type) type {
         pub fn partOf(cx: *Call, d: DeclId) Fail!?Part {
             const core = cx.core;
             const u = core.unit;
+            // A view has it, by its field's name
+            if (sdk.isOfField(u, d)) return null;
             return switch (u.decl(d).kind) {
                 .constant => |k| .{ .value = blk: {
                     const x = try dyn.fill.make(cx.scratch, u, core.variant, k.type);
@@ -88,7 +92,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
             const x = cx.core.unit.decl(d);
             const is_struct = x.kind != .trait;
             if (is_struct and std.mem.eql(u8, key, "at")) return .{ .at = d };
-            if (is_struct and std.mem.eql(u8, key, "size")) return .{ .value = L.uint(cx.on, x.layout[cx.core.variant].?.size) };
+            if (cx.core.isLaidOut(d) and std.mem.eql(u8, key, "size")) return .{ .value = L.uint(cx.on, x.layout[cx.core.variant].?.size) };
             if (std.mem.eql(u8, key, "name")) return .{ .value = L.text(cx.on, x.name) };
             return inSpace(cx, x.name, key);
         }
@@ -103,7 +107,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
         /// `view.key`: a field's value, or a view of a nested struct.
         pub fn inView(cx: *Call, view: View, key: []const u8) Fail!?L.Value {
             const f = try fieldOf(cx, view, key) orelse return null;
-            return try read(cx, f.type, f.at, f.count);
+            return if (f.mask != 0) L.boolean(cx.on, (try readMem(cx, f.at, 1))[0] & f.mask != 0) else if (f.is_inside) L.view(cx.on, .{ .at = f.at, .type = cx.core.unit.resolved(cx.core.unit.resolved(f.type).pointer.child).decl }) else try read(cx, f.type, f.at, f.count);
         }
 
         /// `view.key` when it's not a field: the type's function `key` taking `this`.
@@ -121,7 +125,14 @@ pub fn Game(comptime S: type, comptime L: type) type {
         /// `view.key = v`. Fields missing from a record stay unchanged.
         pub fn setInView(cx: *Call, view: View, key: []const u8, v: L.Value) Fail!void {
             const f = try fieldOf(cx, view, key) orelse return cx.fail("{s} has no field {s}", .{ cx.core.unit.decl(view.type).name, key });
-            if (f.count != null) return cx.fail("can't set all of {s} at once", .{key});
+            if (f.count != null or f.is_inside) return cx.fail("can't set all of {s} at once", .{key});
+            if (f.mask != 0) {
+                var to = [1]u8{0};
+                try S.update(cx, v, cx.core.valueAt(f.type, &to));
+                const now = try readMem(cx, f.at, 1);
+                now[0] = if (to[0] != 0) now[0] | f.mask else now[0] & ~f.mask;
+                return writeMem(cx, f.at, now);
+            }
             try write(cx, f.type, f.at, v);
         }
 
@@ -172,8 +183,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
                 .located => |i| {
                     const at = x.attributes[i];
                     const scheme = core.unit.decl(at.decl).name;
-                    if (std.mem.eql(u8, scheme, "Wraith.Managed") or std.mem.eql(u8, scheme, "Wraith.ManagedOffset")) return find(cx, x.name);
-                    if (!std.mem.eql(u8, scheme, "Wraith.At")) return cx.fail("{s} needs {s}, which {s} can't use", .{ x.name, scheme, L.name });
+                    if (!std.mem.eql(u8, scheme, "Wraith.At")) return find(cx, x.name);
                     if (!core.named.contains(d)) {
                         const text = (at.arg(0, core.variant) orelse return cx.fail("{s} isn't on this platform", .{x.name})).string;
                         try core.named.put(core.gpa, d, {});
@@ -183,6 +193,8 @@ pub fn Game(comptime S: type, comptime L: type) type {
                 },
                 .table => return cx.fail("{s} needs its namespace's loader, which {s} can't use yet", .{ x.name, L.name }),
                 .entry => return cx.fail("{s} is what a binary exports, not something to call", .{x.name}),
+                .field => unreachable,
+                .given => return find(cx, x.name),
                 .made => {
                     if (S.Hooks.madeAt(core, d)) |at| return at;
                     return find(cx, x.name);
@@ -223,8 +235,27 @@ pub fn Game(comptime S: type, comptime L: type) type {
             type: Unit.TypeId,
 
             /// A counted array's length.
-            count: ?u64,
+            count: ?u64 = null,
+
+            /// Its bit, for a bool that's only one.
+            mask: u8 = 0,
+
+            /// It's an opaque, only pointed at.
+            is_inside: bool = false,
         };
+
+        /// Field `name` of an opaque.
+        fn fieldIn(cx: *Call, view: View, name: []const u8) Fail!?FieldAt {
+            const u = cx.core.unit;
+            const get = u.decl(cx.core.names.get(try std.fmt.allocPrint(cx.scratch, "{s}.{s}", .{ u.decl(view.type).name, name })) orelse return null);
+            if (get.kind != .function or get.kind.function.found != .field) return null;
+            const field = get.kind.function.found.field;
+            if (field.does == .sets) return null;
+            const at = try addressOf(cx, field.place);
+            if (at == 0) return cx.fail("can't find {s}", .{get.name});
+            const place: *const wraith.Skry.FieldPlace = @ptrFromInt(at);
+            return .{ .at = view.at +% place.offset, .type = get.kind.function.signature.ret, .mask = place.mask, .is_inside = field.does == .points };
+        }
 
         /// Field `name` of what `view`'s of, or of a base, which is first.
         fn fieldOf(cx: *Call, view: View, name: []const u8) Fail!?FieldAt {
@@ -235,6 +266,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
                 const x = u.decl(d);
                 const c = switch (x.kind) {
                     .@"struct", .@"union" => |c| c,
+                    .@"opaque" => return fieldIn(cx, view, name),
                     else => return null,
                 };
                 for (x.layout[v].?.fields) |p| {

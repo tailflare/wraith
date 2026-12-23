@@ -520,6 +520,7 @@ fn answer(a: Allocator, out: dyn.Value, names: *Names, why: *Problem) ![]const u
 
 /// The C# method `d` is for, if it's `Managed`.
 fn methodOf(w: *const Whole, d: *const Unit.Decl) ?[]const u8 {
+    if (d.kind != .function) return null;
     const at = w.unit.attribute(d.attributes, "Wraith.Managed") orelse return null;
     return (at.arg(0, w.variant) orelse return null).string;
 }

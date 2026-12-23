@@ -28,6 +28,7 @@ const Hero = extern struct {
     maybe: skry.Opt(Stats) = .none,
     list: skry.ConstSlice(Stats) = .empty,
     note: skry.String = .empty,
+    odds: skry.Opt(f32) = .none,
 };
 
 const example_skry =
@@ -37,7 +38,7 @@ const example_skry =
     \\struct Grid { m: [4]f32 }
     \\[SameAs(Stats)] struct Pair { x: f32, y: f32 }
     \\struct Deep { n: i32, on: bool }
-    \\struct Hero { name: string, [Range(0, 10), Unit("pts")] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string }
+    \\struct Hero { name: string, [Range(0, 10), Unit("pts")] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string, [Range(1, 9), StartsAt(5)] odds: ?f32 }
 ;
 
 const Test = struct {
@@ -226,14 +227,23 @@ test "a value's fields are each changed in a row of their own, and it's put back
     try testing.expectEqualStrings("4, No", deep.corner.?.first.?.what.text);
     t.do(Test.under(deep.first, "On").?.first.?, .{ .on = true });
     try testing.expect(t.hero.deep.on and t.hero.deep.n == 4 and t.hero.level == 3);
-    // An empty one gets a value, then is emptied again
+    // A box beside what can be none
     const maybe = try t.at("Maybe");
-    try testing.expectEqualStrings("Nobody", maybe.first.?.what.text);
-    t.do(maybe.last.?, .clicked);
+    try testing.expect(!maybe.first.?.what.toggle.on);
+    try testing.expectEqualStrings("Nobody", maybe.last.?.what.text);
+    t.do(maybe.first.?, .{ .on = true });
     try testing.expect(t.hero.maybe.get() != null);
-    t.do((try t.at("Maybe")).corner.?.last.?, .clicked);
+    t.do((try t.at("Maybe")).corner.?.first.?, .{ .on = false });
     try testing.expect(t.hero.maybe.get() == null);
     try testing.expectEqual(3, t.changes);
+    t.do((try t.at("Odds")).first.?, .{ .on = true });
+    try testing.expectEqual(5, t.hero.odds.get());
+    const odds = try t.at("Odds");
+    try testing.expect(odds.first.?.what.toggle.on);
+    t.do(odds.last.?, .{ .value = 20 });
+    try testing.expectEqual(9, t.hero.odds.get());
+    t.do((try t.at("Odds")).first.?, .{ .on = false });
+    try testing.expectEqual(null, t.hero.odds.get());
     t.hero.list = .from(&[_]Stats{ .{ .might = 1 }, .{ .might = 2 } });
     t.again();
     try testing.expectEqualStrings("2, 0", Test.under((try t.at("List")).first, "1").?.corner.?.first.?.what.text);

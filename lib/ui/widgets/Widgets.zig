@@ -53,6 +53,9 @@ typing: Typing = .{},
 /// The last value from a `slider` or `number` was typed, not dragged.
 typed: bool = false,
 
+/// How far from its middle a slider's handle is held, and where the mouse was then, till it moves.
+grip: struct { off: f32 = 0, at: ?f32 = null } = .{},
+
 /// What the mouse rests on that has a tip.
 rests: struct { id: u64 = 0, since: f64 = 0, frame: u64 = 0 } = .{},
 

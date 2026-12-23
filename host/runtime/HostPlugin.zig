@@ -23,6 +23,7 @@ pub fn start(h: *HostPlugin, host: Plugin.Host) !void {
             defer Tasks.letGo();
             const p = x.plugin.?;
             x.cameras.start(p.lifetime.things.api, p.host.scene);
+            p.host.scene.controls.start(p.lifetime.things.api);
             x.bounds.start(p.lifetime.things.api.scene());
         }
     }.run);
@@ -48,6 +49,7 @@ pub fn stop(h: *HostPlugin) void {
     p.lifetime.tasks.runHere(h, struct {
         fn run(x: *HostPlugin) void {
             defer Tasks.letGo();
+            x.plugin.?.host.scene.controls.stop();
             x.bounds.stop();
             x.cameras.stop();
         }

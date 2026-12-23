@@ -32,7 +32,7 @@ trait Setting<T> {
     fn changed(heard: fn(value: T) void) ?Skry.Owned;
 }
 
-enum SettingKind { toggle, number, choice, text, keys, entity }
+enum SettingKind { toggle, number, choice, text, keys, entity, none }
 
 union SettingValue: SettingKind {
     toggle: bool,
@@ -47,6 +47,9 @@ union SettingValue: SettingKind {
 
     /// Only for a component's setting, as ids change each time the game runs. Null otherwise.
     entity: ?EntityId,
+
+    /// An optional without a value. Only for one that's `optional`.
+    none,
 }
 
 /// What text is a path to.
@@ -84,6 +87,12 @@ struct SettingInfo {
 
     /// It can be empty. For a choice, that's the first one.
     optional: bool,
+
+    /// What an optional number or toggle gets as its box is ticked. Null for anything else.
+    start: ?SettingValue,
+
+    /// What it's called when it's empty, or empty for `None`.
+    nothing: string,
 }
 
 /// A `Setting` with its fields, for showing and editing it. Skips ones that can't be shown.

@@ -50,7 +50,23 @@ trait OverlayPanel: Panel {
     fn setRect(rect: Math.Rect) void;
 }
 
+/// Where a strip is, in the middle of that edge of the game.
+enum StripPlace { top, bottom }
+
+struct StripOptions {
+    /// As `PanelOptions.key`.
+    key: string,
+    place: StripPlace = bottom,
+
+    /// In pixels at 100% display scale. Its height is its content's.
+    width: u32 = 640,
+    open: bool = true,
+}
+
 trait Panels {
     /// A window over the game with a tile on the bar. `build` runs in a task, now and after each change, and `closed` in one each time the player closes it.
     fn add(options: PanelOptions, build: fn(ui: Ui.View) void, closed: ?fn() void) ?OverlayPanel;
+
+    /// UI at an edge of the game, with no title. Shows without the bar, and only gets the mouse while there's a cursor.
+    fn strip(options: StripOptions, build: fn(ui: Ui.View) void) ?Panel;
 }

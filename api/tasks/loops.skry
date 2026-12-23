@@ -41,11 +41,5 @@ attribute Phase {
 /// The game's updates.
 [Loop(before: Render)] struct Game;
 
-/// The game's update. If no plugin provides it, it's everything between two frames. Scene changes are written when it starts.
+/// The game's update. If no plugin provides it, it's everything between two frames. The scene is read as it ends, unless `Scene.readIn` says otherwise.
 [Phase(Game, after: Present, until: DrawUi)] struct Update;
-
-/// Bones are put where they'll be drawn, cloth and the like too.
-[Phase(Game, after: Update)] struct Bones;
-
-/// Live scene values are read here, so later phases see this update's.
-[Phase(Game, after: Bones)] struct ReadScene;

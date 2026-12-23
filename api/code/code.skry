@@ -215,11 +215,6 @@ struct CallSignature {
     plugin: string = "",
 }
 
-/// Native code made by `Code.stub`, until dropped.
-trait CallStub: Skry.Owned {
-    fn address() usize;
-}
-
 /// Calls native code with one signature, from `Code.caller`. Any thread.
 trait Caller: Skry.Owned {
     /// Calls `target`, with `args` pointing at each argument, writing what it returns to `result`.
@@ -284,9 +279,6 @@ trait Code {
 
     /// Calls native code whose signature is only known now.
     fn caller(signature: CallSignature) CodeError!Caller;
-
-    /// Native code with the signature of function `decl` in `plugin`'s Skry, or this plugin's if empty. Gives `to` a pointer to each argument and where its result goes.
-    fn stub(plugin: string, decl: string, to: fn(args: []const *void, result: *void) void) CodeError!CallStub;
 
     /// As `alloc`, at `address` exactly, which is rounded down to 64 KB. Fails if any of it is in use.
     fn allocAt(address: usize, size: u32) CodeError!usize;

@@ -863,6 +863,23 @@ test "the game's motors run as it sets them, but while ours count" {
     try testing.expectEqual(7, s.game[1].wLeftMotorSpeed);
 }
 
+/// Its own hook's, as `xinput9_1_0`'s calls `xinput1_4`'s.
+var forwards_to: *input.Sender = undefined;
+
+fn forwardMotors(user: u32, v: *input.Sender.Vibration) callconv(.winapi) u32 {
+    return forwards_to.gameSets(&setMotors, user, v);
+}
+
+test "motors set through one hooked DLL that calls another don't wait for themselves" {
+    var s: input.Sender = .{};
+    forwards_to = &s;
+    var v: input.Sender.Vibration = .{ .wLeftMotorSpeed = 5 };
+    s.ours[1] = .{ .wRightMotorSpeed = 9 };
+    try testing.expectEqual(xinput.success, s.gameSets(&forwardMotors, 1, &v));
+    try testing.expectEqual(Motors{ .right = 9 }, motors);
+    try testing.expectEqual(5, s.game[1].wLeftMotorSpeed);
+}
+
 test "XInput's hooked as it loads, and hides what the game doesn't own" {
     var rig: Rig = undefined;
     try rig.init();

@@ -5,7 +5,7 @@ const wraith = @import("wraith");
 const Keys = @import("shared_settings").Keys;
 const Settings = @import("wraith_studio").Wraith.Studio;
 const Camera = @import("Camera.zig");
-const Freecam = @import("Freecam.zig");
+const Mover = @import("Mover.zig");
 const pose = @import("pose.zig");
 const Speed = @import("Speed.zig");
 const Steps = @import("Steps.zig");
@@ -67,7 +67,7 @@ pub const Now = struct {
     above: bool = false,
 
     can_fly: bool = false,
-    doing: Freecam.Doing = .off,
+    flies: bool = false,
     orbits: bool = false,
 };
 
@@ -88,10 +88,10 @@ fn read(x: *Commands) !Now {
     const v = scene.view();
     if (v.table == null) return .{};
     defer v.drop();
-    const c = x.camera.freecam;
+    const c = x.camera.mover;
     const picks = x.picker.all();
     const active = c.activeCamera();
-    var now: Now = .{ .any = picks.len > 0, .can_fly = active != null and c.isPossible(), .doing = c.doing.load(.acquire), .orbits = c.orbits.load(.acquire) };
+    var now: Now = .{ .any = picks.len > 0, .can_fly = active != null and c.isPossible(), .flies = c.flies.load(.acquire), .orbits = c.orbits.load(.acquire) };
     for (picks) |pick| {
         if (!Camera.isCamera(v, pick.entity)) now.things = true;
         if (above(scene, v, pick) != null) now.above = true;
@@ -147,20 +147,20 @@ pub fn put(x: *Commands, ui: Ui.View) void {
 
 /// Adds the active camera's.
 pub fn flying(x: *Commands, ui: Ui.View) void {
-    const c = x.camera.freecam;
+    const c = x.camera.mover;
     const now = x.now;
     const flies = ui.with(.{ .key = .from("fly"), .enabled = now.can_fly });
-    if (now.doing == .flying) flies.command("Park", &.{}, .init(c, Freecam.park)) else flies.command("Fly", &.{}, .init(c, Freecam.fly));
+    if (now.flies) flies.command("Park", &.{}, .init(c, Mover.park)) else flies.command("Fly", &.{}, .init(c, Mover.fly));
     ui.with(.{ .key = .from("reset"), .enabled = x.camera.canReset(&.{c.activeCamera() orelse W.game_entity}) }).command("Reset", &.{}, .init(x.camera, Camera.resetActive));
     ui.line();
-    ui.with(.{ .key = .from("free"), .enabled = now.can_fly, .on = !now.orbits }).command("Free", &.{}, .init(c, Freecam.goFree));
-    ui.with(.{ .key = .from("orbit"), .enabled = now.can_fly and (now.orbits or now.things), .on = now.orbits }).command("Orbit", &.{}, .init(c, Freecam.goAround));
-    ui.with(.{ .key = .from("level"), .enabled = now.can_fly }).command("Level", &.{}, .init(c, Freecam.level));
+    ui.with(.{ .key = .from("free"), .enabled = now.can_fly, .on = !now.orbits }).command("Free", &.{}, .init(c, Mover.goFree));
+    ui.with(.{ .key = .from("orbit"), .enabled = now.can_fly and (now.orbits or now.things), .on = now.orbits }).command("Orbit", &.{}, .init(c, Mover.goAround));
+    ui.with(.{ .key = .from("level"), .enabled = now.can_fly }).command("Level", &.{}, .init(c, Mover.level));
 }
 
 /// The camera orbits where the selection is now.
 pub fn focus(x: *Commands) void {
-    const c = x.camera.freecam;
+    const c = x.camera.mover;
     if (!c.isPossible() or !c.hasPicks()) return;
     c.setAround(.picks);
 }
@@ -262,7 +262,6 @@ fn add(x: *Commands, like: ?W.EntityId) void {
     all[now.len] = .{ .key = key, .name = .from(name), .like = if (like) |e| .from(e) else .none };
     list.set(W.game_entity, .{ .cameras = .from(@as([]const W.NewCamera, all)) }) catch return;
     x.waiting = key;
-    x.steps.did("Add camera");
 }
 
 pub fn removeCamera(x: *Commands) void {
@@ -279,11 +278,13 @@ pub fn removeCamera(x: *Commands) void {
     defer left.deinit(x.a);
     for (now) |c| if (c.key != gone) left.append(x.a, c) catch return;
     if (left.items.len == 0) list.remove(W.game_entity) catch return else list.set(W.game_entity, .{ .cameras = .from(@as([]const W.NewCamera, left.items)) }) catch return;
+    const shows = scene.components(W.ActiveCameraOverride);
+    if (shows.read(v, W.game_entity)) |s| if (s.camera == picks[0].entity) shows.remove(W.game_entity) catch {};
     x.picker.set(&.{});
     x.steps.did("Remove camera");
 }
 
-/// Picks the camera added for `key`, once it's there.
+/// Shows and picks the camera added for `key`, once it's there. One undo step.
 fn pickAdded(x: *Commands, scene: W.Scene, v: W.SceneView, key: u32) void {
     const added = scene.components(W.AddedCamera);
     for (v.having("Wraith.AddedCamera")) |e| {
@@ -291,6 +292,9 @@ fn pickAdded(x: *Commands, scene: W.Scene, v: W.SceneView, key: u32) void {
         if (one.key != key) continue;
         x.waiting = null;
         x.picker.set(@as([]const W.Pick, &.{.{ .entity = e }}));
+        const shows = scene.components(W.ActiveCameraOverride);
+        if (shows.applied() == .yes) shows.set(W.game_entity, .{ .camera = e }) catch |err| std.log.warn("can't show the new camera: {t}", .{err});
+        x.steps.did("Add camera");
         return;
     }
 }

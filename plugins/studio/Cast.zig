@@ -8,6 +8,7 @@ const wraith = @import("wraith");
 const pose = @import("pose.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
+const Studio = @import("wraith_studio").Wraith.Studio;
 const skry = wraith.skry;
 
 const Cast = @This();
@@ -34,6 +35,18 @@ groups: std.hash_map.Auto(W.EntityId, Group) = .empty,
 
 under: std.hash_map.Auto(W.EntityId, std.ArrayList(usize)) = .empty,
 
+/// Where each is in `all`, in `arena`.
+places: std.hash_map.Auto(W.EntityId, usize) = .empty,
+
+/// Cameras added by Wraith, in `arena`.
+added: std.hash_map.Auto(W.EntityId, void) = .empty,
+
+seen: Seen = .{},
+listed: Studio.Listed = .{},
+
+/// How many cameras aren't listed as they're unused.
+unused: usize = 0,
+
 rows: std.ArrayList(Row) = .empty,
 keys: std.ArrayList(u64) = .empty,
 shapes: std.ArrayList(Ui.Shape) = .empty,
@@ -55,8 +68,12 @@ const Row = union(enum) { group: Group, entity: *const W.EntityInfo };
 
 const every = 0.25;
 
+/// The game's camera, and the one it's drawn from.
+const Seen = struct { game: ?W.EntityId = null, shown: ?W.EntityId = null };
+
 pub fn open(c: *Cast, a: std.mem.Allocator, api: W.Api, tool: W.Tool, picker: W.Picker, commands: *Commands) void {
     c.* = .{ .a = a, .api = api, .arena = .init(a), .picker = picker, .commands = commands, .panel = tool.add(.{ .key = .from("scene"), .title = .from("Scene"), .icon = .from("users") }, .init(c, build)) };
+    c.listed = api.settings().of(Studio.Listed).get();
     for ([_]Group{ .cameras, .characters }) |g| c.opened.put(a, keyOf(g), {}) catch {};
 }
 
@@ -115,8 +132,14 @@ fn copy(c: *Cast) void {
     if (v.table == null) return;
     defer v.drop();
     const generation = v.generation();
-    if (c.copies == generation) return;
     c.taken = at;
+    const seen = seenIn(c.api.scene(), v);
+    if (c.copies == generation) {
+        if (std.meta.eql(seen, c.seen)) return;
+        c.seen = seen;
+        return c.arrange();
+    }
+    c.seen = seen;
     c.take(v) catch {
         c.copies = null;
         return;
@@ -125,14 +148,24 @@ fn copy(c: *Cast) void {
     c.arrange();
 }
 
+fn seenIn(scene: W.Scene, v: W.SceneView) Seen {
+    const game = if (scene.components(W.ActiveCamera).read(v, W.game_entity)) |x| x.camera else null;
+    const shown = if (scene.components(W.ActiveCameraOverride).read(v, W.game_entity)) |x| x.camera else return .{ .game = game, .shown = game };
+    return .{ .game = game, .shown = if (v.exists(shown)) shown else game };
+}
+
 fn take(c: *Cast, v: W.SceneView) !void {
     c.all = &.{};
     c.cut(0);
     c.groups = .empty;
     c.under = .empty;
+    c.places = .empty;
+    c.added = .empty;
     _ = c.arena.reset(.retain_capacity);
     const a = c.arena.allocator();
     c.all = (try copied(a, v.entities()));
+    for (c.all, 0..) |*one, i| try c.places.put(a, one.entity, i);
+    for (v.having("Wraith.AddedCamera")) |one| try c.added.put(a, one, {});
     for ([_]Group{ .cameras, .characters }, [_][]const u8{ "Wraith.Camera", "Wraith.Character" }) |g, name| {
         for (v.having(name)) |one| try c.groups.put(a, one, g);
     }
@@ -162,8 +195,10 @@ fn arrange(c: *Cast) void {
 
 fn put(c: *Cast) !void {
     c.cut(0);
+    c.unused = 0;
     const top = c.under.get(W.game_entity) orelse return;
     for (std.enums.values(Group)) |g| {
+        if (!c.lists(g)) continue;
         const first = c.rows.items.len;
         const is_open = c.isSearching() or c.opened.contains(keyOf(g));
         try c.add(.{ .group = g }, keyOf(g), .{ .folds = !c.isSearching(), .open = is_open });
@@ -174,12 +209,51 @@ fn put(c: *Cast) !void {
                 any = true;
                 if (is_open) try c.entity(i, 1);
             };
-        } else for (c.all, 0..) |*one, i| if (one.entity != W.game_entity and c.groupOf(one.entity) == g) {
-            any = true;
-            if (is_open) try c.entity(i, 1);
-        };
+        } else {
+            // The game's camera and the shown one come first
+            const second = if (c.seen.shown == c.seen.game) null else c.seen.shown;
+            const firsts: [2]?W.EntityId = if (g == .cameras) .{ c.seen.game, second } else @splat(null);
+            for (firsts) |f| if (c.placeOf(f, g)) |i| {
+                any = true;
+                if (is_open) try c.entity(i, 1);
+            };
+            for (c.all, 0..) |*one, i| {
+                if (one.entity == W.game_entity or c.groupOf(one.entity) != g or firsts[0] == one.entity or firsts[1] == one.entity) continue;
+                any = true;
+                if (g == .cameras and !c.isSearching() and !c.listed.unusedCameras and !c.isUsed(one.entity)) {
+                    c.unused += 1;
+                    continue;
+                }
+                if (is_open) try c.entity(i, 1);
+            }
+        }
         if (!any or (c.isSearching() and c.rows.items.len == first + 1)) c.cut(first);
     }
+}
+
+fn lists(c: *const Cast, g: Group) bool {
+    return switch (g) {
+        inline else => |x| @field(c.listed, @tagName(x)),
+    };
+}
+
+/// Where `one` is in `all`, if it's in `g`.
+fn placeOf(c: *const Cast, one: ?W.EntityId, g: Group) ?usize {
+    const e = one orelse return null;
+    return if (c.groupOf(e) == g) c.places.get(e) else null;
+}
+
+/// A camera that's picked, added, or changed here.
+fn isUsed(c: *const Cast, camera: W.EntityId) bool {
+    if (c.picker.table != null) for (c.picker.all()) |pick| if (pick.entity == camera) return true;
+    const scene = c.api.scene();
+    return c.added.contains(camera) or scene.components(W.Transform).held(camera) != null or scene.components(W.Camera).held(camera) != null;
+}
+
+/// What a camera's on, or empty.
+fn ownerOf(c: *const Cast, one: *const W.EntityInfo) []const u8 {
+    if (c.groupOf(one.entity) != .cameras or one.parent == W.game_entity or one.parent == one.entity) return "";
+    return c.all[c.places.get(one.parent) orelse return ""].name.slice();
 }
 
 fn add(c: *Cast, row_: Row, key: u64, shape: Ui.Shape) !void {
@@ -271,15 +345,20 @@ fn isSearching(c: *const Cast) bool {
 }
 
 fn matches(c: *const Cast, one: *const W.EntityInfo) bool {
-    return std.ascii.findIgnoreCase(one.name.slice(), c.search.get()) != null;
+    return std.ascii.findIgnoreCase(one.name.slice(), c.search.get()) != null or std.ascii.findIgnoreCase(c.ownerOf(one), c.search.get()) != null;
 }
 
 fn build(c: *Cast, ui_: Ui.View) void {
     c.commands.put(ui_);
     const ui = ui_.with(.{ .spacing = 0 }).column();
-    ui.toolbar().with(.{ .grow = 1 }).search("Search", c.search.get(), .init(c, setSearch));
+    const bar = ui.toolbar();
+    bar.with(.{ .grow = 1 }).search("Search", c.search.get(), .init(c, setSearch));
+    const defaults: Studio.Listed = .{};
+    const menu = bar.with(.{ .key = .from("listed"), .icon = .from("list-filter"), .on = !std.meta.eql(c.listed, defaults), .tip = .from("What to list") }).menu("");
+    inline for (.{ "cameras", "characters", "things", "unusedCameras" }, .{ "Cameras", "Characters", "Things", "Unused cameras" }) |field, title|
+        menu.with(.{ .key = .from(field), .on = @field(c.listed, field) }).command(title, &.{}, .init(c, turns(field)));
     const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, c.keys.items), .init(c, row));
-    if (c.copies != null) t.empty(if (c.isSearching()) "No matches." else "No plugin supports this game's scene.");
+    if (c.copies != null) t.empty(if (c.isSearching()) "No matches." else if (c.all.len > 1) "Nothing to list." else "No plugin supports this game's scene.");
     t.tree(@as([]const Ui.Shape, c.shapes.items));
     t.picks(c.picksNow());
     t.lit(c.litNow());
@@ -291,17 +370,37 @@ fn build(c: *Cast, ui_: Ui.View) void {
 fn row(c: *Cast, ui: Ui.View, i: u64) void {
     if (i >= c.rows.items.len) return;
     switch (c.rows.items[@intCast(i)]) {
-        .group => |g| ui.with(.{ .tone = .quiet, .icon = .from(switch (g) {
-            .cameras => "video",
-            .characters => "person-standing",
-            .things => "box",
-        }) }).text(switch (g) {
-            .cameras => "Cameras",
-            .characters => "Characters",
-            .things => "Things",
-        }),
-        .entity => |one| ui.with(.{ .tone = if (c.isSearching() and !c.matches(one)) .quiet else .plain }).text(one.name.slice()),
+        .group => |g| {
+            var buffer: [48]u8 = undefined;
+            ui.with(.{ .tone = .quiet, .icon = .from(switch (g) {
+                .cameras => "video",
+                .characters => "person-standing",
+                .things => "box",
+            }) }).text(switch (g) {
+                .cameras => if (c.unused == 0) "Cameras" else std.fmt.bufPrint(&buffer, "Cameras ({d} unused hidden)", .{c.unused}) catch "Cameras",
+                .characters => "Characters",
+                .things => "Things",
+            });
+        },
+        .entity => |one| {
+            const in = ui.with(.{ .grow = 1, .spacing = 6 }).row();
+            in.with(.{ .grow = 1, .cut = true, .tone = if (c.isSearching() and !c.matches(one)) .quiet else .plain }).text(one.name.slice());
+            const owner = c.ownerOf(one);
+            if (owner.len > 0) in.with(.{ .key = .from("owner"), .tone = .quiet, .grow = 1, .cut = true }).text(owner);
+            if (c.seen.game == one.entity) in.with(.{ .key = .from("game"), .tone = .second, .icon = .from("gamepad-2"), .tip = .from("The game's camera") }).text("");
+            if (c.seen.shown == one.entity) in.with(.{ .key = .from("shown"), .tone = .main, .icon = .from("eye"), .tip = .from("What's drawn now") }).text("");
+        },
     }
+}
+
+fn turns(comptime field: []const u8) fn (*Cast) void {
+    return struct {
+        fn turn(c: *Cast) void {
+            @field(c.listed, field) = !@field(c.listed, field);
+            c.api.settings().of(Studio.Listed).set(c.listed);
+            c.arrange();
+        }
+    }.turn;
 }
 
 fn setSearch(c: *Cast, to: []const u8) void {

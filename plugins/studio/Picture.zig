@@ -6,7 +6,7 @@ const tipped = @import("lib_view").keys.tipped;
 const wraith = @import("wraith");
 const Camera = @import("Camera.zig");
 const Commands = @import("Commands.zig");
-const Freecam = @import("Freecam.zig");
+const Mover = @import("Mover.zig");
 const Handles = @import("Handles.zig");
 const Marks = @import("Marks.zig");
 const Notices = @import("Notices.zig");
@@ -17,7 +17,7 @@ const W = wraith.Wraith;
 const Picture = @This();
 
 api: W.Api,
-freecam: *Freecam,
+mover: *Mover,
 camera: *Camera,
 commands: *Commands,
 marks: *Marks,
@@ -35,8 +35,8 @@ held: W.HeldMouse = .none,
 /// When it's still again after the wheel moved it with no button held, by `Time.real`.
 scrolls_till: ?f64 = null,
 
-pub fn open(p: *Picture, api: W.Api, tool: W.Tool, freecam: *Freecam, camera: *Camera, commands: *Commands, marks: *Marks, handles: *Handles, notices: *Notices) void {
-    p.* = .{ .api = api, .freecam = freecam, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .notices = notices, .tool = tool, .panel = tool.add(.{ .key = .from("picture"), .title = .from("Game"), .icon = .from("monitor") }, .init(p, build)) };
+pub fn open(p: *Picture, api: W.Api, tool: W.Tool, mover: *Mover, camera: *Camera, commands: *Commands, marks: *Marks, handles: *Handles, notices: *Notices) void {
+    p.* = .{ .api = api, .mover = mover, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .notices = notices, .tool = tool, .panel = tool.add(.{ .key = .from("picture"), .title = .from("Game"), .icon = .from("monitor") }, .init(p, build)) };
 }
 
 /// Once nothing's drawn any more.
@@ -175,22 +175,22 @@ fn look(p: *Picture, mouse: Ui.Area) void {
         p.held = p.api.windows().holdMouse();
         if (p.held.table == null) return;
         p.scrolls_till = null;
-        p.freecam.aim(true);
+        p.mover.aim(true);
         return;
     }
     if (!p.api.windows().mouse().buttons.right) return p.letGo();
     const by = p.held.moved();
-    p.freecam.dragged(@floatFromInt(by.x), @floatFromInt(by.y), -mouse.wheel);
+    p.mover.dragged(@floatFromInt(by.x), @floatFromInt(by.y), -mouse.wheel);
 }
 
 /// Closer and further with only the wheel, flown for as long as that takes.
 fn scroll(p: *Picture, mouse: Ui.Area) void {
     const now = p.api.time().real();
     if (mouse.wheel != 0 and p.marks.step(mouse.wheel)) return;
-    if (mouse.over and mouse.wheel != 0 and p.freecam.isPossible()) {
-        p.freecam.aim(true);
-        p.freecam.scroll(-mouse.wheel);
-        p.scrolls_till = now + p.freecam.settles() + 0.1;
+    if (mouse.over and mouse.wheel != 0 and p.mover.isPossible()) {
+        p.mover.aim(true);
+        p.mover.scroll(-mouse.wheel);
+        p.scrolls_till = now + p.mover.settles() + 0.1;
     } else if (p.scrolls_till) |till| if (now >= till) p.letGo();
 }
 
@@ -200,5 +200,5 @@ pub fn letGo(p: *Picture) void {
     if (p.held.table != null) p.held.drop();
     p.held = .none;
     p.scrolls_till = null;
-    p.freecam.aim(false);
+    p.mover.aim(false);
 }

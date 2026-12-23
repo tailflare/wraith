@@ -210,14 +210,6 @@ pub const Code = opaque {
         return c.game().calls.?.caller(taken, &why) catch |err| c.fail(err, "{s}", .{why.message()});
     }
 
-    pub fn stub(c: *Code, plugin: []const u8, decl: []const u8, to: Calls.To) Error!W.CallStub {
-        var why: Problem = .init(Answers.fresh() catch {
-            to.drop();
-            return c.outOfMemory();
-        });
-        return c.game().calls.?.stub(plugin, decl, to, &why) catch |err| c.fail(err, "{s}", .{why.message()});
-    }
-
     fn game(c: *Code) *Game {
         return @ptrCast(@alignCast(c));
     }

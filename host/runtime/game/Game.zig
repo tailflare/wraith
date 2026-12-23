@@ -130,8 +130,8 @@ pub fn locate(context: ?*anyopaque, name: [*:0]const u8, where: *const W.At, slo
     return g.find(std.mem.span(name), where.location.slice(), slot);
 }
 
-/// The address of `name`, whose location is `text`. 0 if not found, logged once. Cached in `slot`.
-pub fn find(g: *Game, name: []const u8, text: []const u8, slot: *usize) usize {
+/// The address of `name`, whose location is `text`. 0 if not found, logged once. Kept in `slot`, if there is one.
+pub fn find(g: *Game, name: []const u8, text: []const u8, slot: ?*usize) usize {
     var why: Names.Problem = .init(g.a);
     defer why.deinit();
     const found = g.names.locate(&g.owner, name, text, slot, &why);

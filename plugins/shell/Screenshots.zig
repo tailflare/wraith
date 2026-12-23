@@ -73,7 +73,7 @@ fn captured(s: *Screenshots, want: *const Shell.Screenshots) !W.Image {
     const huds = s.api.scene().components(W.HideHud);
     if (!want.hideHud or huds.applied() != .yes) return s.next(want);
     // Driven, so it's no step to undo, and one the player has set is there after
-    const hud = huds.drive(W.game_entity);
+    const hud = huds.drive(W.game_entity, "Screenshot");
     if (hud.table == null) return error.Closing;
     defer hud.drop();
     hud.set(W.HideHud{});

@@ -444,6 +444,26 @@ pub fn list(s: *Windows, a: std.mem.Allocator) error{OutOfMemory}![]W.Monitor {
     return a.dupe(W.Monitor, s.monitors[0..s.monitor_count]);
 }
 
+/// The mouse as it is. Any thread.
+pub fn mouseNow() W.MouseState {
+    // Ours, which the gates let through
+    lib.bypass.begin();
+    defer lib.bypass.end();
+    var p: F.POINT = .{};
+    _ = M.GetCursorPos(&p);
+    // Polls are of the physical buttons
+    var vks = lib.messages.button_vks;
+    if (M.GetSystemMetrics(.SM_SWAPBUTTON) != 0) std.mem.swap(u8, &vks[0], &vks[1]);
+    var down: u8 = 0;
+    for (lib.members(Ui.MouseButton), vks) |b, vk| if (K.GetAsyncKeyState(vk) < 0) {
+        down |= lib.bitOf(b);
+    };
+    // A null cursor's hidden too, as some games hide it that way
+    var info: M.CURSORINFO = .{ .cbSize = @sizeOf(M.CURSORINFO) };
+    const visible = sys.ok(M.GetCursorInfo(&info)) and @backingInt(info.flags) & @backingInt(M.CURSORINFO_FLAGS.CURSOR_SHOWING) != 0 and !sys.isNull(info.hCursor);
+    return .{ .at = .{ .x = p.x, .y = p.y }, .visible = visible, .buttons = @bitCast(down) };
+}
+
 /// A plugin's `Things`, as its `Wraith.Windows`.
 pub const Api = opaque {
     fn things(x: *Api) *Things {
@@ -506,22 +526,7 @@ pub const Api = opaque {
     }
 
     pub fn mouse(_: *Api) W.MouseState {
-        // Ours, which the gates let through
-        lib.bypass.begin();
-        defer lib.bypass.end();
-        var p: F.POINT = .{};
-        _ = M.GetCursorPos(&p);
-        // Polls are of the physical buttons
-        var vks = lib.messages.button_vks;
-        if (M.GetSystemMetrics(.SM_SWAPBUTTON) != 0) std.mem.swap(u8, &vks[0], &vks[1]);
-        var down: u8 = 0;
-        for (lib.members(Ui.MouseButton), vks) |b, vk| if (K.GetAsyncKeyState(vk) < 0) {
-            down |= lib.bitOf(b);
-        };
-        // A null cursor's hidden too, as some games hide it that way
-        var info: M.CURSORINFO = .{ .cbSize = @sizeOf(M.CURSORINFO) };
-        const visible = sys.ok(M.GetCursorInfo(&info)) and @backingInt(info.flags) & @backingInt(M.CURSORINFO_FLAGS.CURSOR_SHOWING) != 0 and !sys.isNull(info.hCursor);
-        return .{ .at = .{ .x = p.x, .y = p.y }, .visible = visible, .buttons = @bitCast(down) };
+        return mouseNow();
     }
 
     pub fn holdMouse(x: *Api) W.HeldMouse {

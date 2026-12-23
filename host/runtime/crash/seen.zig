@@ -20,6 +20,10 @@ const Slot = struct {
     what: shared.What = undefined,
     ip: usize = 0,
     thread: u32 = 0,
+
+    /// A panic's, a copy. Empty for the rest.
+    message: []u8 = &.{},
+
     stack: [stack_words]usize = undefined,
     stack_len: usize = 0,
 };
@@ -55,8 +59,8 @@ fn raised(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
     switch (@as(u32, @bitCast(@backingInt(record.ExceptionCode)))) {
         // Access violations, and bad pages, instructions, alignment and integer maths. Not C++'s throws
         0xC0000005, 0xC0000006, 0xC000001D, 0xC0000096, 0x80000002, 0xC0000094, 0xC0000095 => copy(record, info.ContextRecord.?),
-        // Unreal's fatal errors
-        1 => copy(record, info.ContextRecord.?),
+        // Unreal's fatal errors, and our panics, which the game can catch
+        1, shared.panic_code => copy(record, info.ContextRecord.?),
         else => {},
     }
     return Debug.EXCEPTION_CONTINUE_SEARCH;
@@ -70,6 +74,7 @@ fn copy(record: *const Debug.EXCEPTION_RECORD, context: *const Debug.CONTEXT) vo
     s.what = .of(record);
     s.ip = if (x86) context.Eip else context.Rip;
     s.thread = os.thread.currentId();
+    s.message = if (s.what.code == shared.panic_code and record.NumberParameters >= 2) said(record.ExceptionInformation[0], record.ExceptionInformation[1]) else &.{};
     s.stack_len = 0;
     const sp: usize = if (x86) context.Esp else context.Rsp;
     // Near the top of a stack there's less to read
@@ -80,6 +85,14 @@ fn copy(record: *const Debug.EXCEPTION_RECORD, context: *const Debug.CONTEXT) vo
     };
     s.fill.store(.full, .release);
     wake.set();
+}
+
+/// Straight from the system, as the thread may hold a heap's lock.
+fn said(at: usize, len: usize) []u8 {
+    const out = std.heap.page_allocator.alloc(u8, len) catch return &.{};
+    if (os.memory.readSafe(at, out)) return out;
+    std.heap.page_allocator.free(out);
+    return &.{};
 }
 
 fn run(_: void) void {
@@ -94,6 +107,8 @@ pub fn flush() void {
     for (&all) |*s| {
         if (s.fill.cmpxchgStrong(.full, .filling, .acq_rel, .acquire) != null) continue;
         if (logged.fetchAdd(1, .monotonic) < most) write(s);
+        std.heap.page_allocator.free(s.message);
+        s.message = &.{};
         s.fill.store(.free, .release);
     }
 }
@@ -111,9 +126,11 @@ fn write(s: *const Slot) void {
         stack.writer.print("{s}{s}", .{ if (found == 0) "" else ", ", name }) catch break;
         found += 1;
     }
-    log.warn("fault on thread {d}: {f} in {s}. The game may handle it. Stack: {s}", .{
+    log.warn("fault on thread {d}: {f}{s}{s} in {s}. The game may handle it. Stack: {s}", .{
         s.thread,
         s.what,
+        if (s.message.len > 0) ": " else "",
+        s.message,
         (os.symbols.describe(a, s.ip) catch null) orelse "no module",
         if (found == 0) "no code addresses" else stack.written(),
     });

@@ -234,7 +234,7 @@ fn of(ctx: *anyopaque) *Docked {
     return @ptrCast(@alignCast(ctx));
 }
 
-fn ofThing(t: *Things.Thing) *Docked {
+pub fn ofThing(t: *Things.Thing) *Docked {
     return @alignCast(@fieldParentPtr("thing", t));
 }
 

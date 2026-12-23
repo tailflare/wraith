@@ -26,6 +26,9 @@ title: []const u8 = "",
 
 tasks: *Tasks,
 
+/// Those of every plugin its own depends on, direct or not.
+depends: []const *const Things = &.{},
+
 /// Null in tests.
 about: ?*About = null,
 
@@ -111,6 +114,13 @@ pub const Thing = struct {
     }
 };
 
+/// Where its next goes in `list`, which has the newest last. One that depends on its plugin stays newer.
+pub fn placeIn(s: *const Things, list: anytype) usize {
+    return for (list, 0..) |x, i| {
+        if (std.mem.findScalar(*const Things, x.thing.things.depends, s) != null) break i;
+    } else list.len;
+}
+
 /// Tracks `t` until it's dropped. The newest ends first.
 pub fn add(s: *Things, t: *Thing) error{Closing}!void {
     s.lock.lock();
@@ -132,6 +142,7 @@ pub fn addProviding(s: *Things, t: *Thing, what: Providers.What) error{ OutOfMem
         }
         s.all.append(&t.node);
         t.provides = x;
+        x.thing = t;
         p.put(x);
     }
     p.moved();

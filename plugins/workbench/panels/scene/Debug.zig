@@ -270,6 +270,7 @@ fn valueOf(a: std.mem.Allocator, c: W.ComponentInfo) ![]const u8 {
             .text => |t| try out.appendSlice(a, t.slice()),
             .keys => try out.appendSlice(a, "keys"),
             .entity => |x| if (x.get()) |e| try out.print(a, "entity {d}", .{@backingInt(e)}) else try out.appendSlice(a, "none"),
+            .none => try out.appendSlice(a, "none"),
         }
     }
     return out.items;

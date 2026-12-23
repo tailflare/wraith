@@ -1,4 +1,4 @@
-//! Plugins' panels in windows over the game, each with a tile on the bar. Plugins use them from any thread, the rest is on the render thread.
+//! Plugins' panels in windows over the game, each with a tile on the bar, and their strips at its edges. Plugins use them from any thread, the rest is on the render thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -29,6 +29,9 @@ added: std.ArrayList(*Window) = .empty,
 /// The render thread's.
 all: std.ArrayList(*Window) = .empty,
 last: u32 = 0,
+
+/// One that's at an edge of the game, not in a window.
+pub const Strip = struct { place: W.StripPlace, width: u32 };
 
 pub const Window = struct {
     a: std.mem.Allocator,
@@ -62,6 +65,7 @@ pub const Window = struct {
     id: u32 = 0,
     page: ?*kit.Windows.Page = null,
     options: kit.Windows.Options,
+    strip: ?Strip,
 
     /// Its tile's, if it has one.
     order: i32,
@@ -71,7 +75,7 @@ pub const Window = struct {
     const Wanted = enum(u8) { nothing, open, closed };
     const Shape = struct { at: ?Vec2f, size: Vec2f };
 
-    fn create(a: std.mem.Allocator, o: W.PanelOptions, build: Build, due: Due) error{OutOfMemory}!*Window {
+    fn create(a: std.mem.Allocator, o: W.PanelOptions, strip: ?Strip, build: Build, due: Due) error{OutOfMemory}!*Window {
         const x = try a.create(Window);
         errdefer a.destroy(x);
         const title = try a.dupe(u8, o.title.slice());
@@ -83,7 +87,8 @@ pub const Window = struct {
             .title = title,
             .open = .init(o.open),
             .wanted = .init(if (o.open) .open else .nothing),
-            .panel = try .create(.{ .a = a, .build = .init(x, describe), .wake = .{ .ctx = x, .func = wake }, .padding = if (o.flush) .zero else .{ .x = 16, .y = 16 }, .open = false }),
+            .strip = strip,
+            .panel = try .create(.{ .a = a, .build = .init(x, describe), .wake = .{ .ctx = x, .func = wake }, .padding = if (o.flush) .zero else if (strip != null) .{ .x = 14, .y = 10 } else .{ .x = 16, .y = 16 }, .open = false }),
             .options = .{
                 .title = "",
                 .icon = if (kit.icon.find(o.icon.slice())) |found| found else null,
@@ -122,6 +127,14 @@ pub const Window = struct {
         x.lock.lock();
         defer x.lock.unlock();
         if (x.panel) |p| p.show(w, r);
+    }
+
+    fn heightIn(x: *Window, w: *const kit.Widgets, wide: f32) f32 {
+        x.lock.lock();
+        defer x.lock.unlock();
+        const p = x.panel orelse return 0;
+        const high = p.height(w, wide - 2 * p.padding.x);
+        return if (high > 0) @ceil(high + 2 * p.padding.y) else 0;
     }
 
     // For `Panels.Panel`
@@ -199,8 +212,8 @@ pub fn deinit(p: *PanelWindows) void {
 }
 
 /// Its plugin's, to `drop`.
-pub fn add(p: *PanelWindows, o: W.PanelOptions, build: Build, due: Due) error{OutOfMemory}!*Window {
-    const x = try Window.create(p.a, o, build, due);
+pub fn add(p: *PanelWindows, o: W.PanelOptions, strip: ?Strip, build: Build, due: Due) error{OutOfMemory}!*Window {
+    const x = try Window.create(p.a, o, strip, build, due);
     p.lock.lock();
     defer p.lock.unlock();
     p.added.append(p.a, x) catch |err| {
@@ -239,10 +252,16 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
     x.lock.lock();
     defer x.lock.unlock();
     const panel = x.panel orelse return false;
-    if (x.page == null) {
-        x.page = windows.add(x.options) catch return true;
+    if (x.id == 0) {
         p.last += 1;
         x.id = p.last;
+    }
+    if (x.strip != null) {
+        panel.setOpen(x.isOpen());
+        return true;
+    }
+    if (x.page == null) {
+        x.page = windows.add(x.options) catch return true;
     }
     const page = x.page.?;
     if (x.title) |title| {
@@ -266,6 +285,34 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
     return true;
 }
 
+/// There are strips to paint, also while the bar is closed.
+pub fn anyStrip(p: *const PanelWindows) bool {
+    for (p.all.items) |x| if (x.strip != null and x.isOpen()) return true;
+    return false;
+}
+
+/// The open strips, in `r`, the newest nearest the middle. The mouse goes through them if they're not `usable`.
+pub fn drawStrips(p: *PanelWindows, w: *kit.Widgets, r: Rect, usable: bool) void {
+    var top = r.y + gap;
+    var bottom = r.bottom() - gap;
+    const was = w.through;
+    defer w.through = was;
+    w.through = !usable;
+    for (p.all.items) |x| {
+        const s = x.strip orelse continue;
+        if (!x.isOpen()) continue;
+        const wide = @min(@as(f32, @floatFromInt(s.width)), r.w - 2 * gap);
+        const high = x.heightIn(w, wide);
+        if (wide <= 0 or high <= 0) continue;
+        const y = if (s.place == .top) top else bottom - high;
+        kit.strip.draw(w, x.id, .{ .x = @round(r.x + (r.w - wide) / 2), .y = @round(y), .w = wide, .h = high }, x.options.draw);
+        if (s.place == .top) top += high + gap else bottom = y - gap;
+    }
+}
+
+/// Between a strip and what's by it.
+const gap = 16;
+
 pub fn find(p: *const PanelWindows, id: u32) ?*kit.Windows.Page {
     for (p.all.items) |x| if (x.id == id) return x.page;
     return null;
@@ -288,8 +335,8 @@ test "its window's as its plugin has it, and goes with it" {
     var p: PanelWindows = .{ .a = a };
     defer p.deinit();
     var t: Title = .{ .text = "It's here" };
-    const one = try p.add(.{ .key = .from("one"), .title = .from("One"), .open = true }, .init(&t, Title.build), .init(&t, Title.due));
-    const two = try p.add(.{ .key = .from("two"), .title = .from("Two") }, .init(&t, Title.build), .init(&t, Title.due));
+    const one = try p.add(.{ .key = .from("one"), .title = .from("One"), .open = true }, null, .init(&t, Title.build), .init(&t, Title.due));
+    const two = try p.add(.{ .key = .from("two"), .title = .from("Two") }, null, .init(&t, Title.build), .init(&t, Title.due));
     p.follow(&windows);
     try std.testing.expect(one.isOpen() and !two.isOpen());
     try std.testing.expectEqual(2, windows.pages.items.len);

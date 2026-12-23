@@ -7,6 +7,7 @@ const rt = @import("skry_rt_zig");
 const About = @import("About.zig");
 const Facts = @import("Facts.zig");
 const Log = @import("Log.zig");
+const Freecam = @import("Freecam.zig");
 const HudTweak = @import("HudTweak.zig");
 const LicensesPage = @import("LicensesPage.zig");
 const Looks = @import("Looks.zig");
@@ -16,6 +17,7 @@ const PlayerTweaks = @import("PlayerTweaks.zig");
 const PluginsPage = @import("PluginsPage.zig");
 const Screenshots = @import("Screenshots.zig");
 const SettingsPage = @import("SettingsPage.zig");
+const SpeedTweak = @import("SpeedTweak.zig");
 const TweaksPage = @import("TweaksPage.zig");
 const Saved = @import("wraith_shell").Wraith.Shell;
 const W = wraith.Wraith;
@@ -30,6 +32,8 @@ const Shell = struct {
     looks: Looks = undefined,
     muting: Muting = undefined,
     hud: HudTweak = undefined,
+    speed: SpeedTweak = undefined,
+    freecam: Freecam = undefined,
     shots: Screenshots = undefined,
     wants: PlayerTweaks.Wants = .{},
     facts: Facts = undefined,
@@ -74,6 +78,8 @@ const Shell = struct {
         s.looks.start(api, a);
         s.muting = .{ .api = api };
         s.hud = .{ .api = api };
+        s.speed = .{ .api = api };
+        s.freecam = .{ .api = api };
         s.shots = .{ .a = a, .api = api };
         s.frames = try PlayerTweaks.start(a, api, &s.wants);
         const ours = api.settings().of(Saved.Overlay);
@@ -95,6 +101,8 @@ const Shell = struct {
         try s.shots.start();
         try s.muting.start();
         try s.hud.attach();
+        try s.speed.attach();
+        try s.freecam.attach();
         s.keys = api.input().context(true);
         if (s.keys.table == null) return error.Closing;
         _ = try s.keys.bindKey("Wraith.Shell.Screenshots.take", .{ .inTools = false }, .init(&s.shots, whenPressed(Screenshots.take)));
@@ -156,6 +164,8 @@ const Shell = struct {
             page.* = null;
         }
         s.hud.detach();
+        s.speed.detach();
+        s.freecam.detach();
         s.muting.stop();
         s.shots.stop();
     }

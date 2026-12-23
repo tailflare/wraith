@@ -263,7 +263,7 @@ fn frame(o: *Screen) void {
     o.picker.step();
     o.history_keys.follow();
     // A closed window is freed after a few more frames
-    const is_empty = hidden or (!opened and o.over.layers.isEmpty() and o.bar.base.isGone() and o.dev_bar.bar.base.isGone() and o.over.toasts.drawn.isEmpty() and !o.windows.anyStays());
+    const is_empty = hidden or (!opened and o.over.layers.isEmpty() and o.bar.base.isGone() and o.dev_bar.bar.base.isGone() and o.over.toasts.drawn.isEmpty() and !o.windows.anyStays() and !o.over.panels.anyStrip());
     if (is_empty and o.viewports.living == 0) {
         if (o.last == 0) return;
         o.last = 0;
@@ -360,6 +360,7 @@ fn paint(o: *Screen, opened: bool) ?DevBar.Pressed {
     const bar = o.enter(.bar);
     const hit = o.paintBars(w, r, rest, opened, &look) catch null;
     o.leave(.bar, bar);
+    o.drawStrips(w, r, rest);
     const toasts = o.enter(.toasts);
     o.over.toasts.drawn.draw(w, if (o.dev_bar.bar.base.rect == null) r else rest, look.toasts, o.bar.base.rect);
     o.leave(.toasts, toasts);
@@ -368,6 +369,21 @@ fn paint(o: *Screen, opened: bool) ?DevBar.Pressed {
     const grabs = &w.canvases.grabs;
     if (grabs.hovered != null or grabs.held != null) c.ImGui_SetNextFrameWantCaptureMouse(true);
     return hit;
+}
+
+/// Clear of both bars.
+fn drawStrips(o: *Screen, w: *kit.Widgets, all: Rect, rest: Rect) void {
+    const entered = o.enter(.windows);
+    defer o.leave(.windows, entered);
+    var r = if (o.dev_bar.bar.base.rect == null) all else rest;
+    if (o.bar.base.rect) |b| {
+        const is_flat = b.w > b.h;
+        if (is_flat and b.y < r.y + r.h / 2) {
+            r.h = r.bottom() - b.bottom();
+            r.y = b.bottom();
+        } else if (is_flat) r.h = b.y - r.y;
+    }
+    o.over.panels.drawStrips(w, r, o.input.on);
 }
 
 /// Draws plugins' overlays over the whole game. They get the mouse where none of our windows are.

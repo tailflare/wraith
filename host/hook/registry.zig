@@ -63,8 +63,14 @@ pub fn deinit() bool {
     defer lock.unlock();
     freeLeft();
     // Hooks whose calls never finished stay patched and still reach the original
-    if (targets.items.len != 0) clear = false;
-    var guard = os.freeze.threads(std.heap.page_allocator, .{ .executing = &.{gate.range()} }) catch return false;
+    if (targets.items.len != 0) {
+        log.warn("{d} hooked places are left patched", .{targets.items.len});
+        clear = false;
+    }
+    var guard = os.freeze.threads(std.heap.page_allocator, .{ .executing = &.{gate.range()} }) catch |err| {
+        log.warn("Can't tell whether a thread's still in the hooks' code, as {t}", .{err});
+        return false;
+    };
     guard.deinit();
     return clear;
 }

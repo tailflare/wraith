@@ -7,20 +7,25 @@ const insn = @import("insn.zig");
 /// Instructions read of one function before it's given up on.
 const most_instructions = 4096;
 
+/// Further than one function's read. A branch past it goes to a part the compiler put elsewhere.
+const far = most_instructions * 16;
+
 pub const Found = W.FoundAccess;
 
 /// `source.read(at, buf)` gives what's readable at `at`, up to `buf.len`.
 pub fn findAccess(a: std.mem.Allocator, source: anytype, start: usize, search: W.AccessSearch, mode: insn.Mode) error{OutOfMemory}!?Found {
-    const Next = struct { at: usize, depth: u32 };
+    // `function` is where the one it's part of starts, and `end` where that ends, if it was put elsewhere
+    const Next = struct { at: usize, depth: u32, function: usize, end: usize = 0 };
     var queue: std.ArrayList(Next) = .empty;
     defer queue.deinit(a);
     var seen: std.AutoHashMapUnmanaged(usize, void) = .empty;
     defer seen.deinit(a);
-    try queue.append(a, .{ .at = start, .depth = 0 });
+    try queue.append(a, .{ .at = start, .depth = 0, .function = start });
     try seen.put(a, start, {});
     var i: usize = 0;
     while (i < queue.items.len and i < search.most) : (i += 1) {
         const function = queue.items[i];
+        const parts = queue.items.len;
         // Past the furthest forward branch, a ret or jump ends it
         var furthest = function.at;
         var at = function.at;
@@ -30,18 +35,19 @@ pub fn findAccess(a: std.mem.Allocator, source: anytype, start: usize, search: W
             const there = chunk.at(source, at);
             if (there.len == 0) break;
             const step = insn.stepIn(there, at, search, mode) catch break;
-            if (step.touches) return .{ .address = at, .function = function.at, .depth = function.depth };
+            if (step.touches) return .{ .address = at, .function = function.function, .depth = function.depth };
             if (step.loaded) |l| loaded = l;
             const slot = step.slot orelse if (step.register != null and loaded != null and loaded.?.register == step.register.?) loaded.?.slot else null;
             const target = step.branch orelse if (slot) |n| slotIn(source, search.vtable, n, mode) else null;
             switch (step.flow) {
                 .call => if (target) |t| try follow(a, &queue, &seen, t, function.depth + 1),
                 .conditional => if (target) |t| {
-                    if (t > at) furthest = @max(furthest, t);
+                    if (t > at and t - at < far) furthest = @max(furthest, t) else if (@max(t, at) - @min(t, at) >= far and function.end == 0 and !(try seen.getOrPut(a, t)).found_existing)
+                        try queue.append(a, .{ .at = t, .depth = function.depth, .function = function.function });
                 },
                 .jump => {
                     // Outside what's seen of this function, it's a tail call
-                    if (target) |t| if (t < function.at or t > @max(furthest, at)) try follow(a, &queue, &seen, t, function.depth);
+                    if (target) |t| if ((t < function.at or t > @max(furthest, at)) and !(t >= function.function and t < function.end)) try follow(a, &queue, &seen, t, function.depth);
                     if (at >= furthest) break;
                 },
                 .ret, .trap => if (at >= furthest) break,
@@ -49,6 +55,9 @@ pub fn findAccess(a: std.mem.Allocator, source: anytype, start: usize, search: W
             }
             at += step.len;
         }
+        for (queue.items[parts..]) |*x| if (x.function == function.function and x.at != x.function) {
+            x.end = at;
+        };
     }
     return null;
 }
@@ -84,7 +93,7 @@ fn slotIn(source: anytype, vtable: usize, slot: u32, mode: insn.Mode) ?usize {
 
 fn follow(a: std.mem.Allocator, queue: anytype, seen: *std.AutoHashMapUnmanaged(usize, void), at: usize, depth: u32) error{OutOfMemory}!void {
     if ((try seen.getOrPut(a, at)).found_existing) return;
-    try queue.append(a, .{ .at = at, .depth = depth });
+    try queue.append(a, .{ .at = at, .depth = depth, .function = at });
 }
 
 const testing = std.testing;
@@ -170,4 +179,21 @@ test "a tail jump keeps the depth" {
     const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40 }, .x64)).?;
     try testing.expectEqual(0x1010, found.function);
     try testing.expectEqual(0, found.depth);
+}
+
+test "a part put far away doesn't run into the functions between" {
+    // 0x1000: test ecx, ecx; je 0x21000; ret
+    // 0x1009: mov [rcx+0x40], eax; ret
+    // 0x21000: mov [rcx+0x50], eax; jmp 0x1008
+    const code = try testing.allocator.alloc(u8, 0x20010);
+    defer testing.allocator.free(code);
+    @memset(code, 0xCC);
+    code[0x00..9].* = .{ 0x85, 0xC9, 0x0F, 0x84, 0xF8, 0xFF, 0x01, 0, 0xC3 };
+    code[0x09..0x0D].* = .{ 0x89, 0x41, 0x40, 0xC3 };
+    code[0x20000..0x20008].* = .{ 0x89, 0x41, 0x50, 0xE9, 0x00, 0x00, 0xFE, 0xFF };
+    const b: Bytes = .{ .base = 0x1000, .code = code };
+    try testing.expect(try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40 }, .x64) == null);
+    const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x50 }, .x64)).?;
+    try testing.expectEqual(0x21000, found.address);
+    try testing.expectEqual(0x1000, found.function);
 }

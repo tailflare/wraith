@@ -20,7 +20,7 @@ pub fn start(b: *BoundsFromChildren, scene: W.Scene) void {
     b.scene = scene;
     b.bounds = b.scene.components(W.Bounds);
     b.owned = .{
-        b.bounds.map(.init(b, read), .none, .none),
+        b.bounds.map(.init(b, read)).asOwned(),
         b.scene.watch("Wraith.BoundsFromChildren", .init(b, added), .init(b, removed)),
     };
 }

@@ -6,7 +6,7 @@ const plugins = @import("shared_plugins");
 const PluginSkry = @import("PluginSkry.zig");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
-const PluginManaged = @import("game/PluginManaged.zig");
+const Locating = @import("Locating.zig");
 const Player = @import("player/Player.zig");
 const ScriptFile = @import("ScriptFile.zig");
 const ScriptFiles = @import("ScriptFiles.zig");
@@ -27,7 +27,7 @@ io: std.Io,
 runtime: rt.Runtime,
 
 /// Its plugin's.
-managed: *PluginManaged,
+locating: *Locating,
 main: []const u8,
 
 /// The running file this is one language of, if any.
@@ -79,9 +79,9 @@ pub const Options = struct {
     preludes: []const Preludes = &.{},
 };
 
-pub fn create(a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, managed: *PluginManaged, o: Options) error{OutOfMemory}!*ScriptSource {
+pub fn create(a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, locating: *Locating, o: Options) error{OutOfMemory}!*ScriptSource {
     const s = try a.create(ScriptSource);
-    s.* = .{ .arena = .init(a), .io = io, .runtime = runtime, .managed = managed, .main = "", .running = o.running, .player = o.player, .folder = o.folder, .skry_files = &.{}, .skry_libraries = &.{}, .checked = o.checked, .plugin = o.plugin, .files = o.files };
+    s.* = .{ .arena = .init(a), .io = io, .runtime = runtime, .locating = locating, .main = "", .running = o.running, .player = o.player, .folder = o.folder, .skry_files = &.{}, .skry_libraries = &.{}, .checked = o.checked, .plugin = o.plugin, .files = o.files };
     errdefer s.destroy();
     const copies = s.arena.allocator();
     s.main = try copies.dupe(u8, o.main);
@@ -158,23 +158,8 @@ fn find(s: *ScriptSource, name: []const u8) W.ScriptFileError.Error!usize {
         const uses = &s.files.uses;
         return (if (s.running) |r| uses.find(r, d, a, &why) else uses.peek(s.checked, d, s.plugin, a, &why)) catch rt.explain(s.runtime, error.NotFound, "{s}", .{why});
     }
-    if (s.offsetField(name)) |field| {
-        const at = s.managed.offsetAt(field) orelse return rt.explain(s.runtime, error.NotFound, "can't find {s} till the game's C# is running", .{name});
-        return if (at == 0) rt.explain(s.runtime, error.NotFound, "can't find {s}. Check the log", .{name}) else at;
-    }
-    const at = s.managed.standIn(name);
+    const at = s.locating.addressNamed(s.checked.seen() orelse return error.NotFound, name) orelse return rt.explain(s.runtime, error.NotFound, "can't find {s} yet", .{name});
     return if (at == 0) rt.explain(s.runtime, error.NotFound, "can't find {s}. Check the log", .{name}) else at;
-}
-
-/// The field static `name`'s `ManagedOffset` names, if it has one.
-fn offsetField(s: *const ScriptSource, name: []const u8) ?[]const u8 {
-    const seen = s.checked.seen() orelse return null;
-    const u = seen.unit;
-    const d = u.decl(u.find(name) orelse return null);
-    if (d.kind != .static or d.kind.static.found != .located) return null;
-    const at = &d.attributes[d.kind.static.found.located];
-    if (!std.mem.eql(u8, u.decl(at.decl).name, "Wraith.ManagedOffset")) return null;
-    return (at.arg(0, seen.variant) orelse return null).string;
 }
 
 /// The address of `name`, if another of its plugin's files defines it.

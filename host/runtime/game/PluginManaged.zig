@@ -13,8 +13,8 @@ const Managed = @import("Managed.zig");
 const StandIn = @import("StandIn.zig");
 const Things = @import("../Things.zig");
 const PluginSkry = @import("../PluginSkry.zig");
-const atomic = os.atomic;
 const W = wraith.Wraith;
+const Skry = wraith.Skry;
 const skry = wraith.skry;
 const Error = Managed.Error;
 const Problem = Game.Names.Problem;
@@ -38,77 +38,60 @@ seen: std.ArrayList(*Seen) = .empty,
 stand_ins: std.hash_map.String(*StandIn) = .empty,
 stubs: dyn.Stubs = .{},
 
-/// Where its generated code has them.
-slots: std.ArrayList(*usize) = .empty,
-
-/// Each `ManagedOffset` field's offset, by its name, where its generated code reads it.
-offsets: std.hash_map.String(*u32) = .empty,
-
-/// A slot's value for something that wasn't found.
-const missing = 1;
+/// Where each `Managed` field is, by its name, for its generated code to read.
+places: std.hash_map.String(*Skry.FieldPlace) = .empty,
 
 pub fn registry(p: *PluginManaged) *Managed {
     return &p.game.names.managed;
 }
 
-/// Its code is about to unload, with its slots.
-pub fn forgetSlots(p: *PluginManaged) void {
-    for (p.slots.items) |s| atomic.store(usize, s, 0, .monotonic);
-    p.slots.clearRetainingCapacity();
-}
-
 /// Call when none of its plugin's code runs, before it's unloaded.
 pub fn deinit(p: *PluginManaged) void {
     const a = p.game.a;
-    p.forgetSlots();
-    p.slots.deinit(a);
     for (p.seen.items) |x| a.destroy(x);
     p.seen.deinit(a);
     var it = p.stand_ins.valueIterator();
     while (it.next()) |s| s.*.destroy();
     p.stand_ins.deinit(a);
     p.stubs.deinit(a);
-    var offsets = p.offsets.iterator();
-    while (offsets.next()) |e| {
+    var places = p.places.iterator();
+    while (places.next()) |e| {
         a.free(e.key_ptr.*);
         a.destroy(e.value_ptr.*);
     }
-    p.offsets.deinit(a);
+    p.places.deinit(a);
 }
 
 pub fn say(p: *PluginManaged, level: W.Level, comptime fmt: []const u8, args: anytype) void {
     p.game.log.print(level, p.game.owner.id, fmt, args);
 }
 
-/// Finds a `Managed` function for its generated code. Any thread.
-pub fn locate(context: ?*anyopaque, name: [*:0]const u8, _: *const W.Managed, slot: *usize) callconv(.c) usize {
+/// Finds a `Managed` function or field for its generated code. Any thread.
+pub fn locate(context: ?*anyopaque, name: [*:0]const u8, where: *const W.Managed, slot: *usize) callconv(.c) usize {
     const p: *PluginManaged = @ptrCast(@alignCast(context.?));
-    const at = p.standIn(std.mem.span(name));
-    p.lock.lock();
-    defer p.lock.unlock();
-    if (std.mem.indexOfScalar(*usize, p.slots.items, slot) == null) p.slots.append(p.game.a, slot) catch return at;
-    atomic.store(usize, slot, if (at == 0) missing else at, .monotonic);
+    return p.find(std.mem.span(name), where.member.slice(), slot) orelse 0;
+}
+
+/// Where `name`, which is `member` in C#, is, or 0. Null while the game's C# isn't running. Kept in `slot`, if there is one.
+pub fn find(p: *PluginManaged, name: []const u8, member: []const u8, slot: ?*usize) ?usize {
+    const at = if (p.isField(name)) p.placeOf(member) orelse return null else p.standIn(name);
+    if (slot) |s| p.game.names.addresses.put(s, .{ .user = &p.game.owner, .by = p }, at);
     return at;
 }
 
-/// Finds a `ManagedOffset` static for its generated code. Any thread.
-pub fn locateOffset(context: ?*anyopaque, _: [*:0]const u8, where: *const W.ManagedOffset, slot: *usize) callconv(.c) usize {
-    const p: *PluginManaged = @ptrCast(@alignCast(context.?));
-    const at = p.offsetAt(where.field.slice()) orelse return 0;
-    p.lock.lock();
-    defer p.lock.unlock();
-    if (std.mem.indexOfScalar(*usize, p.slots.items, slot) == null) p.slots.append(p.game.a, slot) catch return at;
-    atomic.store(usize, slot, if (at == 0) missing else at, .monotonic);
-    return at;
+/// Whether `name` is where a field is, not a function.
+fn isField(p: *const PluginManaged, name: []const u8) bool {
+    const u = (p.checked orelse return false).unit;
+    return u.decl(u.find(name) orelse return false).kind == .static;
 }
 
-/// Where the offset of `field`, like `Game.Player::health`, is kept. Null while the game's C# isn't running, and 0 and
-/// logs why if it can't.
-pub fn offsetAt(p: *PluginManaged, field: []const u8) ?usize {
+/// The `FieldPlace` of `field`, like `Game.Player::health`. Null while the game's C# isn't running, and
+/// 0 and logs why if it can't.
+fn placeOf(p: *PluginManaged, field: []const u8) ?usize {
     {
         p.lock.lock();
         defer p.lock.unlock();
-        if (p.offsets.get(field)) |o| return @intFromPtr(o);
+        if (p.places.get(field)) |o| return @intFromPtr(o);
     }
     const split = std.mem.indexOf(u8, field, "::") orelse {
         p.say(.err, "{s} isn't named like Game.Player::health", .{field});
@@ -134,18 +117,18 @@ pub fn offsetAt(p: *PluginManaged, field: []const u8) ?usize {
     p.lock.lock();
     defer p.lock.unlock();
     const a = p.game.a;
-    const got = p.offsets.getOrPut(a, field) catch return 0;
+    const got = p.places.getOrPut(a, field) catch return 0;
     if (got.found_existing) return @intFromPtr(got.value_ptr.*);
-    const stored = a.create(u32) catch {
-        _ = p.offsets.remove(field);
+    const stored = a.create(Skry.FieldPlace) catch {
+        _ = p.places.remove(field);
         return 0;
     };
     got.key_ptr.* = a.dupe(u8, field) catch {
         a.destroy(stored);
-        _ = p.offsets.remove(field);
+        _ = p.places.remove(field);
         return 0;
     };
-    stored.* = offset;
+    stored.* = .{ .offset = offset, .mask = 0 };
     got.value_ptr.* = stored;
     return @intFromPtr(stored);
 }
@@ -159,7 +142,7 @@ fn gameRuntime(p: *PluginManaged) ?*Seen {
 }
 
 /// The address of the stand-in for function `name`. 0 and logs why if it can't.
-pub fn standIn(p: *PluginManaged, name: []const u8) usize {
+fn standIn(p: *PluginManaged, name: []const u8) usize {
     p.lock.lock();
     defer p.lock.unlock();
     if (p.stand_ins.get(name)) |s| return s.closure.code;

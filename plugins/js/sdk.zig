@@ -82,7 +82,7 @@ const Declarations = struct {
 fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) Error!void {
     const x = u.decl(d);
     const ns, const leaf = sdk.split(x.name);
-    if (ns.len == 0 or isReserved(leaf)) return;
+    if (ns.len == 0 or isReserved(leaf) or sdk.isOfField(u, d)) return;
     const w: Writer = .{ .a = a, .u = u };
     if (sdk.isFound(u, d)) {
         try w.gameCode(try file.in(a, ns), leaf, x);
@@ -101,7 +101,7 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
     if (try w.givenText(d)) |given| try (try file.in(a, x.name)).appendSlice(a, given);
     if (sdk.isViewed(u, d)) {
         const s = try file.in(a, x.name);
-        try s.print(a, "    /** A view of the one at `address`, or null for null or 0. */\n    function at(address: Wraith.Script.Address): {s} | null;\n    const size: number;\n    const name: string;\n\n", .{x.name});
+        try s.print(a, "    /** A view of the one at `address`, or null for null or 0. */\n    function at(address: Wraith.Script.Address): {s} | null;\n{s}    const name: string;\n\n", .{ x.name, if (x.kind == .@"opaque") "" else "    const size: number;\n" });
     }
 }
 
@@ -250,7 +250,14 @@ const Writer = struct {
             },
             .thin => |t| try out.print(a, "    type {s} = {s};\n\n", .{ leaf, try w.tsType(t.backing) }),
             .alias => |t| try out.print(a, "    type {s}{s} = {s};\n\n", .{ leaf, generics, try w.tsType(t) }),
-            .@"opaque" => try out.print(a, "    interface {s} {{}}\n\n", .{leaf}),
+            .@"opaque" => {
+                try out.print(a, "    interface {s} {{\n", .{leaf});
+                for (try sdk.fieldsOfOpaque(a, u, u.find(x.name).?)) |f| {
+                    try doc(a, &out, "        ", f.doc);
+                    try out.print(a, "        {s}: {s};\n", .{ f.name, try w.tsType(f.type) });
+                }
+                try out.appendSlice(a, "    }\n\n");
+            },
             .constant => |k| try out.print(a, "    const {s}: {s};\n\n", .{ leaf, try w.tsType(k.type) }),
             .trait => |t| {
                 try out.print(a, "    interface {s}{s}", .{ leaf, generics });

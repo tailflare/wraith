@@ -20,6 +20,7 @@ const Lifetime = @import("Lifetime.zig");
 const Log = @import("shared_log");
 const Link = @import("shared_link").Link;
 const Tasks = @import("Tasks.zig");
+const Things = @import("Things.zig");
 const Declared = @import("settings/Declared.zig");
 const Types = @import("types/Types.zig");
 const SkryTypes = @import("types/SkryTypes.zig");
@@ -80,6 +81,9 @@ provided: Provided.List,
 
 /// Every dependency with code, direct or not. They keep running until this has unloaded.
 depends: []const *Plugin = &.{},
+
+/// What each of `depends` holds.
+needs: []const *const Things = &.{},
 
 /// skry_rt's, as it and its scripts are handed it, so their promises count as its own.
 runtime: rt.Runtime,
@@ -250,6 +254,10 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
         .depends = try a.dupe(*Plugin, o.depends),
     };
     errdefer a.free(p.depends);
+    const needs = try a.alloc(*const Things, p.depends.len);
+    errdefer a.free(needs);
+    for (needs, p.depends) |*to, d| to.* = &d.lifetime.things;
+    p.needs = needs;
     errdefer p.provided.deinit();
     try p.lifetime.init(p, .{ .id = id, .on_fibers = on_fibers, .checked = o.checked, .of = id, .folder = folder });
     errdefer p.lifetime.deinit();
@@ -328,7 +336,7 @@ fn declareTypes(p: *Plugin, o: Options) Error!void {
 fn openScript(p: *Plugin, x: Options.Script, o: Options) Error!void {
     const h = p.host;
     const with = x.runner.runnerOf(x.language) orelse return error.NoRunner;
-    const source: *ScriptSource = try .create(h.a, h.fibers.io(), p.runtime, &p.lifetime.managed, .{
+    const source: *ScriptSource = try .create(h.a, h.fibers.io(), p.runtime, &p.lifetime.locating, .{
         .main = x.path,
         .folder = p.folder,
         .checked = o.checked.?,
@@ -427,7 +435,7 @@ const Opening = struct {
     /// `library`'s `Plugin`, from its export, with what its code looks up found by Wraith.
     fn enter(o: *Opening, library: anytype) Error!void {
         const p = o.plugin;
-        errdefer p.lifetime.forgetSlots();
+        errdefer p.lifetime.forgetLibrary();
         var why: []const u8 = "";
         defer p.host.a.free(why);
         const main = entry.find(p.host.a, p.host.fibers.io(), p.host.api, library, o.options.deps, &why) catch |err| {
@@ -439,7 +447,7 @@ const Opening = struct {
             x.destroy();
             p.older = null;
         };
-        p.lifetime.setLocators(library);
+        p.lifetime.locating.see(library);
         p.plugin = try p.lifetime.guards.wrap(W.PluginMain, "Wraith.PluginMain", main.plugin);
     }
 };
@@ -479,6 +487,7 @@ pub fn unload(p: *Plugin) void {
     p.runners.deinit(h.a);
     p.lifetime.deinit();
     p.provided.deinit();
+    h.a.free(p.needs);
     h.a.free(p.depends);
     p.runtime.drop();
     if (p.checked) |x| x.unref();

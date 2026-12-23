@@ -10,4 +10,12 @@ pub const Api = opaque {
         const things: *Things = @ptrCast(@alignCast(x));
         return .from(Docked.create(things, options, frame) orelse return .none);
     }
+
+    pub fn focus(x: *Api, plugin: []const u8, key: []const u8) bool {
+        const things: *Things = @ptrCast(@alignCast(x));
+        const t = things.display.providers.find(.tool, plugin, key) orelse return false;
+        defer t.unref();
+        Docked.ofThing(t).focus();
+        return true;
+    }
 };

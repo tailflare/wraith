@@ -39,14 +39,18 @@ assert(types.address(kind, "Game.Player:count") === types.address("example.scrip
 
 // Where things are
 assert(C.kills === 7 && C.deltaTime() === 0.25, "statics");
-assert(C.healthOffset === named(game.fields("Game.Player"), "health").offset, "offset");
-raises("can't find CSharp.nothingOffset", () => C.nothingOffset);
 C.count = 4;
 assert(C.count === 4, "count");
 
 // Methods as functions
 const player = C.spawn(50);
 assert(player.health === 50 && C.heal(player, 2.5) === 52 && C.healBy(player, 8, "a potion") === "a potion", "spawn");
+const character = C.Character.at(player);
+assert(character.health === 60 && character.doubled() === 120, "fields");
+character.health = 61;
+assert(player.health === 61, "set by name");
+player.health = 60;
+raises("can't find CSharp.Character.nothing", () => character.nothing);
 assert(player.health === 60 && C.twice(player) === 120 && C.name(player) === null, "twice");
 assert(C.name(C.named("Example")) === "Example" && C.name(C.boss()) === "the boss", "names");
 raises("System.Exception: out of mana", () => C.fail(player));

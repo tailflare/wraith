@@ -28,7 +28,7 @@ pub fn frozen(s: *Speed, v: W.SceneView, entities: []const W.EntityId) struct { 
         const range = s.ranges.read(v, one) orelse continue;
         if (!range.pauses) continue;
         can = true;
-        is = is and if (s.speeds.read(v, one)) |x| x.paused else false;
+        is = is and if (s.speeds.undriven(one)) |x| x.paused else false;
     }
     return .{ .can = can, .is = can and is };
 }
@@ -37,7 +37,7 @@ pub fn freeze(s: *Speed, v: W.SceneView, entities: []const W.EntityId, on: bool)
     for (entities) |one| {
         const range = s.ranges.read(v, one) orelse continue;
         if (!range.pauses) continue;
-        var to: W.Speed = if (s.speeds.read(v, one)) |x| x.* else .{};
+        var to: W.Speed = s.speeds.undriven(one) orelse .{};
         to.paused = on;
         s.speeds.set(one, to) catch |err| std.log.warn("can't freeze {d}: {t}", .{ @backingInt(one), err });
     }
@@ -60,7 +60,8 @@ fn show(s: *Speed, ui: Ui.View, entities: []const W.EntityId, title: []const u8,
     ui.live(1, .owned(x, Row.build, Row.drop));
 }
 
-const Now = struct { speed: W.Speed = .{}, range: W.SpeedRange = .{}, can: bool };
+/// `speed` is as it's set, and `all` with everything else that changes it.
+const Now = struct { speed: W.Speed = .{}, all: W.Speed = .{}, range: W.SpeedRange = .{}, can: bool };
 
 /// One for all of its entities, as the last of them is.
 const Row = struct {
@@ -84,7 +85,8 @@ const Row = struct {
         defer v.drop();
         if (x.entities.len == 0) return now;
         const last = x.entities[x.entities.len - 1];
-        if (s.speeds.read(v, last)) |speed| now.speed = speed.*;
+        now.speed = s.speeds.undriven(last) orelse .{};
+        if (s.speeds.read(v, last)) |all| now.all = all.*;
         const range = s.ranges.read(v, last) orelse return now;
         now.range = range.*;
         now.can = s.speeds.applied() == .yes;
@@ -99,7 +101,7 @@ const Row = struct {
             const in = ui.with(.{ .spacing = 4 }).named("Speed");
             in.with(.{ .key = .from("speed"), .grow = 1, .enabled = x.now.can }).slider("", speed.simulation, .{ .min = range.min, .max = range.max, .step = 0.05, .unit = .from("x") }, .init(x, setSpeed));
             in.with(.{ .key = .from("usual"), .enabled = x.now.can and speed.simulation != 1 }).reset("Reset", .init(x, usualSpeed));
-            return;
+            return x.others(ui);
         }
         if (!x.now.can) return ui.with(.{ .tone = .quiet }).text("No plugin can change the speed here.");
         const row = ui.row();
@@ -107,6 +109,37 @@ const Row = struct {
         row.with(.{ .key = .from("pause"), .icon = .from(if (speed.paused) "play" else "pause"), .on = speed.paused, .enabled = range.pauses, .tip = .from(if (range.pauses) halts else "Can't pause this") }).button("", .init(x, togglePaused));
         row.with(.{ .key = .from("speed"), .grow = 1 }).slider("", speed.simulation, .{ .min = range.min, .max = range.max, .step = 0.05, .unit = .from("x") }, .init(x, setSpeed));
         row.with(.{ .key = .from("usual"), .enabled = speed.simulation != 1 or speed.paused }).reset("Reset", .init(x, usual));
+        x.others(ui);
+    }
+
+    /// Who else changes it, and what it comes to.
+    fn others(x: *Row, ui: Ui.View) void {
+        const s = x.of;
+        if (x.entities.len == 0) return;
+        var arena: std.heap.ArenaAllocator = .init(s.a);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const said = x.saysOf(a, s.speeds.drivers(x.entities[x.entities.len - 1])) catch return;
+        if (said.len > 0) ui.with(.{ .key = .from("others"), .tone = .quiet }).text(said);
+    }
+
+    /// Empty if nothing else does. In `a`.
+    fn saysOf(x: *const Row, a: std.mem.Allocator, drivers: []const W.Driver) ![]const u8 {
+        const paused = try naming(a, drivers, "paused");
+        if (paused.len > 0) return std.fmt.allocPrint(a, "Paused by {s}", .{paused});
+        const changed = try naming(a, drivers, "simulation");
+        if (changed.len == 0) return "";
+        return std.fmt.allocPrint(a, "{d:.2}x with {s}", .{ std.math.clamp(x.now.all.simulation, x.now.range.min, @max(x.now.range.min, x.now.range.max)), changed });
+    }
+
+    /// Those that change `field`, like `Mover, Game speed`.
+    fn naming(a: std.mem.Allocator, drivers: []const W.Driver, field: []const u8) ![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        for (drivers) |d| for (d.fields.slice()) |f| if (std.mem.eql(u8, f.slice(), field)) {
+            if (out.items.len > 0) try out.appendSlice(a, ", ");
+            try out.appendSlice(a, d.title.slice());
+        };
+        return out.items;
     }
 
     fn togglePaused(x: *Row) void {

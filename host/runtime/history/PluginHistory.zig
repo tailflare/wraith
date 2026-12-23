@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const wraith = @import("wraith");
+const os = @import("lib_os");
 const Answers = @import("../game/Answers.zig");
 const ByType = @import("../ByType.zig");
 const Component = @import("../scene/Component.zig");
@@ -9,6 +10,7 @@ const History = @import("History.zig");
 const PluginSkry = @import("../PluginSkry.zig");
 const Stored = @import("../scene/Stored.zig");
 const Things = @import("../Things.zig");
+const Windows = @import("../ui/Windows.zig");
 const Type = Stored.Type;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -25,6 +27,11 @@ checked: ?PluginSkry.Checked.Seen = null,
 
 /// Changes not in a step yet, including the scene's.
 pending: History.Pending,
+
+/// What was last changed where a component's shown, for its step once the mouse is let go. Under `doing_lock`.
+doing: std.ArrayList(u8) = .empty,
+
+doing_lock: os.sync.Mutex = .{},
 handles: ByType.ByType(PluginHistory, Handle) = .{},
 
 /// Any types', as all have the same table.
@@ -295,7 +302,25 @@ const Watcher = struct {
 /// Call when none of its plugin's code runs, before it's unloaded.
 pub fn deinit(p: *PluginHistory) void {
     p.pending.deinit();
+    p.doing.deinit(p.history.a);
     p.handles.deinit(p.history.a);
+}
+
+/// Something shown was changed, and `settle` makes the step.
+pub fn does(p: *PluginHistory, title: []const u8) void {
+    p.doing_lock.lock();
+    defer p.doing_lock.unlock();
+    p.doing.clearRetainingCapacity();
+    p.doing.appendSlice(p.history.a, title) catch p.say("out of memory to record {s} for undo", .{title});
+}
+
+/// Makes the step for what was changed, once nothing's dragged.
+pub fn settle(p: *PluginHistory) void {
+    p.doing_lock.lock();
+    defer p.doing_lock.unlock();
+    if (p.doing.items.len == 0 or Windows.mouseNow().buttons.left) return;
+    p.step(p.doing.items);
+    p.doing.clearRetainingCapacity();
 }
 
 pub fn say(p: *PluginHistory, comptime fmt: []const u8, args: anytype) void {

@@ -2,3 +2,10 @@ namespace Wraith.Shell;
 
 /// Hides the game's own UI.
 [Tweak("Hide HUD"), Provided(Wraith.HideHud), Scope(global)] struct HideHud;
+
+/// Slows the game down, speeds it up or pauses it.
+[Tweak("Game speed"), Provided(Wraith.Speed), Scope(global)] struct GameSpeed {
+    [Range(0, 10), Step(0.05), Unit("x")] speed: f64 = 0.5,
+
+    paused: bool = false,
+}

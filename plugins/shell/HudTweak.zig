@@ -25,7 +25,7 @@ pub fn detach(h: *HudTweak) void {
 
 pub fn start(h: *HudTweak, _: Saved.HideHud) W.TweakError.Error!void {
     // Driven, so it's no step to undo
-    h.hiding = h.api.scene().components(W.HideHud).drive(W.game_entity);
+    h.hiding = h.api.scene().components(W.HideHud).drive(W.game_entity, "Hide HUD");
     if (h.hiding.table == null) return error.Failed;
     h.hiding.set(W.HideHud{});
 }

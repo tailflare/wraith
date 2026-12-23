@@ -1,0 +1,12 @@
+namespace Wraith.Studio;
+
+/// What Scene lists.
+[Saved, Hidden]
+struct Listed {
+    cameras: bool = true,
+
+    /// Cameras that aren't the game's, shown, added or changed.
+    unusedCameras: bool = false,
+    characters: bool = true,
+    things: bool = true,
+}

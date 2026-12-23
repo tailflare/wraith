@@ -3,6 +3,7 @@
 const std = @import("std");
 const lang = @import("skry_lang");
 const script = @import("root.zig");
+const sdk = @import("sdk.zig");
 
 const Allocator = std.mem.Allocator;
 const Unit = lang.Unit;
@@ -58,7 +59,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
             return switch (u.resolved(t)) {
                 .optional => |child| typed(core, child),
                 .pointer => |p| switch (u.resolved(p.child)) {
-                    .decl => |d| if (core.isLaidOut(d)) .{ .view = d } else null,
+                    .decl => |d| if (core.isViewed(d)) .{ .view = d } else null,
                     else => null,
                 },
                 .decl => |d| if (core.isLaidOut(d)) .{ .view = d } else if (u.decl(d).kind == .trait) .{ .trait = d } else null,
@@ -101,7 +102,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
                         if (same != null and kindOf(core, same.?) != null) continue;
                         try out.append(a, .{ .name = name, .kind = .namespace });
                     }
-                    if (of == .type and core.isLaidOut(of.type)) try out.append(a, .{ .name = "at", .kind = .function });
+                    if (of == .type and core.isViewed(of.type)) try out.append(a, .{ .name = "at", .kind = .function });
                 },
             }
             std.mem.sort(Name, out.items, {}, inOrder);
@@ -110,6 +111,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
 
         fn kindOf(core: *const S.Core, d: DeclId) ?@FieldType(Name, "kind") {
             const u = core.unit;
+            if (sdk.isOfField(u, d)) return null;
             return switch (u.decl(d).kind) {
                 .function => .function,
                 .static => .static,
@@ -135,6 +137,10 @@ pub fn Names(comptime S: type, comptime L: type) type {
             const x = core.unit.decl(d);
             const c = switch (x.kind) {
                 .@"struct", .@"union" => |c| c,
+                .@"opaque" => {
+                    for (try sdk.fieldsOfOpaque(a, core.unit, d)) |f| try out.append(a, .{ .name = f.name, .type = f.type });
+                    return;
+                },
                 else => return,
             };
             if (x.kind == .@"struct") if (c.base) |b| try addFields(a, core, core.unit.resolved(b).decl, out);

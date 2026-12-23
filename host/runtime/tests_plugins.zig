@@ -14,7 +14,6 @@ const Log = @import("shared_log");
 const Api = @import("shared_units");
 const Plugins = @import("Plugins.zig");
 const Tasks = @import("Tasks.zig");
-const Locating = @import("Locating.zig");
 const Game = @import("game/Game.zig");
 const Types = @import("types/Types.zig");
 const Display = @import("Display.zig");
@@ -679,12 +678,13 @@ test "what's provided with another version of its library crosses a bridge, unle
 const Finding = struct {
     a: std.mem.Allocator,
     api: W.Api,
-    stub: W.CallStub = .none,
     caller: W.Caller = .none,
     decl: []const u8 = "",
     param: []const u8 = "",
     name: []const u8 = "",
-    forgot: []const u8 = "",
+
+    /// How many times what it gave was dropped.
+    drops: u32 = 0,
 
     /// Till it is, it can't tell.
     ready: bool = true,
@@ -703,31 +703,28 @@ const Finding = struct {
 
     const Library = struct {
         pub fn find(_: Library, comptime T: type, name: [*:0]const u8) ?T {
-            return if (std.mem.eql(u8, std.mem.span(name), "Example_Find_set_locator")) &setLocator else null;
+            return if (std.mem.eql(u8, std.mem.span(name), "Example_Find_set_locator")) @ptrCast(&setLocator) else null;
         }
     };
 
-    pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) skry.Opt(usize) {
+    pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) skry.Opt(W.Found) {
         if (!f.ready) return .none;
-        return .from(@as(usize, f.make(found, where) catch 0));
+        return .from(f.make(found, where) catch W.Found.of(.nowhere));
     }
 
-    fn make(f: *Finding, found: W.Located, where: *const anyopaque) !usize {
+    fn make(f: *Finding, found: W.Located, where: *const anyopaque) !W.Found {
         f.decl = try f.a.dupe(u8, found.decl.slice());
         f.param = try f.a.dupe(u8, found.params.slice()[0].type.slice());
         f.name = @as(*const Where, @ptrCast(@alignCast(where))).name.slice();
         const code = f.api.code();
         const params = [_]skry.String{.from("i32")};
         f.caller = try code.caller(.{ .params = .from(&params), .result = .from("i32"), .plugin = found.plugin });
-        f.stub = try code.stub(found.plugin.slice(), found.decl.slice(), .init(f, handle));
-        return f.stub.address();
+        return .of(.{ .call = .{ .run = .owned(f, handle, dropped) } });
     }
 
-    pub fn forget(f: *Finding, plugin: []const u8) void {
-        f.forgot = f.a.dupe(u8, plugin) catch "";
-        f.stub.drop();
+    fn dropped(f: *Finding) void {
+        f.drops += 1;
         f.caller.drop();
-        f.stub = .none;
         f.caller = .none;
     }
 
@@ -792,7 +789,7 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     plugins.idle();
     const base = plugins.named("example.base").?.plugin.?;
     const top = plugins.named("example.top").?.plugin.?;
-    Locating.ask(top, Finding.Library{}, &top.lifetime.asked);
+    top.lifetime.locating.see(Finding.Library{});
 
     var finding: Finding = .{ .a = h.arena.allocator(), .api = .from(&base.lifetime.handed) };
     const api: W.Api = .from(&top.lifetime.handed);
@@ -826,15 +823,17 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     // Found again once it's dropped
     held.drop();
     try testing.expectEqual(0, slot);
-    finding.stub.drop();
-    finding.caller.drop();
+    try testing.expectEqual(1, finding.drops);
 
-    // Told once the code it found for goes
+    // Let go once the code it found for goes
     const again = W.Api.from(&base.lifetime.handed).plugins().locate("Example.Find", by);
-    try testing.expect(Finding.located.?(Finding.context, "example.top.found", &where, &slot) != 0);
-    Locating.forget(top, &top.lifetime.asked);
+    const other = Finding.located.?(Finding.context, "example.top.found", &where, &slot);
+    try testing.expect(other != 0);
+    // The same for whoever asks
+    try testing.expectEqual(other, top.lifetime.locating.addressNamed(top.lifetime.managed.checked.?, "example.top.found"));
+    top.lifetime.locating.forget();
     try testing.expectEqual(0, slot);
-    try testing.expectEqualStrings("example.top", finding.forgot);
+    try testing.expectEqual(2, finding.drops);
     again.drop();
     plugins.stop();
     plugins.idle();

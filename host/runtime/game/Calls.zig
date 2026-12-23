@@ -1,4 +1,4 @@
-//! `Code.caller` and `Code.stub`: a plugin's calls to and from native code by signatures known at run time.
+//! Calls to and from native code by signatures known at run time: `Code.caller`, and what a `DeclFinder` has called.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -37,12 +37,13 @@ pub fn caller(c: *Calls, signature: W.CallSignature, why: *Problem) Error!W.Call
     return .from(try Caller.create(c, signature, why));
 }
 
-pub fn stub(c: *Calls, plugin: []const u8, decl: []const u8, to: To, why: *Problem) Error!W.CallStub {
-    return .from(try Stub.create(c, plugin, decl, to, why));
+/// Native code with function `decl` of `sees`' signature, for `to`, which it owns, until dropped.
+pub fn stub(c: *Calls, sees: PluginSkry.Checked.Seen, decl: Unit.DeclId, to: To, why: *Problem) Error!*Stub {
+    return Stub.create(c, sees, decl, to, why);
 }
 
-/// What `Code.stub` hands its arguments to.
-pub const To = @typeInfo(@TypeOf(W.Code.stub)).@"fn".param_types[3].?;
+/// What a stub hands its arguments to.
+pub const To = @FieldType(W.FoundCall, "run");
 
 /// Where a plugin's stubs' entries are, freed once its code's gone.
 const Entries = struct {
@@ -83,36 +84,33 @@ fn seen(c: *const Calls, id: []const u8, why: *Problem) Error!Sees {
     return .{ .unit = s.unit, .variant = s.variant, .checked = s.checked };
 }
 
-/// Native code with function `decl`'s signature, handing its arguments to `to`.
-const Stub = struct {
+/// Native code with a declared function's signature, handing its arguments to `to`.
+pub const Stub = struct {
     thing: Things.Thing,
     entries: *Entries,
-    sees: Sees,
+    sees: PluginSkry.Checked.Seen,
     plan: dyn.Plan,
     closure: *dyn.Closure,
     to: Things.Callback(To),
     retired: std.DoublyLinkedList.Node = .{},
 
-    fn create(c: *Calls, plugin: []const u8, decl: []const u8, to: To, why: *Problem) Error!*Stub {
+    fn create(c: *Calls, sees: PluginSkry.Checked.Seen, decl: Unit.DeclId, to: To, why: *Problem) Error!*Stub {
         errdefer to.drop();
         const things = c.things;
         const entries = &c.entries;
-        const sees = try c.seen(plugin, why);
-        errdefer sees.unref();
         const u = sees.unit;
-        const d = u.decl(u.find(decl) orelse {
-            why.print("{s} isn't in {s}'s Skry", .{ decl, if (plugin.len > 0) plugin else "this plugin" });
-            return error.NotFound;
-        });
+        const d = u.decl(decl);
         if (d.kind != .function) {
-            why.print("{s} isn't a function", .{decl});
+            why.print("it isn't a function", .{});
             return error.NotFound;
         }
+        sees.checked.ref();
+        errdefer sees.checked.unref();
         const s = gpa.create(Stub) catch return error.Failed;
         errdefer gpa.destroy(s);
         s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .entries = entries, .sees = sees, .plan = undefined, .closure = undefined, .to = .init(things, to) };
         errdefer s.to.forget();
-        s.plan = dyn.Plan.make(gpa, u, d.kind.function.signature, sees.variant, &.{}) catch |err| return unsupported(err, decl, why);
+        s.plan = dyn.Plan.make(gpa, u, d.kind.function.signature, sees.variant, &.{}) catch |err| return unsupported(err, d.name, why);
         errdefer s.plan.deinit(gpa);
         {
             entries.lock.lock();
@@ -160,7 +158,7 @@ const Stub = struct {
     fn free(s: *Stub) void {
         s.closure.destroy(gpa, &s.entries.stubs);
         s.plan.deinit(gpa);
-        s.sees.unref();
+        s.sees.checked.unref();
         gpa.destroy(s);
     }
 };

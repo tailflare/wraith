@@ -14,6 +14,10 @@ attribute Range { min: ?f64, max: ?f64 }
 [On(field, static)]
 attribute Step { by: f64 }
 
+/// What an optional number is as its box is ticked, instead of 0.
+[On(field, static)]
+attribute StartsAt { value: f64 }
+
 /// Names for a whole number's values, like `{ "1: Potion", "Elixir" }`. Without a number, it's one more than the last.
 [On(field, static)]
 attribute Choices { list: []string }

@@ -566,6 +566,17 @@ pub fn Mat4(comptime T: type) type {
             );
         }
 
+        /// Without perspective, `width` by `height` of the world. Depth 0 at `near` to 1 at `far`.
+        pub fn orthographic(width: T, height: T, near: T, far: T, hand: Hand) Self {
+            const range = 1 / (far - near);
+            return fromRows(
+                .{ .x = 2 / width },
+                .{ .y = 2 / height },
+                .{ .z = if (hand == .left) range else -range },
+                .{ .z = -range * near, .w = 1 },
+            );
+        }
+
         pub fn approxEql(a: Self, b: Self, tolerance: T) bool {
             for (a.m, b.m) |x, y| if (@abs(x - y) > tolerance) return false;
             return true;
@@ -670,6 +681,13 @@ test "views and projections" {
         try testing.expectApproxEqAbs(0, near.z, 1e-4);
         try testing.expectApproxEqAbs(1, far.z, 1e-4);
     }
+}
+
+test "an orthographic projection fits its size, whatever the depth" {
+    const m = Mat4f.orthographic(200, 100, 10, 110, .left);
+    try std.testing.expect(m.transformPoint(.init(100, -50, 10)).approxEql(.init(1, -1, 0), 1e-5));
+    try std.testing.expect(m.transformPoint(.init(100, 50, 110)).approxEql(.init(1, 1, 1), 1e-5));
+    try std.testing.expect(Mat4f.orthographic(200, 100, 10, 110, .right).transformPoint(.init(0, 0, -110)).approxEql(.init(0, 0, 1), 1e-5));
 }
 
 test "doubles and their casts" {

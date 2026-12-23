@@ -122,12 +122,24 @@ fn face(w: *Widgets, r: Rect, tag: []const u8, tint: paint.Color, text: []const 
 /// Half as wide as a track's handle, which goes that far past its ends.
 const knob_reach = 5;
 
+/// How far past its handle's sides still holds it.
+const knob_slack = 3;
+
 /// Only the draggable track, and its handle. True when `value`, from 0 to 1, changes.
 pub fn track(w: *Widgets, id: [*:0]const u8, r: Rect, value: *f32) bool {
     const t = &w.theme.colors;
     const s = w.item(id, .{ .x = r.x - knob_reach, .y = r.y, .w = r.w + 2 * knob_reach, .h = r.h }, false);
     const before = value.*;
-    if (s.held and !Widgets.typesInstead()) value.* = std.math.clamp((c.ImGui_GetIO().*.MousePos.x - r.x) / r.w, 0, 1);
+    const mouse = c.ImGui_GetIO().*.MousePos.x;
+    // Held by its handle it goes on from there, and only elsewhere on the line jumps to the mouse
+    if (c.ImGui_IsItemActivated()) {
+        const off = mouse - r.x - r.w * before;
+        w.grip = if (@abs(off) <= knob_reach + knob_slack) .{ .off = off, .at = mouse } else .{};
+    }
+    if (s.held and !Widgets.typesInstead() and w.grip.at != mouse) {
+        w.grip.at = null;
+        value.* = std.math.clamp((mouse - w.grip.off - r.x) / r.w, 0, 1);
+    }
     const line: Rect = .{ .x = r.x, .y = r.y + r.h / 2 - 3, .w = r.w, .h = 6 };
     const done = @round(r.w * value.*);
     const lit = if (s.held) 1 else s.hover;

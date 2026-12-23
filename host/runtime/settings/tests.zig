@@ -17,7 +17,7 @@ const skry = wraith.skry;
 /// As `example_skry` has them.
 const Look = extern struct { scale: f32, sides: i32, place: i32, title: skry.String, tags: skry.Slice(u16), fast: bool };
 const Keys = extern struct { hide: skry.ConstSlice(Ui.Chord), next: skry.ConstSlice(Ui.Chord) };
-const Corner = extern struct { mine: skry.Opt(i32), other: skry.Opt(i32) };
+const Corner = extern struct { mine: skry.Opt(i32), other: skry.Opt(i32), size: skry.Opt(f32), on: skry.Opt(bool) };
 const Spot = extern struct { x: i32, y: i32 };
 
 const example_skry =
@@ -35,7 +35,7 @@ const example_skry =
     \\    [Hidden] fast: bool = true,
     \\}
     \\[Saved, Label("Shortcuts")] struct Keys { [Key("Ctrl+F8, Pad1.Back")] hide: []const Wraith.Ui.Chord, next: []const Wraith.Ui.Chord }
-    \\[Saved] struct Corner { [Nothing("As the game has it")] mine: ?Place, other: ?Place }
+    \\[Saved] struct Corner { [Nothing("As the game has it")] mine: ?Place, other: ?Place, [Range(1, 4), StartsAt(9), Nothing("Any")] size: ?f32, on: ?bool }
     \\struct Point { x: i32, y: i32 }
     \\[Saved, Hidden] struct Spot { at: Point = { x: 1, y: 2 } }
 ;
@@ -250,6 +250,35 @@ test "a choice that can be null has none of them as its first" {
     }
     try t.set("Example.Corner", "mine", .{ .choice = 0 });
     try testing.expectEqual(null, corner.get().mine.get());
+}
+
+test "a number or toggle that can be null says so, and what it is once it isn't" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const corner = t.setting(Corner, 0, "Example.Corner");
+    {
+        defer @import("../Tasks.zig").letGo();
+        var p = t.h.plugins[1].settings.list();
+        defer p.drop();
+        var groups: skry.Slice(W.SettingGroup) = .empty;
+        try p.take(&groups);
+        const all = groups.slice()[2].settings.slice();
+        for (all[2..]) |*x| try testing.expect(x.value.get().? == .none and x.optional and x.isDefault);
+        try testing.expectEqualStrings("Any", all[2].nothing.slice());
+        try testing.expectEqual(4, all[2].start.get().?.get().?.number);
+        try testing.expect(!all[3].start.get().?.get().?.toggle);
+        // A choice has its own
+        try testing.expect(all[0].start.get() == null);
+    }
+    try t.set("Example.Corner", "size", .{ .number = 0 });
+    try t.set("Example.Corner", "on", .{ .toggle = false });
+    try testing.expectEqual(1, corner.get().size.get());
+    try testing.expectEqual(false, corner.get().on.get());
+    for ([_][]const u8{ "size", "on" }) |x| try t.set("Example.Corner", x, .none);
+    try testing.expectEqual(null, corner.get().size.get());
+    try testing.expectEqual(null, corner.get().on.get());
+    try testing.expectError(error.Invalid, t.set("Example.Look", "scale", .none));
 }
 
 const Hearing = struct {

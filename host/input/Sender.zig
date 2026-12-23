@@ -178,5 +178,8 @@ pub fn gameSets(s: *Sender, original: SetState, user: u32, v: *Vibration) u32 {
     defer s.lock.unlock();
     s.game[user] = v.*;
     var out = s.ours[user] orelse v.*;
+    // `xinput9_1_0`'s calls another we hook, which isn't to wait for this lock
+    input.bypass.begin();
+    defer input.bypass.end();
     return original(user, &out);
 }

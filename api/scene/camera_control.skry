@@ -1,0 +1,171 @@
+namespace Wraith;
+
+/// Where a camera is and how it sees, in Wraith's axes: Y up, +Z forward, left-handed, in meters.
+struct CameraView {
+    position: Math.Vec3d,
+
+    /// Pitch, yaw and roll in radians, as `Quatd.fromAngles` takes them.
+    angles: Math.Vec3d,
+
+    /// From top to bottom, in radians. Null if the game doesn't say.
+    fov: ?f64 = null,
+}
+
+/// Where a flight's input comes from.
+enum FlyFrom {
+    /// Takes the game's keyboard, mouse and controllers.
+    game,
+
+    /// The keys in tool windows, and the mouse from `CameraFlight.mouse`.
+    tools,
+
+    /// Only from calls.
+    calls,
+}
+
+/// The player's input for one frame of flying.
+struct FlightInput {
+    /// Since the last frame.
+    seconds: f64,
+
+    /// Each from -1 to 1: right, up and ahead.
+    move: Math.Vec3d,
+
+    /// In radians, right and up.
+    right: f64,
+    up: f64,
+
+    /// To the left, in radians.
+    roll: f64,
+
+    /// In, as a part of the field of view.
+    zoom: f64,
+
+    /// Forward, in wheel notches.
+    closer: f64,
+
+    /// The roll is to be taken out.
+    level: bool,
+
+    /// In meters a second.
+    speed: f64,
+
+    /// Seconds to get to where it's told to be.
+    smoothing: f64,
+}
+
+/// Moves a control's camera with the player's input and settings, while the control has the camera. Dropping it leaves the camera there. Any thread.
+trait CameraFlight: Skry.Owned {
+    /// Where it's going. Null until it has a camera.
+    fn target() ?CameraView;
+
+    /// Goes there smoothly, turning the short way.
+    fn goTo(view: CameraView) void;
+
+    /// The mouse for `tools`, in pixels and wheel notches.
+    fn mouse(x: f64, y: f64, wheel: f64) void;
+
+    /// Moves forward, in wheel notches.
+    fn closer(notches: f64) void;
+
+    /// Has `by` move it instead, on the game's thread each frame, like to orbit something. Null from it stays put. Null `by` flies on from there.
+    ///
+    ///     flight.steer(orbit);
+    fn steer(by: ?fn(input: FlightInput) ?CameraView) void;
+}
+
+/// Has the game's camera, whichever that is, until dropped. The newest counts, and starts from where the camera is. Any thread.
+trait CameraControl: Skry.Owned {
+    /// Whether it's the newest, so the camera's its.
+    fn isActive() bool;
+
+    /// The camera it's moving. Null while it isn't active or the game has none.
+    fn camera() ?EntityId;
+
+    /// Where it has the camera. Null until it's had one.
+    fn view() ?CameraView;
+
+    /// Puts the camera there at once.
+    fn set(view: CameraView) void;
+
+    /// The same as `view`, as its camera's own components.
+    fn drawn() ?DrawnCamera;
+
+    /// Lets the player fly it, instead of any flight before.
+    fn fly(from: FlyFrom) ?CameraFlight;
+}
+
+/// The game's camera, and who has it. Any thread.
+trait Cameras {
+    /// The one the game's seen from, with any `ActiveCameraOverride`.
+    fn active() ?EntityId;
+
+    /// Whether a plugin can move that one.
+    fn canMove() bool;
+
+    /// Takes the camera. `title` says what for, like `Freecam`. Null if the plugin is unloading.
+    ///
+    ///     control = api.cameras().control("Photo mode");
+    ///     flight = control.fly(game);
+    fn control(title: string) ?CameraControl;
+
+    /// The `title` of who has it. Empty for the game.
+    fn controlledBy() string;
+}
+
+/// What turns the camera with the mouse.
+enum LookWith {
+    [Label("Right button")] right,
+    [Label("Middle button")] middle,
+    [Label("Left button")] left,
+
+    /// The cursor's hidden while it flies, but with the bar open.
+    [Label("Only when moving it")] always,
+}
+
+/// How the camera flies.
+[Saved, Label("Camera flying")] struct Flying {
+    /// The wheel changes it as it flies.
+    [Range(0.1, 100), Step(0.1), Unit(" m/s")]
+    speed: f64 = 3,
+
+    /// How long it takes to get to where it's told to be.
+    [Range(0, 2), Step(0.05), Unit(" s")]
+    smoothing: f64 = 0.3,
+
+    /// Over the game. The cursor's free the rest of the time.
+    [Label("Look with")]
+    look: LookWith = right,
+
+    [Label("Mouse sensitivity"), Range(0.01, 1), Step(0.01), Unit("° per pixel")]
+    mouse: f64 = 0.15,
+
+    [Label("Keyboard and stick turn speed"), Range(10, 360), Step(5), Unit("° per second")]
+    turning: f64 = 120,
+
+    [Label("Invert vertical look")]
+    inverted: bool = false,
+}
+
+/// Only while the camera flies.
+[Saved, Label("Camera flying keys")] struct FlyingKeys {
+    [Key("W")] forward: []const Ui.Chord,
+    [Key("S")] back: []const Ui.Chord,
+    [Key("A")] left: []const Ui.Chord,
+    [Key("D")] right: []const Ui.Chord,
+    [Key("E")] up: []const Ui.Chord,
+    [Key("Q")] down: []const Ui.Chord,
+    [Key("LeftShift, Pad1.RightShoulder")] faster: []const Ui.Chord,
+    [Key("LeftCtrl, Pad1.LeftShoulder")] slower: []const Ui.Chord,
+    [Key("Left")] turnLeft: []const Ui.Chord,
+    [Key("Right")] turnRight: []const Ui.Chord,
+    [Key("Up")] lookUp: []const Ui.Chord,
+    [Key("Down")] lookDown: []const Ui.Chord,
+    [Key("Z, Pad1.DpadLeft")] rollLeft: []const Ui.Chord,
+    [Key("C, Pad1.DpadRight")] rollRight: []const Ui.Chord,
+    [Key("Equal, Pad1.DpadUp")] zoomIn: []const Ui.Chord,
+    [Key("Minus, Pad1.DpadDown")] zoomOut: []const Ui.Chord,
+
+    /// Takes the roll out.
+    [Key("X, Pad1.Y")] level: []const Ui.Chord,
+}

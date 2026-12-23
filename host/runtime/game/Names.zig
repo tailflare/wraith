@@ -9,6 +9,7 @@ const atomic = os.atomic;
 const Location = mem.Location;
 const Symbols = mem.Symbols;
 
+const Addresses = @import("../Addresses.zig");
 const Managed = @import("Managed.zig");
 const Fibers = @import("host_fibers").Fibers;
 
@@ -38,6 +39,9 @@ watch: os.module.Watch = undefined,
 
 /// The game's C#, for names that use it.
 managed: Managed,
+
+/// Where every plugin's code keeps what it was given, from here or not.
+addresses: Addresses,
 
 /// Whose names are.
 pub const Owner = struct {
@@ -77,9 +81,6 @@ const Name = struct {
     /// Its last address, for naming addresses. 0 if it wasn't found.
     seen: usize = 0,
 
-    /// What generated code keeps it in.
-    slots: std.ArrayList(*usize) = .empty,
-
     /// Already logged that it can't be found.
     said: bool = false,
 
@@ -95,7 +96,7 @@ const Scan = struct {
 
 /// Don't move it until `deinit`.
 pub fn init(n: *Names, gpa: std.mem.Allocator) error{Unexpected}!void {
-    n.* = .{ .gpa = gpa, .managed = .{ .gpa = gpa } };
+    n.* = .{ .gpa = gpa, .managed = .{ .gpa = gpa }, .addresses = .{ .a = gpa } };
     n.watch = .{ .ctx = n, .changed = moduleChanged };
     try n.watch.start();
 }
@@ -118,6 +119,7 @@ pub fn deinit(n: *Names) void {
     var keys = n.sigs.keyIterator();
     while (keys.next()) |k| n.gpa.free(k.*);
     n.sigs.deinit(n.gpa);
+    n.addresses.deinit();
     n.managed.deinit();
 }
 
@@ -125,7 +127,6 @@ fn free(n: *Names, r: *Name) void {
     n.gpa.free(r.name);
     n.gpa.free(r.text);
     n.gpa.free(r.why);
-    r.slots.deinit(n.gpa);
     n.gpa.destroy(r);
 }
 
@@ -144,7 +145,7 @@ pub fn managedMoved(n: *Names, gone: bool) void {
     n.changed(if (gone) .unloads else .loads);
 }
 
-/// Under the lock. Clears the slots of what has to be asked again.
+/// Under the lock. Has what may have changed asked again.
 fn changed(n: *Names, what: std.meta.FieldEnum(Stamp)) void {
     switch (what) {
         inline else => |f| @field(n.now, @tagName(f)) +%= 1,
@@ -152,14 +153,11 @@ fn changed(n: *Names, what: std.meta.FieldEnum(Stamp)) void {
     _ = n.changes.fetchAdd(1, .release);
     if (n.fibers) |f| f.futexWake(&n.changes.raw, std.math.maxInt(u32));
     const more = what == .loads or what == .adds;
-    for (n.all.values()) |same| for (same.items) |r| {
-        if (what == .unloads) r.seen = 0;
-        for (r.slots.items) |slot| if (!more or atomic.load(usize, slot, .monotonic) == missing) atomic.store(usize, slot, 0, .monotonic);
+    n.addresses.clear(n, if (more) .missed else .all);
+    if (what == .unloads) for (n.all.values()) |same| for (same.items) |r| {
+        r.seen = 0;
     };
 }
-
-/// A slot's value for something that wasn't found.
-const missing = 1;
 
 /// Names `text`, in place of `owner`'s own of that name.
 pub fn put(n: *Names, owner: *const Owner, name: []const u8, text: []const u8) error{OutOfMemory}!void {
@@ -227,8 +225,6 @@ fn removeAt(n: *Names, at: usize, owner: *const Owner, keep: ?*Name) void {
             continue;
         }
         _ = same.orderedRemove(i);
-        for (r.slots.items) |slot| atomic.store(usize, slot, 0, .monotonic);
-        r.slots.clearRetainingCapacity();
         r.removed = true;
         if (r.holds == 0) n.free(r);
         gone = true;
@@ -290,8 +286,8 @@ pub const Located = struct {
     lost: bool = false,
 };
 
-/// The address of `owner`'s `name`, cached in `slot`. A name can have several texts, for different builds.
-pub fn locate(n: *Names, owner: *const Owner, name: []const u8, text: []const u8, slot: *usize, problem: *Problem) Located {
+/// The address of `owner`'s `name`, kept in `slot`, if there is one. A name can have several texts, for different builds.
+pub fn locate(n: *Names, owner: *const Owner, name: []const u8, text: []const u8, slot: ?*usize, problem: *Problem) Located {
     n.lock.lock();
     const r = n.declared(owner, name, text) orelse (n.insert(owner, name, text) catch {
         n.lock.unlock();
@@ -300,7 +296,7 @@ pub fn locate(n: *Names, owner: *const Owner, name: []const u8, text: []const u8
     });
     var first = false;
     const found = n.find(r, null, .{ .at = slot, .first = &first }, problem) catch return .{ .at = 0, .lost = first };
-    return .{ .at = if (found.at <= missing) 0 else found.at };
+    return .{ .at = if (found.at <= Addresses.missing) 0 else found.at };
 }
 
 /// Under the lock.
@@ -318,7 +314,7 @@ const Found = struct {
 };
 
 /// A slot to keep it in, and whether a miss is the first.
-const Slot = struct { at: *usize, first: *bool };
+const Slot = struct { at: ?*usize, first: *bool };
 
 /// Where `r` is, for the lookup `within`. Called under the lock, which it gives up.
 fn find(n: *Names, r: *Name, within: ?*const Lookup, slot: ?Slot, problem: *Problem) Error!Found {
@@ -369,12 +365,11 @@ fn find(n: *Names, r: *Name, within: ?*const Lookup, slot: ?Slot, problem: *Prob
 /// `r`'s saved result, noted in `s`. If it can't be noted, looks it up again. Call with the lock held.
 fn keepIn(n: *Names, r: *Name, s: Slot) void {
     const at = r.cached.? catch 0;
-    if (at <= missing) {
+    if (at <= Addresses.missing) {
         s.first.* = !r.said;
         r.said = true;
     } else r.said = false;
-    if (std.mem.indexOfScalar(*usize, r.slots.items, s.at) == null) r.slots.append(n.gpa, s.at) catch return;
-    atomic.store(usize, s.at, @max(at, missing), .monotonic);
+    if (s.at) |slot| n.addresses.put(slot, .{ .user = r.owner, .by = n }, at);
 }
 
 /// One evaluation, noting whether it read memory.
@@ -635,7 +630,7 @@ test "a slot's kept while it holds: a miss till a module loads, a find till one 
     const sig = "Sig('DE AD BE EF 13 37 C0 DE F0 0D 42 24')";
 
     try testing.expectEqual(Located{ .at = 0, .lost = true }, h.locate("Game.heal", sig));
-    try testing.expectEqual(missing, h.slot);
+    try testing.expectEqual(Addresses.missing, h.slot);
     const scans = Scans.count;
     try testing.expectEqual(Located{ .at = 0 }, h.locate("Game.heal", sig));
     try testing.expectError(error.NotFound, h.eval(sig ++ " + 4"));

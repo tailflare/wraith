@@ -144,8 +144,32 @@ pub fn isViewed(u: *const Unit, d: Unit.DeclId) bool {
     return switch (x.kind) {
         .@"struct" => true,
         .@"union" => |c| c.base == null,
+        .@"opaque" => !u.isSkry(d),
         else => false,
     };
+}
+
+/// Whether `d` is what an opaque's field is made of. Its views have the field itself.
+pub fn isOfField(u: *const Unit, d: Unit.DeclId) bool {
+    return switch (u.decl(d).kind) {
+        .function => |f| f.found == .field,
+        .static => |s| u.resolved(s.type) == .decl and std.mem.eql(u8, u.decl(u.resolved(s.type).decl).name, "Skry.FieldPlace"),
+        else => false,
+    };
+}
+
+pub const OpaqueField = struct { name: []const u8, doc: ?[]const u8, type: Unit.TypeId };
+
+/// The fields of opaque `d`, its bases' too, in `a`.
+pub fn fieldsOfOpaque(a: Allocator, u: *const Unit, d: Unit.DeclId) Error![]const OpaqueField {
+    var out: std.ArrayList(OpaqueField) = .empty;
+    const of = u.decl(d).name;
+    for (u.decls) |x| {
+        if (x.kind != .function or x.kind.function.found != .field or x.kind.function.found.field.does == .sets) continue;
+        const ns, const leaf = split(x.name);
+        if (std.mem.eql(u8, ns, of)) try out.append(a, .{ .name = leaf, .doc = x.doc, .type = x.kind.function.signature.ret });
+    }
+    return out.items;
 }
 
 /// What a pointer is to a script: a view or object of a declaration, or null for an address.

@@ -6,7 +6,7 @@ const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
 const Vec2f = math.Vec2f;
-const Freecam = @import("Freecam.zig");
+const Mover = @import("Mover.zig");
 const pose = @import("pose.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Camera = @import("Camera.zig");
@@ -20,7 +20,7 @@ api: W.Api,
 /// Owned by Studio.
 picker: W.Picker,
 
-freecam: *Freecam,
+mover: *Mover,
 bones: W.WorldDrawing = .none,
 bounds: W.WorldDrawing = .none,
 
@@ -188,7 +188,7 @@ fn answer(m: *Marks) !void {
         break :blk asked;
     };
     if (picks.items.len == 0) return;
-    if (asked == .orbited) return m.freecam.setAround(.{ .one = picks.items[0] });
+    if (asked == .orbited) return m.mover.setAround(.{ .one = picks.items[0] });
     if (asked == .toggled) m.picker.toggle(picks.items[0]) else m.picker.set(@as([]const W.Pick, picks.items));
     m.pole_of = if (is_pole and asked == .one) m.picker.revision() else null;
 }
@@ -412,8 +412,8 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
 /// The orbit point, in its world, if only that camera is selected.
 pub fn orbited(m: *const Marks, view: W.SceneView) ?math.Vec3d {
     const picks = m.picker.all();
-    const c = m.freecam;
-    if (picks.len != 1 or !c.orbits.load(.acquire) or c.activeNow(view) != picks[0].entity) return null;
+    const c = m.mover;
+    if (picks.len != 1 or !c.orbits.load(.acquire) or c.activeCamera() != picks[0].entity) return null;
     const pivot = c.pivotNow() orelse return null;
     return view.fromWraith(picks[0].entity, .{ .position = pivot.at, .rotation = .identity }).position;
 }
@@ -581,7 +581,7 @@ fn mark(d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: W.SceneView, entit
 const testing = std.testing;
 
 test "the nearest bone's meant, till the wheel goes to another by it" {
-    var m: Marks = .{ .a = testing.allocator, .api = .none, .picker = .none, .freecam = undefined };
+    var m: Marks = .{ .a = testing.allocator, .api = .none, .picker = .none, .mover = undefined };
     defer m.dots.deinit(m.a);
     defer m.near.deinit(m.a);
     for ([_]f32{ 5, 1, 3 }, 1..) |away, id| {
