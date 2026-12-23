@@ -1,11 +1,12 @@
 //! `wraith-launcher.exe`: the player's games, using the daemon. `model` has the state, `views` the UI.
-//! `--tray` starts it in the tray. Only one runs, and a second one passes on its `wraith://` link and exits.
+//! `--tray` starts it in the tray. Only one runs, and a second one passes on its link or `.wrp` and exits.
 
 const std = @import("std");
 const os = @import("lib_os");
 const window = @import("lib_window");
 const core = @import("shared_core");
-const Install = @import("shared_install").Install;
+const installing = @import("shared_install");
+const Install = installing.Install;
 const App = @import("App.zig");
 
 const HiDpi = os.sys.Win32.UI.HiDpi;
@@ -17,7 +18,7 @@ comptime {
 }
 
 const usage =
-    \\usage: wraith-launcher [wraith://<link>] [--tray]
+    \\usage: wraith-launcher [wraith://<link>|<file>.wrp] [--tray]
     \\
 ;
 
@@ -30,6 +31,9 @@ pub fn main(init: std.process.Init) !u8 {
             in_tray = true;
         } else if (std.ascii.startsWithIgnoreCase(arg, "wraith:") and link == null) {
             link = arg;
+        } else if (std.ascii.endsWithIgnoreCase(arg, ".wrp") and link == null) {
+            // The running launcher may be in another folder
+            link = std.Io.Dir.cwd().realPathFileAlloc(init.io, arg, arena) catch arg;
         } else {
             std.debug.print("{s}", .{usage});
             return 2;
@@ -41,6 +45,7 @@ pub fn main(init: std.process.Init) !u8 {
 
     // When started in the tray, do nothing if it's already running
     var single = try window.Single.claim(App.name) orelse return if (in_tray and link == null) 0 else handOver(init.io, link orelse "");
+    openFiles(arena, init.io) catch |err| log.warn("can't have .wrp files open here: {t}", .{err});
     const folder = try (try core.Roots.ofUser(arena)).launcher(arena);
     const restart = App.run(init.gpa, arena, init.io, .{
         .icon = .load(std.unicode.utf8ToUtf16LeStringLiteral("WRAITH_ICON")),
@@ -54,6 +59,13 @@ pub fn main(init: std.process.Init) !u8 {
     single.release();
     if (restart) |r| try startNewer(arena, init.io, r);
     return 0;
+}
+
+/// Has `.wrp` files open in an installed Wraith, for one installed before setup did.
+fn openFiles(arena: std.mem.Allocator, io: std.Io) !void {
+    const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, arena)) orelse return;
+    const install = try Install.of(arena, io, bin) orelse return;
+    try (installing.desktop.Files{}).registerFirst(arena, try install.entry(arena));
 }
 
 /// The version that's just been installed, once the old daemon's gone, as this one would start it.

@@ -17,6 +17,9 @@ definition: plugins.Definition,
 /// Without its manifest or `extra/`.
 files: []const File,
 
+/// The file's. Zeros if it wasn't read from one.
+sha256: [64]u8 = @splat('0'),
+
 /// The folder of what isn't installed, which its manifest doesn't list.
 pub const extra = "extra/";
 
@@ -76,7 +79,8 @@ pub fn read(a: Allocator, api: *const Api, io: std.Io, path: []const u8, why: *[
             return error.NotAPlugin;
         },
     };
-    const p = try of(a, api, try others(a, all), why);
+    var p = try of(a, api, try others(a, all), why);
+    p.sha256 = Manifest.hashOf(bytes);
     const manifest = try Manifest.read(a, api, dataOf(all, Manifest.file_name) orelse "") orelse {
         why.* = try std.fmt.allocPrint(a, "{s} isn't a plugin's package, it has no " ++ Manifest.file_name ++ " that can be read", .{path});
         return error.NotAPlugin;

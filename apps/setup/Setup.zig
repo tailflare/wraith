@@ -23,6 +23,9 @@ pub const Places = struct {
     /// `wraith://` links, which open the launcher.
     scheme_key: []const u8 = "Software\\Classes\\wraith",
 
+    /// `.wrp` files, which the launcher installs.
+    files: desktop.Files = .{},
+
     /// Where the launcher's put to start with Windows, if the player asked.
     run_key: []const u8 = desktop.run_key,
 
@@ -126,6 +129,7 @@ fn register(a: std.mem.Allocator, p: Places, dir: []const u8, entry: []const u8,
         .{ try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{p.scheme_key}), "", try std.fmt.allocPrint(a, "{s} \"%1\"", .{quoted}) },
     };
     for (scheme) |s| os.registry.setString(a, .user, s[0], s[1], s[2], .plain) catch return why.fail("wraith:// links can't be registered", .{});
+    p.files.register(a, entry) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail(".wrp files can't be registered", .{});
 }
 
 fn setOnPath(a: std.mem.Allocator, dir: []const u8, on: bool, why: *Why) Error!void {
@@ -150,6 +154,7 @@ pub fn uninstall(a: std.mem.Allocator, io: std.Io, r: Removal, why: *Why) Error!
     const p = r.places;
     os.registry.deleteKey(a, .user, p.uninstall_key) catch return why.fail("Wraith can't be removed from Windows' apps", .{});
     os.registry.deleteKey(a, .user, p.scheme_key) catch return why.fail("wraith:// links can't be unregistered", .{});
+    p.files.unregister(a) catch return why.fail(".wrp files can't be unregistered", .{});
     os.registry.deleteValue(a, .user, p.run_key, desktop.run_value) catch return why.fail("Wraith can't be removed from Windows' startup list", .{});
     os.registry.deleteKey(a, .user, p.key) catch return why.fail("Wraith can't be removed from the registry", .{});
     const i: Install = .{ .dir = r.dir };
@@ -229,6 +234,7 @@ test "installed from a signed release, registered, and taken out again" {
         .key = key,
         .uninstall_key = try std.fmt.allocPrint(a, "{s}\\Uninstall", .{key}),
         .scheme_key = try std.fmt.allocPrint(a, "{s}\\Scheme", .{key}),
+        .files = .{ .extension_key = try std.fmt.allocPrint(a, "{s}\\Extension", .{key}), .kind_key = try std.fmt.allocPrint(a, "{s}\\Kind", .{key}) },
         .run_key = try std.fmt.allocPrint(a, "{s}\\Run", .{key}),
         .start_menu = try std.fs.path.join(a, &.{ top, "menu" }),
         .desktop = top,
@@ -250,6 +256,10 @@ test "installed from a signed release, registered, and taken out again" {
     try testing.expect(std.mem.endsWith(u8, uninstall_string, "Wraith.exe\" --uninstall"));
     const command = (try os.registry.stringAlloc(a, .user, .native, try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{places.scheme_key}), "")).?;
     try testing.expect(std.mem.endsWith(u8, command, "Wraith.exe\" \"%1\""));
+    const kind = (try os.registry.stringAlloc(a, .user, .native, places.files.extension_key, "")).?;
+    try testing.expectEqualStrings(places.files.kind, kind);
+    const opens = (try os.registry.stringAlloc(a, .user, .native, try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{places.files.kind_key}), "")).?;
+    try testing.expectEqualStrings(command, opens);
 
     // Started with Windows, which uninstalling undoes
     try os.registry.setString(a, .user, places.run_key, desktop.run_value, "x", .plain);
@@ -264,5 +274,6 @@ test "installed from a signed release, registered, and taken out again" {
     _ = try tmp.dir.statFile(io, "Programs/Wraith/notes.txt", .{});
     try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, places.uninstall_key, "UninstallString"));
     try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, places.scheme_key, "URL Protocol"));
+    for ([_][]const u8{ places.files.kind_key, places.files.extension_key }) |gone| try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, gone, ""));
     try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, places.run_key, desktop.run_value));
 }

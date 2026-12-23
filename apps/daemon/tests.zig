@@ -385,12 +385,12 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectEqualStrings("wraith.shell", listed[2].id.slice());
     try testing.expect(listed[2].builtin and !listed[2].byHand);
     try testing.expectEqualStrings("Falcom FDK", (try rt.await(c.io(), daemon.names())).engines.slice()[0].name.slice());
-    const added = try rt.await(c.io(), daemon.installPlugin("tools", null));
+    const added = try rt.await(c.io(), daemon.installPlugin("tools", null, null));
     try testing.expectEqual(1, added.len);
     try testing.expectEqualStrings("1.0", added[0].version.optional().?);
     try testing.expectEqualStrings("1.0", (try rt.await(c.io(), daemon.available(null)))[0].installed.optional().?);
     try testing.expectEqual(0, (try rt.await(c.io(), daemon.updatePlugins(null))).len);
-    try testing.expectError(error.Failed, rt.await(c.io(), daemon.installPlugin("missing", null)));
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.installPlugin("missing", null, null)));
     try testing.expectEqualStrings("missing isn't in the catalog", rt.explanation(c.runtime, error.Failed));
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.uninstallPlugin("tools"))).len);
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.uninstallPlugin("tools")));
@@ -405,6 +405,97 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectEqualStrings("tools", both[0].id.slice());
     try testing.expectEqualStrings("example.shared", both[1].id.slice());
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.installPackage("shared.wrp")));
+
+    const file = try rt.await(c.io(), daemon.readPackage(try std.fs.path.join(a, &.{ top, "shared.wrp" })));
+    try testing.expectEqualStrings("Shared", file.manifest.plugin.title.slice());
+    try testing.expectEqualStrings("1.0", file.installed.optional().?);
+    try testing.expectEqual(null, file.repository.optional());
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.readPackage("shared.wrp")));
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.updatePlugins("example.shared")));
+    try testing.expectEqualStrings("example.shared was installed from a file, so it isn't updated", rt.explanation(c.runtime, error.Failed));
+    for (try rt.await(c.io(), daemon.available(null))) |l| if (std.mem.eql(u8, l.id.slice(), "example.shared")) try testing.expect(!l.byHand and l.repository.optional() == null);
+    try testing.expectEqual(2, (try rt.await(c.io(), daemon.uninstallPlugin("tools"))).len);
+
+    // The catalog's own file is as if it was installed from it
+    const same = try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" });
+    try testing.expectEqualStrings("wraith.io", (try rt.await(c.io(), daemon.readPackage(same))).repository.optional().?);
+    try testing.expectEqual(1, (try rt.await(c.io(), daemon.installPackage(same))).len);
+    try testing.expectEqualStrings("wraith.io", (try rt.await(c.io(), daemon.available(null)))[0].repository.optional().?);
+}
+
+test "a repository is added, installed from, and removed, and the site's stays" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    var why: []const u8 = "";
+    const api = try core.Unit.init(a);
+    const files = [_]@import("lib_files").File{
+        .{ .path = "plugin.skry", .data = "namespace Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\" };" },
+    };
+    const bytes = try plugins.Package.pack(a, &api, &files, &.{}, &why);
+    try tmp.dir.createDirPath(io, "mine");
+    try tmp.dir.writeFile(io, .{ .sub_path = "mine/tools-1.0.wrp", .data = bytes });
+    var sha: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
+    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":true,\"tags\":[\"featured\"],\"releases\":[{{\"manifest\":{s},\"file\":\"tools-1.0.wrp\",\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
+    try tmp.dir.writeFile(io, .{ .sub_path = "mine/" ++ plugins.Index.file_name, .data = index });
+    const at = try std.fs.path.join(a, &.{ top, "mine" });
+
+    // The site can't be had, which stops nothing
+    var r: Running = undefined;
+    try r.start("repositories", .{ .bin = try std.fs.path.join(a, &.{ top, "bin" }), .catalog = .{ .url = try std.fs.path.join(a, &.{ top, "nowhere" }), .key = "" } });
+    defer r.finish();
+    var c: Client = undefined;
+    try c.connect(r.name(), try commands.unit(testing.allocator));
+    defer c.close();
+    const daemon = try c.client(C.Daemon, "Wraith.Commands.Daemon");
+    try c.line.start();
+
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.addRepository(top)));
+    const added = try rt.await(c.io(), daemon.addRepository(at));
+    try testing.expect(!added.isSigned and !added.builtin and added.plugins == 1);
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.addRepository(at)));
+    const all = try rt.await(c.io(), daemon.repositories());
+    try testing.expectEqual(2, all.len);
+    try testing.expect(all[0].builtin and all[0].isSigned and all[0].problem.optional() != null);
+    try testing.expect(all[1].problem.optional() == null);
+
+    const listed = try rt.await(c.io(), daemon.available(null));
+    try testing.expectEqual(1, listed.len);
+    try testing.expectEqualStrings(at, listed[0].repository.optional().?);
+    // Only the site's count
+    try testing.expect(!listed[0].essential and listed[0].tags.len == 0 and listed[0].page.optional() == null);
+    try testing.expectEqual(1, (try rt.await(c.io(), daemon.installPlugin("tools", null, at))).len);
+
+    // A game started without third-party plugins has the site's, and one without plugins neither
+    var game: Client = undefined;
+    try game.connect(r.name(), try link.unit(testing.allocator));
+    defer game.close();
+    const joined = try game.client(L.Daemon, "Wraith.Link.Daemon");
+    try game.line.start();
+    var session: L.Session = .{ .pid = 1234, .exe = .from("C:\\example\\game.exe"), .arch = .x64, .version = .from("0.0.0"), .install = .{ .id = .from("example-game") } };
+    for ([_][3]usize{ .{ 1, 0, 0 }, .{ 1, 1, 0 } }, 0..) |counts, i| {
+        for (std.enums.values(L.PluginsFrom), counts) |from, count| {
+            session.pluginsFrom = from;
+            try testing.expectEqual(count, (try rt.await(game.io(), joined.join(session))).plugins.len);
+        }
+        // As if it was the site's
+        if (i == 0) try r.write("plugins\\tools", ".catalog.json", "{{\"version\":\"1.0\",\"sha256\":\"{s}\",\"repository\":\"{s}\"}}", .{ &std.fmt.bytesToHex(sha, .lower), "wraith.io" });
+    }
+    const record = std.json.fmt(at, .{});
+    try r.write("plugins\\tools", ".catalog.json", "{{\"version\":\"1.0\",\"sha256\":\"{s}\",\"repository\":{f}}}", .{ &std.fmt.bytesToHex(sha, .lower), record });
+
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.removeRepository("wraith.io")));
+    try rt.await(c.io(), daemon.removeRepository(at));
+    try testing.expectError(error.NotFound, rt.await(c.io(), daemon.removeRepository(at)));
+    const left = try rt.await(c.io(), daemon.available(null));
+    try testing.expectEqual(1, left.len);
+    try testing.expect(!left[0].byHand and left[0].repository.optional() != null and left[0].repositories.len == 0);
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.updatePlugins("tools")));
 }
 
 /// A game's runtime, as it hears of the theme.
@@ -514,8 +605,12 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try testing.expect(!found.slice()[1].off);
 
     // What it looks like while its proxy starts it with the console
-    try r.daemon.proxied_consoles.append(testing.allocator, "c:\\Example\\game.exe");
-    try testing.expect((try rt.await(game.io(), joined.join(session))).console);
+    try r.daemon.proxied.append(testing.allocator, .{ .exe = "c:\\Example\\game.exe", .with = .{ .console = true, .plugins = .builtin } });
+    const proxied = try rt.await(game.io(), joined.join(session));
+    try testing.expect(proxied.console and proxied.plugins.len == 1);
+    try testing.expectEqual(.builtin, proxied.plugins.slice()[0].source);
+    _ = r.daemon.proxied.pop();
+    try testing.expectEqual(2, (try rt.await(game.io(), joined.join(session))).plugins.len);
 
     // Turned on in the game and saved
     try rt.await(game.io(), joined.setPlugin("example.mine", true));
@@ -696,7 +791,7 @@ test "into a game and out again, at each bitness built" {
         var buf: [16]u8 = undefined;
         const pid = try std.fmt.bufPrint(&buf, "{d}", .{game.pid});
 
-        const in = try rt.await(cli.io(), daemon.inject(pid, false));
+        const in = try rt.await(cli.io(), daemon.inject(pid, false, null));
         try testing.expectEqual(game.pid, in.pid);
         try testing.expectEqualStrings(arch, @tagName(in.arch));
         try testing.expect(!in.reloaded);
@@ -713,7 +808,7 @@ test "into a game and out again, at each bitness built" {
         };
 
         // In already, so it reloads
-        try testing.expect((try rt.await(cli.io(), daemon.inject(pid, false))).reloaded);
+        try testing.expect((try rt.await(cli.io(), daemon.inject(pid, false, null))).reloaded);
         try waitSessions(&cli, daemon, 1);
 
         try rt.await(cli.io(), daemon.unload(game.pid));
@@ -721,14 +816,14 @@ test "into a game and out again, at each bitness built" {
         try testing.expectError(error.NotOurs, rt.await(cli.io(), daemon.unload(game.pid)));
         try testing.expectError(error.NotOurs, rt.await(cli.io(), daemon.reloadWraith(game.pid)));
     }
-    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.inject("no-such-game.example", false)));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.inject("no-such-game.example", false, null)));
 
     // A stop takes Wraith out of games
     const game = try os.process.spawn(testing.allocator, (games[0] orelse games[1]).?, &.{}, .{});
     defer game.close();
     defer game.kill();
     var buf: [16]u8 = undefined;
-    _ = try rt.await(cli.io(), daemon.inject(try std.fmt.bufPrint(&buf, "{d}", .{game.pid}), false));
+    _ = try rt.await(cli.io(), daemon.inject(try std.fmt.bufPrint(&buf, "{d}", .{game.pid}), false, null));
     try waitSessions(&cli, daemon, 1);
     try rt.await(cli.io(), daemon.stop());
     try testing.expectError(error.NotOurs, boot.unload(testing.allocator, game.pid));
@@ -771,7 +866,7 @@ test "a plugin draws on a game's frames, which go on once Wraith's out" {
         defer game.kill();
         // It's already drawing, so this also tests finding frames late
         os.thread.sleepMs(500);
-        _ = try rt.await(cli.io(), daemon.inject(try std.fmt.allocPrint(a, "{d}", .{game.pid}), false));
+        _ = try rt.await(cli.io(), daemon.inject(try std.fmt.allocPrint(a, "{d}", .{game.pid}), false, null));
         try waitSession(&cli, daemon, game.pid);
         const drawn = for (0..500) |_| {
             const figures = try rt.await(cli.io(), daemon.usage(game.pid));
@@ -818,7 +913,7 @@ test "a game that crashes is reported, and ended once the player closes the help
         const game = try os.process.spawn(testing.allocator, at orelse continue, &.{}, .{});
         defer game.close();
         defer game.kill();
-        _ = try rt.await(cli.io(), daemon.inject(try std.fmt.allocPrint(a, "{d}", .{game.pid}), false));
+        _ = try rt.await(cli.io(), daemon.inject(try std.fmt.allocPrint(a, "{d}", .{game.pid}), false, null));
         try waitSession(&cli, daemon, game.pid);
         // For it to hear where its reports go
         os.thread.sleepMs(500);
@@ -868,7 +963,7 @@ test "a reload goes on from where it was: a game told it's fullscreen still is" 
         const exe = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, at orelse continue, testing.allocator);
         defer testing.allocator.free(exe);
         var args = [_]skry.String{.from("--fullscreen")};
-        const in = try rt.await(cli.io(), daemon.launch(exe, &args, false));
+        const in = try rt.await(cli.io(), daemon.launch(exe, &args, false, .anywhere));
         defer _ = os.process.kill(in.pid);
         try waitSession(&cli, daemon, in.pid);
         try testing.expect(titled("fullscreen", in.pid));
@@ -917,7 +1012,7 @@ test "games started with Wraith in, or waited for" {
         const full = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, exe, testing.allocator);
         defer testing.allocator.free(full);
         var first = [_]skry.String{.from("--wraith-first")};
-        const in = try rt.await(cli.io(), daemon.launch(full, &first, false));
+        const in = try rt.await(cli.io(), daemon.launch(full, &first, false, .anywhere));
         defer _ = os.process.kill(in.pid);
         // It ends at once if its own code ran first
         try testing.expect(!os.process.exitsWithin(in.pid, 500));
@@ -925,14 +1020,14 @@ test "games started with Wraith in, or waited for" {
         try waitSession(&cli, daemon, in.pid);
         try rt.await(cli.io(), daemon.unload(in.pid));
     }
-    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.launch("game.exe", &.{}, false)));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.launch("game.exe", &.{}, false, .anywhere)));
 
     const exe = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, (games[0] orelse games[1]).?, testing.allocator);
     defer testing.allocator.free(exe);
     const folder = std.fs.path.dirname(exe).?;
     // By name, `.exe` left off
     const name = std.fs.path.stem(exe);
-    const waiting = daemon.watch(name, false);
+    const waiting = daemon.watch(name, false, .anywhere);
     os.thread.sleepMs(200);
     const game = try os.process.spawn(testing.allocator, exe, &.{}, .{});
     defer game.close();
@@ -942,7 +1037,7 @@ test "games started with Wraith in, or waited for" {
     try waitSession(&cli, daemon, game.pid);
 
     // From a folder, followed as it starts over
-    const followed = daemon.watch(folder, false);
+    const followed = daemon.watch(folder, false, .anywhere);
     os.thread.sleepMs(200);
     const first = try os.process.spawn(testing.allocator, exe, &.{ "--exits", "1500" }, .{});
     defer first.close();
@@ -954,7 +1049,7 @@ test "games started with Wraith in, or waited for" {
     try waitSession(&cli, daemon, again.pid);
 
     // Given up on, which cancels it
-    try testing.expectError(error.Timeout, rt.awaitFor(cli.io(), daemon.watch("no-such-game.example", false), seconds(0.2)));
+    try testing.expectError(error.Timeout, rt.awaitFor(cli.io(), daemon.watch("no-such-game.example", false, .anywhere), seconds(0.2)));
 }
 
 test "a proxy beside a game loads Wraith however it's started" {
@@ -999,7 +1094,7 @@ test "a proxy beside a game loads Wraith however it's started" {
 
         // Started by us, the proxy still does it, with the game's arguments
         var first = [_]skry.String{.from("--wraith-first")};
-        const in = try rt.awaitFor(cli.io(), daemon.launch(exe, &first, false), seconds(30));
+        const in = try rt.awaitFor(cli.io(), daemon.launch(exe, &first, false, .anywhere), seconds(30));
         errdefer _ = os.process.kill(in.pid);
         try testing.expect(!os.process.exitsWithin(in.pid, 500));
         try testing.expectEqualStrings(arch, @tagName(in.arch));
@@ -1010,14 +1105,26 @@ test "a proxy beside a game loads Wraith however it's started" {
         const id = try testing.allocator.dupe(u8, added.id.slice());
         defer testing.allocator.free(id);
         // It waits for a game that ends to start again, so one that crashes is given up on here
-        const played = try rt.awaitFor(cli.io(), daemon.play(id, null, false, false), seconds(30));
+        const played = try rt.awaitFor(cli.io(), daemon.play(id, null, false, false, .anywhere), seconds(30));
         errdefer _ = os.process.kill(played.pid);
         try waitSession(&cli, daemon, played.pid);
         _ = os.process.kill(played.pid);
         _ = os.process.exitsWithin(played.pid, 5000);
 
+        // Without Wraith once, though the proxy's there
+        try rt.await(cli.io(), daemon.playWithout(id, null, &.{}));
+        const alone = for (0..200) |_| {
+            if (try boot.pidOfExe(testing.allocator, exe)) |pid| break pid;
+            os.thread.sleepMs(20);
+        } else return error.NotStarted;
+        errdefer _ = os.process.kill(alone);
+        try testing.expect(!os.process.exitsWithin(alone, 1000));
+        try testing.expectError(error.NotOurs, boot.unload(testing.allocator, alone));
+        _ = os.process.kill(alone);
+        _ = os.process.exitsWithin(alone, 5000);
+
         // Watching for it too, so whichever is first, it only attaches once
-        const waiting = daemon.watch(exe, false);
+        const waiting = daemon.watch(exe, false, .anywhere);
         os.thread.sleepMs(200);
         const watched = try os.process.spawn(testing.allocator, exe, &.{}, .{});
         errdefer _ = os.process.kill(watched.pid);
@@ -1107,7 +1214,7 @@ test "installed games played, unless they've anti-cheat" {
     try testing.expect(std.fs.path.isAbsolute(machine.cli.dir.slice()));
     try testing.expectStringEndsWith(machine.startup.command.slice(), "wraith-launcher.exe\" --tray");
 
-    const in = try rt.await(cli.io(), daemon.play(id, null, false, false));
+    const in = try rt.await(cli.io(), daemon.play(id, null, false, false, .anywhere));
     defer _ = os.process.kill(in.pid);
     try waitSession(&cli, daemon, in.pid);
     const running = try rt.await(cli.io(), daemon.processes(true));
@@ -1139,8 +1246,18 @@ test "installed games played, unless they've anti-cheat" {
     try testing.expect((try rt.await(cli.io(), daemon.attach(id, null, false, false))).reloaded);
     try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.attach(other_id, null, false, false)));
     try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.attach(other_id, null, false, true)));
-    try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.play(other_id, null, false, false)));
-    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.play("example-none", null, false, false)));
+    try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.play(other_id, null, false, false, .anywhere)));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.play("example-none", null, false, false, .anywhere)));
+
+    // Without plugins, which reloading keeps
+    _ = os.process.kill(in.pid);
+    _ = os.process.exitsWithin(in.pid, 5000);
+    const bare = try rt.await(cli.io(), daemon.play(id, null, false, false, .builtin));
+    defer _ = os.process.kill(bare.pid);
+    try waitSession(&cli, daemon, bare.pid);
+    try testing.expect((try rt.await(cli.io(), daemon.attach(id, null, false, false))).reloaded);
+    try waitSession(&cli, daemon, bare.pid);
+    for ((try rt.await(cli.io(), daemon.sessions()))) |x| if (x.pid == bare.pid) try testing.expectEqual(.builtin, x.pluginsFrom);
 
     try rt.await(cli.io(), daemon.removeGame(other_id));
     try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.removeGame(other_id)));

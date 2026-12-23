@@ -25,6 +25,12 @@ pub fn folderAlloc(gpa: std.mem.Allocator, folder: Folder) error{OutOfMemory}!?[
     return try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.span(chars));
 }
 
+/// Tells Explorer that what opens a kind of file changed.
+pub fn kindsChanged() void {
+    const what: Shell.SHCNE_ID = .{ .SHCNE_ASSOCCHANGED = true };
+    Shell.SHChangeNotify(@bitCast(what), .{}, null, null);
+}
+
 /// Makes a `.lnk` at `path` to the exe `target`, with its icon, replacing any there. COM must be initialised on this thread.
 pub fn shortcut(gpa: std.mem.Allocator, path: []const u8, target: []const u8, description: []const u8) error{ OutOfMemory, Unexpected }!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);

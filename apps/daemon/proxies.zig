@@ -35,11 +35,18 @@ pub const Folder = struct {
         cwd.copyFile(source, cwd, try f.dllPath(pick), f.io, .{}) catch |err| return denied(err);
         const said = std.fmt.allocPrint(f.a, "{s}\r\n{s}\r\n", .{ where, pipe orelse "" }) catch return error.Failed;
         cwd.writeFile(f.io, .{ .sub_path = try f.beside(std.mem.span(L.proxyPath)), .data = said }) catch |err| return denied(err);
+        // Left by a start that never came
+        cwd.deleteFile(f.io, try f.beside(std.mem.span(L.proxySkip))) catch |err| if (err != error.FileNotFound) return denied(err);
         // Only one, so it loads once
         for (all) |other| if (other != pick and try f.presence(other) == .ours) {
             cwd.deleteFile(f.io, try f.dllPath(other)) catch |err| return denied(err);
         };
         return .{ .dll = pick, .arch = of };
+    }
+
+    /// The next start is without Wraith.
+    pub fn skipOnce(f: Folder) Error!void {
+        std.Io.Dir.cwd().writeFile(f.io, .{ .sub_path = try f.beside(std.mem.span(L.proxySkip)), .data = "" }) catch |err| return denied(err);
     }
 
     /// Takes out ours and what came with it. False if there was none.
@@ -51,7 +58,7 @@ pub const Folder = struct {
             removed = true;
         };
         if (!removed) return false;
-        for ([_][]const u8{ std.mem.span(L.proxyPath), std.mem.span(L.proxyLog) }) |name| {
+        for ([_][]const u8{ std.mem.span(L.proxyPath), std.mem.span(L.proxyLog), std.mem.span(L.proxySkip) }) |name| {
             cwd.deleteFile(f.io, try f.beside(name)) catch |err| if (err != error.FileNotFound) return denied(err);
         }
         return true;

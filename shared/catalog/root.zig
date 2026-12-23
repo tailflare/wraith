@@ -17,6 +17,7 @@ const log = std.log.scoped(.catalog);
 
 pub const essentials = @import("essentials.zig");
 pub const installs = @import("installs.zig");
+pub const Repository = @import("Repository.zig");
 
 pub const Error = Why.Error;
 
@@ -52,6 +53,45 @@ pub const Catalog = struct {
 
     /// Why the saved copy is used instead of the site's, if it is.
     offline: ?[]const u8 = null,
+
+    /// Why there's nothing of the site's, not even saved.
+    missing: ?[]const u8 = null,
+
+    /// Those the player added.
+    others: []const Repository = &.{},
+
+    /// With nothing in it.
+    pub const none: Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = "" };
+
+    /// A repository's plugins.
+    pub const Stock = struct { address: []const u8, plugins: *const W.PluginIndex };
+
+    /// Every repository's, the one at `first` before the rest and the site's before others'.
+    pub fn stocks(c: *const Catalog, a: std.mem.Allocator, first: []const u8) error{OutOfMemory}![]const Stock {
+        const out = try a.alloc(Stock, c.others.len + 1);
+        out[0] = .{ .address = Repository.site, .plugins = &c.plugins };
+        for (c.others, out[1..]) |*o, *to| to.* = .{ .address = o.added.address, .plugins = &o.plugins };
+        for (out, 0..) |s, i| if (Repository.same(s.address, first)) {
+            std.mem.copyBackwards(Stock, out[1 .. i + 1], out[0..i]);
+            out[0] = s;
+            break;
+        };
+        return out;
+    }
+
+    /// The plugins of the one at `address`, or null if it isn't the player's.
+    pub fn stockOf(c: *const Catalog, address: []const u8) ?*const W.PluginIndex {
+        if (std.mem.eql(u8, address, Repository.site)) return &c.plugins;
+        for (c.others) |*o| if (Repository.same(o.added.address, address)) return &o.plugins;
+        return null;
+    }
+
+    /// Why the one at `address` couldn't be read now, if it couldn't.
+    pub fn problemOf(c: *const Catalog, address: []const u8) ?[]const u8 {
+        if (std.mem.eql(u8, address, Repository.site)) return c.missing orelse c.offline;
+        for (c.others) |*o| if (Repository.same(o.added.address, address)) return o.problem;
+        return null;
+    }
 
     /// `id` and every other id its game goes by.
     pub fn idsOf(c: Catalog, a: std.mem.Allocator, id: []const u8) error{OutOfMemory}![]const []const u8 {
@@ -123,12 +163,16 @@ fn fresh(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, fold
     const c = try parse(a, api, texts, source.url, why);
     for (got, names) |g, name| {
         const file = g.file catch continue;
-        const path = try std.fs.path.join(a, &.{ folder, name });
-        files.writeOne(a, io, path, file.text) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
-        const sig = try sigOf(a, path);
-        files.writeOne(a, io, sig, file.signature) catch |err| return why.fail("can't write {s}: {t}", .{ sig, err });
+        try save(a, io, folder, name, file, why);
     }
     return c;
+}
+
+pub fn save(a: std.mem.Allocator, io: std.Io, folder: []const u8, name: []const u8, file: Signed, why: *Why) Error!void {
+    const path = try std.fs.path.join(a, &.{ folder, name });
+    files.writeOne(a, io, path, file.text) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
+    const sig = try sigOf(a, path);
+    files.writeOne(a, io, sig, file.signature orelse return) catch |err| return why.fail("can't write {s}: {t}", .{ sig, err });
 }
 
 /// The copy saved in `folder`, checked again, as what's saved could have been changed.
@@ -144,23 +188,26 @@ fn savedText(a: std.mem.Allocator, io: std.Io, folder: []const u8, name: []const
     return if (signed(a, io, folder, name, key, &why)) |s| s.text else |err| if (err == error.OutOfMemory) error.OutOfMemory else "";
 }
 
-const Signed = struct { text: []const u8, signature: []const u8 };
+/// A file, and its signature if it has to be signed.
+pub const Signed = struct { text: []const u8, signature: ?[]const u8 };
 
-const Got = struct {
+pub const Got = struct {
     why: Why,
     file: Error!Signed = error.Failed,
 
-    fn get(g: *Got, a: std.mem.Allocator, io: std.Io, from: []const u8, name: []const u8, key: []const u8) void {
+    pub fn get(g: *Got, a: std.mem.Allocator, io: std.Io, from: []const u8, name: []const u8, key: ?[]const u8) void {
         g.file = signed(a, io, from, name, key, &g.why);
     }
 };
 
-/// `name` in `from`, a URL or a folder, checked against the `.sig` beside it.
-fn signed(a: std.mem.Allocator, io: std.Io, from: []const u8, name: []const u8, key: []const u8, why: *Why) Error!Signed {
+/// `name` in `from`, a URL or a folder, checked against the `.sig` beside it if there's a `key`.
+pub fn signed(a: std.mem.Allocator, io: std.Io, from: []const u8, name: []const u8, key: ?[]const u8, why: *Why) Error!Signed {
     const at = try std.mem.join(a, "/", &.{ from, name });
-    const s: Signed = .{ .text = try install.fetch.text(a, io, at, why), .signature = try install.fetch.text(a, io, try sigOf(a, at), why) };
-    install.keys.verify(s.text, s.signature, key) catch return why.fail("{s} isn't signed by the catalog's key", .{at});
-    return s;
+    const text = try install.fetch.text(a, io, at, why);
+    const by = key orelse return .{ .text = text, .signature = null };
+    const signature = try install.fetch.text(a, io, try sigOf(a, at), why);
+    install.keys.verify(text, signature, by) catch return why.fail("{s} isn't signed by its repository's key", .{at});
+    return .{ .text = text, .signature = signature };
 }
 
 fn parse(a: std.mem.Allocator, api: *const Api, texts: [names.len][]const u8, from: []const u8, why: *Why) Error!Catalog {
@@ -177,6 +224,7 @@ const testing = std.testing;
 test {
     _ = essentials;
     _ = installs;
+    _ = Repository;
 }
 
 const plugins_json = std.fmt.comptimePrint(

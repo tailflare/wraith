@@ -17,6 +17,7 @@ const Logs = @import("Logs.zig");
 const Machine = @import("Machine.zig");
 const Play = @import("Play.zig");
 const Plugins = @import("Plugins.zig");
+const Repositories = @import("Repositories.zig");
 const Prefs = @import("Prefs.zig");
 const Processes = @import("Processes.zig");
 const Running = @import("Running.zig");
@@ -79,6 +80,7 @@ prefs: Prefs,
 library: Library,
 game: Game,
 plugins: Plugins,
+repositories: Repositories,
 play: Play,
 running: Running,
 processes: Processes,
@@ -140,6 +142,7 @@ pub fn init(m: *Model, a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, un
         .library = .{ .m = m },
         .game = .{ .m = m },
         .plugins = .{ .m = m },
+        .repositories = .{ .m = m },
         .play = .{ .m = m },
         .running = .{ .m = m },
         .processes = .{ .m = m },
@@ -162,6 +165,7 @@ pub fn deinit(m: *Model) void {
     m.library.deinit();
     m.game.deinit();
     m.plugins.deinit();
+    m.repositories.deinit();
     m.play.deinit();
     m.running.deinit();
     m.processes.deinit();
@@ -215,6 +219,7 @@ fn heardChanges(m: *Model, answer: ?C.Changes) void {
     if (c.games) m.askGames();
     if (c.plugins) {
         m.plugins.ask();
+        m.repositories.load();
         m.game.askListed();
     }
     if (c.pluginWork) m.plugins.askWork();
@@ -402,7 +407,7 @@ pub fn go(m: *Model, to: Screen, id: []const u8) void {
     bell.set();
 }
 
-/// A `wraith://` link, which opens its screen, or signs in. Any thread.
+/// A `wraith://` link, which opens its screen, or signs in, or a `.wrp`'s path. Any thread.
 pub fn follow(m: *Model, link: []const u8) void {
     m.lock.lock();
     defer m.lock.unlock();
@@ -428,7 +433,10 @@ fn moveOn(m: *Model) void {
     }
     if (!known) m.say("That link isn't one Wraith knows.");
     switch (m.screen) {
-        .plugins => m.plugins.ask(),
+        .plugins => {
+            m.plugins.ask();
+            m.plugins.readFile();
+        },
         .game => m.game.askListed(),
         else => {},
     }

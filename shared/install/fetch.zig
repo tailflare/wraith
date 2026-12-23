@@ -23,6 +23,14 @@ pub fn text(a: std.mem.Allocator, io: std.Io, url: []const u8, why: *Why) Error!
     return body.reader.allocRemaining(a, .unlimited) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s} stopped downloading", .{url});
 }
 
+/// As `text`, or null if there's nothing there.
+pub fn textIfAny(a: std.mem.Allocator, io: std.Io, url: []const u8, why: *Why) Error!?[]const u8 {
+    var body: Body = undefined;
+    body.open(a, io, url, why) catch |err| return if (err == error.Failed and body.is_missing) null else err;
+    defer body.close();
+    return body.reader.allocRemaining(a, .unlimited) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s} stopped downloading", .{url});
+}
+
 /// What a site answered a `post` with.
 pub const Answer = struct { status: u16, text: []const u8 };
 
@@ -79,12 +87,19 @@ const Body = struct {
     io: std.Io,
     buf: [16 << 10]u8,
 
+    /// Whether opening it failed as there's nothing there.
+    is_missing: bool,
+
     const Web = struct { client: std.http.Client, request: std.http.Client.Request, response: std.http.Client.Response, redirects: [8 << 10]u8 };
 
     fn open(b: *Body, a: std.mem.Allocator, io: std.Io, url: []const u8, why: *Why) Error!void {
         b.io = io;
+        b.is_missing = false;
         if (!std.mem.startsWith(u8, url, "https://")) {
-            const file = std.Io.Dir.cwd().openFile(io, url, .{}) catch |err| return why.fail("can't read {s}: {t}", .{ url, err });
+            const file = std.Io.Dir.cwd().openFile(io, url, .{}) catch |err| {
+                b.is_missing = err == error.FileNotFound;
+                return why.fail("can't read {s}: {t}", .{ url, err });
+            };
             b.from = .{ .file = .{ .file = file, .reader = file.reader(io, &b.buf) } };
             b.reader = &b.from.file.reader.interface;
             return;
@@ -99,6 +114,7 @@ const Body = struct {
         errdefer w.request.deinit();
         w.request.sendBodiless() catch |err| return unreached(url, err, why);
         w.response = w.request.receiveHead(&w.redirects) catch |err| return unreached(url, err, why);
+        b.is_missing = w.response.head.status == .not_found;
         if (w.response.head.status != .ok) return why.fail("{s} answered {d}", .{ url, @backingInt(w.response.head.status) });
         b.reader = w.response.reader(&b.buf);
     }

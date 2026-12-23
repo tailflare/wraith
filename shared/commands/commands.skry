@@ -154,6 +154,23 @@ struct Names {
     features: []Feature,
 }
 
+/// Somewhere plugins come from. wraith.io is built in, and always first.
+struct Repository {
+    /// `wraith.io`, an `https://` address or a folder's full path.
+    address: string,
+
+    builtin: bool,
+
+    /// Whether its plugins have to be signed by the key it had when it was added.
+    isSigned: bool,
+
+    /// How many plugins it has for this Wraith.
+    plugins: u32,
+
+    /// Why it can't be had. Its plugins are then as they were last.
+    problem: ?string,
+}
+
 /// Which parts have changed since the `change` given to `changes`. All of them for 0.
 struct Changes {
     /// Different each time any part changes.
@@ -168,7 +185,7 @@ struct Changes {
     /// As `games`.
     games: bool,
 
-    /// Installed plugins, as `available`.
+    /// Installed plugins, as `available`, and `repositories`.
     plugins: bool,
 
     pluginWork: bool,
@@ -234,17 +251,17 @@ trait Daemon {
     /// Anti-cheat running on the PC, in its processes and drivers, rather than with one game.
     async fn anticheat() []Wraith.AntiCheat;
 
-    /// Attaches to a process by pid or exe name, or reloads if already attached. `console` opens a console with the log.
-    async fn inject(target: string, console: bool) BootError!Injected;
+    /// Attaches to a process by pid or exe name, or reloads if already attached. `console` opens a console with the log. Without `plugins`, a reloaded one's are from where they were.
+    async fn inject(target: string, console: bool, plugins: ?Link.PluginsFrom) BootError!Injected;
 
     /// Attaches to a running installed game, or reloads. Uses `exe` if running, or else the known or biggest exe.
     async fn attach(id: string, exe: ?string, console: bool, ignoreAntiCheat: bool) BootError!Injected;
 
     /// Starts an exe by full path with Wraith attached before its code runs. Follows it if its store restarts it.
-    async fn launch(exe: string, args: []string, console: bool) BootError!Injected;
+    async fn launch(exe: string, args: []string, console: bool, plugins: Link.PluginsFrom) BootError!Injected;
 
     /// Waits for a game to start, then attaches. Takes an exe name, exe path or folder. Follows it if its store restarts it.
-    async fn watch(target: string, console: bool) BootError!Injected;
+    async fn watch(target: string, console: bool, plugins: Link.PluginsFrom) BootError!Injected;
 
     /// Wraith out of a game.
     async fn unload(pid: u32) BootError!void;
@@ -286,7 +303,10 @@ trait Daemon {
     async fn exes(id: string) BootError![]Wraith.Exe;
 
     /// Starts an installed game with Wraith attached, directly or through its store. A proxy loads Wraith instead if there's one. `exe` overrides the store's exe.
-    async fn play(id: string, exe: ?string, console: bool, ignoreAntiCheat: bool) BootError!Injected;
+    async fn play(id: string, exe: ?string, console: bool, ignoreAntiCheat: bool, plugins: Link.PluginsFrom) BootError!Injected;
+
+    /// Starts an installed game without Wraith, even one with a proxy. With `args`, it's by its exe.
+    async fn playWithout(id: string, exe: ?string, args: []string) BootError!void;
 
     /// Our proxy beside a game's exe, given its full path. Null if there isn't one.
     async fn proxy(exe: string) BootError!?Proxy;
@@ -330,13 +350,25 @@ trait Daemon {
     /// What the site calls engines and features. They change with `available`.
     async fn names() Names;
 
-    /// A plugin from the catalog, at `version` or its newest, after what it depends on.
-    async fn installPlugin(id: string, version: ?string) BootError![]Wraith.PluginChange;
+    async fn repositories() BootError![]Repository;
+
+    /// Adds the repository at an `https://` address or in a folder, given its full path.
+    async fn addRepository(address: string) BootError!Repository;
+
+    /// Plugins installed from it stay, but aren't updated. `NotFound` if it isn't one.
+    async fn removeRepository(address: string) BootError!void;
+
+    /// A plugin at `version` or its newest, after what it depends on. It's from `repository`, or for null where it's
+    /// installed from, or the first repository with it.
+    async fn installPlugin(id: string, version: ?string, repository: ?string) BootError![]Wraith.PluginChange;
+
+    /// What installing the `.wrp` at `path`, a full path, would do.
+    async fn readPackage(path: string) BootError!PackageFile;
 
     /// The `.wrp` at `path`, a full path, after what it depends on from the catalog.
     async fn installPackage(path: string) BootError![]Wraith.PluginChange;
 
-    /// A plugin the catalog installed, with every installed plugin that depends on it. An essential's installed again when a game it's for is played.
+    /// A plugin not put there by hand, with every installed plugin that depends on it. An essential's installed again when a game it's for is played.
     async fn uninstallPlugin(id: string) BootError![]Wraith.PluginChange;
 
     /// Updates plugin `id` from the catalog, or every plugin it installed.
@@ -355,6 +387,21 @@ trait Daemon {
 
     /// What's being done to plugins. Playing a game checks its plugins first.
     async fn pluginWork() Wraith.PluginWork;
+}
+
+/// A `.wrp` that could be installed.
+struct PackageFile {
+    /// Its `files` are left out.
+    manifest: Wraith.PluginManifest,
+
+    /// The repository with this same file, `wraith.io` or another's address. Null if none has it.
+    repository: ?string,
+
+    /// The version it would replace.
+    installed: ?string,
+
+    /// Why that repository turned it off, if it did.
+    disabled: ?string,
 }
 
 /// Who's signed in on this PC.

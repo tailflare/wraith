@@ -1,7 +1,8 @@
-//! `wraith publish`: checks and uploads to the site, by trusted publishing from GitHub Actions.
+//! `wraith publish`: checks and uploads to the site, as drafts of who's signed in, or from GitHub Actions by trusted publishing.
 
 const std = @import("std");
 const os = @import("lib_os");
+const installing = @import("shared_install");
 const Sdk = @import("sdk.zig");
 
 /// Where it uploads unless `--site` says.
@@ -20,30 +21,60 @@ pub const Plan = struct {
 
 pub const Checked = enum { new, already, refused };
 
+/// Who it uploads as.
+pub const As = union(enum) {
+    /// No one: it builds and packs, but never talks to the site.
+    simulate,
+
+    /// The GitHub Actions job it's in.
+    oidc,
+
+    /// This PC's sign in, by its token.
+    signed_in: []const u8,
+};
+
 pub const Uploads = struct {
     s: Sdk,
     site: []const u8,
     client: std.http.Client,
 
-    /// Builds and packs, but never talks to the site.
-    simulate: bool,
+    as: As,
+
+    /// Whether any's a draft, to be published on the site.
+    drafted: bool = false,
 
     /// Null if it can't, having said why.
-    pub fn init(s: Sdk, to: []const u8, simulate: bool) !?Uploads {
-        if (!simulate and try os.process.envAlloc(s.a, "ACTIONS_ID_TOKEN_REQUEST_URL") == null) {
-            try s.wrong.writeAll("wraith publish only works in GitHub Actions so far, in a job with id-token: write. --simulate works anywhere\n");
-            return null;
-        }
-        return .{ .s = s, .site = to, .client = .{ .allocator = s.a, .io = s.io }, .simulate = simulate };
+    pub fn init(s: Sdk, to: []const u8, how: enum { simulate, oidc, signed_in }) !?Uploads {
+        const as: As = switch (how) {
+            .simulate => .simulate,
+            .oidc => as: {
+                if (try os.process.envAlloc(s.a, "ACTIONS_ID_TOKEN_REQUEST_URL") != null) break :as .oidc;
+                try s.wrong.writeAll("--oidc only works in GitHub Actions, in a job with id-token: write\n");
+                return null;
+            },
+            .signed_in => .{ .signed_in = (try os.credentials.read(s.a, try installing.signInName(s.a, to)) orelse {
+                try s.wrong.print("You aren't signed in to {s}. Sign in with wraith sign-in, or use --oidc in GitHub Actions\n", .{to});
+                return null;
+            }).secret },
+        };
+        return .{ .s = s, .site = to, .client = .{ .allocator = s.a, .io = s.io }, .as = as };
     }
 
     pub fn deinit(u: *Uploads) void {
         u.client.deinit();
     }
 
+    /// Opens the page to publish drafts on, if there are any.
+    pub fn finish(u: *Uploads) !void {
+        if (!u.drafted) return;
+        const page = try std.fmt.allocPrint(u.s.a, "{s}/publish", .{u.site});
+        try u.s.out.print("Publish it on {s}\n", .{page});
+        os.process.open(u.s.a, page) catch {};
+    }
+
     /// Whether the site would take it, before it's built. Refused says why.
     pub fn check(u: *Uploads, p: Plan) !Checked {
-        if (u.simulate) {
+        if (u.as == .simulate) {
             // What can be known without the site. Any version, so 0.0.0 examples can't go out but are packed
             if (p.author == null) {
                 try u.s.wrong.print("{s}: it has no author. Set it to the account publishing it\n", .{p.id});
@@ -61,24 +92,30 @@ pub const Uploads = struct {
 
     /// Its `.wrp`. One the site has already is left as it is. False if it failed, having said why.
     pub fn upload(u: *Uploads, p: Sdk.Packed) !bool {
-        if (u.simulate) {
+        if (u.as == .simulate) {
             try u.s.out.print("{s} {s} would be uploaded to {s}\n", .{ p.id, p.version, u.site });
             return true;
         }
         const Done = struct { id: []const u8 = "", version: []const u8 = "", status: []const u8 = "", warnings: []const []const u8 = &.{}, already: bool = false, @"error": ?[]const u8 = null };
         const done = try u.post(Done, "/api/publish", p.wrp, "application/octet-stream") orelse return false;
         try u.s.out.print("{s} {s} is {s}{s}\n", .{ done.id, done.version, if (done.already) "already " else "", statusText(done.status) });
+        if (std.mem.eql(u8, done.status, "draft")) u.drafted = true;
         for (done.warnings) |w| try u.s.out.print("warning: {s}\n", .{w});
         return true;
     }
 
     fn statusText(status: []const u8) []const u8 {
-        return if (std.mem.eql(u8, status, "published")) "published" else "waiting for review";
+        if (std.mem.eql(u8, status, "published")) return "published";
+        return if (std.mem.eql(u8, status, "draft")) "uploaded as a draft" else "waiting for review";
     }
 
-    /// The site's answer, or null if it refused, having said why. Each gets a new token, as they only last minutes.
+    /// The site's answer, or null if it refused, having said why. Each of a job's gets a new token, as they only last minutes.
     fn post(u: *Uploads, comptime T: type, path: []const u8, body: []const u8, content_type: []const u8) !?T {
-        const key = try u.token() orelse return null;
+        const key = switch (u.as) {
+            .simulate => unreachable,
+            .oidc => try u.token() orelse return null,
+            .signed_in => |t| t,
+        };
         const url = try std.mem.concat(u.s.a, u8, &.{ u.site, path });
         var answer: std.Io.Writer.Allocating = .init(u.s.a);
         const result = u.client.fetch(.{

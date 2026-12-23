@@ -6,6 +6,7 @@ const kit = @import("lib_ui");
 const W = @import("wraith").Wraith;
 const Model = @import("../model/Model.zig");
 const Plugins = @import("../model/Plugins.zig");
+const Repositories = @import("../model/Repositories.zig");
 const Page = @import("Page.zig");
 
 const Ui = kit.Ui;
@@ -16,11 +17,14 @@ pub fn show(p: Page, page: Ui.View) !void {
     const l = &m.plugins;
     const ui, const head = p.titled(page, "PLUGINS");
     head.gap();
+    head.button("INSTALL A FILE", .init(l, Plugins.pickFile));
+    head.button("REPOSITORIES", .init(&m.repositories, Repositories.show));
     head.button("ON THE SITE", try p.press(follow, .{ m, try std.fmt.allocPrint(p.a, "{s}/plugins", .{site(l)}) }));
     const updates = l.updates();
     if (updates > 0) head.with(.{ .tone = .main, .enabled = !l.isBusy("") }).button(try p.print("UPDATE ALL · {d}", .{updates}), try p.press(Plugins.update, .{ l, "" }));
 
     try offer(p, ui);
+    try file(p, ui);
 
     const bar = ui.with(.{ .spacing = 6 }).flow();
     for ([_]Plugins.Show{ .yours, .installed, .updates, .all }, [_][]const u8{ "FOR YOUR GAMES", "INSTALLED", "UPDATES", "ALL" }) |show_, label| {
@@ -73,21 +77,53 @@ fn offer(p: Page, ui: Ui.View) !void {
     box.heading(try p.print("Install {s} {s}?", .{ about.title.slice(), version }));
     if (about.author.optional()) |by| box.with(.{ .size = .small, .tone = .quiet }).text(try p.print("by {s}", .{by}));
     if (about.summary.optional()) |summary| box.text(summary);
-    box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, one)).slice());
+    box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, one.manifest.games.slice(), one.yours)).slice());
     if (have) |v| box.text(try p.print("You have {s}.", .{v}));
-    if (try alsoInstalls(p, one)) |also| box.text(also.slice());
+    if (try alsoInstalls(p, about.depends.slice())) |also| box.text(also.slice());
     const acts = box.with(.{ .spacing = 10 }).row();
     acts.with(.{ .tone = .main }).button("INSTALL", .init(l, Plugins.installOffered));
     acts.button("NOT NOW", .init(l, Plugins.dismiss));
 }
 
-/// Like "Also installs Granite.", for what it depends on that isn't installed, directly or through others.
-fn alsoInstalls(p: Page, one: *const W.PluginListing) !?Str {
+/// What the `.wrp` to install is.
+fn file(p: Page, ui: Ui.View) !void {
+    const l = &p.m.plugins;
+    if (l.file_path.items.len == 0) return;
+    const box = ui.with(.{ .key = .from("file"), .tone = .main, .spacing = 10 }).card();
+    if (l.file.items.len == 0) return box.text("Loading…");
+    const one = &l.file.items[0];
+    const about = &one.manifest.plugin;
+    const named = try p.print("{s} {s}", .{ about.title.slice(), about.version.slice() });
+    if (l.isBusy(one.manifest.id.slice())) return box.text(try p.print("Installing {s}…", .{named}));
+    if (l.file_installed) {
+        box.text(try p.print("{s} is installed.", .{named}));
+        return box.button("OK", .init(l, Plugins.dismissFile));
+    }
+    box.heading(try p.print("Install {s}?", .{named}));
+    box.with(.{ .size = .small, .tone = .quiet }).text(if (about.author.optional()) |by| try p.print("by {s} · {s}", .{ by, l.file_path.items }) else try p.a.dupe(u8, l.file_path.items));
+    if (about.summary.optional()) |summary| box.text(summary);
+    box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, one.manifest.games.slice(), 0)).slice());
+    if (one.installed.optional()) |v| box.text(if (v.len > 0) try p.print("Replaces {s}, which you have.", .{v}) else "Replaces the one you have.");
+    if (try alsoInstalls(p, about.depends.slice())) |also| box.text(also.slice());
+    if (one.disabled.optional()) |why| box.with(.{ .tone = .danger }).text(try p.print("Turned off where it's from: {s}", .{why}));
+    if (one.repository.optional()) |r| {
+        box.text(try p.print("It's the same file as on {s}.", .{r}));
+    } else {
+        const compiled = about.native.get() != null or about.dotnet.get() != null;
+        box.with(.{ .tone = .warning }).text(if (compiled) "It isn't from wraith.io or your repositories, and has compiled code, which can do anything on your PC. Only install it if you trust who made it." else "It isn't from wraith.io or your repositories. Only install it if you trust who made it.");
+    }
+    const acts = box.with(.{ .spacing = 10 }).row();
+    acts.with(.{ .tone = .main }).button("INSTALL", .init(l, Plugins.installFile));
+    acts.button("NOT NOW", .init(l, Plugins.dismissFile));
+}
+
+/// Like "Also installs Granite.", for those of `depends` aren't installed, directly or through others.
+fn alsoInstalls(p: Page, depends: []const W.Dependency) !?Str {
     var seen: std.ArrayList([]const u8) = .empty;
-    var next: std.ArrayList(*const W.PluginListing) = .empty;
-    try next.append(p.a, one);
+    var next: std.ArrayList([]const W.Dependency) = .empty;
+    try next.append(p.a, depends);
     var titles: std.ArrayList([]const u8) = .empty;
-    while (next.pop()) |x| for (x.manifest.plugin.depends.slice()) |dep| {
+    while (next.pop()) |all| for (all) |dep| {
         const id = dep.id.slice();
         if (for (seen.items) |s| {
             if (std.mem.eql(u8, s, id)) break true;
@@ -99,7 +135,7 @@ fn alsoInstalls(p: Page, one: *const W.PluginListing) !?Str {
         };
         if (l.installed.optional() != null) continue;
         try titles.append(p.a, l.manifest.plugin.title.slice());
-        try next.append(p.a, l);
+        try next.append(p.a, l.manifest.plugin.depends.slice());
     };
     if (titles.items.len == 0) return null;
     var out: std.ArrayList(u8) = .empty;
@@ -125,14 +161,24 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     name.with(.{ .size = .small, .tone = .quiet }).text(if (about.author.optional()) |by| try p.print("by {s} · {s}", .{ by, one.manifest.plugin.version.slice() }) else one.manifest.plugin.version.slice());
     try chips(p, top.with(.{ .spacing = 6 }).flow(), one);
     if (about.summary.optional()) |summary| c.text(summary);
-    if (one.disabled.optional()) |why| c.with(.{ .tone = .danger }).text(try p.print("Turned off on the site: {s}", .{why}));
+    const other = if (one.repository.optional()) |r| if (std.mem.eql(u8, r, "wraith.io")) null else r else null;
+    if (one.disabled.optional()) |why| c.with(.{ .tone = .danger }).text(try p.print("Turned off where it's from: {s}", .{why}));
+    if (other) |r| c.with(.{ .size = .small, .tone = .quiet }).text(try p.print("From {s}", .{r}));
 
     const foot = c.with(.{ .spacing = 10 }).row();
-    foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text((try forWhat(p, one)).slice());
+    foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text((try forWhat(p, one.manifest.games.slice(), one.yours)).slice());
     const busy = l.isBusy(id);
     if (busy) return foot.with(.{ .size = .small, .tone = .main }).text("WORKING…");
     if (Plugins.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}), try p.press(Plugins.update, .{ l, id }));
     if (one.installed.optional() == null and !one.builtin) foot.with(.{ .tone = .main }).button("INSTALL", try p.press(Plugins.install, .{ l, id }));
+    if (!one.builtin and !one.byHand and one.repositories.len > 1) {
+        const menu = foot.with(.{ .key = .from("from"), .icon = .from("chevron-down"), .tip = .from("Install it from another repository") }).menu("");
+        for (one.repositories.slice()) |r| {
+            if (one.installed.optional() != null and std.mem.eql(u8, r.slice(), one.repository.slice())) continue;
+            const from = try p.a.dupe(u8, r.slice());
+            menu.command(try p.print("Install from {s}", .{from}), &.{}, try p.press(Plugins.installFrom, .{ l, id, @as(?[]const u8, from) }));
+        }
+    }
     try uninstallButton(p, foot, one);
     if (one.page.optional()) |page| foot.button("ON THE SITE", try p.press(follow, .{ p.m, try p.a.dupe(u8, page) }));
     try uninstallWarning(p, c, one);
@@ -175,7 +221,7 @@ fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     for (one.tags.slice()) |t| ui.with(.{ .key = t.id, .size = .small, .tone = toneOf(t.tone) }).tag(try p.upper(t.title.slice()));
     if (one.builtin) ui.with(.{ .size = .small, .tone = .second }).tag("BUILT-IN");
     if (Plugins.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}));
-    if (one.byHand) ui.with(.{ .size = .small }).tag("BY HAND") else if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag("INSTALLED");
+    if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag(if (one.byHand) "BY HAND" else if (one.repository.optional() == null) "FROM A FILE" else "INSTALLED");
 }
 
 fn toneOf(t: W.TagTone) Ui.Tone {
@@ -194,21 +240,21 @@ fn forEngine(g: W.PluginGame) bool {
 }
 
 /// The games it's for, or its engines and how many of the player's games those are.
-fn forWhat(p: Page, one: *const W.PluginListing) !Str {
+fn forWhat(p: Page, games: []const W.PluginGame, yours: u32) !Str {
     var out: std.ArrayList(u8) = .empty;
     var named = false;
     var engined = false;
-    for (one.manifest.games.slice()) |g| if (!forEngine(g)) {
+    for (games) |g| if (!forEngine(g)) {
         try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", g.name.slice() });
         named = true;
     };
-    for (one.manifest.games.slice()) |g| if (forEngine(g)) {
+    for (games) |g| if (forEngine(g)) {
         try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", p.m.plugins.engineName(g.engine.optional().?) });
         engined = true;
     };
     if (engined) try out.appendSlice(p.a, " games");
     if (out.items.len == 0) try out.appendSlice(p.a, "Any game");
-    if (!named and one.yours > 0) try out.print(p.a, " · {d} of yours", .{one.yours});
+    if (!named and yours > 0) try out.print(p.a, " · {d} of yours", .{yours});
     return .from(out.items);
 }
 

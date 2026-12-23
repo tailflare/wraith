@@ -69,8 +69,8 @@ fn moveGames(a: std.mem.Allocator, io: std.Io, install: Install, moving: []const
     const exe = try std.fs.path.join(a, &.{ try install.bin(a, io) orelse return, "wraith.exe" });
     for (moving) |m| {
         const pid = try std.fmt.allocPrint(a, "{d}", .{m.pid});
-        const args: []const []const u8 = &.{ "--quiet", "inject", pid, "--console" };
-        const started = os.process.spawn(a, exe, args[0..if (m.console) 4 else 3], .{ .detached = true }) catch continue;
+        const args: []const []const u8 = &.{ "--quiet", "inject", pid, "--plugins", @tagName(m.with.plugins), "--console" };
+        const started = os.process.spawn(a, exe, args[0..if (m.with.console) 6 else 5], .{ .detached = true }) catch continue;
         started.close();
     }
 }

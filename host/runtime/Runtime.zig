@@ -91,6 +91,9 @@ about: About,
 /// The daemon's pipe, from `Init`. Empty for this user's own.
 pipe: []const u8,
 
+/// Which plugins the game was started with.
+plugins_from: L.PluginsFrom,
+
 unit: core.Unit,
 line: ?*core.Line = null,
 daemon: L.Daemon = .none,
@@ -122,7 +125,7 @@ pub fn start(init: *const L.Init) !*Runtime {
     errdefer gpa.free(pipe);
     const runtime: rt.Runtime = .from(try skry_rt.Runtime.create(usage.heap.named("promises")));
     errdefer runtime.drop();
-    r.* = .{ .fibers = undefined, .runtime = runtime, .api = try .init(usage.heap.named("api")), .bridges = .{ .a = usage.heap.named("bridges") }, .log = .init(usage.heap.named("log")), .found = .init(gpa), .figures = .{ .runtime = runtime, .fibers = &r.fibers }, .about = undefined, .assets = undefined, .pipe = pipe, .unit = undefined };
+    r.* = .{ .fibers = undefined, .runtime = runtime, .api = try .init(usage.heap.named("api")), .bridges = .{ .a = usage.heap.named("bridges") }, .log = .init(usage.heap.named("log")), .found = .init(gpa), .figures = .{ .runtime = runtime, .fibers = &r.fibers }, .about = undefined, .assets = undefined, .pipe = pipe, .plugins_from = init.pluginsFrom, .unit = undefined };
     errdefer r.found.deinit();
     r.about = try .init(r.found.allocator());
     r.assets = try .init(usage.heap.named("assets"));
@@ -288,6 +291,7 @@ fn join(r: *Runtime) !void {
         .arch = if (builtin.cpu.arch == .x86) .x86 else .x64,
         .version = r.about.said.version,
         .install = install,
+        .pluginsFrom = r.plugins_from,
     });
     // Valid until this thread takes it again, so read it now
     const found = try rt.await(io, joined);
@@ -298,7 +302,7 @@ fn join(r: *Runtime) !void {
     const roots: core.Roots = .{ .roaming = found.roaming.slice(), .local = found.local.slice() };
     try r.setRoots(roots, &install, found.bin.slice());
     r.reportIn(roots, r.about.said.bin.slice());
-    try r.player.project.begin(try roots.project(a, install.id.slice()), install.name.optional() orelse std.fs.path.stem(exe));
+    if (r.plugins_from == .builtin) r.print(.info, "started without plugins, so its project isn't opened", .{}) else try r.player.project.begin(try roots.project(a, install.id.slice()), install.name.optional() orelse std.fs.path.stem(exe));
     r.openSigs(try roots.gameSigs(a, install.id.slice())) catch |err| r.print(.warn, "can't save the signature cache: {t}", .{err});
     r.assets.names.open(&r.fibers, try roots.gameNames(a, install.id.slice())) catch |err| r.print(.warn, "can't save asset names: {t}", .{err});
     for (found.plugins.slice()) |f| try r.plugins.read(io, f.folder.slice(), .{ .source = f.source, .off = f.off, .from = f.from.slice() });

@@ -44,7 +44,7 @@ pub const Options = struct {
     /// Start in the tray.
     hidden: bool,
 
-    /// The `wraith://` link it was started with.
+    /// The `wraith://` link or `.wrp` it was started with.
     link: ?[]const u8 = null,
 };
 

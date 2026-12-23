@@ -108,7 +108,7 @@ pub fn tick(acc: *Account) void {
 
 /// Where the token's saved, by the site it's for.
 fn targetOf(a: std.mem.Allocator, d: *const Daemon) error{OutOfMemory}![]u8 {
-    return std.fmt.allocPrint(a, "Wraith {s}", .{d.options.catalog.site});
+    return installing.signInName(a, d.options.catalog.site);
 }
 
 /// Settles `resolver` with how it is now.

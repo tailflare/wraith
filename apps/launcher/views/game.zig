@@ -58,6 +58,12 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
     if (archOf(g, s)) |arch| tags.tag(try p.upper(@tagName(arch)));
     const without = m.attachableOf(id);
     if (s != null) tags.with(.{ .tone = .main, .on = true }).tag("ATTACHED") else if (without != null) tags.tag("NOT ATTACHED");
+    if (s) |x| switch (x.pluginsFrom) {
+        .anywhere => {},
+        .site => tags.with(.{ .tone = .warning }).tag("NO THIRD-PARTY PLUGINS"),
+        .builtin => tags.with(.{ .tone = .warning }).tag("NO PLUGINS"),
+        else => {},
+    };
 
     ui.with(.{ .size = .big }).title(try p.upper(words.nameOf(g)));
     const when = if (s) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (without) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (g.lastPlayed.get()) |at| try std.fmt.allocPrint(p.a, "Last played {s}", .{try words.ago(p.a, at)}) else "Never played";
@@ -78,7 +84,16 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
         main.button(if (checking) "CHECKING PLUGINS…" else x.what, .none);
         acts.with(.{ .size = .big }).button("CANCEL", .init(&m.play, Play.giveUp));
     } else {
-        if (without != null) main.button("ATTACH", try p.press(Play.attach, .{ &m.play, id })) else main.button("PLAY", try p.press(Play.play, .{ &m.play, id }));
+        if (without != null) main.button("ATTACH", try p.press(Play.attach, .{ &m.play, id })) else {
+            const both = acts.with(.{ .spacing = 2 }).row();
+            const enabled = m.play.starting == null and m.running.busy == 0;
+            both.with(.{ .size = .big, .tone = .main, .enabled = enabled }).button("PLAY", try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.anywhere }));
+            const ways = both.with(.{ .key = .from("ways"), .size = .big, .tone = .main, .enabled = enabled, .icon = .from("chevron-down"), .tip = .from("Other ways to play") }).menu("");
+            ways.command("Play", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.anywhere }));
+            ways.command("Play without third-party plugins", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.site }));
+            ways.command("Play without plugins", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.builtin }));
+            ways.command("Play without Wraith", &.{}, try p.press(Play.playWithout, .{ &m.play, id }));
+        }
         if (g.added) acts.with(.{ .size = .big, .tone = .danger }).button("REMOVE", try p.press(Model.removeGame, .{ m, id }));
     }
 }
@@ -162,7 +177,7 @@ fn unsortedRows(p: Page) ![]Row {
             .on = !one.off,
             .kind = if (one.builtin) .builtin else if (one.essential) .essential else if (one.byHand) .by_hand else .installed,
             .summary = one.manifest.plugin.summary.optional(),
-            .problem = if (one.disabled.optional()) |why| try std.fmt.allocPrint(p.a, "Turned off on the site: {s}", .{why}) else null,
+            .problem = if (one.disabled.optional()) |why| try std.fmt.allocPrint(p.a, "Turned off where it's from: {s}", .{why}) else null,
             .needed_by = try titlesOf(p, game, one.neededBy.slice()),
         });
     }

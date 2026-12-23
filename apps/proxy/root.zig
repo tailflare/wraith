@@ -40,6 +40,10 @@ pub fn DllMain(_: *anyopaque, reason: u32, _: ?*anyopaque) std.os.windows.BOOL {
         log(.OPEN_ALWAYS, "can't load Windows' " ++ forward.fileName(dll) ++ ": {t}", .{err});
         return .FALSE;
     };
+    if (skipped()) {
+        log(.OPEN_ALWAYS, "started without Wraith, as asked", .{});
+        return .TRUE;
+    }
     EntryGate.hold(gate_ms) catch |err| log(.OPEN_ALWAYS, "can't hold the game until Wraith loads, so it may miss the start: {t}", .{err});
     const thread = os.thread.spawn("Wraith loader", {}, load) catch |err| {
         log(.OPEN_ALWAYS, "can't start loading Wraith: {t}", .{err});
@@ -105,13 +109,24 @@ const Where = struct {
     }
 };
 
+/// Whether this start's to be without Wraith, only once.
+fn skipped() bool {
+    var fixed: std.heap.FixedBufferAllocator = .init(&path_buf);
+    const wide = beside(fixed.allocator(), L.proxySkip) orelse return false;
+    return sys.ok(FileSystem.DeleteFileW(wide));
+}
+
+fn beside(a: std.mem.Allocator, name: [*:0]const u8) ?[:0]const u16 {
+    const self = (os.Library.containing(@ptrCast(&path_buf)) orelse return null).pathAlloc(a) catch return null;
+    const path = std.fs.path.join(a, &.{ std.fs.path.dirname(self) orelse return null, std.mem.span(name) }) catch return null;
+    return std.unicode.utf8ToUtf16LeAllocZ(a, path) catch null;
+}
+
 /// To the log beside us, as nothing else can hear this early.
 fn log(how: FileSystem.FILE_CREATION_DISPOSITION, comptime fmt: []const u8, args: anytype) void {
     var fixed: std.heap.FixedBufferAllocator = .init(&path_buf);
     const a = fixed.allocator();
-    const self = (os.Library.containing(@ptrCast(&path_buf)) orelse return).pathAlloc(a) catch return;
-    const path = std.fs.path.join(a, &.{ std.fs.path.dirname(self) orelse return, std.mem.span(L.proxyLog) }) catch return;
-    const wide = std.unicode.utf8ToUtf16LeAllocZ(a, path) catch return;
+    const wide = beside(a, L.proxyLog) orelse return;
     const append: FileSystem.FILE_ACCESS_RIGHTS = .{ .FILE_APPEND_DATA = true };
     const file = FileSystem.CreateFileW(wide, @bitCast(append), .{ .FILE_SHARE_READ = true }, null, how, .{ .FILE_ATTRIBUTE_NORMAL = true }, sys.none(F.HANDLE));
     if (@backingInt(file) == @backingInt(F.INVALID_HANDLE_VALUE)) return;

@@ -13,6 +13,7 @@ const game = @import("game.zig");
 const library = @import("library.zig");
 const plugins = @import("plugins.zig");
 const processes = @import("processes.zig");
+const repositories = @import("repositories.zig");
 const running = @import("running.zig");
 const settings = @import("settings.zig");
 const working = @import("working.zig");
@@ -39,6 +40,7 @@ pub fn show(p: Page, ui: kit.Ui.View) !void {
         return;
     }
     if (m.processes.is_open) try processes.show(p, ui);
+    if (m.repositories.is_open) try repositories.show(p, ui);
     switch (m.play.asking) {
         .nothing => {},
         .anticheat => |*g| try anticheat.show(p, ui, g),

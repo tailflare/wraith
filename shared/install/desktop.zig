@@ -1,4 +1,4 @@
-//! Changes to the player's Windows: `wraith` on PATH, and starting the launcher at sign-in.
+//! Changes to the player's Windows: `wraith` on PATH, starting the launcher at sign-in, and `.wrp` files opening in it.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -7,6 +7,42 @@ const W = os.sys.Win32.UI.WindowsAndMessaging;
 
 pub const run_key = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 pub const run_value = "Wraith";
+
+/// Where `.wrp` files are said to be a kind, and what opens it. Tests point them elsewhere.
+pub const Files = struct {
+    extension_key: []const u8 = "Software\\Classes\\.wrp",
+    kind: []const u8 = "Wraith.Plugin",
+    kind_key: []const u8 = "Software\\Classes\\Wraith.Plugin",
+
+    /// What `.wrp` files are now, or null.
+    fn now(f: Files, a: std.mem.Allocator) ?[]const u8 {
+        return os.registry.stringAlloc(a, .user, .native, f.extension_key, "") catch null;
+    }
+
+    /// Has them open in `exe`. `a` is an arena, here and below.
+    pub fn register(f: Files, a: std.mem.Allocator, exe: []const u8) error{ OutOfMemory, Unwritable }!void {
+        const all = [_][2][]const u8{
+            .{ f.kind_key, "Wraith plugin" },
+            .{ try std.fmt.allocPrint(a, "{s}\\DefaultIcon", .{f.kind_key}), try std.fmt.allocPrint(a, "\"{s}\",0", .{exe}) },
+            .{ try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{f.kind_key}), try std.fmt.allocPrint(a, "\"{s}\" \"%1\"", .{exe}) },
+            .{ f.extension_key, f.kind },
+        };
+        for (all) |x| os.registry.setString(a, .user, x[0], "", x[1], .plain) catch return error.Unwritable;
+        os.shell.kindsChanged();
+    }
+
+    /// As `register`, unless something opens them already.
+    pub fn registerFirst(f: Files, a: std.mem.Allocator, exe: []const u8) error{ OutOfMemory, Unwritable }!void {
+        if (f.now(a) == null) try f.register(a, exe);
+    }
+
+    pub fn unregister(f: Files, a: std.mem.Allocator) error{Unwritable}!void {
+        os.registry.deleteKey(a, .user, f.kind_key) catch return error.Unwritable;
+        // Another program may have them now
+        if (f.now(a)) |kind| if (std.mem.eql(u8, kind, f.kind)) os.registry.deleteKey(a, .user, f.extension_key) catch return error.Unwritable;
+        os.shell.kindsChanged();
+    }
+};
 
 /// Whether the user's PATH has `dir`.
 pub fn onPath(a: std.mem.Allocator, dir: []const u8) bool {

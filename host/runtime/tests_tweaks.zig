@@ -709,7 +709,10 @@ test "asm and its data go far away together, with no memory free near the game's
         \\    }}
         \\}}
     , .{ @intFromPtr(&patched), @intFromPtr(&roomy) + 5 }) });
-    const seven: *const fn () callconv(.c) u32 = @ptrCast(&roomy);
+    // Not known until it runs, or it's inlined and its `ret` leaves this
+    var at = @intFromPtr(&roomy);
+    std.mem.doNotOptimizeAway(&at);
+    const seven: *const fn () callconv(.c) u32 = @ptrFromInt(at);
     try startAttaching(&h, "lua", "main.lua", "print('started')");
     const id = "example.does:made.wrs/Made";
     try testing.expectEqual(16, patched(5));

@@ -19,13 +19,29 @@ const proxyMarker: cstring = "wraith proxy dll";
 /// The file beside a proxy with the install's folder, or the runtime's for a dev build, and the daemon's pipe on a second line if it isn't the default.
 const proxyPath: cstring = "wraith_path.txt";
 
+/// Beside a proxy to start its game once without Wraith. The proxy deletes it.
+const proxySkip: cstring = "wraith_skip.txt";
+
 /// Next to a proxy: the result of the last start.
 const proxyLog: cstring = "wraith_proxy.log";
+
+/// Which plugins a game has, picked as it's started.
+enum PluginsFrom {
+    anywhere,
+
+    /// Built-ins, and those from wraith.io.
+    site,
+
+    /// Only built-ins, and the game's project isn't opened.
+    builtin,
+}
 
 /// `wraith_init`'s argument, written into the game by the loader. Same layout on x86 and x64.
 struct Init {
     /// Opens the console with the log, first thing.
     console: bool,
+
+    pluginsFrom: PluginsFrom,
 
     /// None of the game's own code has run yet.
     early: bool,
@@ -63,6 +79,9 @@ struct Session {
     /// The runtime's version.
     version: string,
     install: Wraith.Install,
+
+    /// As `Init.pluginsFrom` said.
+    pluginsFrom: PluginsFrom = anywhere,
 }
 
 /// A plugin folder for a game, as the daemon picks it.

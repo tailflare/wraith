@@ -365,7 +365,7 @@ pub fn whyFrom(api: W.Api, err: anyerror) []const u8 {
         error.NotPicked => "select a console first",
         error.NotText => "not text",
         error.NotWhole => "enter a full path, like C:\\games\\mine.wrp",
-        error.NoGame => "can't save it, the game isn't known",
+        error.NoGame => "can't save it, as the game's project isn't open",
         error.NotRunning => "it isn't running",
         error.NotHex => "not hex bytes",
         error.OutOfMemory => "out of memory",

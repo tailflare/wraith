@@ -42,6 +42,16 @@ offer: std.ArrayList(u8) = .empty,
 /// The version it offers, or empty for the newest.
 offer_version: std.ArrayList(u8) = .empty,
 
+/// The path of the `.wrp` to install, or empty.
+file_path: std.ArrayList(u8) = .empty,
+
+/// What it is, one at most.
+file: Cached(C.PackageFile, "Wraith.Commands.PackageFile") = .{},
+
+/// How many times one's been read.
+file_reads: u64 = 0,
+file_installed: bool = false,
+
 pub const Show = enum { yours, installed, updates, all };
 
 pub const Work = struct {
@@ -73,6 +83,8 @@ pub fn deinit(p: *Plugins) void {
     p.warning.deinit(p.m.a);
     p.offer.deinit(p.m.a);
     p.offer_version.deinit(p.m.a);
+    p.file_path.deinit(p.m.a);
+    p.file.clear();
     for (p.busy.items) |w| p.m.a.free(w.id);
     p.busy.deinit(p.m.a);
     p.work.clear();
@@ -83,6 +95,7 @@ pub fn joined(p: *Plugins) void {
     p.again = false;
     p.asking_work = false;
     p.work_again = false;
+    p.readFile();
 }
 
 /// What the daemon said it's doing last.
@@ -266,15 +279,29 @@ const Busy = struct {
         p.m.changed();
     }
 
-    fn changed(b: Busy, _: ?Calls.Answer(@TypeOf(C.Daemon.installPlugin(undefined, undefined, undefined)))) void {
+    const Answer = ?Calls.Answer(@TypeOf(C.Daemon.installPlugin(undefined, undefined, undefined, undefined)));
+
+    fn changed(b: Busy, _: Answer) void {
+        b.end();
+    }
+
+    fn installedFile(b: Busy, answer: Answer) void {
+        const p = b.p;
+        // Unless another was opened since
+        if (answer != null and p.file.items.len > 0 and std.mem.eql(u8, p.file.items[0].manifest.id.slice(), b.id)) p.file_installed = true;
         b.end();
     }
 };
 
 pub fn install(p: *Plugins, id: []const u8) void {
+    p.installFrom(id, null);
+}
+
+/// From `repository`, or the first with it.
+pub fn installFrom(p: *Plugins, id: []const u8, repository: ?[]const u8) void {
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, id, .installing) orelse return;
-    _ = p.m.calls.ask(d.installPlugin(b.id, null), b, Busy.changed);
+    _ = p.m.calls.ask(d.installPlugin(b.id, null, repository), b, Busy.changed);
 }
 
 /// Plugin `id`, or every one with "".
@@ -309,8 +336,12 @@ fn plain(text: []const u8, also: []const u8) bool {
     return true;
 }
 
-/// Offers what `link` does. False if it isn't a link Wraith knows.
+/// Offers what `link` does, or the `.wrp` at a full path. False if it isn't a link Wraith knows.
 pub fn follow(p: *Plugins, link: []const u8) bool {
+    if (std.fs.path.isAbsolute(link)) {
+        p.setFile(link);
+        return true;
+    }
     const o = offerOf(link) orelse return false;
     p.m.write(&p.offer, o.id);
     p.m.write(&p.offer_version, o.version orelse "");
@@ -322,7 +353,55 @@ pub fn installOffered(p: *Plugins) void {
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, p.offer.items, .installing) orelse return;
     const version: ?[]const u8 = if (p.offer_version.items.len > 0) p.offer_version.items else null;
-    _ = p.m.calls.ask(d.installPlugin(b.id, version), b, Busy.changed);
+    _ = p.m.calls.ask(d.installPlugin(b.id, version, null), b, Busy.changed);
+}
+
+pub fn pickFile(p: *Plugins) void {
+    p.m.pick("A PLUGIN TO INSTALL", .{ .kinds = &.{.{ .name = "Plugins", .extensions = &.{"wrp"} }}, .tag = "wrp" }, p, openFile);
+}
+
+fn openFile(p: *Plugins, path: []const u8) void {
+    p.setFile(path);
+    p.readFile();
+}
+
+fn setFile(p: *Plugins, path: []const u8) void {
+    p.file.clear();
+    p.file_installed = false;
+    // Answers for the last one are too late
+    p.file_reads += 1;
+    p.m.write(&p.file_path, path);
+    p.m.changed();
+}
+
+/// Reads the one to install, if it hasn't been.
+pub fn readFile(p: *Plugins) void {
+    const d = p.m.daemon orelse return;
+    if (p.file_path.items.len == 0 or p.file.heard) return;
+    p.file_reads += 1;
+    _ = p.m.calls.ask(d.readPackage(p.file_path.items), Asked{ .p = p, .n = p.file_reads }, heardFile);
+}
+
+fn heardFile(asked: Asked, answer: ?C.PackageFile) void {
+    const p = asked.p;
+    if (asked.n != p.file_reads) return;
+    p.file.set(p.m.a, p.m.unit, &.{answer orelse {
+        // It's read again once there's a daemon
+        if (p.m.daemon != null) p.dismissFile();
+        return;
+    }});
+    p.m.changed();
+}
+
+pub fn installFile(p: *Plugins) void {
+    const d = p.m.daemon orelse return;
+    if (p.file.items.len == 0) return;
+    const b = Busy.start(p, p.file.items[0].manifest.id.slice(), .installing) orelse return;
+    _ = p.m.calls.ask(d.installPackage(p.file_path.items), b, Busy.installedFile);
+}
+
+pub fn dismissFile(p: *Plugins) void {
+    p.setFile("");
 }
 
 pub fn dismiss(p: *Plugins) void {

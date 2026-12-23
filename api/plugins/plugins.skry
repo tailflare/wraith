@@ -70,7 +70,7 @@ struct PluginListing {
     installed: ?string,
     builtin: bool,
 
-    /// Installed without the catalog, so never updated.
+    /// Put in the plugins folder by hand, so never updated or uninstalled.
     byHand: bool,
 
     /// Got by itself for the games it's for, and only turned off.
@@ -80,6 +80,12 @@ struct PluginListing {
 
     /// How many of the player's games it's for.
     yours: u32,
+
+    /// The repository it's from, `wraith.io` or another's address. Null if it's built in, was put there by hand or was installed from a file.
+    repository: ?string,
+
+    /// Every one of the player's repositories with it, the one it'd be installed from first.
+    repositories: []string,
 
     /// Its page on the site, if it's in the catalog.
     page: ?string,
@@ -264,7 +270,7 @@ trait Plugins: PluginControl {
     /// Updates `id` from the catalog, or every plugin it installed. Running games restart them.
     async fn update(id: ?string) CatalogError![]PluginChange;
 
-    /// Uninstalls `id` and every installed plugin that depends on it, if the catalog installed them and none is an essential.
+    /// Uninstalls `id` and every installed plugin that depends on it, if none was put there by hand or is an essential.
     async fn uninstall(id: string) CatalogError![]PluginChange;
 
     /// Answers once any has changed since `change`, saying which, or at once if that's 0.

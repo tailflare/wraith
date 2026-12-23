@@ -429,7 +429,7 @@ test "the daemon's new list starts what's new, stops what's gone, and moves one 
         if (why != null) {
             const control: W.Plugins = .from(&plugins.control);
             defer skry_rt.letGo();
-            for ((try rt.await(io, control.list()))) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("Turned off on the site: Broken by a patch", info.problem.optional().?);
+            for ((try rt.await(io, control.list()))) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("Turned off where it's from: Broken by a patch", info.problem.optional().?);
         }
     }
 

@@ -12,6 +12,7 @@ const build_info = @import("build_info");
 const resources = @import("shared_resources");
 const Code = @import("code.zig");
 const Sdk = @import("sdk.zig");
+const Repo = @import("repo.zig");
 const New = @import("new.zig");
 
 const C = shared_commands.Commands;
@@ -38,7 +39,9 @@ const usage_text =
     \\                             List installed games, add or remove one, or list
     \\                             a game's exes
     \\  play <id> [--exe <path>] [--console] [--ignore-anticheat]
-    \\                             Start an installed game with Wraith attached
+    \\       [--plugins site|builtin] [--without-wraith]
+    \\                             Start an installed game with Wraith attached, and with only
+    \\                             plugins from wraith.io or built-in ones if asked
     \\  attach <id> [--exe <path>] [--console] [--ignore-anticheat]
     \\                             Attach to an installed game that's running
     \\  proxy [add|remove] <exe> [--as <dll>] [--ignore-anticheat]
@@ -73,10 +76,13 @@ const usage_text =
     \\  sdk [<folder>]             Generate a plugin's .wraith folder from the Wraith SDK
     \\  build [--debug] [<folder>] Build a plugin into its dist folder
     \\  pack [<folder>]            Build a plugin for release and pack it into a .wrp here
-    \\  publish [--simulate] [--site <url>] [<folder>]
-    \\                             Ask the site if it'd take a plugin, then pack and upload
-    \\                             it. Only from GitHub Actions so far, with id-token: write.
-    \\                             --simulate builds and packs, and talks to no site
+    \\  publish [--oidc|--simulate] [--site <url>] [<folder>]
+    \\                             Pack a plugin and upload it as a draft, to publish on the
+    \\                             site. Sign in first. --oidc publishes from GitHub Actions,
+    \\                             with id-token: write. --simulate only builds and packs
+    \\  publish --repo <folder> [--key <file>] [<folder>]
+    \\                             Pack a plugin into your own repository, signed if it
+    \\                             has a key
     \\                             sdk, build, pack and publish take --fork <id>=<folder or
     \\                             .skb>, to build against that copy of a dependency
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
@@ -86,10 +92,14 @@ const usage_text =
     \\  path [on|off]              Add wraith to your PATH
     \\  startup [on|off]           Start Wraith with Windows
     \\  available [--game <id>]    List the plugins you can install, or those for a game
-    \\  install <id>[@<version>]|<file.wrp>
-    \\                             Install a plugin and what it needs
+    \\  install <id>[@<version>]|<file.wrp> [--repo <url or folder>]
+    \\                             Install a plugin and what it needs. --repo picks which
+    \\                             repository it's from
     \\  uninstall <id>             Uninstall a plugin you installed, and what needs it
     \\  update [<id>]              Update a plugin, or your plugins and then Wraith
+    \\  repo [add|remove <url or folder>]
+    \\                             List where plugins come from, or add or remove one
+    \\  repo key <file>            Make a key to sign a repository of your own with
     \\  early-access [on|off]      Get Wraith's releases before everyone does
     \\  account                    Who's signed in on this PC
     \\  sign-in                    Sign in on the site, in the browser
@@ -146,6 +156,13 @@ pub fn main(init: std.process.Init) !u8 {
             return if (err == error.Usage) 2 else 1;
         };
         return if (good) 0 else 1;
+    }
+    if (args.len > 2 and std.mem.eql(u8, args[1], "repo") and std.mem.eql(u8, args[2], "key")) {
+        if (args.len != 4) {
+            try wrong.writeAll(usage_text);
+            return 2;
+        }
+        return if (try Repo.makeKey(a, init.io, out, wrong, args[3])) 0 else 1;
     }
     const command = commands.get(args[1]) orelse {
         try wrong.writeAll(usage_text);
@@ -221,6 +238,12 @@ const Cli = struct {
             else => err,
         };
     }
+
+    /// A repository's address. A folder from where this was run is made whole, if it's there.
+    fn address(c: Cli, text: []const u8) ![]const u8 {
+        if (std.mem.find(u8, text, "://") != null or std.mem.eql(u8, text, "wraith.io")) return text;
+        return std.Io.Dir.cwd().realPathFileAlloc(c.io, text, c.arena) catch |err| if (err == error.OutOfMemory) err else text;
+    }
 };
 
 const Command = *const fn (c: Cli, args: []const []const u8) anyerror!void;
@@ -250,6 +273,7 @@ const commands: std.StaticStringMap(Command) = .initComptime(.{
     .{ "available", available },
     .{ "install", installPlugin },
     .{ "uninstall", uninstallPlugin },
+    .{ "repo", repo },
     .{ "account", account },
     .{ "sign-in", signIn },
     .{ "sign-out", signOut },
@@ -278,10 +302,19 @@ fn sessions(c: Cli, args: []const []const u8) !void {
 }
 
 fn inject(c: Cli, args: []const []const u8) !void {
-    if (args.len < 1 or args.len > 2) return error.Usage;
-    const console = args.len == 2 and std.mem.eql(u8, args[1], "--console");
-    if (args.len == 2 and !console) return error.Usage;
-    const in = try c.await(c.daemon.inject(args[0], console));
+    if (args.len < 1) return error.Usage;
+    var console = false;
+    var from: ?link.Link.PluginsFrom = null;
+    var i: usize = 1;
+    while (i < args.len) : (i += 1) {
+        if (std.mem.eql(u8, args[i], "--console")) {
+            console = true;
+        } else if (std.mem.eql(u8, args[i], "--plugins") and i + 1 < args.len) {
+            i += 1;
+            from = std.meta.stringToEnum(link.Link.PluginsFrom, args[i]) orelse return error.Usage;
+        } else return error.Usage;
+    }
+    const in = try c.await(c.daemon.inject(args[0], console, from));
     try c.out.print("{s} {d} ({t}).\n", .{ if (in.reloaded) "Reloaded" else "Attached to", in.pid, in.arch });
 }
 
@@ -313,7 +346,7 @@ fn launch(c: Cli, all: []const []const u8) !void {
     const exe = try c.whole(args[0]);
     const rest = try c.arena.alloc(wraith.skry.String, args.len - 1);
     for (args[1..], rest) |arg, *to| to.* = .from(arg);
-    const in = try c.await(c.daemon.launch(exe, rest, console));
+    const in = try c.await(c.daemon.launch(exe, rest, console, .anywhere));
     try c.out.print("Started {d} ({t}) with Wraith attached.\n", .{ in.pid, in.arch });
 }
 
@@ -324,7 +357,7 @@ fn watch(c: Cli, all: []const []const u8) !void {
     const target = if (std.mem.indexOfAny(u8, args[0], "\\/") == null) args[0] else try c.whole(args[0]);
     try c.out.print("Waiting for {s} to start.\n", .{target});
     try c.out.flush();
-    const in = try c.await(c.daemon.watch(target, console));
+    const in = try c.await(c.daemon.watch(target, console, .anywhere));
     try c.out.print("Attached to {d} ({t}).\n", .{ in.pid, in.arch });
 }
 
@@ -354,7 +387,7 @@ fn games(c: Cli, args: []const []const u8) !void {
 }
 
 /// What follows `play` and `attach`.
-const GameArgs = struct { id: []const u8, exe: ?[]const u8 = null, console: bool = false, anticheat: bool = false };
+const GameArgs = struct { id: []const u8, exe: ?[]const u8 = null, console: bool = false, anticheat: bool = false, plugins: ?link.Link.PluginsFrom = null, without: bool = false };
 
 fn gameArgs(c: Cli, args: []const []const u8) !GameArgs {
     if (args.len < 1) return error.Usage;
@@ -368,6 +401,11 @@ fn gameArgs(c: Cli, args: []const []const u8) !GameArgs {
             g.console = true;
         } else if (std.mem.eql(u8, args[i], "--ignore-anticheat")) {
             g.anticheat = true;
+        } else if (std.mem.eql(u8, args[i], "--plugins") and i + 1 < args.len) {
+            i += 1;
+            g.plugins = std.meta.stringToEnum(link.Link.PluginsFrom, args[i]) orelse return error.Usage;
+        } else if (std.mem.eql(u8, args[i], "--without-wraith")) {
+            g.without = true;
         } else return error.Usage;
     }
     return g;
@@ -377,12 +415,14 @@ fn play(c: Cli, args: []const []const u8) !void {
     const g = try gameArgs(c, args);
     try c.out.print("Starting {s}.\n", .{g.id});
     try c.out.flush();
-    const in = try c.await(c.daemon.play(g.id, g.exe, g.console, g.anticheat));
+    if (g.without) return c.await(c.daemon.playWithout(g.id, g.exe, &.{}));
+    const in = try c.await(c.daemon.play(g.id, g.exe, g.console, g.anticheat, g.plugins orelse .anywhere));
     try c.out.print("Attached to {d} ({t}).\n", .{ in.pid, in.arch });
 }
 
 fn attach(c: Cli, args: []const []const u8) !void {
     const g = try gameArgs(c, args);
+    if (g.plugins != null or g.without) return error.Usage;
     const in = try c.await(c.daemon.attach(g.id, g.exe, g.console, g.anticheat));
     try c.out.print("{s} {d} ({t}).\n", .{ if (in.reloaded) "Reloaded" else "Attached to", in.pid, in.arch });
 }
@@ -559,20 +599,40 @@ fn available(c: Cli, args: []const []const u8) !void {
         try c.out.print("{s} {s}  {s}", .{ p.id.slice(), p.manifest.plugin.version.slice(), p.manifest.plugin.title.slice() });
         if (p.installed.optional()) |v| try c.out.print("  (installed: {s})", .{v});
         if (p.essential) try c.out.writeAll("  (essential)");
+        if (p.repository.optional()) |r| if (!std.mem.eql(u8, r, "wraith.io")) try c.out.print("  (from {s})", .{r});
         if (p.builtin) try c.out.writeAll("  (built in)") else if (p.byHand) try c.out.writeAll("  (by hand)");
         try c.out.writeByte('\n');
     }
 }
 
 fn installPlugin(c: Cli, args: []const []const u8) !void {
-    if (args.len != 1) return error.Usage;
-    if (std.ascii.endsWithIgnoreCase(args[0], ".wrp")) return printChanges(c, try c.await(c.daemon.installPackage(try c.whole(args[0]))));
+    if (args.len != 1 and !(args.len == 3 and std.mem.eql(u8, args[1], "--repo"))) return error.Usage;
+    if (args.len == 1 and std.ascii.endsWithIgnoreCase(args[0], ".wrp")) return printChanges(c, try c.await(c.daemon.installPackage(try c.whole(args[0]))));
     const at = std.mem.findScalar(u8, args[0], '@');
     const id = if (at) |i| args[0][0..i] else args[0];
     const version: ?[]const u8 = if (at) |i| args[0][i + 1 ..] else null;
-    const changes = try c.await(c.daemon.installPlugin(id, version));
+    const changes = try c.await(c.daemon.installPlugin(id, version, if (args.len == 3) try c.address(args[2]) else null));
     if (changes.len == 0) return c.out.print("{s} is installed already.\n", .{id});
     try printChanges(c, changes);
+}
+
+fn repo(c: Cli, args: []const []const u8) !void {
+    if (args.len == 0) {
+        for (try c.await(c.daemon.repositories())) |r| {
+            try c.out.print("{s}  {d} {s}{s}\n", .{ r.address.slice(), r.plugins, if (r.plugins == 1) "plugin" else "plugins", if (r.isSigned) "" else ", not signed" });
+            if (r.problem.optional()) |why| try c.out.print("    {s}\n", .{why});
+        }
+        return;
+    }
+    if (args.len != 2) return error.Usage;
+    const address = try c.address(args[1]);
+    if (std.mem.eql(u8, args[0], "add")) {
+        const r = try c.await(c.daemon.addRepository(address));
+        return c.out.print("Added {s}, with {d} {s}.{s}\n", .{ r.address.slice(), r.plugins, if (r.plugins == 1) "plugin" else "plugins", if (r.isSigned) "" else " It isn't signed, so only its address says whose it is." });
+    }
+    if (!std.mem.eql(u8, args[0], "remove")) return error.Usage;
+    try c.await(c.daemon.removeRepository(address));
+    try c.out.print("Removed {s}. Plugins from it stay, but aren't updated.\n", .{address});
 }
 
 fn uninstallPlugin(c: Cli, args: []const []const u8) !void {
@@ -657,4 +717,5 @@ fn stop(c: Cli, args: []const []const u8) !void {
 test {
     _ = Code;
     _ = New;
+    _ = Repo;
 }

@@ -3,6 +3,7 @@
 const std = @import("std");
 const os = @import("lib_os");
 const Roots = @import("shared_core").Roots;
+const Repository = @import("shared_catalog").Repository;
 const W = @import("wraith").Wraith;
 
 const Settings = @This();
@@ -32,6 +33,9 @@ const Wide = struct {
 
     /// The ids of plugins whose installed or built-in copy loads in place of their dev build.
     useInstalled: []const []const u8 = &.{},
+
+    /// Where plugins come from besides wraith.io.
+    repositories: []const Repository.Added = &.{},
 };
 
 /// How dev plugins load.
@@ -100,6 +104,48 @@ pub fn setEarlyAccess(s: *Settings, on: bool) Error!void {
     var wide = try s.read(Wide, a, path);
     wide.earlyAccess = on;
     try s.write(a, path, wide);
+}
+
+/// Where plugins come from besides wraith.io, in `a`.
+pub fn repositories(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}![]const Repository.Added {
+    s.lock.lock();
+    defer s.lock.unlock();
+    return (try s.read(Wide, a, try s.roots.settings(a))).repositories;
+}
+
+/// Adds `one`, or gives the one at its address its key.
+pub fn addRepository(s: *Settings, one: Repository.Added) Error!void {
+    _ = try s.changeRepositories(one.address, one);
+}
+
+/// False if there's none at `address`.
+pub fn removeRepository(s: *Settings, address: []const u8) Error!bool {
+    return s.changeRepositories(address, null);
+}
+
+/// Whether there was one at `address`, which `to` takes the place of.
+fn changeRepositories(s: *Settings, address: []const u8, to: ?Repository.Added) Error!bool {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const path = try s.roots.settings(a);
+    var wide = try s.read(Wide, a, path);
+    var out: std.ArrayList(Repository.Added) = .empty;
+    var had = false;
+    for (wide.repositories) |r| {
+        if (!Repository.same(r.address, address)) {
+            try out.append(a, r);
+            continue;
+        }
+        had = true;
+        if (to) |x| try out.append(a, x);
+    }
+    if (!had) try out.append(a, to orelse return false);
+    wide.repositories = out.items;
+    try s.write(a, path, wide);
+    return had;
 }
 
 /// How dev plugins load, in `a`.

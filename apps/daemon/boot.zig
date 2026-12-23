@@ -46,6 +46,12 @@ fn runtimeName(arch: inject.Arch) []const u8 {
     });
 }
 
+/// What a game's started with.
+pub const With = struct {
+    console: bool = false,
+    plugins: L.PluginsFrom = .anywhere,
+};
+
 /// Where the runtime is, and the daemon's pipe it joins on.
 pub const Loader = struct {
     gpa: std.mem.Allocator,
@@ -56,21 +62,21 @@ pub const Loader = struct {
     copies: *Copies,
 
     /// Loads the runtime into `pid` and starts it. Unloads a running one first.
-    pub fn load(l: Loader, pid: u32, how: How, console: bool) Error!C.Injected {
+    pub fn load(l: Loader, pid: u32, how: How, with: With) Error!C.Injected {
         const p = inject.Process.open(pid) catch |err| return mapped(err);
         defer p.close();
-        return l.into(p, how, console);
+        return l.into(p, how, with);
     }
 
     /// Loads the runtime in `pid` again, going on from where it was. `NotOurs` if it isn't in.
-    pub fn reload(l: Loader, pid: u32, console: bool) Error!C.Injected {
+    pub fn reload(l: Loader, pid: u32, with: With) Error!C.Injected {
         const p = inject.Process.open(pid) catch |err| return mapped(err);
         defer p.close();
         if ((p.findModule(runtimeName(p.arch)) catch |err| return mapped(err)) == null) return error.NotOurs;
-        return l.into(p, .running, console);
+        return l.into(p, .running, with);
     }
 
-    fn into(l: Loader, p: inject.Process, how: How, console: bool) Error!C.Injected {
+    fn into(l: Loader, p: inject.Process, how: How, with: With) Error!C.Injected {
         const gpa = l.gpa;
         const name = runtimeName(p.arch);
         const reloaded = how == .running and (p.findModule(name) catch |err| return mapped(err)) != null;
@@ -80,7 +86,7 @@ pub const Loader = struct {
         var reading = false;
         defer if (unloaded.handover != 0 and !reading) p.free(@intCast(unloaded.handover));
 
-        var init: L.Init = .{ .console = console, .early = how != .running, .handover = unloaded.handover };
+        var init: L.Init = .{ .console = with.console, .pluginsFrom = with.plugins, .early = how != .running, .handover = unloaded.handover };
         if (how == .held) init.held = how.held;
         if ((std.unicode.calcUtf16LeLen(l.pipe) catch return error.Failed) >= init.pipe.len) return error.Failed;
         _ = std.unicode.utf8ToUtf16Le(&init.pipe, l.pipe) catch return error.Failed;
@@ -121,33 +127,33 @@ pub const Loader = struct {
     }
 
     /// Starts `exe` in its folder with Wraith attached before its code runs. Stops it if that fails.
-    pub fn launch(l: Loader, exe: []const u8, args: []const []const u8, console: bool) Error!C.Injected {
+    pub fn launch(l: Loader, exe: []const u8, args: []const []const u8, with: With) Error!C.Injected {
         if (!std.fs.path.isAbsolute(exe)) return error.NotFound;
         const game = os.process.spawn(l.gpa, exe, args, .{ .detached = true, .cwd = std.fs.path.dirname(exe), .paused = true }) catch |err| return switch (err) {
             error.NotFound => error.NotFound,
             else => error.Failed,
         };
         defer game.close();
-        return l.held(game, console) catch |err| {
+        return l.held(game, with) catch |err| {
             game.kill();
             return err;
         };
     }
 
-    fn held(l: Loader, game: os.process.Spawned, console: bool) Error!C.Injected {
+    fn held(l: Loader, game: os.process.Spawned, with: With) Error!C.Injected {
         const p = inject.Process.open(game.pid) catch |err| return mapped(err);
         defer p.close();
         const at_entry = p.holdAtEntry() catch |err| return mapped(err);
         game.go();
         defer p.release(at_entry);
         p.waitModule("kernel32.dll") catch |err| return mapped(err);
-        return l.into(p, .{ .held = at_entry }, console);
+        return l.into(p, .{ .held = at_entry }, with);
     }
 
     /// Starts it with `start`, waits for `w` to see it, then attaches. Null if `stop` is set first.
-    pub fn watch(l: Loader, w: *Watch, start: W.Start, console: bool, stop: anytype) Error!?C.Injected {
+    pub fn watch(l: Loader, w: *Watch, start: W.Start, with: With, stop: anytype) Error!?C.Injected {
         try l.startPlain(start, &.{});
-        return l.next(w, console, stop, null);
+        return l.next(w, with, stop, null);
     }
 
     /// As the player would, without Wraith: by its store's link, or an exe with `args`.
@@ -171,22 +177,22 @@ pub const Loader = struct {
 
     /// If the game closes soon after attaching, its store may have restarted it, so attaches to the new one, up to a few times.
     /// `w` is from before `pid` started, so one that starts at any time since is seen.
-    pub fn follow(l: Loader, w: *Watch, pid: u32, console: bool, stop: anytype) void {
+    pub fn follow(l: Loader, w: *Watch, pid: u32, with: With, stop: anytype) void {
         var last = pid;
         for (0..max_restarts) |_| {
             w.ignore(last) catch return;
             if (!exitsSoon(last, restart_window_ms, stop)) return;
-            const got = (l.next(w, console, stop, restart_start_ms) catch |err| return log.warn("can't attach to what {d} started over as: {t}", .{ last, err })) orelse return;
+            const got = (l.next(w, with, stop, restart_start_ms) catch |err| return log.warn("can't attach to what {d} started over as: {t}", .{ last, err })) orelse return;
             last = got.pid;
         }
     }
 
     /// The next to start that it gets into. Null if stopped first, or if none starts within `timeout_ms`.
-    fn next(l: Loader, w: *Watch, console: bool, stop: anytype, timeout_ms: ?u32) Error!?C.Injected {
+    fn next(l: Loader, w: *Watch, with: With, stop: anytype, timeout_ms: ?u32) Error!?C.Injected {
         var waited: u32 = 0;
         while (!stop.stopped()) {
             if (w.poll() catch return error.Failed) |pid| {
-                if (l.loadRetrying(pid, console, stop)) |got| return got else |err| {
+                if (l.loadRetrying(pid, with, stop)) |got| return got else |err| {
                     // Already closed, like a launcher that started the game
                     if (!os.process.exitsWithin(pid, 0)) return err;
                     w.ignore(pid) catch return error.Failed;
@@ -201,11 +207,11 @@ pub const Loader = struct {
     }
 
     /// Retries while the process is starting. Later tries don't count as early, as it may be rendering by then.
-    fn loadRetrying(l: Loader, pid: u32, console: bool, stop: anytype) Error!C.Injected {
+    fn loadRetrying(l: Loader, pid: u32, with: With, stop: anytype) Error!C.Injected {
         var waited: u32 = 0;
         var how: How = .starting;
         while (true) {
-            return l.load(pid, how, console) catch |err| {
+            return l.load(pid, how, with) catch |err| {
                 if (waited >= retry_ms or stop.stopped() or os.process.exitsWithin(pid, retry_step_ms)) return err;
                 waited += retry_step_ms;
                 how = .running;

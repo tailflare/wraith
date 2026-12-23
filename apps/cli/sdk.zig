@@ -12,6 +12,7 @@ const plugins = @import("shared_plugins");
 const Api = @import("shared_units");
 const lib_files = @import("lib_files");
 const publishing = @import("publish.zig");
+const Repo = @import("repo.zig");
 const W = @import("wraith").Wraith;
 
 const Sdk = @This();
@@ -43,7 +44,10 @@ pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
     var s = sdk;
     var debug = false;
     var simulate = false;
+    var oidc = false;
     var site: []const u8 = publishing.site;
+    var repo_path: ?[]const u8 = null;
+    var key_path: ?[]const u8 = null;
     var given: ?[]const u8 = null;
     var forks: std.ArrayList(Fork) = .empty;
     var i: usize = 0;
@@ -53,10 +57,16 @@ pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
             debug = true;
         } else if (doing == .publish and std.mem.eql(u8, arg, "--simulate")) {
             simulate = true;
+        } else if (doing == .publish and std.mem.eql(u8, arg, "--oidc")) {
+            oidc = true;
         } else if (doing == .publish and std.mem.eql(u8, arg, "--site")) {
             i += 1;
             if (i == args.len) return error.Usage;
             site = std.mem.trimEnd(u8, args[i], "/");
+        } else if (doing == .publish and (std.mem.eql(u8, arg, "--repo") or std.mem.eql(u8, arg, "--key"))) {
+            i += 1;
+            if (i == args.len) return error.Usage;
+            (if (std.mem.eql(u8, arg, "--repo")) &repo_path else &key_path).* = args[i];
         } else if (std.mem.eql(u8, arg, "--fork")) {
             i += 1;
             if (i == args.len) return error.Usage;
@@ -65,7 +75,9 @@ pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
         } else if (given == null) given = arg else return error.Usage;
     }
     s.forks = forks.items;
-    var uploading: ?publishing.Uploads = if (doing == .publish) try publishing.Uploads.init(s, site, simulate) orelse return false else null;
+    if (key_path != null and repo_path == null) return error.Usage;
+    var repo: ?Repo.Folder = if (repo_path) |path| try Repo.Folder.open(s, path, key_path) orelse return false else null;
+    var uploading: ?publishing.Uploads = if (doing == .publish and repo == null) try publishing.Uploads.init(s, site, if (simulate) .simulate else if (oidc) .oidc else .signed_in) orelse return false else null;
     defer if (uploading) |*u| u.deinit();
     const folder = std.Io.Dir.cwd().realPathFileAlloc(s.io, given orelse ".", s.a) catch |err| {
         try s.wrong.print("{s} can't be read: {t}\n", .{ given orelse ".", err });
@@ -87,12 +99,12 @@ pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
             const done = try s.generate(f.folder, d) and switch (doing) {
                 .sdk => true,
                 .build => try s.build(f.folder, d, debug),
-                .pack => try s.pack(f.folder, d) != null,
+                .pack => try s.pack(f.folder, d, "") != null,
                 // Asked first, so one the site has or won't take isn't built
-                .publish => switch (try uploading.?.check(.{ .id = d.id, .version = d.version, .author = d.plugin.author.optional(), .apiLevel = W.api_level })) {
+                .publish => if (repo) |*r| try s.publishTo(r, f.folder, d) else switch (try uploading.?.check(.{ .id = d.id, .version = d.version, .author = d.plugin.author.optional(), .apiLevel = W.api_level })) {
                     .refused => false,
                     .already => true,
-                    .new => if (try s.pack(f.folder, d)) |p| try uploading.?.upload(p) else false,
+                    .new => if (try s.pack(f.folder, d, "")) |p| try uploading.?.upload(p) else false,
                 },
             };
             if (!done) good = false;
@@ -102,7 +114,18 @@ pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
             good = false;
         },
     };
+    if (uploading) |*u| try u.finish();
     return good;
+}
+
+/// Packs it into `repo`, unless it has this version.
+fn publishTo(s: Sdk, repo: *Repo.Folder, folder: []const u8, d: plugins.Definition) !bool {
+    if (repo.has(d.id, d.version)) {
+        try s.out.print("{s} {s} is already published\n", .{ d.id, d.version });
+        return true;
+    }
+    const p = try s.pack(folder, d, repo.path) orelse return false;
+    return repo.add(p);
 }
 
 /// Writes `.wraith` in `folder`, plugin `d`'s: its `.skb` and its `deps`, and what its build needs.
@@ -815,7 +838,7 @@ pub const Packed = struct {
 };
 
 /// Builds it for release, then writes `<id>-<version>.wrp` here. Null if it failed, having said why.
-fn pack(s: Sdk, folder: []const u8, d: plugins.Definition) !?Packed {
+fn pack(s: Sdk, folder: []const u8, d: plugins.Definition, to: []const u8) !?Packed {
     var files: std.ArrayList(lib_files.File) = .empty;
     if (buildOf(s.io, folder) != null or (try plugins.languagesIn(s.a, d.plugin)).len > 0) {
         if (!try s.build(folder, d, false)) return null;
@@ -848,8 +871,7 @@ fn pack(s: Sdk, folder: []const u8, d: plugins.Definition) !?Packed {
         try s.wrong.print("{s}: {s}\n", .{ folder, why });
         return null;
     };
-    const name = try std.fmt.allocPrint(s.a, "{s}-{s}", .{ d.id, d.version });
-    if (!try s.save(try std.fmt.allocPrint(s.a, "{s}.wrp", .{name}), bytes)) return null;
+    if (!try s.save(try std.fs.path.join(s.a, &.{ to, try std.fmt.allocPrint(s.a, "{s}-{s}.wrp", .{ d.id, d.version }) }), bytes)) return null;
     return .{ .id = d.id, .version = d.version, .wrp = bytes };
 }
 

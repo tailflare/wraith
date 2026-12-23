@@ -51,7 +51,7 @@ pub fn enter(r: *Running, pid: u32, console: bool) void {
     const d = r.m.daemon orelse return;
     var buf: [16]u8 = undefined;
     r.busy += 1;
-    _ = r.m.calls.ask(d.inject(std.fmt.bufPrint(&buf, "{d}", .{pid}) catch unreachable, console), r, heardIn);
+    _ = r.m.calls.ask(d.inject(std.fmt.bufPrint(&buf, "{d}", .{pid}) catch unreachable, console, null), r, heardIn);
 }
 
 pub fn launch(r: *Running) void {
@@ -59,7 +59,7 @@ pub fn launch(r: *Running) void {
     const exe, const args = words.command(r.exe.items);
     if (exe.len == 0) return;
     r.busy += 1;
-    _ = r.m.calls.ask(r.m.play.launch(d, exe, args, r.m.prefs.saved.runningConsole), r, heardIn);
+    _ = r.m.calls.ask(r.m.play.launch(d, exe, args, r.m.prefs.saved.runningConsole, .anywhere), r, heardIn);
 }
 
 fn heardIn(r: *Running, _: ?C.Injected) void {
@@ -88,7 +88,7 @@ pub fn watch(r: *Running) void {
     const what = std.mem.trim(u8, r.watch_for.items, " ");
     if (what.len == 0 or r.watching != null) return;
     r.watching = .{ .what = r.m.a.dupe(u8, what) catch return };
-    const call = r.m.calls.ask(d.watch(what, r.m.prefs.saved.runningConsole), r, heardWatched);
+    const call = r.m.calls.ask(d.watch(what, r.m.prefs.saved.runningConsole, .anywhere), r, heardWatched);
     if (r.watching) |*w| w.call = call;
 }
 

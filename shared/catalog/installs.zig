@@ -9,6 +9,7 @@ const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
 const catalog = @import("root.zig");
 const essentials = @import("essentials.zig");
+const Repository = @import("Repository.zig");
 
 const Why = install.Why;
 const Index = plugins.Index;
@@ -26,6 +27,13 @@ pub const Record = struct {
 
     /// Got as one, so it can only be turned off.
     essential: bool = false,
+
+    /// The address of the repository it's from, the only one that updates it. Null for one installed from a file.
+    repository: ?[]const u8 = Repository.site,
+
+    pub fn isFrom(r: *const Record, address: []const u8) bool {
+        return Repository.same(r.repository orelse return false, address);
+    }
 };
 
 pub const Installed = struct {
@@ -95,7 +103,7 @@ pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8) 
     return out.items;
 }
 
-/// What the catalog recorded of the plugin in `folder`, or null if it wasn't installed from it.
+/// What was recorded of the plugin in `folder` as it was installed, or null if it was put there by hand.
 pub fn recordIn(a: Allocator, io: std.Io, folder: []const u8) error{OutOfMemory}!?Record {
     const path = try std.fs.path.join(a, &.{ folder, record_name });
     const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
@@ -112,15 +120,37 @@ fn isBuiltin(place: Place, id: []const u8) bool {
     return false;
 }
 
-/// Installs `id` from `c`, at `version` or its newest this Wraith loads, after what it depends on.
+/// Where a plugin's looked for.
+const From = union(enum) {
+    /// All of them, this one first.
+    first: []const u8,
+    only: []const u8,
+
+    fn address(f: From) []const u8 {
+        return switch (f) {
+            inline else => |x| x,
+        };
+    }
+};
+
+/// Where plugin `id` comes from: where its installed copy did, or anywhere but `first` before the rest.
+fn fromOf(have: []const Installed, id: []const u8, first: []const u8) From {
+    if (find(have, id)) |h| if (h.record) |r| if (r.repository) |address| return .{ .only = address };
+    return .{ .first = first };
+}
+
+/// Installs `id` from `c`, at `version` or its newest this Wraith loads, after what it depends on. It's from the repository at
+/// `repository`, or for null where its installed copy is from, or the first with it.
 /// What it depends on that's built in, or installed at a version it works with, is left as it is. Nothing's installed if
 /// the catalog can't give all of it.
-pub fn add(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, version: ?[]const u8, essential: bool, why: *Why) Error![]Change {
+pub fn add(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, version: ?[]const u8, repository: ?[]const u8, essential: bool, why: *Why) Error![]Change {
     var changes: std.ArrayList(Change) = .empty;
     var seen: std.ArrayList([]const u8) = .empty;
     if (isBuiltin(place, id)) return why.fail("{s} comes with Wraith, so it can't be installed", .{id});
-    try checkNeeds(a, io, c, place, id, (try release(c, id, version, why)).manifest.plugin.depends.slice(), why);
-    try addIn(a, io, c, place, id, version, essential, &changes, &seen, why);
+    const from: From = if (repository) |r| .{ .only = r } else fromOf(try installed(a, place.api, io, place.plugins), id, Repository.site);
+    const found = try release(a, c, id, version, null, from, why);
+    try checkNeeds(a, io, c, place, id, found.release.manifest.plugin.depends.slice(), found.address, why);
+    try addIn(a, io, c, place, id, version, null, from, essential, &changes, &seen, why);
     return changes.items;
 }
 
@@ -129,46 +159,61 @@ pub fn addPackage(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Pl
     const d = &package.definition;
     if (isBuiltin(place, d.id)) return why.fail("{s} comes with Wraith, so it can't be installed", .{d.id});
     const depends = d.plugin.depends.slice();
-    try checkNeeds(a, io, c, place, d.id, depends, why);
+    try checkNeeds(a, io, c, place, d.id, depends, Repository.site, why);
     var changes: std.ArrayList(Change) = .empty;
     var seen: std.ArrayList([]const u8) = .empty;
     try seen.append(a, d.id);
-    try addNeeds(a, io, c, place, d.id, depends, &changes, &seen, why);
+    try addNeeds(a, io, c, place, d.id, depends, Repository.site, &changes, &seen, why);
     const was = find(try installed(a, place.api, io, place.plugins), d.id);
     var text: []const u8 = "";
     package.install(a, io, place.plugins, &text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s}", .{text});
+    try writeRecord(a, io, try std.fs.path.join(a, &.{ place.plugins, d.id }), .{ .version = d.version, .sha256 = &package.sha256, .repository = try havingFile(a, c, d.id, &package.sha256) }, why);
     try changes.append(a, .{ .id = d.id, .version = d.version, .was = if (was) |w| w.version else null });
     return changes.items;
 }
 
+/// The repository with the file of plugin `id` that has `sha256`, or null if none does.
+pub fn havingFile(a: Allocator, c: *const catalog.Catalog, id: []const u8, sha256: []const u8) error{OutOfMemory}!?[]const u8 {
+    for (try c.stocks(a, Repository.site)) |s| {
+        const p = Index.find(s.plugins, id) orelse continue;
+        for (p.releases.slice()) |*r| if (std.ascii.eqlIgnoreCase(r.sha256.slice(), sha256)) return s.address;
+    }
+    return null;
+}
+
+fn writeRecord(a: Allocator, io: std.Io, folder: []const u8, record: Record, why: *Why) Error!void {
+    const path = try std.fs.path.join(a, &.{ folder, record_name });
+    files.writeOne(a, io, path, try std.json.Stringify.valueAlloc(a, record, .{})) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
+}
+
 /// Installs those of `depends`, which are `by`'s, that aren't here or are too old, as `add` does.
 pub fn addNeeded(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, by: []const u8, depends: []const W.Dependency, why: *Why) Error![]Change {
-    try checkNeeds(a, io, c, place, by, depends, why);
+    try checkNeeds(a, io, c, place, by, depends, Repository.site, why);
     var changes: std.ArrayList(Change) = .empty;
     var seen: std.ArrayList([]const u8) = .empty;
-    try addNeeds(a, io, c, place, by, depends, &changes, &seen, why);
+    try addNeeds(a, io, c, place, by, depends, Repository.site, &changes, &seen, why);
     return changes.items;
 }
 
-/// Fails if anything `id` needs, or that needs, isn't here and can't be had from `c`.
-fn checkNeeds(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, depends: []const W.Dependency, why: *Why) Error!void {
+/// Fails if anything `id`, from the repository at `first`, needs, or that needs, isn't here and can't be had from `c`.
+fn checkNeeds(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, depends: []const W.Dependency, first: []const u8, why: *Why) Error!void {
     var seen: std.ArrayList([]const u8) = .empty;
     try seen.append(a, id);
-    try checkIn(a, c, place, try installed(a, place.api, io, place.plugins), id, depends, &seen, why);
+    try checkIn(a, c, place, try installed(a, place.api, io, place.plugins), id, depends, first, &seen, why);
 }
 
-fn checkIn(a: Allocator, c: *const catalog.Catalog, place: Place, have: []const Installed, id: []const u8, depends: []const W.Dependency, seen: *std.ArrayList([]const u8), why: *Why) Error!void {
+fn checkIn(a: Allocator, c: *const catalog.Catalog, place: Place, have: []const Installed, id: []const u8, depends: []const W.Dependency, first: []const u8, seen: *std.ArrayList([]const u8), why: *Why) Error!void {
     for (depends) |dep| {
         const dep_id = dep.id.slice();
         if (!try isNeeded(place, have, id, dep, why)) continue;
-        const r = release(c, dep_id, null, why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s} needs {s}, but {s}", .{ id, dep_id, why.text });
-        const newest = r.manifest.plugin.version.slice();
-        if (dep.min.optional()) |min| if (plugins.older(newest, min)) return why.fail("{s} needs {s} {s} or newer, and the catalog's newest is {s}", .{ id, dep_id, min, newest });
+        const found = release(a, c, dep_id, null, dep.min.optional(), fromOf(have, dep_id, first), why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s} needs {s}, but {s}", .{ id, dep_id, why.text });
+        const newest = found.release.manifest.plugin.version.slice();
+        if (dep.min.optional()) |min| if (plugins.older(newest, min)) return why.fail("{s} needs {s} {s} or newer, and the newest in {s} is {s}", .{ id, dep_id, min, found.address, newest });
         for (seen.items) |s| {
             if (std.mem.eql(u8, s, dep_id)) break;
         } else {
             try seen.append(a, dep_id);
-            try checkIn(a, c, place, have, dep_id, r.manifest.plugin.depends.slice(), seen, why);
+            try checkIn(a, c, place, have, dep_id, found.release.manifest.plugin.depends.slice(), found.address, seen, why);
         }
     }
 }
@@ -181,33 +226,60 @@ fn isNeeded(place: Place, have: []const Installed, id: []const u8, dep: W.Depend
     const h = find(have, dep_id) orelse return true;
     const min = dep.min.optional() orelse return false;
     if (!plugins.older(h.version, min)) return false;
-    if (h.record == null) return why.fail("{s} needs {s} {s} or newer, and the one put there by hand is {s}", .{ id, dep_id, min, h.version });
+    const record = h.record orelse return why.fail("{s} needs {s} {s} or newer, and the one put there by hand is {s}", .{ id, dep_id, min, h.version });
+    if (record.repository == null) return why.fail("{s} needs {s} {s} or newer, and the one installed from a file is {s}", .{ id, dep_id, min, h.version });
     return true;
 }
 
-fn addIn(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, version: ?[]const u8, essential: bool, changes: *std.ArrayList(Change), seen: *std.ArrayList([]const u8), why: *Why) Error!void {
+fn addIn(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, version: ?[]const u8, min: ?[]const u8, from: From, essential: bool, changes: *std.ArrayList(Change), seen: *std.ArrayList([]const u8), why: *Why) Error!void {
     for (seen.items) |s| if (std.mem.eql(u8, s, id)) return;
     try seen.append(a, id);
-    const r = try release(c, id, version, why);
-    try addNeeds(a, io, c, place, id, r.manifest.plugin.depends.slice(), changes, seen, why);
-    try put(a, io, place, r, essential, changes, why);
+    const found = try release(a, c, id, version, min, from, why);
+    try addNeeds(a, io, c, place, id, found.release.manifest.plugin.depends.slice(), found.address, changes, seen, why);
+    try put(a, io, place, found, essential, changes, why);
 }
 
-fn addNeeds(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, depends: []const W.Dependency, changes: *std.ArrayList(Change), seen: *std.ArrayList([]const u8), why: *Why) Error!void {
+fn addNeeds(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, depends: []const W.Dependency, first: []const u8, changes: *std.ArrayList(Change), seen: *std.ArrayList([]const u8), why: *Why) Error!void {
     for (depends) |dep| {
-        if (try isNeeded(place, try installed(a, place.api, io, place.plugins), id, dep, why)) try addIn(a, io, c, place, dep.id.slice(), null, false, changes, seen, why);
+        const have = try installed(a, place.api, io, place.plugins);
+        const dep_id = dep.id.slice();
+        if (try isNeeded(place, have, id, dep, why)) try addIn(a, io, c, place, dep_id, null, dep.min.optional(), fromOf(have, dep_id, first), false, changes, seen, why);
     }
 }
 
-/// `id`'s release at `version`, or its newest this Wraith loads, saying why if there's none.
-fn release(c: *const catalog.Catalog, id: []const u8, version: ?[]const u8, why: *Why) Error!*const W.IndexedRelease {
-    const p = Index.find(&c.plugins, id) orelse return why.fail("{s} isn't in the catalog", .{id});
-    if (Index.pick(p, version)) |r| {
-        if (r.manifest.apiLevel != W.api_level) return why.fail("{s} {s} is for another Wraith, of API level {d}, not {d}", .{ id, r.manifest.plugin.version.slice(), r.manifest.apiLevel, W.api_level });
-        return r;
+const Found = struct {
+    release: *const W.IndexedRelease,
+
+    /// The repository with it.
+    address: []const u8,
+};
+
+/// `id`'s release at `version`, or its newest this Wraith loads, saying why if there's none. One older than `min` is only
+/// given if there's nothing newer.
+fn release(a: Allocator, c: *const catalog.Catalog, id: []const u8, version: ?[]const u8, min: ?[]const u8, from: From, why: *Why) Error!Found {
+    var old: ?Found = null;
+    var failed: ?[]const u8 = null;
+    for (try c.stocks(a, from.address())) |s| {
+        if (from == .only and !Repository.same(s.address, from.only)) continue;
+        const p = Index.find(s.plugins, id) orelse continue;
+        const r = Index.pick(p, version) orelse {
+            if (failed == null) failed = if (version) |v| try std.fmt.allocPrint(a, "{s} has no version {s} in {s}", .{ id, v, s.address }) else try std.fmt.allocPrint(a, "{s} has no version for this Wraith", .{id});
+            continue;
+        };
+        const v = r.manifest.plugin.version.slice();
+        if (r.manifest.apiLevel != W.api_level) {
+            if (failed == null) failed = try std.fmt.allocPrint(a, "{s} {s} is for another Wraith, of API level {d}, not {d}", .{ id, v, r.manifest.apiLevel, W.api_level });
+            continue;
+        }
+        const found: Found = .{ .release = r, .address = s.address };
+        if (min == null or !plugins.older(v, min.?)) return found;
+        if (old == null) old = found;
     }
-    if (version) |v| return why.fail("{s} has no version {s} in the catalog", .{ id, v });
-    return why.fail("{s} has no version for this Wraith", .{id});
+    if (old) |found| return found;
+    if (failed) |text| return why.fail("{s}", .{text});
+    if (from == .only and c.stockOf(from.only) == null) return why.fail("{s} is from {s}, which isn't one of your repositories", .{ id, from.only });
+    if (c.others.len == 0) return why.fail("{s} isn't in the catalog", .{id});
+    return if (from == .only) why.fail("{s} isn't in {s}", .{ id, from.only }) else why.fail("{s} isn't in any of your repositories", .{id});
 }
 
 /// `url` saying the daemon asked for it, so the site counts it apart.
@@ -228,19 +300,25 @@ test "downloads say they're the daemon's" {
     try std.testing.expectEqualStrings("C:/plugins/x.wrp", try fromDaemon(a, "C:/plugins/x.wrp"));
 }
 
+/// Where to get `r`, a release of the repository at `address`.
+fn fileOf(a: Allocator, address: []const u8, r: *const W.IndexedRelease, why: *Why) Error![]const u8 {
+    const file = r.file.slice();
+    if (std.mem.eql(u8, address, Repository.site)) return fromDaemon(a, file);
+    if (!Repository.isSafe(file)) return why.fail("{s} says {s} is at {s}, which isn't in it or on the web", .{ address, r.manifest.id.slice(), file });
+    return if (std.mem.startsWith(u8, file, "https://")) file else Repository.fileIn(a, address, file);
+}
+
 /// Downloads `r`, checks it and installs it, unless it's installed already.
-fn put(a: Allocator, io: std.Io, place: Place, r: *const W.IndexedRelease, essential: bool, changes: *std.ArrayList(Change), why: *Why) Error!void {
+fn put(a: Allocator, io: std.Io, place: Place, found: Found, essential: bool, changes: *std.ArrayList(Change), why: *Why) Error!void {
+    const r = found.release;
     const id = r.manifest.id.slice();
     const version = r.manifest.plugin.version.slice();
     const was = find(try installed(a, place.api, io, place.plugins), id);
     const keep_essential = essential or (if (was) |w| if (w.record) |x| x.essential else false else false);
-    const record: Record = .{ .version = version, .sha256 = r.sha256.slice(), .essential = keep_essential };
-    const record_text = try std.json.Stringify.valueAlloc(a, record, .{});
+    const record: Record = .{ .version = version, .sha256 = r.sha256.slice(), .essential = keep_essential, .repository = found.address };
     if (was) |w| if (w.record) |x| if (std.mem.eql(u8, x.version, version) and std.ascii.eqlIgnoreCase(x.sha256, r.sha256.slice())) {
-        if (x.essential == keep_essential) return;
-        const path = try std.fs.path.join(a, &.{ w.folder, record_name });
-        files.writeOne(a, io, path, record_text) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
-        return;
+        if (x.essential == keep_essential and x.isFrom(found.address)) return;
+        return writeRecord(a, io, w.folder, record, why);
     };
 
     const cwd = std.Io.Dir.cwd();
@@ -248,14 +326,13 @@ fn put(a: Allocator, io: std.Io, place: Place, r: *const W.IndexedRelease, essen
     const to = try std.fs.path.join(a, &.{ place.downloads, try std.fmt.allocPrint(a, "{s}-{s}.wrp", .{ id, version }) });
     defer cwd.deleteFile(io, to) catch {};
     place.report.getting(place.report.ctx, id, r.manifest.plugin.title.slice(), was == null);
-    try install.fetch.download(a, io, try fromDaemon(a, r.file.slice()), r.size, r.sha256.slice(), to, .{ .ctx = place.report.ctx, .func = place.report.progress }, why);
+    try install.fetch.download(a, io, try fileOf(a, found.address, r, why), r.size, r.sha256.slice(), to, .{ .ctx = place.report.ctx, .func = place.report.progress }, why);
     var text: []const u8 = "";
     const package = plugins.Package.read(a, place.api, io, to, &text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s}", .{text});
     if (!std.mem.eql(u8, package.definition.id, id) or !std.mem.eql(u8, package.definition.version, version)) return why.fail("{s}'s package is {s} {s}, not {s}", .{ r.file.slice(), package.definition.id, package.definition.version, version });
 
     package.install(a, io, place.plugins, &text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s}", .{text});
-    const path = try std.fs.path.join(a, &.{ place.plugins, id, record_name });
-    files.writeOne(a, io, path, record_text) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
+    try writeRecord(a, io, try std.fs.path.join(a, &.{ place.plugins, id }), record, why);
     try changes.append(a, .{ .id = id, .version = version, .was = if (was) |w| w.version else null });
 }
 
@@ -279,7 +356,7 @@ pub fn needing(a: Allocator, all: []const Installed, id: []const u8) error{OutOf
     }
 }
 
-/// Takes out `id` and every plugin that depends on it, if they came from the catalog. An essential's got again as a game it's
+/// Takes out `id` and every plugin that depends on it, unless one was put there by hand. An essential's got again as a game it's
 /// for is played.
 pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why) Error![]Change {
     if (isBuiltin(place, id)) return why.fail("{s} comes with Wraith, so it can only be turned off", .{id});
@@ -302,7 +379,7 @@ pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why)
 }
 
 fn removable(have: *const Installed, why: *Why) Error!void {
-    _ = have.record orelse return why.fail("{s} wasn't installed from the catalog. Delete {s} to take it out", .{ have.id, have.folder });
+    _ = have.record orelse return why.fail("{s} was put there by hand. Delete {s} to take it out", .{ have.id, have.folder });
 }
 
 fn takeOut(a: Allocator, io: std.Io, have: *const Installed, why: *Why) Error!void {
@@ -333,8 +410,9 @@ pub fn keep(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, h
     for (try essentials.forGame(a, &c.plugins, here)) |r| {
         const id = r.manifest.id.slice();
         if (isBuiltin(place, id)) continue;
-        if (find(try installed(a, place.api, io, place.plugins), id)) |have| if (have.record == null) continue;
-        const done = add(a, io, c, place, id, null, true, &why) catch |err| {
+        // One from elsewhere was picked over it
+        if (find(try installed(a, place.api, io, place.plugins), id)) |have| if (have.record == null or !have.record.?.isFrom(Repository.site)) continue;
+        const done = add(a, io, c, place, id, null, Repository.site, true, &why) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             try problems.append(a, why.text);
             continue;
@@ -343,13 +421,14 @@ pub fn keep(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, h
     }
     for (try installed(a, place.api, io, place.plugins)) |*have| {
         const record = have.record orelse continue;
-        const pulled = Index.pulled(&c.plugins, record.sha256) != null;
+        const stock = c.stockOf(record.repository orelse continue) orelse continue;
+        const pulled = Index.pulled(stock, record.sha256) != null;
         if (!pulled) {
-            if (!(all or Index.disabled(&c.plugins, record.sha256) != null) or !fits(have, here)) continue;
-            const newest = Index.pick(Index.find(&c.plugins, have.id) orelse continue, null) orelse continue;
+            if (!(all or Index.disabled(stock, record.sha256) != null) or !fits(have, here)) continue;
+            const newest = Index.pick(Index.find(stock, have.id) orelse continue, null) orelse continue;
             if (!plugins.older(have.version, newest.manifest.plugin.version.slice())) continue;
         }
-        const done = add(a, io, c, place, have.id, null, record.essential, &why) catch |err| {
+        const done = add(a, io, c, place, have.id, null, null, record.essential, &why) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             if (pulled) {
                 // Nothing to replace it with
@@ -382,6 +461,9 @@ const Site = struct {
     disabled: []const u8 = "",
     pulled: []const u8 = "",
 
+    /// Whether its files are said by name, as beside the index.
+    is_beside: bool = false,
+
     /// Packs a plugin called `name` and lists it, with `more` of its `Wraith.Plugin` and its `targets`.
     fn publish(s: *Site, name: []const u8, version: []const u8, essential: bool, more: []const u8, targets: []const u8) ![]const u8 {
         const a = s.a;
@@ -397,7 +479,7 @@ const Site = struct {
         std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
         const hex = std.fmt.bytesToHex(sha, .lower);
         if (s.releases.items.len > 0) try s.releases.append(a, ',');
-        try s.releases.print(a, "{{\"id\":\"{s}\",\"essential\":{},\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}", .{ id, essential, try plugins.Package.describe(a, s.api, &all, null, &why), std.json.fmt(path, .{}), bytes.len, &hex });
+        try s.releases.print(a, "{{\"id\":\"{s}\",\"essential\":{},\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}", .{ id, essential, try plugins.Package.describe(a, s.api, &all, null, &why), std.json.fmt(if (s.is_beside) std.fs.path.basename(path) else path, .{}), bytes.len, &hex });
         return try a.dupe(u8, &hex);
     }
 
@@ -429,12 +511,12 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
     var c = try site.catalogOf();
 
-    const added = try add(a, io, &c, place, "tools", null, false, &why);
+    const added = try add(a, io, &c, place, "tools", null, null, false, &why);
     try testing.expectEqual(2, added.len);
     try testing.expectEqualStrings("base", added[0].id);
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "tools")).?);
-    try testing.expectEqual(0, (try add(a, io, &c, place, "tools", null, false, &why)).len);
-    try testing.expectError(error.Failed, add(a, io, &c, place, "missing", null, false, &why));
+    try testing.expectEqual(0, (try add(a, io, &c, place, "tools", null, null, false, &why)).len);
+    try testing.expectError(error.Failed, add(a, io, &c, place, "missing", null, null, false, &why));
     try testing.expectEqualStrings("missing isn't in the catalog", why.text);
 
     // One put there by hand stays
@@ -508,7 +590,7 @@ test "a package is installed after what it needs, or nothing is" {
 
     const cases = [_]struct { []const u8, ?[]const u8 }{
         .{ "{ id: \"mid\" }, { id: \"broken\" }", "broken needs gone, but gone isn't in the catalog" },
-        .{ "{ id: \"mid\", min: \"2.0\" }", "example.mine needs mid 2.0 or newer, and the catalog's newest is 1.0" },
+        .{ "{ id: \"mid\", min: \"2.0\" }", "example.mine needs mid 2.0 or newer, and the newest in wraith.io is 1.0" },
         .{ "{ id: \"mid\" }, { id: \"wraith.shell\" }", null },
     };
     for (cases) |case| {
@@ -526,6 +608,10 @@ test "a package is installed after what it needs, or nothing is" {
         try testing.expectEqual(1, again.len);
         try testing.expectEqualStrings("1.0", again[0].was.?);
     }
+
+    // It's from a file, so it's taken out as others are
+    try testing.expectEqual(null, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.mine" }))).?.repository);
+    try testing.expectEqual(1, (try remove(a, io, place, "example.mine", &why)).len);
 
     const needed = [_]W.Dependency{ .{ .id = .from("base") }, .{ .id = .from("gone") } };
     try testing.expectError(error.Failed, addNeeded(a, io, &c, place, "the project", &needed, &why));
@@ -559,8 +645,8 @@ test "taking one out takes out what depends on it, unless one of those can't be"
     _ = try site.publish("Top", "1.0", false, ", depends: { { id: \"mid\" }, { id: \"base\" } }", "");
     _ = try site.publish("Other", "1.0", false, "", "");
     const c = try site.catalogOf();
-    try testing.expectEqual(3, (try add(a, io, &c, place, "top", null, false, &why)).len);
-    try testing.expectEqual(1, (try add(a, io, &c, place, "other", null, false, &why)).len);
+    try testing.expectEqual(3, (try add(a, io, &c, place, "top", null, null, false, &why)).len);
+    try testing.expectEqual(1, (try add(a, io, &c, place, "other", null, null, false, &why)).len);
 
     const gone = try remove(a, io, place, "base", &why);
     try testing.expectEqual(3, gone.len);
@@ -570,11 +656,67 @@ test "taking one out takes out what depends on it, unless one of those can't be"
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "other")).?);
 
     // One put there by hand needs it, so nothing goes
-    _ = try add(a, io, &c, place, "mid", null, false, &why);
+    _ = try add(a, io, &c, place, "mid", null, null, false, &why);
     try tmp.dir.createDirPath(io, "plugins/mine");
     try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\", depends: { { id: \"mid\" } } };" });
     try testing.expectError(error.Failed, remove(a, io, place, "base", &why));
-    try testing.expect(std.mem.startsWith(u8, why.text, "mine needs base, and mine wasn't installed from the catalog"));
+    try testing.expect(std.mem.startsWith(u8, why.text, "mine needs base, and mine was put there by hand"));
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "base")).?);
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "mid")).?);
+}
+
+test "one from another repository only updates from there, and its essentials don't count" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const api = try Api.init(a);
+    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
+    var why: Why = .{ .a = a };
+    try tmp.dir.createDirPath(io, "site");
+    try tmp.dir.createDirPath(io, "mine");
+    const mine_at = try std.fs.path.join(a, &.{ top, "mine" });
+    var site: Site = .{ .a = a, .api = &api, .io = io, .top = try std.fs.path.join(a, &.{ top, "site" }) };
+    var mine: Site = .{ .a = a, .api = &api, .io = io, .top = mine_at, .is_beside = true };
+    _ = try site.publish("Base", "1.0", false, "", "");
+    _ = try site.publish("Both", "2.0", false, "", "");
+    _ = try mine.publish("Base", "3.0", false, "", "");
+    _ = try mine.publish("Both", "1.0", false, "", "");
+    _ = try mine.publish("Tools", "1.0", false, ", depends: { { id: \"base\" } }", "");
+    _ = try mine.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+    var c = try site.catalogOf();
+    const repository = [_]Repository{.{ .added = .{ .address = mine_at }, .plugins = (try mine.catalogOf()).plugins }};
+    c.others = &repository;
+
+    // The site's first, unless one's picked
+    _ = try add(a, io, &c, place, "both", null, null, false, &why);
+    try testing.expectEqualStrings("2.0", (try versionOf(a, io, place, "both")).?);
+    _ = try add(a, io, &c, place, "both", null, mine_at, false, &why);
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "both")).?);
+    try testing.expectEqualStrings(mine_at, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "both" }))).?.repository.?);
+    // What it needs is from its own
+    _ = try add(a, io, &c, place, "tools", null, null, false, &why);
+    try testing.expectEqualStrings("3.0", (try versionOf(a, io, place, "base")).?);
+
+    const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
+    try testing.expectEqual(0, (try keep(a, io, &c, place, here, true)).changes.len);
+
+    // Installed from the site, so another's newer one isn't taken for it
+    _ = try remove(a, io, place, "base", &why);
+    _ = try add(a, io, &c, place, "base", null, Repository.site, false, &why);
+    try testing.expectEqual(0, (try keep(a, io, &c, place, here, true)).changes.len);
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "base")).?);
+    const newer = [_]W.Dependency{.{ .id = .from("base"), .min = .from("2.0") }};
+    try testing.expectError(error.Failed, addNeeded(a, io, &c, place, "the project", &newer, &why));
+    try testing.expectEqualStrings("the project needs base 2.0 or newer, and the newest in wraith.io is 1.0", why.text);
+
+    // Its repository's gone, so it stays as it is
+    c.others = &.{};
+    try testing.expectEqual(0, (try keep(a, io, &c, place, here, true)).changes.len);
+    try testing.expectError(error.Failed, add(a, io, &c, place, "both", null, null, false, &why));
+    try testing.expectError(error.Failed, add(a, io, &c, place, "tools", null, mine_at, false, &why));
+    try testing.expect(std.mem.endsWith(u8, why.text, "which isn't one of your repositories"));
 }

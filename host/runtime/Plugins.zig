@@ -804,7 +804,7 @@ fn replaces(by: *const Entry, e: *const Entry) bool {
 
 /// Why it's off in this game, in `a`, if the site turned it off, it's superseded or it's for other games.
 fn misfit(p: *const Plugins, a: std.mem.Allocator, e: *const Entry) error{OutOfMemory}!?[]const u8 {
-    if (e.disabled) |why| return try std.fmt.allocPrint(a, "Turned off on the site: {s}", .{why});
+    if (e.disabled) |why| return try std.fmt.allocPrint(a, "Turned off where it's from: {s}", .{why});
     if (e.off) return null;
     if (p.isTaken(e)) return "The project is in its place";
     if (p.standIn(e)) |by| return try std.fmt.allocPrint(a, "{s} supersedes it", .{by.id()});

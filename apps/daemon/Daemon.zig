@@ -98,10 +98,10 @@ looked: u64 = 0,
 seen: os.atomic.Value(u64) = .init(0),
 looking: os.atomic.Value(bool) = .init(false),
 
-/// Exes starting by proxy that were asked for with the console.
-proxied_consoles: std.ArrayList([]const u8) = .empty,
+/// Exes starting by proxy, and what with.
+proxied: std.ArrayList(Proxied) = .empty,
 
-/// Guards `conns`, each one's session, `consoles` and `proxied_consoles`.
+/// Guards `conns`, each one's session, `consoles` and `proxied`.
 lock: os.sync.Mutex = .{},
 conns: std.ArrayList(*Conn) = .empty,
 
@@ -122,7 +122,9 @@ found: ?Found = null,
 
 const Found = struct { arena: std.heap.ArenaAllocator, games: []const W.Install };
 
-pub const Moving = struct { pid: u32, console: bool };
+pub const Moving = struct { pid: u32, with: boot.With };
+
+const Proxied = struct { exe: []const u8, with: boot.With };
 
 pub const Options = struct {
     /// The pipe. Tests give their own.
@@ -193,16 +195,22 @@ const Conn = struct {
         const pair = rt.make(d.runtime, Skry.Promise(L.Joined)) catch return .none;
         const copy = d.unit.copyOf("Wraith.Link.Session", &session, d.gpa) catch return failed(pair);
         var console = false;
+        var plugins_from = session.pluginsFrom;
         {
             d.lock.lock();
             defer d.lock.unlock();
             if (c.session) |*s| s.deinit();
             c.session = copy;
-            for (d.proxied_consoles.items) |exe| console = console or os.path.same(exe, session.exe.slice());
+            for (d.proxied.items) |p| if (os.path.same(p.exe, session.exe.slice())) {
+                console = p.with.console;
+                plugins_from = p.with.plugins;
+            };
+            // Its loader couldn't say
+            @as(*L.Session, @ptrCast(@alignCast(c.session.?.value.ptr))).pluginsFrom = plugins_from;
         }
         log.info("{s} is running Wraith, {d}", .{ nameOf(&session), session.pid });
         d.playedNow(session.install.id.slice());
-        const found = d.pick(rt.holding(&pair.resolver), session.install.id.slice(), .none) catch return failed(pair);
+        const found = d.pick(rt.holding(&pair.resolver), session.install.id.slice(), plugins_from, .none) catch return failed(pair);
         {
             d.lock.lock();
             defer d.lock.unlock();
@@ -429,7 +437,7 @@ pub fn destroy(d: *Daemon) void {
     d.changes.deinit();
     d.moving.deinit(d.gpa);
     d.consoles.deinit(d.gpa);
-    d.proxied_consoles.deinit(d.gpa);
+    d.proxied.deinit(d.gpa);
     if (d.found) |*f| f.arena.deinit();
     d.copies.deinit();
     d.server.deinit();
@@ -590,14 +598,14 @@ pub fn reloadWith(d: *Daemon, again: Restart, only: ?u64) bool {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    var games: std.ArrayList(struct { conn: u64, game: []const u8 }) = .empty;
+    var games: std.ArrayList(struct { conn: u64, game: []const u8, from: L.PluginsFrom }) = .empty;
     {
         d.lock.lock();
         defer d.lock.unlock();
-        for (d.conns.items) |c| if (only == null or only == c.id) if (c.sessionOf()) |s| games.append(a, .{ .conn = c.id, .game = a.dupe(u8, s.install.id.slice()) catch return named }) catch return named;
+        for (d.conns.items) |c| if (only == null or only == c.id) if (c.sessionOf()) |s| games.append(a, .{ .conn = c.id, .game = a.dupe(u8, s.install.id.slice()) catch return named, .from = s.pluginsFrom }) catch return named;
     }
     for (games.items) |g| {
-        const found = d.pick(a, g.game, again) catch return named;
+        const found = d.pick(a, g.game, g.from, again) catch return named;
         for (found) |f| named = named or f.restart;
         const folders = d.gpa.alloc([]const u8, found.len) catch return named;
         var done: usize = 0;
@@ -744,15 +752,15 @@ const Others = struct {
 };
 
 /// The plugin folders for `game`: dev builds, then built-ins, then installed. The first with an id wins, but for two
-/// dev builds of one id, neither of which loads, and one whose installed or built-in copy the player picked.
-fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, again: Restart) error{OutOfMemory}![]L.Found {
+/// dev builds of one id, neither of which loads, and one whose installed or built-in copy the player picked. Only those `from` allows.
+fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, from: L.PluginsFrom, again: Restart) error{OutOfMemory}![]L.Found {
     var out: std.ArrayList(L.Found) = .empty;
     var ids: std.ArrayList([]const u8) = .empty;
     const off = try d.settings.offIn(a, game);
     const how = try d.settings.dev(a);
     const others: Others = try .of(d, a);
-    const builds = try d.devBuilds(a, try d.settings.devFolders(a));
-    const index = try Catalog.savedIndex(d, a);
+    const builds = if (from == .anywhere) try d.devBuilds(a, try d.settings.devFolders(a)) else &.{};
+    const saved = try Catalog.allSaved(d, a);
     for (builds, 0..) |b, i| {
         const id = b.id orelse {
             try out.append(a, .{ .folder = .from(b.found.folder), .from = .from(b.found.folder), .source = .dev, .off = false, .restart = false, .replaces = .from(null), .disabled = .from(null) });
@@ -776,6 +784,11 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, again: Restart) erro
         });
     }
     for (others.found, 0..) |f, i| {
+        if (i >= others.builtins) switch (from) {
+            .anywhere => {},
+            .site => if (!try Catalog.isFromSite(d, a, f.folder)) continue,
+            else => continue,
+        };
         const id: ?[]const u8 = if (f.read == .ok) f.read.ok.id else null;
         if (id) |x| {
             if (contains(ids.items, x)) continue;
@@ -788,7 +801,7 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, again: Restart) erro
             .off = if (id) |x| Settings.indexOf(off, x) != null else false,
             .restart = if (id) |x| again.has(x) else false,
             .replaces = .from(null),
-            .disabled = .from(if (i < others.builtins) null else try Catalog.disabledWhy(d, a, if (index) |*x| x else null, f.folder)),
+            .disabled = .from(if (i < others.builtins) null else try Catalog.disabledWhy(d, a, &saved, f.folder)),
         });
     }
     return out.items;
@@ -884,7 +897,7 @@ fn end(d: *Daemon, why: C.Ending) void {
                 c.stopper = null;
                 c.told = true;
             } else |_| {};
-            if (c.sessionOf()) |s| d.moving.append(d.gpa, .{ .pid = s.pid, .console = d.consoles.get(s.pid) orelse false }) catch {};
+            if (c.sessionOf()) |s| d.moving.append(d.gpa, .{ .pid = s.pid, .with = d.withIn(s.pid) }) catch {};
         }
     }
     for (told.items) |r| rt.resolve(r, why);
@@ -921,8 +934,20 @@ fn loader(d: *Daemon) boot.Loader {
 }
 
 /// Into the game `target` names.
-fn bootInto(d: *Daemon, target: []const u8, console: bool) boot.Error!C.Injected {
-    return d.booted(try d.loader().load(try boot.pidOf(target), .running, console), console);
+fn bootInto(d: *Daemon, target: []const u8, console: bool, plugins_from: ?L.PluginsFrom) boot.Error!C.Injected {
+    const pid = try boot.pidOf(target);
+    return d.booted(try d.loader().load(pid, .running, .{ .console = console, .plugins = plugins_from orelse d.pluginsFrom(pid) }), console);
+}
+
+/// What the game running as `pid` has, for reloading it the same. Under the lock.
+fn withIn(d: *Daemon, pid: u32) boot.With {
+    return .{ .console = d.consoles.get(pid) orelse false, .plugins = if (d.connOf(pid)) |c| c.sessionOf().?.pluginsFrom else .anywhere };
+}
+
+fn pluginsFrom(d: *Daemon, pid: u32) L.PluginsFrom {
+    d.lock.lock();
+    defer d.lock.unlock();
+    return d.withIn(pid).plugins;
 }
 
 /// Remembers whether it has the console, for reloading it the same.
@@ -1125,29 +1150,42 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver) boot.Error!?Played {
     const a = p.arena.allocator();
     const install = try d.playable(a, p);
     const plan = stores.withPick(install.launch, p.exe);
-    Catalog.keep(d, install, plan.gameExe.optional());
+    if (p.plugins != .builtin) Catalog.keep(d, install, plan.gameExe.optional());
+    const with: boot.With = .{ .console = p.console, .plugins = p.plugins };
     if (plan.gameExe.optional()) |exe| if (d.proxyBeside(a, exe)) |_| {
-        const in = try d.startProxied(a, exe, plan.start, &.{}, p.console, .{ .daemon = d, .resolver = resolver }) orelse return null;
+        const in = try d.startProxied(a, exe, plan.start, &.{}, with, .{ .daemon = d, .resolver = resolver }) orelse return null;
         return .{ .in = in };
     };
-    if (stores.startsGame(plan)) return .{ .in = try d.loader().launch(stores.exeOf(plan.start).?, &.{}, p.console) };
+    if (stores.startsGame(plan)) return .{ .in = try d.loader().launch(stores.exeOf(plan.start).?, &.{}, with) };
     const target: Watch.Target = if (plan.gameExe.optional()) |exe| .{ .path = exe } else .{ .folder = install.dir.slice() };
     // Watching first, so it can't start unseen
     var w = Watch.init(d.gpa, target) catch return error.Failed;
     errdefer w.deinit();
-    const in = try d.loader().watch(&w, plan.start, p.console, Stop{ .daemon = d, .resolver = resolver }) orelse {
+    const in = try d.loader().watch(&w, plan.start, with, Stop{ .daemon = d, .resolver = resolver }) orelse {
         w.deinit();
         return null;
     };
     return .{ .in = in, .watch = w };
 }
 
+/// Starts `w`'s game as the player would.
+fn startWithout(d: *Daemon, w: *Without) boot.Error!void {
+    const a = w.arena.allocator();
+    const install = try d.inspectedOf(a, w.id);
+    const plan = stores.withPick(install.launch, w.exe);
+    const exe = plan.gameExe.optional();
+    if (exe) |x| if (d.proxyBeside(a, x) != null) try (try d.proxyFolder(a, x)).skipOnce();
+    const start: W.Start = if (w.args.len > 0) .of(.{ .exe = .from(exe orelse return d.refuse(error.NotFound, "which exe {s} is isn't known", .{w.id})) }) else plan.start;
+    try d.loader().startPlain(start, w.args);
+    d.playedNow(install.id.slice());
+}
+
 /// Attaches to `p`'s running game, using the player's exe or the best match.
 fn attachTo(d: *Daemon, p: *Play) boot.Error!C.Injected {
     const a = p.arena.allocator();
     const install = try d.playable(a, p);
-    if (p.exe) |exe| if (boot.pidOfExe(a, exe) catch return error.Failed) |pid| return d.loader().load(pid, .running, p.console);
-    for (d.runningGames(a) catch return error.Failed) |g| if (std.mem.eql(u8, g.id.slice(), install.id.slice())) return d.loader().load(g.pid, .running, p.console);
+    if (p.exe) |exe| if (boot.pidOfExe(a, exe) catch return error.Failed) |pid| return d.loader().load(pid, .running, .{ .console = p.console, .plugins = d.pluginsFrom(pid) });
+    for (d.runningGames(a) catch return error.Failed) |g| if (std.mem.eql(u8, g.id.slice(), install.id.slice())) return d.loader().load(g.pid, .running, .{ .console = p.console, .plugins = d.pluginsFrom(g.pid) });
     return d.refuse(error.NotFound, "{s} isn't running", .{install.name.optional() orelse p.id});
 }
 
@@ -1173,20 +1211,20 @@ fn pipeToName(d: *Daemon, a: std.mem.Allocator) ?[]const u8 {
 }
 
 /// Starts a game with a proxy and waits for its runtime to connect. Null if stopped first.
-fn startProxied(d: *Daemon, a: std.mem.Allocator, exe: []const u8, start: W.Start, args: []const []const u8, console: bool, stop_if: Stop) boot.Error!?C.Injected {
-    if (console) {
+fn startProxied(d: *Daemon, a: std.mem.Allocator, exe: []const u8, start: W.Start, args: []const []const u8, with: boot.With, stop_if: Stop) boot.Error!?C.Injected {
+    {
         d.lock.lock();
         defer d.lock.unlock();
-        d.proxied_consoles.append(d.gpa, exe) catch return error.Failed;
+        d.proxied.append(d.gpa, .{ .exe = exe, .with = with }) catch return error.Failed;
     }
-    defer if (console) {
+    defer {
         d.lock.lock();
         defer d.lock.unlock();
-        for (d.proxied_consoles.items, 0..) |x, i| if (x.ptr == exe.ptr) {
-            _ = d.proxied_consoles.swapRemove(i);
+        for (d.proxied.items, 0..) |x, i| if (x.exe.ptr == exe.ptr) {
+            _ = d.proxied.swapRemove(i);
             break;
         };
-    };
+    }
     // Watching first, so it can't start unseen
     var w = Watch.init(a, .{ .path = exe }) catch return error.Failed;
     defer w.deinit();
@@ -1325,6 +1363,9 @@ const Play = struct {
     console: bool,
     ignore_anticheat: bool,
 
+    /// For one that's started.
+    plugins: L.PluginsFrom = .anywhere,
+
     fn create(gpa: std.mem.Allocator, id: []const u8, exe: ?[]const u8, console: bool, ignore_anticheat: bool) error{OutOfMemory}!*Play {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         errdefer arena.deinit();
@@ -1337,6 +1378,31 @@ const Play = struct {
 
     fn destroy(p: *Play) void {
         var arena = p.arena;
+        arena.deinit();
+    }
+};
+
+/// A `playWithout` call, with its own memory.
+const Without = struct {
+    arena: std.heap.ArenaAllocator,
+    id: []const u8,
+    exe: ?[]const u8,
+    args: []const []const u8,
+
+    fn create(gpa: std.mem.Allocator, id: []const u8, exe: ?[]const u8, args: []const skry.String) error{OutOfMemory}!*Without {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        const w = try a.create(Without);
+        const list = try a.alloc([]const u8, args.len);
+        for (args, list) |x, *to| to.* = try a.dupe(u8, x.slice());
+        w.* = .{ .arena = undefined, .id = try a.dupe(u8, id), .exe = if (exe) |e| try a.dupe(u8, e) else null, .args = list };
+        w.arena = arena;
+        return w;
+    }
+
+    fn destroy(w: *Without) void {
+        var arena = w.arena;
         arena.deinit();
     }
 };
@@ -1455,49 +1521,49 @@ const Served = struct {
         rt.resolve(resolver, skry.Slice(W.AntiCheat).from(d.unit.copiesOf("Wraith.AntiCheat", W.AntiCheat, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
     }
 
-    pub fn inject(s: *Served, target: []const u8, console: bool) Booted {
+    pub fn inject(s: *Served, target: []const u8, console: bool, plugins_from: ?L.PluginsFrom) Booted {
         const d = s.daemon;
         const copy = d.gpa.dupe(u8, target) catch return .failed(d.runtime, error.internal);
-        return d.later(Booted, injectLater, .{ d, copy, console });
+        return d.later(Booted, injectLater, .{ d, copy, console, plugins_from });
     }
 
-    fn injectLater(d: *Daemon, target: []u8, console: bool, resolver: rt.Resolver) void {
+    fn injectLater(d: *Daemon, target: []u8, console: bool, plugins_from: ?L.PluginsFrom, resolver: rt.Resolver) void {
         _ = d.booting.fetchAdd(1, .acq_rel);
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer d.gpa.free(target);
-        const injected = d.bootInto(target, console) catch |err| {
+        const injected = d.bootInto(target, console, plugins_from) catch |err| {
             const why = d.refuse(err, "can't attach to {s}: {t}", .{ target, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(injected));
     }
 
-    pub fn launch(s: *Served, exe: []const u8, args: []skry.String, console: bool) Booted {
+    pub fn launch(s: *Served, exe: []const u8, args: []skry.String, console: bool, plugins_from: L.PluginsFrom) Booted {
         const d = s.daemon;
         const copy = Launch.create(d.gpa, exe, args) catch return .failed(d.runtime, error.internal);
-        return d.later(Booted, launchLater, .{ d, copy, console });
+        return d.later(Booted, launchLater, .{ d, copy, boot.With{ .console = console, .plugins = plugins_from } });
     }
 
-    fn launchLater(d: *Daemon, l: *Launch, console: bool, resolver: rt.Resolver) void {
+    fn launchLater(d: *Daemon, l: *Launch, with: boot.With, resolver: rt.Resolver) void {
         _ = d.booting.fetchAdd(1, .acq_rel);
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer l.destroy();
         const a = l.arena.allocator();
         if (d.proxyBeside(a, l.exe) != null) {
             const start: W.Start = .of(.{ .exe = .from(l.exe) });
-            const got = d.startProxied(a, l.exe, start, l.args, console, .{ .daemon = d, .resolver = resolver }) catch |err| return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(err));
+            const got = d.startProxied(a, l.exe, start, l.args, with, .{ .daemon = d, .resolver = resolver }) catch |err| return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(err));
             const in = got orelse return resolver.fail(.cancelled);
-            return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(in, console)));
+            return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(in, with.console)));
         }
         var w = Watch.init(d.gpa, .{ .path = l.exe }) catch return resolver.fail(.internal);
         defer w.deinit();
-        const injected = d.loader().launch(l.exe, l.args, console) catch |err| {
+        const injected = d.loader().launch(l.exe, l.args, with) catch |err| {
             const why = if (err == error.NotFound) d.refuse(err, "{s} doesn't exist", .{l.exe}) else d.refuse(err, "can't start {s} with Wraith attached: {t}", .{ l.exe, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
-        rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, console)));
+        rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, with.console)));
         // Its store may start it over, as Steam does one it didn't start
-        d.loader().follow(&w, injected.pid, console, Stop{ .daemon = d });
+        d.loader().follow(&w, injected.pid, with, Stop{ .daemon = d });
     }
 
     pub fn attach(s: *Served, id: []const u8, exe: ?[]const u8, console: bool, ignore_anticheat: bool) Booted {
@@ -1517,26 +1583,26 @@ const Served = struct {
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, p.console)));
     }
 
-    pub fn watch(s: *Served, target: []const u8, console: bool) Booted {
+    pub fn watch(s: *Served, target: []const u8, console: bool, plugins_from: L.PluginsFrom) Booted {
         const d = s.daemon;
         const copy = d.gpa.dupe(u8, target) catch return .failed(d.runtime, error.internal);
-        return d.later(Booted, watchLater, .{ d, copy, console });
+        return d.later(Booted, watchLater, .{ d, copy, boot.With{ .console = console, .plugins = plugins_from } });
     }
 
-    fn watchLater(d: *Daemon, text: []u8, console: bool, resolver: rt.Resolver) void {
+    fn watchLater(d: *Daemon, text: []u8, with: boot.With, resolver: rt.Resolver) void {
         _ = d.booting.fetchAdd(1, .acq_rel);
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer d.gpa.free(text);
         const target: Watch.Target = .of(d.io(), text);
         var w = Watch.init(d.gpa, target) catch return resolver.fail(.internal);
         defer w.deinit();
-        const got = d.loader().watch(&w, stores.start_none, console, Stop{ .daemon = d, .resolver = resolver }) catch |err| {
+        const got = d.loader().watch(&w, stores.start_none, with, Stop{ .daemon = d, .resolver = resolver }) catch |err| {
             const why = d.refuse(err, "can't attach to {s}: {t}", .{ text, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
         const injected = got orelse return resolver.fail(.cancelled);
-        rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, console)));
-        d.loader().follow(&w, injected.pid, console, Stop{ .daemon = d });
+        rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, with.console)));
+        d.loader().follow(&w, injected.pid, with, Stop{ .daemon = d });
     }
 
     pub fn unload(s: *Served, pid: u32) Ended {
@@ -1553,9 +1619,9 @@ const Served = struct {
 
     fn reloadLater(d: *Daemon, pid: u32, resolver: rt.Resolver) void {
         d.lock.lock();
-        const console = d.consoles.get(pid) orelse false;
+        const with = d.withIn(pid);
         d.lock.unlock();
-        rt.resolve(resolver, C.BootError.from(if (d.loader().reload(pid, console)) |_| {} else |err| d.refuse(err, "can't reload {d}: {t}", .{ pid, err })));
+        rt.resolve(resolver, C.BootError.from(if (d.loader().reload(pid, with)) |_| {} else |err| d.refuse(err, "can't reload {d}: {t}", .{ pid, err })));
     }
 
     pub fn plugins(s: *Served, pid: u32) Listed {
@@ -1769,9 +1835,10 @@ const Served = struct {
         rt.resolve(resolver, R.from(skry.Slice(W.Exe).from(list)));
     }
 
-    pub fn play(s: *Served, id: []const u8, exe: ?[]const u8, console: bool, ignore_anticheat: bool) Booted {
+    pub fn play(s: *Served, id: []const u8, exe: ?[]const u8, console: bool, ignore_anticheat: bool, plugins_from: L.PluginsFrom) Booted {
         const d = s.daemon;
         const copy = Play.create(d.gpa, id, exe, console, ignore_anticheat) catch return .failed(d.runtime, error.internal);
+        copy.plugins = plugins_from;
         return d.later(Booted, playLater, .{ d, copy });
     }
 
@@ -1786,7 +1853,18 @@ const Served = struct {
         var played = got orelse return resolver.fail(.cancelled);
         defer if (played.watch) |*w| w.deinit();
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(played.in, p.console)));
-        if (played.watch) |*w| d.loader().follow(w, played.in.pid, p.console, Stop{ .daemon = d });
+        if (played.watch) |*w| d.loader().follow(w, played.in.pid, .{ .console = p.console, .plugins = p.plugins }, Stop{ .daemon = d });
+    }
+
+    pub fn playWithout(s: *Served, id: []const u8, exe: ?[]const u8, args: []skry.String) Ended {
+        const d = s.daemon;
+        const copy = Without.create(d.gpa, id, exe, args) catch return .failed(d.runtime, error.internal);
+        return d.later(Ended, playWithoutLater, .{ d, copy });
+    }
+
+    fn playWithoutLater(d: *Daemon, w: *Without, resolver: rt.Resolver) void {
+        defer w.destroy();
+        rt.resolve(resolver, C.BootError.from(if (d.startWithout(w)) |_| {} else |err| if (rt.explanation(d.runtime, err).len > 0) err else d.refuse(err, "can't start {s}: {t}", .{ w.id, err })));
     }
 
     pub fn proxy(s: *Served, exe: []const u8) Skry.Promise(skry.Result(C.BootError, skry.Opt(C.Proxy))) {
@@ -1932,13 +2010,41 @@ const Served = struct {
         return pair.promise;
     }
 
-    pub fn installPlugin(s: *Served, id: []const u8, version: ?[]const u8) Skry.Promise(Catalog.Changed) {
+    pub fn repositories(s: *Served) Skry.Promise(Catalog.Repositories) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Repositories)) catch return .none;
+        d.group.concurrent(d.io(), Catalog.repositoriesLater, .{ d, pair.resolver }) catch Catalog.repositoriesLater(d, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn addRepository(s: *Served, address: []const u8) Skry.Promise(Catalog.Added) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Added)) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, address) catch return failed(pair);
+        d.group.concurrent(d.io(), Catalog.addRepositoryLater, .{ d, copy, pair.resolver }) catch Catalog.addRepositoryLater(d, copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn removeRepository(s: *Served, address: []const u8) Ended {
+        return .ready(s.daemon.runtime, Catalog.removeRepository(s.daemon, address));
+    }
+
+    pub fn installPlugin(s: *Served, id: []const u8, version: ?[]const u8, repository: ?[]const u8) Skry.Promise(Catalog.Changed) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
         const a = rt.holding(&pair.resolver);
         const id_copy = a.dupe(u8, id) catch return failed(pair);
         const version_copy = if (version) |v| a.dupe(u8, v) catch return failed(pair) else null;
-        d.group.concurrent(d.io(), Catalog.installLater, .{ d, id_copy, version_copy, pair.resolver }) catch Catalog.installLater(d, id_copy, version_copy, pair.resolver);
+        const repository_copy = if (repository) |r| a.dupe(u8, r) catch return failed(pair) else null;
+        d.group.concurrent(d.io(), Catalog.installLater, .{ d, id_copy, version_copy, repository_copy, pair.resolver }) catch Catalog.installLater(d, id_copy, version_copy, repository_copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn readPackage(s: *Served, path: []const u8) Skry.Promise(Catalog.Read) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Read)) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, path) catch return failed(pair);
+        d.group.concurrent(d.io(), Catalog.readPackageLater, .{ d, copy, pair.resolver }) catch Catalog.readPackageLater(d, copy, pair.resolver);
         return pair.promise;
     }
 

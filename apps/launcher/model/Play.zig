@@ -3,6 +3,7 @@
 const std = @import("std");
 const wraith = @import("wraith");
 const C = @import("shared_commands").Commands;
+const L = @import("shared_link").Link;
 const Calls = @import("Calls.zig");
 const Model = @import("Model.zig");
 const words = @import("words.zig");
@@ -18,6 +19,9 @@ m: *Model,
 /// Set until Wraith attaches or the player cancels.
 starting: ?Starting = null,
 asking: union(enum) { nothing, anticheat: Guarded, exe: Exes } = .nothing,
+
+/// Which plugins the last game played was to have, for one that's asked about first.
+plugins: L.PluginsFrom = .anywhere,
 
 pub const Starting = struct {
     id: []const u8,
@@ -64,7 +68,7 @@ pub const Exes = struct {
 };
 
 /// What gets into a game.
-pub const Entering = @TypeOf(C.Daemon.launch(undefined, undefined, undefined, undefined));
+pub const Entering = @TypeOf(C.Daemon.launch(undefined, undefined, undefined, undefined, undefined));
 
 pub fn deinit(p: *Play) void {
     p.close();
@@ -84,9 +88,30 @@ pub fn close(p: *Play) void {
     p.asking = .nothing;
 }
 
-/// Starts it with Wraith attached, using the player's options.
-pub fn play(p: *Play, id: []const u8) void {
+/// Starts it with Wraith attached and the plugins `from` allows, using the player's options.
+pub fn play(p: *Play, id: []const u8, from: L.PluginsFrom) void {
+    p.plugins = from;
     p.into(id, .play, false);
+}
+
+/// Starts it without Wraith.
+pub fn playWithout(p: *Play, id: []const u8) void {
+    const d = p.m.daemon orelse return;
+    const g = p.m.gameOf(id) orelse return;
+    if (p.starting != null) return;
+    const o = p.m.prefs.of(id);
+    const exe = words.exeOf(g, o.exe);
+    if (o.start == .exe and exe == null) return p.askExe(id);
+    var arena: std.heap.ArenaAllocator = .init(p.m.a);
+    defer arena.deinit();
+    const args = strings(arena.allocator(), if (o.start == .exe) o.args else "") catch return;
+    p.starting = .{ .id = p.m.a.dupe(u8, id) catch return, .what = "STARTING…" };
+    const call = p.m.calls.ask(d.playWithout(id, if (o.start == .exe) exe else o.exe, args), p, heardWithout);
+    if (p.starting) |*s| s.call = call;
+}
+
+fn heardWithout(p: *Play, _: ?void) void {
+    p.started();
 }
 
 /// Into it, running already.
@@ -106,29 +131,37 @@ fn into(p: *Play, id: []const u8, how: enum { play, attach }, ignore_anticheat: 
     const what = if (how == .attach) "ATTACHING…" else if (o.start == .wait) "WAITING…" else "STARTING…";
     p.starting = .{ .id = p.m.a.dupe(u8, id) catch return, .what = what };
     const entering: Entering = if (how == .attach) d.attach(id, o.exe, o.console, ignore_anticheat) else switch (o.start) {
-        .usual => d.play(id, o.exe, o.console, ignore_anticheat),
-        .wait => d.watch(exe orelse g.dir.slice(), o.console),
-        .exe => p.launch(d, exe.?, o.args, o.console),
+        .usual => d.play(id, o.exe, o.console, ignore_anticheat, p.plugins),
+        .wait => d.watch(exe orelse g.dir.slice(), o.console, p.plugins),
+        .exe => p.launch(d, exe.?, o.args, o.console, p.plugins),
     };
     const call = p.m.calls.ask(entering, p, heardIn);
     if (p.starting) |*s| s.call = call;
 }
 
 /// `args` as typed.
-pub fn launch(p: *Play, d: C.Daemon, exe: []const u8, args: []const u8, console: bool) Entering {
+pub fn launch(p: *Play, d: C.Daemon, exe: []const u8, args: []const u8, console: bool, from: L.PluginsFrom) Entering {
     var arena: std.heap.ArenaAllocator = .init(p.m.a);
     defer arena.deinit();
-    const typed = words.split(arena.allocator(), args) catch return .none;
-    const list = arena.allocator().alloc(Str, typed.len) catch return .none;
-    for (typed, list) |one, *to| to.* = .from(one);
-    return d.launch(exe, list, console);
+    return d.launch(exe, strings(arena.allocator(), args) catch return .none, console, from);
+}
+
+fn strings(a: std.mem.Allocator, typed: []const u8) ![]Str {
+    const all = try words.split(a, typed);
+    const list = try a.alloc(Str, all.len);
+    for (all, list) |one, *to| to.* = .from(one);
+    return list;
 }
 
 fn heardIn(p: *Play, answer: ?C.Injected) void {
+    p.started();
+    if (answer != null and p.m.prefs.saved.trayWhilePlaying) p.m.front.hide(p.m.front.ctx);
+}
+
+fn started(p: *Play) void {
     if (p.starting) |s| p.m.a.free(s.id);
     p.starting = null;
     p.m.changed();
-    if (answer != null and p.m.prefs.saved.trayWhilePlaying) p.m.front.hide(p.m.front.ctx);
 }
 
 /// Stops waiting for it.
