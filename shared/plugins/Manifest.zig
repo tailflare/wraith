@@ -30,8 +30,24 @@ pub fn read(a: Allocator, api: *const Api, text: []const u8) error{OutOfMemory}!
 
 /// What `d` says, with `files`, pointing into both.
 pub fn of(a: Allocator, d: *const plugins.Definition, files: []const File) error{OutOfMemory}!W.PluginManifest {
+    const listed = try a.alloc(W.PackedFile, files.len);
+    for (files, listed) |f, *to| to.* = .{ .path = .from(f.path), .size = f.data.len, .sha256 = .from(try a.dupe(u8, &hashOf(f.data))) };
+    var plugin = d.plugin.*;
+    plugin.version = .from(d.version);
+    return .{
+        .id = .from(d.id),
+        .name = .from(d.name),
+        .apiLevel = W.api_level,
+        .plugin = plugin,
+        .games = .from(try gamesOf(a, d.games)),
+        .files = .from(listed),
+    };
+}
+
+/// What `sets` say, pointing into them.
+pub fn gamesOf(a: Allocator, sets: []const plugins.games.Set) error{OutOfMemory}![]W.PluginGame {
     var games: std.ArrayList(W.PluginGame) = .empty;
-    for (d.games) |family| for (family.tags) |tag| {
+    for (sets) |family| for (family.tags) |tag| {
         var platforms: std.ArrayList([]const u8) = .empty;
         var it = tag.platforms.iterator();
         if (!tag.platforms.eql(.full)) while (it.next()) |p| {
@@ -50,18 +66,7 @@ pub fn of(a: Allocator, d: *const plugins.Definition, files: []const File) error
             .without = try texts(a, tag.without),
         });
     };
-    const listed = try a.alloc(W.PackedFile, files.len);
-    for (files, listed) |f, *to| to.* = .{ .path = .from(f.path), .size = f.data.len, .sha256 = .from(try a.dupe(u8, &hashOf(f.data))) };
-    var plugin = d.plugin.*;
-    plugin.version = .from(d.version);
-    return .{
-        .id = .from(d.id),
-        .name = .from(d.name),
-        .apiLevel = W.api_level,
-        .plugin = plugin,
-        .games = .from(games.items),
-        .files = .from(listed),
-    };
+    return games.items;
 }
 
 fn texts(a: Allocator, all: []const []const u8) error{OutOfMemory}!skry.Slice(skry.String) {

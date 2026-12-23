@@ -27,6 +27,7 @@ const Hero = extern struct {
     level: i32 = 0,
     maybe: skry.Opt(Stats) = .none,
     list: skry.ConstSlice(Stats) = .empty,
+    note: skry.String = .empty,
 };
 
 const example_skry =
@@ -36,7 +37,7 @@ const example_skry =
     \\struct Grid { m: [4]f32 }
     \\[SameAs(Stats)] struct Pair { x: f32, y: f32 }
     \\struct Deep { n: i32, on: bool }
-    \\struct Hero { name: string, [Range(0, 10), Unit("pts")] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats }
+    \\struct Hero { name: string, [Range(0, 10), Unit("pts")] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string }
 ;
 
 const Test = struct {
@@ -48,11 +49,19 @@ const Test = struct {
     hero: Hero = .{},
     changes: u32 = 0,
 
+    /// What was in the last change that was only borrowed.
+    listed: usize = 0,
+    last: Stats = .{},
+    noted: usize = 0,
+
     fn init(t: *Test) !void {
         const a = testing.allocator;
         t.tmp = testing.tmpDir(.{});
         t.hero = .{};
         t.changes = 0;
+        t.listed = 0;
+        t.last = .{};
+        t.noted = 0;
         const path = try t.tmp.dir.realPathFileAlloc(io, ".", a);
         defer a.free(path);
         try t.tmp.dir.writeFile(io, .{ .sub_path = "skry.json", .data = "{ \"name\": \"Example\", \"libraries\": { \"Wraith\": {} } }" });
@@ -110,6 +119,10 @@ const Test = struct {
         t.hero = to;
         // Its contents are only borrowed
         t.hero.name = .empty;
+        t.hero.note = .empty;
+        t.listed = to.list.len;
+        t.last = if (to.list.len > 0) to.list.slice()[to.list.len - 1] else .{};
+        t.noted = to.note.len;
         t.hero.list = .empty;
         t.changes += 1;
     }
@@ -224,6 +237,28 @@ test "a value's fields are each changed in a row of their own, and it's put back
     t.hero.list = .from(&[_]Stats{ .{ .might = 1 }, .{ .might = 2 } });
     t.again();
     try testing.expectEqualStrings("2, 0", Test.under((try t.at("List")).first, "1").?.corner.?.first.?.what.text);
+
+    // Its items are added and removed
+    t.do((try t.at("List")).corner.?.last.?, .clicked);
+    try testing.expectEqual(3, t.listed);
+    try testing.expectEqual(0, t.last.might);
+    t.hero.list = .from(&[_]Stats{ .{ .might = 1 }, .{ .might = 2 } });
+    t.again();
+    t.do(Test.under((try t.at("List")).first, "0").?.corner.?.last.?, .clicked);
+    try testing.expectEqual(1, t.listed);
+    try testing.expectEqual(2, t.last.might);
+
+    // Text that can be none is typed, and none once it's empty
+    const note = (try t.at("Note")).first.?;
+    try testing.expectEqualStrings("Nothing said", note.what.field.label);
+    t.do(note, .{ .text = "Hi" });
+    try testing.expectEqual(2, t.noted);
+    t.hero.note = .from("Hi");
+    t.again();
+    const typed = (try t.at("Note")).first.?;
+    try testing.expectEqualStrings("Hi", typed.what.field.text);
+    t.do(typed, .{ .text = "" });
+    try testing.expectEqual(0, t.noted);
 }
 
 test "another plugin's drawer is used for its type and those that are the same, till it unloads" {

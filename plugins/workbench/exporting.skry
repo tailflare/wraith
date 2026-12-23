@@ -1,0 +1,13 @@
+namespace Wraith.Workbench;
+
+/// Who made the last plugin exported.
+[Saved, Hidden] struct Exporter {
+    author: string = "",
+}
+
+/// The last export of this game's project.
+[Saved, Hidden, Scope(game)] struct LastExport {
+    path: string = "",
+    name: string = "",
+    version: string = "",
+}

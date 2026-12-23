@@ -243,6 +243,9 @@ trait Plugins: PluginControl {
     /// The plugins for this game: the catalog's, built-ins and those installed without it.
     async fn available() CatalogError![]PluginListing;
 
+    /// The player's games, this one first, with every id Wraith knows for each.
+    async fn games() CatalogError![]PluginGame;
+
     /// Installs `id` from the catalog at its newest, after what it depends on. Running games start it.
     async fn install(id: string) CatalogError![]PluginChange;
 

@@ -1066,6 +1066,82 @@ fn neededByProject(p: *const Plugins, a: std.mem.Allocator) error{OutOfMemory}![
     return out.items;
 }
 
+/// The plugins the project's files name that it doesn't depend on, in `a`.
+pub fn projectUses(p: *Plugins, a: std.mem.Allocator) error{OutOfMemory}![]const W.Dependency {
+    const Candidate = struct { id: []const u8, name: []const u8, version: ?[]const u8 };
+    var candidates: std.ArrayList(Candidate) = .empty;
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        for (p.list.items) |e| {
+            // A dev one's here even if it's for other games
+            if (e == p.project or !p.fits(e) or p.isTaken(e) or p.needsProject(e)) continue;
+            const depends: []const skry.String = if (p.is) |x| x.depends else &.{};
+            const is_listed = for (depends) |d| {
+                if (std.mem.eql(u8, d.slice(), e.id())) break true;
+            } else false;
+            // A built-in comes with Wraith, so any version will do
+            if (!is_listed) try candidates.append(a, .{ .id = try a.dupe(u8, e.id()), .name = try a.dupe(u8, e.definition.name), .version = if (e.source == .builtin) null else try a.dupe(u8, e.definition.version) });
+        }
+    }
+    var out: std.ArrayList(W.Dependency) = .empty;
+    const project = &p.host.player.project;
+    const paths = try project.list(a, "", "");
+    for (candidates.items) |x| for (paths) |path| {
+        if (std.mem.eql(u8, path, folders.file_name) or (!folders.isSkry(path) and folders.languageOf(path).len == 0)) continue;
+        const text = project.read(a, path) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else continue;
+        if (!names(text, x.name)) continue;
+        try out.append(a, .{ .id = .from(x.id), .min = .from(x.version) });
+        break;
+    };
+    return out.items;
+}
+
+/// Whether `text` has the library `name` in it, whole, outside quotes and comments' lines.
+fn names(text: []const u8, name: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        const code = std.mem.trimStart(u8, line, " \t");
+        if (std.mem.startsWith(u8, code, "//") or std.mem.startsWith(u8, code, "--")) continue;
+        var from: usize = 0;
+        while (std.mem.findPos(u8, line, from, name)) |at| {
+            from = at + name.len;
+            const before = if (at > 0) line[at - 1] else ' ';
+            const after = if (from < line.len) line[from] else ' ';
+            if (!isNamed(before) and before != '.' and !isNamed(after) and !isQuoted(line[0..at])) return true;
+        }
+    }
+    return false;
+}
+
+/// Whether what follows `before` on its line is in quotes.
+fn isQuoted(before: []const u8) bool {
+    var in = false;
+    var i: usize = 0;
+    while (i < before.len) : (i += 1) switch (before[i]) {
+        '\\' => i += 1,
+        '"' => in = !in,
+        else => {},
+    };
+    return in;
+}
+
+fn isNamed(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_';
+}
+
+test "a library is used where it's named whole" {
+    for ([_]struct { bool, []const u8 }{
+        .{ true, "use Unity;" },
+        .{ true, "local x = Unity.find()" },
+        .{ false, "use UnityMore;" },
+        .{ false, "    // use Unity;\n-- Unity\nMyUnity" },
+        .{ false, "Other.Unity" },
+        .{ false, "[Tweak(\"With Unity on\")]" },
+        .{ true, "say(\"a \\\" b\", Unity.x)" },
+    }) |x| try std.testing.expectEqual(x[0], names(x[1], "Unity"));
+}
+
 /// The project's `.skry`, as other plugins see it, in `a`.
 fn projectSkry(p: *Plugins, a: std.mem.Allocator) error{OutOfMemory}![]const lang.CheckInput {
     const project = &p.host.player.project;
@@ -1482,12 +1558,18 @@ pub const Control = struct {
 
     pub const Listed = skry.Result(W.CatalogError, skry.Slice(W.PluginListing));
     pub const Changed = skry.Result(W.CatalogError, skry.Slice(W.PluginChange));
+    pub const Games = skry.Result(W.CatalogError, skry.Slice(W.PluginGame));
 
     // The catalog's, through the daemon
 
     pub fn available(c: *Control) wraith.Skry.Promise(Listed) {
         const d = c.daemon() orelse return c.noDaemon(Listed);
         return d.available();
+    }
+
+    pub fn games(c: *Control) wraith.Skry.Promise(Games) {
+        const d = c.daemon() orelse return c.noDaemon(Games);
+        return d.games();
     }
 
     pub fn install(c: *Control, id: []const u8) wraith.Skry.Promise(Changed) {

@@ -43,6 +43,9 @@ pub const Now = struct {
     start_is: []const u8 = "Default",
     can_set: bool = true,
 
+    /// Lists can have items added and removed, as nothing else has their memory.
+    can_resize: bool = false,
+
     /// The same of others that are changed with it, marked where they differ.
     others: []const dyn.Value = &.{},
 
@@ -74,6 +77,12 @@ pub const Edit = struct {
         none,
         some,
 
+        /// One more item at a list's end.
+        add,
+
+        /// The item at the path isn't in its list.
+        remove,
+
         /// For the one it shows and then its `others`, from what each was shown as.
         each: struct { from: []const dyn.Value, to: []const dyn.Value },
     };
@@ -89,13 +98,19 @@ pub const Edit = struct {
         if (x.unit != e.of.unit or x.type != e.of.type or x.variant != e.of.variant) return error.Invalid;
         const out = (dyn.copy.copy(a, x, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid).value;
         const at = walk(out, e.path) orelse return error.Invalid;
+        const failed = struct {
+            fn failed(err: anyerror) error{ OutOfMemory, Invalid } {
+                return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
+            }
+        }.failed;
         switch (e.to) {
             .setting => |s| {
                 @memset(bytesOf(at), 0);
                 try s.as.edit(a, at, s.value);
             },
             .value, .back => |v| {
-                const from = bytesOf(v);
+                // It could point into what's gone by then
+                const from = bytesOf((dyn.copy.copy(a, v, .{}) catch |err| return failed(err)).value);
                 const to = bytesOf(at);
                 if (from.len != to.len) return error.Invalid;
                 @memcpy(to, from);
@@ -108,7 +123,13 @@ pub const Edit = struct {
                 @memcpy(bytesOf(at), bytesOf(try Difference.along(a, now, was, all.to[i], false)));
             },
             .none => at.setNone() catch return error.Invalid,
-            .some => begin(a, at.setSome() catch return error.Invalid) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid,
+            .some => begin(a, at.setSome() catch return error.Invalid) catch |err| return failed(err),
+            .add => add(a, at) catch |err| return failed(err),
+            .remove => {
+                if (e.path.len == 0) return error.Invalid;
+                const last = e.path.len - 1;
+                remove(walk(out, e.path[0..last]) orelse return error.Invalid, e.path[last]) catch |err| return failed(err);
+            },
         }
         return out;
     }
@@ -116,6 +137,30 @@ pub const Edit = struct {
 
 fn bytesOf(x: dyn.Value) []u8 {
     return x.ptr[0..@intCast(x.size())];
+}
+
+/// Adds an item to the end of `x`, a slice.
+fn add(a: Allocator, x: dyn.Value) dyn.fill.Error!void {
+    const child = switch (x.unit.resolved(x.type)) {
+        .slice => |s| s.child,
+        else => return error.WrongKind,
+    };
+    const n = try x.len();
+    const to = try dyn.fill.items(a, x, child, n + 1);
+    const size: usize = @intCast(x.unit.mem(child, x.variant).size);
+    const all = to[0 .. size * @as(usize, @intCast(n + 1))];
+    if (n > 0) @memcpy(all[0 .. all.len - size], (try x.element(0)).ptr);
+    try x.setSlice(@intFromPtr(to), n + 1);
+    try begin(a, try x.element(n));
+}
+
+fn remove(x: dyn.Value, i: u64) dyn.Value.Error!void {
+    if (x.kind() != .slice) return error.WrongKind;
+    const n = try x.len();
+    const at = bytesOf(try x.element(i));
+    const rest = at.len * @as(usize, @intCast(n - i - 1));
+    @memmove(at.ptr[0..rest], at.ptr[at.len..][0..rest]);
+    try x.setSlice(if (n == 1) 0 else x.word(0), n - 1);
 }
 
 /// A struct's base, as a step.
@@ -253,6 +298,9 @@ pub const Build = struct {
         /// It's an optional, so it can be emptied.
         in_optional: bool = false,
 
+        /// It's in a list, which it can be removed from.
+        in_list: bool = false,
+
         /// The selected things have different values here.
         differs: bool = false,
     };
@@ -344,11 +392,16 @@ pub const Build = struct {
         const start: ?dyn.Value = if (p.start) |s| s.element(i) catch null else null;
         var out = try b.place(p, std.math.cast(u32, i) orelse return error.OutOfRange, .{ .name = name, .doc = null, .attributes = p.attributes, .type = x.type, .default = null, .entities = true }, name, x, start);
         out.as.label = try std.fmt.allocPrint(a, "{d}", .{i});
+        out.in_list = b.canResize(p.value);
         return out;
     }
 
     fn place(b: *Build, p: *const Place, i: u32, said: Field.Said, name: []const u8, x: dyn.Value, start: ?dyn.Value) Error!Place {
         return .{ .path = try b.step(p, i), .attributes = said.attributes, .as = try .of(b.arena.allocator(), x.unit, x.variant, said), .name = name, .value = x, .start = start };
+    }
+
+    fn canResize(b: *const Build, x: dyn.Value) bool {
+        return b.now.can_set and b.now.can_resize and x.kind() == .slice and list.lenOf(x) == null;
     }
 
     /// One row, or a section of them.
@@ -359,17 +412,16 @@ pub const Build = struct {
         // By name, so it keeps its state when others are added or removed
         const at = ui.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help) });
         const label: skry.String = .from(p.as.label);
-        if (p.value.kind() == .optional and p.as.kind != .choice) {
+        if (p.value.kind() == .optional and p.as.kind != .choice and p.as.kind != .text) {
             const in = try p.value.some() orelse {
                 const row = at.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .spacing = 4 }).named(label.slice());
-                const nothing = if (p.value.unit.attribute(p.attributes, "Wraith.Nothing")) |n| Field.string(n, 0) else null;
-                row.with(.{ .grow = 1, .tone = .quiet }).text(nothing orelse "None");
+                row.with(.{ .grow = 1, .tone = .quiet }).text(nothingOf(&p) orelse "None");
                 if (b.now.can_set) row.with(.{ .tone = .quiet, .icon = .from("plus"), .tip = .from("Add a value") }).button("", try b.act(&p, .some));
-                return;
+                return b.ends(row, &p);
             };
             const start = if (p.start) |s| s.some() catch null else null;
             const help = p.as.help;
-            p = .{ .path = try b.step(&p, 0), .attributes = p.attributes, .as = try .of(a, in.unit, in.variant, .{ .name = p.as.name, .doc = help, .attributes = p.attributes, .type = in.type, .default = null, .entities = true }), .name = p.name, .value = in, .start = start, .in_optional = true, .differs = p.differs };
+            p = .{ .path = try b.step(&p, 0), .attributes = p.attributes, .as = try .of(a, in.unit, in.variant, .{ .name = p.as.name, .doc = help, .attributes = p.attributes, .type = in.type, .default = null, .entities = true }), .name = p.name, .value = in, .start = start, .in_optional = true, .in_list = p.in_list, .differs = p.differs };
         }
         var retyped = true;
         if (sameAs(&p)) |t| {
@@ -379,7 +431,7 @@ pub const Build = struct {
             } else retyped = false;
         }
         const x = p.value;
-        const section = ui.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .size = .small, .folded = true });
+        const section = ui.with(.{ .key = .from(p.as.name), .tip = .from(p.as.help), .size = .small, .folded = !b.canResize(x) and !p.in_list });
         if (b.root.drawers.find(.of(x))) |d| {
             defer d.leave();
             const summed = try b.summary(d, x);
@@ -418,6 +470,8 @@ pub const Build = struct {
         if (p.differs) row.with(.{ .key = .from("differs"), .tone = .quiet, .icon = .from("equal-not"), .tip = .from("The selected items have different values") }).text("");
         if (!b.now.can_set) return;
         if (p.start) |s| if (!(dyn.equal(p.value, s) catch true)) row.with(.{ .key = .from("back") }).reset(b.now.start_is, try b.act(p, .{ .back = s }));
+        if (b.canResize(p.value)) row.with(.{ .key = .from("add"), .tone = .quiet, .icon = .from("plus"), .tip = .from("Add") }).button("", try b.act(p, .add));
+        if (p.in_list) row.with(.{ .key = .from("remove"), .tone = .quiet, .icon = .from("x"), .tip = .from("Remove") }).button("", try b.act(p, .remove));
         if (p.in_optional) row.with(.{ .key = .from("none"), .tone = .quiet, .icon = .from("x"), .tip = .from("None") }).button("", try b.act(p, .none));
     }
 
@@ -463,7 +517,7 @@ pub const Build = struct {
             },
             .text => |t| {
                 const in = if (p.as.path == null) ui else ui.with(.{ .spacing = 4 }).row();
-                in.with(.{ .key = .from("text"), .grow = 1 }).field("", t.slice(), .owned(using, Act.typed, Act.drop), .none, .none);
+                in.with(.{ .key = .from("text"), .grow = 1 }).field(if (p.as.optional) nothingOf(p) orelse "" else "", t.slice(), .owned(using, Act.typed, Act.drop), .none, .none);
                 if (p.as.path != null) in.with(.{ .key = .from("pick"), .tone = .quiet, .icon = .from("folder"), .tip = .from("Browse") }).button("", .owned(try b.acting(p), Act.pick, Act.drop));
             },
             .keys, .entity => {
@@ -802,6 +856,11 @@ fn rangeIn(u: *const Unit, attributes: []const Unit.Attribute, whole: bool) Ui.R
         out.unit = .from(text);
     };
     return out;
+}
+
+/// What its field says it has when it's empty.
+fn nothingOf(p: *const Build.Place) ?[]const u8 {
+    return Field.string(p.value.unit.attribute(p.attributes, "Wraith.Nothing") orelse return null, 0);
 }
 
 /// What its field or type says it looks as.

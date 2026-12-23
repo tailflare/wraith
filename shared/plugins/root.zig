@@ -5,6 +5,7 @@ const lang = @import("skry_lang");
 const dyn = @import("skry_dyn");
 const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
+const naming = @import("shared_plugin_names");
 
 pub const games = @import("games.zig");
 pub const Manifest = @import("Manifest.zig");
@@ -406,66 +407,12 @@ fn readIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, bu
     return .{ .folder = dir, .read = try read(a, api, io, dir) orelse return null };
 }
 
-/// Lowercase words of letters and digits, joined by dots or dashes, like `example.free-cam`.
-pub fn isId(id: []const u8) bool {
-    var it = std.mem.tokenizeAny(u8, id, ".-");
-    var words: usize = 0;
-    while (it.next()) |word| : (words += 1) {
-        for (word) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c)) return false;
-    }
-    // Tokenizing skips empty words, so the separators are counted too
-    var separators: usize = 0;
-    for (id) |c| separators += @intFromBool(c == '.' or c == '-');
-    return words > 0 and separators == words - 1 and id[0] != '.' and id[0] != '-';
-}
-
-/// One anyone can publish, with no dots. Only the built-ins have them, as they're part of Wraith, like `wraith.studio`.
-pub fn isPublic(id: []const u8) bool {
-    return isId(id) and std.mem.findScalar(u8, id, '.') == null;
-}
-
-/// `1.2.0`, or `1.2` or `1`: up to three numbers joined by dots.
-pub fn isVersion(text: []const u8) bool {
-    var it = std.mem.splitScalar(u8, text, '.');
-    var n: usize = 0;
-    while (it.next()) |part| : (n += 1) {
-        if (n == 3 or part.len == 0) return false;
-        for (part) |c| if (!std.ascii.isDigit(c)) return false;
-    }
-    return true;
-}
-
-/// Whether version `have` is older than `min`, a missing part counting as 0.
-pub fn older(have: []const u8, min: []const u8) bool {
-    var h = std.mem.splitScalar(u8, have, '.');
-    var m = std.mem.splitScalar(u8, min, '.');
-    while (true) {
-        const hp = h.next();
-        const mp = m.next() orelse return false;
-        const hn = std.fmt.parseInt(u64, hp orelse "0", 10) catch 0;
-        const mn = std.fmt.parseInt(u64, mp, 10) catch 0;
-        if (hn != mn) return hn < mn;
-    }
-}
+pub const isId = naming.isId;
+pub const isPublic = naming.isPublic;
+pub const isVersion = naming.isVersion;
+pub const older = naming.older;
 
 const testing = std.testing;
-
-test "versions" {
-    try testing.expect(older("1.2", "1.10"));
-    try testing.expect(!older("1.10", "1.2"));
-    try testing.expect(!older("1.2", "1.2.0"));
-    try testing.expect(older("1", "1.0.1"));
-    try testing.expect(isVersion("1") and isVersion("1.2.0"));
-    try testing.expect(!isVersion("1.2.0.0") and !isVersion("1..2") and !isVersion("v1") and !isVersion(""));
-}
-
-test "ids" {
-    try testing.expect(isId("example.tools") and isId("example.free-cam2") and isId("x"));
-    try testing.expect(isPublic("example-tools") and !isPublic("example.tools") and !isPublic("Example"));
-    for ([_][]const u8{ "", "Example", ".x", "x.", "x..y", "x-.y", "x y", "x_y" }) |id| {
-        if (isId(id)) return error.TestUnexpectedResult;
-    }
-}
 
 fn expectProblem(api: *const Api, text: []const u8, expected: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

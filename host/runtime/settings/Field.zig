@@ -32,7 +32,7 @@ unit: []const u8 = "",
 /// What each choice is in memory, and their labels.
 values: []const i128 = &.{},
 
-/// Can be empty, like an entity or a choice. A choice then has an extra first option that isn't in `values`.
+/// Can be empty, like an entity, text or a choice. A choice then has an extra first option that isn't in `values`.
 optional: bool = false,
 choices: []const []const u8 = &.{},
 path: ?W.PathKind = null,
@@ -57,7 +57,7 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
     var out: Field = .{
         .name = x.name,
         .label = try labelOf(a, u, x.attributes, x.name),
-        .help = x.doc orelse "",
+        .help = try plain(a, x.doc orelse ""),
         .hidden = u.attribute(x.attributes, "Wraith.Hidden") != null,
         .default = x.default,
     };
@@ -102,6 +102,9 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
             out.optional = true;
             out.kind = .entity;
             out.has = try namesOf(a, u, x.attributes, "Wraith.Has");
+        } else if (u.resolved(child) == .string) {
+            out = try .of(a, u, variant, .{ .name = x.name, .doc = x.doc, .attributes = x.attributes, .type = child, .default = x.default });
+            out.optional = true;
         } else if (enumOf(u, child)) |e| {
             out.optional = true;
             const nothing = if (u.attribute(x.attributes, "Wraith.Nothing")) |n| string(n, 0) else null;
@@ -114,6 +117,11 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
         else => {},
     }
     return out;
+}
+
+/// A doc comment without its backticks, in `a` if it has any.
+fn plain(a: Allocator, doc: []const u8) error{OutOfMemory}![]const u8 {
+    return if (std.mem.findScalar(u8, doc, '`') == null) doc else std.mem.replaceOwned(u8, a, doc, "`", "");
 }
 
 /// What its attribute called `name` names, like the components of its `Has`, in full.
@@ -199,7 +207,10 @@ pub fn shown(f: *const Field, x: dyn.Value) ?W.SettingValue {
                 if (v == n) break .of(.{ .choice = @intCast(i) });
             } else null;
         },
-        .text => .of(.{ .text = .from(x.text() catch return null) }),
+        .text => blk: {
+            const in = if (f.optional) (x.some() catch return null) orelse break :blk .of(.{ .text = .empty }) else x;
+            break :blk .of(.{ .text = .from(in.text() catch return null) });
+        },
         .keys => .of(.{ .keys = .from(keysAt(x) catch return null) }),
         .entity => blk: {
             const in = if (f.optional) (x.some() catch return null) orelse break :blk .of(.{ .entity = .none }) else x;
@@ -227,7 +238,11 @@ pub fn edit(f: *const Field, a: Allocator, x: dyn.Value, to: W.SettingValue) err
             if (n >= f.values.len) return error.Invalid;
             (if (f.optional) x.setSome() catch return error.Invalid else x).setInt(f.values[n]) catch return error.Invalid;
         },
-        .text => |t| dyn.fill.text(a, x, t.slice()) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid,
+        .text => |t| {
+            if (f.optional and t.len == 0) return x.setNone() catch error.Invalid;
+            const in = if (f.optional) x.setSome() catch return error.Invalid else x;
+            dyn.fill.text(a, in, t.slice()) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
+        },
         .keys => |given| {
             const keys = try a.alloc(lib.Chord, given.slice().len);
             for (given.slice(), keys) |c, *k| k.* = lib.Chord.held(c) orelse return error.Invalid;

@@ -268,6 +268,14 @@ const Conn = struct {
         return pair.promise;
     }
 
+    pub fn games(c: *Conn) Skry.Promise(Catalog.Games) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Games)) catch return .none;
+        const game = c.gameOf(rt.holding(&pair.resolver)) orelse return failed(pair);
+        d.group.concurrent(d.io(), Catalog.gamesLater, .{ d, game, pair.resolver }) catch Catalog.gamesLater(d, game, pair.resolver);
+        return pair.promise;
+    }
+
     pub fn install(c: *Conn, id: []const u8) Skry.Promise(Catalog.GameChanged) {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;

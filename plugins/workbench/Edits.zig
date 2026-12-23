@@ -205,32 +205,36 @@ pub fn clear(e: *Edits) !void {
 
 // As a package
 
-/// What a package says it is.
-pub const Identity = struct {
-    /// Like `Example.Tools`.
-    name: []const u8 = "",
-    version: []const u8 = "",
-};
-
-/// What its `plugin.skry` says, allocated with `a`, an arena. Empty if it can't be read.
-pub fn identity(e: *const Edits, a: Allocator) Identity {
-    const p = e.project();
-    const name = p.name() catch return .{};
-    if (name.len == 0) return .{};
-    const plugin = (p.plugin() catch return .{}) orelse return .{};
-    return .{ .name = a.dupe(u8, name) catch return .{}, .version = a.dupe(u8, plugin.version.slice()) catch return .{} };
+/// What it says it is, or what it would for this game, allocated with `a`, an arena.
+pub fn plugin(e: *const Edits, a: Allocator) !W.Plugin {
+    if (try e.project().plugin()) |x| return copied(a, x);
+    const about = e.api.about();
+    const game = if (about.install.get()) |in| in.name.slice() else "";
+    return .{ .title = .from(try a.dupe(u8, if (game.len > 0) game else std.fs.path.stem(about.exe.slice()))), .version = .from(unset_version) };
 }
 
-/// Sets these in it, like a package has. Doesn't change it if they're invalid.
-pub fn identify(e: *Edits, title: []const u8, as: Identity) !void {
+/// Until it's exported.
+pub const unset_version = "0.0.0";
+
+/// What a package says it is.
+pub const Identity = struct {
+    /// Like `ExampleTools`.
+    name: []const u8,
+    plugin: W.Plugin,
+    games: []const W.PluginGame,
+};
+
+/// Has its `plugin.skry` say this. Doesn't change it if any of it's invalid.
+pub fn identify(e: *Edits, as: Identity) !void {
     var arena: std.heap.ArenaAllocator = .init(e.a);
     defer arena.deinit();
-    const a = arena.allocator();
     const p = e.project();
-    const was = try e.textOf(a, plugin_file);
-    e.describe(title, as) catch |err| {
+    const was = try e.textOf(arena.allocator(), plugin_file);
+    e.describe(as) catch |err| {
+        // Restoring it would lose why
+        const why = arena.allocator().dupe(u8, rt.explanation(e.api.runtime(), err)) catch "";
         if (was) |x| p.write(plugin_file, x) catch {} else p.remove(plugin_file);
-        return err;
+        return if (why.len > 0) rt.explain(e.api.runtime(), err, "{s}", .{why}) else err;
     };
 }
 
@@ -239,12 +243,11 @@ fn textOf(e: *const Edits, a: Allocator, path: []const u8) !?[]const u8 {
     return try a.dupe(u8, text);
 }
 
-fn describe(e: *Edits, title: []const u8, as: Identity) !void {
+fn describe(e: *Edits, as: Identity) !void {
     const p = e.project();
-    try p.setTitle(title);
+    try p.setPlugin(as.plugin);
     try p.setName(as.name);
-    try p.setVersion(as.version);
-    _ = try p.plugin();
+    try p.setGames(as.games);
 }
 
 fn exportTo(e: *Edits, a: Allocator, path: []const u8) !void {
@@ -307,12 +310,10 @@ pub fn clashes(e: *const Edits, a: Allocator, in: Import) ![]const []const u8 {
 pub fn become(e: *Edits, in: Import) !void {
     var arena: std.heap.ArenaAllocator = .init(e.a);
     defer arena.deinit();
-    const p = e.project();
-    try e.replace(arena.allocator(), in.files);
+    const a = arena.allocator();
+    try e.replace(a, in.files);
     if (dataOf(in.files, plugin_file) == null) {
-        try p.setTitle(in.title);
-        if (in.wrs.len > 0) try e.setWrs(in.wrs);
-        if (in.depends.len > 0) try p.setDepends(in.depends);
+        try e.project().setPlugin(.{ .title = .from(in.title), .version = .from(unset_version), .wrs = .from(try strings(a, in.wrs)), .depends = .from(try a.dupe(W.Dependency, in.depends)) });
     }
     if (in.rows.len > 0) try e.api.addressList().replace(in.rows);
 }
@@ -322,14 +323,11 @@ pub fn merge(e: *Edits, in: Import, takes: bool) !usize {
     var arena: std.heap.ArenaAllocator = .init(e.a);
     defer arena.deinit();
     const a = arena.allocator();
-    const p = e.project();
+    var is = try e.plugin(a);
     var scripts: std.ArrayList([]const u8) = .empty;
     var depends: std.ArrayList(W.Dependency) = .empty;
-    if ((try p.plugin())) |x| {
-        const was = try copied(a, x);
-        for (was.wrs.slice()) |s| try scripts.append(a, s.slice());
-        try depends.appendSlice(a, was.depends.slice());
-    }
+    for (is.wrs.slice()) |s| try scripts.append(a, s.slice());
+    try depends.appendSlice(a, is.depends.slice());
     const had = .{ scripts.items.len, depends.items.len };
     for (in.wrs) |s| try add(a, &scripts, s);
     for (in.depends) |d| try depend(a, &depends, d);
@@ -345,8 +343,11 @@ pub fn merge(e: *Edits, in: Import, takes: bool) !usize {
         } else try files.append(a, f);
     }
     try e.replace(a, files.items);
-    if (scripts.items.len > had[0]) try e.setWrs(scripts.items);
-    if (depends.items.len > had[1]) try p.setDepends(depends.items);
+    if (scripts.items.len > had[0] or depends.items.len > had[1]) {
+        is.wrs = .from(try strings(a, scripts.items));
+        is.depends = .from(depends.items);
+        try e.project().setPlugin(is);
+    }
     const list = e.api.addressList();
     if (in.rows.len > 0) return (try list.mergeRows(in.rows, in.title)).len;
     return if (dataOf(in.files, addresses_file)) |text| (try list.merge(text, in.title)).len else 0;
@@ -364,10 +365,18 @@ fn add(a: Allocator, paths: *std.ArrayList([]const u8), path: []const u8) !void 
 
 /// Which of its files run with the game.
 pub fn setWrs(e: *Edits, paths: []const []const u8) !void {
-    const to = try e.a.alloc(skry.String, paths.len);
-    defer e.a.free(to);
-    for (paths, to) |path, *x| x.* = .from(path);
-    try e.project().setWrs(to);
+    var arena: std.heap.ArenaAllocator = .init(e.a);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var is = try e.plugin(a);
+    is.wrs = .from(try strings(a, paths));
+    try e.project().setPlugin(is);
+}
+
+fn strings(a: Allocator, all_of: []const []const u8) ![]skry.String {
+    const out = try a.alloc(skry.String, all_of.len);
+    for (out, all_of) |*to, x| to.* = .from(x);
+    return out;
 }
 
 // File operations, one at a time

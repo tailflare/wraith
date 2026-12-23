@@ -26,6 +26,9 @@ pub const Checker = struct {
 
     /// The problems `path` would have with `text` in it, allocated with `a`.
     check: *const fn (ctx: *anyopaque, a: std.mem.Allocator, path: []const u8, text: []const u8) error{ OutOfMemory, NotFound }![]const W.FileProblem,
+
+    /// The plugins its files use that it doesn't depend on, allocated with `a`.
+    uses: *const fn (ctx: *anyopaque, a: std.mem.Allocator) error{OutOfMemory}![]const W.Dependency,
 };
 
 pub fn init(a: std.mem.Allocator) Problems {

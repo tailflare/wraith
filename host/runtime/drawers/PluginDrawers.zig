@@ -111,7 +111,7 @@ const Held = struct {
         const checked = x.h.of.checked.?.checked;
         checked.ref();
         errdefer checked.unref();
-        return .{ .value = try copied(a, x.value), .can_set = x.changed.table != null, .checked = checked };
+        return .{ .value = try copied(a, x.value), .can_set = x.changed.table != null, .can_resize = true, .checked = checked };
     }
 
     fn alter(ctx: *anyopaque, edit: *const Values.Edit) void {

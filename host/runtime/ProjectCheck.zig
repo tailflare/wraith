@@ -77,7 +77,12 @@ pub fn listen(x: *ProjectCheck) void {
             const c: *ProjectCheck = @ptrCast(@alignCast(ctx));
             return c.checkWith(a, path, text);
         }
-    }.check };
+    }.check, .uses = struct {
+        fn uses(ctx: *anyopaque, a: Allocator) error{OutOfMemory}![]const W.Dependency {
+            const c: *ProjectCheck = @ptrCast(@alignCast(ctx));
+            return c.plugins.projectUses(a);
+        }
+    }.uses };
 }
 
 /// Nothing's asking by now.

@@ -14,47 +14,62 @@ struct Plugin {
     version: string,
 
     /// Its namespace in lower case, unless this says otherwise.
+    [Hidden]
     id: ?string,
+
     summary: ?string,
     author: ?string,
 
     /// Its native code, if it has any.
+    [Hidden]
     native: ?NativeCode,
 
     /// Or its C# code, or another .NET language.
+    [Hidden]
     dotnet: ?DotnetCode,
 
     /// Or its Lua code: the file that returns its `PluginMain`, like `src/plugin.lua`.
+    [Hidden]
     lua: ?string,
 
     /// Or its JavaScript: the module whose default export is its `PluginMain`, like `src/plugin.js`. TypeScript's is what it's built to.
+    [Hidden]
     js: ?string,
 
     /// Its files run at start, in order, each like a console in its language. A `.skry` with only tweaks needn't be listed.
+    [Hidden]
     wrs: []string = {},
 
     /// The languages it runs plugins in, like `lua`. `dotnet` is for `dotnet` code.
+    [Hidden]
     runs: []string = {},
 
     /// Plugins that start before it and stop after it.
+    [Label("Needs")]
     depends: []Dependency = {},
 
     /// Features it gives, by id, like `wraith.posing`. One gives its sub-features too.
+    [Hidden]
     features: []string = {},
 
     /// Features its games don't have, even if a plugin for the engine says so.
+    [Hidden]
     without: []string = {},
 
     /// Features any plugin can give.
+    [Hidden]
     declares: []Feature = {},
 
     /// The version of Wraith it builds against, like `0.2.0`, whose SDK `wraith sdk` uses. Empty for the installed one.
+    [Hidden]
     wraith: string = "",
 
     /// Plugins it replaces wherever it runs, like `unity` for a Unity game the Unity plugin breaks. Not ones it depends on. Two that name each other both run.
+    [Hidden]
     supersedes: []string = {},
 
     /// Scripts run before the code of each file that `use`s its namespace, like `lua/init.lua`, if it has any in that language.
+    [Hidden]
     preludes: []string = {},
 }
 

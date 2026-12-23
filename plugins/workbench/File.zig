@@ -6,6 +6,7 @@ const handlers = lib_view.handlers;
 const copied = @import("lib_memory").copied;
 const wraith = @import("wraith");
 const Edits = @import("Edits.zig");
+const Exporting = @import("Exporting.zig");
 const Shared = @import("Shared.zig");
 const units = @import("units.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -29,10 +30,7 @@ then: Then = .empty,
 /// The package's path, as typed. Remembered for the next time.
 path: Text = .{},
 
-/// What the project's a package as.
-title: Text = .{},
-name: Text = .{},
-version: Text = .{},
+exporting: Exporting,
 
 /// How many times the first of them has been focused.
 asked: u32 = 0,
@@ -99,7 +97,7 @@ const Asking = enum {
 };
 
 pub fn init(shared: *Shared) File {
-    return .{ .shared = shared, .arena = .init(shared.a) };
+    return .{ .shared = shared, .exporting = .init(shared), .arena = .init(shared.a) };
 }
 
 pub fn deinit(f: *File) void {
@@ -107,7 +105,8 @@ pub fn deinit(f: *File) void {
     if (f.installing.table != null) f.installing.drop();
     if (f.picking.table != null) f.picking.drop();
     f.arena.deinit();
-    for ([_]*Text{ &f.path, &f.title, &f.name, &f.version, &f.problem, &f.told, &f.game }) |t| t.deinit();
+    f.exporting.deinit();
+    for ([_]*Text{ &f.path, &f.problem, &f.told, &f.game }) |t| t.deinit();
 }
 
 /// The package is done with.
@@ -169,20 +168,8 @@ fn ask(f: *File, what: Asking) void {
 }
 
 fn askExport(f: *File) void {
-    var arena: std.heap.ArenaAllocator = .init(f.shared.a);
-    defer arena.deinit();
-    f.fill(arena.allocator()) catch |err| return f.fail(err);
+    f.exporting.open(f.gameName(), &f.path) catch |err| return f.fail(err);
     f.ask(.exporting);
-}
-
-fn fill(f: *File, x: std.mem.Allocator) !void {
-    const a = f.shared.a;
-    const is = f.shared.project.identity(x);
-    try f.name.set(a, is.name);
-    try f.version.set(a, if (is.version.len > 0) is.version else "1.0.0");
-    const plugin = (f.shared.api.project().plugin() catch null) orelse return f.title.set(a, f.game.get());
-    const called = plugin.title.slice();
-    try f.title.set(a, called);
 }
 
 fn start(f: *File, what: Edits.Doing) void {
@@ -199,11 +186,13 @@ pub fn fail(f: *File, err: anyerror) void {
     }
 }
 
-/// Cleans up the typed path, and adds `.wrp` if there's no extension. Explorer copies paths in quotes.
+/// Cleans up the typed path, and adds `.wrp` if there's no extension, or no other can be written. Explorer copies paths in quotes.
 fn settlePath(f: *File) !void {
     const a = f.shared.a;
     const typed = std.mem.trim(u8, f.path.get(), " \"");
-    const whole = try std.mem.concat(a, u8, &.{ typed, if (std.fs.path.extension(typed).len > 0) "" else ".wrp" });
+    const extension = std.fs.path.extension(typed);
+    const has_one = if (f.asking == .exporting) std.ascii.eqlIgnoreCase(extension, ".wrp") else extension.len > 0;
+    const whole = try std.mem.concat(a, u8, &.{ typed, if (has_one) "" else ".wrp" });
     defer a.free(whole);
     try f.path.set(a, whole);
 }
@@ -220,9 +209,14 @@ fn read(f: *File) void {
 fn exportIt(f: *File) void {
     if (!f.isReady()) return;
     f.settlePath() catch |err| return f.fail(err);
-    const version = std.mem.trim(u8, f.version.get(), " ");
-    f.shared.project.identify(f.title.get(), .{ .name = std.mem.trim(u8, f.name.get(), " "), .version = version }) catch |err| return f.fail(err);
+    f.identify() catch |err| return f.fail(err);
     f.start(.exportTo);
+}
+
+fn identify(f: *File) !void {
+    var arena: std.heap.ArenaAllocator = .init(f.shared.a);
+    defer arena.deinit();
+    try f.shared.project.identify(try f.exporting.identity(arena.allocator()));
 }
 
 /// Asks for the path of what's imported or exported.
@@ -238,7 +232,7 @@ fn startBrowse(f: *File) !void {
     const wrp: W.FileKind = .{ .name = .from("Plugins"), .extensions = .from(&[_]String{.from("wrp")}) };
     const saves = f.asking == .exporting;
     const typed = std.mem.trim(u8, f.path.get(), " \"");
-    const start_at = if (typed.len > 0 or !saves) typed else f.name.get();
+    const start_at = if (typed.len > 0 or !saves) typed else try f.exporting.nameNow(a);
     f.picking = f.shared.api.files().pickPathAsync(.{
         .what = if (saves) .save else .open,
         .title = .from(f.heading()),
@@ -304,6 +298,7 @@ fn tell(f: *File, comptime fmt: []const u8, args: anytype) void {
 
 /// Checks running operations, each frame.
 pub fn follow(f: *File) void {
+    f.exporting.follow();
     if (f.shared.project.ended()) |how| f.did(how);
     if (f.reading.table != null and f.reading.settled()) f.took() catch |err| f.fail(err);
     if (f.picking.table != null and f.picking.settled()) f.gotPath();
@@ -351,6 +346,7 @@ fn did(f: *File, how: anyerror!void) void {
         f.import = f.shared.project.imported;
         return f.confirm() catch |err| f.fail(err);
     }
+    if (f.asking == .exporting) f.exporting.done(f.path.get());
     f.asking = .nothing;
 }
 
@@ -389,20 +385,17 @@ fn nameGame(f: *File) !void {
 // Dialogs
 
 const wide = 480;
+const wider = 600;
 const label_w = 60;
 
 /// Covers everything while it's open. `a` lasts until the next build.
 pub fn build(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
     if (f.asking == .nothing) return;
-    const d = ui.with(.{ .key = .from(@tagName(f.asking)), .width = wide }).dialog(f.heading(), .init(f, cancel));
+    const d = ui.with(.{ .key = .from(@tagName(f.asking)), .width = if (f.asking == .exporting) wider else wide }).dialog(f.heading(), .init(f, cancel));
     const body: Body = .{ .f = f, .a = a, .ui = d };
     body.say(.soft, f.says(a));
     body.say(.soft, f.saysBoth(a));
-    if (f.asking == .exporting) {
-        try body.line("Title", "Like Fun tools", &f.title, true);
-        try body.line("Name", "Like Example.Tools. Has to be unique", &f.name, false);
-        try body.line("Version", "1.0.0", &f.version, false);
-    }
+    if (f.asking == .exporting) try f.exporting.build(a, d);
     if (f.asking == .open or f.asking == .exporting) try body.line("File", "C:\\games\\example.wrp", &f.path, f.asking == .open);
     if (f.asking == .editing and f.both.len > 0) d.toggle("Replace existing", f.takes, .init(f, setTakes));
     body.say(.danger, f.problem.get());
@@ -446,7 +439,10 @@ fn entered(f: *File, _: []const u8) void {
 /// Everything needed is filled in.
 fn isReady(f: *const File) bool {
     if (!f.isIdle() or f.path.get().len == 0) return false;
-    return f.asking != .exporting or (f.name.get().len > 0 and f.title.get().len > 0);
+    if (f.asking != .exporting) return true;
+    var arena: std.heap.ArenaAllocator = .init(f.shared.a);
+    defer arena.deinit();
+    return f.exporting.isReady(arena.allocator());
 }
 
 /// Not while it's under way.
@@ -473,7 +469,6 @@ fn says(f: *const File, a: std.mem.Allocator) []const u8 {
         .unsaved => if (f.then == .revert) "You'll lose your unsaved changes." else "You'll lose your changes if you don't save them.",
         .open => units.say(a, "Full path of a plugin (.wrp){s}.", .{f.shared.project.importers.listed(a) catch ""}),
         .package, .editing => f.describes(a) catch "",
-        .exporting => "Exports a .wrp you can import or share.",
         .told => f.told.get(),
         else => "",
     };

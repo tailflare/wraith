@@ -149,6 +149,7 @@ pub const Shared = struct {
 
     /// That log, as the lines a panel shows.
     log_lines: *Module,
+    plugin_names: *Module,
 
     /// Where screenshots go and what they're called.
     screenshots: *Module,
@@ -212,7 +213,8 @@ pub const Shared = struct {
         const resources = t.module("shared/resources/root.zig", .{});
         const settings = t.module("shared/settings/Settings.zig", .{ .lib_memory = lib.memory, .lib_view = lib.view, .wraith = api, .wraith_ui = lib.ui_types });
         const tweaks = t.module("shared/tweaks/Tweaks.zig", .{ .lib_memory = lib.memory, .lib_view = lib.view, .shared_settings = settings, .wraith = api, .wraith_ui = lib.ui_types, .skry_rt_zig = rt.zig });
-        const plugins = t.module("shared/plugins/root.zig", .{ .lib_files = lib.files, .shared_units = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang });
+        const plugin_names = t.module("shared/plugins/names.zig", .{});
+        const plugins = t.module("shared/plugins/root.zig", .{ .shared_plugin_names = plugin_names, .lib_files = lib.files, .shared_units = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang });
         const install = t.module("shared/install/root.zig", .{ .lib_os = lib.os, .lib_files = lib.files, .build_info = build_info, .wraith = api });
         const games = t.module("shared/games/root.zig", .{ .lib_os = lib.os, .wraith = api });
         const sdk = t.module("sdk/zig/wraith_sdk/root.zig", .{ .wraith = api });
@@ -222,6 +224,7 @@ pub const Shared = struct {
             .units = unit,
             .games = games,
             .plugins = plugins,
+            .plugin_names = plugin_names,
             .log_lines = t.module("shared/log/lines.zig", .{ .wraith = api, .wraith_ui = lib.ui_types }),
             .screenshots = t.module("shared/screenshots/names.zig", .{ .wraith = api }),
             .log = t.module("shared/log/Log.zig", .{ .lib_os = lib.os, .shared_crash = crash, .wraith = api }),
@@ -244,8 +247,8 @@ pub const Shared = struct {
         };
     }
 
-    pub fn all(s: Shared) [19]*Module {
-        return .{ s.resources, s.shaders, s.crash, s.log, s.log_lines, s.screenshots, s.units, s.games, s.plugins, s.builtin, s.tweaks, s.settings, s.themes, s.install, s.catalog, s.updating, s.core, s.link, s.commands };
+    pub fn all(s: Shared) [20]*Module {
+        return .{ s.resources, s.shaders, s.crash, s.log, s.log_lines, s.plugin_names, s.screenshots, s.units, s.games, s.plugins, s.builtin, s.tweaks, s.settings, s.themes, s.install, s.catalog, s.updating, s.core, s.link, s.commands };
     }
 };
 
@@ -410,6 +413,7 @@ pub const Layers = struct {
             .shared_log_lines = l.shared.log_lines,
             .shared_builtin = l.shared.builtin,
             .shared_tweaks = l.shared.tweaks,
+            .shared_plugin_names = l.shared.plugin_names,
             .wraith = l.api,
             .wraith_ui = l.lib.ui_types,
             .wraith_math = l.lib.math_types,

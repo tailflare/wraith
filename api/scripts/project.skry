@@ -31,20 +31,23 @@ trait Project {
     /// The plugin in its `plugin.skry`, or null if it has none.
     fn plugin() ProjectError!?Plugin;
 
-    /// Sets the title in its `plugin.skry`. Creates one for this game if needed.
-    fn setTitle(title: string) ProjectError!void;
+    /// Has its `plugin.skry` say it's `plugin`, changing only what differs. Creates one for this game if needed.
+    fn setPlugin(plugin: Plugin) ProjectError!void;
 
-    /// Has it say which of its files run with the game, likewise, in the order they start.
-    fn setWrs(paths: []const string) ProjectError!void;
+    /// The games it's for, from its `targets`. None if it's for every game, or has no `plugin.skry`.
+    fn games() ProjectError![]const PluginGame;
+
+    /// Has it be for `games` and no others, likewise. Ones with a name it has already are changed.
+    fn setGames(games: []const PluginGame) ProjectError!void;
+
+    /// Plugins its files use that it doesn't depend on, each at least the version here.
+    fn uses() []const Dependency;
 
     /// Its plugin's library, the namespace of its `Wraith.Plugin`, or null if it has none.
     fn name() ProjectError!?string;
 
     /// Renames that namespace, likewise.
     fn setName(name: string) ProjectError!void;
-
-    /// Sets the version in its `plugin.skry`, likewise.
-    fn setVersion(version: string) ProjectError!void;
 
     /// The contents of the file at `path`.
     fn read(path: string) ProjectError![]const u8;
@@ -70,7 +73,4 @@ trait Project {
 
     /// Goes up when `problems` changes.
     fn checks() u32;
-
-    /// Has its `plugin.skry` depend on these plugins and no others.
-    fn setDepends(depends: []const Dependency) ProjectError!void;
 }

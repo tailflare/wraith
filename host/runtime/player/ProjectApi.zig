@@ -7,6 +7,7 @@ const rt = @import("skry_rt_zig");
 const Answers = @import("../game/Answers.zig");
 const Game = @import("../game/Game.zig");
 const files = @import("lib_files");
+const folders = @import("shared_plugins");
 const Manifest = @import("Manifest.zig");
 const Project = @import("Project.zig");
 const W = wraith.Wraith;
@@ -52,15 +53,28 @@ pub const Api = opaque {
         }));
     }
 
-    pub fn setTitle(x: *Api, title: []const u8) W.ProjectError {
-        return x.say(.{ .title = title });
+    pub fn setPlugin(x: *Api, to: W.Plugin) W.ProjectError {
+        return x.say(.{ .plugin = &to });
     }
 
-    pub fn setWrs(x: *Api, paths: []const skry.String) W.ProjectError {
-        const a = Answers.fresh() catch |err| return .from(@as(Project.Error!void, explained(x.game(), err, "")));
-        const all = a.alloc([]const u8, paths.len) catch |err| return .from(@as(Project.Error!void, explained(x.game(), err, "")));
-        for (paths, all) |from, *to| to.* = from.slice();
-        return x.say(.{ .wrs = all });
+    pub fn games(x: *Api) W.ProjectError.Error![]const W.PluginGame {
+        const g = x.game();
+        const a = Answers.fresh() catch |err| return explained(g, err, "");
+        const found = Manifest.read(a, g.api, x.project()) catch |err| return explained(g, err, "");
+        return switch (found orelse return &.{}) {
+            .ok => |d| folders.Manifest.gamesOf(a, d.games) catch |err| explained(g, err, ""),
+            .bad => |why| rt.explain(g.runtime, error.NotAPlugin, "{f}", .{why}),
+        };
+    }
+
+    pub fn setGames(x: *Api, to: []const W.PluginGame) W.ProjectError {
+        return x.say(.{ .games = to });
+    }
+
+    pub fn uses(x: *Api) []const W.Dependency {
+        const a = Answers.fresh() catch return &.{};
+        const checker = x.game().player.problems.checker orelse return &.{};
+        return checker.uses(checker.ctx, a) catch &.{};
     }
 
     pub fn name(x: *Api) skry.Result(W.ProjectError, skry.String) {
@@ -77,20 +91,12 @@ pub const Api = opaque {
         return x.say(.{ .name = to });
     }
 
-    pub fn setVersion(x: *Api, version: []const u8) W.ProjectError {
-        return x.say(.{ .version = version });
-    }
-
-    pub fn setDepends(x: *Api, depends: []const W.Dependency) W.ProjectError {
-        return x.say(.{ .depends = depends });
-    }
-
     fn say(x: *Api, what: Manifest.Change) W.ProjectError {
         const g = x.game();
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         var why: []const u8 = "";
-        return .from(Manifest.change(arena.allocator(), x.project(), g.player.targets.here.exe, what, &why) catch |err| @as(Project.Error!void, switch (err) {
+        return .from(Manifest.change(arena.allocator(), g.api, x.project(), g.player.targets.here.exe, what, &why) catch |err| @as(Project.Error!void, switch (err) {
             error.OutOfMemory => explained(g, err, ""),
             error.NotAPlugin => rt.explain(g.runtime, error.NotAPlugin, "{s}", .{why}),
         }));
@@ -163,13 +169,15 @@ test "a plugin has the project's files, and hears why not" {
     try testing.expectEqual(0, x.list("", "").len);
 
     try testing.expectEqual(null, (try h.get(x.plugin())));
-    try x.setWrs(&[_]skry.String{ .from("a.lua"), .from("b.wrs") });
+    try testing.expectEqual(0, (try x.games()).len);
+    const files_run = [_]skry.String{ .from("a.lua"), .from("b.wrs") };
+    const needs = [_]W.Dependency{.{ .id = .from("unity"), .min = .from("1.0.0") }};
+    try x.setPlugin(.{ .title = .from("Ours"), .version = .from("1"), .wrs = .from(@constCast(&files_run)), .depends = .from(@constCast(&needs)) });
     try testing.expectEqualStrings("b.wrs", (try h.get(x.plugin())).?.wrs.slice()[1].slice());
-    try x.setDepends(&[_]W.Dependency{.{ .id = .from("unity"), .min = .from("1.0.0") }});
     try testing.expectEqualStrings("unity", (try h.get(x.plugin())).?.depends.slice()[0].id.slice());
     try x.replace(&[_]W.FileData{.{ .path = .from("plugin.skry"), .data = .from("const a: i32 = 1;") }});
     try testing.expectError(error.NotAPlugin, x.plugin());
-    try testing.expectError(error.NotAPlugin, x.setTitle("Mine"));
+    try testing.expectError(error.NotAPlugin, x.setPlugin(.{ .title = .from("Mine"), .version = .from("1") }));
     try testing.expectEqualStrings("plugin.skry has no Wraith.Plugin constant", rt.explanation(h.runtime, error.NotAPlugin));
     try testing.expectError(error.InvalidPath, x.replace(&[_]W.FileData{.{ .path = .from("../a"), .data = .empty }}));
 }

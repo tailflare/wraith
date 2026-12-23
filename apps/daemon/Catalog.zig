@@ -382,6 +382,48 @@ pub fn availableForLater(d: *Daemon, game: []const u8, resolver: rt.Resolver) vo
     }));
 }
 
+pub const Games = skry.Result(W.CatalogError, skry.Slice(W.PluginGame));
+
+/// The player's games, with `game` first.
+pub fn gamesLater(d: *Daemon, game: []const u8, resolver: rt.Resolver) void {
+    var arena: std.heap.ArenaAllocator = .init(d.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var why: Why = .{ .a = a };
+    const c = get(d, a, &why) catch |err| blk: {
+        if (err == error.OutOfMemory) return resolver.fail(.internal);
+        log.info("listing games without the catalog: {s}", .{why.text});
+        break :blk none;
+    };
+    const found = d.knownGames(a) catch return resolver.fail(.internal);
+    rt.resolve(resolver, Games.from(asPluginGames(a, rt.holding(&resolver), &c, found, game) catch return resolver.fail(.internal)));
+}
+
+/// `all` as a plugin's targets would say them, in `out_a`.
+fn asPluginGames(a: std.mem.Allocator, out_a: std.mem.Allocator, c: *const catalog.Catalog, all: []const W.Install, first: []const u8) error{OutOfMemory}!skry.Slice(W.PluginGame) {
+    var out: std.ArrayList(W.PluginGame) = .empty;
+    for ([_]bool{ true, false }) |is_first| for (all) |install| {
+        if (std.mem.eql(u8, install.id.slice(), first) != is_first) continue;
+        const here = try hereOf(a, c, install, install.launch.gameExe.optional());
+        var ids: std.ArrayList(skry.String) = .empty;
+        // A game added by hand has one only on this PC
+        for (here.ids) |id| if (!std.mem.startsWith(u8, id, "local.")) try ids.append(out_a, .from(try out_a.dupe(u8, id)));
+        const exes = try out_a.alloc(skry.String, @intFromBool(here.exe.len > 0));
+        for (exes) |*x| x.* = .from(try out_a.dupe(u8, here.exe));
+        try out.append(out_a, .{
+            .family = .empty,
+            .platforms = .empty,
+            .name = .from(try out_a.dupe(u8, install.name.optional() orelse std.fs.path.stem(here.exe))),
+            .exes = .from(exes),
+            .ids = .from(ids.items),
+            .engine = .from(if (here.engine) |e| try out_a.dupe(u8, e) else null),
+            .features = .empty,
+            .without = .empty,
+        });
+    };
+    return .from(out.items);
+}
+
 pub const GameChanged = skry.Result(W.CatalogError, skry.Slice(W.PluginChange));
 
 pub fn installForLater(d: *Daemon, id: []const u8, resolver: rt.Resolver) void {
@@ -443,4 +485,27 @@ pub fn keep(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
         d.reload();
         d.changes.mark(.plugins);
     }
+}
+
+test "a game has every id it's known by but this PC's" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var one = std.mem.zeroes(W.Install);
+    one.id = .from("steam.1");
+    one.launch.gameExe = .from("C:\\Games\\One\\one.exe");
+    one.engine = .from(W.EngineInfo{ .id = .from("unity"), .label = .empty, .variant = .empty, .version = .empty, .file = .empty });
+    var mine = std.mem.zeroes(W.Install);
+    mine.id = .from("local.mine-1");
+    mine.name = .from("Mine");
+    const c: catalog.Catalog = .{ .plugins = none.plugins, .games = "{\"games\":{},\"ids\":{\"steam.1\":\"one\",\"gog.2\":\"one\",\"steam.3\":\"other\"}}" };
+    const found = (try asPluginGames(a, a, &c, &.{ one, mine }, "local.mine-1")).slice();
+    try std.testing.expectEqualStrings("Mine", found[0].name.slice());
+    try std.testing.expectEqual(0, found[0].ids.len);
+    try std.testing.expectEqualStrings("one", found[1].name.slice());
+    try std.testing.expectEqualStrings("one.exe", found[1].exes.slice()[0].slice());
+    try std.testing.expectEqualStrings("steam.1", found[1].ids.slice()[0].slice());
+    try std.testing.expectEqualStrings("gog.2", found[1].ids.slice()[1].slice());
+    try std.testing.expectEqual(2, found[1].ids.len);
+    try std.testing.expectEqualStrings("unity", found[1].engine.slice());
 }

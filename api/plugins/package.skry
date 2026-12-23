@@ -20,18 +20,30 @@ struct PluginManifest {
 
 /// A tag of a plugin's `targets`.
 struct PluginGame {
+    [Hidden]
     family: string,
+
+    /// In code, like `Horizon`.
     name: string,
 
     /// Like `windows-x64`. Empty if it's all of them.
+    [Hidden]
     platforms: []string,
+
+    /// What it runs as, like `game.exe`.
     exes: []string,
+
+    /// Like `steam.1245620`.
+    [Label("Store ids")]
     ids: []string,
 
-    /// Like `unity`, or a custom engine's name.
+    /// Like `unity`, or a custom engine's name. Without exes or ids, it's for every game on it.
     engine: ?string,
 
+    [Hidden]
     features: []string,
+
+    [Hidden]
     without: []string,
 }
 
