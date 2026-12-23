@@ -1,5 +1,5 @@
-//! The site's catalog: `plugins-<API level>.json`, the plugins Wraith gets, and `games.json`, every game's pictures and every id
-//! it goes by.
+//! The site's catalog: `plugins-<API level>.json`, the plugins Wraith gets, `games.json`, every game's pictures and every id
+//! it goes by, and `engines.json`, `features.json` and `tags.json`, what staff call those.
 //! Each is signed by a `.sig` beside it. The last good copies are saved, so being offline doesn't stop anything.
 
 const std = @import("std");
@@ -13,6 +13,8 @@ const W = @import("wraith").Wraith;
 
 const Why = install.Why;
 
+const log = std.log.scoped(.catalog);
+
 pub const essentials = @import("essentials.zig");
 pub const installs = @import("installs.zig");
 
@@ -20,6 +22,10 @@ pub const Error = Why.Error;
 
 pub const games_name = "games.json";
 pub const plugins_name = plugins.Index.file_name;
+
+/// The first `needed` are what a catalog can't do without.
+const names = [_][]const u8{ plugins_name, games_name, "engines.json", "features.json", "tags.json" };
+const needed = 2;
 
 /// Where it is, and who signs it.
 pub const Source = struct {
@@ -38,6 +44,11 @@ pub const Catalog = struct {
 
     /// `games.json`, for `idsOf` and `pictureOf`.
     games: []const u8,
+
+    /// `engines.json`, `features.json` and `tags.json`, each empty if there's none.
+    engines: []const u8 = "",
+    features: []const u8 = "",
+    tags: []const u8 = "",
 
     /// Why the saved copy is used instead of the site's, if it is.
     offline: ?[]const u8 = null,
@@ -87,38 +98,74 @@ pub fn get(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, fo
 }
 
 fn fresh(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
-    var got: [2]Signed = undefined;
-    for (&got, [_][]const u8{ plugins_name, games_name }) |*s, name| {
-        const url = try std.mem.join(a, "/", &.{ source.url, name });
-        s.* = .{ .name = name, .text = try install.fetch.text(a, io, url, why), .signature = try install.fetch.text(a, io, try sigOf(a, url), why) };
-        install.keys.verify(s.text, s.signature, source.key) catch return why.fail("{s} isn't signed by the catalog's key", .{url});
+    // All at once, as it's mostly waiting
+    var got: [names.len]Got = undefined;
+    var group: std.Io.Group = .init;
+    for (&got, names) |*g, name| {
+        g.* = .{ .why = .{ .a = a } };
+        group.async(io, Got.get, .{ g, a, io, source.url, name, source.key });
     }
-    const c = try parse(a, api, got[0].text, got[1].text, source.url, why);
-    for (got) |s| {
-        const path = try std.fs.path.join(a, &.{ folder, s.name });
-        files.writeOne(a, io, path, s.text) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
+    group.await(io) catch return why.fail("stopped before {s} was read", .{source.url});
+    var texts: [names.len][]const u8 = undefined;
+    for (&got, &texts, names, 0..) |*g, *t, name, i| {
+        const file = g.file catch |err| {
+            if (err == error.OutOfMemory) return err;
+            if (i < needed) {
+                why.text = g.why.text;
+                return err;
+            }
+            log.info("using the {s} saved last, as {s}", .{ name, g.why.text });
+            t.* = try savedText(a, io, folder, name, source.key);
+            continue;
+        };
+        t.* = file.text;
+    }
+    const c = try parse(a, api, texts, source.url, why);
+    for (got, names) |g, name| {
+        const file = g.file catch continue;
+        const path = try std.fs.path.join(a, &.{ folder, name });
+        files.writeOne(a, io, path, file.text) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
         const sig = try sigOf(a, path);
-        files.writeOne(a, io, sig, s.signature) catch |err| return why.fail("can't write {s}: {t}", .{ sig, err });
+        files.writeOne(a, io, sig, file.signature) catch |err| return why.fail("can't write {s}: {t}", .{ sig, err });
     }
     return c;
 }
 
 /// The copy saved in `folder`, checked again, as what's saved could have been changed.
 fn read(a: std.mem.Allocator, api: *const Api, io: std.Io, folder: []const u8, key: []const u8, why: *Why) Error!Catalog {
-    var texts: [2][]const u8 = undefined;
-    for (&texts, [_][]const u8{ plugins_name, games_name }) |*t, name| {
-        const path = try std.fs.path.join(a, &.{ folder, name });
-        t.* = try install.fetch.text(a, io, path, why);
-        install.keys.verify(t.*, try install.fetch.text(a, io, try sigOf(a, path), why), key) catch return why.fail("{s} isn't signed by the catalog's key", .{path});
-    }
-    return parse(a, api, texts[0], texts[1], folder, why);
+    var texts: [names.len][]const u8 = undefined;
+    for (&texts, names, 0..) |*t, name, i| t.* = if (i < needed) (try signed(a, io, folder, name, key, why)).text else try savedText(a, io, folder, name, key);
+    return parse(a, api, texts, folder, why);
 }
 
-const Signed = struct { name: []const u8, text: []const u8, signature: []const u8 };
+/// `name` as it's saved in `folder`, or empty if it isn't.
+fn savedText(a: std.mem.Allocator, io: std.Io, folder: []const u8, name: []const u8, key: []const u8) error{OutOfMemory}![]const u8 {
+    var why: Why = .{ .a = a };
+    return if (signed(a, io, folder, name, key, &why)) |s| s.text else |err| if (err == error.OutOfMemory) error.OutOfMemory else "";
+}
 
-fn parse(a: std.mem.Allocator, api: *const Api, plugins_text: []const u8, games_text: []const u8, from: []const u8, why: *Why) Error!Catalog {
-    const index = try plugins.Index.read(a, api, plugins_text) orelse return why.fail("{s} has a {s} Wraith can't read", .{ from, plugins_name });
-    return .{ .plugins = index, .games = games_text };
+const Signed = struct { text: []const u8, signature: []const u8 };
+
+const Got = struct {
+    why: Why,
+    file: Error!Signed = error.Failed,
+
+    fn get(g: *Got, a: std.mem.Allocator, io: std.Io, from: []const u8, name: []const u8, key: []const u8) void {
+        g.file = signed(a, io, from, name, key, &g.why);
+    }
+};
+
+/// `name` in `from`, a URL or a folder, checked against the `.sig` beside it.
+fn signed(a: std.mem.Allocator, io: std.Io, from: []const u8, name: []const u8, key: []const u8, why: *Why) Error!Signed {
+    const at = try std.mem.join(a, "/", &.{ from, name });
+    const s: Signed = .{ .text = try install.fetch.text(a, io, at, why), .signature = try install.fetch.text(a, io, try sigOf(a, at), why) };
+    install.keys.verify(s.text, s.signature, key) catch return why.fail("{s} isn't signed by the catalog's key", .{at});
+    return s;
+}
+
+fn parse(a: std.mem.Allocator, api: *const Api, texts: [names.len][]const u8, from: []const u8, why: *Why) Error!Catalog {
+    const index = try plugins.Index.read(a, api, texts[0]) orelse return why.fail("{s} has a {s} Wraith can't read", .{ from, plugins_name });
+    return .{ .plugins = index, .games = texts[1], .engines = texts[2], .features = texts[3], .tags = texts[4] };
 }
 
 fn sigOf(a: std.mem.Allocator, path: []const u8) error{OutOfMemory}![]const u8 {
@@ -160,6 +207,7 @@ test "the site's is checked and saved, the saved copy used when the site can't b
     const pair = install.keys.generate(io);
     try publish(io, site, &pair.secret, plugins_name, plugins_json);
     try publish(io, site, &pair.secret, games_name, games_json);
+    try publish(io, site, &pair.secret, "engines.json", "{\"engines\":{}}");
     const source: Source = .{ .url = try std.fs.path.join(a, &.{ top, "site" }), .key = &pair.public };
     const saved = try std.fs.path.join(a, &.{ top, "saved" });
     var why: Why = .{ .a = a };
@@ -170,12 +218,23 @@ test "the site's is checked and saved, the saved copy used when the site can't b
     try testing.expectEqualStrings("1.0.0", plugins.Index.pick(plugins.Index.find(&c.plugins, "tools").?, null).?.manifest.plugin.version.slice());
     const ids = try c.idsOf(a, "steam.1");
     try testing.expectEqual(3, ids.len);
+    try testing.expectEqualStrings("{\"engines\":{}}", c.engines);
+    try testing.expectEqualStrings("", c.tags);
+
+    // One it can do without is wrong, so only that's as it was saved
+    try publish(io, site, &install.keys.generate(io).secret, "engines.json", "{}");
+    try publish(io, site, &pair.secret, "tags.json", "{\"tags\":{}}");
+    const some = try get(a, &api, io, source, saved, &why);
+    try testing.expectEqual(null, some.offline);
+    try testing.expectEqualStrings("{\"engines\":{}}", some.engines);
+    try testing.expectEqualStrings("{\"tags\":{}}", some.tags);
 
     // The site's gone
     const gone: Source = .{ .url = try std.fs.path.join(a, &.{ top, "nowhere" }), .key = &pair.public };
     const offline = try get(a, &api, io, gone, saved, &why);
     try testing.expect(offline.offline != null);
     try testing.expectEqualStrings(games_json, offline.games);
+    try testing.expectEqualStrings("{\"tags\":{}}", offline.tags);
 
     // Signed by another key: the saved copy, which is still good, is used
     const other = install.keys.generate(io);

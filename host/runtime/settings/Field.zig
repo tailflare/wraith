@@ -178,10 +178,12 @@ pub fn choose(f: *Field, a: Allocator, texts: []const []const u8) error{OutOfMem
     f.choices = labels;
 }
 
-/// Sets zeroed `x` from JSON, or to its default if `text` is null or invalid.
+/// Sets zeroed `x` from JSON, ignoring fields it doesn't have, or to its default if `text` is null or invalid.
 pub fn fill(f: *const Field, a: Allocator, x: dyn.Value, text: ?[]const u8) error{OutOfMemory}!void {
     if (text) |t| {
-        if (dyn.json.readInto(a, x, t, null)) return else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        if (std.json.parseFromSliceLeaky(std.json.Value, a, t, .{})) |tree| {
+            if (dyn.json.readKnown(a, x, tree, null)) return else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         @memset(x.ptr[0..@intCast(x.size())], 0);
     }
     if (f.kind == .keys) return setKeys(a, x, f.keys) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;

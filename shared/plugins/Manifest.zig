@@ -22,10 +22,12 @@ pub fn write(a: Allocator, api: *const Api, d: *const plugins.Definition, files:
     return out.toOwnedSlice();
 }
 
-/// Parses `text`, or null if it's invalid. Allocated in `a`, an arena.
+/// Parses `text`, or null if it's invalid. Ignores fields it doesn't know. Allocated in `a`, an arena.
 pub fn read(a: Allocator, api: *const Api, text: []const u8) error{OutOfMemory}!?W.PluginManifest {
-    const value = dyn.json.read(a, &api.unit, api.variant, api.typeOf("Wraith.PluginManifest"), text, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
-    return @as(*const W.PluginManifest, @ptrCast(@alignCast(value.ptr))).*;
+    const x = dyn.fill.make(a, &api.unit, api.variant, api.typeOf("Wraith.PluginManifest")) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    const tree = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    dyn.json.readKnown(a, x, tree, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    return @as(*const W.PluginManifest, @ptrCast(@alignCast(x.ptr))).*;
 }
 
 /// What `d` says, with `files`, pointing into both.

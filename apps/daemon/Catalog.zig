@@ -9,6 +9,7 @@ const rules = @import("shared_games").detect.rules;
 const installing = @import("shared_install");
 const C = @import("shared_commands").Commands;
 const Daemon = @import("Daemon.zig");
+const Names = @import("Names.zig");
 
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -30,10 +31,20 @@ fn get(d: *Daemon, a: std.mem.Allocator, why: *Why) Why.Error!catalog.Catalog {
     return c;
 }
 
-/// Each install's engine, as a plugin's tag says, over the one detected.
+/// Each install's engine, as a plugin's tag says, over the one detected, by the site's name for it.
 pub fn stateEngines(d: *Daemon, a: std.mem.Allocator, list: []W.Install) error{OutOfMemory}!void {
-    const tags = try engineTags(d, a);
-    if (tags.len == 0) return;
+    const saved = try getSaved(d, a);
+    const tags = try engineTags(d, a, if (saved) |*c| &c.plugins else null);
+    if (tags.len > 0) try applyTags(a, tags, list);
+    const names: Names = try .of(a, if (saved) |*c| c else return);
+    for (list) |*install| {
+        var engine = install.engine.get() orelse continue;
+        engine.label = .from(names.engine(engine.id.slice()) orelse continue);
+        install.engine = .from(engine);
+    }
+}
+
+fn applyTags(a: std.mem.Allocator, tags: []const plugins.games.Tag, list: []W.Install) error{OutOfMemory}!void {
     for (list) |*install| {
         var ids: std.ArrayList([]const u8) = .empty;
         for ([_]?[]const u8{ install.id.slice(), install.game.optional() }) |id| try ids.append(a, id orelse continue);
@@ -46,9 +57,9 @@ pub fn stateEngines(d: *Daemon, a: std.mem.Allocator, list: []W.Install) error{O
 }
 
 /// Every plugin's tags that name an engine, Wraith's built-ins too.
-fn engineTags(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]const plugins.games.Tag {
+fn engineTags(d: *Daemon, a: std.mem.Allocator, saved: ?*const W.PluginIndex) error{OutOfMemory}![]const plugins.games.Tag {
     var out: std.ArrayList(plugins.games.Tag) = .empty;
-    if (try savedIndex(d, a)) |index| for (index.plugins.slice()) |*p| {
+    if (saved) |index| for (index.plugins.slice()) |*p| {
         const r = plugins.Index.pick(p, null) orelse continue;
         for (r.manifest.games.slice()) |*g| if (g.engine.optional() != null) try out.append(a, try catalog.essentials.tagOf(a, g));
     };
@@ -62,12 +73,27 @@ fn engineTags(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]const plugi
     return out.items;
 }
 
-/// The saved catalog's plugins, to tell what it disabled, or null if none is saved. Never asks the site.
-pub fn savedIndex(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!?W.PluginIndex {
+/// The saved catalog, or null if none is. Never asks the site.
+fn getSaved(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!?catalog.Catalog {
     var why: Why = .{ .a = a };
     const folder = d.options.roots.catalog(a) catch return null;
-    const c = catalog.getSaved(a, &d.unit, d.io(), d.options.catalog, folder, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
-    return c.plugins;
+    return catalog.getSaved(a, &d.unit, d.io(), d.options.catalog, folder, &why) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
+}
+
+/// The saved catalog's plugins, to tell what it disabled, or null if none is saved.
+pub fn savedIndex(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!?W.PluginIndex {
+    return if (try getSaved(d, a)) |c| c.plugins else null;
+}
+
+pub fn namesLater(d: *Daemon, resolver: rt.Resolver) void {
+    var arena: std.heap.ArenaAllocator = .init(d.gpa);
+    defer arena.deinit();
+    rt.resolve(resolver, namesOf(d, arena.allocator(), rt.holding(&resolver)) catch return resolver.fail(.internal));
+}
+
+fn namesOf(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator) error{OutOfMemory}!C.Names {
+    const names: Names = try .of(a, &(try getSaved(d, a) orelse none));
+    return names.answer(out_a);
 }
 
 /// Why `index` disabled the copy installed in `folder`, if it did. Only one the catalog installed can be.
@@ -145,6 +171,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
     const c = if (got) |*x| x else &none;
     const here: ?Here = if (game) |id| try hereOf(a, c, try d.inspectedOf(a, id), null) else null;
     const yours = try heresOf(d, a, c);
+    const names: Names = try .of(a, c);
     const off: []const []const u8 = if (game) |id| try d.settings.offIn(a, id) else &.{};
     const place = placeOf(d, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
     const have = try installs.installed(a, &d.unit, d.io(), place.plugins);
@@ -172,6 +199,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .builtin = false,
             .byHand = if (installed) |i| i.record == null else false,
             .essential = p.essential,
+            .tags = try names.tagsOf(out_a, p.tags.slice()),
             .yours = count,
             .page = .from(try std.fmt.allocPrint(out_a, "{s}/plugins/{s}", .{ d.options.catalog.site, p.id.slice() })),
             .off = contains(off, p.id.slice()),
@@ -196,6 +224,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .builtin = builtin,
             .byHand = !builtin,
             .essential = false,
+            .tags = .empty,
             .yours = count,
             .page = .from(null),
             .off = contains(off, def.id),

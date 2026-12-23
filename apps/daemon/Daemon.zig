@@ -1925,6 +1925,13 @@ const Served = struct {
         return pair.promise;
     }
 
+    pub fn names(s: *Served) Skry.Promise(C.Names) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(C.Names)) catch return .none;
+        d.group.concurrent(d.io(), Catalog.namesLater, .{ d, pair.resolver }) catch Catalog.namesLater(d, pair.resolver);
+        return pair.promise;
+    }
+
     pub fn installPlugin(s: *Served, id: []const u8, version: ?[]const u8) Skry.Promise(Catalog.Changed) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;

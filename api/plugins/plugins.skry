@@ -49,6 +49,16 @@ struct PluginInfo {
 /// `Failed`: Wraith's daemon can't be reached.
 error PluginError { NotFound, Failed }
 
+/// How a `PluginTag` stands out, as the site shows it.
+enum TagTone { plain, main, second, warning, danger }
+
+/// What the site marks a plugin as, like Featured.
+struct PluginTag {
+    id: string,
+    title: string,
+    tone: TagTone,
+}
+
 /// A plugin where players pick them: from the catalog, built in, or installed without it.
 struct PluginListing {
     id: string,
@@ -65,6 +75,8 @@ struct PluginListing {
 
     /// Got by itself for the games it's for, and only turned off.
     essential: bool,
+
+    tags: []PluginTag,
 
     /// How many of the player's games it's for.
     yours: u32,

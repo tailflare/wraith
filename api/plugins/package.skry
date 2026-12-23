@@ -81,6 +81,9 @@ struct IndexedPlugin {
     /// Got by itself, and kept current, for the games it's for.
     essential: bool,
 
+    /// What it's marked as, by id, like `featured`.
+    tags: []string = {},
+
     /// The newest first.
     releases: []IndexedRelease,
 }

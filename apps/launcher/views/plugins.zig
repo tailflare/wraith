@@ -4,7 +4,6 @@ const std = @import("std");
 const os = @import("lib_os");
 const kit = @import("lib_ui");
 const W = @import("wraith").Wraith;
-const engines = @import("shared_games").detect.rules;
 const Model = @import("../model/Model.zig");
 const Plugins = @import("../model/Plugins.zig");
 const Page = @import("Page.zig");
@@ -173,9 +172,20 @@ fn neededSaid(p: Page, one: *const W.PluginListing) !Str {
 
 fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (one.essential) ui.with(.{ .size = .small, .tone = .warning }).tag("ESSENTIAL");
+    for (one.tags.slice()) |t| ui.with(.{ .key = t.id, .size = .small, .tone = toneOf(t.tone) }).tag(try p.upper(t.title.slice()));
     if (one.builtin) ui.with(.{ .size = .small, .tone = .second }).tag("BUILT-IN");
     if (Plugins.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}));
     if (one.byHand) ui.with(.{ .size = .small }).tag("BY HAND") else if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag("INSTALLED");
+}
+
+fn toneOf(t: W.TagTone) Ui.Tone {
+    return switch (t) {
+        .main => .main,
+        .second => .second,
+        .warning => .warning,
+        .danger => .danger,
+        else => .plain,
+    };
 }
 
 /// Whether it's for every game using its engine.
@@ -193,7 +203,7 @@ fn forWhat(p: Page, one: *const W.PluginListing) !Str {
         named = true;
     };
     for (one.manifest.games.slice()) |g| if (forEngine(g)) {
-        try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", engines.labelOfId(g.engine.optional().?) });
+        try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", p.m.plugins.engineName(g.engine.optional().?) });
         engined = true;
     };
     if (engined) try out.appendSlice(p.a, " games");

@@ -3,6 +3,7 @@
 const std = @import("std");
 const W = @import("wraith").Wraith;
 const C = @import("shared_commands").Commands;
+const engines = @import("shared_games").detect.rules;
 const Calls = @import("Calls.zig");
 const Model = @import("Model.zig");
 const Cached = @import("cached.zig").Cached;
@@ -12,6 +13,9 @@ const Plugins = @This();
 m: *Model,
 all: Cached(W.PluginListing, "Wraith.PluginListing") = .{},
 asking: bool = false,
+
+/// What the site calls engines and features, one at most.
+names: Cached(C.Names, "Wraith.Commands.Names") = .{},
 
 /// It's changed since the ask in flight, so it's asked again.
 again: bool = false,
@@ -64,6 +68,7 @@ pub const Shown = struct {
 
 pub fn deinit(p: *Plugins) void {
     p.all.clear();
+    p.names.clear();
     p.find.deinit(p.m.a);
     p.warning.deinit(p.m.a);
     p.offer.deinit(p.m.a);
@@ -123,6 +128,8 @@ fn heard(asked: Asked, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefine
     const p = asked.p;
     if (asked.n == p.asks) p.asking = false;
     if (answer) |x| p.all.set(p.m.a, p.m.unit, x);
+    // Listing plugins gets the catalog, which has them
+    if (p.m.daemon) |d| p.m.calls.askQuietly(d.names(), p, heardNames);
     // Done, as the list shows it, or the daemon's gone and it never will
     var i: usize = 0;
     while (i < p.busy.items.len) {
@@ -138,6 +145,17 @@ fn heard(asked: Asked, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefine
     if (!p.again or p.asking) return;
     p.again = false;
     p.ask();
+}
+
+fn heardNames(p: *Plugins, answer: ?C.Names) void {
+    p.names.set(p.m.a, p.m.unit, &.{answer orelse return});
+    p.m.changed();
+}
+
+/// The site's name for engine `id`, or Wraith's.
+pub fn engineName(p: *const Plugins, id: []const u8) []const u8 {
+    for (p.names.items) |n| for (n.engines.slice()) |e| if (std.ascii.eqlIgnoreCase(e.id.slice(), id)) return e.name.slice();
+    return engines.labelOfId(id);
 }
 
 /// What the window's blocked by, if anything: what the daemon's doing, or what this launcher asked for till the list shows it.

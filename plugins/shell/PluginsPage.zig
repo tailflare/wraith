@@ -271,6 +271,16 @@ fn hasUpdate(l: *const W.PluginListing) bool {
     return next.order(now) == .gt;
 }
 
+fn toneOf(t: W.TagTone) Ui.Tone {
+    return switch (t) {
+        .main => .main,
+        .second => .second,
+        .warning => .warning,
+        .danger => .danger,
+        else => .plain,
+    };
+}
+
 fn isMore(l: *const W.PluginListing) bool {
     return l.installed.optional() == null and !l.builtin;
 }
@@ -421,6 +431,10 @@ fn getMore(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
         const about = c.with(.{ .grow = 1, .spacing = 2 }).column();
         about.heading(try std.fmt.allocPrint(a, "{s} {s}", .{ l.manifest.plugin.title.slice(), l.manifest.plugin.version.slice() }));
         if (l.manifest.plugin.summary.optional()) |summary| about.with(.{ .tone = .quiet }).text(summary);
+        if (l.tags.len > 0) {
+            const tags = about.with(.{ .spacing = 6 }).flow();
+            for (l.tags.slice()) |t| tags.with(.{ .key = t.id, .size = .small, .tone = toneOf(t.tone) }).tag(t.title.slice());
+        }
         if (std.mem.eql(u8, p.busy.items, id)) {
             c.with(.{ .size = .small, .tone = .main }).text("INSTALLING…");
         } else c.with(.{ .tone = .main, .enabled = !p.isWorking() }).button("INSTALL", try handlers.press(a, install, .{ p, id }));

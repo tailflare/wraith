@@ -82,5 +82,6 @@ fn usage() void {
 
 test {
     _ = Daemon;
+    _ = @import("Names.zig");
     _ = @import("inject.zig");
 }

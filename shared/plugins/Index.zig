@@ -10,21 +10,21 @@ const Allocator = std.mem.Allocator;
 
 pub const file_name = std.fmt.comptimePrint("plugins-{d}.json", .{W.api_level});
 
-/// Parses `text`, or null if it isn't one. Leaves out releases that need a newer Wraith to read. Allocated in `a`, an arena.
+/// Parses `text`, or null if it isn't one. Ignores fields it doesn't know, and leaves out releases it can't read. Allocated in `a`, an arena.
 pub fn read(a: Allocator, api: *const Api, text: []const u8) error{OutOfMemory}!?W.PluginIndex {
     var tree = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
-    try leaveOutUnknown(a, api, &tree);
+    try leaveOutBad(a, api, &tree);
     return @as(*const W.PluginIndex, @ptrCast(@alignCast((try valueOf(a, api, "Wraith.PluginIndex", tree) orelse return null).ptr))).*;
 }
 
 fn valueOf(a: Allocator, api: *const Api, name: []const u8, j: std.json.Value) error{OutOfMemory}!?dyn.Value {
     const x = dyn.fill.make(a, &api.unit, api.variant, api.typeOf(name)) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
-    dyn.json.readValue(a, x, j, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    dyn.json.readKnown(a, x, j, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     return x;
 }
 
-/// A field added to manifests since would otherwise fail the whole index.
-fn leaveOutUnknown(a: Allocator, api: *const Api, tree: *std.json.Value) error{OutOfMemory}!void {
+/// One bad release would otherwise fail the whole index.
+fn leaveOutBad(a: Allocator, api: *const Api, tree: *std.json.Value) error{OutOfMemory}!void {
     if (tree.* != .object) return;
     const list = tree.object.getPtr("plugins") orelse return;
     if (list.* != .array) return;
@@ -109,8 +109,15 @@ test "read, picked by API level and version, and what's taken down" {
     try testing.expect(pulled(&index, "dd") == null);
     try testing.expectEqual(null, try read(a, &api, "{\"plugins\":3}"));
 
-    // The newest has a field this Wraith doesn't know, so the one before it's picked
-    const newer = try std.mem.replaceOwned(u8, a, text, "\"version\":\"1.10.0\"", "\"version\":\"1.10.0\",\"added\":1");
+    // Fields this Wraith doesn't know are ignored, everywhere
+    var newer = try std.mem.replaceOwned(u8, a, text, "\"version\":\"1.10.0\"", "\"version\":\"1.10.0\",\"added\":1");
+    newer = try std.mem.replaceOwned(u8, a, newer, "\"essential\":true", "\"essential\":true,\"added\":[1]");
+    newer = try std.mem.replaceOwned(u8, a, newer, "\"disabled\":", "\"added\":{},\"disabled\":");
     const known = (try read(a, &api, newer)) orelse return error.TestUnexpectedResult;
-    try testing.expectEqualStrings("1.9.0", pick(find(&known, "tools").?, null).?.manifest.plugin.version.slice());
+    try testing.expectEqualStrings("1.10.0", pick(find(&known, "tools").?, null).?.manifest.plugin.version.slice());
+
+    // The newest can't be read, so the one before it's picked
+    const bad = try std.mem.replaceOwned(u8, a, text, "\"version\":\"1.10.0\"", "\"version\":110");
+    const rest = (try read(a, &api, bad)) orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("1.9.0", pick(find(&rest, "tools").?, null).?.manifest.plugin.version.slice());
 }

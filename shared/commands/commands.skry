@@ -122,6 +122,38 @@ struct Machine {
     devReloads: bool,
 }
 
+/// What staff on the site call an engine.
+struct EngineName {
+    /// As plugins say it, in any case.
+    id: string,
+
+    name: string,
+}
+
+/// Something plugins give games, as staff on the site show it.
+struct Feature {
+    /// In full, like `wraith.camera`.
+    name: string,
+
+    title: string,
+    summary: string,
+
+    /// A Lucide icon's name.
+    icon: ?string,
+
+    /// The plugin that declares it.
+    plugin: string,
+
+    /// Among those the site shows first.
+    highlighted: bool,
+}
+
+/// From the catalog saved last, in the site's order. Empty with none saved.
+struct Names {
+    engines: []EngineName,
+    features: []Feature,
+}
+
 /// Which parts have changed since the `change` given to `changes`. All of them for 0.
 struct Changes {
     /// Different each time any part changes.
@@ -294,6 +326,9 @@ trait Daemon {
 
     /// The catalog's plugins this Wraith loads, built-ins and those installed without it, or only those for game `id`.
     async fn available(game: ?string) BootError![]Wraith.PluginListing;
+
+    /// What the site calls engines and features. They change with `available`.
+    async fn names() Names;
 
     /// A plugin from the catalog, at `version` or its newest, after what it depends on.
     async fn installPlugin(id: string, version: ?string) BootError![]Wraith.PluginChange;

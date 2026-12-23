@@ -18,6 +18,7 @@ const skry = wraith.skry;
 const Look = extern struct { scale: f32, sides: i32, place: i32, title: skry.String, tags: skry.Slice(u16), fast: bool };
 const Keys = extern struct { hide: skry.ConstSlice(Ui.Chord), next: skry.ConstSlice(Ui.Chord) };
 const Corner = extern struct { mine: skry.Opt(i32), other: skry.Opt(i32) };
+const Spot = extern struct { x: i32, y: i32 };
 
 const example_skry =
     \\namespace Example;
@@ -35,6 +36,8 @@ const example_skry =
     \\}
     \\[Saved, Label("Shortcuts")] struct Keys { [Key("Ctrl+F8, Pad1.Back")] hide: []const Wraith.Ui.Chord, next: []const Wraith.Ui.Chord }
     \\[Saved] struct Corner { [Nothing("As the game has it")] mine: ?Place, other: ?Place }
+    \\struct Point { x: i32, y: i32 }
+    \\[Saved, Hidden] struct Spot { at: Point = { x: 1, y: 2 } }
 ;
 
 const Test = struct {
@@ -179,11 +182,12 @@ test "what doesn't fit is as if it wasn't there, and what isn't known stays" {
     t.h.deinit();
     try t.tmp.dir.createDirPath(io, "chosen/wraith");
     const file = "chosen/wraith/global.json";
-    try t.tmp.dir.writeFile(io, .{ .sub_path = file, .data = "{\"settings\":{\"example.first\":{\"values\":{\"Example.Look\":{\"scale\":\"big\",\"place\":\"none\",\"old\":[1]},\"Example.gone\":3}}}}" });
+    try t.tmp.dir.writeFile(io, .{ .sub_path = file, .data = "{\"settings\":{\"example.first\":{\"values\":{\"Example.Look\":{\"scale\":\"big\",\"place\":\"none\",\"old\":[1]},\"Example.Spot\":{\"at\":{\"x\":5,\"y\":6,\"added\":7}},\"Example.gone\":3}}}}" });
     try t.start();
     const now = t.look().get();
     try testing.expectEqual(1.5, now.scale);
     try testing.expectEqual(2, now.place);
+    try testing.expectEqual(Spot{ .x = 5, .y = 6 }, t.setting(Spot, 0, "Example.Spot").get());
     try t.set("Example.Look", "scale", .{ .number = 2 });
     t.h.chosen.flush();
     const text = try t.saved(file);

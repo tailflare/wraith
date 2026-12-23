@@ -346,8 +346,8 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try tmp.dir.writeFile(io, .{ .sub_path = "tools-1.0.wrp", .data = bytes });
     var sha: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
-    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":false,\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
-    for ([_][2][]const u8{ .{ plugins.Index.file_name, index }, .{ "games.json", "{}" } }) |f| {
+    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":false,\"tags\":[\"library\"],\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
+    for ([_][2][]const u8{ .{ plugins.Index.file_name, index }, .{ "games.json", "{}" }, .{ "engines.json", "{\"engines\":{\"fdk\":{\"name\":\"Falcom FDK\"}}}" }, .{ "tags.json", "{\"tags\":{\"library\":{\"title\":\"Library\",\"tone\":\"second\"}}}" } }) |f| {
         try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.sig", .{f[0]}), .data = &try installing.keys.sign(f[1], &pair.secret) });
     }
@@ -370,8 +370,12 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     const mine = try r.plugin("plugins\\mine", "example.mine");
     defer testing.allocator.free(mine);
 
+    // Before the catalog's saved there are none
+    try testing.expectEqual(0, (try rt.await(c.io(), daemon.names())).engines.len);
     const listed = try rt.await(c.io(), daemon.available(null));
     try testing.expectEqual(3, listed.len);
+    try testing.expectEqual(1, listed[0].tags.len);
+    try testing.expectEqualStrings("Library", listed[0].tags.slice()[0].title.slice());
     try testing.expectEqual(null, listed[0].installed.optional());
     try testing.expect(std.mem.endsWith(u8, listed[0].page.optional().?, "/plugins/tools"));
     try testing.expectEqual(0, listed[0].manifest.files.len);
@@ -380,6 +384,7 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expect(listed[1].byHand and !listed[1].builtin);
     try testing.expectEqualStrings("wraith.shell", listed[2].id.slice());
     try testing.expect(listed[2].builtin and !listed[2].byHand);
+    try testing.expectEqualStrings("Falcom FDK", (try rt.await(c.io(), daemon.names())).engines.slice()[0].name.slice());
     const added = try rt.await(c.io(), daemon.installPlugin("tools", null));
     try testing.expectEqual(1, added.len);
     try testing.expectEqualStrings("1.0", added[0].version.optional().?);
