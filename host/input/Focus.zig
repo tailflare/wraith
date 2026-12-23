@@ -121,6 +121,7 @@ giving_thread: Atomic(u32) = .init(0),
 const GetWindow = Method(getWindow);
 const SetWindowPos = Method(setWindowPos);
 const SetWindow = Method(setWindow);
+const SetCapture = Method(setCapture);
 const DefProc = Method(defWindowProc);
 
 pub fn create(allocator: std.mem.Allocator, to: *Input) !*Focus {
@@ -138,10 +139,12 @@ pub fn create(allocator: std.mem.Allocator, to: *Input) !*Focus {
         self.add(SetWindowPos, win32u, "NtUserSetWindowPos");
         self.add(SetWindow, win32u, "NtUserSetActiveWindow");
         self.add(SetWindow, win32u, "NtUserSetFocus");
+        self.add(SetCapture, win32u, "NtUserSetCapture");
     } else {
         self.add(SetWindowPos, user32, "SetWindowPos");
         self.add(SetWindow, user32, "SetActiveWindow");
         self.add(SetWindow, user32, "SetFocus");
+        self.add(SetCapture, user32, "SetCapture");
     }
     return self;
 }
@@ -154,7 +157,7 @@ fn add(self: *Focus, comptime Of: type, base: usize, comptime name: []const u8) 
 /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
 pub fn destroy(self: *Focus) bool {
     var clear = true;
-    inline for (.{ GetWindow, SetWindowPos, SetWindow, DefProc }) |Of| {
+    inline for (.{ GetWindow, SetWindowPos, SetWindow, SetCapture, DefProc }) |Of| {
         if (!Of.remove()) clear = false;
     }
     if (clear) self.allocator.destroy(self);
@@ -567,6 +570,20 @@ fn setWindowPos(self: *Focus, original: Native.NtUserSetWindowPos_fn, w: Handle,
 fn setWindow(self: *Focus, original: Native.NtUserSetFocus_fn, w: Handle) Handle {
     if (self.giving() and !sys.isNull(w)) return w;
     return original(w);
+}
+
+/// Not the game's while ours is active: a click on a window with the mouse captured doesn't activate it.
+fn setCapture(self: *Focus, original: Native.NtUserSetFocus_fn, w: Handle) Handle {
+    if (sys.isNull(w) or self.isOurs(w) or !self.oursActive()) return original(w);
+    return @fromBackingInt(0);
+}
+
+/// One of ours is active, and the game isn't really in front.
+fn oursActive(self: *Focus) bool {
+    if (foreground()) |fg| if (fg == self.in.gameWindow()) return false;
+    self.lock.lock();
+    defer self.lock.unlock();
+    return self.where == .ours;
 }
 
 fn defWindowProc(self: *Focus, original: M.DefWindowProcW_fn, w: Handle, msg: u32, wparam: F.WPARAM, lparam: F.LPARAM) F.LRESULT {

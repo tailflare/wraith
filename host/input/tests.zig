@@ -569,6 +569,34 @@ test "focus lost to ours, then by ours to another program, reaches the game" {
     try testing.expectEqual(kills + 1, game.count(M.WM_KILLFOCUS));
 }
 
+test "the game captures the mouse only while it's active itself, or a click wouldn't activate it" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    rig.ours = ours;
+    defer Focus.setForegroundForTests(null);
+    defer _ = K.ReleaseCapture();
+
+    // Another program to ours, which tells the game it's active
+    _ = rig.send(M.WM_ACTIVATEAPP, 0, 1234);
+    rig.input.focus.?.ourWindowActivated(ours);
+    window.pump();
+    try testing.expect(rig.input.focus.?.game_active.load(.acquire));
+    _ = K.SetCapture(rig.hwnd);
+    try testing.expect(sys.isNull(K.GetCapture()));
+    // Ours still can
+    _ = K.SetCapture(ours);
+    try testing.expect(K.GetCapture() == ours);
+    _ = K.ReleaseCapture();
+
+    Focus.setForegroundForTests(rig.hwnd);
+    _ = rig.send(M.WM_ACTIVATEAPP, 1, 0);
+    _ = K.SetCapture(rig.hwnd);
+    try testing.expect(K.GetCapture() == rig.hwnd);
+}
+
 const stay: M.SET_WINDOW_POS_FLAGS = .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, .SWP_NOACTIVATE = true };
 
 test "ours with the focus is kept in front of a topmost game, and goes back once it hasn't it" {
