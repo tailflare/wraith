@@ -35,6 +35,9 @@ complained: bool = false,
 
 /// For what follows.
 lock: os.sync.Mutex = .{},
+
+/// How many times the game was unmuted, which ends the mutes from before.
+unmutes: u32 = 0,
 thread: ?os.thread.Thread = null,
 
 /// Only our thread takes them out.
@@ -217,6 +220,14 @@ pub const Api = opaque {
         return .from(Muting.create(p.things()) catch return .none);
     }
 
+    pub fn unmute(p: *Api) void {
+        const x = &p.things().display.audio;
+        x.lock.lock();
+        defer x.lock.unlock();
+        x.unmutes +%= 1;
+        x.mute.holds.store(0, .release);
+    }
+
     pub fn isMuted(p: *Api) bool {
         return p.things().display.audio.mute.isOn();
     }
@@ -274,13 +285,16 @@ const Playing = struct {
 const Muting = struct {
     thing: Things.Thing,
 
+    /// `unmutes` as it began.
+    since: u32,
+
     fn create(things: *Things) !*Muting {
         const x = &things.display.audio;
         const m = try x.a.create(Muting);
         errdefer x.a.destroy(m);
-        m.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy } };
         x.lock.lock();
         defer x.lock.unlock();
+        m.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .since = x.unmutes };
         _ = x.mute.holds.fetchAdd(1, .acq_rel);
         errdefer _ = x.mute.holds.fetchSub(1, .acq_rel);
         try x.tell();
@@ -293,7 +307,11 @@ const Muting = struct {
     }
 
     fn end(t: *Things.Thing) void {
-        _ = t.things.display.audio.mute.holds.fetchSub(1, .acq_rel);
+        const m: *Muting = @alignCast(@fieldParentPtr("thing", t));
+        const x = &t.things.display.audio;
+        x.lock.lock();
+        defer x.lock.unlock();
+        if (m.since == x.unmutes) _ = x.mute.holds.fetchSub(1, .acq_rel);
     }
 
     fn destroy(t: *Things.Thing) void {
@@ -359,6 +377,24 @@ test "the game's muted while anyone has it so, and is back as they unload" {
     h.plugins[1].unload();
     try testing.expect(!x.isMuted());
     try testing.expect(y.mute().table == null and !x.isMuted());
+}
+
+test "unmuting ends every mute, and one from before doesn't end a new one" {
+    testing.log_level = .err;
+    defer testing.log_level = .warn;
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const x = h.plugins[0].audio();
+    const y = h.plugins[1].audio();
+    const before = x.mute();
+    y.unmute();
+    try testing.expect(!x.isMuted());
+    const after = y.mute();
+    before.drop();
+    try testing.expect(x.isMuted());
+    after.drop();
+    try testing.expect(!x.isMuted());
 }
 
 test "what Windows plays through is hooked, where there are speakers" {

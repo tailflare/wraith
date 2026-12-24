@@ -39,6 +39,9 @@ asking: Games = .none,
 known_arena: std.heap.ArenaAllocator,
 known: []const W.PluginGame = &.{},
 
+/// Its games with every id the site has, once asked for.
+updating: Games = .none,
+
 /// What it was last exported as.
 last_name: Text = .{},
 last_version: Text = .{},
@@ -60,6 +63,7 @@ pub fn init(shared: *Shared) Exporting {
 
 pub fn deinit(x: *Exporting) void {
     if (x.asking.table != null) x.asking.drop();
+    if (x.updating.table != null) x.updating.drop();
     if (x.dependencies) |d| d.close();
     x.arena.deinit();
     x.known_arena.deinit();
@@ -146,6 +150,7 @@ fn keep(x: *Exporting, plugin: W.Plugin, games: []const W.PluginGame) !void {
 /// Call each frame.
 pub fn follow(x: *Exporting) void {
     if (x.dependencies) |d| d.follow();
+    x.followIds();
     if (x.asking.table == null or !x.asking.settled()) return;
     const p = x.asking;
     x.asking = .none;
@@ -214,11 +219,6 @@ fn has(all: []const skry.String, one: []const u8) bool {
     return false;
 }
 
-fn knownAs(x: *const Exporting, g: *const W.PluginGame) ?*const W.PluginGame {
-    for (x.known) |*k| if (isKnownBy(g, k)) return k;
-    return null;
-}
-
 /// In the list to add one from, besides the index of a known one.
 const every_on_engine = -1;
 const another = -2;
@@ -273,17 +273,28 @@ fn takeGame(x: *Exporting, i: usize) !void {
     try x.keep(x.plugin, rest);
 }
 
-fn addId(x: *Exporting, i: usize, id: []const u8) void {
-    x.putId(i, id) catch |err| std.log.warn("can't add an id: {t}", .{err});
+fn updateIds(x: *Exporting) void {
+    if (x.updating.table == null) x.updating = x.shared.api.plugins().updateGameIds(x.games);
 }
 
-fn putId(x: *Exporting, i: usize, id: []const u8) !void {
-    if (i >= x.games.len) return;
-    var scratch: std.heap.ArenaAllocator = .init(x.shared.a);
-    defer scratch.deinit();
-    const a = scratch.allocator();
-    const games = try a.dupe(W.PluginGame, x.games);
-    games[i].ids = .from(try std.mem.concat(a, skry.String, &.{ games[i].ids.slice(), &.{.from(id)} }));
+fn followIds(x: *Exporting) void {
+    if (x.updating.table == null or !x.updating.settled()) return;
+    const p = x.updating;
+    x.updating = .none;
+    defer p.drop();
+    var out: skry.Result(W.CatalogError, skry.Slice(W.PluginGame)) = undefined;
+    p.take(&out) catch return;
+    const found = out.get() catch |err| return std.log.err("can't update the game ids: {s}", .{x.shared.why(err)});
+    x.putIds(found.slice()) catch |err| std.log.err("can't update the game ids: {t}", .{err});
+}
+
+/// Gives its games the ids `found` has. Any put elsewhere or renamed since it was asked is left.
+fn putIds(x: *Exporting, found: []const W.PluginGame) !void {
+    const games = try x.shared.a.dupe(W.PluginGame, x.games);
+    defer x.shared.a.free(games);
+    for (games[0..@min(games.len, found.len)], found[0..@min(games.len, found.len)]) |*g, *f| {
+        if (std.mem.eql(u8, g.name.slice(), f.name.slice())) g.ids = f.ids;
+    }
     try x.keep(x.plugin, games);
 }
 
@@ -379,6 +390,14 @@ pub fn build(x: *Exporting, a: Allocator, ui: Ui.View) !void {
     if (x.added.get().len > 0) about.with(.{ .key = .from("added"), .tone = .quiet }).text(x.added.get());
 
     const games = in.section("Games");
+    const has_ids = for (x.games) |*g| {
+        if (g.ids.len > 0) break true;
+    } else false;
+    if (has_ids) {
+        const corner = games.corner();
+        corner.with(.{ .key = .from("space"), .grow = 1 }).text("");
+        corner.with(.{ .key = .from("ids"), .size = .small, .enabled = x.updating.table == null, .tip = .from("Add every id wraith.io has for these games") }).button("Update game ids", .init(x, updateIds));
+    }
     if (x.games.len == 0) games.with(.{ .key = .from("any"), .tone = .soft }).text("Any game.");
     for (x.games, 0..) |*g, i| try x.describeGame(a, games, g, i);
     games.with(.{ .key = .from("add") }).find("", "Add a game", another - 1, try handlers.offered(a, offers, .{ x, a }), try handlers.found(a, addGame, .{x}));
@@ -404,16 +423,6 @@ fn describeGame(x: *Exporting, a: Allocator, ui: Ui.View, g: *const W.PluginGame
     x.shared.api.drawers(W.PluginGame).show(in, g.*, .init(at, At.set));
     const arches = [_]skry.String{ .from("Any"), .from("x64"), .from("x86") };
     in.with(.{ .key = .from("arch") }).named("Architecture").with(.{ .grow = 1 }).choice("", &arches, archOf(g), .init(at, At.setArch));
-    const known = x.knownAs(g) orelse return;
-    var row: ?Ui.View = null;
-    for (known.ids.slice()) |id| {
-        if (has(g.ids.slice(), id.slice())) continue;
-        if (row == null) {
-            row = in.with(.{ .key = .from("known"), .spacing = 4 }).flow();
-            row.?.with(.{ .tone = .quiet }).text("Also known as");
-        }
-        row.?.with(.{ .key = id, .size = .small, .icon = .from("plus"), .tip = .from("Add this id") }).button(id.slice(), try handlers.press(a, addId, .{ x, i, try a.dupe(u8, id.slice()) }));
-    }
 }
 
 fn offers(x: *Exporting, a: Allocator) []const Ui.Choice {

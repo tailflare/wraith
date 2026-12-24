@@ -334,6 +334,10 @@ pub fn number(r: *Relay, label: []const u8, value: f64, range: Ui.Range, changed
     r.ui.number(label, value, range, r.held(changed));
 }
 
+pub fn stepper(r: *Relay, label: []const u8, value: f64, range: Ui.Range, changed: Given("stepper", 4)) void {
+    r.ui.stepper(label, value, range, r.held(changed));
+}
+
 pub fn numbers(r: *Relay, label: []const u8, values: []const f64, range: Ui.Range, changed: Given("numbers", 4)) void {
     r.ui.numbers(label, values, range, r.held(changed));
 }

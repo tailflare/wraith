@@ -15,6 +15,9 @@ const Menu = @This();
 
 w: *Widgets,
 
+/// Its items are bigger, for one from a big button.
+big: bool = false,
+
 /// One was chosen during painting.
 chosen: bool = false,
 
@@ -29,6 +32,7 @@ doing: union(enum) {
 
 const pad = 6;
 const command_h = 24;
+const big_command_h = 34;
 const line_h = 9;
 const heading_h = 22;
 
@@ -37,6 +41,8 @@ pub const Source = struct {
 
     /// Through all of them, the same each time.
     func: *const fn (ctx: *anyopaque, m: *Menu) void,
+
+    big: bool = false,
 };
 
 pub const Command = struct {
@@ -48,6 +54,7 @@ pub const Command = struct {
     /// It's ticked.
     on: bool = false,
     danger: bool = false,
+    icon: ?u16 = null,
 
     /// The menu stays open, for items that are ticked together.
     stays: bool = false,
@@ -62,20 +69,23 @@ pub fn command(m: *Menu, o: Command) bool {
     if (m.lined) m.divide();
     m.lined = false;
     m.any = true;
+    const high: f32 = if (m.big) big_command_h else command_h;
+    const left: f32 = if (m.big) 40 else 30;
+    const text = w.body(if (m.big) 16 else 14);
     switch (m.doing) {
         .keys => {
             return o.enabled and w.hears(o.keys.slice(), .{ .typing = c.ImGui_GetIO().*.WantTextInput });
         },
         .measuring => |*v| {
             const keys = if (o.keys.len > 0) 24 + w.mono(11).width(textOf(w, o)) else 0;
-            v.wide = @max(v.wide, @ceil(30 + w.body(14).width(o.label) + keys + 12));
-            v.high += command_h;
+            v.wide = @max(v.wide, @ceil(left + text.width(o.label) + keys + 12));
+            v.high += high;
             return false;
         },
         .painting => |*v| {
             const t = &w.theme.colors;
-            const r: Rect = .{ .x = v.x, .y = v.y, .w = v.wide, .h = command_h };
-            v.y += command_h;
+            const r: Rect = .{ .x = v.x, .y = v.y, .w = v.wide, .h = high };
+            v.y += high;
             v.n += 1;
             c.ImGui_PushIDInt(v.n);
             defer c.ImGui_PopID();
@@ -86,9 +96,10 @@ pub fn command(m: *Menu, o: Command) bool {
                 c.ImGui_SetMouseCursor(c.ImGuiMouseCursor_Arrow);
                 w.p.fill(.{ .x = r.x + 1, .y = r.y, .w = r.w - 2, .h = r.h }, fade(t.accent, 0.15));
             }
-            if (o.on) w.icon(.{ .x = r.x + 8, .y = r.y, .w = 14, .h = r.h }, 12, t.accent, icon.named("check"));
             const color = if (!o.enabled) t.mute else if (o.danger) t.dangerLight else t.text;
-            w.p.textIn(w.body(14).in(color), .{ .x = r.x + 30, .y = r.y, .w = r.w - 42, .h = r.h }, .left, o.label);
+            const letter = o.icon orelse if (o.on) icon.named("check") else null;
+            if (letter) |l| w.icon(.{ .x = r.x + 8, .y = r.y, .w = left - 16, .h = r.h }, if (m.big) 16 else 12, if (o.on) t.accent else if (o.enabled and !o.danger) t.dim else color, l);
+            w.p.textIn(text.in(color), .{ .x = r.x + left, .y = r.y, .w = r.w - left - 12, .h = r.h }, .left, o.label);
             if (o.keys.len > 0) w.p.textIn(w.mono(11).in(t.dim), .{ .x = r.x, .y = r.y, .w = r.w - 12, .h = r.h }, .right, textOf(w, o));
             if (o.tip.len > 0 and (s.entered orelse 0) > 0.4) w.tip(o.tip);
             if (s.clicked and !o.stays) {
@@ -148,7 +159,7 @@ pub fn hear(w: *Widgets, source: Source) void {
 /// Shows menu `id` after `ImGui_OpenPopup`, at or near `at`, at least `least` wide. False if it isn't open, or has no commands.
 pub fn show(w: *Widgets, id: [*:0]const u8, at: Vec2f, least: f32, source: Source) bool {
     if (!c.ImGui_IsPopupOpen(id, 0)) return false;
-    var sized: Menu = .{ .w = w, .doing = .{ .measuring = .{ .wide = least } } };
+    var sized: Menu = .{ .w = w, .big = source.big, .doing = .{ .measuring = .{ .wide = least } } };
     source.func(source.ctx, &sized);
     const size: Vec2f = .{ .x = sized.doing.measuring.wide, .y = sized.doing.measuring.high };
     const all = Widgets.around();
@@ -168,7 +179,7 @@ pub fn show(w: *Widgets, id: [*:0]const u8, at: Vec2f, least: f32, source: Sourc
     ground(w, r);
     c.ImDrawList_PopClipRect(w.p.list);
     const from = c.ImGui_GetCursorScreenPos();
-    var m: Menu = .{ .w = w, .doing = .{ .painting = .{ .x = r.x, .y = from.y, .wide = r.w } } };
+    var m: Menu = .{ .w = w, .big = source.big, .doing = .{ .painting = .{ .x = r.x, .y = from.y, .wide = r.w } } };
     source.func(source.ctx, &m);
     // Its full height, so it can scroll
     c.ImGui_SetCursorScreenPos(from);
@@ -178,7 +189,7 @@ pub fn show(w: *Widgets, id: [*:0]const u8, at: Vec2f, least: f32, source: Sourc
 
 /// How big `source`'s is, at least `least` wide.
 pub fn measure(w: *Widgets, least: f32, source: Source) Vec2f {
-    var m: Menu = .{ .w = w, .doing = .{ .measuring = .{ .wide = least } } };
+    var m: Menu = .{ .w = w, .big = source.big, .doing = .{ .measuring = .{ .wide = least } } };
     source.func(source.ctx, &m);
     return .{ .x = m.doing.measuring.wide, .y = m.doing.measuring.high };
 }
@@ -186,7 +197,7 @@ pub fn measure(w: *Widgets, least: f32, source: Source) Vec2f {
 /// Draws `source`'s menu filling `r`, at its measured size. Returns whether any was chosen.
 pub fn paint(w: *Widgets, r: Rect, source: Source) bool {
     ground(w, r);
-    var m: Menu = .{ .w = w, .doing = .{ .painting = .{ .x = r.x, .y = r.y + pad, .wide = r.w } } };
+    var m: Menu = .{ .w = w, .big = source.big, .doing = .{ .painting = .{ .x = r.x, .y = r.y + pad, .wide = r.w } } };
     source.func(source.ctx, &m);
     return m.chosen;
 }

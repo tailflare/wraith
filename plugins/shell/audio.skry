@@ -12,10 +12,14 @@ enum GameSound {
     /// Silent in Wraith's windows outside the game too, like the workbench.
     [Label("When the game is focused")]
     game,
+
+    /// Silent until it's unmuted, by the key or in the workbench.
+    [Label("Never")]
+    never,
 }
 
-[Saved] struct Audio {
-    /// Mutes the game until it's pressed again or the game closes. Plugins' sounds still play.
+[Saved, Order(-4)] struct Audio {
+    /// Mutes or unmutes the game, until it's pressed again or the game closes. Plugins' sounds still play.
     [Label("Mute the game")]
     mute: []const Ui.Chord,
 

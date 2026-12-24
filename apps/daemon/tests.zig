@@ -100,6 +100,11 @@ const Client = struct {
         c.line = try core.Line.create(testing.allocator, c.threaded.io(), c.runtime, conn, &c.unit);
     }
 
+    /// Why a test failed, which a fast build doesn't say by itself.
+    fn say(c: *Client, err: anyerror) void {
+        std.debug.print("error.{t}: {s}\n", .{ err, rt.explanation(c.runtime, err) });
+    }
+
     fn close(c: *Client) void {
         c.line.destroy();
         c.runtime.drop();
@@ -1167,7 +1172,13 @@ test "installed games played, unless they've anti-cheat" {
     defer cli.close();
     const daemon = try cli.client(C.Daemon, "Wraith.Commands.Daemon");
     try cli.line.start();
+    playInstalled(&r, &cli, daemon, built, games[0] != null) catch |err| {
+        cli.say(err);
+        return err;
+    };
+}
 
+fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8, is_x64: bool) !void {
     const cwd = std.Io.Dir.cwd();
     try r.tmp.dir.createDirPath(testing.io, "plain");
     try r.tmp.dir.createDirPath(testing.io, "guarded/EasyAntiCheat");
@@ -1197,7 +1208,7 @@ test "installed games played, unless they've anti-cheat" {
     try testing.expectEqual(2, listed.len);
     for (listed) |g| {
         try testing.expectEqual(null, g.lastPlayed.get());
-        try testing.expectEqual(if (games[0] != null) W.Arch.x64 else .x86, g.arch.get().?);
+        try testing.expectEqual(if (is_x64) W.Arch.x64 else .x86, g.arch.get().?);
         try testing.expectEqual(@intFromBool(std.mem.eql(u8, g.id.slice(), other_id)), g.anticheat.len);
     }
 
@@ -1216,7 +1227,7 @@ test "installed games played, unless they've anti-cheat" {
 
     const in = try rt.await(cli.io(), daemon.play(id, null, false, false, .anywhere));
     defer _ = os.process.kill(in.pid);
-    try waitSession(&cli, daemon, in.pid);
+    try waitSession(cli, daemon, in.pid);
     const running = try rt.await(cli.io(), daemon.processes(true));
     for (running) |p| {
         if (p.pid != in.pid) continue;
@@ -1254,9 +1265,9 @@ test "installed games played, unless they've anti-cheat" {
     _ = os.process.exitsWithin(in.pid, 5000);
     const bare = try rt.await(cli.io(), daemon.play(id, null, false, false, .builtin));
     defer _ = os.process.kill(bare.pid);
-    try waitSession(&cli, daemon, bare.pid);
+    try waitSession(cli, daemon, bare.pid);
     try testing.expect((try rt.await(cli.io(), daemon.attach(id, null, false, false))).reloaded);
-    try waitSession(&cli, daemon, bare.pid);
+    try waitSession(cli, daemon, bare.pid);
     for ((try rt.await(cli.io(), daemon.sessions()))) |x| if (x.pid == bare.pid) try testing.expectEqual(.builtin, x.pluginsFrom);
 
     try rt.await(cli.io(), daemon.removeGame(other_id));

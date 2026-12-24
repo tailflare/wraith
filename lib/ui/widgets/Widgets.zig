@@ -50,10 +50,10 @@ pictures: Pictures = .{},
 search: List.Search = .{},
 typing: Typing = .{},
 
-/// The last value from a `slider` or `number` was typed, not dragged.
+/// The last value from a `slider`, `number` or `stepper` was typed, not dragged.
 typed: bool = false,
 
-/// How far from its middle a slider's handle is held, and where the mouse was then, till it moves.
+/// How far from its middle a slider's handle is held, and where the mouse was then, till it moves. A stepper's is where its last step was.
 grip: struct { off: f32 = 0, at: ?f32 = null } = .{},
 
 /// What the mouse rests on that has a tip.
@@ -349,6 +349,8 @@ pub const slider = @import("numbers.zig").slider;
 pub const track = @import("numbers.zig").track;
 pub const Number = @import("numbers.zig").Number;
 pub const number = @import("numbers.zig").number;
+pub const stepper_w = @import("numbers.zig").stepper_w;
+pub const stepper = @import("numbers.zig").stepper;
 
 pub const typeOver = Typing.typeOver;
 pub const isTyping = Typing.isTyping;

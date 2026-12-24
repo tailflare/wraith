@@ -286,6 +286,10 @@ pub fn number(v: *Builder, label: []const u8, value: f64, range: Ui.Range, chang
     _ = v.add(.{ .number = .{ .label = v.labelled(label), .value = value, .range = v.ranged(range), .changed = v.dropLater(changed) } });
 }
 
+pub fn stepper(v: *Builder, label: []const u8, value: f64, range: Ui.Range, changed: Given("stepper", 4)) void {
+    _ = v.add(.{ .stepper = .{ .label = v.labelled(label), .value = value, .range = v.ranged(range), .changed = v.dropLater(changed) } });
+}
+
 pub fn numbers(v: *Builder, label: []const u8, values: []const f64, range: Ui.Range, changed: Given("numbers", 4)) void {
     const all = v.t.arena.allocator().dupe(f64, values) catch return v.failed();
     _ = v.add(.{ .numbers = .{ .label = v.labelled(label), .values = all, .range = v.ranged(range), .changed = v.dropLater(changed) } });
@@ -345,7 +349,7 @@ pub fn command(v: *Builder, label: []const u8, keys: []const Ui.Chord, run: Give
         v.failed();
         break :blk &.{};
     };
-    _ = v.add(.{ .command = .{ .label = v.labelled(label), .keys = copied, .run = v.dropLater(run) } });
+    _ = v.add(.{ .command = .{ .label = v.copy(label), .icon = v.icon, .keys = copied, .run = v.dropLater(run) } });
 }
 
 /// The commands of `source`, if `ui` is one of these. `holds` is never called, only dropped when the source isn't needed any more.

@@ -72,6 +72,9 @@ struct SettingInfo {
     step: ?f64,
     whole: bool,
 
+    /// Its `Control`, if it says.
+    control: ?ControlLook,
+
     /// The unit, shown after the number.
     unit: string,
 
@@ -104,6 +107,9 @@ struct SettingGroup {
     name: string,
     label: string,
     help: string,
+
+    /// Lowest first, after its plugin's other groups with the same.
+    order: i32,
     settings: []SettingInfo,
 }
 

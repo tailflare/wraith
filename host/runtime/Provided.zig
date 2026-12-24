@@ -318,6 +318,10 @@ pub fn games(p: *Provided) Skry.Promise(Plugins.Control.Games) {
     return p.plugin.host.plugins.games();
 }
 
+pub fn updateGameIds(p: *Provided, of: []const W.PluginGame) Skry.Promise(Plugins.Control.Games) {
+    return p.plugin.host.plugins.updateGameIds(of);
+}
+
 pub fn install(p: *Provided, id: []const u8) Skry.Promise(Plugins.Control.Changed) {
     return p.plugin.host.plugins.install(id);
 }

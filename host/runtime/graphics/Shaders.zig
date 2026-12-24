@@ -195,6 +195,9 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
         pub fn games(_: *@This()) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginGame))) {
             return .none;
         }
+        pub fn updateGameIds(_: *@This(), _: []const W.PluginGame) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginGame))) {
+            return .none;
+        }
         pub fn install(_: *@This(), _: []const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
             return .none;
         }

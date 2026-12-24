@@ -1,4 +1,4 @@
-//! Number controls: sliders and dragged numbers, with optional steps, typed with Ctrl or Shift click.
+//! Number controls: sliders, dragged numbers and steppers, with optional steps, typed with Ctrl or Shift click.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -106,6 +106,71 @@ pub fn number(w: *Widgets, id: [*:0]const u8, r: Rect, o: Number, value: f64) ?f
     if (range.step > 0) to = range.min + @round((to - range.min) / range.step) * range.step;
     if (bounded) to = std.math.clamp(to, range.min, range.max);
     return if (to != value) to else null;
+}
+
+const step_w = 28;
+
+/// How far a stepper's number is dragged for each step.
+const step_drag = 8;
+pub const stepper_w = number_w + 2 * step_w;
+
+/// A number between buttons that change it by a step, again and again while they're held. It's dragged by steps too, and typed by a click. Returns the new value.
+pub fn stepper(w: *Widgets, id: [*:0]const u8, r: Rect, range: Ui.Range, value: f64) ?f64 {
+    c.ImGui_PushID(id);
+    defer c.ImGui_PopID();
+    const t = &w.theme.colors;
+    const unit = range.unit.slice();
+    const bounded = range.max > range.min;
+    const by = if (range.step > 0) range.step else 1;
+    const side = @min(step_w, r.w / 3);
+    const middle: Rect = .{ .x = r.x + side, .y = r.y, .w = r.w - 2 * side, .h = r.h };
+    var to = value;
+    w.typed = true;
+    const me = c.ImGui_GetID("value");
+    if (w.isTyping(me)) {
+        if (w.typingBox(middle)) |typing| if (read(typing, unit)) |typed| {
+            to = if (bounded) allowed(range, typed) else typed;
+        };
+    } else {
+        w.p.fill(middle, t.well);
+        const s = w.item("value", middle, false);
+        const mouse = c.ImGui_GetIO();
+        if (c.ImGui_IsItemActivated()) w.grip = .{ .at = mouse.*.MousePos.x };
+        if (s.hover > 0.5 or s.held) c.ImGui_SetMouseCursor(c.ImGuiMouseCursor_ResizeEW);
+        w.p.fill(middle, fade(t.accent, 0.12 * if (s.held) 1 else s.hover));
+        const is_dragged = mouse.*.MouseDragMaxDistanceSqr[0] > mouse.*.MouseDragThreshold * mouse.*.MouseDragThreshold;
+        if (s.clicked and !is_dragged) w.typeOver(me, std.fmt.allocPrint(w.scratch(), "{d}", .{value}) catch "");
+        if (s.held and is_dragged and !Widgets.typesInstead()) if (w.grip.at) |from| {
+            const steps = @trunc((mouse.*.MousePos.x - from) / step_drag);
+            // What's left over counts for the next
+            w.grip.at = from + steps * step_drag;
+            to = value + steps * by;
+            w.typed = false;
+        };
+        w.p.textIn(w.mono(12).in(t.text), middle, .center, figure(w, middle.w - 8, value, unit, by));
+    }
+    c.ImGui_PushItemFlag(c.ImGuiItemFlags_ButtonRepeat, true);
+    defer c.ImGui_PopItemFlag();
+    if (stepped(w, "less", .{ .x = r.x, .y = r.y, .w = side, .h = r.h }, false, !bounded or value > range.min)) to = value - by;
+    if (stepped(w, "more", .{ .x = middle.right(), .y = r.y, .w = side, .h = r.h }, true, !bounded or value < range.max)) to = value + by;
+    w.p.outline(.rect(r), t.line, 1);
+    if (bounded) to = std.math.clamp(to, range.min, range.max);
+    return if (to != value) to else null;
+}
+
+/// One of its buttons, with a plus or a minus.
+fn stepped(w: *Widgets, id: [*:0]const u8, r: Rect, is_plus: bool, can: bool) bool {
+    const t = &w.theme.colors;
+    const s = w.item(id, r, false);
+    const lit: f32 = if (!can) 0 else if (s.held) 1 else s.hover;
+    w.p.fill(r, fade(t.accent, 0.06 + 0.14 * lit));
+    const color = if (can) paint.mix(t.soft, t.accent, lit) else fade(t.dim, 0.5);
+    const x = @round(r.x + r.w / 2);
+    const y = @round(r.y + r.h / 2);
+    w.p.fill(.{ .x = x - 5, .y = y - 1, .w = 10, .h = 2 }, color);
+    if (is_plus) w.p.fill(.{ .x = x - 1, .y = y - 5, .w = 2, .h = 10 }, color);
+    if (can and s.clicked) w.typed = !s.held;
+    return can and s.clicked;
 }
 
 /// `lit` is how hovered or held it looks, from 0 to 1.

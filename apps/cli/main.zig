@@ -14,6 +14,7 @@ const Code = @import("code.zig");
 const Sdk = @import("sdk.zig");
 const Repo = @import("repo.zig");
 const New = @import("new.zig");
+const GameIds = @import("game_ids.zig");
 
 const C = shared_commands.Commands;
 const W = wraith.Wraith;
@@ -74,6 +75,8 @@ const usage_text =
     \\                             Make a plugin project, asking for what isn't given.
     \\                             --engine makes it for every game on that engine.
     \\                             --yes asks nothing
+    \\  update-game-ids [<folder>]
+    \\                             Add every id wraith.io has for the games in plugin.skry
     \\  sdk [<folder>]             Generate a plugin's .wraith folder from the Wraith SDK
     \\  build [--debug] [<folder>] Build a plugin into its dist folder
     \\  pack [<folder>]            Build a plugin for release and pack it into a .wrp here
@@ -153,6 +156,15 @@ pub fn main(init: std.process.Init) !u8 {
         const api = try core.Unit.init(a);
         const sdk: Sdk = .{ .a = a, .io = init.io, .out = out, .wrong = wrong, .api = &api };
         const good = (if (making) New.run(sdk, args[2..]) else sdk.run(args[2..], doing.?)) catch |err| {
+            if (err == error.Usage) try wrong.writeAll(usage_text) else try wrong.print("failed: {t}\n", .{err});
+            return if (err == error.Usage) 2 else 1;
+        };
+        return if (good) 0 else 1;
+    }
+    if (std.mem.eql(u8, args[1], "update-game-ids")) {
+        const api = try core.Unit.init(a);
+        const sdk: Sdk = .{ .a = a, .io = init.io, .out = out, .wrong = wrong, .api = &api };
+        const good = GameIds.run(sdk, args[2..]) catch |err| {
             if (err == error.Usage) try wrong.writeAll(usage_text) else try wrong.print("failed: {t}\n", .{err});
             return if (err == error.Usage) 2 else 1;
         };
@@ -718,5 +730,6 @@ fn stop(c: Cli, args: []const []const u8) !void {
 test {
     _ = Code;
     _ = New;
+    _ = GameIds;
     _ = Repo;
 }

@@ -984,7 +984,7 @@ fn loadIn(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) std.me
 }
 
 /// What `e`'s code sees, with a reference. Null if it has no code and declares nothing.
-fn checkedFor(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) PluginSkry.Error!?*PluginSkry.Checked {
+pub fn checkedFor(p: *Plugins, a: std.mem.Allocator, e: *Entry, why: *[]const u8) PluginSkry.Error!?*PluginSkry.Checked {
     const sources = try p.readSkry(e.id(), a, why);
     defer sources.unref();
     const m = e.definition.plugin;
@@ -1609,6 +1609,11 @@ pub const Control = struct {
     pub fn games(c: *Control) wraith.Skry.Promise(Games) {
         const d = c.daemon() orelse return c.noDaemon(Games);
         return d.games();
+    }
+
+    pub fn updateGameIds(c: *Control, of: []const W.PluginGame) wraith.Skry.Promise(Games) {
+        const d = c.daemon() orelse return c.noDaemon(Games);
+        return d.updateGameIds(of);
     }
 
     pub fn install(c: *Control, id: []const u8) wraith.Skry.Promise(Changed) {

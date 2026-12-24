@@ -363,7 +363,7 @@ fn told(p: *Panel, said: Said) void {
         .action => |x| if (said.what == .clicked) p.start(n.id, x.run),
         .toggle => |x| if (said.what == .on) call(x.changed, .{said.what.on}),
         .slider => |x| if (said.what == .value) call(x.changed, .{said.what.value}),
-        .number => |x| if (said.what == .number) call(x.changed, .{said.what.number}),
+        inline .number, .stepper => |x| if (said.what == .number) call(x.changed, .{said.what.number}),
         .numbers => |x| if (said.what == .several) p.several(x, said.what.several.first, said.what.several.typed),
         .search => |x| if (said.what == .text) call(x.changed, .{said.what.text}),
         .table => |x| switch (said.what) {

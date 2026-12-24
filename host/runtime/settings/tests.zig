@@ -36,6 +36,8 @@ const example_skry =
     \\}
     \\[Saved, Label("Shortcuts")] struct Keys { [Key("Ctrl+F8, Pad1.Back")] hide: []const Wraith.Ui.Chord, next: []const Wraith.Ui.Chord }
     \\[Saved] struct Corner { [Nothing("As the game has it")] mine: ?Place, other: ?Place, [Range(1, 4), StartsAt(9), Nothing("Any")] size: ?f32, on: ?bool }
+    \\[Saved, Order(1)] struct Later { [Order(2)] last: bool, [Control(stepper)] first: i32 }
+    \\[Saved, Order(-1)] struct Sooner { is: bool }
     \\struct Point { x: i32, y: i32 }
     \\[Saved, Hidden] struct Spot { at: Point = { x: 1, y: 2 } }
 ;
@@ -205,11 +207,16 @@ test "as they're shown" {
     defer p.drop();
     var groups: skry.Slice(W.SettingGroup) = .empty;
     try p.take(&groups);
-    try testing.expectEqual(3, groups.len);
-    const look = groups.slice()[0];
+    try testing.expectEqual(5, groups.len);
+    try testing.expectEqualStrings("Sooner", groups.slice()[0].label.slice());
+    const later = groups.slice()[4];
+    try testing.expectEqualStrings("Later", later.label.slice());
+    try testing.expectEqualStrings("First", later.settings.slice()[0].label.slice());
+    try testing.expectEqual(.stepper, later.settings.slice()[0].control.get());
+    const look = groups.slice()[1];
     try testing.expectEqualStrings("example.first", look.plugin.slice());
     try testing.expectEqualStrings("Look", look.label.slice());
-    try testing.expectEqualStrings("Shortcuts", groups.slice()[1].label.slice());
+    try testing.expectEqualStrings("Shortcuts", groups.slice()[2].label.slice());
     // A list can't be shown, and one is hidden
     const all = look.settings.slice();
     try testing.expectEqual(4, all.len);
@@ -242,7 +249,7 @@ test "a choice that can be null has none of them as its first" {
         defer p.drop();
         var groups: skry.Slice(W.SettingGroup) = .empty;
         try p.take(&groups);
-        const all = groups.slice()[2].settings.slice();
+        const all = groups.slice()[3].settings.slice();
         for ([_][]const u8{ "As the game has it", "Top", "Bottom left", "Off" }, all[0].choices.slice()) |want, got| try testing.expectEqualStrings(want, got.slice());
         try testing.expectEqualStrings("None", all[1].choices.slice()[0].slice());
         try testing.expectEqual(3, all[0].value.get().?.choice);
@@ -263,7 +270,7 @@ test "a number or toggle that can be null says so, and what it is once it isn't"
         defer p.drop();
         var groups: skry.Slice(W.SettingGroup) = .empty;
         try p.take(&groups);
-        const all = groups.slice()[2].settings.slice();
+        const all = groups.slice()[3].settings.slice();
         for (all[2..]) |*x| try testing.expect(x.value.get().? == .none and x.optional and x.isDefault);
         try testing.expectEqualStrings("Any", all[2].nothing.slice());
         try testing.expectEqual(4, all[2].start.get().?.get().?.number);

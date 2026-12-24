@@ -37,7 +37,7 @@ const example_skry =
     \\struct Stats { might: f32, wit: f32 }
     \\struct Grid { m: [4]f32 }
     \\[SameAs(Stats)] struct Pair { x: f32, y: f32 }
-    \\struct Deep { n: i32, on: bool }
+    \\struct Deep { [Control(stepper), Order(1)] n: i32, on: bool }
     \\struct Hero { name: string, [Range(0, 10), Unit("pts")] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string, [Range(1, 9), StartsAt(5)] odds: ?f32 }
 ;
 
@@ -225,6 +225,11 @@ test "a value's fields are each changed in a row of their own, and it's put back
     const deep = try t.at("Deep");
     try testing.expect(deep.folded and deep.size == .small);
     try testing.expectEqualStrings("4, No", deep.corner.?.first.?.what.text);
+    // By their order, not as they are in memory
+    var row = deep.first;
+    while (row.?.what != .named) row = row.?.next;
+    try testing.expectEqualStrings("On", row.?.what.named);
+    try testing.expectEqual(4, Test.under(deep.first, "N").?.first.?.what.stepper.value);
     t.do(Test.under(deep.first, "On").?.first.?, .{ .on = true });
     try testing.expect(t.hero.deep.on and t.hero.deep.n == 4 and t.hero.level == 3);
     // A box beside what can be none

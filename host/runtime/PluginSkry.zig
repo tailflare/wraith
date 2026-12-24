@@ -422,11 +422,20 @@ pub const Sources = struct {
         return false;
     }
 
+    /// Whether its own files are checked without `l`. A plugin's games would otherwise have to be these too, so one with some has to be named.
+    fn leavesOut(s: *const Sources, l: Library) bool {
+        const unit = l.unit orelse return false;
+        if (s.sees_all or unit.targets.len == 0) return false;
+        for (s.files) |f| if (plugins.names(f.source, l.name)) return false;
+        return true;
+    }
+
     /// The libraries its own files use, without broken ones.
     fn usedLibraries(s: *const Sources, a: Allocator) error{OutOfMemory}!?[]const lang.CheckLibrary {
         var out: std.ArrayList(lang.CheckLibrary) = .empty;
         for (s.uses) |i| {
             const l = s.libraries[i];
+            if (s.leavesOut(l)) continue;
             if (l.unit) |u| try out.append(a, .{ .name = l.name, .unit = u }) else if (!s.sees_all) return null;
         }
         return out.items;
@@ -578,12 +587,12 @@ pub const Checked = struct {
         return @intCast(c.inputs.len - 1);
     }
 
-    /// Its files and every library's `.skb`, in `a`, for running its code.
+    /// Its files and the `.skb` of each library they're checked with, in `a`, for running its code.
     pub fn list(c: *const Checked, a: Allocator) error{OutOfMemory}!struct { []const rt.api.SkryRt.Source, []const rt.api.SkryRt.Library } {
         const files = try a.alloc(rt.api.SkryRt.Source, c.inputs.len);
         for (files, c.inputs) |*to, in| to.* = .{ .path = .from(try a.dupe(u8, in.path)), .text = .from(try a.dupe(u8, in.source)), .is_private = in.private, .is_outside = in.outside };
         var libraries: std.ArrayList(rt.api.SkryRt.Library) = .empty;
-        for (c.sources.libraries) |l| if (l.skb.len > 0) try libraries.append(a, .{ .name = .from(try a.dupe(u8, l.name)), .skb = .from(try a.dupe(u8, l.skb)) });
+        for (c.sources.libraries) |l| if (l.skb.len > 0 and !c.sources.leavesOut(l)) try libraries.append(a, .{ .name = .from(try a.dupe(u8, l.name)), .skb = .from(try a.dupe(u8, l.skb)) });
         return .{ files, libraries.items };
     }
 

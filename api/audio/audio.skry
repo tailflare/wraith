@@ -24,8 +24,11 @@ trait Audio {
     /// Does nothing if the player turned it off.
     fn playSystem(sound: SystemSound) void;
 
-    /// Mutes the game until the result is dropped. Null when the plugin is unloading.
+    /// Mutes the game until the result is dropped or `unmute` is called. Null when the plugin is unloading.
     fn mute() ?Skry.Owned;
+
+    /// Ends every mute, whoever's it is, as for the player's button.
+    fn unmute() void;
 
     /// Whether anything has muted the game.
     fn isMuted() bool;

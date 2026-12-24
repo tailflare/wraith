@@ -110,14 +110,16 @@ pub fn popup(x: *Painting, n: *Node, r: Rect, width: f32) void {
     x.close(held, high);
 }
 
-/// The menu of `n`'s commands, once it's opened, from `at`. Their keys work while it's shut.
-pub fn opened(x: *Painting, n: *const Node, at: Vec2f) void {
-    if (!showMenu(x, n, at, 140) and n.enabled and hears()) keys(x, n);
+/// The menu of `n`'s commands, once it's opened, under `r`. Their keys work while it's shut.
+pub fn opened(x: *Painting, n: *const Node, r: Rect) void {
+    const button = n.joined orelse n;
+    const left = r.x + button.at.x - n.at.x;
+    if (!showMenu(x, n, .{ .x = left, .y = r.bottom() + 2 }, @max(140, if (n.joined != null) r.right() - left else 0)) and n.enabled and hears()) keys(x, n);
 }
 
 fn showMenu(x: *Painting, n: *const Node, at: Vec2f, least: f32) bool {
     var of: Commands = .{ .x = x, .n = n, .func = list };
-    return Menu.show(x.w, "commands", at, least, .{ .ctx = &of, .func = Commands.all });
+    return Menu.show(x.w, "commands", at, least, .{ .ctx = &of, .func = Commands.all, .big = n.size == .big });
 }
 
 /// A menu in a title bar. Opens on press, or on hover while another is open. Its shortcuts work with the bar's.
@@ -125,7 +127,7 @@ pub fn dropped(x: *Painting, n: *const Node, r: Rect, label: [:0]const u8) void 
     const is_open = c.ImGui_IsPopupOpen("commands", 0);
     const mouse = c.ImGui_GetIO().*.MousePos;
     const other = !is_open and x.l.dropped and c.ImGui_IsPopupOpen(null, c.ImGuiPopupFlags_AnyPopupId);
-    if (x.w.menuName("name", r, label, n.tone == .danger, is_open) or (other and r.has(.{ .x = mouse.x, .y = mouse.y }))) _ = c.ImGui_OpenPopup("commands", 0);
+    if (x.w.menuName("name", r, label, n.tone, is_open) or (other and r.has(.{ .x = mouse.x, .y = mouse.y }))) _ = c.ImGui_OpenPopup("commands", 0);
     if (showMenu(x, n, .{ .x = r.x, .y = r.bottom() + 1 }, 200)) x.l.dropping = true;
 }
 
@@ -167,8 +169,9 @@ pub fn list(x: *Painting, n: *const Node, m: *Menu) void {
     var it = n.first;
     while (it) |one| : (it = one.next) switch (one.what) {
         .line => m.line(),
+        .heading => |text| m.heading(text),
         .commands => |source| source.func(source.ctx, m),
-        .command => |v| if (m.command(.{ .label = v.label, .keys = .from(v.keys), .enabled = one.enabled, .on = one.on, .danger = one.tone == .danger, .tip = one.tip })) x.say(one, .clicked),
+        .command => |v| if (m.command(.{ .label = v.label, .icon = v.icon, .keys = .from(v.keys), .enabled = one.enabled, .on = one.on, .danger = one.tone == .danger, .tip = one.tip })) x.say(one, .clicked),
         else => {},
     };
 }

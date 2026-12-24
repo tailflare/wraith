@@ -142,6 +142,9 @@ pub const Node = struct {
     /// A section that's fully open, set by layout.
     unfolded: bool = false,
 
+    /// A big button's menu of other ways to do it, or that menu's button. Set by layout.
+    joined: ?*Node = null,
+
     /// It's something in its place, not a command or what floats over it.
     pub fn isSeen(n: *const Node) bool {
         return switch (n.what) {
@@ -196,6 +199,7 @@ pub const What = union(enum) {
     toggle: struct { label: [:0]const u8, on: bool, changed: Given("toggle", 3) },
     slider: struct { label: [:0]const u8, value: f64, range: Ui.Range, changed: Given("slider", 4) },
     number: struct { label: [:0]const u8, value: f64, range: Ui.Range, changed: Given("number", 4) },
+    stepper: struct { label: [:0]const u8, value: f64, range: Ui.Range, changed: Given("stepper", 4) },
     numbers: struct { label: [:0]const u8, values: []const f64, range: Ui.Range, changed: Given("numbers", 4) },
     search: struct { hint: [:0]const u8, text: [:0]const u8, changed: Given("search", 3) },
     field: struct { label: [:0]const u8, text: [:0]const u8, changed: Given("field", 3), entered: Given("field", 4), done: Given("field", 5) },
@@ -205,7 +209,7 @@ pub const What = union(enum) {
     chord: struct { label: [:0]const u8, now: [:0]const u8, changed: Given("chord", 3) },
     tabs: struct { labels: []const [:0]const u8, picked: u32, changed: Given("tabs", 3) },
 
-    command: struct { label: [:0]const u8, keys: []const Ui.Chord, run: Given("command", 3) },
+    command: struct { label: [:0]const u8, icon: ?u16, keys: []const Ui.Chord, run: Given("command", 3) },
 
     /// Another thing's commands, read whenever they're shown.
     commands: Menu.Source,

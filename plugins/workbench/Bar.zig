@@ -54,13 +54,12 @@ fn describe(x: *Bar, a: std.mem.Allocator, ui: Ui.View) !void {
     row.tabs(@as([]const skry.String, &labels), b.tool.currentMode(), .init(b, setMode));
 
     row.with(.{ .key = .from("left"), .grow = 1 }).text("");
-    row.with(.{ .key = .from("anything"), .icon = .from("search"), .tip = .from(try lib_view.keys.listed(a, b.shared.keys.any.now.find.slice())) }).button("Search everything", .init(&b.finder, start));
+    row.with(.{ .key = .from("anything"), .cut = true, .icon = .from("search"), .tip = .from(try lib_view.keys.listed(a, b.shared.keys.any.now.find.slice())) }).button("Search everything", .init(&b.finder, start));
     row.with(.{ .key = .from("right"), .grow = 1 }).text("");
-    try x.families.build(a, row.with(.{ .key = .from("families"), .spacing = 14 }).row());
-    space(row, "before game", 14);
     const game = b.file.gameName();
-    row.with(.{ .key = .from("game"), .tone = .soft, .tip = .from(game) }).text(try short(a, game));
+    row.with(.{ .key = .from("game"), .tone = .soft, .cut = true, .tip = .from(game) }).text(try short(a, game));
     if (b.shared.project.unsaved()) row.with(.{ .key = .from("unsaved"), .tone = .warning, .tip = .from("Unsaved changes") }).text(" *");
+    try x.families.build(a, row);
     space(row, "after game", 10);
     x.mute(row);
     const settings = b.settings_panel;
@@ -139,17 +138,17 @@ fn showStopped(b: *Workbench) void {
     b.shared.raise = &b.panels.stopped.view.page;
 }
 
-/// Mutes the game, lit while it's muted by this or anything else.
+/// Mutes or unmutes the game, lit while anything has it muted.
 fn mute(x: *Bar, row: Ui.View) void {
-    const ours = x.muted.table != null;
     const on = x.b.api.audio().isMuted();
-    const tip = if (ours) "Unmute" else if (on) "Muted by a key, a setting or a plugin. Click to keep it muted" else "Mute the game until you click again or the game closes";
+    const tip = if (on) "Unmute the game" else "Mute the game until you click again or the game closes";
     row.with(.{ .key = .from("mute"), .icon = .from(if (on) "volume-x" else "volume-2"), .tone = .quiet, .on = on, .tip = .from(tip) }).button("", .init(x, toggleMute));
 }
 
 fn toggleMute(x: *Bar) void {
-    if (x.muted.table != null) {
-        x.muted.drop();
-        x.muted = .none;
-    } else x.muted = x.b.api.audio().mute();
+    const audio = x.b.api.audio();
+    const was_muted = audio.isMuted();
+    if (x.muted.table != null) x.muted.drop();
+    x.muted = .none;
+    if (was_muted) audio.unmute() else x.muted = audio.mute();
 }

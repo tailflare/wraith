@@ -52,6 +52,8 @@ fn build(ui: Ui.View) void {
     camera.named("Near").with(.{ .grow = 1 }).number("", number, .{}, .from(setNumber));
     camera.named("Level").with(.{ .grow = 1 }).number("", 34, .{ .step = 1 }, .none);
 
+    camera.named("Money").with(.{ .grow = 1 }).stepper("", number, .{ .step = 1000, .min = 0, .max = 9999999 }, .from(setNumber));
+
     const other = ui.section("Follow");
     other.corner().with(.{ .tone = .quiet, .icon = .from("x") }).button("", .none);
     other.with(.{ .tone = .warning }).text("This needs Health, which isn't here.");

@@ -43,7 +43,7 @@ trait Changes<Of, V> {
 }
 
 /// The undo keys. They go to the game when there's nothing to undo, and to text boxes while typing.
-[Saved, Label("Undo")]
+[Saved, Label("Undo"), Order(1)]
 struct HistorySettings {
     [Key("Ctrl+Z")]
     undo: []const Ui.Chord,

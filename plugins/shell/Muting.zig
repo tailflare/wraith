@@ -1,4 +1,4 @@
-//! The game muted by the player's key, and while it isn't in use, as they've set.
+//! The game muted by the player's key, and while it isn't in use or always, as they've set.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -24,6 +24,7 @@ heard: atomic.Value(Shell.GameSound) = .init(.always),
 /// For what follows.
 lock: std.Io.Mutex = .init,
 by_key: Skry.Owned = .none,
+by_setting: Skry.Owned = .none,
 is_looking: bool = false,
 
 pub fn start(m: *Muting) !void {
@@ -42,39 +43,49 @@ pub fn stop(m: *Muting) void {
     m.heard.store(.always, .release);
     if (m.looking.table != null) m.looking.drop();
     m.looking = .none;
-    if (m.by_key.table != null) m.by_key.drop();
-    m.by_key = .none;
+    for ([_]*Skry.Owned{ &m.by_key, &m.by_setting }) |x| end(x);
 }
 
 /// Any thread.
 pub fn toggle(m: *Muting) void {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
-    if (m.by_key.table != null) {
-        m.by_key.drop();
-        m.by_key = .none;
-    } else m.by_key = m.api.audio().mute();
+    const audio = m.api.audio();
+    const was_muted = audio.isMuted();
+    end(&m.by_key);
+    if (was_muted) audio.unmute() else m.by_key = audio.mute();
+}
+
+fn end(x: *Skry.Owned) void {
+    if (x.table != null) x.drop();
+    x.* = .none;
 }
 
 fn follow(m: *Muting, to: Shell.Audio) void {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
     m.heard.store(to.heard, .release);
-    if (to.heard != .always and !m.is_looking) m.is_looking = m.looking.start(.init(m, look));
+    // Kept as other settings change, so an unmuted game stays so
+    if (to.heard != .never) end(&m.by_setting) else if (m.by_setting.table == null) m.by_setting = m.api.audio().mute();
+    if (isByFocus(to.heard) and !m.is_looking) m.is_looking = m.looking.start(.init(m, look));
 }
 
-/// A task that runs until the game is never muted.
+fn isByFocus(heard: Shell.GameSound) bool {
+    return heard == .game or heard == .gameOrWraith;
+}
+
+/// A task that runs while the focus matters.
 fn look(m: *Muting) void {
     var muted: Skry.Owned = .none;
     defer if (muted.table != null) muted.drop();
     var was_away = false;
     while (true) {
         const heard = m.heard.load(.acquire);
-        if (heard == .always) {
+        if (!isByFocus(heard)) {
             m.lock.lockUncancelable(io);
             defer m.lock.unlock(io);
             // Changed again in the meantime
-            if (m.heard.load(.acquire) != .always) continue;
+            if (isByFocus(m.heard.load(.acquire))) continue;
             m.is_looking = false;
             return;
         }

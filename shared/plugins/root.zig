@@ -346,6 +346,32 @@ pub fn isPrivate(path: []const u8) bool {
     return std.ascii.endsWithIgnoreCase(path, ".wrs");
 }
 
+/// Whether `source` names the library `name`, by the last part of its namespace. In a comment counts, in quotes doesn't.
+pub fn names(source: []const u8, name: []const u8) bool {
+    const last = name[if (std.mem.findScalarLast(u8, name, '.')) |dot| dot + 1 else 0..];
+    var from: usize = 0;
+    while (std.mem.findPos(u8, source, from, last)) |at| : (from = at + 1) {
+        const end = at + last.len;
+        if ((at > 0 and isWord(source[at - 1])) or (end < source.len and isWord(source[end]))) continue;
+        const line = if (std.mem.findScalarLast(u8, source[0..at], '\n')) |x| x + 1 else 0;
+        if (std.mem.count(u8, source[line..at], "\"") % 2 == 0) return true;
+    }
+    return false;
+}
+
+fn isWord(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_';
+}
+
+test names {
+    try testing.expect(names("use Example;", "Example"));
+    try testing.expect(names("[Offset(0)] at: Tools.Place", "Example.Tools"));
+    try testing.expect(!names("use Examples;\nstruct MyExample {}", "Example"));
+    try testing.expect(!names("[Depends(\"Example\")] First", "Example"));
+    try testing.expect(names("[Needs(\"it\")] at: Example.Place", "Example"));
+    try testing.expect(!names("", "Example"));
+}
+
 /// The languages `m` needs, as in plugins' `runs`. Doesn't look inside `.wrs` files.
 pub fn runBy(a: std.mem.Allocator, m: *const W.Plugin) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
@@ -407,8 +433,8 @@ fn readIgnored(a: std.mem.Allocator, io: std.Io, dir: []const u8, ignored: *std.
         const line = std.mem.trim(u8, l, " \t");
         if (line.len == 0 or line[0] == '#') continue;
         var folder = dir;
-        var names = std.mem.tokenizeAny(u8, line, "/\\");
-        while (names.next()) |name| if (!std.mem.eql(u8, name, ".")) {
+        var parts = std.mem.tokenizeAny(u8, line, "/\\");
+        while (parts.next()) |name| if (!std.mem.eql(u8, name, ".")) {
             folder = try std.fs.path.join(a, &.{ folder, name });
         };
         try ignored.append(a, folder);

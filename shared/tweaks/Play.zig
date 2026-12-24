@@ -59,6 +59,7 @@ pub fn did(p: *Play, id: []const u8, result: anyerror!void) void {
 /// Its commands, wherever it's shown. `a` lasts until the next build, and `listens` calls `ask`.
 pub fn put(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo, keys: []const Ui.Chord, comptime listens: anytype, ctx: anytype) !void {
     const id = try a.dupe(u8, t.id.slice());
+    if (t.mode == .live) return;
     if (t.mode == .once) ui.command("Run", keys, try handlers.press(a, run, .{ p, id })) else {
         ui.command(if (t.on) "Turn off" else "Turn on", keys, try handlers.press(a, press, .{ p, id }));
         ui.with(.{ .on = t.atLaunch }).command("Turn on with the game", &.{}, try handlers.press(a, setAtLaunch, .{ p, id, !t.atLaunch }));
@@ -72,6 +73,7 @@ pub fn put(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo, keys: []c
 /// Its switch, or what runs it.
 pub fn switchIn(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo) !void {
     const id = try a.dupe(u8, t.id.slice());
+    if (t.mode == .live) return;
     if (t.mode == .once) {
         ui.with(.{ .icon = .from("play"), .tone = .main, .enabled = t.state != .starting and t.state != .running }).button("Run", try handlers.press(a, run, .{ p, id }));
     } else ui.with(.{ .partly = t.isPartOn, .tip = .from(if (t.isPartOn) "Its shared code is active because one of its tweaks is on" else "") }).toggle("On", t.on, try handlers.toggled(a, turn, .{ p, id }));
@@ -88,6 +90,7 @@ pub fn build(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo) !void {
     const id = try a.dupe(u8, t.id.slice());
     if (t.help.len > 0) ui.with(.{ .key = .from("help"), .tone = .soft }).text(t.help.slice());
     p.problems(ui, t);
+    if (t.mode == .live) return p.api.scene().show(ui.with(.{ .key = .from("live"), .spacing = 4 }).column(), &.{W.game_entity}, t.component.slice(), .init(p, tried));
     const in = ui.with(.{ .key = .from("key"), .spacing = 4 }).column();
     room(in, "State").with(.{ .tone = toneOf(t), .grow = 1, .cut = true }).text(stateOf(t));
     if (t.onBy.len > 0) room(in, "Turned on by").with(.{ .grow = 1, .cut = true, .tip = .from("Goes off when that stops") }).text(t.onBy.slice());
@@ -99,6 +102,11 @@ pub fn build(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo) !void {
         if (Tweaks.isChanged(t)) part.corner().with(.{ .tone = .quiet, .icon = .from("undo-2"), .tip = .from("Reset all") }).button("Reset", try handlers.press(a, reset, .{ p, id, "" }));
         for (values) |*v| try p.valueRow(a, part, id, v);
     }
+}
+
+/// A live value was changed, or couldn't be.
+fn tried(p: *Play, _: []const u8, problem: []const u8) void {
+    p.problem.set(p.a, problem) catch {};
 }
 
 /// A part of it, with its tools at the right of its title.

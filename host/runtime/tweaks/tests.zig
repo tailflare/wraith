@@ -209,6 +209,41 @@ test "a struct's key can be every game's, and one with Provided is there while a
     try t.expect("");
 }
 
+test "a live one is a component, listed while it's read, with no switch, run or key" {
+    var t: Trial = undefined;
+    try t.init();
+    defer t.deinit();
+    const id = "a.wrs/Purse";
+    try testing.expectEqual(0, (try t.define("[Component(live), Tweak(\"Money\", live)] struct Purse { coins: u32 }\n[Tweak] namespace Own {}")).len);
+    var providers: Providers = .{ .a = testing.allocator };
+    defer providers.deinit();
+    t.tweaks.providers = &providers;
+    defer t.tweaks.providers = null;
+    try t.expect("Own-");
+    var plugin: Things = undefined;
+    plugin.id = "example.game";
+    plugin.plugin = "";
+    plugin.title = "Game";
+    const item = (try providers.make(&plugin, .{ .kind = .reads, .name = "Purse" })).?;
+    providers.put(item);
+    try t.expect("Money-^ Own-");
+    const money = (try t.list())[0];
+    try testing.expect(money.mode == .live and money.values.len == 0);
+    try testing.expectEqualStrings("Purse", money.component.slice());
+    const F9: Tweaks.Key = .{ .chord = (@import("host_input").Chord.parse("F9") orelse unreachable).api() };
+    try testing.expectError(error.Invalid, t.tweaks.setOn(id, true, null));
+    try testing.expectError(error.Invalid, t.tweaks.press(id));
+    try testing.expectError(error.Invalid, t.tweaks.run(id));
+    try testing.expectError(error.Invalid, t.tweaks.setAtLaunch(id, true));
+    try testing.expectError(error.Invalid, t.tweaks.setKey(id, F9));
+    providers.remove(item);
+    try t.expect("Own-");
+
+    for ([_][]const u8{ "[Tweak(mode: live)] struct A { x: u32 }", "[Tweak(mode: live)] namespace A {}", "[Component(live), Tweak(mode: live), Key(\"F5\")] struct A { x: u32 }" }) |wrong| {
+        try testing.expectEqual(1, (try t.define(wrong)).len);
+    }
+}
+
 test "what fails goes off alone, or with its group's, and stays on for when it can" {
     var t: Trial = undefined;
     try t.init();
@@ -274,6 +309,22 @@ test "one goes on by itself only as the game starts, if it's set to, and what a 
     t.tweaks.undefine(path);
     _ = try t.define(source);
     try t.expect("G- A- B- C- D-");
+}
+
+test "tweaks and values go by their Order, then as they're declared, till the player moves them" {
+    var t: Trial = undefined;
+    try t.init();
+    defer t.deinit();
+    _ = try t.define(
+        \\[Tweak, Order(1)] namespace A { [Order(2)] static last: i32 = 0; static next: i32 = 0; [Order(-1), Control(stepper)] static first: i32 = 0; }
+        \\[Tweak] namespace B {}
+        \\[Group, Order(-1)] namespace C { [Tweak, Order(1)] struct D {} [Tweak] struct E {} [Tweak] namespace F {} }
+    );
+    try t.expect("C- F- B- A-");
+    const all = try t.list();
+    const values = all[3].values.slice();
+    for ([_][]const u8{ "first", "next", "last" }, values) |want, v| try testing.expectEqualStrings(want, v.name.slice());
+    try testing.expectEqual(.stepper, values[0].control.get());
 }
 
 test "values, keys and order are the player's, and none of it's in the project" {
@@ -355,7 +406,7 @@ test "each plugin's are by themselves, the project's first, and a handle isn't t
     var t: Trial = undefined;
     try t.init();
     defer t.deinit();
-    _ = try t.defineAt("example.b:x.skry", "Alpha", "[Tweak] namespace B1 {} [Tweak] namespace B2 {}");
+    _ = try t.defineAt("example.b:x.skry", "Alpha", "[Tweak] namespace B1 {} [Tweak] namespace B2 {} [Group] namespace Empty {}");
     _ = try t.defineAt("example.a:x.skry", "Zed", "[Tweak] namespace A {}\n[Group] namespace G { [Tweak] struct One {} }\nnamespace H { [Tweak(mode: once)] struct Go {} }");
     _ = try t.define("[Tweak] namespace P {}");
     try t.expect("P- B1- B2- A-");

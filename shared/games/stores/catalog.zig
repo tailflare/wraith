@@ -25,15 +25,49 @@ pub fn idsOf(a: std.mem.Allocator, text: ?[]const u8, id: []const u8) error{OutO
     return out.items;
 }
 
+/// The slug of each game `listed` names, then every store id of theirs and what the site doesn't know, both in order.
+pub fn allIds(a: std.mem.Allocator, text: []const u8, listed: []const []const u8) error{OutOfMemory}![]const []const u8 {
+    var slugs: std.array_hash_map.String(void) = .empty;
+    var ids: std.array_hash_map.String(void) = .empty;
+    for (listed) |id| {
+        const slug = try slugOf(a, text, id) orelse {
+            try ids.put(a, id, {});
+            continue;
+        };
+        try slugs.put(a, slug, {});
+        // One without a store is a slug, maybe an old one
+        for (try idsOf(a, text, id)) |other| if (std.mem.findScalar(u8, other, '.') != null) try ids.put(a, other, {});
+    }
+    const out = try std.mem.concat(a, []const u8, &.{ slugs.keys(), ids.keys() });
+    std.mem.sort([]const u8, out[0..slugs.count()], {}, before);
+    std.mem.sort([]const u8, out[slugs.count()..], {}, before);
+    return out;
+}
+
+fn before(_: void, x: []const u8, y: []const u8) bool {
+    return std.mem.lessThan(u8, x, y);
+}
+
 /// Where install `id`'s picture of that shape is in the catalog, like `pictures/<sha256>.jpg`. Null if it has none, or
 /// a path that isn't one, so the index can't point anywhere else.
 pub fn pictureOf(a: std.mem.Allocator, text: []const u8, id: []const u8, shape: Shape) error{OutOfMemory}!?[]const u8 {
+    const game = try gameOf(a, text, id) orelse return null;
+    const path = string(game.get(@tagName(shape))) orelse return null;
+    return if (isPicture(path)) path else null;
+}
+
+/// The engine install `id`'s game uses, like `unity`, if the site knows.
+pub fn engineOf(a: std.mem.Allocator, text: []const u8, id: []const u8) error{OutOfMemory}!?[]const u8 {
+    const game = try gameOf(a, text, id) orelse return null;
+    const engine = string(game.get("engine")) orelse return null;
+    return if (engine.len > 0) engine else null;
+}
+
+fn gameOf(a: std.mem.Allocator, text: []const u8, id: []const u8) error{OutOfMemory}!?std.json.ObjectMap {
     const slug = try slugOf(a, text, id) orelse return null;
     const all = try section(a, text, "games") orelse return null;
     const game = all.get(slug) orelse return null;
-    if (game != .object) return null;
-    const path = string(game.object.get(@tagName(shape))) orelse return null;
-    return if (isPicture(path)) path else null;
+    return if (game == .object) game.object else null;
 }
 
 /// `pictures/`, a SHA-256 in lowercase hex, and `.jpg`, `.png` or `.webp`.
@@ -89,6 +123,30 @@ test "an install's game, from any of its ids" {
     }
     try std.testing.expectEqual(1, (try idsOf(a, null, "steam.2")).len);
     try std.testing.expectEqual(1, (try idsOf(a, text, "steam.9")).len);
+}
+
+test "ids with every other of their games, slugs first" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text =
+        \\{"games":{},"ids":{"kai":"kai","old-kai":"kai","steam.1":"kai","gog.7":"kai","far":"far","steam.2":"far"}}
+    ;
+    const got = try allIds(a, text, &.{ "steam.9", "old-kai", "steam.2", "steam.1" });
+    try std.testing.expectEqualStrings("far kai gog.7 steam.1 steam.2 steam.9", try std.mem.join(a, " ", got));
+    try std.testing.expectEqual(1, (try allIds(a, "", &.{"steam.1"})).len);
+}
+
+test "a game's engine, if the site knows it" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text =
+        \\{"games":{"kai":{"engine":"fdk"},"far":{}},"ids":{"far":"far","kai":"kai","gog.1":"kai"}}
+    ;
+    try std.testing.expectEqualStrings("fdk", (try engineOf(a, text, "gog.1")).?);
+    try std.testing.expectEqual(null, try engineOf(a, text, "far"));
+    try std.testing.expectEqual(null, try engineOf(a, text, "steam.9"));
 }
 
 test "a game's pictures, only where pictures are" {

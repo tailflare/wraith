@@ -97,7 +97,7 @@ pub fn put(t: *const Types, a: std.mem.Allocator, bar: Ui.View, browser: *Browse
         const name = try a.dupe(u8, x.name.slice());
         const on = t.isOn(x);
         const row = rows.with(.{ .key = .from(units.say(a, "type {s}", .{name})), .tip = if (x.isHandled) .from(try a.dupe(u8, x.label.slice())) else .empty }).row();
-        row.press(try lib_view.handlers.press(a, Browser.turnType, .{ browser, name, !on }));
+        lib_view.parts.option(row, false, try lib_view.handlers.press(a, Browser.turnType, .{ browser, name, !on }));
         row.with(.{ .icon = iconOf(x) }).toggle(label, on, try lib_view.handlers.toggled(a, Browser.turnType, .{ browser, name }));
         row.gap();
         row.with(.{ .tone = .quiet }).text(units.count(a, x.count));

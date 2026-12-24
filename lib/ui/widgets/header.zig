@@ -4,6 +4,7 @@ const c = @import("lib_imgui").c;
 const icon = @import("../draw/icon.zig");
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
+const Ui = @import("wraith_ui").Wraith.Ui;
 const Rect = paint.Rect;
 const fade = paint.fade;
 const mix = paint.mix;
@@ -16,12 +17,17 @@ pub fn menuNameWidth(w: *const Widgets, label: []const u8) f32 {
 }
 
 /// The name of a menu, which can be `open`. Returns true when the mouse goes down on it.
-pub fn menuName(w: *Widgets, id: [*:0]const u8, r: Rect, label: []const u8, danger: bool, open: bool) bool {
+pub fn menuName(w: *Widgets, id: [*:0]const u8, r: Rect, label: []const u8, tone: Ui.Tone, open: bool) bool {
     const t = &w.theme.colors;
     const s = item(w, id, r, false);
     const pressed = c.ImGui_IsItemActivated();
     w.p.fill(r, if (open) t.selected else fade(t.second, 0.2 * s.hover));
-    w.p.textIn(w.strong(15).in(if (open) t.text else mix(if (danger) t.dangerLight else t.soft, t.text, s.hover)), r, .center, label);
+    const color = switch (tone) {
+        .danger => t.dangerLight,
+        .warning => t.warn,
+        else => t.soft,
+    };
+    w.p.textIn(w.strong(15).in(if (open) t.text else mix(color, t.text, s.hover)), r, .center, label);
     return pressed;
 }
 

@@ -1,7 +1,7 @@
 namespace Wraith.Shell;
 
 /// Saves the game's frame as a PNG. The launcher's desktop screenshots use the settings for every game.
-[Saved] struct Screenshots {
+[Saved, Order(-3)] struct Screenshots {
     [Label("Take a screenshot"), Key("F10")]
     take: []const Ui.Chord,
 

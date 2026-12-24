@@ -98,6 +98,9 @@ looked: u64 = 0,
 seen: os.atomic.Value(u64) = .init(0),
 looking: os.atomic.Value(bool) = .init(false),
 
+/// A hash of the last catalog's games and engines.
+catalog_seen: os.atomic.Value(u64) = .init(0),
+
 /// Exes starting by proxy, and what with.
 proxied: std.ArrayList(Proxied) = .empty,
 
@@ -281,6 +284,14 @@ const Conn = struct {
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Games)) catch return .none;
         const game = c.gameOf(rt.holding(&pair.resolver)) orelse return failed(pair);
         d.group.concurrent(d.io(), Catalog.gamesLater, .{ d, game, pair.resolver }) catch Catalog.gamesLater(d, game, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn updateGameIds(c: *Conn, list: []const W.PluginGame) Skry.Promise(Catalog.Games) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Games)) catch return .none;
+        const copy = d.unit.copiesOf("Wraith.PluginGame", W.PluginGame, list, rt.holding(&pair.resolver)) catch return failed(pair);
+        d.group.concurrent(d.io(), Catalog.updateIdsLater, .{ d, copy, pair.resolver }) catch Catalog.updateIdsLater(d, copy, pair.resolver);
         return pair.promise;
     }
 

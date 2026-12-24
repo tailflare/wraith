@@ -124,7 +124,7 @@ enum LookWith {
 }
 
 /// How the camera flies.
-[Saved, Label("Camera flying")] struct Flying {
+[Saved, Label("Camera flying"), Order(-1)] struct Flying {
     /// The wheel changes it as it flies.
     [Range(0.1, 100), Step(0.1), Unit(" m/s")]
     speed: f64 = 3,

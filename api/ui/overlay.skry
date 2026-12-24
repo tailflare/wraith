@@ -150,7 +150,7 @@ enum GameMouseSaid {
 }
 
 /// The player's overlay settings. Wraith's own, but any plugin can read them.
-[Saved, Label("Overlay")]
+[Saved, Label("Overlay"), Order(-5)]
 struct OverlaySettings {
     /// The colours of the bars, toasts and windows over the game.
     [Nothing("Same as Wraith")]

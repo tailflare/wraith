@@ -94,7 +94,7 @@ pub const Handle = struct {
         const field = for (h.fields) |*f| {
             if (std.mem.eql(u8, f.field.name, name)) break &f.field;
         } else return h.of.say("{s} has no field {s} to add choices to", .{ h.id, name });
-        if (!field.whole and field.values.len == 0) return h.of.say("{s}'s {s} isn't a whole number, so it can't have choices", .{ h.id, name });
+        if (!field.whole) return h.of.say("{s}'s {s} isn't a whole number, so it can't have choices", .{ h.id, name });
         h.of.tweaks().setChoices(h.id, name, choices) catch h.of.say("out of memory for {s}'s choices", .{h.id});
     }
 
@@ -144,7 +144,7 @@ pub fn list(p: *PluginTweaks) skry.ConstSlice(W.TweakInfo) {
 }
 
 pub fn setOn(p: *PluginTweaks, id: []const u8, on: bool) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().setOn(id, on, .{ .who = p, .name = if (p.things.title.len > 0) p.things.title else p.things.id }), "runs once, so run it"));
+    return .from(p.said(id, "", p.tweaks().setOn(id, on, .{ .who = p, .name = if (p.things.title.len > 0) p.things.title else p.things.id }), "has no switch, so it can't be on or off"));
 }
 
 pub fn isOn(p: *PluginTweaks, id: []const u8) bool {
@@ -184,7 +184,7 @@ pub fn move(p: *PluginTweaks, id: []const u8, before: []const u8) W.TweakError {
 }
 
 pub fn setAtLaunch(p: *PluginTweaks, id: []const u8, on: bool) W.TweakError {
-    return .from(p.said(id, "", p.tweaks().setAtLaunch(id, on), "runs once, so it can't be on"));
+    return .from(p.said(id, "", p.tweaks().setAtLaunch(id, on), "has no switch, so it can't be on"));
 }
 
 /// What it turned on goes off.

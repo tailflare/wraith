@@ -185,7 +185,11 @@ fn tweakRow(p: *TweaksPage, ui: Ui.View, t: *const W.TweakInfo) !void {
     const a = p.row_a;
     const id = t.id.slice();
     const name = ui.with(.{ .grow = 1, .spacing = 8 }).row();
-    if (t.mode == .once) name.with(.{ .tone = .quiet, .icon = .from("play"), .tip = .from("Run once") }).button("", try handlers.press(a, Tweaks.Play.run, .{ &p.play, id })) else name.with(.{ .partly = t.isPartOn }).toggle("", t.on, try handlers.toggled(a, Tweaks.Play.turn, .{ &p.play, id }));
+    switch (t.mode) {
+        .once => name.with(.{ .tone = .quiet, .icon = .from("play"), .tip = .from("Run once") }).button("", try handlers.press(a, Tweaks.Play.run, .{ &p.play, id })),
+        .live => name.with(.{ .tone = .quiet, .icon = .from("pencil"), .tip = .from("See and change") }).button("", try handlers.press(a, Tweaks.Play.show, .{ &p.play, id })),
+        else => name.with(.{ .partly = t.isPartOn }).toggle("", t.on, try handlers.toggled(a, Tweaks.Play.turn, .{ &p.play, id })),
+    }
     const tip = try tipOf(a, t);
     if (t.kind == .group) name.with(.{ .size = .small, .cut = true, .tip = tip }).heading(t.title.slice()) else name.with(.{ .cut = true, .tip = tip, .tone = if (t.state == .failed) .danger else .plain }).text(t.title.slice());
     const now: skry.String = switch (t.state) {

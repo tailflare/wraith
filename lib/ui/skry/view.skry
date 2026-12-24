@@ -23,7 +23,7 @@ struct With {
     /// Off, but on for some of what it controls.
     partly: bool = false,
 
-    /// Text stays on one line, cut short if it's long, with all of it as its tip.
+    /// Text stays on one line, cut short if it's long, with all of it as its tip. A button's is cut if its row has no room.
     cut: bool = false,
 
     size: Size = usual,
@@ -237,7 +237,7 @@ trait View {
     /// Small controls over a corner of this area, like tools on a canvas. Stacked, and as big as they need.
     fn over(at: Corner) View;
 
-    /// A button that opens a menu of the commands in it.
+    /// A button that opens a menu of the commands in it, with a `heading` over any of them.
     fn menu(label: string) View;
 
     /// A button that opens a popup `width` wide with this in it, until Escape or a click elsewhere.
@@ -306,6 +306,9 @@ trait View {
 
     /// A number to drag, or type with Ctrl or Shift click. Smaller than a slider. In a row its label goes inside, so keep it to a letter.
     fn number(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
+
+    /// A number with a button on each side, which change it by the range's step, or 1, and go on while they're held. The number's dragged by steps too, or typed with a click.
+    fn stepper(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
 
     /// Like `number`, for several values. Shows a dash where they differ. Dragging moves each by the same amount, and typing sets them all. `changed` gets every value in order. Read only without values.
     fn numbers(label: string, values: []const f64, range: Range, changed: fn(to: []const f64) void) void;

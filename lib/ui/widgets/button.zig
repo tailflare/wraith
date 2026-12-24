@@ -21,13 +21,19 @@ pub const Kind = enum {
 
     /// As `main`, but big, and it glitches.
     play,
+
+    /// `play` with a menu joined to its right.
+    split,
 };
 
 pub const button_h = Widgets.control_h;
 pub const big_button_h = 58;
+const arrow_w = 48;
 
 pub fn buttonWidth(w: *const Widgets, big: bool, kind: Kind, label: []const u8) f32 {
-    if (kind == .play) return @ceil(w.heavy(20, 4).width(label)) + 80;
+    // Only an arrow or an icon
+    if (kind == .play and (std.unicode.utf8CountCodepoints(label) catch 0) == 1) return arrow_w;
+    if (kind == .play or kind == .split) return @ceil(w.heavy(20, 4).width(label)) + 80;
     var s = w.strong(if (big) 16 else 15);
     s.spacing = 2;
     return @max(@ceil(s.width(label)) + @as(f32, if (big) 48 else 26), button_h);
@@ -37,13 +43,14 @@ pub fn button(w: *Widgets, id: [*:0]const u8, r: Rect, kind: Kind, label: []cons
     const t = &w.theme.colors;
     const s = w.item(id, r, false);
     const hover = if (s.held) 1 else s.hover;
-    if (kind == .main or kind == .play) {
-        const shape: Shape = .cut(r, r.w * 0.12, r.h * 0.35);
-        if (kind == .play) w.p.glow(shape.slice(), fade(t.accent, 0.5 + 0.3 * hover), 30);
+    const is_big = kind == .play or kind == .split;
+    if (kind == .main or is_big) {
+        const shape: Shape = if (kind == .split) .rect(r) else .cut(r, @max(r.w * 0.12, r.h * 0.3), r.h * 0.35);
+        if (is_big) w.p.glow(shape.slice(), fade(t.accent, 0.5 + 0.3 * hover), 30);
         w.p.fillShape(shape, paint.mix(t.accent, t.accentLight, hover));
         sweep(w, shape, s, fade(paint.rgb(0xffffff), 0.8));
-        const text = if (kind == .play) w.heavy(20, 4) else w.strong(15);
-        if (kind == .play) split(w, text.in(t.bg), r, s, t.hot, paint.rgb(0xffffff), label) else w.p.textIn(text.in(t.bg), r, .center, label);
+        const text = if (is_big) w.heavy(20, 4) else w.strong(15);
+        if (is_big) split(w, text.in(t.bg), r, s, t.hot, paint.rgb(0xffffff), label) else w.p.textIn(text.in(t.bg), r, .center, label);
         return s.clicked;
     }
     const lit = if (kind == .danger) t.danger else t.accent;

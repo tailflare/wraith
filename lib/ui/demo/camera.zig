@@ -67,15 +67,26 @@ fn drop(s: *Spot) void {
 
 fn build(ui: Ui.View) void {
     ui.with(.{ .icon = .from("camera") }).heading("Camera");
-    ui.tabs(&[_]kit.String{ .from("SHOOT"), .from("LENS"), .from("LIST"), .from("TABLE"), .from("KEYS"), .from("CODE") }, tab, .from(setTab));
+    ui.tabs(&[_]kit.String{ .from("SHOOT"), .from("LENS"), .from("LIST"), .from("TABLE"), .from("KEYS"), .from("CODE"), .from("MENU") }, tab, .from(setTab));
     switch (tab) {
         0 => shoot(ui),
         1 => finding(ui),
         2 => ui.list(1_000_000, 28, .from(row)),
         3 => table(ui),
         5 => code(ui),
+        6 => ways(ui),
         else => keysAndLines(ui),
     }
+}
+
+/// A big button with other ways to do it.
+fn ways(ui: Ui.View) void {
+    const both = ui.with(.{ .spacing = 2 }).row();
+    both.with(.{ .size = .big, .tone = .main }).button("PLAY", .none);
+    const more = both.with(.{ .size = .big, .tone = .main, .icon = .from("chevron-down") }).menu("");
+    more.with(.{ .icon = .from("shield-check") }).command("Play without third-party plugins", &.{}, .none);
+    more.with(.{ .icon = .from("unplug") }).command("Play without plugins", &.{}, .none);
+    more.with(.{ .icon = .from("gamepad-2") }).command("Play without Wraith", &.{}, .none);
 }
 
 fn code(ui: Ui.View) void {

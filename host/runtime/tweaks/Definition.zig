@@ -37,11 +37,17 @@ pub const Entry = struct {
     /// Full names of what has to be provided for it to be listed.
     provided: []const []const u8 = &.{},
 
+    /// Among those beside it, lowest first.
+    order: i32 = 0,
+
     /// Its namespace.
     part: u32,
 
     /// A struct that a plugin's code attaches to, without code of its own.
     is_handle: bool = false,
+
+    /// What a live one shows on the game.
+    component: []const u8 = "",
 
     /// Its data, hidden or not.
     values: []const Value = &.{},
@@ -97,7 +103,14 @@ pub fn read(a: Allocator, u: *const Unit, variant: usize, file: u32, path: []con
     // A namespace with only these isn't in the unit
     for (u.decls) |*d| if (d.source.file == file and d.kind == .@"struct") try r.handle(d, null);
     const entries = r.entries.items;
-    for (entries, r.values.items) |*e, v| e.values = v.items;
+    for (entries, r.values.items) |*e, v| {
+        std.mem.sort(Value, v.items, {}, struct {
+            fn before(_: void, x: Value, y: Value) bool {
+                return x.field.order < y.field.order;
+            }
+        }.before);
+        e.values = v.items;
+    }
     return .{ .entries = entries, .parts = r.parts, .mistakes = r.mistakes.items };
 }
 
@@ -157,6 +170,7 @@ const Reader = struct {
             if (std.mem.eql(u8, e.id, id) or std.mem.eql(u8, e.id, group_id)) break @intCast(i);
         } else outer;
         if (tweak orelse group) |said| {
+            if (tweak != null and modeOf(said) == .live) try r.wrong(at, "{s} is live, which is for a struct that's a Component", .{n.name});
             if (tweak != null and group != null) try r.wrong(at, "{s} is a Tweak or a Group, not both", .{n.name});
             const follow = r.has(n.attributes, "Wraith.Children");
             if (follow != null and group == null) try r.wrong(at, "{s} has Children, which needs a Group", .{n.name});
@@ -174,10 +188,11 @@ const Reader = struct {
                 } else .both,
                 .key = try r.keyOf(n.attributes, at),
                 .provided = try Field.namesOf(r.a, r.u, n.attributes, "Wraith.Provided"),
+                .order = Field.orderOf(r.u, n.attributes),
                 .part = index,
             }, at);
         } else {
-            for ([_][]const u8{ "Key", "Children", "Provided" }) |x| {
+            for ([_][]const u8{ "Key", "Children", "Provided", "Order" }) |x| {
                 if (r.has(n.attributes, try std.fmt.allocPrint(r.a, "Wraith.{s}", .{x})) != null) try r.wrong(at, "{s} needs a Tweak or a Group, which {s} isn't", .{ x, n.name });
             }
         }
@@ -239,6 +254,9 @@ const Reader = struct {
         for (r.entries.items) |e| if (std.mem.eql(u8, e.id, id)) return;
         for (r.mistakes.items) |m| if (m.at == at) return;
         const made = try Handle.of(r.a, r.u, r.variant, d) orelse return r.wrong(at, "{s} is generic, so it can't be a Tweak", .{d.name});
+        const live = modeOf(said) == .live;
+        if (live and r.has(d.attributes, "Wraith.Component") == null) return r.wrong(at, "{s} is live, so it has to be a Component too", .{d.name});
+        if (live and r.has(d.attributes, "Wraith.Key") != null) try r.wrong(at, "{s} is live, so there's nothing for a Key to do", .{d.name});
         const i = try r.add(.{
             .id = id,
             .parent = if (part) |p| r.parts[p] else null,
@@ -250,9 +268,12 @@ const Reader = struct {
             .key = try r.keyOf(d.attributes, at),
             .provided = try Field.namesOf(r.a, r.u, d.attributes, "Wraith.Provided"),
             .key_scope = Declared.scopeOf(r.u, d.attributes) orelse .game,
+            .order = Field.orderOf(r.u, d.attributes),
             .part = part orelse 0,
-            .is_handle = true,
+            .is_handle = !live,
+            .component = if (live) d.name else "",
         }, at);
+        if (live) return;
         for (made.fields) |f| try r.values.items[i].append(r.a, .{ .static = null, .type = f.type, .field = f.field });
     }
 

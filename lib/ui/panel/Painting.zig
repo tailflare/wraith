@@ -116,7 +116,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
         },
         .menu => |label| if (n.header) menus.dropped(x, n, r, label) else {
             if (x.pressed(n, r, label)) _ = c.ImGui_OpenPopup("commands", 0);
-            menus.opened(x, n, .{ .x = r.x, .y = r.bottom() });
+            menus.opened(x, n, r);
         },
         .popup => |v| {
             if (x.pressed(n, r, v.label)) _ = c.ImGui_OpenPopup("sheet", 0);
@@ -189,6 +189,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
         },
         .slider => |v| controls.slider(x, n, r, v),
         .number => |v| controls.number(x, n, r, v),
+        .stepper => |v| controls.stepper(x, n, r, v),
         .numbers => |v| controls.numbers(x, n, r, v),
         .search => |v| controls.search(x, n, r, v),
         .field => |v| controls.field(x, n, r, v),
@@ -230,7 +231,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
 fn takes(n: *const Node) bool {
     if (n.press != null or n.tip.len > 0) return true;
     return switch (n.what) {
-        .menu, .popup, .button, .action, .toggle, .slider, .number, .numbers, .search, .field, .choice, .pick, .find, .chord, .tabs, .editor, .list, .finder, .table, .lines => true,
+        .menu, .popup, .button, .action, .toggle, .slider, .number, .stepper, .numbers, .search, .field, .choice, .pick, .find, .chord, .tabs, .editor, .list, .finder, .table, .lines => true,
         else => false,
     };
 }
@@ -250,7 +251,7 @@ fn pressed(x: *Painting, n: *const Node, r: Rect, label: [:0]const u8) bool {
             else => .plain,
         } });
     }
-    return if (n.size == .small) x.w.filter("button", r, n.on, false, label) else x.w.button("button", r, looks.kind(n), label);
+    return if (n.size == .small) x.w.filter("button", r, n.on, false, label) else x.w.button("button", r, if (n.joined != null and n.what != .menu) .split else looks.kind(n), label);
 }
 
 pub fn inside(x: *Painting, n: *const Node, at: Vec2f) void {

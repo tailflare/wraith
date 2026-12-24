@@ -67,6 +67,7 @@ pub fn natural(x: *const Layout, n: *const Node) f32 {
         .toggle => |v| if (n.size == .small) Toolbar.tickWidth(x.w, v.label) else x.w.labelWidth(v.label) + Widgets.switch_w,
         .slider => |v| x.w.labelWidth(v.label) + Widgets.slider_w,
         inline .number, .numbers => |v| if (n.beside or n.tool) Widgets.named_number_w else x.w.labelWidth(v.label) + Widgets.number_w,
+        .stepper => |v| x.w.labelWidth(v.label) + Widgets.stepper_w,
         .search => Toolbar.search_w,
         .bar => 60,
         .field => Widgets.field_w,
@@ -120,7 +121,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
         else => {},
     };
     if (n.tool) switch (n.what) {
-        .button, .action, .menu, .popup, .toggle, .choice, .pick, .find, .chord, .number, .numbers, .search, .field, .slider => return Toolbar.tool_h,
+        .button, .action, .menu, .popup, .toggle, .choice, .pick, .find, .chord, .number, .stepper, .numbers, .search, .field, .slider => return Toolbar.tool_h,
         else => {},
     };
     const high: f32 = switch (n.what) {
@@ -133,7 +134,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
             .big => Widgets.big_button_h,
             else => Widgets.button_h,
         },
-        .number, .numbers, .search => if (n.size == .small) Toolbar.tool_h else Widgets.control_h,
+        .number, .stepper, .numbers, .search => if (n.size == .small) Toolbar.tool_h else Widgets.control_h,
         .choice => if (n.size == .small) Widgets.filter_h else Widgets.control_h,
         .toggle => if (n.size == .small) Toolbar.tool_h else Widgets.control_h,
         .slider, .field, .pick, .find, .chord, .tabs => Widgets.control_h,
@@ -155,7 +156,10 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
             break :toolbar all_h;
         },
         .canvas => |v| if (n.aspect > 0) @round(wide / n.aspect) else v.height,
-        .row => @max(x.across(n, n.first, null, 0, wide), x.put(n, 0, 0)),
+        .row => row: {
+            join(n);
+            break :row @max(x.across(n, n.first, null, 0, wide), x.put(n, 0, 0));
+        },
         .named => |label| named: {
             const left = x.w.labelRoom(n.tool, wide, label);
             const high = @max(x.across(n, n.first, null, 0, @max(wide - left, 1)), x.rowHeight(n));
@@ -231,6 +235,18 @@ fn rowsIn(x: *const Layout, v: anytype, edge: f32, wide: f32) void {
         var in = row.first;
         while (in) |child| : (in = child.next) child.at.x += edge;
         i += 1;
+    }
+}
+
+/// Joins a big main button to the menu right beside it.
+fn join(n: *Node) void {
+    if (n.spacing > 2) return;
+    var it = Tree.laid(n.first);
+    while (it) |one| : (it = Tree.laid(one.next)) {
+        const next = Tree.laid(one.next) orelse return;
+        if (one.what != .button or next.what != .menu or looks.kind(one) != .play or looks.kind(next) != .play) continue;
+        one.joined = next;
+        next.joined = one;
     }
 }
 
@@ -477,7 +493,9 @@ fn grows(n: *const Node) f32 {
 
 fn shrinks(n: *const Node) bool {
     return n.width == 0 and switch (n.what) {
-        .title, .button, .action, .menu, .popup, .tag, .toggle, .gap => false,
+        .button, .action, .menu, .popup => n.cut,
+        .title, .tag, .toggle, .gap => false,
+        .tabs => !n.header,
         else => true,
     };
 }

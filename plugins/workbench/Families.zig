@@ -1,4 +1,4 @@
-//! The game picker on the right of the title bar, for each family of games. Found by exe, or chosen by the player.
+//! The arrow after the game's name in the title bar, with which game of each family this is. Found by exe, or chosen by the player.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -8,9 +8,8 @@ const skry = @import("wraith").skry;
 
 const Families = @This();
 
-/// Picked for none of them, and while it isn't known which.
+/// Picked for none of them.
 const none = -1;
-const unknown = -2;
 
 api: W.Api,
 
@@ -19,12 +18,14 @@ at: ?u32 = null,
 arena: std.heap.ArenaAllocator,
 all: []One = &.{},
 
+const Choice = struct { value: i64, label: []const u8 };
+
 const One = struct {
     name: []const u8,
 
     /// In order. If there's an override but nothing detected, `none` is last, to undo it.
-    choices: []const Ui.Choice,
-    now: i64,
+    choices: []const Choice,
+    now: ?i64,
     found: ?i64,
 };
 
@@ -49,10 +50,10 @@ fn read(f: *Families) !void {
         if (s.tags.len == 1 and s.found.optional() != null) continue;
         const current = nth(s.tags.slice(), s.current);
         const found = nth(s.tags.slice(), s.found);
-        var choices: std.ArrayList(Ui.Choice) = try .initCapacity(a, s.tags.len + 1);
-        for (s.tags.slice(), 0..) |x, i| choices.appendAssumeCapacity(.{ .value = @intCast(i), .label = .from(try a.dupe(u8, x.slice())) });
-        if (current == null) choices.appendAssumeCapacity(.{ .value = unknown, .label = .from("Select a game") }) else if (found == null) choices.appendAssumeCapacity(.{ .value = none, .label = .from("None") });
-        all.appendAssumeCapacity(.{ .name = try a.dupe(u8, s.name.slice()), .choices = choices.items, .now = current orelse unknown, .found = found });
+        var choices: std.ArrayList(Choice) = try .initCapacity(a, s.tags.len + 1);
+        for (s.tags.slice(), 0..) |x, i| choices.appendAssumeCapacity(.{ .value = @intCast(i), .label = try a.dupe(u8, x.slice()) });
+        if (current != null and found == null) choices.appendAssumeCapacity(.{ .value = none, .label = "None" });
+        all.appendAssumeCapacity(.{ .name = try a.dupe(u8, s.name.slice()), .choices = choices.items, .now = current, .found = found });
     }
     f.all = all.items;
     f.at = now;
@@ -64,10 +65,19 @@ fn nth(tags: []const skry.String, tag: skry.String) ?i64 {
     return null;
 }
 
-/// Adds them with their actions, in `a`.
+/// Adds its arrow, if there's any to pick. Handlers are in `a`.
 pub fn build(f: *Families, a: std.mem.Allocator, ui: Ui.View) !void {
     try f.read();
-    for (f.all) |*one| ui.with(.{ .key = .from(one.name), .on = one.now == unknown, .tip = .from("Which game this is") }).pick(one.name, one.choices, one.now, try lib_view.handlers.found(a, pick, .{ f, one.name }));
+    if (f.all.len == 0) return;
+    const known = for (f.all) |one| {
+        if (one.now == null) break false;
+    } else true;
+    const menu = ui.with(.{ .key = .from("families"), .icon = .from("chevron-down"), .tone = if (known) .plain else .warning, .tip = .from(if (known) "Which game this is" else "Pick which game this is") }).menu("");
+    for (f.all) |*one| {
+        menu.line();
+        menu.heading(one.name);
+        for (one.choices) |x| menu.with(.{ .key = .from(try std.fmt.allocPrint(a, "{s} {d}", .{ one.name, x.value })), .on = one.now == x.value }).command(x.label, &.{}, try lib_view.handlers.press(a, pick, .{ f, one.name, x.value }));
+    }
 }
 
 fn pick(f: *Families, name: []const u8, value: i64) void {
@@ -77,5 +87,5 @@ fn pick(f: *Families, name: []const u8, value: i64) void {
     const t = f.api.targets();
     // The detected one needs no override
     if (value == none or value == one.found) return t.pick(one.name, null);
-    for (one.choices) |x| if (value >= 0 and x.value == value) return t.pick(one.name, x.label.slice());
+    for (one.choices) |x| if (value >= 0 and x.value == value) return t.pick(one.name, x.label);
 }

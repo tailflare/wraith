@@ -53,8 +53,10 @@ pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const
             if (v.min.get()) |min| if (v.max.get()) |max| {
                 range.min = min;
                 range.max = max;
-                return ui.slider(label.slice(), n, range, try handlers.slid(a, To.numbered, .{args}));
             };
+            const look = v.control.get() orelse .slider;
+            if (look == .stepper) return ui.stepper(label.slice(), n, range, try handlers.numbered(a, To.numbered, .{args}));
+            if (look == .slider and range.max > range.min) return ui.slider(label.slice(), n, range, try handlers.slid(a, To.numbered, .{args}));
             ui.number(label.slice(), n, range, try handlers.numbered(a, To.numbered, .{args}));
         },
         .keys, .entity, .none => {},

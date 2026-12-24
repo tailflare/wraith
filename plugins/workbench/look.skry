@@ -1,6 +1,6 @@
 namespace Wraith.Workbench;
 
-[Saved] struct Look {
+[Saved, Order(-1)] struct Look {
     /// Opens the workbench, or brings it to the front. In the workbench it's an ordinary key.
     [Label("Open the workbench"), Key("End")]
     open: []const Ui.Chord,

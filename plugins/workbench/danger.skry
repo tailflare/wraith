@@ -1,7 +1,7 @@
 namespace Wraith.Workbench;
 
 /// The workbench's Danger menu, which ends or crashes the game on purpose.
-[Saved] struct Danger {
+[Saved, Order(1)] struct Danger {
     [Label("Allow the Danger menu")]
     allowed: bool = false,
 }

@@ -1,6 +1,6 @@
 namespace Wraith.Shell;
 
-[Saved] struct Overlay {
+[Saved, Order(-5)] struct Overlay {
     /// A small list of active tweaks and ones with shortcuts. Drag it while the bar is open.
     [Label("Show tweaks on screen")]
     tweaksOnScreen: bool = false,
@@ -18,7 +18,7 @@ namespace Wraith.Shell;
     logSize: u32 = 1,
 }
 
-[Saved, Label("Overlay")] struct TweakKeys {
+[Saved, Label("Overlay"), Order(-5)] struct TweakKeys {
     /// The tweak selected in the Tweaks window.
     [Label("Toggle the selected tweak"), Key("Space")]
     turn: []const Ui.Chord,

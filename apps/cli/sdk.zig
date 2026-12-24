@@ -150,7 +150,7 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
     var seen: std.ArrayList([]const u8) = .empty;
     if (!try s.depend(folder, d, &given, &known, &seen)) return false;
     if (!try s.checkFeatures(folder, d, known.items)) return false;
-    try given.append(s.a, try library(s.a, .{ .definition = d, .from = .{ .folder = folder } }, known.items));
+    try given.append(s.a, try s.library(.{ .definition = d, .from = .{ .folder = folder } }, known.items));
 
     const built_with = buildOf(s.io, folder);
     const zig = built_with == .zig;
@@ -348,7 +348,7 @@ fn copy(s: Sdk, sdk: []const u8, dir: std.Io.Dir, from: []const u8, to: []const 
 }
 
 /// The plugins in `folder`: itself, each folder in it, or each in those.
-fn projectsIn(s: Sdk, folder: []const u8) ![]const plugins.Found {
+pub fn projectsIn(s: Sdk, folder: []const u8) ![]const plugins.Found {
     var found: std.ArrayList(plugins.Found) = .empty;
     try plugins.scan(s.a, s.api, s.io, folder, false, &found);
     if (found.items.len > 0) return found.items;
@@ -360,13 +360,31 @@ fn projectsIn(s: Sdk, folder: []const u8) ![]const plugins.Found {
 }
 
 /// Plugin `dep`'s library. A folder uses the SDK's and those in `known`.
-fn library(a: std.mem.Allocator, dep: Dependency, known: []const plugins.Definition) !lang.library.Given {
+fn library(s: Sdk, dep: Dependency, known: []const plugins.Definition) !lang.library.Given {
     const d = dep.definition;
     if (dep.from != .folder) return .{ .name = d.name, .from = dep.from };
     var uses: std.ArrayList([]const u8) = .empty;
-    try uses.appendSlice(a, &libraries);
-    for (d.depends) |x| for (known) |k| if (std.mem.eql(u8, k.id, x.id.slice())) try uses.append(a, k.name);
+    try uses.appendSlice(s.a, &libraries);
+    const sources = try s.sourcesIn(dep.from.folder);
+    for (d.depends) |x| for (known) |k| if (std.mem.eql(u8, k.id, x.id.slice()) and isUsed(sources, k)) try uses.append(s.a, k.name);
     return .{ .name = d.name, .from = dep.from, .uses = uses.items };
+}
+
+/// Whether Skry with these files is checked with `k`'s, as the host has it. One with games has to be named.
+fn isUsed(sources: []const []const u8, k: plugins.Definition) bool {
+    if (k.games.len == 0) return true;
+    for (sources) |source| if (plugins.names(source, k.name)) return true;
+    return false;
+}
+
+/// The text of the Skry in `folder`.
+fn sourcesIn(s: Sdk, folder: []const u8) ![]const []const u8 {
+    var dir = try std.Io.Dir.cwd().openDir(s.io, folder, .{ .iterate = true });
+    defer dir.close(s.io);
+    var paths: std.ArrayList([]const u8) = .empty;
+    try s.skryIn(dir, "", &paths);
+    for (paths.items) |*path| path.* = try dir.readFileAlloc(s.io, path.*, s.a, .unlimited);
+    return paths.items;
 }
 
 /// Adds what `d` depends on to `given` and `known`, dependencies first.
@@ -384,7 +402,7 @@ fn depend(s: Sdk, project: []const u8, d: plugins.Definition, given: *std.ArrayL
         try seen.append(s.a, id);
         const found = try s.find(project, id, x.min.optional()) orelse return false;
         if (!try s.depend(project, found.definition, given, known, seen)) return false;
-        try given.append(s.a, try library(s.a, found, known.items));
+        try given.append(s.a, try s.library(found, known.items));
         try known.append(s.a, found.definition);
         try s.out.print("{s} {s} from {s}\n", .{ found.definition.name, found.definition.version, switch (found.from) {
             .folder, .skb => |path| path,
@@ -784,7 +802,11 @@ fn others(s: Sdk, folder: []const u8, d: plugins.Definition, files: *std.ArrayLi
         return false;
     });
     var uses: std.ArrayList([]const u8) = .empty;
-    for (d.depends) |x| try uses.append(s.a, (try s.find(folder, x.id.slice(), x.min.optional()) orelse return false).definition.name);
+    const sources = try s.sourcesIn(folder);
+    for (d.depends) |x| {
+        const k = (try s.find(folder, x.id.slice(), x.min.optional()) orelse return false).definition;
+        if (isUsed(sources, k)) try uses.append(s.a, k.name);
+    }
     try files.append(s.a, .{ .path = "skry.json", .data = try plugins.libraryFile(s.a, d, uses.items) });
     var names: std.ArrayList([]const u8) = .empty;
     for (d.plugin.wrs.slice()) |script| try names.append(s.a, script.slice());

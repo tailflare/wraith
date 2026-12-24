@@ -38,6 +38,7 @@ pub const Group = struct {
     label: []const u8,
     help: []const u8,
     hidden: bool,
+    order: i32,
     type: Unit.TypeId,
 
     fields: []Field,
@@ -167,6 +168,11 @@ fn read(d: *Declared, a: Allocator, library: ?[]const u8, problem_a: Allocator, 
             return error.Failed;
         });
     }
+    std.mem.sort(Group, groups.items, {}, struct {
+        fn before(_: void, x: Group, y: Group) bool {
+            return x.order < y.order;
+        }
+    }.before);
     // Where they stay, then their values
     var built: usize = 0;
     errdefer for (groups.items[0..built]) |*g| g.value.unref();
@@ -190,12 +196,18 @@ fn groupOf(d: *Declared, a: Allocator, x: *const Unit.Decl) error{OutOfMemory}!?
         .as = try As.of(a, u, d.variant, .{ .name = f.name, .doc = f.doc, .attributes = f.attributes, .type = f.type.?, .default = f.default }),
         .declared = scopeOf(u, f.attributes) orelse shared,
     });
+    std.mem.sort(Field, out.items, {}, struct {
+        fn before(_: void, one: Field, other: Field) bool {
+            return one.as.order < other.as.order;
+        }
+    }.before);
     return .{
         .declared = d,
         .name = x.name,
         .label = try As.labelOf(a, u, x.attributes, x.name[if (std.mem.lastIndexOfScalar(u8, x.name, '.')) |i| i + 1 else 0..]),
         .help = x.doc orelse "",
         .hidden = u.attribute(x.attributes, "Wraith.Hidden") != null,
+        .order = As.orderOf(u, x.attributes),
         .type = of,
         .fields = out.items,
         .value = undefined,
@@ -241,6 +253,7 @@ pub fn shown(d: *const Declared, a: Allocator, out: *std.ArrayList(W.SettingGrou
             .name = try As.copied(a, g.name),
             .label = try As.copied(a, g.label),
             .help = try As.copied(a, g.help),
+            .order = g.order,
             .settings = .from(infos.items),
         });
     }

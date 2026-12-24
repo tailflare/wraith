@@ -371,7 +371,12 @@ fn isWanted(t: *const Tweaks, f: *const File, i: usize) bool {
 fn isAsked(t: *const Tweaks, f: *const File, i: usize) bool {
     if (f.defined.entries[i].is_handle and !t.isAttached(f.defined.entries[i].id)) return false;
     return switch (f.defined.entries[i].kind) {
-        .tweak => if (f.defined.entries[i].mode == .once) f.states[i].is_asked else t.boxOf(f, i),
+        .tweak => switch (f.defined.entries[i].mode) {
+            .once => f.states[i].is_asked,
+            // It has no code
+            .live => false,
+            else => t.boxOf(f, i),
+        },
         .group => t.boxOf(f, i) or t.isPartOn(f, i),
         else => false,
     };
@@ -387,11 +392,12 @@ fn isAttached(t: *const Tweaks, id: []const u8) bool {
     return false;
 }
 
-/// A handle with nothing attached, one with something nobody provides, or a group with only those.
+/// A handle with nothing attached, a live one nobody reads, one with something nobody provides, or a group with only those or, in a plugin, nothing for this game.
 fn isHidden(t: *const Tweaks, f: *const File, i: usize) bool {
     const e = &f.defined.entries[i];
     for (e.provided) |name| if (!(t.providers orelse return true).has(name)) return true;
     if (e.is_handle) return !t.isAttached(e.id);
+    if (e.component.len > 0) return !(t.providers orelse return true).has(e.component);
     if (e.kind != .group) return false;
     var any = false;
     var all = t.each(e.id);
@@ -399,7 +405,7 @@ fn isHidden(t: *const Tweaks, f: *const File, i: usize) bool {
         if (!t.isHidden(g.file, j)) return false;
         any = true;
     };
-    return any;
+    return any or f.plugin.len > 0;
 }
 
 // For what shows and changes them
@@ -430,13 +436,14 @@ fn inside(t: *Tweaks, a: Allocator, parent: ?Found) error{OutOfMemory}![]const F
     } else for (t.files.items) |f| try t.insideOne(a, f, null, &out);
     const By = struct { saved: *const Saved, parent: ?[]const u8 };
     std.mem.sort(Found, out.items, By{ .saved = &t.saved, .parent = if (parent) |p| p.entry().id else null }, struct {
-        // Ones the player never moved come last, in file order
+        // Ones the player never moved come last, by their `Order`, then in file order
         fn before(by: By, x: Found, y: Found) bool {
             if (!std.mem.eql(u8, x.file.plugin, y.file.plugin)) return isPluginBefore(x.file, y.file);
             const in = by.parent orelse x.file.plugin;
             const one = by.saved.place(in, x.entry().id);
             const other = by.saved.place(in, y.entry().id);
             if (one != other) return one < other;
+            if (x.entry().order != y.entry().order) return x.entry().order < y.entry().order;
             const order = std.mem.order(u8, x.file.path, y.file.path);
             return if (order == .eq) x.entry().line < y.entry().line else order == .lt;
         }
@@ -463,7 +470,7 @@ pub fn infoOf(t: *Tweaks, a: Allocator, x: Found) error{OutOfMemory}!W.TweakInfo
     const e = x.entry();
     const f = x.file;
     const how = t.howIs(e.id);
-    const on = e.mode != .once and how.box;
+    const on = e.mode == .toggle and how.box;
     const key = if (e.key_scope == .global) try t.globalKey(a, e.id) else t.saved.key(e.id);
     const values = try t.valuesIn(a, e.id);
     var places: std.ArrayList(W.TweakPlace) = .empty;
@@ -488,12 +495,13 @@ pub fn infoOf(t: *Tweaks, a: Allocator, x: Found) error{OutOfMemory}!W.TweakInfo
         .isDefaultKey = key == null,
         .on = on,
         .isPartOn = !on and how.is_part_on,
-        .state = how.state,
+        .state = if (e.mode == .live) .running else how.state,
         .problem = .from(how.problem),
         .values = .from(values),
         .providers = .from(try t.providersOf(a, e)),
         .atLaunch = t.saved.isAtLaunch(e.id),
         .onBy = .from(if (!on) "" else if (t.on.get(e.id)) |by| by.name else ""),
+        .component = .from(e.component),
     }));
 }
 
@@ -593,7 +601,7 @@ pub fn isOn(t: *Tweaks, id: []const u8) bool {
     t.lock.lock();
     defer t.lock.unlock();
     const x = t.find(id) orelse return false;
-    return x.entry().mode != .once and t.howIs(id).box;
+    return x.entry().mode == .toggle and t.howIs(id).box;
 }
 
 /// Changes the saved choices, one change at a time.
@@ -635,7 +643,7 @@ pub fn setOn(t: *Tweaks, id: []const u8, on: bool, by: ?Caller) Error!void {
         t.lock.lock();
         defer t.lock.unlock();
         const x = t.find(id) orelse return error.NotFound;
-        if (x.entry().mode == .once) return error.Invalid;
+        if (x.entry().mode != .toggle) return error.Invalid;
         try t.follow(a, x.entry().id, on, &ids, &paths);
         // Tries its parents again too
         var all = t.each(id);
@@ -710,7 +718,7 @@ fn launch(t: *Tweaks, f: *const File) error{OutOfMemory}!void {
 
 fn launchIn(t: *Tweaks, d: *const Definition, i: u32) error{OutOfMemory}!void {
     const e = &d.entries[i];
-    if (e.mode == .once) return;
+    if (e.mode != .toggle) return;
     try t.turnOn(e.id, null);
     if (e.kind != .group or (e.follow != .both and e.follow != .on)) return;
     for (d.entries, 0..) |x, k| if (x.parent == i) try t.launchIn(d, @intCast(k));
@@ -723,7 +731,7 @@ pub fn setAtLaunch(t: *Tweaks, id: []const u8, on: bool) Error!void {
         t.lock.lock();
         defer t.lock.unlock();
         const x = t.find(id) orelse return error.NotFound;
-        if (x.entry().mode == .once) return error.Invalid;
+        if (x.entry().mode != .toggle) return error.Invalid;
     }
     var all = try edit.all();
     all.atLaunch = try with(edit.arena.allocator(), all.atLaunch, &.{id}, on);
@@ -746,7 +754,7 @@ fn follow(t: *Tweaks, a: Allocator, id: []const u8, on: bool, ids: *std.ArrayLis
             else => false,
         };
         if (x.entry().kind != .group or !goes) continue;
-        for (x.file.defined.entries) |e| if (e.parent == x.index and e.mode != .once) try t.follow(a, e.id, on, ids, paths);
+        for (x.file.defined.entries) |e| if (e.parent == x.index and e.mode == .toggle) try t.follow(a, e.id, on, ids, paths);
     }
 }
 
@@ -870,7 +878,9 @@ pub fn setKey(t: *Tweaks, id: []const u8, to: Key) Error!void {
     const scope = blk: {
         t.lock.lock();
         defer t.lock.unlock();
-        break :blk (t.find(id) orelse return error.NotFound).entry().key_scope;
+        const e = (t.find(id) orelse return error.NotFound).entry();
+        if (e.mode == .live) return error.Invalid;
+        break :blk e.key_scope;
     };
     const text: ?[]const u8 = switch (to) {
         .chord => |c| try std.fmt.allocPrint(a, "{f}", .{Chord.of(c) orelse return error.Invalid}),

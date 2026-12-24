@@ -54,6 +54,10 @@ const solvers = [_]Solver{
 
 const axes = [_][]const u8{ "+X", "-X", "+Y", "-Y", "+Z", "-Z" };
 
+/// The table's, which scrolls past `most_rows`.
+const row_height = 32;
+const most_rows = 6;
+
 /// Shown when the selection has different values.
 const various = -1;
 
@@ -123,13 +127,7 @@ fn describe(x: *Ik, in: Ui.View) !void {
         else => return ui.with(.{ .tone = .quiet }).text("Posing isn't supported in this game."),
     }
     if (x.all.len == 0) ui.with(.{ .tone = .quiet }).text("No IK yet. Add some to pose a limb by dragging its end.");
-    for (x.all, 0..) |*one, i| {
-        const is_chosen = std.mem.findScalar(*Chained, x.chosen, one) != null;
-        const row = ui.with(.{ .key = .from(try std.fmt.allocPrint(x.arena.allocator(), "chain{d}", .{i})), .spacing = 6 }).row();
-        row.with(.{ .key = .from("on"), .tip = .from("Enabled") }).toggle("", one.chain.enabled, .init(one, setEnabled));
-        row.with(.{ .key = .from("name"), .grow = 1, .on = is_chosen, .tip = .from("Select its tip") }).button(one.name, .init(one, choose));
-        row.with(.{ .key = .from("solver"), .tone = .soft, .size = .small }).text(solverOf(one.chain.solver).title);
-    }
+    if (x.all.len > 0) try x.chainTable(ui);
     if (x.bare.len > 0) {
         var most: u32 = std.math.maxInt(u32);
         for (x.bare) |b| most = @min(most, b.most);
@@ -137,6 +135,43 @@ fn describe(x: *Ik, in: Ui.View) !void {
         inline for (solvers) |s| menu.with(.{ .key = .from(s.title), .enabled = s.least <= most, .tip = .from(s.help) }).command(s.title, &.{}, .init(x, adds(s)));
     } else if (x.chosen.len == 0) ui.with(.{ .tone = .quiet }).text("Select a bone to end at, like a hand or a foot.");
     if (x.chosen.len > 0) try x.settings(ui);
+}
+
+/// Every chain. The selected ones are those whose tips are.
+fn chainTable(x: *Ik, ui: Ui.View) !void {
+    const a = x.arena.allocator();
+    const keys = try a.alloc(u64, x.all.len);
+    var picks: std.ArrayList(u64) = .empty;
+    for (keys, x.all, 0..) |*key, *one, i| {
+        key.* = i;
+        if (std.mem.findScalar(*Chained, x.chosen, one) != null) try picks.append(a, i);
+    }
+    const height = row_height * @as(f32, @floatFromInt(@min(keys.len, most_rows)));
+    const t = ui.with(.{ .key = .from("chains") }).scroll(height).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, keys), .init(x, chainRow));
+    t.picks(picks.items);
+    t.picked(.init(x, choose));
+}
+
+fn chainRow(x: *Ik, ui: Ui.View, i: u64) void {
+    if (i >= x.all.len) return;
+    const one = &x.all[@intCast(i)];
+    const in = ui.with(.{ .grow = 1, .spacing = 8 }).row();
+    in.with(.{ .key = .from("on"), .tip = .from("Enabled") }).toggle("", one.chain.enabled, .init(one, setEnabled));
+    in.with(.{ .grow = 1, .cut = true }).text(one.name);
+    in.with(.{ .tone = .soft }).text(solverOf(one.chain.solver).title);
+}
+
+/// Selects their tips.
+fn choose(x: *Ik, keys: []const u64) void {
+    // Otherwise it'd have no character to show the IK of
+    if (keys.len == 0) return;
+    const picks = x.arena.allocator().alloc(W.Pick, keys.len) catch return;
+    for (picks, keys) |*pick, key| {
+        if (key >= x.all.len) return;
+        const one = &x.all[@intCast(key)];
+        pick.* = .{ .entity = one.entity, .part = .from(one.chain.tip) };
+    }
+    x.picker.set(@as([]const W.Pick, picks));
 }
 
 /// What all of `chosen` do. A change is for all of them.
@@ -333,10 +368,6 @@ fn addAll(x: *Ik, solver: *const Solver) !void {
         try edits.append(x.arena.allocator(), .{ .entity = b.entity, .to = .{ .chain = c } });
     }
     try pose.write(x.a, x.api.scene(), edits.items);
-}
-
-fn choose(one: *Chained) void {
-    one.of.picker.set(&[_]W.Pick{.{ .entity = one.entity, .part = .from(one.chain.tip) }});
 }
 
 fn setEnabled(one: *Chained, on: bool) void {

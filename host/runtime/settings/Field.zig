@@ -17,6 +17,9 @@ name: []const u8,
 label: []const u8,
 help: []const u8,
 hidden: bool,
+
+/// Among those beside it, lowest first.
+order: i32 = 0,
 default: ?Unit.Value,
 
 /// How it's shown, or null if it can't be.
@@ -27,6 +30,7 @@ min: ?f64 = null,
 max: ?f64 = null,
 step: ?f64 = null,
 whole: bool = false,
+control: ?W.ControlLook = null,
 unit: []const u8 = "",
 
 /// What each choice is in memory, and their labels.
@@ -65,23 +69,28 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
         .label = try labelOf(a, u, x.attributes, x.name),
         .help = try plain(a, x.doc orelse ""),
         .hidden = u.attribute(x.attributes, "Wraith.Hidden") != null,
+        .order = orderOf(u, x.attributes),
         .default = x.default,
     };
     switch (u.resolved(x.type)) {
         .bool => out.kind = .toggle,
         .int, .usize, .isize, .float => {
             const is_float = u.resolved(x.type) == .float;
+            out.whole = !is_float;
             if (!is_float) if (u.attribute(x.attributes, "Wraith.Choices")) |c| {
                 try out.numbered(a, c);
                 return out;
             };
             out.kind = .number;
-            out.whole = !is_float;
             if (u.attribute(x.attributes, "Wraith.Range")) |r| {
                 out.min = number(r, 0);
                 out.max = number(r, 1);
             }
             if (u.attribute(x.attributes, "Wraith.Step")) |s| out.step = number(s, 0);
+            if (u.attribute(x.attributes, "Wraith.Control")) |said| out.control = switch (argument(said, 0) orelse .null) {
+                .member => |m| @fromBackingInt(@intCast(m)),
+                else => null,
+            };
             if (u.attribute(x.attributes, "Wraith.Unit")) |s| out.unit = string(s, 0) orelse "";
         },
         .string => {
@@ -200,6 +209,12 @@ pub fn fill(f: *const Field, a: Allocator, x: dyn.Value, text: ?[]const u8) erro
     dyn.fill.fill(a, x, f.default orelse return) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
 }
 
+/// The control for a number, with a whole range or not.
+pub fn lookOf(said: ?W.ControlLook, is_ranged: bool) W.ControlLook {
+    const it = said orelse .slider;
+    return if (it == .slider and !is_ranged) .drag else it;
+}
+
 /// `x`, one of its, is its first choice if it's none of them.
 pub fn settle(f: *const Field, x: dyn.Value) void {
     if (f.kind != .choice or f.values.len == 0 or f.shown(x) != null) return;
@@ -305,6 +320,7 @@ pub fn info(f: *const Field, a: Allocator, value: W.SettingValue, is_default: bo
         .max = .from(f.max),
         .step = .from(f.step),
         .whole = f.whole,
+        .control = .from(f.control),
         .unit = try copied(a, f.unit),
         .choices = try listed(a, f.choices),
         .path = .from(f.path),
@@ -387,6 +403,12 @@ pub fn string(x: *const Unit.Attribute, field: u32) ?[]const u8 {
         .string => |s| s,
         else => null,
     };
+}
+
+/// Its `Order`.
+pub fn orderOf(u: *const Unit, attributes: []const Unit.Attribute) i32 {
+    const n = number(u.attribute(attributes, "Wraith.Order") orelse return 0, 0) orelse return 0;
+    return @intFromFloat(n);
 }
 
 /// Its `Label`, else `name` as words.

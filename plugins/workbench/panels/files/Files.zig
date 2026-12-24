@@ -194,7 +194,7 @@ fn put(p: *Files, in: Ui.View, row: *const Tree.Row) !void {
     const ui = in.with(.{ .grow = 1, .spacing = 4 }).row();
     if (row.tweak) |t| {
         const id = t.id.slice();
-        if (t.mode == .once) ui.with(.{ .key = .from("run"), .tone = .quiet, .icon = .from("play") }).button("", try handlers.press(a, run, .{ p, id })) else ui.with(.{ .key = .from("on"), .partly = t.isPartOn }).toggle("", t.on, try handlers.toggled(a, setOn, .{ p, id }));
+        if (t.mode == .live) {} else if (t.mode == .once) ui.with(.{ .key = .from("run"), .tone = .quiet, .icon = .from("play") }).button("", try handlers.press(a, run, .{ p, id })) else ui.with(.{ .key = .from("on"), .partly = t.isPartOn }).toggle("", t.on, try handlers.toggled(a, setOn, .{ p, id }));
     } else if (!row.folder) ui.with(.{ .key = .from("file"), .icon = .from("file-code"), .tone = if (p.isEdited(row)) .main else .quiet }).text("");
     ui.with(.{ .key = .from("name"), .grow = 1, .cut = true, .tone = p.toneOf(row) }).text(row.name());
     const note = p.noteOf(a, row);

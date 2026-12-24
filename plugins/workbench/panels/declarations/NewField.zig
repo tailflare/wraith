@@ -132,7 +132,7 @@ fn typeRow(n: *NewField, ui: Ui.View, i: u64) void {
     if (i >= n.fits.len) return;
     const one = n.fits[@intCast(i)];
     ui.with(.{ .tone = .main, .grow = 1, .cut = true }).text(one);
-    ui.press(handlers.press(n.made, setText, .{ n, &n.type, one }) catch return);
+    lib_view.parts.option(ui, false, handlers.press(n.made, setText, .{ n, &n.type, one }) catch return);
 }
 
 fn isReady(n: *const NewField) bool {

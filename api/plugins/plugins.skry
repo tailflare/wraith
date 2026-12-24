@@ -284,6 +284,9 @@ trait Plugins: PluginControl {
     /// The player's games, this one first, with every id Wraith knows for each.
     async fn games() CatalogError![]PluginGame;
 
+    /// `games`, each with every id the site has for it.
+    async fn updateGameIds(games: []const PluginGame) CatalogError![]PluginGame;
+
     /// Installs `id` from the catalog at its newest, after what it depends on. Running games start it.
     async fn install(id: string) CatalogError![]PluginChange;
 

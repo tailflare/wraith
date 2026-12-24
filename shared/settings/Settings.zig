@@ -1,4 +1,4 @@
-//! The settings UI: plugins on the left with the selected one's settings, or every key. Can also show one plugin.
+//! The settings UI: a tree of plugins and their sections on the left with the selected one's settings, or every key. Can also show one plugin.
 
 const std = @import("std");
 const view = @import("lib_view");
@@ -16,7 +16,7 @@ const log = std.log.scoped(.settings);
 
 const Settings = @This();
 
-const names_wide = 190;
+const names_wide = 210;
 
 a: Allocator,
 api: W.Api,
@@ -29,6 +29,13 @@ arena: std.heap.ArenaAllocator,
 
 /// Whose are shown, the first's while it's null or gone.
 plugin: ?[]const u8 = null,
+
+/// The only one of its sections that's shown, by label. All are if it's null or gone.
+section: ?[]const u8 = null,
+
+/// The tree's rows in `arena`, and the plugins that are unfolded in it.
+rows: []const Row = &.{},
+open: std.hash_map.Auto(u64, void) = .empty,
 all_keys: bool = false,
 
 /// The setting that's getting another key, by id, and any invalid key that was typed.
@@ -43,6 +50,8 @@ pub fn init(a: Allocator, api: W.Api, only: ?[]const u8) Settings {
 pub fn deinit(s: *Settings) void {
     s.arena.deinit();
     if (s.plugin) |p| s.a.free(p);
+    if (s.section) |x| s.a.free(x);
+    s.open.deinit(s.a);
 }
 
 pub fn build(s: *Settings, ui: Ui.View) void {
@@ -55,22 +64,30 @@ fn tryBuild(s: *Settings, a: Allocator, ui: Ui.View) !void {
     if (all.len == 0) return ui.with(.{ .tone = .quiet }).text("No settings. Running plugins have none.");
     if (s.only != null) return page(s, a, ui, all);
     const in = ui.with(.{ .spacing = 16 }).row();
-    try names(s, a, in.with(.{ .width = names_wide }).scroll(0), all);
+    try names(s, a, in.with(.{ .width = names_wide }).column(), all);
     // One panel each, so it remembers its scrolling and what's folded
-    const key = if (s.all_keys) "all keys" else pickedIn(s, all);
+    const key = if (s.all_keys) "all keys" else try std.fmt.allocPrint(a, "{s}/{s}", .{ pickedIn(s, all), sectionIn(s, all) orelse "" });
     try page(s, a, in.with(.{ .key = .from(key), .grow = 1 }).scroll(0), all);
 }
 
-/// Shows `id`'s settings, or every key if null.
-fn pick(s: *Settings, id: ?[]const u8) void {
-    if (id) |x| {
-        const copy = s.a.dupe(u8, x) catch return;
-        if (s.plugin) |was| s.a.free(was);
-        s.plugin = copy;
-    }
-    s.all_keys = id == null;
+/// Shows a plugin's settings, one section of them, or every key.
+fn pick(s: *Settings, keys: []const u64) void {
+    const row = s.rowAt((if (keys.len > 0) keys[keys.len - 1] else return)) orelse return;
+    s.show(row.plugin, row.section) catch return;
+    s.all_keys = row.plugin.len == 0;
     s.adding = null;
     s.wrong = null;
+}
+
+fn show(s: *Settings, plugin: []const u8, section: ?[]const u8) !void {
+    if (plugin.len == 0) return;
+    const one = try s.a.dupe(u8, plugin);
+    errdefer s.a.free(one);
+    const other = if (section) |x| try s.a.dupe(u8, x) else null;
+    if (s.plugin) |was| s.a.free(was);
+    if (s.section) |was| s.a.free(was);
+    s.plugin = one;
+    s.section = other;
 }
 
 /// A copy of one setting, for its handlers.
@@ -113,7 +130,7 @@ fn whose(g: *const W.SettingGroup) []const u8 {
     return if (std.mem.eql(u8, id, "wraith.shell")) "wraith" else id;
 }
 
-/// Each page's together, and where the first of them was.
+/// Wraith's page first, then the others as they came, each with its groups by their order.
 fn arranged(a: Allocator, all: []const W.SettingGroup) ![]const W.SettingGroup {
     var out: std.ArrayList(W.SettingGroup) = try .initCapacity(a, all.len);
     for (all) |g| {
@@ -129,40 +146,135 @@ fn arranged(a: Allocator, all: []const W.SettingGroup) ![]const W.SettingGroup {
         moved.pluginTitle = .from("Wraith");
         out.insertAssumeCapacity(if (at == 0) out.items.len else at, moved);
     }
+    std.mem.sort(W.SettingGroup, out.items, {}, struct {
+        fn before(_: void, x: W.SettingGroup, y: W.SettingGroup) bool {
+            return isWraiths(&x) and !isWraiths(&y);
+        }
+
+        fn isWraiths(g: *const W.SettingGroup) bool {
+            return std.mem.eql(u8, whose(g), "wraith");
+        }
+    }.before);
+    // The shell's are among Wraith's
+    var from: usize = 0;
+    for (0..out.items.len) |i| {
+        if (i + 1 < out.items.len and std.mem.eql(u8, whose(&out.items[i]), whose(&out.items[i + 1]))) continue;
+        std.mem.sort(W.SettingGroup, out.items[from .. i + 1], {}, struct {
+            fn before(_: void, x: W.SettingGroup, y: W.SettingGroup) bool {
+                return x.order < y.order;
+            }
+        }.before);
+        from = i + 1;
+    }
     return out.items;
 }
 
-/// The selected plugin's index in `all`.
+/// The selected plugin, or the first.
 fn pickedIn(s: *const Settings, all: []const W.SettingGroup) []const u8 {
     if (s.only orelse s.plugin) |p| for (all) |*g| if (std.mem.eql(u8, whose(g), p)) return p;
     return if (all.len > 0) whose(&all[0]) else "";
 }
 
-fn names(s: *Settings, a: Allocator, ui: Ui.View, all: []const W.SettingGroup) !void {
+/// The selected section, if its plugin still has it.
+fn sectionIn(s: *const Settings, all: []const W.SettingGroup) ?[]const u8 {
     const picked = pickedIn(s, all);
-    const in = ui.with(.{ .spacing = 4 }).column();
-    // They come grouped by plugin
-    for (all, 0..) |*g, i| {
-        const id = whose(g);
-        if (i > 0 and std.mem.eql(u8, whose(&all[i - 1]), id)) continue;
-        option(in, id, !s.all_keys and std.mem.eql(u8, id, picked), "", g.pluginTitle.slice(), try handlers.press(a, pick, .{ s, @as(?[]const u8, try a.dupe(u8, id)) }));
-    }
-    in.gap();
-    option(in, "all keys", s.all_keys, "keyboard", "All keys", try handlers.press(a, pick, .{ s, @as(?[]const u8, null) }));
+    const label = s.section orelse return null;
+    for (all) |*g| if (std.mem.eql(u8, whose(g), picked) and std.mem.eql(u8, g.label.slice(), label)) return label;
+    return null;
 }
 
-fn option(ui: Ui.View, id: []const u8, on: bool, icon: []const u8, label: []const u8, clicked: handlers.Press) void {
-    const o = ui.with(.{ .key = .from(id), .padding = 9 }).row();
-    view.parts.option(o, on, clicked);
-    o.with(.{ .icon = .from(icon), .tone = if (on) .main else .plain, .grow = 1 }).text(label);
+/// A plugin in the tree, a section of one, or every key, whose plugin is empty.
+const Row = struct {
+    plugin: []const u8,
+    section: ?[]const u8 = null,
+    label: []const u8,
+    folds: bool = false,
+
+    fn key(r: *const Row) u64 {
+        return keyOf(r.plugin, r.section);
+    }
+};
+
+fn keyOf(plugin: []const u8, section: ?[]const u8) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    h.update(plugin);
+    if (section) |x| {
+        h.update(&.{0});
+        h.update(x);
+    }
+    return h.final();
+}
+
+/// Every plugin with the sections of those that are open, then every key. Copies in `a`.
+fn rowsOf(a: Allocator, all: []const W.SettingGroup, open: *const std.hash_map.Auto(u64, void)) ![]const Row {
+    var out: std.ArrayList(Row) = .empty;
+    var plugin: usize = 0;
+    for (all, 0..) |*g, i| {
+        if (i == 0 or !std.mem.eql(u8, whose(&all[i - 1]), whose(g))) {
+            plugin = out.items.len;
+            try out.append(a, .{ .plugin = try a.dupe(u8, whose(g)), .label = try a.dupe(u8, g.pluginTitle.slice()) });
+        } else if (!sameLabel(all[0..i], g)) out.items[plugin].folds = true;
+    }
+    var i: usize = 0;
+    while (i < out.items.len) : (i += 1) {
+        const row = out.items[i];
+        if (!row.folds or !open.contains(row.key())) continue;
+        for (all, 0..) |*g, n| {
+            if (!std.mem.eql(u8, whose(g), row.plugin) or sameLabel(all[0..n], g)) continue;
+            i += 1;
+            const label = try a.dupe(u8, g.label.slice());
+            try out.insert(a, i, .{ .plugin = row.plugin, .section = label, .label = label });
+        }
+    }
+    try out.append(a, .{ .plugin = "", .label = "All keys" });
+    return out.items;
+}
+
+fn rowAt(s: *const Settings, key: u64) ?*const Row {
+    for (s.rows) |*row| if (row.key() == key) return row;
+    return null;
+}
+
+fn names(s: *Settings, a: Allocator, ui: Ui.View, all: []const W.SettingGroup) !void {
+    s.rows = try rowsOf(a, all, &s.open);
+    const keys = try a.alloc(u64, s.rows.len);
+    const shapes = try a.alloc(Ui.Shape, s.rows.len);
+    for (s.rows, keys, shapes) |*row, *key, *shape| {
+        key.* = row.key();
+        shape.* = .{ .depth = @intFromBool(row.section != null), .folds = row.folds, .open = s.open.contains(row.key()) };
+    }
+    const picked = pickedIn(s, all);
+    const t = ui.with(.{ .key = .from("names") }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, keys, .init(s, nameRow));
+    t.tree(shapes);
+    t.picks(&[_]u64{if (s.all_keys) keyOf("", null) else keyOf(picked, sectionIn(s, all))});
+    if (!s.all_keys and sectionIn(s, all) != null) t.lit(&[_]u64{keyOf(picked, null)});
+    t.picked(.init(s, pick));
+    t.opened(.init(s, turn));
+    t.folded(.init(s, fold));
+}
+
+fn nameRow(s: *Settings, ui: Ui.View, i: u64) void {
+    if (i >= s.rows.len) return;
+    const row = &s.rows[@intCast(i)];
+    ui.with(.{ .grow = 1, .cut = true, .icon = .from(if (row.plugin.len == 0) "keyboard" else "") }).text(row.label);
+}
+
+fn turn(s: *Settings, key: u64) void {
+    if ((s.rowAt(key) orelse return).folds) s.fold(key, !s.open.contains(key));
+}
+
+fn fold(s: *Settings, key: u64, open: bool) void {
+    if (open) s.open.put(s.a, key, {}) catch {} else _ = s.open.remove(key);
 }
 
 fn page(s: *Settings, a: Allocator, ui: Ui.View, all: []const W.SettingGroup) !void {
     const keys = try keysOf(a, all);
     if (s.all_keys) return allKeys(s, a, ui.with(.{ .spacing = 14 }).column(), keys);
     const picked = pickedIn(s, all);
+    const only = if (s.only == null) sectionIn(s, all) else null;
     const in = ui.with(.{ .spacing = 14 }).column();
     for (all, 0..) |*first, n| {
+        if (only) |label| if (!std.mem.eql(u8, first.label.slice(), label)) continue;
         if (!std.mem.eql(u8, whose(first), picked) or sameLabel(all[0..n], first)) continue;
         const part = in.with(.{ .key = first.name, .spacing = 8 }).section(first.label.slice());
         for (all[n..]) |*g| if (sameLabel(&.{first.*}, g)) try groupRows(s, a, part, g, keys);
@@ -334,7 +446,7 @@ fn setScope(s: *Settings, at: At, to: W.SettingScope) void {
     done(at.name, s.api.settings().setScope(at.name, to));
 }
 
-test "the shell's are on Wraith's page, after its own" {
+test "Wraith's page is first, with the shell's after its own" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var all: [4]W.SettingGroup = undefined;
@@ -344,12 +456,38 @@ test "the shell's are on Wraith's page, after its own" {
         .name = .from(id),
         .label = .from("Overlay"),
         .help = .empty,
+        .order = 0,
         .settings = .empty,
     };
     const out = try arranged(arena.allocator(), &all);
-    for ([_][]const u8{ "wraith.studio", "wraith", "wraith.shell", "wraith.workbench" }, out) |want, g| try std.testing.expectEqualStrings(want, g.plugin.slice());
-    try std.testing.expectEqualStrings("Wraith", out[2].pluginTitle.slice());
-    try std.testing.expect(sameLabel(out[0..2], &out[2]) and !sameLabel(out[0..3], &out[3]));
+    for ([_][]const u8{ "wraith", "wraith.shell", "wraith.studio", "wraith.workbench" }, out) |want, g| try std.testing.expectEqualStrings(want, g.plugin.slice());
+    try std.testing.expectEqualStrings("Wraith", out[1].pluginTitle.slice());
+    try std.testing.expect(sameLabel(out[0..1], &out[1]) and !sameLabel(out[0..2], &out[2]));
+}
+
+test "the tree has a plugin's sections once it's unfolded, in their order" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var all: [5]W.SettingGroup = undefined;
+    for (&all, [_][3][]const u8{ .{ "wraith", "Undo", "1" }, .{ "wraith", "Overlay", "-5" }, .{ "wraith.shell", "Audio", "-4" }, .{ "wraith.shell", "Overlay", "-5" }, .{ "wraith.studio", "Keys", "0" } }) |*g, x| g.* = .{
+        .plugin = .from(x[0]),
+        .pluginTitle = .from(x[0]),
+        .name = .from(x[1]),
+        .label = .from(x[1]),
+        .help = .empty,
+        .order = try std.fmt.parseInt(i32, x[2], 10),
+        .settings = .empty,
+    };
+    const list_ = try arranged(a, &all);
+    var open: std.hash_map.Auto(u64, void) = .empty;
+    defer open.deinit(std.testing.allocator);
+    const closed = try rowsOf(a, list_, &open);
+    try std.testing.expectEqual(3, closed.len);
+    try std.testing.expect(closed[0].folds and !closed[1].folds);
+    try open.put(std.testing.allocator, closed[0].key(), {});
+    const rows = try rowsOf(a, list_, &open);
+    for ([_][]const u8{ "wraith", "Overlay", "Audio", "Undo", "wraith.studio", "All keys" }, rows) |want, row| try std.testing.expectEqualStrings(want, row.label);
 }
 
 test {

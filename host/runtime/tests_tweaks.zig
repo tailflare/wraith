@@ -521,7 +521,7 @@ fn startAttaching(h: *Harness, comptime runner: []const u8, name: []const u8, sc
         \\use Wraith;
         \\[Group("Items")] namespace Items {
         \\    [Tweak("More"), Key("F6")] struct More { [Range(1, 100)] times: f32 = 2, [Choices({ "1: One", "2: Two" })] which: i32 = 2 }
-        \\    [Tweak(mode: once)] struct Give { item: i32 = 7 }
+        \\    [Tweak(mode: once)] struct Give { [Choices({})] item: i32 = 7 }
         \\    [Tweak] struct Never {}
         \\}
     );

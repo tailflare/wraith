@@ -239,6 +239,61 @@ test "a slider's held by all of its handle, past either end of its line" {
     try testing.expectEqual(1, try Slid.dragged(1, left + wide + 8, middle));
 }
 
+const Stepped = struct {
+    value: f64 = 1228588,
+
+    fn build(x: *Stepped, ui: Ui.View) void {
+        ui.with(.{ .width = 200 }).stepper("", x.value, .{ .min = 0, .max = 1230000, .step = 1000 }, .init(x, set));
+    }
+
+    fn set(x: *Stepped, to: f64) void {
+        x.value = to;
+    }
+};
+
+test "a stepper's buttons change it by its step from where it is, within its range, and a click on it types" {
+    var x: Stepped = .{};
+    var t: Test = undefined;
+    try t.init(&x, Stepped.build);
+    defer t.deinit();
+    t.frames(2);
+    const right = t.p.tree.?.root.first.?.at.right();
+    t.click(right - 10, 18);
+    t.frames(2);
+    try testing.expectEqual(1229588, x.value);
+    t.click(right - 10, 18);
+    t.frames(2);
+    try testing.expectEqual(1230000, x.value);
+    t.click(10, 18);
+    t.frames(2);
+    try testing.expectEqual(1229000, x.value);
+    t.click(right / 2, 18);
+    t.frames(3);
+    write(&t, "1234", c.ImGuiKey_Enter);
+    try testing.expectEqual(1234, x.value);
+    // Dragged, by a step each 8 pixels
+    t.at(100, 18);
+    t.s.button(.left, true);
+    t.frames(1);
+    for ([_]f32{ 110, 121, 133 }) |to| {
+        t.s.mouse(.{ .x = to, .y = 18 });
+        t.frames(2);
+    }
+    t.s.button(.left, false);
+    t.frames(3);
+    try testing.expectEqual(5234, x.value);
+    // It isn't typed after
+    write(&t, "7", c.ImGuiKey_Enter);
+    try testing.expectEqual(5234, x.value);
+    // Held, it goes on
+    t.at(right - 10, 18);
+    t.s.button(.left, true);
+    t.frames(120);
+    t.s.button(.left, false);
+    t.frames(2);
+    try testing.expect(x.value > 8000);
+}
+
 fn write(t: *Test, text: []const u8, last: c.ImGuiKey) void {
     for (text) |letter| {
         t.s.char(letter);
@@ -1495,6 +1550,61 @@ const Parted = struct {
         x.on = on;
     }
 };
+
+/// A big button with other ways to do it, and one apart from its menu.
+const Ways = struct {
+    fn build(_: *Ways, ui: Ui.View) void {
+        const both = ui.with(.{ .spacing = 2 }).row();
+        both.with(.{ .size = .big, .tone = .main }).button("PLAY", .none);
+        both.with(.{ .size = .big, .tone = .main, .icon = .from("chevron-down") }).menu("").command("Other", &.{}, .none);
+        const apart = ui.row();
+        apart.with(.{ .size = .big, .tone = .main }).button("PLAY", .none);
+        apart.with(.{ .size = .big, .tone = .main, .icon = .from("chevron-down") }).menu("").command("Other", &.{}, .none);
+    }
+};
+
+test "a big button and the menu right beside it are one" {
+    var x: Ways = .{};
+    var t: Test = undefined;
+    try t.init(&x, Ways.build);
+    defer t.deinit();
+    t.frames(2);
+    const both = t.p.tree.?.root.first.?;
+    const play = both.first.?;
+    try testing.expectEqual(play.next.?, play.joined.?);
+    try testing.expectEqual(play, play.next.?.joined.?);
+    try testing.expect(play.next.?.at.w < play.next.?.at.h);
+    try testing.expectEqual(null, both.next.?.first.?.joined);
+}
+
+/// More than fits in a title bar.
+const FullBar = struct {
+    fn build(_: *FullBar, ui: Ui.View) void {
+        const row = ui.with(.{ .spacing = 0 }).row();
+        row.menu("File").command("Close", &.{}, .none);
+        row.tabs(&[_]skry.String{ .from("Workspace"), .from("Explore") }, 0, .none);
+        row.with(.{ .cut = true }).button("Search everything", .none);
+        row.with(.{ .cut = true }).text("A game with a long name");
+    }
+};
+
+test "a full title bar cuts what may be cut short, and none of its tabs" {
+    var x: FullBar = .{};
+    var t: Test = undefined;
+    try t.init(&x, FullBar.build);
+    defer t.deinit();
+    t.p.destroy();
+    t.p = try .create(.{ .a = testing.allocator, .build = .init(&x, FullBar.build), .wake = .{ .ctx = &t, .func = Test.rang }, .look = .header });
+    t.frames(2);
+    const w = &t.s.ui;
+    const file = t.p.tree.?.root.first.?.first.?;
+    const tabs = file.next.?;
+    const search = tabs.next.?;
+    const name = search.next.?;
+    try testing.expectEqual(w.headerTabsWidth(tabs.what.tabs.labels), tabs.at.w);
+    try testing.expect(search.at.w < w.buttonWidth(false, .plain, "Search everything"));
+    try testing.expect(name.at.right() <= Test.width + 1);
+}
 
 test "a split's divider is dragged as far as each part has room, put back, and no lower than the first needs" {
     var x: Parted = .{};

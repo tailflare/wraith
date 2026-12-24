@@ -6,6 +6,7 @@ const wraith = @import("wraith");
 const catalog = @import("shared_catalog");
 const plugins = @import("shared_plugins");
 const rules = @import("shared_games").detect.rules;
+const stores = @import("shared_games").stores;
 const installing = @import("shared_install");
 const C = @import("shared_commands").Commands;
 const Daemon = @import("Daemon.zig");
@@ -44,32 +45,49 @@ fn get(d: *Daemon, a: std.mem.Allocator, others: []const Repository.Added) error
     };
     if (c.offline) |reason| log.info("using the catalog saved last, as {s}", .{reason});
     c.others = try loaded;
+    // The games it lists say what engine each has
+    const now = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0, c.games), c.engines);
+    if (d.catalog_seen.swap(now, .acq_rel) != now) d.changes.mark(.games);
     for (c.others) |*o| if (o.problem) |reason| log.info("{s} is as it was last, as {s}", .{ o.added.address, reason });
     return c;
 }
 
-/// Each install's engine, as a plugin's tag says, over the one detected, by the site's name for it.
+/// Each install's engine: what a plugin's tag says, else the one detected, else the site's, by the site's name for it.
 pub fn stateEngines(d: *Daemon, a: std.mem.Allocator, list: []W.Install) error{OutOfMemory}!void {
     const saved = try getSaved(d, a);
     const tags = try engineTags(d, a, if (saved) |*c| &c.plugins else null);
-    if (tags.len > 0) try applyTags(a, tags, list);
-    const names: Names = try .of(a, if (saved) |*c| c else return);
+    if (tags.len > 0) try applyTags(a, tags, if (saved) |c| c.games else null, list);
+    const c = if (saved) |*c| c else return;
+    const names: Names = try .of(a, c);
     for (list) |*install| {
+        if (install.engine.get() == null) if (try siteEngine(a, c.games, install)) |id| {
+            install.engine = .from(engineNamed(id));
+        };
         var engine = install.engine.get() orelse continue;
         engine.label = .from(names.engine(engine.id.slice()) orelse continue);
         install.engine = .from(engine);
     }
 }
 
-fn applyTags(a: std.mem.Allocator, tags: []const plugins.games.Tag, list: []W.Install) error{OutOfMemory}!void {
+fn siteEngine(a: std.mem.Allocator, text: []const u8, install: *const W.Install) error{OutOfMemory}!?[]const u8 {
+    for ([_]?[]const u8{ install.id.slice(), install.game.optional() }) |id| if (try stores.catalog.engineOf(a, text, id orelse continue)) |engine| return engine;
+    return null;
+}
+
+fn engineNamed(id: []const u8) W.EngineInfo {
+    return .{ .id = .from(id), .label = .from(rules.labelOfId(id)), .variant = .from(null), .version = .from(null), .file = .from(null) };
+}
+
+/// `text` is the catalog's games, if it's saved.
+fn applyTags(a: std.mem.Allocator, tags: []const plugins.games.Tag, text: ?[]const u8, list: []W.Install) error{OutOfMemory}!void {
     for (list) |*install| {
         var ids: std.ArrayList([]const u8) = .empty;
-        for ([_]?[]const u8{ install.id.slice(), install.game.optional() }) |id| try ids.append(a, id orelse continue);
+        for ([_]?[]const u8{ install.id.slice(), install.game.optional() }) |id| try ids.appendSlice(a, try stores.catalog.idsOf(a, text, id orelse continue));
         const exe = if (install.launch.gameExe.optional()) |x| std.fs.path.basename(x) else "";
         const said = plugins.games.statedEngine(tags, .{ .exe = exe, .ids = ids.items }) orelse continue;
         // What detection found of the same engine says more
         if (install.engine.get()) |found| if (std.ascii.eqlIgnoreCase(found.id.slice(), said)) continue;
-        install.engine = .from(W.EngineInfo{ .id = .from(said), .label = .from(rules.labelOfId(said)), .variant = .from(null), .version = .from(null), .file = .from(null) });
+        install.engine = .from(engineNamed(said));
     }
 }
 
@@ -562,15 +580,38 @@ pub fn gamesLater(d: *Daemon, game: []const u8, resolver: rt.Resolver) void {
     rt.resolve(resolver, Games.from(asPluginGames(a, rt.holding(&resolver), &c, found, game) catch return resolver.fail(.internal)));
 }
 
+/// `list`, which the resolver holds, with every id the site has.
+pub fn updateIdsLater(d: *Daemon, list: []W.PluginGame, resolver: rt.Resolver) void {
+    var arena: std.heap.ArenaAllocator = .init(d.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const c = get(d, a, &.{}) catch return resolver.fail(.internal);
+    if (c.missing) |reason| return rt.resolve(resolver, Games.from(asCatalog(d.refuse(error.Failed, "{s}", .{reason}))));
+    for (list) |*g| updateIds(a, rt.holding(&resolver), c.games, g) catch return resolver.fail(.internal);
+    rt.resolve(resolver, Games.from(skry.Slice(W.PluginGame).from(list)));
+}
+
+fn updateIds(a: std.mem.Allocator, out_a: std.mem.Allocator, text: []const u8, g: *W.PluginGame) error{OutOfMemory}!void {
+    const listed = try a.alloc([]const u8, g.ids.len);
+    for (g.ids.slice(), listed) |id, *to| to.* = id.slice();
+    const ids = try stores.catalog.allIds(a, text, listed);
+    const out = try out_a.alloc(skry.String, ids.len);
+    for (ids, out) |id, *to| to.* = .from(try out_a.dupe(u8, id));
+    g.ids = .from(out);
+}
+
 /// `all` as a plugin's targets would say them, in `out_a`.
 fn asPluginGames(a: std.mem.Allocator, out_a: std.mem.Allocator, c: *const catalog.Catalog, all: []const W.Install, first: []const u8) error{OutOfMemory}!skry.Slice(W.PluginGame) {
     var out: std.ArrayList(W.PluginGame) = .empty;
     for ([_]bool{ true, false }) |is_first| for (all) |install| {
         if (std.mem.eql(u8, install.id.slice(), first) != is_first) continue;
         const here = try hereOf(a, c, install, install.launch.gameExe.optional());
-        var ids: std.ArrayList(skry.String) = .empty;
+        var listed: std.ArrayList([]const u8) = .empty;
         // A game added by hand has one only on this PC
-        for (here.ids) |id| if (!std.mem.startsWith(u8, id, "local.")) try ids.append(out_a, .from(try out_a.dupe(u8, id)));
+        for (here.ids) |id| if (!std.mem.startsWith(u8, id, "local.")) try listed.append(a, id);
+        const all_ids = try stores.catalog.allIds(a, c.games, listed.items);
+        const ids = try out_a.alloc(skry.String, all_ids.len);
+        for (all_ids, ids) |id, *to| to.* = .from(try out_a.dupe(u8, id));
         const exes = try out_a.alloc(skry.String, @intFromBool(here.exe.len > 0));
         for (exes) |*x| x.* = .from(try out_a.dupe(u8, here.exe));
         try out.append(out_a, .{
@@ -578,7 +619,7 @@ fn asPluginGames(a: std.mem.Allocator, out_a: std.mem.Allocator, c: *const catal
             .platforms = .empty,
             .name = .from(try out_a.dupe(u8, install.name.optional() orelse std.fs.path.stem(here.exe))),
             .exes = .from(exes),
-            .ids = .from(ids.items),
+            .ids = .from(ids),
             .engine = .from(if (here.engine) |e| try out_a.dupe(u8, e) else null),
             .features = .empty,
             .without = .empty,
@@ -659,6 +700,24 @@ pub fn keep(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     }
 }
 
+test "a game's engine is a tag's, by any of its ids, else the one found, else the site's" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "{\"games\":{\"one\":{\"engine\":\"fdk\"}},\"ids\":{\"steam.1\":\"one\",\"gog.2\":\"one\"}}";
+    var list = [1]W.Install{std.mem.zeroes(W.Install)};
+    list[0].id = .from("gog.2");
+    try std.testing.expectEqualStrings("fdk", (try siteEngine(a, text, &list[0])).?);
+    list[0].id = .from("local.one-1");
+    try std.testing.expectEqual(null, try siteEngine(a, text, &list[0]));
+    list[0].game = .from("steam.1");
+    try std.testing.expectEqualStrings("fdk", (try siteEngine(a, text, &list[0])).?);
+    list[0].id = .from("gog.2");
+    list[0].game = .from(null);
+    try applyTags(a, &.{.{ .name = "One", .platforms = .full, .ids = &.{"steam.1"}, .engine = "unity" }}, text, &list);
+    try std.testing.expectEqualStrings("unity", list[0].engine.get().?.id.slice());
+}
+
 test "a game has every id it's known by but this PC's" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
@@ -676,8 +735,9 @@ test "a game has every id it's known by but this PC's" {
     try std.testing.expectEqual(0, found[0].ids.len);
     try std.testing.expectEqualStrings("one", found[1].name.slice());
     try std.testing.expectEqualStrings("one.exe", found[1].exes.slice()[0].slice());
-    try std.testing.expectEqualStrings("steam.1", found[1].ids.slice()[0].slice());
+    try std.testing.expectEqualStrings("one", found[1].ids.slice()[0].slice());
     try std.testing.expectEqualStrings("gog.2", found[1].ids.slice()[1].slice());
-    try std.testing.expectEqual(2, found[1].ids.len);
+    try std.testing.expectEqualStrings("steam.1", found[1].ids.slice()[2].slice());
+    try std.testing.expectEqual(3, found[1].ids.len);
     try std.testing.expectEqualStrings("unity", found[1].engine.slice());
 }

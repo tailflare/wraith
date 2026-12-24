@@ -602,6 +602,36 @@ test "a plugin needs what its tag for this game says, and others once it's anoth
     plugins.idle();
 }
 
+test "a dependency's games count only once a plugin's Skry names it" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const plugins = &h.plugins;
+    const top = try h.folder("top", "example.top", "title: \"Top\"", null);
+    const said = try h.tmp.dir.readFileAlloc(io, "top/plugin.skry", h.arena.allocator(), .unlimited);
+    try h.write("top", "plugin.skry", try std.fmt.allocPrint(h.arena.allocator(), "{s}targets Tops {{ [Wraith.Depends(\"example.engine\")] Here, There }}\n", .{said}));
+    try h.write("top", "mine.skry", "namespace example.top;\nstruct Mine { at: u32 }");
+    const engine = try h.folder("engine", "example.engine", "title: \"Engine\"", null);
+    try h.write("engine", "more.skry", "namespace example.engine;\ntargets Engines { [Wraith.Exes(\"far.exe\")] Far, [Wraith.Exes(\"near.exe\")] Near }\nstruct Part { at: u32 }");
+    try h.player.targets.pick("Tops", "Here");
+    for ([_][]const u8{ top, engine }) |f| try plugins.read(io, f, .{});
+    try plugins.start();
+    plugins.idle();
+
+    const a = h.arena.allocator();
+    const e = plugins.named("example.top").?;
+    var why: []const u8 = "";
+    errdefer std.debug.print("{s}\n", .{why});
+    (try plugins.checkedFor(a, e, &why)).?.unref();
+
+    try h.write("top", "mine.skry", "namespace example.top;\nstruct Mine { part: example.engine.Part }");
+    try testing.expectError(error.Failed, plugins.checkedFor(a, e, &why));
+    try testing.expect(std.mem.find(u8, why, "Engines") != null);
+    plugins.stop();
+    plugins.idle();
+}
+
 /// Another version of `W.Window`, by its name.
 const Window = extern struct {
     self: ?*anyopaque = null,

@@ -89,10 +89,9 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
             const enabled = m.play.starting == null and m.running.busy == 0;
             both.with(.{ .size = .big, .tone = .main, .enabled = enabled }).button("PLAY", try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.anywhere }));
             const ways = both.with(.{ .key = .from("ways"), .size = .big, .tone = .main, .enabled = enabled, .icon = .from("chevron-down"), .tip = .from("Other ways to play") }).menu("");
-            ways.command("Play", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.anywhere }));
-            ways.command("Play without third-party plugins", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.site }));
-            ways.command("Play without plugins", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.builtin }));
-            ways.command("Play without Wraith", &.{}, try p.press(Play.playWithout, .{ &m.play, id }));
+            ways.with(.{ .icon = .from("shield-check") }).command("Play without third-party plugins", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.site }));
+            ways.with(.{ .icon = .from("unplug") }).command("Play without plugins", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.builtin }));
+            ways.with(.{ .icon = .from("gamepad-2") }).command("Play without Wraith", &.{}, try p.press(Play.playWithout, .{ &m.play, id }));
         }
         if (g.added) acts.with(.{ .size = .big, .tone = .danger }).button("REMOVE", try p.press(Model.removeGame, .{ m, id }));
     }

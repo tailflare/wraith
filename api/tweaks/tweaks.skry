@@ -23,6 +23,10 @@ namespace Wraith;
 //     [Tweak("More experience"), Key("F6")] struct MoreExp { [Range(1, 100)] times: f32 = 2 }
 //
 //     api.tweaks().of<MoreExp>().attach(code);
+//
+// A live one is a component's values on the game, listed while the plugin maps them. It has no switch and needs no code.
+//
+//     [Component(live), Tweak("Money", live)] struct Wallet { coins: u32 }
 
 enum TweakMode {
     /// On until it's turned off.
@@ -30,6 +34,9 @@ enum TweakMode {
 
     /// Runs, then everything it did is undone.
     once,
+
+    /// Always there: the game's own values, to see and change.
+    live,
 }
 
 /// Something the player turns on. The title defaults to its name. On a struct, the plugin handles it with `Tweaks.of`.
@@ -137,7 +144,7 @@ struct TweakInfo {
     /// The player hasn't changed its shortcut.
     isDefaultKey: bool,
 
-    /// Its box. Never for one with `once`, which only has a `state`.
+    /// Its box. Never for one with `once` or `live`, which only has a `state`.
     on: bool,
 
     /// Off, but with active tweaks in it.
@@ -158,6 +165,9 @@ struct TweakInfo {
 
     /// The script or plugin that turned it on, or empty for the player.
     onBy: string = "",
+
+    /// The component a `live` one shows, on `game_entity`. Else empty.
+    component: string = "",
 }
 
 error TweakError {

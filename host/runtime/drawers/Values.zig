@@ -335,7 +335,9 @@ pub const Build = struct {
         switch (x.kind()) {
             .@"struct" => {
                 if (try x.base()) |from| try b.fields(ui, &.{ .path = try b.step(p, base_step), .attributes = &.{}, .as = p.as, .name = p.name, .value = from, .start = if (p.start) |s| s.base() catch null else null });
-                for (try x.fields(), 0..) |*f, i| {
+                const all_of = try x.fields();
+                for (try inOrder(a, x.unit, all_of)) |i| {
+                    const f = &all_of[i];
                     if (!f.only.contains(x.variant) or f.type == null or x.unit.attribute(f.attributes, "Wraith.Hidden") != null) continue;
                     const name = try std.mem.join(a, ".", &.{ p.name, f.name });
                     if (b.isLacking(name)) continue;
@@ -362,6 +364,19 @@ pub const Build = struct {
             },
             else => b.say(ui, try b.brief(x)),
         }
+    }
+
+    /// Which of `all` come first.
+    fn inOrder(a: Allocator, u: *const Unit, of: []const Unit.Field) error{OutOfMemory}![]const u32 {
+        const out = try a.alloc(u32, of.len);
+        for (out, 0..) |*to, i| to.* = @intCast(i);
+        const By = struct { u: *const Unit, of: []const Unit.Field };
+        std.mem.sort(u32, out, By{ .u = u, .of = of }, struct {
+            fn before(by: By, x: u32, y: u32) bool {
+                return Field.orderOf(by.u, by.of[x].attributes) < Field.orderOf(by.u, by.of[y].attributes);
+            }
+        }.before);
+        return out;
     }
 
     /// Longer lists are only built as they scroll into view.
@@ -540,7 +555,11 @@ pub const Build = struct {
                     ui.numbers("", @as([]const f64, each), range, .owned(using, Act.numberedAll, Act.drop));
                     return true;
                 }
-                if (range.max > range.min) ui.slider("", n, range, .owned(using, Act.slid, Act.drop)) else ui.number("", n, range, .owned(using, Act.numbered, Act.drop));
+                switch (Field.lookOf(p.as.control, range.max > range.min)) {
+                    .slider => ui.slider("", n, range, .owned(using, Act.slid, Act.drop)),
+                    .stepper => ui.stepper("", n, range, .owned(using, Act.numbered, Act.drop)),
+                    else => ui.number("", n, range, .owned(using, Act.numbered, Act.drop)),
+                }
             },
             .choice => |i| {
                 const options = try b.arena.allocator().alloc(skry.String, p.as.choices.len);

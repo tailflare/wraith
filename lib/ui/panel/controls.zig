@@ -24,6 +24,11 @@ pub fn number(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "n
     if (x.w.number("number", at, .{ .range = v.range, .tag = if (inside) v.label else "", .tint = looks.tint(x.w, n) }, value)) |to| x.say(n, .{ .number = to });
 }
 
+pub fn stepper(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "stepper")) void {
+    const value = if (x.unanswered(n)) |now| now.number else v.value;
+    if (x.w.stepper("stepper", boxed(x.w.labelled(r, n.tool, v.label)), v.range, value)) |to| x.say(n, .{ .number = to });
+}
+
 pub fn numbers(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "numbers")) void {
     const inside = n.beside or n.tool;
     const at = boxed(if (inside) r else x.w.labelled(r, n.tool, v.label));

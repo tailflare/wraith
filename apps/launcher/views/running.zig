@@ -81,7 +81,7 @@ fn joined(p: Page, ui: Ui.View) !void {
         row.with(.{ .size = .small, .width = widths.arch }).text(@tagName(s.arch));
         row.with(.{ .size = .small, .width = widths.pid }).text(try p.print("{d}", .{s.pid}));
         const game = row.with(.{ .width = widths.game, .grow = 2, .spacing = 8 }).flow();
-        game.with(.{ .size = .small }).button(words.nameOf(m.gameOf(s.install.id.slice()) orelse &s.install), try p.press(Model.open, .{ m, s.install.id.slice() }));
+        game.with(.{ .size = .small }).link(words.nameOf(m.gameOf(s.install.id.slice()) orelse &s.install), try p.press(Model.open, .{ m, s.install.id.slice() }));
         try p.found(game, .small, s.install.engine.get(), &.{});
         row.with(.{ .size = .small, .tone = .main, .width = widths.runtime }).text(try p.print("● {s}", .{s.version.slice()}));
         const acts = row.with(.{ .width = widths.acts, .spacing = 8 }).row();
@@ -103,7 +103,7 @@ fn others(p: Page, ui: Ui.View, list: []const *const C.Attachable) !void {
         row.with(.{ .size = .small, .tone = .quiet, .width = widths.arch }).text(if (g.arch.get()) |arch| @tagName(arch) else "?");
         row.with(.{ .size = .small, .tone = .quiet, .width = widths.pid }).text(try p.print("{d}", .{x.pid}));
         const game = row.with(.{ .width = widths.game, .grow = 2, .spacing = 8 }).flow();
-        game.with(.{ .size = .small }).button(words.nameOf(g), try p.press(Model.open, .{ m, id }));
+        game.with(.{ .size = .small }).link(words.nameOf(g), try p.press(Model.open, .{ m, id }));
         try p.found(game, .small, g.engine.get(), g.anticheat.slice());
         row.with(.{ .width = widths.runtime }).text("");
         const acts = row.with(.{ .width = widths.acts, .spacing = 8 }).row();

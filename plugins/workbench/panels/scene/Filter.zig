@@ -82,7 +82,7 @@ pub fn put(f: *const Filter, a: std.mem.Allocator, bar: Ui.View, scene: *Scene) 
         if (lib_view.ranking.of(x.label.slice(), text) == null and lib_view.ranking.of(name, text) == null) continue;
         any = true;
         const row = rows.with(.{ .key = x.name, .tip = x.help }).row();
-        row.press(try lib_view.handlers.press(a, Scene.turnType, .{ scene, try a.dupe(u8, name) }));
+        lib_view.parts.option(row, false, try lib_view.handlers.press(a, Scene.turnType, .{ scene, try a.dupe(u8, name) }));
         row.with(.{ .icon = iconOf(x) }).toggle(x.label.slice(), f.ticked.contains(name), try lib_view.handlers.toggled(a, toggled, .{ scene, try a.dupe(u8, name) }));
         row.gap();
         row.with(.{ .tone = .quiet }).text(units.say(a, "{d}", .{x.entities}));
