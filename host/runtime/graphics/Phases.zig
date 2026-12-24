@@ -1,4 +1,4 @@
-//! Every `Wraith.Loop` and `Wraith.Phase`, and the callbacks in them. `Graphics` and plugins say when some happen, and the rest go around those.
+//! Every `Wraith.Pipeline` and `Wraith.Phase`, and the callbacks in them. `Graphics` and plugins say when some happen, and the rest go around those.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,9 +6,12 @@ const lang = @import("skry_lang");
 const Pool = @import("lib_memory").Pool;
 const usage = @import("lib_usage");
 const Fibers = @import("host_fibers").Fibers;
+const dyn = @import("skry_dyn");
 const skry_rt = @import("skry_rt");
 const wraith = @import("wraith");
 const Field = @import("../settings/Field.zig");
+const Stored = @import("../scene/Stored.zig");
+const Bridges = @import("../Bridges.zig");
 const Tasks = @import("../Tasks.zig");
 const Things = @import("../Things.zig");
 const Unit = lang.Unit;
@@ -25,11 +28,14 @@ fibers: *Fibers,
 /// Calls, reused, as work's posted each frame.
 calls: Pool(Call),
 
-/// For the lists, and all of `Loop` and `Phase` that isn't atomic. Nothing's called with it held.
+/// What a round's context is converted through for another plugin. Null before the API's declared.
+bridges: ?*Bridges = null,
+
+/// For the lists, and all of `Pipeline` and `Phase` that isn't atomic. Nothing's called with it held.
 lock: os.sync.Mutex = .{},
 
 /// In the order they were declared. Never freed until `deinit`.
-loops: std.ArrayList(*Loop) = .empty,
+pipelines: std.ArrayList(*Pipeline) = .empty,
 
 all: std.ArrayList(*Phase) = .empty,
 
@@ -43,8 +49,8 @@ draw_ui: ?*Phase = null,
 
 present: ?*Phase = null,
 
-/// A `Wraith.Loop`.
-pub const Loop = struct {
+/// A `Wraith.Pipeline`.
+pub const Pipeline = struct {
     /// In full.
     name: []const u8,
 
@@ -54,7 +60,7 @@ pub const Loop = struct {
     declared: u32 = 0,
 
     /// Where its phases that don't say go.
-    place: ?Place(Loop) = null,
+    place: ?Place(Pipeline) = null,
 
     /// The first that can run, which starts each round.
     first: ?*Phase = null,
@@ -82,9 +88,58 @@ pub const Loop = struct {
     /// The last thread it ran on. 0 until its first phase.
     thread: os.atomic.Value(u32) = .init(0),
 
-    pub fn isHere(l: *const Loop) bool {
+    /// It has fields, so its rounds are in `pool`, and several can run at once.
+    is_pooled: bool = false,
+
+    /// Every one made, as many as have run at once. Never freed until `deinit`.
+    pool: std.ArrayList(*Round) = .empty,
+
+    /// Goes up as each of those ends.
+    over: os.atomic.Value(u32) = .init(0),
+
+    /// Whether this is its thread. For one that's pooled, see `roundHere`.
+    pub fn isHere(l: *const Pipeline) bool {
         return l.thread.load(.acquire) == os.thread.currentId();
     }
+};
+
+/// A round of a pipeline with fields, reused by later ones.
+pub const Round = struct {
+    of: *Pipeline,
+
+    // Under the lock
+
+    /// Where it runs. 0 while it's unused.
+    thread: u32 = 0,
+
+    /// Of its pipeline's.
+    number: u64 = 0,
+
+    /// Who started it. Null once that's gone.
+    by: ?*ProvidedPipeline = null,
+
+    /// It's starting or ending, so its thread is still in it.
+    is_busy: bool = false,
+
+    open: std.ArrayList(Open) = .empty,
+
+    // Its thread's only
+
+    since: u64 = 0,
+    started: u32 = 0,
+
+    /// What it's for, in `bytes`. What that points at is its starter's.
+    context: dyn.Value = undefined,
+
+    bytes: std.array_list.Aligned(u8, .@"16") = .empty,
+
+    /// Those `context` names.
+    entities: std.ArrayList(W.EntityId) = .empty,
+
+    /// The calls of a run, reused.
+    these: std.ArrayList(*Call) = .empty,
+
+    const Open = struct { phase: *Phase, since: u64 };
 };
 
 /// A `Wraith.Phase`.
@@ -93,7 +148,7 @@ pub const Phase = struct {
     name: []const u8,
 
     help: []const u8 = "",
-    loop: *Loop,
+    pipeline: *Pipeline,
     declared: u32 = 0,
     place: ?Place(Phase) = null,
 
@@ -146,7 +201,9 @@ pub const Phase = struct {
     /// Its place is there to run at.
     fn hasPlace(e: *const Phase) bool {
         if (e.place) |x| return x.of.lives;
-        const x = e.loop.place orelse return false;
+        // The first in its round, which has just started
+        if (e.pipeline.is_pooled) return true;
+        const x = e.pipeline.place orelse return false;
         return x.of.first != null;
     }
 
@@ -196,7 +253,14 @@ pub fn Place(comptime T: type) type {
 }
 
 /// What's done to the scene's edits at a point. Never freed while phases run.
-pub const Edits = struct { hook: Hook, next: ?*Edits = null };
+pub const Edits = struct {
+    context: *anyopaque,
+
+    /// With the round it's in, if its pipeline has fields.
+    call: *const fn (context: *anyopaque, round: ?*const Round) void,
+
+    next: ?*Edits = null,
+};
 
 pub const Hook = struct { context: *anyopaque, call: *const fn (context: *anyopaque) void };
 
@@ -218,24 +282,32 @@ pub fn deinit(p: *Phases) void {
         p.a.destroy(e);
     }
     p.all.deinit(p.a);
-    for (p.loops.items) |l| {
+    for (p.pipelines.items) |l| {
+        for (l.pool.items) |x| {
+            x.open.deinit(p.a);
+            x.bytes.deinit(p.a);
+            x.entities.deinit(p.a);
+            x.these.deinit(p.a);
+            p.a.destroy(x);
+        }
+        l.pool.deinit(p.a);
         p.a.free(l.help);
         p.a.free(l.name);
         p.a.destroy(l);
     }
-    p.loops.deinit(p.a);
+    p.pipelines.deinit(p.a);
     p.calls.deinit();
 }
 
 // Declarations
 
-/// Declares the loops and phases in `unit`, until `undeclare`. With `all`, its libraries' too.
+/// Declares the pipelines and phases in `unit`, until `undeclare`. With `all`, its libraries' too.
 pub fn declare(p: *Phases, unit: *const Unit, variant: usize, all: bool) error{OutOfMemory}!void {
     p.lock.lock();
     defer p.lock.unlock();
     var it: Declared = .{ .unit = unit, .variant = variant, .all = all };
-    while (it.next("Wraith.Loop")) |x| {
-        const l = p.loopNamed(x[0].name) orelse try p.addLoop(x[0].name);
+    while (it.next("Wraith.Pipeline")) |x| {
+        const l = p.pipelineNamed(x[0].name) orelse try p.addPipeline(x[0].name);
         const help = try p.a.dupe(u8, x[0].doc orelse "");
         p.a.free(l.help);
         l.help = help;
@@ -243,32 +315,51 @@ pub fn declare(p: *Phases, unit: *const Unit, variant: usize, all: bool) error{O
     it.at = 0;
     while (it.next("Wraith.Phase")) |x| {
         const d, const said = x;
-        const loop = p.loopNamed(nameIn(unit, said, 0) orelse "") orelse {
-            log.warn("{s} never runs, because what it's in isn't a Loop", .{d.name});
+        const pipeline = p.pipelineNamed(nameIn(unit, said, 0) orelse "") orelse {
+            log.warn("{s} never runs, because what it's in isn't a Pipeline", .{d.name});
             continue;
         };
-        const e = p.named(d.name) orelse try p.addPhase(d.name, loop);
+        const e = p.named(d.name) orelse try p.addPhase(d.name, pipeline);
         const help = try p.a.dupe(u8, d.doc orelse "");
         p.a.free(e.help);
         e.help = help;
-        e.loop = loop;
+        e.pipeline = pipeline;
     }
     // Nothing fails from here, so it's all of them or none
     it.at = 0;
-    while (it.next("Wraith.Loop")) |x| {
-        const l = p.loopNamed(x[0].name).?;
+    while (it.next("Wraith.Pipeline")) |x| {
+        const l = p.pipelineNamed(x[0].name).?;
         l.declared += 1;
-        l.place = p.placeOf(Loop, loopNamed, unit, x[0], x[1], 0);
+        l.is_pooled = for (x[0].kind.@"struct".fields) |*f| {
+            if (f.only.contains(variant)) break true;
+        } else false;
+    }
+    it.at = 0;
+    while (it.next("Wraith.Pipeline")) |x| {
+        const l = p.pipelineNamed(x[0].name).?;
+        l.place = p.placeOf(Pipeline, pipelineNamed, unit, x[0], x[1], 0);
+        const to = l.place orelse continue;
+        if (!l.is_pooled and !to.of.is_pooled) continue;
+        log.warn("{s} can't go where {s} is, as the rounds of one with fields start by themselves", .{ l.name, to.of.name });
+        l.place = null;
     }
     it.at = 0;
     while (it.next("Wraith.Phase")) |x| {
         const e = p.named(x[0].name) orelse continue;
         e.declared += 1;
         e.place = p.placeOf(Phase, named, unit, x[0], x[1], 1);
+        if (e.place) |to| if (to.of.pipeline != e.pipeline and (to.of.pipeline.is_pooled or e.pipeline.is_pooled)) {
+            log.warn("{s} can't go where {s} is, as only phases of the same Pipeline can if one of them has fields", .{ e.name, to.of.name });
+            e.place = null;
+        };
         e.until = null;
         const until = nameIn(unit, x[1], 3) orelse continue;
         e.until = p.named(until);
         if (e.until == null) log.warn("{s} can't last until {s}, which isn't a Phase", .{ x[0].name, until });
+        if (e.until) |to| if (to.pipeline != e.pipeline and (to.pipeline.is_pooled or e.pipeline.is_pooled)) {
+            log.warn("{s} can't last until {s}, which is in another Pipeline, and one of them has fields", .{ e.name, to.name });
+            e.until = null;
+        };
     }
     p.settle();
 }
@@ -278,7 +369,7 @@ pub fn undeclare(p: *Phases, unit: *const Unit, variant: usize, all: bool) void 
     p.lock.lock();
     defer p.lock.unlock();
     var it: Declared = .{ .unit = unit, .variant = variant, .all = all };
-    while (it.next("Wraith.Loop")) |x| p.loopNamed(x[0].name).?.declared -= 1;
+    while (it.next("Wraith.Pipeline")) |x| p.pipelineNamed(x[0].name).?.declared -= 1;
     it.at = 0;
     while (it.next("Wraith.Phase")) |x| if (p.named(x[0].name)) |e| {
         e.declared -= 1;
@@ -327,18 +418,18 @@ fn placeOf(p: *Phases, comptime T: type, comptime lookup: fn (*Phases, []const u
 }
 
 /// Under the lock, as all of these.
-fn addLoop(p: *Phases, name: []const u8) error{OutOfMemory}!*Loop {
-    try p.loops.ensureUnusedCapacity(p.a, 1);
+fn addPipeline(p: *Phases, name: []const u8) error{OutOfMemory}!*Pipeline {
+    try p.pipelines.ensureUnusedCapacity(p.a, 1);
     const copy = try p.a.dupe(u8, name);
     errdefer p.a.free(copy);
-    const l = try p.a.create(Loop);
+    const l = try p.a.create(Pipeline);
     l.* = .{ .name = copy, .rounds = undefined };
     l.rounds = if (isNamed(W.Render, name)) &p.frames else if (isNamed(W.Game, name)) &p.ticks else &l.here;
-    p.loops.appendAssumeCapacity(l);
+    p.pipelines.appendAssumeCapacity(l);
     return l;
 }
 
-fn addPhase(p: *Phases, name: []const u8, loop: *Loop) error{OutOfMemory}!*Phase {
+fn addPhase(p: *Phases, name: []const u8, pipeline: *Pipeline) error{OutOfMemory}!*Phase {
     try p.all.ensureUnusedCapacity(p.a, 1);
     const copy = try p.a.dupe(u8, name);
     errdefer p.a.free(copy);
@@ -347,8 +438,8 @@ fn addPhase(p: *Phases, name: []const u8, loop: *Loop) error{OutOfMemory}!*Phase
     const is_present = isNamed(W.Present, name);
     e.* = .{
         .name = copy,
-        .loop = loop,
-        .is_ours = isNamed(W.Render, loop.name) and std.mem.startsWith(u8, name, "Wraith."),
+        .pipeline = pipeline,
+        .is_ours = isNamed(W.Render, pipeline.name) and std.mem.startsWith(u8, name, "Wraith."),
         .is_run = is_ui or is_present,
         .moments = @splat(.{ .tasks = .init(p.fibers) }),
     };
@@ -358,8 +449,8 @@ fn addPhase(p: *Phases, name: []const u8, loop: *Loop) error{OutOfMemory}!*Phase
     return e;
 }
 
-fn loopNamed(p: *Phases, name: []const u8) ?*Loop {
-    return for (p.loops.items) |l| {
+fn pipelineNamed(p: *Phases, name: []const u8) ?*Pipeline {
+    return for (p.pipelines.items) |l| {
         if (std.mem.eql(u8, l.name, name)) break l;
     } else null;
 }
@@ -388,17 +479,17 @@ pub fn named(p: *Phases, name: []const u8) ?*Phase {
 }
 
 /// Either of the two called `name`, if one's declared. Any thread.
-pub fn find(p: *Phases, name: []const u8) union(enum) { none, loop: *Loop, phase: *Phase } {
+pub fn find(p: *Phases, name: []const u8) union(enum) { none, pipeline: *Pipeline, phase: *Phase } {
     p.lock.lock();
     defer p.lock.unlock();
     if (p.named(name)) |e| if (e.declared > 0) return .{ .phase = e };
-    if (p.loopNamed(name)) |l| if (l.declared > 0) return .{ .loop = l };
+    if (p.pipelineNamed(name)) |l| if (l.declared > 0) return .{ .pipeline = l };
     return .none;
 }
 
 /// Works out which of them can run after a change. Ones that only lead to each other don't.
 fn settle(p: *Phases) void {
-    for (p.loops.items) |l| l.first = null;
+    for (p.pipelines.items) |l| l.first = null;
     for (p.all.items) |e| e.lives = false;
     var more = true;
     while (more) {
@@ -408,12 +499,12 @@ fn settle(p: *Phases) void {
             if (!e.is_run and e.providers.items.len == 0 and !e.hasPlace()) continue;
             e.lives = true;
             more = true;
-            if (e.loop.first == null) e.loop.first = e;
+            if (e.pipeline.first == null) e.pipeline.first = e;
         }
     }
     // In the order they're declared, not found
-    for (p.loops.items) |l| l.first = for (p.all.items) |e| {
-        if (e.lives and e.loop == l) break e;
+    for (p.pipelines.items) |l| l.first = for (p.all.items) |e| {
+        if (e.lives and e.pipeline == l) break e;
     } else null;
 }
 
@@ -441,7 +532,7 @@ pub fn begin(p: *Phases, e: *Phase) void {
     // Whoever started it may be gone before it ended
     p.end(e);
     if (!p.enterRound(e)) return;
-    const l = e.loop;
+    const l = e.pipeline;
     l.thread.store(os.thread.currentId(), .release);
     p.endThoseTill(e);
     if (e.opens) |x| x.call(x.context);
@@ -471,14 +562,14 @@ pub fn end(p: *Phases, e: *Phase) void {
     }
     p.callThose(e.moment(.after).?);
     p.runAround(e, true);
-    if (p.finishes(e.loop, false)) p.runPlaced(e.loop, true);
+    if (p.finishes(e.pipeline, false)) p.runPlaced(e.pipeline, true);
 }
 
-/// Joins its loop's round, or starts the next one. False if there's no round and it can't start one.
+/// Joins its pipeline's round, or starts the next one. False if there's no round and it can't start one.
 fn enterRound(p: *Phases, e: *Phase) bool {
-    const l = e.loop;
+    const l = e.pipeline;
     p.lock.lock();
-    // A loop can come round to itself if they're placed around each other
+    // A pipeline can come round to itself if they're placed around each other
     if (l.starting or (l.first != e and e.ran != l.round)) {
         defer p.lock.unlock();
         e.ran = l.round;
@@ -498,8 +589,8 @@ fn enterRound(p: *Phases, e: *Phase) bool {
     return true;
 }
 
-/// Runs everything before `l`'s next round: the rest of its last one, then the loops before it.
-fn leadIn(p: *Phases, l: *Loop) void {
+/// Runs everything before `l`'s next round: the rest of its last one, then the pipelines before it.
+fn leadIn(p: *Phases, l: *Pipeline) void {
     var i: usize = 0;
     while (p.nextWhere(&i, l, isLate)) |e| {
         if (!e.open) p.begin(e);
@@ -510,19 +601,19 @@ fn leadIn(p: *Phases, l: *Loop) void {
 }
 
 /// Not over, or provided and begun once but not run since.
-fn isLate(e: *const Phase, l: *Loop) bool {
-    if (e.loop != l or l.round == 0) return false;
+fn isLate(e: *const Phase, l: *Pipeline) bool {
+    if (e.pipeline != l or l.round == 0) return false;
     if (e.open) return true;
     const by = e.provider.load(.acquire) orelse return false;
     return e.ran != l.round and e.lives and !e.is_run and by.begun.load(.acquire) and e.hasPlace();
 }
 
-/// Runs the phases of loops placed right before or after `l`.
-fn runPlaced(p: *Phases, l: *Loop, after: bool) void {
+/// Runs the phases of pipelines placed right before or after `l`.
+fn runPlaced(p: *Phases, l: *Pipeline, after: bool) void {
     var i: usize = 0;
-    while (p.nextWhere(&i, Place(Loop){ .of = l, .after = after }, struct {
-        fn is(e: *const Phase, at: Place(Loop)) bool {
-            const x = e.loop.place orelse return false;
+    while (p.nextWhere(&i, Place(Pipeline){ .of = l, .after = after }, struct {
+        fn is(e: *const Phase, at: Place(Pipeline)) bool {
+            const x = e.pipeline.place orelse return false;
             return e.place == null and x.of == at.of and x.after == at.after and e.follows();
         }
     }.is)) |e| p.pass(e);
@@ -531,12 +622,12 @@ fn runPlaced(p: *Phases, l: *Loop, after: bool) void {
 /// Runs the phases right before or after `to`.
 fn runAround(p: *Phases, to: *Phase, after: bool) void {
     var i: usize = 0;
-    while (p.nextWhere(&i, Place(Phase){ .of = to, .after = after }, struct {
-        fn is(e: *const Phase, at: Place(Phase)) bool {
-            const x = e.place orelse return false;
-            return x.of == at.of and x.after == at.after and e.follows();
-        }
-    }.is)) |e| p.pass(e);
+    while (p.nextWhere(&i, Place(Phase){ .of = to, .after = after }, isAround)) |e| p.pass(e);
+}
+
+fn isAround(e: *const Phase, at: Place(Phase)) bool {
+    const x = e.place orelse return false;
+    return x.of == at.of and x.after == at.after and e.follows();
 }
 
 /// Ends the phases that last until `to`.
@@ -566,7 +657,7 @@ fn callThose(p: *Phases, m: *Moment) void {
     defer m.running.store(false, .release);
     for ([_]*os.atomic.Value(?*Edits){ &m.off, &m.on }) |list| {
         var next = list.load(.acquire);
-        while (next) |x| : (next = x.next) x.hook.call(x.hook.context);
+        while (next) |x| : (next = x.next) x.call(x.context, null);
     }
     if (m.reads.load(.acquire)) |x| x.call(x.context);
     if (m.starts) |x| x.call(x.context);
@@ -591,27 +682,239 @@ fn callThose(p: *Phases, m: *Moment) void {
     m.these.clearRetainingCapacity();
 }
 
+// Rounds of pipelines with fields
+
+/// Starts one of `l`'s on this thread, for `context`, which has to outlast it.
+fn startRound(p: *Phases, by: *ProvidedPipeline, context: dyn.Value) error{OutOfMemory}!void {
+    const l = by.pipeline;
+    const r = try p.takeRound(by);
+    errdefer p.giveRound(r);
+    const n: usize = @intCast(context.size());
+    try r.bytes.resize(p.a, n);
+    @memcpy(r.bytes.items, context.ptr[0..n]);
+    r.context = .at(context.unit, context.variant, context.type, r.bytes.items.ptr);
+    r.entities.clearRetainingCapacity();
+    Stored.gather(p.a, r.context, &r.entities) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => log.warn("can't tell which entities a round of {s} is for: {t}", .{ l.name, err }),
+    };
+    r.since = os.time.nanos();
+    r.started = 0;
+    l.thread.store(os.thread.currentId(), .release);
+    _ = l.rounds.fetchAdd(1, .monotonic);
+    var i: usize = 0;
+    while (p.nextWhere(&i, l, isFirst)) |e| p.passIn(r, e);
+    p.leaveRound(r);
+}
+
+fn isFirst(e: *const Phase, l: *Pipeline) bool {
+    return e.pipeline == l and e.place == null and e.follows();
+}
+
+/// An unused one, or another if they're all in use.
+fn takeRound(p: *Phases, by: *ProvidedPipeline) error{OutOfMemory}!*Round {
+    const l = by.pipeline;
+    p.lock.lock();
+    defer p.lock.unlock();
+    const r = for (l.pool.items) |x| {
+        if (x.thread == 0) break x;
+    } else new: {
+        try l.pool.ensureUnusedCapacity(p.a, 1);
+        const x = try p.a.create(Round);
+        x.* = .{ .of = l };
+        l.pool.appendAssumeCapacity(x);
+        break :new x;
+    };
+    try r.open.ensureTotalCapacity(p.a, p.all.items.len);
+    l.round += 1;
+    r.number = l.round;
+    r.thread = os.thread.currentId();
+    r.by = by;
+    r.is_busy = true;
+    return r;
+}
+
+fn giveRound(p: *Phases, r: *Round) void {
+    p.lock.lock();
+    defer p.lock.unlock();
+    p.giveLocked(r);
+}
+
+fn giveLocked(p: *Phases, r: *Round) void {
+    r.open.clearRetainingCapacity();
+    r.thread = 0;
+    r.by = null;
+    r.is_busy = false;
+    _ = r.of.over.fetchAdd(1, .release);
+    p.fibers.futexWake(&r.of.over.raw, std.math.maxInt(u32));
+}
+
+/// Its thread is out of it till it's next used. If who started it is gone, it's over.
+fn leaveRound(p: *Phases, r: *Round) void {
+    p.lock.lock();
+    defer p.lock.unlock();
+    r.is_busy = false;
+    if (r.by == null) p.giveLocked(r);
+}
+
+/// The newest of `l`'s on this thread.
+pub fn roundHere(p: *Phases, l: *Pipeline) ?*Round {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return p.hereLocked(l, null);
+}
+
+/// Started by `by`, unless it's null.
+fn hereLocked(_: *Phases, l: *Pipeline, by: ?*ProvidedPipeline) ?*Round {
+    const here = os.thread.currentId();
+    var newest: ?*Round = null;
+    for (l.pool.items) |x| {
+        if (x.thread != here or (by != null and x.by != by)) continue;
+        if (newest == null or x.number > newest.?.number) newest = x;
+    }
+    return newest;
+}
+
+/// Ends the newest one `by` started on this thread, with what's still open in it.
+fn endRound(p: *Phases, by: *ProvidedPipeline) void {
+    const r = here: {
+        p.lock.lock();
+        defer p.lock.unlock();
+        const r = p.hereLocked(by.pipeline, by) orelse return;
+        // From inside its own start
+        if (r.is_busy) return;
+        r.is_busy = true;
+        break :here r;
+    };
+    while (p.lastOpen(r)) |e| p.endIn(r, e);
+    p.giveRound(r);
+}
+
+fn lastOpen(p: *Phases, r: *Round) ?*Phase {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return (r.open.getLastOrNull() orelse return null).phase;
+}
+
+/// Waits till every round of `l` that's running now is over, but for this thread's.
+pub fn waitOut(p: *Phases, l: *Pipeline) void {
+    const here = os.thread.currentId();
+    var last: ?u64 = null;
+    while (true) {
+        const was = l.over.load(.acquire);
+        {
+            p.lock.lock();
+            defer p.lock.unlock();
+            if (last == null) last = l.round;
+            for (l.pool.items) |x| {
+                if (x.thread != 0 and x.thread != here and x.number <= last.?) break;
+            } else return;
+        }
+        p.fibers.futexWait(&l.over.raw, was, false, null) catch unreachable;
+    }
+}
+
+/// As `pass`, in `r`.
+fn passIn(p: *Phases, r: *Round, e: *Phase) void {
+    p.beginIn(r, e);
+    if (!e.lasts()) p.endIn(r, e);
+}
+
+fn beginIn(p: *Phases, r: *Round, e: *Phase) void {
+    p.endIn(r, e);
+    while (p.openTill(r, e)) |x| p.endIn(r, x);
+    p.runAroundIn(r, e, false);
+    p.callIn(r, e.moment(.before).?);
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        const now = os.time.nanos();
+        r.open.append(p.a, .{ .phase = e, .since = now }) catch log.err("out of memory to run {s}", .{e.name});
+        e.runs += 1;
+        e.at = now -| r.since;
+        e.order = r.started;
+        r.started += 1;
+    }
+    p.callIn(r, e.moment(.on).?);
+}
+
+fn endIn(p: *Phases, r: *Round, e: *Phase) void {
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        const i = for (r.open.items, 0..) |x, i| {
+            if (x.phase == e) break i;
+        } else return;
+        e.took = os.time.nanos() -| r.open.orderedRemove(i).since;
+    }
+    p.callIn(r, e.moment(.after).?);
+    p.runAroundIn(r, e, true);
+}
+
+/// One that lasts until `to`, and is open in `r`.
+fn openTill(p: *Phases, r: *Round, to: *Phase) ?*Phase {
+    p.lock.lock();
+    defer p.lock.unlock();
+    return for (r.open.items) |x| {
+        if (x.phase.until == to and x.phase.follows()) break x.phase;
+    } else null;
+}
+
+fn runAroundIn(p: *Phases, r: *Round, to: *Phase, after: bool) void {
+    var i: usize = 0;
+    while (p.nextWhere(&i, Place(Phase){ .of = to, .after = after }, isAround)) |e| p.passIn(r, e);
+}
+
+/// As `callThose`, which other rounds can be in too.
+fn callIn(p: *Phases, r: *Round, m: *Moment) void {
+    for ([_]*os.atomic.Value(?*Edits){ &m.off, &m.on }) |list| {
+        var next = list.load(.acquire);
+        while (next) |x| : (next = x.next) x.call(x.context, r);
+    }
+    // A call can run more phases of the round
+    var these = r.these;
+    r.these = .empty;
+    defer {
+        these.clearRetainingCapacity();
+        if (these.capacity > r.these.capacity) std.mem.swap(std.ArrayList(*Call), &these, &r.these);
+        these.deinit(p.a);
+    }
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        these.ensureTotalCapacity(p.a, m.callbacks.items.len) catch return log.err("out of memory to run a phase's calls", .{});
+        for (m.callbacks.items) |c| {
+            c.thing.ref();
+            these.appendAssumeCapacity(c);
+        }
+    }
+    for (these.items) |c| {
+        c.run();
+        c.thing.unref();
+    }
+}
+
 /// Whether its round has just finished: its last is over, or the next is starting.
-fn finishes(p: *Phases, l: *Loop, next_starts: bool) bool {
+fn finishes(p: *Phases, l: *Pipeline, next_starts: bool) bool {
     p.lock.lock();
     defer p.lock.unlock();
     if (l.finished == l.round) return false;
-    if (!next_starts) for (p.all.items) |e| if (e.loop == l and e.lives and (e.open or e.ran != l.round)) return false;
+    if (!next_starts) for (p.all.items) |e| if (e.pipeline == l and e.lives and (e.open or e.ran != l.round)) return false;
     l.finished = l.round;
     return true;
 }
 
-/// Parks this task until `m`, in `e`, next runs.
+/// Parks this task until `m`, in `e`, next runs. Not in a pipeline with fields, where that could be any round.
 pub fn enter(p: *Phases, fibers: *Fibers, e: *Phase, m: *Moment) W.PhaseError.Error!void {
     if (!p.runs(e)) return error.NoFrames;
     return hop(fibers, &m.tasks);
 }
 
-/// Whether something runs `e`, and its loop has started.
+/// Whether something runs `e`, and its pipeline has started. Never for one with fields.
 pub fn runs(p: *Phases, e: *Phase) bool {
     p.lock.lock();
     defer p.lock.unlock();
-    return e.lives and e.loop.thread.load(.acquire) != 0;
+    return e.lives and !e.pipeline.is_pooled and e.pipeline.thread.load(.acquire) != 0;
 }
 
 /// Carries this task on in `place`, or on a worker for null.
@@ -625,16 +928,16 @@ pub fn hop(fibers: *Fibers, place: ?*Fibers.Place) W.PhaseError.Error!void {
     };
 }
 
-/// Every loop with its phases, in `a`.
-pub fn infos(p: *Phases, a: std.mem.Allocator) error{OutOfMemory}![]W.LoopInfo {
+/// Every pipeline with its phases, in `a`.
+pub fn infos(p: *Phases, a: std.mem.Allocator) error{OutOfMemory}![]W.PipelineInfo {
     p.lock.lock();
     defer p.lock.unlock();
-    var out: std.ArrayList(W.LoopInfo) = .empty;
-    var had: std.ArrayList(*const Loop) = .empty;
-    for (p.loops.items) |l| {
+    var out: std.ArrayList(W.PipelineInfo) = .empty;
+    var had: std.ArrayList(*const Pipeline) = .empty;
+    for (p.pipelines.items) |l| {
         if (l.declared == 0) continue;
         var sorted: std.ArrayList(*const Phase) = .empty;
-        for (p.all.items) |e| if (e.loop == l and e.declared > 0) try sorted.append(a, e);
+        for (p.all.items) |e| if (e.pipeline == l and e.declared > 0) try sorted.append(a, e);
         std.mem.sort(*const Phase, sorted.items, {}, struct {
             fn sooner(_: void, x: *const Phase, y: *const Phase) bool {
                 if (x.runs == 0 or y.runs == 0) return x.runs > y.runs;
@@ -666,6 +969,7 @@ pub fn infos(p: *Phases, a: std.mem.Allocator) error{OutOfMemory}![]W.LoopInfo {
             .before = try placed(a, l.place, false),
             .after = try placed(a, l.place, true),
             .rounds = l.rounds.load(.monotonic),
+            .atOnce = if (l.is_pooled) @intCast(l.pool.items.len) else 1,
             .thread = l.thread.load(.monotonic),
             .phases = .from(phases),
         });
@@ -818,13 +1122,20 @@ pub const Provided = struct {
 
     pub fn begin(x: *Provided) void {
         if (!x.held()) return;
+        if (x.phase.pipeline.is_pooled) {
+            // Outside a round it has nothing to be for
+            if (x.phases.roundHere(x.phase.pipeline)) |in| x.phases.beginIn(in, x.phase);
+            return;
+        }
         x.begun.store(true, .release);
         x.is_in.store(true, .release);
         x.phases.begin(x.phase);
     }
 
     pub fn end(x: *Provided) void {
-        if (x.is_in.swap(false, .acq_rel)) x.phases.end(x.phase);
+        if (x.phase.pipeline.is_pooled) {
+            if (x.phases.roundHere(x.phase.pipeline)) |in| x.phases.endIn(in, x.phase);
+        } else if (x.is_in.swap(false, .acq_rel)) x.phases.end(x.phase);
     }
 
     pub fn drop(x: *Provided) void {
@@ -849,6 +1160,64 @@ pub const Provided = struct {
 
     fn destroy(t: *Things.Thing) void {
         const x = of(t);
+        x.phases.a.destroy(x);
+    }
+};
+
+/// A `Wraith.ProvidedPipeline`.
+pub const ProvidedPipeline = struct {
+    thing: Things.Thing,
+    phases: *Phases,
+    pipeline: *Pipeline,
+
+    /// Its context's type, as its plugin has it.
+    unit: *const Unit,
+    variant: usize,
+    type: Unit.TypeId,
+
+    const Table = W.ProvidedPipeline(wraith.Skry.AnyValue).Table;
+    const table: Table = .{ .Owned = .{ .drop = drop }, .begin = start, .end = finish };
+
+    pub fn create(things: *Things, l: *Pipeline, of: Stored.Type) error{ OutOfMemory, Closing }!W.ProvidedPipeline(wraith.Skry.AnyValue) {
+        const p = &things.display.graphics.phases;
+        const x = try p.a.create(ProvidedPipeline);
+        errdefer p.a.destroy(x);
+        x.* = .{ .thing = .{ .things = things, .end = leave, .destroy = destroy }, .phases = p, .pipeline = l, .unit = of.unit, .variant = of.variant, .type = of.type };
+        try things.addProviding(&x.thing, .{ .kind = .phase, .name = l.name });
+        return .{ .self = x, .table = &table };
+    }
+
+    fn given(self: ?*anyopaque) *ProvidedPipeline {
+        return @ptrCast(@alignCast(self));
+    }
+
+    fn start(self: ?*anyopaque, context: *const wraith.Skry.AnyValue) callconv(.c) void {
+        const x = given(self);
+        x.phases.startRound(x, .at(x.unit, x.variant, x.type, @ptrCast(@constCast(context)))) catch log.err("out of memory to run {s}", .{x.pipeline.name});
+    }
+
+    fn finish(self: ?*anyopaque) callconv(.c) void {
+        const x = given(self);
+        x.phases.endRound(x);
+    }
+
+    fn drop(self: ?*anyopaque) callconv(.c) void {
+        given(self).thing.drop();
+    }
+
+    /// Ends the rounds it never did.
+    fn leave(t: *Things.Thing) void {
+        const x: *ProvidedPipeline = @alignCast(@fieldParentPtr("thing", t));
+        const p = x.phases;
+        p.lock.lock();
+        defer p.lock.unlock();
+        for (x.pipeline.pool.items) |r| if (r.by == x) {
+            if (r.is_busy) r.by = null else p.giveLocked(r);
+        };
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const x: *ProvidedPipeline = @alignCast(@fieldParentPtr("thing", t));
         x.phases.a.destroy(x);
     }
 };

@@ -122,7 +122,11 @@ fn expectScript(comptime language: []const u8, comptime runtime: []const u8) !vo
     try plugins.read(io, try h.shipped("managed", fakes.managed), .{ .source = .builtin });
     try plugins.read(io, try h.shipped(language, @field(fakes, language)), .{ .source = .builtin });
     try plugins.read(io, script, .{});
+    // Off till the script has tried without it
+    try testing.expect(plugins.set("wraith.managed", false));
     try plugins.start();
+    try h.heard("waiting for C#");
+    try testing.expect(plugins.set("wraith.managed", true));
     try h.heard("worked on " ++ runtime);
     // Missing ones are only logged once, as there's nowhere to return an error
     try h.heard("CSharp.dance failed: NotFound: no Game.Player:Dance");

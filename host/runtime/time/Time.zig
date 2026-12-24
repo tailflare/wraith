@@ -65,18 +65,19 @@ fn speedOf(t: *const Time, entity: W.EntityId) f64 {
 /// What `entity`'s own is, whatever it's under.
 fn speedAlone(t: *const Time, entity: W.EntityId) f64 {
     const s = t.scene;
-    const range = valueOf(W.SpeedRange, s.speed_ranges, s.speed_range, entity) orelse return 1;
-    const asked = valueOf(W.Speed, s.speeds, s.speed, entity) orelse return 1;
+    const range = valueOf(W.SpeedRange, s, s.speed_ranges, s.speed_range, entity) orelse return 1;
+    const asked = valueOf(W.Speed, s, s.speeds, s.speed, entity) orelse return 1;
     if (asked.paused and range.pauses) return 0;
     return @max(@min(asked.simulation, range.max), range.min);
 }
 
-fn valueOf(comptime T: type, k: *const Scene.Kind, c: *const Component, entity: W.EntityId) ?T {
+fn valueOf(comptime T: type, s: *Scene, k: *const Scene.Kind, c: *const Component, entity: W.EntityId) ?T {
     const x = k.values.get(entity) orelse return null;
-    // For another version of its type
-    var buffer: [256]u8 align(16) = undefined;
-    var fixed: std.heap.FixedBufferAllocator = .init(&buffer);
-    const v = (x.as(fixed.allocator(), c) catch return null) orelse return null;
+    if (x.isOf(c)) return @as(*const T, @ptrCast(@alignCast(x.value.ptr))).*;
+    // Another version of its type
+    const room = s.scratch.take() catch return null;
+    defer s.scratch.give(room);
+    const v = (x.as(room.arena.allocator(), c) catch return null) orelse return null;
     return @as(*const T, @ptrCast(@alignCast(v.ptr))).*;
 }
 

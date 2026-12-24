@@ -215,9 +215,9 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     h.present();
     try testing.expectEqualStrings("wbcdstruv", x.got());
 
-    const loops = t.loops();
-    try testing.expectEqual(2, loops.len);
-    const game, const render = .{ loops[0], loops[1] };
+    const pipelines = t.pipelines();
+    try testing.expectEqual(2, pipelines.len);
+    const game, const render = .{ pipelines[0], pipelines[1] };
     try testing.expectEqualStrings("Wraith.Game", game.name.slice());
     try testing.expectEqualStrings("Wraith.Render", game.before.slice());
     try testing.expect(game.thread != 0 and game.rounds == t.rounds(W.Game) and render.before.len == 0);
@@ -260,7 +260,7 @@ test "a provided phase runs nowhere till its provider first begins it" {
     try testing.expectEqualStrings("bcduvwbcduv", x.got());
 }
 
-/// Phases of an engine's own, in the game's loop.
+/// Phases of an engine's own, in the game's pipeline.
 const engine =
     \\namespace Example;
     \\use Wraith;
@@ -277,7 +277,7 @@ fn gone(one: *Harness.Plugin, checked: anytype) void {
     checked.unref();
 }
 
-/// Gives the plugin `text`'s loops and phases. End it with `gone`.
+/// Gives the plugin `text`'s pipelines and phases. End it with `gone`.
 fn declare(one: *Harness.Plugin, text: []const u8) !@typeInfo(@typeInfo(@TypeOf(Harness.Plugin.check)).@"fn".return_type.?).error_union.payload {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -295,13 +295,13 @@ fn declare(one: *Harness.Plugin, text: []const u8) !@typeInfo(@typeInfo(@TypeOf(
 const physics =
     \\namespace Example;
     \\use Wraith;
-    \\[Loop(after: Game)] struct Physics {}
+    \\[Pipeline(after: Game)] struct Physics {}
     \\[Phase(Physics)] struct Step {}
     \\[Phase(Physics, after: Step)] struct Contacts {}
     \\[Phase(Physics, before: Contacts)] struct Settle {}
     \\[Phase(Render, before: DrawUi)] struct Marks {}
     \\[Phase(Physics)] struct Solve {}
-    \\[Loop] struct Sound {}
+    \\[Pipeline] struct Sound {}
     \\[Phase(Sound)] struct Mix {}
     \\[Phase(Sound, after: Mix)] struct Play {}
 ;
@@ -312,7 +312,7 @@ fn named(comptime name: []const u8) type {
     };
 }
 
-test "a plugin has loops and phases of its own, placed by anyone's, till it's gone" {
+test "a plugin has pipelines and phases of its own, placed by anyone's, till it's gone" {
     var h: Harness = undefined;
     try h.init(true);
     defer h.deinit();
@@ -332,9 +332,9 @@ test "a plugin has loops and phases of its own, placed by anyone's, till it's go
     h.present();
     try testing.expectEqualStrings("s12345d", x.got());
     try testing.expectEqual(1, t.rounds(named("Physics")));
-    try testing.expectEqual(4, t.loops().len);
+    try testing.expectEqual(4, t.pipelines().len);
 
-    // A loop that isn't placed doesn't run until a plugin starts it
+    // A pipeline that isn't placed doesn't run until a plugin starts it
     try testing.expectEqual(0, t.rounds(named("Sound")));
     const mix = t.provide(named("Mix"));
     mix.begin();
@@ -347,7 +347,164 @@ test "a plugin has loops and phases of its own, placed by anyone's, till it's go
     one.unload();
     _ = x.got();
     h.present();
-    try testing.expectEqual(2, h.plugins[1].phases().loops().len);
+    try testing.expectEqual(2, h.plugins[1].phases().pipelines().len);
+}
+
+/// One whose rounds are each for something.
+const skinning =
+    \\namespace Example;
+    \\use Wraith;
+    \\[Pipeline] struct Skinning { entity: EntityId, bones: u32 }
+    \\[Phase(Skinning)] struct Pose {}
+    \\[Phase(Skinning, after: Pose)] struct Settle {}
+    \\[Phase(Skinning)] struct Draw {}
+;
+
+/// As the plugin's code has it.
+const Skinning = extern struct {
+    entity: W.EntityId,
+    bones: u32,
+
+    pub const skry_type: Skry.TypeId = .{ .name = .from("Example.Skinning"), .hash = 0 };
+};
+
+/// `Skinning` with the hash its library gives it.
+fn typed(checked: anytype) Skry.TypeId {
+    const u = checked.seen().?.unit;
+    return .{ .name = .from("Example.Skinning"), .hash = u.decl(u.find("Example.Skinning").?).hash };
+}
+
+test "a pipeline with fields runs several rounds at once, each with its own context, and reuses them" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const one = &h.plugins[0];
+    const t = one.phases();
+    const checked = try declare(one, skinning);
+    defer gone(one, checked);
+    const T = typed(checked);
+
+    const Seen = struct {
+        t: W.Phases,
+        T: Skry.TypeId,
+        lock: os.sync.Mutex = .{},
+        sum: u32 = 0,
+        calls: u32 = 0,
+        wrong: u32 = 0,
+
+        fn context(s: *@This()) ?Skinning {
+            var x: Skinning = undefined;
+            return if (s.t.table.?.context(s.t.self, s.T, @ptrCast(&x))) x else null;
+        }
+
+        fn see(s: *@This()) void {
+            const x = s.context();
+            s.lock.lock();
+            defer s.lock.unlock();
+            const got = x orelse {
+                s.wrong += 1;
+                return;
+            };
+            if (@backingInt(got.entity) != got.bones) s.wrong += 1;
+            s.sum += got.bones;
+            s.calls += 1;
+        }
+    };
+    var seen: Seen = .{ .t = t, .T = T };
+    const heard = t.on(named("Pose"), .init(&seen, Seen.see));
+    defer heard.drop();
+
+    const provided = t.table.?.providePipeline(t.self, T);
+    defer provided.drop();
+    const of = struct {
+        fn of(n: u32) Skinning {
+            return .{ .entity = @fromBackingInt(n), .bones = n };
+        }
+    }.of;
+
+    // Two threads are in one of their own until both are
+    const Both = struct {
+        provided: @TypeOf(provided),
+        seen: *Seen,
+        in: os.atomic.Value(u32) = .init(0),
+        bad: os.atomic.Value(u32) = .init(0),
+
+        fn run(b: *@This(), n: u32) void {
+            for (0..50) |i| {
+                const x = of(n);
+                b.provided.table.?.begin(b.provided.self, @ptrCast(&x));
+                if (i == 0) {
+                    _ = b.in.fetchAdd(1, .acq_rel);
+                    while (b.in.load(.acquire) < 2) std.Thread.yield() catch {};
+                }
+                const got = b.seen.context();
+                if (got == null or got.?.bones != n) _ = b.bad.fetchAdd(1, .monotonic);
+                b.provided.table.?.end(b.provided.self);
+            }
+        }
+    };
+    var both: Both = .{ .provided = provided, .seen = &seen };
+    const other = try std.Thread.spawn(.{}, Both.run, .{ &both, 3 });
+    both.run(5);
+    other.join();
+    try testing.expectEqual(0, both.bad.load(.monotonic));
+    try testing.expectEqual(0, seen.wrong);
+    try testing.expectEqual(100, seen.calls);
+    try testing.expectEqual(50 * 3 + 50 * 5, seen.sum);
+    try testing.expect(seen.context() == null and !t.table.?.isOn(t.self, T));
+    const info = for (t.pipelines()) |x| {
+        if (std.mem.eql(u8, x.name.slice(), "Example.Skinning")) break x;
+    } else return error.Missing;
+    try testing.expectEqual(2, info.atOnce);
+    try testing.expectEqual(100, info.rounds);
+    // Nothing goes to "the next" of them
+    try testing.expect(t.queue(named("Pose"), .on).table == null);
+}
+
+test "a round runs its phases in order, one that's provided when it says, and what's inside another is its own" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const one = &h.plugins[0];
+    const t = one.phases();
+    const checked = try declare(one, skinning);
+    defer gone(one, checked);
+    var x: Trace = .{};
+    inline for (.{ "Pose", "Settle", "Draw" }, .{ "abc", "def", "uvw" }) |name, c| {
+        _ = t.before(named(name), x.work(c[0]));
+        _ = t.on(named(name), x.work(c[1]));
+        _ = t.after(named(name), x.work(c[2]));
+    }
+    const provided = t.table.?.providePipeline(t.self, typed(checked));
+    const draw = t.provide(named("Draw"));
+    // Outside of a round it's for nothing
+    draw.begin();
+    draw.end();
+    try testing.expectEqualStrings("", x.got());
+    const of: Skinning = .{ .entity = @fromBackingInt(1), .bones = 1 };
+    for (0..2) |_| {
+        provided.table.?.begin(provided.self, @ptrCast(&of));
+        try testing.expectEqualStrings("abcdef", x.got());
+        draw.begin();
+        try testing.expectEqualStrings("uv", x.got());
+        draw.end();
+        try testing.expectEqualStrings("w", x.got());
+        provided.table.?.end(provided.self);
+        try testing.expectEqualStrings("", x.got());
+    }
+    // One in another, which ends what's open in it
+    provided.table.?.begin(provided.self, @ptrCast(&of));
+    provided.table.?.begin(provided.self, @ptrCast(&of));
+    draw.begin();
+    _ = x.got();
+    provided.table.?.end(provided.self);
+    try testing.expectEqualStrings("w", x.got());
+    provided.table.?.end(provided.self);
+    try testing.expectEqualStrings("", x.got());
+    // One that's never ended is over as its provider goes
+    provided.table.?.begin(provided.self, @ptrCast(&of));
+    provided.drop();
+    try testing.expect(!t.table.?.isOn(t.self, typed(checked)));
 }
 
 /// A callback that drops itself the first time it runs.

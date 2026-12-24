@@ -7,6 +7,8 @@ const memory = @import("lib_memory");
 const lang = @import("skry_lang");
 const Checked = @import("../PluginSkry.zig").Checked;
 const Component = @import("Component.zig");
+const Answers = @import("../game/Answers.zig");
+const Bridges = @import("../Bridges.zig");
 const list = @import("../collections/list.zig");
 const Field = @import("../settings/Field.zig");
 const W = @import("wraith").Wraith;
@@ -63,7 +65,8 @@ fn fill(s: *Stored, checked: ?*const Checked, names_entities: bool, x: dyn.Value
     if (checked) |k| k.ref();
 }
 
-fn gather(a: Allocator, x: dyn.Value, all: *std.ArrayList(W.EntityId)) (Allocator.Error || dyn.Value.Error)!void {
+/// Adds the entities in `x` to `all`.
+pub fn gather(a: Allocator, x: dyn.Value, all: *std.ArrayList(W.EntityId)) (Allocator.Error || dyn.Value.Error)!void {
     if (Field.isEntity(x.unit, x.type)) return all.append(a, @as(*const W.EntityId, @ptrCast(@alignCast(x.ptr))).*);
     switch (x.kind()) {
         .optional => if (try x.some()) |y| try gather(a, y, all),
@@ -171,6 +174,27 @@ pub fn converted(a: Allocator, x: dyn.Value, c: *const Component) error{OutOfMem
     const out = try c.start(a);
     found.bridge.convertValue(found.first, x, out) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     return out;
+}
+
+/// Puts `x` at `to` as `T`, its text and lists still `x`'s, or in this task's answers if they're converted.
+/// False if neither version works as the other, which `Bridges` logs.
+pub fn copyAs(bridges: *Bridges, x: dyn.Value, T: Type, to: [*]u8) error{OutOfMemory}!bool {
+    const n: usize = @intCast(T.unit.mem(T.type, T.variant).size);
+    if (x.unit == T.unit and x.type == T.type and x.variant == T.variant) {
+        @memcpy(to[0..n], x.ptr[0..n]);
+        return true;
+    }
+    const a = try Answers.fresh();
+    var why: []const u8 = "";
+    const found = try bridges.between(a, .{ .unit = x.unit, .variant = x.variant }, .{ .unit = T.unit, .variant = T.variant }, &why) orelse return false;
+    if (found.bridge.isAlike(found.first, x.type)) {
+        @memcpy(to[0..n], x.ptr[0..n]);
+        return true;
+    }
+    const out = try dyn.fill.make(a, T.unit, T.variant, T.type);
+    found.bridge.convertValue(found.first, x, out) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else false;
+    @memcpy(to[0..n], out.ptr[0..n]);
+    return true;
 }
 
 /// A type in one unit.

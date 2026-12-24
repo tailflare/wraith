@@ -66,7 +66,7 @@ pub const Harness = struct {
         h.settings = .{ .a = a, .chosen = &h.player.chosen, .runtime = h.runtime, .log = &h.log, .input = &h.display.input };
         h.history = .{ .a = a, .log = &h.log };
         try h.scene.init(a, &h.log, &h.bridges, &h.api.unit, h.api.variant);
-        try h.display.graphics.declare(&h.api.unit, h.api.variant);
+        try h.display.graphics.declare(&h.api.unit, h.api.variant, &h.bridges);
         h.scene.follow(&h.display.graphics.phases);
         h.assets = try .init(a);
         h.host_plugin = .{};

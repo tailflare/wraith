@@ -56,7 +56,7 @@ pub fn line(s: *Speed, ui: Ui.View, entities: []const W.EntityId) void {
 
 fn show(s: *Speed, ui: Ui.View, entities: []const W.EntityId, title: []const u8, is_line: bool) void {
     const x = s.a.create(Row) catch return;
-    x.* = .{ .of = s, .title = title, .is_line = is_line, .entities = s.a.dupe(W.EntityId, entities) catch return s.a.destroy(x) };
+    x.* = .{ .of = s, .title = title, .is_line = is_line, .entities = s.a.dupe(W.EntityId, entities) catch return s.a.destroy(x), .scratch = .init(s.a) };
     ui.live(1, .owned(x, Row.build, Row.drop));
 }
 
@@ -71,8 +71,12 @@ const Row = struct {
     entities: []const W.EntityId,
     now: Now = .{ .can = false },
 
+    /// Reused by each build.
+    scratch: std.heap.ArenaAllocator,
+
     fn drop(x: *Row) void {
         const a = x.of.a;
+        x.scratch.deinit();
         a.free(x.entities);
         a.destroy(x);
     }
@@ -116,9 +120,8 @@ const Row = struct {
     fn others(x: *Row, ui: Ui.View) void {
         const s = x.of;
         if (x.entities.len == 0) return;
-        var arena: std.heap.ArenaAllocator = .init(s.a);
-        defer arena.deinit();
-        const a = arena.allocator();
+        defer _ = x.scratch.reset(.retain_capacity);
+        const a = x.scratch.allocator();
         const said = x.saysOf(a, s.speeds.drivers(x.entities[x.entities.len - 1])) catch return;
         if (said.len > 0) ui.with(.{ .key = .from("others"), .tone = .quiet }).text(said);
     }

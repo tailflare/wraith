@@ -1,4 +1,4 @@
-//! `Wraith.Phases`: work in the phases of the game's loops, each one of a plugin's `Things`.
+//! `Wraith.Phases`: work in the phases of the game's pipelines, each one of a plugin's `Things`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,6 +9,7 @@ const Checked = @import("../PluginSkry.zig").Checked;
 const Tasks = @import("../Tasks.zig");
 const Things = @import("../Things.zig");
 const Phases = @import("Phases.zig");
+const Stored = @import("../scene/Stored.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
@@ -35,17 +36,24 @@ pub const State = struct {
     }
 };
 
-/// A `Phase` or `Loop` its code names.
+/// A `Phase` or `Pipeline` its code names.
 pub const Named = struct {
     things: *Things,
-    is: union(enum) { phase: *Phases.Phase, loop: *Phases.Loop },
+    is: union(enum) { phase: *Phases.Phase, pipeline: *Phases.Pipeline },
+
+    /// Its type, for a `Pipeline` with fields.
+    type: ?Stored.Type = null,
 
     pub fn make(things: *Things, T: Skry.TypeId, why: *[]const u8) ByType.Error!Named {
-        return .{ .things = things, .is = switch (things.display.graphics.phases.find(T.name.slice())) {
-            .phase => |x| .{ .phase = x },
-            .loop => |x| .{ .loop = x },
-            .none => return ByType.failed(why, "it isn't a Phase or a Loop"),
-        } };
+        const l = switch (things.display.graphics.phases.find(T.name.slice())) {
+            .phase => |x| return .{ .things = things, .is = .{ .phase = x } },
+            .pipeline => |x| x,
+            .none => return ByType.failed(why, "it isn't a Phase or a Pipeline"),
+        };
+        if (!l.is_pooled) return .{ .things = things, .is = .{ .pipeline = l } };
+        const seen, const t = try ByType.typeIn(things.phases.seen, T, why);
+        if (seen.unit.mem(t, seen.variant).alignment > 16) return ByType.failed(why, "its fields need more than 16 bytes of alignment");
+        return .{ .things = things, .is = .{ .pipeline = l }, .type = .{ .unit = seen.unit, .variant = seen.variant, .type = t } };
     }
 };
 
@@ -142,14 +150,14 @@ pub const PluginPhases = opaque {
     pub fn phase(t: *PluginPhases, T: Skry.TypeId) ?*Phases.Phase {
         const n = t.named(T) orelse return null;
         if (n.is == .phase) return n.is.phase;
-        t.things().say("{s} is a Loop, and this takes a Phase", .{T.name.slice()});
+        t.things().say("{s} is a Pipeline, and this takes a Phase", .{T.name.slice()});
         return null;
     }
 
-    fn loop(t: *PluginPhases, T: Skry.TypeId) ?*Phases.Loop {
+    fn pipeline(t: *PluginPhases, T: Skry.TypeId) ?*Named {
         const n = t.named(T) orelse return null;
-        if (n.is == .loop) return n.is.loop;
-        t.things().say("{s} is a Phase, and this takes a Loop", .{T.name.slice()});
+        if (n.is == .pipeline) return n;
+        t.things().say("{s} is a Phase, and this takes a Pipeline", .{T.name.slice()});
         return null;
     }
 
@@ -175,6 +183,10 @@ pub const PluginPhases = opaque {
 
     pub fn queue(t: *PluginPhases, T: Skry.TypeId, when: W.When) Skry.Queue {
         const x = t.phase(T) orelse return .none;
+        if (x.pipeline.is_pooled) {
+            t.things().say("nothing can be queued to {s}, as its Pipeline has fields, so its next round could be for anything", .{x.name});
+            return .none;
+        }
         switch (when) {
             .before, .on, .after => {},
             _ => return .none,
@@ -191,15 +203,33 @@ pub const PluginPhases = opaque {
         return .from(Phases.Provided.create(t.things(), x) catch return .none);
     }
 
+    pub fn providePipeline(t: *PluginPhases, T: Skry.TypeId) W.ProvidedPipeline(Skry.AnyValue) {
+        const n = t.pipeline(T) orelse return .none;
+        const of = n.type orelse {
+            t.things().say("{s} has no fields, so its phases are provided instead", .{T.name.slice()});
+            return .none;
+        };
+        return Phases.ProvidedPipeline.create(t.things(), n.is.pipeline, of) catch .none;
+    }
+
+    pub fn context(t: *PluginPhases, T: Skry.TypeId, out: *Skry.AnyValue) bool {
+        const n = t.pipeline(T) orelse return false;
+        const of = n.type orelse return false;
+        const p = &t.things().display.graphics.phases;
+        const x = (p.roundHere(n.is.pipeline) orelse return false).context;
+        return Stored.copyAs(p.bridges orelse return false, x, of, @ptrCast(out)) catch false;
+    }
+
     pub fn rounds(t: *PluginPhases, T: Skry.TypeId) u64 {
-        return (t.loop(T) orelse return 0).rounds.load(.monotonic);
+        return (t.pipeline(T) orelse return 0).is.pipeline.rounds.load(.monotonic);
     }
 
     pub fn isOn(t: *PluginPhases, T: Skry.TypeId) bool {
-        return (t.loop(T) orelse return false).isHere();
+        const l = (t.pipeline(T) orelse return false).is.pipeline;
+        return if (l.is_pooled) t.things().display.graphics.phases.roundHere(l) != null else l.isHere();
     }
 
-    pub fn loops(t: *PluginPhases) skry.ConstSlice(W.LoopInfo) {
+    pub fn pipelines(t: *PluginPhases) skry.ConstSlice(W.PipelineInfo) {
         const a = Answers.fresh() catch return .empty;
         return .from(t.things().display.graphics.phases.infos(a) catch return .empty);
     }

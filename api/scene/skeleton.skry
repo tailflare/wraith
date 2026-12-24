@@ -27,7 +27,12 @@ struct Skeleton { bones: []const Bone }
 
 /// Where each bone of its `Skeleton` is in the game's world, in the same order.
 [Component(live), Needs(Skeleton), Icon("accessibility")]
-struct Pose { bones: Collections.List<Math.Mat4d> }
+struct Pose {
+    /// Where the whole of it is in the world, which moves its bones. All zeros is nowhere special.
+    [Hidden] model: Math.Mat4d,
+
+    bones: Collections.List<Math.Mat4d>,
+}
 
 /// Null values stay the game's.
 struct BoneOverride {

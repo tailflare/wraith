@@ -12,6 +12,7 @@ const Loop = @import("../time/Loop.zig");
 const Input = @import("../input/Input.zig");
 const Layers = @import("../overlay/Layers.zig");
 const Phases = @import("Phases.zig");
+const Bridges = @import("../Bridges.zig");
 const Images = @import("Images.zig");
 const Things = @import("../Things.zig");
 const Writer = @import("lib_handover").Writer;
@@ -78,8 +79,9 @@ pub fn init(g: *Graphics, a: std.mem.Allocator, fibers: *Fibers) void {
     g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .hints = .{ .a = a }, .fullscreens = .{ .a = a } };
 }
 
-/// Adds the phases from `unit`, the API's.
-pub fn declare(g: *Graphics, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
+/// Adds the phases from `unit`, the API's. What rounds are for goes through `bridges`.
+pub fn declare(g: *Graphics, unit: *const Unit, variant: usize, bridges: *Bridges) error{OutOfMemory}!void {
+    g.phases.bridges = bridges;
     try g.phases.declare(unit, variant, true);
     g.phases.phaseOf(W.DrawUi).opens = .{ .context = g, .call = copyLive };
 }

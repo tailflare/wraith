@@ -164,7 +164,7 @@ pub fn start(init: *const L.Init) !*Runtime {
     // A daemon with its own pipe says where when joining
     if (pipe.len == 0) r.reportIn(core.Roots.ofUser(r.found.allocator()) catch null, r.about.said.bin.slice());
     r.display.init(.{ .graphics = usage.heap.named("graphics"), .audio = usage.heap.named("audio"), .input = usage.heap.named("input"), .windows = usage.heap.named("windows"), .overlay = usage.heap.named("overlay") }, &r.fibers);
-    try r.display.graphics.declare(&r.api.unit, r.api.variant);
+    try r.display.graphics.declare(&r.api.unit, r.api.variant, &r.bridges);
     r.scene.follow(&r.display.graphics.phases);
     r.display.overlay.layers.camera = .{ .context = r, .now = cameraNow };
     r.display.start(init.early, .at(@intCast(init.handover))) catch |err| r.print(.err, "can't hook the game's graphics: {t}", .{err});

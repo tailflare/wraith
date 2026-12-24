@@ -163,7 +163,7 @@ pub fn init(h: *Harness, on_fibers: bool) !void {
     h.api = try .init(a);
     h.bridges = .{ .a = a };
     h.display.init(.of(a), &h.fibers);
-    try h.display.graphics.declare(&h.api.unit, h.api.variant);
+    try h.display.graphics.declare(&h.api.unit, h.api.variant, &h.bridges);
     h.log = .init(a);
     h.chosen = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
     h.settings = .{ .a = a, .chosen = &h.chosen, .runtime = h.runtime, .log = &h.log, .input = &h.display.input };

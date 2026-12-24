@@ -5,6 +5,7 @@ const dyn = @import("skry_dyn");
 const os = @import("lib_os");
 const wraith = @import("wraith");
 const Difference = @import("Difference.zig");
+const Overriding = @import("Overriding.zig");
 const Phases = @import("../graphics/Phases.zig");
 const Reader = @import("Reader.zig");
 const Scene = @import("Scene.zig");
@@ -24,7 +25,7 @@ going_on: Phases.Edits = undefined,
 
 going_off: Phases.Edits = undefined,
 
-/// Held as they're put on or taken off.
+/// Held as they're put on or taken off, but by rounds of a pipeline with fields.
 lock: os.sync.Mutex = .{},
 
 /// They're on, by `thread`.
@@ -41,11 +42,41 @@ seen: std.array_hash_map.Auto(Key, Seen) = .empty,
 
 round: u64 = 0,
 
-/// The round's.
-puts: std.ArrayList(Put) = .empty,
+/// For `began` and `ended` without a round of their own, under `lock`.
+going: Going,
 
-/// One round's memory.
-arena: std.heap.ArenaAllocator,
+/// Those of rounds that can run at once, while they're unused. Under the scene's lock.
+spare: std.ArrayList(*Going) = .empty,
+
+/// How many of those there are, used or not.
+made: usize = 0,
+
+/// One time they're put on or taken off.
+pub const Going = struct {
+    /// Only these entities', or null for all.
+    only: ?[]const W.EntityId = null,
+
+    round: u64 = 0,
+    puts: std.ArrayList(Put) = .empty,
+
+    /// Its memory.
+    arena: std.heap.ArenaAllocator,
+
+    pub fn has(g: *const Going, entity: W.EntityId) bool {
+        return std.mem.findScalar(W.EntityId, g.only orelse return true, entity) != null;
+    }
+
+    fn clear(g: *Going, a: Allocator) void {
+        for (g.puts.items) |*x| x.deinit(a);
+        g.puts.clearRetainingCapacity();
+        _ = g.arena.reset(.retain_capacity);
+    }
+
+    fn deinit(g: *Going, a: Allocator) void {
+        g.puts.deinit(a);
+        g.arena.deinit();
+    }
+};
 
 pub const Point = struct {
     phase: *Phases.Phase,
@@ -130,28 +161,68 @@ pub fn deinit(d: *Applying) void {
     d.entries.deinit(a);
     for (d.seen.values()) |x| x.value.unref();
     d.seen.deinit(a);
-    d.puts.deinit(a);
-    d.arena.deinit();
+    d.going.deinit(a);
+    for (d.spare.items) |g| {
+        g.deinit(a);
+        a.destroy(g);
+    }
+    d.spare.deinit(a);
 }
 
 /// Has its phases put them on and take them off, from now on.
 pub fn follow(d: *Applying, phases: *Phases) void {
     const span = d.span.?;
-    d.going_on = .{ .hook = .{ .context = d, .call = began } };
-    d.going_off = .{ .hook = .{ .context = d, .call = ended } };
+    d.going_on = .{ .context = d, .call = began };
+    d.going_off = .{ .context = d, .call = ended };
     if (span.to) |to| phases.addEdits(&to.moment().off, &d.going_off);
     phases.addEdits(&span.from.moment().on, &d.going_on);
 }
 
-fn began(context: *anyopaque) void {
-    putOn(@ptrCast(@alignCast(context)));
+fn began(context: *anyopaque, round: ?*const Phases.Round) void {
+    const d: *Applying = @ptrCast(@alignCast(context));
+    d.within(round orelse return d.putOn(), put);
 }
 
-fn ended(context: *anyopaque) void {
-    takeOff(@ptrCast(@alignCast(context)));
+fn ended(context: *anyopaque, round: ?*const Phases.Round) void {
+    const d: *Applying = @ptrCast(@alignCast(context));
+    d.within(round orelse return d.takeOff(), takeAll);
 }
 
-fn comesOff(d: *const Applying) bool {
+/// Does `what` for the entities `round` is for, as others do for theirs.
+fn within(d: *Applying, round: *const Phases.Round, comptime what: fn (*Applying, *Going) void) void {
+    if (round.entities.items.len == 0) return;
+    const g = d.takeGoing() catch return d.lost();
+    defer d.giveGoing(g);
+    g.only = round.entities.items;
+    what(d, g);
+}
+
+fn takeGoing(d: *Applying) error{OutOfMemory}!*Going {
+    const s = d.scene;
+    s.lock.lock();
+    defer s.lock.unlock();
+    if (d.spare.pop()) |g| return g;
+    try d.spare.ensureTotalCapacity(s.a, d.made + 1);
+    const g = try s.a.create(Going);
+    g.* = .{ .arena = .init(s.a) };
+    d.made += 1;
+    return g;
+}
+
+fn giveGoing(d: *Applying, g: *Going) void {
+    const s = d.scene;
+    g.clear(s.a);
+    s.lock.lock();
+    defer s.lock.unlock();
+    d.spare.appendAssumeCapacity(g);
+}
+
+/// Whether it goes on in rounds that can run at once.
+fn isPooled(d: *const Applying) bool {
+    return if (d.span) |x| x.from.phase.pipeline.is_pooled else false;
+}
+
+pub fn comesOff(d: *const Applying) bool {
     return if (d.span) |x| x.to != null else true;
 }
 
@@ -165,11 +236,13 @@ pub fn leave(d: *Applying, x: *Reader) void {
         s.moved();
         if (!d.comesOff() or !d.isIn(x)) return;
     }
+    // One round's work is over once it is
+    if (d.span) |y| if (y.to.?.phase.pipeline.is_pooled) return (s.phases orelse return).waitOut(y.to.?.phase.pipeline);
     // From inside its own work, that's done after
     if (d.thread.load(.acquire) == os.thread.currentId()) {
         if (!d.lock.tryLock()) return;
         defer d.lock.unlock();
-        return d.takeAll();
+        return d.takeAll(&d.going);
     }
     const to = if (d.span) |y| y.to.? else Point{ .phase = (s.phases orelse return).phaseOf(W.Update), .when = .before };
     var nothing: u8 = 0;
@@ -182,7 +255,7 @@ pub fn leave(d: *Applying, x: *Reader) void {
 fn isIn(d: *const Applying, x: *const Reader) bool {
     return for (d.entries.keys(), d.entries.values()) |key, e| {
         if (e.on and key.kind == x.handle.kind and x.attached.contains(key.entity)) break true;
-    } else false;
+    } else d.scene.overriding.isOn(d, x);
 }
 
 fn lost(d: *Applying) void {
@@ -194,43 +267,49 @@ pub fn putOn(d: *Applying) void {
     d.lock.lock();
     defer d.lock.unlock();
     // The last round never got to where they come off
-    if (d.comesOff()) d.takeAll();
+    if (d.comesOff()) d.takeAll(&d.going);
     d.thread.store(os.thread.currentId(), .release);
     d.is_on.store(true, .release);
-    defer {
-        for (d.puts.items) |*x| x.deinit(d.scene.a);
-        d.puts.clearRetainingCapacity();
-        _ = d.arena.reset(.retain_capacity);
-    }
-    d.scene.gather(d, &d.puts) catch return d.lost();
-    if (d.puts.items.len == 0 and d.entries.count() == 0 and d.seen.count() == 0) return;
-    d.round += 1;
-    d.putAll() catch d.lost();
-    d.prune();
+    defer d.going.clear(d.scene.a);
+    d.put(&d.going);
 }
 
-fn putAll(d: *Applying) error{OutOfMemory}!void {
+fn put(d: *Applying, g: *Going) void {
     const s = d.scene;
-    const a = d.arena.allocator();
+    s.gather(d, g) catch return d.lost();
+    {
+        s.lock.lock();
+        defer s.lock.unlock();
+        d.round += 1;
+        g.round = d.round;
+    }
+    if (g.puts.items.len > 0) d.putAll(g) catch d.lost();
+    Overriding.putAll(s, d, g) catch d.lost();
+    d.prune(g);
+}
+
+fn putAll(d: *Applying, g: *Going) error{OutOfMemory}!void {
+    const s = d.scene;
+    const a = g.arena.allocator();
     // All read before any's changed, as one can move another
-    for (d.puts.items) |*p| {
+    for (g.puts.items) |*p| {
         p.by = s.writerOf(p.kind, p.entity) orelse continue;
         p.to = try d.wanted(a, p);
     }
-    for (d.puts.items) |*p| if (p.to) |to| {
+    for (g.puts.items) |*p| if (p.to) |to| {
         const w = p.by.?;
-        w.write(p.entity, to, .apply) catch |err| {
+        w.write(a, p.entity, to, .apply) catch |err| {
             s.cantPut(w, p, err);
             p.to = null;
         };
     };
-    for (d.puts.items) |*p| if (p.to != null) {
+    for (g.puts.items) |*p| if (p.to != null) {
         if (p.what == .set) s.wrote(p.kind, p.entity);
         if (p.what != .holding) continue;
         const now = try p.by.?.now(a, p.entity) orelse continue;
-        try d.enter(.{ .kind = p.kind, .entity = p.entity }, &p.by.?.handle.component, p.was, now);
+        try d.enter(.{ .kind = p.kind, .entity = p.entity }, &p.by.?.handle.component, p.was, now, g.round);
     };
-    if (d.comesOff()) for (d.puts.items) |p| if (p.to != null and p.what == .holding) try d.see(p.entity);
+    if (d.comesOff()) for (g.puts.items) |p| if (p.to != null and p.what == .holding) try d.see(g, p.entity);
 }
 
 /// What to write for `p`, or null if there's nothing to.
@@ -273,7 +352,7 @@ fn gamesOf(d: *Applying, a: Allocator, p: *const Put, w: *Reader, now: dyn.Value
     return Difference.back(a, now, try with.as(a, c) orelse return now, try e.was.as(a, c) orelse return now);
 }
 
-fn enter(d: *Applying, key: Key, c: *const @import("Component.zig"), was: dyn.Value, with: dyn.Value) error{OutOfMemory}!void {
+fn enter(d: *Applying, key: Key, c: *const @import("Component.zig"), was: dyn.Value, with: dyn.Value, round: u64) error{OutOfMemory}!void {
     const s = d.scene;
     s.lock.lock();
     defer s.lock.unlock();
@@ -283,7 +362,7 @@ fn enter(d: *Applying, key: Key, c: *const @import("Component.zig"), was: dyn.Va
     errdefer after.unref();
     const at = try d.entries.getOrPut(s.a, key);
     if (at.found_existing) at.value_ptr.unref();
-    at.value_ptr.* = .{ .was = before, .with = after, .round = d.round };
+    at.value_ptr.* = .{ .was = before, .with = after, .round = round };
 }
 
 fn hold(key: Key, c: *const @import("Component.zig"), x: dyn.Value) error{OutOfMemory}!?*Stored {
@@ -294,12 +373,16 @@ fn hold(key: Key, c: *const @import("Component.zig"), x: dyn.Value) error{OutOfM
 }
 
 /// Remembers all of `entity` that goes on with it, as moving one can change another.
-fn see(d: *Applying, entity: W.EntityId) error{OutOfMemory}!void {
+fn see(d: *Applying, g: *Going, entity: W.EntityId) error{OutOfMemory}!void {
     const s = d.scene;
-    const a = d.arena.allocator();
+    const a = g.arena.allocator();
     for (try s.kindsBy(a, d, entity)) |k| {
         const key: Key = .{ .kind = k, .entity = entity };
-        if (d.seen.get(key)) |x| if (x.round == d.round) continue;
+        {
+            s.lock.lock();
+            defer s.lock.unlock();
+            if (d.seen.get(key)) |x| if (x.round == g.round) continue;
+        }
         var i: usize = 0;
         const w = s.nextOf(k, entity, false, &i) orelse continue;
         defer Scene.letGo(w);
@@ -310,26 +393,26 @@ fn see(d: *Applying, entity: W.EntityId) error{OutOfMemory}!void {
         errdefer made.unref();
         const at = try d.seen.getOrPut(s.a, key);
         if (at.found_existing) at.value_ptr.value.unref();
-        at.value_ptr.* = .{ .value = made, .round = d.round };
+        at.value_ptr.* = .{ .value = made, .round = g.round };
     }
 }
 
 /// Forgets what has no edit now.
-fn prune(d: *Applying) void {
+fn prune(d: *Applying, g: *const Going) void {
     const s = d.scene;
     s.lock.lock();
     defer s.lock.unlock();
     var i = d.entries.count();
     while (i > 0) {
         i -= 1;
-        if (d.entries.values()[i].round == d.round) continue;
+        if (d.entries.values()[i].round == g.round or !g.has(d.entries.keys()[i].entity)) continue;
         d.entries.values()[i].unref();
         d.entries.swapRemoveAt(i);
     }
     i = d.seen.count();
     while (i > 0) {
         i -= 1;
-        if (d.seen.values()[i].round == d.round) continue;
+        if (d.seen.values()[i].round == g.round or !g.has(d.seen.keys()[i].entity)) continue;
         d.seen.values()[i].value.unref();
         d.seen.swapRemoveAt(i);
     }
@@ -337,22 +420,21 @@ fn prune(d: *Applying) void {
 
 /// Puts the game's values back, but for what the game has changed since.
 pub fn takeOff(d: *Applying) void {
-    if (!d.is_on.load(.acquire)) return;
+    if (!d.is_on.load(.acquire) and !d.isPooled()) return;
     d.lock.lock();
     defer d.lock.unlock();
-    d.takeAll();
+    d.takeAll(&d.going);
     d.is_on.store(false, .release);
 }
 
-/// Under its lock.
-fn takeAll(d: *Applying) void {
-    if (d.entries.count() == 0) return;
-    defer _ = d.arena.reset(.retain_capacity);
+/// Under its lock, unless it's a round's.
+fn takeAll(d: *Applying, g: *Going) void {
+    defer _ = g.arena.reset(.retain_capacity);
+    Overriding.takeAll(d.scene, d, g) catch d.lost();
     // Few, and an entity can go meanwhile
-    var i: usize = 0;
-    while (d.next(&i)) |x| {
+    while (d.next(g)) |x| {
         defer x.unref();
-        d.takeOne(x) catch d.lost();
+        d.takeOne(g, x) catch d.lost();
     }
 }
 
@@ -367,21 +449,25 @@ const Taken = struct {
     }
 };
 
-fn next(d: *Applying, i: *usize) ?Taken {
+/// One that's on, which it no longer is.
+fn next(d: *Applying, g: *const Going) ?Taken {
     const s = d.scene;
     s.lock.lock();
     defer s.lock.unlock();
-    while (i.* < d.entries.count()) {
-        const key = d.entries.keys()[i.*];
-        const e = &d.entries.values()[i.*];
-        // It's to stay where it is
-        if (e.on and s.staysOn(key.kind, key.entity)) {
-            e.unref();
-            d.entries.swapRemoveAt(i.*);
+    var i: usize = 0;
+    while (i < d.entries.count()) {
+        const key = d.entries.keys()[i];
+        const e = &d.entries.values()[i];
+        if (!e.on or !g.has(key.entity)) {
+            i += 1;
             continue;
         }
-        i.* += 1;
-        if (!e.on) continue;
+        // It's to stay where it is
+        if (s.staysOn(key.kind, key.entity)) {
+            e.unref();
+            d.entries.swapRemoveAt(i);
+            continue;
+        }
         e.on = false;
         e.was.ref();
         e.with.ref();
@@ -390,15 +476,15 @@ fn next(d: *Applying, i: *usize) ?Taken {
     return null;
 }
 
-fn takeOne(d: *Applying, x: Taken) error{OutOfMemory}!void {
+fn takeOne(d: *Applying, g: *Going, x: Taken) error{OutOfMemory}!void {
     const s = d.scene;
-    const a = d.arena.allocator();
+    const a = g.arena.allocator();
     const w = s.readerBy(x.key.kind, x.key.entity, d) orelse return;
     defer Scene.letGo(w);
     const c = &w.handle.component;
     const now = try w.now(a, x.key.entity) orelse return;
     const to = try Difference.back(a, now, try x.with.as(a, c) orelse return, try x.was.as(a, c) orelse return);
-    w.write(x.key.entity, to, .rollback) catch |err| return s.cantPutBack(w, x.key.kind, x.key.entity, err);
+    w.write(a, x.key.entity, to, .rollback) catch |err| return s.cantPutBack(w, x.key.kind, x.key.entity, err);
     const left = try w.now(a, x.key.entity) orelse return;
     s.lock.lock();
     defer s.lock.unlock();
@@ -422,6 +508,7 @@ pub fn seenOf(d: *const Applying, kind: *Scene.Kind, entity: W.EntityId) ?*Store
 /// `entity`'s gone. Under the scene's lock.
 pub fn forget(d: *Applying, kind: *Scene.Kind, entity: W.EntityId) void {
     const key: Key = .{ .kind = kind, .entity = entity };
+    d.scene.overriding.forget(d.scene.a, key);
     if (d.entries.fetchSwapRemove(key)) |x| x.value.unref();
     if (d.seen.fetchSwapRemove(key)) |x| x.value.value.unref();
 }

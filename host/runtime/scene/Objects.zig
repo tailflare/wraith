@@ -184,11 +184,12 @@ const Each = struct {
     pub fn call(e: Each, args: struct { Doing }) void {
         const d = args[0];
         const p = d.handle.of;
-        var buffer: [2048]u8 align(16) = undefined;
-        var first: std.heap.BufferFirstAllocator = .init(&buffer, p.scene.a);
-        var arena: std.heap.ArenaAllocator = .init(first.allocator());
-        defer arena.deinit();
-        var on: Mapping.On = .{ .seen = p.checked.?, .locating = p.locating.?, .runtime = p.things.tasks.runtime, .a = arena.allocator(), .object = 0, .entity = undefined };
+        const room = p.scene.scratch.take() catch |err| return switch (d.what) {
+            .read => p.say("out of memory to read {s}", .{d.handle.component.name}),
+            .write => |w| w.failure.* = err,
+        };
+        defer p.scene.scratch.give(room);
+        var on: Mapping.On = .{ .seen = p.checked.?, .locating = p.locating.?, .runtime = p.things.tasks.runtime, .a = room.arena.allocator(), .object = 0, .entity = undefined };
         switch (d.what) {
             .read => |r| {
                 const words = wordsOf(d.handle.sources);
@@ -203,7 +204,7 @@ const Each = struct {
                         if (gave) if (r.given) |all| {
                             all[i * words + n / 32] |= @as(u32, 1) << @intCast(n % 32);
                         };
-                        _ = arena.reset(.retain_capacity);
+                        _ = room.arena.reset(.retain_capacity);
                     }
                 }
             },

@@ -2,23 +2,28 @@ namespace Wraith;
 
 /// Repeating work made of `Phase`s, like a game's physics.
 ///
-///     [Loop(after: Game)] struct Physics;
+///     [Pipeline(after: Game)] struct Physics;
 ///     [Phase(Physics)] struct Step;
 ///     [Phase(Physics, after: Step)] struct Settle;
+///
+/// Its fields are what one round of it is for. With any, a plugin starts its rounds, and several can run at once.
+///
+///     [Pipeline] struct Skinning { entity: EntityId }
+///     [Phase(Skinning)] struct WriteBones;
 [On(struct)]
-attribute Loop {
-    /// The loop to run right before. Use this or `after`, not both.
+attribute Pipeline {
+    /// The pipeline to run right before. Use this or `after`, not both. Not for one with fields.
     before: ?name,
 
     /// Like `before`, but after all of the other's have run.
     after: ?name,
 }
 
-/// A step of a `Loop` that plugins can run code before, at or after, using `Phases`.
-/// A plugin can `provide` the exact moment. Otherwise it runs next to the phase or loop it names. It runs once per round.
+/// A step of a `Pipeline` that plugins can run code before, at or after, using `Phases`.
+/// A plugin can `provide` the exact moment. Otherwise it runs next to the phase or pipeline it names. It runs once per round.
 [On(struct)]
 attribute Phase {
-    loop: name,
+    pipeline: name,
 
     /// Only one of the two.
     before: ?name,
@@ -30,7 +35,7 @@ attribute Phase {
 }
 
 /// The game's frames, around each present.
-[Loop] struct Render;
+[Pipeline] struct Render;
 
 /// The UI is drawn into the game's image here. Before it there's only the game's frame.
 [Phase(Render)] struct DrawUi;
@@ -39,7 +44,7 @@ attribute Phase {
 [Phase(Render, after: DrawUi)] struct Present;
 
 /// The game's updates.
-[Loop(before: Render)] struct Game;
+[Pipeline(before: Render)] struct Game;
 
 /// The game's update. If no plugin provides it, it's everything between two frames. The scene is read as it ends, unless `Scene.readIn` says otherwise.
 [Phase(Game, after: Present, until: DrawUi)] struct Update;

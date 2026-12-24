@@ -57,8 +57,8 @@ pub const Now = struct {
     can_freeze: bool = false,
     frozen: bool = false,
 
-    /// Whether any bone of its entity is posed.
-    posed: bool = false,
+    /// Whether anything on or under it is edited.
+    edited: bool = false,
 
     /// Some bone of it has a rest pose.
     can_rest: bool = false,
@@ -108,9 +108,10 @@ fn read(x: *Commands) !Now {
     const frozen = x.speed.frozen(v, tops);
     now.can_freeze = frozen.can;
     now.frozen = frozen.is;
-    for (v.having("Wraith.SkeletonOverride")) |one| {
-        if (pose.isPosed(scene, v, one) and std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) != null) now.posed = true;
-    }
+    for (v.edits()) |one| if (isUnder(scene, v, one.entity, tops)) {
+        now.edited = true;
+        break;
+    };
     if (scene.components(W.SkeletonOverride).applied() == .yes) for (v.having("Wraith.Skeleton")) |one| {
         if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
         for (pose.bonesOf(scene, v, one)) |b| if (b.parent.get() != null and b.rest.get() != null) {
@@ -174,17 +175,32 @@ pub fn freeze(x: *Commands) void {
     x.speed.freeze(v, tops, !x.now.frozen);
 }
 
-pub fn resetPose(x: *Commands) void {
+/// Undoes every edit to the selected and what's under them, as one step.
+pub fn reset(x: *Commands) void {
     const scene = x.api.scene();
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
     const tops = x.topsOf(scene, v, x.picker.all()) catch return;
-    for (v.having("Wraith.SkeletonOverride")) |one| {
-        if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
-        pose.set(scene, one, &.{}, &.{}) catch |err| std.log.warn("can't restore it: {t}", .{err});
+    for (v.edits()) |one| {
+        if (!isUnder(scene, v, one.entity, tops)) continue;
+        const name = one.component.slice();
+        (if (one.kind == .state) scene.remove(one.entity, name) else scene.letGo(one.entity, name)) catch |err| std.log.warn("can't reset {s}: {t}", .{ name, err });
     }
-    x.steps.did("Reset pose");
+    x.steps.did("Reset");
+}
+
+/// Whether it's one of `tops`, or on one.
+fn isUnder(scene: W.Scene, v: W.SceneView, entity: W.EntityId, tops: []const W.EntityId) bool {
+    var at = entity;
+    // A game can have two under each other
+    for (0..256) |_| {
+        if (std.mem.findScalar(W.EntityId, tops, at) != null) return true;
+        const parent = scene.components(W.Parent).read(v, at) orelse return false;
+        if (parent.entity == at) return false;
+        at = parent.entity;
+    }
+    return false;
 }
 
 /// Each bone of the selected where it rests, but for roots, which stay where they are.

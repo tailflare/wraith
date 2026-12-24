@@ -37,8 +37,17 @@ const Thing = struct {
 
     at: W.Transform,
 
+    /// Where the game has it without its edits, or null if it has none.
+    game: ?W.Transform = null,
+
     /// What ends at the bone and says where it is.
     chain: ?W.IkChain = null,
+
+    /// What it is without edits, or null if `field` has none to undo.
+    fn usual(x: *const Thing, field: Field) ?W.Transform {
+        if (x.edit == null) return x.game;
+        return if (x.isChains(field)) null else .{ .position = .zero, .rotation = .identity, .scale = .one };
+    }
 
     /// `field` is the chain's, not the bone's.
     fn isChains(x: *const Thing, field: Field) bool {
@@ -98,7 +107,7 @@ fn describe(x: *Numbers, ui: Ui.View) !void {
     const now = p.commands.now;
     const who = ui.with(.{ .key = .from("who"), .tone = if (is_any) .plain else .quiet }).subject(p.who);
     if (!p.is_cameras) who.with(.{ .key = .from("freeze"), .enabled = now.can_freeze, .on = now.frozen, .icon = .from("snowflake"), .tip = .from(if (now.frozen) "Unfreeze" else "Freeze in place") }).button("", .init(p.commands, Commands.freeze));
-    if (!p.is_cameras) who.with(.{ .key = .from("all back"), .enabled = now.posed, .icon = .from("rotate-ccw"), .tip = .from("Reset every bone") }).button("", .init(p.commands, Commands.resetPose));
+    if (!p.is_cameras) who.with(.{ .key = .from("all back"), .enabled = now.edited, .icon = .from("rotate-ccw"), .tip = .from("Reset everything on it") }).button("", .init(p.commands, Commands.reset));
     if (!p.is_cameras) who.with(.{ .key = .from("rest"), .enabled = now.can_rest, .icon = .from("person-standing"), .tip = .from("Rest pose") }).button("", .init(p.commands, Commands.restPose));
     const what = ui.with(.{ .key = .from("what"), .size = .small, .tone = if (is_any) .plain else .quiet }).subject(p.what);
     if (!p.is_cameras) what.with(.{ .key = .from("parent"), .enabled = now.above, .icon = .from("corner-left-up"), .tip = .from("Select parent") }).button("", .init(p.commands, Commands.pickParents));
@@ -153,22 +162,29 @@ fn look(x: *Numbers, scene: W.Scene, v: W.SceneView) !void {
             // A camera's is the game's
             if (Camera.isCamera(v, held.entity)) continue;
             now.at = (scene.components(W.Transform).read(v, held.entity) orelse continue).*;
+            now.game = scene.components(W.Transform).unedited(v, held.entity);
         }
         try x.things.append(x.of.a, now);
     }
 }
 
-/// Where the game has the rest isn't known any more.
+/// Whether any isn't where it is without edits.
 fn isChanged(x: *const Numbers, field: Field) bool {
     for (x.things.items) |*one| {
-        if (one.edit == null or one.isChains(field)) continue;
+        const usual = one.usual(field) orelse continue;
         if (switch (field) {
-            .rotation => !one.at.rotation.approxEql(.identity, 1e-6),
-            .position => !one.at.position.approxEql(.zero, 1e-6),
-            .scale => !one.at.scale.approxEql(.one, 1e-6),
+            .rotation => !one.at.rotation.approxEql(usual.rotation, 1e-6),
+            .position => !one.at.position.approxEql(usual.position, 1e-6),
+            .scale => !one.at.scale.approxEql(usual.scale, 1e-6),
         }) return true;
     }
     return false;
+}
+
+fn toUsual(x: *Numbers, comptime field: Field) void {
+    for (x.things.items) |*one| if (one.usual(field)) |usual| {
+        @field(one.at, @tagName(field)) = @field(usual, @tagName(field));
+    };
 }
 
 fn sets(comptime field: Field) fn (*Numbers, []const @FieldType(W.Transform, @tagName(field))) void {
@@ -184,18 +200,15 @@ fn sets(comptime field: Field) fn (*Numbers, []const @FieldType(W.Transform, @ta
 fn putsBack(comptime field: Field) fn (*Numbers) void {
     return struct {
         fn putBack(x: *Numbers) void {
-            const usual: W.Transform = .{ .position = .zero, .rotation = .identity, .scale = .one };
-            for (x.things.items) |*one| if (one.edit != null and !one.isChains(field)) {
-                @field(one.at, @tagName(field)) = @field(usual, @tagName(field));
-            };
+            x.toUsual(field);
             x.write(field, true);
         }
     }.putBack;
 }
 
-/// Their `field`, of only the bones for `bones_only`.
-fn write(x: *Numbers, field: Field, bones_only: bool) void {
-    x.change(field, bones_only) catch |err| return std.log.warn("can't change it: {t}", .{err});
+/// Their `field`, of only those with edits for `edited_only`.
+fn write(x: *Numbers, field: Field, edited_only: bool) void {
+    x.change(field, edited_only) catch |err| return std.log.warn("can't change it: {t}", .{err});
     x.of.steps.did(switch (field) {
         .rotation => "Turn",
         .position => "Move",
@@ -203,13 +216,13 @@ fn write(x: *Numbers, field: Field, bones_only: bool) void {
     });
 }
 
-fn change(x: *Numbers, field: Field, bones_only: bool) !void {
+fn change(x: *Numbers, field: Field, edited_only: bool) !void {
     const a = x.of.a;
     const scene = x.of.api.scene();
     var edits: std.ArrayList(pose.Edit) = .empty;
     defer edits.deinit(a);
     for (x.things.items) |*one| if (one.isChains(field)) {
-        if (bones_only) continue;
+        if (edited_only) continue;
         const c = &one.chain.?;
         if (field == .position) c.target = one.at.position else c.rotation = .from(one.at.rotation);
         try edits.append(a, .{ .entity = one.entity, .to = .{ .chain = c.* } });
@@ -220,6 +233,6 @@ fn change(x: *Numbers, field: Field, bones_only: bool) !void {
             .scale => edit.scale = .from(one.at.scale),
         }
         try edits.append(a, .{ .entity = one.entity, .to = .{ .bone = edit.* } });
-    } else if (!bones_only) try scene.components(W.Transform).set(one.entity, one.at);
+    } else if (!edited_only or one.game != null) try scene.components(W.Transform).set(one.entity, one.at);
     try pose.write(a, scene, edits.items);
 }

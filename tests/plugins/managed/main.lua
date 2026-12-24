@@ -14,6 +14,7 @@ end
 
 local managed, tasks = wraith:managed(), wraith:tasks()
 raises("NotRunning", C.spawn, 5)
+print("waiting for C#")
 while #managed:all() == 0 do tasks:delay(10) end
 local game = managed:all()[1]
 local info = game:info()

@@ -1,4 +1,4 @@
-//! Phases: each game loop's phases in the order they last ran, who provides them, and what plugins run before, on and after each.
+//! Phases: each of the game's pipelines' phases in the order they last ran, who provides them, and what plugins run before, on and after each.
 
 const std = @import("std");
 const Rates = @import("../Rates.zig");
@@ -15,7 +15,7 @@ view: described.Described(Phases),
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// Each loop's rounds, by its key.
+/// Each pipeline's rounds, by its key.
 rates: Rates,
 
 const columns = [_]Ui.Column{
@@ -30,9 +30,9 @@ const columns = [_]Ui.Column{
 const Row = struct {
     key: u64,
 
-    /// The key of its loop or phase.
+    /// The key of its pipeline or phase.
     under: u64 = 0,
-    kind: enum { loop, phase, work },
+    kind: enum { pipeline, phase, work },
     what: []const u8,
     when: []const u8,
     is_provided: bool = false,
@@ -60,7 +60,7 @@ const Row = struct {
     pub fn tone(r: Row, column: usize) Ui.Tone {
         return switch (column) {
             0 => switch (r.kind) {
-                .loop => .main,
+                .pipeline => .main,
                 .phase => if (r.takes == null) .quiet else .plain,
                 .work => .second,
             },
@@ -101,14 +101,14 @@ fn list(p: *Phases, ui: Ui.View) void {
 fn take(p: *Phases) !void {
     const a = p.rows.arena.allocator();
     p.rates.begin(units.nanos(p.shared.api));
-    for (p.shared.api.phases().loops()) |*l| {
-        const loop = listing.keyOf(.{l.name.slice()});
+    for (p.shared.api.phases().pipelines()) |*l| {
+        const pipeline = listing.keyOf(.{l.name.slice()});
         try p.add(.{
-            .key = loop,
-            .kind = .loop,
+            .key = pipeline,
+            .kind = .pipeline,
             .what = try named(a, l.name.slice()),
-            .when = try placed(a, l.before.slice(), l.after.slice(), ""),
-            .runs = if (l.rounds == 0) "Never" else units.say(a, "{d:.0}/s", .{try p.rates.of(loop, l.rounds)}),
+            .when = if (l.atOnce > 1) units.say(a, "Up to {d} at once", .{l.atOnce}) else try placed(a, l.before.slice(), l.after.slice(), ""),
+            .runs = if (l.rounds == 0) "Never" else units.say(a, "{d:.0}/s", .{try p.rates.of(pipeline, l.rounds)}),
             .help = try a.dupe(u8, l.help.slice()),
         });
         for (l.phases.slice()) |*one| {
@@ -118,7 +118,7 @@ fn take(p: *Phases) !void {
             const place = try placed(a, one.before.slice(), one.after.slice(), one.until.slice());
             try p.add(.{
                 .key = phase,
-                .under = loop,
+                .under = pipeline,
                 .kind = .phase,
                 .what = try named(a, one.name.slice()),
                 .when = if (provider.len > 0) units.say(a, "from {s}", .{p.shared.titles.of(provider)}) else if (place.len == 0 and has_run) "from Wraith" else place,

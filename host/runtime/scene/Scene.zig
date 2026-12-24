@@ -7,8 +7,10 @@ const lang = @import("skry_lang");
 const wraith = @import("wraith");
 const Log = @import("shared_log");
 const usage = @import("lib_usage");
+const memory = @import("lib_memory");
 const Things = @import("../Things.zig");
 const Field = @import("../settings/Field.zig");
+const Overriding = @import("Overriding.zig");
 const Phases = @import("../graphics/Phases.zig");
 const Component = @import("Component.zig");
 const Bridges = @import("../Bridges.zig");
@@ -34,7 +36,6 @@ const Time = @import("../time/Time.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const math = @import("lib_math");
-const blending = @import("blending.zig");
 const posing = @import("posing.zig");
 const ik = @import("ik.zig");
 const Vec3d = math.Vec3d;
@@ -45,6 +46,10 @@ const Allocator = std.mem.Allocator;
 const Scene = @This();
 
 a: Allocator,
+
+/// Memory for one call, given back as it returns. Any thread, and a task can take one across a wait.
+scratch: memory.Pool(memory.Room),
+
 log: *Log,
 
 /// What components' values convert through.
@@ -164,6 +169,13 @@ blend_shape_sets: *Kind = undefined,
 blend_shapes_overrides: *Kind = undefined,
 animation_clips: *const Component = undefined,
 animation_clip_sets: *Kind = undefined,
+pose_type: *const Component = undefined,
+poses: *Kind = undefined,
+blend_weights: *const Component = undefined,
+weighings: *Kind = undefined,
+
+/// What's on the game's bones and blend shapes. Under the lock.
+overriding: Overriding = .{},
 
 /// The game's last pose for entities with IK, for `bakeIk`. Guarded by the lock.
 unposed: std.array_hash_map.Auto(W.EntityId, std.ArrayList(math.Mat4d)) = .empty,
@@ -256,6 +268,9 @@ pub const Kind = struct {
     /// What a plugin has to write for the host's applier of this to count. Without it, the host's only listens.
     needs: ?*Kind = null,
 
+    /// The game's component that Wraith puts this on, for an override of bones or blend shapes.
+    goes_on: ?*Kind = null,
+
     /// How many plugins other than the host's map it with a write.
     written_by: u32 = 0,
 
@@ -317,7 +332,7 @@ pub const Kind = struct {
     }
 
     pub fn applied(k: *const Kind) W.Applied {
-        const h = k.applier() orelse return .no;
+        const h = k.applier() orelse return if (k.goes_on) |x| (if (x.written_by > 0) .yes else .no) else .no;
         if (h.by_host) return if ((k.needs orelse return .no).written_by > 0) .yes else .no;
         return if (h.heard == null) .unneeded else .yes;
     }
@@ -433,7 +448,7 @@ fn unheard(_: ?W.EntityId) void {}
 
 /// `unit` is the API's.
 pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
-    s.* = .{ .applying = .{ .scene = s, .arena = .init(a) }, .a = a, .log = log, .bridges = bridges, .arena = .init(a), .combining_arena = .init(a), .controls = .{ .a = a, .hands = .{} }, .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
+    s.* = .{ .applying = .{ .scene = s, .going = .{ .arena = .init(a) } }, .a = a, .scratch = .{ .a = a, .limit = memory.scratch_room }, .log = log, .bridges = bridges, .arena = .init(a), .combining_arena = .init(a), .controls = .{ .a = a, .hands = .{} }, .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
         .reading = usage.timing.find("", .scope, "Scene reading") catch null,
         .cached = usage.timing.find("", .scope, "Scene reading cached") catch null,
         .live = usage.timing.find("", .scope, "Scene reading live") catch null,
@@ -493,13 +508,23 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const 
             s.blend_shapes_override = c;
             s.blend_shapes_overrides = k;
         }
+        if (std.mem.eql(u8, c.name, "Wraith.Pose")) {
+            s.pose_type = c;
+            s.poses = k;
+        }
+        if (std.mem.eql(u8, c.name, "Wraith.BlendWeights")) {
+            s.blend_weights = c;
+            s.weighings = k;
+        }
     }
+    s.skeleton_overrides.goes_on = s.poses;
+    s.blend_shapes_overrides.goes_on = s.weighings;
 }
 
 /// Reads it on each of the game's updates from now on, with edits put on for that and taken off before the next. The API's phases must be declared.
 pub fn follow(s: *Scene, phases: *Phases) void {
     const Runs = struct {
-        fn off(context: *anyopaque) void {
+        fn off(context: *anyopaque, _: ?*const Phases.Round) void {
             ticking(@ptrCast(@alignCast(context)));
         }
 
@@ -509,7 +534,7 @@ pub fn follow(s: *Scene, phases: *Phases) void {
     };
     s.phases = phases;
     s.reading = .{ .context = s, .call = Runs.reads };
-    s.applying.going_off = .{ .hook = .{ .context = s, .call = Runs.off } };
+    s.applying.going_off = .{ .context = s, .call = Runs.off };
     phases.addEdits(&phases.phaseOf(W.Update).moment(.before).?.off, &s.applying.going_off);
     s.lock.lock();
     defer s.lock.unlock();
@@ -533,6 +558,7 @@ pub fn deinit(s: *Scene) void {
     for (s.unposed.values()) |*x| x.deinit(s.a);
     s.unposed.deinit(s.a);
     s.posed_at.deinit(s.a);
+    s.overriding.deinit(s.a);
     s.cameras.deinit();
     s.time.deinit();
     s.applying.deinit();
@@ -587,6 +613,7 @@ pub fn deinit(s: *Scene) void {
     s.arena.deinit();
     s.controls.deinit();
     s.combining_arena.deinit();
+    s.scratch.deinit();
 }
 
 /// Who `id` is in the tree, from now until the scene goes. Under the lock.
@@ -1159,9 +1186,15 @@ fn isHidden(k: *const Kind) bool {
 
 /// Whether anything writes `entity`'s `k`. Under the lock.
 fn isWritten(s: *const Scene, k: *const Kind, entity: W.EntityId) bool {
+    if (s.isOverridden(k)) return false;
     return for (s.readers.items) |x| {
         if (x.handle.kind == k and x.writes(entity)) break true;
     } else false;
+}
+
+/// Whether it's only changed by an override of its own.
+pub fn isOverridden(s: *const Scene, k: *const Kind) bool {
+    return k == s.poses or k == s.weighings;
 }
 
 pub fn canSet(s: *Scene, k: *const Kind, entity: W.EntityId) bool {
@@ -1239,11 +1272,9 @@ fn prune(s: *Scene, by: *History.Pending) void {
 
 /// As a plugin sets the game's.
 pub fn setGames(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId, value: dyn.Value, by: *History.Pending) Error!void {
-    var buffer: [2048]u8 align(16) = undefined;
-    var first: std.heap.BufferFirstAllocator = .init(&buffer, s.a);
-    var arena: std.heap.ArenaAllocator = .init(first.allocator());
-    defer arena.deinit();
-    const a = arena.allocator();
+    const room = try s.scratch.take();
+    defer s.scratch.give(room);
+    const a = room.arena.allocator();
     s.lock.lock();
     defer s.lock.unlock();
     // While it's shown, keep reading live values
@@ -1266,11 +1297,9 @@ fn heldOn(a: Allocator, k: *const Kind, c: *const Component, entity: W.EntityId,
 
 /// Puts back the game's value from before its edits, as a change in `by`.
 pub fn letGoOf(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId, by: *History.Pending) Error!void {
-    var buffer: [2048]u8 align(16) = undefined;
-    var first: std.heap.BufferFirstAllocator = .init(&buffer, s.a);
-    var arena: std.heap.ArenaAllocator = .init(first.allocator());
-    defer arena.deinit();
-    const a = arena.allocator();
+    const room = try s.scratch.take();
+    defer s.scratch.give(room);
+    const a = room.arena.allocator();
     s.lock.lock();
     defer s.lock.unlock();
     const x = k.edits.get(entity) orelse return;
@@ -1368,11 +1397,9 @@ pub fn holdFromNow(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId,
     const to = held orelse k.added_held.get(entity) orelse .once;
     const was = k.held.get(entity) orelse .once;
     if (to != was and !k.driven.contains(entity)) if (k.edits.get(entity)) |x| {
-        var buffer: [2048]u8 align(16) = undefined;
-        var first: std.heap.BufferFirstAllocator = .init(&buffer, s.a);
-        var arena: std.heap.ArenaAllocator = .init(first.allocator());
-        defer arena.deinit();
-        const a = arena.allocator();
+        const room = try s.scratch.take();
+        defer s.scratch.give(room);
+        const a = room.arena.allocator();
         x.ref();
         defer x.unref();
         const raw: ?dyn.Value = if (k.under_held.get(entity)) |y| try y.as(a, c) else null;
@@ -1475,7 +1502,7 @@ pub fn applyingOf(s: *Scene, phases: *Phases, span: Applying.Span) error{OutOfMe
     for (s.applyings.items) |d| if (d.span.?.is(span)) return d;
     try s.applyings.ensureUnusedCapacity(s.a, 1);
     const d = try s.a.create(Applying);
-    d.* = .{ .scene = s, .span = span, .arena = .init(s.a) };
+    d.* = .{ .scene = s, .span = span, .going = .{ .arena = .init(s.a) } };
     s.applyings.appendAssumeCapacity(d);
     d.follow(phases);
     return d;
@@ -1491,7 +1518,7 @@ pub fn kindsBy(s: *Scene, a: Allocator, d: *const Applying, entity: W.EntityId) 
 }
 
 /// Whose edits of `entity`'s go on by. Null if nothing writes it. Under the lock.
-fn putBy(s: *const Scene, k: *const Kind, entity: W.EntityId) ?*Applying {
+pub fn putBy(s: *const Scene, k: *const Kind, entity: W.EntityId) ?*Applying {
     var i = s.readers.items.len;
     while (i > 0) {
         i -= 1;
@@ -1502,7 +1529,8 @@ fn putBy(s: *const Scene, k: *const Kind, entity: W.EntityId) ?*Applying {
 }
 
 /// Adds what `d` is to put on to `out`: held edits and drives, what's been set, and what's let go but still on.
-pub fn gather(s: *Scene, d: *Applying, out: *std.ArrayList(Applying.Put)) error{OutOfMemory}!void {
+pub fn gather(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!void {
+    const out = &g.puts;
     s.lock.lock();
     defer s.lock.unlock();
     for (s.kinds.values()) |k| {
@@ -1510,7 +1538,7 @@ pub fn gather(s: *Scene, d: *Applying, out: *std.ArrayList(Applying.Put)) error{
         const c = k.newest() orelse continue;
         if (c.kind == .state) continue;
         for ([_][]const W.EntityId{ k.driven.keys(), k.held.keys() }, 0..) |all, i| for (all) |e| {
-            if ((i == 1 and k.driven.contains(e)) or s.putBy(k, e) != d) continue;
+            if (!g.has(e) or (i == 1 and k.driven.contains(e)) or s.putBy(k, e) != d) continue;
             try out.ensureUnusedCapacity(s.a, 1);
             const x = s.holdingOf(k, e) orelse continue;
             out.appendAssumeCapacity(.{ .kind = k, .entity = e, .what = .{ .holding = x } });
@@ -1522,6 +1550,7 @@ pub fn gather(s: *Scene, d: *Applying, out: *std.ArrayList(Applying.Put)) error{
         while (i > 0) {
             i -= 1;
             const e = k.sets.keys()[i];
+            if (!g.has(e)) continue;
             const by = s.putBy(k, e);
             // One nothing writes any more is dropped
             if (by != d and (by != null or d != &s.applying)) continue;
@@ -1540,6 +1569,7 @@ pub fn gather(s: *Scene, d: *Applying, out: *std.ArrayList(Applying.Put)) error{
     }
     for (d.entries.keys(), d.entries.values()) |key, x| {
         const k, const e = .{ key.kind, key.entity };
+        if (!g.has(e)) continue;
         const is_in = for (out.items) |p| {
             if (p.kind == k and p.entity == e) break true;
         } else false;
@@ -1658,9 +1688,9 @@ pub fn camera(s: *Scene) ?W.Camera {
     // Both are read, so either's there as soon as it's shown
     const game_one = k.live.read(pushed);
     const one = (if (instead) |e| k.live.read(e) else null) orelse game_one orelse return null;
-    var arena: std.heap.ArenaAllocator = .init(s.a);
-    defer arena.deinit();
-    return @as(*const W.Camera, @ptrCast(@alignCast(((Stored.converted(arena.allocator(), one.value, c) catch return null) orelse return null).ptr))).*;
+    const room = s.scratch.take() catch return null;
+    defer s.scratch.give(room);
+    return @as(*const W.Camera, @ptrCast(@alignCast(((Stored.converted(room.arena.allocator(), one.value, c) catch return null) orelse return null).ptr))).*;
 }
 
 /// Like `Wraith.Scene.drawnFrom`: its world's `ActiveCameraOverride` if it's that world's active camera.
@@ -1680,8 +1710,10 @@ pub fn pose(s: *Scene, a: Allocator, entity: W.EntityId, bones: []math.Mat4d) er
     const posed = try s.posedOf(a, entity) orelse return false;
     defer posed.drop();
     const chains = posed.override.chains.slice();
-    if (chains.len > 0) try s.keepUnposed(entity, bones);
-    const is_edited = try posing.apply(a, posed.bones, posed.override.bones.slice(), bones, try s.isNewPose(entity, posed.generation));
+    if (chains.len > 0 and s.poses.written_by == 0) try s.keepUnposed(entity, bones);
+    // Those are the game's already where its `Pose` is applied
+    const which: posing.Which = if (s.poses.written_by == 0 and try s.isNewPose(entity, posed.generation)) .all else .lasting;
+    const is_edited = try posing.apply(a, posed.bones, posed.override.bones.slice(), bones, which);
     return try ik.apply(a, posed.bones, chains, bones, null) or is_edited;
 }
 
@@ -1709,22 +1741,39 @@ fn lengthOf(s: *Scene, a: Allocator, entity: W.EntityId, clip: W.PartId) error{O
     return null;
 }
 
-/// Like `Wraith.Scene.blend`. Temporary memory comes from `a`.
-pub fn blend(s: *Scene, a: Allocator, entity: W.EntityId, weights: []f64) error{OutOfMemory}!bool {
+/// An entity's blend shapes and their override, valid until it's dropped.
+const Blend = struct {
+    held: [2]*Stored,
+    shapes: []const W.BlendShape,
+    edits: []const W.BlendShapeOverride,
+
+    pub fn drop(b: *const Blend) void {
+        for (b.held) |x| x.unref();
+    }
+};
+
+/// Null if it has none. `a` outlasts it.
+pub fn blendOf(s: *Scene, a: Allocator, entity: W.EntityId) error{OutOfMemory}!?Blend {
     const shapes, const override = held: {
         s.lock.lock();
         defer s.lock.unlock();
-        const override = s.blend_shapes_overrides.values.get(entity) orelse return false;
-        const shapes = s.blend_shape_sets.values.get(entity) orelse return false;
+        const override = s.blend_shapes_overrides.values.get(entity) orelse return null;
+        const shapes = s.blend_shape_sets.values.get(entity) orelse return null;
         override.ref();
         shapes.ref();
         break :held .{ shapes, override };
     };
-    defer shapes.unref();
-    defer override.unref();
-    const shapes_now: *const W.BlendShapes = @ptrCast(@alignCast((try shapes.as(a, s.blend_shapes) orelse return false).ptr));
-    const override_now: *const W.BlendShapesOverride = @ptrCast(@alignCast((try override.as(a, s.blend_shapes_override) orelse return false).ptr));
-    return blending.apply(shapes_now.shapes.slice(), override_now.shapes.slice(), weights);
+    var made: Blend = .{ .held = .{ shapes, override }, .shapes = &.{}, .edits = &.{} };
+    errdefer made.drop();
+    const shapes_as = try shapes.as(a, s.blend_shapes);
+    const override_as = try override.as(a, s.blend_shapes_override);
+    if (shapes_as == null or override_as == null) {
+        made.drop();
+        return null;
+    }
+    made.shapes = @as(*const W.BlendShapes, @ptrCast(@alignCast(shapes_as.?.ptr))).shapes.slice();
+    made.edits = @as(*const W.BlendShapesOverride, @ptrCast(@alignCast(override_as.?.ptr))).shapes.slice();
+    return made;
 }
 
 /// As `Wraith.Scene.bakeIk`, in `a`.
@@ -1742,7 +1791,7 @@ pub fn bakeIk(s: *Scene, a: Allocator, entity: W.EntityId, tip: W.PartId) error{
     };
     if (worlds.len != posed.bones.len) return error.NotFound;
     const edits = posed.override.bones.slice();
-    _ = try posing.apply(a, posed.bones, edits, worlds, false);
+    _ = try posing.apply(a, posed.bones, edits, worlds, .lasting);
     var baking: ik.Baking = .{ .tip = tip };
     _ = try ik.apply(a, posed.bones, chains, worlds, &baking);
     return ik.baked(a, edits, baking.turns.items);
@@ -1756,14 +1805,14 @@ const Posed = struct {
     override: *const W.SkeletonOverride,
     generation: u64,
 
-    fn drop(p: *const Posed) void {
+    pub fn drop(p: *const Posed) void {
         p.skeleton.unref();
         p.stored.unref();
     }
 };
 
 /// Null if it isn't. `a` outlasts it.
-fn posedOf(s: *Scene, a: Allocator, entity: W.EntityId) error{OutOfMemory}!?Posed {
+pub fn posedOf(s: *Scene, a: Allocator, entity: W.EntityId) error{OutOfMemory}!?Posed {
     const skeleton, const found = held: {
         s.lock.lock();
         defer s.lock.unlock();
@@ -1789,7 +1838,7 @@ fn posedOf(s: *Scene, a: Allocator, entity: W.EntityId) error{OutOfMemory}!?Pose
 }
 
 /// Whether it's posed with `generation` for the first time.
-fn isNewPose(s: *Scene, entity: W.EntityId, generation: u64) error{OutOfMemory}!bool {
+pub fn isNewPose(s: *Scene, entity: W.EntityId, generation: u64) error{OutOfMemory}!bool {
     s.lock.lock();
     defer s.lock.unlock();
     if (!s.posed_at.contains(entity)) {
@@ -1804,7 +1853,7 @@ fn isNewPose(s: *Scene, entity: W.EntityId, generation: u64) error{OutOfMemory}!
     return if (was) |x| x.value != generation else true;
 }
 
-fn keepUnposed(s: *Scene, entity: W.EntityId, bones: []const math.Mat4d) error{OutOfMemory}!void {
+pub fn keepUnposed(s: *Scene, entity: W.EntityId, bones: []const math.Mat4d) error{OutOfMemory}!void {
     s.lock.lock();
     defer s.lock.unlock();
     if (!s.unposed.contains(entity)) {
@@ -2009,9 +2058,9 @@ pub fn release(s: *Scene, things: *const Things) void {
 
 /// As anyone edits it. Null for `name` adds it as it starts.
 pub fn edit(s: *Scene, entity: W.EntityId, component: []const u8, name: ?[]const u8, to: W.SettingValue, by: *History.Pending) Error!void {
-    var arena: std.heap.ArenaAllocator = .init(s.a);
-    defer arena.deinit();
-    const a = arena.allocator();
+    const room = try s.scratch.take();
+    defer s.scratch.give(room);
+    const a = room.arena.allocator();
     s.lock.lock();
     defer s.lock.unlock();
     if (!s.tree.has(entity)) return error.NotFound;
@@ -2032,9 +2081,9 @@ pub fn edit(s: *Scene, entity: W.EntityId, component: []const u8, name: ?[]const
 
 /// Edits the last one's value, and changes the others by the same amount. Adds state first.
 pub fn alter(s: *Scene, entities_: []const W.EntityId, component: []const u8, to: *const Shown.Edit, by: *History.Pending) Error!void {
-    var arena: std.heap.ArenaAllocator = .init(s.a);
-    defer arena.deinit();
-    const a = arena.allocator();
+    const room = try s.scratch.take();
+    defer s.scratch.give(room);
+    const a = room.arena.allocator();
     s.lock.lock();
     defer s.lock.unlock();
     if (entities_.len == 0) return error.NotFound;
@@ -2098,7 +2147,7 @@ fn pendingOf(a: Allocator, k: *Kind, c: *const Component, entity: W.EntityId) er
 }
 
 /// The game's value without any edits. Null if there are none. Under the lock.
-fn startOf(a: Allocator, k: *const Kind, c: *const Component, entity: W.EntityId, now: dyn.Value) error{OutOfMemory}!?dyn.Value {
+pub fn startOf(a: Allocator, k: *const Kind, c: *const Component, entity: W.EntityId, now: dyn.Value) error{OutOfMemory}!?dyn.Value {
     return try (k.edits.get(entity) orelse return null).off(a, c, now);
 }
 
@@ -2204,6 +2253,25 @@ pub fn having(s: *Scene, a: Allocator, name: []const u8) error{OutOfMemory}![]co
     };
     // A kind lasts as long as the scene
     return if (k.isLive()) k.live.those(a) else k.values.those(a);
+}
+
+/// As `SceneView.edits` says. Names last as long as the scene.
+pub fn allEdits(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.EntityEdit {
+    var out: std.ArrayList(W.EntityEdit) = .empty;
+    s.lock.lock();
+    defer s.lock.unlock();
+    for (s.kinds.values()) |k| {
+        const c = k.newest() orelse continue;
+        if (c.kind != .state) {
+            for (k.edits.keys()) |e| try out.append(a, .{ .entity = e, .component = .from(k.name), .kind = c.kind });
+            continue;
+        }
+        if (k.applied() != .yes) continue;
+        var each = k.values.each();
+        // Not what's only driven
+        while (each.next()) |x| if (k.wasSet(x[0]) != null) try out.append(a, .{ .entity = x[0], .component = .from(k.name), .kind = .state });
+    }
+    return out.items;
 }
 
 /// What `ray` is at that has all of `with`, as `SceneView.hit` says. In `a` if types aren't Wraith's.
@@ -2511,11 +2579,9 @@ fn undoGames(x: *History.System, of: History.Of, from: ?*Stored, to: ?*Stored) v
 
 /// Changes the game's value by `x` before its next update, whatever it is then.
 fn nudge(s: *Scene, k: *Kind, entity: W.EntityId, x: Edited) Error!void {
-    var buffer: [2048]u8 align(16) = undefined;
-    var first: std.heap.BufferFirstAllocator = .init(&buffer, s.a);
-    var arena: std.heap.ArenaAllocator = .init(first.allocator());
-    defer arena.deinit();
-    const a = arena.allocator();
+    const room = try s.scratch.take();
+    defer s.scratch.give(room);
+    const a = room.arena.allocator();
     s.lock.lock();
     defer s.lock.unlock();
     if (!s.tree.has(entity)) return;
@@ -2563,7 +2629,7 @@ test {
     _ = Difference;
     _ = Tree;
     _ = @import("Slots.zig");
-    _ = blending;
+    _ = @import("blending.zig");
     _ = posing;
     _ = @import("tests.zig");
 }

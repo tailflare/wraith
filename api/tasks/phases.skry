@@ -12,6 +12,18 @@ trait ProvidedPhase: Skry.Owned {
     fn end() void;
 }
 
+/// A `Pipeline` with fields, whose rounds this plugin starts. Any thread.
+trait ProvidedPipeline<T>: Skry.Owned {
+    /// Starts a round on this thread, beside any others, with the phases nobody provides.
+    /// What `context` points at has to last until `end`.
+    ///
+    ///     skinning.begin(.{ .entity = entity });
+    fn begin(context: T) void;
+
+    /// Ends the newest round of it on this thread.
+    fn end() void;
+}
+
 /// Where in a `Phase`.
 enum When {
     before,
@@ -21,18 +33,21 @@ enum When {
     after,
 }
 
-/// A `Loop`, whoever declares it.
-struct LoopInfo {
+/// A `Pipeline`, whoever declares it.
+struct PipelineInfo {
     /// In full, like `Wraith.Game`.
     name: string,
     help: string,
 
-    /// The loop it runs before or after, by full name, or empty.
+    /// The pipeline it runs before or after, by full name, or empty.
     before: string,
     after: string,
 
     /// How many rounds have started.
     rounds: u64,
+
+    /// The most rounds that have run at once. 1 for one without fields.
+    atOnce: u32,
 
     /// The thread it last ran on, or 0.
     thread: u32,
@@ -78,6 +93,7 @@ struct PhaseWork {
 }
 
 /// Runs code in the game's phases. The phase's thread waits for each call, so waiting in one holds up the game.
+/// For a `Pipeline` with fields, calls can be on several threads at once.
 ///
 ///     api.phases().after<Update>(work)
 trait Phases {
@@ -90,18 +106,26 @@ trait Phases {
     /// As `before`, once each `T` is over.
     fn after<T: struct>(work: fn() void) ?Skry.Owned;
 
-    /// Runs posted work once, at the next `T`, before its callbacks. Null if `T` isn't a `Phase`.
+    /// Runs posted work once, at the next `T`, before its callbacks. Null if `T` isn't a `Phase`, or its `Pipeline` has fields.
     fn queue<T: struct>(when: When) ?Skry.Queue;
 
     /// Lets this plugin say when `T` happens, from its own hook. Null if `T` isn't a `Phase` or belongs to Wraith, like `Render`'s.
     fn provide<T: struct>() ?ProvidedPhase;
 
-    /// How many rounds of the `Loop` `T` have started. Only goes up.
+    /// Lets this plugin start rounds of the `Pipeline` `T`. Null if it has no fields.
+    fn providePipeline<T: struct>() ?ProvidedPipeline<T>;
+
+    /// What the `Pipeline` `T`'s round on this thread is for. Null outside of one.
+    ///
+    ///     if (phases.context<Skinning>()) |x| pose(x.entity);
+    fn context<T: struct>() ?T;
+
+    /// How many rounds of the `Pipeline` `T` have started. Only goes up.
     fn rounds<T: struct>() u64;
 
-    /// Whether this is the thread the `Loop` `T` last ran on. Several loops can share one.
+    /// Whether this is the thread the `Pipeline` `T` last ran on, or is running a round of one with fields. Several pipelines can share one.
     fn isOn<T: struct>() bool;
 
-    /// Every loop with its phases, in the order they run.
-    fn loops() []const LoopInfo;
+    /// Every pipeline with its phases, in the order they run.
+    fn pipelines() []const PipelineInfo;
 }

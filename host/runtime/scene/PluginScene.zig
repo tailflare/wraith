@@ -25,6 +25,7 @@ const PluginPhases = @import("../graphics/PluginPhases.zig").PluginPhases;
 const Picker = @import("Picker.zig");
 const Rows = @import("Rows.zig");
 const Applying = @import("Applying.zig");
+const Overriding = @import("Overriding.zig");
 const Reader = @import("Reader.zig");
 const ReadIn = @import("ReadIn.zig");
 const Drive = @import("Drive.zig");
@@ -139,6 +140,7 @@ pub const Handle = struct {
         .drive = tableDrive,
         .undriven = tableUndriven,
         .drivers = tableDrivers,
+        .unedited = tableUnedited,
         .hold = tableHold,
         .held = tableHeld,
         .letGo = tableLetGo,
@@ -189,6 +191,14 @@ pub const Handle = struct {
     fn tableUndriven(self: ?*anyopaque, entity: W.EntityId, out: *Skry.AnyValue) callconv(.c) bool {
         const h = given(self);
         return h.undriven(entity, @ptrCast(out)) catch {
+            h.of.say("out of memory to read {s}", .{h.component.name});
+            return false;
+        };
+    }
+
+    fn tableUnedited(self: ?*anyopaque, v: W.SceneView, entity: W.EntityId, out: *Skry.AnyValue) callconv(.c) bool {
+        const h = given(self);
+        return h.unedited(View.given(v), entity, @ptrCast(out)) catch {
             h.of.say("out of memory to read {s}", .{h.component.name});
             return false;
         };
@@ -308,7 +318,7 @@ pub const Handle = struct {
         const h = x.handle;
         const runtime = h.of.things.tasks.runtime;
         errdefer work.drop();
-        if (h.component.lists.len > 0) return rt.explain(runtime, error.ReadOnly, "{s} has Lists, which are read only", .{h.component.name});
+        if (h.component.lists.len > 0 and !h.of.scene.isOverridden(h.kind)) return rt.explain(runtime, error.ReadOnly, "{s} has Lists, which are read only", .{h.component.name});
         const point = pointOf(h.of.things, P, when) orelse return rt.explain(runtime, error.Failed, "{s} isn't a phase", .{P.name.slice()});
         x.tell(how, point, work) catch |err| return switch (err) {
             error.OutOfMemory => rt.explain(runtime, error.Failed, "out of memory", .{}),
@@ -388,6 +398,20 @@ pub const Handle = struct {
         };
         defer s.unref();
         try h.give(try s.as(try Answers.fresh(), &h.component) orelse return false, to);
+        return true;
+    }
+
+    /// As `read` in `in`, without its edits.
+    fn unedited(h: *Handle, in: ?*View, entity: W.EntityId, to: [*]u8) error{OutOfMemory}!bool {
+        const c = &h.component;
+        if (c.kind == .state or c.lists.len > 0) return false;
+        const now = h.at(h.read(in, entity) orelse return false);
+        const scene = h.of.scene;
+        const room = try scene.scratch.take();
+        defer scene.scratch.give(room);
+        scene.lock.lock();
+        defer scene.lock.unlock();
+        try h.give(try Scene.startOf(room.arena.allocator(), h.kind, c, entity, now) orelse return false, to);
         return true;
     }
 
@@ -543,6 +567,7 @@ const nothing: Components.Table = .{
     .drive = Nothing.drive,
     .undriven = Nothing.undriven,
     .drivers = Nothing.drivers,
+    .unedited = Nothing.unedited,
     .hold = Nothing.hold,
     .held = Nothing.held,
     .letGo = Nothing.remove,
@@ -587,6 +612,10 @@ const Nothing = struct {
     }
 
     fn undriven(_: ?*anyopaque, _: W.EntityId, _: *Skry.AnyValue) callconv(.c) bool {
+        return false;
+    }
+
+    fn unedited(_: ?*anyopaque, _: W.SceneView, _: W.EntityId, _: *Skry.AnyValue) callconv(.c) bool {
         return false;
     }
 
@@ -791,6 +820,12 @@ pub const View = struct {
         return v.of.scene.having(v.arena.allocator(), component) catch return &.{};
     }
 
+    pub fn edits(v: *View) []const W.EntityEdit {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return v.of.scene.allEdits(v.arena.allocator()) catch return &.{};
+    }
+
     pub fn hit(v: *View, ray: W.Ray, with: []const skry.String) ?W.EntityId {
         v.lock.lock();
         defer v.lock.unlock();
@@ -919,17 +954,14 @@ pub fn pose(p: *PluginScene, entity: W.EntityId, bones: []Mat4d) bool {
     return p.scene.pose(Answers.fresh() catch return false, entity, bones) catch false;
 }
 
+pub fn unpose(p: *PluginScene, entity: W.EntityId, model: Mat4d, bones: []Mat4d) void {
+    Overriding.takeOff(p.scene, entity, model, bones);
+}
+
 pub fn played(p: *PluginScene, entity: W.EntityId, play: W.AnimationPlay) f64 {
     const aside = Answers.setAside();
     defer Answers.restore(aside);
     return p.scene.played(Answers.fresh() catch return play.at, entity, play) catch play.at;
-}
-
-pub fn blend(p: *PluginScene, entity: W.EntityId, weights: []f64) bool {
-    // It may be inside a reader called for one of this task's answers
-    const aside = Answers.setAside();
-    defer Answers.restore(aside);
-    return p.scene.blend(Answers.fresh() catch return false, entity, weights) catch false;
 }
 
 pub fn bakeIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) skry.Result(W.SceneError, skry.ConstSlice(W.BoneOverride)) {
@@ -956,6 +988,10 @@ fn pointOf(things: *Things, P: Skry.TypeId, when: W.When) ?Applying.Point {
 
 pub fn readIn(p: *PluginScene, P: Skry.TypeId, when: W.When) Skry.Owned {
     const at = pointOf(p.things, P, when) orelse return .none;
+    if (at.phase.pipeline.is_pooled) {
+        p.say("the scene can't be read in {s}, as its Pipeline has fields, so each round is only for them", .{P.name.slice()});
+        return .none;
+    }
     return ReadIn.create(p.things, p.scene, at) catch |err| {
         if (err == error.OutOfMemory) p.say("out of memory to read the scene in {s}", .{P.name.slice()});
         return .none;

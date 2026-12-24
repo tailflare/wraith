@@ -53,11 +53,9 @@ const Heard = struct {
     }
 
     fn tell(h: Heard, scene: *Scene, entity: W.EntityId, now: ?*const Stored) !void {
-        var buffer: [512]u8 align(16) = undefined;
-        var first: std.heap.BufferFirstAllocator = .init(&buffer, scene.a);
-        var arena: std.heap.ArenaAllocator = .init(first.allocator());
-        defer arena.deinit();
-        const value: ?*const Skry.AnyValue = if (now) |s| @ptrCast((try s.as(arena.allocator(), &h.handle.component) orelse return).ptr) else null;
+        const room = try scene.scratch.take();
+        defer scene.scratch.give(room);
+        const value: ?*const Skry.AnyValue = if (now) |s| @ptrCast((try s.as(room.arena.allocator(), &h.handle.component) orelse return).ptr) else null;
         try h.function.table.?.call(h.function.self, entity, value).check();
     }
 

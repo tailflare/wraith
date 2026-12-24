@@ -71,6 +71,8 @@ held: std.ArrayList(Held) = .empty,
 /// What one read cached value becomes: as it was, none, or a value to hold, then held.
 const Held = union(enum) { same, none, read, value: *Stored };
 
+pub const Way = enum { apply, rollback };
+
 pub const How = union(enum) {
     mapped: struct {
         /// Null if only its plugin's objects say. Those go on top.
@@ -156,7 +158,7 @@ pub fn fromObjects(handle: *PluginScene.Handle) error{ OutOfMemory, Closing }!vo
 }
 
 /// Where edits go in the game, or come out of it. Owns `work`, which may be null, if it works.
-pub fn tell(x: *Reader, how: enum { apply, rollback }, at: Applying.Point, work: PluginScene.Write) error{ OutOfMemory, Late, Said, Unapplied }!void {
+pub fn tell(x: *Reader, how: Way, at: Applying.Point, work: PluginScene.Write) error{ OutOfMemory, Late, Said, Unapplied }!void {
     const s = x.scene;
     const things = x.thing.things;
     {
@@ -452,11 +454,9 @@ pub fn place(x: *Reader, f: *Live.Frame) void {
 
 /// Reads one value into `to`, on this thread. False if it has none. Needs a reference.
 pub fn readOne(x: *Reader, one: W.EntityId, h: *const PluginScene.Handle, to: [*]u8) error{OutOfMemory}!bool {
-    var buffer: [1024]u8 align(16) = undefined;
-    var first: std.heap.BufferFirstAllocator = .init(&buffer, x.scene.a);
-    var arena: std.heap.ArenaAllocator = .init(first.allocator());
-    defer arena.deinit();
-    const a = arena.allocator();
+    const room = try x.scene.scratch.take();
+    defer x.scene.scratch.give(room);
+    const a = room.arena.allocator();
     const seen: ?*Stored = seen: {
         x.scene.lock.lock();
         defer x.scene.lock.unlock();
@@ -486,23 +486,20 @@ pub fn now(x: *Reader, a: std.mem.Allocator, one: W.EntityId) error{OutOfMemory}
 }
 
 /// Puts `value` in the game, on this thread. Errors are explained to its plugin. Needs a reference.
-pub fn write(x: *Reader, entity: W.EntityId, value: dyn.Value, how: enum { apply, rollback }) (error{OutOfMemory} || W.SceneError.Error)!void {
+/// Temporary memory comes from `a`, reused by callers as this can run each frame.
+pub fn write(x: *Reader, a: std.mem.Allocator, entity: W.EntityId, value: dyn.Value, how: Way) (error{OutOfMemory} || W.SceneError.Error)!void {
     const by = x.thing.things.tasks.runtime;
     const work = if (how == .apply or x.puts_back) &x.put else &x.back;
-    var buffer: [512]u8 align(16) = undefined;
-    var first: std.heap.BufferFirstAllocator = .init(&buffer, x.scene.a);
-    var arena: std.heap.ArenaAllocator = .init(first.allocator());
-    defer arena.deinit();
-    const to = try Stored.converted(arena.allocator(), value, &x.handle.component) orelse return rt.explain(by, error.Failed, "{s} is another version, which can't be converted", .{x.handle.component.name});
+    const to = try Stored.converted(a, value, &x.handle.component) orelse return rt.explain(by, error.Failed, "{s} is another version, which can't be converted", .{x.handle.component.name});
     if (x.how == .there) {
         const c = &x.handle.component;
-        const had = try dyn.fill.make(arena.allocator(), c.unit, c.variant, c.type);
+        const had = try dyn.fill.make(a, c.unit, c.variant, c.type);
         const at = x.address();
         if (at == 0 or !os.memory.readSafe(at, had.ptr[0..@intCast(had.size())])) return rt.explain(by, error.Failed, "it's gone right now", .{});
         return change(had, to, @ptrFromInt(at)) catch rt.explain(by, error.Failed, "{s} can't be written, its layout isn't supported", .{c.name});
     }
     // Before it's written whole, which may change what its objects have
-    const was = if (x.handle.sources.len == 0) null else try x.now(arena.allocator(), entity) orelse return rt.explain(by, error.Failed, "it's gone right now", .{});
+    const was = if (x.handle.sources.len == 0) null else try x.now(a, entity) orelse return rt.explain(by, error.Failed, "it's gone right now", .{});
     if (work.*) |*put| {
         var result: W.SceneError = .Failed;
         put.call(.{ entity, to.ptr, &result });
@@ -512,7 +509,7 @@ pub fn write(x: *Reader, entity: W.EntityId, value: dyn.Value, how: enum { apply
         };
     }
     var why: []const u8 = "";
-    if (was) |had| Objects.write(x.handle, arena.allocator(), entity, to, had, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else rt.explain(by, error.Failed, "{s}", .{why});
+    if (was) |had| Objects.write(x.handle, a, entity, to, had, &why) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else rt.explain(by, error.Failed, "{s}", .{why});
 }
 
 /// Writes only the fields of `to` that differ from `was`, leaving padding alone.

@@ -25,6 +25,8 @@ const PluginTime = @import("../time/PluginTime.zig").PluginTime;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
+const Mat4d = @import("lib_math").Mat4d;
+const Vec3d = @import("lib_math").Vec3d;
 const skry = wraith.skry;
 
 const game = W.game_entity;
@@ -61,6 +63,8 @@ const example_skry =
     \\struct Talking { saying: Saying }
     \\struct Spot { x: f32, y: f32 }
     \\[Component(live)] struct Trail { n: i32, spots: Collections.List<Spot> }
+    \\[Pipeline] struct Skinning { entity: EntityId }
+    \\[Phase(Skinning)] struct Bones {}
     \\[Component(state), Needs(Health)] struct Follow { [Has(Camera)] camera: EntityId, [Has(Health, Marked)] target: ?EntityId, any: ?EntityId }
 ;
 
@@ -1636,6 +1640,111 @@ test "applied and never taken out, it stays, and it's put on what the game works
     try testing.expectEqual(6, body.health);
 }
 
+/// What `example_skry` declares.
+const Bones = extern struct {
+    pub const skry_type: Skry.TypeId = .{ .name = .from("Example.Bones"), .hash = 1 };
+};
+
+test "a round of a pipeline with fields only has the edits of its own entities, whatever others are doing" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    try t.h.plugins[0].things.phases.see(&t.h.plugins[0].things, t.plugins[0].checked.seen());
+    const phases = t.h.plugins[0].phases();
+    const skinning = phases.table.?.providePipeline(phases.self, t.idOf(0, "Example.Skinning"));
+    const bones = phases.provide(Bones);
+    var b: Bodies = .{ .scene = t.all(0), .health = t.components(Health, 0, "Example.Health") };
+    const x = b.health.map(.init(&b, Bodies.read));
+    try x.apply(Bones, .on, .init(&b, Bodies.write));
+    try x.rollback(Bones, .after, .init(&b, Bodies.write));
+    var bodies: [2]Body = .{ .{ .health = 5 }, .{ .health = 50 } };
+    var entities: [2]W.EntityId = undefined;
+    for (&bodies, &entities) |*body, *e| {
+        e.* = b.scene.addEntity(handleOf(body));
+        try x.add(e.*, .{ .held = .onTop });
+        _ = t.now(Health, b.health, e.*);
+    }
+    t.tick();
+    try b.health.set(entities[0], .{ .now = 8 });
+    try b.health.set(entities[1], .{ .now = 60 });
+    try testing.expect(b.scene.readIn(Bones, .on).table == null);
+
+    const Skinner = struct {
+        skinning: @TypeOf(skinning),
+        bones: W.ProvidedPhase,
+        body: *Body,
+        entity: W.EntityId,
+        game: i32,
+        by: i32,
+        wrong: u32 = 0,
+
+        fn run(k: *@This()) void {
+            for (0..100) |_| {
+                k.skinning.table.?.begin(k.skinning.self, @ptrCast(&k.entity));
+                if (k.body.health != k.game) k.wrong += 1;
+                k.bones.begin();
+                if (k.body.health != k.game + k.by) k.wrong += 1;
+                k.bones.end();
+                k.skinning.table.?.end(k.skinning.self);
+                if (k.body.health != k.game) k.wrong += 1;
+            }
+        }
+    };
+    var skinners: [2]Skinner = undefined;
+    for (&skinners, &bodies, entities, [_]i32{ 3, 10 }) |*k, *body, e, by| k.* = .{ .skinning = skinning, .bones = bones, .body = body, .entity = e, .game = body.health, .by = by };
+    // Alone, the other's left as it is
+    skinning.table.?.begin(skinning.self, @ptrCast(&entities[0]));
+    bones.begin();
+    try testing.expectEqual(8, bodies[0].health);
+    try testing.expectEqual(50, bodies[1].health);
+    bones.end();
+    skinning.table.?.end(skinning.self);
+    try testing.expectEqual(5, bodies[0].health);
+
+    const other = try std.Thread.spawn(.{}, Skinner.run, .{&skinners[1]});
+    skinners[0].run();
+    other.join();
+    for (skinners) |k| try testing.expectEqual(0, k.wrong);
+    // Off, it's still read with them on
+    t.tick();
+    try testing.expectEqual(8, t.now(Health, b.health, entities[0]).?.now);
+    x.drop();
+    try testing.expectEqual(5, bodies[0].health);
+}
+
+test "the game's value without its edits is what it had, moved by what it did since" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var b: Bodies = undefined;
+    b.start(&t);
+    var body: Body = .{ .health = 5 };
+    const e = try b.add(&body);
+    _ = t.now(Health, b.health, e);
+    t.tick();
+    try testing.expectEqual(null, b.health.unedited(t.view(), e));
+    try b.health.set(e, .{ .now = 8 });
+    t.tick();
+    _ = t.now(Health, b.health, e);
+    t.tick();
+    try testing.expectEqual(8, t.now(Health, b.health, e).?.now);
+    try testing.expectEqual(5, b.health.unedited(t.view(), e).?.now);
+    const all = t.view().edits();
+    try testing.expectEqual(1, all.len);
+    try testing.expectEqual(e, all[0].entity);
+    try testing.expectEqualStrings("Example.Health", all[0].component.slice());
+    body.health = 9;
+    t.tick();
+    try testing.expectEqual(9, t.now(Health, b.health, e).?.now);
+    try testing.expectEqual(6, b.health.unedited(t.view(), e).?.now);
+    try b.health.set(e, b.health.unedited(t.view(), e).?);
+    t.tick();
+    _ = t.now(Health, b.health, e);
+    t.tick();
+    _ = t.now(Health, b.health, e);
+    try testing.expectEqual(null, b.health.unedited(t.view(), e));
+}
+
 test "the scene's read where the newest says" {
     var t: Test = undefined;
     try t.init();
@@ -2801,4 +2910,229 @@ test "a clip's played seconds loop, stop at its end, and run by the clock it's o
     try testing.expectEqual(3, s.played(e, .{ .clip = @fromBackingInt(99), .at = 3 }));
     const ran = s.played(e, .{ .clip = x.id, .loops = false, .rate = 2, .since = .from(t.scene.time.real() - 0.25), .source = .real });
     try testing.expect(ran >= 0.5 and ran < 2);
+}
+
+/// A game's model of three bones in a row, with two arrays that it swaps between.
+const Puppet = struct {
+    scene: W.Scene,
+    model: Mat4d = .identity,
+
+    /// Relative to `model`.
+    arrays: [2][3]Mat4d = @splat(in_a_row),
+
+    at: usize = 0,
+    weights: [2]f64 = .{ 0.25, 0.5 },
+    ids: [3]W.PartId = undefined,
+    shapes: [2]W.PartId = undefined,
+    bones: [3]W.Bone = undefined,
+    blend_shapes: [2]W.BlendShape = undefined,
+    maps: [4]Skry.Owned = undefined,
+    written: usize = 0,
+
+    const in_a_row = [_]Mat4d{ place(0, 0), place(1, 0), place(2, 0) };
+
+    fn place(x: f64, y: f64) Mat4d {
+        return .translation(.init(x, y, 0));
+    }
+
+    fn start(p: *Puppet, t: *Test, comptime P: type, when: W.When, back: ?W.When) !W.EntityId {
+        p.* = .{ .scene = t.all(0) };
+        const skeletons = t.components(W.Skeleton, 0, "Wraith.Skeleton");
+        const poses = t.components(W.Pose, 0, "Wraith.Pose");
+        const shapes = t.components(W.BlendShapes, 0, "Wraith.BlendShapes");
+        const weights = t.components(W.BlendWeights, 0, "Wraith.BlendWeights");
+        const e = p.scene.addEntity(handleOf(p));
+        for (&p.bones, &p.ids, 0..) |*b, *id, i| {
+            id.* = skeletons.addPart(e, .of(.{ .number = i + 1 }));
+            b.* = .{ .id = id.*, .name = .from(([_][]const u8{ "hip", "knee", "foot" })[i]), .parent = if (i == 0) .none else .from(@as(u32, @intCast(i - 1))) };
+        }
+        for (&p.blend_shapes, &p.shapes, 0..) |*b, *id, i| {
+            id.* = shapes.addPart(e, .of(.{ .number = i + 1 }));
+            b.* = .{ .id = id.*, .name = .from("smile"), .mesh = .from("face") };
+        }
+        const pose = poses.map(.init(p, readPose));
+        const weigh = weights.map(.init(p, readWeights));
+        p.maps = .{ skeletons.map(.init(p, readBones)).asOwned(), shapes.map(.init(p, readShapes)).asOwned(), pose.asOwned(), weigh.asOwned() };
+        try pose.apply(P, when, .init(p, writePose));
+        try weigh.apply(P, when, .init(p, writeWeights));
+        if (back) |b| {
+            try pose.rollback(P, b, .init(p, writePose));
+            try weigh.rollback(P, b, .init(p, writeWeights));
+        }
+        try skeletons.add(e, .{});
+        try shapes.add(e, .{});
+        try poses.add(e, .{});
+        try weights.add(e, .{});
+        // What it has is read once something asks
+        for (0..3) |_| {
+            _ = t.now(W.Skeleton, skeletons, e);
+            _ = t.now(W.BlendShapes, shapes, e);
+            t.tick();
+        }
+        return e;
+    }
+
+    fn readBones(p: *Puppet, _: W.EntityId, into: *W.Skeleton) bool {
+        into.bones = .from(&p.bones);
+        return true;
+    }
+
+    fn readShapes(p: *Puppet, _: W.EntityId, into: *W.BlendShapes) bool {
+        into.shapes = .from(&p.blend_shapes);
+        return true;
+    }
+
+    fn readPose(p: *Puppet, _: W.EntityId, into: *W.Pose) bool {
+        into.model = p.model;
+        if (!into.bones.resize(3)) return false;
+        for (into.bones.items(), p.arrays[p.at]) |*to, m| to.* = m.mul(p.model);
+        return true;
+    }
+
+    fn writePose(p: *Puppet, _: W.EntityId, to: W.Pose) !void {
+        p.written += 1;
+        const from_world = p.model.inverse().?;
+        for (&p.arrays[p.at], to.bones.items()) |*m, world| m.* = world.mul(from_world);
+    }
+
+    fn readWeights(p: *Puppet, _: W.EntityId, into: *W.BlendWeights) bool {
+        if (!into.weights.resize(2)) return false;
+        @memcpy(into.weights.items(), &p.weights);
+        return true;
+    }
+
+    fn writeWeights(p: *Puppet, _: W.EntityId, to: W.BlendWeights) !void {
+        @memcpy(&p.weights, to.weights.items());
+    }
+
+    /// As the game would work them out.
+    fn moveTo(p: *Puppet, now: [3]Mat4d) void {
+        p.arrays[p.at] = now;
+    }
+
+    fn expect(p: *const Puppet, want: [3]Mat4d) !void {
+        for (want, p.arrays[p.at]) |x, y| if (!x.approxEql(y, 1e-4)) {
+            std.debug.print("{any}\nnot\n{any}\n", .{ p.arrays[p.at], want });
+            return error.TestExpectedEqual;
+        };
+    }
+
+    fn override(p: *const Puppet, mode: W.Held, y: f64) W.BoneOverride {
+        return .{ .bone = p.ids[1], .mode = mode, .position = .from(Vec3d.init(0, y, 0)) };
+    }
+};
+
+test "a pose goes on the game's bones and comes off before its update, and so do blend shapes" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const overrides = t.components(W.SkeletonOverride, 0, "Wraith.SkeletonOverride");
+    const shapes = t.components(W.BlendShapesOverride, 0, "Wraith.BlendShapesOverride");
+    try testing.expectEqual(W.Applied.no, overrides.applied());
+    var p: Puppet = undefined;
+    const e = try p.start(&t, W.Update, .after, .before);
+    try testing.expectEqual(W.Applied.yes, overrides.applied());
+    try testing.expectEqual(W.Applied.yes, shapes.applied());
+    try testing.expectEqual(0, p.written);
+
+    try overrides.set(e, .{ .bones = .from(&[_]W.BoneOverride{p.override(.onTop, 1)}) });
+    try shapes.set(e, .{ .shapes = .from(&[_]W.BlendShapeOverride{.{ .shape = p.shapes[1], .weight = 0.9 }}) });
+    const place = Puppet.place;
+    for ([_]f64{ 0, 0, 3 }) |x| {
+        const now = [_]Mat4d{ place(x, 0), place(x + 1, 0), place(x + 2, 0) };
+        t.ticking();
+        try testing.expectEqual([2]f64{ 0.25, 0.5 }, p.weights);
+        if (x == 0) try p.expect(now);
+        p.moveTo(now);
+        t.tick();
+        try p.expect(.{ place(x, 0), place(x + 1, 1), place(x + 2, 1) });
+        try testing.expectEqual([2]f64{ 0.25, 0.9 }, p.weights);
+    }
+    try overrides.remove(e);
+    try shapes.remove(e);
+    t.tick();
+    try p.expect(.{ place(3, 0), place(4, 0), place(5, 0) });
+    try testing.expectEqual([2]f64{ 0.25, 0.5 }, p.weights);
+
+    // Nothing's written once nothing's changed
+    for (0..6) |_| t.tick();
+    const written = p.written;
+    for (0..3) |_| t.tick();
+    try testing.expectEqual(written, p.written);
+
+    // Nor does it stay once what writes it is gone
+    try overrides.set(e, .{ .bones = .from(&[_]W.BoneOverride{p.override(.onTop, 1)}) });
+    t.tick();
+    try p.expect(.{ place(3, 0), place(4, 1), place(5, 1) });
+    p.maps[2].drop();
+    try p.expect(.{ place(3, 0), place(4, 0), place(5, 0) });
+    try testing.expectEqual(W.Applied.no, overrides.applied());
+}
+
+test "a pose that stays never goes on twice, whether or not the game works its bones out again, and the game's are put back" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    try t.h.plugins[0].things.phases.see(&t.h.plugins[0].things, t.plugins[0].checked.seen());
+    const phases = t.h.plugins[0].phases();
+    const skinning = phases.table.?.providePipeline(phases.self, t.idOf(0, "Example.Skinning"));
+    const phase = phases.provide(Bones);
+    var p: Puppet = undefined;
+    const e = try p.start(&t, Bones, .on, null);
+    const overrides = t.components(W.SkeletonOverride, 0, "Wraith.SkeletonOverride");
+    const Round = struct {
+        fn run(on: @TypeOf(skinning), bones: W.ProvidedPhase, entity: *const W.EntityId) void {
+            on.table.?.begin(on.self, @ptrCast(entity));
+            bones.begin();
+            bones.end();
+            on.table.?.end(on.self);
+        }
+    };
+    const place = Puppet.place;
+    try overrides.set(e, .{ .bones = .from(&[_]W.BoneOverride{p.override(.onTop, 1)}) });
+    // Neither worked out again, as while it's paused, but it's moved
+    for (0..7) |i| {
+        p.at = i % 2;
+        p.model = place(1000 * @as(f64, @floatFromInt(i)), 5);
+        Round.run(skinning, phase, &e);
+        try p.expect(.{ place(0, 0), place(1, 1), place(2, 1) });
+    }
+
+    // Without the pose, in the world
+    var worlds: [3]Mat4d = undefined;
+    for (&worlds, p.arrays[p.at]) |*w, m| w.* = m.mul(p.model);
+    p.scene.unpose(e, p.model, &worlds);
+    for (worlds, Puppet.in_a_row) |w, m| try testing.expect(w.approxEql(m.mul(p.model), 1e-4));
+
+    p.moveTo(.{ place(0, 0), place(3, 0), place(6, 0) });
+    Round.run(skinning, phase, &e);
+    try p.expect(.{ place(0, 0), place(3, 1), place(6, 1) });
+
+    try overrides.remove(e);
+    for (0..2) |i| {
+        p.at = i;
+        Round.run(skinning, phase, &e);
+        try p.expect(.{ place(0, 0), place(3, 0), place(6, 0) });
+    }
+    for (0..4) |_| Round.run(skinning, phase, &e);
+    const written = p.written;
+    Round.run(skinning, phase, &e);
+    try testing.expectEqual(written, p.written);
+}
+
+test "a pose put once is the game's from then on" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var p: Puppet = undefined;
+    const e = try p.start(&t, W.Update, .after, .before);
+    const overrides = t.components(W.SkeletonOverride, 0, "Wraith.SkeletonOverride");
+    const place = Puppet.place;
+    try overrides.set(e, .{ .bones = .from(&[_]W.BoneOverride{.{ .bone = p.ids[1], .mode = .once, .position = .from(Vec3d.init(1, 2, 0)) }}) });
+    t.tick();
+    t.ticking();
+    try p.expect(.{ place(0, 0), place(1, 2), place(2, 2) });
+    p.moveTo(Puppet.in_a_row);
+    t.tick();
+    try p.expect(Puppet.in_a_row);
 }

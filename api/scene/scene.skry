@@ -172,6 +172,9 @@ trait Components<T> {
     /// What's driving `entity`'s, the oldest first. Its text and lists are valid until the same task calls Wraith again.
     fn drivers(entity: EntityId) []const Driver;
 
+    /// The game's value as `read` gives it, but without its edits. Null if it has none.
+    fn unedited(view: SceneView, entity: EntityId) ?T;
+
     /// How edits to the game's value of `entity` last from now on. Null goes back to what its `add` said.
     /// It stays where it is now: `pinned` there, or following the game from there.
     fn hold(entity: EntityId, held: ?Held) SceneError!void;
@@ -250,6 +253,7 @@ struct Driver {
 trait ComponentMap<T>: Skry.Owned {
     /// Has `work` put edited values in the game at each `P`, on its thread. Call it before `add`. Null `work` writes its `Maps`.
     /// `value` is what `read` gives then, with the edits on. Without a `rollback` it stays.
+    /// For `Pose` it's with the entity's `SkeletonOverride` on, and for `BlendWeights` its `BlendShapesOverride`.
     fn apply<P: struct>(when: When, work: ?fn(entity: EntityId, value: T) SceneError!void) SceneError!void;
 
     /// Has `work` put the game's own values back at each `P`, after `apply`. Edits held `once` stay. Null `work` writes its `Maps`.
@@ -338,6 +342,17 @@ struct ComponentType {
     entities: u32,
 }
 
+/// A component of an entity's that was edited: one of the game's, or state that something applies.
+struct EntityEdit {
+    entity: EntityId,
+
+    /// In full, like `Wraith.Transform`.
+    component: string,
+
+    /// `Scene.remove` undoes state, and `Scene.letGo` the rest.
+    kind: ComponentKind,
+}
+
 struct EntityInfo {
     entity: EntityId,
 
@@ -366,6 +381,9 @@ trait SceneView: Skry.Owned {
 
     /// Entities with `component`, by full name. Includes ones with no value right now.
     fn having(component: string) []const EntityId;
+
+    /// Everything that's edited now, whoever did. A copy, valid until it's dropped.
+    fn edits() []const EntityEdit;
 
     /// What `ray` points at, among entities with every component in `with`. Prefers near and small things. No `Bounds` counts as 30 cm.
     ///
@@ -514,10 +532,12 @@ trait Scene {
     /// With several, it shows the last one's values. Drags move each by the same amount, other changes set them all.
     fn show(ui: Ui.View, entities: []const EntityId, component: string, changed: fn(field: string, problem: string) void) void;
 
-    /// Applies the entity's `SkeletonOverride` to world-space `bones`, `once` ones only after it changes. Any thread.
-    ///
-    ///     if (scene.pose(entity, worlds)) model.skinWith(worlds);
+    /// Puts the entity's `SkeletonOverride` on world-space `bones`, as for something that follows them. Any thread.
+    /// False if that changes nothing. `once` ones only go on after it changes, or if nothing applies its `Pose`.
     fn pose(entity: EntityId, bones: []Math.Mat4d) bool;
+
+    /// Takes off world-space `bones` what Wraith put on the entity's `Pose`. `model` is as that has it. Any thread.
+    fn unpose(entity: EntityId, model: Math.Mat4d, bones: []Math.Mat4d) void;
 
     /// The entity's `SkeletonOverride` with the IK that ends at `tip` baked in. `NotFound` if it hasn't been posed yet.
     fn bakeIk(entity: EntityId, tip: PartId) SceneError![]const BoneOverride;
@@ -540,9 +560,6 @@ trait Scene {
     ///
     ///     scene.make("Game.Enemy", "il2cpp", "Game.Enemy", readEnemy, null);
     fn make(name: string, source: string, type: string, read: fn(entity: EntityId, into: *void) bool, write: ?fn(entity: EntityId, from: *const void) SceneError!void) SceneError!MadeComponent;
-
-    /// Applies the entity's `BlendShapesOverride` to `weights`. False if nothing changes. Any thread.
-    fn blend(entity: EntityId, weights: []f64) bool;
 
     /// Seconds into `play`'s clip now, looped, or held at its end. Any thread.
     fn played(entity: EntityId, play: AnimationPlay) f64;

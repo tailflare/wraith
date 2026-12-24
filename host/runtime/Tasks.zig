@@ -470,7 +470,7 @@ pub fn withinPhase(t: *Tasks, e: *Phases.Phase, when: W.When, work: Work) W.Phas
         work.call(.{});
         return Phases.hop(t.fibers, back) catch {};
     } else |_| {};
-    if (e.loop.isHere()) {
+    if (e.pipeline.isHere()) {
         work.drop();
         skry_rt.explain.explain("CantMove", "this is that phase's own thread, which would wait for itself");
         return error.CantMove;

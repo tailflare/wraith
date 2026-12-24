@@ -16,6 +16,7 @@ const named = (list, name) => list.find((x) => x.name === name);
 
 const managed = wraith.managed(), tasks = wraith.tasks();
 raises("NotRunning", () => C.spawn(5));
+print("waiting for C#");
 while (managed.all().length === 0) await tasks.delay(10);
 const game = managed.all()[0];
 const kind = game.info().kind;
