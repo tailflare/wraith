@@ -42,6 +42,7 @@ const W = wraith.Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
+const Vec3d = @import("lib_math").Vec3d;
 
 const PluginScene = @This();
 
@@ -977,6 +978,21 @@ fn bakedIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) W.SceneError.Erro
 
 pub fn drawnFrom(p: *PluginScene, camera: W.EntityId) W.EntityId {
     return p.scene.drawnFrom(camera);
+}
+
+pub fn aimOf(p: *PluginScene, entity: W.EntityId, place: W.Transform, distance: f64) W.Aim {
+    return Space.aimOf(p.worldHere(entity), place, distance);
+}
+
+pub fn placeOf(p: *PluginScene, entity: W.EntityId, eye: Vec3d, target: Vec3d, up: ?Vec3d, roll: f64) W.Transform {
+    return Space.placeOf(p.worldHere(entity), eye, target, up, roll);
+}
+
+/// Called each frame, so it doesn't allocate.
+fn worldHere(p: *PluginScene, entity: W.EntityId) W.World {
+    var bytes: [@sizeOf(W.World) * 4]u8 align(16) = undefined;
+    var room: std.heap.FixedBufferAllocator = .init(&bytes);
+    return p.scene.worldOf(room.allocator(), entity);
 }
 
 /// Null, and logged, if `P` isn't a phase.

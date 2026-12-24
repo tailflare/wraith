@@ -277,6 +277,32 @@ test "the cursor stands still for the game while it hasn't the mouse" {
     try testing.expectEqual(start, actual);
 }
 
+test "a taken cursor is heard though the game drops its moves and makes its own" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    var at: F.POINT = .{};
+    _ = M.GetCursorPos(&at);
+    rig.input.capture(.mouse, cam);
+    defer rig.input.capture(.mouse, Router.game);
+    _ = rig.send(M.WM_MOUSEMOVE, 0, (@as(isize, at.y & 0xFFFF) << 16) | @as(isize, at.x & 0xFFFF));
+    try testing.expectEqual(0, rig.events.items.len);
+
+    // Not under the cursor
+    rig.input.settleCursor();
+    try testing.expectEqual(0, rig.events.items.len);
+    // A STATIC without SS_NOTIFY isn't found under the cursor
+    _ = window.setLong(rig.hwnd, .GWL_STYLE, window.getLong(rig.hwnd, .GWL_STYLE) | 0x100);
+    try testing.expect(sys.ok(M.SetWindowPos(rig.hwnd, M.HWND_TOPMOST, at.x - 60, at.y - 60, 200, 200, .{ .SWP_NOACTIVATE = true, .SWP_SHOWWINDOW = true })));
+    rig.input.settleCursor();
+    rig.input.settleCursor();
+    try testing.expectEqual(1, rig.events.items.len);
+    try testing.expectEqual(cam, rig.events.items[0].owner);
+    const seen = rig.said(0).cursor;
+    try testing.expectEqual(at.x, seen.screen.x);
+    try testing.expectEqual(at.y, seen.screen.y);
+}
+
 /// This thread's `ShowCursor` count, unchanged.
 fn cursorCount() i32 {
     input.bypass.begin();

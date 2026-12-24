@@ -61,6 +61,7 @@ const usage_text =
     \\                             Find the shortest unique signature for each address.
     \\                             Addresses are hex or like game.exe+0x10. Set the min (3)
     \\                             and max (256) bytes, and how many can't be wildcards (0)
+    \\                             Says too which C++ class's table it is or is in
     \\  code str <exe> <text>...   Find the code that uses each text, for Str("...")
     \\  code find <exe> <location>...
     \\                             Find locations, like 'Sig("48 8B ??", Rip)'

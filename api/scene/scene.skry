@@ -253,6 +253,7 @@ struct Driver {
 trait ComponentMap<T>: Skry.Owned {
     /// Has `work` put edited values in the game at each `P`, on its thread. Call it before `add`. Null `work` writes its `Maps`.
     /// `value` is what `read` gives then, with the edits on. Without a `rollback` it stays.
+    /// `NotFound` is that there's nothing to put it on right now, so a held one waits.
     /// For `Pose` it's with the entity's `SkeletonOverride` on, and for `BlendWeights` its `BlendShapesOverride`.
     fn apply<P: struct>(when: When, work: ?fn(entity: EntityId, value: T) SceneError!void) SceneError!void;
 
@@ -547,6 +548,12 @@ trait Scene {
 
     /// What's drawn from `camera`: the camera itself, or the one the host shows in its place.
     fn drawnFrom(camera: EntityId) EntityId;
+
+    /// `place` as an eye and target, by the `World` of `entity`. The target is `distance` ahead.
+    fn aimOf(entity: EntityId, place: Transform, distance: f64) Aim;
+
+    /// Where a camera at `eye` is, looking at `target`. `up` is before `roll`, and none is the world's.
+    fn placeOf(entity: EntityId, eye: Math.Vec3d, target: Math.Vec3d, up: ?Math.Vec3d, roll: f64) Transform;
 
     /// Makes it the `ActiveCamera` of its world. The newest wins, until dropped.
     fn pushActiveCamera(camera: EntityId) ?Skry.Owned;

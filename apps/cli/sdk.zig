@@ -365,13 +365,13 @@ fn library(a: std.mem.Allocator, dep: Dependency, known: []const plugins.Definit
     if (dep.from != .folder) return .{ .name = d.name, .from = dep.from };
     var uses: std.ArrayList([]const u8) = .empty;
     try uses.appendSlice(a, &libraries);
-    for (d.plugin.depends.slice()) |x| for (known) |k| if (std.mem.eql(u8, k.id, x.id.slice())) try uses.append(a, k.name);
+    for (d.depends) |x| for (known) |k| if (std.mem.eql(u8, k.id, x.id.slice())) try uses.append(a, k.name);
     return .{ .name = d.name, .from = dep.from, .uses = uses.items };
 }
 
 /// Adds what `d` depends on to `given` and `known`, dependencies first.
 fn depend(s: Sdk, project: []const u8, d: plugins.Definition, given: *std.ArrayList(lang.library.Given), known: *std.ArrayList(plugins.Definition), seen: *std.ArrayList([]const u8)) !bool {
-    for (d.plugin.depends.slice()) |x| {
+    for (d.depends) |x| {
         const id = x.id.slice();
         const was_seen = for (seen.items) |was| {
             if (std.mem.eql(u8, was, id)) break true;
@@ -784,7 +784,7 @@ fn others(s: Sdk, folder: []const u8, d: plugins.Definition, files: *std.ArrayLi
         return false;
     });
     var uses: std.ArrayList([]const u8) = .empty;
-    for (d.plugin.depends.slice()) |x| try uses.append(s.a, (try s.find(folder, x.id.slice(), x.min.optional()) orelse return false).definition.name);
+    for (d.depends) |x| try uses.append(s.a, (try s.find(folder, x.id.slice(), x.min.optional()) orelse return false).definition.name);
     try files.append(s.a, .{ .path = "skry.json", .data = try plugins.libraryFile(s.a, d, uses.items) });
     var names: std.ArrayList([]const u8) = .empty;
     for (d.plugin.wrs.slice()) |script| try names.append(s.a, script.slice());

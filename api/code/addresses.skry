@@ -1,7 +1,7 @@
 namespace Wraith;
 
-/// Where a function or static is, like `At(x86: game.exe + 0x10, x64: Sig("48 8B ?? ??", Rip))`. On a struct, where its one instance is.
-[Locates, On(fn, static, struct)]
+/// Where a function or static is, like `At(x86: game.exe + 0x10, x64: Sig("48 8B ?? ??", Rip))`. On a struct, where its one instance is. On a `[Virtual]` trait, where its table is.
+[Locates, On(fn, static, struct, trait)]
 attribute At { location: expr }
 
 /// Code that matches these bytes, `??` for any, then each step from there in turn.
@@ -11,6 +11,10 @@ attribute Sig { pattern: string, steps: []attribute }
 /// Code that points at this text, then each step from there in turn.
 [On(At, Patch, Inject)]
 attribute Str { text: string, steps: []attribute }
+
+/// The table of this C++ class, like `ed9::Application`. Its functions are pointers in it, one after another.
+[On(At, Patch, Inject)]
+attribute Class { name: string, steps: []attribute }
 
 /// Follows the branch or memory operand of the instruction there.
 [On(Sig, Str)]
@@ -33,15 +37,15 @@ attribute Function {}
 attribute Abs {}
 
 /// So many bytes on.
-[On(Sig, Str)]
+[On(Sig, Str, Class)]
 attribute Add { bytes: expr }
 
 /// It may match more than once, and the first is meant.
-[On(Sig, Str)]
+[On(Sig, Str, Class)]
 attribute FirstMatch {}
 
 /// Searches this module instead of the game's exe.
-[On(Sig, Str)]
+[On(Sig, Str, Class)]
 attribute Module { name: string }
 
 /// In this section, like `.text`, and not any.

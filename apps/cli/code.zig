@@ -98,15 +98,28 @@ fn sig(c: Code, given: []const []const u8) !bool {
             good = false;
             continue;
         };
+        // A class's table is found by its name
+        const classes = try e.image(c.a);
+        if (try mem.classes.nameOf(c.a, classes, target)) |class| {
+            try c.out.print("{x}  Class(\"{s}\")\n", .{ target, class });
+            continue;
+        }
+        const slots = try mem.classes.slotsOf(c.a, classes, target);
         const made = try e.make(c.a, target, options) orelse {
             try c.out.print("{x}  no unique signature\n", .{target});
-            good = false;
+            try c.saySlots(slots);
+            if (slots.len == 0) good = false;
             continue;
         };
         try c.out.print("{x}  {f}\n", .{ target, made.sig });
         if (made.found.at != target) try c.out.print("    from {x}, which points to it\n", .{made.found.at});
+        try c.saySlots(slots);
     }
     return good;
+}
+
+fn saySlots(c: Code, slots: []const mem.classes.Slot) !void {
+    for (slots) |s| try c.out.print("    slot {d} of Class(\"{s}\")\n", .{ s.index, s.class });
 }
 
 fn str(c: Code, args: []const []const u8) !bool {
@@ -187,10 +200,13 @@ fn check(c: Code, given: []const []const u8) !bool {
             good = false;
             continue;
         };
-        try c.out.print("{s}, {t}\n", .{ e.name, e.mode });
+        const game: Game = .{ .sets = found.sets.items, .exe = e.name, .mode = e.mode };
+        try c.out.print("{s}, {t}", .{ e.name, e.mode });
+        for (game.sets) |set| if (game.tagOf(set)) |i| try c.out.print(", {s}", .{set.tags[i].name});
+        try c.out.writeAll("\n");
         var counts: std.EnumArray(Verdict, usize) = .initFill(0);
         for (found.list.items) |l| {
-            if (l.mode) |m| if (m != e.mode) continue;
+            if (!l.isIn(game)) continue;
             counts.getPtr(try c.say(&e, l.name, l.text, shorter)).* += 1;
             try c.out.flush();
         }
@@ -200,10 +216,55 @@ fn check(c: Code, given: []const []const u8) !bool {
     return good;
 }
 
+/// The game an exe is, for keys and `Only`.
+const Game = struct {
+    sets: []const plugins.games.Set,
+    exe: []const u8,
+    mode: mem.insn.Mode,
+
+    /// Which of the set's tags is for it, if one is.
+    fn tagOf(g: Game, set: plugins.games.Set) ?usize {
+        for (set.tags, 0..) |t, i| if (t.is(.{ .exe = g.exe })) return i;
+        return null;
+    }
+
+    /// Whether any of them is it. Null if that can't be told, like for a set none of whose tags has the exe.
+    fn isAny(g: Game, picks: []const Ast.Pick) ?bool {
+        var known = true;
+        for (picks) |p| {
+            const is = g.isIt(p) orelse {
+                known = false;
+                continue;
+            };
+            if (is != p.negated) return true;
+        }
+        return if (known) false else null;
+    }
+
+    fn isIt(g: Game, p: Ast.Pick) ?bool {
+        for (g.sets) |set| for (set.tags, 0..) |t, i| if (std.mem.eql(u8, t.name, p.name)) {
+            const at = g.tagOf(set) orelse return null;
+            return switch (p.range) {
+                .one => at == i,
+                .onward => at >= i,
+                .through => at <= i,
+            };
+        };
+        const platforms = lang.platformsNamed(p.name) orelse return null;
+        return platforms.contains(switch (g.mode) {
+            .x86 => .windows_x86,
+            .x64 => .windows_x64,
+        });
+    }
+};
+
 /// What files say is somewhere in the game.
 const Locations = struct {
     c: Code,
     list: std.ArrayList(Location) = .empty,
+
+    /// Every file's targets.
+    sets: std.ArrayList(plugins.games.Set) = .empty,
 
     /// A file didn't parse.
     is_wrong: bool = false,
@@ -213,8 +274,17 @@ const Locations = struct {
         name: []const u8,
         text: []const u8,
 
-        /// The bitness it's for, if it says.
-        mode: ?mem.insn.Mode,
+        /// What the game has to be: its key, and each `Only` on it and around it.
+        only: []const []const Ast.Pick,
+
+        /// The other keys, for one without a key.
+        others: []const []const Ast.Pick = &.{},
+
+        fn isIn(l: Location, game: Game) bool {
+            for (l.only) |x| if (game.isAny(x) == false) return false;
+            for (l.others) |x| if (game.isAny(x) == true) return false;
+            return true;
+        }
     };
 
     const File = struct { path: []const u8, source: []const u8 };
@@ -229,7 +299,13 @@ const Locations = struct {
             const inner = try std.fs.path.join(c.a, &.{ path, x.name });
             switch (x.kind) {
                 .file => if (plugins.isSkry(x.name)) try l.read(inner),
-                .directory => if (x.name[0] != '.' and !std.mem.startsWith(u8, x.name, "zig-")) try l.gather(inner),
+                .directory => {
+                    // What's built or fetched
+                    const is_ours = for ([_][]const u8{ "dist", "node_modules", "zig-out", "zig-pkg" }) |other| {
+                        if (std.mem.eql(u8, x.name, other)) break false;
+                    } else x.name[0] != '.';
+                    if (is_ours) try l.gather(inner);
+                },
                 else => {},
             }
         }
@@ -246,49 +322,73 @@ const Locations = struct {
             l.is_wrong = true;
             return;
         };
-        try l.items(.{ .path = path, .source = source }, "", ast.items);
+        try l.sets.appendSlice(c.a, try plugins.games.in(c.a, source));
+        try l.items(.{ .path = path, .source = source }, "", &.{}, ast.items);
     }
 
-    fn items(l: *Locations, file: File, round: []const u8, all: []const Ast.Item) error{OutOfMemory}!void {
+    fn items(l: *Locations, file: File, round: []const u8, only: []const []const Ast.Pick, all: []const Ast.Item) error{OutOfMemory}!void {
         for (all) |item| {
             const name = switch (item.kind) {
                 .namespace => |n| try std.mem.join(l.c.a, ".", n.name),
                 .container => |n| try std.mem.join(l.c.a, ".", n.name),
                 .function => |f| try std.mem.join(l.c.a, ".", f.name),
+                .opaque_ => |n| try std.mem.join(l.c.a, ".", n.name),
                 .static => |s| s.name,
                 else => round,
             };
-            for (item.attributes) |x| try l.attribute(file, name, x);
+            var here: std.ArrayList([]const Ast.Pick) = .empty;
+            try here.appendSlice(l.c.a, only);
+            for (item.attributes) |x| if (std.mem.eql(u8, x.name[x.name.len - 1], "Only")) for (x.args orelse &.{}) |arg| {
+                if (try picksOf(l.c.a, arg)) |picks| try here.append(l.c.a, picks);
+            };
+            for (item.attributes) |x| try l.attribute(file, name, here.items, x);
             switch (item.kind) {
-                .namespace => |n| if (n.items) |inside| try l.items(file, name, inside),
-                .container => |n| try l.items(file, name, n.members),
+                .namespace => |n| if (n.items) |inside| try l.items(file, name, here.items, inside),
+                .container => |n| try l.items(file, name, here.items, n.members),
+                .opaque_ => |n| try l.items(file, name, here.items, n.members),
                 else => {},
             }
         }
     }
 
-    fn attribute(l: *Locations, file: File, name: []const u8, x: Ast.Attribute) !void {
+    fn attribute(l: *Locations, file: File, name: []const u8, only: []const []const Ast.Pick, x: Ast.Attribute) !void {
         const a = l.c.a;
         for ([_][]const u8{ "At", "Patch", "Inject" }) |known| {
             if (std.mem.eql(u8, x.name[x.name.len - 1], known)) break;
         } else return;
         for (x.args orelse return, 0..) |arg, i| {
-            var mode: ?mem.insn.Mode = null;
+            var needs: std.ArrayList([]const Ast.Pick) = .empty;
+            try needs.appendSlice(a, only);
+            var others: std.ArrayList([]const Ast.Pick) = .empty;
             var key: []const u8 = "";
             if (arg.key) |picks| {
                 key = picks[0].name;
                 // A patch's other fields
                 if (std.mem.eql(u8, key, "size") or std.mem.eql(u8, key, "expect")) continue;
-                mode = std.meta.stringToEnum(mem.insn.Mode, key);
-            } else if (i > 0) continue;
+                for (picks[1..]) |p| key = try std.fmt.allocPrint(a, "{s} | {s}", .{ key, p.name });
+                try needs.append(a, picks);
+            } else {
+                if (i > 0) continue;
+                for (x.args.?) |other| if (other.key) |picks| try others.append(a, picks);
+            }
             var text: std.Io.Writer.Allocating = .init(a);
             write(&text.writer, arg.value, true) catch return error.OutOfMemory;
             try l.list.append(a, .{
                 .name = try std.fmt.allocPrint(a, "{s}{s}{s} ({s}:{d})", .{ name, if (key.len > 0) " " else "", key, file.path, lang.location(file.source, arg.at).line }),
                 .text = text.written(),
-                .mode = mode,
+                .only = needs.items,
+                .others = others.items,
             });
         }
+    }
+
+    /// What an `Only`'s argument names.
+    fn picksOf(a: Allocator, arg: Ast.Arg) !?[]const Ast.Pick {
+        return switch (arg.value.kind) {
+            .picks => |picks| picks,
+            .path => |path| if (path.len == 1) try a.dupe(Ast.Pick, &.{.{ .name = path[0] }}) else null,
+            else => null,
+        };
     }
 
     /// Written as location text, with quoted text as is.
@@ -340,31 +440,60 @@ const Locations = struct {
     }
 };
 
+fn testGathered(a: Allocator, source: []const u8) !Locations {
+    var l: Locations = .{ .c = .{ .a = a, .io = std.testing.io, .out = undefined, .wrong = undefined } };
+    try l.sets.appendSlice(a, try plugins.games.in(a, source));
+    try l.items(.{ .path = "a.wrs", .source = source }, "", &.{}, (try lang.parse(a, source, null)).items);
+    return l;
+}
+
 test "what files say is somewhere" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    const a = arena.allocator();
-    var l: Locations = .{ .c = .{ .a = a, .io = std.testing.io, .out = undefined, .wrong = undefined } };
-    const source =
+    const l = try testGathered(arena.allocator(),
         \\namespace Example;
         \\[At(x86: game.exe + 0x10, x64: [Sig("48 8B ?? ??", Rip)] + 8)] static one: i32;
         \\[At("example.exe+0x20")] fn two() void;
         \\[At(Missing.Type)] struct Three { x: NotThere }
         \\namespace Four { [Patch(Sig("90"), expect: "90")] code asm { nop }
         \\}
-    ;
-    try l.items(.{ .path = "a.wrs", .source = source }, "", (try lang.parse(a, source, null)).items);
-    const wanted = [_]struct { []const u8, []const u8, ?mem.insn.Mode }{
-        .{ "one x86 (a.wrs:2)", "(game.exe + 0x10)", .x86 },
-        .{ "one x64 (a.wrs:2)", "([Sig(\"48 8B ?? ??\", Rip)] + 8)", .x64 },
-        .{ "two (a.wrs:3)", "example.exe+0x20", null },
-        .{ "Three (a.wrs:4)", "Missing.Type", null },
-        .{ "Four (a.wrs:5)", "Sig(\"90\")", null },
+        \\opaque Five { [At(Sig("91"))] fn go() void; }
+    );
+    const wanted = [_]struct { []const u8, []const u8 }{
+        .{ "one x86 (a.wrs:2)", "(game.exe + 0x10)" },
+        .{ "one x64 (a.wrs:2)", "([Sig(\"48 8B ?? ??\", Rip)] + 8)" },
+        .{ "two (a.wrs:3)", "example.exe+0x20" },
+        .{ "Three (a.wrs:4)", "Missing.Type" },
+        .{ "Four (a.wrs:5)", "Sig(\"90\")" },
+        .{ "go (a.wrs:7)", "Sig(\"91\")" },
     };
     try std.testing.expectEqual(wanted.len, l.list.items.len);
     for (wanted, l.list.items) |want, got| {
         try std.testing.expectEqualStrings(want[0], got.name);
         try std.testing.expectEqualStrings(want[1], got.text);
-        try std.testing.expectEqual(want[2], got.mode);
+    }
+}
+
+test "an exe is checked for what its tag has" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const l = try testGathered(arena.allocator(),
+        \\targets Example { [Exes("first.exe")] First: x64, [Exes("second.exe")] Second: x64, [Exes("third.exe")] Third: x86 }
+        \\[At(First: 1, Second | Third: 2)] static keyed: i32;
+        \\[At(3, Third: 4)] static usual: i32;
+        \\[Only(Second..)] struct Later { [Only(x64), At(5)] fn go() void; [Only(!Second), At(6)] fn stay() void; }
+        \\[At(x86: 7, x64: 8)] static sized: i32;
+    );
+    for ([_]struct { []const u8, mem.insn.Mode, []const u8 }{
+        .{ "First.exe", .x64, "138" },
+        .{ "second.exe", .x64, "2358" },
+        .{ "third.exe", .x86, "2467" },
+        // No tag has it, so only its bitness is known
+        .{ "other.exe", .x64, "1234568" },
+    }) |case| {
+        const game: Game = .{ .sets = l.sets.items, .exe = case[0], .mode = case[1] };
+        var got: std.ArrayList(u8) = .empty;
+        for (l.list.items) |x| if (x.isIn(game)) try got.appendSlice(arena.allocator(), x.text);
+        try std.testing.expectEqualStrings(case[2], got.items);
     }
 }

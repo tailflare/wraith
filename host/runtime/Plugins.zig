@@ -77,6 +77,9 @@ packages: Fibers.Group = .{},
 /// New ones from the daemon's last list, added once nothing's starting or stopping. Under the lock.
 added: std.ArrayList(*Entry) = .empty,
 
+/// One needs others now, as the game's another, so `order` is to run again. Under the lock.
+is_out_of_order: bool = false,
+
 /// Who's told once the daemon's last lists are in effect. Under the lock.
 changed_answers: std.ArrayList(rt.Resolver) = .empty,
 
@@ -169,6 +172,12 @@ pub const Entry = struct {
 
     /// Why the site turned this version off, so it doesn't start, if it did. In `arena`.
     disabled: ?[]const u8 = null,
+
+    /// What it depends on in the game it's in, from when `order` last saw it stopped. In `arena`, but for the text.
+    depends: []const W.Dependency = &.{},
+
+    /// The game that's for, as `Targets.mark` has it.
+    depends_for: ?u64 = null,
 
     /// Its dependencies, as indexes in `list`.
     needs: []const u32 = &.{},
@@ -412,7 +421,7 @@ fn isAt(p: *Plugins, folder: []const u8) bool {
 
 /// Whether the daemon's last list hasn't taken effect yet. Under the lock.
 fn changing(p: *const Plugins) bool {
-    if (p.added.items.len > 0 or p.changed_answers.items.len > 0 or p.turns == .into) return true;
+    if (p.is_out_of_order or p.added.items.len > 0 or p.changed_answers.items.len > 0 or p.turns == .into) return true;
     for (p.list.items) |e| if (e.next != .stays) return true;
     return false;
 }
@@ -492,8 +501,9 @@ pub fn identify(p: *Plugins) error{OutOfMemory}!void {
     defer arena.deinit();
     const now: ?Identity = if (try Manifest.read(arena.allocator(), p.host.api, &p.host.player.project)) |r| switch (r) {
         .ok => |d| blk: {
-            const depends = try arena.allocator().alloc(skry.String, d.plugin.depends.len);
-            for (depends, d.plugin.depends.slice()) |*to, x| to.* = x.id;
+            const here = try p.dependsHere(arena.allocator(), d);
+            const depends = try arena.allocator().alloc(skry.String, here.len);
+            for (depends, here) |*to, x| to.* = x.id;
             break :blk .{ .id = d.id, .name = d.name, .version = d.version, .depends = depends };
         },
         .bad => return,
@@ -545,8 +555,16 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
     const placed = try p.a.alloc(bool, n);
     defer p.a.free(placed);
     @memset(placed, false);
+    p.is_out_of_order = false;
     for (p.list.items) |e| {
-        for (e.definition.plugin.depends.slice()) |dep| {
+        // One that's running stops before what it started with
+        if (e.state != .running and !busy(e.state)) {
+            // It may have what it needs in this one
+            if (p.isOutdated(e) and e.state == .skipped) e.state = .found;
+            e.depends_for = p.host.player.targets.mark(e.definition.games);
+            e.depends = try p.dependsHere(e.arena.allocator(), e.definition);
+        }
+        for (e.depends) |dep| {
             const other = p.list.items[
                 p.neededAt(dep.id.slice()) orelse {
                     p.skip(e, "{s} needs {s}, which isn't installed", .{ e.id(), dep.id.slice() });
@@ -570,7 +588,7 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
         var progress = false;
         for (p.list.items, 0..) |e, i| {
             if (placed[i] or e == p.project) continue;
-            const ready = for (e.definition.plugin.depends.slice()) |dep| {
+            const ready = for (e.depends) |dep| {
                 const at = p.neededAt(dep.id.slice()) orelse continue;
                 if (!placed[at]) break false;
             } else for (e.languages) |language| {
@@ -597,9 +615,9 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
     }
     @memcpy(p.list.items, sorted.items);
     for (p.list.items) |e| {
-        const needs = try e.arena.allocator().alloc(u32, e.definition.plugin.depends.len + e.languages.len);
+        const needs = try e.arena.allocator().alloc(u32, e.depends.len + e.languages.len);
         var count: usize = 0;
-        for (e.definition.plugin.depends.slice()) |dep| if (p.neededAt(dep.id.slice())) |at| {
+        for (e.depends) |dep| if (p.neededAt(dep.id.slice())) |at| {
             needs[count] = @intCast(at);
             count += 1;
         };
@@ -614,6 +632,23 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
         };
         e.needs = needs[0..count];
     }
+}
+
+/// What it depends on is for another game than this. Under the lock.
+fn isOutdated(p: *const Plugins, e: *const Entry) bool {
+    if (e == p.project or e.state == .running or busy(e.state)) return false;
+    return e.depends_for != p.host.player.targets.mark(e.definition.games);
+}
+
+/// What `d` depends on in the game this is, in `a`, pointing into it.
+fn dependsHere(p: *const Plugins, a: std.mem.Allocator, d: folders.Definition) error{OutOfMemory}![]const W.Dependency {
+    var out: std.ArrayList(W.Dependency) = .empty;
+    try folders.addDepends(a, &out, d.plugin.depends.slice());
+    for (d.games) |family| {
+        const now = try p.host.player.targets.current(a, family.name) orelse continue;
+        for (family.tags) |t| if (std.mem.eql(u8, t.name, now)) try folders.addDepends(a, &out, t.depends);
+    }
+    return out.items;
 }
 
 /// The first that runs `language`.
@@ -681,6 +716,9 @@ pub fn step(p: *Plugins) void {
         var moved = true;
         while (moved) {
             moved = false;
+            for (p.list.items) |e| if (p.isOutdated(e)) {
+                p.is_out_of_order = true;
+            };
             for (p.list.items, 0..) |e, i| {
                 const did = if (p.wanted(i)) p.advance(e) else p.retire(i);
                 moved = did or moved;
@@ -1217,6 +1255,7 @@ fn advance(p: *Plugins, e: *Entry) bool {
         .found => {},
         else => return false,
     }
+    if (p.is_out_of_order) return false;
     if (e == p.project and p.coming()) return false;
     // What it supersedes stops first
     for (p.list.items) |o| if (o != e and replaces(e, o) and (o.state == .running or busy(o.state))) return false;

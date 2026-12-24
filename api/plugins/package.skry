@@ -41,6 +41,9 @@ struct PluginGame {
     engine: ?string,
 
     [Hidden]
+    depends: []Dependency = {},
+
+    [Hidden]
     features: []string,
 
     [Hidden]

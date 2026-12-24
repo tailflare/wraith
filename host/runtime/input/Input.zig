@@ -196,6 +196,7 @@ pub fn deliver(i: *Input) void {
     const frame = i.delivered.fetchAdd(1, .acq_rel) + 1;
     if (i.hooked) |h| {
         h.settleButtons();
+        h.settleCursor();
         h.sender.settle();
         const held = i.hold.load(.acquire);
         h.wantCursor(if (held) .hidden else if (i.cursor.load(.acquire)) .shown else .game);

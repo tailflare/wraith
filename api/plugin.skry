@@ -15,6 +15,7 @@ const plugin: Plugin = {
         { id: "activity", title: "File activity", summary: "See which files the game loads.", icon: "activity" },
         { id: "textures", title: "Textures", summary: "Open the game's textures.", icon: "image" },
         { id: "game-loop", title: "Game loop", summary: "Plugins run in step with the game's own updates.", icon: "repeat" },
+        { id: "reflection", title: "Reflection", summary: "See and use the game's own types, values and functions.", icon: "braces" },
         { id: "posing", title: "Posing", summary: "Pose characters by hand or with IK.", icon: "bone" },
         { id: "blend-shapes", title: "Blend shapes", summary: "Change faces and shapes, like a smile or a blink.", icon: "smile" },
         { id: "animation", title: "Animations", summary: "Play the game's own animations on characters.", icon: "film" },

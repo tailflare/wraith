@@ -40,6 +40,9 @@ entries: std.array_hash_map.Auto(Key, Entry) = .empty,
 /// What entities were with edits on, which is what's read of them while they're off.
 seen: std.array_hash_map.Auto(Key, Seen) = .empty,
 
+/// Held edits whose value isn't in the game right now, so each is said once.
+waiting: std.array_hash_map.Auto(Key, void) = .empty,
+
 round: u64 = 0,
 
 /// For `began` and `ended` without a round of their own, under `lock`.
@@ -161,6 +164,7 @@ pub fn deinit(d: *Applying) void {
     d.entries.deinit(a);
     for (d.seen.values()) |x| x.value.unref();
     d.seen.deinit(a);
+    d.waiting.deinit(a);
     d.going.deinit(a);
     for (d.spare.items) |g| {
         g.deinit(a);
@@ -299,8 +303,8 @@ fn putAll(d: *Applying, g: *Going) error{OutOfMemory}!void {
     for (g.puts.items) |*p| if (p.to) |to| {
         const w = p.by.?;
         w.write(a, p.entity, to, .apply) catch |err| {
-            s.cantPut(w, p, err);
             p.to = null;
+            if (err == error.NotFound and p.what == .holding) try d.wait(w, p, g.round) else s.cantPut(w, p, err);
         };
     };
     for (g.puts.items) |*p| if (p.to != null) {
@@ -310,6 +314,20 @@ fn putAll(d: *Applying, g: *Going) error{OutOfMemory}!void {
         try d.enter(.{ .kind = p.kind, .entity = p.entity }, &p.by.?.handle.component, p.was, now, g.round);
     };
     if (d.comesOff()) for (g.puts.items) |p| if (p.to != null and p.what == .holding) try d.see(g, p.entity);
+}
+
+/// Its edit stays held, as it can be there again in the next round.
+fn wait(d: *Applying, w: *const Reader, p: *const Put, round: u64) error{OutOfMemory}!void {
+    const s = d.scene;
+    const key: Key = .{ .kind = p.kind, .entity = p.entity };
+    {
+        s.lock.lock();
+        defer s.lock.unlock();
+        // What's the game's is still told by it
+        if (d.entries.getPtr(key)) |e| e.round = round;
+        if ((try d.waiting.getOrPut(s.a, key)).found_existing) return;
+    }
+    s.log.print(.info, w.thing.things.id, "{s} of entity {d} isn't in the game right now, so its edit waits", .{ p.kind.name, @backingInt(p.entity) });
 }
 
 /// What to write for `p`, or null if there's nothing to.
@@ -363,6 +381,7 @@ fn enter(d: *Applying, key: Key, c: *const @import("Component.zig"), was: dyn.Va
     const at = try d.entries.getOrPut(s.a, key);
     if (at.found_existing) at.value_ptr.unref();
     at.value_ptr.* = .{ .was = before, .with = after, .round = round };
+    _ = d.waiting.swapRemove(key);
 }
 
 fn hold(key: Key, c: *const @import("Component.zig"), x: dyn.Value) error{OutOfMemory}!?*Stored {
@@ -509,6 +528,7 @@ pub fn seenOf(d: *const Applying, kind: *Scene.Kind, entity: W.EntityId) ?*Store
 pub fn forget(d: *Applying, kind: *Scene.Kind, entity: W.EntityId) void {
     const key: Key = .{ .kind = kind, .entity = entity };
     d.scene.overriding.forget(d.scene.a, key);
+    _ = d.waiting.swapRemove(key);
     if (d.entries.fetchSwapRemove(key)) |x| x.value.unref();
     if (d.seen.fetchSwapRemove(key)) |x| x.value.value.unref();
 }

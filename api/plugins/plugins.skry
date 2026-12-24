@@ -158,6 +158,9 @@ struct PluginPackage {
     plugin: Plugin,
     files: []const FileData,
 
+    /// What it depends on in any game.
+    needs: []Dependency,
+
     /// The installed version, if any.
     installed: ?string,
 }

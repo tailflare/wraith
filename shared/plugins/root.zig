@@ -27,7 +27,31 @@ pub const Definition = struct {
 
     /// The games in `plugin.skry`, or none for every game.
     games: []const games.Set = &.{},
+
+    /// What it depends on in any game: the plugin's, and each tag's.
+    depends: []const W.Dependency = &.{},
 };
+
+/// What the plugin `m` is of depends on in any game.
+pub fn dependsOf(a: std.mem.Allocator, m: *const W.PluginManifest) error{OutOfMemory}![]const W.Dependency {
+    var out: std.ArrayList(W.Dependency) = .empty;
+    try addDepends(a, &out, m.plugin.depends.slice());
+    for (m.games.slice()) |g| try addDepends(a, &out, g.depends.slice());
+    return out.items;
+}
+
+/// Adds `more` to `out`, each plugin once with the newest version anything needs.
+pub fn addDepends(a: std.mem.Allocator, out: *std.ArrayList(W.Dependency), more: []const W.Dependency) error{OutOfMemory}!void {
+    for (more) |x| {
+        for (out.items) |*o| {
+            if (!std.mem.eql(u8, o.id.slice(), x.id.slice())) continue;
+            const min = x.min.optional() orelse break;
+            if (o.min.optional()) |was| if (!older(was, min)) break;
+            o.min = x.min;
+            break;
+        } else try out.append(a, x);
+    }
+}
 
 /// A `skry.json` for plugin `d`, built, so Skry's tools read its folder as a library. It uses the API's and `uses`.
 pub fn libraryFile(a: std.mem.Allocator, d: Definition, uses: []const []const u8) error{OutOfMemory}![]const u8 {
@@ -174,7 +198,11 @@ pub fn parse(a: std.mem.Allocator, api: *const Api, text: []const u8) std.mem.Al
     const name = try a.dupe(u8, full[0 .. std.mem.findScalarLast(u8, full, '.') orelse 0]);
     const plugin: *const W.Plugin = @ptrCast(@alignCast(value.ptr));
     const id = plugin.id.optional() orelse try std.ascii.allocLowerString(a, name);
-    const d: Definition = .{ .id = id, .name = name, .version = plugin.version.slice(), .plugin = plugin, .games = try games.in(a, text) };
+    var d: Definition = .{ .id = id, .name = name, .version = plugin.version.slice(), .plugin = plugin, .games = try games.in(a, text) };
+    var depends: std.ArrayList(W.Dependency) = .empty;
+    try addDepends(a, &depends, plugin.depends.slice());
+    for (d.games) |g| for (g.tags) |t| try addDepends(a, &depends, t.depends);
+    d.depends = depends.items;
     if (!isId(try std.ascii.allocLowerString(a, name))) return .{ .bad = .{ .bad_name = name } };
     if (!isId(id)) return .{ .bad = .{ .bad_id = id } };
     if (check(d)) |p| return .{ .bad = p };
@@ -204,7 +232,7 @@ fn wrongFeature(d: Definition, name: []const u8) ?Problem {
     if (!isId(name) or std.mem.findScalar(u8, name, '.') == null) return .{ .not_feature = name };
     const feature = featureIn(d.id, name) orelse return null;
     for (d.plugin.declares.slice()) |f| if (std.mem.eql(u8, f.id.slice(), feature)) return null;
-    for (d.plugin.depends.slice()) |x| if (featureIn(x.id.slice(), name) != null) return null;
+    for (d.depends) |x| if (featureIn(x.id.slice(), name) != null) return null;
     return .{ .not_declared = name };
 }
 
@@ -239,7 +267,7 @@ fn check(d: Definition) ?Problem {
     if (p.title.optional() == null) return .no_title;
     if (d.version.len == 0) return .no_version;
     if (!isVersion(d.version)) return .{ .bad_version = d.version };
-    for (p.depends.slice()) |x| {
+    for (d.depends) |x| {
         if (!isId(x.id.slice())) return .{ .bad_id = x.id.slice() };
         if (x.min.optional()) |min| if (!isVersion(min)) return .{ .bad_version = min };
     }
@@ -252,15 +280,15 @@ fn check(d: Definition) ?Problem {
     };
     for (p.supersedes.slice()) |x| {
         if (!isId(x.slice())) return .{ .bad_id = x.slice() };
-        if (std.mem.eql(u8, x.slice(), d.id) or dependsOn(p, x.slice())) return .{ .supersedes_needed = x.slice() };
+        if (std.mem.eql(u8, x.slice(), d.id) or dependsOn(d, x.slice())) return .{ .supersedes_needed = x.slice() };
     }
     const codes = @as(u8, @intFromBool(p.native.get() != null)) + @intFromBool(p.dotnet.get() != null) + @intFromBool(p.lua.optional() != null) + @intFromBool(p.js.optional() != null);
     return if (codes > 1) .two_codes else null;
 }
 
-/// Whether `p` lists `id` in its `depends`.
-pub fn dependsOn(p: *const W.Plugin, id: []const u8) bool {
-    for (p.depends.slice()) |x| if (std.mem.eql(u8, x.id.slice(), id)) return true;
+/// Whether `d` depends on `id` in any game.
+fn dependsOn(d: Definition, id: []const u8) bool {
+    for (d.depends) |x| if (std.mem.eql(u8, x.id.slice(), id)) return true;
     return false;
 }
 
@@ -438,7 +466,7 @@ test "what a plugin says it is" {
         \\    features: { "example.tools.paint", "example.tools.paint.fill", "example.other.thing" },
         \\    declares: { { id: "paint", title: "Paint", summary: "Paint it.", icon: "brush" }, { id: "paint.fill", title: "Fill", summary: "" } },
         \\};
-        \\targets Game { [Exes("first.exe")] First: linux-x64, [Exes({ "second.exe", "third.exe" })] Second: linux-x64, [Without("example.tools.paint.fill")] Third: linux-x64 }
+        \\targets Game { [Exes("first.exe")] First: linux-x64, [Exes({ "second.exe", "third.exe" })] Second: linux-x64, [Without("example.tools.paint.fill"), Depends({ "example.other@2.1", "example.third" })] Third: linux-x64 }
     );
     if (r == .bad) std.debug.print("{f}\n", .{r.bad});
     const d = r.ok;
@@ -448,6 +476,9 @@ test "what a plugin says it is" {
     try testing.expect(!d.plugin.native.get().?.unloads and d.plugin.native.get().?.fibers);
     try testing.expectEqual(2, d.plugin.depends.len);
     try testing.expectEqualStrings("1.0", d.plugin.depends.slice()[0].min.slice());
+    try testing.expectEqual(3, d.depends.len);
+    try testing.expectEqualStrings("2.1", d.depends[1].min.slice());
+    try testing.expectEqualStrings("example.third", d.depends[2].id.slice());
     try testing.expectEqualStrings("Game", d.games[0].name);
     try testing.expectEqualStrings("third.exe", d.games[0].tags[1].exes[1]);
     try testing.expectEqualStrings("example.other.thing", d.plugin.features.slice()[2].slice());
@@ -477,6 +508,8 @@ test "what's wrong with a plugin" {
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: {} };", "plugin.skry: its code has no library");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", depends: { { id: \"unity\" } }, supersedes: { \"unity\" } };", "plugin.skry: it can't supersede \"unity\", itself or one it depends on");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", supersedes: { \"n\" } };", "plugin.skry: it can't supersede \"n\", itself or one it depends on");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\" }; targets G { [Depends(\"No\")] A }", "plugin.skry: \"No\" isn't a valid id. Use one like example.tools");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\" }; targets G { [Depends(\"unity@x\")] A }", "\"x\" isn't a valid version. Use one like 1.2.0");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has more than one of native, dotnet, lua and js");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", wrs: { \"a.wrs\", \"main\" } };", "plugin.skry: \"main\" needs a language at the end, like main.lua");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", preludes: { \"a.lua\", \"b.wrs\" } };", "plugin.skry: \"b.wrs\" needs a language at the end, like main.lua");

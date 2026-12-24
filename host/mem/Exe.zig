@@ -13,6 +13,7 @@ const Symbols = @import("Symbols.zig");
 const functions = @import("functions.zig");
 const pattern = @import("pattern.zig");
 const refs = @import("refs.zig");
+const classes = @import("classes.zig");
 const scans = @import("scans.zig");
 const sig_maker = @import("sig_maker.zig");
 
@@ -88,7 +89,11 @@ pub const Scanned = struct {
 pub fn scan(e: *const Exe, arena: std.mem.Allocator, sig: Sig) !Scanned {
     var count: usize = 0;
     var first: usize = 0;
-    if (sig.refers) |text| {
+    if (sig.class) |class| {
+        const all = try classes.find(arena, try e.image(arena), class);
+        count = all.len;
+        if (count > 0) first = all[0];
+    } else if (sig.refers) |text| {
         const all = try e.uses(arena, text);
         count = all.len;
         if (count > 0) first = all[0];
@@ -110,9 +115,19 @@ pub fn scan(e: *const Exe, arena: std.mem.Allocator, sig: Sig) !Scanned {
 /// The code that uses `text`, a full string, in order.
 pub fn uses(e: *const Exe, arena: std.mem.Allocator, text: []const u8) ![]const usize {
     const code = e.section(".text") orelse return error.NoCode;
-    var data: std.ArrayList(refs.Data) = .empty;
-    for (e.sections) |*s| if (!std.mem.eql(u8, s.getName() orelse "", ".text")) try data.append(arena, e.part(s));
-    return refs.findIn(arena, code.bytes, code.base, data.items, text, std.math.maxInt(usize), e.mode);
+    return refs.findIn(arena, code.bytes, code.base, try e.data(arena), text, std.math.maxInt(usize), e.mode);
+}
+
+/// Its sections but the code.
+fn data(e: *const Exe, arena: std.mem.Allocator) ![]const refs.Data {
+    var out: std.ArrayList(refs.Data) = .empty;
+    for (e.sections) |*s| if (!std.mem.eql(u8, s.getName() orelse "", ".text")) try out.append(arena, e.part(s));
+    return out.items;
+}
+
+/// For finding its C++ classes.
+pub fn image(e: *const Exe, arena: std.mem.Allocator) !classes.Image {
+    return .{ .data = try e.data(arena), .base = e.base, .mode = e.mode };
 }
 
 pub fn inOneFunction(e: *const Exe, all: []const usize) bool {

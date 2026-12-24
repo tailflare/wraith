@@ -79,7 +79,7 @@ fn offer(p: Page, ui: Ui.View) !void {
     if (about.summary.optional()) |summary| box.text(summary);
     box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, one.manifest.games.slice(), one.yours)).slice());
     if (have) |v| box.text(try p.print("You have {s}.", .{v}));
-    if (try alsoInstalls(p, about.depends.slice())) |also| box.text(also.slice());
+    if (try alsoInstalls(p, &one.manifest)) |also| box.text(also.slice());
     const acts = box.with(.{ .spacing = 10 }).row();
     acts.with(.{ .tone = .main }).button("INSTALL", .init(l, Plugins.installOffered));
     acts.button("NOT NOW", .init(l, Plugins.dismiss));
@@ -104,7 +104,7 @@ fn file(p: Page, ui: Ui.View) !void {
     if (about.summary.optional()) |summary| box.text(summary);
     box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, one.manifest.games.slice(), 0)).slice());
     if (one.installed.optional()) |v| box.text(if (v.len > 0) try p.print("Replaces {s}, which you have.", .{v}) else "Replaces the one you have.");
-    if (try alsoInstalls(p, about.depends.slice())) |also| box.text(also.slice());
+    if (try alsoInstalls(p, &one.manifest)) |also| box.text(also.slice());
     if (one.disabled.optional()) |why| box.with(.{ .tone = .danger }).text(try p.print("Turned off where it's from: {s}", .{why}));
     if (one.repository.optional()) |r| {
         box.text(try p.print("It's the same file as on {s}.", .{r}));
@@ -117,11 +117,11 @@ fn file(p: Page, ui: Ui.View) !void {
     acts.button("NOT NOW", .init(l, Plugins.dismissFile));
 }
 
-/// Like "Also installs Granite.", for those of `depends` aren't installed, directly or through others.
-fn alsoInstalls(p: Page, depends: []const W.Dependency) !?Str {
+/// Like "Also installs Granite.", for what `m` needs in any game that isn't installed, directly or through others.
+fn alsoInstalls(p: Page, m: *const W.PluginManifest) !?Str {
     var seen: std.ArrayList([]const u8) = .empty;
     var next: std.ArrayList([]const W.Dependency) = .empty;
-    try next.append(p.a, depends);
+    try addNeeds(p, &next, m);
     var titles: std.ArrayList([]const u8) = .empty;
     while (next.pop()) |all| for (all) |dep| {
         const id = dep.id.slice();
@@ -135,7 +135,7 @@ fn alsoInstalls(p: Page, depends: []const W.Dependency) !?Str {
         };
         if (l.installed.optional() != null) continue;
         try titles.append(p.a, l.manifest.plugin.title.slice());
-        try next.append(p.a, l.manifest.plugin.depends.slice());
+        try addNeeds(p, &next, &l.manifest);
     };
     if (titles.items.len == 0) return null;
     var out: std.ArrayList(u8) = .empty;
@@ -143,6 +143,11 @@ fn alsoInstalls(p: Page, depends: []const W.Dependency) !?Str {
     for (titles.items, 0..) |t, i| try out.print(p.a, "{s}{s}", .{ if (i == 0) "" else if (i + 1 == titles.items.len) " and " else ", ", t });
     try out.append(p.a, '.');
     return .from(out.items);
+}
+
+fn addNeeds(p: Page, to: *std.ArrayList([]const W.Dependency), m: *const W.PluginManifest) !void {
+    try to.append(p.a, m.plugin.depends.slice());
+    for (m.games.slice()) |g| try to.append(p.a, g.depends.slice());
 }
 
 fn site(l: *const Plugins) []const u8 {

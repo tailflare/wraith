@@ -170,7 +170,7 @@ const Parser = struct {
         if (!isNameStart(ch)) return self.fail(error.InvalidAddress, "unexpected {s}", .{self.rest()});
         const start = self.at;
         const w = self.word();
-        if ((std.mem.eql(u8, w, "Sig") or std.mem.eql(u8, w, "Str")) and self.peek() == '(') return self.sig(start, w[1] == 't');
+        for ([_][]const u8{ "Sig", "Str", "Class" }, [_]Finds{ .bytes, .text, .class }) |known, by| if (std.mem.eql(u8, w, known) and self.peek() == '(') return self.sig(start, by);
         return self.name(w);
     }
 
@@ -228,11 +228,17 @@ const Parser = struct {
         return self.fail(miss.err, "{s}: {s}", .{ n, miss.message });
     }
 
-    /// Parses `Sig("48 8B ??", ...)` with its steps, or `Str("text", ...)` for code that uses that text.
-    fn sig(self: *Parser, start: usize, text: bool) Error!usize {
+    const Finds = enum { bytes, text, class };
+
+    /// Parses `Sig("48 8B ??", ...)` with its steps, `Str("text", ...)` for code that uses that text, or `Class("name", ...)` for a C++ class's table.
+    fn sig(self: *Parser, start: usize, by: Finds) Error!usize {
         try self.expect('(');
         const first = try self.string();
-        var s: Sig = if (text) .{ .refers = first, .section = "" } else .{ .pattern = first, .section = "" };
+        var s: Sig = switch (by) {
+            .bytes => .{ .pattern = first, .section = "" },
+            .text => .{ .refers = first, .section = "" },
+            .class => .{ .class = first, .section = "" },
+        };
         // On the stack for the usual few, past that on pages
         var buf: [Sig.usual_steps * @sizeOf(Sig.Step)]u8 align(@alignOf(Sig.Step)) = undefined;
         var room: std.heap.BufferFirstAllocator = .init(&buf, std.heap.page_allocator);

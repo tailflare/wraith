@@ -1409,6 +1409,51 @@ test "an edit too small for the game to store is gone once it's let go" {
     try testing.expectEqual(null, cameras.held(e));
 }
 
+test "a held edit waits while there's nothing to put it on" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const Zoom = struct {
+        fov: f32 = 1,
+        is_there: bool = true,
+
+        fn read(x: *@This(), _: W.EntityId, to: *W.Camera) bool {
+            to.* = std.mem.zeroes(W.Camera);
+            to.fov = x.fov;
+            return true;
+        }
+
+        fn write(x: *@This(), _: W.EntityId, from: W.Camera) !void {
+            if (!x.is_there) return error.NotFound;
+            x.fov = @floatCast(from.fov);
+        }
+    };
+    var zoom: Zoom = .{};
+    var body: Body = .{ .health = 5 };
+    const e = t.all(0).addEntity(handleOf(&body));
+    const cameras = t.components(W.Camera, 0, "Wraith.Camera");
+    const map = cameras.map(.init(&zoom, Zoom.read));
+    putAfter(map, &zoom, Zoom.write);
+    try map.add(e, .{ .held = .onTop });
+    _ = t.now(W.Camera, cameras, e);
+    t.tick();
+    var to = t.now(W.Camera, cameras, e).?;
+    to.fov = 2;
+    try cameras.set(e, to);
+    try cameras.hold(e, .pinned);
+    t.tick();
+    try testing.expectEqual(2, zoom.fov);
+    zoom.is_there = false;
+    t.tick();
+    t.tick();
+    try testing.expectEqual(.pinned, cameras.held(e));
+    zoom.is_there = true;
+    zoom.fov = 1;
+    t.tick();
+    try testing.expectEqual(2, zoom.fov);
+    try cameras.letGo(e);
+}
+
 test "held edits are put on the game's after each update, and drives are pinned" {
     var t: Test = undefined;
     try t.init();

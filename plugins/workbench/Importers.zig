@@ -126,6 +126,7 @@ pub fn importFile(x: *Importers, a: Allocator, path: []const u8) !Edits.Import {
         .files = taking.files.items,
         .wrs = taking.wrs.items,
         .depends = taking.depends.items,
+        .needs = taking.depends.items,
         .rows = taking.rows.items,
         .said = taking.said.items,
     };

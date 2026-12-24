@@ -243,7 +243,7 @@ test "one says what it has, and isn't read if it's been changed since" {
             \\    features: { "wraith.hide-hud", "example.tools.paint" },
             \\    declares: { { id: "paint", title: "Paint", summary: "Colours." } },
             \\};
-            \\targets Games { [Wraith.GameId("steam.1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without("wraith.hide-hud")] Made }
+            \\targets Games { [Wraith.GameId("steam.1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without("wraith.hide-hud"), Wraith.Depends("example.unity@1.1")] Made }
             ,
         },
         .{ .path = "paint.skry", .data = "namespace Example.Tools; struct Paint {}" },
@@ -269,6 +269,8 @@ test "one says what it has, and isn't read if it's been changed since" {
     try testing.expectEqualStrings("unity", games[1].engine.optional().?);
     try testing.expectEqual(0, games[1].platforms.len);
     try testing.expectEqualStrings("wraith.hide-hud", games[1].without.slice()[0].slice());
+    try testing.expectEqualStrings("1.1", games[1].depends.slice()[0].min.slice());
+    try testing.expectEqual(2, (try plugins.dependsOf(a, &m)).len);
     try testing.expectEqual(2, (try read(a, &api, io, path, &why)).files.len);
 
     const changed = try a.dupe(File, all);

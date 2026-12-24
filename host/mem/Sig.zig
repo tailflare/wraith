@@ -1,4 +1,4 @@
-//! Finds code by bytes, like `Sig("48 8B 05 ??", Rip)`, or by text it uses, like `Str("fdk::ui::Manager::LoadLayout", Function)`, which survives updates better.
+//! Finds code by bytes, like `Sig("48 8B 05 ??", Rip)`, or by text it uses, like `Str("fdk::ui::Manager::LoadLayout", Function)`, or a C++ class's table, like `Class("ed9::Application")`. The last two survive updates better.
 
 const Sig = @This();
 
@@ -11,6 +11,7 @@ const originals = @import("originals.zig");
 const CodeSource = originals.CodeSource;
 const Sources = originals.Sources;
 const refs = @import("refs.zig");
+const classes = @import("classes.zig");
 const functions = @import("functions.zig");
 const sys = @import("lib_os");
 const usage = @import("lib_usage");
@@ -22,6 +23,8 @@ const addr_digits = std.fmt.comptimePrint("{d}", .{@sizeOf(usize) * 2});
 pattern: []const u8 = "",
 /// Instead of `pattern`: finds the instruction that points at this text, which must be a full string in the module.
 refers: ?[]const u8 = null,
+/// Instead of `pattern`: finds the table of the C++ class of this name, by MSVC's type information.
+class: ?[]const u8 = null,
 resolve: []const Step = &.{},
 /// Null is the game's exe.
 module: ?[]const u8 = null,
@@ -57,6 +60,7 @@ pub fn locate(self: Sig, name: []const u8) Address {
 
 /// Searches live memory first, then each allowed copy. Also fails on several matches, as the sig is too loose.
 pub fn locateWith(self: Sig, name: []const u8, allowed: Sources) Address {
+    if (self.class) |class| return logged(name, self.findClass(name, class));
     const use = self.sources orelse allowed;
     // The copy it was found in last time first, so a hooked sig doesn't rescan live memory every run
     if (self.cachedSource(use)) |source| {
@@ -147,6 +151,34 @@ pub fn findIn(self: Sig, name: []const u8, source: CodeSource) Address {
     // Only logged as debug, as another copy may have it and callers report failures
     const copy = r.from(source);
     return if (self.first_match) copy.scanPatternFirst(name, p) else copy.scanPattern(name, p);
+}
+
+/// The class's table, then its steps. It's data, so only live memory has it.
+fn findClass(self: Sig, name: []const u8, class: []const u8) Address {
+    const module = (if (self.module) |m| Module.find(m) else Module.main()) catch |err| return failed(name, err);
+    const code = module.text() catch |err| return failed(name, err);
+    const started = sys.time.nanos();
+    var arena: std.heap.ArenaAllocator = .init(usage.heap.named("memory"));
+    defer arena.deinit();
+    const a = arena.allocator();
+    const data = refs.dataOf(a, code.start) catch |err| return failed(name, err);
+    const all = classes.find(a, .{ .data = data, .base = module.base, .mode = .native }, class) catch |err| return failed(name, err);
+    const outcome: root.scans.Outcome = if (all.len == 0) .not_found else if (all.len == 1 or self.first_match) .found else .not_unique;
+    root.scans.report(&.{
+        .name = name,
+        .pattern = class,
+        .start = module.base,
+        .len = module.size() catch 0,
+        .first_match = self.first_match,
+        .outcome = outcome,
+        .address = if (all.len > 0) all[0] else 0,
+        .ns = sys.time.nanos() -| started,
+    });
+    return switch (outcome) {
+        .found => self.from(name, all[0]),
+        .not_found => failed(name, error.PatternNotFound),
+        .not_unique => failed(name, error.PatternNotUnique),
+    };
 }
 
 /// The instruction pointing at `text`, checked where it was last time first. Reported like a scan.
@@ -250,7 +282,7 @@ fn failed(name: []const u8, err: anyerror) Address {
 
 /// As `host_mem.Location` text, like `Sig("48 8B 05 ??", FirstMatch, Rip, Section(".text"))`.
 pub fn format(self: Sig, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    if (self.refers) |text| try w.print("Str(\"{s}\"", .{text}) else try w.print("Sig(\"{s}\"", .{self.pattern});
+    if (self.class) |class| try w.print("Class(\"{s}\"", .{class}) else if (self.refers) |text| try w.print("Str(\"{s}\"", .{text}) else try w.print("Sig(\"{s}\"", .{self.pattern});
     if (self.first_match) try w.writeAll(", FirstMatch");
     for (self.resolve) |step| switch (step) {
         .offset => |n| try w.print(", Add({d})", .{n}),

@@ -25,6 +25,18 @@ struct DrawnCamera {
     lens: Camera,
 }
 
+/// A camera's place as many games have it, in place of a rotation. It takes `up` or `roll`.
+struct Aim {
+    eye: Math.Vec3d,
+    target: Math.Vec3d,
+
+    /// The camera's own up, `roll` included.
+    up: Math.Vec3d,
+
+    /// How far its top is tipped right of the world's up, in radians.
+    roll: f64,
+}
+
 /// The camera the game has active, whatever `ActiveCameraOverride` says.
 [Component(cached), Icon("video")]
 struct ActiveCamera { [Has(Camera)] camera: EntityId }

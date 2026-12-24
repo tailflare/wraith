@@ -25,6 +25,9 @@ pub const Tag = struct {
     /// Its game's engine, like `unity`. With no game, every game on it.
     engine: ?[]const u8 = null,
 
+    /// What its `Depends` lists, for this game only.
+    depends: []const W.Dependency = &.{},
+
     /// What its `Features` and `Without` list, for this game only.
     features: []const []const u8 = &.{},
     without: []const []const u8 = &.{},
@@ -92,7 +95,7 @@ fn collect(a: Allocator, items: []const Ast.Item, out: *std.ArrayList(Set)) erro
         .namespace => |n| try collect(a, n.items orelse continue, out),
         .targets => |t| {
             const tags = try a.alloc(Tag, t.tags.len);
-            for (t.tags, tags) |from, *to| to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .exes = try textsOf(a, from.attributes, "Exes"), .ids = try textsOf(a, from.attributes, "GameId"), .engine = try engineOf(a, from.attributes), .features = try textsOf(a, from.attributes, "Features"), .without = try textsOf(a, from.attributes, "Without") };
+            for (t.tags, tags) |from, *to| to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .exes = try textsOf(a, from.attributes, "Exes"), .ids = try textsOf(a, from.attributes, "GameId"), .engine = try engineOf(a, from.attributes), .depends = try dependsIn(a, from.attributes), .features = try textsOf(a, from.attributes, "Features"), .without = try textsOf(a, from.attributes, "Without") };
             try out.append(a, .{ .name = try a.dupe(u8, t.name), .tags = tags });
         },
         else => {},
@@ -127,6 +130,22 @@ fn engineOf(a: Allocator, attributes: []const Ast.Attribute) error{OutOfMemory}!
         }
     }
     return null;
+}
+
+/// `Depends("unity@1.0")` as `unity`, 1.0 or newer.
+fn dependsIn(a: Allocator, attributes: []const Ast.Attribute) error{OutOfMemory}![]const W.Dependency {
+    const all = try textsOf(a, attributes, "Depends");
+    const out = try a.alloc(W.Dependency, all.len);
+    for (all, out) |text, *to| {
+        const at = std.mem.findScalar(u8, text, '@');
+        to.* = .{ .id = .from(text[0 .. at orelse text.len]), .min = .from(if (at) |i| text[i + 1 ..] else null) };
+    }
+    return out;
+}
+
+/// `d` as `Depends` has it.
+pub fn dependencyText(a: Allocator, d: W.Dependency) error{OutOfMemory}![]const u8 {
+    return if (d.min.optional()) |min| std.mem.concat(a, u8, &.{ d.id.slice(), "@", min }) else a.dupe(u8, d.id.slice());
 }
 
 /// What the attribute called `name` lists, one or more.
@@ -195,7 +214,7 @@ test "a tag's game, by its id, else its exe, else its engine" {
         \\targets G {
         \\    [GameId("steam.1"), Exes("a.exe")] Exe,
         \\    [Wraith.GameId({ "steam.1", "gog.2" })] Id,
-        \\    [Engine(unity), Without("example.b")] Made,
+        \\    [Engine(unity), Without("example.b"), Depends({ "unity@1.0", "granite" })] Made,
         \\    [Engine(nothing)] Unknown,
         \\    [Engine({ custom: "FDK" })] Fdk,
         \\    [GameId("steam.3"), Engine({ custom: "FDK" })] Kai,
@@ -211,6 +230,10 @@ test "a tag's game, by its id, else its exe, else its engine" {
     try testing.expectEqual(.engine, tags[2].match(here));
     try testing.expect(!tags[2].is(.{ .engine = "unreal" }) and !tags[2].is(.{}));
     try testing.expectEqualStrings("example.b", tags[2].without[0]);
+    try testing.expectEqual(2, tags[2].depends.len);
+    try testing.expectEqualStrings("unity", tags[2].depends[0].id.slice());
+    try testing.expectEqualStrings("unity@1.0", try dependencyText(arena.allocator(), tags[2].depends[0]));
+    try testing.expectEqualStrings("granite", try dependencyText(arena.allocator(), tags[2].depends[1]));
     try testing.expect(tags[3].namesNothing() and !tags[3].is(.{}));
     // A tag with no game matches every game on its engine
     try testing.expectEqualStrings("FDK", statedEngine(tags, .{ .ids = &.{"steam.3"} }).?);

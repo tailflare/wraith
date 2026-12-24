@@ -98,7 +98,7 @@ pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8) 
             .ok => |d| d,
             .bad => continue,
         };
-        try out.append(a, .{ .id = d.id, .version = d.version, .folder = f.folder, .games = d.games, .depends = d.plugin.depends.slice(), .record = try recordIn(a, io, f.folder) });
+        try out.append(a, .{ .id = d.id, .version = d.version, .folder = f.folder, .games = d.games, .depends = d.depends, .record = try recordIn(a, io, f.folder) });
     }
     return out.items;
 }
@@ -149,7 +149,7 @@ pub fn add(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id
     if (isBuiltin(place, id)) return why.fail("{s} comes with Wraith, so it can't be installed", .{id});
     const from: From = if (repository) |r| .{ .only = r } else fromOf(try installed(a, place.api, io, place.plugins), id, Repository.site);
     const found = try release(a, c, id, version, null, from, why);
-    try checkNeeds(a, io, c, place, id, found.release.manifest.plugin.depends.slice(), found.address, why);
+    try checkNeeds(a, io, c, place, id, try plugins.dependsOf(a, &found.release.manifest), found.address, why);
     try addIn(a, io, c, place, id, version, null, from, essential, &changes, &seen, why);
     return changes.items;
 }
@@ -158,7 +158,7 @@ pub fn add(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id
 pub fn addPackage(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, package: *const plugins.Package, why: *Why) Error![]Change {
     const d = &package.definition;
     if (isBuiltin(place, d.id)) return why.fail("{s} comes with Wraith, so it can't be installed", .{d.id});
-    const depends = d.plugin.depends.slice();
+    const depends = d.depends;
     try checkNeeds(a, io, c, place, d.id, depends, Repository.site, why);
     var changes: std.ArrayList(Change) = .empty;
     var seen: std.ArrayList([]const u8) = .empty;
@@ -213,7 +213,7 @@ fn checkIn(a: Allocator, c: *const catalog.Catalog, place: Place, have: []const 
             if (std.mem.eql(u8, s, dep_id)) break;
         } else {
             try seen.append(a, dep_id);
-            try checkIn(a, c, place, have, dep_id, found.release.manifest.plugin.depends.slice(), found.address, seen, why);
+            try checkIn(a, c, place, have, dep_id, try plugins.dependsOf(a, &found.release.manifest), found.address, seen, why);
         }
     }
 }
@@ -235,7 +235,7 @@ fn addIn(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: 
     for (seen.items) |s| if (std.mem.eql(u8, s, id)) return;
     try seen.append(a, id);
     const found = try release(a, c, id, version, min, from, why);
-    try addNeeds(a, io, c, place, id, found.release.manifest.plugin.depends.slice(), found.address, changes, seen, why);
+    try addNeeds(a, io, c, place, id, try plugins.dependsOf(a, &found.release.manifest), found.address, changes, seen, why);
     try put(a, io, place, found, essential, changes, why);
 }
 
@@ -569,6 +569,28 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     _ = try remove(a, io, place, "base", &why);
     try testing.expectEqual(null, try versionOf(a, io, place, "base"));
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "mine")).?);
+}
+
+test "what a plugin needs in some game is installed with it, and taking that out takes it out" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const api = try Api.init(a);
+    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }), .builtins = &.{} };
+    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
+    var why: Why = .{ .a = a };
+    _ = try site.publish("One", "1.0", false, "", "");
+    _ = try site.publish("Two", "1.0", false, "", "");
+    _ = try site.publish("Top", "1.0", false, "", "targets Games { [Depends(\"one\")] First, [Depends(\"two@1.0\")] Second }");
+    var c = try site.catalogOf();
+    try testing.expectEqual(3, (try add(a, io, &c, place, "top", null, null, false, &why)).len);
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "two")).?);
+    try testing.expectEqual(2, (try remove(a, io, place, "two", &why)).len);
+    try testing.expectEqual(null, try versionOf(a, io, place, "top"));
 }
 
 test "a package is installed after what it needs, or nothing is" {

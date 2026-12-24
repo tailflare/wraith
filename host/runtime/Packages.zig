@@ -58,7 +58,7 @@ fn read(p: *Plugins, a: std.mem.Allocator, path: []const u8) Error!W.PluginPacka
     const files = a.alloc(W.FileData, package.files.len) catch |err| return explained(p, err, "");
     for (package.files, files) |from, *to| to.* = .{ .path = .from(from.path), .data = .from(from.data) };
     const installed: ?[]const u8 = if (folderOf(p, a) catch |err| return explained(p, err, "")) |folder| folders.Package.installed(a, p.host.api, p.host.fibers.io(), folder, d.id) catch |err| return explained(p, err, "") else null;
-    return .{ .id = .from(d.id), .version = .from(d.version), .plugin = d.plugin.*, .files = .from(files), .installed = .from(installed) };
+    return .{ .id = .from(d.id), .version = .from(d.version), .plugin = d.plugin.*, .files = .from(files), .needs = .from(a.dupe(W.Dependency, d.depends) catch |err| return explained(p, err, "")), .installed = .from(installed) };
 }
 
 /// `files` as one at `path`. It's done in the caller's task, which theirs last for.

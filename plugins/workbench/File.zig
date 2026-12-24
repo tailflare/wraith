@@ -274,9 +274,9 @@ fn finish(f: *File, how: anyerror!usize) void {
     const taken = how catch |err| return f.fail(err);
     f.asking = .nothing;
     defer f.drop();
-    if (f.import.depends.len > 0) {
+    if (f.import.needs.len > 0) {
         f.is_needed = true;
-        f.installing = f.shared.api.plugins().installNeeded(f.import.depends);
+        f.installing = f.shared.api.plugins().installNeeded(f.import.needs);
     }
     const said = f.import.said;
     if (taken == 0) return if (said.len > 0) f.tell("{s}", .{said});
@@ -487,8 +487,8 @@ fn describes(f: *const File, a: std.mem.Allocator) ![]const u8 {
     if (in.rows.len > 0) try out.print(a, " and {s}", .{units.say(a, "{d} address{s}", .{ in.rows.len, if (in.rows.len == 1) "" else "es" })});
     for (in.wrs, 0..) |s, i| try out.print(a, "{s}{s}", .{ if (i == 0) ", runs " else if (i + 1 == in.wrs.len) " and " else ", ", s });
     try out.appendSlice(a, ".");
-    for (in.depends, 0..) |d, i| try out.print(a, "{s}{s}", .{ if (i == 0) "\nNeeds " else ", ", d.id.slice() });
-    if (in.depends.len > 0) try out.appendSlice(a, ".");
+    for (in.needs, 0..) |d, i| try out.print(a, "{s}{s}", .{ if (i == 0) "\nNeeds " else ", ", d.id.slice() });
+    if (in.needs.len > 0) try out.appendSlice(a, ".");
     if (f.asking != .package) return out.items;
     try out.appendSlice(a, if (f.canEdit()) "\nOnly install plugins from people you trust." else "\nIt has compiled code, so you can only install it. That code can do anything on your PC, so only install it if you trust who made it.");
     if (f.package) |*p| if (p.installed.optional()) |x| try out.print(a, "\nReplaces the installed {s}.", .{if (x.len > 0) x else "one"});

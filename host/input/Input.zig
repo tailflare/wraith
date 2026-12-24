@@ -344,6 +344,21 @@ pub fn settleButtons(self: *Input) void {
     }
 }
 
+/// Reports the cursor while the game hasn't the mouse, as its own mouse hook can drop moves. Call each frame.
+pub fn settleCursor(self: *Input) void {
+    if (self.router.gameHas(.mouse) or self.cursor_want.load(.acquire) == .hidden) return;
+    const handle = self.gameWindow() orelse return;
+    const under = blk: {
+        bypass.begin();
+        defer bypass.end();
+        break :blk window.underCursor() orelse return;
+    };
+    if (under != handle and !window.isChild(handle, under)) return;
+    const at = self.cursorInWindow() orelse return;
+    const origin: Origin = .{ .window = windowOf(handle), .time = @truncate(os.time.ticks()), .source = .messages };
+    _ = self.router.cursor(origin, at, screenOf(handle, at));
+}
+
 /// Says whether one of our windows has the focus, which frees the mouse and gives it the keyboard. Any thread.
 pub fn setOursFocused(self: *Input, on: bool) void {
     const had = self.router.gameHas(.mouse);
@@ -603,12 +618,21 @@ fn onMessage(ctx: *anyopaque, m: *const Message) ?isize {
         .press => |p| self.router.press(origin, p.control, p.down, p.repeat),
         .axis => |x| self.router.axis(origin, x.control, x.value),
         .text => |c| self.router.text(origin, c),
-        .cursor => |point| self.router.cursor(origin, point, screenOf(m.window, point)),
+        .cursor => |point| seen: {
+            const screen = screenOf(m.window, point);
+            if (self.isFrozen(point) or self.isFrozen(screen)) return 0;
+            break :seen self.router.cursor(origin, point, screen);
+        },
         .leave, .focus => return null,
     };
     if (!seen) return swallowed(m);
     a.held.observe(m);
     return self.stripped(a, m);
+}
+
+/// Whether it's where the game's told the cursor is, so a move there is one it made itself.
+fn isFrozen(self: *const Input, at: math.Point) bool {
+    return !self.router.gameHas(.mouse) and std.meta.eql(at, unpack(self.cursor.load(.acquire)));
 }
 
 fn screenOf(w: Handle, point: math.Point) math.Point {

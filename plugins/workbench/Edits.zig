@@ -274,6 +274,9 @@ pub const Import = struct {
     wrs: []const []const u8 = &.{},
     depends: []const W.Dependency = &.{},
 
+    /// What's to be installed for it. More than `depends` if a package needs others in some games.
+    needs: []const W.Dependency = &.{},
+
     /// Addresses besides a package's.
     rows: []const W.ListRow = &.{},
 
@@ -287,7 +290,7 @@ pub fn fromPackage(a: Allocator, package: *const W.PluginPackage) error{OutOfMem
     for (package.files.slice(), files) |f, *to| to.* = .{ .path = f.path.slice(), .data = f.data.slice() };
     const wrs = try a.alloc([]const u8, package.plugin.wrs.len);
     for (package.plugin.wrs.slice(), wrs) |s, *to| to.* = s.slice();
-    return .{ .title = package.plugin.title.slice(), .files = files, .wrs = wrs, .depends = package.plugin.depends.slice() };
+    return .{ .title = package.plugin.title.slice(), .files = files, .wrs = wrs, .depends = package.plugin.depends.slice(), .needs = package.needs.slice() };
 }
 
 /// It has no files.

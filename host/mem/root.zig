@@ -9,6 +9,7 @@ pub const insn = @import("host_asm").insn;
 pub const scans = @import("scans.zig");
 pub const refs = @import("refs.zig");
 pub const functions = @import("functions.zig");
+pub const classes = @import("classes.zig");
 pub const originals = @import("originals.zig");
 pub const CodeSource = originals.CodeSource;
 pub const Sources = originals.Sources;

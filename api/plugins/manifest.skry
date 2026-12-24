@@ -127,6 +127,10 @@ union GameEngine: GameEngineKind {
     custom: string,
 }
 
+/// More plugins it `depends` on, for this game only. The lowest version one needs goes after an `@`, like `unity@1.0`.
+[On(tag)]
+attribute Depends { plugins: []string }
+
 /// The plugin's `features`, for this game only.
 [On(tag)]
 attribute Features { features: []string }

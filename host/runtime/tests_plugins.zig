@@ -555,6 +555,53 @@ test "a plugin for other games is off, and starts as this is picked as one" {
     plugins.idle();
 }
 
+test "a plugin needs what its tag for this game says, and others once it's another" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const plugins = &h.plugins;
+    const top = try h.folder("top", "example.top", "title: \"Top\", depends: { { id: \"example.always\" } }", null);
+    const said = try h.tmp.dir.readFileAlloc(io, "top/plugin.skry", h.arena.allocator(), .unlimited);
+    try h.write("top", "plugin.skry", try std.fmt.allocPrint(h.arena.allocator(), "{s}targets Trails {{ [Wraith.Depends(\"example.one\")] Kai, [Wraith.Depends(\"example.two@1.0\")] Kuro, [Wraith.Depends(\"example.gone\")] Sora, Ys }}\n", .{said}));
+    try h.player.targets.pick("Trails", "Kai");
+    for ([_][]const u8{ top, try h.folder("always", "example.always", "title: \"Always\"", null), try h.folder("one", "example.one", "title: \"One\"", null), try h.folder("two", "example.two", "title: \"Two\"", null) }) |f| try plugins.read(io, f, .{});
+    try plugins.start();
+    plugins.idle();
+    const e = plugins.named("example.top").?;
+    try testing.expectEqual(.running, e.state);
+    try testing.expectEqual(2, e.needs.len);
+    try testing.expectEqualStrings("example.one", plugins.list.items[e.needs[1]].id());
+
+    // Off with what it needs here, but not with what it needs in another game
+    try testing.expect(plugins.set("example.two", false));
+    plugins.idle();
+    try testing.expectEqual(.running, e.state);
+    try testing.expect(plugins.set("example.one", false));
+    plugins.idle();
+    try testing.expectEqual(.off, e.state);
+    try testing.expect(plugins.set("example.two", true));
+    plugins.idle();
+    try testing.expectEqual(.off, e.state);
+
+    try h.player.targets.pick("Trails", "Kuro");
+    plugins.idle();
+    try testing.expectEqual(.running, e.state);
+    try testing.expectEqualStrings("example.two", plugins.list.items[e.needs[1]].id());
+
+    try h.player.targets.pick("Trails", "Sora");
+    plugins.idle();
+    try testing.expectEqual(.skipped, e.state);
+    try testing.expectEqualStrings("example.top needs example.gone, which isn't installed", e.problem.?);
+
+    try h.player.targets.pick("Trails", "Ys");
+    plugins.idle();
+    try testing.expectEqual(.running, e.state);
+    try testing.expectEqual(1, e.needs.len);
+    plugins.stop();
+    plugins.idle();
+}
+
 /// Another version of `W.Window`, by its name.
 const Window = extern struct {
     self: ?*anyopaque = null,

@@ -282,6 +282,8 @@ fn targetsIn(a: Allocator, items: []const lang.Ast.Item, out: *std.ArrayList(*co
 
 fn isSame(x: *const W.PluginGame, y: *const W.PluginGame) bool {
     inline for (.{ "platforms", "exes", "ids", "features", "without" }) |name| if (!isAlike(@field(x, name).slice(), @field(y, name).slice())) return false;
+    if (x.depends.len != y.depends.len) return false;
+    for (x.depends.slice(), y.depends.slice()) |d, e| if (!std.mem.eql(u8, d.id.slice(), e.id.slice()) or !std.mem.eql(u8, d.min.slice(), e.min.slice())) return false;
     return std.mem.eql(u8, x.engine.slice(), y.engine.slice());
 }
 
@@ -294,7 +296,9 @@ fn isAlike(x: []const skry.String, y: []const skry.String) bool {
 /// `g` as a tag called `name`. `platforms` is how they were written, if they're the same.
 fn tagOf(a: Allocator, name: []const u8, g: *const W.PluginGame, platforms: ?[]const lang.Ast.Targets.Platform) error{OutOfMemory}![]const u8 {
     var all: std.ArrayList([]const u8) = .empty;
-    for ([_][]const u8{ "GameId", "Exes", "Features", "Without" }, [_][]const skry.String{ g.ids.slice(), g.exes.slice(), g.features.slice(), g.without.slice() }) |attribute, values| {
+    const depends = try a.alloc(skry.String, g.depends.len);
+    for (g.depends.slice(), depends) |d, *to| to.* = .from(try folders.games.dependencyText(a, d));
+    for ([_][]const u8{ "GameId", "Exes", "Depends", "Features", "Without" }, [_][]const skry.String{ g.ids.slice(), g.exes.slice(), depends, g.features.slice(), g.without.slice() }) |attribute, values| {
         var each: std.ArrayList([]const u8) = .empty;
         for (values) |x| if (x.len > 0) try each.append(a, try quoted(a, x.slice()));
         if (each.items.len == 0) continue;
@@ -421,6 +425,10 @@ test "its games are changed, added and taken out, and the rest of them left as w
     now[1].exes = .from(&exes);
     const more = std.mem.zeroInit(W.PluginGame, .{ .name = skry.String.from("2 swords"), .engine = skry.String.from("FDK") });
     const then = try aimed(a, source, &.{ now[0], now[1], more }, &why);
+    var needs = [_]W.Dependency{ .{ .id = .from("fdk"), .min = .from("1.0") }, .{ .id = .from("ab") } };
+    var needing = now[0];
+    needing.depends = .from(&needs);
+    try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ needing, now[1] }, &why), "[Exes(\"kai.exe\"), Depends({ \"fdk@1.0\", \"ab\" })]") != null);
     try testing.expect(std.mem.indexOf(u8, then, "    /// The first\n    [Exes(\"kai.exe\")]\n    Kai: x64,\n") != null);
     try testing.expect(std.mem.indexOf(u8, then, "[GameId(\"steam.2\"), Exes({ \"a.exe\", \"b.exe\" }), Without(\"wraith.posing\")] Cs2: { windows-x86, linux-x64 },") != null);
     try testing.expect(std.mem.indexOf(u8, then, "[Engine({ custom: \"FDK\" })] G2Swords,\n}\nstruct A {}") != null);
