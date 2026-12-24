@@ -1,4 +1,4 @@
-//! Decides who gets each input when it arrives. A press stays with its owner until released. One per process, read without locks.
+//! Decides who gets each input. A press stays with its owner until released. One per process, read without locks.
 //! The game's window and ours report presses separately, and each ends only its own.
 
 const Router = @This();
@@ -49,6 +49,7 @@ const claimed_bit: u32 = 1 << 17;
 
 /// Pressed in one of our windows, so the game's side doesn't end it.
 const ours_bit: u32 = 1 << 18;
+
 const no_key = std.math.maxInt(u32);
 
 sink: Sink,
@@ -85,7 +86,7 @@ const Move = struct { owner: Owner, window: usize, at: math.Point, screen: math.
 
 const Turned = struct { left: f32 = 0, source: W.InputSource = .injected, at: u64 = 0 };
 
-/// A button changed, from any API. `repeat` is auto-repeat. Duplicate reports from other APIs are ignored. True if the game sees it.
+/// A button changed, from any API. Reports of the same from other APIs are ignored. True if the game sees it.
 pub fn press(r: *Router, origin: Origin, control: Control, down: bool, repeat: bool) bool {
     std.debug.assert(control.isButton());
     r.lock.lock();

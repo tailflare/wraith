@@ -1,12 +1,10 @@
 //! Filters the game's assets again as they change. There can be hundreds of thousands, so it runs as a task and not too often. Tool thread only.
 
 const std = @import("std");
-const rt = @import("skry_rt_zig");
+const lib_view = @import("lib_view");
 const W = @import("wraith").Wraith;
 
 const Finding = @This();
-
-const io = @import("shared_builtin").io;
 
 const Asking = @TypeOf(@as(W.Assets, undefined).find(undefined));
 
@@ -47,11 +45,10 @@ pub fn again(f: *Finding) void {
 /// Each frame it's seen. True as `numbers` are new.
 pub fn follow(f: *Finding, now: f64, query: W.AssetQuery) bool {
     var is_new = false;
-    if (f.asking) |p| {
-        if (!p.settled()) return false;
-        f.asking = null;
+    if (f.asking != null) {
+        const got = lib_view.answered(&f.asking) orelse return false;
         f.next = now + @max(every, 4 * (now - f.began));
-        if (f.take(p)) is_new = true else |_| {}
+        if (f.take(got)) is_new = true else |_| {}
     }
     const changes = f.api.changes();
     if (!f.stale and (changes == f.changes or now < f.next)) return is_new;
@@ -64,8 +61,8 @@ pub fn follow(f: *Finding, now: f64, query: W.AssetQuery) bool {
     return is_new;
 }
 
-fn take(f: *Finding, p: Asking) !void {
-    const found = (try rt.await(io, p));
+fn take(f: *Finding, got: anyerror![]const u32) !void {
+    const found = try got;
     try f.numbers.ensureTotalCapacity(f.a, found.len);
     f.numbers.clearRetainingCapacity();
     f.numbers.appendSliceAssumeCapacity(found);

@@ -74,7 +74,7 @@ fn find(s: *Shaders, a: Allocator, from: Files, asked: W.ShaderSource) (Error ||
         made_of[0] = .{ .path = .from(path), .hash = .from(try hashOf(a, given.code)) };
         @memcpy(made_of[1..], given.files.items);
         const x: L.SavedShader = .{ .compilers = .from(compilers), .files = .from(made_of), .compiled = compiled };
-        files.writeOne(a, s.io, saved_at, try s.json(a, "Wraith.Link.SavedShader", &x)) catch |err| log.warn("can't save the shader {s} in {s}: {t}", .{ asked.entry.slice(), path, err });
+        files.writeOne(s.io, saved_at, try s.json(a, "Wraith.Link.SavedShader", &x)) catch |err| log.warn("can't save the shader {s} in {s}: {t}", .{ asked.entry.slice(), path, err });
     }
     return compiled;
 }

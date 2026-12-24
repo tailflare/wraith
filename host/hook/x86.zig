@@ -10,6 +10,7 @@ pub const Frame = extern struct {
 
     /// On the thread's SEH chain while the call's in, so an exception leaving it is seen.
     seh_next: usize,
+
     seh_handler: usize,
 
     /// What the detour took off the stack, as stdcall does.
@@ -17,6 +18,7 @@ pub const Frame = extern struct {
 
     /// What it left in ST0, if `has_st0`.
     st0: [10]u8 align(4),
+
     has_st0: u16,
 
     eax: u32,
@@ -41,6 +43,7 @@ pub const stub_len = 24;
 
 /// What a stub starts with: `push hook`, `jmp common`, then `original`'s `jmp [next]`.
 const original_offset = 12;
+
 pub const next_cell = 20;
 
 pub fn writeStub(dest: *[stub_len]u8, hook: usize, common: usize, next: usize) void {

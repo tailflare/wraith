@@ -35,6 +35,7 @@ lock: os.sync.Mutex = .{},
 
 /// Each plugin's, till it's withdrawn.
 offered: std.ArrayList([]const games.Set) = .empty,
+
 now: Found,
 
 pub const Listener = struct {
@@ -55,6 +56,7 @@ const Set = struct {
 
     /// The games on this platform.
     tags: []const []const u8,
+
     current: ?[]const u8,
     found: ?[]const u8,
 

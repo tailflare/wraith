@@ -21,6 +21,12 @@ const M = os.sys.Win32.UI.WindowsAndMessaging;
 /// How long it waits for its start, or a frame it's already in, to end.
 const idle_ms = 50;
 
+/// How long each frame takes at least while the player isn't using it.
+const resting_ns = std.time.ns_per_s / 60;
+
+/// How long after input it draws at the display's full rate.
+const active_ns = std.time.ns_per_s / 2;
+
 /// Keeps it drawing while the player moves or sizes it, as Windows' own loop runs then.
 const sizing_timer: usize = 0x5752_4150;
 
@@ -115,6 +121,10 @@ over: bool = false,
 
 // Its thread's
 attached: bool = false,
+
+/// When its last input came, in nanoseconds.
+touched: u64 = 0,
+
 showing: bool = false,
 framing: bool = false,
 
@@ -158,7 +168,7 @@ pub fn create(things: *Things, options: W.ToolOptions, content: Content) !*ToolT
         .id = id,
         .open = options.open,
     };
-    tool.thread = try .start(a, .{ .icon = Windows.icon(), .frame = .{ .ctx = tool, .func = frame } });
+    tool.thread = try .start(a, .{ .name = title, .icon = Windows.icon(), .frame = .{ .ctx = tool, .func = frame } });
     errdefer tool.thread.stop();
     tool.thread_id = tool.thread.id;
     tool.main = try .create(s, things, shapeFor(options), tool.thread, .{ .ctx = tool, .input = onInput, .message = onMessage });
@@ -188,13 +198,9 @@ fn letGo(_: *ToolThread, w: *Windows.Window) void {
     w.thing.unref();
 }
 
-fn of(t: *Things.Thing) *ToolThread {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 /// Frees its content on its thread, then its windows and the thread. Call on any other thread.
 fn end(t: *Things.Thing) void {
-    const tool = of(t);
+    const tool = t.as(ToolThread);
     {
         tool.lock.lock();
         defer tool.lock.unlock();
@@ -212,7 +218,7 @@ fn end(t: *Things.Thing) void {
 }
 
 fn destroy(t: *Things.Thing) void {
-    const tool = of(t);
+    const tool = t.as(ToolThread);
     tool.others.deinit(tool.a);
     tool.waiting.deinit();
     tool.a.free(tool.id);
@@ -311,6 +317,7 @@ fn frame(ctx: *anyopaque) u32 {
     const tool: *ToolThread = @ptrCast(@alignCast(ctx));
     if (!tool.ready.load(.acquire) or tool.ended or tool.framing) return idle_ms;
     tool.framing = true;
+    const began = os.time.nanos();
     const loop = &tool.frames.loop;
     // All it does is in its frames, its messages between them too
     usage.timing.set(loop.node);
@@ -340,7 +347,10 @@ fn frame(ctx: *anyopaque) u32 {
     }
     tool.thing.things.tasks.runTimed(tool, show);
     loop.shown();
-    return 0;
+    const now = os.time.nanos();
+    if (now -| tool.touched < active_ns) return 0;
+    // Any message ends the wait, so input is never late
+    return @intCast((resting_ns -| (now - began)) / std.time.ns_per_ms);
 }
 
 /// Its content's part of it.
@@ -395,6 +405,7 @@ fn showOthers(tool: *ToolThread, open: bool) void {
 
 fn onInput(ctx: *anyopaque, e: *const W.InputEvent) void {
     const tool: *ToolThread = @ptrCast(@alignCast(ctx));
+    tool.touched = os.time.nanos();
     tool.waiting.post(e.*);
 }
 

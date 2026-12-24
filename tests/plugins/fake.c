@@ -104,7 +104,7 @@ static bool bind(void) {
     Wraith_InputContext context = Wraith_Input_context(input, false);
     Skry_Fn_1Wraith_InputEventvoid handler = { NULL, &heard_table };
     Wraith_BindOptions options = { .whileTyping = false };
-    if (Wraith_InputContext_bindKey(context, Skry_String_from("Example.Look.key"), options, handler).error) return false;
+    if (Wraith_InputContext_bindKey(context, Example_Look_skry_type, Skry_String_from("key"), options, handler).error) return false;
     Wraith_InputContext_enable(context, true);
     return true;
 }
@@ -177,7 +177,7 @@ static bool change(void) {
 
     Wraith_Hooks hooks = Wraith_Api_hooks(api);
     Skry_Fn_1pWraith_Cpuvoid callback = { NULL, &forty_table };
-    Wraith_MidHookOptions replacing = { .replace = 5 };
+    Wraith_MidHookOptions replacing = { .replace = 5, .enabled = true };
     Skry_Result_Wraith_HookError_Wraith_Hook mid = Wraith_Hooks_mid(hooks, written, callback, replacing);
     Wraith_HookOptions on = { .enabled = true };
     Skry_Fn_0void detour = { &hooked, &two_more_table };

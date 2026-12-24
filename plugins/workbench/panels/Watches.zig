@@ -42,6 +42,7 @@ const Row = struct {
 
     /// Null for a hardware breakpoint.
     what: ?Watching.For,
+
     on: bool,
     ousted: bool,
 

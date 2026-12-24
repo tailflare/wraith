@@ -36,6 +36,7 @@ seen: std.ArrayList(*Seen) = .empty,
 
 /// By name.
 stand_ins: std.hash_map.String(*StandIn) = .empty,
+
 stubs: dyn.Stubs = .{},
 
 /// Where each `Managed` field is, by its name, for its generated code to read.
@@ -85,8 +86,7 @@ fn isField(p: *const PluginManaged, name: []const u8) bool {
     return u.decl(u.find(name) orelse return false).kind == .static;
 }
 
-/// The `FieldPlace` of `field`, like `Game.Player::health`. Null while the game's C# isn't running, and
-/// 0 and logs why if it can't.
+/// The `FieldPlace` of `field`, like `Game.Player::health`. Null while the game's C# isn't running, 0 and logged if it can't be had.
 fn placeOf(p: *PluginManaged, field: []const u8) ?usize {
     {
         p.lock.lock();
@@ -343,6 +343,7 @@ const Hold = struct {
 
     /// Referenced, so it's there to ask.
     offer: *Managed.Offer,
+
     inner: W.ManagedHold,
 
     fn create(p: *PluginManaged, o: *Managed.Offer, inner: W.ManagedHold) error{ OutOfMemory, Closing }!*Hold {
@@ -385,12 +386,8 @@ const Hold = struct {
         h.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Hold {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const h = of(t);
+        const h = t.as(Hold);
         // Its runtime's plugin already released it
         if (!h.enter()) return;
         defer h.offer.leave();
@@ -398,7 +395,7 @@ const Hold = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const h = of(t);
+        const h = t.as(Hold);
         const gpa = h.offer.slot.managed.gpa;
         h.offer.thing.unref();
         gpa.destroy(h);

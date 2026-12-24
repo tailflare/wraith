@@ -19,12 +19,9 @@ pub fn sidAlloc(gpa: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u8 {
     const user: *const Security.TOKEN_USER = @ptrCast(info.ptr);
     var text: *u16 = undefined;
     if (!sys.ok(Security.Authorization.ConvertSidToStringSidW(user.User.Sid, &text))) return error.Unexpected;
-    defer _ = F.LocalFree(@fromBackingInt(@intCast(@intFromPtr(text))));
+    defer _ = F.LocalFree(@fromBackingInt(@bitCast(@intFromPtr(text))));
     const chars: [*:0]u16 = @ptrCast(text);
-    return std.unicode.utf16LeToUtf8Alloc(gpa, std.mem.span(chars)) catch |err| switch (err) {
-        error.OutOfMemory => error.OutOfMemory,
-        else => error.Unexpected,
-    };
+    return try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.span(chars));
 }
 
 test "a SID" {

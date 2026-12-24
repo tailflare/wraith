@@ -1,5 +1,4 @@
-//! Moves the game's camera for Studio, through Wraith's camera control and flying, and orbits with it.
-//! It's parked once it's let go: an edit on that one camera, which can be undone.
+//! Moves the game's camera for Studio, and orbits with it. Let go, it's parked as an edit, which can be undone.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -16,7 +15,6 @@ const Vec3d = math.Vec3d;
 const Mover = @This();
 
 const io = @import("shared_builtin").io;
-const group = "Wraith.Studio.CameraKeys.";
 
 /// Who moves the active camera.
 pub const State = enum {
@@ -144,10 +142,10 @@ pub fn start(m: *Mover) !void {
     m.reset_key = m.api.input().context(false);
     m.keys = m.api.input().context(false);
     if (m.reset_key.table == null or m.keys.table == null) return error.Closing;
-    _ = try m.reset_key.bindKey(group ++ "reset", .{ .inTools = false }, .init(m, whenPressed(resetActive)));
-    _ = try m.keys.bindKey(group ++ "stop", .{ .held = true }, .init(m, whenPressed(park)));
-    _ = try m.keys.bindKey(group ++ "orbit", .{ .held = true }, .init(m, whenPressed(toggleOrbit)));
-    _ = try m.keys.bindKey(group ++ "previous", .{ .held = true }, .init(m, whenPressed(goBack)));
+    _ = try m.reset_key.bindKey(Studio.CameraKeys, "reset", .{ .inTools = false }, .init(m, whenPressed(resetActive)));
+    _ = try m.keys.bindKey(Studio.CameraKeys, "stop", .{ .held = true }, .init(m, whenPressed(park)));
+    _ = try m.keys.bindKey(Studio.CameraKeys, "orbit", .{ .held = true }, .init(m, whenPressed(toggleOrbit)));
+    _ = try m.keys.bindKey(Studio.CameraKeys, "previous", .{ .held = true }, .init(m, whenPressed(goBack)));
     m.ticks = m.api.phases().before(W.Update, .init(m, tick));
     if (m.ticks.table == null) return error.Closing;
     m.reset_key.enable(true);
@@ -155,7 +153,7 @@ pub fn start(m: *Mover) !void {
 
 pub fn stop(m: *Mover) void {
     inline for (.{ &m.ticks, &m.reset_key, &m.keys }) |x| {
-        if (x.table != null) x.drop();
+        x.drop();
         x.* = .none;
     }
     m.end();
@@ -418,7 +416,7 @@ fn take(m: *Mover, from: W.FlyFrom) bool {
         m.control = control;
         m.flight = flight;
     }
-    if (last.table != null) last.drop();
+    last.drop();
     m.from = from;
     m.keys.enable(from != .calls);
     if (flight.table == null) m.end();
@@ -542,8 +540,8 @@ fn end(m: *Mover) void {
     m.fov = null;
     m.lock.unlock(io);
     if (m.keys.table != null) m.keys.enable(false);
-    if (flight.table != null) flight.drop();
-    if (control.table != null) control.drop();
+    flight.drop();
+    control.drop();
     m.orbit = null;
     m.began = null;
     m.has_cut = false;

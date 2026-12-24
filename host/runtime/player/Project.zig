@@ -124,7 +124,7 @@ pub fn remove(p: *Project, path: []const u8) void {
     p.told(path);
 }
 
-/// What `path` is called in it, whatever its case, as on disk. Allocated with `a`. Null if it isn't there.
+/// What `path` is called in it, whatever its case, as on disk. Allocated with `a`.
 pub fn spelled(p: *Project, a: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?[]const u8 {
     p.lock.lock();
     defer p.lock.unlock();

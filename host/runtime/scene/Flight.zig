@@ -44,6 +44,7 @@ const radians = std.math.pi / 180.0;
 
 /// Short of straight up, where right is anywhere.
 const steepest = 89.5 * radians;
+
 const least_fov = 5 * radians;
 const most_fov = 150 * radians;
 

@@ -100,9 +100,9 @@ pub fn start(c: *Cameras, api: W.Api, internal: *Scene) void {
         s.components(W.AddedCameras).apply(.init(c, applyAdded)),
         s.components(W.ActiveCameraOverride).apply(.from(applyShown)),
     };
-    // Nothing else moves them, so they stay where they're put
-    cameras.apply(W.Update, .after, .init(c, writeCamera)) catch {};
-    transforms.apply(W.Update, .after, .init(c, writeTransform)) catch {};
+    // Before the update, as the game draws from them in it
+    cameras.apply(W.Update, .on, .init(c, writeCamera)) catch {};
+    transforms.apply(W.Update, .on, .init(c, writeTransform)) catch {};
 }
 
 /// Whether the host's appliers of these count only while a plugin writes `Camera`.
@@ -119,12 +119,12 @@ fn needs(_: *Cameras, internal: *Scene, on: bool) error{OutOfMemory}!void {
 /// On the host's plugin's task.
 pub fn stop(c: *Cameras) void {
     const internal = c.internal orelse return;
-    if (c.queue.table != null) c.queue.drop();
+    c.queue.drop();
     c.queue = .none;
     var i = c.owned.len;
     while (i > 0) {
         i -= 1;
-        if (c.owned[i].table != null) c.owned[i].drop();
+        c.owned[i].drop();
     }
     c.owned = @splat(.none);
     var space: Space = undefined;

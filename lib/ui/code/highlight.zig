@@ -104,6 +104,7 @@ const Scanner = struct {
 
     /// Null in embedded code.
     all: ?*Languages,
+
     l: *const Language,
     text: []const u8,
     at: usize = 0,

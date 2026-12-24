@@ -17,11 +17,13 @@ const SkryRt = rt.api.SkryRt;
 pub const Options = struct {
     /// Its plugin's heap, good until it's closed.
     gpa: Allocator,
+
     wraith: W.Api,
     source: W.ScriptSource,
 
     /// Holds `unit`, and is the engine's, even if it can't start.
     arena: std.heap.ArenaAllocator,
+
     unit: *const lang.Unit,
     variant: usize,
 };
@@ -90,6 +92,7 @@ pub fn Runner(comptime Engine: type) type {
 
             /// Held while its preludes run, which the first block to start does.
             preparing: sync.Lock,
+
             is_prepared: bool = false,
 
             fn prepare(s: *Script) error{ OutOfMemory, Failed }!void {
@@ -243,7 +246,7 @@ pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemo
     return .{ unit, variant };
 }
 
-/// The file `name` is to code in the file `from`, like `./util` beside it, in the same plugin. Null if `name` isn't a path like that.
+/// The file `name` is to code in the file `from`, like `./util` beside it, in the same plugin. Null if `name` isn't a relative path.
 pub fn fileBeside(a: Allocator, from: []const u8, name: []const u8, extension: []const u8) error{OutOfMemory}!?[:0]const u8 {
     if (!std.mem.startsWith(u8, name, "./") and !std.mem.startsWith(u8, name, "../")) return null;
     const file = if (std.mem.endsWith(u8, name, extension)) name else try std.mem.concat(a, u8, &.{ name, extension });

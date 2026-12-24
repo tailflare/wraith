@@ -95,7 +95,7 @@ const Drag = struct {
 
     hit: Vec3d = .{},
 
-    /// On screen, the way that moves it: along an axis to scale, or round a ring. And how long that is.
+    /// The way on screen that moves it, along an axis to scale or round a ring, and how long that is.
     across: Vec2f = .{},
 
     pixels: f32 = 1,
@@ -166,7 +166,7 @@ pub fn setOnGame(g: *Gizmo, on: bool) void {
 }
 
 fn of(t: *Things.Thing) *Gizmo {
-    const w: *WorldDrawing = @alignCast(@fieldParentPtr("thing", t));
+    const w = t.as(WorldDrawing);
     return @alignCast(@fieldParentPtr("is", w));
 }
 
@@ -749,7 +749,8 @@ fn update(l: *const Look, x: *Drag, mouse: Vec2f, options: W.GizmoOptions, mods:
 /// Shows the change beside the mouse.
 fn label(g: *const Gizmo, l: *const Look, x: *const Drag, mouse: Vec2f) void {
     _ = g;
-    var buffer: [256]u8 = undefined;
+    // Three of the longest numbers there are
+    var buffer: [3 * std.fmt.float.bufferSize(.decimal, f64) + 16]u8 = undefined;
     const text = switch (x.mode) {
         .move => moved: {
             const by = x.now.position.sub(x.start.position);

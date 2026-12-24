@@ -15,6 +15,7 @@ error ListError {
 
     /// It isn't anywhere now, or it can't be read or written there.
     Unreadable,
+
     Failed,
 }
 
@@ -22,6 +23,7 @@ error ListError {
 struct ListEntry {
     /// Doesn't change while it's in the project. Set when it's added.
     id: u64 = 0,
+
     group: bool = false,
     label: string = "",
 
@@ -30,6 +32,7 @@ struct ListEntry {
 
     /// Location text, like `[game.exe+0x10]+8`. Empty for a group.
     location: string = "",
+
     kind: ValueKind = i32,
 
     /// How many bytes text and bytes have, or 0 for 32. Numbers have their own.

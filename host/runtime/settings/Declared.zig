@@ -104,12 +104,16 @@ pub const Field = struct {
     for_all: ?[]const u8 = null,
     for_game: ?[]const u8 = null,
 
+    /// Why it's its default whatever's set. The `Store`'s.
+    disabled: ?[]const u8 = null,
+
     pub fn scope(f: *const Field) Scope {
         return f.picked orelse f.declared;
     }
 
     /// The text its value comes from, or null for its default.
     pub fn text(f: *const Field) ?[]const u8 {
+        if (f.disabled != null) return null;
         if (f.scope() == .game) if (f.for_game) |t| return t;
         return f.for_all;
     }
@@ -244,7 +248,9 @@ pub fn shown(d: *const Declared, a: Allocator, out: *std.ArrayList(W.SettingGrou
         for (g.fields) |*f| {
             if (f.as.hidden) continue;
             const value = f.as.shown(g.value.value.field(f.index) catch continue) orelse continue;
-            try infos.append(a, try f.as.info(a, value, f.text() == null, f.scope()));
+            var info = try f.as.info(a, value, f.text() == null, f.scope());
+            if (f.disabled) |why| info.disabled = try As.copied(a, why);
+            try infos.append(a, info);
         }
         if (infos.items.len == 0) continue;
         try out.append(a, .{

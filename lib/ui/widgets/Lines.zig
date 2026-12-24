@@ -30,6 +30,7 @@ pub const New = struct {
 
     /// Who wrote it, or empty.
     from: []const u8 = "",
+
     text: []const u8,
 
     pub fn of(line: *const Ui.Line) New {
@@ -79,6 +80,7 @@ filter: Widgets.Text = .{},
 
 /// By where it is in `levels`.
 level: usize = @backingInt(Level.trace),
+
 times: bool = true,
 wraps: bool = true,
 
@@ -90,6 +92,7 @@ across: usize = 0,
 
 /// They're to be laid out again.
 stale: bool = false,
+
 picks: Picks,
 
 following: Following = .{},
@@ -222,7 +225,7 @@ fn before(l: *const Lines) Before {
     return b;
 }
 
-/// What there is now, in `across` letters.
+/// Every line's rows, `across` letters wide.
 fn lay(l: *Lines, across: usize) !void {
     if (l.across != across or l.stale) {
         l.across = across;
@@ -294,7 +297,7 @@ pub fn drawWhole(l: *Lines, w: *Widgets, r: Rect, none: []const u8, first: ?Tool
     _ = Menu.show(w, "lines", l.menu, 160, source);
 }
 
-/// Its line commands, for owners that add their own.
+/// Its line commands, for owners that add more.
 pub fn commandsOf(ctx: *anyopaque, m: *Menu) void {
     const l: *Lines = @ptrCast(@alignCast(ctx));
     l.commands(m);

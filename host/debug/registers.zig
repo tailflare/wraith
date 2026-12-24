@@ -16,7 +16,7 @@ pub const DebugRegisters = exceptions.DebugRegisters;
 
 pub const count = 4;
 
-/// When it hits: before an instruction runs, or just after one uses the memory. The CPU can't watch only reads, so that's `access`.
+/// Before an instruction runs, or just after one uses the memory. The CPU can't watch only reads.
 pub const When = enum(u2) { execute = 0b00, write = 0b01, access = 0b11 };
 
 /// What one register's on.
@@ -25,6 +25,7 @@ pub const On = struct {
 
     /// 1, 2, 4, or 8 on x64, with `address` aligned to it. 1 for `execute`.
     len: u8,
+
     when: When,
     ctx: *anyopaque,
 
@@ -60,6 +61,7 @@ var hearing: [count]atomic.Value(?*const On) = @splat(.init(null));
 
 /// What each was last set to, as a hit can still arrive while it's removed.
 var last: [count]atomic.Value(usize) = @splat(.init(0));
+
 var control: atomic.Value(usize) = .init(0);
 
 /// When they were last put on threads or taken off.

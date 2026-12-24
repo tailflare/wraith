@@ -12,6 +12,7 @@ const Reader = @import("lib_handover").Reader;
 const handed = @import("handed.zig");
 const devices = @import("lib_devices").opengl;
 const Tracker = @import("tracker.zig").Tracker;
+const Seen = @import("seen/opengl.zig");
 
 const log = std.log.scoped(.gfx);
 const sys = os.sys;
@@ -23,6 +24,7 @@ const Flags = Gdi.CDS_TYPE;
 
 /// Nested calls on a thread, so one wrapped by another is only reported once.
 var swaps: os.thread.Count = .{};
+
 var changes: os.thread.Count = .{};
 
 const SwapBuffers = hook.Method(Path.onSwapBuffers);
@@ -37,6 +39,9 @@ const methods = .{ .SwapBuffers = SwapBuffers, .ChangeExW = ChangeExW, .ChangeEx
 pub const Path = struct {
     gpa: std.mem.Allocator,
     tracker: Tracker(Source),
+
+    /// What the game makes and draws with, where the listener wants it.
+    seen: ?Seen,
 
     /// A blocked fullscreen mode. The next swap makes the window borderless at this size.
     pending: os.atomic.Value(u64) = .init(@bitCast(Pending{})),
@@ -64,8 +69,9 @@ pub const Path = struct {
         const dll = try os.module.systemBase("opengl32.dll");
         const swap = os.module.findExport(dll, "wglSwapBuffers") orelse return error.NoSwapBuffers;
         const p = try gpa.create(Path);
-        p.* = .{ .gpa = gpa, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{} }, .faking = .init(faking) };
+        p.* = .{ .gpa = gpa, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{} }, .seen = if (listener.resources) |r| .{ .seen = r } else null, .faking = .init(faking) };
         errdefer _ = p.destroy();
+        if (p.seen) |*s| s.watch(dll);
         _ = try SwapBuffers.add(p, swap, gfx.hooking);
         // Without one, fullscreen through it changes the display mode, as it did before
         inline for (.{ ChangeExW, ChangeExA, ChangeW, ChangeA }, .{ "ChangeDisplaySettingsExW", "ChangeDisplaySettingsExA", "ChangeDisplaySettingsW", "ChangeDisplaySettingsA" }) |M, name| {
@@ -80,7 +86,8 @@ pub const Path = struct {
 
     /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
     pub fn destroy(p: *Path) bool {
-        if (!handed.remove(methods)) return false;
+        const clear = if (p.seen) |*s| s.close() else true;
+        if (!handed.remove(methods) or !clear) return false;
         p.tracker.deinit();
         p.gpa.destroy(p);
         return true;
@@ -104,6 +111,7 @@ pub const Path = struct {
         if (p.tracker.current(key)) |f| f.device.payload.opengl.dc = @bitCast(@backingInt(dc));
         const reported = p.tracker.present(key);
         defer if (reported) p.tracker.shown();
+        if (reported) if (p.seen) |*s| s.step(@intFromPtr(key));
         return original(dc);
     }
 
@@ -162,6 +170,7 @@ pub const Path = struct {
     const Source = struct {
         /// An `HGLRC`.
         pub const Key = *opaque {};
+
         pub const noun = "context";
 
         /// The one being swapped.

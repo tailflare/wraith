@@ -29,9 +29,7 @@ types: Types,
 
 // The folders, from when `changes` was read
 arena: std.heap.ArenaAllocator,
-folders: std.ArrayList(Folder) = .empty,
-folder_keys: std.ArrayList(u64) = .empty,
-shapes: std.ArrayList(Ui.Shape) = .empty,
+folders: lib_view.Tree(Folder),
 opened: std.hash_map.Auto(u64, void) = .empty,
 changes: ?u32 = null,
 made: f64 = 0,
@@ -101,6 +99,7 @@ pub fn open(p: *Browser, shared: *Shared) void {
         .view = undefined,
         .shared = shared,
         .arena = .init(a),
+        .folders = .init(a),
         .finding = .init(a, shared.api),
         .types = .init(shared),
         .said = .init(a),
@@ -114,9 +113,7 @@ pub fn close(p: *Browser) void {
     p.search.deinit();
     p.types.deinit();
     p.arena.deinit();
-    p.folders.deinit(a);
-    p.folder_keys.deinit(a);
-    p.shapes.deinit(a);
+    p.folders.deinit();
     p.opened.deinit(a);
     p.finding.deinit();
     p.keys.deinit(a);
@@ -160,7 +157,7 @@ pub fn seen(p: *Browser) void {
     p.makeFolders(now) catch {
         p.changes = null;
     };
-    if (p.folders.items.len == 0) return;
+    if (p.folders.len() == 0) return;
     const is_new = p.finding.follow(now, .{
         .show = shown[@min(p.show, shown.len - 1)],
         .folder = .from(p.in.path),
@@ -181,15 +178,13 @@ pub fn seen(p: *Browser) void {
 fn makeFolders(p: *Browser, now: f64) !void {
     const changes = p.shared.api.assets().changes();
     if (p.changes == changes or (p.changes != null and now - p.made < every)) return;
-    const had = p.folders.items.len;
+    const had = p.folders.len();
     p.changes = changes;
     p.made = now;
     try p.types.take();
-    p.folders.clearRetainingCapacity();
-    p.folder_keys.clearRetainingCapacity();
-    p.shapes.clearRetainingCapacity();
+    p.folders.cut(0);
     _ = p.arena.reset(.retain_capacity);
-    defer if (had + p.folders.items.len > 0) p.view.changed();
+    defer if (had + p.folders.len() > 0) p.view.changed();
     try p.addFolder(everything, .{});
     try p.addIn("", 0);
     const unnamed = try p.foldersIn("", true);
@@ -202,10 +197,8 @@ fn makeFolders(p: *Browser, now: f64) !void {
         if (is_open) for (unnamed) |f| try p.addFolder(.{ .path = f.path.slice(), .name = if (f.name.len > 0) f.name.slice() else "Somewhere", .unnamed = true, .count = f.count }, .{ .depth = 1 });
     }
     // There's nothing to show at all
-    if (p.folders.items.len == 1 and p.finding.numbers.items.len == 0 and p.types.all.len == 0) {
-        p.folders.clearRetainingCapacity();
-        p.folder_keys.clearRetainingCapacity();
-        p.shapes.clearRetainingCapacity();
+    if (p.folders.len() == 1 and p.finding.numbers.items.len == 0 and p.types.all.len == 0) {
+        p.folders.cut(0);
         p.changes = null;
     }
 }
@@ -225,10 +218,7 @@ fn addIn(p: *Browser, path: []const u8, depth: u32) !void {
 }
 
 fn addFolder(p: *Browser, f: Folder, shape: Ui.Shape) !void {
-    const a = p.shared.a;
-    try p.folders.append(a, f);
-    try p.folder_keys.append(a, f.key());
-    try p.shapes.append(a, shape);
+    try p.folders.add(f, f.key(), shape);
 }
 
 fn take(p: *Browser) !void {
@@ -246,11 +236,11 @@ pub fn build(p: *Browser, a: std.mem.Allocator, ui_: Ui.View) !void {
     top.with(.{ .grow = 1 }).search("Search", p.search.get(), .init(p, setSearch));
     top.with(.{ .width = 74 }).choice("", &shows, p.show, .init(p, setShow));
     if (p.types.all.len > 0) try p.types.put(a, top, p);
-    if (p.folders.items.len == 0) return ui.with(.{ .padding = 8 }).column().with(.{ .tone = .quiet }).text("No assets. This game needs a plugin that lists them.");
+    if (p.folders.len() == 0) return ui.with(.{ .padding = 8 }).column().with(.{ .tone = .quiet }).text("No assets. This game needs a plugin that lists them.");
 
     const parts = ui.split(usual_part);
-    const t = parts.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, p.folder_keys.items), .init(p, folderRow));
-    t.tree(@as([]const Ui.Shape, p.shapes.items));
+    const t = parts.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, p.folders.keys.items), .init(p, folderRow));
+    t.tree(@as([]const Ui.Shape, p.folders.shapes.items));
     t.picked(.init(p, setFolder));
     t.opened(.init(p, fold));
     t.folded(.init(p, setFolded));
@@ -264,8 +254,7 @@ pub fn build(p: *Browser, a: std.mem.Allocator, ui_: Ui.View) !void {
 }
 
 fn folderRow(p: *Browser, in: Ui.View, i: u64) void {
-    if (i >= p.folders.items.len) return;
-    const f = p.folders.items[@intCast(i)];
+    const f = p.folders.at(i) orelse return;
     const ui = in.with(.{ .grow = 1, .spacing = 8 }).row();
     ui.with(.{ .grow = 1, .cut = true }).text(f.name);
     _ = p.said.reset(.retain_capacity);
@@ -412,9 +401,9 @@ fn setSort(p: *Browser, to: Ui.Sort) void {
 fn setFolder(p: *Browser, all: []const u64) void {
     p.shows_folder = false;
     if (all.len == 0) return;
-    const i = std.mem.findScalar(u64, p.folder_keys.items, all[@intCast(all.len - 1)]) orelse return;
-    if (p.folder_keys.items[i] == p.in.key()) return;
-    p.in = p.folders.items[i];
+    const key = all[@intCast(all.len - 1)];
+    if (key == p.in.key()) return;
+    p.in = (p.folders.find(key) orelse return).*;
     p.finding.again();
 }
 
@@ -423,8 +412,7 @@ fn setFolded(p: *Browser, key: u64, _: bool) void {
 }
 
 fn fold(p: *Browser, key: u64) void {
-    const i = std.mem.findScalar(u64, p.folder_keys.items, key) orelse return;
-    if (!p.shapes.items[i].folds) return;
+    if (!p.folders.folds(key)) return;
     if (!p.opened.remove(key)) p.opened.put(p.shared.a, key, {}) catch return;
     p.changes = null;
 }

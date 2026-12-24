@@ -1,5 +1,4 @@
-//! Somewhere plugins come from besides the site: a folder, or the same files on any static site. It has a
-//! `plugins-<API level>.json` like the site's, the packages, and if it's signed a `.sig` and a `key.txt` with its public key.
+//! Somewhere plugins come from besides the site: a folder or a static site, with a `plugins-<API level>.json` like the site's, the packages, and if signed a `.sig` and `key.txt`.
 
 const std = @import("std");
 const files = @import("lib_files");
@@ -79,7 +78,7 @@ pub fn getAll(a: Allocator, api: *const Api, io: std.Io, all: []const Added, fol
         r.* = .{ .added = x };
         const saved = try savedIn(a, folder, x.address);
         var why: Why = .{ .a = a };
-        if (keep(a, api, io, saved, x, g, &why)) |index| {
+        if (readAndSave(a, api, io, saved, x, g, &why)) |index| {
             r.plugins = index;
             continue;
         } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -105,8 +104,8 @@ fn readSaved(a: Allocator, api: *const Api, io: std.Io, folder: []const u8, x: A
     return parse(a, api, file.text, x.address, &why) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
 }
 
-/// What was got of `x`, saved in `folder` once it's read.
-fn keep(a: Allocator, api: *const Api, io: std.Io, folder: []const u8, x: Added, got: *const root.Got, why: *Why) Error!W.PluginIndex {
+/// What was got of `x`, saved in `folder` if it can be read.
+fn readAndSave(a: Allocator, api: *const Api, io: std.Io, folder: []const u8, x: Added, got: *const root.Got, why: *Why) Error!W.PluginIndex {
     const file = got.file catch |err| {
         why.text = got.why.text;
         return err;

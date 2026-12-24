@@ -35,6 +35,7 @@ pub const stub_len = 48;
 
 /// What a stub starts with: `push [hook]`, `jmp [common]`, then `original`'s `jmp [next]`.
 const original_offset = 16;
+
 const hook_cell = 24;
 const common_cell = 32;
 pub const next_cell = 40;

@@ -10,6 +10,7 @@ const Threading = sys.Win32.System.Threading;
 
 /// dbghelp isn't thread-safe, so every call into it has this.
 var lock: sync.Mutex = .{};
+
 var state: union(enum) { untried, failed, open: Session } = .untried;
 
 /// What `state` has open.
@@ -29,6 +30,7 @@ const Fns = struct {
 const Session = struct {
     /// For what outlasts a call.
     a: std.mem.Allocator,
+
     fns: Fns,
 
     /// Whose code it is, with rights to ask about it and read it. It outlives this.
@@ -59,9 +61,9 @@ const Session = struct {
             if (old == hash) return;
             _ = s.fns.SymUnloadModule64(s.process, base);
         }
-        const file = try wideZ(a, path) orelse return;
+        const file = try sys.wide(a, path) orelse return;
         defer a.free(file);
-        const dir = try wideZ(a, std.fs.path.dirnameWindows(path) orelse ".") orelse return;
+        const dir = try sys.wide(a, std.fs.path.dirnameWindows(path) orelse ".") orelse return;
         defer a.free(dir);
         try s.given.put(s.a, base, hash);
         // Its folder first, where a PDB named without one is
@@ -91,11 +93,7 @@ const Session = struct {
     }
 };
 
-fn wideZ(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}!?[:0]u16 {
-    return std.unicode.wtf8ToWtf16LeAllocZ(a, text) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
-}
-
-/// Describes the code at `at`, like `game.exe!update+0x12 main.zig:34`, with whatever is known, in `a`. Null if it isn't in a module.
+/// Describes the code at `at`, like `game.exe!update+0x12 main.zig:34`, with whatever is known, in `a`. Null outside any module.
 pub fn describe(a: std.mem.Allocator, at: usize) error{OutOfMemory}!?[]u8 {
     const base = module.containingBase(at) orelse return null;
     const path = try module.pathOf(a, base);

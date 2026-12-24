@@ -4,6 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const plugins = @import("shared_plugins");
 const Daemon = @import("Daemon.zig");
+const Settings = @import("Settings.zig");
 
 const log = std.log.scoped(.daemon);
 
@@ -13,6 +14,7 @@ d: *Daemon,
 
 /// Null if the system couldn't make one, so every folder is checked.
 watch: ?os.Watch = null,
+
 stopping: os.atomic.Value(bool) = .init(false),
 
 /// The dev folders changed, so they're watched again.
@@ -117,7 +119,7 @@ fn follow(w: *DevWatch) void {
     var i: usize = 0;
     while (i < w.folders.items.len) {
         const f = w.folders.items[i];
-        if (indexOf(listed, f.path) != null) {
+        if (Settings.indexOf(listed, f.path) != null) {
             i += 1;
             continue;
         }
@@ -155,8 +157,7 @@ fn forgetStamps(w: *DevWatch) void {
     w.stamps.clearRetainingCapacity();
 }
 
-/// Stamps every dev build. If `act`, gives games their plugins again for a build that's new or gone, starting again
-/// those rebuilt that reload.
+/// Stamps every dev build. If `act`, gives games their plugins again for one that's new, gone or rebuilt.
 fn check(w: *DevWatch, act: bool) void {
     w.checked_at = os.time.nanos();
     var arena: std.heap.ArenaAllocator = .init(w.d.gpa);
@@ -229,11 +230,6 @@ fn isSkipped(path: []const u8) bool {
     var parts = std.mem.tokenizeAny(u8, path, "\\/");
     while (parts.next()) |part| for (skipped) |s| if (std.ascii.eqlIgnoreCase(part, s)) return true;
     return false;
-}
-
-fn indexOf(list: []const []const u8, item: []const u8) ?usize {
-    for (list, 0..) |x, i| if (std.ascii.eqlIgnoreCase(x, item)) return i;
-    return null;
 }
 
 const testing = std.testing;

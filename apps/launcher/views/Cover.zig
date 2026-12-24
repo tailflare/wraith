@@ -16,6 +16,7 @@ cover: *Covers.Cover,
 
 /// Its own.
 name: []const u8,
+
 palette: colors.Palette,
 live: bool,
 

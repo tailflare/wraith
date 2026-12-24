@@ -14,13 +14,13 @@ const key_name = catalog.Repository.key_name;
 const Value = std.json.Value;
 
 /// Writes a new secret key to `path`. False if it can't, having said why.
-pub fn makeKey(a: std.mem.Allocator, io: std.Io, out: *std.Io.Writer, wrong: *std.Io.Writer, path: []const u8) !bool {
+pub fn makeKey(io: std.Io, out: *std.Io.Writer, wrong: *std.Io.Writer, path: []const u8) !bool {
     if (std.Io.Dir.cwd().access(io, path, .{})) |_| {
         try wrong.print("{s} is there already\n", .{path});
         return false;
     } else |_| {}
     const pair = keys.generate(io);
-    lib_files.writeOne(a, io, path, &pair.secret) catch |err| {
+    lib_files.writeOne(io, path, &pair.secret) catch |err| {
         try wrong.print("can't write {s}: {t}\n", .{ path, err });
         return false;
     };
@@ -33,7 +33,6 @@ pub const Folder = struct {
     s: Sdk,
     path: []const u8,
 
-    /// Null if it isn't signed.
     secret: ?[]const u8,
 
     /// Its index, with what this Wraith doesn't know left as it is.
@@ -115,7 +114,7 @@ pub const Folder = struct {
 
     fn write(f: *const Folder, name: []const u8, data: []const u8) !bool {
         const path = try std.fs.path.join(f.s.a, &.{ f.path, name });
-        lib_files.writeOne(f.s.a, f.s.io, path, data) catch |err| {
+        lib_files.writeOne(f.s.io, path, data) catch |err| {
             try f.s.wrong.print("can't write {s}: {t}\n", .{ path, err });
             return false;
         };
@@ -141,7 +140,7 @@ fn manifestOf(a: std.mem.Allocator, wrp: []const u8) !?Value {
     return null;
 }
 
-/// `name` in `folder`, or null if it isn't there.
+/// `name` in `folder`, if it's there.
 fn readIn(s: Sdk, folder: []const u8, name: []const u8) !?[]const u8 {
     return std.Io.Dir.cwd().readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ folder, name }), s.a, .unlimited) catch |err| if (err == error.FileNotFound) null else err;
 }
@@ -171,8 +170,8 @@ test "what's published is found where it's put, signed, and only with its key af
     const s: Sdk = .{ .a = a, .io = io, .out = &out.writer, .wrong = &wrong.writer, .api = &api };
     const repository = try std.fs.path.join(a, &.{ top, "plugins" });
     const key = try std.fs.path.join(a, &.{ top, "secret.key" });
-    try testing.expect(try makeKey(a, io, &out.writer, &wrong.writer, key));
-    try testing.expect(!try makeKey(a, io, &out.writer, &wrong.writer, key));
+    try testing.expect(try makeKey(io, &out.writer, &wrong.writer, key));
+    try testing.expect(!try makeKey(io, &out.writer, &wrong.writer, key));
 
     for ([_][]const u8{ "1.2.0", "1.10.0", "1.3.0" }) |version| {
         var f = (try Folder.open(s, repository, key)).?;
@@ -188,7 +187,7 @@ test "what's published is found where it's put, signed, and only with its key af
     }
     try testing.expectEqual(null, try Folder.open(s, repository, null));
     const other = try std.fs.path.join(a, &.{ top, "other.key" });
-    try testing.expect(try makeKey(a, io, &out.writer, &wrong.writer, other));
+    try testing.expect(try makeKey(io, &out.writer, &wrong.writer, other));
     try testing.expectEqual(null, try Folder.open(s, repository, other));
 
     var why: installing.Why = .{ .a = a };

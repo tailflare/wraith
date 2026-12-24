@@ -22,6 +22,7 @@ const Drawing = struct {
 
     /// Without the scroll bar.
     wide: f32,
+
     high: f32,
 };
 

@@ -23,7 +23,6 @@ const log = std.log.scoped(.daemon);
 
 const Error = C.BootError.Error;
 
-/// A catalog with nothing in it.
 /// The site's and that of each of `others`, or the copies saved last of those that can't be had.
 fn get(d: *Daemon, a: std.mem.Allocator, others: []const Repository.Added) error{OutOfMemory}!catalog.Catalog {
     const folder = d.options.roots.catalog(a) catch |err| {
@@ -331,9 +330,9 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
         // Listed above, or not for this game
         if (!builtin and contains(seen.items, def.id)) continue;
         const record = if (builtin) null else try installs.recordIn(a, d.io(), f.folder);
-        if (here) |h| if (!fits(def.games, h)) continue;
+        if (here) |h| if (!plugins.games.fits(def.games, h)) continue;
         var count: u32 = 0;
-        for (yours) |h| count += @intFromBool(fits(def.games, h));
+        for (yours) |h| count += @intFromBool(plugins.games.fits(def.games, h));
         try out.append(out_a, .{
             .id = .from(try out_a.dupe(u8, def.id)),
             .manifest = try manifestCopy(d, out_a, &try plugins.Manifest.of(a, &def, &.{})),
@@ -380,15 +379,8 @@ fn neededBy(a: std.mem.Allocator, out_a: std.mem.Allocator, have: []const instal
     return .from(out);
 }
 
-fn contains(list: []const []const u8, id: []const u8) bool {
+pub fn contains(list: []const []const u8, id: []const u8) bool {
     for (list) |x| if (std.mem.eql(u8, x, id)) return true;
-    return false;
-}
-
-/// Whether a plugin declaring `sets` is for the game at `here`. One declaring none is for every game.
-fn fits(sets: []const plugins.games.Set, here: Here) bool {
-    if (sets.len == 0) return true;
-    for (sets) |set| for (set.tags) |t| if (t.is(here)) return true;
     return false;
 }
 
@@ -680,7 +672,7 @@ fn usedOf(d: *Daemon, a: std.mem.Allocator, place: installs.Place) error{OutOfMe
 }
 
 /// Updates `install`'s plugins before it's played. Failures are logged, never stopping the game.
-pub fn keep(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
+pub fn updateFor(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -691,7 +683,7 @@ pub fn keep(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     defer d.work.end();
     const place = placeOf(d, a) catch return;
     const c = get(d, a, usedOf(d, a, place) catch return) catch return;
-    const outcome = installs.keep(a, io, &c, place, hereOf(a, &c, install, exe) catch return, true) catch return;
+    const outcome = installs.prepare(a, io, &c, place, hereOf(a, &c, install, exe) catch return, true) catch return;
     for (outcome.changes) |x| log.info("{s} {s}{s}{s}, for {s}", .{ x.id, x.version orelse "taken out", if (x.was != null) ", was " else "", x.was orelse "", install.id.slice() });
     for (outcome.problems) |p| log.warn("{s}", .{p});
     if (outcome.changes.len > 0) {

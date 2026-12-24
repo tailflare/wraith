@@ -5,7 +5,6 @@ const lib_view = @import("lib_view");
 const wraith = @import("wraith");
 const danger = @import("danger.zig");
 const modes = @import("modes.zig");
-const Families = @import("Families.zig");
 const Workbench = @import("Workbench.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const skry = wraith.skry;
@@ -14,18 +13,16 @@ const Bar = @This();
 
 b: *Workbench,
 arena: std.heap.ArenaAllocator,
-families: Families,
 
 /// Held while its button has the game muted.
 muted: wraith.Skry.Owned = .none,
 
 pub fn init(b: *Workbench, a: std.mem.Allocator) Bar {
-    return .{ .b = b, .arena = .init(a), .families = .init(a, b.api) };
+    return .{ .b = b, .arena = .init(a) };
 }
 
 pub fn deinit(x: *Bar) void {
-    if (x.muted.table != null) x.muted.drop();
-    x.families.deinit();
+    x.muted.drop();
     x.arena.deinit();
 }
 
@@ -50,17 +47,22 @@ fn describe(x: *Bar, a: std.mem.Allocator, ui: Ui.View) !void {
 
     space(row, "before modes", 14);
     var labels: [modes.all.len]skry.String = undefined;
-    for (&modes.all, &labels) |*mode, *to| to.* = .from(mode.label);
-    row.tabs(@as([]const skry.String, &labels), b.tool.currentMode(), .init(b, setMode));
+    var n: usize = 0;
+    var now: u32 = 0;
+    for (&modes.all, 0..) |*mode, i| if (b.hasMode(i)) {
+        if (i == b.tool.currentMode()) now = @intCast(n);
+        labels[n] = .from(mode.label);
+        n += 1;
+    };
+    row.tabs(@as([]const skry.String, labels[0..n]), now, .init(b, setMode));
+    if (b.tool.currentMode() == modes.rendering) {
+        space(row, "after modes", 10);
+        row.with(.{ .key = .from("experimental"), .tone = .danger, .tip = .from("Rendering isn't finished") }).text("Experimental");
+    }
 
     row.with(.{ .key = .from("left"), .grow = 1 }).text("");
     row.with(.{ .key = .from("anything"), .cut = true, .icon = .from("search"), .tip = .from(try lib_view.keys.listed(a, b.shared.keys.any.now.find.slice())) }).button("Search everything", .init(&b.finder, start));
     row.with(.{ .key = .from("right"), .grow = 1 }).text("");
-    const game = b.file.gameName();
-    row.with(.{ .key = .from("game"), .tone = .soft, .cut = true, .tip = .from(game) }).text(try short(a, game));
-    if (b.shared.project.unsaved()) row.with(.{ .key = .from("unsaved"), .tone = .warning, .tip = .from("Unsaved changes") }).text(" *");
-    try x.families.build(a, row);
-    space(row, "after game", 10);
     x.mute(row);
     const settings = b.settings_panel;
     row.with(.{ .key = .from("settings"), .icon = .from("settings"), .tone = .quiet, .on = settings.table != null and settings.isSeen(), .tip = .from("Settings") }).button("", .init(b, Workbench.toggleSettings));
@@ -71,24 +73,19 @@ fn describe(x: *Bar, a: std.mem.Allocator, ui: Ui.View) !void {
     b.finder.build(ui);
 }
 
-/// Characters of the game's name shown in the bar, the rest in its tip.
-const name_most = 30;
-
-fn short(a: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]const u8 {
-    var it = (std.unicode.Utf8View.init(name) catch return name).iterator();
-    for (0..name_most) |_| _ = it.nextCodepointSlice() orelse return name;
-    if (it.i == name.len) return name;
-    return std.fmt.allocPrint(a, "{s}…", .{std.mem.trimEnd(u8, name[0..it.i], " -:")});
-}
-
 fn space(row: Ui.View, key: []const u8, wide: f32) void {
     row.with(.{ .key = .from(key), .width = wide }).text("");
 }
 
 const start = @import("Finder.zig").start;
 
+/// To the one with the `to`th tab.
 fn setMode(b: *Workbench, to: u32) void {
-    b.tool.setMode(to);
+    var n: u32 = 0;
+    for (0..modes.all.len) |i| if (b.hasMode(i)) {
+        if (n == to) return b.tool.setMode(@intCast(i));
+        n += 1;
+    };
 }
 
 fn putBack(b: *Workbench) void {
@@ -115,7 +112,7 @@ fn view(x: *Bar, menu: Ui.View) void {
         }
     }.go));
     menu.line();
-    inline for (.{ "Workspace", "Explore", "Diagnostics" }, .{ "workspace", "explore", "diagnostics" }, 0..) |label, key, i| menu.with(.{ .key = .from(key), .on = b.tool.currentMode() == i }).command(label, @field(keys, key).slice(), .init(b, struct {
+    inline for (.{ "Workspace", "Explore", "Rendering", "Diagnostics" }, .{ "workspace", "explore", "rendering", "diagnostics" }, 0..) |label, key, i| if (b.hasMode(i)) menu.with(.{ .key = .from(key), .on = b.tool.currentMode() == i }).command(label, @field(keys, key).slice(), .init(b, struct {
         fn go(to: *Workbench) void {
             to.tool.setMode(i);
         }
@@ -148,7 +145,7 @@ fn mute(x: *Bar, row: Ui.View) void {
 fn toggleMute(x: *Bar) void {
     const audio = x.b.api.audio();
     const was_muted = audio.isMuted();
-    if (x.muted.table != null) x.muted.drop();
+    x.muted.drop();
     x.muted = .none;
     if (was_muted) audio.unmute() else x.muted = audio.mute();
 }

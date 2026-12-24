@@ -1,5 +1,4 @@
-//! The debugger in the workbench: breakpoints, stopped threads and the selected one, read once a frame.
-//! Threads only stay stopped while the workbench is drawn. Tool thread only.
+//! The workbench's debugger, read once a frame. Threads only stay stopped while the workbench is drawn. Tool thread only.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;

@@ -11,8 +11,9 @@ pub const Entry = struct {
     /// A symbolic link, a junction, or a file that's kept online.
     is_link: bool,
 
-    /// Hidden, or one of Windows' own.
+    /// Hidden, or one of the system's.
     is_hidden: bool,
+
     size: u64,
 
     /// Milliseconds since 1970.

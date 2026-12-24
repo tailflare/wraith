@@ -15,6 +15,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
         pub const Known = union(enum) {
             /// An object of a trait.
             trait: DeclId,
+
             space: []const u8,
 
             /// A struct or trait itself.
@@ -97,7 +98,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
                     var spaces = core.spaces.keyIterator();
                     while (spaces.next()) |n| {
                         const name = within(space, n.*) orelse continue;
-                        // A type's own is the type
+                        // A type's namespace is the type
                         const same = core.names.get(n.*);
                         if (same != null and kindOf(core, same.?) != null) continue;
                         try out.append(a, .{ .name = name, .kind = .namespace });

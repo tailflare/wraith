@@ -35,6 +35,7 @@ pub const shutdown = .{ .name = "mono_jit_cleanup", .args = 1 };
 
 /// An object starts with its vtable, which starts with its class.
 pub const header_is_vtable = true;
+
 pub const layout = t.unity_layout;
 
 const typedef_table = 2;

@@ -12,6 +12,7 @@ const handed = @import("handed.zig");
 const borderless = @import("borderless.zig");
 const Device = @import("lib_devices").d3d9.Device;
 const Tracker = @import("tracker.zig").Tracker;
+const Seen = @import("seen/d3d9.zig");
 
 const log = std.log.scoped(.gfx);
 const sys = os.sys;
@@ -62,6 +63,7 @@ fn isFullscreen(swap_chain: *D.IDirect3DSwapChain9) bool {
 
 /// Nested calls on a thread, so one wrapped by another is only reported once.
 var presents: os.thread.Count = .{};
+
 var resets: os.thread.Count = .{};
 
 /// While a thread makes ours, so it isn't taken for the game's.
@@ -71,7 +73,6 @@ const Create9 = hook.Method(Path.onCreate9);
 const Create9Ex = hook.Method(Path.onCreate9Ex);
 const CreateDevice = hook.Method(Path.onCreateDevice);
 const CreateDeviceEx = hook.Method(Path.onCreateDeviceEx);
-const TestCooperativeLevel = hook.Method(Path.onTestCooperativeLevel);
 const Present = hook.Method(Path.onPresent);
 const PresentEx = hook.Method(Path.onPresentEx);
 const Reset = hook.Method(Path.onReset);
@@ -82,7 +83,6 @@ const methods = .{
     .Create9Ex = Create9Ex,
     .CreateDevice = CreateDevice,
     .CreateDeviceEx = CreateDeviceEx,
-    .TestCooperativeLevel = TestCooperativeLevel,
     .Present = Present,
     .PresentEx = PresentEx,
     .Reset = Reset,
@@ -94,15 +94,14 @@ pub const Path = struct {
     gpa: std.mem.Allocator,
     tracker: Tracker(Source),
 
+    /// What the game's devices make and draw with, where the listener wants it.
+    seen: ?Seen,
+
     /// Held while hooks are added.
     lock: os.sync.Mutex = .{},
 
     /// Under `lock`, once they're being taken out, as calls still in them could add more.
     closed: bool = false,
-
-    /// The device reported is an Ex, which is never lost.
-    ex: bool = false,
-    loss: borderless.Loss = .{},
 
     /// Hooks methods found on our own devices, for a game that may already have one. Nothing is reported until `enable`.
     pub fn create(gpa: std.mem.Allocator, listener: gfx.Listener) !*Path {
@@ -148,7 +147,7 @@ pub const Path = struct {
 
     fn init(gpa: std.mem.Allocator, listener: gfx.Listener) !*Path {
         const p = try gpa.create(Path);
-        p.* = .{ .gpa = gpa, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{} } };
+        p.* = .{ .gpa = gpa, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{} }, .seen = if (listener.resources) |r| .{ .seen = r } else null };
         return p;
     }
 
@@ -157,8 +156,8 @@ pub const Path = struct {
         p.lock.lock();
         p.closed = true;
         p.lock.unlock();
-        if (!handed.remove(methods)) return false;
-        p.loss.end();
+        const clear = if (p.seen) |*s| s.close() else true;
+        if (!handed.remove(methods) or !clear) return false;
         p.tracker.deinit();
         p.gpa.destroy(p);
         return true;
@@ -194,6 +193,7 @@ pub const Path = struct {
 
     /// Hooks `device`'s methods, where they aren't yet.
     fn watch(p: *Path, device: *IDevice) void {
+        if (p.seen) |*s| s.watch(device);
         p.lock.lock();
         defer p.lock.unlock();
         p.add(Reset, device.vtbl.Reset, "Reset");
@@ -217,15 +217,12 @@ pub const Path = struct {
         p.add(CreateDeviceEx, ex.vtbl.CreateDeviceEx, "CreateDeviceEx");
     }
 
-    /// Hooks only on the game's device: resets, which compatibility shims can replace, its cooperative level and what makes devices.
+    /// Hooks only on the game's device: resets, which compatibility shims can replace, and what makes devices.
     fn watchGames(p: *Path, device: *IDevice) void {
         p.lock.lock();
         defer p.lock.unlock();
-        p.add(TestCooperativeLevel, device.vtbl.TestCooperativeLevel, "TestCooperativeLevel");
         p.add(Reset, device.vtbl.Reset, "Reset");
-        const ex = com.query(D.IDirect3DDevice9Ex, device);
-        p.ex = ex != null;
-        if (ex) |x| {
+        if (com.query(D.IDirect3DDevice9Ex, device)) |x| {
             defer _ = x.Release();
             p.add(ResetEx, x.vtbl.ResetEx, "ResetEx");
         }
@@ -287,7 +284,6 @@ pub const Path = struct {
     fn onPresent(p: *Path, original: Of(IDevice, "Present"), device: *IDevice, from: ?*RECT, to: ?*RECT, other: F.HWND, dirty: ?*RGNDATA) HRESULT {
         const reported = p.beginPresent(device);
         defer p.endPresent(reported);
-        if (presents.get() == 1 and p.loss.lost(device)) return D.D3DERR_DEVICELOST;
         return original(device, from, to, other, dirty);
     }
 
@@ -297,18 +293,13 @@ pub const Path = struct {
         return original(device, from, to, other, dirty, flags);
     }
 
-    fn onTestCooperativeLevel(p: *Path, original: Of(IDevice, "TestCooperativeLevel"), device: *IDevice) HRESULT {
-        return if (p.loss.lost(device)) D.D3DERR_DEVICENOTRESET else original(device);
-    }
-
     /// Whether to report this frame. Only the outermost call on a thread does.
     fn beginPresent(p: *Path, device: *IDevice) bool {
         if (presents.enter() != 1) return false;
         const known = p.tracker.current(device) != null;
         const reported = p.tracker.present(device);
-        const f = p.tracker.current(device) orelse return reported;
-        if (!known) p.watchGames(device);
-        if (!p.ex) p.loss.check(device, gfx.windowOf(f), f.fullscreen);
+        if (!known and p.tracker.current(device) != null) p.watchGames(device);
+        if (reported) if (p.seen) |*s| s.step(device);
         return reported;
     }
 
@@ -320,9 +311,7 @@ pub const Path = struct {
     fn onReset(p: *Path, original: Of(IDevice, "Reset"), device: *IDevice, params: *Params) HRESULT {
         _ = p.beginReset(device, params);
         defer p.endReset(device);
-        const hr = original(device, params);
-        if (com.ok(hr)) p.loss.reset(device);
-        return hr;
+        return original(device, params);
     }
 
     fn onResetEx(p: *Path, original: Of(D.IDirect3DDevice9Ex, "ResetEx"), device: *D.IDirect3DDevice9Ex, params: *Params, mode: ?*D.D3DDISPLAYMODEEX) HRESULT {

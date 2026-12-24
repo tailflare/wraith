@@ -1,5 +1,4 @@
-//! A UI without a window, thread or device. Input, size and time go in, triangles come out.
-//! Each frame, on one thread: send input, `begin`, widgets, `end`, then `draw`.
+//! A UI without a window, thread or device. Each frame, on one thread: send input, `begin`, widgets, `end`, then `draw` gives triangles.
 
 const std = @import("std");
 const imgui = @import("lib_imgui");
@@ -18,9 +17,10 @@ const Surface = @This();
 pub const Options = struct {
     /// Outlives it.
     system: *const fonts.System,
+
     theme: Theme,
 
-    /// Null uses Windows' own, through ImGui.
+    /// Null uses Windows' clipboard, through ImGui.
     clipboard: ?Clipboard = null,
 };
 
@@ -30,6 +30,7 @@ pub const Clipboard = struct {
 
     /// Null if it's empty. Valid until the next call.
     get: *const fn (ctx: *anyopaque) ?[]const u8,
+
     set: *const fn (ctx: *anyopaque, text: []const u8) void,
 };
 
@@ -51,6 +52,7 @@ pasted: std.ArrayList(u8) = .empty,
 
 /// Pixels for each one its widgets are laid out in.
 scale: f32 = 1,
+
 width: u32 = 0,
 height: u32 = 0,
 
@@ -67,7 +69,7 @@ caret: ?Caret = null,
 /// The viewport with the text box that has the keyboard.
 typing: ?c.ImGuiID = null,
 
-/// It has its own undo or redo, and its ID if it's one of ImGui's.
+/// What's being typed in handles undo and redo itself, and its ID if it's one of ImGui's.
 undoes: bool = false,
 box: c.ImGuiID = 0,
 
@@ -221,7 +223,7 @@ pub fn draw(s: *Surface, drawer: anytype, target: anytype) !void {
 /// Maps the textures `draw` made to another drawer's.
 pub const Names = std.hash_map.Auto(gpu.Texture, gpu.Texture);
 
-/// Every texture `draw`'s drawer has now, for another to have too: `each(ctx, texture, levels)`.
+/// Every texture `draw`'s drawer has, for another to have too: `each(ctx, texture, levels)`.
 pub fn textures(s: *Surface, ctx: anytype, each: anytype) !void {
     c.ImGui_SetCurrentContext(s.context);
     for (imgui.items(c.ImGui_GetPlatformIO().*.Textures)) |t| {

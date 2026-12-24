@@ -1,13 +1,12 @@
 //! Symbol names for code, looked up when needed and cached. Only used on the tool's thread.
 
 const std = @import("std");
-const rt = @import("skry_rt_zig");
+const lib_view = @import("lib_view");
 const Frame = @import("panels/memory/place.zig").Frame;
-const W = @import("wraith").Wraith;
+const wraith = @import("wraith");
+const W = wraith.Wraith;
 
 const Symbols = @This();
-
-const io = @import("shared_builtin").io;
 
 const Asking = @TypeOf(@as(W.Usage, undefined).describe(undefined));
 
@@ -17,6 +16,7 @@ arena: std.heap.ArenaAllocator,
 
 /// By address, empty for one that couldn't be read.
 known: std.hash_map.Auto(usize, []const u8) = .empty,
+
 wanted: std.ArrayList(usize) = .empty,
 
 /// What `asking` is of.
@@ -40,10 +40,9 @@ pub fn deinit(s: *Symbols) void {
 
 /// Once a frame.
 pub fn follow(s: *Symbols) void {
-    if (s.asking) |p| {
-        if (!p.settled()) return;
-        s.asking = null;
-        s.take(p) catch {};
+    if (s.asking != null) {
+        const got = lib_view.answered(&s.asking) orelse return;
+        s.take(got) catch {};
         s.asked.clearRetainingCapacity();
     }
     if (s.wanted.items.len == 0) return;
@@ -52,12 +51,12 @@ pub fn follow(s: *Symbols) void {
     if (p.table != null) s.asking = p else s.asked.clearRetainingCapacity();
 }
 
-fn take(s: *Symbols, p: Asking) !void {
+fn take(s: *Symbols, got: anyerror![]wraith.skry.String) !void {
     if (s.known.count() > most) {
         s.known.clearRetainingCapacity();
         _ = s.arena.reset(.retain_capacity);
     }
-    const found = (try rt.await(io, p));
+    const found = try got;
     try s.known.ensureUnusedCapacity(s.a, @intCast(s.asked.items.len));
     for (s.asked.items, found) |address, text| s.known.putAssumeCapacity(address, try short(s.arena.allocator(), text.slice()));
 }

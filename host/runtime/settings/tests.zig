@@ -5,7 +5,6 @@ const testing = std.testing;
 const io = testing.io;
 const lib = @import("host_input");
 const wraith = @import("wraith");
-const rt = @import("skry_rt_zig");
 const os = @import("lib_os");
 const Answers = @import("../game/Answers.zig");
 const Harness = @import("../Harness.zig");
@@ -77,12 +76,8 @@ const Test = struct {
         return t.setting(Look, 0, "Example.Look");
     }
 
-    fn done(_: *Test, p: anytype) !void {
-        try rt.await(io, p);
-    }
-
     fn set(t: *Test, comptime group: []const u8, field: []const u8, value: W.SettingValue.Value) !void {
-        return t.done(t.h.plugins[1].settings.set(named(group, field), .of(value)));
+        return t.h.plugins[1].settings.set(named(group, field), .of(value)).check();
     }
 
     fn saved(t: *Test, file: []const u8) ![]const u8 {
@@ -167,12 +162,12 @@ test "as they're declared, then as they're changed, for this game or all, and ba
     try testing.expectEqualStrings("{\n  \"settings\": {\n    \"example.first\": {\n      \"values\": {\n        \"Example.Look\": {\n          \"sides\": 3\n        }\n      }\n    }\n  }\n}", game);
 
     // The game's value is kept when switching to global, and returns when switching back
-    try t.done(t.h.plugins[0].settings.setScope(named("Example.Look", "sides"), .global));
+    try t.h.plugins[0].settings.setScope(named("Example.Look", "sides"), .global).check();
     try testing.expectEqual(4, t.look().get().sides);
     try t.set("Example.Look", "sides", .{ .number = 5 });
-    try t.done(t.h.plugins[0].settings.setScope(named("Example.Look", "sides"), .game));
+    try t.h.plugins[0].settings.setScope(named("Example.Look", "sides"), .game).check();
     try testing.expectEqual(3, t.look().get().sides);
-    try t.done(t.h.plugins[0].settings.reset(named("Example.Look", "sides")));
+    try t.h.plugins[0].settings.reset(named("Example.Look", "sides")).check();
     try testing.expectEqual(5, t.look().get().sides);
 }
 
@@ -203,10 +198,7 @@ test "as they're shown" {
     defer t.deinit();
     try t.set("Example.Look", "scale", .{ .number = 1.1 });
     defer @import("../Tasks.zig").letGo();
-    var p = t.h.plugins[1].settings.list();
-    defer p.drop();
-    var groups: skry.Slice(W.SettingGroup) = .empty;
-    try p.take(&groups);
+    const groups = t.h.plugins[1].settings.list();
     try testing.expectEqual(5, groups.len);
     try testing.expectEqualStrings("Sooner", groups.slice()[0].label.slice());
     const later = groups.slice()[4];
@@ -245,10 +237,7 @@ test "a choice that can be null has none of them as its first" {
     try testing.expectError(error.Invalid, t.set("Example.Corner", "mine", .{ .choice = 4 }));
     {
         defer @import("../Tasks.zig").letGo();
-        var p = t.h.plugins[1].settings.list();
-        defer p.drop();
-        var groups: skry.Slice(W.SettingGroup) = .empty;
-        try p.take(&groups);
+        const groups = t.h.plugins[1].settings.list();
         const all = groups.slice()[3].settings.slice();
         for ([_][]const u8{ "As the game has it", "Top", "Bottom left", "Off" }, all[0].choices.slice()) |want, got| try testing.expectEqualStrings(want, got.slice());
         try testing.expectEqualStrings("None", all[1].choices.slice()[0].slice());
@@ -266,10 +255,7 @@ test "a number or toggle that can be null says so, and what it is once it isn't"
     const corner = t.setting(Corner, 0, "Example.Corner");
     {
         defer @import("../Tasks.zig").letGo();
-        var p = t.h.plugins[1].settings.list();
-        defer p.drop();
-        var groups: skry.Slice(W.SettingGroup) = .empty;
-        try p.take(&groups);
+        const groups = t.h.plugins[1].settings.list();
         const all = groups.slice()[3].settings.slice();
         for (all[2..]) |*x| try testing.expect(x.value.get().? == .none and x.optional and x.isDefault);
         try testing.expectEqualStrings("Any", all[2].nothing.slice());
@@ -359,9 +345,9 @@ test "a binding follows the key a setting holds" {
     var pressed: Pressed = .{};
     const context = t.h.plugins[0].input().context(false);
     context.enable(true);
-    try testing.expectError(error.Invalid, context.bindKey("Example.Look.scale", .{}, .init(&pressed, Pressed.heard)));
-    try testing.expectError(error.Invalid, context.bindKey("Example.Keys.gone", .{}, .init(&pressed, Pressed.heard)));
-    _ = try context.bindKey("Example.Keys.next", .{}, .init(&pressed, Pressed.heard));
+    try testing.expectError(error.Invalid, context.bindKeyNamed("Example.Look.scale", .{}, .init(&pressed, Pressed.heard)));
+    try testing.expectError(error.Invalid, context.bindKeyNamed("Example.Keys.gone", .{}, .init(&pressed, Pressed.heard)));
+    _ = try context.bindKeyNamed("Example.Keys.next", .{}, .init(&pressed, Pressed.heard));
     const router = t.h.display.input.router();
     for ([_][]const Ui.Chord{ &.{}, &.{.{ .control = .of(.{ .key = .f7 }) }}, &.{.{ .control = .of(.{ .key = .f9 }) }}, &.{ .{ .control = .of(.{ .key = .f9 }) }, .{ .control = .of(.{ .key = .f7 }) } } }, [_]u32{ 0, 1, 1, 2 }) |keys, times| {
         try t.set("Example.Keys", "next", .{ .keys = .from(keys) });
@@ -369,4 +355,31 @@ test "a binding follows the key a setting holds" {
         t.h.present();
         try testing.expectEqual(times, pressed.times);
     }
+}
+
+test "one that's disabled has its default, says why, and is as it was after" {
+    defer Answers.letGo();
+    defer @import("../Tasks.zig").letGo();
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    try t.set("Example.Look", "scale", .{ .number = 2 });
+    const first = t.h.plugins[1].settings.disable(named("Example.Look", "scale"), "It's broken here.");
+    const second = t.h.plugins[1].settings.disable(named("Example.Look", "scale"), "Still.");
+    try testing.expectEqual(1.5, t.look().get().scale);
+    try testing.expectEqual(4, t.look().get().sides);
+    const groups = t.h.plugins[1].settings.list();
+    const all = groups.slice()[1].settings.slice();
+    try testing.expectEqualStrings("Still.", all[0].disabled.slice());
+    try testing.expectEqual(0, all[1].disabled.len);
+    // Saved for once it can be used
+    try t.set("Example.Look", "scale", .{ .number = 3 });
+    second.drop();
+    try testing.expectEqual(1.5, t.look().get().scale);
+    first.drop();
+    try testing.expectEqual(3, t.look().get().scale);
+    // One that isn't there yet
+    const later = t.h.plugins[1].settings.disable(named("Example.Look", "nothing"), "No.");
+    try testing.expect(later.table != null);
+    later.drop();
 }

@@ -33,15 +33,18 @@ const State = enum { stopped, held, running, idle };
 pub const Row = struct {
     /// Its id.
     key: u64,
+
     name: []const u8,
 
     /// It's called that, rather than by the code it started in.
     named: bool,
+
     whose: []const u8,
     state: State,
 
     /// Of one CPU, lately.
     share: f32,
+
     starts: []const u8,
     is: W.ThreadInfo,
 

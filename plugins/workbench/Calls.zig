@@ -8,6 +8,7 @@ api: W.Api,
 
 /// Ticked by the player: when nothing that shows them is seen too.
 keep: bool = false,
+
 wanted: bool = false,
 on: bool = false,
 

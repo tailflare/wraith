@@ -33,6 +33,7 @@ pub const Saved = struct {
 
     /// How solid the window's ground is.
     opacity: f32 = 0.9,
+
     showDevelop: bool = false,
 
     /// Only the top of the Develop page's log shows.
@@ -43,6 +44,7 @@ pub const Saved = struct {
 
     /// Games got into from the Running page open their console with the log.
     runningConsole: bool = false,
+
     sort: Sort = .recent,
 
     /// Games with changed options, by id.
@@ -69,6 +71,7 @@ pub const Options = struct {
 
     /// Opens the game's console with the log.
     console: bool = false,
+
     start: Start = .usual,
 
     /// As typed.

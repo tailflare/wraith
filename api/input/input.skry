@@ -27,16 +27,18 @@ struct CursorInput {
 union InputWhat: InputKind {
     press: Ui.Control,
 
-    /// A repeated press while a key is held.
+    /// A repeated press while a key is down.
     repeat: Ui.Control,
+
     release: Ui.Control,
     axis: AxisInput,
 
     /// A character typed, as its code point.
     text: u32,
+
     cursor: CursorInput,
 
-    /// Neither the game nor our windows are active any more. Sent a frame before the game knows.
+    /// Neither the game nor our windows are active now. Sent a frame before the game knows.
     focusLost,
 }
 
@@ -46,6 +48,7 @@ enum InputTo {
 
     /// Our window it was sent to.
     window,
+
     mode,
 
     /// A binding took it, or the press it follows, so UI ignores it.
@@ -67,6 +70,7 @@ struct InputEvent {
 
     /// When, in milliseconds since Windows started.
     time: u32,
+
     source: InputSource,
 
     /// Sent to one of our windows, not the game's.
@@ -122,6 +126,7 @@ trait PushedMode: Skry.Owned {
 enum TextBox {
     /// It isn't focused, or doesn't exist.
     none,
+
     typing,
 
     /// It's focused, and has its own undo or redo.
@@ -156,8 +161,13 @@ trait InputContext: Skry.Owned {
     /// Calls `handler` for press, repeat and release of `chord`, before any mode. UI contexts win, then the newest.
     fn bind(chord: Ui.Chord, options: BindOptions, handler: fn(event: InputEvent) void) InputError!Binding;
 
-    /// Like `bind`, but uses the keys in a `[]const Ui.Chord` setting, like `Example.keys.hide`.
-    fn bindKey(setting: string, options: BindOptions, handler: fn(event: InputEvent) void) InputError!Binding;
+    /// Like `bind`, but uses the keys in a `[]const Ui.Chord` field of the settings `T`.
+    ///
+    ///     keys.bindKey<Look>("hide", {}, hide);
+    fn bindKey<T: struct>(field: string, options: BindOptions, handler: fn(event: InputEvent) void) InputError!Binding;
+
+    /// As `bindKey`, by the setting's full name, like `Example.Look.hide`.
+    fn bindKeyNamed(setting: string, options: BindOptions, handler: fn(event: InputEvent) void) InputError!Binding;
 
     fn enable(on: bool) void;
     fn isEnabled() bool;

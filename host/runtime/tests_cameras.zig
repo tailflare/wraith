@@ -4,7 +4,8 @@ const std = @import("std");
 const testing = std.testing;
 const Harness = @import("tests_plugins.zig").Harness;
 const Tasks = @import("Tasks.zig");
-const Vec3d = @import("lib_math").Vec3d;
+const math = @import("lib_math");
+const Vec3d = math.Vec3d;
 const W = @import("wraith").Wraith;
 
 const game = W.game_entity;
@@ -30,7 +31,9 @@ const Shots = struct {
     }
 
     fn readLens(s: *Shots, entity: W.EntityId, into: *W.Camera) bool {
-        into.* = s.lenses[s.which(entity)];
+        const i = s.which(entity);
+        into.* = s.lenses[i];
+        into.view = math.Mat4d.transform(s.places[i].position, s.places[i].rotation, .one).inverse() orelse return false;
         return true;
     }
 
@@ -46,10 +49,18 @@ const Steps = struct {
 
     /// The game's update, then its frame.
     fn frame(s: *Steps) void {
+        s.begin();
+        s.end();
+    }
+
+    fn begin(s: *Steps) void {
         const phases = &s.h.display.graphics.phases;
-        const update = phases.phaseOf(W.Update);
-        phases.begin(update);
-        phases.end(update);
+        phases.begin(phases.phaseOf(W.Update));
+    }
+
+    fn end(s: *Steps) void {
+        const phases = &s.h.display.graphics.phases;
+        phases.end(phases.phaseOf(W.Update));
     }
 
     fn run(s: *Steps) void {
@@ -89,7 +100,6 @@ const Steps = struct {
         s.frame();
         try testing.expectEqual(shots.ends[0], cameras.active().?);
         try testing.expect(cameras.canMove());
-        try testing.expectEqualStrings("", cameras.controlledBy());
 
         // It starts where the camera is, and goes where it's put
         const first = cameras.control("First");
@@ -124,7 +134,6 @@ const Steps = struct {
 
         // The newest has it, and the first carries on from where that left it
         const second = cameras.control("Second");
-        try testing.expectEqualStrings("Second", cameras.controlledBy());
         try testing.expect(!first.isActive() and second.isActive());
         s.frame();
         try testing.expect(second.view().?.position.approxEql(.init(5, 5, 5), 1e-9));
@@ -156,7 +165,49 @@ const Steps = struct {
         shots.places[1].position = .init(100, 0, 0);
         s.frame();
         try testing.expect(shots.places[1].position.approxEql(.init(100, 0, 0), 1e-9));
-        try testing.expectEqualStrings("", cameras.controlledBy());
+        try s.stepsOfMade();
+    }
+
+    /// The game draws from one Wraith made during its update, and the scene's read after it.
+    fn stepsOfMade(s: *Steps) !void {
+        const scene = s.api.scene();
+        const places = scene.components(W.Transform);
+        const lenses = scene.components(W.Camera);
+        const wanted = [_]W.NewCamera{.{ .key = 7, .name = .from("Mine") }};
+        try scene.components(W.AddedCameras).set(game, .{ .cameras = .from(&wanted) });
+        const made = for (0..200) |_| {
+            s.frame();
+            const view = scene.view();
+            defer view.drop();
+            const all = view.having(W.AddedCamera);
+            if (all.len > 0) break all[0];
+            try testing.io.sleep(.fromMilliseconds(10), .awake);
+        } else return error.NotMade;
+        try scene.components(W.ActiveCameraOverride).set(game, .{ .camera = made });
+        const control = s.api.cameras().control("Mine");
+        defer control.drop();
+        for (0..3) |_| s.frame();
+        try testing.expectEqual(made, control.camera().?);
+        // Only what was asked for lately is read
+        {
+            const view = scene.view();
+            defer view.drop();
+            _ = places.read(view, made);
+            _ = lenses.read(view, made);
+        }
+        for (1..4) |i| {
+            const to: Vec3d = .init(@floatFromInt(i * 10), 0, 0);
+            control.set(.{ .position = to, .angles = .zero, .fov = .from(1) });
+            s.begin();
+            const drawn = places.raw(made).?.position;
+            s.end();
+            try testing.expect(drawn.approxEql(to, 1e-9));
+            const view = scene.view();
+            defer view.drop();
+            try testing.expect(places.read(view, made).?.position.approxEql(drawn, 1e-9));
+            const eye = lenses.read(view, made).?.view.inverse().?.getTranslation();
+            try testing.expect(eye.approxEql(drawn, 1e-6));
+        }
     }
 };
 

@@ -33,6 +33,7 @@ plugin: []const u8,
 
 /// What its code sees, its plugin's.
 checked: ?PluginSkry.Checked.Seen = null,
+
 arena: std.heap.ArenaAllocator,
 
 /// The plugin's objects for its handles.
@@ -50,6 +51,7 @@ pub const Handle = struct {
 
     /// Its struct's, in full.
     name: []const u8,
+
     type: Unit.TypeId,
     fields: []const Definition.HandleField,
 

@@ -19,6 +19,7 @@ pub const All = struct {
 
     /// Like `Ctrl+F8`, or empty for none. One that isn't here has what its file says.
     keys: std.json.ArrayHashMap([]const u8) = .{},
+
     values: std.json.ArrayHashMap(Values) = .{},
 
     /// The player's order for each group. The top level is under an empty id.

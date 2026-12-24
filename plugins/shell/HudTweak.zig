@@ -18,7 +18,7 @@ pub fn attach(h: *HudTweak) !void {
 
 /// In a task.
 pub fn detach(h: *HudTweak) void {
-    if (h.attached.table != null) h.attached.drop();
+    h.attached.drop();
     h.attached = .none;
     h.stop();
 }
@@ -31,6 +31,6 @@ pub fn start(h: *HudTweak, _: Saved.HideHud) W.TweakError.Error!void {
 }
 
 pub fn stop(h: *HudTweak) void {
-    if (h.hiding.table != null) h.hiding.drop();
+    h.hiding.drop();
     h.hiding = .none;
 }

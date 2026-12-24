@@ -278,7 +278,7 @@ trait Daemon {
     /// Starts plugin `id`, or every plugin, in a running game again from its newest files, with what needs it.
     async fn reloadPlugins(pid: u32, id: ?string) BootError!void;
 
-    /// Of the log in a running game, or the daemon's own with no `pid`, as `Wraith.Log.since`.
+    /// Of the log in a running game, or the daemon's with no `pid`, as `Wraith.Log.since`.
     async fn readLog(pid: ?u32, from: u64) BootError!Wraith.LogPage;
 
     /// What Wraith and its plugins use in a running game.
@@ -358,8 +358,7 @@ trait Daemon {
     /// Plugins installed from it stay, but aren't updated. `NotFound` if it isn't one.
     async fn removeRepository(address: string) BootError!void;
 
-    /// A plugin at `version` or its newest, after what it depends on. It's from `repository`, or for null where it's
-    /// installed from, or the first repository with it.
+    /// Installs a plugin at `version` or its newest, after what it depends on. A null `repository` is where it's installed from, or the first repository with it.
     async fn installPlugin(id: string, version: ?string, repository: ?string) BootError![]Wraith.PluginChange;
 
     /// What installing the `.wrp` at `path`, a full path, would do.

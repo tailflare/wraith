@@ -16,11 +16,12 @@ all: std.hash_map.Auto(usize, Shown) = .empty,
 
 pub const Picture = union(enum) {
     image: *Image,
-    live: *Live,
+    live: Live.Taken,
 
     fn key(p: Picture) usize {
         return switch (p) {
-            inline else => |x| @intFromPtr(x),
+            .image => |x| @intFromPtr(x),
+            .live => |x| @intFromPtr(x.of),
         };
     }
 
@@ -44,10 +45,26 @@ const Shown = struct {
     /// Whose `texture` is, for a live one.
     follower: gpu.d3d11.Follower = .{},
 
+    /// The live frame it was painted with, till that's drawn.
+    taken: ?Live.Newest = null,
+
     /// Since it was last drawn.
     frames: u32 = 0,
 
+    /// `x`'s frame instead of the last.
+    fn take(s: *Shown, x: Live.Taken) void {
+        s.giveBack();
+        const n = x.frame orelse return;
+        if (x.of.takeAgain(&n)) s.taken = n;
+    }
+
+    fn giveBack(s: *Shown) void {
+        if (s.taken) |*n| s.what.live.of.giveBack(n);
+        s.taken = null;
+    }
+
     fn letGo(s: *Shown, drawer: anytype) void {
+        s.giveBack();
         if (s.what == .image) drawer.destroy(s.texture);
         s.follower.deinit();
         s.texture = 0;
@@ -67,10 +84,11 @@ pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture) ?c.ImTextureRef {
         slot.value_ptr.* = .{ .what = p };
     }
     slot.value_ptr.frames = 0;
+    if (p == .live) slot.value_ptr.take(p.live);
     return .{ ._TexData = null, ._TexID = p.key() };
 }
 
-/// What `ref`'s is on the GPU now, 0 if it's not there.
+/// `ref`'s texture on the GPU, 0 if it's not there.
 pub fn textureOf(t: *const Pictures, id: c.ImTextureID) gpu.Texture {
     return if (t.all.get(@intCast(id))) |s| s.texture else 0;
 }
@@ -94,9 +112,11 @@ pub fn upload(t: *Pictures, drawer: anytype) !void {
                 s.texture = try drawer.create(p.levels);
             },
             // Only our own windows show it, as the game already has it
-            .live => |p| if (@TypeOf(drawer) == *gpu.d3d11.Drawer and drawn) {
-                p.ask();
-                s.texture = drawer.follow(&s.follower, p);
+            .live => |p| {
+                defer s.giveBack();
+                if (@TypeOf(drawer) != *gpu.d3d11.Drawer or !drawn) continue;
+                p.of.ask();
+                s.texture = drawer.follow(&s.follower, p.of, s.taken);
             },
         }
     }
@@ -111,14 +131,17 @@ pub fn forget(t: *Pictures, drawer: anytype) void {
 /// Gets ours from a `Wraith.Ui.Draw` picture, or null if it isn't one.
 pub fn of(given: Ui.Picture) ?Picture {
     if (given.table == &Ui.Picture.Impl(Image).table) return .{ .image = @ptrCast(@alignCast(given.self)) };
-    if (given.table == &Ui.Picture.Impl(Live).table) return .{ .live = @ptrCast(@alignCast(given.self)) };
+    if (given.table == &Ui.Picture.Impl(Live.Taken).table) return .{ .live = @as(*const Live.Taken, @ptrCast(@alignCast(given.self))).* };
     return null;
 }
 
 /// With none left on a GPU.
 pub fn deinit(t: *Pictures, a: std.mem.Allocator) void {
     var it = t.all.valueIterator();
-    while (it.next()) |s| s.what.release();
+    while (it.next()) |s| {
+        s.giveBack();
+        s.what.release();
+    }
     t.all.deinit(a);
 }
 

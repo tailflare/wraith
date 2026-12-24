@@ -17,6 +17,7 @@ id: u32 = undefined,
 
 /// What its holder has, which is how it says which it means.
 holder: *anyopaque,
+
 paint: *const fn (x: *WorldDrawing, world: *Layers.World, place: Layers.Place) void,
 is_gizmo: bool = false,
 
@@ -107,7 +108,7 @@ pub const Plain = struct {
     }
 
     fn of(t: *Things.Thing) *Plain {
-        const w: *WorldDrawing = @alignCast(@fieldParentPtr("thing", t));
+        const w = t.as(WorldDrawing);
         return @alignCast(@fieldParentPtr("is", w));
     }
 

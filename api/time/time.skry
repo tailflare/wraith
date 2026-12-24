@@ -34,6 +34,9 @@ trait Time {
     /// The game's frames.
     fn frames() Frames;
 
+    /// Limits the game's frame rate.
+    fn pacing() Pacing;
+
     /// The game, then every tool with its own frames.
     fn loops() []const FrameLoop;
 

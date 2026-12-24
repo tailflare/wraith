@@ -30,6 +30,7 @@ pub const Node = struct {
 
     /// Where they're from, not a namespace.
     group: bool = false,
+
     parent: ?u32 = null,
     first: ?u32 = null,
     last: ?u32 = null,

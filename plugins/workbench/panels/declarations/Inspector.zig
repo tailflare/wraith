@@ -113,6 +113,7 @@ pub const size_key = 0;
 
 /// Actions on the selection.
 pub const Does = enum { define, add, rename, member, retype, as_text, structure, remove, undo, redo, value, instance, go, find, call, cancel, copy_gave, copy_value, copy_name, copy_type, copy_address, copy_offset, list };
+
 pub const Offer = Offers(Inspector, Does, do).Offer;
 
 pub const Go = struct { name: []const u8, at: ?usize };

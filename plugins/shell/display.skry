@@ -1,0 +1,23 @@
+namespace Wraith.Shell;
+
+[Saved, Order(-4)] struct Display {
+    /// Shows a fullscreen game in a borderless window, so other windows can be over it. A change applies as the game starts or changes its display settings.
+    [Label("Borderless fullscreen")]
+    borderless: bool = true,
+
+    /// Frames a second at most, evenly apart. 0 leaves it to the game.
+    [Label("Frame rate limit"), Range(0, 1000), Step(1), Control(stepper), Unit(" fps")]
+    frameLimit: f64 = 0,
+
+    /// Frames a second at most while you're in another program. Wraith's own windows count as the game. 0 for no limit. Some games run slower with fewer frames.
+    [Label("Limit in the background"), Range(0, 1000), Step(1), Control(stepper), Unit(" fps")]
+    backgroundLimit: f64 = 0,
+
+    /// With a frame rate limit, each frame starts as late as it can, so what you press shows sooner. Frames can be less even if the graphics card is slow.
+    [Label("Start frames late")]
+    startsLate: bool = false,
+
+    /// Frames that can wait for the graphics card. Fewer means less input lag, and sometimes fewer frames. 0 leaves it to the game. Only for D3D9, D3D10 and D3D11.
+    [Label("Frames queued ahead"), Range(0, 3), Step(1), Control(stepper)]
+    framesQueued: u32 = 0,
+}

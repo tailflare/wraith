@@ -143,7 +143,7 @@ pub fn shipFolder(b: *std.Build, folder: std.Build.LazyPath, dir: []const u8) vo
     distStep(b).dependOn(&b.addInstallDirectory(.{ .source_dir = folder, .install_dir = .{ .custom = distDir(b, dir) }, .install_subdir = "" }).step);
 }
 
-/// Leaves no `.skry` in `dir` but `files`, as one a plugin no longer has would still be read.
+/// Deletes every `.skry` in `dir` but `files`, as a leftover one would still be read.
 pub fn onlySkry(b: *std.Build, dir: []const u8, files: []const []const u8) void {
     const tool = b.addExecutable(.{ .name = "stale", .root_module = b.createModule(.{ .root_source_file = b.path("build/stale.zig"), .target = b.graph.host }) });
     for ([_][]const u8{ dir, distDir(b, dir) }, 0..) |at, i| {

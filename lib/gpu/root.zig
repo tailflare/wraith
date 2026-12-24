@@ -1,5 +1,4 @@
-//! Draws triangles and textures with each graphics API, one file per API. `Guest` draws on a game's frames.
-//! Our own windows always use D3D11's `Screen`. All drawing goes through here.
+//! Draws triangles and textures with each graphics API, one file per API. `Guest` draws on a game's frames, and D3D11's `Screen` in our own windows.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -31,6 +30,9 @@ pub fn fromDxgi(f: Dxgi) ?Format {
     return .fromDxgi(@fromBackingInt(@intCast(@backingInt(f))));
 }
 
+/// D3D10 and 11's bytecode for a pixel shader that takes nothing and is all magenta.
+pub const flat_shader: []const u8 = @import("compiled_shaders").dxbc.psFlat;
+
 pub fn toDxgi(f: Format) ?Dxgi {
     return @fromBackingInt(@intCast(@backingInt(f.toDxgi() orelse return null)));
 }
@@ -40,6 +42,7 @@ pub const Error = error{
 
     /// The GPU is gone or its driver restarted. Remake everything on a new device.
     DeviceLost,
+
     OutOfMemory,
 };
 
@@ -65,6 +68,7 @@ pub const Index = u32;
 pub const Command = struct {
     /// Left, top, right and bottom, as the vertices are.
     clip: [4]f32,
+
     texture: Texture,
     first: u32,
     count: u32,
@@ -171,6 +175,7 @@ pub const Draws = struct {
     pub const Draw = struct {
         /// Left, top, right and bottom, in the target's pixels.
         cut: [4]i32,
+
         texture: Texture,
         first: u32,
         count: u32,
@@ -178,6 +183,7 @@ pub const Draws = struct {
 
         /// How many of its list's there are from `vertex`.
         vertices: u32,
+
         erase: bool,
         sharp: bool,
     };
@@ -222,7 +228,7 @@ pub const Pixels = struct { width: u32, height: u32, data: [*]const u8 };
 /// A part of a texture, in pixels.
 pub const Region = struct { x: u32, y: u32, width: u32, height: u32 };
 
-/// Takes over the semaphores a Vulkan present waits on. It waits on `signal` instead, and we wait on the returned ones. Null outside a present or if nothing waits on `signal`. 0 only asks.
+/// Takes over the semaphores a Vulkan present waits on: it waits on `signal`, and we wait on the returned ones. Null outside a present or if nothing waits on `signal`. 0 only asks.
 pub const Chain = struct { ctx: *anyopaque, pass: *const fn (ctx: *anyopaque, signal: u64) ?[]const u64 };
 
 /// Draws on someone else's swap chain, like a game's, right before each present, then restores their state. On their render thread.
@@ -315,7 +321,7 @@ pub const Captured = struct {
     /// What a pixel takes, or null for what a frame's never read back as.
     pub fn bytesOf(format: Format) ?u32 {
         return switch (format) {
-            .r8g8b8a8_unorm, .r8g8b8a8_srgb, .b8g8r8a8_unorm, .b8g8r8a8_srgb, .a2b10g10r10_unorm => 4,
+            .r8g8b8a8_unorm, .r8g8b8a8_srgb, .b8g8r8a8_unorm, .b8g8r8a8_srgb, .a2b10g10r10_unorm, .a2r10g10b10_unorm => 4,
             .r16g16b16a16_sfloat => 8,
             .r32g32b32a32_sfloat => 16,
             else => null,
@@ -330,18 +336,13 @@ pub const Captured = struct {
             .r32g32b32a32_sfloat => for (std.mem.bytesAsSlice([4]f32, c.pixels)) |*p| {
                 p[3] = 1;
             },
-            .a2b10g10r10_unorm => for (std.mem.bytesAsSlice([4]u8, c.pixels)) |*p| {
+            .a2b10g10r10_unorm, .a2r10g10b10_unorm => for (std.mem.bytesAsSlice([4]u8, c.pixels)) |*p| {
                 p[3] |= 0xC0;
             },
             else => for (std.mem.bytesAsSlice([4]u8, c.pixels)) |*p| {
                 p[3] = 0xFF;
             },
         }
-    }
-
-    /// Red and blue swapped, of 10 bits each.
-    pub fn swapTens(c: Captured) void {
-        for (std.mem.bytesAsSlice(u32, c.pixels)) |*p| p.* = (p.* & 0xC00FFC00) | ((p.* & 0x3FF) << 20) | ((p.* >> 20) & 0x3FF);
     }
 };
 
@@ -352,7 +353,7 @@ pub const CaptureError = Error || error{
 
 /// A texture of someone else's, like a game's, as its engine has it.
 pub const Texture2D = struct {
-    /// An `ID3D11Texture2D`, `ID3D12Resource` or `IDirect3DTexture9`, a GL texture name, or a `VkImage`.
+    /// Its D3D texture or resource, GL texture name or `VkImage`.
     handle: u64,
 
     /// D3D12's resource state or Vulkan's image layout between frames. 0 for shader read.
@@ -363,19 +364,44 @@ pub const Texture2D = struct {
     width: u32 = 0,
     height: u32 = 0,
     levels: u32 = 1,
+
+    /// Only levels no bigger than this, or the smallest if they all are. 0 for all.
+    largest: u32 = 0,
+
+    /// The first level to read, of one of that size.
+    pub fn first(t: *const Texture2D, width: u32, height: u32, levels: u32) u32 {
+        if (t.largest == 0 or levels > 32) return 0;
+        var l: u32 = 0;
+        while (l + 1 < levels and @max(width, height) >> @intCast(l) > t.largest) l += 1;
+        // A copy of blocks has to start with whole ones
+        while (l > 0 and ((width >> @intCast(l)) % 4 != 0 or (height >> @intCast(l)) % 4 != 0)) l -= 1;
+        return l;
+    }
 };
+
+test "the first level for a small picture" {
+    const t: Texture2D = .{ .handle = 0, .largest = 64 };
+    try std.testing.expectEqual(4, t.first(1024, 512, 11));
+    try std.testing.expectEqual(1, t.first(1024, 512, 2));
+    try std.testing.expectEqual(0, t.first(64, 64, 7));
+    // 8 of 1000 is 125
+    try std.testing.expectEqual(1, t.first(1000, 1000, 10));
+    try std.testing.expectEqual(0, (Texture2D{ .handle = 0 }).first(4096, 4096, 13));
+}
 
 /// Why `read` gave `Unsupported`, said as `it isn't a 2D texture`.
 pub const Unsupported = union(enum) {
     /// This graphics API's textures can't be read.
     api,
+
     not_2d,
 
     /// Its samples.
     multisampled: u32,
+
     size: struct { width: u32, height: u32, levels: u32 },
 
-    /// A format none is read back as, by each API's own.
+    /// A format that can't be read back, as each API numbers it.
     dxgi: Dxgi,
     d3d9: os.sys.Win32.Graphics.Direct3D9.D3DFORMAT,
     vulkan: u32,
@@ -420,19 +446,22 @@ pub const Levels = struct {
     read: Read,
     block: texzel.core.format.Block,
 
+    /// Which of the texture's the biggest here is.
+    first: u32,
+
     /// Where the next level goes.
     at: usize = 0,
 
-    /// `format` is one texzel names, as its `fromDxgi` and `fromVulkan` give.
-    pub fn init(a: std.mem.Allocator, why: *Unsupported, format: Format, width: u32, height: u32, levels: u32) CaptureError!Levels {
+    /// For a texture that size, from level `first`. `format` must have a texzel name, as `fromDxgi` and `fromVulkan` give.
+    pub fn init(a: std.mem.Allocator, why: *Unsupported, format: Format, width: u32, height: u32, levels: u32, first: u32) CaptureError!Levels {
         const block = format.block().?;
         if (width == 0 or height == 0 or levels == 0 or levels > 32) return unsupported(why, .{ .size = .{ .width = width, .height = height, .levels = levels } });
         var all: usize = 0;
-        for (0..levels) |l| all += size(block, width, height, @intCast(l)).bytes();
-        return .{ .read = .{ .width = width, .height = height, .levels = levels, .format = format, .pixels = try a.alloc(u8, all) }, .block = block };
+        for (first..levels) |l| all += size(block, width, height, @intCast(l)).bytes();
+        return .{ .read = .{ .width = @max(width >> @intCast(first), 1), .height = @max(height >> @intCast(first), 1), .levels = levels - first, .format = format, .pixels = try a.alloc(u8, all) }, .block = block, .first = first };
     }
 
-    /// Level `l`'s rows of blocks, and how long each is.
+    /// The rows of blocks of the texture's level `l`, and how long each is.
     pub const Shape = struct {
         row: usize,
         rows: u32,
@@ -449,7 +478,7 @@ pub const Levels = struct {
     }
 
     pub fn shape(x: *const Levels, l: u32) Shape {
-        return size(x.block, x.read.width, x.read.height, @intCast(l));
+        return size(x.block, x.read.width, x.read.height, @intCast(l - x.first));
     }
 
     /// The next level, its rows of blocks `pitch` bytes apart.
@@ -474,8 +503,9 @@ pub const Levels = struct {
 /// Reads back every level of `texture`, allocated with `a`. `on` and `chain` are as in `Guest`. Runs on the render thread and waits for the GPU.
 pub fn read(a: std.mem.Allocator, on: anytype, texture: Texture2D, chain: Chain, why: *Unsupported) CaptureError!Read {
     return switch (on) {
-        .d3d8, .d3d10 => unsupported(why, .api),
+        .d3d8 => |handles| if (x86) d3d8.readTexture(a, handles, texture, why) else unsupported(why, .api),
         .d3d9 => |handles| d3d9.readTexture(a, handles, texture, why),
+        .d3d10 => |handles| d3d10.readTexture(a, handles, texture, why),
         .d3d11 => |handles| d3d11.readTexture(a, handles, texture, why),
         .d3d12 => |handles| d3d12.readTexture(a, handles, texture, why),
         .opengl => opengl.readTexture(a, texture, why),
@@ -492,7 +522,7 @@ pub fn unsupported(why: *Unsupported, given: Unsupported) error{Unsupported} {
 test "levels are packed as their blocks are" {
     const a = std.testing.allocator;
     var why: Unsupported = .api;
-    var x: Levels = try .init(a, &why, .bc1_rgba_unorm, 10, 4, 3);
+    var x: Levels = try .init(a, &why, .bc1_rgba_unorm, 10, 4, 3, 0);
     defer x.deinit(a);
     // 3 by 1 blocks, then 2 by 1, then 1 by 1, of 8 bytes
     try std.testing.expectEqual(48, x.read.pixels.len);

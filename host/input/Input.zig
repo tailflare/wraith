@@ -53,7 +53,7 @@ pub const Listener = struct {
     /// Whether a window is one of ours. Any thread.
     isOurs: ?*const fn (ctx: *anyopaque, window: Handle) bool = null,
 
-    /// The game is losing focus. Tell observers, then call `Focus.letGo()` after a frame. Without it, the game is told right away. Window thread.
+    /// The game is losing focus. Tell observers, then call `Focus.letGo()` a frame later. Null tells the game now. Window thread.
     losing: ?*const fn (ctx: *anyopaque) void = null,
 
     /// `post(.run)`'s got to the window thread.
@@ -80,6 +80,7 @@ messages_taken: Atomic(u64) = .init(0),
 
 /// Guards `attached`.
 lock: os.sync.Mutex = .{},
+
 attached: ?*Attached = null,
 
 /// Where the game's told the cursor is while it hasn't the mouse, as x << 32 | y.
@@ -87,6 +88,7 @@ cursor: Atomic(u64) = .init(0),
 
 /// The clip area the game asked for while its mouse was taken, to restore later.
 clip_lock: os.sync.Mutex = .{},
+
 game_clip: ?F.RECT = null,
 
 /// The game window's thread, or 0 until attached.
@@ -97,6 +99,7 @@ cursor_want: Atomic(CursorWant) = .init(.game),
 
 /// What the window thread has applied, its `ShowCursor` count, and what the game asked for meanwhile.
 cursor_applied: CursorWant = .game,
+
 cursor_count: i32 = 0,
 game_cursor: GameCursor = .{},
 
@@ -111,10 +114,12 @@ releases: [release_words]Atomic(u64) = @splat(.init(0)),
 
 /// A fake release record being sent. `GetRawInputData` finds it by address. Window thread.
 synthetic: [raw.max_size]u8 align(8) = @splat(0),
+
 synthetic_len: u32 = 0,
 
 /// What `GetRawInputBuffer` told the game is held, and releases for its next read.
 buffer_lock: os.sync.Mutex = .{},
+
 buffer_held: raw.Held = .{},
 buffer_pending: raw.Held = .{},
 
@@ -123,6 +128,7 @@ loads: ?*os.Loads = null,
 
 /// Each is null until its DLL is loaded and hooked.
 dinput: Atomic(?*DInput) = .init(null),
+
 gaming: Atomic(?*Gaming) = .init(null),
 game_input: Atomic(?*GameInput) = .init(null),
 pads: ?*Pads = null,
@@ -159,6 +165,7 @@ pub const Task = enum(usize) {
 
     /// `cursor_want` changed.
     cursor,
+
     _,
 };
 
@@ -178,6 +185,7 @@ pub const CursorWant = enum(u8) {
 const GameCursor = struct {
     /// Its `ShowCursor` count as it'd be.
     count: i32 = 0,
+
     shape: M.HCURSOR = sys.none(M.HCURSOR),
     set: bool = false,
 };
@@ -191,6 +199,7 @@ pub const Attached = struct {
 
     /// What its messages and `WM_INPUT`s told it is held.
     held: Held = .{},
+
     raw_held: raw.Held = .{},
 };
 
@@ -513,7 +522,7 @@ pub fn routeRecord(self: *Input, origin: Origin, record: []const u8, l: raw.Layo
         raw.mouse_kind => {
             const m = raw.mouseOf(record, l) orelse return .all;
             var hide: raw.MouseHide = .{};
-            // Raw input sees clicks on any window. Clicks on ours are hidden, as the window gets them itself, and other programs' are left to the game.
+            // Raw input sees clicks on any window. Ours gets its own itself, and other programs' are left to the game.
             // Releases always count, for presses made before the cursor moved.
             const pressing = m.down != 0 or m.wheel != 0 or m.hwheel != 0;
             const under: Under = if (pressing) self.underCursor() else .game;

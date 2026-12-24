@@ -1,4 +1,4 @@
-//! Threads stopped in an exception, and the thread that keeps the game paused meanwhile. Never allocates or logs. They continue by themselves if nobody asks about them.
+//! Threads stopped in an exception, which continue by themselves if nobody asks. Never allocates or logs.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -17,6 +17,7 @@ pub const Why = struct {
 
     /// For a crash.
     code: u32 = 0,
+
     fault: ?usize = null,
 };
 
@@ -31,6 +32,7 @@ const Stop = struct {
 
     /// `cpu` was changed, so write it back to the thread.
     edited: bool = false,
+
     since: u64,
     go: ?Go = null,
     signal: os.sync.Signal = .{},
@@ -58,6 +60,7 @@ var asked: atomic.Value(u64) = .init(0);
 
 /// Threads that ask, which can't be stopped or held.
 var askers: [16]atomic.Value(u32) = @splat(.init(0));
+
 var askers_next: atomic.Value(u32) = .init(0);
 
 fn enter() void {
@@ -182,7 +185,7 @@ fn find(id: u32) Error!*Stop {
 
 // Stopping
 
-/// Waits in the exception until told how to continue, with the registers in `ctx`. Null if it can't stop, or nobody is asking.
+/// Waits in the exception, with the registers in `ctx`, until told how to continue. Null if nobody is asking.
 pub fn pause(ctx: *context.CONTEXT, why: Why, from: ?W.StopMode) ?Go {
     const was_stepping = from == .all;
     const me = os.thread.currentId();

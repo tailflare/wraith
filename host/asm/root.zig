@@ -29,8 +29,10 @@ pub const Cpu = @import("wraith").Wraith.Cpu;
 
 pub const near_jmp_len = 5;
 pub const max_jmp_len = native.max_jmp_len;
+
 /// True if `rel32` reaches everywhere.
 pub const near_reaches_all = native.near_reaches_all;
+
 pub const near_range: usize = native.near_range;
 
 /// Null if `to` is out of reach.

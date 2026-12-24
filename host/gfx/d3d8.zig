@@ -13,6 +13,7 @@ const handed = @import("handed.zig");
 const borderless = @import("borderless.zig");
 const devices = @import("lib_devices").d3d8;
 const Tracker = @import("tracker.zig").Tracker;
+const Seen = @import("seen/d3d8.zig");
 
 const log = std.log.scoped(.gfx);
 const sys = os.sys;
@@ -64,6 +65,7 @@ const windows = struct {
             return .{ .buffers = @max(params.BackBufferCount, 1), .effect = params.SwapEffect, .interval = interval };
         }
     };
+
     var slots: [8]Slot = @splat(.{});
     var next: usize = 0;
     var lock: os.sync.RwLock = .{};
@@ -127,6 +129,7 @@ fn isFullscreen(device: *IDevice, w: window.Handle) bool {
 
 /// Nested calls on a thread, so one wrapped by another is only reported once.
 var presents: os.thread.Count = .{};
+
 var resets: os.thread.Count = .{};
 
 /// While a thread makes ours, so it isn't taken for the game's.
@@ -143,6 +146,9 @@ const methods = .{ .Create8 = Create8, .CreateDevice = CreateDevice, .Present = 
 const X86 = struct {
     gpa: std.mem.Allocator,
     tracker: Tracker(Source),
+
+    /// What the game's devices make and draw with, where the listener wants it.
+    seen: ?Seen,
 
     /// Held while hooks are added.
     lock: os.sync.Mutex = .{},
@@ -196,7 +202,7 @@ const X86 = struct {
 
     fn init(gpa: std.mem.Allocator, listener: gfx.Listener) !*X86 {
         const p = try gpa.create(X86);
-        p.* = .{ .gpa = gpa, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{} } };
+        p.* = .{ .gpa = gpa, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{} }, .seen = if (listener.resources) |r| .{ .seen = r } else null };
         return p;
     }
 
@@ -205,7 +211,8 @@ const X86 = struct {
         p.lock.lock();
         p.closed = true;
         p.lock.unlock();
-        if (!handed.remove(methods)) return false;
+        const clear = if (p.seen) |*s| s.close() else true;
+        if (!handed.remove(methods) or !clear) return false;
         p.tracker.deinit();
         p.gpa.destroy(p);
         return true;
@@ -238,6 +245,7 @@ const X86 = struct {
 
     /// Hooks `device`'s methods, where they aren't yet.
     fn watch(p: *X86, device: *IDevice) void {
+        if (p.seen) |*s| s.watch(device);
         p.lock.lock();
         defer p.lock.unlock();
         p.add(Reset, device.vtbl.Reset, "Reset");
@@ -298,6 +306,7 @@ const X86 = struct {
             const known = p.tracker.current(device) != null;
             reported = p.tracker.present(device);
             if (!known and p.tracker.current(device) != null) p.watchGames(device);
+            if (reported) if (p.seen) |*s| s.step(device);
         }
         defer if (reported) p.tracker.shown();
         return original(device, from, to, other, dirty);

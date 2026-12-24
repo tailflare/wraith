@@ -1,4 +1,4 @@
-//! The log in the game's console, colored by level. Written on its own thread, so a paused console blocks nobody.
+//! The log in the game's console, colored by level. Has its own thread, so a paused console blocks nobody.
 
 const std = @import("std");
 const os = @import("lib_os");

@@ -63,8 +63,8 @@ declare namespace Wraith.Script {
         /** What the handler's `context` parameter gets. */
         context?: any;
 
-        /** Starts disabled. */
-        disabled?: boolean;
+        /** True unless it says. */
+        enabled?: boolean;
 
         /** The address is a function pointer, like a vtable's, so only calls through it are hooked. */
         pointer?: boolean;

@@ -26,14 +26,10 @@ pub fn themeCalled(name: []const u8) *const Theme {
     return &themes[0];
 }
 
-/// 16 to 256, as Windows wants for icons.
-pub const logo_ico = @embedFile("logo.ico");
-
 test {
     for (themes) |t| try std.testing.expect(std.mem.startsWith(u8, t.json, "{"));
     try std.testing.expectEqualStrings("ember", themeCalled("ember").name);
     try std.testing.expectEqualStrings("neon", themeCalled("gone").name);
     try std.testing.expect(std.mem.startsWith(u8, logo_png, "\x89PNG"));
-    try std.testing.expect(std.mem.startsWith(u8, logo_ico, "\x00\x00\x01\x00"));
     try std.testing.expect(std.mem.endsWith(u8, logo_txt, "\n"));
 }

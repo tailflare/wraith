@@ -142,13 +142,13 @@ const Provision = struct {
 
     /// Waits out calls into it.
     fn end(t: *Things.Thing) void {
-        const x: *Provision = @alignCast(@fieldParentPtr("thing", t));
+        const x = t.as(Provision);
         x.said.drop();
         skry_rt.close(&x.guarded.owner);
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x: *Provision = @alignCast(@fieldParentPtr("thing", t));
+        const x = t.as(Provision);
         x.a.destroy(x);
     }
 };
@@ -213,8 +213,7 @@ fn in(p: *Provided, from: *Plugin, T: Skry.TypeId, name: []const u8) ?Skry.Any {
 /// A library's unit as one plugin sees it.
 const Side = struct { name: []const u8, unit: *const lang.Unit, variant: usize };
 
-/// The bridge between the library with trait `of[0]` as `p`'s code sees it and `from`'s `of[1]`, and which side `from`'s is.
-/// `why` is in `a`.
+/// Bridges `p`'s library with trait `of[0]` and `from`'s with `of[1]`, and says which side `from`'s is. `why` is in `a`.
 fn bridgeTo(p: *Provided, a: std.mem.Allocator, from: *Plugin, of: [2]Skry.TypeId, why: *[]const u8) error{ OutOfMemory, Failed }!struct { *skry_rt.Bridge, skry_rt.Bridge.Side } {
     const mine = try sideOf(a, p.plugin, of[0], why);
     const theirs = try sideOf(a, from, of[1], why);
@@ -274,14 +273,6 @@ pub fn providers(p: *Provided, T: Skry.TypeId) skry.ConstSlice(W.Provider) {
 
 pub fn provided(p: *Provided) skry.ConstSlice(W.Provider) {
     return p.things.display.providers.answer(null);
-}
-
-pub fn providedChanged(p: *Provided, heard: Tasks.Work) Skry.Owned {
-    const all = &p.things.display.providers;
-    return all.watches.add(all.a, p.things, heard) catch {
-        heard.drop();
-        return .none;
-    };
 }
 
 // Everyone's

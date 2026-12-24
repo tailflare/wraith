@@ -35,6 +35,7 @@ pub const Line = struct {
 
     /// The decoded instruction.
     text: []const u8 = "",
+
     flow: W.InstructionFlow = .next,
 
     /// The address it jumps to, calls or points at, and its name.
@@ -43,6 +44,7 @@ pub const Line = struct {
 
     /// Who changed it, like `; Drift Trainer's hook`.
     claim: ?W.ClaimKind = null,
+
     whose: []const u8 = "",
 
     pub fn end(l: Line) usize {
@@ -62,6 +64,7 @@ pub const Line = struct {
 pub const Parts = struct {
     /// What it does, like `call`.
     word: []const u8,
+
     before: []const u8 = "",
     name: []const u8 = "",
     after: []const u8 = "",

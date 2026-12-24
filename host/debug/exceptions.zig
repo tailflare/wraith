@@ -1,4 +1,4 @@
-//! The exception handler for breakpoints, steps and debug registers. The thread may hold any lock, so never allocate or log here.
+//! Handles breakpoints, steps and debug registers. The thread may hold any lock, so never allocate or log here.
 
 const std = @import("std");
 const os = @import("lib_os");

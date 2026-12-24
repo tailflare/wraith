@@ -29,7 +29,7 @@ pub fn main(init: std.process.Init) !u8 {
         try root.writer.print("pub const {t} = struct {{\n", .{t.as});
         const folder = try std.Io.Dir.path.join(a, &.{ args[4], @tagName(t.as) });
         try cwd.createDirPath(init.io, folder);
-        for ([_][]const u8{ "vsList", "psList", "vsWhole", "psLive" }) |entry| {
+        for ([_][]const u8{ "vsList", "psList", "vsWhole", "psLive", "psFlat" }) |entry| {
             const made = try compiler.compile(a, .{ .file = .from(path), .code = .from(code), .entry = .from(entry), .stage = .from(null), .defines = .from(if (t.as == .dxbc) &by_sampler else null), .target = .from(t.as), .profile = .from(t.profile) }, null);
             for (made.messages) |m| std.debug.print("{s}({d},{d}): {s}\n", .{ m.file.slice(), m.line, m.column, m.text.slice() });
             if (made.messages.len > 0) return 1;

@@ -1,4 +1,4 @@
-//! Setup, which each release has as `install/Wraith.exe`, the `wraith` command it puts on PATH, and `wraith-package`, which `dist` builds.
+//! Setup, which is `install/Wraith.exe` in a release, the `wraith` command it puts on PATH, and `wraith-package`.
 
 const std = @import("std");
 const common = @import("common.zig");

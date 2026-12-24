@@ -1,4 +1,4 @@
-//! A path the player's asked for, in a dialog of the docked tool they're using, or else in a panel over the game.
+//! A path the player's asked for, in a dialog of the docked tool they're using, else a panel over the game.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -32,6 +32,7 @@ lock: os.sync.Mutex = .{},
 
 /// Null once it's called.
 done: ?Done,
+
 panel: W.OverlayPanel = .none,
 over: bool = false,
 
@@ -42,7 +43,6 @@ stale: os.atomic.Value(bool) = .init(true),
 view: ?*kit.Panel = null,
 
 pub const How = union(enum) {
-    /// Null if it's cancelled.
     picked: ?[]const u8,
 
     /// Whoever asked is unloading.
@@ -150,12 +150,8 @@ fn of(ctx: *anyopaque) *Picking {
     return @ptrCast(@alignCast(ctx));
 }
 
-fn ofThing(t: *Things.Thing) *Picking {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 fn destroy(t: *Things.Thing) void {
-    const p = ofThing(t);
+    const p = t.as(Picking);
     p.picker.destroy();
     gpa.free(p.title);
     gpa.destroy(p);
@@ -194,7 +190,7 @@ pub fn cancel(p: *Picking) void {
 }
 
 fn end(t: *Things.Thing) void {
-    const p = ofThing(t);
+    const p = t.as(Picking);
     const done, const panel = was: {
         p.lock.lock();
         defer p.lock.unlock();
@@ -204,7 +200,7 @@ fn end(t: *Things.Thing) void {
         break :was .{ p.done, p.panel };
     };
     if (done) |x| x.func(x.ctx, .gone);
-    if (panel.table != null) panel.drop();
+    panel.drop();
 }
 
 fn isOver(p: *Picking) bool {

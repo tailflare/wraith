@@ -19,10 +19,12 @@ pub const Function = struct {
 
     /// In its namespace.
     name: []const u8,
+
     signature: Unit.Signature,
 
-    /// It's found, rather than its own.
+    /// It hooks a function that's found, rather than declaring one.
     is_hook: bool,
+
     code: []const u8,
 };
 
@@ -98,7 +100,7 @@ fn write(w: *std.Io.Writer, unit: *const Unit, items: []const Item, file: []cons
         if (function) |f| try how.open(w, f);
         try w.writeAll(item.code.text);
         line += std.mem.countScalar(u8, item.code.text, '\n');
-        // One on its own line could end in a comment
+        // Code on a single line could end in a comment
         if (std.mem.findScalar(u8, item.code.text, '\n') == null) {
             try w.writeByte('\n');
             line += 1;
@@ -108,7 +110,7 @@ fn write(w: *std.Io.Writer, unit: *const Unit, items: []const Item, file: []cons
     try w.writeAll(@TypeOf(how).tail);
 }
 
-/// The statics in a part's `data`: its own, then its parents'.
+/// The statics in a part's `data`, then its parents'.
 pub const Statics = struct {
     unit: *const Unit,
     variant: usize,
@@ -131,7 +133,7 @@ pub const Statics = struct {
     }
 };
 
-/// The functions `part`'s code can call by name, except its own in the same language.
+/// The functions `part`'s code can call by name, except those it has in the same language.
 pub const Callable = struct {
     unit: *const Unit,
     variant: usize,
@@ -152,13 +154,6 @@ pub const Callable = struct {
         return null;
     }
 };
-
-/// The nearest part round `part` with any code in `language`.
-pub fn parentWith(unit: *const Unit, variant: usize, part: u32, language: []const u8) ?u32 {
-    var at = unit.namespaces[part].parent;
-    while (at) |p| : (at = unit.namespaces[p].parent) if (has(unit, variant, p, language)) return p;
-    return null;
-}
 
 /// A default as both languages write it. False for one neither has, like a struct's.
 pub fn literal(w: *std.Io.Writer, unit: *const Unit, t: Unit.TypeId, v: Unit.Value) std.Io.Writer.Error!bool {
@@ -338,7 +333,7 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             return out.items;
         }
 
-        /// `data.key` in `part`: its own static, or a parent's.
+        /// `data.key` in `part`: its static, or a parent's.
         pub fn data(cx: *Call, part: u32, key: []const u8) Fail!?S.Game.Part {
             return S.Game.partOf(cx, staticOf(cx.core, part, key) orelse return null);
         }

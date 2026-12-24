@@ -21,6 +21,7 @@ pub const SkryLibrary = rt.api.SkryRt.Library;
 
 /// All of it.
 arena: std.heap.ArenaAllocator,
+
 io: std.Io,
 
 /// Makes its blobs and explains its errors.
@@ -28,14 +29,17 @@ runtime: rt.Runtime,
 
 /// Its plugin's.
 locating: *Locating,
+
 main: []const u8,
 
 /// The running file this is one language of, if any.
 running: ?*ScriptFile.Running,
+
 player: *Player,
 
 /// Its plugin's, which outlives it. Null for the project's.
 folder: ?[]const u8,
+
 skry_files: []const SkrySource,
 skry_libraries: []const SkryLibrary,
 
@@ -44,6 +48,7 @@ checked: *const PluginSkry.Checked,
 
 /// The plugin whose files it can read.
 plugin: []const u8,
+
 files: *ScriptFiles,
 
 /// Those of the plugins its file `use`s, with the files in its language.
@@ -58,6 +63,7 @@ pub const Preludes = struct {
 
     /// Its namespace.
     library: []const u8,
+
     folder: []const u8,
     files: []const []const u8,
 };
@@ -69,6 +75,7 @@ pub const Options = struct {
 
     /// What its code sees.
     checked: *const PluginSkry.Checked,
+
     running: ?*ScriptFile.Running = null,
     player: *Player,
     plugin: []const u8,
@@ -76,6 +83,7 @@ pub const Options = struct {
 
     /// For its preludes, of those each plugin it sees has. Only Skry has any.
     language: []const u8 = "",
+
     preludes: []const Preludes = &.{},
 };
 

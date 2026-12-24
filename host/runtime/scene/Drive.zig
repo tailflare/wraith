@@ -60,7 +60,7 @@ pub fn drop(d: *Drive) void {
 }
 
 fn end(t: *Things.Thing) void {
-    const d: *Drive = @alignCast(@fieldParentPtr("thing", t));
+    const d = t.as(Drive);
     const s = d.handle.of.scene;
     {
         s.lock.lock();
@@ -73,7 +73,7 @@ fn end(t: *Things.Thing) void {
 }
 
 fn destroy(t: *Things.Thing) void {
-    const d: *Drive = @alignCast(@fieldParentPtr("thing", t));
+    const d = t.as(Drive);
     const a = d.handle.of.scene.a;
     a.free(d.title);
     a.destroy(d);

@@ -30,6 +30,7 @@ was: Looks = .{},
 const Looks = struct {
     /// Whose.
     timing: ?u32 = null,
+
     any: bool = false,
     window: f64 = 0,
     hitch: f64 = 0,
@@ -41,6 +42,9 @@ const Reads = struct {
     reads: u64 = 0,
     each_frame: f64 = 0,
 };
+
+/// Of its titles and two rows.
+const table_height = 62;
 
 const columns = columns: {
     var out: [Figure.all.len + 1]Ui.Column = undefined;
@@ -170,7 +174,7 @@ fn figures(p: *Frames, ui: Ui.View) void {
     const loop = p.shared.loops.now() orelse return;
     p.rows.restart();
     p.take(loop.frames.stats()) catch {};
-    p.rows.table(ui.scroll(200), "", .none) catch {};
+    p.rows.table(ui.scroll(table_height), "", .none) catch {};
     const a = p.rows.arena.allocator();
     const is_game = loop.owner.len == 0;
     const counts: Line = .start(ui, "Since Wraith started");

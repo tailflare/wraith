@@ -81,9 +81,13 @@ pub const workspace = 0;
 /// What the game has, which nothing saves.
 pub const explore = 1;
 
+/// The game's drawing.
+pub const rendering = 2;
+
 pub const all = [_]Mode{
     .{ .label = "WORKSPACE", .plan = work },
     .{ .label = "EXPLORE", .plan = looking },
+    .{ .label = "RENDERING", .plan = drawing },
     .{ .label = "DIAGNOSTICS", .plan = diagnostics },
 };
 
@@ -105,6 +109,17 @@ const looking: Plan = .{ .across = .{
     .second = &.{ .across = .{ .part = 0.6, .first = &.documents, .second = &.{ .tabs = &.{"inspector"} } } },
 } };
 
+/// Textures and shaders on the left, the open ones over the game's picture, and the Inspector on the right.
+const drawing: Plan = .{ .across = .{
+    .part = 0.27,
+    .first = &.{ .tabs = &.{ "textures", "shaders" } },
+    .second = &.{ .across = .{
+        .part = 0.7,
+        .first = &.{ .down = .{ .part = 0.55, .first = &.documents, .second = &.{ .tabs = &.{"game"} } } },
+        .second = &.{ .tabs = &.{"inspector"} },
+    } },
+} };
+
 /// Frames on the left with timings, memory, threads and the log below. Activity on the right at full height, as its lists are long.
 const diagnostics: Plan = .{ .across = .{
     .part = 0.5,
@@ -113,10 +128,11 @@ const diagnostics: Plan = .{ .across = .{
 } };
 
 test "each panel's in the modes it's for" {
-    try std.testing.expect(all[0].has("addresses") and !all[2].has("addresses"));
-    try std.testing.expect(all[2].has("claims") and !all[0].has("claims"));
+    try std.testing.expect(all[0].has("addresses") and !all[3].has("addresses"));
+    try std.testing.expect(all[3].has("claims") and !all[0].has("claims"));
     try std.testing.expect(all[explore].has("scene") and !all[workspace].has("scene"));
-    try std.testing.expect(all[0].has("log") and all[2].has("log"));
+    try std.testing.expect(all[0].has("log") and all[3].has("log"));
     try std.testing.expect(all[explore].has("history") and all[workspace].has("history"));
+    try std.testing.expect(all[rendering].has("game") and all[rendering].has("textures"));
     try std.testing.expect(all[explore].has("inspector") and all[workspace].has("inspector"));
 }

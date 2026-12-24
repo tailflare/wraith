@@ -37,7 +37,7 @@ pub fn start(s: *Screenshots) error{Closing}!void {
 
 /// In a task. One being saved is first.
 pub fn stop(s: *Screenshots) void {
-    if (s.group.table != null) s.group.drop();
+    s.group.drop();
     s.group = .none;
 }
 

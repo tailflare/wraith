@@ -22,6 +22,7 @@ id: []const u8,
 
 /// The plugin its code belongs to, and its title. `id` if empty.
 plugin: []const u8 = "",
+
 title: []const u8 = "",
 
 tasks: *Tasks,
@@ -71,6 +72,11 @@ pub const Thing = struct {
 
     /// What its plugin provides with it, till it ends.
     provides: ?*Providers.Item = null,
+
+    /// The one it's the `thing` of.
+    pub fn as(t: *Thing, comptime T: type) *T {
+        return @alignCast(@fieldParentPtr("thing", t));
+    }
 
     pub fn ref(t: *Thing) void {
         _ = t.refs.fetchAdd(1, .monotonic);
@@ -316,11 +322,13 @@ pub fn Callback(comptime F: type) type {
     };
 }
 
-/// What plugins hear changes with, each in a task of its plugin's, one at a time. Quick changes are merged.
-/// `F` is called with `.{}`, and dropped once it's over.
+/// What plugins hear changes with, each in its plugin's task, one at a time. Quick changes are merged. Drops `F`, called with `.{}`, once over.
 pub fn Watches(comptime F: type) type {
     return struct {
         const Self = @This();
+
+        /// What has these, if it can be freed. It lasts as long as they do.
+        of: ?*Thing = null,
 
         lock: os.sync.Mutex = .{},
         all: std.ArrayList(*Watch) = .empty,
@@ -353,7 +361,7 @@ pub fn Watches(comptime F: type) type {
             }
 
             fn end(t: *Thing) void {
-                const w: *Watch = @alignCast(@fieldParentPtr("thing", t));
+                const w = t.as(Watch);
                 {
                     w.of.lock.lock();
                     defer w.of.lock.unlock();
@@ -364,8 +372,10 @@ pub fn Watches(comptime F: type) type {
             }
 
             fn destroy(t: *Thing) void {
-                const w: *Watch = @alignCast(@fieldParentPtr("thing", t));
+                const w = t.as(Watch);
+                const of = w.of.of;
                 w.a.destroy(w);
+                if (of) |x| x.unref();
             }
         };
 
@@ -387,6 +397,7 @@ pub fn Watches(comptime F: type) type {
             try x.all.ensureUnusedCapacity(a, 1);
             try things.add(&w.thing);
             x.all.appendAssumeCapacity(w);
+            if (x.of) |t| t.ref();
             return .from(w);
         }
 
@@ -428,12 +439,14 @@ pub fn Newest(comptime T: type, comptime apply: fn (?T) void) type {
                 s.thing.drop();
             }
 
-            fn of(t: *Thing) *Said {
-                return @alignCast(@fieldParentPtr("thing", t));
+            pub fn isNewest(s: *Said) bool {
+                s.list.lock.lock();
+                defer s.list.lock.unlock();
+                return s.list.all.getLastOrNull() == s;
             }
 
             fn end(t: *Thing) void {
-                const s = of(t);
+                const s = t.as(Said);
                 const n = s.list;
                 n.lock.lock();
                 defer n.lock.unlock();
@@ -442,7 +455,7 @@ pub fn Newest(comptime T: type, comptime apply: fn (?T) void) type {
             }
 
             fn destroy(t: *Thing) void {
-                const s = of(t);
+                const s = t.as(Said);
                 s.list.a.destroy(s);
             }
         };
@@ -455,6 +468,17 @@ pub fn Newest(comptime T: type, comptime apply: fn (?T) void) type {
             n.lock.lock();
             defer n.lock.unlock();
             return n.last();
+        }
+
+        /// The one that's `better` than the rest.
+        pub fn best(n: *Self, comptime better: fn (T, T) bool) ?T {
+            n.lock.lock();
+            defer n.lock.unlock();
+            var found = n.last() orelse return null;
+            for (n.all.items) |s| if (better(s.value, found)) {
+                found = s.value;
+            };
+            return found;
         }
 
         /// The newest that `fits` says does, with `context`.

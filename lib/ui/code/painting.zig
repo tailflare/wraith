@@ -167,7 +167,7 @@ fn text(e: *const CodeEditor, w: *Widgets, at: *const Where, line: u32) void {
         }
         var to = i;
         while (to < end and all[to] != '\t' and all[to] < 0x80) to += 1;
-        // Others may be another width, so each has its own place
+        // Other characters may be wider, so each is placed by itself
         if (to == i) to = Buffer.nextChar(all, i);
         const kind: Kind = if (span < spans.len) spans[span].kind else .plain;
         _ = w.p.text(style.in(colorOf(&w.theme.code, kind)), x, y, all[i..to]);

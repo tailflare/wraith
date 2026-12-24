@@ -4,6 +4,7 @@ namespace Wraith;
 struct GameFile {
     /// Whole, as the game first asked for it.
     path: string,
+
     isFolder: bool,
 
     /// The game used or looked for it, not Wraith.
@@ -14,11 +15,13 @@ struct GameFile {
 
     /// Times it was opened, couldn't be, and was only asked about, as `GetFileAttributes` does.
     opens: u32,
+
     fails: u32,
     checks: u32,
 
     /// Handles to it now.
     handles: u32,
+
     reads: u64,
     bytesRead: u64,
     writes: u64,
@@ -32,6 +35,9 @@ struct GameFile {
 
     /// It wasn't there when last looked for.
     isMissing: bool,
+
+    /// The id of the plugin that last replaced it, or empty.
+    replacedBy: string,
 }
 
 enum FileUse {
@@ -42,6 +48,7 @@ enum FileUse {
 
     /// Only checked, like with `GetFileAttributes`. `FileActivity.status` is 0 if it exists.
     check,
+
     read,
     write,
 
@@ -59,6 +66,7 @@ struct FileActivity {
 
     /// When it started, in `Time.real`.
     time: f64,
+
     kind: FileUse,
     path: string,
     thread: u32,
@@ -83,9 +91,48 @@ struct FileActivity {
 
     /// It wasn't there, for `fail` and `check`.
     isMissing: bool,
+
+    /// The id of the plugin that replaced it, for `open`, `fail` and `check`. Empty if none did.
+    replacedBy: string,
 }
 
-/// Files opened in the game's process, and who opened them. Any thread.
+enum FileAnswerKind { nothing, missing, path, data }
+
+/// What to give the game for a file. Wraith takes what's in it.
+union FileAnswer: FileAnswerKind {
+    /// The game's own.
+    nothing,
+
+    /// As if it doesn't exist.
+    missing,
+
+    /// Another file, opened in its place, and written if the game writes it. A full path, like from `Files.fullPath`,
+    /// or one from the game's folder.
+    path: string,
+
+    /// What's in it, copied to a file in Wraith's cache. Not for one the game writes.
+    data: ByteReader,
+}
+
+/// Which files to be asked about. All, if it's empty.
+struct FileFilter {
+    /// Only this folder and its subfolders. A full path, or one from the game's folder.
+    folder: string = "",
+
+    /// Only names that end in these, like `dds`.
+    types: []const string = {},
+}
+
+/// The game's about to open a file, or check if it exists.
+struct FileRequest {
+    /// Whole. Opening it from the plugin gives the game's own.
+    path: string,
+
+    /// It's to be written, made or deleted.
+    writes: bool,
+}
+
+/// Files opened in the game's process, who opened them, and replacing them. Any thread.
 trait GameFiles {
     /// Whether Wraith sees them all. If not, the log says why.
     fn isHooked() bool;
@@ -95,4 +142,16 @@ trait GameFiles {
 
     /// The last 4096 things done with them, oldest first.
     fn activity() []const FileActivity;
+
+    /// Gives the game `with` each time it opens or checks `path`, whether that exists or not, until it's dropped.
+    /// Any case, whole or from the game's folder. The newest wins. What's open already stays.
+    fn replace(path: string, with: FileAnswer) ?Skry.Owned;
+
+    /// Asks `answer` each time the game opens or checks one that fits, until it's dropped. It runs in a task as the game waits,
+    /// so be quick, and don't wait for the game. The newest that doesn't answer `nothing` wins. Not asked about DLLs, or what they open as they start.
+    fn intercept(filter: FileFilter, answer: fn(request: FileRequest) FileAnswer) ?Skry.Owned;
+
+    /// `intercept` for DLLs too. `answer` runs on the game's own thread, where waiting, loading a DLL or reading a file can hang the game.
+    /// `data` has to be in memory.
+    fn interceptUnsafe(filter: FileFilter, answer: fn(request: FileRequest) FileAnswer) ?Skry.Owned;
 }

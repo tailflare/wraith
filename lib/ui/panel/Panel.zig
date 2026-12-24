@@ -1,5 +1,4 @@
-//! A panel built with `Wraith.Ui.View` and drawn each frame.
-//! `run` builds it and calls handlers on the plugin's side, `show` draws it on the drawing thread. They only wait for each other to swap in a new build.
+//! A panel built with `Wraith.Ui.View`. `run` builds it and calls handlers on the plugin's side, and `show` draws it on the drawing thread. They only wait for each other to swap in a new build.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -7,7 +6,6 @@ const skry = @import("wraith_ui").skry;
 const Skry = @import("wraith_ui").Skry;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Editor = @import("Editor.zig");
-const controls = @import("controls.zig");
 const Laid = @import("Laid.zig");
 const Rect = @import("../draw/paint.zig").Rect;
 const Tree = @import("Tree.zig");
@@ -33,6 +31,7 @@ pub const Options = struct {
 
     /// Describes it. Dropped with the panel.
     build: Tree.Build,
+
     wake: Wake,
 
     /// The margin around its contents, which scrolls with them.
@@ -42,6 +41,7 @@ pub const Options = struct {
 
     /// Whoever shows it has its corner and commands, with `corner` and `commands`.
     docked: bool = false,
+
     open: bool = true,
 };
 
@@ -64,11 +64,13 @@ bell: *Bell,
 
 /// Built again before anything else.
 due: os.atomic.Value(bool) = .init(true),
+
 open: os.atomic.Value(bool) = .init(true),
 top: os.atomic.Value(bool) = .init(false),
 
 /// Guards `tree`, which only `run` changes, and `said`.
 lock: os.sync.Mutex = .{},
+
 tree: ?*Tree = null,
 
 /// What `show` has for `run`, in order, and how many there have been.
@@ -145,16 +147,19 @@ pub const Said = struct {
 
         /// Every selected row of a table.
         keys: []const u64,
+
         sorted: Ui.Sort,
 
         /// The row the mouse is on now.
         hovered: ?u64,
+
         opened: u64,
         folded: struct { key: u64, open: bool },
         dragged: struct { key: u64, to: u64, place: Ui.RowPlace },
 
         /// A live part's due.
         live,
+
         rows: Tree.Span,
 
         fn copy(w: What, a: std.mem.Allocator) error{OutOfMemory}!What {
@@ -225,11 +230,6 @@ pub fn create(options: Options) error{OutOfMemory}!*Panel {
     bell.* = .{ .a = a, .wake = options.wake };
     p.* = .{ .a = a, .build = options.build, .padding = options.padding, .look = options.look, .docked = options.docked, .from = .init(a), .bell = bell, .open = .init(options.open), .laid = .init(a) };
     return p;
-}
-
-/// The height of a finder showing `seen` rows of `row_h`, if it's alone in a panel.
-pub fn finderHeight(seen: usize, row_h: f32) f32 {
-    return controls.finder_top + @as(f32, @floatFromInt(seen)) * row_h;
 }
 
 /// Call when neither side uses it.
@@ -525,7 +525,7 @@ pub fn corner(p: *Panel, t: *Tools) void {
     if (more) p.bell.ring();
 }
 
-/// For a docked one: the commands of what's focused in it, and its own.
+/// For a docked one: the commands of what's focused in it, then the panel's.
 pub fn commands(p: *Panel, m: *Menu) void {
     p.lock.lock();
     const before = p.count;

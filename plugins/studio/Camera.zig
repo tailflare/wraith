@@ -41,7 +41,7 @@ pub fn strip(p: *Camera, ui: Ui.View) void {
 
 /// Whether it's a camera, also with no value read yet.
 pub fn isCamera(v: W.SceneView, entity: W.EntityId) bool {
-    return std.mem.findScalar(W.EntityId, v.having("Wraith.Camera"), entity) != null;
+    return std.mem.findScalar(W.EntityId, v.having(W.Camera), entity) != null;
 }
 
 pub const pin_tip = "Pinned stays where it is. Unpinned follows the game from there";

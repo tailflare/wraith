@@ -34,6 +34,7 @@ const Scope = enum { windows, bar, toasts, rendering };
 
 /// What it shows.
 over: *Overlay,
+
 a: std.mem.Allocator,
 arena: std.heap.ArenaAllocator,
 api: W.Api,
@@ -160,6 +161,7 @@ fn make(over: *Overlay, api: W.Api) !*Screen {
         .viewports = .{ .a = a, .windows = api.windows(), .surface = &o.surface, .owner = .{
             .ctx = o,
             .create = createWindow,
+            .apart = true,
             .drawing = drawingOurs,
             .failed = closeOurs,
             .places = .{ .ctx = o, .rebase = rebase, .moved = moved, .close = closeIn },
@@ -193,8 +195,8 @@ fn begin(o: *Screen) !void {
     if (o.looks.table == null) return error.Closing;
     o.keys = api.input().context(true);
     if (o.keys.table == null) return error.Closing;
-    _ = try o.keys.bindKey("Wraith.OverlaySettings.bar", .{}, .init(o, pressed));
-    _ = try o.keys.bindKey("Wraith.OverlaySettings.developerBar", .{ .inTools = false }, .init(o, developerPressed));
+    _ = try o.keys.bindKey(W.OverlaySettings, "bar", .{}, .init(o, pressed));
+    _ = try o.keys.bindKey(W.OverlaySettings, "developerBar", .{ .inTools = false }, .init(o, developerPressed));
     o.keys.enable(true);
     try o.history_keys.start();
     o.frames = api.phases().on(W.DrawUi, .init(o, frame));
@@ -213,7 +215,7 @@ fn lookChanged(o: *Screen, look: W.OverlaySettings) void {
 
 /// In a task. Its end is `drop`, between frames.
 pub fn close(o: *Screen) void {
-    if (o.looks.table != null) o.looks.drop();
+    o.looks.drop();
     o.drawing.drop();
 }
 
@@ -241,7 +243,7 @@ pub fn detach(o: *Screen) void {
 }
 
 pub fn drop(o: *Screen) void {
-    inline for (.{ o.frames, o.keys }) |held| if (held.table != null) held.drop();
+    inline for (.{ o.frames, o.keys }) |held| held.drop();
     o.history_keys.stop();
     o.input.close();
     o.viewports.stop();
@@ -263,7 +265,7 @@ fn frame(o: *Screen) void {
     o.picker.step();
     o.history_keys.follow();
     // A closed window is freed after a few more frames
-    const is_empty = hidden or (!opened and o.over.layers.isEmpty() and o.bar.base.isGone() and o.dev_bar.bar.base.isGone() and o.over.toasts.drawn.isEmpty() and !o.windows.anyStays() and !o.over.panels.anyStrip());
+    const is_empty = hidden or (!opened and o.over.layers.isEmpty() and o.bar.base.isGone() and o.dev_bar.bar.base.isGone() and o.over.toasts.drawn.isEmpty() and !o.windows.anyStays() and !o.over.panels.anyOpen(.strip) and !o.over.panels.anyOpen(.dialog));
     if (is_empty and o.viewports.living == 0) {
         if (o.last == 0) return;
         o.last = 0;
@@ -294,7 +296,7 @@ fn draw(o: *Screen, f: *const W.Frame, opened: bool) !void {
         defer o.lock.unlock();
         break :says o.look.gameMouse;
     };
-    o.input.before(f, opened, says);
+    o.input.before(f, opened, !o.over.hides.any() and o.over.panels.anyOpen(.dialog), says);
     const s = &o.surface;
     s.begin(f.size.width, f.size.height, f.dpiScale, step);
     if (o.input.lost) {
@@ -348,7 +350,12 @@ fn paint(o: *Screen, opened: bool) ?DevBar.Pressed {
     _ = c.ImGui_Begin("Back", null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoBringToFrontOnFocus | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoInputs);
     w.begin();
     const hidden = o.over.hides.any();
-    if (!hidden) o.paintOver(w, r, .under);
+    if (!hidden) {
+        o.paintOver(w, r, .under);
+        const dialogs = o.enter(.windows);
+        o.over.panels.drawDialogs(w);
+        o.leave(.windows, dialogs);
+    }
     c.ImGui_End();
     // Windows outside the game close when they aren't drawn
     if (hidden) return null;

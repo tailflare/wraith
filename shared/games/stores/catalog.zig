@@ -1,5 +1,4 @@
-//! The site's game index, `games.json`: `games`, each game by its slug with its pictures, and `ids`, each id a game
-//! goes by, its slug and store ids, to its slug. The daemon saves the latest, so games don't need the network.
+//! The site's game index, `games.json`: `games`, each game by its slug with its pictures, and `ids`, from each slug and store id to its slug. The daemon saves the latest, so games don't need the network.
 
 const std = @import("std");
 
@@ -48,8 +47,7 @@ fn before(_: void, x: []const u8, y: []const u8) bool {
     return std.mem.lessThan(u8, x, y);
 }
 
-/// Where install `id`'s picture of that shape is in the catalog, like `pictures/<sha256>.jpg`. Null if it has none, or
-/// a path that isn't one, so the index can't point anywhere else.
+/// Where install `id`'s picture of that shape is in the catalog, like `pictures/<sha256>.jpg`. Null for any other path, so the index can't point anywhere else.
 pub fn pictureOf(a: std.mem.Allocator, text: []const u8, id: []const u8, shape: Shape) error{OutOfMemory}!?[]const u8 {
     const game = try gameOf(a, text, id) orelse return null;
     const path = string(game.get(@tagName(shape))) orelse return null;

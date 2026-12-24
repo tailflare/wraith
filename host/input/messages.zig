@@ -141,10 +141,12 @@ pub const Input = union(enum) {
 
     /// In client coordinates.
     cursor: math.Point,
+
     text: u21,
 
     /// The cursor left the client area.
     leave,
+
     focus: bool,
 };
 

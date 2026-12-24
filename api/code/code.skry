@@ -4,11 +4,12 @@ namespace Wraith;
 error CodeError {
     InvalidAsm,
 
-    /// Hex code that isn't two-digit bytes, like `EB 02`.
+    /// Hex that isn't whole bytes, like `EB 02`.
     InvalidHex,
 
     /// `expect` isn't valid bytes or asm.
     InvalidPattern,
+
     TooLong,
     Unreadable,
 
@@ -32,6 +33,7 @@ error CodeError {
 
     /// No address was given, as its signature wasn't found.
     NotFound,
+
     Failed,
 
     /// A type native code can't take or give, or a convention this platform doesn't have.
@@ -73,6 +75,7 @@ struct Instruction {
 
     /// Intel syntax, with absolute addresses.
     text: string,
+
     flow: InstructionFlow,
 
     /// The target of a jump or call, if known.
@@ -83,6 +86,7 @@ struct Instruction {
 
     /// Hidden operands count, like a `pop`'s stack slot. A `lea` reads nothing.
     reads: bool,
+
     writes: bool,
 
     /// Its displacement and immediates, which change between builds.
@@ -198,10 +202,12 @@ enum CallConvention {
 
     /// `stdcall` on x86, as Windows' own functions are.
     system,
+
     stdcall,
 
     /// A method's, with its object as the first argument.
     thiscall,
+
     fastcall,
 }
 
@@ -235,9 +241,6 @@ trait Code {
     /// `patch` with asm.
     fn patchAsm(at: ?*u8, source: string, options: PatchOptions) CodeError!Patch;
 
-    /// `patch` with hex, like `EB 02`.
-    fn patchHex(at: ?*u8, hex: string, options: PatchOptions) CodeError!Patch;
-
     /// `patch` with bytes.
     fn patchBytes(at: ?*u8, bytes: []const u8, options: PatchOptions) CodeError!Patch;
 
@@ -253,7 +256,7 @@ trait Code {
     /// Claims `places`, then makes `buffers`, which go nowhere that's claimed. All or nothing.
     fn reserve(places: []const ReservedPlace, buffers: []const ReservedBuffer) CodeError!Reservation;
 
-    /// Frees what `alloc` or `place` gave. Nothing may still be using it.
+    /// Frees what `alloc`, `allocAt` or `place` gave. Nothing may still be using it.
     fn free(address: usize) void;
 
     /// Up to `count` instructions from `address`, at least one. Fewer if it reaches something that isn't code.

@@ -88,19 +88,15 @@ pub fn drop(x: *Attachment) void {
     x.thing.drop();
 }
 
-fn of(t: *Things.Thing) *Attachment {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 fn end(t: *Things.Thing) void {
-    const x = of(t);
+    const x = t.as(Attachment);
     x.tweaks.removeAttachment(x);
     x.code.end();
     t.unref();
 }
 
 fn destroy(t: *Things.Thing) void {
-    const x = of(t);
+    const x = t.as(Attachment);
     gpa.free(x.id);
     gpa.destroy(x);
 }
@@ -112,11 +108,13 @@ pub const Call = struct {
 
     /// Rung once it's done.
     bell: *Bell,
+
     arena: std.heap.ArenaAllocator,
     stop: Fibers.Stop = .{},
 
     /// Why it couldn't.
     why: ?[]const u8 = null,
+
     done: atomic.Value(bool) = .init(false),
 
     pub const What = enum { start, changed, stop };

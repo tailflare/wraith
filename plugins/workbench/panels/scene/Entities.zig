@@ -59,7 +59,7 @@ pub fn init(shared: *Shared) Entities {
 
 pub fn deinit(e: *Entities) void {
     e.letGo();
-    if (e.picker.table != null) e.picker.drop();
+    e.picker.drop();
     e.picks.deinit(e.shared.a);
     e.common.deinit(e.shared.a);
     e.arena.deinit();
@@ -78,8 +78,8 @@ pub fn follow(e: *Entities, held: bool) void {
     e.now = e.api.view();
     if (e.now.table == null) return;
     defer e.look();
-    const generation = e.now.generation();
-    if (e.copies == generation) return;
+    const changes = e.now.changes();
+    if (e.copies == changes) return;
     // Games make and free things every frame, so it's copied a few times a second at most
     const at = units.nanos(e.shared.api);
     if (e.copies != null and at -% e.copied_at < reread_ns) return;
@@ -92,13 +92,13 @@ pub fn follow(e: *Entities, held: bool) void {
     e.all = (copied(a, e.now.entities()) catch return);
     e.kinds = (copied(a, e.now.kinds()) catch return);
     e.types = (copied(a, e.now.types()) catch return);
-    e.copies = generation;
+    e.copies = changes;
 }
 
 /// Closes this frame's view, as open views stop freed game memory from being reused.
 pub fn letGo(e: *Entities) void {
     e.components = &.{};
-    if (e.now.table != null) e.now.drop();
+    e.now.drop();
     e.now = .none;
 }
 
@@ -172,23 +172,11 @@ pub fn has(e: *const Entities, name: []const u8) bool {
     return named(e.components, name) != null;
 }
 
-/// Entities with every component in `names`, or all if it's empty, in `a` for this frame.
-pub fn having(e: *const Entities, a: std.mem.Allocator, names: []const skry.String) ![]const *const W.EntityInfo {
-    var counts: std.hash_map.Auto(W.EntityId, usize) = .empty;
-    if (e.now.table != null) for (names) |name| for (e.now.having(name).slice()) |entity| {
-        (try counts.getOrPutValue(a, entity, 0)).value_ptr.* += 1;
-    };
-    var out: std.ArrayList(*const W.EntityInfo) = .empty;
-    for (e.all) |*x| if (names.len == 0 or counts.get(x.entity) == names.len) try out.append(a, x);
-    return out.items;
-}
-
-/// The first of the components in `names` that `entity` hasn't, by label.
-pub fn lacking(e: *const Entities, entity: W.EntityId, names: []const skry.String) ?[]const u8 {
-    if (e.now.table == null) return null;
+/// The first of the components in `names` that `entity` hasn't, by label. Valid as long as `view`.
+pub fn lacking(view: W.SceneView, entity: W.EntityId, names: []const skry.String) ?[]const u8 {
     for (names) |name| {
-        if (std.mem.findScalar(W.EntityId, e.now.having(name.slice()), entity) != null) continue;
-        for (e.types) |*x| if (std.mem.eql(u8, x.name.slice(), name.slice())) return x.label.slice();
+        if (std.mem.findScalar(W.EntityId, view.havingNamed(name.slice()), entity) != null) continue;
+        for (view.types()) |*x| if (std.mem.eql(u8, x.name.slice(), name.slice())) return x.label.slice();
         return name.slice();
     }
     return null;
@@ -196,29 +184,30 @@ pub fn lacking(e: *const Entities, entity: W.EntityId, names: []const skry.Strin
 
 /// The label of the first component `x` needs that some of the selection is missing.
 pub fn missing(e: *const Entities, x: *const W.ComponentInfo) ?[]const u8 {
-    for (e.picks.items) |one| if (e.lacking(one, x.has.slice())) |what| return what;
+    if (e.now.table == null) return null;
+    for (e.picks.items) |one| if (lacking(e.now, one, x.has.slice())) |what| return what;
     return null;
 }
 
 /// Adds it to each selected one that doesn't have it.
 pub fn add(e: *Entities, k: *const W.ComponentInfo) void {
-    for (e.picks.items) |one| e.did("Add ", k.label.slice(), e.api.add(one, k.name.slice()));
+    for (e.picks.items) |one| e.did("Add ", k.label.slice(), e.api.addNamed(one, k.name.slice()));
 }
 
 /// Removes it from everything selected.
 pub fn remove(e: *Entities, component: []const u8, label: []const u8) void {
-    for (e.picks.items) |one| e.did("Remove ", label, e.api.remove(one, component));
+    for (e.picks.items) |one| e.did("Remove ", label, e.api.removeNamed(one, component));
 }
 
 /// Pins the game's value of each, or goes back to what its plugin said.
 pub fn pin(e: *Entities, component: []const u8, on: bool) void {
-    for (e.picks.items) |one| e.api.hold(one, component, if (on) .pinned else null) catch |err| return e.failed(e.shared.why(err));
+    for (e.picks.items) |one| e.api.holdNamed(one, component, if (on) .pinned else null) catch |err| return e.failed(e.shared.why(err));
     e.problem.clear();
 }
 
 /// Each has the game's value from before its edits again.
 pub fn letGoOf(e: *Entities, component: []const u8, label: []const u8) void {
-    for (e.picks.items) |one| e.did("Let go of ", label, e.api.letGo(one, component));
+    for (e.picks.items) |one| e.did("Let go of ", label, e.api.letGoNamed(one, component));
 }
 
 pub fn failed(e: *Entities, why: []const u8) void {

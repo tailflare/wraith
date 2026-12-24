@@ -52,5 +52,5 @@ pub const status = struct {
 
 pub const library_name = "hostfxr.dll";
 
-/// The runtime's own library, loaded as one starts.
+/// The runtime's DLL, loaded as one starts.
 pub const coreclr_name = "coreclr.dll";

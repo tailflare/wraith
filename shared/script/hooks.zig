@@ -48,6 +48,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
 
             /// The script's object for it, for a `hook` parameter.
             object: ?L.Held = null,
+
             uses: []const Use,
             plan: *const dyn.Plan,
             closure: *dyn.Closure = undefined,
@@ -55,17 +56,19 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             /// Its detour's, which calls `closure`.
             calls: Detour.Table = undefined,
 
-            /// Its hook and original. None for a `.wrs`'s own function.
+            /// Its hook and original. None for a function a `.wrs` declares.
             made: W.Detour(AnyFn) = .{ .hook = .none, .original = undefined },
 
-            /// It's a function of a `.wrs`'s own, which its next start has again.
+            /// It's a function a `.wrs` declares, which the script's next start uses again.
             in_script: bool = false,
+
             enabled: atomic.Value(bool) = .init(false),
             removed: bool = false,
             answers: serving.Answers,
 
             /// Handlers of it running, under the lock.
             inside: u32 = 0,
+
             next: ?*Hooked,
             prev: ?*Hooked = null,
         };
@@ -102,12 +105,12 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
                 defer L.drop(on, c);
                 if (!L.isNil(on, c)) hk.context = try L.hold(on, c);
             }
-            hk.enabled.store(!flag(on, options, "disabled"), .release);
+            hk.enabled.store(flag(on, options, "enabled", true), .release);
             hk.calls = .{ .drop = null, .call = @ptrFromInt(hk.closure.code) };
             const shape = try shapeOf(core, hk.signature);
             const detour_: Detour = .{ .self = hk, .table = &hk.calls };
-            const o: W.HookOptions = .{ .direct = flag(on, options, "direct") };
-            const made = if (flag(on, options, "pointer"))
+            const o: W.HookOptions = .{ .direct = flag(on, options, "direct", false) };
+            const made = if (flag(on, options, "pointer", false))
                 hooks.table.?.addSlot(hooks.self, shape, @ptrFromInt(address), detour_, &hk.made, o)
             else
                 hooks.table.?.add(hooks.self, shape, @ptrFromInt(address), detour_, &hk.made, o);
@@ -150,7 +153,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             _ = try addTo(cx, cx.life.wraith.hooks(), function, null, handler, none);
         }
 
-        /// `part`'s function `name`, its own, is `handler`.
+        /// Makes `handler` the code of `part`'s function `name`.
         pub fn make(cx: *Call, part: u32, name: []const u8, handler: L.Value) Fail!void {
             const core = cx.core;
             const f = try S.Parts.functionOf(cx, part, name);
@@ -170,7 +173,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             core.made.putAssumeCapacity(f, hk);
         }
 
-        /// Where a `.wrs`'s own function in this language is, while its part's started. Any thread.
+        /// Where function `f`, declared in a `.wrs` in this language, is while its part's started. Any thread.
         pub fn madeAt(core: *Core, f: DeclId) ?usize {
             core.made_lock.lock();
             defer core.made_lock.unlock();
@@ -184,7 +187,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             while (at) |hk| : (at = hk.next) if (hk.life == life) enable(hk, false);
         }
 
-        /// Frees the resources of `life`'s removed hooks. Its own functions stay for the next start.
+        /// Frees the resources of `life`'s removed hooks. Functions the `.wrs` declares stay for the next start.
         pub fn forget(core: *Core, life: *const script.Life) void {
             var at = core.hooked;
             while (at) |hk| {
@@ -242,11 +245,11 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             return .{ .kind = kind, .size = @intCast(m.size), .alignment = @intCast(m.alignment) };
         }
 
-        fn flag(on: L.On, options: L.Value, name: [*:0]const u8) bool {
-            if (L.isNil(on, options)) return false;
+        fn flag(on: L.On, options: L.Value, name: [*:0]const u8, default: bool) bool {
+            if (L.isNil(on, options)) return default;
             const v = L.recordGet(on, options, name);
             defer L.drop(on, v);
-            return L.truthy(on, v);
+            return if (L.isNil(on, v)) default else L.truthy(on, v);
         }
 
         /// Calls go to its handler, or pass straight on to its original.
@@ -254,7 +257,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             hk.enabled.store(on and !hk.removed and !hk.life.is_over, .release);
         }
 
-        /// Removes it and waits for its calls, without the lock. From inside its own handler, only disables it until the script stops.
+        /// Removes it and waits for its calls, without the lock. From inside its handler, only disables it until the script stops.
         pub fn remove(cx: *Call, hk: *Hooked) void {
             enable(hk, false);
             if (hk.removed or hk.inside > 0 or hk.life.is_over) return;
@@ -285,7 +288,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             called(data, args[1..], result);
         }
 
-        /// Every call of a `.wrs`'s own function or hooked one, on the calling thread.
+        /// Every call of a hooked function or one a `.wrs` declares, on the calling thread.
         fn called(data: ?*anyopaque, args: []const *anyopaque, result: *anyopaque) void {
             const hk: *Hooked = @ptrCast(@alignCast(data));
             if (hk.enabled.load(.acquire) and handled(hk, args, result)) return;

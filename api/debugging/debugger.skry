@@ -16,6 +16,7 @@ error DebuggerError {
 
     /// The thread doesn't exist, or belongs to Wraith.
     InvalidThread,
+
     Failed,
 }
 
@@ -32,6 +33,7 @@ enum BreakpointKind {
 enum StopMode {
     /// Nothing: it only counts.
     none,
+
     thread,
 
     /// Stops all the game's threads.
@@ -52,6 +54,7 @@ struct BreakpointOptions {
 struct Breakpoint {
     /// Counts up from 1.
     id: u32,
+
     address: usize,
     options: BreakpointOptions,
     hits: u64,
@@ -65,22 +68,27 @@ enum StopReason { breakpoint, step, crash }
 struct StoppedThread {
     /// New each time one stops.
     id: u32,
+
     thread: u32,
 
     /// As the game calls it, `Main` for its first, else empty.
     name: string,
+
     reason: StopReason,
 
     /// The breakpoint's id, if that's the reason.
     breakpoint: u32,
+
     mode: StopMode,
 
     /// Where it is, and as `setCpu` has changed it.
     cpu: Cpu,
+
     milliseconds: u64,
 
     /// For a crash: its code, like 0xC0000005, and the memory involved.
     code: u32,
+
     fault: ?usize,
 }
 
@@ -125,6 +133,7 @@ struct ThreadInfo {
 
     /// How long it's been in this state.
     milliseconds: u64,
+
     priority: i32,
 
     /// By `hold`.
@@ -134,10 +143,12 @@ struct ThreadInfo {
 enum TaskState {
     /// For a thread to run it.
     ready,
+
     running,
 
     /// Parked until something finishes.
     waiting,
+
     done,
 }
 
@@ -154,6 +165,7 @@ struct TaskInfo {
 
     /// The code that started it, or that it runs. 0 if that can't be told.
     from: usize,
+
     state: TaskState,
 
     /// The thread it's on, or 0.
@@ -164,6 +176,7 @@ struct TaskInfo {
 
     /// Time in this state, and time since it started until it finished, in nanoseconds.
     since: u64,
+
     age: u64,
 }
 

@@ -37,7 +37,7 @@ pub fn failed(v: *Builder) void {
     v.t.failed = true;
 }
 
-/// Its own copy.
+/// Copied into the tree.
 pub fn copy(v: *Builder, given: []const u8) [:0]const u8 {
     return v.t.arena.allocator().dupeSentinel(u8, given, 0) catch {
         v.failed();
@@ -102,7 +102,7 @@ fn inside(v: *Builder, what: What) Ui.View {
     });
 }
 
-/// Gives `n` its own tree.
+/// Makes `part` the tree within `n`.
 fn fill(v: *Builder, n: *Node, part: error{OutOfMemory}!*Tree) void {
     const made = part catch return v.failed();
     v.t.parts.append(v.t.arena.allocator(), n) catch {
@@ -247,7 +247,7 @@ pub fn link(v: *Builder, said: []const u8, clicked: Given("link", 2)) void {
 
 pub fn markdown(v: *Builder, said: []const u8, opened: markdown_.Opened) void {
     const to = v.dropLater(opened);
-    // In a column of its own, so its spacing is its own
+    // In a separate column, so it can have other spacing
     const in = v.column();
     markdown_.build(in, v.t.arena.allocator(), v.copy(said), to) catch v.failed();
 }

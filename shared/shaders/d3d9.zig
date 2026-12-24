@@ -15,6 +15,7 @@ const models = [_][]const u8{ "sm_3_0", "sm_2_b", "sm_2_a", "sm_2_0" };
 pub const Compiled = struct {
     /// Null if it didn't compile. See `said`.
     bytecode: ?[]const u8,
+
     registers: []const W.ShaderRegister,
 
     /// As the compiler gives it.

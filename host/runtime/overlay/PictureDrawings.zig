@@ -16,6 +16,7 @@ text: std.ArrayList(u8) = .empty,
 
 /// Null until `start`.
 setting: ?W.Setting(W.LivePictureSettings) = null,
+
 changes: Skry.Owned = .none,
 
 pub fn deinit(p: *PictureDrawings) void {
@@ -33,7 +34,7 @@ pub fn start(p: *PictureDrawings, api: W.Api) void {
 }
 
 pub fn stop(p: *PictureDrawings) void {
-    if (p.changes.table != null) p.changes.drop();
+    p.changes.drop();
     p.changes = .none;
     p.lock.lock();
     defer p.lock.unlock();
@@ -47,7 +48,6 @@ fn changed(p: *PictureDrawings, now: W.LivePictureSettings) void {
     p.text.appendSlice(p.a, now.drawings.slice()) catch {};
 }
 
-/// Null if the player hasn't chosen.
 pub fn of(p: *PictureDrawings, picture: []const u8, drawing: []const u8) ?bool {
     p.lock.lock();
     defer p.lock.unlock();

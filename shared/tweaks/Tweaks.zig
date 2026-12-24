@@ -12,6 +12,7 @@ api: W.Tweaks,
 
 /// Holds `all`, with each after its group.
 arena: std.heap.ArenaAllocator,
+
 all: []const W.TweakInfo = &.{},
 changes: ?u32 = null,
 

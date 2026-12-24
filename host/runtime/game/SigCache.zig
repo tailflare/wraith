@@ -4,16 +4,13 @@ const std = @import("std");
 const os = @import("lib_os");
 const mem = @import("host_mem");
 const Fibers = @import("host_fibers").Fibers;
-const atomic = os.atomic;
+const Saver = @import("../Saver.zig");
 
 const SigCache = @This();
 
 const log = std.log.scoped(.sigs);
 
 const header = "wraith sigs 1";
-
-/// Saves after this long without changes.
-const quiet_ns = 2 * std.time.ns_per_s;
 
 gpa: std.mem.Allocator,
 fibers: *Fibers,
@@ -24,16 +21,15 @@ lock: os.sync.Mutex = .{},
 /// By key, which is ours.
 hits: std.hash_map.String(Hit) = .empty,
 
-/// Goes up with `hits`. Used as a futex.
-changes: atomic.Value(u32) = .init(0),
+/// `hits` has changed since it was saved.
+is_unsaved: bool = false,
 
-/// `changes` as last saved.
-saved: u32 = 0,
-saving: Fibers.Group = .{},
+saver: Saver = .{ .after = .fromSeconds(2) },
 
 const Hit = struct {
     /// In its module.
     offset: usize,
+
     source: mem.CodeSource,
 };
 
@@ -42,15 +38,13 @@ pub fn open(c: *SigCache, gpa: std.mem.Allocator, fibers: *Fibers, path: []const
     c.* = .{ .gpa = gpa, .fibers = fibers, .path = try gpa.dupe(u8, path), .hooks = .{ .context = c, .lookup = lookup, .remember = remember } };
     errdefer c.free();
     try c.load();
-    try c.saving.start(fibers, c, keepSaved);
     _ = mem.scans.setCache(&c.hooks);
 }
 
 /// Call when nothing is scanning. Saves the rest.
 pub fn close(c: *SigCache) void {
     _ = mem.scans.setCache(null);
-    c.saving.cancel(c.fibers);
-    c.save();
+    c.saver.close(c.fibers, c, save);
     c.free();
 }
 
@@ -93,8 +87,8 @@ fn put(c: *SigCache, key: []const u8, hit: Hit) error{OutOfMemory}!void {
 }
 
 fn changed(c: *SigCache) void {
-    _ = c.changes.fetchAdd(1, .release);
-    c.fibers.futexWake(&c.changes.raw, 1);
+    c.is_unsaved = true;
+    c.saver.changed(c.fibers, c, save);
 }
 
 /// A key from the module and its build, the range inside it, and the sig.
@@ -145,7 +139,7 @@ fn load(c: *SigCache) error{OutOfMemory}!void {
     if (!std.mem.eql(u8, lines.first(), header)) return;
     while (lines.next()) |line| {
         const key, const hit = parse(line) orelse continue;
-        if (stale(key)) _ = c.changes.fetchAdd(1, .monotonic) else try c.put(key, hit);
+        if (stale(key)) c.is_unsaved = true else try c.put(key, hit);
     }
 }
 
@@ -157,40 +151,32 @@ fn parse(line: []const u8) ?struct { []const u8, Hit } {
     return .{ parts.rest(), .{ .offset = offset, .source = source } };
 }
 
-/// Its own task.
-fn keepSaved(c: *SigCache) void {
-    var seen = c.changes.load(.acquire);
-    while (true) {
-        const waits: ?u64 = if (seen == c.saved) null else quiet_ns;
-        c.fibers.futexWait(&c.changes.raw, seen, true, waits) catch return;
-        const now = c.changes.load(.acquire);
-        // It can also wake for no reason, which saves early
-        if (now == seen) c.save();
-        seen = now;
-    }
-}
-
 fn save(c: *SigCache) void {
     var out: std.Io.Writer.Allocating = .init(c.gpa);
     defer out.deinit();
-    const now = c.changes.load(.acquire);
-    if (now == c.saved) return;
     {
         c.lock.lock();
         defer c.lock.unlock();
+        if (!c.is_unsaved) return;
         out.writer.print("{s}\n", .{header}) catch return;
         var it = c.hits.iterator();
         while (it.next()) |e| out.writer.print("{x} {t} {s}\n", .{ e.value_ptr.offset, e.value_ptr.source, e.key_ptr.* }) catch return;
+        c.is_unsaved = false;
     }
-    const io = c.fibers.io();
-    const cwd = std.Io.Dir.cwd();
-    if (std.fs.path.dirname(c.path)) |dir| cwd.createDirPath(io, dir) catch {};
-    cwd.writeFile(io, .{ .sub_path = c.path, .data = out.written() }) catch |err| {
-        // Closing, which saves again
-        if (err == error.Canceled) return;
-        log.warn("can't save {s}: {t}", .{ c.path, err });
+    write(c.fibers.io(), c.path, out.written()) catch |err| {
+        // With the next change, or as it closes
+        c.lock.lock();
+        defer c.lock.unlock();
+        c.is_unsaved = true;
+        if (err != error.Canceled) log.warn("can't save {s}: {t}", .{ c.path, err });
     };
-    c.saved = now;
+}
+
+fn write(io: std.Io, path: []const u8, text: []const u8) !void {
+    var file = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, text);
+    try file.replace(io);
 }
 
 const testing = std.testing;
@@ -243,7 +229,7 @@ test "what's found is kept for the next run, as it changes, unless its module's 
     try testing.expectEqual(.live, hit.source);
     try testing.expectEqual(null, mem.scans.cached(text.start, text.len, "C3 ?? ?? ??", false));
 
-    // A spot that no longer matches is looked for again
+    // A spot that stopped matching is looked for again
     mem.scans.remember(text.start, text.len, "C3 ?? ?? ??", true, .{ .at = at + 1 });
     if (@as(*const u8, @ptrFromInt(at + 1)).* != 0xC3) try testing.expectEqual(at, try find(text, "C3 ?? ?? ??"));
     c.save();

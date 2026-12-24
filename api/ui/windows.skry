@@ -10,6 +10,7 @@ struct WindowShape {
 
     /// Draws its own title bar and border. `setGrips` says where to drag it. Only for `decorated` windows.
     drawnFrame: bool = false,
+
     taskbar: bool = true,
     topmost: bool = false,
 
@@ -44,6 +45,7 @@ struct Monitor {
 
     /// Windows' scale for it, 1 at 96 DPI.
     dpiScale: f32,
+
     primary: bool,
 
     /// HDR is on, so Windows blends clear windows in linear light.
@@ -80,6 +82,7 @@ struct MouseState {
 
     /// Whether the game is showing the cursor.
     visible: bool,
+
     buttons: MouseButtons,
 }
 
@@ -90,6 +93,7 @@ struct ShownWindow {
 
     /// Its plugin's id.
     plugin: string,
+
     title: string,
     focused: bool,
     minimized: bool,
@@ -99,6 +103,7 @@ struct ShownWindow {
 enum WindowAction {
     /// Brings it to the front and activates it. Restores it first if it's minimized.
     focus,
+
     minimize,
 
     /// The same as its close button, so its owner decides. A tool is hidden.
@@ -115,6 +120,7 @@ trait Window: Skry.Owned {
 
     /// Moves, sizes or restyles it soon after.
     fn setShape(shape: WindowShape) void;
+
     fn setTitle(title: string) void;
 
     /// From 0, clear, to 1.
@@ -122,15 +128,18 @@ trait Window: Skry.Owned {
 
     /// Shows it. Only focused if `activate`.
     fn show(activate: bool) void;
+
     fn hide() void;
 
     /// Brings it to the front and makes it active, as far as Windows allows.
     fn focus() void;
+
     fn isFocused() bool;
     fn isMinimized() bool;
 
     /// Maximizes it or restores it.
     fn setMaximized(on: bool) void;
+
     fn isMaximized() bool;
 
     /// Where in its client area a `drawnFrame` one is moved by, and maximized by a double click.
@@ -189,7 +198,4 @@ trait Windows {
 
     /// The client area of any window, like the game's, by `HWND`.
     fn clientRect(window: usize) Math.Rect;
-
-    /// Whether apps are light in Windows' settings.
-    fn lightApps() bool;
 }

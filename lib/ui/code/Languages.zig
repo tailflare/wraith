@@ -17,6 +17,7 @@ pub const Language = struct {
 
     /// Words a type's name is after.
     types_after: std.hash_map.String(void) = .empty,
+
     is: File,
 
     /// Of what described it.
@@ -68,6 +69,7 @@ pub const File = struct {
 
     /// Words of each kind, with spaces between.
     words: struct { keyword: []const u8 = "", type: []const u8 = "", constant: []const u8 = "", function: []const u8 = "" } = .{},
+
     types_after: []const u8 = "",
 
     /// Whether capitalized names are types, or only some, depending on what's around them.
@@ -102,6 +104,9 @@ const files = [_][]const u8{
     @embedFile("languages/javascript.json"),
     @embedFile("languages/csharp.json"),
     @embedFile("languages/json.json"),
+    @embedFile("languages/xml.json"),
+    @embedFile("languages/ini.json"),
+    @embedFile("languages/yaml.json"),
     @embedFile("languages/slang.json"),
     @embedFile("languages/asm.json"),
 };
@@ -187,15 +192,15 @@ test "a language is added by its file" {
     try std.testing.expectEqualStrings("C#", l.of("a/B.CS").?.is.name);
     try std.testing.expectEqual(null, l.of("a/b.txt"));
     const json =
-        \\{ "name": "Ini", "extensions": ["ini"], "comments": [{ "begin": ";" }] }
+        \\{ "name": "Example", "extensions": ["example"], "comments": [{ "begin": ";" }] }
     ;
-    const ini = try l.add(json);
-    try std.testing.expectEqualStrings("Ini", l.of("x.ini").?.is.name);
-    try std.testing.expectEqual(ini, l.named("ini").?);
-    l.remove(ini);
-    try std.testing.expectEqual(null, l.of("x.ini"));
-    try std.testing.expectEqual(ini, try l.add(json));
-    try std.testing.expectEqual(ini, l.of("x.ini").?);
+    const added = try l.add(json);
+    try std.testing.expectEqualStrings("Example", l.of("x.example").?.is.name);
+    try std.testing.expectEqual(added, l.named("example").?);
+    l.remove(added);
+    try std.testing.expectEqual(null, l.of("x.example"));
+    try std.testing.expectEqual(added, try l.add(json));
+    try std.testing.expectEqual(added, l.of("x.example").?);
     try std.testing.expectError(error.BadLanguage, l.add(
         \\{ "name": "Bad", "extensions": [], "strings": [{ "begin": "" }] }
     ));

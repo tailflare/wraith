@@ -1,5 +1,4 @@
-//! What's being done to plugins, for `pluginWork`, whoever asked for it. Installs and updates say what they download, and
-//! playing a game says it's checking its plugins first.
+//! What's being done to plugins, for `pluginWork`, whoever asked for it.
 
 const std = @import("std");
 const os = @import("lib_os");

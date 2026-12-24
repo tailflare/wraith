@@ -16,13 +16,14 @@ pub fn Game(comptime S: type, comptime L: type) type {
     return struct {
         const Call = S.Call;
 
-        /// What a name is: a value read now, or one to wrap. Names are good as long as the script.
+        /// What a name is: a value just read, or one to wrap. Names are good as long as the script.
         pub const Part = union(enum) {
             value: L.Value,
             function: DeclId,
 
             /// A struct or trait itself.
             type: DeclId,
+
             space: []const u8,
 
             /// `addresses` in a namespace.
@@ -87,7 +88,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
             try write(cx, t, try addressOf(cx, d), v);
         }
 
-        /// `T.key`: what every struct or trait has, then its own declarations.
+        /// `T.key`: what every struct or trait has, then what it declares.
         pub fn inType(cx: *Call, d: DeclId, key: []const u8) Fail!?Part {
             const x = cx.core.unit.decl(d);
             const is_struct = x.kind != .trait;
@@ -167,7 +168,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
             };
         }
 
-        /// Where function or static `d` is now.
+        /// Where function or static `d` is.
         pub fn addressOf(cx: *Call, d: DeclId) Fail!usize {
             const core = cx.core;
             const x = core.unit.decl(d);
@@ -289,7 +290,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
             }
         }
 
-        /// The value at `at`: a view for a struct, anything else is read now.
+        /// The value at `at`: a view for a struct, or read for anything else.
         fn read(cx: *Call, t: Unit.TypeId, at: usize, count: ?u64) Fail!L.Value {
             const core = cx.core;
             switch (core.unit.resolved(t)) {

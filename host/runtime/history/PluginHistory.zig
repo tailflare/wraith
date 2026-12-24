@@ -81,13 +81,13 @@ pub const Handle = struct {
         });
     }
 
-    fn changed(self: ?*anyopaque, of: *const Skry.AnyValue, before: ?*const Skry.AnyValue, after: ?*const Skry.AnyValue) callconv(.c) void {
+    fn changed(self: ?*anyopaque, one: *const Skry.AnyValue, before: ?*const Skry.AnyValue, after: ?*const Skry.AnyValue) callconv(.c) void {
         const h: *Handle = @ptrCast(@alignCast(self));
-        h.note(of, before, after) catch |err| h.p.say("can't undo {s}: {s}", .{ h.name(), if (err == error.OutOfMemory) "out of memory" else "it can't be copied" });
+        h.note(one, before, after) catch |err| h.p.say("can't undo {s}: {s}", .{ h.name(), if (err == error.OutOfMemory) "out of memory" else "it can't be copied" });
     }
 
-    fn note(h: *Handle, of: *const Skry.AnyValue, before: ?*const Skry.AnyValue, after: ?*const Skry.AnyValue) error{ OutOfMemory, Invalid }!void {
-        const which = try h.stored(h.of, of);
+    fn note(h: *Handle, one: *const Skry.AnyValue, before: ?*const Skry.AnyValue, after: ?*const Skry.AnyValue) error{ OutOfMemory, Invalid }!void {
+        const which = try h.stored(h.of, one);
         defer which.unref();
         const was = if (before) |x| try h.stored(h.value, x) else null;
         defer if (was) |x| x.unref();
@@ -158,16 +158,12 @@ const Handler = struct {
         x.thing.drop();
     }
 
-    fn from(t: *Things.Thing) *Handler {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
-    fn of(s: *History.System) *Handler {
+    fn from(s: *History.System) *Handler {
         return @alignCast(@fieldParentPtr("system", s));
     }
 
     fn over(t: *Things.Thing) void {
-        const x = from(t);
+        const x = t.as(Handler);
         const p = x.h.p;
         {
             p.history.lock.lock();
@@ -184,25 +180,25 @@ const Handler = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = from(t);
+        const x = t.as(Handler);
         x.a.destroy(x);
     }
 
     fn begin(s: *History.System) void {
-        const x = of(s);
+        const x = from(s);
         x.thing.ref();
         x.thing.things.begin();
     }
 
     fn end(s: *History.System) void {
-        const x = of(s);
+        const x = from(s);
         const things = x.thing.things;
         x.thing.unref();
         things.finish();
     }
 
     fn set(s: *History.System, which: History.Of, was: ?*Stored, to: ?*Stored) void {
-        of(s).call.call(.{ bytes(which.value).?, bytes(was), bytes(to) });
+        from(s).call.call(.{ bytes(which.value).?, bytes(was), bytes(to) });
     }
 
     fn bytes(x: ?*Stored) ?*const Skry.AnyValue {
@@ -214,7 +210,7 @@ const Handler = struct {
     }
 
     fn kind(s: *History.System, _: History.Of) []const u8 {
-        return of(s).h.name();
+        return from(s).h.name();
     }
 };
 
@@ -258,16 +254,12 @@ const Watcher = struct {
         x.thing.drop();
     }
 
-    fn from(t: *Things.Thing) *Watcher {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
-    fn of(w: *History.Watch) *Watcher {
+    fn from(w: *History.Watch) *Watcher {
         return @alignCast(@fieldParentPtr("watch", w));
     }
 
     fn over(t: *Things.Thing) void {
-        const x = from(t);
+        const x = t.as(Watcher);
         const h = x.history;
         {
             h.lock.lock();
@@ -278,24 +270,24 @@ const Watcher = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = from(t);
+        const x = t.as(Watcher);
         x.history.a.destroy(x);
     }
 
     fn begin(w: *History.Watch) void {
-        const x = of(w);
+        const x = from(w);
         x.thing.ref();
         x.thing.things.begin();
     }
 
     fn end(w: *History.Watch) void {
-        const things = of(w).thing.things;
-        of(w).thing.unref();
+        const things = from(w).thing.things;
+        from(w).thing.unref();
         things.finish();
     }
 
     fn tell(w: *History.Watch, said: *const W.HistoryStep) void {
-        of(w).call.call(.{said});
+        from(w).call.call(.{said});
     }
 };
 
@@ -329,7 +321,7 @@ pub fn say(p: *PluginHistory, comptime fmt: []const u8, args: anytype) void {
 
 // `Wraith.History`
 
-pub fn changes(p: *PluginHistory, Of: Skry.TypeId, V: Skry.TypeId) Changes {
+pub fn of(p: *PluginHistory, Of: Skry.TypeId, V: Skry.TypeId) Changes {
     return if (p.handles.get(p.history.a, p, [2]Skry.TypeId{ Of, V })) |h| .{ .self = h, .table = &Handle.table } else .{ .self = p, .table = &Handle.nothing };
 }
 
@@ -379,7 +371,7 @@ pub fn steps(p: *PluginHistory) skry.ConstSlice(W.HistoryStep) {
     return .from(p.history.steps(a) catch return .empty);
 }
 
-pub fn revision(p: *PluginHistory) u64 {
+pub fn changes(p: *PluginHistory) u64 {
     p.history.lock.lock();
     defer p.history.lock.unlock();
     return p.history.revision;

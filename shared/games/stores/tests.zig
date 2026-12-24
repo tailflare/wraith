@@ -43,7 +43,7 @@ const Tree = struct {
         return std.json.Stringify.valueAlloc(t.arena(), t.path(sub_path), .{}) catch unreachable;
     }
 
-    /// Nothing of the machine's own.
+    /// Nothing from this PC.
     fn places(t: *Tree) stores.Places {
         return .{ .installs = &.{}, .roaming = t.path("none"), .local = t.path("none") };
     }

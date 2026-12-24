@@ -1,5 +1,4 @@
-//! Hooks in Lua: `wraith:hooks():hook(Game.spawn, function(n) ... end)` and `hookAt(address, Game.spawn, handler, options)`.
-//! A hook has `original(...)`, `enable()`, `disable()` and `remove()`.
+//! Hooks in Lua: `wraith:hooks():hook(Game.spawn, function(n) ... end)`.
 
 const std = @import("std");
 const script = @import("shared_script");

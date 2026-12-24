@@ -14,6 +14,7 @@ pub const Kind = enum {
 
     /// Its line in the second colour.
     edge,
+
     danger,
 
     /// Filled, with a corner off.

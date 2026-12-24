@@ -21,13 +21,13 @@ place: ?u32 = null,
 const io = @import("shared_builtin").io;
 
 pub fn deinit(x: *Rewrites) void {
-    if (x.handling.table != null) x.handling.drop();
+    x.handling.drop();
     x.path.deinit();
 }
 
 /// The file at `path` has been written, which is undone with the history's next step.
 pub fn note(x: *Rewrites, s: *Shared, path: []const u8, before: []const u8, after: []const u8) void {
-    const changes = s.api.history().changes(Workbench.EditedFile, Workbench.EditedText);
+    const changes = s.api.history().of(Workbench.EditedFile, Workbench.EditedText);
     if (x.handling.table == null) x.handling = changes.handle(.init(s, put));
     changes.changed(.{ .path = .from(path) }, Workbench.EditedText{ .text = .from(before) }, Workbench.EditedText{ .text = .from(after) });
 }

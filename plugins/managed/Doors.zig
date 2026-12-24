@@ -23,6 +23,7 @@ const Door = struct {
 
     /// What leads to its compiled code, whichever that is.
     stub: usize,
+
     bodies: std.ArrayList(Body) = .empty,
 };
 

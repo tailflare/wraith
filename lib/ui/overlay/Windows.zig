@@ -28,6 +28,7 @@ frames: std.ArrayList(*Frame) = .empty,
 
 /// The active one, until the game is clicked.
 used: ?*Frame = null,
+
 drag: ?Drag = null,
 
 /// The `id` of one the focus has left for the game, 0 if none has.
@@ -36,11 +37,12 @@ leaving: u32 = 0,
 /// The screen, as last painted on.
 all: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
-/// The usable area of each monitor, in the same coordinates as `all`. Empty if windows can't leave the game. Owned by the caller, who may change it between frames.
+/// The usable area of each monitor, in the same coordinates as `all`. Empty if windows can't leave the game. The caller's, who may change it between frames.
 screens: []const Screen = &.{},
 
 /// Of their backgrounds, from 0 to 1, as sRGB's blended.
 opacity: f32 = 0.9,
+
 frames_made: u32 = 0,
 
 /// A page is being drawn, which can't open or close any.
@@ -73,6 +75,7 @@ pub const Options = struct {
 
     /// Always `size`.
     fixed: bool = false,
+
     draw: Draw,
 };
 
@@ -93,10 +96,12 @@ pub const Frame = struct {
 
     /// Never empty.
     tabs: std.ArrayList(*Page) = .empty,
+
     picked: usize = 0,
 
     /// Where it is while it's `free`.
     rect: Rect,
+
     state: State = .free,
 
     /// Outside the game, in system window `viewport`. Only changes by dragging, or if its screen is gone.
@@ -144,6 +149,7 @@ pub const Drag = struct {
 
     /// From the mouse to its top left, or to the edges it's held by.
     hold: Vec2f,
+
     what: What,
 
     pub const What = union(enum) { move: To, size: Edges };
@@ -204,7 +210,7 @@ pub fn open(w: *Windows, p: *Page) !void {
         f.picked = std.mem.findScalar(*Page, f.tabs.items, p).?;
         return w.use(f);
     }
-    // Each a little further down, so one isn't just over another
+    // Each a little further down, so one doesn't cover another
     const step: f32 = @floatFromInt((w.frames.items.len % 8) * 32);
     const size = p.of.size;
     const f = try w.frameFor(p, p.rect orelse at: {
@@ -412,7 +418,7 @@ pub fn fit(w: *Windows, all: Rect) void {
     }
 }
 
-/// It's only seen now: the mouse and keyboard go through it.
+/// It can only be seen: the mouse and keyboard go through it.
 pub fn through(w: *const Windows, f: *const Frame) bool {
     return !w.opened and !f.out and !w.holds(f);
 }
@@ -432,7 +438,7 @@ pub fn grab(w: *Windows, f: *Frame, mouse: Vec2f) void {
 
 pub fn grabEdges(w: *Windows, f: *Frame, edges: Edges, mouse: Vec2f) void {
     if (f.fixed() or f.state == .maximized) return;
-    // Half the screen's is its own once it's sized
+    // One that fills half the screen is free once it's sized
     f.rect = w.rectOf(f);
     f.state = .free;
     const r = f.rect;
@@ -481,7 +487,7 @@ pub fn dragged(w: *Windows, mouse: Vec2f) void {
     switch (d.what) {
         .move => |*to| {
             if (f.state != .free) {
-                // Its own size again, held as far along its title
+                // Back to its free size, held as far along its title
                 const was = w.rectOf(f);
                 d.hold.x *= f.rect.w / was.w;
                 f.state = .free;
@@ -559,7 +565,7 @@ fn land(w: *Windows, f: *Frame) void {
     w.landed = !w.opened and !f.pinned;
 }
 
-/// Call in a frame of `ui`, outside any window, with `all` as the screen area. Unless `opened`, only pinned ones show and none take input. Returns true if one was dropped on the game while it was closed.
+/// Call in a frame of `ui`, outside any window. Unless `opened`, only pinned ones show and none take input. True if one was dropped on the game while closed.
 pub fn draw(w: *Windows, ui: *Widgets, all: Rect, opened: bool) bool {
     // In the order they were, as the rest come to the front by being seen again
     if (opened and !w.opened) for (w.frames.items) |f| if (f.pinned and !f.out) {

@@ -1,5 +1,5 @@
-//! A `std.Io` whose tasks are fibers on a few workers. Waiting parks the task, not its thread. File and network calls run on blocking threads.
-//! A `Place` is a queue polled by another thread, like the render thread. `hop` moves a task there.
+//! A `std.Io` whose tasks are fibers on a few workers. File and network calls run on blocking threads.
+//! A `Place` is a queue another thread polls, like the render thread. `hop` moves a task there.
 
 const Fibers = @This();
 
@@ -198,7 +198,7 @@ pub fn runHere(f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)) vo
     }
 }
 
-/// Moves this task to `place`, or to a worker if null. Fails inside `runHere`. A task cancelled while waiting continues on a worker.
+/// Moves this task to `place`, or a worker if null. Fails inside `runHere`. Cancelled while waiting, it's on a worker.
 pub fn hop(f: *Fibers, place: ?*Place) error{ NotInTask, Canceled }!void {
     const task = f.current() orelse return error.NotInTask;
     if (task.threaded or task.here) return error.NotInTask;
@@ -391,7 +391,7 @@ pub const Task = struct {
     /// Its user's, set back as each use ends.
     local: ?*anyopaque = null,
 
-    /// Where a group member's `Started` goes, kept for the next use.
+    /// Where a group member's `Started` goes, reused by the next.
     room: []align(@alignOf(Started)) u8 = &.{},
 
     after: ?After = null,
@@ -1155,7 +1155,7 @@ const Timers = struct {
 /// Spare future sizes, 64 bytes to 1 MB.
 const future_sizes = 15;
 
-/// A future kept for reuse.
+/// A freed future, to reuse.
 const Spare = struct { next: ?*Spare };
 
 const Future = struct {

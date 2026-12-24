@@ -7,7 +7,6 @@ const units = @import("../units.zig");
 const listing = @import("Rows.zig");
 const described = @import("../Described.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const W = @import("wraith").Wraith;
 
 const Phases = @This();
 
@@ -32,12 +31,13 @@ const Row = struct {
 
     /// The key of its pipeline or phase.
     under: u64 = 0,
+
     kind: enum { pipeline, phase, work },
     what: []const u8,
     when: []const u8,
     is_provided: bool = false,
 
-    /// In milliseconds. Null for what has none.
+    /// In milliseconds.
     starts: ?f64 = null,
     takes: ?f64 = null,
     runs: []const u8,

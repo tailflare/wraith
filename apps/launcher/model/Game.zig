@@ -14,6 +14,7 @@ m: *Model,
 
 /// The process the plugins are from, or 0.
 pid: u32 = 0,
+
 plugins: Cached(W.PluginInfo, "Wraith.PluginInfo") = .{},
 asking: bool = false,
 

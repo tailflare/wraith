@@ -1,4 +1,4 @@
-//! Player input for the overlay. With the bar open it gets everything, or only what's over it if the game uses a pointer. On the render thread.
+//! Player input for the overlay: all of it with the bar open, or only what's over it if the game uses a pointer. On the render thread.
 
 const std = @import("std");
 const math = @import("lib_math");
@@ -21,6 +21,7 @@ pages: *kit.Windows = undefined,
 
 /// It takes a key before the surface hears it.
 picker: *Picker = undefined,
+
 hears: Skry.Owned = .none,
 
 /// An input mode, pushed while our UI uses the mouse or keyboard, and its settings.
@@ -44,6 +45,7 @@ lost: bool = false,
 
 /// Pixels of the game's frame for each of its window's.
 stretch: math.Vec2f = .{ .x = 1, .y = 1 },
+
 typing: W.TextBox = .none,
 
 /// Don't move it after this, as callbacks point at it.
@@ -66,8 +68,8 @@ fn stopTyping(i: *Input) void {
     _ = i.viewports.typeIn(null, .none);
 }
 
-/// Call before each frame on `f`. `open` is whether the bar is open, or only toasts and pinned windows are showing.
-pub fn before(i: *Input, f: *const W.Frame, open_: bool, says: W.GameMouseSaid) void {
+/// Call before each frame on `f`. `open_` is whether the bar is open, or only toasts and pinned windows are showing. A `dialog` takes all input.
+pub fn before(i: *Input, f: *const W.Frame, open_: bool, dialog: bool, says: W.GameMouseSaid) void {
     const points = switch (says) {
         .point => true,
         .look => false,
@@ -81,7 +83,7 @@ pub fn before(i: *Input, f: *const W.Frame, open_: bool, says: W.GameMouseSaid) 
         .x = @as(f32, @floatFromInt(f.size.width)) / @as(f32, @floatFromInt(window.width)),
         .y = @as(f32, @floatFromInt(f.size.height)) / @as(f32, @floatFromInt(window.height)),
     };
-    const on = open_ or points or shown;
+    const on = open_ or dialog or points or shown;
     const mouse = i.windows.mouse();
     const each: math.Vec2f = .{ .x = f.dpiScale / i.stretch.x, .y = f.dpiScale / i.stretch.y };
     i.viewports.before(.{ .handle = f.window, .each = each, .one = each.x, .on = !f.fullscreen });
@@ -96,7 +98,7 @@ pub fn before(i: *Input, f: *const W.Frame, open_: bool, says: W.GameMouseSaid) 
     if (!(on and in) and !ours and !i.viewports.holds()) i.leave();
     i.on = on;
     const io = i.surface.io;
-    const all = open_ and !points;
+    const all = dialog or (open_ and !points);
     // Where another mode shows the cursor, the mouse is heard anyway, so it's only taken with the keyboard
     const keys = all or (on and io.WantCaptureKeyboard);
     const clicks = all or (on and !shown and io.WantCaptureMouse) or (shown and keys);
@@ -147,7 +149,7 @@ fn leave(i: *Input) void {
 fn take(i: *Input, mode: W.InputMode) void {
     const any = mode.takes.mouse or mode.takes.keyboard;
     if (!any) {
-        if (i.pushed.table != null) i.pushed.drop();
+        i.pushed.drop();
         i.pushed = .none;
         i.mode = .{};
         return;

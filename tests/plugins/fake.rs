@@ -44,7 +44,7 @@ impl Fake {
                 wraith.log().write(Level::info, if right { "pressed" } else { "pressed wrong" });
             }
         };
-        left(context.bindKey("Example.Look.key", BindOptions::default(), heard).ok());
+        left(context.bindKey::<Example::Look>("key", BindOptions::default(), heard).ok());
         context.enable(true);
         left(Some(context));
         Some(())

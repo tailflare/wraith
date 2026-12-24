@@ -9,6 +9,7 @@ enum MarkLevel { err, warn }
 struct Mark {
     /// If it's empty, it covers the word there.
     range: TextRange,
+
     level: MarkLevel = err,
     message: string,
 }
@@ -20,6 +21,7 @@ struct Completion {
 
     /// Said after it, like its type.
     detail: string = "",
+
     icon: string = "",
 }
 
@@ -52,6 +54,7 @@ trait Editor: Skry.Owned {
 
     /// Like it was typed, so it can be undone. The caret and marks stay on the same text.
     fn replace(range: TextRange, text: string) void;
+
     fn caret() u32;
     fn selection() TextRange;
 
@@ -60,6 +63,7 @@ trait Editor: Skry.Owned {
 
     /// Replaces the old ones. They move with the text as it's edited.
     fn mark(marks: []const Mark) void;
+
     fn setLanguage(language: string) void;
 }
 

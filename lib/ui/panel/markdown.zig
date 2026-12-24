@@ -1,5 +1,4 @@
-//! `View.markdown`, from wraith1's: headings, paragraphs, quotes, bullets, tables, code fences and links, enough for readmes
-//! and licences. Built from the view's own controls. Links are whole lines or cells, others show as their text.
+//! `View.markdown`: headings, paragraphs, quotes, bullets, tables, code fences and links. Links are whole lines or cells, others show as their text.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
@@ -60,7 +59,7 @@ fn code(ui: Ui.View, a: std.mem.Allocator, lines: *std.mem.SplitIterator(u8, .sc
     ui.box().with(.{ .size = .small }).text(all.items);
 }
 
-/// `first` and the `>` lines after it, in a box as markdown of their own.
+/// `first` and the `>` lines after it, built as markdown in a box.
 fn quote(ui: Ui.View, a: std.mem.Allocator, first: []const u8, lines: *std.mem.SplitIterator(u8, .scalar), opened: Opened) error{OutOfMemory}!void {
     var inner: std.ArrayList(u8) = .empty;
     var line = first;

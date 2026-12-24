@@ -1,4 +1,4 @@
-//! What the launcher and setup show about Wraith in windows of their own: its licences, as the overlay has them.
+//! What the launcher and setup show about Wraith in separate windows: its licences.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,6 +15,7 @@ pub const LicensesWindow = struct {
 
     /// The window's thread's, for each build.
     arena: std.heap.ArenaAllocator,
+
     list: Licenses = .{ .all = &licenses.all },
     window: ?*kit.PanelWindow = null,
 

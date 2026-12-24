@@ -175,8 +175,7 @@ pub const Loader = struct {
         }
     }
 
-    /// If the game closes soon after attaching, its store may have restarted it, so attaches to the new one, up to a few times.
-    /// `w` is from before `pid` started, so one that starts at any time since is seen.
+    /// Follows a game its store restarted soon after attaching, up to a few times. `w` is from before `pid` started.
     pub fn follow(l: Loader, w: *Watch, pid: u32, with: With, stop: anytype) void {
         var last = pid;
         for (0..max_restarts) |_| {

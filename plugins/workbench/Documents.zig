@@ -6,6 +6,8 @@ const Editor = @import("panels/files/Editor.zig");
 const Hex = @import("panels/hex/Hex.zig");
 const Disassembly = @import("panels/disassembly/Disassembly.zig");
 const Opened = @import("panels/assets/Opened.zig");
+const Picture = @import("panels/rendering/Picture.zig");
+const Program = @import("panels/rendering/Program.zig");
 const Typed = @import("panels/declarations/Typed.zig");
 const Shared = @import("Shared.zig");
 const Views = @import("Views.zig").Views;
@@ -18,6 +20,8 @@ hex: Views(Hex),
 disassembly: Views(Disassembly),
 typed: Views(Typed),
 assets: Views(Opened),
+textures: Views(Picture),
+shaders: Views(Program),
 
 pub fn open(d: *Documents, shared: *Shared) void {
     inline for (@typeInfo(Documents).@"struct".field_names) |name| @field(d, name).open(shared);

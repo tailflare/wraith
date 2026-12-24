@@ -14,6 +14,10 @@ struct Transform {
 [Component(cached), Icon("person-standing")]
 struct Character;
 
+/// The game freed its object, and may make it again. See `Scene.detachHandle`.
+[Component(cached), Icon("unplug"), Hidden]
+struct Detached;
+
 /// The box it fits in.
 [Component(live), Icon("box")]
 struct Bounds { [Length] min: Math.Vec3d, [Length] max: Math.Vec3d }
@@ -21,6 +25,13 @@ struct Bounds { [Length] min: Math.Vec3d, [Length] max: Math.Vec3d }
 /// Its `Bounds` are its children's together, for one the game gives none, like a model of several meshes.
 [Component(cached), Icon("box"), Hidden]
 struct BoundsFromChildren;
+
+/// Its `Bounds` are the box around its `Pose`'s bones, for one the game gives none.
+[Component(cached), Icon("box"), Hidden]
+struct BoundsFromPose {
+    /// How far its mesh is from its bones.
+    [Length] skin: f64 = 0.08,
+}
 
 /// The game's name for it.
 [Component(cached), Icon("tag"), Hidden]

@@ -32,6 +32,7 @@ pub const Method = struct {
 
     /// First, like in IL2CPP
     code: ?*const anyopaque align(16) = null,
+
     run: ?Run = null,
 };
 
@@ -98,6 +99,7 @@ var spot_type: Type = .{ .kind = 0x11, .class = &spot, .name = "Game.Spot" };
 pub var corlib: Image = .{ .name = "mscorlib.dll", .classes = &.{ &module, &object, &string, &int32, &int64, &single, &double, &boolean, &exception, &runtime_type } };
 var module: Class = .{ .name = "<Module>", .image = &corlib };
 var object: Class = .{ .name = "Object", .namespace = "System", .image = &corlib };
+
 /// Arrays of some of them.
 var ints: Class = .{ .name = "Int32[]", .namespace = "System", .image = &corlib, .parent = &object, .element = &int32 };
 var strings: Class = .{ .name = "String[]", .namespace = "System", .image = &corlib, .parent = &object, .element = &string };
@@ -109,8 +111,10 @@ var int64: Class = .{ .type = &long_type, .name = "Int64", .namespace = "System"
 var double: Class = .{ .name = "Double", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 8 };
 var boolean: Class = .{ .name = "Boolean", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 1 };
 var char: Class = .{ .name = "Char", .namespace = "System", .image = &corlib, .parent = &object, .shape = .value, .size = header + 2 };
+
 /// What a `System.Type` is.
 var runtime_type: Class = .{ .name = "RuntimeType", .namespace = "System", .image = &corlib, .parent = &object };
+
 var exception: Class = .{ .name = "Exception", .namespace = "System", .image = &corlib, .parent = &object, .size = @sizeOf(Exception), .methods = &.{&get_message} };
 var get_message: Method = .{ .name = "get_Message", .class = &exception, .flags = virtual, .gives = &string_type, .run = struct {
     fn run(this: ?*anyopaque, _: [*]const ?*anyopaque, _: *?*Object) ?*Object {
@@ -166,6 +170,7 @@ var player_rivals: Field = .{ .name = "rivals", .type = &players_type, .class = 
 
 /// `Player[]`.
 var spots: Class = .{ .name = "Spot[]", .namespace = "Game", .image = &game, .parent = &object, .element = &spot };
+
 var players: Class = .{ .name = "Player[]", .namespace = "Game", .image = &game, .parent = &object, .element = &player };
 
 var player_new: Method = .{ .name = ".ctor", .class = &player, .params = &.{&string_type}, .names = &.{"name"}, .run = struct {
@@ -181,6 +186,7 @@ var player_spawn: Method = .{ .name = "Spawn", .class = &player, .flags = static
         return &p.head;
     }
 }.run };
+
 /// A GC handle on it, the game's.
 var player_handle: Method = .{ .name = "Handle", .class = &player, .flags = static, .params = &.{&player_type}, .names = &.{"of"}, .gives = &long_type, .run = struct {
     fn run(_: ?*anyopaque, args: [*]const ?*anyopaque, _: *?*Object) ?*Object {
@@ -295,6 +301,7 @@ var order_new: Method = .{ .name = ".ctor", .class = &order, .run = struct {
 
 /// Returns its arguments, for checking.
 var given: Class = .{ .name = "Given", .namespace = "Game", .image = &game, .parent = &object, .methods = &.{ &given_total, &given_join, &given_last, &given_loot, &given_order, &given_any, &given_letter } };
+
 var given_total: Method = .{ .name = "Total", .class = &given, .flags = static, .params = &.{&ints_type}, .names = &.{"counts"}, .gives = &int_type, .run = struct {
     fn run(_: ?*anyopaque, args: [*]const ?*anyopaque, _: *?*Object) ?*Object {
         return boxed(i32, &int32, total(args[0]));
@@ -479,7 +486,6 @@ export fn fake_start() void {
     statics.first = all[0];
 }
 
-/// Null if it doesn't exist.
 pub fn classNamed(x: *Image, namespace: Name, name: Name) ?*Class {
     known();
     for (x.classes) |c| if (c.outer == null and same(c.namespace, namespace) and same(c.name, name)) return c;

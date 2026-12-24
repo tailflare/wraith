@@ -1,6 +1,6 @@
-// Stubs that let native code hook a .NET method. The garbage collector can move objects and only stops at known points, so native code can't replace a method directly.
-// The method jumps to `bridge`, a matching method that pins its objects and calls `entry`, a C function. `entry` then calls back into the original, so hooks go on `entry`.
-// Arguments are passed as in C: objects, pointers and `ref`s as addresses, `bool` as a byte, `char` as two, enums as numbers and structs as bytes.
+// Stubs that let native code hook a .NET method. The garbage collector moves objects, so it can't be replaced directly.
+// The method jumps to `bridge`, which pins its objects and calls `entry`, a C function that calls the original. Hooks go on `entry`.
+// Arguments are as in C: objects, pointers and `ref`s are addresses, `bool` a byte, `char` two, enums numbers and structs bytes.
 
 using System;
 using System.Collections.Generic;

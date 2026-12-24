@@ -18,9 +18,16 @@ struct WraithGlyph {
     float u0, v0, u1, v1;
 };
 
-extern "C" void wraith_glyph(ImFont* font, float size, unsigned int letter, WraithGlyph* out) {
+extern "C" ImFontBaked* wraith_baked(ImFont* font, float size) {
     // Bigger than ImGui bakes is that stretched
-    ImFontBaked* baked = font->GetFontBaked(size > 1 ? ImMin(size, IMGUI_FONT_SIZE_MAX) : 1.0f, wraith_imgui_context->CurrentPixelDensity);
+    return font->GetFontBaked(size > 1 ? ImMin(size, IMGUI_FONT_SIZE_MAX) : 1.0f, wraith_imgui_context->CurrentPixelDensity);
+}
+
+extern "C" float wraith_advance(ImFontBaked* baked, float size, unsigned int letter) {
+    return baked->GetCharAdvance((ImWchar)letter) * (size / baked->Size);
+}
+
+extern "C" void wraith_glyph(ImFontBaked* baked, float size, unsigned int letter, WraithGlyph* out) {
     const ImFontGlyph* g = baked->FindGlyph((ImWchar)letter);
     const float s = size / baked->Size;
     *out = {g->Visible != 0, g->AdvanceX * s, g->X0 * s, g->Y0 * s, g->X1 * s, g->Y1 * s, g->U0, g->V0, g->U1, g->V1};
@@ -31,7 +38,7 @@ extern "C" void wraith_text_changed(ImGuiID id) {
     if (ImGuiInputTextState* state = ImGui::GetInputTextState(id)) state->ReloadUserBufAndMoveToEnd();
 }
 
-// Like ImGui's own text boxes do while they're typed into.
+// As ImGui's text boxes do while they're typed into.
 extern "C" void wraith_typing(ImVec2 caret, float high) {
     ImGuiContext& g = *wraith_imgui_context;
     ImGuiWindow* window = ImGui::GetCurrentWindow();

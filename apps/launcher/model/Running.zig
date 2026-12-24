@@ -15,6 +15,7 @@ busy: u32 = 0,
 
 /// A game's name or path, or a folder, as typed.
 watch_for: std.ArrayList(u8) = .empty,
+
 watching: ?Watching = null,
 
 /// An exe path and its arguments, as typed.

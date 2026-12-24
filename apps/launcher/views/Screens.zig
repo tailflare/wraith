@@ -28,6 +28,7 @@ themes: Themes,
 
 /// The current theme. Any thread.
 theme: os.atomic.Value(W.Theme),
+
 panel: *kit.Panel,
 nav: Nav,
 update: Update,

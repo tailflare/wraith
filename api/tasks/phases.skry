@@ -24,12 +24,19 @@ trait ProvidedPipeline<T>: Skry.Owned {
     fn end() void;
 }
 
+/// Work for a phase that runs once at its next round, however often it's asked for before then.
+trait AskedWork: Skry.Owned {
+    /// Any thread. Asked for as it runs, it runs again in the next round.
+    fn ask() void;
+}
+
 /// Where in a `Phase`.
 enum When {
     before,
 
     /// As it starts.
     on,
+
     after,
 }
 
@@ -37,10 +44,12 @@ enum When {
 struct PipelineInfo {
     /// In full, like `Wraith.Game`.
     name: string,
+
     help: string,
 
     /// The pipeline it runs before or after, by full name, or empty.
     before: string,
+
     after: string,
 
     /// How many rounds have started.
@@ -60,10 +69,12 @@ struct PipelineInfo {
 struct PhaseInfo {
     /// In full, like `Wraith.Update`.
     name: string,
+
     help: string,
 
     /// The phases it runs before, after or until, by full name, or empty.
     before: string,
+
     after: string,
     until: string,
 
@@ -75,6 +86,7 @@ struct PhaseInfo {
 
     /// When it last started, in milliseconds since the round began, and how long it took.
     at: f64,
+
     took: f64,
 
     /// What plugins have there, in the order of `When`.
@@ -85,10 +97,12 @@ struct PhaseInfo {
 struct PhaseWork {
     /// By id.
     plugin: string,
+
     when: When,
 
     /// How many callbacks, and how long they last took, in milliseconds.
     count: u32,
+
     took: f64,
 }
 
@@ -108,6 +122,12 @@ trait Phases {
 
     /// Runs posted work once, at the next `T`, before its callbacks. Null if `T` isn't a `Phase`, or its `Pipeline` has fields.
     fn queue<T: struct>(when: When) ?Skry.Queue;
+
+    /// `work` for the next `T` after each time it's asked for. Null as for `queue`.
+    ///
+    ///     refresh = phases.whenAsked<Update>(after, reload);
+    ///     refresh.ask();
+    fn whenAsked<T: struct>(when: When, work: fn() void) ?AskedWork;
 
     /// Lets this plugin say when `T` happens, from its own hook. Null if `T` isn't a `Phase` or belongs to Wraith, like `Render`'s.
     fn provide<T: struct>() ?ProvidedPhase;

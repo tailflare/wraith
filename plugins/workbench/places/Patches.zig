@@ -1,6 +1,5 @@
-//! Writes to game memory, each with undo. Writable memory is written directly.
-//! Read-only memory, like code, gets a patch, removed by `restore` or when the workbench unloads.
-//! Overlapping or touching byte patches merge into one. Asm patches stay separate.
+//! Writes to game memory, each with undo. Read-only memory, like code, gets a patch, which goes as the workbench unloads.
+//! Byte patches that touch merge into one. Asm patches stay separate.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -66,7 +65,7 @@ const One = struct {
 pub const Error = error{ OutOfMemory, AsmThere, NotAsLeft } || W.CodeError.Error || W.MemoryError.Error;
 
 pub fn deinit(p: *Patches) void {
-    for (p.handling) |x| if (x.table != null) x.drop();
+    for (p.handling) |x| x.drop();
     for (p.all.items) |x| p.end(x);
     p.all.deinit(p.a);
 }
@@ -111,7 +110,7 @@ fn put(p: *Patches, address: usize, bytes: []const u8, in_hex: bool) Error!void 
     defer p.a.free(was);
     try memory.read(address, was);
     try memory.write(address, bytes);
-    p.api.history().changes(Workbench.WrittenAt, Workbench.WrittenBytes).changed(.{ .address = address, .inHex = in_hex }, Workbench.WrittenBytes{ .bytes = .from(was) }, Workbench.WrittenBytes{ .bytes = .from(bytes) });
+    p.api.history().of(Workbench.WrittenAt, Workbench.WrittenBytes).changed(.{ .address = address, .inHex = in_hex }, Workbench.WrittenBytes{ .bytes = .from(was) }, Workbench.WrittenBytes{ .bytes = .from(bytes) });
 }
 
 fn step(p: *Patches, what: []const u8, address: usize, goes_on: bool) void {
@@ -205,7 +204,7 @@ fn change(p: *Patches, out: []const Part, in: []const Part, expect: []const u8, 
     }
     try p.swap(copy, in, expect);
     p.count += 1;
-    p.api.history().changes(Workbench.PatchChange, Workbench.PatchParts).changed(.{ .number = p.count, .inHex = in_hex }, Workbench.PatchParts{ .all = .from(copy) }, Workbench.PatchParts{ .all = .from(in) });
+    p.api.history().of(Workbench.PatchChange, Workbench.PatchParts).changed(.{ .number = p.count, .inHex = in_hex }, Workbench.PatchParts{ .all = .from(copy) }, Workbench.PatchParts{ .all = .from(in) });
 }
 
 fn copied(p: *Patches, x: Part) error{OutOfMemory}!Part {
@@ -248,8 +247,8 @@ fn handle(p: *Patches) void {
     if (p.handling[0].table != null) return;
     const history = p.api.history();
     p.handling = .{
-        history.changes(Workbench.PatchChange, Workbench.PatchParts).handle(.init(p, putPatches)),
-        history.changes(Workbench.WrittenAt, Workbench.WrittenBytes).handle(.init(p, putBytes)),
+        history.of(Workbench.PatchChange, Workbench.PatchParts).handle(.init(p, putPatches)),
+        history.of(Workbench.WrittenAt, Workbench.WrittenBytes).handle(.init(p, putBytes)),
     };
 }
 

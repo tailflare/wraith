@@ -27,7 +27,6 @@ of: ?*Docked = null,
 label: []const u8 = "",
 arena: std.heap.ArenaAllocator,
 
-/// Null if it's empty.
 plan: ?*const Dock.Plan = null,
 
 dock: Dock,

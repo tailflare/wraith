@@ -1,4 +1,4 @@
-//! The running code of one namespace, in every language. Starts and stops as one. A file that isn't Skry is a single block.
+//! The running code of one namespace, in every language, started and stopped as one. A file that isn't Skry is one block.
 
 const std = @import("std");
 const usage = @import("lib_usage");
@@ -25,6 +25,7 @@ running: *Running,
 
 /// Which of the unit's namespaces. 0 for a file that isn't Skry.
 part: u32,
+
 lifetime: *Lifetime,
 
 /// The script that owns the lifetime, for a file that isn't Skry.
@@ -40,6 +41,7 @@ pub const Code = struct {
 
     /// The same, refusing calls once its lifetime's closed.
     guarded: W.ScriptBlock,
+
     is_started: bool = false,
 };
 
@@ -207,6 +209,7 @@ const Job = struct {
 
     /// Why it couldn't.
     why: ?[]const u8 = null,
+
     done: atomic.Value(bool) = .init(false),
 
     const What = enum { start, changed, stop };

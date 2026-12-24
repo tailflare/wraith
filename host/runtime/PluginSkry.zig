@@ -1,4 +1,4 @@
-//! A plugin's Skry files with the libraries they use. Public code is checked once and shared. A file with errors is hidden from the others.
+//! A plugin's Skry files with the libraries they use. Public code is checked once and shared. The others don't see files with errors.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -34,6 +34,7 @@ bridges: *Bridges,
 
 /// The game's families. Null in tests.
 targets: ?*Targets,
+
 lock: os.sync.Mutex = .{},
 
 /// The result for each file, by path, and for all public declarations under an empty one.
@@ -45,6 +46,7 @@ pub const Folder = struct {
 
     /// Its library's.
     name: []const u8,
+
     path: []const u8,
 
     /// The libraries of the plugins it uses, by name. The API's it always does.
@@ -93,6 +95,7 @@ pub const Sources = struct {
 
     /// Its plugin's, as it can outlive that.
     api: *const Api,
+
     bridges: *Bridges,
     arena: std.heap.ArenaAllocator,
 
@@ -113,6 +116,7 @@ pub const Sources = struct {
 
     /// Problems in the libraries, which leave them out.
     problems: []const Problem = &.{},
+
     files: []File = &.{},
 
     /// A library it sees: read from a `.skb`, or checked from its folder.
@@ -122,7 +126,6 @@ pub const Sources = struct {
         /// Empty for the API's.
         folder: []const u8,
 
-        /// Null for a broken one.
         unit: ?*const lang.Unit,
 
         /// Its `.skb`, for what runs code with it.
@@ -135,6 +138,7 @@ pub const Sources = struct {
     pub const File = struct {
         /// Relative, with `/`.
         path: []const u8,
+
         source: []const u8,
         is_private: bool,
 
@@ -422,7 +426,7 @@ pub const Sources = struct {
         return false;
     }
 
-    /// Whether its own files are checked without `l`. A plugin's games would otherwise have to be these too, so one with some has to be named.
+    /// Whether its own files are checked without `l`: it has games and isn't named. Else a plugin's games would have to be these too.
     fn leavesOut(s: *const Sources, l: Library) bool {
         const unit = l.unit orelse return false;
         if (s.sees_all or unit.targets.len == 0) return false;
@@ -515,7 +519,6 @@ pub const Checked = struct {
     /// Its own files, the main one last.
     inputs: []const lang.CheckInput = &.{},
 
-    /// Null if it's wrong itself.
     unit: ?lang.Unit = null,
 
     /// This game's, or any on this platform if `unsure`, which is enough for viewing. Null if there isn't one.
@@ -529,6 +532,7 @@ pub const Checked = struct {
 
     /// The main file's tweaks, if they're valid.
     defined: Definition = .{ .entries = &.{}, .parts = &.{}, .mistakes = &.{} },
+
     /// The paths of files left out.
     left_out: []const []const u8 = &.{},
 

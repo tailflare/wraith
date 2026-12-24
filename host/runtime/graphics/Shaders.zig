@@ -17,6 +17,7 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 const Allocator = std.mem.Allocator;
+const Fxc = os.sys.Win32.Graphics.Direct3D.Fxc;
 
 const Shaders = @This();
 
@@ -28,6 +29,7 @@ files: *Files,
 
 /// Whose shaders they are, by its id.
 plugin: []const u8,
+
 api: *const Api,
 
 /// Null in a test with none.
@@ -45,6 +47,32 @@ pub fn compileAsync(s: *Shaders, source: W.ShaderSource) Skry.Promise(Compiled) 
             return .from(x.ask(asked, held));
         }
     }.run);
+}
+
+pub fn disassemble(s: *Shaders, bytecode: []const u8) Error!skry.String {
+    return .from(try jobs.wait(s.things.tasks, Error, s.disassembleAsync(bytecode)));
+}
+
+const Disassembled = skry.Result(W.ShaderError, skry.String);
+
+pub fn disassembleAsync(s: *Shaders, bytecode: []const u8) Skry.Promise(Disassembled) {
+    return jobs.start(s.things.tasks, Disassembled, null, .{ s, skry.ConstSlice(u8).from(bytecode) }, struct {
+        fn run(x: *Shaders, code: skry.ConstSlice(u8), held: Allocator) Disassembled {
+            return .from(x.textOf(code.slice(), held));
+        }
+    }.run);
+}
+
+fn textOf(s: *Shaders, code: []const u8, a: Allocator) Error!skry.String {
+    const r = s.things.tasks.runtime;
+    if (Fxc.D3DDisassemble_find() == null) return rt.explain(r, error.Unsupported, "d3dcompiler_47.dll isn't here", .{});
+    if (code.len == 0) return rt.explain(r, error.Unsupported, "it's empty", .{});
+    var out: *os.sys.Win32.Graphics.Direct3D.ID3DBlob = undefined;
+    const hr = Fxc.D3DDisassemble(@constCast(code.ptr), code.len, 0, null, &out);
+    if (!os.com.ok(hr)) return rt.explain(r, error.Unsupported, "it isn't D3D bytecode, or it's DXIL", .{});
+    defer _ = out.Release();
+    const text = @as([*]const u8, @ptrCast(out.GetBufferPointer().?))[0..out.GetBufferSize()];
+    return .from(a.dupe(u8, std.mem.trimEnd(u8, text, "\x00")) catch return error.Failed);
 }
 
 fn ask(s: *Shaders, asked: W.ShaderSource, held: Allocator) Error!W.ShaderCompiled {
@@ -268,6 +296,10 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
     source.entry = .from("gone");
     try testing.expectError(error.NotFound, s.compile(source));
     try testing.expectEqualStrings("no such file", rt.explanation(h.runtime, error.NotFound));
+
+    try testing.expect(std.mem.find(u8, try s.disassemble(@import("lib_gpu").flat_shader), "ps_4_0") != null);
+    try testing.expectError(error.Unsupported, s.disassemble("not one"));
+
     source.file = .from("../a.slang");
     try testing.expectError(error.Failed, s.compile(source));
 

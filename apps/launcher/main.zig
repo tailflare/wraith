@@ -1,5 +1,5 @@
-//! `wraith-launcher.exe`: the player's games, using the daemon. `model` has the state, `views` the UI.
-//! `--tray` starts it in the tray. Only one runs, and a second one passes on its link or `.wrp` and exits.
+//! `wraith-launcher.exe`: the player's games, using the daemon. `--tray` starts it in the tray.
+//! Only one runs. A second one passes on its link or `.wrp` and exits.
 
 const std = @import("std");
 const os = @import("lib_os");

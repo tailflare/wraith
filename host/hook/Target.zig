@@ -1,4 +1,4 @@
-//! The target of a chain of hooks: a patch that jumps through a cell, or a function pointer. Switching hooks is one store to it.
+//! What a chain of hooks is on: a patch that jumps through a cell, or a function pointer. One store switches hooks.
 
 const Target = @This();
 
@@ -20,16 +20,22 @@ pub const Kind = enum { code, slot };
 kind: Kind,
 address: usize,
 id: u64 = 0,
+
 /// Where calls go first: the newest hook's stub, or `bottom` with none.
 cell: *atomic.Value(usize),
+
 /// The end of the chain: the trampoline, or what the slot held.
 bottom: usize,
+
 /// Oldest first.
 hooks: std.ArrayList(*Hook) = .empty,
+
 /// Where a replacing hook continues: just past the code, or in the trampoline if the patch covered more.
 resume_addr: usize = 0,
+
 /// A function's `[jump through cell | cell | trampoline]`.
 place: ?mem.Placement = null,
+
 claimed: ?*mem.claims.Claim = null,
 patch_len: u8 = 0,
 stolen_len: u8 = 0,
@@ -38,9 +44,10 @@ original_bytes: [relocate.max_stolen_bytes]u8 = @splat(0),
 
 /// The jump through the cell and the cell, before the trampoline.
 const head_room = 16;
+
 const cell_offset = 8;
 
-/// Prepares a patch of at least `replace` bytes of whole instructions, through a cell that leads to the original. `patch` applies it.
+/// Prepares a patch of at least `replace` bytes, through a cell that leads to the original. `patch` applies it.
 pub fn createCode(gpa: std.mem.Allocator, address: usize, replace: u8, owner: []const u8) !*Target {
     if (!mem.isReadable(address, 1)) return error.InvalidAddress;
     var place, const rel = moveOut(address, replace, false, owner) catch |err| switch (err) {
@@ -157,7 +164,7 @@ pub fn patch(t: *Target) !void {
     unlocked.write(t.address, t.patch_bytes[0..t.patch_len]);
 }
 
-/// False if its code has to stay, because it couldn't be unpatched or someone patched over it. The cell leads to the original, so that still works.
+/// False if its code has to stay, like when someone patched over it. The cell leads to the original, so that works.
 fn unpatch(t: *Target) bool {
     var ours = true;
     {
@@ -183,7 +190,7 @@ fn bytes(t: *const Target, len: usize) []const u8 {
     return at[0..len];
 }
 
-/// Freezes other threads once none are partway through the patched bytes. At their start is fine, so a function that's always running can be patched too.
+/// Freezes other threads once none are partway through the patched bytes. At their start is fine.
 fn freezePatched(t: *const Target) !os.freeze.Frozen {
     const patched = t.patchedRange();
     return os.freeze.threads(std.heap.page_allocator, .{

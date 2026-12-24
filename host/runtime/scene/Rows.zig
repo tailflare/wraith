@@ -39,6 +39,7 @@ building: Buffer = .{},
 
 /// For components converted from another version.
 arena: std.heap.ArenaAllocator,
+
 made_at: ?u64 = null,
 
 /// The plugin's struct for a query.
@@ -249,12 +250,8 @@ fn countOf(k: *const Scene.Kind) usize {
     return if (k.isLive()) k.live.count() else k.values.count();
 }
 
-fn from(t: *Things.Thing) *Rows {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 fn end(t: *Things.Thing) void {
-    const x = from(t);
+    const x = t.as(Rows);
     const s = x.scene;
     {
         s.lock.lock();
@@ -269,7 +266,7 @@ fn end(t: *Things.Thing) void {
 }
 
 fn destroy(t: *Things.Thing) void {
-    const x = from(t);
+    const x = t.as(Rows);
     const a = x.scene.a;
     x.given.deinit(a);
     x.ready.deinit(a);

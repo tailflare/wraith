@@ -9,7 +9,6 @@ const units = @import("../../units.zig");
 const kinds = @import("../../kinds.zig");
 const ways = @import("ways.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const W = @import("wraith").Wraith;
 const skry = @import("wraith").skry;
 
 const Search = @This();

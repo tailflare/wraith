@@ -1,8 +1,8 @@
 //! Where the selected heaps allocate while tracing is on, with the call stack of the selected place.
 
 const std = @import("std");
+const lib_view = @import("lib_view");
 const Rates = @import("../../Rates.zig");
-const rt = @import("skry_rt_zig");
 const Shared = @import("../../Shared.zig");
 const place = @import("place.zig");
 const units = @import("../../units.zig");
@@ -16,7 +16,6 @@ const StringPool = @import("lib_memory").StringPool;
 
 const Traces = @This();
 
-const io = @import("shared_builtin").io;
 const log = std.log.scoped(.memory);
 
 const Asked = Skry.Promise(skry.Slice(W.HeapTrace));
@@ -199,13 +198,12 @@ fn ask(t: *Traces) void {
 
 /// Takes the answer, and asks again for the next time.
 fn look(t: *Traces, now: u64) !void {
-    const asked = t.asked orelse return t.ask();
-    if (!asked.settled()) return;
-    t.asked = null;
+    if (t.asked == null) return t.ask();
+    const got = lib_view.answered(&t.asked) orelse return;
     defer t.ask();
     t.rows.restart();
     t.rates.begin(now);
-    const found = (try rt.await(io, asked));
+    const found = try got;
     t.answered = true;
     const a = t.rows.arena.allocator();
     for (found) |one| {

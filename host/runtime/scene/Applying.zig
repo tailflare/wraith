@@ -230,7 +230,7 @@ pub fn comesOff(d: *const Applying) bool {
     return if (d.span) |x| x.to != null else true;
 }
 
-/// Has `x`, which is ending, put nothing on again, once what it has on is off. Some stay on if its phase no longer runs.
+/// Has `x`, which is ending, put nothing on again, once what it has on is off. If its phase has stopped running, some stay on.
 pub fn leave(d: *Applying, x: *Reader) void {
     const s = d.scene;
     {
@@ -468,7 +468,7 @@ const Taken = struct {
     }
 };
 
-/// One that's on, which it no longer is.
+/// One that was on, marked as off.
 fn next(d: *Applying, g: *const Going) ?Taken {
     const s = d.scene;
     s.lock.lock();

@@ -28,8 +28,10 @@ const Rig = struct {
     input: *Input,
     events: std.ArrayList(Router.Event) = .empty,
     ours: ?Handle = null,
+
     /// Another of our windows.
     also: ?Handle = null,
+
     claims: ?input.Chord = null,
 
     fn init(self: *Rig) !void {
@@ -657,7 +659,7 @@ test "ours with the focus is kept in front of a topmost game, and goes back once
     focus.tick();
     window.pump();
     try testing.expect(window.isTopmost(ours));
-    // Another program is in front, so ours isn't topmost any more
+    // Another program is in front, so ours isn't topmost
     Focus.setForegroundForTests(other);
     focus.tick();
     window.pump();

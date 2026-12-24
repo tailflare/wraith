@@ -199,6 +199,7 @@ pub const Test = struct {
 
     /// For text and bytes.
     pattern: []const ?u8 = &.{},
+
     ignore_case: bool = false,
 
     /// How many bytes a value takes.
@@ -207,7 +208,7 @@ pub const Test = struct {
     }
 };
 
-/// Clears the bits of values in `now` that don't match `t`, comparing with `before` if needed. Value `i` is bit `i % 64` of `bits[i / 64]`. Returns how many are left.
+/// Clears the bits of values in `now` that don't match `t`. Value `i` is bit `i % 64` of `bits[i / 64]`. Returns how many are left.
 pub fn narrow(t: Test, now: []const u8, before: []const u8, stride: usize, bits: []u64) usize {
     return switch (t.kind) {
         inline .i8, .u8, .i16, .u16, .i32, .u32, .i64, .u64, .f32, .f64 => |k| switch (t.compare) {

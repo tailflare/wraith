@@ -16,15 +16,19 @@ error HookError {
 
     /// The code can't be moved, or there's no space close enough for a hook.
     Unhookable,
+
     Failed,
 }
 
 struct HookOptions {
-    /// Runs the detour on the game's own stack instead of a task. For very hot functions, or ones that throw. Always on for C# methods.
+    /// Runs the detour on the game's own stack instead of a task. For very hot functions, or ones that throw. Always on for C# methods, and for plugins that can't run on fibers.
     direct: bool = false,
 
     /// Off, calls go straight to the game until `setEnabled`.
     enabled: bool = true,
+
+    /// What's lost if it can't be hooked, which the log then says with why, like `the HUD can't be hidden`.
+    without: string = "",
 }
 
 struct MidHookOptions {
@@ -33,11 +37,17 @@ struct MidHookOptions {
 
     /// As `HookOptions.direct`.
     direct: bool = false,
+
+    /// Off, the callback isn't called until `setEnabled`, and nothing's replaced.
+    enabled: bool = true,
+
+    /// As `HookOptions.without`.
+    without: string = "",
 }
 
 /// A hook. The newest on an address runs first. Dropping it removes it, so never do that inside its own call.
 trait Hook: Skry.Owned {
-    /// When off, calls go straight to the game. Starts on.
+    /// When off, calls go straight to the game.
     fn setEnabled(on: bool) void;
 }
 

@@ -1,4 +1,4 @@
-//! How a plugin reads a game component and puts edits to it in the game, by `map`, `Maps` or `At`. Cached values are read once, live ones every frame.
+//! How a plugin reads a game component and puts edits in the game, by `map`, `Maps`, `At` or `give`. Cached values are read once, live ones every frame.
 
 const std = @import("std");
 const dyn = @import("skry_dyn");
@@ -7,6 +7,7 @@ const wraith = @import("wraith");
 const Live = @import("Live.zig");
 const Objects = @import("Objects.zig");
 const list = @import("../collections/list.zig");
+const Detached = @import("Detached.zig");
 const PluginScene = @import("PluginScene.zig");
 const Scene = @import("Scene.zig");
 const Applying = @import("Applying.zig");
@@ -81,6 +82,9 @@ pub const How = union(enum) {
 
     /// The address of the component itself, from its `At`.
     there: usize,
+
+    /// Each entity's is the value it was given.
+    given,
 };
 
 const Place = struct {
@@ -91,6 +95,14 @@ const Place = struct {
 
     /// Which `Maps` gave something as it was last read. Empty till then.
     given: []u32 = &.{},
+
+    /// What it was given. Holds a reference.
+    value: ?*Stored = null,
+
+    fn free(p: *const Place, a: std.mem.Allocator) void {
+        a.free(p.given);
+        if (p.value) |v| v.unref();
+    }
 };
 
 /// Reads each of `of` into `into`, `stride` apart. `had` says which have a value.
@@ -103,6 +115,18 @@ pub const Asked = struct {
     /// Each one's address, or the first one's if it's null.
     slots: ?[]const u32 = null,
 
+    /// Has each entity's object stay while it's read.
+    use: ?*Detached.Use = null,
+
+    /// False if its object's gone, and it has no value.
+    pub fn enter(x: *const Asked, i: usize) bool {
+        return if (x.use) |u| u.enter(x.of[i]) else true;
+    }
+
+    pub fn leave(x: *const Asked) void {
+        if (x.use) |u| u.leave();
+    }
+
     pub fn at(x: *const Asked, i: usize) [*]u8 {
         return if (x.slots) |all| x.into + all[i] * x.stride else x.into;
     }
@@ -113,7 +137,10 @@ const Read = struct {
 
     pub fn call(r: Read, args: struct { *const Asked }) void {
         const x = args[0];
-        for (x.of, x.had, 0..) |e, *had, i| had.* = r.function.table.?.call(r.function.self, e, @ptrCast(x.at(i)));
+        for (x.of, x.had, 0..) |e, *had, i| if (x.enter(i)) {
+            defer x.leave();
+            had.* = r.function.table.?.call(r.function.self, e, @ptrCast(x.at(i)));
+        };
     }
 
     pub fn drop(r: Read) void {
@@ -187,6 +214,11 @@ pub fn there(handle: *PluginScene.Handle) error{ OutOfMemory, Closing }!void {
     _ = try create(handle, .{ .there = 0 }, false);
 }
 
+/// Has the values its plugin gives, until its plugin unloads.
+pub fn giving(handle: *PluginScene.Handle) error{ OutOfMemory, Closing }!*Reader {
+    return create(handle, .given, false);
+}
+
 fn create(handle: *PluginScene.Handle, how: How, is_told: bool) error{ OutOfMemory, Closing }!*Reader {
     const things = handle.of.things;
     const s = handle.of.scene;
@@ -223,6 +255,7 @@ fn isPlugins(x: *const Reader) bool {
 }
 
 fn isWriter(x: *const Reader) bool {
+    if (x.how == .given) return false;
     if (x.how == .there or x.put != null) return true;
     for (x.handle.sources) |from_| for (from_.maps) |*m| if (m.isWritten()) return true;
     return false;
@@ -231,7 +264,7 @@ fn isWriter(x: *const Reader) bool {
 /// Adds the fields nothing gave for `entity` as it was last read to `out`, in `a`. Under the scene's lock.
 pub fn lacks(x: *const Reader, a: std.mem.Allocator, entity: W.EntityId, out: *std.ArrayList([]const u8)) error{OutOfMemory}!void {
     // Functions can give anything
-    if (x.how == .there or x.how.mapped.read != null) return;
+    if (x.how != .mapped or x.how.mapped.read != null) return;
     const given = (x.attached.get(entity) orelse return).given;
     if (given.len == 0) return;
     for (x.handle.component.leaves) |*l| {
@@ -292,6 +325,16 @@ pub fn attach(x: *Reader, entity: W.EntityId, options: W.AddOptions) error{OutOf
     x.want(entity);
 }
 
+/// As `attach`, with `value`. Under the scene's lock.
+pub fn attachAs(x: *Reader, entity: W.EntityId, value: *Stored) error{OutOfMemory}!void {
+    try x.attach(entity, .{ .readOnly = true });
+    const at = x.attached.getPtr(entity).?;
+    if (at.value) |was| was.unref();
+    value.ref();
+    at.value = value;
+    x.want(entity);
+}
+
 fn lost(x: *Reader) void {
     x.scene.log.print(.err, x.thing.things.id, "out of memory to read {s}", .{x.handle.component.name});
 }
@@ -300,7 +343,7 @@ fn lost(x: *Reader) void {
 pub fn forget(x: *Reader, entity: W.EntityId) void {
     const s = x.scene;
     const had = x.attached.fetchSwapRemove(entity) orelse return;
-    s.a.free(had.value.given);
+    had.value.free(s.a);
     x.by.forget(x.handle.kind, entity);
     _ = x.wanted.swapRemove(entity);
     if (x.isLive()) {
@@ -333,7 +376,9 @@ pub fn ask(x: *Reader) error{OutOfMemory}!void {
     @memset(x.had.items, false);
     for (x.slots.items, 0..) |*slot, i| slot.* = @intCast(i);
     try x.makeRoom();
-    x.call(.{ .of = x.of.items, .had = x.had.items, .into = x.into.items.ptr, .stride = stride, .slots = x.slots.items }, x.given.items);
+    const room = try s.scratch.take();
+    defer s.scratch.give(room);
+    x.call(.{ .of = x.of.items, .had = x.had.items, .into = x.into.items.ptr, .stride = stride, .slots = x.slots.items }, x.given.items, room.arena.allocator());
     // Unchanged ones aren't copied, as they're read each update something asks
     {
         s.lock.lock();
@@ -358,6 +403,8 @@ pub fn ask(x: *Reader) error{OutOfMemory}!void {
     if (std.mem.findScalar(*Reader, s.readers.items, x) == null) return;
     for (x.of.items, x.held.items, 0..) |one, h, i| {
         if (h != .none) try x.saw(i);
+        // It keeps what it had, till it's attached
+        if (h == .none and s.detached.has(one)) continue;
         if (h == .same or !x.attached.contains(one)) continue;
         const made: ?*Stored = if (h == .value) h.value else null;
         if (made != null) try x.gave.put(s.a, one, {}) else if (!x.gave.swapRemove(one)) continue;
@@ -395,7 +442,7 @@ pub fn readInto(x: *Reader, f: *Live.Frame) error{OutOfMemory}!void {
         f.rooms.open(slot, c.lists, all + slot * f.stride);
     }
     try x.makeRoom();
-    x.call(.{ .of = x.of.items, .had = x.had.items, .into = all, .stride = f.stride, .slots = x.slots.items }, x.given.items);
+    x.call(.{ .of = x.of.items, .had = x.had.items, .into = all, .stride = f.stride, .slots = x.slots.items }, x.given.items, null);
     if (c.lists.len == 0) x.putSeen(all, f.stride);
     for (x.slots.items) |slot| f.rooms.shut(slot, c.lists, all + slot * f.stride);
 }
@@ -414,14 +461,30 @@ fn putSeen(x: *Reader, all: [*]u8, stride: usize) void {
     }
 }
 
-/// `given` gets which `Maps` gave something for each.
-fn call(x: *Reader, asked: Asked, given: ?[]u32) void {
+/// `given` gets which `Maps` gave something for each. `memory` is for text and slices, null for live ones.
+fn call(x: *Reader, asked: Asked, given: ?[]u32, memory: ?std.mem.Allocator) void {
     if (x.how == .mapped) {
-        if (x.how.mapped.read) |*f| f.call(.{&asked});
-        return Objects.read(x.handle, &asked, given);
+        var use: Detached.Use = undefined;
+        use.begin(&x.scene.detached, memory);
+        defer use.end();
+        var held = asked;
+        held.use = &use;
+        if (x.how.mapped.read) |*f| f.call(.{&held});
+        return Objects.read(x.handle, &held, given);
     }
+    if (x.how == .given) return x.callGiven(asked);
     const at = x.address();
     for (asked.had, 0..) |*had, i| had.* = at != 0 and os.memory.readSafe(at, asked.at(i)[0..x.size()]);
+}
+
+fn callGiven(x: *Reader, asked: Asked) void {
+    x.scene.lock.lock();
+    defer x.scene.lock.unlock();
+    for (asked.of, asked.had, 0..) |e, *had, i| {
+        const value = (x.attached.get(e) orelse continue).value orelse continue;
+        x.handle.give(value.value, asked.at(i)) catch continue;
+        had.* = true;
+    }
 }
 
 /// Its current address, or 0 if it has none.
@@ -481,12 +544,11 @@ pub fn now(x: *Reader, a: std.mem.Allocator, one: W.EntityId) error{OutOfMemory}
         f.in(value.ptr).* = l.object();
     }
     var had = [1]bool{false};
-    x.call(.{ .of = &.{one}, .had = &had, .into = value.ptr }, null);
+    x.call(.{ .of = &.{one}, .had = &had, .into = value.ptr }, null, a);
     return if (had[0]) value else null;
 }
 
-/// Puts `value` in the game, on this thread. Errors are explained to its plugin. Needs a reference.
-/// Temporary memory comes from `a`, reused by callers as this can run each frame.
+/// Puts `value` in the game, on this thread. Errors are explained to its plugin. Needs a reference. `a` is for temporary memory.
 pub fn write(x: *Reader, a: std.mem.Allocator, entity: W.EntityId, value: dyn.Value, how: Way) (error{OutOfMemory} || W.SceneError.Error)!void {
     const by = x.thing.things.tasks.runtime;
     const work = if (how == .apply or x.puts_back) &x.put else &x.back;
@@ -498,6 +560,11 @@ pub fn write(x: *Reader, a: std.mem.Allocator, entity: W.EntityId, value: dyn.Va
         if (at == 0 or !os.memory.readSafe(at, had.ptr[0..@intCast(had.size())])) return rt.explain(by, error.Failed, "it's gone right now", .{});
         return change(had, to, @ptrFromInt(at)) catch rt.explain(by, error.Failed, "{s} can't be written, its layout isn't supported", .{c.name});
     }
+    var use: Detached.Use = undefined;
+    use.begin(&x.scene.detached, null);
+    defer use.end();
+    if (!use.enter(entity)) return rt.explain(by, error.NotFound, "it's gone right now", .{});
+    defer use.leave();
     // Before it's written whole, which may change what its objects have
     const was = if (x.handle.sources.len == 0) null else try x.now(a, entity) orelse return rt.explain(by, error.Failed, "it's gone right now", .{});
     if (work.*) |*put| {
@@ -534,13 +601,9 @@ fn changeIn(whole: dyn.Value, was: dyn.Value, to: dyn.Value, at: [*]u8) dyn.Valu
     return change(was, to, at + (@intFromPtr(was.ptr) - @intFromPtr(whole.ptr)));
 }
 
-fn from(t: *Things.Thing) *Reader {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 /// Its values are removed with it.
 fn end(t: *Things.Thing) void {
-    const x = from(t);
+    const x = t.as(Reader);
     const s = x.scene;
     // Its edits come off first
     x.by.leave(x);
@@ -571,7 +634,7 @@ fn end(t: *Things.Thing) void {
         .mapped => |*m| {
             if (m.read) |*f| f.end();
         },
-        .there => {},
+        .there, .given => {},
     }
     if (x.put) |*p| p.end();
     if (x.back) |*p| p.end();
@@ -580,7 +643,7 @@ fn end(t: *Things.Thing) void {
 
 fn clearAttached(x: *Reader) void {
     for (x.attached.keys(), x.attached.values()) |e, at| {
-        x.scene.a.free(at.given);
+        at.free(x.scene.a);
         x.by.forget(x.handle.kind, e);
     }
     x.attached.clearRetainingCapacity();
@@ -594,7 +657,7 @@ pub fn want(x: *Reader, entity: W.EntityId) void {
 }
 
 fn destroy(t: *Things.Thing) void {
-    const x = from(t);
+    const x = t.as(Reader);
     const a = x.scene.a;
     x.clearAttached();
     x.attached.deinit(a);

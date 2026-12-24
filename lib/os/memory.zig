@@ -15,11 +15,15 @@ pub const PageSlice = []align(page_size) u8;
 pub const Protection = enum { no_access, read, read_write, read_execute, read_write_execute };
 
 const is64 = builtin.cpu.arch == .x86_64;
+
 /// True if `rel32` reaches everywhere.
 pub const near_reaches_all = !is64;
+
 /// ~2GB less 64KB, so 64KB-granular allocations stay in `rel32` reach.
 pub const near_range: usize = if (is64) 0x7FFF_0000 else std.math.maxInt(usize);
+
 const alloc_granularity: usize = 0x10000;
+
 /// Out of `rel32` reach of where modules load, below and above.
 const far_from: usize = 0x40_0000_0000;
 
@@ -234,9 +238,12 @@ pub const Region = struct {
     len: usize,
     writable: bool,
     executable: bool,
+
     /// Only `committedFrom` gives unreadable ones.
     readable: bool = true,
+
     kind: Kind = .private,
+
     /// Write-combined or uncached, like GPU memory. Reading it is slow and can upset the driver.
     uncached: bool = false,
 
@@ -267,7 +274,7 @@ pub fn freeFrom(at: usize) ?Free {
     }
 }
 
-/// The committed region `at` is in, from its own start.
+/// The whole committed region that `at` is in.
 pub fn regionAt(at: usize) ?Region {
     const info = query(at) orelse return null;
     if (!info.State.MEM_COMMIT) return null;

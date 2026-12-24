@@ -1,5 +1,4 @@
-//! Essentials: plugins admins mark on the site, got and kept current in every game they're made for, by the game or
-//! its engine, unless another essential for that game supersedes one. Those for every game never are.
+//! Essentials: plugins admins mark on the site, installed and updated in every game they're for, unless another essential for that game supersedes one.
 
 const std = @import("std");
 const plugins = @import("shared_plugins");

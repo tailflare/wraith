@@ -9,6 +9,7 @@ const EditorBuilder = @This();
 
 /// Null if it doesn't exist, so its handlers are dropped.
 v: ?*Builder = null,
+
 n: *Tree.Node = undefined,
 
 fn Given(comptime function: []const u8) type {

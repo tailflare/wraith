@@ -130,7 +130,7 @@ pub const Owners = struct {
     }
 };
 
-/// The closest parent of `id` that can be posed, or null if it has none in its entity.
+/// The closest parent of `id` in its entity that can be posed.
 pub fn parentOf(bones: []const W.Bone, id: W.PartId) ?W.PartId {
     const i = indexOf(bones, id) orelse return null;
     const on = bones[i].parent.get() orelse return null;

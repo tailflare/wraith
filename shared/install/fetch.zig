@@ -34,8 +34,7 @@ pub fn textIfAny(a: std.mem.Allocator, io: std.Io, url: []const u8, why: *Why) E
 /// What a site answered a `post` with.
 pub const Answer = struct { status: u16, text: []const u8 };
 
-/// Sends `json` to `url`, with `token` as a bearer token if there's one, and gives what it answered, whatever its
-/// status, in `a`.
+/// Sends `json` to `url`, with `token` as a bearer token if there's one, and gives the answer, whatever its status, in `a`.
 pub fn post(a: std.mem.Allocator, io: std.Io, url: []const u8, json: []const u8, token: ?[]const u8, why: *Why) Error!Answer {
     var client: std.http.Client = .{ .allocator = a, .io = io };
     defer client.deinit();

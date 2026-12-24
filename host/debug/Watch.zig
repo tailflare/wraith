@@ -1,4 +1,4 @@
-//! Records what uses memory, or what an instruction uses, with a debug register. Hits are counted in the exception, so the table is allocated ahead.
+//! Records what uses memory, or what an instruction uses, with a debug register. Exceptions count hits, so the table is allocated ahead.
 
 const Watch = @This();
 
@@ -29,6 +29,7 @@ size: u8,
 
 /// For growing and reading the table, not for hits.
 lock: os.sync.Mutex = .{},
+
 slot: ?registers.Slot = null,
 table: atomic.Value(*Table),
 missed: atomic.Value(u64) = .init(0),
@@ -116,7 +117,7 @@ pub fn uses(w: *Watch, a: std.mem.Allocator) error{OutOfMemory}![]W.WatchUse {
     try found.ensureTotalCapacity(a, table.used.load(.acquire));
     for (table.entries) |*e| {
         if (!e.filled.load(.acquire)) continue;
-        while (e.busy.swap(true, .acquire)) std.atomic.spinLoopHint();
+        while (e.busy.swap(true, .acquire)) atomic.spinLoopHint();
         const use = w.useOf(e);
         e.busy.store(false, .release);
         if (use) |u| try found.append(a, .{ .order = e.order, .use = u });
@@ -174,7 +175,7 @@ const By = struct {
     end: usize = 0,
 };
 
-/// The instruction that ends at `next` and used the watched memory. Several can end there, so picks the one that nearby code most often decodes to.
+/// The instruction that ends at `next` and used the memory: of several, the one nearby code most often decodes to.
 fn instructionBefore(next: usize, cpu: *const asm_.Cpu, address: usize, size: usize, kind: Kind) ?By {
     var bytes: [32 + insn.max_len]u8 = undefined;
     var back: usize = 32;
@@ -282,6 +283,7 @@ const first_room = 1024;
 const Entry = struct {
     /// Where the thread was just after, or the memory used. 0 if it's free.
     key: atomic.Value(usize) = .init(0),
+
     times: atomic.Value(u64) = .init(0),
 
     /// The rest is there.
@@ -289,6 +291,7 @@ const Entry = struct {
 
     /// Someone has the rest. A hit that finds it so only counts.
     busy: atomic.Value(bool) = .init(false),
+
     order: u32 = 0,
     size: u16 = 0,
     reads: bool = false,
@@ -299,6 +302,7 @@ const Entry = struct {
 
     /// For memory, the instruction, once it's been looked for.
     told: bool = false,
+
     by: ?By = null,
 
     fn count(e: *Entry, event: *const exceptions.Event, access: insn.Access, value: u64) void {
@@ -319,6 +323,7 @@ const Entry = struct {
 const Table = struct {
     /// A power of two.
     entries: []Entry,
+
     used: atomic.Value(usize) = .init(0),
 
     /// Used while one is cleared, so hits count as missed.
@@ -365,7 +370,7 @@ const Table = struct {
     fn take(t: *Table, w: *Watch, old: *const Entry) void {
         const e = t.at(w, old.key.raw) orelse return;
         _ = e.times.fetchAdd(old.times.raw, .monotonic);
-        while (e.busy.swap(true, .acquire)) std.atomic.spinLoopHint();
+        while (e.busy.swap(true, .acquire)) atomic.spinLoopHint();
         defer e.busy.store(false, .release);
         e.order = old.order;
         e.told = old.told;
@@ -445,7 +450,7 @@ test "the instruction is the one the code before it leads to, though another end
     var cpu: asm_.Cpu = std.mem.zeroes(asm_.Cpu);
     const address = 0x10000;
     if (asm_.bits == 64) cpu.rax = address else cpu.eax = address;
-    // movss xmm0, [..]; movss [rax], xmm0, which end in bytes that decode as test dword [rax], 0x110ff3
+    // movss xmm0, [..], then movss [rax], xmm0, which end in bytes that decode as test dword [rax], 0x110ff3
     const code = [_]u8{ 0x90, 0x90, 0x90, 0xf3, 0x0f, 0x10, 0x05, 0xe0, 0xa4, 0xf7, 0x00, 0xf3, 0x0f, 0x11, 0x00 };
     for ([_]Kind{ .writes, .reads }) |kind| {
         const by = before(&code, 0x20000, &cpu, address, 4, kind).?;

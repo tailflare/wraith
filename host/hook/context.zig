@@ -30,6 +30,7 @@ pub const Value = struct {
 pub const Context = struct {
     /// Passed first.
     value: usize,
+
     plan: native.Plan,
 
     pub fn init(value: usize, shape: Shape) error{Unsupported}!Context {

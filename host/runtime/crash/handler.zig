@@ -1,4 +1,4 @@
-//! Handles the game's crashes after everything else has passed on them. `wraith-helper` makes the report and asks the player. One per process.
+//! Reports the game's crashes after every other handler has passed on them, with `wraith-helper`. One per process.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -48,8 +48,7 @@ const keeping = struct {
     }
 };
 
-/// The game ending itself with a code other than 0, like `abort` does with 3, reported as a crash first, as nothing else sees it.
-/// `ExitProcess` calls it first with no process, to end the other threads, so it's reported then, while ours still run.
+/// Reports the game ending itself with a code other than 0, as `abort` does. `ExitProcess` first ends the other threads, with no process, so it's reported then.
 const exits = struct {
     var on: ?*hook.Hook = null;
     var original: usize = 0;

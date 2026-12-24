@@ -71,7 +71,7 @@ pub fn write(p: *Plugins, path: []const u8, files: []const W.FileData) Error!voi
     for (files, all) |from, *to| to.* = .{ .path = from.path.slice(), .data = from.data.slice() };
     var why: []const u8 = "";
     const bytes = folders.Package.pack(a, p.host.api, all, &.{}, &why) catch |err| return explained(p, err, why);
-    lib_files.writeOne(a, p.host.fibers.io(), path, bytes) catch |err| return rt.explain(p.runtime, error.Failed, "can't write {s}: {t}", .{ path, err });
+    lib_files.writeOne(p.host.fibers.io(), path, bytes) catch |err| return rt.explain(p.runtime, error.Failed, "can't write {s}: {t}", .{ path, err });
 }
 
 fn open(p: *Plugins, a: std.mem.Allocator, path: []const u8) Error!folders.Package {

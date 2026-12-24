@@ -19,6 +19,7 @@ pub const Row = struct {
 
     /// As written.
     type: []const u8 = "",
+
     doc: []const u8 = "",
     slot: Slot = .{},
 

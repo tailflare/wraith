@@ -321,7 +321,10 @@ fn spot(p: *Hex) ?Shared.Spot {
 fn do(p: *Hex, what: Does) void {
     const first = p.picked.first() orelse return;
     switch (what) {
-        .copy => p.copy(first, p.count()) catch |err| p.bar.complain("Can't copy it: ", err),
+        .copy => {
+            if (p.count() > most_copied) return p.bar.problem.set(p.shared.a, "Too much to copy as text") catch {};
+            p.copy(first, p.count()) catch |err| p.bar.complain("Can't copy it: ", err);
+        },
         .paste => p.paste(first) catch |err| p.bar.complain("Can't paste it: ", err),
         .copy_address => p.shared.copyAddress(first),
         .restore => p.shared.patches.restore(first, p.count()) catch |err| p.bar.complain("Can't restore it: ", err),
@@ -334,7 +337,6 @@ fn do(p: *Hex, what: Does) void {
 
 /// As hex, with `??` for what can't be read, or as text.
 fn copy(p: *Hex, from: usize, n: usize) !void {
-    if (n > most_copied) return error.OutOfMemory;
     var out: std.Io.Writer.Allocating = .init(p.shared.a);
     defer out.deinit();
     var done: usize = 0;

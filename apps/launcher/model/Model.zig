@@ -60,10 +60,12 @@ sessions_again: bool = false,
 
 /// The games running without Wraith, as last heard.
 attachable: Cached(C.Attachable, "Wraith.Commands.Attachable") = .{},
+
 asking_attachable: bool = false,
 
 /// Anti-cheat running anywhere on the PC, as last heard.
 anticheat: Cached(W.AntiCheat, "Wraith.AntiCheat") = .{},
+
 asking_anticheat: bool = false,
 running_again: bool = false,
 
@@ -88,6 +90,7 @@ machine: Machine,
 logs: Logs,
 updates: Updates,
 account: Account,
+
 /// What the player's picking a path with, over any page, and who it's for.
 picker: ?*Picker = null,
 picker_title: []const u8 = "",

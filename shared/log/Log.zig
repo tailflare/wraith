@@ -93,7 +93,7 @@ fn trim(l: *Log) void {
     }
 }
 
-/// Writes to `name` in `dir` from now on, after `heading` and the entries so far.
+/// Writes to `name` in `dir` from here on, after `heading` and the entries so far.
 pub fn openFile(l: *Log, dir: []const u8, name: []const u8, heading: []const u8) File.Error!void {
     const f = try File.open(l.a, dir, name);
     const t = os.time.local();

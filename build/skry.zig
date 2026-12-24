@@ -16,7 +16,7 @@ pub const Skry = struct {
     b: *std.Build,
     tool: *std.Build.Step.Compile,
 
-    /// Skry's own types as Zig, which every generated module imports as `skry`.
+    /// Skry's built-in types as Zig, which every generated module imports as `skry`.
     types: LazyPath,
 
     /// skry-libs' `Win32`. System DLLs are linked, and the rest load on first use so the game doesn't get extra DLLs.
@@ -24,6 +24,9 @@ pub const Skry = struct {
 
     /// skry-libs' `Vulkan`, its loader found on first use, as few games load it.
     vulkan: LazyPath,
+
+    /// skry-libs' `OpenGL`, asked of its DLL or the driver on first use.
+    opengl: LazyPath,
 
     /// skry-libs' `Slang`, its DLL loaded by `shared/shaders`.
     slang: LazyPath,
@@ -35,7 +38,7 @@ pub const Skry = struct {
     shaders: LazyPath,
     shaders_slang: LazyPath,
 
-    /// `compileShaders`' own, once it's been called.
+    /// Null until `compileShaders` is called.
     shaders_compiled: ?LazyPath = null,
 
     /// Vectors, matrices and places on the screen, for the API, `lib` and the UI.
@@ -63,14 +66,14 @@ pub const Skry = struct {
     /// `SkryRt`'s folder, with its `.skry`.
     rt: LazyPath,
 
-    /// The `.skb` of the API and Wraith's own conversations, and of what they use, embedded as Zig.
+    /// The `.skb` of the API, `Wraith.Link`, `Wraith.Commands` and what they use, embedded as Zig.
     sources: LazyPath,
 
-    /// Wraith's own conversations, `shared/link` and `shared/commands`, as Zig.
+    /// `Wraith.Link` and `Wraith.Commands`, from `shared/link` and `shared/commands`, as Zig.
     link: LazyPath,
     commands: LazyPath,
 
-    /// It in the other languages, with Skry's own types where they're apart, for plugins in them.
+    /// The API in the other languages, with Skry's types where they're apart, for plugins in them.
     api_c: LazyPath,
     api_cpp: LazyPath,
     skry_cpp: LazyPath,
@@ -119,7 +122,7 @@ pub const Skry = struct {
 
     /// Null until every dependency is fetched and the build runs again.
     pub fn init(b: *std.Build) ?Skry {
-        // Zig allows one set of options per namespace, and targets need their own.
+        // Zig allows one set of options per namespace, and each target needs different ones
         const tools = b.createNamespace();
         const dep = tools.dependency("skry", .{ .target = b.graph.host, .optimize = .safe });
         const tool = dep.artifact("skry");
@@ -141,6 +144,7 @@ pub const Skry = struct {
             .types = skry_build.skryModule(b, tool),
             .win32 = skry_build.generate(b, tool, .{ .as = .{ .zig = .{ .linked = .{ .only = &system_dlls } } }, .name = "win32.zig", .library = libs.path("win32") }),
             .vulkan = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "vulkan.zig", .library = libs.path("vulkan") }),
+            .opengl = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "opengl.zig", .library = libs.path("gl") }),
             .slang_dlls = skry_libs.slangDlls(libs) orelse return null,
             .slang = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "slang.zig", .library = libs.path("slang") }),
             .shaders = skry_build.generate(b, tool, .{ .as = .{ .zig = .{} }, .name = "shaders.zig", .library = b.path(shaders_dir) }),
@@ -213,7 +217,6 @@ pub const Skry = struct {
         return out.add("sources.zig", text.items);
     }
 
-    /// `skry_lang` and `skry_dyn` for `t`, for units, and calls and objects at run time.
     /// A built-in plugin's `.skb` folder, with `deps`, named like `Wraith.Studio`.
     pub fn pluginSkb(v: Skry, folder: []const u8) struct { LazyPath, []const u8 } {
         const b = v.b;
@@ -221,7 +224,7 @@ pub const Skry = struct {
         return .{ skry_build.generate(b, v.tool, .{ .as = .skb, .name = std.fs.path.basename(folder), .library = library, .libraries = v.with_api }), name };
     }
 
-    /// A built-in plugin's folder as a library: its `.skry` and a `skry.json` made from its `plugin.skry`. With its name.
+    /// A built-in plugin's folder as a library, with its name. Its `skry.json` is made from its `plugin.skry`.
     pub fn builtin(b: *std.Build, folder: []const u8) struct { LazyPath, []const u8 } {
         const manifest = b.fmt("{s}/plugin.skry", .{folder});
         b.dependOnFileContents(b.path(manifest));
@@ -258,6 +261,7 @@ pub const Skry = struct {
         return null;
     }
 
+    /// `skry_lang` and `skry_dyn` for `t`: units, and calls and objects at run time.
     pub fn dyn(_: Skry, t: T) struct { lang: *Module, dyn: *Module } {
         const d = t.b.createNamespace().dependency("skry", .{ .target = t.target, .optimize = t.optimize });
         return .{ .lang = d.module("skry_lang"), .dyn = d.module("skry_dyn") };

@@ -51,7 +51,7 @@ pub fn nameOf(a: std.mem.Allocator, base: usize) error{OutOfMemory}!?[]u8 {
     return try a.dupe(u8, std.fs.path.basenameWindows(path));
 }
 
-/// In `a`.
+/// In `a`. The exe's for a `base` of 0.
 pub fn pathOf(a: std.mem.Allocator, base: usize) error{OutOfMemory}!?[]u8 {
     var usual: [max_path]u16 = undefined;
     const len = L.GetModuleFileNameW(handleOf(base), &usual[0], usual.len);
@@ -205,7 +205,7 @@ pub fn findExport(base: usize, name: []const u8) ?usize {
     return @intFromPtr(L.GetProcAddress(handleOf(base), buf[0..name.len :0].ptr) orelse return null);
 }
 
-/// The name of the export at `address`, from the module's memory. Null if there isn't one or it's only exported by number.
+/// The name of the export at `address`, from the module's memory. Null if it's only exported by number.
 pub fn exportAt(base: usize, address: usize) ?[]const u8 {
     const h = headersOf(base) catch return null;
     // The export directory's the first there is, after more fields in PE32+
@@ -261,7 +261,7 @@ fn systemPath(buf: *[max_path:0]u16, name: []const u8) ?[*:0]const u16 {
 /// `name` from `dll` as function pointer `T`, found on first use so the DLL isn't loaded early. Loads `dll` from System32 if needed.
 pub fn lazy(comptime dll: []const u8, comptime name: []const u8, comptime T: type) ?T {
     const Found = struct {
-        // Named by all three, so each has its own
+        // Named by all three, so each has its own address
         const key = .{ dll, name, T };
         var address: atomic.Value(usize) = .init(0);
     };
@@ -284,9 +284,18 @@ pub const Watch = struct {
         loaded: bool,
         base: usize,
         size: usize,
+
         /// Like `dinput8.dll`, good only during the call.
         name: []const u16 = &.{},
+
         path: []const u16 = &.{},
+
+        /// Whether it's `dll`, in lower case, like `dinput8.dll`.
+        pub fn is(c: *const Change, dll: []const u8) bool {
+            if (c.name.len != dll.len) return false;
+            for (c.name, dll) |a, b| if (a > 127 or std.ascii.toLower(@intCast(a)) != b) return false;
+            return true;
+        }
     };
 
     /// Don't move `w` until `stop`.
@@ -383,6 +392,7 @@ test "DLLs loading and unloading are told" {
     const Seen = struct {
         /// It brings others with it.
         loaded: [32]usize = @splat(0),
+
         unloaded: [32]usize = @splat(0),
 
         fn changed(ctx: ?*anyopaque, c: Watch.Change) void {

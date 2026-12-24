@@ -1,4 +1,4 @@
-//! Every `Wraith.Pipeline` and `Wraith.Phase`, and the callbacks in them. `Graphics` and plugins say when some happen, and the rest go around those.
+//! Every `Wraith.Pipeline` and `Wraith.Phase`, and their callbacks. `Graphics` and plugins say when some happen, and the rest go around those.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -570,7 +570,7 @@ fn enterRound(p: *Phases, e: *Phase) bool {
     const l = e.pipeline;
     p.lock.lock();
     // A pipeline can come round to itself if they're placed around each other
-    if (l.starting or (l.first != e and e.ran != l.round)) {
+    if (l.starting or (l.first != e and (e.ran != l.round or p.isInside(l)))) {
         defer p.lock.unlock();
         e.ran = l.round;
         return l.round != 0;
@@ -587,6 +587,13 @@ fn enterRound(p: *Phases, e: *Phase) bool {
     p.lock.unlock();
     _ = l.rounds.fetchAdd(1, .monotonic);
     return true;
+}
+
+/// One of `l`'s phases is on until it's told it's over, so its round is too. Under the lock.
+fn isInside(p: *const Phases, l: *const Pipeline) bool {
+    return for (p.all.items) |e| {
+        if (e.pipeline == l and e.open and e.lives and !e.follows()) break true;
+    } else false;
 }
 
 /// Runs everything before `l`'s next round: the rest of its last one, then the pipelines before it.
@@ -1052,10 +1059,6 @@ pub const Call = struct {
         return try usage.timing.find(things.id, .phase, full);
     }
 
-    fn of(t: *Things.Thing) *Call {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn run(c: *Call) void {
         if (c.work.enter()) c.thing.things.tasks.runTimed(c, inside);
     }
@@ -1070,7 +1073,7 @@ pub const Call = struct {
     }
 
     fn leave(t: *Things.Thing) void {
-        const c = of(t);
+        const c = t.as(Call);
         const p = c.phases;
         p.lock.lock();
         const listed = for ([_]*std.ArrayList(*Call){ &c.at.posted, &c.at.callbacks }) |list| {
@@ -1084,7 +1087,7 @@ pub const Call = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const c = of(t);
+        const c = t.as(Call);
         c.phases.calls.give(c);
     }
 };
@@ -1142,13 +1145,9 @@ pub const Provided = struct {
         x.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Provided {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     /// Gives it back to the previous provider, or to where its attribute says.
     fn leave(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Provided);
         const p = x.phases;
         p.lock.lock();
         defer p.lock.unlock();
@@ -1159,7 +1158,7 @@ pub const Provided = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Provided);
         x.phases.a.destroy(x);
     }
 };
@@ -1207,7 +1206,7 @@ pub const ProvidedPipeline = struct {
 
     /// Ends the rounds it never did.
     fn leave(t: *Things.Thing) void {
-        const x: *ProvidedPipeline = @alignCast(@fieldParentPtr("thing", t));
+        const x = t.as(ProvidedPipeline);
         const p = x.phases;
         p.lock.lock();
         defer p.lock.unlock();
@@ -1217,7 +1216,7 @@ pub const ProvidedPipeline = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x: *ProvidedPipeline = @alignCast(@fieldParentPtr("thing", t));
+        const x = t.as(ProvidedPipeline);
         x.phases.a.destroy(x);
     }
 };

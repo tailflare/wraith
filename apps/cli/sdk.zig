@@ -898,7 +898,7 @@ fn pack(s: Sdk, folder: []const u8, d: plugins.Definition, to: []const u8) !?Pac
 }
 
 fn save(s: Sdk, path: []const u8, data: []const u8) !bool {
-    lib_files.writeOne(s.a, s.io, path, data) catch |err| {
+    lib_files.writeOne(s.io, path, data) catch |err| {
         try s.wrong.print("can't write {s}: {t}\n", .{ path, err });
         return false;
     };

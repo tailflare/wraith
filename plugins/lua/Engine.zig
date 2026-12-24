@@ -1,5 +1,4 @@
-//! A script's Lua state, in its plugin's heap, with only safe libraries: base, coroutine, math, string, table and utf8.
-//! Runs under its lock, one task at a time, and unlocks for every call out.
+//! A script's Lua state, in its plugin's heap, with only safe libraries. Runs under its lock, one task at a time.
 //! A count hook stops code when the script stops or its task is cancelled, and lets waiting tasks run.
 
 const std = @import("std");

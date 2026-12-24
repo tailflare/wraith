@@ -15,7 +15,6 @@ const Freecam = @This();
 const io = @import("shared_builtin").io;
 const title = "Freecam";
 const tweak_id = "wraith.shell:freecam.skry/Wraith/Shell/Freecam";
-const group = "Wraith.Shell.FreecamSettings.";
 
 api: W.Api,
 settings: W.Setting(Saved.FreecamSettings) = .none,
@@ -64,8 +63,8 @@ pub fn attach(f: *Freecam) !void {
     f.keys = api.input().context(false);
     f.flying_keys = api.input().context(false);
     if (f.keys.table == null or f.flying_keys.table == null) return error.Closing;
-    _ = try f.keys.bindKey(group ++ "park", .{ .inTools = false }, .init(f, whenPressed(togglePark)));
-    _ = try f.flying_keys.bindKey(group ++ "hide", .{ .inTools = false }, .init(f, whenPressed(toggleHidden)));
+    _ = try f.keys.bindKey(Saved.FreecamSettings, "park", .{ .inTools = false }, .init(f, whenPressed(togglePark)));
+    _ = try f.flying_keys.bindKey(Saved.FreecamSettings, "hide", .{ .inTools = false }, .init(f, whenPressed(toggleHidden)));
     f.layer = api.overlay().add(.under, .init(f, draw));
     f.attached = api.tweaks().of(Saved.Freecam).attach(.from(f));
     if (f.layer.table == null or f.attached.table == null) return error.Closing;
@@ -73,11 +72,11 @@ pub fn attach(f: *Freecam) !void {
 
 /// In a task.
 pub fn detach(f: *Freecam) void {
-    if (f.attached.table != null) f.attached.drop();
+    f.attached.drop();
     f.attached = .none;
     f.stop();
     inline for (.{ &f.layer, &f.keys, &f.flying_keys, &f.follows[0], &f.follows[1], &f.follows[2] }) |x| {
-        if (x.table != null) x.drop();
+        x.drop();
         x.* = .none;
     }
     f.strip.close();
@@ -112,7 +111,7 @@ pub fn stop(f: *Freecam) void {
     f.flight = .none;
     f.pausing = .none;
     f.lock.unlock(io);
-    inline for (.{ flight, control, pausing }) |x| if (x.table != null) x.drop();
+    inline for (.{ flight, control, pausing }) |x| x.drop();
     f.showStrip();
 }
 
@@ -151,7 +150,7 @@ fn park(f: *Freecam) void {
     const flight = f.flight;
     f.flight = .none;
     f.lock.unlock(io);
-    if (flight.table != null) flight.drop();
+    flight.drop();
 }
 
 fn toggleHidden(f: *Freecam) void {
@@ -210,7 +209,7 @@ pub fn togglePause(f: *Freecam) void {
     const last = f.pausing;
     f.pausing = if (is_on) made else .none;
     f.lock.unlock(io);
-    if (last.table != null) last.drop();
+    last.drop();
     if (!is_on and made.table != null) made.drop();
 }
 

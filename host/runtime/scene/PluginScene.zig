@@ -21,6 +21,7 @@ const Objects = @import("Objects.zig");
 const Locating = @import("../Locating.zig");
 const Drawn = @import("Drawn.zig");
 const PluginHistory = @import("../history/PluginHistory.zig");
+const Usage = @import("../Usage.zig");
 const PluginPhases = @import("../graphics/PluginPhases.zig").PluginPhases;
 const Picker = @import("Picker.zig");
 const Rows = @import("Rows.zig");
@@ -29,6 +30,7 @@ const Overriding = @import("Overriding.zig");
 const Reader = @import("Reader.zig");
 const ReadIn = @import("ReadIn.zig");
 const Drive = @import("Drive.zig");
+const EntityData = @import("EntityData.zig");
 const Scene = @import("Scene.zig");
 const Space = @import("Space.zig");
 const Stored = @import("Stored.zig");
@@ -135,7 +137,7 @@ pub const Handle = struct {
 
     const table: Components.Table = .{
         .read = tableRead,
-        .generation = tableGeneration,
+        .changes = tableChanges,
         .set = tableSet,
         .remove = tableRemove,
         .drive = tableDrive,
@@ -150,7 +152,9 @@ pub const Handle = struct {
         .canSet = tableCanSet,
         .map = tableMap,
         .add = tableAdd,
+        .give = tableGive,
         .reread = tableReread,
+        .show = tableShow,
         .addPart = tableAddPart,
         .raw = tableRaw,
         .unneeded = tableUnneeded,
@@ -166,7 +170,7 @@ pub const Handle = struct {
         return @ptrCast(given(self).read(View.given(v), entity));
     }
 
-    fn tableGeneration(self: ?*anyopaque, v: W.SceneView, entity: W.EntityId) callconv(.c) u64 {
+    fn tableChanges(self: ?*anyopaque, v: W.SceneView, entity: W.EntityId) callconv(.c) u64 {
         return if (View.given(v) != null) given(self).generation(entity) else 0;
     }
 
@@ -277,6 +281,11 @@ pub const Handle = struct {
         };
     }
 
+    fn tableShow(self: ?*anyopaque, ui: Ui.View, entities: skry.ConstSlice(W.EntityId), changed: Drawn.Changed) callconv(.c) void {
+        const h = given(self);
+        h.of.showNamed(ui, entities.slice(), h.component.name, changed);
+    }
+
     fn tableHide(self: ?*anyopaque) callconv(.c) Skry.Owned {
         const h = given(self);
         return Lacking.create(h, null) catch |err| {
@@ -347,6 +356,10 @@ pub const Handle = struct {
             h.of.say("out of memory to read {s}", .{h.component.name});
             return false;
         };
+    }
+
+    fn tableGive(self: ?*anyopaque, entity: W.EntityId, value: *const Skry.AnyValue) callconv(.c) W.SceneError {
+        return .from(given(self).giveTo(entity, value));
     }
 
     /// `value` as the plugin's own type.
@@ -491,6 +504,30 @@ pub const Handle = struct {
         return h.addTo(x, entity, options);
     }
 
+    fn giveTo(h: *Handle, entity: W.EntityId, value: *const anyopaque) Error!void {
+        const c = &h.component;
+        const s = h.of.scene;
+        if (c.kind == .state or c.lists.len > 0) return rt.explain(h.of.things.tasks.runtime, error.Failed, "{s} {s}", .{ c.name, if (c.kind == .state) "is state, so set it instead" else "has lists, so map it instead" });
+        const to = Stored.create(s.a, c, h.at(value)) catch |err| return h.of.explained(entity, c.name, "", err);
+        defer to.unref();
+        const x = h.giver() orelse (Reader.giving(h) catch null) orelse return h.of.explained(entity, c.name, "", error.OutOfMemory);
+        s.lock.lock();
+        defer s.lock.unlock();
+        if (!s.tree.has(entity)) return rt.explain(h.of.things.tasks.runtime, error.NotFound, "no entity {d}", .{@backingInt(entity)});
+        x.attachAs(entity, to) catch return rt.explain(h.of.things.tasks.runtime, error.Failed, "out of memory", .{});
+        for (s.readers.items) |y| if (y != x and y.handle == h) y.forget(entity);
+    }
+
+    /// What has the values it's given.
+    fn giver(h: *const Handle) ?*Reader {
+        const s = h.of.scene;
+        s.lock.lock();
+        defer s.lock.unlock();
+        return for (s.readers.items) |x| {
+            if (x.handle == h and x.how == .given) break x;
+        } else null;
+    }
+
     /// Adds it by `x`, and by no other of its plugin's.
     fn addTo(h: *Handle, x: *Reader, entity: W.EntityId, options: W.AddOptions) Error!void {
         const s = h.of.scene;
@@ -512,6 +549,7 @@ pub const Handle = struct {
         defer s.lock.unlock();
         var made: ?*Reader = null;
         for (s.readers.items) |x| if (x.handle == h) {
+            if (x.how == .given) continue;
             if (!x.is_told) made = x else if (x.how.mapped.read != null and (any or x.by.span == null)) return x;
         };
         return made;
@@ -562,7 +600,7 @@ pub const Handle = struct {
 /// The `Components` of what can't be had.
 const nothing: Components.Table = .{
     .read = Nothing.read,
-    .generation = Nothing.generation,
+    .changes = Nothing.changes,
     .set = Nothing.set,
     .remove = Nothing.remove,
     .drive = Nothing.drive,
@@ -577,7 +615,9 @@ const nothing: Components.Table = .{
     .canSet = Nothing.canSet,
     .map = Nothing.map,
     .add = Nothing.add,
+    .give = Nothing.set,
     .reread = Nothing.reread,
+    .show = Nothing.show,
     .addPart = Nothing.addPart,
     .raw = Nothing.raw,
     .unneeded = Nothing.unneeded,
@@ -587,6 +627,10 @@ const nothing: Components.Table = .{
 
 /// Its data pointer is the `PluginScene`.
 const Nothing = struct {
+    fn show(_: ?*anyopaque, _: Ui.View, _: skry.ConstSlice(W.EntityId), changed: Drawn.Changed) callconv(.c) void {
+        changed.drop();
+    }
+
     fn missing(self: ?*anyopaque) W.SceneError {
         const p: *PluginScene = @ptrCast(@alignCast(self));
         return .from(@as(Error!void, rt.explain(p.things.tasks.runtime, error.NotFound, "unknown component. Check the log", .{})));
@@ -596,7 +640,7 @@ const Nothing = struct {
         return null;
     }
 
-    fn generation(_: ?*anyopaque, _: W.SceneView, _: W.EntityId) callconv(.c) u64 {
+    fn changes(_: ?*anyopaque, _: W.SceneView, _: W.EntityId) callconv(.c) u64 {
         return 0;
     }
 
@@ -760,8 +804,22 @@ pub fn components(p: *PluginScene, T: Skry.TypeId) Components {
     return if (p.handles.get(p.scene.a, p, T)) |h| .{ .self = h, .table = &Handle.table } else .{ .self = p, .table = &nothing };
 }
 
+/// Component `T`'s full name. Null if it isn't one, which is logged.
+pub fn nameOf(p: *PluginScene, T: Skry.TypeId) ?[]const u8 {
+    return (p.handles.get(p.scene.a, p, T) orelse return null).component.name;
+}
+
 pub fn objects(p: *PluginScene, T: Skry.TypeId) W.Objects(Skry.AnyValue) {
     return if (p.objects_.get(p.scene.a, p, T)) |o| .{ .self = o, .table = &Objects.table } else .{ .self = p, .table = &Objects.none };
+}
+
+pub fn entityData(p: *PluginScene, T: Skry.TypeId) W.EntityData(Skry.AnyValue) {
+    var why: []const u8 = "out of memory";
+    const x = EntityData.create(p, T, &why) catch |err| {
+        if (err != error.Closing) p.say("can't have data of {s}: {s}", .{ T.name.slice(), why });
+        return .none;
+    };
+    return x.given();
 }
 
 pub fn query(p: *PluginScene, T: Skry.TypeId) W.Query(Skry.AnyValue) {
@@ -772,7 +830,7 @@ pub fn query(p: *PluginScene, T: Skry.TypeId) W.Query(Skry.AnyValue) {
 pub const View = struct {
     of: *PluginScene,
 
-    /// Its epoch, which `generation` returns.
+    /// Its epoch, which `changes` returns.
     epoch: u64,
 
     listed: u64,
@@ -793,7 +851,7 @@ pub const View = struct {
         p.views.give(v);
     }
 
-    pub fn generation(v: *View) u64 {
+    pub fn changes(v: *View) u64 {
         return v.listed;
     }
 
@@ -815,7 +873,11 @@ pub const View = struct {
         return .from(v.of.scene.types(v.arena.allocator()) catch return .empty);
     }
 
-    pub fn having(v: *View, component: []const u8) []const W.EntityId {
+    pub fn having(v: *View, T: Skry.TypeId) skry.ConstSlice(W.EntityId) {
+        return .from(v.havingNamed(v.of.nameOf(T) orelse return .empty));
+    }
+
+    pub fn havingNamed(v: *View, component: []const u8) []const W.EntityId {
         v.lock.lock();
         defer v.lock.unlock();
         return v.of.scene.having(v.arena.allocator(), component) catch return &.{};
@@ -827,7 +889,11 @@ pub const View = struct {
         return v.of.scene.allEdits(v.arena.allocator()) catch return &.{};
     }
 
-    pub fn hit(v: *View, ray: W.Ray, with: []const skry.String) ?W.EntityId {
+    pub fn hit(v: *View, T: Skry.TypeId, ray: W.Ray) skry.Opt(W.EntityId) {
+        return .from(v.hitNamed(ray, &.{.from(v.of.nameOf(T) orelse return .none)}));
+    }
+
+    pub fn hitNamed(v: *View, ray: W.Ray, with: []const skry.String) ?W.EntityId {
         v.lock.lock();
         defer v.lock.unlock();
         return v.of.scene.hit(v.arena.allocator(), ray, with) catch null;
@@ -889,8 +955,29 @@ pub fn removeEntity(p: *PluginScene, handle: W.GameHandle) void {
     p.scene.removeEntity(p.things, handle) catch p.say("out of memory to remove an entity", .{});
 }
 
+pub fn detachHandle(p: *PluginScene, P: Skry.TypeId, handle: W.GameHandle, rounds: u32) void {
+    const phase = PluginPhases.phase(@ptrCast(p.things), P) orelse return;
+    p.scene.detachHandle(handle, phase.pipeline, rounds) catch p.say("out of memory to detach an entity", .{});
+}
+
+pub fn attachHandle(p: *PluginScene, entity: W.EntityId, handle: W.GameHandle) W.SceneError.Error!void {
+    p.scene.attachHandle(entity, handle) catch |err| return switch (err) {
+        error.Taken => rt.explain(p.things.tasks.runtime, error.Failed, "another entity has that handle", .{}),
+        error.OutOfMemory, error.NotFound => |x| p.explained(entity, "", "", x),
+    };
+}
+
 pub fn fromHandle(p: *PluginScene, handle: W.GameHandle) W.EntityId {
     return p.scene.fromHandle(p.things, handle) catch p.noEntity();
+}
+
+pub fn find(p: *PluginScene, handle: W.GameHandle) skry.Opt(W.EntityId) {
+    return .from(p.scene.find(handle) catch null);
+}
+
+pub fn lent(p: *PluginScene) W.Heap {
+    const use = p.scene.detached.here() orelse return .none;
+    return if (use.memory != null) Usage.heapBy(use) else .none;
 }
 
 pub fn fromId(p: *PluginScene, entity: W.EntityId) skry.Opt(W.GameHandle) {
@@ -910,23 +997,23 @@ fn noEntity(p: *PluginScene) W.EntityId {
     return @fromBackingInt(0);
 }
 
-pub fn add(p: *PluginScene, entity: W.EntityId, component: []const u8) W.SceneError {
+pub fn addNamed(p: *PluginScene, entity: W.EntityId, component: []const u8) W.SceneError {
     return .from(p.said(entity, component, "", p.scene.edit(entity, component, null, undefined, &p.history.pending)));
 }
 
-pub fn set(p: *PluginScene, entity: W.EntityId, component: []const u8, field: []const u8, value: W.SettingValue) W.SceneError {
+pub fn setNamed(p: *PluginScene, entity: W.EntityId, component: []const u8, field: []const u8, value: W.SettingValue) W.SceneError {
     return .from(p.said(entity, component, field, p.scene.edit(entity, component, field, value, &p.history.pending)));
 }
 
-pub fn remove(p: *PluginScene, entity: W.EntityId, component: []const u8) W.SceneError {
+pub fn removeNamed(p: *PluginScene, entity: W.EntityId, component: []const u8) W.SceneError {
     return .from(p.said(entity, component, "", p.scene.remove(entity, component, &p.history.pending)));
 }
 
-pub fn hold(p: *PluginScene, entity: W.EntityId, component: []const u8, held: ?W.Held) W.SceneError {
+pub fn holdNamed(p: *PluginScene, entity: W.EntityId, component: []const u8, held: ?W.Held) W.SceneError {
     return .from(p.said(entity, component, "", p.scene.holdNamed(entity, component, held, &p.history.pending)));
 }
 
-pub fn letGo(p: *PluginScene, entity: W.EntityId, component: []const u8) W.SceneError {
+pub fn letGoNamed(p: *PluginScene, entity: W.EntityId, component: []const u8) W.SceneError {
     return .from(p.said(entity, component, "", p.scene.letGoNamed(entity, component, &p.history.pending)));
 }
 
@@ -937,7 +1024,7 @@ pub fn picker(p: *PluginScene) W.Picker {
     });
 }
 
-pub fn show(p: *PluginScene, ui: Ui.View, entities: []const W.EntityId, component: []const u8, changed: Drawn.Changed) void {
+pub fn showNamed(p: *PluginScene, ui: Ui.View, entities: []const W.EntityId, component: []const u8, changed: Drawn.Changed) void {
     if (entities.len == 0) return changed.drop();
     Drawn.show(p, ui, entities, component, changed) catch p.say("out of memory to show {s}", .{component});
 }
@@ -1018,7 +1105,16 @@ pub fn pushActiveCamera(p: *PluginScene, camera: W.EntityId) Skry.Owned {
     return .from(p.scene.cameras.say(p.things, camera) catch return .none);
 }
 
-pub fn watch(p: *PluginScene, component: []const u8, added: Watcher.Function, removed: Watcher.Function) Skry.Owned {
+pub fn watch(p: *PluginScene, T: Skry.TypeId, added: Watcher.Function, removed: Watcher.Function) Skry.Owned {
+    const name = p.nameOf(T) orelse {
+        added.drop();
+        removed.drop();
+        return .none;
+    };
+    return p.watchNamed(name, added, removed);
+}
+
+pub fn watchNamed(p: *PluginScene, component: []const u8, added: Watcher.Function, removed: Watcher.Function) Skry.Owned {
     return Watcher.create(p.scene, p.things, component, added, removed) catch |err| {
         if (err == error.OutOfMemory) p.say("out of memory to watch {s}", .{component});
         added.drop();
@@ -1074,7 +1170,7 @@ const MadeType = struct {
     }
 
     fn end(m: *MadeType) void {
-        if (m.mapping.table != null) m.mapping.drop();
+        m.mapping.drop();
         m.mapping = .none;
         if (m.declared) m.of.scene.undeclare(&m.handle.component);
         m.declared = false;

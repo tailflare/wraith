@@ -16,6 +16,7 @@ const Composition = sys.Win32.Graphics.DirectComposition;
 const Direct3D = sys.Win32.Graphics.Direct3D;
 const Format = Dxgi.Common.DXGI_FORMAT;
 const HWND = sys.Win32.Foundation.HWND;
+const HANDLE = sys.Win32.Foundation.HANDLE;
 const Error = root.Error;
 const check = dxgi.check;
 
@@ -24,12 +25,12 @@ pub const Device = struct {
     device: *D.ID3D11Device,
     context: *D.ID3D11DeviceContext,
 
-    /// Our own, on the GPU, or drawn by the CPU without one.
+    /// On the GPU, or drawn by the CPU without one.
     pub fn create() error{NoDevice}!Device {
         return createWith(.{});
     }
 
-    /// Small enough that the driver needs no threads of its own.
+    /// Without the driver's threads, for small work.
     pub fn createQuiet() error{NoDevice}!Device {
         return createWith(.{ .D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS = true });
     }
@@ -41,6 +42,13 @@ pub const Device = struct {
             if (com.ok(make(null, driver, sys.none(sys.Win32.Foundation.HMODULE), flags, null, 0, D.D3D11_SDK_VERSION, &d.device, null, &d.context))) return d;
         }
         return error.NoDevice;
+    }
+
+    /// Locks it, so another thread can present with it while this one fills textures.
+    pub fn share(d: Device) error{NoDevice}!void {
+        const lock = com.query(D.ID3D11Multithread, d.context) orelse return error.NoDevice;
+        defer com.release(lock);
+        _ = lock.SetMultithreadProtected(sys.of(true));
     }
 
     /// Call once everything made on it is gone.
@@ -191,10 +199,9 @@ pub const Drawer = struct {
         if (viewOf(texture)) |v| com.release(v);
     }
 
-    /// `l`'s newest frame, in `f`, until the next call or `f` is freed. 0 if there hasn't been one. Returns the previous one if the newest isn't ready.
-    pub fn follow(d: *Drawer, f: *Follower, l: *Live) root.Texture {
-        if (l.take()) |n| {
-            defer l.giveBack(&n);
+    /// `l`'s `taken`, in `f`, until the next call or `f` is freed. The previous one if it's null or isn't ready, or 0 without one.
+    pub fn follow(d: *Drawer, f: *Follower, l: *Live, taken: ?Live.Newest) root.Texture {
+        if (taken) |n| {
             d.take(f, &n) catch |err| {
                 f.close();
                 // It can have gone since, with the game's device or size
@@ -351,6 +358,12 @@ pub const Screen = struct {
     /// Shows `chain` in a transparent window.
     composed: ?Composed = null,
 
+    /// Signalled as each frame may be presented.
+    turn: HANDLE,
+
+    /// `turn` came for the next frame.
+    is_ready: bool = false,
+
     back: ?*Target = null,
     width: u32,
     height: u32,
@@ -414,21 +427,34 @@ pub const Screen = struct {
             .Scaling = if (options.clear) .DXGI_SCALING_STRETCH else .DXGI_SCALING_NONE,
             .SwapEffect = .DXGI_SWAP_EFFECT_FLIP_DISCARD,
             .AlphaMode = if (options.clear) .DXGI_ALPHA_MODE_PREMULTIPLIED else .DXGI_ALPHA_MODE_UNSPECIFIED,
+            .Flags = flags,
         };
         var chain: *Dxgi.IDXGISwapChain1 = undefined;
         if (options.clear) {
             try check(factory.CreateSwapChainForComposition(com.unknown(on.device), &desc, null, &chain));
             errdefer com.release(chain);
-            return .{ .on = on, .chain = chain, .composed = try .init(device, window, chain), .width = desc.Width, .height = desc.Height };
+            const turn = try turnOf(chain);
+            errdefer _ = sys.Win32.Foundation.CloseHandle(turn);
+            return .{ .on = on, .chain = chain, .turn = turn, .composed = try .init(device, window, chain), .width = desc.Width, .height = desc.Height };
         }
         try check(factory.CreateSwapChainForHwnd(com.unknown(on.device), window, &desc, null, null, &chain));
+        errdefer com.release(chain);
         // Alt+Enter isn't ours to take
         _ = factory.MakeWindowAssociation(window, .{ .DXGI_MWA_NO_WINDOW_CHANGES = true, .DXGI_MWA_NO_ALT_ENTER = true });
-        return .{ .on = on, .chain = chain, .width = desc.Width, .height = desc.Height };
+        return .{ .on = on, .chain = chain, .turn = try turnOf(chain), .width = desc.Width, .height = desc.Height };
+    }
+
+    const flags: Dxgi.DXGI_SWAP_CHAIN_FLAG = .{ .DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT = true };
+
+    fn turnOf(chain: *Dxgi.IDXGISwapChain1) Error!HANDLE {
+        const newer = com.query(Dxgi.IDXGISwapChain2, chain) orelse return error.Failed;
+        defer com.release(newer);
+        return sys.opt(newer.GetFrameLatencyWaitableObject()) orelse error.Failed;
     }
 
     pub fn deinit(s: *Screen) void {
         s.letGo();
+        _ = sys.Win32.Foundation.CloseHandle(s.turn);
         if (s.composed) |d| d.deinit();
         com.release(s.chain);
         s.* = undefined;
@@ -447,7 +473,7 @@ pub const Screen = struct {
         const w, const h = .{ @max(width, 1), @max(height, 1) };
         if (w == s.width and h == s.height) return;
         s.letGo();
-        try check(s.chain.ResizeBuffers(0, w, h, .DXGI_FORMAT_UNKNOWN, 0));
+        try check(s.chain.ResizeBuffers(0, w, h, .DXGI_FORMAT_UNKNOWN, @bitCast(flags)));
         s.width = w;
         s.height = h;
     }
@@ -462,12 +488,21 @@ pub const Screen = struct {
         return s.back.?;
     }
 
+    /// Waits up to `ms` until a frame can be presented. NVIDIA's driver spins if it's `present` that waits.
+    pub fn ready(s: *Screen, ms: u32) bool {
+        if (!s.is_ready) s.is_ready = sys.Win32.System.Threading.WaitForSingleObject(s.turn, ms) == .WAIT_OBJECT_0;
+        return s.is_ready;
+    }
+
     /// Waits for the display if `wait`, else skips it while the last is still going out.
     pub fn present(s: *Screen, wait: bool) Error!bool {
         const hr = s.chain.Present(@intFromBool(wait), .{ .DXGI_PRESENT_DO_NOT_WAIT = !wait });
         if (hr == Dxgi.DXGI_ERROR_WAS_STILL_DRAWING) return false;
         try check(hr);
-        return hr != sys.Win32.Foundation.DXGI_STATUS_OCCLUDED;
+        // Nothing went out, so its turn isn't used
+        if (hr == sys.Win32.Foundation.DXGI_STATUS_OCCLUDED) return false;
+        s.is_ready = false;
+        return true;
     }
 };
 
@@ -567,18 +602,24 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
         resolved = one;
         context.ResolveSubresource(@ptrCast(one), 0, @ptrCast(back), 0, desc.Format);
     }
-    desc.Usage = .D3D11_USAGE_STAGING;
-    desc.BindFlags = .{};
-    desc.CPUAccessFlags = .{ .D3D11_CPU_ACCESS_READ = true };
-    desc.MiscFlags = .{};
-    var staging: *D.ID3D11Texture2D = undefined;
-    try check(device.CreateTexture2D(&desc, null, &staging));
+    const staging = try stagingOf(device, &desc);
     defer com.release(staging);
     context.CopyResource(@ptrCast(staging), @ptrCast(resolved orelse back));
     var m: D.D3D11_MAPPED_SUBRESOURCE = .{};
     try check(context.Map(@ptrCast(staging), 0, .D3D11_MAP_READ, 0, &m));
     defer context.Unmap(@ptrCast(staging), 0);
     return .copy(a, @ptrCast(m.pData.?), m.RowPitch, desc.Width, desc.Height, root.fromDxgi(desc.Format) orelse return error.Unsupported, false);
+}
+
+/// A texture like `desc` that the CPU can read, which `desc` becomes.
+fn stagingOf(device: *D.ID3D11Device, desc: *D.D3D11_TEXTURE2D_DESC) Error!*D.ID3D11Texture2D {
+    desc.Usage = .D3D11_USAGE_STAGING;
+    desc.BindFlags = .{};
+    desc.CPUAccessFlags = .{ .D3D11_CPU_ACCESS_READ = true };
+    desc.MiscFlags = .{};
+    var staging: *D.ID3D11Texture2D = undefined;
+    try check(device.CreateTexture2D(desc, null, &staging));
+    return staging;
 }
 
 /// See `root.read`. Its first slice, if it's an array, through one staging copy.
@@ -592,21 +633,21 @@ pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture
     var desc: D.D3D11_TEXTURE2D_DESC = .{};
     source.GetDesc(&desc);
     if (desc.SampleDesc.Count > 1) return root.unsupported(why, .{ .multisampled = desc.SampleDesc.Count });
-    var levels: root.Levels = try .init(a, why, root.fromDxgi(desc.Format) orelse return root.unsupported(why, .{ .dxgi = desc.Format }), desc.Width, desc.Height, desc.MipLevels);
+    const count = desc.MipLevels;
+    const first = texture.first(desc.Width, desc.Height, count);
+    var levels: root.Levels = try .init(a, why, root.fromDxgi(desc.Format) orelse return root.unsupported(why, .{ .dxgi = desc.Format }), desc.Width, desc.Height, count, first);
     errdefer levels.deinit(a);
+    desc.Width = levels.read.width;
+    desc.Height = levels.read.height;
+    desc.MipLevels = levels.read.levels;
     desc.ArraySize = 1;
-    desc.Usage = .D3D11_USAGE_STAGING;
-    desc.BindFlags = .{};
-    desc.CPUAccessFlags = .{ .D3D11_CPU_ACCESS_READ = true };
-    desc.MiscFlags = .{};
-    var staging: *D.ID3D11Texture2D = undefined;
-    try check(device.CreateTexture2D(&desc, null, &staging));
+    const staging = try stagingOf(device, &desc);
     defer com.release(staging);
-    for (0..desc.MipLevels) |l| context.CopySubresourceRegion(@ptrCast(staging), @intCast(l), 0, 0, 0, @ptrCast(source), @intCast(l), null);
-    for (0..desc.MipLevels) |l| {
+    for (first..count) |l| context.CopySubresourceRegion(@ptrCast(staging), @intCast(l - first), 0, 0, 0, @ptrCast(source), @intCast(l), null);
+    for (first..count) |l| {
         var m: D.D3D11_MAPPED_SUBRESOURCE = .{};
-        try check(context.Map(@ptrCast(staging), @intCast(l), .D3D11_MAP_READ, 0, &m));
-        defer context.Unmap(@ptrCast(staging), @intCast(l));
+        try check(context.Map(@ptrCast(staging), @intCast(l - first), .D3D11_MAP_READ, 0, &m));
+        defer context.Unmap(@ptrCast(staging), @intCast(l - first));
         levels.add(@ptrCast(m.pData.?), m.RowPitch, @intCast(l));
     }
     return levels.read;
@@ -702,8 +743,8 @@ pub const Shared = struct {
     }
 
     /// False if every place but the newest's is being read.
-    pub fn copy(s: *Shared, back: *const Back, sent: Live.Sent, _: [Live.most]bool) Error!bool {
-        const to = try s.locked.take() orelse return false;
+    pub fn copy(s: *Shared, back: *const Back, sent: Live.Sent, reading: [Live.most]bool) Error!bool {
+        const to = try s.locked.take(reading) orelse return false;
         defer s.locked.done(sent);
         const cx = s.on.context;
         const timed = if (s.timer) |*x| x.begin(.{ .on = s.on }) else false;
@@ -992,6 +1033,7 @@ test "a window's shown, and drawn on again at another size, whether or not it's 
             try s.resize(size, size);
             var d: Drawer = try .init(device);
             defer d.deinit();
+            try testing.expect(s.ready(1000));
             d.clear(try s.target(), .{ 0.5, 0, 0, 0.5 });
             _ = try s.present(false);
         }

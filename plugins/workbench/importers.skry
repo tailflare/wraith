@@ -14,6 +14,7 @@ struct ImporterOptions {
 error ImportError {
     /// It isn't one of these files, or it's damaged.
     Unreadable,
+
     Failed,
 }
 

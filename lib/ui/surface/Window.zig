@@ -27,6 +27,7 @@ pub const Options = struct {
 
     /// What its banner says, if anything.
     banner: []const u8 = "",
+
     color: ?paint.Color = null,
     buttons: []const ui_frame.Button = &.{ .minimize, .maximize, .close },
 
@@ -60,6 +61,7 @@ events: ?native.Window.Events,
 
 /// How solid its ground is. Any thread.
 opacity: os.atomic.Value(f32) = .init(1),
+
 closed: os.sync.Signal = .{},
 
 // Its thread's
@@ -74,26 +76,12 @@ pub fn open(a: std.mem.Allocator, options: Options) !*Window {
     const w = try a.create(Window);
     errdefer a.destroy(w);
     w.* = .{ .a = a, .thread = undefined, .on = undefined, .draw = options.draw, .banner = options.banner, .color = options.color, .buttons = options.buttons, .events = options.events };
-    w.thread = try .start(a, .{ .icon = options.icon, .frame = .{ .ctx = w, .func = frame } });
+    w.thread = try .start(a, .{ .name = options.title, .icon = options.icon, .frame = .{ .ctx = w, .func = frame } });
     errdefer w.thread.stop();
     const at = native.centred(options.width, options.height);
     w.on = try .create(a, w.thread, .{ .x = at.x, .y = at.y, .width = at.width, .height = at.height, .decorated = true, .drawn_frame = true, .taskbar = true, .topmost = options.topmost }, .{ .ctx = w, .func = onMessage });
     errdefer w.on.destroy();
-    const Make = struct {
-        w: *Window,
-        options: *const Options,
-        failed: ?anyerror = null,
-
-        fn go(m: *@This()) void {
-            m.w.shown = Shown.init(m.w.a, m.w.on.handle, m.options.surface) catch |err| {
-                m.failed = err;
-                return;
-            };
-        }
-    };
-    var make: Make = .{ .w = w, .options = &options };
-    try w.thread.run(&make, Make.go);
-    if (make.failed) |err| return err;
+    try Shown.start(&w.shown, w.a, w.thread, w.on.handle, options.surface);
     w.on.setTitle(options.title);
     if (options.visible) w.on.show(options.activate);
     return w;
@@ -121,14 +109,9 @@ pub fn wait(w: *Window) void {
     _ = w.closed.wait(null);
 }
 
-/// On any thread but its own.
+/// On any thread but the window's.
 pub fn close(w: *Window) void {
-    w.thread.run(w, struct {
-        fn go(x: *Window) void {
-            if (x.shown) |*s| s.deinit();
-            x.shown = null;
-        }
-    }.go) catch {};
+    Shown.stop(&w.shown, w.thread);
     w.on.destroy();
     w.thread.stop();
     w.a.destroy(w);

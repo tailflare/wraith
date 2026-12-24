@@ -17,6 +17,7 @@ paths: []const []const u8 = &.{},
 
 /// Its text when last read, as reading it is slow.
 text: []const u8 = "",
+
 changes: ?u32 = null,
 
 pub fn init(a: std.mem.Allocator, edits: *Edits, project: W.Project) Starts {

@@ -2,6 +2,8 @@
 
 const std = @import("std");
 const Debugging = @import("Debugging.zig");
+const Families = @import("Families.zig");
+const File = @import("File.zig");
 const Environment = @import("panels/Environment.zig");
 const Shared = @import("Shared.zig");
 const units = @import("units.zig");
@@ -14,6 +16,10 @@ const Status = @This();
 
 shared: *Shared,
 arena: std.heap.ArenaAllocator,
+families: Families,
+
+/// What knows the game's name.
+file: *File,
 
 /// What says how many errors there have been.
 log: *@import("panels/Log.zig"),
@@ -27,6 +33,7 @@ at: ?u64 = null,
 drawing: bool = false,
 
 pub fn deinit(s: *Status) void {
+    s.families.deinit();
     s.arena.deinit();
 }
 
@@ -53,6 +60,11 @@ fn describe(s: *Status, a: std.mem.Allocator, ui: Ui.View) !void {
     const how = line.with(.{ .key = .from("how"), .spacing = 6 }).row();
     how.with(.{ .width = 8 }).canvas(8, .init(s, light));
     say(how, .soft, if (stopped != null) "Stopped" else if (s.drawing) "Running" else "Not drawing");
+    const game = line.with(.{ .key = .from("game"), .spacing = 4 }).row();
+    const name = s.file.gameName();
+    game.with(.{ .tone = .soft, .cut = true, .tip = .from(name) }).text(try short(a, name));
+    if (s.shared.project.unsaved()) game.with(.{ .key = .from("unsaved"), .tone = .warning, .tip = .from("Unsaved changes") }).text("*");
+    try s.families.build(a, game);
     if (stopped) |one| {
         var crashed: usize = 0;
         for (d.stopped) |*x| crashed += @intFromBool(x.reason == .crash);
@@ -79,6 +91,16 @@ fn describe(s: *Status, a: std.mem.Allocator, ui: Ui.View) !void {
         if (i == 0 or x.isDrawing) say(line, .soft, units.say(a, "{s} {d:.0} fps", .{ s.shared.loops.name(&s.shared.titles, x), x.frames.stats().fps }));
     }
     say(line, .soft, units.say(a, "{s} pid {d}", .{ Environment.arch, std.os.windows.GetCurrentProcessId() }));
+}
+
+/// Characters of the game's name shown, the rest in its tip.
+const name_most = 30;
+
+fn short(a: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]const u8 {
+    var it = (std.unicode.Utf8View.init(name) catch return name).iterator();
+    for (0..name_most) |_| _ = it.nextCodepointSlice() orelse return name;
+    if (it.i == name.len) return name;
+    return std.fmt.allocPrint(a, "{s}…", .{std.mem.trimEnd(u8, name[0..it.i], " -:")});
 }
 
 fn say(ui: Ui.View, tone: Ui.Tone, text: []const u8) void {

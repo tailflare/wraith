@@ -10,14 +10,17 @@ struct About {
 
     /// Wraith's DLL in the game, and its address.
     runtime: string,
+
     base: usize,
 
     /// The game's exe and Wraith's copy. Null until known.
     exe: string,
+
     install: ?Install,
 
     /// Wraith's folders: roaming settings, local data, and the list of dev plugins.
     roaming: string,
+
     local: string,
     devPlugins: string,
 

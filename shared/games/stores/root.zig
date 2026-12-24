@@ -23,7 +23,6 @@ pub const isGdk = xbox.isGdk;
 
 /// A Steam app's header in Steam's library cache.
 pub const steamArt = steam.art;
-pub const ArtShape = steam.Shape;
 
 pub const Store = enum {
     steam,
@@ -73,7 +72,7 @@ pub const Found = struct {
 
 /// Where to look. `ofMachine` has this PC's, and tests use their own.
 pub const Places = struct {
-    /// Steam's own folder.
+    /// Steam's folder.
     steam: ?[]const u8 = null,
 
     /// Epic's `.item` manifests.
@@ -168,10 +167,10 @@ fn archOf(arena: std.mem.Allocator, io: std.Io, game: W.Install) Error!?W.Arch {
     return null;
 }
 
-/// `identify`, with what its install's folder and the exe's own say.
+/// `identify`, with what the install's folder and the exe's say.
 pub fn identifyGame(arena: std.mem.Allocator, io: std.Io, exe: []const u8, places: Places) Error!W.Install {
     var out = try withFolder(arena, io, try identify(arena, io, exe, places));
-    // The exe's own folder too, if it's deeper than the install's
+    // The exe's folder too, if it's deeper than the install's
     var anticheat: detect.anticheat.List = .{};
     try anticheat.items.appendSlice(arena, out.anticheat.slice());
     try detect.anticheat.ofGame(arena, io, exe, &anticheat);
@@ -264,7 +263,7 @@ pub fn idOf(arena: std.mem.Allocator, store: Store, key: []const u8) Error![]con
     return text;
 }
 
-/// A known game's id is its own, whatever the store.
+/// A known game has the same id in every store.
 fn install(arena: std.mem.Allocator, io: std.Io, f: Found, places: Places) Error!W.Install {
     const k = f.known;
     var anticheat: []W.AntiCheat = &.{};

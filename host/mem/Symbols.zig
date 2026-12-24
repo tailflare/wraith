@@ -14,12 +14,16 @@ vtable: *const VTable,
 
 pub const VTable = struct {
     resolve: ?*const fn (context: ?*anyopaque, name: []const u8) ?usize = null,
+
     /// In `a`. Null if nothing named contains it.
     describe: ?*const fn (context: ?*anyopaque, a: std.mem.Allocator, address: usize) error{OutOfMemory}!?[]u8 = null,
+
     /// A module, or `module:section`.
     extent: ?*const fn (context: ?*anyopaque, name: []const u8) ?Extent = null,
+
     /// Finds `sig`, maybe from an earlier scan. `name` is what a new scan is logged as.
     scan: ?*const fn (context: ?*anyopaque, sig: Sig, name: []const u8) Address = null,
+
     /// Why a name it knows didn't resolve. Null if it doesn't know it.
     why: ?*const fn (context: ?*anyopaque, name: []const u8) ?Miss = null,
 };

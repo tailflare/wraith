@@ -1,4 +1,4 @@
-//! GameInput (v0): reads pads when there's no XInput, and hides keyboard, mouse and pad readings from the game. Hooks readings as the game gets them.
+//! GameInput (v0): reads pads when there's no XInput, and hides readings from the game as it gets them.
 
 const GameInput = @This();
 

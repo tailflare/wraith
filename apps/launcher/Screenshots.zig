@@ -36,6 +36,7 @@ looks: kit.ToastWindow.Options,
 
 /// What says how each went, while it's on.
 toasts: ?*kit.ToastWindow = null,
+
 keys: ?*window.Thread = null,
 failed: bool = false,
 

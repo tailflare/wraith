@@ -1,6 +1,5 @@
-//! Game code in JS. Each namespace is a global: `Game.spawn(3)` calls, `Game.count` reads and `Game.count = 2` writes.
-//! `Game.Mob.at(address)` views memory as a struct, through Wraith's guarded memory.
-//! A view's value is its address, so `+a === +b` compares two. `Game.addresses.spawn()` gives an address.
+//! Game code in JS, each namespace a global: `Game.spawn(3)`, `Game.count = 2`, `Game.addresses.spawn()`.
+//! `Game.Mob.at(address)` views memory. A view's value is its address, so `+a === +b` compares two.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -22,6 +21,7 @@ pub const Thing = union(enum) {
 
     /// A struct or trait itself.
     type: DeclId,
+
     view: script.View,
 
     /// A namespace's addresses.

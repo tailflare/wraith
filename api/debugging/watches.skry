@@ -7,6 +7,7 @@ error WatchError {
 
     /// Not code, for `Watches.instruction`.
     InvalidInstruction,
+
     Unreadable,
     Failed,
 }
@@ -24,6 +25,7 @@ struct WatchUse {
 
     /// How many bytes were used, which can go past the watched ones.
     size: u16,
+
     reads: bool,
     writes: bool,
     times: u64,
@@ -33,6 +35,7 @@ struct WatchUse {
 
     /// As of its last: the registers just after, or just before for `Watches.instruction`.
     cpu: Cpu,
+
     thread: u32,
 }
 

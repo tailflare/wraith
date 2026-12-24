@@ -27,6 +27,7 @@ error ManagedError {
 
     /// The method did.
     Threw,
+
     Failed,
 }
 
@@ -54,6 +55,7 @@ struct ManagedClass {
 
     /// Its base class's name, or empty.
     parent: string,
+
     shape: ManagedShape,
 
     /// Size in bytes, with the object header. 0 in a list.
@@ -84,6 +86,7 @@ struct ManagedMethod {
 
     /// Its return type.
     type: string,
+
     isStatic: bool,
 }
 
@@ -102,6 +105,7 @@ union ManagedValue: ManagedValueKind {
 
     /// A whole number, an enum, or an object by its address.
     integer: i64,
+
     number: f64,
 
     /// Text, a character, or an enum member's name.
@@ -161,10 +165,12 @@ trait ManagedRuntime {
 
     /// Its field, or one of its bases'.
     fn get(object: usize, field: string) ManagedError!ManagedValue;
+
     fn set(object: usize, field: string, value: ManagedValue) ManagedError!void;
 
     /// The value of a static or const, like `Game.Player:count`. Can run its class's static constructor.
     fn getStatic(member: string) ManagedError!ManagedValue;
+
     fn setStatic(member: string, value: ManagedValue) ManagedError!void;
 
     /// The `System.Type` of `class`, as `typeof` gives it. The runtime's, so `hold` it to keep it.

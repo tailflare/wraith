@@ -55,7 +55,7 @@ const Made = struct {
     fn end(_: *Things.Thing) void {}
 
     fn destroy(t: *Things.Thing) void {
-        const m: *Made = @alignCast(@fieldParentPtr("thing", t));
+        const m = t.as(Made);
         m.editor.release();
         m.a.destroy(m);
     }
@@ -81,17 +81,13 @@ const Added = struct {
         x.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Added {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Added);
         x.from.languages.remove(x.language);
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Added);
         x.from.a.destroy(x);
     }
 };
@@ -121,15 +117,15 @@ test "an editor's there for what shows it after its plugin, whose languages go w
     defer h.deinit();
     const editors = h.plugins[0].editors();
     const json =
-        \\{ "name": "Ini", "extensions": ["ini"], "comments": [{ "begin": ";" }] }
+        \\{ "name": "Example", "extensions": ["example"], "comments": [{ "begin": ";" }] }
     ;
     const language = editors.addLanguage(json);
-    const e = editors.make(.{ .text = .from("; one"), .language = .from("ini") });
+    const e = editors.make(.{ .text = .from("; one"), .language = .from("example") });
     const held = kit.Editor.of(e).?;
     held.refs.retain();
-    try testing.expectEqualStrings("Ini", held.code.colours.?.language.is.name);
+    try testing.expectEqualStrings("Example", held.code.colours.?.language.is.name);
     language.drop();
-    try testing.expectEqual(null, h.display.editors.languages.named("ini"));
+    try testing.expectEqual(null, h.display.editors.languages.named("example"));
     h.plugins[0].unload();
     try testing.expectEqualStrings("; one", held.text().slice());
     held.release();

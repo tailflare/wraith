@@ -45,11 +45,16 @@ test {
     _ = @import("types/said.zig");
     _ = @import("audio/Audio.zig");
     _ = @import("time/Clocks.zig");
+    _ = @import("files/Bytes.zig");
     _ = @import("files/GameFiles.zig");
+    _ = @import("files/PluginGameFiles.zig");
+    _ = @import("files/paths.zig");
     _ = @import("files/Picking.zig");
     _ = @import("assets/Names.zig");
+    _ = @import("assets/Offers.zig");
     _ = @import("assets/PluginAssets.zig");
     _ = @import("files/record.zig");
+    _ = @import("Saver.zig");
     _ = Tasks;
     _ = Usage;
     _ = Runtime;

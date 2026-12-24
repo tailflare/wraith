@@ -9,6 +9,7 @@ pub const Slice = os.memory.PageSlice;
 
 /// Allocates within `near_range` of `target`, or null if there's no space.
 pub const allocNear = os.memory.allocNear;
+
 pub const allocNearSpan = os.memory.allocNearSpan;
 pub const allocAny = os.memory.allocAny;
 pub const free = os.memory.free;

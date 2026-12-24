@@ -130,12 +130,8 @@ const Facts = struct {
         x.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Facts {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Facts);
         {
             x.host.lock.lock();
             defer x.host.lock.unlock();
@@ -145,7 +141,7 @@ const Facts = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Facts);
         x.host.a.destroy(x);
     }
 };
@@ -219,12 +215,8 @@ pub const Tile = struct {
         t.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Tile {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const tile = of(t);
+        const tile = t.as(Tile);
         const s = tile.host;
         {
             s.lock.lock();
@@ -236,7 +228,7 @@ pub const Tile = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const tile = of(t);
+        const tile = t.as(Tile);
         const a = tile.host.a;
         free(a, tile.tile);
         a.destroy(tile);

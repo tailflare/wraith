@@ -16,9 +16,10 @@ file: std.Io.File,
 
 /// Guards `queue`, held only to add to it or swap it out.
 lock: os.sync.Mutex = .{},
+
 queue: std.ArrayList(u8) = .empty,
 
-/// What the writer has taken from `queue`, kept for its room.
+/// What the writer has taken from `queue`. Swapped with it, so its memory is reused.
 writing: std.ArrayList(u8) = .empty,
 
 /// Held while writing, so `flush` and the writer take turns.
@@ -30,8 +31,7 @@ writer: ?os.thread.Thread = null,
 
 pub const Error = error{ OutOfMemory, CantOpen };
 
-/// `name` in `dir`, made with its folders, after deleting all but the newest of the others there. `gpa` is the
-/// one lines are queued in, and it frees it with `close`.
+/// Opens `name` in `dir`, making its folders and deleting all but the newest other logs there. `gpa` is for queued lines and this, which `close` frees.
 pub fn open(gpa: std.mem.Allocator, dir: []const u8, name: []const u8) Error!*File {
     std.Io.Dir.cwd().createDirPath(io, dir) catch return error.CantOpen;
     prune(gpa, dir, name) catch {};
@@ -81,7 +81,7 @@ pub fn writeRaw(f: *File, text: []const u8) void {
     f.wake.set();
 }
 
-/// Writes what's queued now, on this thread.
+/// Writes what's queued, on this thread.
 pub fn flush(f: *File) void {
     f.write_lock.lock();
     defer f.write_lock.unlock();

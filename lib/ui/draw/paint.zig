@@ -164,6 +164,7 @@ pub const Style = struct {
 
     /// As CSS has sizes, the em.
     size: f32,
+
     color: Color,
 
     /// Added between letters.
@@ -171,6 +172,7 @@ pub const Style = struct {
 
     /// All in capitals, however it's written.
     caps: bool = false,
+
     glow: ?Glow = null,
 
     /// Down its letters, instead of `color`.
@@ -194,17 +196,18 @@ pub const Style = struct {
 
     /// Its width less the last letter's spacing, as it looks.
     fn wide(s: Style, text: []const u8) f32 {
-        return if (text.len == 0) 0 else s.width(text) - s.spacing;
+        return s.trimmed(text, s.width(text));
     }
 
     /// As much of `text` from its start as `room` holds.
     pub fn fitting(s: Style, text: []const u8, room: f32) struct { len: usize, width: f32 } {
+        const font = s.baked();
         var x: f32 = 0;
         var it: Letters = .{ .text = text };
         while (true) {
             const at = it.at;
             const letter = it.next() orelse break;
-            const next = x + s.glyph(letter).advance + s.spacing;
+            const next = x + c.wraith_advance(font, s.height(), s.cased(letter)) + s.spacing;
             if (next - s.spacing > room) return .{ .len = at, .width = x };
             x = next;
         }
@@ -223,10 +226,18 @@ pub const Style = struct {
         return .{ .style = s, .block = b, .rest = text };
     }
 
-    fn glyph(s: Style, letter: c.ImWchar) c.WraithGlyph {
-        var out: c.WraithGlyph = undefined;
-        c.wraith_glyph(s.face.font, s.height(), if (s.caps) capital(letter) else letter, &out);
-        return out;
+    /// Looked up once for a run of letters, as finding it takes longer than a letter does.
+    fn baked(s: Style) *c.ImFontBaked {
+        return c.wraith_baked(s.face.font, s.height()).?;
+    }
+
+    fn cased(s: Style, letter: c.ImWchar) c.ImWchar {
+        return if (s.caps) capital(letter) else letter;
+    }
+
+    /// `width`, less the spacing after its last letter.
+    fn trimmed(s: Style, text: []const u8, all: f32) f32 {
+        return if (text.len == 0) 0 else all - s.spacing;
     }
 };
 
@@ -249,6 +260,7 @@ pub const Side = enum { left, center, right };
 pub const Block = struct {
     /// How wide they may be, null for as wide as the longest.
     room: ?f32 = null,
+
     side: Side = .left,
 
     /// What to do with longer text.
@@ -276,13 +288,17 @@ const Lines = struct {
         const room = l.block.room orelse return .{ .text = line, .width = s.wide(line) };
         switch (l.block.fit) {
             .spill => {},
-            .cut => if (s.fitting(line, room).len < line.len) {
-                const left = line[0..s.fitting(line, room - s.width(dots)).len];
-                return .{ .text = left, .width = s.width(left) + s.wide(dots), .cut = true };
+            .cut => {
+                const all = s.fitting(line, room);
+                if (all.len == line.len) return .{ .text = line, .width = s.trimmed(line, all.width) };
+                const end_width = s.width(dots);
+                const left = s.fitting(line, room - end_width);
+                return .{ .text = line[0..left.len], .width = left.width + s.trimmed(dots, end_width), .cut = true };
             },
             .wrap => {
-                const fits = s.fitting(line, room).len;
-                if (fits == line.len) return .{ .text = line, .width = s.wide(line) };
+                const all = s.fitting(line, room);
+                const fits = all.len;
+                if (fits == line.len) return .{ .text = line, .width = s.trimmed(line, all.width) };
                 // At a space, or within a word too long for a line
                 var first: Letters = .{ .text = line };
                 _ = first.next();
@@ -381,7 +397,7 @@ pub const Painter = struct {
     pub fn path(p: Painter, points: []const Vec2f, color: Color, thickness: f32, closed: bool) void {
         if (points.len < 2) return;
         if (closed) return c.ImDrawList_AddPolyline(p.list, ims(points), std.math.cast(c_int, points.len) orelse return, color, thickness, c.ImDrawFlags_Closed);
-        // Drawn in chunks, as ImGui allocates for the longest line yet and one that grows would allocate every frame. They share a segment so there's no gap
+        // Drawn in chunks sharing a segment, so there's no gap. ImGui allocates for the longest line yet, so one that grows would allocate every frame
         var rest = points;
         while (true) {
             const part = rest[0..@min(rest.len, most_at_once)];
@@ -761,11 +777,12 @@ pub const Painter = struct {
 
     /// Lines of text from their top left, giving the size they took.
     pub fn block(p: Painter, s: Style, x: f32, y: f32, b: Block, str: []const u8) Vec2f {
-        const size = s.measure(b, str);
-        const room = b.room orelse size.x;
+        const room = b.room orelse if (b.side == .left) 0 else s.measure(b, str).x;
+        var size: Vec2f = .{ .x = 0, .y = 0 };
         var it = s.lines(b, str);
-        var at = y;
-        while (it.next()) |l| : (at += s.height()) {
+        while (it.next()) |l| {
+            const at = y + size.y;
+            defer size = .{ .x = @max(size.x, l.width), .y = size.y + s.height() };
             const left = x + switch (b.side) {
                 .left => 0,
                 .center => (room - l.width) / 2,
@@ -780,12 +797,14 @@ pub const Painter = struct {
     fn letters(p: Painter, s: Style, left: f32, top: f32, str: []const u8, stops: []const Stop) f32 {
         // Drawn before any room's reserved, as a new glyph can move the others' in the atlas
         const wide = s.width(str);
+        const font = s.baked();
         const y = top;
         const high = s.height();
         var x = left;
         var it: Letters = .{ .text = str };
         while (it.next()) |letter| {
-            const g = s.glyph(letter);
+            var g: c.WraithGlyph = undefined;
+            c.wraith_glyph(font, high, s.cased(letter), &g);
             defer x += g.advance + s.spacing;
             if (!g.visible) continue;
             const x0 = x + g.x0;

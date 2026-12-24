@@ -3,6 +3,7 @@
 const std = @import("std");
 const lib_view = @import("lib_view");
 const handlers = lib_view.handlers;
+const answered = lib_view.answered;
 const copied = @import("lib_memory").copied;
 const wraith = @import("wraith");
 const Edits = @import("Edits.zig");
@@ -87,6 +88,7 @@ const Asking = enum {
 
     /// Whether it's added to the project or replaces it.
     editing,
+
     exporting,
 
     /// It's done, with something to say of it.
@@ -101,9 +103,9 @@ pub fn init(shared: *Shared) File {
 }
 
 pub fn deinit(f: *File) void {
-    if (f.reading.table != null) f.reading.drop();
-    if (f.installing.table != null) f.installing.drop();
-    if (f.picking.table != null) f.picking.drop();
+    f.reading.drop();
+    f.installing.drop();
+    f.picking.drop();
     f.arena.deinit();
     f.exporting.deinit();
     for ([_]*Text{ &f.path, &f.problem, &f.told, &f.game }) |t| t.deinit();
@@ -242,14 +244,9 @@ fn startBrowse(f: *File) !void {
     });
 }
 
-fn gotPath(f: *File) void {
-    const p = f.picking;
-    f.picking = .none;
-    defer p.drop();
-    var out: wraith.skry.Result(W.FilesError, String) = undefined;
-    const path: anyerror!String = if (p.take(&out)) |_| out.get() else |err| err;
-    const picked = (path catch |err| return f.fail(err)).optional() orelse return;
-    f.path.set(f.shared.a, picked) catch |err| f.fail(err);
+fn gotPath(f: *File, got: anyerror![]const u8) void {
+    const picked = got catch |err| return f.fail(err);
+    if (picked.len > 0) f.path.set(f.shared.a, picked) catch |err| f.fail(err);
 }
 
 fn installIt(f: *File) void {
@@ -300,21 +297,16 @@ fn tell(f: *File, comptime fmt: []const u8, args: anytype) void {
 pub fn follow(f: *File) void {
     f.exporting.follow();
     if (f.shared.project.ended()) |how| f.did(how);
-    if (f.reading.table != null and f.reading.settled()) f.took() catch |err| f.fail(err);
-    if (f.picking.table != null and f.picking.settled()) f.gotPath();
-    if (f.installing.table == null or !f.installing.settled()) return;
-    const p = f.installing;
-    f.installing = .none;
-    defer p.drop();
-    var out: Changed = undefined;
-    const changes: anyerror!wraith.skry.Slice(W.PluginChange) = if (p.take(&out)) |_| out.get() else |err| err;
+    if (answered(&f.reading)) |got| f.took(got) catch |err| f.fail(err);
+    if (answered(&f.picking)) |got| f.gotPath(got);
+    const changes = answered(&f.installing) orelse return;
     if (f.is_needed) return f.gotNeeded(changes) catch |err| f.fail(err);
     f.installed(changes catch |err| return f.fail(err)) catch |err| return f.fail(err);
     f.drop();
 }
 
 /// Says what the project needed that wasn't here, after anything still said of the import.
-fn gotNeeded(f: *File, changes: anyerror!wraith.skry.Slice(W.PluginChange)) !void {
+fn gotNeeded(f: *File, changes: anyerror![]W.PluginChange) !void {
     var arena: std.heap.ArenaAllocator = .init(f.shared.a);
     defer arena.deinit();
     const a = arena.allocator();
@@ -322,18 +314,18 @@ fn gotNeeded(f: *File, changes: anyerror!wraith.skry.Slice(W.PluginChange)) !voi
     const all = changes catch |err| return f.tell("{s}Can't install what it needs: {s}", .{ before, try a.dupe(u8, f.shared.why(err)) });
     if (all.len == 0) return;
     const ids = try a.alloc([]const u8, all.len);
-    for (all.slice(), ids) |x, *id| id.* = x.id.slice();
+    for (all, ids) |x, *id| id.* = x.id.slice();
     f.tell("{s}Installed what it needs: {s}.", .{ before, try std.mem.join(a, ", ", ids) });
 }
 
 /// Says it is, and what it needed that wasn't.
-fn installed(f: *File, changes: wraith.skry.Slice(W.PluginChange)) !void {
+fn installed(f: *File, changes: []const W.PluginChange) !void {
     var arena: std.heap.ArenaAllocator = .init(f.shared.a);
     defer arena.deinit();
     const a = arena.allocator();
     const p = &f.package.?;
     var others: std.ArrayList([]const u8) = .empty;
-    for (changes.slice()) |x| if (!std.mem.eql(u8, x.id.slice(), p.id.slice())) try others.append(a, x.id.slice());
+    for (changes) |x| if (!std.mem.eql(u8, x.id.slice(), p.id.slice())) try others.append(a, x.id.slice());
     const listed = try std.mem.join(a, ", ", others.items);
     f.tell("Installed {s}{s}{s}.", .{ p.plugin.title.slice(), if (listed.len > 0) ", and what it needs: " else "", listed });
 }
@@ -358,14 +350,10 @@ fn confirm(f: *File) !void {
     f.ask(if (f.package != null) .package else .editing);
 }
 
-fn took(f: *File) !void {
-    const p = f.reading;
-    f.reading = .none;
-    defer p.drop();
-    var out: wraith.skry.Result(W.PackageError, W.PluginPackage) = undefined;
-    try p.take(&out);
+fn took(f: *File, got: anyerror!W.PluginPackage) !void {
+    const package = try got;
     // It only exists until this thread gets something else
-    f.package = try copied(f.arena.allocator(), try out.get());
+    f.package = try copied(f.arena.allocator(), package);
     f.import = try Edits.fromPackage(f.arena.allocator(), &f.package.?);
     try f.confirm();
 }

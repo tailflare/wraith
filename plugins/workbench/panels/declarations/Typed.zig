@@ -42,7 +42,7 @@ pub fn open(p: *Typed, shared: *Shared) void {
 
 pub fn close(p: *Typed) void {
     // Waits for running lookups
-    if (p.group.table != null) p.group.drop();
+    p.group.drop();
     p.view.close();
     p.made.deinit();
     p.bytes.deinit();

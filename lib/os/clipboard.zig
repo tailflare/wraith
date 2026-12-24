@@ -15,6 +15,7 @@ pub const Error = error{
 
     /// Another program is using it.
     Busy,
+
     Failed,
 };
 
@@ -22,7 +23,7 @@ pub const Error = error{
 pub fn setText(a: std.mem.Allocator, text: []const u8) Error!void {
     const wide = std.fmt.allocPrint(a, "{f}", .{std.unicode.fmtUtf8(text)}) catch return error.OutOfMemory;
     defer a.free(wide);
-    const units = std.unicode.utf8ToUtf16LeAllocZ(a, wide) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
+    const units = try sys.wide(a, wide) orelse return error.Failed;
     defer a.free(units);
     return set(.CF_UNICODETEXT, &.{std.mem.sliceAsBytes(units[0 .. units.len + 1])});
 }

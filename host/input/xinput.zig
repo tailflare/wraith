@@ -26,6 +26,7 @@ pub const dll_names = [_][]const u8{ "xinput1_4.dll", "xinput1_3.dll", "xinput9_
 
 /// `XInputGetStateEx`, which has no name: `XInputGetState` plus the guide button.
 pub const get_state_ex_ordinal = 100;
+
 pub const slots = 4;
 
 /// `XInputGetStateEx`'s guide button, which the header doesn't have.

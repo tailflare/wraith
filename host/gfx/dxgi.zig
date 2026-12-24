@@ -1,4 +1,4 @@
-//! D3D10, D3D11 and D3D12 through DXGI. D3D12 needs the present queue, found by watching submissions. Fullscreen becomes a borderless window.
+//! D3D10, D3D11 and D3D12 through DXGI. D3D12's present queue is found by watching submissions.
 
 const std = @import("std");
 const hook = @import("host_hook");
@@ -11,6 +11,7 @@ const Reader = @import("lib_handover").Reader;
 const handed = @import("handed.zig");
 const devices = @import("lib_devices").d3d11;
 const Tracker = @import("tracker.zig").Tracker;
+const Seen = @import("seen/dxgi.zig");
 
 const log = std.log.scoped(.gfx);
 const sys = os.sys;
@@ -65,6 +66,7 @@ fn descOf(swap_chain: *SwapChain) ?Dxgi.DXGI_SWAP_CHAIN_DESC {
 
 /// Calls nested on a thread, as `Present1` can go through `Present`, so each is reported once.
 var presents: os.thread.Count = .{};
+
 var resizes: os.thread.Count = .{};
 
 /// While a thread makes ours, so it isn't taken for the game's.
@@ -102,15 +104,20 @@ pub const Path = struct {
     gpa: std.mem.Allocator,
     tracker: Tracker(Source),
 
+    /// What the game's devices make and draw with, where the listener wants it.
+    seen: ?Seen,
+
     /// Held while hooks are added.
     lock: os.sync.Mutex = .{},
 
     /// Swap chains that are told they're fullscreen.
     fakes: [8]Fake = @splat(.{}),
+
     fakes_lock: os.sync.RwLock = .{},
 
     /// The color spaces the game last set.
     color_spaces: [8]Colored = @splat(.{}),
+
     color_spaces_next: usize = 0,
 
     /// What the game's presenting with now.
@@ -121,6 +128,7 @@ pub const Path = struct {
 
     /// The direct queue the game last submitted on, with a reference.
     queue: os.atomic.Value(?*D3D12.ID3D12CommandQueue) = .init(null),
+
     queue_lock: os.sync.RwLock = .{},
 
     /// A swap chain told it's fullscreen, and how its window was before it went borderless.
@@ -194,17 +202,24 @@ pub const Path = struct {
 
     fn init(gpa: std.mem.Allocator, listener: gfx.Listener) !*Path {
         const p = try gpa.create(Path);
-        p.* = .{ .gpa = gpa, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{ .path = p } } };
+        p.* = .{ .gpa = gpa, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{ .path = p } }, .seen = if (listener.resources) |r| .init(r) else null };
+        p.findDevices();
         return p;
     }
 
     /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
     pub fn destroy(p: *Path) bool {
-        if (!handed.remove(methods)) return false;
+        const clear = if (p.seen) |*s| s.close() else true;
+        if (!handed.remove(methods) or !clear) return false;
         p.tracker.deinit();
         if (p.queue.load(.acquire)) |q| _ = q.Release();
         p.gpa.destroy(p);
         return true;
+    }
+
+    /// Hooks what makes devices, in the DLLs that have loaded since.
+    pub fn findDevices(p: *Path) void {
+        if (p.seen) |*s| s.findExports();
     }
 
     pub fn enable(p: *Path) void {
@@ -230,6 +245,7 @@ pub const Path = struct {
 
     /// Hooks `swap_chain`'s methods, where they aren't yet.
     fn watch(p: *Path, swap_chain: *SwapChain) void {
+        if (p.seen) |*s| watchDevice(s, swap_chain);
         p.lock.lock();
         defer p.lock.unlock();
         const v = swap_chain.vtbl;
@@ -248,6 +264,24 @@ pub const Path = struct {
         if (com.query(Dxgi.IDXGISwapChain1, swap_chain)) |s| {
             defer _ = s.Release();
             p.add(Present1, s.vtbl.Present1, "Present1");
+        }
+    }
+
+    /// For a device made before we came.
+    fn watchDevice(seen: *Seen, swap_chain: *SwapChain) void {
+        switch (apiOf(swap_chain) orelse return) {
+            inline .d3d10, .d3d11, .d3d12 => |api| {
+                const Device = switch (api) {
+                    .d3d10 => D3D10.ID3D10Device,
+                    .d3d11 => D3D11.ID3D11Device,
+                    .d3d12 => D3D12.ID3D12Device,
+                    else => comptime unreachable,
+                };
+                const device = deviceOf(Device, swap_chain) orelse return;
+                defer _ = device.Release();
+                @field(seen, @tagName(api)).watch(device);
+            },
+            else => {},
         }
     }
 
@@ -402,7 +436,9 @@ pub const Path = struct {
     fn beginPresent(p: *Path, swap_chain: *SwapChain, interval: u32) bool {
         if (presents.enter() != 1) return false;
         p.interval = interval;
-        return p.tracker.present(swap_chain);
+        const reported = p.tracker.present(swap_chain);
+        if (reported) if (p.seen) |*s| s.step(p.tracker.frame.?.device);
+        return reported;
     }
 
     fn endPresent(p: *Path, reported: bool) void {

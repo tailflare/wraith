@@ -1,4 +1,4 @@
-//! A module's code from its file on disk, laid out as if loaded. For code hooked before our snapshot. The caller reads the file.
+//! A module's code from its file, laid out as if loaded, for code hooked before our snapshot. The caller reads the file.
 
 const DiskImage = @This();
 

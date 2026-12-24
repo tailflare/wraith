@@ -19,6 +19,7 @@ const log = std.log.scoped(.input);
 pub const Pad = struct {
     /// A bit per `PadButton`.
     buttons: u32 = 0,
+
     leftX: f32 = 0,
     leftY: f32 = 0,
     rightX: f32 = 0,
@@ -64,6 +65,7 @@ last: [input.max_pads]?Pad = @splat(null),
 
 /// A copy of `last` for any thread.
 seen_lock: os.sync.Mutex = .{},
+
 seen: [input.max_pads]?Pad = @splat(null),
 
 pub fn start(allocator: std.mem.Allocator, router: *Router) !*Pads {

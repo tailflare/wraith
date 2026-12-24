@@ -16,10 +16,12 @@ const rt = @import("skry_rt_zig");
 const Calls = @import("game/Calls.zig");
 const Game = @import("game/Game.zig");
 const ScopedLog = @import("ScopedLog.zig");
+const Bytes = @import("files/Bytes.zig");
 const Clipboard = @import("files/Clipboard.zig");
+const Compression = @import("files/Compression.zig");
 const Files = @import("files/Files.zig");
 const ScriptFile = @import("ScriptFile.zig");
-const GameFiles = @import("files/GameFiles.zig");
+const PluginGameFiles = @import("files/PluginGameFiles.zig");
 const PluginAssets = @import("assets/PluginAssets.zig");
 const Frames = @import("graphics/Frames.zig");
 const Images = @import("graphics/Images.zig");
@@ -124,6 +126,7 @@ locating: Locating,
 scripts: Sessions.Api,
 
 files: Files,
+game_files: PluginGameFiles,
 
 /// Every plugin's assets.
 assets: PluginAssets,
@@ -182,8 +185,9 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
         .calls = .{ .things = &l.things, .api = h.api },
         .provided = .{ .plugin = plugin, .things = &l.things },
         .scripts = .{ .things = &l.things, .plugins = h.scripts },
-        .assets = .{ .things = &l.things, .assets = h.assets },
+        .assets = .{ .things = &l.things, .assets = h.assets, .game_files = &l.game_files },
         .files = .{ .tasks = &l.tasks, .things = &l.things, .id = plugin.id, .folder = o.folder, .project = if (std.mem.eql(u8, o.of, ScriptFile.Place.project)) &h.player.project else null, .about = h.about },
+        .game_files = .{ .files = &l.files, .seen = h.game_files },
         .shaders = .{ .things = &l.things, .files = &l.files, .plugin = o.of, .api = h.api, .daemon = h.daemon },
         .handed = .{ .lifetime = l },
         .locating = .{ .lifetime = l },
@@ -425,11 +429,19 @@ const Handed = struct {
     }
 
     pub fn gameFiles(h: *Handed) W.GameFiles {
-        return .from(h.lifetime.plugin.host.game_files orelse &GameFiles.unhooked);
+        return .from(&h.lifetime.game_files);
     }
 
     pub fn assets(h: *Handed) W.Assets {
         return .from(&h.lifetime.assets);
+    }
+
+    pub fn bytes(h: *Handed) W.Bytes {
+        return .from(@as(*Bytes.Api, @ptrCast(&h.lifetime.things)));
+    }
+
+    pub fn compression(h: *Handed) W.Compression {
+        return .from(@as(*Compression.Api, @ptrCast(&h.lifetime.things)));
     }
 
     pub fn clipboard(h: *Handed) W.Clipboard {

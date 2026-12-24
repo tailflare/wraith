@@ -92,8 +92,8 @@ pub fn close(w: *Window) void {
         w.cast.close();
         w.picture.close();
         w.details.close();
-        if (w.speed_panel.table != null) w.speed_panel.drop();
-        if (w.settings_panel.table != null) w.settings_panel.drop();
+        w.speed_panel.drop();
+        w.settings_panel.drop();
         w.settings_page.deinit();
     }
     w.made = false;

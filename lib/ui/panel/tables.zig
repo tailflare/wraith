@@ -41,7 +41,11 @@ pub fn sizeOf(n: *const Node, v: *const Tree.Rowed) Table.Size {
     const titled = for (v.columns) |one| {
         if (one.title.len > 0) break true;
     } else false;
-    if (titled) return if (n.size == .small) .small else .normal;
+    if (titled) return switch (n.size) {
+        .small => .small,
+        .big => .pictures,
+        else => .normal,
+    };
     return if (n.size == .small) .names else .tall;
 }
 

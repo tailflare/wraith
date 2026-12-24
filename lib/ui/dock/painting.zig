@@ -305,9 +305,7 @@ const Painting = struct {
             if (p.icon) |of| w.icon(.{ .x = tab.x + 10, .y = tab.y, .w = 14, .h = tab.h }, 13, if (on) colors.accent else lit, of);
             w.p.textIn(style.in(lit), .{ .x = tab.x + 12 + mark, .y = tab.y, .w = room, .h = tab.h }, .left, p.title);
             if (count.len > 0) w.p.textIn(small.in(if (on) colors.accent else colors.dim), .{ .x = tab.x + 12 + mark + room, .y = tab.y, .w = extra, .h = tab.h }, .right, count);
-            if (p.unsaved and !on_cross) {
-                w.p.disc(.{ .x = cross.x + 6, .y = @round(cross.y + cross.h / 2) - 3, .w = 6, .h = 6 }, 0, 1, colors.warn);
-            } else if (p.document != null and tab.w > 60 and (on or s.hover > 0)) w.icon(cross, 11, if (on_cross) colors.text else fade(colors.dim, if (on) 1 else s.hover), icon("x"));
+            if (p.document != null and tab.w > 60 and (on or s.hover > 0)) w.icon(cross, 11, if (on_cross) colors.text else fade(colors.dim, if (on) 1 else s.hover), icon("x"));
             // Tooltips show the full text if it was cut short
             if (room + 1 < style.width(p.title) and (s.entered orelse 0) > 0.4) w.tip(p.title);
 
@@ -349,7 +347,7 @@ const Painting = struct {
 
     /// The width after its title, for its count and close button.
     fn extraWidth(x: *const Painting, p: *const Page, count: []const u8) f32 {
-        return (if (count.len > 0) x.w.mono(11).width(count) + 7 else 0) + @as(f32, if (p.document != null or p.unsaved) 18 else 0);
+        return (if (count.len > 0) x.w.mono(11).width(count) + 7 else 0) + @as(f32, if (p.document != null) 18 else 0);
     }
 
     fn markWidth(p: *const Page) f32 {

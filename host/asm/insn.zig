@@ -10,16 +10,23 @@ const is64 = builtin.cpu.arch == .x86_64;
 
 pub const DecodedInsn = struct {
     len: u8,
+
     /// Absolute target of an IP-relative branch or operand.
     rel_target: ?usize,
+
     disp_offset: u8,
+
     /// 0 if not IP-relative.
     disp_size: u8,
+
     branch: bool,
+
     /// Only legacy encodings have one, VEX and EVEX are `.other`.
     map: Map,
+
     opcode: u8,
     modrm: ?ModRm,
+
     /// x64 only.
     rex: ?Rex,
 
@@ -88,8 +95,10 @@ const Reference = struct {
     kind: enum {
         branch,
         ip_relative,
+
         /// x64 with a 0x67 prefix, wraps at 4 GB
         eip_relative,
+
         /// `[disp]` with no base or index, moffs too
         absolute,
     },
@@ -205,8 +214,10 @@ fn described(d: *Decoded, instruction: usize) !DecodedInsn {
 /// Where an instruction's operands and next address sit, for signatures that mask build-specific bytes.
 pub const Layout = struct {
     len: u8,
+
     /// The displacement and immediates, in no particular order.
     fields: [3]Field = undefined,
+
     fields_len: u8 = 0,
     flow: Flow = .next,
 
@@ -393,7 +404,7 @@ pub const Access = W.MemoryAccess;
 /// The most memory operands one instruction has, like `movs`'s two.
 pub const max_accesses = 4;
 
-/// The memory an instruction will read or write, given `cpu`. Leaves out stack slots of `push`, `call` and similar, and fs or gs operands. `lea` reads nothing.
+/// The memory an instruction will use, given `cpu`. Not the stack of `push` or `call`, nor fs and gs operands.
 pub fn accessesOf(bytes: []const u8, address: usize, cpu: *const W.Cpu, out: *[max_accesses]Access) ![]Access {
     var d: Decoded = undefined;
     try disassembleBytes(bytes, &d);

@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const atomic = @import("lib_atomic");
 const sys = @import("sys.zig");
 const memory = @import("memory.zig");
+const time = @import("time.zig");
 const Threading = sys.Win32.System.Threading;
 const Native = sys.Win32.System.Native;
 const F = sys.Win32.Foundation;
@@ -95,9 +96,39 @@ pub fn sleepMs(ms: u32) void {
     _ = sleep.load(.monotonic)(ms, 0);
 }
 
+/// Blocks this thread for exactly `ns`, asleep for all but the end.
+pub fn waitNanos(ns: u64) void {
+    // How late the timer can be
+    const early = std.time.ns_per_ms;
+    const start = time.nanos();
+    const till = start +| ns;
+    if (ns > early) sleepNanos(ns - early);
+    while (time.nanos() < till) atomic.spinLoopHint();
+}
+
+/// To about half a millisecond, whatever the process's timer resolution.
+pub fn sleepNanos(ns: u64) void {
+    const timer = sys.opt(Threading.CreateWaitableTimerExW(null, null, Threading.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, @bitCast(Threading.SYNCHRONIZATION_ACCESS_RIGHTS.TIMER_ALL_ACCESS)));
+    // Not before Windows 10 1803
+    const h = timer orelse return sleepMs(@intCast(@min(ns / std.time.ns_per_ms, std.math.maxInt(u32) - 1)));
+    defer _ = F.CloseHandle(h);
+    // Relative, in 100 ns
+    var due: i64 = -@as(i64, @intCast(@min(ns / 100, std.math.maxInt(i64))));
+    if (!sys.ok(Threading.SetWaitableTimer(h, &due, 0, null, null, F.FALSE))) return;
+    _ = Threading.WaitForSingleObject(h, Threading.INFINITE);
+}
+
 /// Lets another ready thread run first.
 pub fn yield() void {
     _ = Threading.SwitchToThread();
+}
+
+/// Whether this one's loading or unloading a DLL. It can't wait for others, as they'd wait for it to load one.
+pub fn isInLoader() bool {
+    // `LoadOwner` in the TEB's `SameTebFlags`, from before the lock's taken
+    const flags: *align(1) const u16 = @ptrFromInt(@intFromPtr(std.os.windows.teb()) + if (@sizeOf(usize) == 8) 0x17ee else 0xfca);
+    if (flags.* & 0x1000 != 0) return true;
+    return @intFromPtr(std.os.windows.peb().LoaderLock.OwningThread) == currentId();
 }
 
 pub fn currentId() u32 {
@@ -267,6 +298,14 @@ test "ids differ between threads" {
     }.run);
     t.join();
     try std.testing.expect(other != 0 and other != currentId() and !isOurs());
+}
+
+test "waits as long as it's asked, and never less" {
+    for ([_]u64{ 0, 200_000, 5_000_000 }) |ns| {
+        const start = time.nanos();
+        waitNanos(ns);
+        try std.testing.expect(time.nanos() - start >= ns);
+    }
 }
 
 test "names, as they're given" {

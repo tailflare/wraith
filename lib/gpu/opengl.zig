@@ -1,4 +1,4 @@
-//! Draws with OpenGL on our own context, so the game's state is never touched. Uses OpenGL 1.1's fixed functions, which every driver has. No HDR.
+//! Draws with OpenGL 1.1's fixed functions, which every driver has, on our own context, so the game's state is never touched. No HDR.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -206,8 +206,7 @@ pub fn capture(a: std.mem.Allocator, handles: anytype, size: [2]u32) root.Captur
     return .copy(a, up.ptr, pitch, size[0], size[1], .r8g8b8a8_unorm, true);
 }
 
-/// See `root.read`. In the game's context, which is current as it presents, as a texture name means nothing in ours. Puts back
-/// what it changes. Compressed ones as they are, float ones as halves and the rest as 8 bits.
+/// See `root.read`. In the game's context, as texture names mean nothing in ours, and puts back what it changes. Float textures are read as halves, other uncompressed ones as 8 bits.
 pub fn readTexture(a: std.mem.Allocator, texture: root.Texture2D, why: *root.Unsupported) root.CaptureError!root.Read {
     if (sys.opt(gl("wglGetCurrentContext").?()) == null) return error.Failed;
     const name: u32 = @intCast(texture.handle);
@@ -223,7 +222,7 @@ pub fn readTexture(a: std.mem.Allocator, texture: root.Texture2D, why: *root.Uns
     const height = Saved.parameter(0, Gl.GL_TEXTURE_HEIGHT);
     const internal = Saved.parameter(0, GL_TEXTURE_INTERNAL_FORMAT);
     if (gl("glGetError").?() != 0 or width == 0 or height == 0) return root.unsupported(why, .{ .size = .{ .width = width, .height = height, .levels = 1 } });
-    // OpenGL 1.3's, so Windows' own 1.1 says it's a bad enum
+    // From OpenGL 1.3, so Windows' 1.1 says it's a bad enum
     const compressed = Saved.parameter(0, GL_TEXTURE_COMPRESSED) != 0 and gl("glGetError").?() == 0;
     for (0..16) |_| if (gl("glGetError").?() == 0) break;
     const as: ReadAs = if (compressed) .{ .format = compressedOf(internal) orelse return root.unsupported(why, .{ .opengl = internal }) } else .of(internal);
@@ -233,9 +232,10 @@ pub fn readTexture(a: std.mem.Allocator, texture: root.Texture2D, why: *root.Uns
     var count: u32 = 1;
     while (count < 32 and Saved.parameter(count, Gl.GL_TEXTURE_WIDTH) == @max(width >> @intCast(count), 1)) count += 1;
     _ = gl("glGetError").?();
-    var levels: root.Levels = try .init(a, why, as.format, width, height, count);
+    const first = texture.first(width, height, count);
+    var levels: root.Levels = try .init(a, why, as.format, width, height, count, first);
     errdefer levels.deinit(a);
-    for (0..count) |l| {
+    for (first..count) |l| {
         const room = levels.place(@intCast(l));
         if (compressed) get_compressed.?(Gl.GL_TEXTURE_2D, @intCast(l), room.ptr) else gl("glGetTexImage").?(Gl.GL_TEXTURE_2D, @intCast(l), Gl.GL_RGBA, as.pixel, room.ptr);
     }
@@ -331,10 +331,11 @@ fn compressedOf(internal: u32) ?root.Format {
     };
 }
 
-/// The game's frames in textures our device can open. OpenGL can't share its own, so frames are drawn to a D3D11 texture through `WGL_NV_DX_interop2`.
+/// The game's frames in textures our device can open. OpenGL can't share its textures, so frames are drawn to a D3D11 one through `WGL_NV_DX_interop2`.
 pub const Shared = struct {
     /// Ours, which shares a pixel format with the game's window.
     guest: Guest,
+
     on: d3d11.Device,
     does: Does,
 
@@ -343,6 +344,7 @@ pub const Shared = struct {
 
     /// The target to draw on. A multisampled frame is resolved first, which can't flip it.
     target: u32 = 0,
+
     resolved: u32 = 0,
     timer: ?Timer,
 
@@ -360,6 +362,7 @@ pub const Shared = struct {
 
         /// What a multisampled frame's resolved into, or 0.
         plain: u32,
+
         shared: d3d11.Shared,
     };
 

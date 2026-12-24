@@ -4,6 +4,9 @@ const std = @import("std");
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 
+/// Marks an entity in the game.
+pub const mark = @import("marker.zig").mark;
+
 /// For the root of each.
 pub const panic = @import("shared_crash").panic;
 
@@ -64,7 +67,7 @@ pub const In = struct {
     }
 };
 
-/// Where `logFn` writes: the plugin's own, from its `start`.
+/// Where `logFn` writes: the plugin's log, from its `start`.
 pub var log: W.Log = .none;
 
 /// For formatting log lines. Set with `log`.

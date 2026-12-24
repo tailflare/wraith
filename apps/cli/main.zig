@@ -175,7 +175,7 @@ pub fn main(init: std.process.Init) !u8 {
             try wrong.writeAll(usage_text);
             return 2;
         }
-        return if (try Repo.makeKey(a, init.io, out, wrong, args[3])) 0 else 1;
+        return if (try Repo.makeKey(init.io, out, wrong, args[3])) 0 else 1;
     }
     const command = commands.get(args[1]) orelse {
         try wrong.writeAll(usage_text);

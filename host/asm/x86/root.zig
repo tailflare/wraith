@@ -6,6 +6,7 @@ pub const bits = 32;
 
 /// `rel32` wraps, so it reaches everywhere.
 pub const near_reaches_all = true;
+
 pub const near_range: usize = std.math.maxInt(usize);
 
 pub fn reach(next_ip: usize, target: usize) ?i32 {

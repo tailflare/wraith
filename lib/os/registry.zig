@@ -13,9 +13,9 @@ pub const Error = error{ OutOfMemory, Unexpected };
 
 /// A string value, expanded. Null if it doesn't exist.
 pub fn stringAlloc(gpa: std.mem.Allocator, root: Root, view: View, key: []const u8, value: []const u8) Error!?[]u8 {
-    const key_w = try wide(gpa, key);
+    const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
-    const value_w = try wide(gpa, value);
+    const value_w = try sys.wide(gpa, value) orelse return error.Unexpected;
     defer gpa.free(value_w);
     const flags: Registry.REG_ROUTINE_FLAGS = .{ .RRF_RT_REG_SZ = true, .RRF_RT_REG_EXPAND_SZ = true, .RRF_SUBKEY_WOW6432KEY = view == .x86 };
     var len: u32 = 0;
@@ -24,7 +24,7 @@ pub fn stringAlloc(gpa: std.mem.Allocator, root: Root, view: View, key: []const 
     defer gpa.free(buf);
     len = @intCast(buf.len * 2);
     if (Registry.RegGetValueW(handleOf(root), key_w, value_w, flags, null, buf.ptr, &len) != .NO_ERROR) return null;
-    return try utf8(gpa, std.mem.sliceTo(buf[0 .. len / 2], 0));
+    return try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.sliceTo(buf[0 .. len / 2], 0));
 }
 
 /// A number. Null if it doesn't exist.
@@ -36,9 +36,9 @@ pub fn dword(root: Root, key: [*:0]const u16, value: [*:0]const u16) ?u32 {
 
 /// A string value without expanding `%VARS%`, like for `PATH`. Null if it doesn't exist.
 pub fn rawStringAlloc(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8) Error!?[]u8 {
-    const key_w = try wide(gpa, key);
+    const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
-    const value_w = try wide(gpa, value);
+    const value_w = try sys.wide(gpa, value) orelse return error.Unexpected;
     defer gpa.free(value_w);
     const flags: Registry.REG_ROUTINE_FLAGS = .{ .RRF_RT_REG_SZ = true, .RRF_RT_REG_EXPAND_SZ = true, .RRF_NOEXPAND = true };
     var len: u32 = 0;
@@ -47,7 +47,7 @@ pub fn rawStringAlloc(gpa: std.mem.Allocator, root: Root, key: []const u8, value
     defer gpa.free(buf);
     len = @intCast(buf.len * 2);
     if (Registry.RegGetValueW(handleOf(root), key_w, value_w, flags, null, buf.ptr, &len) != .NO_ERROR) return null;
-    return try utf8(gpa, std.mem.sliceTo(buf[0 .. len / 2], 0));
+    return try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.sliceTo(buf[0 .. len / 2], 0));
 }
 
 /// Plain, or `expand` for one holding `%VARS%`.
@@ -55,11 +55,11 @@ pub const StringKind = enum { plain, expand };
 
 /// Sets a string value, creating `key` if needed.
 pub fn setString(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8, data: []const u8, kind: StringKind) Error!void {
-    const key_w = try wide(gpa, key);
+    const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
-    const value_w = try wide(gpa, value);
+    const value_w = try sys.wide(gpa, value) orelse return error.Unexpected;
     defer gpa.free(value_w);
-    const data_w = try wide(gpa, data);
+    const data_w = try sys.wide(gpa, data) orelse return error.Unexpected;
     defer gpa.free(data_w);
     const reg_kind: Registry.REG_VALUE_TYPE = if (kind == .expand) .REG_EXPAND_SZ else .REG_SZ;
     const len: u32 = @intCast((data_w.len + 1) * 2);
@@ -68,9 +68,9 @@ pub fn setString(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []c
 
 /// Sets a number, creating `key` if needed.
 pub fn setDword(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8, data: u32) Error!void {
-    const key_w = try wide(gpa, key);
+    const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
-    const value_w = try wide(gpa, value);
+    const value_w = try sys.wide(gpa, value) orelse return error.Unexpected;
     defer gpa.free(value_w);
     var copy = data;
     if (Registry.RegSetKeyValueW(handleOf(root), key_w, value_w, @backingInt(Registry.REG_VALUE_TYPE.REG_DWORD), @ptrCast(&copy), @sizeOf(u32)) != .NO_ERROR) return error.Unexpected;
@@ -78,7 +78,7 @@ pub fn setDword(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []co
 
 /// Deletes a key and everything in it, if it exists.
 pub fn deleteKey(gpa: std.mem.Allocator, root: Root, key: []const u8) Error!void {
-    const key_w = try wide(gpa, key);
+    const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
     const got = Registry.RegDeleteTreeW(handleOf(root), key_w);
     if (got != .NO_ERROR and got != .ERROR_FILE_NOT_FOUND) return error.Unexpected;
@@ -86,9 +86,9 @@ pub fn deleteKey(gpa: std.mem.Allocator, root: Root, key: []const u8) Error!void
 
 /// Deletes a value, if it exists.
 pub fn deleteValue(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8) Error!void {
-    const key_w = try wide(gpa, key);
+    const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
-    const value_w = try wide(gpa, value);
+    const value_w = try sys.wide(gpa, value) orelse return error.Unexpected;
     defer gpa.free(value_w);
     const got = Registry.RegDeleteKeyValueW(handleOf(root), key_w, value_w);
     if (got != .NO_ERROR and got != .ERROR_FILE_NOT_FOUND) return error.Unexpected;
@@ -96,7 +96,7 @@ pub fn deleteValue(gpa: std.mem.Allocator, root: Root, key: []const u8, value: [
 
 /// The subkeys of `key`, or none if it's missing. Free with `freeNames`.
 pub fn subkeysAlloc(gpa: std.mem.Allocator, root: Root, view: View, key: []const u8) Error![]const []const u8 {
-    const key_w = try wide(gpa, key);
+    const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
     var h: Registry.HKEY = undefined;
     const access = Registry.REG_SAM_FLAGS.KEY_READ.with(.{ .KEY_WOW64_32KEY = view == .x86 });
@@ -115,7 +115,7 @@ pub fn subkeysAlloc(gpa: std.mem.Allocator, root: Root, view: View, key: []const
         const got = Registry.RegEnumKeyExW(h, i, &buf[0], &len, null, null, null, null);
         if (got == .ERROR_NO_MORE_ITEMS) break;
         if (got != .NO_ERROR) return error.Unexpected;
-        const name = try utf8(gpa, buf[0..len]);
+        const name = try std.unicode.wtf16LeToWtf8Alloc(gpa, buf[0..len]);
         names.append(gpa, name) catch |err| {
             gpa.free(name);
             return err;
@@ -131,14 +131,6 @@ pub fn freeNames(gpa: std.mem.Allocator, names: []const []const u8) void {
 
 fn handleOf(root: Root) Registry.HKEY {
     return if (root == .machine) Registry.HKEY_LOCAL_MACHINE else Registry.HKEY_CURRENT_USER;
-}
-
-fn wide(gpa: std.mem.Allocator, text: []const u8) Error![:0]u16 {
-    return std.unicode.utf8ToUtf16LeAllocZ(gpa, text) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
-}
-
-fn utf8(gpa: std.mem.Allocator, chars: []const u16) Error![]u8 {
-    return std.unicode.utf16LeToUtf8Alloc(gpa, chars) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
 }
 
 const testing = std.testing;

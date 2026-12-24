@@ -2,15 +2,11 @@
 
 const std = @import("std");
 
-pub const zip = @import("zip.zig");
+pub const zip = @import("lib_compression").zip;
 
 const Allocator = std.mem.Allocator;
 
-pub const File = struct {
-    /// Relative, with `/`.
-    path: []const u8,
-    data: []const u8,
-};
+pub const File = zip.File;
 
 /// Relative, with names Windows can have between each `/`, none starting with a dot.
 pub fn isValid(path: []const u8) bool {
@@ -40,7 +36,7 @@ pub fn read(a: Allocator, io: std.Io, folder: []const u8) ![]File {
     return out.items;
 }
 
-/// Makes `folder` contain only `files`, except names starting with a dot. Files already the same aren't written. `a` should be an arena.
+/// Makes `folder` contain only `files`, except names starting with a dot. Unchanged files aren't written. `a` should be an arena.
 pub fn write(a: Allocator, io: std.Io, folder: []const u8, files: []const File) !void {
     const there = try read(a, io, folder);
     for (files) |f| {
@@ -48,7 +44,7 @@ pub fn write(a: Allocator, io: std.Io, folder: []const u8, files: []const File) 
         const same = for (there) |t| {
             if (std.mem.eql(u8, f.path, t.path)) break std.mem.eql(u8, f.data, t.data);
         } else false;
-        if (!same) try writeOne(a, io, try std.fs.path.join(a, &.{ folder, f.path }), f.data);
+        if (!same) try writeOne(io, try std.fs.path.join(a, &.{ folder, f.path }), f.data);
     }
     for (there) |t| {
         for (files) |f| {
@@ -58,15 +54,11 @@ pub fn write(a: Allocator, io: std.Io, folder: []const u8, files: []const File) 
 }
 
 /// Writes to a temporary file first, so the old one stays until the new one is complete.
-pub fn writeOne(a: Allocator, io: std.Io, path: []const u8, data: []const u8) !void {
-    const cwd = std.Io.Dir.cwd();
-    const folder = std.fs.path.dirname(path) orelse ".";
-    try cwd.createDirPath(io, folder);
-    const part = try std.fmt.allocPrint(a, "{s}\\.{s}.part", .{ folder, std.fs.path.basename(path) });
-    defer a.free(part);
-    errdefer cwd.deleteFile(io, part) catch {};
-    try cwd.writeFile(io, .{ .sub_path = part, .data = data });
-    try cwd.rename(part, cwd, path, io);
+pub fn writeOne(io: std.Io, path: []const u8, data: []const u8) !void {
+    var file = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, data);
+    try file.replace(io);
 }
 
 const testing = std.testing;
@@ -94,8 +86,4 @@ test "a folder's files are as they're written, and no others" {
     try testing.expectEqualStrings("22", files[0].data);
     try tmp.dir.access(io, "its/.hidden", .{});
     try testing.expectError(error.InvalidPath, write(a, io, folder, &.{.{ .path = "../out.txt", .data = "" }}));
-}
-
-test {
-    _ = zip;
 }

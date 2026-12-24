@@ -82,13 +82,6 @@ fn walk(arena: std.mem.Allocator, io: std.Io, path: []const u8, depth: usize, bu
     }
 }
 
-/// What `pid` has loaded.
-pub fn ofModules(arena: std.mem.Allocator, pid: u32, into: *List) error{OutOfMemory}!void {
-    var modules = os.process.Modules.init(pid) catch return;
-    defer modules.deinit();
-    while (modules.next()) |name| try into.check(arena, name);
-}
-
 /// Running anywhere on the machine: processes and drivers, rather than with one game.
 pub fn system(arena: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const W.AntiCheat {
     var list: List = .{};

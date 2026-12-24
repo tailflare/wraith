@@ -5,7 +5,6 @@ const os = @import("lib_os");
 const dyn = @import("skry_dyn");
 const lib = @import("host_input");
 const wraith = @import("wraith");
-const rt = @import("skry_rt_zig");
 const Input = @import("../input/Input.zig");
 const Log = @import("shared_log");
 const Chosen = @import("../player/Chosen.zig");
@@ -14,7 +13,6 @@ const Field = @import("Field.zig");
 const PluginSettings = @import("PluginSettings.zig");
 const Things = @import("../Things.zig");
 const W = wraith.Wraith;
-const Skry = wraith.Skry;
 const skry = wraith.skry;
 const Scope = Declared.Scope;
 
@@ -22,8 +20,6 @@ const Store = @This();
 
 a: std.mem.Allocator,
 
-/// Makes `control`'s promises.
-runtime: rt.Runtime,
 log: *Log,
 
 /// Has the bindings that follow keys.
@@ -38,6 +34,9 @@ lock: os.sync.Mutex = .{},
 /// Running plugins' that have any.
 all: std.ArrayList(*Entry) = .empty,
 watches: Things.Watches(PluginSettings.Heard) = .{},
+
+/// Settings plugins say don't work here, the newest last.
+disabled: std.ArrayList(*Disabled) = .empty,
 
 /// One plugin's.
 pub const Entry = struct {
@@ -55,6 +54,86 @@ pub fn deinit(s: *Store) void {
     std.debug.assert(s.all.items.len == 0);
     s.all.deinit(s.a);
     s.watches.deinit(s.a);
+    s.disabled.deinit(s.a);
+}
+
+/// One plugin's word that a setting doesn't work in this game.
+const Disabled = struct {
+    thing: Things.Thing,
+    store: *Store,
+
+    /// Has its text.
+    arena: std.heap.ArenaAllocator,
+    name: W.SettingName,
+    why: []const u8,
+
+    pub fn drop(d: *Disabled) void {
+        d.thing.drop();
+    }
+
+    fn end(t: *Things.Thing) void {
+        const d = t.as(Disabled);
+        const s = d.store;
+        const g = blk: {
+            s.lock.lock();
+            defer s.lock.unlock();
+            _ = s.disabled.orderedRemove(std.mem.findScalar(*Disabled, s.disabled.items, d).?);
+            break :blk s.redo(d.name);
+        };
+        if (g) |x| s.changed(x);
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const d = t.as(Disabled);
+        const a = d.store.a;
+        d.arena.deinit();
+        a.destroy(d);
+    }
+
+    fn isOf(d: *const Disabled, plugin: []const u8, group: []const u8, setting: []const u8) bool {
+        return std.mem.eql(u8, d.name.plugin.slice(), plugin) and std.mem.eql(u8, d.name.group.slice(), group) and std.mem.eql(u8, d.name.setting.slice(), setting);
+    }
+};
+
+/// Until it's dropped.
+pub fn disable(s: *Store, things: *Things, name: W.SettingName, why: []const u8) error{ OutOfMemory, Closing }!*Disabled {
+    const d = try s.a.create(Disabled);
+    d.* = .{ .thing = .{ .things = things, .end = Disabled.end, .destroy = Disabled.destroy }, .store = s, .arena = .init(s.a), .name = undefined, .why = "" };
+    errdefer Disabled.destroy(&d.thing);
+    const a = d.arena.allocator();
+    d.name = .{ .plugin = .from(try a.dupe(u8, name.plugin.slice())), .group = .from(try a.dupe(u8, name.group.slice())), .setting = .from(try a.dupe(u8, name.setting.slice())) };
+    d.why = try a.dupe(u8, why);
+    const g = blk: {
+        s.lock.lock();
+        defer s.lock.unlock();
+        try s.disabled.ensureUnusedCapacity(s.a, 1);
+        try things.add(&d.thing);
+        s.disabled.appendAssumeCapacity(d);
+        break :blk s.redo(d.name);
+    };
+    if (g) |x| s.changed(x);
+    return d;
+}
+
+/// The newest reason `plugin`'s setting can't be used. Under the lock.
+fn whyNot(s: *const Store, plugin: []const u8, group: []const u8, setting: []const u8) ?[]const u8 {
+    var i = s.disabled.items.len;
+    while (i > 0) {
+        i -= 1;
+        const d = s.disabled.items[i];
+        if (d.isOf(plugin, group, setting)) return d.why;
+    }
+    return null;
+}
+
+/// Its value again, as whether it's disabled changed. Its group, if it's loaded. Under the lock.
+fn redo(s: *Store, name: W.SettingName) ?*Declared.Group {
+    const e = s.entryOf(name.plugin.slice()) orelse return null;
+    const g = e.declared.group(name.group.slice()) orelse return null;
+    const f = g.field(name.setting.slice()) orelse return null;
+    f.disabled = s.whyNot(e.declared.id, g.name, f.as.name);
+    g.rebuild() catch s.log.print(.err, e.declared.id, "out of memory for {s}", .{g.name});
+    return g;
 }
 
 /// Adds a plugin with its saved settings. Takes over `declared`.
@@ -67,7 +146,16 @@ pub fn add(s: *Store, declared: *Declared) error{OutOfMemory}!*Entry {
     {
         s.lock.lock();
         defer s.lock.unlock();
-        try s.all.append(s.a, e);
+        try s.all.ensureUnusedCapacity(s.a, 1);
+        for (declared.groups) |*g| {
+            var any = false;
+            for (g.fields) |*f| {
+                f.disabled = s.whyNot(declared.id, g.name, f.as.name);
+                any = any or f.disabled != null;
+            }
+            if (any) try g.rebuild();
+        }
+        s.all.appendAssumeCapacity(e);
     }
     s.told(null);
     return e;
@@ -186,9 +274,8 @@ fn load(s: *Store, d: *Declared) error{OutOfMemory}!void {
     }
 }
 
-// `Wraith.SettingsControl`, except `changed`
-
-fn listed(s: *Store, a: std.mem.Allocator) error{OutOfMemory}![]W.SettingGroup {
+/// Every plugin's, as they're shown, in `a`.
+pub fn list(s: *Store, a: std.mem.Allocator) error{OutOfMemory}![]W.SettingGroup {
     var out: std.ArrayList(W.SettingGroup) = .empty;
     s.lock.lock();
     defer s.lock.unlock();
@@ -201,24 +288,6 @@ fn listed(s: *Store, a: std.mem.Allocator) error{OutOfMemory}![]W.SettingGroup {
     }.before);
     for (all) |e| try e.declared.shown(a, &out);
     return out.items;
-}
-
-pub fn list(s: *Store) Skry.Promise(skry.Slice(W.SettingGroup)) {
-    const pair = rt.make(s.runtime, Skry.Promise(skry.Slice(W.SettingGroup))) catch return .none;
-    const groups = s.listed(rt.holding(&pair.resolver)) catch {
-        pair.resolver.fail(.internal);
-        return pair.promise;
-    };
-    rt.resolve(pair.resolver, skry.Slice(W.SettingGroup).from(groups));
-    return pair.promise;
-}
-
-pub fn changing(s: *Store, at: W.SettingName, to: Change) Skry.Promise(W.SettingError) {
-    s.change(at, to) catch |err| return switch (err) {
-        error.NotFound, error.Invalid => |e| .ready(s.runtime, e),
-        error.OutOfMemory => .failed(s.runtime, error.internal),
-    };
-    return .ready(s.runtime, {});
 }
 
 test {

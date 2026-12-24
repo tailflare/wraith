@@ -158,7 +158,7 @@ pub fn slotOf(l: *Live, a: Allocator, entity: W.EntityId) error{OutOfMemory}!u32
     return i;
 }
 
-/// A reader no longer has `entity`.
+/// A reader of `entity` is gone.
 pub fn release(l: *Live, entity: W.EntityId) void {
     l.lock.lock();
     defer l.lock.unlock();
@@ -170,7 +170,7 @@ pub fn release(l: *Live, entity: W.EntityId) void {
 }
 
 /// Each entity that has one there, in `a`. Any thread.
-pub fn those(l: *Live, a: Allocator) error{OutOfMemory}![]const W.EntityId {
+pub fn those(l: *Live, a: Allocator) error{OutOfMemory}![]W.EntityId {
     l.lock.lockShared();
     defer l.lock.unlockShared();
     const out = try a.alloc(W.EntityId, l.slots.count());

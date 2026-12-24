@@ -163,6 +163,7 @@ pub const Attached = struct {
 pub const Session = struct {
     /// Its holder's, its script's while it's on it, its console's, and each thing it's asked's.
     thing: Things.Thing,
+
     plugins: *Plugins,
     fibers: *Fibers,
 
@@ -177,6 +178,7 @@ pub const Session = struct {
 
     /// While it's on one.
     script: ?*Script = null,
+
     repl: W.ScriptRepl = .none,
 
     /// Whoever's in its script. A futex for `part`.
@@ -187,6 +189,7 @@ pub const Session = struct {
 
     /// Why it ended, if there's a reason.
     problem: []const u8 = "",
+
     asked: std.DoublyLinkedList = .{},
 
     /// Among its script's.
@@ -198,12 +201,8 @@ pub const Session = struct {
         return @fromBackingInt(s.stage.load(.acquire));
     }
 
-    fn of(t: *Things.Thing) *Session {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn destroy(t: *Things.Thing) void {
-        const s = of(t);
+        const s = t.as(Session);
         gpa.free(s.id_);
         gpa.free(s.problem);
         gpa.destroy(s);
@@ -211,7 +210,7 @@ pub const Session = struct {
 
     /// Its holder's dropped it, or is unloading.
     fn ended(t: *Things.Thing) void {
-        const s = of(t);
+        const s = t.as(Session);
         s.plugins.consoles.end(s);
         const on = s.enter() != null;
         {
@@ -411,11 +410,13 @@ const Asked = struct {
 
     /// The request's text, and any error.
     arena: std.heap.ArenaAllocator,
+
     stop: Fibers.Stop = .{},
     node: std.DoublyLinkedList.Node = .{},
 
     /// Held by its task and its promise, which calls it when it's cancelled.
     refs: atomic.Value(u32) = .init(2),
+
     destroy: *const fn (x: *Asked) void,
 
     fn unref(x: *Asked) void {

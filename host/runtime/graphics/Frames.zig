@@ -4,6 +4,7 @@ const std = @import("std");
 const wraith = @import("wraith");
 const gfx = @import("host_gfx");
 const Answers = @import("../game/Answers.zig");
+const Bytes = @import("../files/Bytes.zig");
 const Things = @import("../Things.zig");
 const Graphics = @import("Graphics.zig");
 const Images = @import("Images.zig");
@@ -71,5 +72,54 @@ pub const Drawing = opaque {
 
     pub fn read(d: *Drawing, texture: W.GameTexture) Skry.Promise(Images.Captured) {
         return Images.read(d.things(), texture);
+    }
+
+    pub fn textures(d: *Drawing) skry.ConstSlice(W.SeenTexture) {
+        const seen = d.things().display.graphics.resources() orelse return .from(&.{});
+        return .from(seen.listTextures(Answers.fresh() catch return .from(&.{})) catch &.{});
+    }
+
+    pub fn shaders(d: *Drawing) skry.ConstSlice(W.SeenShader) {
+        const seen = d.things().display.graphics.resources() orelse return .from(&.{});
+        return .from(seen.listShaders(Answers.fresh() catch return .from(&.{})) catch &.{});
+    }
+
+    pub fn countUses(d: *Drawing) Skry.Owned {
+        const s = d.things();
+        return .from(s.display.graphics.counts_asked.say(s, true) catch return .none);
+    }
+
+    pub fn markTexture(d: *Drawing, handle: u64, how: W.Mark) Skry.Owned {
+        return d.mark(.{ .what = .{ .texture = handle }, .how = how });
+    }
+
+    pub fn markShader(d: *Drawing, shader: W.SeenShader, how: W.Mark) Skry.Owned {
+        const stage = shader.stage.get() orelse return .none;
+        if (stage == .compute and how != .hide) return .none;
+        return d.mark(.{ .what = .{ .shader = .{ .handle = shader.handle, .stage = stage } }, .how = how });
+    }
+
+    fn mark(d: *Drawing, what: gfx.Resources.Marked) Skry.Owned {
+        const g = &d.things().display.graphics;
+        switch (g.currentApi() orelse return .none) {
+            .d3d9, .d3d11 => {},
+            else => return .none,
+        }
+        return .from(g.marks_asked.say(d.things(), what) catch return .none);
+    }
+
+    pub fn saveShaders(d: *Drawing) Skry.Owned {
+        const s = d.things();
+        return .from(s.display.graphics.saves_asked.say(s, true) catch return .none);
+    }
+
+    pub fn shaderCode(d: *Drawing, hash: u64) skry.Opt(Skry.Blob) {
+        const seen = d.things().display.graphics.resources() orelse return .none;
+        return .from(Bytes.blobOf(d.things(), seen.codeOf(hash) orelse return .none) catch null);
+    }
+
+    pub fn calls(d: *Drawing) W.FrameCalls {
+        const seen = d.things().display.graphics.resources() orelse return .{};
+        return .{ .draws = seen.last_draws.load(.monotonic), .dispatches = seen.last_dispatches.load(.monotonic) };
     }
 };

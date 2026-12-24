@@ -57,16 +57,12 @@ const Watch = struct {
     thing: Things.Thing,
     on: *debug.Watch,
 
-    fn of(t: *Things.Thing) *Watch {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn ended(t: *Things.Thing) void {
-        of(t).on.stop();
+        t.as(Watch).on.stop();
     }
 
     fn destroy(t: *Things.Thing) void {
-        const w = of(t);
+        const w = t.as(Watch);
         w.on.destroy();
         gpa.destroy(w);
     }

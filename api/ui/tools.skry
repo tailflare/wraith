@@ -12,6 +12,7 @@ struct ToolOptions {
 
     /// Its client area as it first opens, at 96 DPI.
     size: Math.Size = { width: 1280, height: 800 },
+
     open: bool = true,
 
     /// As `BarTile.order`.
@@ -24,6 +25,7 @@ struct ToolOptions {
 struct DockPanelOptions {
     /// Its name in layouts, unique in the tool and the same every session. Documents can share one.
     key: string,
+
     title: string,
 
     /// Before its title, by name.
@@ -67,9 +69,6 @@ trait DockPanel: Panel {
 
     /// Shows a count next to its title.
     fn setCount(count: ?u64) void;
-
-    /// Marks it as having unsaved changes.
-    fn setUnsaved(unsaved: bool) void;
 
     /// Handles its close button, like to ask first. Without this, a document is only hidden.
     fn closing(run: fn() void) void;

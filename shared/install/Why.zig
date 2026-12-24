@@ -8,6 +8,7 @@ pub const Error = error{ OutOfMemory, Failed };
 
 /// An arena's.
 a: std.mem.Allocator,
+
 text: []const u8 = "",
 
 pub fn fail(w: *Why, comptime fmt: []const u8, args: anytype) Error {

@@ -777,7 +777,7 @@ test "what a tweak's own code makes goes as it goes off, and what it left of its
         \\    code lua {
         \\        left.wraith = wraith
         \\        wraith:code():patchBytes(@, '\xB8\x02\x00\x00\x00', {})
-        \\        wraith:tasks():spawn(function() print('lua in') wraith:tasks():sleep(1000000000000) print('after') wraith:id() print('out') end)
+        \\        wraith:tasks():spawn(function() print('lua in') wraith:tasks():delay(1000000) print('after') wraith:id() print('out') end)
         \\        function stop() wraith:id() print('lua stop') end
         \\    }
         \\}
@@ -785,7 +785,7 @@ test "what a tweak's own code makes goes as it goes off, and what it left of its
         \\    code js {
         \\        left.wraith = wraith;
         \\        wraith.code().patchBytes(@, new Uint8Array([0xB8, 3, 0, 0, 0]), {});
-        \\        wraith.tasks().spawn(async () => { print('js in'); await wraith.tasks().sleep(1000000000000); print('out'); });
+        \\        wraith.tasks().spawn(async () => { print('js in'); await wraith.tasks().delay(1000000); print('out'); });
         \\        function stop() { wraith.id(); print('js stop'); }
         \\    }
         \\}

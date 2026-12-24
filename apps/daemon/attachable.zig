@@ -12,6 +12,7 @@ const Candidate = struct {
 
     /// The exe is known to be the game's.
     known: bool,
+
     size: u64,
 
     fn isBetter(x: Candidate, than: Candidate) bool {

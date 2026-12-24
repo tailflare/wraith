@@ -1,4 +1,4 @@
-//! Atomics of any width, like `Value(u64)` on x86, where `std.atomic.Value(u64)` doesn't compile. Use these instead of `std.atomic`. Zig plugins get them as `wraith_sdk.atomic`.
+//! Atomics of any width, used instead of `std.atomic`, whose `Value(u64)` doesn't compile on x86. Zig plugins get them as `wraith_sdk.atomic`.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -61,10 +61,6 @@ pub fn Value(comptime T: type) type {
 
         pub fn fetchOr(self: *Self, operand: T, comptime order: AtomicOrder) T {
             return rmw(T, &self.raw, .Or, operand, order);
-        }
-
-        pub fn fetchAnd(self: *Self, operand: T, comptime order: AtomicOrder) T {
-            return rmw(T, &self.raw, .And, operand, order);
         }
 
         pub fn fetchMax(self: *Self, operand: T, comptime order: AtomicOrder) T {

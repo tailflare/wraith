@@ -12,6 +12,7 @@ const Completing = @This();
 
 /// Has `all`.
 arena: std.heap.ArenaAllocator,
+
 all: []const Completion = &.{},
 
 /// Its owner has some to give.

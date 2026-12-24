@@ -38,6 +38,7 @@ lock: os.sync.Mutex = .{},
 
 /// How many times the game was unmuted, which ends the mutes from before.
 unmutes: u32 = 0,
+
 thread: ?os.thread.Thread = null,
 
 /// Only our thread takes them out.
@@ -50,6 +51,7 @@ const Voice = struct {
 
     /// The owner, for stopping its sounds. Null for system sounds.
     things: ?*Things,
+
     sound: Given,
     volume: f32,
 
@@ -274,7 +276,7 @@ const Playing = struct {
     fn end(_: *Things.Thing) void {}
 
     fn destroy(t: *Things.Thing) void {
-        const s: *Playing = @alignCast(@fieldParentPtr("thing", t));
+        const s = t.as(Playing);
         const a = t.things.display.audio.a;
         s.voice.unref(a);
         a.destroy(s);
@@ -307,7 +309,7 @@ const Muting = struct {
     }
 
     fn end(t: *Things.Thing) void {
-        const m: *Muting = @alignCast(@fieldParentPtr("thing", t));
+        const m = t.as(Muting);
         const x = &t.things.display.audio;
         x.lock.lock();
         defer x.lock.unlock();
@@ -315,7 +317,7 @@ const Muting = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const m: *Muting = @alignCast(@fieldParentPtr("thing", t));
+        const m = t.as(Muting);
         t.things.display.audio.a.destroy(m);
     }
 };

@@ -1,0 +1,72 @@
+namespace Wraith;
+
+error BytesError {
+    /// Damaged or cut short, or in another format.
+    Corrupt,
+
+    /// It needs a dictionary, or the format can't be compressed.
+    Unsupported,
+
+    Failed,
+}
+
+/// Data read a part at a time, wherever it is. A plugin can implement one. Any thread.
+trait ByteReader: Skry.Owned {
+    /// Null if it isn't known.
+    fn size() ?u64;
+
+    /// `size` bytes from `offset`, or as many as there are. Going back in compressed data starts it again.
+    [Parks] fn read(offset: u64, size: u64) BytesError!Skry.Blob;
+}
+
+/// Data read in order, from where the last read ended. It reads ahead, so small reads are cheap. For one task at a time.
+trait ByteStream: Skry.Owned {
+    /// Null if it isn't known.
+    fn size() ?u64;
+
+    /// Where the next read starts.
+    fn position() u64;
+
+    /// Moves the next read, forward or back. Nothing's read past the end.
+    fn seek(to: u64) void;
+
+    /// The next `size` bytes, or as many as there are.
+    [Parks] fn read(size: u64) BytesError!Skry.Blob;
+}
+
+/// Where data goes, in order. Dropped before it's finished, it leaves nothing. A plugin can implement one.
+trait ByteWriter: Skry.Owned {
+    [Parks] fn write(data: []const u8) BytesError!void;
+
+    /// Call once, after everything's written.
+    [Parks] fn finish() BytesError!void;
+}
+
+/// Memory to write to.
+trait ByteBuffer: Skry.Owned {
+    /// Starts it over. What's written shows once it's finished.
+    fn writer() BytesError!ByteWriter;
+
+    /// What was written last. Empty if nothing was finished.
+    fn blob() BytesError!Skry.Blob;
+}
+
+/// Reads and writes data a part at a time. `Files` and `Compression` have simpler calls for all of it at once.
+trait Bytes {
+    /// Reads `data`, shared if it has an owner and copied if not.
+    fn reader(data: Skry.Blob) BytesError!ByteReader;
+
+    fn buffer() BytesError!ByteBuffer;
+
+    /// Reads only `size` bytes of `from`, starting at `offset`. Takes it.
+    fn part(from: ByteReader, offset: u64, size: u64) BytesError!ByteReader;
+
+    /// Reads `from` in order, from its start. Takes it.
+    fn stream(from: ByteReader) BytesError!ByteStream;
+
+    /// All of `from`, which stays yours.
+    [Parks] fn readAll(from: ByteReader) BytesError!Skry.Blob;
+
+    /// Writes all of `from` to `to` and returns how much. Both stay yours, and `to` isn't finished.
+    [Parks] fn copy(from: ByteReader, to: ByteWriter) BytesError!u64;
+}

@@ -1,4 +1,4 @@
-//! The player's address list, saved as `addresses.wraith` in the project. Each change is parsed and written back one at a time. Any thread.
+//! The player's address list, saved as `addresses.wraith` in the project. Changes are parsed and written back one at a time. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,6 +20,7 @@ pub const path = "addresses.wraith";
 pub const Error = Tree.Error || entry.Error || error{
     /// The project's list can't be read, so it isn't changed.
     Broken,
+
     Unwritable,
 };
 
@@ -33,6 +34,7 @@ owner: Names.Owner = .{ .id = "", .player = true },
 
 /// For `now`.
 lock: os.sync.Mutex = .{},
+
 now: Parsed,
 
 /// One at a time parses the project's, so the last to is the newest.

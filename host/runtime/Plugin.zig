@@ -44,6 +44,7 @@ title: []const u8,
 
 /// Where it's installed, if it is.
 folder: ?[]const u8,
+
 code: union(enum) {
     /// Not loaded yet, or only scripts.
     none,
@@ -134,6 +135,7 @@ pub const Host = struct {
 
     /// Between units that differ.
     bridges: *Bridges,
+
     log: *Log,
 
     /// Names in its game.
@@ -215,6 +217,7 @@ pub const Options = struct {
     pub const Script = struct {
         /// In its folder.
         path: []const u8,
+
         language: []const u8,
 
         /// Keeps running until this has unloaded.
@@ -605,7 +608,7 @@ const Harness = struct {
         try h.types.init(std.testing.allocator, &h.fibers, &h.names, &h.api);
         h.player.init(std.testing.allocator, &h.fibers, &h.log, &h.names);
         h.display.init(.of(std.testing.allocator), &h.fibers);
-        h.settings = .{ .a = std.testing.allocator, .chosen = &h.player.chosen, .runtime = .none, .log = &h.log, .input = &h.display.input };
+        h.settings = .{ .a = std.testing.allocator, .chosen = &h.player.chosen, .log = &h.log, .input = &h.display.input };
         h.history = .{ .a = std.testing.allocator, .log = &h.log };
         try h.scene.init(std.testing.allocator, &h.log, &h.bridges, &h.api.unit, h.api.variant);
         try h.display.graphics.declare(&h.api.unit, h.api.variant, &h.bridges);

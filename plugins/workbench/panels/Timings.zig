@@ -73,12 +73,14 @@ const Row = struct {
 
     /// The key of its parent.
     under: u64,
+
     what: []const u8,
     kind: []const u8,
     whose: []const u8,
 
     /// Its position among the top level rows, which don't move.
     rank: usize = 0,
+
     by_second: bool = false,
 
     /// Since it was last reset.

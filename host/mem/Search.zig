@@ -1,4 +1,4 @@
-//! A value search. The first pass finds matches, and later ones narrow them down. Results go in a temporary file until there are few. Each pass can be undone.
+//! A value search, narrowed down by each pass, which can be undone. Results go in a temporary file until there are few.
 //!
 //! Call `first` or `next`, then `work` on each thread with its own `Worker`, then `end`. Don't move the search once started.
 
@@ -50,6 +50,7 @@ const Chunk = struct {
 
     /// Where its two slots are in the file, one for each side.
     offset: u64,
+
     found: [2]u32 = .{ 0, 0 },
 
     fn slot(c: Chunk, all: []u8, side: u1) Slot {
@@ -123,12 +124,14 @@ options: Options,
 
 /// How many bytes each value has, and between where they can start.
 size: usize = 0,
+
 stride: usize = 1,
 chunks: []Chunk = &.{},
 file: ?Mapped = null,
 
 /// The last pass's results are in `sides[turn]`. The other side has the ones before, and is overwritten next.
 sides: [2]Side = .{ .{}, .{} },
+
 turn: u1 = 0,
 
 /// The other side has the results from before the last pass.
@@ -136,10 +139,12 @@ undoes: bool = false,
 
 /// What `current` looks for, if it's text or bytes.
 pattern: []?u8 = &.{},
+
 current: values.Test,
 
 /// Passes done.
 passes: u32 = 0,
+
 jobs: usize = 0,
 next_job: atomic.Value(usize) = .init(0),
 done: atomic.Value(usize) = .init(0),
@@ -378,7 +383,7 @@ pub fn progress(s: *const Search) f32 {
     return done / @as(f32, @floatFromInt(s.jobs));
 }
 
-/// Call once every `work` has returned. On error, the results before the pass are kept.
+/// Call once every `work` has returned. On error, the results are those before the pass.
 pub fn end(s: *Search) (Allocator.Error || error{ Cancelled, DiskFull })!void {
     const to = 1 - s.turn;
     const side = &s.sides[to];
@@ -527,6 +532,7 @@ pub const Include = struct {
 
     /// Only memory from here, up to `to`.
     from: usize = 0,
+
     to: usize = std.math.maxInt(usize),
 };
 

@@ -13,6 +13,7 @@ lock: os.sync.Mutex = .{},
 
 /// Has `list`.
 arena: std.heap.ArenaAllocator,
+
 list: List = .empty,
 
 /// Goes up with `list`.

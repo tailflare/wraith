@@ -39,6 +39,7 @@ trait ScriptBlock: Skry.Owned {
 error ScriptFileError {
     /// The explanation says what.
     NotFound,
+
     Unreadable,
 }
 
@@ -99,6 +100,7 @@ error ScriptError {
 
     /// What that was has been forgotten.
     Forgotten,
+
     Failed,
 }
 
@@ -135,6 +137,7 @@ trait ScriptSession: ScriptRepl {
 struct ScriptLanguage {
     /// The language, like `lua`.
     id: string,
+
     title: string,
 }
 
@@ -153,10 +156,12 @@ struct ScriptInfo {
 
     /// A `ScriptLanguage`'s id.
     language: string,
+
     console: bool,
 
     /// Its file in the project. Empty for a console or a plugin.
     path: string,
+
     state: ScriptState,
 
     /// How much code its sessions are running now.

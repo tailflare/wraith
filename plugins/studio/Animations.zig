@@ -52,7 +52,7 @@ fn describe(x: *Animations, in: Ui.View) !void {
         if (std.mem.findScalar(W.EntityId, tops.items, top) == null) try tops.append(a, top);
     }
     var any = false;
-    for (v.having("Wraith.AnimationClips")) |entity| {
+    for (v.having(W.AnimationClips)) |entity| {
         if (std.mem.findScalar(W.EntityId, tops.items, pose.topOf(scene, v, entity)) == null) continue;
         const clips = (scene.components(W.AnimationClips).read(v, entity) orelse continue).clips.slice();
         if (clips.len == 0) continue;

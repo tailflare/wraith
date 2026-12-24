@@ -17,11 +17,13 @@ entries: []const Entry,
 
 /// Which part each namespace belongs to. Null for the file itself, and other files.
 parts: []const ?u32,
+
 mistakes: []const Mistake,
 
 pub const Entry = struct {
     /// Like `combat.wrs/Combat/MaxBravery`. Groups have no file, like `/Combat`, so files can share them.
     id: []const u8,
+
     parent: ?u32,
     kind: W.TweakKind,
     mode: W.TweakMode = .toggle,
@@ -61,6 +63,7 @@ pub const Entry = struct {
 pub const Value = struct {
     /// Null for a handle's, which is only created for each call.
     static: ?Unit.DeclId,
+
     type: Unit.TypeId,
     field: Field,
 };
@@ -89,6 +92,7 @@ pub const Handle = struct {
 pub const HandleField = struct {
     /// In its struct's fields.
     index: u32,
+
     type: Unit.TypeId,
     field: Field,
 };

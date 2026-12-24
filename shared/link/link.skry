@@ -13,7 +13,7 @@ const alreadyIn: u32 = 1;
 /// Windows DLLs a proxy can replace, the most reliable first. Leaves out known DLLs and graphics ones, which other mods use. Each has a `.def` per arch in `apps/proxy`.
 enum ProxyDll { version, winmm, dinput8, dsound, winhttp }
 
-/// In every proxy, so the daemon can tell its own from another mod's.
+/// In every proxy, so the daemon can tell ours from another mod's.
 const proxyMarker: cstring = "wraith proxy dll";
 
 /// The file beside a proxy with the install's folder, or the runtime's for a dev build, and the daemon's pipe on a second line if it isn't the default.
@@ -43,7 +43,7 @@ struct Init {
 
     pluginsFrom: PluginsFrom,
 
-    /// None of the game's own code has run yet.
+    /// None of the game's code has run yet.
     early: bool,
 
     /// State from the previous runtime's `Unload`, or 0. Only read during `wraith_init`.
@@ -61,6 +61,7 @@ struct Held {
 
     /// Of `was`, 0 if it isn't held.
     size: u32,
+
     was: [16]u8,
 }
 
@@ -78,6 +79,7 @@ struct Session {
 
     /// The runtime's version.
     version: string,
+
     install: Wraith.Install,
 
     /// As `Init.pluginsFrom` said.
@@ -91,6 +93,7 @@ struct Found {
 
     /// Where it's installed or built.
     from: string,
+
     source: Wraith.PluginSource,
 
     /// Turned off in this game by the player.
@@ -139,7 +142,7 @@ trait Runtime {
     /// Reads a shader file for `plugin` as the game has it: a full path, or one in a library, like `Acme/Noise.slang` or `Acme/Noise/blur.slang`.
     async fn readShader(path: string, plugin: string) Wraith.FilesError![]const u8;
 
-    /// The game's plugins changed, as one was installed, updated or taken out. Answers once those that went or changed have stopped, and the new ones are read.
+    /// The game's plugins changed. Answers once those that went or changed have stopped, and the new ones are read.
     async fn setPlugins(plugins: []Found) void;
 }
 
@@ -208,10 +211,10 @@ struct Crash {
 }
 
 enum AfterCrash {
-    /// To the game's own handler, or Windows'.
+    /// To the game's handler, or Windows'.
     handBack,
 
-    /// The game ends now.
+    /// The game ends.
     end,
 }
 

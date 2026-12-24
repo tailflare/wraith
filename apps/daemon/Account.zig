@@ -1,7 +1,5 @@
-//! Who's signed in on this PC: a token the site gives this PC, saved in Credential Manager, got by signing in in the
-//! browser. The site sends the browser back with a `wraith://connect` link, whose code only works with the secret of
-//! the sign in this daemon started. The site's asked whose the token is as the daemon starts and hourly, so a PC
-//! signed out there, or a new name, shows here.
+//! Who's signed in on this PC, by a token from the site, saved in Credential Manager and checked hourly.
+//! The browser comes back with a `wraith://connect` link, whose code only works with this daemon's secret.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -52,6 +50,7 @@ const Picture = struct {
 const Pending = struct {
     /// Random, in hex. The site has its SHA-256.
     secret: [64]u8,
+
     at: u64,
 };
 
@@ -90,8 +89,7 @@ pub fn deinit(acc: *Account) void {
     acc.setPicture(null);
 }
 
-/// On the daemon's thread, about once a second. Asks the site whose the token is, and ends a sign in the browser
-/// didn't come back from.
+/// On the daemon's thread, about once a second. Checks the token, and ends a sign in the browser didn't finish.
 pub fn tick(acc: *Account) void {
     if (acc.checked == 0 or os.time.nanos() -| acc.checked >= check_every_ns) {
         acc.checked = os.time.nanos();

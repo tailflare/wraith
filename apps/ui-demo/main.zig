@@ -26,6 +26,7 @@ const Rect = paint.Rect;
 
 /// The index of one of our themes.
 var theme: usize = 0;
+
 var page: enum { overlay, canvas, panel, values, dock, picker } = .overlay;
 
 pub fn main(init: std.process.Init) !void {
@@ -99,7 +100,7 @@ fn draw(_: *anyopaque, s: *Surface) void {
     c.ImGui_SetNextWindowSize(.{ .x = all.w, .y = all.h }, c.ImGuiCond_Always);
     c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, .{ .x = 0, .y = 0 });
     c.ImGui_PushStyleVar(c.ImGuiStyleVar_WindowBorderSize, 0);
-    // The overlay's own are over the game, which nothing of it is behind
+    // The overlay's windows are over the game, so this takes no input
     const behind = if (page == .overlay) c.ImGuiWindowFlags_NoInputs else 0;
     _ = c.ImGui_Begin("Back", null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoBringToFrontOnFocus | c.ImGuiWindowFlags_NoMove | behind);
     c.ImGui_PopStyleVarEx(2);

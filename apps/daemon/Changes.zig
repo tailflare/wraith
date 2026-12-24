@@ -36,6 +36,7 @@ const Waiting = struct {
 
     /// A `Wraith.Commands.Changes`, else a `Wraith.PluginsChanged`.
     commands: bool,
+
     resolver: rt.Resolver,
 };
 

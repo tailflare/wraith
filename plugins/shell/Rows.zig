@@ -46,6 +46,7 @@ pub const Turned = std.hash_map.Auto(u64, void);
 pub const Filter = struct {
     /// Finds it in titles and files, and shows matches without their groups.
     text: []const u8 = "",
+
     only_on: bool = false,
 
     pub fn any(f: Filter) bool {

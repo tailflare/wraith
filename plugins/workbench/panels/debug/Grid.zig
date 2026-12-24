@@ -1,8 +1,8 @@
 //! A thread's registers, with what each points to. A stopped thread's can be edited.
 
 const std = @import("std");
+const lib_view = @import("lib_view");
 const W = @import("wraith").Wraith;
-const skry = @import("wraith").skry;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Debugging = @import("../../Debugging.zig");
 const Shared = @import("../../Shared.zig");
@@ -22,7 +22,7 @@ stop: u32 = 0,
 /// The one being typed over, and how many times one has been.
 typing: ?usize = null,
 asked: u64 = 0,
-typed: std.ArrayList(u8) = .empty,
+typed: lib_view.Text = .{},
 
 const columns = [_]Ui.Column{
     .{ .title = .from("Register"), .part = 14, .digits = 7, .sorts = false },
@@ -33,6 +33,7 @@ const columns = [_]Ui.Column{
 const Row = struct {
     /// Where it is in `registers.names`.
     key: u64,
+
     of: *Grid,
     is: []const u8,
 
@@ -64,7 +65,7 @@ const Row = struct {
     pub fn put(r: Row, column: usize, ui: Ui.View) bool {
         const x = r.of;
         if (column != 1 or x.typing != r.at()) return false;
-        ui.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .grow = 1, .on = true }).field("", x.typed.items, .init(x, setTyped), .init(x, entered), .none);
+        ui.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .grow = 1, .on = true }).field("", x.typed.get(), .init(x, setTyped), .init(x, entered), .none);
         return true;
     }
 
@@ -79,7 +80,7 @@ pub fn init(shared: *Shared) Grid {
 
 pub fn deinit(x: *Grid) void {
     x.rows.deinit();
-    x.typed.deinit(x.shared.a);
+    x.typed.deinit();
 }
 
 /// `cpu` is what `t` has, or a thread's that isn't stopped.
@@ -127,15 +128,13 @@ fn opened(x: *Grid, key: u64) void {
 
 fn change(x: *Grid) void {
     const one = x.rows.picked() orelse return;
-    x.typed.clearRetainingCapacity();
-    x.typed.appendSlice(x.shared.a, registers.say(x.rows.arena.allocator(), &x.cpu, one.at())) catch return;
+    x.typed.set(x.shared.a, registers.say(x.rows.arena.allocator(), &x.cpu, one.at())) catch return;
     x.typing = one.at();
     x.asked += 1;
 }
 
 fn setTyped(x: *Grid, text: []const u8) void {
-    x.typed.clearRetainingCapacity();
-    x.typed.appendSlice(x.shared.a, text) catch {};
+    x.typed.set(x.shared.a, text) catch {};
 }
 
 fn entered(x: *Grid, text: []const u8) void {

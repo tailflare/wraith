@@ -1,4 +1,4 @@
-//! Tracks files using each other's statics and functions. Using one runs its file. If a file ends, the ones using it restart or fail.
+//! Tracks files using each other's statics and functions. Using one runs it. As one ends, those using it restart or fail.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -33,6 +33,7 @@ const Use = struct {
 
         /// Its file has started everything that was wanted.
         seen,
+
         has,
 
         /// Its file failed. Not tried again for this run of `by`.

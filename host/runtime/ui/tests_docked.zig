@@ -145,7 +145,6 @@ test "a docked tool's panels are where its modes have them, and all it's given i
     try d.wait();
     try testing.expect(d.file.isSeen() and d.file.isUsed() and d.list.isSeen() and !d.more.isSeen());
     try testing.expectEqual(0, d.tool.currentMode());
-    d.file.setUnsaved(true);
     d.file.setCount(3);
     d.file.setTitle("other.txt");
     d.file.setOpen(false);

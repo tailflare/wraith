@@ -19,8 +19,10 @@ const Lacking = @import("Lacking.zig");
 const CameraControls = @import("CameraControls.zig");
 const Rows = @import("Rows.zig");
 const Drive = @import("Drive.zig");
+const EntityData = @import("EntityData.zig");
 const Difference = @import("Difference.zig");
 const Applying = @import("Applying.zig");
+const Detached = @import("Detached.zig");
 const History = @import("../history/History.zig");
 const Live = @import("Live.zig");
 const list = @import("../collections/list.zig");
@@ -110,6 +112,9 @@ platform: Unit.Platform = undefined,
 /// What plugins hear of entities and components coming and going.
 watchers: std.ArrayList(*Watcher) = .empty,
 
+/// What plugins have of entities.
+data: std.ArrayList(*EntityData) = .empty,
+
 /// Whether cached values need reading, and the tick it's done in, so each is asked once per tick.
 is_asking: os.atomic.Value(bool) = .init(false),
 
@@ -152,6 +157,13 @@ world: *const Component = undefined,
 speed: *const Component = undefined,
 speed_range: *const Component = undefined,
 active_camera: *const Component = undefined,
+
+/// The API's `Detached`.
+detached_type: *const Component = undefined,
+
+detached_ones: *Kind = undefined,
+
+detached: Detached = .{},
 active_camera_override: *const Component = undefined,
 skeleton: *const Component = undefined,
 skeleton_override: *const Component = undefined,
@@ -227,8 +239,8 @@ pub const Timed = struct {
 
 /// An entity in the game, or one that has only been named so far.
 pub const Known = struct {
-    /// The game's handle, as in `handles`.
-    key: []const u8,
+    /// The game's handle, as in `handles`. Null while it's detached.
+    key: ?[]const u8,
 
     /// The plugins that added it. It exists while there's at least one.
     by: std.ArrayList(*const Things) = .empty,
@@ -484,6 +496,10 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const 
             s.active_camera = c;
             s.active_cameras = k;
         }
+        if (std.mem.eql(u8, c.name, "Wraith.Detached")) {
+            s.detached_type = c;
+            s.detached_ones = k;
+        }
         if (std.mem.eql(u8, c.name, "Wraith.ActiveCameraOverride")) {
             s.active_camera_override = c;
             s.active_camera_overrides = k;
@@ -521,7 +537,7 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const 
     s.blend_shapes_overrides.goes_on = s.weighings;
 }
 
-/// Reads it on each of the game's updates from now on, with edits put on for that and taken off before the next. The API's phases must be declared.
+/// Reads it on each of the game's updates, with edits put on for that and taken off before the next. The API's phases must be declared.
 pub fn follow(s: *Scene, phases: *Phases) void {
     const Runs = struct {
         fn off(context: *anyopaque, _: ?*const Phases.Round) void {
@@ -593,11 +609,13 @@ pub fn deinit(s: *Scene) void {
         s.a.destroy(k);
     }
     s.kinds.deinit(s.a);
-    std.debug.assert(s.known.count() == 0 and s.readers.items.len == 0 and s.queries.items.len == 0 and s.watchers.items.len == 0);
+    std.debug.assert(s.known.count() == 0 and s.readers.items.len == 0 and s.queries.items.len == 0 and s.watchers.items.len == 0 and s.data.items.len == 0);
+    s.data.deinit(s.a);
     s.watchers.deinit(s.a);
     s.queries.deinit(s.a);
     s.known.deinit(s.a);
     s.handles.deinit(s.a);
+    s.detached.deinit(s.a);
     std.debug.assert(s.parts.count() == 0);
     s.parts.deinit(s.a);
     s.part_ids.deinit(s.a);
@@ -744,13 +762,24 @@ pub fn fromHandle(s: *Scene, things: *const Things, handle: W.GameHandle) error{
     return s.know(things, key);
 }
 
+/// The entity at `handle`, if one is.
+pub fn find(s: *Scene, handle: W.GameHandle) error{OutOfMemory}!?W.EntityId {
+    var space: [9]u8 = undefined;
+    const key = try keyOf(handle, &space, s.a);
+    defer if (key.len > 0 and key.ptr != &space) s.a.free(key);
+    s.handles_lock.lockShared();
+    defer s.handles_lock.unlockShared();
+    const e = s.handles.get(key) orelse return null;
+    return if (s.known.getPtr(e).?.by.items.len > 0) e else null;
+}
+
 /// `e`'s handle, with its text in `a`. Null if it doesn't exist.
 pub fn fromId(s: *Scene, a: anytype, e: W.EntityId) error{OutOfMemory}!?W.GameHandle {
     s.handles_lock.lockShared();
     defer s.handles_lock.unlockShared();
     const one = s.known.getPtr(e) orelse return null;
     if (one.by.items.len == 0) return null;
-    return handleOf(a, one.key);
+    return handleOf(a, one.key orelse return null);
 }
 
 /// The handle `key` was made from, with its text in `a`.
@@ -782,8 +811,11 @@ fn forgetOne(s: *Scene, e: W.EntityId) void {
     s.handles_lock.lock();
     defer s.handles_lock.unlock();
     var was = s.known.fetchSwapRemove(e).?.value;
-    _ = s.handles.remove(was.key);
-    s.a.free(was.key);
+    if (was.key) |key| {
+        _ = s.handles.remove(key);
+        s.a.free(key);
+    }
+    s.detached.remove(e);
     was.by.deinit(s.a);
     was.waiting.deinit(s.a);
     s.forgetParts(null, e);
@@ -933,9 +965,154 @@ pub fn removeEntity(s: *Scene, things: *const Things, handle: W.GameHandle) erro
     var space: [9]u8 = undefined;
     const key = try keyOf(handle, &space, s.a);
     defer if (key.len > 0 and key.ptr != &space) s.a.free(key);
+    const e = e: {
+        s.lock.lock();
+        defer s.lock.unlock();
+        const e = s.handles.get(key) orelse return;
+        s.removeFrom(things, e);
+        break :e e;
+    };
+    s.detached.waitOut(e);
+    s.removeData(things, e);
+}
+
+/// Removes the data of `e` that `things` has, and everyone's once it's gone. With no lock held.
+fn removeData(s: *Scene, things: ?*const Things, e: W.EntityId) void {
+    while (true) {
+        const x = x: {
+            s.lock.lock();
+            defer s.lock.unlock();
+            const is_there = s.tree.has(e);
+            for (s.data.items) |x| if ((!is_there or x.thing.things == things) and x.has(e)) {
+                x.thing.ref();
+                break :x x;
+            };
+            return;
+        };
+        defer x.thing.unref();
+        x.remove(e);
+    }
+}
+
+/// Some of an entity that's gone, with a reference.
+fn lostData(s: *Scene) ?struct { *EntityData, W.EntityId } {
     s.lock.lock();
     defer s.lock.unlock();
-    if (s.handles.get(key)) |e| s.removeFrom(things, e);
+    for (s.data.items) |x| if (x.lost(&s.tree)) |e| {
+        x.thing.ref();
+        return .{ x, e };
+    };
+    return null;
+}
+
+/// `handle`'s object is being freed. Its entity's removed after `rounds` of `pipeline`, unless it's attached to another before.
+pub fn detachHandle(s: *Scene, handle: W.GameHandle, pipeline: *const Phases.Pipeline, rounds: u32) error{OutOfMemory}!void {
+    var space: [9]u8 = undefined;
+    const key = try keyOf(handle, &space, s.a);
+    defer if (key.len > 0 and key.ptr != &space) s.a.free(key);
+    var is_lost = false;
+    const e = e: {
+        s.lock.lock();
+        defer s.lock.unlock();
+        const e = s.handles.get(key) orelse return;
+        if (!s.tree.has(e)) return;
+        if (s.detached.add(s.a, e, pipeline, rounds)) {
+            s.dropHandle(e);
+            s.markDetached(e) catch s.log.print(.err, "wraith.scene", "out of memory to say an entity is detached", .{});
+        } else |_| {
+            // Nothing can be at it now
+            s.drop(e);
+            is_lost = true;
+        }
+        break :e e;
+    };
+    s.detached.waitOut(e);
+    if (is_lost) {
+        s.removeData(null, e);
+        return error.OutOfMemory;
+    }
+    s.lock.lock();
+    defer s.lock.unlock();
+    s.forgetPut(e);
+}
+
+/// Under the lock.
+fn markDetached(s: *Scene, e: W.EntityId) error{OutOfMemory}!void {
+    var value: W.Detached = .{};
+    const c = s.detached_type;
+    const made = Stored.create(s.a, c, .at(c.unit, c.variant, c.type, &value)) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => unreachable,
+    };
+    defer made.unref();
+    try s.give(s.detached_ones, e, made);
+}
+
+/// Has `e` be `handle`, wherever it was.
+pub fn attachHandle(s: *Scene, e: W.EntityId, handle: W.GameHandle) error{ OutOfMemory, NotFound, Taken }!void {
+    var space: [9]u8 = undefined;
+    const key = try keyOf(handle, &space, s.a);
+    defer if (key.len > 0 and key.ptr != &space) s.a.free(key);
+    {
+        s.lock.lock();
+        defer s.lock.unlock();
+        if (e == game or !s.tree.has(e)) return error.NotFound;
+        if (s.handles.get(key)) |other| {
+            if (other == e) return;
+            if (s.tree.has(other) or s.known.getPtr(other).?.refs > 0) return error.Taken;
+            // Only asked for so far
+            s.forgetOne(other);
+        }
+        const copy = try s.a.dupe(u8, key);
+        errdefer s.a.free(copy);
+        try s.handles.ensureUnusedCapacity(s.a, 1);
+        s.dropHandle(e);
+        s.handles_lock.lock();
+        defer s.handles_lock.unlock();
+        s.known.getPtr(e).?.key = copy;
+        s.handles.putAssumeCapacity(copy, e);
+    }
+    // One it was at can be freed after this
+    s.detached.waitOut(e);
+    s.lock.lock();
+    defer s.lock.unlock();
+    if (!s.tree.has(e)) return;
+    s.detached.remove(e);
+    s.take(s.detached_ones, e);
+    s.forgetPut(e);
+    for (s.readers.items) |x| x.want(e);
+    for (s.kinds.values()) |k| for (k.appliers.items) |x| x.renew(e);
+    s.moved();
+}
+
+/// It has no handle now. Under the lock.
+fn dropHandle(s: *Scene, e: W.EntityId) void {
+    s.handles_lock.lock();
+    defer s.handles_lock.unlock();
+    const x = s.known.getPtr(e).?;
+    const key = x.key orelse return;
+    x.key = null;
+    _ = s.handles.remove(key);
+    s.a.free(key);
+}
+
+/// Its object's gone, with what was put on it. Under the lock.
+fn forgetPut(s: *Scene, e: W.EntityId) void {
+    for (s.readers.items) |x| if (x.attached.contains(e)) x.by.forget(x.handle.kind, e);
+}
+
+/// Removes those the game didn't make again.
+fn removeLate(s: *Scene) void {
+    while (s.detached.late()) |e| {
+        {
+            s.lock.lock();
+            defer s.lock.unlock();
+            // Attached meanwhile
+            if (s.known.getPtr(e) == null or s.known.getPtr(e).?.key != null) return;
+            s.drop(e);
+        }
+        s.removeData(null, e);
+    }
 }
 
 /// Under the lock.
@@ -956,6 +1133,11 @@ fn removeFrom(s: *Scene, things: *const Things, e: W.EntityId) void {
 
 /// Removes everything `things` added, and forgets entities it only asked for.
 pub fn leave(s: *Scene, things: *const Things) void {
+    // Others' data of them
+    defer while (s.lostData()) |x| {
+        x[0].remove(x[1]);
+        x[0].thing.unref();
+    };
     s.lock.lock();
     defer s.lock.unlock();
     var part = s.parts.count();
@@ -1014,7 +1196,7 @@ fn refer(s: *Scene, x: *const Stored) void {
     };
 }
 
-/// Call when it no longer does.
+/// Call when it stops naming them.
 fn unrefer(s: *Scene, x: *const Stored) void {
     for (x.entities) |e| if (s.known.getPtr(e)) |one| {
         one.refs -|= 1;
@@ -1046,6 +1228,7 @@ pub fn has(s: *Scene, e: W.EntityId) bool {
 /// Puts edits on, reads the game's values and updates queries, after each game update, on its thread.
 pub fn tick(s: *Scene) void {
     const now = os.time.nanos();
+    s.removeLate();
     s.applying.putOn();
     s.readGame(now);
     s.settleCameras() catch s.log.print(.err, "wraith.scene", "out of memory for a world's active camera", .{});
@@ -1456,7 +1639,7 @@ pub fn heldOf(_: *const Scene, k: *const Kind, entity: W.EntityId) ?W.Held {
     return k.held.get(entity) orelse .once;
 }
 
-/// Like `Wraith.Scene.hold`.
+/// Like `Wraith.Scene.holdNamed`.
 pub fn holdNamed(s: *Scene, entity: W.EntityId, component: []const u8, held: ?W.Held, by: *History.Pending) Error!void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -1467,7 +1650,7 @@ pub fn holdNamed(s: *Scene, entity: W.EntityId, component: []const u8, held: ?W.
     try s.holdFromNow(k, c, entity, held, by);
 }
 
-/// Like `Wraith.Scene.letGo`.
+/// Like `Wraith.Scene.letGoNamed`.
 pub fn letGoNamed(s: *Scene, entity: W.EntityId, component: []const u8, by: *History.Pending) Error!void {
     const k = blk: {
         s.lock.lock();
@@ -1550,9 +1733,9 @@ pub fn gather(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!vo
         while (i > 0) {
             i -= 1;
             const e = k.sets.keys()[i];
-            if (!g.has(e)) continue;
+            if (!g.has(e) or s.detached.has(e)) continue;
             const by = s.putBy(k, e);
-            // One nothing writes any more is dropped
+            // One nothing writes is dropped
             if (by != d and (by != null or d != &s.applying)) continue;
             try out.ensureUnusedCapacity(s.a, 1);
             const at = try k.written.getOrPut(s.a, e);
@@ -1646,7 +1829,7 @@ pub fn take(s: *Scene, k: *Kind, entity: W.EntityId) void {
 fn settleCameras(s: *Scene) error{OutOfMemory}!void {
     s.lock.lock();
     defer s.lock.unlock();
-    // An entity that's no longer a world has none
+    // An entity that has stopped being a world has none
     while (blk: {
         var all = s.active_cameras.values.each();
         break :blk while (all.next()) |one| {
@@ -2244,7 +2427,7 @@ fn hasOne(s: *Scene, entity: W.EntityId, component: []const u8) bool {
     return if (k.isLive()) k.live.has(entity) else k.values.contains(entity);
 }
 
-/// Entities with the component `name`, in `a`.
+/// Entities with the component `name`, in `a`, the first made first, as ids go up.
 pub fn having(s: *Scene, a: Allocator, name: []const u8) error{OutOfMemory}![]const W.EntityId {
     const k = blk: {
         s.lock.lock();
@@ -2252,7 +2435,13 @@ pub fn having(s: *Scene, a: Allocator, name: []const u8) error{OutOfMemory}![]co
         break :blk s.kinds.get(name) orelse return &.{};
     };
     // A kind lasts as long as the scene
-    return if (k.isLive()) k.live.those(a) else k.values.those(a);
+    const all = try if (k.isLive()) k.live.those(a) else k.values.those(a);
+    std.mem.sort(W.EntityId, all, {}, struct {
+        fn before(_: void, x: W.EntityId, y: W.EntityId) bool {
+            return @backingInt(x) < @backingInt(y);
+        }
+    }.before);
+    return all;
 }
 
 /// As `SceneView.edits` says. Names last as long as the scene.

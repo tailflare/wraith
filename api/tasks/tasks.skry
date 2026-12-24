@@ -6,6 +6,7 @@ error PhaseError {
 
     /// The phase never runs, or the game hasn't drawn a frame or has no window yet.
     NoFrames,
+
     Cancelled,
 }
 
@@ -57,7 +58,7 @@ trait Tasks {
     /// Whether this is one of Wraith's threads, where tasks run.
     fn isOnWorker() bool;
 
-    /// Waits while `word` is `expected`, until woken, timed out or cancelled. A negative `timeout` waits forever. Can wake early.
+    /// Waits while `word` is `expected`, until woken, timed out or cancelled. `timeout` is in nanoseconds, and a negative one waits forever. Can wake early.
     [Parks] fn futexWait(word: *u32, expected: u32, timeout: i64, cancelable: bool) bool;
 
     fn futexWake(word: *u32, most: u32) void;
@@ -76,7 +77,7 @@ trait Tasks {
     ///     tasks.within(Update, .after, read)
     [Parks] fn within<T: struct>(when: When, work: fn() void) PhaseError!void;
 
-    /// Takes `lock`, suspending this task while another has it, or blocking a thread that isn't a task. False if `cancelable` and this task was cancelled while it waited.
+    /// Takes `lock`, suspending this task while another has it, or blocking a thread that isn't a task. False if `cancelable` and cancelled meanwhile.
     [Parks] fn lock(lock: *Lock, cancelable: bool) bool;
 
     /// Takes `lock` if nobody has it. Any thread.
@@ -98,7 +99,7 @@ trait TaskGroup: Skry.Owned {
     [Parks] fn cancel() void;
 }
 
-/// Kept by whoever it guards, for `Tasks.lock`.
+/// For `Tasks.lock`, stored beside what it guards.
 struct Lock {
     state: u32 = 0,
 }

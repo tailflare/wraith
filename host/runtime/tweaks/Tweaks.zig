@@ -1,8 +1,7 @@
 //! The project's and plugins' tweaks, and their states. Whoever runs the files asks what's `wanted` and reports back. Any thread.
 //!
-//! A group's shared code runs while its switch or anything in it is on. If that fails, everything in it fails.
-//! Failed tweaks turn off, but stay in `on`, so they're tried again as their file changes.
-//! Groups with the same name in a plugin share an id and a switch.
+//! A group's shared code runs while its switch or anything in it is on. If it fails, so does everything in it.
+//! Failed tweaks turn off, but stay in `on`, to be tried again as their file changes. A plugin's groups of one name share an id.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -46,6 +45,7 @@ lock: os.sync.Mutex = .{},
 
 /// By path, which for a plugin's is its `ScriptFile.key`.
 files: std.ArrayList(*File) = .empty,
+
 saved: Saved,
 
 /// What's on by id, in the order it was turned on.
@@ -53,6 +53,7 @@ on: std.array_hash_map.String(On) = .empty,
 
 /// Each file's path and tweak that has been here this run, joined by a 0.
 seen: std.hash_map.String(void) = .empty,
+
 runner: ?Runner = null,
 
 /// What code's attached, in order.
@@ -90,6 +91,7 @@ const File = struct {
 
     /// Its plugin, or empty for the project.
     plugin: []const u8,
+
     plugin_title: []const u8,
     unit: *const Unit,
     variant: usize,
@@ -97,6 +99,7 @@ const File = struct {
 
     /// By entry.
     states: []State,
+
     live: ?Live = null,
     stage: Stage,
 
@@ -148,6 +151,7 @@ const State = struct {
 pub const Live = struct {
     /// For the text of set values.
     a: Allocator,
+
     values: []const Value,
 
     pub const Value = struct { id: []const u8, field: *const Field, at: dyn.Value };
@@ -242,6 +246,7 @@ fn wake(t: *Tweaks, path: []const u8) void {
 pub const Stage = enum {
     /// Its plugin's files are still starting, so none run yet.
     starting,
+
     ready,
 };
 
@@ -392,7 +397,7 @@ fn isAttached(t: *const Tweaks, id: []const u8) bool {
     return false;
 }
 
-/// A handle with nothing attached, a live one nobody reads, one with something nobody provides, or a group with only those or, in a plugin, nothing for this game.
+/// Whether it isn't shown: nothing is attached to it, reads it or provides what it needs, or it's a group of only those, or a plugin's empty one.
 fn isHidden(t: *const Tweaks, f: *const File, i: usize) bool {
     const e = &f.defined.entries[i];
     for (e.provided) |name| if (!(t.providers orelse return true).has(name)) return true;
@@ -1056,7 +1061,7 @@ fn fillIn(t: *Tweaks, a: Allocator, v: *const Live.Value) error{OutOfMemory}!voi
     try refill(a, v, try t.saved.value(arena.allocator(), v.id, v.field.name));
 }
 
-/// Nothing of the file's in any more.
+/// Nothing of the file's is in.
 pub fn detach(t: *Tweaks, path: []const u8) void {
     {
         t.lock.lock();

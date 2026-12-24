@@ -4,6 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const kit = @import("lib_ui");
 const W = @import("wraith").Wraith;
+const listing = @import("shared_plugin_listing");
 const Model = @import("../model/Model.zig");
 const Plugins = @import("../model/Plugins.zig");
 const Repositories = @import("../model/Repositories.zig");
@@ -32,7 +33,7 @@ pub fn show(p: Page, page: Ui.View) !void {
         for (l.all.items) |*one| count += @intFromBool(!one.builtin and switch (show_) {
             .yours => one.yours > 0 or one.installed.optional() != null,
             .installed => one.installed.optional() != null,
-            .updates => Plugins.hasUpdate(one),
+            .updates => listing.hasUpdate(one),
             .all => true,
         });
         bar.with(.{ .size = .small, .on = l.show == show_ }).button(try p.print("{s} {d}", .{ label, count }), try p.press(Plugins.setShow, .{ l, show_ }));
@@ -138,11 +139,7 @@ fn alsoInstalls(p: Page, m: *const W.PluginManifest) !?Str {
         try addNeeds(p, &next, &l.manifest);
     };
     if (titles.items.len == 0) return null;
-    var out: std.ArrayList(u8) = .empty;
-    try out.appendSlice(p.a, "Also installs ");
-    for (titles.items, 0..) |t, i| try out.print(p.a, "{s}{s}", .{ if (i == 0) "" else if (i + 1 == titles.items.len) " and " else ", ", t });
-    try out.append(p.a, '.');
-    return .from(out.items);
+    return .from(try p.print("Also installs {s}.", .{try listing.joined(p.a, titles.items)}));
 }
 
 fn addNeeds(p: Page, to: *std.ArrayList([]const W.Dependency), m: *const W.PluginManifest) !void {
@@ -174,7 +171,7 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text((try forWhat(p, one.manifest.games.slice(), one.yours)).slice());
     const busy = l.isBusy(id);
     if (busy) return foot.with(.{ .size = .small, .tone = .main }).text("WORKING…");
-    if (Plugins.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}), try p.press(Plugins.update, .{ l, id }));
+    if (listing.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}), try p.press(Plugins.update, .{ l, id }));
     if (one.installed.optional() == null and !one.builtin) foot.with(.{ .tone = .main }).button("INSTALL", try p.press(Plugins.install, .{ l, id }));
     if (!one.builtin and !one.byHand and one.repositories.len > 1) {
         const menu = foot.with(.{ .key = .from("from"), .icon = .from("chevron-down"), .tip = .from("Install it from another repository") }).menu("");
@@ -206,37 +203,18 @@ pub fn uninstallWarning(p: Page, ui: Ui.View, one: *const W.PluginListing) !void
     const box = ui.with(.{ .tone = .warning, .spacing = 10 }).card();
     const by = one.neededBy.slice().len;
     if (one.essential) box.text(try p.print("Wraith needs {s}, so it's installed again the next time you play a game it's for.", .{one.manifest.plugin.title.slice()}));
-    if (by > 0) box.text((try neededSaid(p, one)).slice());
+    if (by > 0) box.text(try listing.takesAlong(p.a, l.all.items, one.manifest.plugin.title.slice(), one.neededBy.slice()));
     const acts = box.with(.{ .spacing = 10 }).row();
     acts.with(.{ .tone = .danger }).button(if (by == 0) "UNINSTALL ANYWAY" else if (by == 1) "UNINSTALL BOTH" else "UNINSTALL ALL", try p.press(Plugins.uninstall, .{ l, id }));
     acts.button(if (by == 0) "KEEP IT" else "KEEP THEM", .init(l, Plugins.unwarn));
 }
 
-/// Like "Granblue Relink relies on Granite and won't start without it, so it's uninstalled too."
-fn neededSaid(p: Page, one: *const W.PluginListing) !Str {
-    var out: std.ArrayList(u8) = .empty;
-    const by = one.neededBy.slice();
-    for (by, 0..) |x, i| try out.print(p.a, "{s}{s}", .{ if (i == 0) "" else if (i + 1 == by.len) " and " else ", ", if (p.m.plugins.listingOf(x.slice())) |l| l.manifest.plugin.title.slice() else x.slice() });
-    try out.print(p.a, " {s} on {s} and won't start without it, so {s} uninstalled too.", .{ if (by.len == 1) "relies" else "rely", one.manifest.plugin.title.slice(), if (by.len == 1) "it's" else "they're" });
-    return .from(out.items);
-}
-
 fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (one.essential) ui.with(.{ .size = .small, .tone = .warning }).tag("ESSENTIAL");
-    for (one.tags.slice()) |t| ui.with(.{ .key = t.id, .size = .small, .tone = toneOf(t.tone) }).tag(try p.upper(t.title.slice()));
+    for (one.tags.slice()) |t| ui.with(.{ .key = t.id, .size = .small, .tone = listing.toneOf(t.tone) }).tag(try p.upper(t.title.slice()));
     if (one.builtin) ui.with(.{ .size = .small, .tone = .second }).tag("BUILT-IN");
-    if (Plugins.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}));
+    if (listing.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}));
     if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag(if (one.byHand) "BY HAND" else if (one.repository.optional() == null) "FROM A FILE" else "INSTALLED");
-}
-
-fn toneOf(t: W.TagTone) Ui.Tone {
-    return switch (t) {
-        .main => .main,
-        .second => .second,
-        .warning => .warning,
-        .danger => .danger,
-        else => .plain,
-    };
 }
 
 /// Whether it's for every game using its engine.

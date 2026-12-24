@@ -1,4 +1,4 @@
-//! One of our windows, on a `Thread`. Set its state from any thread and it's applied on its own. Only creating and destroying wait. Messages go to `Events` first.
+//! One of our windows, on a `Thread`. Set its state from any thread. Only creating and destroying wait. Messages go to `Events` first.
 
 const Window = @This();
 
@@ -30,6 +30,7 @@ pub const Shape = struct {
 
     /// Its frame is drawn by its owner, so the client area covers all of it, and it's `clear`. Moved by its `grips` and sized by its edges. Decorated ones only.
     drawn_frame: bool = false,
+
     taskbar: bool = false,
     topmost: bool = false,
 
@@ -77,6 +78,7 @@ pub const Changes = bitpack struct(u8) {
 
     /// Its close button, or Alt+F4. The window stays until it's destroyed.
     close: bool = false,
+
     _: u5 = 0,
 };
 
@@ -103,10 +105,12 @@ handle: Handle = undefined,
 
 /// Guards `want`, `title`, `focusing`, `caret` and `grips`.
 lock: os.sync.Mutex = .{},
+
 want: State = .{},
 
 /// Its next title.
 title: ?[:0]const u16 = null,
+
 focusing: bool = false,
 
 /// Where the IME's windows go next.
@@ -114,13 +118,14 @@ caret: ?root.Caret = null,
 
 /// Where in its client area it's moved by, if its frame is drawn.
 grips: std.ArrayList(math.Rect) = .empty,
+
 queued: os.atomic.Value(bool) = .init(false),
 changes: os.atomic.Value(u8) = .init(0),
 
 // Its thread's
 have: State = .{},
 
-/// Our own moves aren't news.
+/// We're moving it ourselves, so that isn't reported as a change.
 applying: bool = false,
 
 /// The mouse is tracked for leaving.
@@ -129,7 +134,7 @@ tracked: bool = false,
 /// Buttons held, while it has the mouse.
 buttons: Buttons = .{},
 
-/// Has its own taskbar group, which Windows wants removed before it's destroyed.
+/// It has a separate taskbar group, which Windows wants removed before it's destroyed.
 grouped: bool = false,
 
 const Buttons = bitpack struct(u8) {
@@ -460,7 +465,7 @@ fn windowProc(hwnd: F.HWND, msg: u32, w: F.WPARAM, l: F.LPARAM) callconv(.winapi
             o.note(.{ .close = true });
             return @fromBackingInt(0);
         },
-        // Alt on its own or F10, which would wait for a menu there isn't
+        // Alt alone or F10, which would wait for a menu there isn't
         W.WM_SYSCOMMAND => if (@backingInt(w) & 0xFFF0 == W.SC_KEYMENU) return @fromBackingInt(0),
         W.WM_MOVE => if (!o.applying) o.put(.{ .moved = true }),
         W.WM_SIZE => if (!o.applying) o.put(.{ .resized = true }),
@@ -601,7 +606,7 @@ test "made where asked, changed on its thread, and told what the player did" {
     const n = W.GetWindowTextW(o.handle, &title[0], title.len);
     try testing.expectEqualSlices(u16, std.unicode.utf8ToUtf16LeStringLiteral(long), title[0..@intCast(n)]);
 
-    // Our own moves aren't news, but Windows' are
+    // Our own moves aren't reported, but Windows' are
     try testing.expectEqual(Changes{}, o.takeChanges());
     _ = W.SetWindowPos(o.handle, sys.none(F.HWND), 10, 10, 0, 0, .{ .SWP_NOSIZE = true, .SWP_NOZORDER = true, .SWP_NOACTIVATE = true });
     try testing.expect(o.takeChanges().moved);

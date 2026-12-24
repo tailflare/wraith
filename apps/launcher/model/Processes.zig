@@ -16,6 +16,7 @@ is_open: bool = false,
 
 /// Include Windows' own and ones without a window.
 all: bool = false,
+
 list: Cached(C.Process, "Wraith.Commands.Process") = .{},
 find: std.ArrayList(u8) = .empty,
 

@@ -3,6 +3,7 @@
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("lib_math").Vec2f;
+const mix = @import("lib_view").parts.mix;
 
 /// Short links on the site, so they can move without a release.
 pub const site = "https://wraith.io";
@@ -71,22 +72,6 @@ fn middle(d: Ui.Draw, size: Vec2f, y: f32, text: []const u8, style: Ui.TextStyle
     _ = d.text(.{ .y = y }, text, s);
 }
 
-/// `from` as far to `to` as `part`, each `0xRRGGBBAA`.
-fn mix(from: u32, to: u32, part: f32) u32 {
-    var out: u32 = 0;
-    for (0..4) |i| {
-        const by: u5 = @intCast(i * 8);
-        const x: f32 = @floatFromInt((from >> by) & 0xFF);
-        const y: f32 = @floatFromInt((to >> by) & 0xFF);
-        out |= @as(u32, @intFromFloat(@round(x + (y - x) * std.math.clamp(part, 0, 1)))) << by;
-    }
-    return out;
-}
-
 test "every link's under the site" {
     for (links) |l| try std.testing.expect(std.mem.startsWith(u8, l.url, site));
-}
-
-test mix {
-    try std.testing.expectEqual(0x804080FF, mix(0x000080FF, 0xFF8080FF, 0.5));
 }

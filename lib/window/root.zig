@@ -70,9 +70,6 @@ pub fn post(window: Handle, msg: u32, w: usize, l: isize) bool {
     return sys.ok(W.PostMessageW(window, msg, wparam(w), lparam(l)));
 }
 
-/// Set while faking an alt-tab for the game, so its deactivation messages aren't blocked. Any thread.
-pub var passing_activation: os.atomic.Value(bool) = .init(false);
-
 /// What Windows does with a message nobody handles.
 pub fn defaultProc(m: *const Message) isize {
     return @backingInt(W.DefWindowProcW(m.window, m.msg, wparam(m.wparam), lparam(m.lparam)));
@@ -350,6 +347,42 @@ pub fn showCursor(id: ?u32) void {
     _ = W.SetCursor(if (id) |i| load(null, i) else sys.none(W.HCURSOR));
 }
 
+/// Whether a cursor's picture has nothing in it, as games that draw their own may set.
+pub fn isBlankCursor(shown: W.HCURSOR) bool {
+    const icon: W.HICON = @bitCast(shown);
+    var info: W.ICONINFO = .{};
+    if (!sys.ok(W.GetIconInfo(icon, &info))) return false;
+    defer for ([_]Gdi.HBITMAP{ info.hbmMask, info.hbmColor }) |b| if (!sys.isNull(b)) {
+        _ = Gdi.DeleteObject(@bitCast(b));
+    };
+    var mask: Gdi.BITMAP = .{};
+    if (Gdi.GetObjectW(@bitCast(info.hbmMask), @sizeOf(Gdi.BITMAP), &mask) == 0) return false;
+    // With no colours, the mask has two pictures, one above the other
+    const height = if (sys.isNull(info.hbmColor)) @divTrunc(mask.bmHeight, 2) else mask.bmHeight;
+    if (mask.bmWidth <= 0 or height <= 0) return false;
+
+    const dc = Gdi.CreateCompatibleDC(sys.none(Gdi.HDC));
+    if (sys.isNull(dc)) return false;
+    defer _ = Gdi.DeleteDC(dc);
+    const format: Gdi.BITMAPINFO = .{ .bmiHeader = .{ .biSize = @sizeOf(Gdi.BITMAPINFOHEADER), .biWidth = mask.bmWidth, .biHeight = height, .biPlanes = 1, .biBitCount = 32 } };
+    var bits: ?*anyopaque = null;
+    const picture = Gdi.CreateDIBSection(dc, @constCast(&format), .DIB_RGB_COLORS, @ptrCast(&bits), sys.none(F.HANDLE), 0);
+    if (sys.isNull(picture)) return false;
+    defer _ = Gdi.DeleteObject(@bitCast(picture));
+    const old = Gdi.SelectObject(dc, @bitCast(picture));
+    defer _ = Gdi.SelectObject(dc, old);
+
+    const pixels = @as([*]u32, @ptrCast(@alignCast(bits orelse return false)))[0 .. @as(usize, @intCast(mask.bmWidth)) * @as(usize, @intCast(height))];
+    // Blank if it changes neither black nor white
+    for ([_]u32{ 0, 0xFFFFFF }) |under| {
+        @memset(pixels, under);
+        if (!sys.ok(W.DrawIconEx(dc, 0, 0, icon, 0, 0, 0, sys.none(Gdi.HBRUSH), W.DI_FLAGS.DI_NORMAL))) return false;
+        _ = Gdi.GdiFlush();
+        for (pixels) |p| if (p & 0xFFFFFF != under) return false;
+    }
+    return true;
+}
+
 /// A window's icon: big for Alt+Tab, small for its title bar and the taskbar. Its owner destroys it.
 pub const Icon = struct {
     big: ?W.HICON = null,
@@ -373,12 +406,11 @@ pub const Icon = struct {
 
 /// `width` by `height` before the primary display's scale, as much of it as fits, in its middle.
 pub fn centred(width: u32, height: u32) Rect {
-    var buf: [16]Monitor = undefined;
-    const all = monitors(&buf);
-    const area: Rect = if (all.len != 0) all[0].work else .{ .width = 1920, .height = 1080 };
-    const scale = if (all.len != 0) all[0].dpi_scale else 1;
-    const w = @min(scaled(width, scale), area.width);
-    const h = @min(scaled(height, scale), area.height);
+    // It's at the origin
+    const primary = monitorAt(.{ .x = 0, .y = 0 });
+    const area = primary.work;
+    const w = @min(scaled(width, primary.dpi_scale), area.width);
+    const h = @min(scaled(height, primary.dpi_scale), area.height);
     return .{ .x = area.x + @as(i32, @intCast((area.width - w) / 2)), .y = area.y + @as(i32, @intCast((area.height - h) / 2)), .width = w, .height = h };
 }
 
@@ -388,40 +420,41 @@ fn scaled(n: u32, by: f32) u32 {
 
 /// The display `at` is on, or the primary.
 pub fn monitorAt(at: Point) Monitor {
-    var buf: [16]Monitor = undefined;
-    const all = monitors(&buf);
-    for (all) |one| if (at.x >= one.area.x and at.y >= one.area.y and at.x < one.area.x + @as(i32, @intCast(one.area.width)) and at.y < one.area.y + @as(i32, @intCast(one.area.height))) return one;
     const usual: Rect = .{ .width = 1920, .height = 1080 };
-    return if (all.len > 0) all[0] else .{ .area = usual, .work = usual, .dpi_scale = 1, .primary = true, .handle = sys.none(Gdi.HMONITOR) };
+    return monitorOf(Gdi.MonitorFromPoint(.{ .x = at.x, .y = at.y }, .MONITOR_DEFAULTTOPRIMARY)) orelse .{ .area = usual, .work = usual, .dpi_scale = 1, .primary = true, .handle = sys.none(Gdi.HMONITOR) };
 }
 
-/// Every display, as many as fit, the primary first.
-pub fn monitors(out: []Monitor) []Monitor {
-    var list: MonitorList = .{ .out = out };
+/// Every display, the primary first, in `a`.
+pub fn monitors(a: std.mem.Allocator) error{OutOfMemory}![]Monitor {
+    var list: MonitorList = .{ .a = a };
+    errdefer list.all.deinit(a);
     _ = Gdi.EnumDisplayMonitors(sys.none(Gdi.HDC), null, MonitorList.add, lparam(@bitCast(@intFromPtr(&list))));
-    return out[0..list.len];
+    if (list.failed) return error.OutOfMemory;
+    return list.all.toOwnedSlice(a);
+}
+
+/// Null once it's gone.
+fn monitorOf(monitor: Gdi.HMONITOR) ?Monitor {
+    var info: Gdi.MONITORINFO = .{ .cbSize = @sizeOf(Gdi.MONITORINFO) };
+    if (!sys.ok(Gdi.GetMonitorInfoW(monitor, &info))) return null;
+    var dpi: u32 = 96;
+    var unused: u32 = 96;
+    if (@backingInt(sys.Win32.UI.HiDpi.GetDpiForMonitor(monitor, .MDT_EFFECTIVE_DPI, &dpi, &unused)) < 0) dpi = 96;
+    return .{ .area = rectOf(info.rcMonitor), .work = rectOf(info.rcWork), .dpi_scale = @as(f32, @floatFromInt(dpi)) / 96, .primary = info.dwFlags & 1 != 0, .handle = monitor };
 }
 
 const MonitorList = struct {
-    out: []Monitor,
-    len: usize = 0,
+    a: std.mem.Allocator,
+    all: std.ArrayList(Monitor) = .empty,
+    failed: bool = false,
 
     fn add(monitor: Gdi.HMONITOR, _: Gdi.HDC, _: *F.RECT, data: F.LPARAM) callconv(.winapi) F.BOOL {
         const list: *MonitorList = @ptrFromInt(@as(usize, @bitCast(@backingInt(data))));
-        if (list.len == list.out.len) return sys.of(false);
-        var info: Gdi.MONITORINFO = .{ .cbSize = @sizeOf(Gdi.MONITORINFO) };
-        if (!sys.ok(Gdi.GetMonitorInfoW(monitor, &info))) return sys.of(true);
-        var dpi: u32 = 96;
-        var unused: u32 = 96;
-        if (@backingInt(sys.Win32.UI.HiDpi.GetDpiForMonitor(monitor, .MDT_EFFECTIVE_DPI, &dpi, &unused)) < 0) dpi = 96;
-        const primary = info.dwFlags & 1 != 0;
-        const entry: Monitor = .{ .area = rectOf(info.rcMonitor), .work = rectOf(info.rcWork), .dpi_scale = @as(f32, @floatFromInt(dpi)) / 96, .primary = primary, .handle = monitor };
-        if (primary) {
-            std.mem.copyBackwards(Monitor, list.out[1 .. list.len + 1], list.out[0..list.len]);
-            list.out[0] = entry;
-        } else list.out[list.len] = entry;
-        list.len += 1;
-        return sys.of(true);
+        const one = monitorOf(monitor) orelse return sys.of(true);
+        list.all.insert(list.a, if (one.primary) 0 else list.all.items.len, one) catch {
+            list.failed = true;
+        };
+        return sys.of(!list.failed);
     }
 };
 
@@ -521,14 +554,46 @@ test "a cursor by an odd number, and none" {
     try std.testing.expect(sys.isNull(W.GetCursor()));
 }
 
+test "a cursor with nothing in it is blank, in one colour or many" {
+    showCursor(W.IDC_ARROW);
+    try std.testing.expect(!isBlankCursor(W.GetCursor()));
+    showCursor(null);
+
+    var clear: [32 * 4]u8 = @splat(0xFF);
+    var none: [32 * 4]u8 = @splat(0);
+    const mono = W.CreateCursor(sys.none(F.HINSTANCE), 0, 0, 32, 32, &clear, &none);
+    defer _ = W.DestroyCursor(mono);
+    try std.testing.expect(isBlankCursor(mono));
+    // One pixel that inverts
+    none[0] = 0x80;
+    const dot = W.CreateCursor(sys.none(F.HINSTANCE), 0, 0, 32, 32, &clear, &none);
+    defer _ = W.DestroyCursor(dot);
+    try std.testing.expect(!isBlankCursor(dot));
+
+    // As Baldur's Gate 3's is
+    var colours: [21 * 21]u32 = @splat(0);
+    var mask: [21 * 4]u8 = @splat(0xFF);
+    for ([_]u32{ 0, 0xFFFFFFFF }) |first| {
+        colours[0] = first;
+        var info: W.ICONINFO = .{ .hbmMask = Gdi.CreateBitmap(21, 21, 1, 1, &mask), .hbmColor = Gdi.CreateBitmap(21, 21, 1, 32, &colours) };
+        defer for ([_]Gdi.HBITMAP{ info.hbmMask, info.hbmColor }) |b| {
+            _ = Gdi.DeleteObject(@bitCast(b));
+        };
+        const made = W.CreateIconIndirect(&info);
+        defer _ = W.DestroyIcon(made);
+        try std.testing.expectEqual(first == 0, isBlankCursor(@bitCast(made)));
+    }
+}
+
 test "monitors, the primary first" {
-    var buf: [16]Monitor = undefined;
-    const all = monitors(&buf);
+    const all = try monitors(std.testing.allocator);
+    defer std.testing.allocator.free(all);
     if (all.len == 0) return error.SkipZigTest;
     try std.testing.expect(all[0].primary);
     try std.testing.expectEqual(0, all[0].area.x);
     try std.testing.expectEqual(0, all[0].area.y);
     try std.testing.expect(all[0].dpi_scale >= 1);
+    for (all) |one| try std.testing.expectEqual(one.area, monitorAt(.{ .x = one.area.x, .y = one.area.y }).area);
 }
 
 test {

@@ -20,6 +20,7 @@ disk: ?mem.DiskImage = null,
 
 /// 1 once the exe's read, or couldn't be, as a futex.
 read: atomic.Value(u32) = .init(0),
+
 reading: Fibers.Group = .{},
 
 /// Used by `provideDisk`, as there's only one game.

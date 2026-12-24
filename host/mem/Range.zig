@@ -18,6 +18,7 @@ const CodeSource = originals.CodeSource;
 
 /// Chunk size when memory can't be scanned in place.
 const chunk_len = 16 * 1024;
+
 const page_len = 4096;
 
 const Range = @This();
@@ -26,6 +27,7 @@ const Address = address;
 start: usize,
 len: usize,
 memory: Memory = .local,
+
 /// Which copy gets scanned, see `from`.
 source: CodeSource = .live,
 
@@ -348,7 +350,7 @@ test "a cached spot is checked before scanning, and forgotten once it stops matc
     try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
     Fake.hit = .{ .at = base + 3 };
     try std.testing.expectEqual(base + 3, try range.scan("loose", "C3 ?? 90").unwrap());
-    // One that doesn't match there any more is dropped
+    // One that doesn't match there now is dropped
     Fake.hit = .{ .at = base + 1 };
     try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
     try std.testing.expectEqual(null, Fake.hit);

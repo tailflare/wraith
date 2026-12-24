@@ -81,6 +81,7 @@ const File = struct {
     maps: u32 = 0,
     last: u64 = 0,
     missing: bool = false,
+    replaced: skry.String = .empty,
     by_game: bool = false,
     by_plugins: []const skry.String = &.{},
 };
@@ -92,6 +93,7 @@ const Done = struct {
 
     /// Null for the game.
     plugin: ?skry.String,
+
     count: u32 = 1,
     what: What,
 };
@@ -104,7 +106,16 @@ fn isMissing(status: u32) bool {
     };
 }
 
-const What = struct { kind: W.FileUse, file: Index, bytes: u64 = 0, offset: i64 = -1, status: u32 = 0 };
+const What = struct {
+    kind: W.FileUse,
+    file: Index,
+    bytes: u64 = 0,
+    offset: i64 = -1,
+    status: u32 = 0,
+
+    /// Who replaced it, for the kinds that can be.
+    replaced: skry.String = .empty,
+};
 
 /// Case ignored, as Windows does.
 const Paths = struct {
@@ -129,6 +140,7 @@ pub const Record = struct {
 
     /// For the rest.
     lock: os.sync.Mutex = .{},
+
     files: std.array_hash_map.Custom([]const u8, File, Paths, true) = .empty,
 
     /// Every plugin that used a file, and an empty one for Wraith.
@@ -183,34 +195,51 @@ pub const Record = struct {
         return true;
     }
 
-    /// `handle` is null if it couldn't be.
-    pub fn opened(r: *Record, named: *const N.OBJECT_ATTRIBUTES, options: u32, status: u32, handle: ?usize) void {
+    /// The whole path the game gives, in `r.a`. Null if it isn't a file's.
+    pub fn whole(r: *Record, named: *const N.OBJECT_ATTRIBUTES) ?[]const u8 {
+        if (!r.begin()) return null;
+        defer r.lock.unlock();
+        if (!(r.pathIn(named) catch return null)) return null;
+        return r.a.dupe(u8, r.path.items) catch null;
+    }
+
+    /// `id`, for as long as this lasts.
+    pub fn keep(r: *Record, id: []const u8) error{OutOfMemory}!skry.String {
+        r.lock.lock();
+        defer r.lock.unlock();
+        return r.pluginOf(id);
+    }
+
+    /// `handle` is null if it couldn't be. `replaced` is from `keep`.
+    pub fn opened(r: *Record, named: *const N.OBJECT_ATTRIBUTES, options: u32, status: u32, handle: ?usize, replaced: skry.String) void {
         if (!r.begin()) return;
         defer r.lock.unlock();
         const i = (r.fileOf(named, options, handle) catch return) orelse return;
         const f = r.at(i);
         // FILE_DIRECTORY_FILE
         if (options & 1 != 0) f.is_folder = true;
+        if (replaced.slice().len > 0) f.replaced = replaced;
         if (handle) |h| {
             f.opens += 1;
             f.missing = false;
             r.hold(i, h);
-            r.note(.{ .kind = .open, .file = i });
+            r.note(.{ .kind = .open, .file = i, .replaced = replaced });
         } else {
             f.fails += 1;
             f.missing = isMissing(status);
-            r.note(.{ .kind = .fail, .file = i, .status = status });
+            r.note(.{ .kind = .fail, .file = i, .status = status, .replaced = replaced });
         }
     }
 
-    pub fn checked(r: *Record, named: *const N.OBJECT_ATTRIBUTES, status: u32) void {
+    pub fn checked(r: *Record, named: *const N.OBJECT_ATTRIBUTES, status: u32, replaced: skry.String) void {
         if (!r.begin()) return;
         defer r.lock.unlock();
         const i = (r.fileOf(named, 0, null) catch return) orelse return;
         const f = r.at(i);
         f.checks += 1;
+        if (replaced.slice().len > 0) f.replaced = replaced;
         f.missing = isMissing(status);
-        r.note(.{ .kind = .check, .file = i, .status = status });
+        r.note(.{ .kind = .check, .file = i, .status = status, .replaced = replaced });
     }
 
     pub fn moved(r: *Record, i: Index, kind: W.FileUse, bytes: u64, offset: i64) void {
@@ -266,7 +295,7 @@ pub const Record = struct {
         f.last = now;
         if (plugin) |x| r.usedBy(f, x) catch return else f.by_game = true;
         if (r.done.newest(0)) |last| {
-            if (last.what.kind == what.kind and last.what.file == what.file and last.thread == thread and isSame(last.plugin, plugin) and last.what.status == what.status) {
+            if (last.what.kind == what.kind and last.what.file == what.file and last.thread == thread and isSame(last.plugin, plugin) and last.what.status == what.status and isSame(last.what.replaced, what.replaced)) {
                 last.count += 1;
                 last.what.bytes += what.bytes;
                 return;
@@ -393,6 +422,7 @@ pub const Record = struct {
             .maps = f.maps,
             .lastUsed = seconds(f.last),
             .isMissing = f.missing,
+            .replacedBy = f.replaced,
         };
         return out;
     }
@@ -418,6 +448,7 @@ pub const Record = struct {
                 .offset = d.what.offset,
                 .status = d.what.status,
                 .isMissing = isMissing(d.what.status),
+                .replacedBy = d.what.replaced,
             };
         }
         return out;

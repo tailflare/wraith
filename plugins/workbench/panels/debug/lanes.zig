@@ -7,10 +7,12 @@ const W = @import("wraith").Wraith;
 pub const Form = enum {
     /// Only its first lane. The rest are leftovers.
     f32,
+
     f64,
 
     /// All its lanes.
     f32s,
+
     f64s,
     hex,
 };

@@ -18,10 +18,13 @@ pub const Record = struct {
     pattern: []const u8,
     start: usize,
     len: usize,
+
     /// Which copy was scanned.
     source: CodeSource = .live,
+
     /// Took the first of several matches.
     first_match: bool = false,
+
     outcome: Outcome,
     address: usize = 0,
     ns: u64,
@@ -49,8 +52,10 @@ pub const Hit = struct {
 /// Remembers where scans matched, so the next run checks that spot before scanning. Local memory only.
 pub const Cache = struct {
     context: *anyopaque,
+
     /// `pattern` as `format` gives it.
     lookup: *const fn (context: *anyopaque, start: usize, len: usize, pattern: []const u8, first_match: bool) ?Hit,
+
     /// Null forgets it.
     remember: *const fn (context: *anyopaque, start: usize, len: usize, pattern: []const u8, first_match: bool, hit: ?Hit) void,
 };

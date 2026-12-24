@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
+const Win32 = @import("lib_os").sys.Win32;
 const Io = std.Io;
 
 const lucide = @embedFile("fonts/Lucide.ttf");
@@ -68,7 +69,7 @@ pub const Faces = struct {
         _ = addTo(atlas, simple_icons, &merged);
         _ = addTo(atlas, wraith, &merged);
         system.mergeInto(atlas, base, config());
-        // It has Cyrillic, Greek, arrows and bullets, for a system without its own
+        // It has Cyrillic, Greek, arrows and bullets, for a system with no font for them
         merged.GlyphOffset.y = 0;
         merged.GlyphExcludeRanges = &private_use.ranges;
         _ = addTo(atlas, mono_ttf, &merged);
@@ -127,12 +128,9 @@ pub fn files(script: Script) []const []const u8 {
     };
 }
 
-extern "kernel32" fn GetWindowsDirectoryW(buf: [*]u16, len: u32) callconv(.winapi) u32;
-extern "kernel32" fn GetUserDefaultUILanguage() callconv(.winapi) u16;
-
 /// The player's language first among scripts with Han characters, as shared ones use the first font that has them.
 pub fn order() [scripts]Script {
-    const first: Script = switch (GetUserDefaultUILanguage()) {
+    const first: Script = switch (Win32.Globalization.GetUserDefaultUILanguage()) {
         0x0412 => .korean,
         0x0804, 0x1004 => .chinese_simplified,
         0x0404, 0x0C04, 0x1404 => .chinese_traditional,
@@ -207,7 +205,7 @@ fn map(io: Io, path: []const u8) !Io.File.MemoryMap {
 
 fn fontsDir(buf: []u8) ?[]const u8 {
     var wide: [260]u16 = undefined;
-    const len = GetWindowsDirectoryW(&wide, wide.len);
+    const len = Win32.System.SystemInformation.GetWindowsDirectoryW(&wide[0], wide.len);
     if (len == 0 or len >= wide.len) return null;
     var windows: [520]u8 = undefined;
     const n = std.unicode.utf16LeToUtf8(&windows, wide[0..len]) catch return null;

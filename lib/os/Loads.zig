@@ -22,6 +22,7 @@ ctx: *anyopaque,
 
 /// The caller's, which outlive this.
 dlls: []const Dll,
+
 watch: module.Watch,
 worker: thread.Thread = undefined,
 wake: sync.Signal = .{},
@@ -31,6 +32,7 @@ started: sync.Signal = .{},
 
 /// A bit for each of `dlls` that's loaded but not reported yet.
 loaded: atomic.Value(u32) = .init(0),
+
 stopping: atomic.Value(bool) = .init(false),
 
 /// Reports the ones already loaded before returning. Up to 32.
@@ -65,16 +67,10 @@ fn note(l: *Loads, i: usize) void {
 fn changed(ctx: ?*anyopaque, change: module.Watch.Change) void {
     const l: *Loads = @ptrCast(@alignCast(ctx.?));
     if (!change.loaded) return;
-    for (l.dlls, 0..) |dll, i| if (nameIs(change.name, dll.name)) {
+    for (l.dlls, 0..) |dll, i| if (change.is(dll.name)) {
         l.note(i);
         l.wake.set();
     };
-}
-
-fn nameIs(name: []const u16, dll: []const u8) bool {
-    if (name.len != dll.len) return false;
-    for (name, dll) |a, b| if (a > 127 or std.ascii.toLower(@intCast(a)) != b) return false;
-    return true;
 }
 
 fn run(l: *Loads) void {
@@ -92,13 +88,9 @@ fn run(l: *Loads) void {
 
 /// False if it's gone again.
 fn tell(l: *Loads, dll: Dll) bool {
-    const base = module.findBase(dll.name) orelse return false;
-    const path = (module.pathOf(l.gpa, base) catch return false) orelse return false;
-    defer l.gpa.free(path);
-    // Loading it again waits until it's initialized
-    const held = Library.open(l.gpa, path) catch return false;
+    const held = Library.ready(l.gpa, dll.name) orelse return false;
     defer held.close();
-    dll.ready(l.ctx, base);
+    dll.ready(l.ctx, held.base());
     return true;
 }
 

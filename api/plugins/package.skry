@@ -9,6 +9,7 @@ struct PluginManifest {
 
     /// The `api_level` it was packed with.
     apiLevel: u32,
+
     plugin: Plugin,
 
     /// The games it's for, or every game if there are none.
@@ -81,7 +82,7 @@ struct TakenDown {
 struct IndexedPlugin {
     id: string,
 
-    /// Got by itself, and kept current, for the games it's for.
+    /// Installed and updated by itself, for the games it's for.
     essential: bool,
 
     /// What it's marked as, by id, like `featured`.
@@ -96,6 +97,7 @@ struct IndexedRelease {
 
     /// Where its `.wrp` is downloaded from.
     file: string,
+
     size: u64,
 
     /// Its SHA-256, in lowercase hex.

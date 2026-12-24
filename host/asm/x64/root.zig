@@ -5,6 +5,7 @@ const std = @import("std");
 pub const bits = 64;
 
 pub const near_reaches_all = false;
+
 /// ~2GB minus 64kb, so 64kb-granular allocations stay in `rel32` reach.
 pub const near_range: usize = 0x7FFF_0000;
 

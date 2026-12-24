@@ -21,16 +21,22 @@ pub const Error = error{
     OutOfMemory,
     InvalidSyntax,
     UnknownMnemonic,
+
     /// Not a label and the resolver doesn't know it
     UnknownName,
+
     DuplicateLabel,
     CannotEncode,
+
     /// Like `db 300`
     ValueOutOfRange,
+
     /// Shouldn't happen
     LayoutDidNotSettle,
+
     /// AVX-512 broadcasts and rounding, for now
     Unsupported,
+
     /// Doesn't fit where it's going
     TooLong,
 };
@@ -125,6 +131,7 @@ pub const Value = struct {
 pub const Mem = struct {
     /// In bytes. 0 means work it out.
     size: u16 = 0,
+
     segment: ?Register = null,
     base: ?Register = null,
     index: ?Register = null,
@@ -136,6 +143,7 @@ pub const Operand = union(enum) {
     reg: Register,
     imm: Value,
     mem: Mem,
+
     /// Far jumps and calls on x86
     ptr: Pointer,
 
@@ -156,13 +164,18 @@ pub const Prefixes = struct {
 pub const Instruction = struct {
     mnemonic: Mnemonic,
     prefixes: Prefixes = .{},
+
     /// `retf` and far jmp/call
     far: bool = false,
+
     /// AVX-512 `{k1}`, plus `{z}`
     mask: ?Register = null,
+
     zeroing: bool = false,
+
     /// Starts with a `wait`, as `fstsw` does over `fnstsw`
     waits: bool = false,
+
     operands: [max_operands]Operand = undefined,
     operand_count: u8 = 0,
 
@@ -176,6 +189,7 @@ pub const Encoded = encoding.Encoded;
 pub const Options = struct {
     /// Relative jumps and operands are based on it.
     address: usize,
+
     resolver: ?Resolver = null,
 };
 
@@ -214,6 +228,7 @@ pub fn encode(insn: *const Instruction, address: usize) Error!Encoded {
 pub const Mismatch = struct {
     /// Which instruction, from 0.
     index: usize = 0,
+
     want: Message,
     got: Message,
 

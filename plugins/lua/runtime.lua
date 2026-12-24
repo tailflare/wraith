@@ -46,7 +46,7 @@ function require(name) end
 
 ---@class Wraith.Script.HookOptions
 ---@field context? any What the handler's `context` parameter gets.
----@field disabled? boolean Starts disabled.
+---@field enabled? boolean True unless it says.
 ---@field pointer? boolean The address is a function pointer, like a vtable's, so only calls through it are hooked.
 ---@field direct? boolean Runs the handler on the game's own stack, for one called very often.
 

@@ -1,6 +1,4 @@
-//! Draws with D3D12, using our own command lists on the game's queue before its present.
-//! Uploads use our own copy queue, as a direct one could be mistaken for the game's.
-//! Textures stay in the common state, which drawing promotes and copying decays back to.
+//! Draws with D3D12, using our own command lists on the game's queue before its present. Uploads use a copy queue, as a direct one could be mistaken for the game's. Textures stay in the common state, which drawing promotes and copying decays back to.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -96,6 +94,7 @@ pub const Guest = struct {
 
     /// The game's.
     queue: Queue,
+
     copy: Queue,
     copy_allocator: *D.ID3D12CommandAllocator,
     copy_list: *D.ID3D12GraphicsCommandList,
@@ -424,7 +423,7 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
     return .copy(a, @ptrCast(out), pitch, width, what.Height, format, false);
 }
 
-/// See `root.read`. Every level of its first slice, by our own list on the game's queue, in the state it says it's in between frames.
+/// See `root.read`. Every level of its first slice, by our list on the game's queue, in the state `texture` has between frames.
 pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, why: *root.Unsupported) root.CaptureError!root.Read {
     const device: *D.ID3D12Device = @ptrFromInt(handles.device);
     const theirs: *D.ID3D12CommandQueue = @ptrFromInt(handles.queue);
@@ -434,13 +433,14 @@ pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture
     var what = source.GetDesc();
     if (what.Dimension != .D3D12_RESOURCE_DIMENSION_TEXTURE2D) return root.unsupported(why, .not_2d);
     if (what.SampleDesc.Count > 1) return root.unsupported(why, .{ .multisampled = what.SampleDesc.Count });
-    const count: u32 = what.MipLevels;
-    var levels: root.Levels = try .init(a, why, root.fromDxgi(what.Format) orelse return root.unsupported(why, .{ .dxgi = what.Format }), @intCast(what.Width), what.Height, count);
+    const first = texture.first(@intCast(what.Width), what.Height, what.MipLevels);
+    const count = what.MipLevels - first;
+    var levels: root.Levels = try .init(a, why, root.fromDxgi(what.Format) orelse return root.unsupported(why, .{ .dxgi = what.Format }), @intCast(what.Width), what.Height, what.MipLevels, first);
     errdefer levels.deinit(a);
     const footprints = try a.alloc(D.D3D12_PLACED_SUBRESOURCE_FOOTPRINT, count);
     defer a.free(footprints);
     var total: u64 = 0;
-    device.GetCopyableFootprints(&what, 0, count, 0, &footprints[0], null, null, &total);
+    device.GetCopyableFootprints(&what, first, count, 0, &footprints[0], null, null, &total);
 
     var heap: D.D3D12_HEAP_PROPERTIES = .{ .Type = .D3D12_HEAP_TYPE_READBACK };
     var desc: D.D3D12_RESOURCE_DESC = .{ .Dimension = .D3D12_RESOURCE_DIMENSION_BUFFER, .Width = total, .Height = 1, .DepthOrArraySize = 1, .MipLevels = 1, .SampleDesc = .{ .Count = 1 }, .Layout = .D3D12_TEXTURE_LAYOUT_ROW_MAJOR };
@@ -456,7 +456,7 @@ pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture
     // Shader resource, as Unity leaves textures, unless it's said
     const between: D.D3D12_RESOURCE_STATES = @bitCast(if (texture.state == 0) @as(u32, 0xC0) else texture.state);
     Guest.transition(list, source, between, .{ .D3D12_RESOURCE_STATE_COPY_SOURCE = true });
-    for (footprints, 0..) |f, l| {
+    for (footprints, first..) |f, l| {
         var from: D.D3D12_TEXTURE_COPY_LOCATION = .{ .pResource = source, .Type = .D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .Anonymous = .{ .SubresourceIndex = @intCast(l) } };
         var to: D.D3D12_TEXTURE_COPY_LOCATION = .{ .pResource = buffer, .Type = .D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .Anonymous = .{ .PlacedFootprint = f } };
         list.CopyTextureRegion(&to, 0, 0, 0, &from, null);
@@ -471,7 +471,7 @@ pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture
     try check(buffer.Map(0, null, &out));
     defer buffer.Unmap(0, null);
     const bytes: [*]const u8 = @ptrCast(out);
-    for (footprints, 0..) |f, l| levels.add(bytes + @as(usize, @intCast(f.Offset)), f.Footprint.RowPitch, @intCast(l));
+    for (footprints, first..) |f, l| levels.add(bytes + @as(usize, @intCast(f.Offset)), f.Footprint.RowPitch, @intCast(l));
     return levels.read;
 }
 
@@ -482,6 +482,7 @@ pub const Shared = struct {
 
     /// The game's queue, with our own fence.
     queue: Queue,
+
     list: *D.ID3D12GraphicsCommandList,
     awaited: Awaited(Texture),
     timer: ?Timer,
@@ -633,6 +634,7 @@ const Timer = struct {
 
     /// From and to, by place, once it's arrived.
     times: *const [Live.most][2]u64,
+
     frequency: u64,
 
     fn init(device: *D.ID3D12Device, queue: *D.ID3D12CommandQueue) Error!Timer {

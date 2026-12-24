@@ -13,6 +13,7 @@ const Reader = @import("lib_handover").Reader;
 const handed = @import("handed.zig");
 const devices = @import("lib_devices").vulkan;
 const Tracker = @import("tracker.zig").Tracker;
+const Seen = @import("seen/vulkan.zig");
 
 const log = std.log.scoped(.gfx);
 const sys = os.sys;
@@ -52,11 +53,14 @@ const Probe = struct {
 
         /// Where its driver's functions are, which a device of the game's is known by.
         signature: [signed.len]usize,
+
         hooked: [hooked.len]usize,
+        seen: [Seen.always.len]usize,
     };
 
     /// Layers rarely take these, so they're the driver's.
     const signed = [_][:0]const u8{ "vkCreateSampler", "vkCreateImageView", "vkCreateBuffer", "vkCmdDraw" };
+
     const hooked = [_][:0]const u8{ "vkQueuePresentKHR", "vkCreateSwapchainKHR", "vkDestroySwapchainKHR" };
 
     fn create() !Probe {
@@ -91,6 +95,7 @@ const Probe = struct {
             .family = family,
             .signature = addressesOf(device, signed),
             .hooked = addressesOf(device, hooked),
+            .seen = addressesOf(device, Seen.always),
         };
         if (std.mem.indexOfScalar(usize, &g.hooked, 0) != null) return error.NoSwapchains;
         return g;
@@ -148,6 +153,7 @@ const Chain = struct {
 
     /// What was given last, and the one before, which its taker's still reading.
     given: [2]u64 = undefined,
+
     next: u1 = 0,
     changed: bool = false,
 
@@ -172,6 +178,7 @@ const Swapchain = struct {
 
     /// Times the game's been told it's out of date.
     requests: u8 = 0,
+
     device: Vk.VkDevice = sys.none(Vk.VkDevice),
     format: Vk.VkFormat = .VK_FORMAT_UNDEFINED,
     color_space: Vk.VkColorSpaceKHR = .VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
@@ -182,6 +189,7 @@ const Swapchain = struct {
 
     /// The game's instance, or ours if unknown. None until its first present.
     instance: Vk.VkInstance = sys.none(Vk.VkInstance),
+
     gpu: Vk.VkPhysicalDevice = sys.none(Vk.VkPhysicalDevice),
     family: u32 = 0,
     copyable: bool = false,
@@ -196,12 +204,17 @@ pub const Path = struct {
     probe: Probe,
     tracker: Tracker(Source),
 
+    /// What the game's devices make and draw with, where the listener wants it.
+    seen: ?Seen,
+
     /// For all that follows but `chain`, as games make and ask about these on several threads.
     lock: os.sync.RwLock = .{},
+
     swapchains: std.hash_map.Auto(Vk.VkSwapchainKHR, *Swapchain) = .empty,
 
     /// The game's instance and its GPUs, as far as `learn` has seen.
     instance: Vk.VkInstance = sys.none(Vk.VkInstance),
+
     gpus: [devices.max_gpus]Vk.VkPhysicalDevice = undefined,
     gpu_count: usize = 0,
 
@@ -210,6 +223,7 @@ pub const Path = struct {
 
     /// What the last surfaces asked about let their images be used for.
     surfaces: [8]Surface = @splat(.{}),
+
     next_surface: usize = 0,
 
     /// The present under way's, while its frame is drawn on.
@@ -277,9 +291,9 @@ pub const Path = struct {
     fn make(gpa: std.mem.Allocator, listener: gfx.Listener, from: ?Reader) !*Path {
         const dll = os.module.findBase("vulkan-1.dll") orelse return error.NotInUse;
         const p = try gpa.create(Path);
-        p.* = .{ .gpa = gpa, .probe = undefined, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{} } };
+        p.* = .{ .gpa = gpa, .probe = undefined, .tracker = .{ .names = .init(gpa), .listener = listener, .source = .{} }, .seen = if (listener.resources) |r| .{ .seen = r } else null };
         {
-            errdefer if (handed.remove(methods)) p.free();
+            errdefer if (p.unhook()) p.free();
             if (from) |f| p.take(f);
             // Before the probe, which is slow enough for the game to make its device first
             if (os.module.findExport(dll, "vkEnumerateDeviceExtensionProperties")) |at| p.enumerate = @ptrFromInt(at);
@@ -287,6 +301,7 @@ pub const Path = struct {
             p.probe = try .create();
         }
         errdefer _ = p.destroy();
+        if (p.seen) |*s| for (p.probe.gpus[0..p.probe.len]) |*gpu| s.watchDriver(&gpu.seen);
         // Hooks presents last, so any new swapchain is known by its first one
         inline for (.{ DestroySwapchain, CreateSwapchain, QueuePresent }, .{ 2, 1, 0 }) |M, i| {
             for (p.probe.gpus[0..p.probe.len]) |gpu| _ = try M.add(p, gpu.hooked[i], gfx.hooking);
@@ -304,10 +319,15 @@ pub const Path = struct {
 
     /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
     pub fn destroy(p: *Path) bool {
-        if (!handed.remove(methods)) return false;
+        if (!p.unhook()) return false;
         p.probe.destroy();
         p.free();
         return true;
+    }
+
+    fn unhook(p: *Path) bool {
+        const clear = if (p.seen) |*s| s.close() else true;
+        return handed.remove(methods) and clear;
     }
 
     /// All but the probe.
@@ -344,8 +364,14 @@ pub const Path = struct {
         return s;
     }
 
-    /// Adds what's needed to open D3D11 textures, for copying its frames to our windows.
     fn onCreateDevice(p: *Path, original: Of(Vk.Instance, "vkCreateDevice"), gpu: Vk.VkPhysicalDevice, info: ?*Vk.VkDeviceCreateInfo, allocator: ?*Vk.VkAllocationCallbacks, out: ?*Vk.VkDevice) Vk.VkResult {
+        const result = p.createDevice(original, gpu, info, allocator, out);
+        if (result == .VK_SUCCESS and !gfx.Resources.isOurs()) if (p.seen) |*s| s.watch(out.?.*);
+        return result;
+    }
+
+    /// Adds what's needed to open D3D11 textures, for copying its frames to our windows.
+    fn createDevice(p: *Path, original: Of(Vk.Instance, "vkCreateDevice"), gpu: Vk.VkPhysicalDevice, info: ?*Vk.VkDeviceCreateInfo, allocator: ?*Vk.VkAllocationCallbacks, out: ?*Vk.VkDevice) Vk.VkResult {
         const given = info orelse return original(gpu, info, allocator, out);
         var arena: std.heap.ArenaAllocator = .init(p.gpa);
         defer arena.deinit();
@@ -447,7 +473,10 @@ pub const Path = struct {
             s.image = image;
             if (s.gpu == sys.none(Vk.VkPhysicalDevice)) p.placeOn(s);
             p.chain = &chain;
-            if (p.tracker.present(s)) reported = true;
+            if (p.tracker.present(s)) {
+                reported = true;
+                if (p.seen) |*x| x.step(s.device);
+            }
             p.chain = null;
         }
         if (chain.changed) {
@@ -618,6 +647,7 @@ const Drawing = struct {
 
     /// What each waited on.
     waits: [2]usize = @splat(0),
+
     second_after_first: bool = false,
 
     /// Draws on the next frame only, as a semaphore can't be signalled twice without a wait.

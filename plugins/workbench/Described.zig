@@ -45,19 +45,34 @@ pub fn Described(comptime T: type) type {
         shared: *Shared,
         arena: std.heap.ArenaAllocator,
         page: Page,
+        options: W.DockPanelOptions,
 
         /// Don't move it after this, or `of`. What's in `options` must last as long.
         pub fn open(x: *Self, shared: *Shared, of: *T, options: W.DockPanelOptions) void {
-            x.* = .{ .of = of, .shared = shared, .arena = .init(shared.a), .page = .{ .key = options.key.slice(), .title = options.title.slice(), .icon = options.icon.slice(), .document = options.document } };
+            x.* = .{ .of = of, .shared = shared, .arena = .init(shared.a), .page = .{ .key = options.key.slice(), .title = options.title.slice(), .icon = options.icon.slice(), .document = options.document }, .options = options };
             shared.following.append(shared.a, .{ .ctx = x, .func = follow, .page = &x.page }) catch return;
             x.page.panel = shared.tool.add(options, .init(x, build));
         }
 
         pub fn close(x: *Self) void {
             x.shared.left(&x.page, x);
-            if (x.page.panel.table != null) x.page.panel.drop();
+            x.page.panel.drop();
             x.page.panel = .none;
             x.arena.deinit();
+        }
+
+        /// Whether the tool has it at all.
+        pub fn setThere(x: *Self, on: bool) void {
+            const panel = x.page.panel;
+            if ((panel.table != null) == on) return;
+            if (on) {
+                x.page.panel = x.shared.tool.add(x.options, .init(x, build));
+                return;
+            }
+            x.page.panel = .none;
+            x.page.count = null;
+            panel.drop();
+            x.shared.gone(x.of);
         }
 
         pub fn changed(x: *Self) void {

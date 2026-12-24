@@ -14,6 +14,7 @@ pub fn Swapped(comptime T: type, comptime most: usize) type {
 
         /// Where the oldest waiting is, once there are `most`.
         oldest: usize = 0,
+
         taken: std.ArrayList(T) = .empty,
 
         pub fn deinit(s: *Self) void {

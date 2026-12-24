@@ -54,7 +54,7 @@ const Plugin = struct {
 
     pub fn stop(p: *Plugin) Skry.Done {
         // Its offer ends with it
-        if (p.watching.table != null) p.watching.drop();
+        p.watching.drop();
         p.watching = .none;
         return .ready(p.api.runtime());
     }
@@ -108,10 +108,10 @@ const Plugin = struct {
         if (offered.table == null) return;
         defer offered.drop();
         const ending = if (@hasDecl(B, "shutdown")) Ending(Runtime(B)).hook(p.api, &r, module) else W.Hook.none;
-        defer if (ending.table != null) ending.drop();
+        defer ending.drop();
         var source: Source(Runtime(B)) = .{ .r = &r };
         const types = p.api.types().offer(.from(&source));
-        defer if (types.table != null) types.drop();
+        defer types.drop();
         std.log.info("the game's C# runs on {s}", .{label});
         var since: i64 = 0;
         var watching = false;

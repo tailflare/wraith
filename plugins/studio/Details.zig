@@ -67,7 +67,7 @@ pub fn open(p: *Details, a: std.mem.Allocator, api: W.Api, tool: W.Tool, picker:
 }
 
 pub fn close(p: *Details) void {
-    if (p.panel.table != null) p.panel.drop();
+    p.panel.drop();
     p.bones.deinit();
     p.ik.deinit();
     p.shapes.deinit();
@@ -90,7 +90,7 @@ pub fn follow(p: *Details) void {
     var h: std.hash.Wyhash = .init(0);
     h.update(p.who);
     h.update(p.what);
-    std.hash.autoHash(&h, .{ p.picks.len, p.sections.generation(p.picks), p.extras.changes });
+    std.hash.autoHash(&h, .{ p.picks.len, p.sections.changes(p.picks), p.extras.changes });
     for (p.picks) |pick| std.hash.autoHash(&h, .{ @backingInt(pick.entity), if (pick.part.get()) |id| @backingInt(id) else 0 });
     const now = h.final();
     if (p.shown == now) return;
@@ -161,7 +161,7 @@ const Extras = struct {
     /// Only read again once the scene or the selection changes.
     fn look(x: *Extras, v: W.SceneView, cameras: []const W.Pick) !void {
         var h: std.hash.Wyhash = .init(0);
-        if (cameras.len > 0) std.hash.autoHash(&h, v.generation());
+        if (cameras.len > 0) std.hash.autoHash(&h, v.changes());
         for (cameras) |pick| std.hash.autoHash(&h, @backingInt(pick.entity));
         const now = h.final();
         if (x.of == now) return;
@@ -200,7 +200,7 @@ const Extras = struct {
         if (x.all.len == 0) return;
         const cameras = entitiesOf(p.a, p.picks) catch return;
         defer p.a.free(cameras);
-        for (x.all) |one| p.api.scene().show(ui.with(.{ .key = .from(one.component), .spacing = 6 }).section(one.title), cameras, one.component, .from(changed));
+        for (x.all) |one| p.api.scene().showNamed(ui.with(.{ .key = .from(one.component), .spacing = 6 }).section(one.title), cameras, one.component, .from(changed));
     }
 
     fn changed(field: []const u8, problem: []const u8) void {
@@ -231,7 +231,7 @@ fn build(p: *Details, in: Ui.View) void {
         .animations => ui.with(.{ .key = .from("animations") }).scroll(0).live(1, .init(&p.animations, Animations.build)),
         .more => {
             const more = ui.with(.{ .key = .from("more") }).scroll(0);
-            if (p.sections.generation(p.picks) == p.sections.generation(&.{})) return more.with(.{ .tone = .quiet }).text(if (p.picks.len == 0) "Nothing selected." else "Nothing else to change.");
+            if (p.sections.changes(p.picks) == p.sections.changes(&.{})) return more.with(.{ .tone = .quiet }).text(if (p.picks.len == 0) "Nothing selected." else "Nothing else to change.");
             p.sections.show(more, p.picks);
         },
     }

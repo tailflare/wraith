@@ -13,7 +13,7 @@ const finish = tests.finish;
 const gone = tests.gone;
 const subTarget = tests.subTarget;
 
-/// `mov eax, 1; ret` in its own page, so the bytes are known.
+/// `mov eax, 1` and `ret` in a page of its own, so the bytes are known.
 fn returnsOne() !os.memory.PageSlice {
     const page = try os.memory.allocAny(64);
     @memset(page, 0xCC);
@@ -58,7 +58,7 @@ test "replacing hooks carry on past what they replace" {
 }
 
 fn returnNinetyNine(_: ?*anyopaque, _: Hook.InjectSite, out: []u8) anyerror!usize {
-    // mov eax, 99; ret
+    // mov eax, 99, then ret
     const code = [_]u8{ 0xB8, 0x63, 0x00, 0x00, 0x00, 0xC3 };
     @memcpy(out[0..code.len], &code);
     return code.len;
@@ -95,7 +95,7 @@ test "a replacing mid hook can't go under others" {
     try testing.expectError(error.AlreadyHooked, Hook.createMid(@intFromPtr(&subTarget), quiet, 5, .{}));
 }
 
-/// `mov eax, 1; add eax, 100; add eax, 1` three times, `ret`: returns 104, from 5, 3, 3, 3 and 3 byte instructions.
+/// `mov eax, 1`, `add eax, 100`, `add eax, 1` three times, `ret`: returns 104, from 5, 3, 3, 3 and 3 byte instructions.
 /// Near the exe if possible, for caves.
 fn sums() !os.memory.PageSlice {
     const page = try os.memory.allocNear(@intFromPtr(&subTarget), 64) orelse try os.memory.allocAny(64);
@@ -107,6 +107,7 @@ fn sums() !os.memory.PageSlice {
 
 const Code = struct {
     bytes: []const u8,
+
     /// Asks for a cave when built in place.
     cave: bool = false,
 
@@ -299,8 +300,10 @@ test "a replacement goes in place, or out beside data it can't reach" {
 const GroupRead = struct {
     data: []const mem.Placement,
     offset: usize = 0,
+
     /// NOPs after it, to make it too big for a cave.
     pad: usize = 0,
+
     broken: bool = false,
 
     fn build(context: ?*anyopaque, site: Hook.InjectSite, out: []u8) anyerror!usize {

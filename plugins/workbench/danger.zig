@@ -5,10 +5,15 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const Danger = @import("wraith_workbench").Wraith.Workbench.Danger;
 const W = @import("wraith").Wraith;
 
+/// Rendering is there too, for now.
+pub fn isAllowed(api: W.Api) bool {
+    return api.settings().of(Danger).get().allowed;
+}
+
 pub fn commands(api: W.Api, ui: Ui.View) void {
     here = api;
-    const allowed = api.settings().of(Danger).get().allowed;
-    ui.with(.{ .on = allowed, .tip = .from("These close or crash the game on purpose") }).command("Enable these", &.{}, .init(&here, allow));
+    const allowed = isAllowed(api);
+    ui.with(.{ .on = allowed, .tip = .from("These close or crash the game on purpose. Shows Rendering too, which isn't finished") }).command("Enable these", &.{}, .init(&here, allow));
     ui.line();
     inline for (.{
         .{ "Abort", "Close the game right away", abort },

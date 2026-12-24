@@ -13,6 +13,7 @@ pub const choice_w = 200;
 pub const Choice = struct {
     /// What it is, which can be none of them.
     label: []const u8,
+
     list: List,
 
     /// What typing over it starts from, if it can be typed.

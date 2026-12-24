@@ -3,6 +3,7 @@
 const std = @import("std");
 const gpu = @import("lib_gpu");
 const images = @import("lib_images");
+const math = @import("lib_math");
 const usage = @import("lib_usage");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
@@ -42,7 +43,7 @@ const Image = struct {
     fn end(_: *Things.Thing) void {}
 
     fn destroy(t: *Things.Thing) void {
-        const i: *Image = @alignCast(@fieldParentPtr("thing", t));
+        const i = t.as(Image);
         gpa.free(i.bytes);
         gpa.destroy(i);
     }
@@ -105,6 +106,34 @@ const Image = struct {
                     .exposure = std.math.clamp(if (std.math.isNan(e.exposure)) 0 else e.exposure, -64, 64),
                     .flip = e.isFlipped,
                 }));
+            }
+        }.run);
+    }
+
+    pub fn resized(i: *Image, size: math.Size) Error!W.Image {
+        return jobs.wait(i.thing.things.tasks, Error, i.resizedAsync(size));
+    }
+
+    pub fn resizedAsync(i: *Image, size: math.Size) Skry.Promise(Made) {
+        return jobs.start(i.thing.things.tasks, Made, &i.thing, .{ i, size }, struct {
+            fn run(x: *Image, to: math.Size, _: Allocator) Made {
+                const things = x.thing.things;
+                const image = known(x.what, x.bytes) catch |err| return .from(explained(things, err));
+                return made(things, images.resized(gpa, things.tasks.fibers.io(), image, to.width, to.height));
+            }
+        }.run);
+    }
+
+    pub fn cropped(i: *Image, rect: math.Rect) Error!W.Image {
+        return jobs.wait(i.thing.things.tasks, Error, i.croppedAsync(rect));
+    }
+
+    pub fn croppedAsync(i: *Image, rect: math.Rect) Skry.Promise(Made) {
+        return jobs.start(i.thing.things.tasks, Made, &i.thing, .{ i, rect }, struct {
+            fn run(x: *Image, part: math.Rect, _: Allocator) Made {
+                const things = x.thing.things;
+                const image = known(x.what, x.bytes) catch |err| return .from(explained(things, err));
+                return made(things, images.cropped(gpa, things.tasks.fibers.io(), image, part));
             }
         }.run);
     }
@@ -186,7 +215,7 @@ const Picture = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const p: *Picture = @alignCast(@fieldParentPtr("thing", t));
+        const p = t.as(Picture);
         p.image.release();
         gpa.destroy(p);
     }
@@ -288,22 +317,11 @@ pub const Captured = skry.Result(W.CaptureError, W.Image);
 
 /// The game's next frame, read back on its render thread by a task of the plugin's.
 pub fn capture(things: *Things, with_overlay: bool) Skry.Promise(Captured) {
-    const C = struct {
-        things: *Things,
-        resolver: rt.Resolver,
-        with_overlay: bool,
-
-        fn run(c: @This()) void {
-            const given: Captured = .from(captured(c.things, c.with_overlay) catch |err| return rt.resolve(c.resolver, Captured.from(err)));
-            // Not in use any more
-            if (c.resolver.cancelled()) jobs.drop(Captured, given);
-            rt.resolve(c.resolver, given);
+    return jobs.later(things.tasks, Captured, null, .{ things, with_overlay }, struct {
+        fn work(of: *Things, overlaid: bool, _: std.mem.Allocator) Captured {
+            return .from(captured(of, overlaid));
         }
-    };
-    const pair = rt.make(things.tasks.runtime, Skry.Promise(Captured)) catch return .none;
-    pair.resolver.carry_on(things.tasks.queue());
-    if (!things.tasks.serve(C{ .things = things, .resolver = pair.resolver, .with_overlay = with_overlay }, C.run)) pair.resolver.fail(.gone);
-    return pair.promise;
+    }.work);
 }
 
 fn captured(things: *Things, with_overlay: bool) W.CaptureError.Error!W.Image {
@@ -345,22 +363,11 @@ fn readBack(g: *Graphics, frame: ?W.Frame) (gpu.CaptureError || error{NoFrames})
 
 /// One of the game's textures, read back on its render thread by a task of the plugin's.
 pub fn read(things: *Things, texture: W.GameTexture) Skry.Promise(Captured) {
-    const C = struct {
-        things: *Things,
-        resolver: rt.Resolver,
-        texture: W.GameTexture,
-
-        fn run(c: @This()) void {
-            const given: Captured = .from(readTexture(c.things, c.texture) catch |err| return rt.resolve(c.resolver, Captured.from(err)));
-            // Not in use any more
-            if (c.resolver.cancelled()) jobs.drop(Captured, given);
-            rt.resolve(c.resolver, given);
+    return jobs.later(things.tasks, Captured, null, .{ things, texture }, struct {
+        fn work(of: *Things, one: W.GameTexture, _: std.mem.Allocator) Captured {
+            return .from(readTexture(of, one));
         }
-    };
-    const pair = rt.make(things.tasks.runtime, Skry.Promise(Captured)) catch return .none;
-    pair.resolver.carry_on(things.tasks.queue());
-    if (!things.tasks.serve(C{ .things = things, .resolver = pair.resolver, .texture = texture }, C.run)) pair.resolver.fail(.gone);
-    return pair.promise;
+    }.work);
 }
 
 fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.Image {
@@ -379,6 +386,7 @@ fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.I
     Phases.hop(fibers, null) catch {};
     const c = given catch |err| return switch (err) {
         error.NoFrames => rt.explain(r, error.NoFrames, "the game isn't drawing", .{}),
+        error.Freed => rt.explain(r, error.Failed, "the game has freed it", .{}),
         error.Unsupported => rt.explain(r, error.Unsupported, "can't read this texture, as {f}", .{why}),
         error.DeviceLost => rt.explain(r, error.Failed, "the game's graphics device is lost", .{}),
         error.OutOfMemory => rt.explain(r, error.Failed, "out of memory", .{}),
@@ -411,9 +419,14 @@ fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.I
 }
 
 /// In a draw phase.
-fn readOn(g: *Graphics, frame: ?W.Frame, texture: W.GameTexture, why: *gpu.Unsupported) (gpu.CaptureError || error{NoFrames})!gpu.Read {
+fn readOn(g: *Graphics, frame: ?W.Frame, texture: W.GameTexture, why: *gpu.Unsupported) (gpu.CaptureError || error{ NoFrames, Freed })!gpu.Read {
     const f = frame orelse return error.NoFrames;
     const device = f.device.get() orelse return error.NoFrames;
+    const held = if (texture.seen) held: {
+        const seen = g.resources() orelse return error.Freed;
+        break :held seen.holdTexture(texture.handle) orelse return error.Freed;
+    } else null;
+    defer if (held) |h| h.drop();
     return gpu.read(gpa, device, .{
         .handle = texture.handle,
         .state = texture.state,
@@ -421,6 +434,7 @@ fn readOn(g: *Graphics, frame: ?W.Frame, texture: W.GameTexture, why: *gpu.Unsup
         .width = texture.size.width,
         .height = texture.size.height,
         .levels = texture.levels,
+        .largest = texture.largest,
     }, .{ .ctx = g, .pass = passOn }, why);
 }
 

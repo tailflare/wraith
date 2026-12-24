@@ -1,4 +1,4 @@
-//! The game's plugins. Each starts after its dependencies and stops before them, in its own task. The owner calls `step` when `wake` is set.
+//! The game's plugins. Each starts after its dependencies and stops before them, in its own task. Call `step` when `wake` is set.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -27,6 +27,7 @@ const Session = @import("Sessions.zig").Session;
 const PluginSettings = @import("settings/PluginSettings.zig");
 const PluginSkry = @import("PluginSkry.zig");
 const ScriptSource = @import("ScriptSource.zig");
+const jobs = @import("jobs.zig");
 const rt = @import("skry_rt_zig");
 
 const Plugins = @This();
@@ -53,7 +54,7 @@ scripts: std.ArrayList(*Script) = .empty,
 /// Of the project's Skry, which sees theirs.
 checks: ProjectCheck = undefined,
 
-/// The project, whose files are in memory. Can use any plugin but those that need it, so it starts after the rest and stops before them.
+/// The project, whose files are in memory. Starts after the rest, as it can use them all, and stops first, but for those that need it.
 project: *Entry = undefined,
 
 /// The plugin the project is, in place of an installed one with its id. Null without a `plugin.skry`. Under the lock.
@@ -351,8 +352,7 @@ fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Alloc
 /// A plugin folder from the daemon, as `Read` has it.
 pub const Found = struct { folder: []const u8, read: Read };
 
-/// The daemon's new list for this game. What's new is read and starts. What's gone, or at a new folder, stops after
-/// what needs it, then goes or starts again from there. `answer`, if given, is resolved once that's in effect.
+/// The daemon's new list for this game. A plugin that's gone or moved stops after what needs it. `answer` is resolved once that's in effect.
 pub fn change(p: *Plugins, io: std.Io, found: []const Found, answer: ?rt.Resolver) std.mem.Allocator.Error!void {
     var fresh: std.ArrayList(*Entry) = .empty;
     defer fresh.deinit(p.a);
@@ -1314,7 +1314,7 @@ fn retire(p: *Plugins, i: usize) bool {
     return false;
 }
 
-/// Turns it on or off. Turning on a failed or skipped one tries again. False if the id doesn't exist.
+/// Turns it on or off. Turning on a failed or skipped one tries again. False if there's no `id`.
 pub fn set(p: *Plugins, id: []const u8, on: bool) bool {
     {
         p.lock.lock();
@@ -1547,14 +1547,11 @@ pub const Control = struct {
     plugins: *Plugins,
 
     pub fn list(c: *Control) wraith.Skry.Promise(skry.Slice(W.PluginInfo)) {
-        const pair = rt.make(c.plugins.runtime, wraith.Skry.Promise(skry.Slice(W.PluginInfo))) catch return .none;
-        // What the list points at is held with it
-        const listed = c.plugins.infos(rt.holding(&pair.resolver)) catch {
-            pair.resolver.fail(.internal);
-            return pair.promise;
-        };
-        rt.resolve(pair.resolver, skry.Slice(W.PluginInfo).from(listed));
-        return pair.promise;
+        return jobs.now(c.plugins.runtime, skry.Slice(W.PluginInfo), c.plugins, struct {
+            fn work(of: *Plugins, a: std.mem.Allocator) !skry.Slice(W.PluginInfo) {
+                return .from(try of.infos(a));
+            }
+        }.work);
     }
 
     pub fn set(c: *Control, id: []const u8, on: bool) wraith.Skry.Promise(W.PluginError) {
@@ -1580,11 +1577,6 @@ pub const Control = struct {
 
     pub fn provided(c: *Control) skry.ConstSlice(W.Provider) {
         return c.plugins.host.display.providers.answer(null);
-    }
-
-    pub fn providedChanged(_: *Control, heard: Tasks.Work) wraith.Skry.Owned {
-        heard.drop();
-        return .none;
     }
 
     pub fn writePackage(c: *Control, path: []const u8, these: []const W.FileData) wraith.Skry.Promise(W.PackageError) {

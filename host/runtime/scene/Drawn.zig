@@ -12,13 +12,14 @@ const Allocator = std.mem.Allocator;
 
 const Drawn = @This();
 
-pub const Changed = @typeInfo(@TypeOf(W.Scene.show)).@"fn".param_types[4].?;
+pub const Changed = @typeInfo(@TypeOf(W.Scene.showNamed)).@"fn".param_types[4].?;
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 of: *PluginScene,
 
 /// The last is the one it shows.
 entities: []const W.EntityId,
+
 component: []const u8,
 changed: Changed,
 

@@ -27,6 +27,9 @@ const checker = 8;
 const most_checks = 4000;
 const status_h = 22;
 
+/// The game's textures are read as it draws, which it may not be doing.
+const read_within: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(5000), .clock = .awake } };
+
 shared: *Shared,
 group: W.TaskGroup,
 
@@ -61,6 +64,7 @@ zoom: f32 = 0,
 
 /// The offset of its center from the view's center.
 pan: Vec2f = .zero,
+
 was: Vec2f = .zero,
 filter: Filter = .auto,
 
@@ -74,17 +78,21 @@ const Want = struct {
 
     /// For one of several in it, from `Assets.open`.
     item: u64 = 0,
+
     layer: u32 = 0,
 
     /// How many times it's been asked for, 0 for not yet.
     turn: u32 = 0,
     level: u32 = 0,
 
+    /// A texture's handle, from `Graphics.textures`, instead of an asset.
+    seen: u64 = 0,
+
     /// But for its level.
     look: W.ImageEdit = .{},
 
     fn isSame(w: Want, o: Want) bool {
-        return w.number == o.number and w.item == o.item and w.layer == o.layer and w.turn == o.turn;
+        return w.number == o.number and w.item == o.item and w.layer == o.layer and w.turn == o.turn and w.seen == o.seen;
     }
 };
 
@@ -94,23 +102,35 @@ pub fn init(shared: *Shared) Texture {
 
 pub fn deinit(t: *Texture) void {
     // Waits for running reads
-    if (t.group.table != null) t.group.drop();
+    t.group.drop();
     t.clear();
     inline for (.{ &t.name, &t.problem, &t.told, &t.saved }) |text| text.deinit();
 }
 
 fn clear(t: *Texture) void {
     inline for (.{ &t.image, &t.level, &t.picture }) |x| {
-        if (x.table != null) x.drop();
+        x.drop();
         x.* = .none;
     }
 }
 
 pub fn show(t: *Texture, number: u32, item: u64, layer: u32, name: []const u8) void {
+    t.ask(.{ .number = number, .item = item, .layer = layer }, name);
+}
+
+/// Shows one of the game's textures as it is now.
+pub fn showSeen(t: *Texture, handle: u64, name: []const u8) void {
+    t.ask(.{ .seen = handle }, name);
+}
+
+fn ask(t: *Texture, what: Want, name: []const u8) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
     t.name.set(t.shared.a, name) catch t.name.clear();
-    t.wanted = .{ .number = number, .item = item, .layer = layer, .turn = t.wanted.turn +% 1, .look = .{ .isFlipped = t.shared.flips_textures } };
+    const turn = t.wanted.turn +% 1;
+    t.wanted = what;
+    t.wanted.turn = turn;
+    t.wanted.look = .{ .isFlipped = t.shared.flips_textures };
     t.start();
 }
 
@@ -173,7 +193,10 @@ fn fail(t: *Texture, to: *Text, err: anyerror) void {
 fn make(t: *Texture, want: Want) !void {
     const fresh = t.image.table == null or !want.isSame(t.has);
     if (fresh) {
-        const image = try rt.await(io, t.shared.api.assets().open(want.number, want.item, want.layer));
+        const image = if (want.seen != 0)
+            try rt.awaitFor(io, t.shared.api.graphics().read(.{ .handle = want.seen, .seen = true }), read_within)
+        else
+            try rt.await(io, t.shared.api.assets().pictureAsync(want.number, want.item, want.layer));
         t.put(&t.image, image);
     }
     if (fresh or t.level.table == null or want.level != t.has.level) {
@@ -186,7 +209,7 @@ fn make(t: *Texture, want: Want) !void {
         t.lock.lockUncancelable(io);
         defer t.lock.unlock(io);
         t.ranges = ranges;
-        t.has = .{ .number = want.number, .item = want.item, .layer = want.layer, .turn = want.turn, .level = want.level };
+        t.has = .{ .number = want.number, .item = want.item, .layer = want.layer, .turn = want.turn, .level = want.level, .seen = want.seen };
     }
     if (t.isStale(want)) return;
     const shaded = try t.level.edited(want.look);
@@ -218,7 +241,7 @@ fn put(t: *Texture, to: anytype, x: @TypeOf(to.*)) void {
     const old = to.*;
     to.* = x;
     t.lock.unlock(io);
-    if (old.table != null) old.drop();
+    old.drop();
 }
 
 fn rangesOf(image: W.Image) Ranges {

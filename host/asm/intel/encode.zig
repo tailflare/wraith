@@ -11,6 +11,7 @@ const Register = root.Register;
 pub const Encoded = struct {
     /// One instruction, or a far branch, which takes a few.
     bytes: [max_encoded]u8,
+
     len: u8,
 
     pub fn slice(self: *const Encoded) []const u8 {

@@ -3,18 +3,17 @@
 const std = @import("std");
 const Settings = @import("wraith_workbench").Wraith.Workbench;
 const fixed = @import("lib_view").keys.fixed;
-const math = @import("wraith_math").Wraith.Math;
 const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const has = @import("lib_view").keys.has;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const Vec3d = math.Vec3d;
 
 const Over = @This();
 
-const io = @import("shared_builtin").io;
+const shared_builtin = @import("shared_builtin");
+const io = shared_builtin.io;
 
 a: std.mem.Allocator,
 api: W.Api,
@@ -128,10 +127,10 @@ pub fn setShown(x: *Over, on: bool) void {
     x.hold(&x.picking_mode, false, stopping);
     x.hold(&x.gizmo_mode, false, keyed);
     for ([_]*W.WorldDrawing{ &x.marks, &x.bones }) |one| {
-        if (one.table != null) one.drop();
+        one.drop();
         one.* = .none;
     }
-    if (x.gizmo.table != null) x.gizmo.drop();
+    x.gizmo.drop();
     x.gizmo = .none;
 }
 
@@ -393,22 +392,11 @@ fn bonesOf(x: *Over, d: Ui.Draw, world: W.WorldDraw, view: W.SceneView, entity: 
     world.skeleton(skeleton.bones.slice(), pose.bones.items(), .{ .color = d.colors().second });
 }
 
-/// Its box, or where it is if it has none, and its name.
+/// With a point where it is, even in a box.
 fn mark(x: *Over, d: Ui.Draw, world: W.WorldDraw, view: W.SceneView, entity: W.EntityId, color: u32, thickness: f32) void {
-    const scene = x.scene;
-    const box = if (scene.components(W.Bounds).read(view, entity)) |b| b.* else null;
-    const at = if (scene.components(W.Transform).read(view, entity)) |t| t.position else if (box) |b| b.min.lerp(b.max, 0.5) else return;
-    world.point(at, 3, color);
-    var above = at;
-    if (box) |b| {
-        world.box(b.min, b.max, color, thickness);
-        above = .init((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2);
-    }
-    const to = world.project(above) orelse return;
-    const name = scene.components(W.Name).read(view, entity) orelse return;
-    const style: Ui.TextStyle = .{ .color = color, .glow = 4, .glowColor = 0x000000FF };
-    const size = d.measure(name.text.slice(), style);
-    _ = d.text(.{ .x = to.x - size.x / 2, .y = to.y - size.y - 6 }, name.text.slice(), style);
+    shared_builtin.mark(d, world, x.scene, view, entity, color, thickness);
+    const box = x.scene.components(W.Bounds).read(view, entity) orelse return;
+    world.point(if (x.scene.components(W.Transform).read(view, entity)) |t| t.position else box.min.lerp(box.max, 0.5), 3, color);
 }
 
 /// What a click along `ray` is on.
@@ -417,5 +405,5 @@ fn nearest(x: *Over, view: W.SceneView, ray: W.Ray) ?W.EntityId {
     defer x.picking.leave(in);
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
-    return view.hit(ray, x.with.items);
+    return view.hitNamed(ray, x.with.items);
 }

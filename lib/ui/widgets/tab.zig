@@ -29,7 +29,7 @@ pub fn tabsWidth(w: *const Widgets, labels: []const [:0]const u8) f32 {
     return sum;
 }
 
-/// A single tab, for callers with their own layout. Returns where the next goes.
+/// A single tab, for callers that lay tabs out themselves. Returns where the next goes.
 pub fn tab(w: *Widgets, id: [*:0]const u8, x: f32, y: f32, on: bool, label: []const u8, clicked: *bool) f32 {
     const t = &w.theme.colors;
     var text = w.display(11, 2);

@@ -1,6 +1,4 @@
-//! The site's catalog: `plugins-<API level>.json`, the plugins Wraith gets, `games.json`, every game's pictures and every id
-//! it goes by, and `engines.json`, `features.json` and `tags.json`, what staff call those.
-//! Each is signed by a `.sig` beside it. The last good copies are saved, so being offline doesn't stop anything.
+//! The site's catalog: its plugins, games, and names for engines, features and tags, each signed by a `.sig`. The last good copies are saved, so being offline doesn't stop anything.
 
 const std = @import("std");
 const build_info = @import("build_info");
@@ -86,7 +84,7 @@ pub const Catalog = struct {
         return null;
     }
 
-    /// Why the one at `address` couldn't be read now, if it couldn't.
+    /// Why the one at `address` couldn't be read, if it couldn't.
     pub fn problemOf(c: *const Catalog, address: []const u8) ?[]const u8 {
         if (std.mem.eql(u8, address, Repository.site)) return c.missing orelse c.offline;
         for (c.others) |*o| if (Repository.same(o.added.address, address)) return o.problem;
@@ -104,8 +102,7 @@ pub const Catalog = struct {
     }
 };
 
-/// The picture at `path` under the catalog, from `pictureOf`, saved in `folder` the first time. Each is named by its
-/// SHA-256, which is checked, so the signed `games.json` vouches for it too.
+/// The picture at `path` under the catalog, from `pictureOf`, saved in `folder` the first time. It's named by its SHA-256, which is checked, so the signed `games.json` vouches for it.
 pub fn picture(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const u8, path: []const u8, why: *Why) Error![]const u8 {
     const saved = try std.fs.path.join(a, &.{ folder, path });
     if (install.fetch.text(a, io, saved, why)) |data| return data else |err| if (err == error.OutOfMemory) return err;
@@ -115,7 +112,7 @@ pub fn picture(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const
     std.crypto.hash.sha2.Sha256.hash(data, &sum, .{});
     const want = std.fs.path.stem(path);
     if (!std.mem.eql(u8, &std.fmt.bytesToHex(sum, .lower), want)) return why.fail("{s} isn't the picture games.json names", .{url});
-    files.writeOne(a, io, saved, data) catch |err| return why.fail("can't write {s}: {t}", .{ saved, err });
+    files.writeOne(io, saved, data) catch |err| return why.fail("can't write {s}: {t}", .{ saved, err });
     return data;
 }
 
@@ -124,8 +121,7 @@ pub fn getSaved(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Sourc
     return read(a, api, io, folder, source.key, why);
 }
 
-/// The site's, saved in `folder` once it's checked, or the copy saved there last if the site's can't be had.
-/// `a` is an arena.
+/// The site's, saved in `folder` once it's checked, or the last copy saved there if the site's can't be had. `a` is an arena.
 pub fn get(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
     if (fresh(a, api, io, source, folder, why)) |c| return c else |err| if (err == error.OutOfMemory) return err;
     const failed = why.text;
@@ -170,9 +166,9 @@ fn fresh(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, fold
 
 pub fn save(a: std.mem.Allocator, io: std.Io, folder: []const u8, name: []const u8, file: Signed, why: *Why) Error!void {
     const path = try std.fs.path.join(a, &.{ folder, name });
-    files.writeOne(a, io, path, file.text) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
+    files.writeOne(io, path, file.text) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
     const sig = try sigOf(a, path);
-    files.writeOne(a, io, sig, file.signature orelse return) catch |err| return why.fail("can't write {s}: {t}", .{ sig, err });
+    files.writeOne(io, sig, file.signature orelse return) catch |err| return why.fail("can't write {s}: {t}", .{ sig, err });
 }
 
 /// The copy saved in `folder`, checked again, as what's saved could have been changed.

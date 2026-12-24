@@ -1,4 +1,4 @@
-//! Toasts in a corner of the screen, for things without a window. Runs on its own thread, in a window that only exists while there are toasts. Never takes the keyboard, and is hidden from screenshots.
+//! Toasts in a corner of the screen, for things without a window. Never takes the keyboard, and is hidden from screenshots. Has a thread, and a window while there are toasts.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -46,6 +46,7 @@ shown: ?Shown = null,
 
 /// First it moves to its display, then is sized for that display's scale, then drawn, then shown.
 stage: enum { away, moved, sized, up } = .away,
+
 area: math.Rect = .{},
 high: f32 = 0,
 
@@ -53,37 +54,18 @@ pub fn open(a: std.mem.Allocator, options: Options) !*ToastWindow {
     const t = try a.create(ToastWindow);
     errdefer a.destroy(t);
     t.* = .{ .a = a, .thread = undefined, .on = undefined, .theme = options.theme, .toasts = .init(a) };
-    t.thread = try .start(a, .{ .frame = .{ .ctx = t, .func = frame } });
+    t.thread = try .start(a, .{ .name = "Notifications", .frame = .{ .ctx = t, .func = frame } });
     errdefer t.thread.stop();
     t.on = try .create(a, t.thread, shapeOf(.{ .width = 8, .height = 8 }), .{ .ctx = t, .func = onMessage });
     errdefer t.on.destroy();
     t.unseen = native.leaveOut(t.on.handle);
-    const Make = struct {
-        t: *ToastWindow,
-        options: *const Options,
-        failed: ?anyerror = null,
-
-        fn go(x: *@This()) void {
-            x.t.shown = Shown.init(x.t.a, x.t.on.handle, x.options.surface) catch |err| {
-                x.failed = err;
-                return;
-            };
-        }
-    };
-    var make: Make = .{ .t = t, .options = &options };
-    try t.thread.run(&make, Make.go);
-    if (make.failed) |err| return err;
+    try Shown.start(&t.shown, t.a, t.thread, t.on.handle, options.surface);
     return t;
 }
 
-/// On any thread but its own.
+/// On any thread but the window's.
 pub fn close(t: *ToastWindow) void {
-    t.thread.run(t, struct {
-        fn go(x: *ToastWindow) void {
-            if (x.shown) |*s| s.deinit();
-            x.shown = null;
-        }
-    }.go) catch {};
+    Shown.stop(&t.shown, t.thread);
     t.on.destroy();
     t.thread.stop();
     t.toasts.deinit();
@@ -158,7 +140,7 @@ fn size(t: *ToastWindow) void {
 fn paint(ctx: *anyopaque, s: *Surface) void {
     const t: *ToastWindow = @ptrCast(@alignCast(ctx));
     s.ui.theme = t.theme.func(t.theme.ctx).*;
-    // What isn't in a window of ImGui's is in its own, with a title
+    // ImGui puts what's outside a window in a default one with a title
     c.ImGui_SetNextWindowPos(.{ .x = 0, .y = 0 }, c.ImGuiCond_Always);
     c.ImGui_SetNextWindowSize(.{ .x = s.room.w, .y = s.room.h }, c.ImGuiCond_Always);
     _ = c.ImGui_Begin("Back", null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoBringToFrontOnFocus | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoInputs);

@@ -19,6 +19,7 @@ changes: Skry.Owned = .none,
 
 /// What looks at the focus, while that matters.
 looking: W.TaskGroup = .none,
+
 heard: atomic.Value(Shell.GameSound) = .init(.always),
 
 /// For what follows.
@@ -38,10 +39,10 @@ pub fn start(m: *Muting) !void {
 
 /// In a task.
 pub fn stop(m: *Muting) void {
-    if (m.changes.table != null) m.changes.drop();
+    m.changes.drop();
     m.changes = .none;
     m.heard.store(.always, .release);
-    if (m.looking.table != null) m.looking.drop();
+    m.looking.drop();
     m.looking = .none;
     for ([_]*Skry.Owned{ &m.by_key, &m.by_setting }) |x| end(x);
 }
@@ -57,7 +58,7 @@ pub fn toggle(m: *Muting) void {
 }
 
 fn end(x: *Skry.Owned) void {
-    if (x.table != null) x.drop();
+    x.drop();
     x.* = .none;
 }
 
@@ -65,7 +66,7 @@ fn follow(m: *Muting, to: Shell.Audio) void {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
     m.heard.store(to.heard, .release);
-    // Kept as other settings change, so an unmuted game stays so
+    // Held as other settings change, so an unmuted game stays so
     if (to.heard != .never) end(&m.by_setting) else if (m.by_setting.table == null) m.by_setting = m.api.audio().mute();
     if (isByFocus(to.heard) and !m.is_looking) m.is_looking = m.looking.start(.init(m, look));
 }
@@ -77,7 +78,7 @@ fn isByFocus(heard: Shell.GameSound) bool {
 /// A task that runs while the focus matters.
 fn look(m: *Muting) void {
     var muted: Skry.Owned = .none;
-    defer if (muted.table != null) muted.drop();
+    defer muted.drop();
     var was_away = false;
     while (true) {
         const heard = m.heard.load(.acquire);

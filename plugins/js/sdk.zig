@@ -1,6 +1,4 @@
-//! `wraith-js-sdk.exe`: writes TypeScript declarations for a script's `.skry` or unit.
-//! Each library gets a `<library>.d.ts` with global namespaces, and the runtime's own are in `runtime.d.ts`.
-//! `check` compiles JS modules.
+//! `wraith-js-sdk.exe`: writes TypeScript declarations for a script's `.skry` or unit. `check` compiles JS modules.
 
 const std = @import("std");
 const sdk = @import("script_sdk");

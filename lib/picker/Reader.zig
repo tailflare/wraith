@@ -18,10 +18,12 @@ pub const Wake = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque) voi
 pub const Why = enum {
     /// Show it, or the nearest folder there is.
     start,
+
     go,
 
     /// Make the folder, then show it.
     make,
+
     pick,
 };
 
@@ -31,6 +33,7 @@ pub const Found = struct {
 
     /// As it was asked for, or the folder that `entries` are of.
     path: []const u8,
+
     is: enum { folder, file, missing, unreadable },
     entries: []const os.folder.Entry = &.{},
 
@@ -65,6 +68,7 @@ pub const Options = struct {
 
     /// Whether `start` is a folder.
     folder: bool,
+
     tag: []const u8,
     memory: ?[]const u8,
 };
@@ -74,6 +78,7 @@ options: Options,
 
 /// Called on its thread as there's something new.
 wake: Wake,
+
 thread: os.thread.Thread = undefined,
 signal: os.sync.Signal = .{},
 

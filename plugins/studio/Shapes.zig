@@ -61,7 +61,7 @@ fn describe(x: *Shapes, in: Ui.View) !void {
         if (std.mem.findScalar(W.EntityId, tops.items, top) == null) try tops.append(a, top);
     }
     var any = false;
-    for (v.having("Wraith.BlendShapes")) |entity| {
+    for (v.having(W.BlendShapes)) |entity| {
         if (std.mem.findScalar(W.EntityId, tops.items, pose.topOf(scene, v, entity)) == null) continue;
         const shapes = (scene.components(W.BlendShapes).read(v, entity) orelse continue).shapes.slice();
         if (shapes.len == 0) continue;

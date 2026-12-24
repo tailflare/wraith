@@ -9,6 +9,7 @@ const Fibers = @import("host_fibers").Fibers;
 const hook = @import("host_hook");
 const mem = @import("host_mem");
 const wraith = @import("wraith");
+const jobs = @import("jobs.zig");
 const rt = @import("skry_rt_zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -27,7 +28,7 @@ fibers: *Fibers,
 looking: Fibers.Group = .{},
 places: Places = .{},
 
-/// Once nothing asks any more, and before its fibers go.
+/// Before its fibers go, and once nothing asks.
 pub fn deinit(u: *Usage) void {
     u.looking.wait(u.fibers);
     usage.traces.stop();
@@ -37,15 +38,11 @@ pub fn deinit(u: *Usage) void {
 }
 
 pub fn figures(u: *Usage) Skry.Promise(W.UsageFigures) {
-    const pair = rt.make(u.runtime, Skry.Promise(W.UsageFigures)) catch return .none;
-    // What they point at is held with them
-    var arena: std.heap.ArenaAllocator = .init(rt.holding(&pair.resolver));
-    const found = read(arena.allocator()) catch {
-        pair.resolver.fail(.internal);
-        return pair.promise;
-    };
-    rt.resolve(pair.resolver, found);
-    return pair.promise;
+    return jobs.now(u.runtime, W.UsageFigures, {}, struct {
+        fn work(_: void, a: std.mem.Allocator) !W.UsageFigures {
+            return read(a);
+        }
+    }.work);
 }
 
 pub fn resetTimings(u: *Usage) Skry.Done {
@@ -98,10 +95,12 @@ const Places = struct {
 
     /// Tracing's started over, and a module can have gone and another be where it was.
     over: os.atomic.Value(bool) = .init(false),
+
     by_address: std.hash_map.Auto(usize, skry.String) = .empty,
 
     /// Text that results point to.
     names: StringPool = .init(gpa),
+
     found: std.ArrayList(usage.traces.Trace) = .empty,
 
     fn deinit(p: *Places) void {
@@ -257,42 +256,50 @@ fn chain(from: anytype) usize {
 
 /// `r` as a `Wraith.Heap`.
 pub fn heapOf(r: *usage.heap.Record) W.Heap {
-    return .from(@as(*Heap, @ptrCast(r)));
+    return heapBy(r);
 }
 
-const Heap = opaque {
-    fn allocator(h: *Heap) std.mem.Allocator {
-        const r: *usage.heap.Record = @ptrCast(@alignCast(h));
-        return r.allocator();
-    }
+/// `x`, which has an `allocator`, as a `Wraith.Heap`.
+pub fn heapBy(x: anytype) W.Heap {
+    return .from(@as(*Heap(@typeInfo(@TypeOf(x)).pointer.child), @ptrCast(x)));
+}
 
-    /// Null if the alignment isn't supported.
-    fn aligned(alignment: usize) ?std.mem.Alignment {
-        if (alignment > 4096 or !std.math.isPowerOfTwo(alignment)) return null;
-        return .fromByteUnits(alignment);
-    }
+fn Heap(comptime Of: type) type {
+    return opaque {
+        const Self = @This();
 
-    /// No bytes are held as one, so they have an address of their own.
-    fn bytes(memory: *anyopaque, size: usize) []u8 {
-        return @as([*]u8, @ptrCast(memory))[0..@max(size, 1)];
-    }
+        fn allocator(h: *Self) std.mem.Allocator {
+            const x: *Of = @ptrCast(@alignCast(h));
+            return x.allocator();
+        }
 
-    pub fn alloc(h: *Heap, size: usize, alignment: usize, caller: usize) ?*anyopaque {
-        return h.allocator().rawAlloc(@max(size, 1), aligned(alignment) orelse return null, caller);
-    }
+        pub fn alloc(h: *Self, size: usize, alignment: usize, caller: usize) ?*anyopaque {
+            return h.allocator().rawAlloc(@max(size, 1), aligned(alignment) orelse return null, caller);
+        }
 
-    pub fn resize(h: *Heap, memory: *anyopaque, size: usize, alignment: usize, to: usize, caller: usize) bool {
-        return h.allocator().rawResize(bytes(memory, size), aligned(alignment) orelse return false, @max(to, 1), caller);
-    }
+        pub fn resize(h: *Self, memory: *anyopaque, size: usize, alignment: usize, to: usize, caller: usize) bool {
+            return h.allocator().rawResize(bytesOf(memory, size), aligned(alignment) orelse return false, @max(to, 1), caller);
+        }
 
-    pub fn remap(h: *Heap, memory: *anyopaque, size: usize, alignment: usize, to: usize, caller: usize) ?*anyopaque {
-        return h.allocator().rawRemap(bytes(memory, size), aligned(alignment) orelse return null, @max(to, 1), caller);
-    }
+        pub fn remap(h: *Self, memory: *anyopaque, size: usize, alignment: usize, to: usize, caller: usize) ?*anyopaque {
+            return h.allocator().rawRemap(bytesOf(memory, size), aligned(alignment) orelse return null, @max(to, 1), caller);
+        }
 
-    pub fn free(h: *Heap, memory: *anyopaque, size: usize, alignment: usize, caller: usize) void {
-        h.allocator().rawFree(bytes(memory, size), aligned(alignment) orelse return, caller);
-    }
-};
+        pub fn free(h: *Self, memory: *anyopaque, size: usize, alignment: usize, caller: usize) void {
+            h.allocator().rawFree(bytesOf(memory, size), aligned(alignment) orelse return, caller);
+        }
+    };
+}
+
+fn aligned(alignment: usize) ?std.mem.Alignment {
+    if (alignment > 4096 or !std.math.isPowerOfTwo(alignment)) return null;
+    return .fromByteUnits(alignment);
+}
+
+/// No bytes are held as one, so they have an address of their own.
+fn bytesOf(memory: *anyopaque, size: usize) []u8 {
+    return @as([*]u8, @ptrCast(memory))[0..@max(size, 1)];
+}
 
 const testing = std.testing;
 

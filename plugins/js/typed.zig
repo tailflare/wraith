@@ -148,6 +148,7 @@ const Keys = struct {
 
     /// Called when it's freed.
     tab: [*c]c.JSPropertyEnum,
+
     all: []const c.JSPropertyEnum,
 
     fn of(ctx: Context, v: Value, flags: c_int) Keys {

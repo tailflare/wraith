@@ -11,6 +11,7 @@ struct LogEntry {
 
     /// Who wrote it: a plugin's id, or a part of Wraith like `wraith.hook`.
     scope: string,
+
     message: string,
 }
 
@@ -35,5 +36,6 @@ trait Log {
 
     /// The most bytes it holds. Set from the player's settings.
     fn limit() u64;
+
     fn setLimit(bytes: u64) void;
 }

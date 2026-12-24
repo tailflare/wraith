@@ -1,4 +1,4 @@
-//! `Wraith.Input`: hooks the game's input and routes it to modes and bindings. Events are delivered on the render thread when a frame starts.
+//! `Wraith.Input`: hooks the game's input and routes it to modes and bindings. Events come on the render thread as a frame starts.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -443,10 +443,6 @@ const Hearer = struct {
         return .{ .time = time, .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .input = i, .handler = .init(things, handler) };
     }
 
-    fn of(t: *Things.Thing) *Hearer {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     /// Gives it a new owner. Returned by `retire`. Call with `lock` held.
     fn register(h: *Hearer) error{OutOfMemory}!void {
         const i = h.input;
@@ -515,7 +511,7 @@ const Observer = struct {
     }
 
     fn end(t: *Things.Thing) void {
-        const h = Hearer.of(t);
+        const h = t.as(Hearer);
         {
             h.input.lock.lock();
             defer h.input.lock.unlock();
@@ -526,7 +522,7 @@ const Observer = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const h = Hearer.of(t);
+        const h = t.as(Hearer);
         h.input.a.destroy(@as(*Observer, @alignCast(@fieldParentPtr("hearer", h))));
     }
 };
@@ -586,7 +582,7 @@ const Mode = struct {
     }
 
     fn of(t: *Things.Thing) *Mode {
-        return @alignCast(@fieldParentPtr("hearer", Hearer.of(t)));
+        return @alignCast(@fieldParentPtr("hearer", t.as(Hearer)));
     }
 
     /// The one before counts again, and is told. It isn't itself.
@@ -796,7 +792,7 @@ const Binding = struct {
     }
 
     fn of(t: *Things.Thing) *Binding {
-        return @alignCast(@fieldParentPtr("hearer", Hearer.of(t)));
+        return @alignCast(@fieldParentPtr("hearer", t.as(Hearer)));
     }
 
     fn end(t: *Things.Thing) void {
@@ -859,7 +855,11 @@ const Context = struct {
         return c.bindTo(if (if (options.held) lib.Chord.held(chord) else lib.Chord.of(chord)) |x| .{ .chord = x } else null, options, handler);
     }
 
-    pub fn bindKey(c: *Context, setting: []const u8, options: W.BindOptions, handler: Handler) W.InputError.Error!W.Binding {
+    pub fn bindKey(c: *Context, T: Skry.TypeId, field: skry.String, options: W.BindOptions, handler: Handler) skry.Result(W.InputError, W.Binding) {
+        return .from(c.bindTo(if (c.thing.things.settings.keyIn(T.name.slice(), field.slice())) |k| .{ .key = k } else null, options, handler));
+    }
+
+    pub fn bindKeyNamed(c: *Context, setting: []const u8, options: W.BindOptions, handler: Handler) W.InputError.Error!W.Binding {
         return c.bindTo(if (c.thing.things.settings.keyNamed(setting)) |k| .{ .key = k } else null, options, handler);
     }
 
@@ -891,13 +891,9 @@ const Context = struct {
         c.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Context {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     /// Its bindings go with it.
     fn end(t: *Things.Thing) void {
-        const c = of(t);
+        const c = t.as(Context);
         const i = c.input;
         var bindings = mine: {
             i.contexts_lock.lock();
@@ -918,7 +914,7 @@ const Context = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const c = of(t);
+        const c = t.as(Context);
         c.input.a.destroy(c);
     }
 };
@@ -946,17 +942,13 @@ const Press = struct {
         p.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Press {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const p = of(t);
+        const p = t.as(Press);
         p.sender.release(p.control);
     }
 
     fn destroy(t: *Things.Thing) void {
-        const p = of(t);
+        const p = t.as(Press);
         p.a.destroy(p);
     }
 };
@@ -989,12 +981,8 @@ const Rumble = struct {
         r.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Rumble {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const r = of(t);
+        const r = t.as(Rumble);
         const i = r.input;
         i.lock.lock();
         defer i.lock.unlock();
@@ -1003,7 +991,7 @@ const Rumble = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const r = of(t);
+        const r = t.as(Rumble);
         r.input.a.destroy(r);
     }
 };

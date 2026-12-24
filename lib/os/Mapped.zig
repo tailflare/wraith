@@ -1,4 +1,4 @@
-//! A fixed-size temporary file, mapped a window at a time, for data too big for memory. Only written parts use disk, and it's deleted when closed or when the process ends. Writes fault if the disk is full.
+//! A fixed-size temporary file, mapped a window at a time, for data too big for memory. Deleted when closed or the process ends. Only written parts use disk, and writes fault if it's full.
 
 const Mapped = @This();
 

@@ -1,4 +1,4 @@
-//! Docked pages: splits, tabs and windows outside it. Starts from a `Plan` until the player moves things. Doesn't draw, `painting.zig` does. One thread only.
+//! Docked pages: splits, tabs and windows outside it. Starts from a `Plan` until the player moves things. `painting.zig` draws it. One thread only.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -31,6 +31,7 @@ root: ?*Node = null,
 
 /// Floating windows, the last used at the end.
 outs: std.ArrayList(*Out) = .empty,
+
 outs_made: u32 = 0,
 
 /// Null if floating windows aren't allowed.
@@ -53,6 +54,7 @@ document: ?*Page = null,
 
 /// Its window has the focus. The current page is only highlighted then, and gets the keyboard back when this returns.
 active: bool = true,
+
 was_active: bool = true,
 drag: ?Drag = null,
 
@@ -73,6 +75,7 @@ pub const Draw = struct {
 pub const Page = struct {
     /// What plans call it.
     id: []const u8,
+
     title: []const u8,
     draw: Draw,
 
@@ -90,9 +93,6 @@ pub const Page = struct {
 
     /// Before its title.
     icon: ?u21 = null,
-
-    /// It has changes that aren't saved, which a dot on its tab says.
-    unsaved: bool = false,
 
     /// Set for documents, like files, which there can be many of and are made when opened.
     document: ?Document = null,
@@ -133,6 +133,7 @@ pub const Plan = union(enum) {
 
     /// Where documents go, which is there while it has none too. One at most.
     documents,
+
     across: Pair,
     down: Pair,
 
@@ -189,6 +190,7 @@ pub const Out = struct {
 pub const Outside = struct {
     /// The dock's whole window. A page dropped outside it floats.
     window: Rect,
+
     ctx: *anyopaque,
 
     /// Paints a floating window's title bar, in `r`.
@@ -205,6 +207,7 @@ pub const Node = struct {
     pub const Tabs = struct {
         /// Empty only where documents go.
         pages: std.ArrayList(*Page) = .empty,
+
         picked: usize = 0,
 
         /// The last of these in the dock is there while it's empty.
@@ -251,6 +254,7 @@ pub const Side = enum { middle, left, right, top, bottom };
 pub const Drag = union(enum) {
     /// The divider of a split, held this far from its start.
     split: struct { node: *Node, hold: f32 },
+
     page: struct { page: *Page, to: ?To = null },
 
     pub const To = union(enum) {
@@ -259,7 +263,7 @@ pub const Drag = union(enum) {
         /// The empty dock.
         empty,
 
-        /// Its own window, here.
+        /// In a separate window, here.
         out: Rect,
     };
 };
@@ -389,7 +393,7 @@ pub fn use(d: *Dock, p: *Page) void {
     if (p.document != null) d.document = p;
 }
 
-/// Shows and focuses `p`. If it isn't docked, documents go beside the last used one, and other pages go where the plan says or where there's most room.
+/// Shows and focuses `p`. If it isn't docked, documents go beside the last used one, and other pages where the plan says or there's most room.
 pub fn open(d: *Dock, p: *Page) error{OutOfMemory}!void {
     if (d.find(p) == null) {
         const with = if (p.document != null and d.document != null) d.find(d.document.?) else null;
@@ -821,7 +825,7 @@ fn under(d: *const Dock, p: *Page, mouse: Vec2f) ?Drag.To {
     return .{ .out = .{ .x = @round(mouse.x - 40), .y = @round(mouse.y - bar_h - gap - strip_h / 2), .w = r.w, .h = r.h } };
 }
 
-/// The window it would get: its current size, or its own window if it has one.
+/// The window it would get, at its current size, or the one it has.
 fn outAt(d: *const Dock, p: *const Page) Rect {
     const n = d.find(p).?;
     if (d.outOf(p)) |o| if (o.root == n and isAlone(n, p)) return o.at;
@@ -857,7 +861,7 @@ fn underIn(n: *Node, mouse: Vec2f) ?*Node {
     };
 }
 
-/// Where it would go if it's dropped now.
+/// Where it would go if it were dropped.
 pub fn landing(d: *const Dock, to: Drag.To) Rect {
     const at = switch (to) {
         .beside => |x| x,

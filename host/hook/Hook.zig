@@ -14,6 +14,7 @@ const contexts = @import("context.zig");
 
 /// A detour that takes a value first, and how the call it's on is shaped.
 pub const Context = contexts.Context;
+
 pub const Shape = contexts.Shape;
 pub const Value = contexts.Value;
 const Atomic = os.atomic.Value;
@@ -84,7 +85,9 @@ library: ?os.Library = null,
 pub const By = struct {
     /// Null is the host.
     owner: ?*const Owner = null,
+
     name: []const u8 = "",
+
     /// Whose memory it's in, `name` if empty.
     plugin: []const u8 = "",
 
@@ -111,6 +114,7 @@ pub const Options = struct {
 
     /// Off makes it pass calls through until it's enabled.
     enabled: bool = true,
+
     by: By = .{},
 };
 
@@ -166,7 +170,7 @@ pub fn injectRoom(target: usize, code: InjectBuild, options: InjectOptions) usiz
     return registry.injectRoom(target, code, options.replace, options.reach);
 }
 
-/// Jumps from the target to its own code, which then continues or skips what it replaces. Calls aren't counted, so `destroy` waits for threads to leave.
+/// Jumps from the target to code of its own. Calls aren't counted, so `destroy` waits for threads to leave it.
 pub fn createInject(target: usize, code: InjectBuild, options: InjectOptions, by: By) !*Hook {
     return registry.add(.{ .kind = .inject, .address = target, .code = code, .replace = options.replace, .reach = options.reach, .place = options.place, .options = .{ .by = by } });
 }

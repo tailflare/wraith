@@ -971,31 +971,40 @@ test "a reload goes on from where it was: a game told it's fullscreen still is" 
         const in = try rt.await(cli.io(), daemon.launch(exe, &args, false, .anywhere));
         defer _ = os.process.kill(in.pid);
         try waitSession(&cli, daemon, in.pid);
-        try testing.expect(titled("fullscreen", in.pid));
+        try expectTitled("fullscreen", in.pid);
         for (0..2) |_| {
             try rt.await(cli.io(), daemon.reloadWraith(in.pid));
             // A few frames on, so it isn't from before
             os.thread.sleepMs(200);
-            try testing.expect(titled("fullscreen", in.pid));
+            try expectTitled("fullscreen", in.pid);
         }
         // Nothing says otherwise, so it's the real one
         try rt.await(cli.io(), daemon.unload(in.pid));
-        try testing.expect(titled("windowed", in.pid));
+        try expectTitled("windowed", in.pid);
         try testing.expectError(error.NotOurs, rt.await(cli.io(), daemon.reloadWraith(in.pid)));
     }
 }
 
-/// Whether the fake game `pid` titles its window so, polling a while.
-fn titled(says: []const u8, pid: u32) bool {
+/// Waits a while for the fake game `pid` to title its window so.
+fn expectTitled(says: []const u8, pid: u32) !void {
+    const began = os.time.unix();
+    while (os.time.unix() - began < 20_000) {
+        if (isTitled(says, pid)) return;
+        os.thread.sleepMs(20);
+    }
+    const now = for ([_][]const u8{ "fullscreen", "windowed" }) |x| {
+        if (isTitled(x, pid)) break x;
+    } else if (os.process.exitsWithin(pid, 0)) "gone" else "without a window";
+    std.debug.print("game {d} should be {s}, but is {s}\n", .{ pid, says, now });
+    return error.WrongTitle;
+}
+
+fn isTitled(says: []const u8, pid: u32) bool {
     var buf: [64]u8 = undefined;
     const title = std.fmt.bufPrint(&buf, "{s} {d}", .{ says, pid }) catch unreachable;
     var wide: [64:0]u16 = @splat(0);
     _ = std.unicode.utf8ToUtf16Le(&wide, title) catch unreachable;
-    for (0..250) |_| {
-        if (os.sys.opt(os.sys.Win32.UI.WindowsAndMessaging.FindWindowW(null, &wide)) != null) return true;
-        os.thread.sleepMs(20);
-    }
-    return false;
+    return os.sys.opt(os.sys.Win32.UI.WindowsAndMessaging.FindWindowW(null, &wide)) != null;
 }
 
 test "games started with Wraith in, or waited for" {
@@ -1286,6 +1295,7 @@ const Asking = struct {
 
     /// Why the last failed, if it did.
     why: []const u8,
+
     buf: [2000]u8,
 
     fn start(x: *Asking, comptime what: []const u8, bin: ?[]const u8) !void {

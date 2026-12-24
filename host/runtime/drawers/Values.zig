@@ -32,6 +32,7 @@ pub const Source = struct {
 
     /// Changes it with `edit`, whose label is for the history.
     alter: *const fn (ctx: *anyopaque, edit: *const Edit) void,
+
     drop: *const fn (ctx: *anyopaque) void,
 };
 
@@ -80,6 +81,7 @@ pub const Edit = struct {
 
         /// Reset to its default.
         back: dyn.Value,
+
         none,
         some,
 
@@ -207,6 +209,7 @@ pub const Root = struct {
 
     /// The panel's plugin, whose unloading waits for this.
     things: *Things,
+
     source: Source,
 
     /// In full, like `Wraith.Speed`, or empty.
@@ -214,6 +217,7 @@ pub const Root = struct {
 
     /// How often it's looked at again, 0 for never.
     ms: u32,
+
     refs: os.atomic.RefCount(u32) = .init(1),
 
     /// Describes it in `ui`. `source` is dropped with the last of it, or now if it can't be.
@@ -254,6 +258,7 @@ pub const Build = struct {
 
     /// The thread that builds it, and its lists' rows, has this.
     arena: std.heap.ArenaAllocator,
+
     now: Now = undefined,
     is_there: bool = false,
 
@@ -298,6 +303,7 @@ pub const Build = struct {
 
         /// In full, like `Wraith.ActiveCamera.camera`.
         name: []const u8,
+
         value: dyn.Value,
         start: ?dyn.Value,
 
@@ -509,7 +515,7 @@ pub const Build = struct {
         row.with(.{ .key = .from("box"), .size = .small, .enabled = b.now.can_set }).toggle("", on, .owned(x, Act.ticked, Act.drop));
     }
 
-    /// The buttons at the end of a row: reset, add and remove. With `is_steady` reset is always there, so a drag that changes the value doesn't move what's dragged.
+    /// The buttons at the end of a row: reset, add and remove. With `is_steady` reset is always there, so nothing moves in a drag.
     fn ends(b: *Build, row: Ui.View, p: *const Place, is_steady: bool) Error!void {
         if (p.differs) row.with(.{ .key = .from("differs"), .tone = .quiet, .icon = .from("equal-not"), .tip = .from("The selected items have different values") }).text("");
         if (!b.now.can_set) return;

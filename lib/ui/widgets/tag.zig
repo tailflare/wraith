@@ -8,8 +8,7 @@ const Rect = paint.Rect;
 const Style = paint.Style;
 const fade = paint.fade;
 
-/// How much of something's done, from 0 to 1.
-/// How far something is, or a part going across while that isn't known.
+/// How far something is, from 0 to 1, or a part going across while that isn't known.
 pub fn progress(w: *const Widgets, r: Rect, part: ?f32) void {
     w.p.fill(r, w.theme.colors.well);
     const filled: Rect = if (part) |x| .{ .x = r.x, .y = r.y, .w = @round(r.w * x), .h = r.h } else moving: {

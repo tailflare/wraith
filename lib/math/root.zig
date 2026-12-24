@@ -1,5 +1,4 @@
-//! `Wraith.Math`'s vectors, rotations and matrices, in f32 and f64, which Skry reflects.
-//! `Mat4` is for row vectors: `a.mul(b)` is `a`, then `b`. Angles are radians.
+//! `Wraith.Math`'s vectors, rotations and matrices, in f32 and f64, which Skry reflects. `Mat4` is for row vectors: `a.mul(b)` is `a`, then `b`. Angles are radians.
 
 const std = @import("std");
 
@@ -150,11 +149,6 @@ pub fn Vec2(comptime T: type) type {
 
         pub fn init(x: T, y: T) Self {
             return .{ .x = x, .y = y };
-        }
-
-        /// Turned a quarter anticlockwise, with y up.
-        pub fn perp(a: Self) Self {
-            return .{ .x = -a.y, .y = a.x };
         }
 
         /// From the x axis toward y.
@@ -311,11 +305,6 @@ pub fn Quat(comptime T: type) type {
             return .{ .x = x, .y = y, .z = wrapAngle(2 * std.math.atan2(z.z, z.w)) };
         }
 
-        /// Maps x, y and z to orthonormal `right`, `up` and `forward`.
-        pub fn fromAxes(right: Vec3(T), up: Vec3(T), forward: Vec3(T)) Self {
-            return Mat4(T).fromRows(right.withW(0), up.withW(0), forward.withW(0), .{ .w = 1 }).rotation();
-        }
-
         /// The shortest turn from one direction to another.
         pub fn between(from_dir: Vec3(T), to_dir: Vec3(T)) Self {
             const a = from_dir.normalize();
@@ -465,6 +454,11 @@ pub fn Mat4(comptime T: type) type {
 
         pub fn getTranslation(a: Self) Vec3(T) {
             return a.row(3).xyz();
+        }
+
+        /// How far it scales along x, y and z.
+        pub fn scale(a: Self) Vec3(T) {
+            return .init(a.row(0).xyz().length(), a.row(1).xyz().length(), a.row(2).xyz().length());
         }
 
         /// Its turn, from the top left 3x3 with any scale taken out.
@@ -658,7 +652,6 @@ test "matrices and quaternions agree" {
     for ([_]Vec3f{ .unit_x, .unit_y, .unit_z, .init(1, -2, 0.5) }) |v| try expectVec(q.rotate(v), m.transformDir(v));
     const back = m.rotation();
     try testing.expect(back.approxEql(q, 1e-5) or back.approxEql(.init(-q.x, -q.y, -q.z, -q.w), 1e-5));
-    try expectVec(q.rotate(.unit_x), Quatf.fromAxes(m.row(0).xyz(), m.row(1).xyz(), m.row(2).xyz()).rotate(.unit_x));
 
     const t = Mat4f.transform(.init(1, 2, 3), q, .init(2, 2, 2));
     try expectVec(q.rotate(.init(2, 0, 0)).add(.init(1, 2, 3)), t.transformPoint(.unit_x));

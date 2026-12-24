@@ -59,7 +59,7 @@ pub fn discover(arena: std.mem.Allocator, io: std.Io, places: stores.Places, int
     }
 }
 
-/// Steam's own, then each in `libraryfolders.vdf`, once.
+/// Steam's folder, then each in `libraryfolders.vdf`, once.
 fn libraries(arena: std.mem.Allocator, io: std.Io, steam_dir: []const u8) stores.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     try out.append(arena, steam_dir);

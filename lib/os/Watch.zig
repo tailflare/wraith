@@ -36,11 +36,12 @@ pub const Event = union(enum) {
     /// Something in the folder with this key changed.
     changed: u64,
 
-    /// The folder with this key can't be watched anymore, like when it's deleted. It's removed.
+    /// The folder with this key can't be watched, like when it's deleted. It's removed.
     lost: u64,
 
     /// `stop` was called.
     stopped,
+
     timeout,
 };
 
@@ -76,7 +77,7 @@ pub fn deinit(w: *Watch) void {
 
 /// Watches `path` and below it. Returns its key.
 pub fn add(w: *Watch, path: []const u8) Error!u64 {
-    const wide = std.unicode.utf8ToUtf16LeAllocZ(w.gpa, path) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Unwatchable;
+    const wide = try sys.wide(w.gpa, path) orelse return error.Unwatchable;
     defer w.gpa.free(wide);
     const list_directory: u32 = 1;
     const handle = FileSystem.CreateFileW(wide, list_directory, .{ .FILE_SHARE_READ = true, .FILE_SHARE_WRITE = true, .FILE_SHARE_DELETE = true }, null, .OPEN_EXISTING, .{ .FILE_FLAG_BACKUP_SEMANTICS = true, .FILE_FLAG_OVERLAPPED = true }, sys.none(F.HANDLE));

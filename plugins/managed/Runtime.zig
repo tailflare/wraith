@@ -1,6 +1,5 @@
-//! `Wraith.ManagedRuntime` over a backend. A call from a thread the runtime knows runs there. Any other runs on one
-//! thread of the runtime's, attached only while it has calls, for Mono and IL2CPP: the game waits for their attached
-//! threads on exit, and IL2CPP keeps something of every attach till then.
+//! `Wraith.ManagedRuntime` over a backend. Calls run here if the runtime knows this thread, else on one of its own.
+//! That's only attached while it has calls: games wait for attached threads on exit, and IL2CPP leaks a bit per attach.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -97,6 +96,7 @@ pub fn Runtime(comptime B: type) type {
 
         /// The marks of loaded images, to recognize a class by.
         loaded: std.hash_map.Auto(usize, void) = .empty,
+
         holds: std.DoublyLinkedList = .{},
 
         /// The game's shutting its runtime down, so nothing more calls in.
@@ -148,8 +148,7 @@ pub fn Runtime(comptime B: type) type {
             while (at) |n| : (at = n.next) r.b.freeHandle(@as(*Hold, @fieldParentPtr("node", n)).handle);
         }
 
-        /// Runs `work(r, a, args...)` on this thread if it's attached, else on the runtime's, and waits. `a` lasts until
-        /// this thread's next call.
+        /// Runs `work(r, a, args...)` on an attached thread, and waits. `a` lasts until this thread's next call.
         pub fn run(r: *Self, comptime work: anytype, args: anytype) @typeInfo(@TypeOf(work)).@"fn".return_type.? {
             const Result = @typeInfo(@TypeOf(work)).@"fn".return_type.?;
             _ = r.calls.fetchAdd(1, .seq_cst);
@@ -204,8 +203,7 @@ pub fn Runtime(comptime B: type) type {
             return @fieldParentPtr("node", node);
         }
 
-        /// The runtime's thread: attached for calls, and detached once it's had none for `linger_ms`, the runtime ends or
-        /// the plugin stops.
+        /// The runtime's thread, attached for calls and detached after `linger_ms` without any.
         fn serve(r: *Self) void {
             var held: ?*t.Thread = null;
             while (true) {
@@ -228,8 +226,7 @@ pub fn Runtime(comptime B: type) type {
             }
         }
 
-        /// As the game shuts the runtime down: calls from here on fail, this waits for those running, and the runtime's
-        /// thread detaches.
+        /// As the game shuts the runtime down: fails new calls, waits for those running, and detaches.
         pub fn end(r: *Self) void {
             r.ended.store(true, .seq_cst);
             while (r.calls.load(.acquire) != 0) os.thread.sleepMs(1);

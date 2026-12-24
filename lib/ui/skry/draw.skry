@@ -11,7 +11,7 @@ struct DrawVertex {
 /// A gradient's colour, `at` from 0 to 1 along it.
 struct ColorStop { at: f32, color: u32 }
 
-/// The player's own fonts, with Wraith's icons in each.
+/// The player's fonts, with Wraith's icons in each.
 enum Font { text, code, heading, title }
 
 enum TextAlign { left, center, right }
@@ -38,10 +38,12 @@ struct TextStyle {
 
     /// How far its light reaches, 0 for none.
     glow: f32 = 0,
+
     glowColor: u32 = 0xFFFFFFFF,
 
     /// The space for the text, used by `align` and `fit`. 0 means as wide as its longest line.
     room: f32 = 0,
+
     align: TextAlign = left,
     fit: TextFit = spill,
 }
@@ -50,8 +52,9 @@ struct TextStyle {
 struct Grab {
     hovered: bool,
 
-    /// It was pressed and not released yet, wherever the mouse is now.
+    /// It was pressed and not released yet, wherever the mouse is.
     held: bool,
+
     pressed: bool,
     released: bool,
 
@@ -64,17 +67,19 @@ struct Grab {
 struct Area {
     /// Relative to the top left of the canvas.
     at: Math.Vec2f,
+
     over: bool,
 
-    /// The left button went down on it just now, for the second time in a row if it's `doubled`.
+    /// The left button just went down on it, for the second time in a row if it's `doubled`.
     pressed: bool,
     doubled: bool,
 
-    /// The left button's been down since, wherever the mouse is now.
+    /// The left button's been down since, wherever the mouse is.
     held: bool,
 
-    /// The right button went down on it just now.
+    /// The right button just went down on it.
     right: bool,
+
     shift: bool,
     ctrl: bool,
 
@@ -91,7 +96,7 @@ trait Picture: Skry.Owned {
     fn size() Math.Vec2f;
 }
 
-/// Draws this frame, on top of what's there. Positions are from the top left, in pixels at 100% display scale. Colours are `0xRRGGBBAA`. Only valid until the draw function returns.
+/// Draws this frame, on top of what's there, and is only valid until the draw function returns. Positions are from the top left, in pixels at 100% display scale. Colours are `0xRRGGBBAA`.
 trait Draw {
     /// Half of its thickness either side.
     fn line(from: Math.Vec2f, to: Math.Vec2f, color: u32, thickness: f32) void;
@@ -138,7 +143,7 @@ trait Draw {
     /// The size it would take, without drawing it.
     fn measure(text: string, style: TextStyle) Math.Vec2f;
 
-    /// Part of this, from its own top left, which nothing it draws leaves.
+    /// Part of this, with positions from its top left. Nothing it draws leaves it.
     fn within(at: Math.Vec2f, size: Math.Vec2f) Draw;
 
     /// The same place, where each `id` given is another than it is here, or in one with another `id`.

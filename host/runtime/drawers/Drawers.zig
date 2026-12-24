@@ -16,6 +16,7 @@ a: std.mem.Allocator,
 
 /// For the lists.
 lock: os.sync.Mutex = .{},
+
 all: std.ArrayList(*Added) = .empty,
 links: std.DoublyLinkedList = .{},
 
@@ -61,12 +62,8 @@ pub const Added = struct {
         x.thing.unref();
     }
 
-    fn of_(t: *Things.Thing) *Added {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const x = of_(t);
+        const x = t.as(Added);
         {
             x.of.lock.lock();
             defer x.of.lock.unlock();
@@ -77,7 +74,7 @@ pub const Added = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = of_(t);
+        const x = t.as(Added);
         x.of.a.destroy(x);
     }
 };
@@ -120,6 +117,7 @@ pub const Link = struct {
 
     /// Nothing of the plugin's is called after.
     end: *const fn (l: *Link) void,
+
     destroy: *const fn (l: *Link) void,
     refs: os.atomic.RefCount(u32) = .init(1),
     over: bool = false,

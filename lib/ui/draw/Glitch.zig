@@ -1,4 +1,4 @@
-//! The glitch effect for showing and hiding: fades while cut into three shifted strips with coloured edges. `Painter.glitch` applies it to what's already drawn, so mouse areas don't move.
+//! The glitch effect for showing and hiding: a fade, cut into three shifted strips with coloured edges. Only what's drawn shifts, not the mouse areas.
 
 const std = @import("std");
 const paint = @import("paint.zig");
@@ -17,6 +17,7 @@ const usual = 380;
 
 /// How far it's come, from 0 to 1.
 at: f32 = 0,
+
 alpha: f32 = 0,
 
 /// There, and still.
@@ -26,6 +27,7 @@ pub const there: Glitch = .{ .at = 1, .alpha = 1 };
 pub const Jolt = struct {
     /// Where the strips meet, from 0 to 1 across it.
     cuts: [2]f32,
+
     by: [3]f32,
     apart: f32,
 };

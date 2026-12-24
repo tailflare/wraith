@@ -2,6 +2,8 @@ const std = @import("std");
 const os = @import("lib_os");
 const usage = @import("lib_usage");
 const gfx = @import("host_gfx");
+const gpu = @import("lib_gpu");
+const rt = @import("skry_rt_zig");
 const devices = @import("lib_devices");
 const wraith = @import("wraith");
 const Writer = @import("lib_handover").Writer;
@@ -258,6 +260,34 @@ test "a provided phase runs nowhere till its provider first begins it" {
     update.end();
     update.begin();
     try testing.expectEqualStrings("bcduvwbcduv", x.got());
+}
+
+test "a phase inside another can run again, and the other's still over when it says" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const t = h.phases();
+    var x: Trace = .{};
+    const checked = try declare(&h.plugins[0],
+        \\namespace Example;
+        \\use Wraith;
+        \\[Phase(Game, after: Update)] struct Read {}
+        \\[Phase(Game)] struct Camera {}
+    );
+    defer gone(&h.plugins[0], checked);
+    listen(t, &x, &.{ W.Update, Read, named("Camera") }, "uvwrstbcd");
+    const update = t.provide(W.Update);
+    const camera = t.provide(named("Camera"));
+    for (0..3) |i| {
+        update.begin();
+        for (0..2) |_| {
+            camera.begin();
+            camera.end();
+        }
+        update.end();
+        try testing.expectEqualStrings("uvbcdbcdwrst", x.got());
+        try testing.expectEqual(i + 1, t.rounds(W.Game));
+    }
 }
 
 /// Phases of an engine's own, in the game's pipeline.
@@ -801,6 +831,38 @@ test "dropping a callback waits out its running call, and dropping a queue ends 
     try testing.expectEqualStrings("", trace.got());
 }
 
+/// Asks again from its first run.
+const Asking = struct {
+    work: W.AskedWork = .none,
+    runs: u32 = 0,
+
+    fn run(x: *Asking) void {
+        x.runs += 1;
+        if (x.runs == 1) x.work.ask();
+    }
+};
+
+test "work that's asked for runs once a round, and again if asked for as it runs" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    var x: Asking = .{};
+    x.work = h.phases().whenAsked(W.DrawUi, .before, .init(&x, Asking.run));
+    h.present();
+    try testing.expectEqual(0, x.runs);
+    x.work.ask();
+    x.work.ask();
+    h.present();
+    try testing.expectEqual(1, x.runs);
+    h.present();
+    h.present();
+    try testing.expectEqual(2, x.runs);
+    x.work.ask();
+    x.work.drop();
+    h.present();
+    try testing.expectEqual(2, x.runs);
+}
+
 /// A renderer that keeps the game's back buffer, and records its calls as letters.
 const Painter = struct {
     trace: Trace = .{},
@@ -929,4 +991,164 @@ test "the newest said of the output counts, and the one before comes back as it 
     h.plugins[1].unload();
     try testing.expectEqual(null, gfx.color_space_hint.get());
     try testing.expect(gfx.fullscreen.get().borderless);
+}
+
+test "frames wait for the lowest limit, before the present or where the newest point is" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const first = h.plugins[0].pacing();
+    const second = h.plugins[1].pacing();
+    try testing.expectEqual(null, first.limit(0).table);
+    try testing.expectEqual(null, first.limit(std.math.nan(f64)).table);
+    try testing.expectEqual(null, first.current());
+    _ = first.limit(100);
+    const lower = second.limit(50);
+    try testing.expectEqual(50, first.current().?);
+    lower.drop();
+    try testing.expectEqual(100, first.current().?);
+
+    const p = &h.display.graphics.pacing;
+    const step = 10 * std.time.ns_per_ms;
+    p.beforePresent();
+    var start = os.time.nanos();
+    for (0..3) |_| p.beforePresent();
+    try testing.expect(os.time.nanos() - start >= 2 * step);
+
+    // Only the newest point waits, and presents don't
+    const older = first.point();
+    const newest = second.point();
+    const due = p.beat.due;
+    p.beforePresent();
+    older.wait();
+    try testing.expectEqual(due, p.beat.due);
+    newest.wait();
+    try testing.expect(p.beat.due != due);
+    newest.drop();
+    start = p.beat.due;
+    older.wait();
+    try testing.expect(p.beat.due != start);
+    older.drop();
+    h.plugins[0].unload();
+    try testing.expectEqual(null, second.current());
+}
+
+test "frames that start late are held after the present, and still on time" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const pacing = h.plugins[0].pacing();
+    const p = &h.display.graphics.pacing;
+    _ = pacing.limit(100);
+    try testing.expectEqual(null, pacing.queue(0).table);
+    _ = pacing.queue(3);
+    const fewer = pacing.queue(1);
+    try testing.expectEqual(1, p.queued().?);
+    fewer.drop();
+    try testing.expectEqual(3, p.queued().?);
+    const late = pacing.startLate();
+    // Not till it knows how long they take
+    for (0..33) |_| {
+        p.beforePresent();
+        p.afterPresent();
+    }
+    p.beforePresent();
+    const start = os.time.nanos();
+    p.afterPresent();
+    const held = os.time.nanos() - start;
+    try testing.expect(held > 3 * std.time.ns_per_ms and held < 40 * std.time.ns_per_ms);
+    late.drop();
+    p.beforePresent();
+    p.afterPresent();
+    try testing.expectEqual(0, p.started);
+}
+
+/// What `read` gives once the game's shown a frame.
+fn readSeen(g: W.Graphics, game: devices.d3d11.SwapChain, handle: u64) W.CaptureError.Error!W.Image {
+    const reading = g.read(.{ .handle = handle, .seen = true, .largest = 16 });
+    while (!reading.settled()) {
+        game.present();
+        os.thread.sleepMs(1);
+    }
+    return rt.await(testing.io, reading) catch |err| @errorCast(err);
+}
+
+test "a texture is read until the game frees it, and what's marked and saved ends with its plugin" {
+    const D = os.sys.Win32.Graphics.Direct3D11;
+    const game: devices.d3d11.SwapChain = try .create();
+    defer game.destroy();
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const g = h.plugins[0].drawing();
+    try testing.expect(g.markTexture(1, .hide).table == null);
+    try h.display.graphics.start(false, null);
+    game.present();
+    var desc: D.D3D11_TEXTURE2D_DESC = .{ .Width = 64, .Height = 32, .MipLevels = 0, .ArraySize = 1, .Format = .DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = .{ .Count = 1 }, .BindFlags = .{ .D3D11_BIND_SHADER_RESOURCE = true } };
+    var texture: *D.ID3D11Texture2D = undefined;
+    try testing.expect(os.com.ok(game.device.CreateTexture2D(&desc, null, @ptrCast(&texture))));
+    const handle = @intFromPtr(texture);
+    const small = try readSeen(g, game, handle);
+    try testing.expectEqual(W.ImageInfo{ .size = .{ .width = 16, .height = 8 }, .format = .r8g8b8a8_unorm, .levels = 5 }, small.info());
+    small.drop();
+    const marked = g.markTexture(handle, .highlight);
+    try testing.expectEqual(handle, gfx.Resources.getMarked().?.what.texture);
+    marked.drop();
+    try testing.expectEqual(null, gfx.Resources.getMarked());
+    _ = texture.Release();
+    try testing.expectError(error.Failed, readSeen(g, game, handle));
+
+    const code = gpu.flat_shader;
+    var shader: *D.ID3D11PixelShader = undefined;
+    try testing.expect(os.com.ok(game.device.CreatePixelShader(@constCast(code.ptr), code.len, null, &shader)));
+    defer _ = shader.Release();
+    const hash = g.shaders()[0].hash;
+    try testing.expectEqual(null, g.shaderCode(hash));
+    _ = g.saveShaders();
+    var again: *D.ID3D11PixelShader = undefined;
+    try testing.expect(os.com.ok(game.device.CreatePixelShader(@constCast(code.ptr), code.len, null, &again)));
+    defer _ = again.Release();
+    const saved = g.shaderCode(hash).?;
+    try testing.expectEqualSlices(u8, code, saved.bytes.slice());
+    saved.owner.drop();
+    try testing.expect(g.markShader(g.shaders()[0], .hide).table != null);
+    h.plugins[0].unload();
+    try testing.expectEqual(null, gfx.Resources.getMarked());
+    try testing.expect(!gfx.Resources.saving.load(.monotonic));
+}
+
+test "what the game makes is listed, and its draws are counted while a plugin asks" {
+    const D = os.sys.Win32.Graphics.Direct3D11;
+    const game: devices.d3d11.SwapChain = try .create();
+    defer game.destroy();
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const g = h.plugins[0].drawing();
+    try testing.expectEqual(0, g.textures().len);
+    try h.display.graphics.start(false, null);
+    game.present();
+    var desc: D.D3D11_TEXTURE2D_DESC = .{ .Width = 48, .Height = 24, .MipLevels = 1, .ArraySize = 1, .Format = .DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = .{ .Count = 1 }, .BindFlags = .{ .D3D11_BIND_SHADER_RESOURCE = true } };
+    var texture: *D.ID3D11Texture2D = undefined;
+    try testing.expect(os.com.ok(game.device.CreateTexture2D(&desc, null, @ptrCast(&texture))));
+    defer _ = texture.Release();
+    const found = for (g.textures()) |t| {
+        if (t.handle == @intFromPtr(texture)) break t;
+    } else return error.NotListed;
+    try testing.expectEqual(48, found.size.width);
+
+    const asked = g.countUses();
+    game.present();
+    game.context.Draw(3, 0);
+    game.present();
+    try testing.expectEqual(1, g.calls().draws);
+    asked.drop();
+    game.present();
+    game.context.Draw(3, 0);
+    game.present();
+    try testing.expectEqual(0, g.calls().draws);
+    _ = g.countUses();
+    try testing.expect(gfx.Resources.counting.load(.monotonic));
+    h.plugins[0].unload();
+    try testing.expect(!gfx.Resources.counting.load(.monotonic));
 }

@@ -1,4 +1,4 @@
-//! Every hook by target, and every patch. The newest hook goes first in its chain, and removing the last one unpatches the target.
+//! Every hook by target, newest first, and every patch. Removing a target's last hook unpatches it.
 
 const std = @import("std");
 const asm_ = @import("host_asm");
@@ -18,6 +18,7 @@ pub const gpa = usage.heap.named("hooks");
 
 /// Guards everything here. Also held while a target's last hook waits for its calls, so nothing patches over it meanwhile.
 var lock: os.sync.Mutex = .{};
+
 var targets: std.ArrayList(*Target) = .empty;
 var patches: std.ArrayList(*Patch) = .empty;
 var next_id: atomic.Value(u64) = .init(1);
@@ -35,7 +36,7 @@ const Left = struct {
     owner: []const u8,
 };
 
-/// Destroys every hook and patch, newest first, and waits for threads to leave. False if something is stuck, so this binary can't unload.
+/// Destroys every hook and patch, newest first, once threads have left. False if one is stuck, so this binary can't unload.
 pub fn deinit() bool {
     var clear = true;
     while (true) {
@@ -81,14 +82,19 @@ pub const Spec = struct {
     address: usize,
     detour: usize = 0,
     mid: Hook.Mid = undefined,
+
     /// Bytes a mid hook or inject replaces.
     replace: u8 = 0,
+
     /// An inject's code.
     code: ?Hook.InjectBuild = null,
+
     /// Data an inject's code reads.
     reach: []const usize = &.{},
+
     /// Where an inject's code was placed. We own it even if `add` fails.
     place: ?mem.Placement = null,
+
     options: Hook.Options = .{},
 };
 
@@ -330,14 +336,19 @@ pub fn removePatch(p: *Patch) void {
 pub const Found = struct {
     start: usize,
     len: usize,
+
     /// Code put there, not written over the game's.
     placed: bool,
+
     /// Null for a patch, or a target's own code shared by its hooks.
     hook: ?Hook.Kind,
+
     /// The hooked address, for a hook or its code.
     of: usize = 0,
+
     /// 0 is the newest hook on its target, which runs first.
     depth: u32 = 0,
+
     /// Empty is the host, or shared.
     owner: []const u8 = "",
 

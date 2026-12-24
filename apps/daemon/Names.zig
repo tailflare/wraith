@@ -1,5 +1,4 @@
-//! What staff on the site call engines, features and what plugins are marked as, from the catalog's `engines.json`,
-//! `features.json` and `tags.json`. What can't be read is left out, as names are never worth failing for.
+//! What staff on the site call engines, features and tags. What can't be read is left out, as names aren't worth failing for.
 
 const std = @import("std");
 const wraith = @import("wraith");

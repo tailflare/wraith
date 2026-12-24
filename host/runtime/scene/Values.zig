@@ -43,7 +43,7 @@ pub fn read(v: *Values, entity: W.EntityId) ?Found {
 }
 
 /// Entities that have one, in `a`. Any thread.
-pub fn those(v: *Values, a: Allocator) error{OutOfMemory}![]const W.EntityId {
+pub fn those(v: *Values, a: Allocator) error{OutOfMemory}![]W.EntityId {
     const shared = v.slots.share();
     defer shared.done();
     const out = try a.alloc(W.EntityId, shared.count());

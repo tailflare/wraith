@@ -1,0 +1,8 @@
+{
+  "name": "XML",
+  "extensions": ["xml", "xaml", "html", "htm", "svg", "config"],
+  "comments": [{ "begin": "<!--", "end": "-->" }],
+  "strings": [{ "begin": "\"", "end": "\"" }],
+  "named": "=",
+  "letters": "-:."
+}

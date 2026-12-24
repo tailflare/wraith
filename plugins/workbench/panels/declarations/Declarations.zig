@@ -33,15 +33,14 @@ copies: u32 = 0,
 
 /// The ones matching the filters, sorted if they're in a list.
 items: std.ArrayList(Item) = .empty,
-rows: std.ArrayList(Row) = .empty,
-keys: std.ArrayList(u64) = .empty,
-shapes: std.ArrayList(Ui.Shape) = .empty,
+rows: lib_view.Tree(Row),
 
 /// Holds a row's text until it's drawn.
 said: std.heap.ArenaAllocator,
 
 /// By key, so they stay expanded when they're listed again.
 unfolded: std.hash_map.Auto(u64, void) = .empty,
+
 search: lib_view.Text = .{},
 kind: usize = 0,
 
@@ -95,6 +94,7 @@ pub fn open(p: *Declarations, shared: *Shared) void {
         .group = group,
         .listed = .{ .a = a, .api = shared.api },
         .tree = .{ .a = a },
+        .rows = .init(a),
         .inspector = .init(shared, group),
         .places = .init(shared),
         .said = .init(a),
@@ -105,16 +105,14 @@ pub fn open(p: *Declarations, shared: *Shared) void {
 pub fn close(p: *Declarations) void {
     const a = p.shared.a;
     // Waits for running lookups
-    if (p.group.table != null) p.group.drop();
+    p.group.drop();
     p.view.close();
     p.inspector.deinit();
     p.places.deinit();
     p.listed.deinit();
     p.tree.deinit();
     p.items.deinit(a);
-    p.rows.deinit(a);
-    p.keys.deinit(a);
-    p.shapes.deinit(a);
+    p.rows.deinit();
     p.said.deinit();
     p.picks.deinit(a);
     p.unfolded.deinit(a);
@@ -131,7 +129,7 @@ pub fn refresh(p: *Declarations) void {
     if (!p.listed.refresh(p.group)) return;
     p.copies +%= 1;
     // The old ones may be gone
-    p.clear();
+    p.rows.cut(0);
     p.items.clearRetainingCapacity();
     p.changed();
     p.forget(&p.inspector, true);
@@ -278,7 +276,7 @@ fn arrange(p: *Declarations) !void {
     if (p.stale) {
         p.stale = false;
         p.refold = true;
-        p.clear();
+        p.rows.cut(0);
         p.items.clearRetainingCapacity();
         for (p.listed.sources.items) |s| {
             if (!p.lets(s.info.origin)) continue;
@@ -288,23 +286,9 @@ fn arrange(p: *Declarations) !void {
     }
     if (!p.refold) return;
     p.refold = false;
-    p.clear();
+    p.rows.cut(0);
     if (!p.flat()) return p.unfold(0, 0);
-    for (p.items.items, 0..) |x, i| try p.add(.{ .item = @intCast(i) }, x.key(), .{});
-}
-
-/// Removes the rows, until they're sorted again.
-fn clear(p: *Declarations) void {
-    p.rows.clearRetainingCapacity();
-    p.keys.clearRetainingCapacity();
-    p.shapes.clearRetainingCapacity();
-}
-
-fn add(p: *Declarations, row: Row, key: u64, shape: Ui.Shape) !void {
-    const a = p.shared.a;
-    try p.rows.append(a, row);
-    try p.keys.append(a, key);
-    try p.shapes.append(a, shape);
+    for (p.items.items, 0..) |x, i| try p.rows.add(.{ .item = @intCast(i) }, x.key(), .{});
 }
 
 /// Adds rows for a node's contents, and for expanded ones inside it.
@@ -314,7 +298,7 @@ fn unfold(p: *Declarations, node: u32, depth: u32) !void {
     while (next) |k| : (next = nodes[k].next) {
         const n = nodes[k];
         const is_open = n.first != null and p.unfolded.contains(n.key);
-        try p.add(.{ .item = n.item, .node = k }, n.key, .{ .depth = depth, .folds = n.first != null, .open = is_open });
+        try p.rows.add(.{ .item = n.item, .node = k }, n.key, .{ .depth = depth, .folds = n.first != null, .open = is_open });
         if (is_open) try p.unfold(k, depth + 1);
     }
 }
@@ -333,10 +317,10 @@ fn before(by: Ui.Sort, a: Item, b: Item) bool {
 
 fn list(p: *Declarations, ui: Ui.View) void {
     const is_flat = p.flat();
-    const t = ui.with(.{ .key = .from(if (is_flat) "list" else "tree"), .size = .small }).tableOf(@as([]const Ui.Column, if (is_flat) &columns else &names), @as([]const u64, p.keys.items), .init(p, rowOf));
+    const t = ui.with(.{ .key = .from(if (is_flat) "list" else "tree"), .size = .small }).tableOf(@as([]const Ui.Column, if (is_flat) &columns else &names), @as([]const u64, p.rows.keys.items), .init(p, rowOf));
     t.empty(if (p.listed.sources.items.len == 0) "Loading..." else if (p.search.get().len > 0) "No matches." else "Nothing declared yet.");
     if (is_flat) t.sorted(p.sort, .init(p, setSort)) else {
-        t.tree(@as([]const Ui.Shape, p.shapes.items));
+        t.tree(@as([]const Ui.Shape, p.rows.shapes.items));
         t.folded(.init(p, setFolded));
     }
     t.picked(.init(p, setPicks));
@@ -345,11 +329,10 @@ fn list(p: *Declarations, ui: Ui.View) void {
 }
 
 fn rowOf(p: *Declarations, ui: Ui.View, i: u64) void {
-    if (i >= p.rows.items.len) return;
+    const row = p.rows.at(i) orelse return;
     defer _ = p.said.reset(.retain_capacity);
     const a = p.said.allocator();
-    const row = p.rows.items[@intCast(i)];
-    if (row.node) |n| return p.put(a, ui, &p.tree.nodes.items[n], p.picked == p.keys.items[@intCast(i)]);
+    if (row.node) |n| return p.put(a, ui, &p.tree.nodes.items[n], p.picked == p.rows.keys.items[@intCast(i)]);
     const item = p.items.items[row.item.?];
     ui.text(item.is.name.slice());
     ui.with(.{ .tone = .quiet }).text(words.kind(item.is.kind));
@@ -385,8 +368,8 @@ fn setFolded(p: *Declarations, key: u64, _: bool) void {
 }
 
 fn opened(p: *Declarations, key: u64) void {
-    const i = std.mem.findScalar(u64, p.keys.items, key) orelse return;
-    if (p.shapes.items[i].folds) p.turn(key) else p.over(p.itemOf(key), false);
+    if (p.rows.placeOf(key) == null) return;
+    if (p.rows.folds(key)) p.turn(key) else p.over(p.itemOf(key), false);
 }
 
 /// Opens it in its own document.
@@ -410,8 +393,8 @@ fn follow(p: *Declarations) void {
 }
 
 fn itemOf(p: *const Declarations, key: u64) ?Item {
-    const i = std.mem.findScalar(u64, p.keys.items, key) orelse return null;
-    return p.items.items[p.rows.items[i].item orelse return null];
+    const row = p.rows.find(key) orelse return null;
+    return p.items.items[row.item orelse return null];
 }
 
 /// Shows `name` from `source`, over `at` if given, and selects it if listed. Clears filters that would hide it.

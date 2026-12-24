@@ -57,7 +57,7 @@ pub const Named = struct {
     }
 };
 
-/// A `Skry.Queue`, tracking its posts, so dropping it ends them and waits out a running one.
+/// A `Skry.Queue` or `Wraith.AskedWork`, tracking its posts, so dropping it ends them and waits out a running one.
 const Posts = struct {
     thing: Things.Thing,
     phase: *Phases.Phase,
@@ -71,11 +71,18 @@ const Posts = struct {
 
     over: bool = false,
 
-    fn create(things: *Things, phase: *Phases.Phase, when: W.When) error{ OutOfMemory, Closing }!*Posts {
+    /// An `AskedWork`'s.
+    work: ?Things.Callback(Tasks.Work) = null,
+
+    asked: os.atomic.Value(bool) = .init(false),
+
+    /// `work` is still the caller's on an error.
+    fn create(things: *Things, phase: *Phases.Phase, when: W.When, work: ?Tasks.Work) error{ OutOfMemory, Closing }!*Posts {
         const a = things.display.graphics.phases.a;
         const x = try a.create(Posts);
         errdefer a.destroy(x);
-        x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .phase = phase, .when = when };
+        x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .phase = phase, .when = when, .work = if (work) |w| .init(things, w) else null };
+        errdefer if (x.work) |*w| w.forget();
         try things.add(&x.thing);
         return x;
     }
@@ -104,6 +111,23 @@ const Posts = struct {
         return true;
     }
 
+    pub fn ask(x: *Posts) void {
+        if (x.asked.swap(true, .acq_rel)) return;
+        if (!x.post(.init(x, run))) x.asked.store(false, .release);
+    }
+
+    fn run(x: *Posts) void {
+        // It can be dropped from inside
+        x.thing.ref();
+        defer x.thing.unref();
+        // First, so asking from here on is for the next round
+        x.asked.store(false, .release);
+        const w = &x.work.?;
+        if (!w.enter()) return;
+        defer w.leave();
+        w.invoke(.{});
+    }
+
     pub fn poll(_: *Posts) u32 {
         return 0;
     }
@@ -113,7 +137,7 @@ const Posts = struct {
     }
 
     fn end(t: *Things.Thing) void {
-        const x: *Posts = @alignCast(@fieldParentPtr("thing", t));
+        const x = t.as(Posts);
         var pending = took: {
             x.lock.lock();
             defer x.lock.unlock();
@@ -127,10 +151,11 @@ const Posts = struct {
             c.thing.expire();
             c.thing.unref();
         }
+        if (x.work) |*w| w.end();
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x: *Posts = @alignCast(@fieldParentPtr("thing", t));
+        const x = t.as(Posts);
         t.things.display.graphics.phases.a.destroy(x);
     }
 };
@@ -182,16 +207,27 @@ pub const PluginPhases = opaque {
     }
 
     pub fn queue(t: *PluginPhases, T: Skry.TypeId, when: W.When) Skry.Queue {
-        const x = t.phase(T) orelse return .none;
+        return .from(t.posts(T, when, null) orelse return .none);
+    }
+
+    pub fn whenAsked(t: *PluginPhases, T: Skry.TypeId, when: W.When, work: Tasks.Work) W.AskedWork {
+        return .from(t.posts(T, when, work) orelse {
+            work.drop();
+            return .none;
+        });
+    }
+
+    fn posts(t: *PluginPhases, T: Skry.TypeId, when: W.When, work: ?Tasks.Work) ?*Posts {
+        const x = t.phase(T) orelse return null;
         if (x.pipeline.is_pooled) {
             t.things().say("nothing can be queued to {s}, as its Pipeline has fields, so its next round could be for anything", .{x.name});
-            return .none;
+            return null;
         }
         switch (when) {
             .before, .on, .after => {},
-            _ => return .none,
+            _ => return null,
         }
-        return .from(Posts.create(t.things(), x, when) catch return .none);
+        return Posts.create(t.things(), x, when, work) catch null;
     }
 
     pub fn provide(t: *PluginPhases, T: Skry.TypeId) W.ProvidedPhase {

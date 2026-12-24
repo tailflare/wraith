@@ -29,6 +29,7 @@ on: ?Gpu = null,
 
 /// When its last frame was, in nanoseconds.
 last: u64 = 0,
+
 shape: c.ImGuiMouseCursor = c.ImGuiMouseCursor_Arrow,
 caret: ?Surface.Caret = null,
 
@@ -60,6 +61,37 @@ pub fn deinit(s: *Shown) void {
     s.letGo();
     s.surface.deinit();
     s.* = undefined;
+}
+
+/// Makes `shown` for `window`, on its thread. From any other.
+pub fn start(shown: *?Shown, a: std.mem.Allocator, thread: *native.Thread, window: native.Handle, options: Surface.Options) !void {
+    const Make = struct {
+        shown: *?Shown,
+        a: std.mem.Allocator,
+        window: native.Handle,
+        options: *const Surface.Options,
+        failed: ?anyerror = null,
+
+        fn go(m: *@This()) void {
+            m.shown.* = init(m.a, m.window, m.options.*) catch |err| {
+                m.failed = err;
+                return;
+            };
+        }
+    };
+    var make: Make = .{ .shown = shown, .a = a, .window = window, .options = &options };
+    try thread.run(&make, Make.go);
+    if (make.failed) |err| return err;
+}
+
+/// Undoes `start`, before its window is gone. From any thread but the window's.
+pub fn stop(shown: *?Shown, thread: *native.Thread) void {
+    thread.run(shown, struct {
+        fn go(x: *?Shown) void {
+            if (x.*) |*s| s.deinit();
+            x.* = null;
+        }
+    }.go) catch {};
 }
 
 /// Each of the window's messages. A result is what its proc returns.
@@ -96,7 +128,10 @@ pub fn drawn(s: *Shown, draw: Draw) bool {
     return true;
 }
 
-/// Shows the frame when the display is ready. Returns false without waiting if it's hidden.
+/// How long it waits for the display to take a frame.
+const longest_ms = 100;
+
+/// Shows the frame, then waits until the next can be. Returns false without waiting if it's hidden.
 pub fn show(s: *Shown) bool {
     const on = if (s.on) |*on| on else return false;
     const shown = on.screen.present(true) catch |err| {
@@ -104,6 +139,7 @@ pub fn show(s: *Shown) bool {
         return false;
     };
     s.complained = false;
+    if (shown) _ = on.screen.ready(longest_ms);
     return shown;
 }
 
@@ -115,7 +151,7 @@ fn failed(s: *Shown, err: anyerror) void {
 }
 
 fn paint(s: *Shown, size: math.Size) !void {
-    if (s.on == null) s.on = try start(s.window, size);
+    if (s.on == null) s.on = try startGpu(s.window, size);
     const on = &s.on.?;
     try on.screen.resize(size.width, size.height);
     const target = try on.screen.target();
@@ -123,7 +159,7 @@ fn paint(s: *Shown, size: math.Size) !void {
     try s.surface.draw(&on.drawer, target);
 }
 
-fn start(window: native.Handle, size: math.Size) !Gpu {
+fn startGpu(window: native.Handle, size: math.Size) !Gpu {
     const device: gpu.Device = try .create();
     errdefer device.release();
     var drawer: gpu.Drawer = try .init(device);

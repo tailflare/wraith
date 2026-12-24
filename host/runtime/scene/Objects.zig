@@ -77,12 +77,8 @@ pub const Finder = struct {
         f.thing.drop();
     }
 
-    fn from(t: *Things.Thing) *Finder {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const f = from(t);
+        const f = t.as(Finder);
         const p = f.of;
         {
             p.scene.lock.lock();
@@ -94,7 +90,7 @@ pub const Finder = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const f = from(t);
+        const f = t.as(Finder);
         f.of.scene.a.destroy(f);
     }
 };
@@ -194,6 +190,8 @@ const Each = struct {
             .read => |r| {
                 const words = wordsOf(d.handle.sources);
                 for (r.asked.of, r.asked.had, 0..) |entity, *had, i| {
+                    if (!r.asked.enter(i)) continue;
+                    defer r.asked.leave();
                     if (!e.find(&on, entity)) continue;
                     const to = r.asked.at(i);
                     if (!had.*) @memcpy(to[0..d.handle.default.len], d.handle.default);

@@ -51,6 +51,7 @@ const Row = struct {
 
     /// The lowest first.
     rank: u64,
+
     what: union(enum) {
         page: *Page,
         file,
@@ -194,7 +195,7 @@ fn find(f: *Finder) !void {
     }
     for (f.tweaks) |*one| try f.add(text, one.title, .tweak, .{ .tweak = one });
     for (f.files) |path| try f.add(text, path, .file, .file);
-    for (&f.b.pages) |page| try f.add(text, page.title, .panel, .{ .page = page });
+    for (&f.b.pages) |page| if (page.panel.table != null) try f.add(text, page.title, .panel, .{ .page = page });
     try f.add(text, "Hex view", .panel, .{ .view = .hex });
     try f.add(text, "Disassembly", .panel, .{ .view = .disassembly });
     if (text.len == 0) return;

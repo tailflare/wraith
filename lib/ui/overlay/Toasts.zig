@@ -147,7 +147,7 @@ fn age(t: *Toasts, dt: f32) void {
         if (s.seen and !s.over and !s.closing) s.age += dt;
         if (s.seconds > 0 and s.age >= s.seconds) s.close();
     }
-    // Swapped, not copied, so each keeps its own room
+    // Swapped, not copied, so each slot keeps its memory
     var left: usize = 0;
     for (0..t.live) |i| {
         if (t.slots.items[i].gone()) continue;

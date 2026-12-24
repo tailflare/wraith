@@ -52,6 +52,7 @@ struct HeapUsage {
 
     /// Empty for a plugin's main heap.
     name: string,
+
     liveBytes: u64,
     peakBytes: u64,
     liveAllocs: u64,
@@ -110,10 +111,12 @@ struct TimingUsage {
 
     /// The `id` of the timing this ran inside. 0 for a `frame` or a worker task.
     within: u32,
+
     kind: TimingKind,
 
     /// The plugin's id, or empty for Wraith's own.
     owner: string,
+
     name: string,
     calls: u64,
     total: u64,

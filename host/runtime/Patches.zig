@@ -1,4 +1,4 @@
-//! A `.wrs` file's asm and bytes. A namespace's patches go in together or not at all, and come out with its lifetime.
+//! A `.wrs` file's asm and bytes. A namespace's patches go in all or none, and come out with its lifetime.
 
 const std = @import("std");
 const lang = @import("skry_lang");

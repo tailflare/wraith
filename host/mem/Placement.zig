@@ -1,4 +1,4 @@
-//! Places code and its data in the game within reach of each other. Tries `near` pages, a `far` zone with a small relay, `cave` padding, then `anywhere`.
+//! Places code and its data in reach of each other: `near`, `far` with a small relay, in a `cave`, then `anywhere`.
 
 const Placement = @This();
 
@@ -13,14 +13,17 @@ const claims = @import("claims.zig");
 
 /// In the order they're tried.
 pub const Tier = enum { near, far, cave, anywhere };
+
 pub const Tiers = std.EnumSet(Tier);
 
 /// How the target gets to the code.
 pub const Jump = enum {
     /// `jmp rel32`.
     near,
+
     /// `jmp rel32` to a `jmp [pointer]` near the target, each in a cave.
     relay,
+
     /// An absolute jump, which takes more bytes at the target.
     absolute,
 };
@@ -28,21 +31,30 @@ pub const Jump = enum {
 pub const Request = struct {
     /// Where the jump to the code is, or what the data's for. 0 is anywhere.
     target: usize = 0,
+
     /// Bytes of code.
     code: usize = 0,
+
     /// Bytes of data, after the code.
     data: usize = 0,
+
     data_align: usize = 16,
+
     /// Data placed before that the code reads, so it has to be in reach of it.
     reach: []const usize = &.{},
+
     /// More code near and cave spots have to reach, like other jumps to it or in place readers.
     points: []const usize = &.{},
+
     /// Near spots try to reach the whole module first, since code all over it reads the data.
     wide: bool = false,
+
     /// Whether the target jumps to the code. Slot stubs don't.
     jump: bool = true,
+
     /// Fails if it can't be in reach of the target.
     only_near: bool = false,
+
     /// The plugin it's claimed for. Empty for Wraith's own.
     owner: []const u8 = "",
 };
@@ -51,37 +63,48 @@ pub const Request = struct {
 pub const Part = struct {
     /// What jumps to it. 0 for data.
     target: usize = 0,
+
     len: usize,
     alignment: usize = 16,
 };
 
 pub const Group = struct {
     parts: []const Part,
+
     /// What it should be near if no part jumps to it, like `Request.target`. 0 means its first reader.
     near: usize = 0,
+
     /// Data placed before that its code reads.
     reach: []const usize = &.{},
+
     /// Code that reads its data in place, which near and cave spots have to reach too.
     readers: []const usize = &.{},
+
     /// Like `Request.owner`.
     owner: []const u8 = "",
 };
 
 /// Empty if it didn't ask for any.
 code: []u8 = &.{},
+
 data: []u8 = &.{},
 tier: Tier,
 jump: Jump = .near,
+
 /// The cave for a `.relay` jump.
 relay: usize = 0,
+
 /// The code's arena, shared with the data if they fit together, then the data's, the relay's and its pointer's.
 held: [4]?*Arena = @splat(null),
+
 linked: bool = false,
+
 /// Of its code and data. A relay's and a cave's are their arenas'.
 claimed: [2]?*claims.Claim = @splat(null),
 
 /// Tiers it may use. Tests narrow it to force one.
 pub var tiers: Tiers = .full;
+
 /// Whether far code may get a relay. Tests turn it off for an absolute jump.
 pub var relays: bool = true;
 
@@ -268,14 +291,19 @@ const Arena = struct {
     used: usize = 0,
     refs: u32 = 0,
     tier: Tier,
+
     /// A far page's zone, see `pages.zoneKey`.
     zone: usize = 0,
+
     /// Null for a page, which only its parts claim.
     claimed: ?*claims.Claim = null,
+
     what: union(enum) {
         page: pages.Slice,
+
         /// Writable, with its old contents.
         cave: struct { saved: []u8, was: sys.memory.Protection = .read_execute },
+
         /// What a relay's jump or pointer replaced. Written with `writeCode`, so protection doesn't change.
         relay: [max_relay]u8,
     },

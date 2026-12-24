@@ -1,4 +1,4 @@
-//! The developer bar, at the bottom or top like Windows' taskbar: tools on the left, open windows next, stats on the right. One thread only.
+//! The developer bar, along the bottom or top: tools on the left, open windows next, stats on the right. One thread only.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -17,6 +17,7 @@ const DevBar = @This();
 
 /// Of a line of it. More windows than fit go on more lines.
 const line_h = 44;
+
 const pad = 14;
 
 /// Windows' buttons share what room there is, between these.
@@ -25,6 +26,7 @@ const narrowest = 44;
 
 /// With less than this each, tools go without their names.
 const readable = 120;
+
 const between_facts = 18;
 
 base: Base = .{ .comes = .{ .slide = 0 } },
@@ -36,12 +38,14 @@ high: f32 = line_h,
 top: bool = false,
 
 pub const Window = struct {
-    /// Its own, the same each frame.
+    /// Unique, and the same each frame.
     key: usize,
+
     title: []const u8,
 
     /// Its title's first letter without one.
     icon: ?u21 = null,
+
     focused: bool = false,
     minimized: bool = false,
 
@@ -52,10 +56,12 @@ pub const Window = struct {
 pub const Options = struct {
     /// Its tools, in the order they're shown.
     tiles: []const Bar.Tile = &.{},
+
     windows: []const Window = &.{},
 
     /// The first ones are dropped if they don't all fit.
     facts: []const Ui.Fact = &.{},
+
     place: Ui.DevBarPlace = .bottom,
     show: bool = true,
 };
@@ -63,6 +69,7 @@ pub const Options = struct {
 pub const Pressed = union(enum) {
     /// By its id.
     tile: u32,
+
     window: struct { which: usize, what: What },
 
     pub const What = enum { focus, minimize, close };

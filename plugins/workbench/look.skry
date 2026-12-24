@@ -13,3 +13,9 @@ namespace Wraith.Workbench;
     [Label("Window opacity"), Range(0.3, 1), Step(0.05)]
     opacity: f32 = 0.9,
 }
+
+[Saved] struct Rendering {
+    /// Otherwise only from when Rendering is first opened, and those the game made before can't be shown. Takes some memory.
+    [Label("Save shaders from the game's start")]
+    savesShaders: bool = false,
+}

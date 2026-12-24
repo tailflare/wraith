@@ -5,7 +5,6 @@ const lib_view = @import("lib_view");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
-const skry = wraith.skry;
 const Debugging = @import("../../Debugging.zig");
 const Shared = @import("../../Shared.zig");
 const described = @import("../../Described.zig");
@@ -26,7 +25,7 @@ adding: bool = false,
 
 /// How many times that's been started.
 asked: u64 = 0,
-typed: std.ArrayList(u8) = .empty,
+typed: lib_view.Text = .{},
 
 const columns = [_]Ui.Column{
     .{ .part = 5, .digits = 2, .sorts = false },
@@ -41,6 +40,7 @@ const columns = [_]Ui.Column{
 const Row = struct {
     /// Its id.
     key: u64,
+
     is: W.Breakpoint,
     at: []const u8,
     when: []const u8,
@@ -96,7 +96,7 @@ pub fn open(x: *Breakpoints, shared: *Shared) void {
 pub fn close(x: *Breakpoints) void {
     x.view.close();
     x.rows.deinit();
-    x.typed.deinit(x.shared.a);
+    x.typed.deinit();
 }
 
 /// While it isn't seen too.
@@ -115,7 +115,7 @@ pub fn build(x: *Breakpoints, a: std.mem.Allocator, ui: Ui.View) !void {
     const corner = ui.corner();
     if (x.adding) {
         // Its own each time, so it has the keyboard again
-        corner.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .width = 250, .on = true }).field("An address, a name or game.exe+0x1234", x.typed.items, .init(x, setTyped), .init(x, add), .none);
+        corner.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .width = 250, .on = true }).field("An address, a name or game.exe+0x1234", x.typed.get(), .init(x, setTyped), .init(x, add), .none);
         corner.with(.{ .key = .from("stop"), .tone = .quiet, .icon = .from("x"), .tip = .from("Cancel") }).button("", .init(x, stopAsking));
     } else corner.with(.{ .key = .from("add"), .icon = .from("plus"), .tip = .from("By address or name. You can also add one from the disassembly") }).button("Add", .init(x, ask));
 
@@ -161,7 +161,7 @@ fn copyAddress(x: *Breakpoints) void {
 fn ask(x: *Breakpoints) void {
     x.adding = true;
     x.asked += 1;
-    x.typed.clearRetainingCapacity();
+    x.typed.clear();
 }
 
 fn stopAsking(x: *Breakpoints) void {
@@ -169,8 +169,7 @@ fn stopAsking(x: *Breakpoints) void {
 }
 
 fn setTyped(x: *Breakpoints, text: []const u8) void {
-    x.typed.clearRetainingCapacity();
-    x.typed.appendSlice(x.shared.a, text) catch {};
+    x.typed.set(x.shared.a, text) catch {};
 }
 
 /// With Enter. It's asked for again if it can't be there.

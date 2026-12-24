@@ -56,8 +56,7 @@ pub fn Locked(comptime T: type) type {
         /// Copied since `arrived`.
         copied: ?Live.Arrived = null,
 
-        /// The newest, one being read and one to copy to.
-        const places = 3;
+        const places = Live.most;
 
         pub const Texture = struct {
             texture: *T,
@@ -92,10 +91,10 @@ pub fn Locked(comptime T: type) type {
         }
 
         /// Takes one to copy to until `done`, or null if all but the newest are being read.
-        pub fn take(s: *Self) Error!?*T {
+        pub fn take(s: *Self, reading: [Live.most]bool) Error!?*T {
             for (1..places) |i| {
                 const p: u8 = @intCast((s.last + i) % places);
-                if (!try takeNow(s.textures[p].mutex)) continue;
+                if (reading[p] or !try takeNow(s.textures[p].mutex)) continue;
                 s.last = p;
                 return s.textures[p].texture;
             }
@@ -121,6 +120,7 @@ pub fn Timer(comptime Api: type) type {
 
         /// Whether the two can be told apart, then from and to.
         queries: [3]*Api.Query,
+
         waiting: bool = false,
 
         pub fn init(on: Api) Error!Self {

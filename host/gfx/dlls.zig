@@ -59,6 +59,7 @@ pub const Dll = struct {
 
     /// From the system folder, so Windows' own unless replaced there.
     system: bool,
+
     info: ?os.version.FileInfo,
     known: ?Known,
 

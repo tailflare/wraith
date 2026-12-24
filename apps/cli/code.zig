@@ -60,6 +60,7 @@ const Located = struct {
 
     /// Data that only the running game has.
     unknown: ?[]const u8 = null,
+
     scans: []const Exe.Lookup.Seen,
 };
 
@@ -272,6 +273,7 @@ const Locations = struct {
     const Location = struct {
         /// The name of the module or function there, and its line.
         name: []const u8,
+
         text: []const u8,
 
         /// What the game has to be: its key, and each `Only` on it and around it.

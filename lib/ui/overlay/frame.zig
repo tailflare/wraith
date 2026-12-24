@@ -17,6 +17,7 @@ const bar_h = Windows.bar_h;
 
 /// How far outside its edges a window can be grabbed, or inside for one outside the game, where the real window ends.
 const reach = Windows.reach;
+
 const button_w = 42;
 
 /// Its cut corner, and the lines across it.
@@ -60,6 +61,7 @@ const Painting = struct {
 
     /// None is on its way to the front, so the one ImGui says is in use is.
     settled: bool,
+
     todo: Todo = .none,
 
     fn draw(x: *Painting, f: *Frame) void {
@@ -331,7 +333,7 @@ const Hit = struct {
     over: bool,
     held: bool,
 
-    /// Just now.
+    /// In this frame.
     pressed: bool,
 
     fn at(id: [*:0]const u8, r: Rect, cursor: c.ImGuiMouseCursor) Hit {

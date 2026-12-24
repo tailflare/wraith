@@ -154,7 +154,7 @@ trait Components<T> {
     fn read(view: SceneView, entity: EntityId) ?*const T;
 
     /// Changes when the result of `read` does. 0 for none.
-    fn generation(view: SceneView, entity: EntityId) u64;
+    fn changes(view: SceneView, entity: EntityId) u64;
 
     /// Adds or changes it. Game values are written before the next update. Can be undone.
     fn set(entity: EntityId, value: T) SceneError!void;
@@ -195,7 +195,7 @@ trait Components<T> {
     fn canSet(entity: EntityId) bool;
 
     /// How this plugin reads the game's values, for the entities added to it. Read only until it's told how to `apply` them.
-    /// `read` fills `into` and returns whether there's a value. Its text and slices have to last until the next `read`. Null if only `Maps` give it.
+    /// `read` fills `into` and returns whether there's a value. Its text and slices are copied after, so make them in `Scene.lent`. Null if only `Maps` give it.
     ///
     ///     let cameras = scene.components<Camera>().map(readCamera);
     ///     cameras.apply<Update>(after, putCamera);
@@ -208,8 +208,17 @@ trait Components<T> {
     ///     scene.components<Clock>().add(game_entity);
     fn add(entity: EntityId, options: AddOptions) SceneError!void;
 
+    /// Says `entity` has this component as `value`, until given another or removed. Nothing can set it. For what doesn't change on its own, like the game's axes.
+    ///
+    ///     scene.components<World>().give(game_entity, { up: z });
+    fn give(entity: EntityId, value: T) SceneError!void;
+
     /// Reads it again. Call when its cached value changed.
     fn reread(entity: EntityId) void;
+
+    /// Adds editors for it to a panel, if all of `entities` have it, or it's state, which an edit adds. Each change is an undo step. `changed` gets the field's label and any problem.
+    /// With several, it shows the last one's values. Drags move each by the same amount, other changes set them all.
+    fn show(ui: Ui.View, entities: []const EntityId, changed: fn(field: string, problem: string) void) void;
 
     /// Adds a part of `entity`'s `T`, like a bone, so it can be selected and referenced. Returns 0 if the entity doesn't exist.
     ///
@@ -236,6 +245,29 @@ trait Objects<T> {
     ///     scene.objects<Lens>().find(lensOf);
     ///     scene.components<Camera>().add(entity, {});
     fn find(by: fn(entity: EntityId) ?*T) ?Skry.Owned;
+}
+
+/// What a plugin has to know about entities, like where the game has their bones. Only it sees this, so it can have pointers. Any thread.
+/// To name another entity, use its `EntityId`, as a pointer to it can outlive it.
+///
+///     struct Joints { first: *Node, count: u32 }
+///     let joints = scene.entityData<Joints>();
+///     joints.add(entity, { first: actor.joints, count: actor.jointCount });
+trait EntityData<T>: Skry.Owned {
+    /// Fails if it has one.
+    fn add(entity: EntityId, data: T) SceneError!void;
+
+    /// The memory itself, to read and change in place. It stays there until it's removed.
+    fn get(entity: EntityId) ?*T;
+
+    /// Also done as the entity's removed. Nothing else can be using it.
+    fn remove(entity: EntityId) void;
+
+    /// Runs `work` before each is removed, to free what it has. Call it once, before `add`.
+    fn removed(work: fn(entity: EntityId, data: *T) void) void;
+
+    /// Runs `work` with each. It can remove the one it has.
+    fn each(work: fn(entity: EntityId, data: *T) void) void;
 }
 
 /// What a `Drive` does to a value.
@@ -315,8 +347,8 @@ struct ComponentInfo {
     /// Its fields as `set`, shown like settings. Nested ones are separate, like `position.x`. Empty till a live one is read.
     values: []const SettingInfo,
 
-    /// From `Components.generation`. 0 for ones that can be added.
-    generation: u64,
+    /// From `Components.changes`. 0 for ones that can be added.
+    changes: u64,
 
     /// How edits to the game's value last, or null if it has none.
     held: ?Held = null,
@@ -350,7 +382,7 @@ struct EntityEdit {
     /// In full, like `Wraith.Transform`.
     component: string,
 
-    /// `Scene.remove` undoes state, and `Scene.letGo` the rest.
+    /// `Scene.removeNamed` undoes state, and `Scene.letGoNamed` the rest.
     kind: ComponentKind,
 }
 
@@ -369,7 +401,7 @@ struct EntityInfo {
 /// A view of the scene where values don't change until it's dropped. Nothing is copied. Any thread, one at a time.
 trait SceneView: Skry.Owned {
     /// Changes when `entities`, `kinds` or an entity's components would.
-    fn generation() u64;
+    fn changes() u64;
 
     /// A copy, valid until it's dropped.
     fn entities() []const EntityInfo;
@@ -380,23 +412,29 @@ trait SceneView: Skry.Owned {
     /// Every component type, by label. A copy, valid until it's dropped.
     fn types() []const ComponentType;
 
-    /// Entities with `component`, by full name. Includes ones with no value right now.
-    fn having(component: string) []const EntityId;
+    /// Entities with a `T`, the first made first. Includes ones with no value right now.
+    fn having<T: struct>() []const EntityId;
+
+    /// As `having`, by the component's full name.
+    fn havingNamed(component: string) []const EntityId;
 
     /// Everything that's edited now, whoever did. A copy, valid until it's dropped.
     fn edits() []const EntityEdit;
 
-    /// What `ray` points at, among entities with every component in `with`. Prefers near and small things. No `Bounds` counts as 30 cm.
+    /// What `ray` points at, among entities with a `T`. Prefers near and small things. No `Bounds` counts as 30 cm.
     ///
-    ///     view.hit(world.ray(mouse.at), {"Wraith.Character"})
-    fn hit(ray: Ray, with: []const string) ?EntityId;
+    ///     view.hit<Character>(world.ray(mouse.at))
+    fn hit<T: struct>(ray: Ray) ?EntityId;
+
+    /// As `hit`, among entities with every component in `with`, by full name. All of them if it's empty.
+    fn hitNamed(ray: Ray, with: []const string) ?EntityId;
 
     fn components(entity: EntityId) SceneError![]const ComponentInfo;
 
     /// Entities with this `Parent`, or for the game, ones without any.
     fn children(entity: EntityId) []const EntityId;
 
-    /// Whether it exists. An entity in a component may not exist yet, or any more.
+    /// Whether it exists. An entity in a component may not exist yet, or may be gone.
     fn exists(entity: EntityId) bool;
 
     /// The entity's coordinate system: its nearest parent's `World`, or the game's.
@@ -429,10 +467,10 @@ trait Picker: Skry.Owned {
     fn toggle(pick: Pick) void;
 
     /// Goes up when the selection changes.
-    fn revision() u64;
+    fn changes() u64;
 
-    /// Calls `run` after each change, on the thread that made it, until the result is dropped.
-    fn changed(run: fn() void) ?Skry.Owned;
+    /// Calls `heard` in a task after it changes, until the result is dropped. Quick changes are merged.
+    fn changed(heard: fn() void) ?Skry.Owned;
 }
 
 /// The views opened on one game update.
@@ -493,6 +531,10 @@ trait Scene {
     /// The game's objects of type `T`, with `Maps` in this plugin's Skry. Problems are logged.
     fn objects<T>() Objects<T>;
 
+    /// A new `EntityData` of any struct in this plugin's Skry. It goes with each entity, but stays while that's `Detached`.
+    /// Problems are logged.
+    fn entityData<T: struct>() ?EntityData<T>;
+
     /// Queries entities that have every component in `T`.
     fn query<T: struct>() Query<T>;
 
@@ -500,7 +542,18 @@ trait Scene {
     fn addEntity(handle: GameHandle) EntityId;
 
     /// Call when it's gone, or about to be. If its handle is used again, that's a new entity.
+    /// Waits for reads and writes of it on other threads, so hold no lock those take.
     fn removeEntity(handle: GameHandle) void;
+
+    /// Call as its object's freed, if the game may make it again. Waits for reads and writes of it on other threads, so hold no lock those take.
+    /// It keeps its components, with `Detached` and no handle, until `attachHandle`. It's removed after `rounds` whole rounds of `P`'s `Pipeline` without one.
+    ///
+    ///     scene.detachHandle<Update>({ pointer: model }, 2);
+    fn detachHandle<P: struct>(handle: GameHandle, rounds: u32) void;
+
+    /// The entity is `handle` from now on, whether it was `Detached` or another. What's held is put on it, and cached values are read again.
+    /// Fails if another entity has it.
+    fn attachHandle(entity: EntityId, handle: GameHandle) SceneError!void;
 
     /// Has the scene's values read at each `P`, on its thread, until dropped. The newest counts. Without one it's as `Update` ends.
     ///
@@ -510,28 +563,34 @@ trait Scene {
     /// The entity for a handle, even if it isn't added yet.
     fn fromHandle(handle: GameHandle) EntityId;
 
+    /// The entity that's at a handle, or null if none is.
+    fn find(handle: GameHandle) ?EntityId;
+
+    /// Memory for the text and slices a `read` of a cached component gives, from in it. Freed once they're copied. Null anywhere else.
+    fn lent() ?Heap;
+
     /// The game's handle for an entity, or null. Pointers are only safe to use on the game's thread.
     fn fromId(entity: EntityId) ?GameHandle;
 
+    // As in `Components`, by the component's full name
+
     /// Adds the component with its default value, if it doesn't have one.
-    fn add(entity: EntityId, component: string) SceneError!void;
+    fn addNamed(entity: EntityId, component: string) SceneError!void;
 
     /// Adds state first, if it has none.
-    fn set(entity: EntityId, component: string, field: string, value: SettingValue) SceneError!void;
+    fn setNamed(entity: EntityId, component: string, field: string, value: SettingValue) SceneError!void;
 
-    fn remove(entity: EntityId, component: string) SceneError!void;
+    fn removeNamed(entity: EntityId, component: string) SceneError!void;
 
-    /// Like `Components.hold` and `Components.letGo`, for a component by full name.
-    fn hold(entity: EntityId, component: string, held: ?Held) SceneError!void;
+    fn holdNamed(entity: EntityId, component: string, held: ?Held) SceneError!void;
 
-    fn letGo(entity: EntityId, component: string) SceneError!void;
+    fn letGoNamed(entity: EntityId, component: string) SceneError!void;
 
     /// A new, empty selection. Null if out of memory or the plugin is unloading.
     fn picker() ?Picker;
 
-    /// Adds editors to a panel for components that all of `entities` have, or state, which an edit adds. Each change is an undo step. `changed` gets the field's label and any problem.
-    /// With several, it shows the last one's values. Drags move each by the same amount, other changes set them all.
-    fn show(ui: Ui.View, entities: []const EntityId, component: string, changed: fn(field: string, problem: string) void) void;
+    /// As `Components.show`, by the component's full name.
+    fn showNamed(ui: Ui.View, entities: []const EntityId, component: string, changed: fn(field: string, problem: string) void) void;
 
     /// Puts the entity's `SkeletonOverride` on world-space `bones`, as for something that follows them. Any thread.
     /// False if that changes nothing. `once` ones only go on after it changes, or if nothing applies its `Pose`.
@@ -558,9 +617,11 @@ trait Scene {
     /// Makes it the `ActiveCamera` of its world. The newest wins, until dropped.
     fn pushActiveCamera(camera: EntityId) ?Skry.Owned;
 
-    /// Runs `added` and `removed` in this plugin's task as entities get or lose `component`, in order. For entities
-    /// themselves if it's empty.
-    fn watch(component: string, added: fn(entity: EntityId) void, removed: fn(entity: EntityId) void) ?Skry.Owned;
+    /// Runs `added` and `removed` in this plugin's task as entities get or lose a `T`, in order.
+    fn watch<T: struct>(added: fn(entity: EntityId) void, removed: fn(entity: EntityId) void) ?Skry.Owned;
+
+    /// As `watch`, by the component's full name. For entities themselves if it's empty.
+    fn watchNamed(component: string, added: fn(entity: EntityId) void, removed: fn(entity: EntityId) void) ?Skry.Owned;
 
     /// A live component named `name`, laid out as `type` of `source` in `Types` is, like a C# class: each field it can
     /// show at its offset. `read` fills it for an entity, and `write` puts it back.

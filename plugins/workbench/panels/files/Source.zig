@@ -28,7 +28,7 @@ pub fn init(a: std.mem.Allocator, api: W.Api, path: []const u8, text: []const u8
 }
 
 pub fn deinit(s: *Source) void {
-    if (s.editor.table != null) s.editor.drop();
+    s.editor.drop();
     s.text.deinit(s.a);
     s.lines.deinit(s.a);
 }

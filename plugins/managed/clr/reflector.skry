@@ -13,14 +13,17 @@ struct Assembly {
 struct Type {
     /// Like `List`1`.
     name: string,
+
     namespace: string,
 
     /// The full name, with type arguments, like `System.Collections.Generic.List<System.Int32>`.
     fullName: string,
+
     parent: usize,
 
     /// The type it's declared in.
     outer: usize,
+
     assembly: usize,
 
     /// An enum's number, or what an array, pointer or `ref` is of.
@@ -41,6 +44,7 @@ struct Type {
 struct Field {
     /// A `const`'s is odd, as the runtime has none for it.
     id: usize,
+
     name: string,
     type: usize,
     owner: usize,
@@ -68,6 +72,7 @@ struct Method {
 
     /// ECMA-335's `MethodAttributes`.
     flags: u32,
+
     params: []const Param,
 }
 
@@ -87,11 +92,13 @@ struct Door {
 trait Reflector {
     /// Like `10.0.1`.
     fn version() string;
+
     fn assemblies() []const Assembly;
     fn types(assembly: usize) []const usize;
 
     /// Not one in another.
     fn find(assembly: usize, namespace: string, name: string) usize;
+
     fn describe(type: usize) Type;
     fn nested(type: usize) []const usize;
 
@@ -100,6 +107,7 @@ trait Reflector {
 
     /// Its own and its constructors, not its bases'.
     fn methods(type: usize) []const Method;
+
     fn method(method: usize) Method;
     fn isAssignable(to: usize, from: usize) bool;
 
@@ -135,6 +143,7 @@ trait Reflector {
 
     /// `value` is the same as for `set`.
     fn setItem(array: usize, index: u32, value: usize) bool;
+
     fn text(text: string) usize;
 
     /// Pins it until `release`.

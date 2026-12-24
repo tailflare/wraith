@@ -1,13 +1,13 @@
 //! The settings UI: a tree of plugins and their sections on the left with the selected one's settings, or every key. Can also show one plugin.
 
 const std = @import("std");
+const copied = @import("lib_memory").copied;
 const view = @import("lib_view");
 const wraith = @import("wraith");
 const Ui = @import("wraith_ui").Wraith.Ui;
 pub const value = @import("value.zig");
 pub const Keys = @import("Keys.zig").Keys;
 const W = wraith.Wraith;
-const Skry = wraith.Skry;
 const skry = wraith.skry;
 const Allocator = std.mem.Allocator;
 const handlers = view.handlers;
@@ -60,7 +60,7 @@ pub fn build(s: *Settings, ui: Ui.View) void {
 }
 
 fn tryBuild(s: *Settings, a: Allocator, ui: Ui.View) !void {
-    const all = try arranged(a, list(s));
+    const all = try arranged(a, try copied(a, s.api.settings().list()));
     if (all.len == 0) return ui.with(.{ .tone = .quiet }).text("No settings. Running plugins have none.");
     if (s.only != null) return page(s, a, ui, all);
     const in = ui.with(.{ .spacing = 16 }).row();
@@ -110,18 +110,6 @@ fn idOf(g: *const W.SettingGroup, i: *const W.SettingInfo) u64 {
         h.update(&.{0});
     }
     return h.final();
-}
-
-/// Valid until this task calls it again.
-fn list(s: *Settings) []const W.SettingGroup {
-    var p = s.api.settings().list();
-    defer p.drop();
-    var out: skry.Slice(W.SettingGroup) = .empty;
-    p.take(&out) catch |err| {
-        log.warn("can't list the settings: {t}", .{err});
-        return &.{};
-    };
-    return out.slice();
 }
 
 /// Whose page it's on. The shell's are on Wraith's, as a player doesn't know they're apart.
@@ -291,7 +279,9 @@ fn groupRows(s: *Settings, a: Allocator, part: Ui.View, g: *const W.SettingGroup
     if (g.help.len > 0) part.with(.{ .tone = .quiet }).text(g.help.slice());
     for (g.settings.slice()) |*i| {
         const id = try std.fmt.allocPrint(a, "{s}.{s}", .{ g.name.slice(), i.name.slice() });
-        const row = part.with(.{ .key = .from(id), .spacing = 8 }).row();
+        const can = i.disabled.len == 0;
+        const row = part.with(.{ .key = .from(id), .spacing = 8, .enabled = can }).row();
+        if (!can) part.with(.{ .key = .from(try std.fmt.allocPrint(a, "{s} why", .{id})), .tone = .quiet, .size = .small }).text(i.disabled.slice());
         if (i.value.get().? == .keys) try keyRow(s, a, row, g, i, i.label, keys) else try value.describe(a, row.with(.{ .grow = 1, .tip = i.help }).column(), i.label, i, setValue, .{ s, try At.of(a, g, i) });
         try value.browse(a, s.a, row, s.api, id, i, setPath, .{ s.api, try At.of(a, g, i) });
         try after(s, a, row, g, i);
@@ -402,7 +392,7 @@ fn setKey(s: *Settings, at: At, id: u64, n: usize, text: []const u8) void {
     };
     var arena: std.heap.ArenaAllocator = .init(s.a);
     defer arena.deinit();
-    for (list(s)) |*g| for (g.settings.slice()) |*i| {
+    for (s.api.settings().list()) |*g| for (g.settings.slice()) |*i| {
         if (!std.mem.eql(u8, g.plugin.slice(), at.name.plugin.slice()) or !std.mem.eql(u8, g.name.slice(), at.name.group.slice()) or !std.mem.eql(u8, i.name.slice(), at.name.setting.slice())) continue;
         const now = switch (i.value.get().?) {
             .keys => |keys| keys.slice(),
@@ -428,10 +418,8 @@ fn set(s: *Settings, name: W.SettingName, to: W.SettingValue) void {
     done(name, s.api.settings().set(name, to));
 }
 
-fn done(name: W.SettingName, p: Skry.Promise(W.SettingError)) void {
-    defer p.drop();
-    var refused: W.SettingError = undefined;
-    (if (p.take(&refused)) refused.check() else |err| err) catch |err| log.warn("can't change {s}.{s}: {t}", .{ name.group.slice(), name.setting.slice(), err });
+fn done(name: W.SettingName, result: anytype) void {
+    result catch |err| log.warn("can't change {s}.{s}: {t}", .{ name.group.slice(), name.setting.slice(), err });
 }
 
 fn setValue(s: *Settings, at: At, to: W.SettingValue) void {

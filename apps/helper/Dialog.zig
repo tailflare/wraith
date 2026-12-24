@@ -28,6 +28,7 @@ theme: kit.Theme,
 
 /// The report's text, for the clipboard.
 text: [:0]const u8,
+
 summary: []const u8,
 
 /// Whichever's first to change it is who asks.
@@ -35,6 +36,7 @@ asking: os.atomic.Value(Asking) = .init(.none),
 
 /// Our window's ready, or can't be.
 settled: os.sync.Signal = .{},
+
 fonts: kit.fonts.System = undefined,
 window: *kit.Window = undefined,
 

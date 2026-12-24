@@ -45,7 +45,7 @@ const Fake = struct {
     fn bind(f: *Fake) bool {
         const input = f.wraith.input();
         const context = input.context(false);
-        _ = context.bindKey("Example.Look.key", .{}, .init(f, heard)) catch return false;
+        _ = context.bindKey(Example.Look, "key", .{}, .init(f, heard)) catch return false;
         context.enable(true);
         return true;
     }

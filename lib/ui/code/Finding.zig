@@ -15,6 +15,7 @@ open: bool = false,
 
 /// Focuses it when it's next drawn.
 focus: bool = false,
+
 text: Widgets.Text = .{},
 
 /// Where each starts, in order, as of `changes`.

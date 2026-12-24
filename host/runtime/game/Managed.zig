@@ -1,4 +1,4 @@
-//! The game's C# runtimes, offered by plugins, and C# names. Calls run on the thread's own stack so the runtime sees their objects. Any thread.
+//! The game's C# runtimes, offered by plugins, and C# names. Calls run on the thread's own stack, where the runtime sees their objects. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -111,12 +111,8 @@ pub const Offer = struct {
         o.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Offer {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const o = of(t);
+        const o = t.as(Offer);
         const m = o.slot.managed;
         {
             m.lock.lock();
@@ -129,7 +125,7 @@ pub const Offer = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const o = of(t);
+        const o = t.as(Offer);
         o.slot.managed.gpa.destroy(o);
     }
 };

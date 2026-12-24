@@ -1,6 +1,7 @@
 //! A result as a tree, whose branches are loaded when they're opened. Allocated in its block's arena.
 
 const std = @import("std");
+const lib_view = @import("lib_view");
 const wraith = @import("wraith");
 const Shared = @import("../../Shared.zig");
 const W = wraith.Wraith;
@@ -14,6 +15,7 @@ kind: []const u8,
 
 /// 0 if it's empty.
 id: u64,
+
 open: bool = false,
 
 /// Its contents, once they're loaded.
@@ -23,8 +25,7 @@ asked: Promise = .none,
 /// Why that didn't.
 problem: []const u8 = "",
 
-const Result = skry.Result(W.ScriptError, skry.Slice(W.ScriptValue));
-const Promise = wraith.Skry.Promise(Result);
+const Promise = wraith.Skry.Promise(skry.Result(W.ScriptError, skry.Slice(W.ScriptValue)));
 
 /// Copies of `all`, in `a`.
 pub fn copies(a: std.mem.Allocator, all: []const W.ScriptValue) error{OutOfMemory}![]Value {
@@ -57,20 +58,15 @@ pub fn toggle(v: *Value, session: W.ScriptSession) void {
 
 /// True once its contents are loaded.
 pub fn follow(v: *Value, a: std.mem.Allocator, shared: *const Shared) bool {
-    if (v.asked.table == null or !v.asked.settled()) return false;
-    v.take(a) catch |err| {
+    const got = lib_view.answered(&v.asked) orelse return false;
+    v.take(a, got) catch |err| {
         v.problem = a.dupe(u8, shared.why(err)) catch "out of memory";
     };
     return true;
 }
 
-fn take(v: *Value, a: std.mem.Allocator) !void {
-    const p = v.asked;
-    defer p.drop();
-    v.asked = .none;
-    var out: Result = undefined;
-    try p.take(&out);
-    v.in = try copies(a, (try out.get()).slice());
+fn take(v: *Value, a: std.mem.Allocator, got: anyerror![]W.ScriptValue) !void {
+    v.in = try copies(a, try got);
 }
 
 /// Writes it on one line, with its visible contents on the lines after.

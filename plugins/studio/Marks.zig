@@ -1,11 +1,11 @@
-//! Shows the selection in Studio's picture, and over the game if turned on: bones, IK, box and name.
-//! Click to select the nearest bone, or drag a box. With the crosshair on, it selects characters and objects instead.
+//! Shows the selection in Studio's picture, and over the game if turned on. Click for the nearest bone, or drag a box.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
 const Vec2f = math.Vec2f;
+const mark = @import("shared_builtin").mark;
 const Mover = @import("Mover.zig");
 const pose = @import("pose.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -64,7 +64,7 @@ asked_for: std.ArrayList(W.Pick) = .empty,
 /// It was the pole that was clicked.
 asked_pole: bool = false,
 
-/// The picker `revision` whose selection is for the pole of the chain ending there. Studio's thread only.
+/// The picker `changes` whose selection is for the pole of the chain ending there. Studio's thread only.
 pole_of: ?u64 = null,
 
 /// What the mouse is on in the bones' tree.
@@ -122,10 +122,10 @@ pub fn open(m: *Marks) void {
 
 pub fn close(m: *Marks) void {
     for ([_]*W.WorldDrawing{ &m.bones, &m.bounds, &m.ik, &m.under }) |x| {
-        if (x.table != null) x.drop();
+        x.drop();
         x.* = .none;
     }
-    if (m.mode.table != null) m.mode.drop();
+    m.mode.drop();
     m.mode = .none;
     m.asked_for.deinit(m.a);
     m.models.deinit(m.a);
@@ -190,12 +190,12 @@ fn answer(m: *Marks) !void {
     if (picks.items.len == 0) return;
     if (asked == .orbited) return m.mover.setAround(.{ .one = picks.items[0] });
     if (asked == .toggled) m.picker.toggle(picks.items[0]) else m.picker.set(@as([]const W.Pick, picks.items));
-    m.pole_of = if (is_pole and asked == .one) m.picker.revision() else null;
+    m.pole_of = if (is_pole and asked == .one) m.picker.changes() else null;
 }
 
 /// The chain whose pole was clicked, if nothing else is. Studio's thread only.
 pub fn poleOf(m: *const Marks, scene: W.Scene, view: W.SceneView) ?struct { entity: W.EntityId, chain: W.IkChain } {
-    if (m.pole_of == null or m.pole_of != m.picker.revision()) return null;
+    if (m.pole_of == null or m.pole_of != m.picker.changes()) return null;
     const picks = m.picker.all();
     if (picks.len != 1) return null;
     const c = pose.liveChain(pose.chainsOf(scene, view, picks[0].entity), picks[0].part.get() orelse return null) orelse return null;
@@ -294,11 +294,11 @@ fn faded(color: u32, alpha: u8) u32 {
 
 /// `models`, with `lock` held.
 fn gather(m: *Marks, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) void {
-    const now: [2]u64 = .{ view.generation(), m.picker.revision() };
+    const now: [2]u64 = .{ view.changes(), m.picker.changes() };
     if (m.models_of) |was| if (std.mem.eql(u64, &was, &now)) return;
     m.models_of = null;
     m.models.clearRetainingCapacity();
-    if (picks.len > 0) for (view.having("Wraith.Skeleton")) |one| {
+    if (picks.len > 0) for (view.having(W.Skeleton)) |one| {
         const top = pose.topOf(scene, view, one);
         for (picks) |x| if (pose.topOf(scene, view, x.entity) == top) break m.models.append(m.a, one) catch return;
     };
@@ -321,7 +321,7 @@ fn drawBounds(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
 
 /// A bone that's an entity, as Scene doesn't show those, picks what it's of.
 fn pickOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) W.Pick {
-    for (view.having("Wraith.Skeleton")) |owner| {
+    for (view.having(W.Skeleton)) |owner| {
         const skeleton = scene.components(W.Skeleton).read(view, owner) orelse continue;
         for (skeleton.bones.slice()) |b| if (b.entity.get() == entity) return .{ .entity = owner };
     }
@@ -333,7 +333,7 @@ fn isIn(picks: []const W.Pick, entity: W.EntityId) bool {
     return false;
 }
 
-/// The position of a bone of `entity`, or null if it doesn't exist.
+/// The position of a bone of `entity`.
 fn boneOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId, id: W.PartId) ?math.Vec3d {
     const i = pose.indexOf(pose.bonesOf(scene, view, entity), id) orelse return null;
     const worlds = pose.worldsOf(scene, view, entity);
@@ -388,7 +388,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const one: W.Pick = if (chosen) |i| m.dots.items[i].spot.pick else entity: {
         if (!picking) return;
         const ray = world.ray(mouse.at);
-        break :entity pickOf(scene, view, view.hit(ray, &[_]wraith.skry.String{.from("Wraith.Character")}) orelse view.hit(ray, &.{}) orelse return);
+        break :entity pickOf(scene, view, view.hit(W.Character, ray) orelse view.hitNamed(ray, &.{}) orelse return);
     };
     if (chosen) |i| {
         const x = &m.dots.items[i];
@@ -504,7 +504,7 @@ fn boxed(m: *Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, world: W.Worl
         for (m.dots.items) |*x| if (!x.spot.pole and isInside(x.at, at, size)) {
             if (done) m.asked_for.append(m.a, x.spot.pick) catch return else d.circle(x.at, 4, colors.accent, 0);
         };
-    } else for (view.having("Wraith.Character")) |entity| {
+    } else for (view.having(W.Character)) |entity| {
         const middle = if (scene.components(W.Bounds).read(view, entity)) |box| box.min.add(box.max).scale(0.5) else if (scene.components(W.Transform).read(view, entity)) |x| x.position else continue;
         const to = world.project(middle) orelse continue;
         if (!isInside(to, at, size)) continue;
@@ -560,22 +560,6 @@ fn nameIn(d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2f,
     const beside: Ui.TextStyle = .{ .color = d.colors().dim };
     if (at) |to| _ = d.text(.init(to.x + wide + 8, to.y), of.text.slice(), beside);
     return wide + 8 + d.measure(of.text.slice(), beside).x;
-}
-
-/// Its box, or where it is if it has none, and its name.
-fn mark(d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: W.SceneView, entity: W.EntityId, color: u32, thickness: f32) void {
-    const above: math.Vec3d = if (scene.components(W.Bounds).read(view, entity)) |box| above: {
-        world.box(box.min, box.max, color, thickness);
-        break :above .init((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2);
-    } else if (scene.components(W.Transform).read(view, entity)) |at| above: {
-        world.point(at.position, 4, color);
-        break :above at.position;
-    } else return;
-    const to = world.project(above) orelse return;
-    const name = scene.components(W.Name).read(view, entity) orelse return;
-    const style: Ui.TextStyle = .{ .color = color, .glow = 4, .glowColor = 0x000000FF };
-    const size = d.measure(name.text.slice(), style);
-    _ = d.text(.{ .x = to.x - size.x / 2, .y = to.y - size.y - 6 }, name.text.slice(), style);
 }
 
 const testing = std.testing;

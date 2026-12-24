@@ -27,6 +27,7 @@ const Entry = struct {
 
     /// Null if neither works as the other, as `why` says.
     bridge: ?*skry_rt.Bridge,
+
     why: []const u8,
 };
 
@@ -36,7 +37,7 @@ pub fn deinit(b: *Bridges) void {
     b.all.deinit(b.a);
 }
 
-/// The bridge between `x` and `y`, the older its old side. Null if neither works as the other, `why` saying why in `a`.
+/// The bridge between `x` and `y`, its old side the older. `why` is in `a`.
 pub fn between(b: *Bridges, a: Allocator, x: Side, y: Side, why: *[]const u8) error{OutOfMemory}!?Found {
     b.lock.lock();
     defer b.lock.unlock();
@@ -58,7 +59,7 @@ pub fn between(b: *Bridges, a: Allocator, x: Side, y: Side, why: *[]const u8) er
     return .{ .bridge = bridge, .first = if (e.sides[0].unit == x.unit) .old else .new };
 }
 
-/// Drops the bridges with `u`, as nothing uses it any more.
+/// Drops the bridges with `u`, as nothing uses it.
 pub fn forget(b: *Bridges, u: *const Unit) void {
     b.lock.lock();
     defer b.lock.unlock();

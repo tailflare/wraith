@@ -16,6 +16,7 @@ bitfield TileState: u8 {
 struct Fact {
     /// Before it, quieter. Empty for none.
     name: string = "",
+
     value: string,
     tone: Tone = plain,
 }

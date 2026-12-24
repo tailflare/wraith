@@ -14,10 +14,12 @@ const Module = std.Build.Module;
 pub const Lib = struct {
     /// Atomics of any width, std alone.
     atomic: *Module,
+
     os: *Module,
 
     /// skry-libs' bindings, generated.
     vulkan: *Module,
+    opengl: *Module,
 
     /// Memory and time, counted by who uses it.
     usage: *Module,
@@ -37,13 +39,16 @@ pub const Lib = struct {
     /// A folder's files or a zip's, all at once.
     files: *Module,
 
+    /// Data in memory, compressed and decompressed.
+    compression: *Module,
+
     /// Vectors, rotations and matrices.
     math: *Module,
 
     /// Reusable memory.
     memory: *Module,
 
-    /// `Wraith.Math`, generated, as `wraith_math`: `math`'s own types.
+    /// `Wraith.Math`, generated, as `wraith_math`, with `math`'s types.
     math_types: *Module,
 
     /// `Wraith.Gpu`, generated, as `wraith_gpu`: texzel's formats.
@@ -78,7 +83,8 @@ pub const Lib = struct {
         // One Win32 for all of them, so its types are the same everywhere
         const win32 = Skry.module(t, types, v.win32);
         const os = t.module("lib/os/root.zig", .{ .lib_atomic = atomic, .win32 = win32 });
-        const files = t.module("lib/files/root.zig", .{});
+        const compression = t.module("lib/compression/root.zig", .{});
+        const files = t.module("lib/files/root.zig", .{ .lib_compression = compression });
         const math = t.module("lib/math/root.zig", .{});
         const window = t.module("lib/window/root.zig", .{ .lib_os = os, .lib_math = math });
         // A namespace for each target's, as a package is built one way in each
@@ -100,6 +106,7 @@ pub const Lib = struct {
             .usage = t.module("lib/usage/root.zig", .{ .lib_atomic = atomic, .lib_os = os }),
             .clr = t.module("lib/clr/root.zig", .{ .lib_os = os }),
             .files = files,
+            .compression = compression,
             .handover = t.module("lib/handover/root.zig", .{}),
             .window = window,
             .imgui = imgui,
@@ -108,6 +115,7 @@ pub const Lib = struct {
             .math_types = math_types,
             .gpu_types = gpu_types,
             .vulkan = vulkan,
+            .opengl = Skry.module(t, types, v.opengl),
             .devices = devices,
             .gpu = gpu,
             .images = t.module("lib/images/root.zig", .{ .texzel = texzel, .lib_math = math }),
@@ -119,8 +127,8 @@ pub const Lib = struct {
         };
     }
 
-    pub fn all(l: Lib) [16]*Module {
-        return .{ l.atomic, l.os, l.files, l.memory, l.usage, l.clr, l.handover, l.window, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view, l.picker };
+    pub fn all(l: Lib) [17]*Module {
+        return .{ l.atomic, l.os, l.files, l.compression, l.memory, l.usage, l.clr, l.handover, l.window, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view, l.picker };
     }
 };
 
@@ -129,7 +137,7 @@ pub const Shared = struct {
     /// The logo, the version resource and the exes' manifest.
     resources: *Module,
 
-    /// Skry units read at run time: the API's and Wraith's own conversations.
+    /// Skry units read at run time: the API's, `Wraith.Link`'s and `Wraith.Commands`'s.
     units: *Module,
 
     /// Games on disk: what their files say, and which install an exe is.
@@ -149,7 +157,11 @@ pub const Shared = struct {
 
     /// That log, as the lines a panel shows.
     log_lines: *Module,
+
     plugin_names: *Module,
+
+    /// How plugins are listed, in the overlay and the launcher.
+    plugin_listing: *Module,
 
     /// Where screenshots go and what they're called.
     screenshots: *Module,
@@ -187,6 +199,9 @@ pub const Shared = struct {
     /// The launcher's and setup's windows about Wraith.
     about: *Module,
 
+    /// What the overlay and the launcher show about Wraith in a page.
+    about_page: *Module,
+
     /// What every program and the runtime have in common: Wraith's files, the daemon, RPC over its pipe.
     core: *Module,
 
@@ -217,7 +232,7 @@ pub const Shared = struct {
         const plugins = t.module("shared/plugins/root.zig", .{ .shared_plugin_names = plugin_names, .lib_files = lib.files, .shared_units = unit, .wraith = api, .skry_dyn = skry.dyn, .skry_lang = skry.lang });
         const install = t.module("shared/install/root.zig", .{ .lib_os = lib.os, .lib_files = lib.files, .build_info = build_info, .wraith = api });
         const games = t.module("shared/games/root.zig", .{ .lib_os = lib.os, .wraith = api });
-        const sdk = t.module("sdk/zig/wraith_sdk/root.zig", .{ .wraith = api });
+        const sdk = t.module("sdk/zig/wraith_sdk/root.zig", .{ .wraith = api, .skry_rt_zig = rt.zig });
         return .{
             .crash = crash,
             .resources = resources,
@@ -225,10 +240,11 @@ pub const Shared = struct {
             .games = games,
             .plugins = plugins,
             .plugin_names = plugin_names,
+            .plugin_listing = t.module("shared/plugins/listing.zig", .{ .wraith = api, .wraith_ui = lib.ui_types }),
             .log_lines = t.module("shared/log/lines.zig", .{ .wraith = api, .wraith_ui = lib.ui_types }),
             .screenshots = t.module("shared/screenshots/names.zig", .{ .wraith = api }),
             .log = t.module("shared/log/Log.zig", .{ .lib_os = lib.os, .shared_crash = crash, .wraith = api }),
-            .builtin = t.module("shared/builtin/root.zig", .{ .shared_crash = crash, .wraith = api, .wraith_sdk = sdk }),
+            .builtin = t.module("shared/builtin/root.zig", .{ .shared_crash = crash, .wraith = api, .wraith_ui = lib.ui_types, .wraith_sdk = sdk }),
             .sdk = sdk,
             .tweaks = tweaks,
             .settings = settings,
@@ -239,6 +255,7 @@ pub const Shared = struct {
             .updating = t.module("shared/updating/root.zig", .{ .lib_ui = lib.ui, .lib_gpu = lib.gpu, .lib_math = lib.math }),
             .licenses = common.licensesModule(t.b),
             .about = t.module("shared/about/root.zig", .{ .lib_os = lib.os, .lib_ui = lib.ui, .lib_window = lib.window, .lib_view = lib.view, .wraith_ui = lib.ui_types, .shared_licenses = common.licensesModule(t.b) }),
+            .about_page = t.module("shared/about/page.zig", .{ .lib_math = lib.math, .lib_view = lib.view, .wraith_ui = lib.ui_types }),
             .core = core,
             .shaders = t.module("shared/shaders/root.zig", .{ .lib_os = lib.os, .slang = lib.slang, .wraith = api }),
             .link = link,
@@ -247,8 +264,8 @@ pub const Shared = struct {
         };
     }
 
-    pub fn all(s: Shared) [20]*Module {
-        return .{ s.resources, s.shaders, s.crash, s.log, s.log_lines, s.plugin_names, s.screenshots, s.units, s.games, s.plugins, s.builtin, s.tweaks, s.settings, s.themes, s.install, s.catalog, s.updating, s.core, s.link, s.commands };
+    pub fn all(s: Shared) [22]*Module {
+        return .{ s.resources, s.shaders, s.crash, s.log, s.log_lines, s.plugin_names, s.plugin_listing, s.about_page, s.screenshots, s.units, s.games, s.plugins, s.builtin, s.tweaks, s.settings, s.themes, s.install, s.catalog, s.updating, s.core, s.link, s.commands };
     }
 };
 
@@ -258,7 +275,7 @@ pub const Layers = struct {
     shared: Shared,
     build_info: *Module,
 
-    /// Skry's own.
+    /// Skry's built-in types.
     types: *Module,
 
     /// `api`, generated, as `wraith`.
@@ -266,13 +283,14 @@ pub const Layers = struct {
 
     /// skry_rt: promises, its Zig library and RPC, one of each in a binary.
     rt: Runtime,
+
     v: Skry,
 
     pub fn init(t: T, v: Skry) Layers {
         const types = v.typesFor(t);
         const rt = v.runtime(t, types);
         const lib: Lib = .init(t, v, types);
-        // Its `SkryRt` is skry_rt's own, so a plugin's `Runtime` is the host's
+        // With skry_rt's types as `SkryRt`, so a plugin's `Runtime` is the host's
         const api = t.moduleAt(v.api, .{ .skry = types, .skryrt = rt.api, .wraith_math = lib.math_types, .wraith_gpu = lib.gpu_types, .wraith_ui = lib.ui_types });
         const build_info = common.buildInfo(t);
         return .{ .t = t, .v = v, .types = types, .lib = lib, .shared = .init(t, v, types, api, rt, lib, build_info), .build_info = build_info, .api = api, .rt = rt };
@@ -296,7 +314,7 @@ pub const Layers = struct {
 
     /// `host/gfx`: the game's graphics, over its `hook`.
     pub fn gfx(l: Layers, hook: *Module) *Module {
-        return l.t.module("host/gfx/root.zig", .{ .host_hook = hook, .lib_os = l.lib.os, .lib_memory = l.lib.memory, .lib_handover = l.lib.handover, .lib_window = l.lib.window, .lib_math = l.lib.math, .lib_devices = l.lib.devices, .vulkan = l.lib.vulkan, .wraith = l.api });
+        return l.t.module("host/gfx/root.zig", .{ .host_hook = hook, .lib_gpu = l.lib.gpu, .lib_os = l.lib.os, .lib_memory = l.lib.memory, .lib_handover = l.lib.handover, .lib_window = l.lib.window, .lib_math = l.lib.math, .lib_devices = l.lib.devices, .vulkan = l.lib.vulkan, .opengl = l.lib.opengl, .wraith = l.api });
     }
 
     /// `host/input`: the game's input, over its `hook`.
@@ -333,6 +351,7 @@ pub const Layers = struct {
             .lib_devices = l.lib.devices,
             .lib_gpu = l.lib.gpu,
             .lib_images = l.lib.images,
+            .lib_compression = l.lib.compression,
             .wraith = l.api,
             .wraith_ui = l.lib.ui_types,
             .skry_lang = skry.lang,
@@ -385,6 +404,8 @@ pub const Layers = struct {
             .shared_screenshots = l.shared.screenshots,
             .shared_log_lines = l.shared.log_lines,
             .shared_licenses = l.shared.licenses,
+            .shared_about_page = l.shared.about_page,
+            .shared_plugin_listing = l.shared.plugin_listing,
             .shared_builtin = l.shared.builtin,
             .shared_tweaks = l.shared.tweaks,
             .wraith = l.api,

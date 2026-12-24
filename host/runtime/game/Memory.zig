@@ -183,10 +183,11 @@ pub const Memory = opaque {
         var out: std.ArrayList(T) = .empty;
         while (out.items.len < most) {
             const at = address +% out.items.len * @sizeOf(T);
-            const value = probe.load(T, at) orelse {
+            var value = probe.load(T, at) orelse {
                 if (out.items.len == 0) return m.fail(error.Unreadable, "can't read 0x{x}", .{address});
                 break;
             };
+            debugger.hide(at, std.mem.asBytes(&value));
             if (value == 0) break;
             out.append(a, value) catch return m.fail(error.Unreadable, "out of memory", .{});
         }

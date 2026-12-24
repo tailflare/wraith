@@ -19,7 +19,7 @@ sealed class Fake : IPluginMain
         wraith.log().write(Level.info, "started"u8);
         var drawing = new Drawing(wraith);
         wraith.graphics().render(Renderer.From(drawing));
-        wraith.phases().after<DrawUi>(Fn_0void.Owned(drawing.Draw));
+        wraith.phases().after<DrawUi>(drawing.Draw);
         Bind();
         var worked = new System.Threading.ManualResetEventSlim();
         wraith.tasks().spawn(() => Worked(worked));
@@ -55,7 +55,7 @@ sealed class Fake : IPluginMain
     {
         var input = wraith.input();
         var context = input.context(false);
-        context.bindKey("Example.Look.key"u8, new BindOptions(), e =>
+        context.bindKey<Example.Look>("key", new BindOptions(), e =>
         {
             if (e.what.as_press() is not { } control) return;
             wraith.log().write(Level.info, control.as_key() == Key.f8 && e.to == InputTo.binding ? "pressed"u8 : "pressed wrong"u8);
@@ -134,13 +134,13 @@ sealed class Fake : IPluginMain
 #endif
         }, new MidHookOptions { replace = 5 });
         fixed (Detour_fn0void* into = &hooked)
-            if (hooks.add((void*)function, Example.Fn_0u32.Owned(() => ((delegate* unmanaged[Cdecl]<uint>)hooked.original)() + 2), into, new HookOptions()) != 0) return false;
+            hooks.add((void*)function, Example.Fn_0u32.Owned(() => ((delegate* unmanaged[Cdecl]<uint>)hooked.original)() + 2), into, new HookOptions());
         var right = function() == 42;
         hooked.hook.Dispose();
         mid.Dispose();
         // Left for its unloading to take out
         fixed (Detour_fn0void* into = &left)
-            right &= hooks.add((void*)function, Example.Fn_0u32.Owned(() => ((delegate* unmanaged[Cdecl]<uint>)left.original)() + 2), into, new HookOptions()) == 0;
+            hooks.add((void*)function, Example.Fn_0u32.Owned(() => ((delegate* unmanaged[Cdecl]<uint>)left.original)() + 2), into, new HookOptions());
         return right;
     }
 

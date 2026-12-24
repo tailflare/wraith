@@ -1,4 +1,4 @@
-//! Reads, filters and makes raw input records. Their layout differs under WOW64, where `GetRawInputBuffer` uses 64-bit headers.
+//! Reads, filters and makes raw input records. Under WOW64 `GetRawInputBuffer` gives 64-bit headers.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -44,8 +44,10 @@ pub const Layout = struct {
 };
 
 const wide: Layout = .{ .header = 24, .alignment = 8 };
+
 /// `GetRawInputData`'s.
 pub const native: Layout = if (builtin.cpu.arch == .x86) .{ .header = 16, .alignment = 4 } else wide;
+
 /// Room for the largest record in either layout.
 pub const max_size = wide.mouseSize();
 
@@ -118,12 +120,14 @@ pub fn blankKey(record: []u8, l: Layout) void {
 pub const MouseRecord = struct {
     /// A bit per `MouseButton`.
     down: u8 = 0,
+
     up: u8 = 0,
     wheel: f32 = 0,
     hwheel: f32 = 0,
 
     /// Relative only. Absolute moves are ignored.
     dx: i32 = 0,
+
     dy: i32 = 0,
 };
 
@@ -152,6 +156,7 @@ pub fn mouseOf(record: []const u8, l: Layout) ?MouseRecord {
 pub const MouseHide = struct {
     /// A bit per `MouseButton`.
     buttons: u8 = 0,
+
     wheel: bool = false,
     motion: bool = false,
 

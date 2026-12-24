@@ -1,4 +1,4 @@
-//! OS helpers on skry-libs' Win32: libraries, COM, time, locks, threads, fibers, memory, modules, pipes, paths, the registry, Credential Manager, processes and more.
+//! OS helpers on skry-libs' Win32.
 
 pub const sys = @import("sys.zig");
 pub const Library = @import("Library.zig");
@@ -7,6 +7,7 @@ pub const time = @import("time.zig");
 pub const sync = @import("sync.zig");
 pub const thread = @import("thread.zig");
 pub const fiber = @import("fiber.zig");
+
 /// Freezing the other threads while code changes.
 pub const freeze = @import("freeze.zig");
 

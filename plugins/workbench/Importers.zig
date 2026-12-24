@@ -75,7 +75,7 @@ pub fn open(x: *Importers) void {
 
 /// Plugins that added any have stopped by now.
 pub fn close(x: *Importers) void {
-    if (x.provided.table != null) x.provided.drop();
+    x.provided.drop();
     x.kinds.deinit(x.a);
 }
 

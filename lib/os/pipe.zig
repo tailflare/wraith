@@ -115,22 +115,13 @@ pub const Connection = struct {
         var pid: u32 = 0;
         return if (sys.ok(Pipes.GetNamedPipeServerProcessId(c.handle, &pid))) pid else null;
     }
-
-    /// The process that connected.
-    pub fn clientPid(c: *Connection) ?u32 {
-        var pid: u32 = 0;
-        return if (sys.ok(Pipes.GetNamedPipeClientProcessId(c.handle, &pid))) pid else null;
-    }
 };
 
 /// `name` in full, as UTF-16.
 fn fullName(gpa: Allocator, name: []const u8) error{ OutOfMemory, Unexpected }![:0]u16 {
     const full = try std.mem.concat(gpa, u8, &.{ prefix, name });
     defer gpa.free(full);
-    return std.unicode.utf8ToUtf16LeAllocZ(gpa, full) catch |err| switch (err) {
-        error.OutOfMemory => error.OutOfMemory,
-        error.InvalidUtf8 => error.Unexpected,
-    };
+    return try sys.wide(gpa, full) orelse return error.Unexpected;
 }
 
 /// What a process can be started with as its stdin and stdout. Closed once it has been.
@@ -199,13 +190,8 @@ pub fn list(gpa: Allocator, start: []const u8) error{ OutOfMemory, Unexpected }!
     if (find == F.INVALID_HANDLE_VALUE) return found.toOwnedSlice(gpa);
     defer _ = FileSystem.FindClose(find);
     while (true) {
-        const name = std.unicode.utf16LeToUtf8Alloc(gpa, std.mem.sliceTo(&data.cFileName, 0)) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => null,
-        };
-        if (name) |n| {
-            if (std.mem.startsWith(u8, n, start)) try found.append(gpa, n) else gpa.free(n);
-        }
+        const name = try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.sliceTo(&data.cFileName, 0));
+        if (std.mem.startsWith(u8, name, start)) try found.append(gpa, name) else gpa.free(name);
         if (!sys.ok(FileSystem.FindNextFileW(find, &data))) break;
     }
     return found.toOwnedSlice(gpa);
@@ -351,9 +337,7 @@ test "a client and server talk both ways" {
     try conn.writeAll("yo");
     try testing.expectEqualStrings("yo", got[0..try client.read(&got)]);
 
-    const me = Threading.GetCurrentProcessId();
-    try testing.expectEqual(me, client.serverPid());
-    try testing.expectEqual(me, conn.clientPid());
+    try testing.expectEqual(Threading.GetCurrentProcessId(), client.serverPid());
 
     // A second client gets its own instance
     var other = try connect(a, name, 1000);

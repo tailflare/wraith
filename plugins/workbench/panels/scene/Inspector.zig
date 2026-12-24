@@ -86,7 +86,7 @@ fn component(p: *Inspector, a: std.mem.Allocator, ui: Ui.View, x: *const W.Compo
         for (drivers, 0..) |d, i| try who.print(a, "{s}{s}", .{ if (i > 0) ", " else "", d.title.slice() });
         in.with(.{ .key = .from("drivers"), .tone = .quiet }).text(try std.fmt.allocPrint(a, "Also changed by {s}", .{who.items}));
     }
-    e.api.show(in, e.picks.items, x.name.slice(), .init(one, Component.changed));
+    e.api.showNamed(in, e.picks.items, x.name.slice(), .init(one, Component.changed));
 }
 
 const Component = struct {

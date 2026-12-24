@@ -1,4 +1,4 @@
-//! Wraith in a game, started by `wraith_init`. It joins the daemon and runs plugins, all on its own threads, as the game's can have tiny stacks.
+//! Wraith in a game, started by `wraith_init`. Runs only on its own threads, as the game's can have tiny stacks.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -40,6 +40,7 @@ const Tasks = @import("Tasks.zig");
 const Usage = @import("Usage.zig");
 const handover = @import("lib_handover");
 const skry_rt = @import("skry_rt");
+const jobs = @import("jobs.zig");
 const rt = @import("skry_rt_zig");
 
 const Runtime = @This();
@@ -53,6 +54,7 @@ api: Api,
 
 /// Between plugins' units, and theirs and the API's.
 bridges: Bridges,
+
 log: Log,
 console: ?*LogConsole = null,
 plugins: Plugins = undefined,
@@ -145,7 +147,7 @@ pub fn start(init: *const L.Init) !*Runtime {
     errdefer r.player.deinit();
     try r.types.init(usage.heap.named("types"), &r.fibers, &r.names, &r.api);
     errdefer r.types.deinit();
-    r.settings = .{ .a = usage.heap.named("settings"), .chosen = &r.player.chosen, .runtime = runtime, .log = &r.log, .input = &r.display.input };
+    r.settings = .{ .a = usage.heap.named("settings"), .chosen = &r.player.chosen, .log = &r.log, .input = &r.display.input };
     r.history = .{ .a = usage.heap.named("history"), .log = &r.log };
     errdefer r.history.deinit();
     try r.scene.init(usage.heap.named("scene"), &r.log, &r.bridges, &r.api.unit, r.api.variant);
@@ -342,9 +344,11 @@ pub fn setPlugins(r: *Runtime, found: []L.Found) wraith.Skry.Done {
 
 /// For the daemon, on its line's thread.
 pub fn readLog(r: *Runtime, from: u64) wraith.Skry.Promise(W.LogPage) {
-    const pair = rt.make(r.runtime, wraith.Skry.Promise(W.LogPage)) catch return .none;
-    if (r.log.since(rt.holding(&pair.resolver), from)) |page| rt.resolve(pair.resolver, page) else |_| pair.resolver.fail(.internal);
-    return pair.promise;
+    return jobs.now(r.runtime, W.LogPage, .{ .log = &r.log, .from = from }, struct {
+        fn work(x: anytype, a: std.mem.Allocator) !W.LogPage {
+            return x.log.since(a, x.from);
+        }
+    }.work);
 }
 
 const Data = wraith.skry.Result(W.FilesError, wraith.skry.ConstSlice(u8));
@@ -448,7 +452,7 @@ var stuck = false;
 
 var current_lock: os.sync.Mutex = .{};
 
-/// Named for the game, so another copy of the runtime loaded from elsewhere, whose globals are its own, sees it's in.
+/// Named for the game, so a copy of the runtime loaded from elsewhere, with other globals, sees it's in.
 var marker: ?os.sys.Win32.Foundation.HANDLE = null;
 
 /// False if a runtime's in this game already.

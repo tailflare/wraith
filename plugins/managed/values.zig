@@ -7,7 +7,6 @@ const look = @import("lookups.zig");
 
 pub const Error = W.ManagedError.Error;
 pub const Value = W.ManagedValue.Value;
-const Kind = std.meta.Tag(Value);
 const Allocator = std.mem.Allocator;
 
 /// How a type's values are given.
@@ -17,6 +16,7 @@ const Form = union(enum) {
 
     /// Where its bytes are.
     bytes: *t.Class,
+
     text,
 
     /// The object itself, null if any will do.
@@ -24,6 +24,7 @@ const Form = union(enum) {
 
     /// A pointer.
     pointer,
+
     nothing,
 };
 
@@ -103,8 +104,7 @@ fn unitOf(text: []const u8) ?u16 {
 /// Over runtime `R`, which checks objects and says why things fail.
 pub fn Values(comptime R: type) type {
     return struct {
-        /// The overload that fits `args` best, or the one with `params` if given. An instance method's object comes first.
-        /// The best of `class`'s methods for `args`. `only` says whether it's the one taking that many, so the values don't matter.
+        /// The method of `class` that fits `args` best, an instance method's object first. `only_one` if just one takes that many.
         pub fn pick(r: *R, a: Allocator, class: *t.Class, member: look.Member, args: []const Value, only_one: *bool) Error!*t.Method {
             const b = &r.b;
             const making = std.mem.eql(u8, member.name, ".ctor");

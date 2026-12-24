@@ -13,6 +13,7 @@ const Tree = @This();
 
 /// For all of it, as an arena is.
 a: std.mem.Allocator,
+
 rows: std.ArrayList(Row) = .empty,
 
 pub const Error = error{ OutOfMemory, NotFound, InvalidName, InvalidValue, InvalidPlace };

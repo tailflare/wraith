@@ -21,6 +21,7 @@ plugins: *Plugins,
 
 /// Guards the rest, and each file. Never held while a task waits.
 lock: os.sync.Mutex = .{},
+
 all: std.ArrayList(*ScriptFile) = .empty,
 uses: Uses = .{},
 
@@ -209,7 +210,7 @@ pub fn stop(s: *ScriptFiles, path: []const u8) void {
     s.end(s.named(path) orelse return);
 }
 
-/// The project's file at `path` is gone or replaced, so what ran of it ends, and starts again on what's there now.
+/// The project's file at `path` is gone or replaced, so what ran of it ends, then starts again on what's there.
 pub fn left(s: *ScriptFiles, path: []const u8) void {
     s.lock.lock();
     defer s.lock.unlock();

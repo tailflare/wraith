@@ -35,13 +35,12 @@ tree: W.Scope,
 
 /// Searches the names. Parents of matches are shown too, expanded.
 search: lib_view.Text = .{},
+
 filter: Filter,
 
 // Made from `entities`, at this version
 made: ?u64 = null,
-rows: std.ArrayList(*const W.EntityInfo) = .empty,
-keys: std.ArrayList(u64) = .empty,
-shapes: std.ArrayList(Ui.Shape) = .empty,
+rows: lib_view.Tree(*const W.EntityInfo),
 folded: std.hash_map.Auto(u64, void) = .empty,
 
 /// The first under each, and the next beside each, in `entities.all`.
@@ -63,6 +62,7 @@ pub fn open(p: *Scene, shared: *Shared) void {
         .view = undefined,
         .shared = shared,
         .entities = .init(shared),
+        .rows = .init(shared.a),
         .inspector = undefined,
         .new = .{ .entities = &p.entities },
         .filter = .{ .entities = &p.entities },
@@ -83,7 +83,7 @@ fn moved(p: *Scene, step: W.HistoryStep) void {
 
 pub fn close(p: *Scene) void {
     const a = p.shared.a;
-    if (p.hearing.table != null) p.hearing.drop();
+    p.hearing.drop();
     p.view.close();
     if (p.over) |o| o.close();
     p.search.deinit();
@@ -91,10 +91,8 @@ pub fn close(p: *Scene) void {
     p.inspector.deinit();
     p.new.deinit();
     p.entities.deinit();
-    p.rows.deinit(a);
-    p.keys.deinit(a);
+    p.rows.deinit();
     p.shows.deinit(a);
-    p.shapes.deinit(a);
     p.folded.deinit(a);
     p.under.deinit(a);
     p.nexts.deinit(a);
@@ -201,9 +199,7 @@ fn arrange(p: *Scene) !void {
     p.view.changed();
     const a = p.shared.a;
     try p.filter.find();
-    p.rows.clearRetainingCapacity();
-    p.keys.clearRetainingCapacity();
-    p.shapes.clearRetainingCapacity();
+    p.rows.cut(0);
     // The children of each, in their order
     p.under.clearRetainingCapacity();
     p.nexts.clearRetainingCapacity();
@@ -233,28 +229,17 @@ fn matches(p: *const Scene, one: *const W.EntityInfo) bool {
 
 /// Adds one of `entities.all`, then its children. While searching, only if any of them match.
 fn add(p: *Scene, at: usize, depth: u32) !void {
-    const a = p.shared.a;
     const one = &p.entities.all[at];
     const key = keyOf(.{one.entity});
     const searching = p.isSearching();
     const opened = searching or !p.folded.contains(key);
     var next = p.under.get(one.entity);
-    const first = p.rows.items.len;
-    try p.rows.append(a, one);
-    try p.keys.append(a, key);
-    try p.shapes.append(a, .{ .depth = depth, .folds = next != null and !searching, .open = opened });
+    const first = p.rows.len();
+    try p.rows.add(one, key, .{ .depth = depth, .folds = next != null and !searching, .open = opened });
     if (!opened) return;
     while (next) |child| : (next = p.nexts.items[child]) try p.add(child, depth + 1);
-    if (!searching or p.rows.items.len > first + 1 or p.matches(one)) return;
-    p.rows.items.len = first;
-    p.keys.items.len = first;
-    p.shapes.items.len = first;
-}
-
-/// What `key`'s row has.
-fn entityOf(p: *const Scene, key: u64) ?W.EntityId {
-    const i = std.mem.findScalar(u64, p.keys.items, key) orelse return null;
-    return if (i < p.rows.items.len) p.rows.items[i].entity else null;
+    if (!searching or p.rows.len() > first + 1 or p.matches(one)) return;
+    p.rows.cut(first);
 }
 
 pub fn used(p: *Scene) void {
@@ -297,10 +282,10 @@ pub fn build(p: *Scene, a: std.mem.Allocator, ui_: Ui.View) !void {
     top.with(.{ .grow = 1 }).search("Search", p.search.get(), .init(p, setSearch));
     try p.filter.put(a, top, p);
 
-    const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, p.keys.items), .init(p, row));
+    const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, p.rows.keys.items), .init(p, row));
     // Wait until it's been read
     if (p.made != null) t.empty("No matches.");
-    t.tree(@as([]const Ui.Shape, p.shapes.items));
+    t.tree(@as([]const Ui.Shape, p.rows.shapes.items));
     t.picked(.init(p, setPicks));
     t.opened(.init(p, fold));
     t.folded(.init(p, setFolded));
@@ -309,8 +294,7 @@ pub fn build(p: *Scene, a: std.mem.Allocator, ui_: Ui.View) !void {
 }
 
 fn row(p: *Scene, ui: Ui.View, i: u64) void {
-    if (i >= p.rows.items.len) return;
-    const one = p.rows.items[@intCast(i)];
+    const one = (p.rows.at(i) orelse return).*;
     // Only shown as a parent of others
     ui.with(.{ .tone = if (p.isSearching() and !p.matches(one)) .quiet else .plain }).text(one.name.slice());
 }
@@ -324,7 +308,7 @@ fn setPicks(p: *Scene, all: []const u64) void {
     defer picks.deinit(a);
     for (p.entities.picks.items) |one| if (std.mem.findScalar(u64, all, keyOf(.{one})) != null) picks.append(a, one) catch return;
     for (all) |key| {
-        const one = p.entityOf(key) orelse continue;
+        const one = (p.rows.find(key) orelse continue).*.entity;
         if (std.mem.findScalar(W.EntityId, picks.items, one) == null) picks.append(a, one) catch return;
     }
     if (picks.items.len > 0) p.entities.pick(picks.items);
@@ -359,8 +343,7 @@ fn setFolded(p: *Scene, key: u64, _: bool) void {
 }
 
 fn fold(p: *Scene, key: u64) void {
-    const i = std.mem.findScalar(u64, p.keys.items, key) orelse return;
-    if (!p.shapes.items[i].folds) return;
+    if (!p.rows.folds(key)) return;
     if (!p.folded.remove(key)) p.folded.put(p.shared.a, key, {}) catch return;
     p.again();
 }

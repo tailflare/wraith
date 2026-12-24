@@ -44,16 +44,18 @@ canvases: Canvas.Shared = .{},
 
 /// `scratch`'s.
 said: std.heap.ArenaAllocator,
+
 pictures: Pictures = .{},
 
 /// The open `List`'s.
 search: List.Search = .{},
+
 typing: Typing = .{},
 
 /// The last value from a `slider`, `number` or `stepper` was typed, not dragged.
 typed: bool = false,
 
-/// How far from its middle a slider's handle is held, and where the mouse was then, till it moves. A stepper's is where its last step was.
+/// How far from its middle a slider's handle is held, and where the mouse was then, till it moves. For a stepper, where its last step was.
 grip: struct { off: f32 = 0, at: ?f32 = null } = .{},
 
 /// What the mouse rests on that has a tip.
@@ -62,10 +64,10 @@ rests: struct { id: u64 = 0, since: f64 = 0, frame: u64 = 0 } = .{},
 /// The key already used this frame, as a key only does one thing.
 used_chord: c.ImGuiKeyChord = 0,
 
-/// Something being typed in that isn't ImGui's has its own undo or redo.
+/// What's being typed in, not one of ImGui's, handles undo and redo itself.
 undoes: bool = false,
 
-/// The mouse and keyboard go through what's drawn now.
+/// The mouse and keyboard go through what's drawn.
 through: bool = false,
 
 /// Picks keys, if whoever it's on has the keyboard to. Its owner's.
@@ -99,6 +101,7 @@ pub const Chords = struct {
 const Motion = struct {
     /// When the mouse last came over it.
     entered: f64 = -100,
+
     over: bool = false,
 
     /// How hovered, and how on, it looks, from 0 to 1, animated.

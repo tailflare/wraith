@@ -108,6 +108,13 @@ PsIn vsWhole(uint i : SV_VertexID)
     return o;
 }
 
+// For marking what's drawn
+[shader("pixel")]
+float4 psFlat() : SV_Target
+{
+    return float4(1, 0, 1, 1);
+}
+
 [shader("pixel")]
 float4 psLive(PsIn i) : SV_Target
 {

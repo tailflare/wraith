@@ -103,7 +103,7 @@ struct Fake : Wraith::PluginMain::Interface {
             auto key = control->as_key();
             say(key && *key == Wraith::Ui::Key::f8 && event.to == Wraith::InputTo::binding ? "pressed" : "pressed wrong");
         };
-        auto binding = context.bindKey("Example.Look.key", {}, heard);
+        auto binding = context.bindKey<Example::Look>("key", {}, heard);
         if (!binding) return false;
         binding->release();
         context.enable(true);

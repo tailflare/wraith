@@ -63,7 +63,7 @@ pub const Harness = struct {
         try h.types.init(a, &h.fibers, &h.names, &h.api);
         h.player.init(a, &h.fibers, &h.log, &h.names);
         h.display.init(.of(a), &h.fibers);
-        h.settings = .{ .a = a, .chosen = &h.player.chosen, .runtime = h.runtime, .log = &h.log, .input = &h.display.input };
+        h.settings = .{ .a = a, .chosen = &h.player.chosen, .log = &h.log, .input = &h.display.input };
         h.history = .{ .a = a, .log = &h.log };
         try h.scene.init(a, &h.log, &h.bridges, &h.api.unit, h.api.variant);
         try h.display.graphics.declare(&h.api.unit, h.api.variant, &h.bridges);
@@ -101,8 +101,7 @@ pub const Harness = struct {
         while (entries.next()) |e| std.debug.print("{s}: {s}\n", .{ e.scope, e.message });
     }
 
-    /// Makes a plugin folder for `id`, or for a namespace like `Example.Top`, with `fields` in its `Wraith.Plugin`. With
-    /// `library`, it has that library's files too, and is named as it is.
+    /// Makes a plugin folder for `id`, or a namespace like `Example.Top`. With `library`, it has that library's files and name.
     pub fn folder(h: *Harness, name: []const u8, id: []const u8, fields: []const u8, library: ?[]const u8) ![]const u8 {
         const a = h.arena.allocator();
         try h.tmp.dir.createDirPath(io, name);

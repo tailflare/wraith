@@ -23,6 +23,7 @@ pub fn Tracker(comptime Source: type) type {
 
         /// Text for frames, which lasts as long as the path.
         names: StringPool,
+
         frame: ?gfx.Frame = null,
 
         /// What `frame`'s of.
@@ -36,6 +37,7 @@ pub fn Tracker(comptime Source: type) type {
 
         /// When SDR white was last read, and for which color space.
         white_at: u64 = 0,
+
         white_for: gfx.ColorSpace = .srgb,
 
         pub fn enable(t: *Self) void {
@@ -48,12 +50,18 @@ pub fn Tracker(comptime Source: type) type {
             if (t.listener.presented) |p| p(t.listener.ctx);
             const f = t.track(key) orelse return false;
             t.measure(key, f);
+            if (t.listener.resources) |r| r.endFrame();
+            // What's drawn on it isn't the game's
+            _ = gfx.Resources.ours.enter();
+            defer _ = gfx.Resources.ours.leave();
             t.listener.frame(t.listener.ctx, f);
             return true;
         }
 
         /// Once what `present` reported has gone out.
         pub fn shown(t: *Self) void {
+            _ = gfx.Resources.ours.enter();
+            defer _ = gfx.Resources.ours.leave();
             t.listener.shown(t.listener.ctx, &(t.frame orelse return));
         }
 
@@ -122,6 +130,8 @@ pub fn Tracker(comptime Source: type) type {
             t.source.describe(key, f, &t.names) catch |err| log.warn("can't tell what it draws with: {t}", .{err});
             t.measure(key, f);
             log.info("attached to {t} " ++ Source.noun ++ " 0x{x}, window 0x{x}", .{ f.device.tag, @intFromPtr(key), f.window });
+            _ = gfx.Resources.ours.enter();
+            defer _ = gfx.Resources.ours.leave();
             t.listener.attach(t.listener.ctx, f);
             return f;
         }

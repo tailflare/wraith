@@ -31,6 +31,7 @@ lock: os.sync.Mutex = .{},
 
 /// By `Control.index`.
 keys: [Control.count]Held = @splat(.{}),
+
 any_down: Atomic(bool) = .init(false),
 
 /// What the game last set each controller's motors to.

@@ -38,6 +38,7 @@ const Asm = struct {
 
     /// It uses data out of reach of where it's built.
     far: bool = false,
+
     diagnostic: intel.Diagnostic,
 
     /// What was wrong with its `expect`.
@@ -128,10 +129,6 @@ pub const Code = opaque {
 
     pub fn patchAsm(c: *Code, at: ?*u8, source: []const u8, options: W.PatchOptions) W.CodeError.Error!W.Patch {
         return c.patch(at, .of(.{ .assembly = .from(source) }), options);
-    }
-
-    pub fn patchHex(c: *Code, at: ?*u8, hex: []const u8, options: W.PatchOptions) W.CodeError.Error!W.Patch {
-        return c.patch(at, .of(.{ .hex = .from(hex) }), options);
     }
 
     pub fn patchBytes(c: *Code, at: ?*u8, bytes: []const u8, options: W.PatchOptions) W.CodeError.Error!W.Patch {
@@ -618,7 +615,7 @@ test "patches go in, run what they replaced, say what's wrong, and are put back"
     const p: Page = try .init();
     defer os.memory.free(p.bytes);
 
-    const bytes = try h.get(c.patchHex(@ptrFromInt(p.at() + 1), "07", .{ .expect = .from("01 00") }));
+    const bytes = try h.get(c.patch(@ptrFromInt(p.at() + 1), .of(.{ .hex = .from("07") }), .{ .expect = .from("01 00") }));
     try testing.expectEqual(7, p.run());
     try testing.expectError(error.AlreadyPatched, c.patchAsm(p.code(), "mov eax, 2", .{}));
     var buf: [128]u8 = undefined;
@@ -650,8 +647,8 @@ test "patches go in, run what they replaced, say what's wrong, and are put back"
     try testing.expectError(error.UnexpectedBytes, c.patchAsm(p.code(), "nop", .{ .expect = .from("mov eax, 2") }));
     try testing.expectError(error.UnexpectedBytes, c.patchBytes(p.code(), &[_]u8{1}, .{ .expect = .from("90") }));
     try testing.expectError(error.NotFound, c.patchBytes(null, &[_]u8{1}, .{}));
-    try testing.expectError(error.InvalidHex, c.patchHex(p.code(), "0", .{}));
-    try testing.expectError(error.TooLong, c.patchHex(p.code(), "90 90", .{ .size = 1 }));
+    try testing.expectError(error.InvalidHex, c.patch(p.code(), .of(.{ .hex = .from("0") }), .{}));
+    try testing.expectError(error.TooLong, c.patch(p.code(), .of(.{ .hex = .from("90 90") }), .{ .size = 1 }));
     try testing.expectEqual(1, p.run());
 }
 

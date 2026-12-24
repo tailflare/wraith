@@ -7,7 +7,7 @@ const Model = @import("../model/Model.zig");
 const Updates = @import("../model/Updates.zig");
 const Page = @import("Page.zig");
 
-const about = @import("lib_view").about;
+const about = @import("shared_about_page");
 const Vec2f = @import("lib_math").Vec2f;
 
 pub fn show(p: Page, page: kit.Ui.View) !void {

@@ -7,7 +7,6 @@ const Marks = @import("Marks.zig");
 const pose = @import("pose.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
-const skry = wraith.skry;
 
 const Bones = @This();
 
@@ -20,22 +19,23 @@ picker: W.Picker,
 
 /// Its panel, rebuilt when it changes.
 panel: W.DockPanel = .none,
+
 search: lib_view.Text = .{},
 
 /// Rows folded or opened by the player. A model on another's starts folded, and the rest open.
 turned: std.hash_map.Auto(u64, void) = .empty,
 
-/// The picks it has opened to, by the picker's `revision`.
+/// The picks it has opened to, by the picker's `changes`.
 opened_to: ?u64 = null,
 
-/// Holds everything below, from the last build.
+rows: lib_view.Tree(Row),
+
+/// Holds everything below and the text in `rows`, from the last build.
 arena: std.heap.ArenaAllocator,
-rows: std.ArrayList(Row) = .empty,
-keys: std.ArrayList(u64) = .empty,
-shapes: std.ArrayList(Ui.Shape) = .empty,
 
 /// Every model in the scene, visible or not.
 models: std.ArrayList(W.EntityId) = .empty,
+
 under: []const Under = &.{},
 
 /// The selected rows' keys.
@@ -46,7 +46,7 @@ lit: []const u64 = &.{},
 
 /// Hashes of the attachments and poses, and of the scene's entities, as shown.
 arranged: u64 = 0,
-generation: u64 = 0,
+seen: u64 = 0,
 
 const Row = struct { entity: W.EntityId, part: ?W.PartId, name: []const u8, posed: bool, has_ik: bool = false };
 
@@ -54,12 +54,13 @@ const Row = struct { entity: W.EntityId, part: ?W.PartId, name: []const u8, pose
 const Under = struct { entity: W.EntityId, name: []const u8, on: W.EntityId, bone: ?W.PartId };
 
 pub fn init(a: std.mem.Allocator, api: W.Api, marks: *Marks, picker: W.Picker) Bones {
-    return .{ .a = a, .api = api, .marks = marks, .picker = picker, .arena = .init(a) };
+    return .{ .a = a, .api = api, .marks = marks, .picker = picker, .rows = .init(a), .arena = .init(a) };
 }
 
 pub fn deinit(b: *Bones) void {
     b.search.deinit();
     b.turned.deinit(b.a);
+    b.rows.deinit();
     b.arena.deinit();
 }
 
@@ -70,10 +71,8 @@ fn keyOf(entity: W.EntityId, part: ?W.PartId) u64 {
 
 /// Reads the current selection before it's `build`t.
 pub fn gather(b: *Bones) !void {
+    b.rows.cut(0);
     _ = b.arena.reset(.retain_capacity);
-    b.rows = .empty;
-    b.keys = .empty;
-    b.shapes = .empty;
     b.models = .empty;
     b.under = &.{};
     b.chosen = &.{};
@@ -85,10 +84,10 @@ pub fn gather(b: *Bones) !void {
     if (v.table == null) return;
     defer v.drop();
     b.under = try underOf(a, scene, v);
-    b.generation = v.generation();
-    const revision = b.picker.revision();
-    if (b.opened_to != revision) for (picks) |pick| try b.openTo(scene, v, pick);
-    b.opened_to = revision;
+    b.seen = v.changes();
+    const picked = b.picker.changes();
+    if (b.opened_to != picked) for (picks) |pick| try b.openTo(scene, v, pick);
+    b.opened_to = picked;
     for (picks) |pick| {
         const top = pose.topOf(scene, v, pick.entity);
         if (scene.components(W.Skeleton).read(v, top) == null) continue;
@@ -113,9 +112,9 @@ pub fn gather(b: *Bones) !void {
 
 pub fn build(b: *Bones, ui: Ui.View) void {
     ui.search("Search", b.search.get(), .init(b, setSearch));
-    const t = ui.with(.{ .key = .from("all"), .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, b.keys.items), .init(b, row));
+    const t = ui.with(.{ .key = .from("all"), .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, b.rows.keys.items), .init(b, row));
     t.empty(if (b.isSearching() and b.models.items.len > 0) "No matches." else if (b.chosen.len == 0) "Select a character to see their bones." else "No bones.");
-    t.tree(@as([]const Ui.Shape, b.shapes.items));
+    t.tree(@as([]const Ui.Shape, b.rows.shapes.items));
     t.picks(b.chosen);
     t.lit(b.lit);
     t.picked(.init(b, setPicks));
@@ -224,15 +223,11 @@ fn unseen(b: *Bones, entity: W.EntityId) error{OutOfMemory}!void {
 
 fn add(b: *Bones, one: Row, shape: Ui.Shape) !void {
     if (b.isSearching() and std.ascii.findIgnoreCase(one.name, b.search.get()) == null) return;
-    const a = b.arena.allocator();
-    try b.rows.append(a, one);
-    try b.keys.append(a, keyOf(one.entity, one.part));
-    try b.shapes.append(a, if (b.isSearching()) .{} else shape);
+    try b.rows.add(one, keyOf(one.entity, one.part), if (b.isSearching()) .{} else shape);
 }
 
 fn row(b: *Bones, ui: Ui.View, i: u64) void {
-    if (i >= b.rows.items.len) return;
-    const one = &b.rows.items[@intCast(i)];
+    const one = b.rows.at(i) orelse return;
     const in = ui.with(.{ .grow = 1 }).row();
     in.with(.{ .grow = 1, .cut = true, .icon = .from(if (one.part == null) "box" else ""), .tone = if (one.part == null) .second else .plain }).text(one.name);
     if (one.has_ik) in.with(.{ .key = .from("ik"), .tone = .main, .size = .small }).tag("IK");
@@ -250,7 +245,7 @@ fn choose(b: *Bones, keys: []const u64) !void {
     for (b.picker.all()) |x| {
         if (std.mem.findScalar(W.EntityId, b.models.items, x.entity) == null) try picks.append(b.a, x);
     }
-    for (b.rows.items, b.keys.items) |*one, key| {
+    for (b.rows.rows.items, b.rows.keys.items) |*one, key| {
         if (std.mem.findScalar(u64, keys, key) != null) try picks.append(b.a, .{ .entity = one.entity, .part = if (one.part) |id| .from(id) else .none });
     }
     // Otherwise it'd disappear when deselected
@@ -260,8 +255,7 @@ fn choose(b: *Bones, keys: []const u64) !void {
 
 /// It's lit where it is in the game.
 fn setHovered(b: *Bones, key: ?u64) void {
-    const i = std.mem.findScalar(u64, b.keys.items, key orelse return b.marks.light(null)) orelse return b.marks.light(null);
-    const one = &b.rows.items[i];
+    const one = b.rows.find(key orelse return b.marks.light(null)) orelse return b.marks.light(null);
     b.marks.light(.{ .entity = one.entity, .part = if (one.part) |id| .from(id) else .none });
 }
 
@@ -283,7 +277,7 @@ fn hashOf(b: *const Bones, v: W.SceneView) u64 {
     const scene = b.api.scene();
     var h: std.hash.Wyhash = .init(0);
     for (b.models.items) |one| {
-        std.hash.autoHash(&h, .{ @backingInt(one), scene.components(W.Skeleton).generation(v, one), scene.components(W.Parent).generation(v, one) });
+        std.hash.autoHash(&h, .{ @backingInt(one), scene.components(W.Skeleton).changes(v, one), scene.components(W.Parent).changes(v, one) });
         for (pose.editsOf(scene, v, one)) |*e| std.hash.autoHash(&h, e.bone);
         for (pose.chainsOf(scene, v, one)) |*c| std.hash.autoHash(&h, .{ c.tip, true });
     }
@@ -293,9 +287,9 @@ fn hashOf(b: *const Bones, v: W.SceneView) u64 {
 /// Whether the attachments have changed since it was built.
 pub fn isOld(b: *Bones, v: W.SceneView) bool {
     if (b.hashOf(v) != b.arranged) return true;
-    const generation = v.generation();
-    if (generation == b.generation) return false;
-    b.generation = generation;
+    const now = v.changes();
+    if (now == b.seen) return false;
+    b.seen = now;
     var count: usize = 0;
     for (v.entities()) |*one| {
         if (std.mem.findScalar(W.EntityId, b.models.items, one.parent) == null or one.parent == one.entity) continue;

@@ -62,8 +62,8 @@ pub fn init(shared: *Shared) Exporting {
 }
 
 pub fn deinit(x: *Exporting) void {
-    if (x.asking.table != null) x.asking.drop();
-    if (x.updating.table != null) x.updating.drop();
+    x.asking.drop();
+    x.updating.drop();
     if (x.dependencies) |d| d.close();
     x.arena.deinit();
     x.known_arena.deinit();
@@ -151,16 +151,10 @@ fn keep(x: *Exporting, plugin: W.Plugin, games: []const W.PluginGame) !void {
 pub fn follow(x: *Exporting) void {
     if (x.dependencies) |d| d.follow();
     x.followIds();
-    if (x.asking.table == null or !x.asking.settled()) return;
-    const p = x.asking;
-    x.asking = .none;
-    defer p.drop();
-    var out: skry.Result(W.CatalogError, skry.Slice(W.PluginGame)) = undefined;
-    p.take(&out) catch return;
-    const found = out.get() catch |err| return std.log.warn("can't list your games: {t}", .{err});
+    const found = (lib_view.answered(&x.asking) orelse return) catch |err| return std.log.warn("can't list your games: {t}", .{err});
     x.known = &.{};
     _ = x.known_arena.reset(.retain_capacity);
-    x.known = copied(x.known_arena.allocator(), @as([]const W.PluginGame, found.slice())) catch &.{};
+    x.known = copied(x.known_arena.allocator(), @as([]const W.PluginGame, found)) catch &.{};
 }
 
 /// What to export it as, in `a`.
@@ -278,14 +272,8 @@ fn updateIds(x: *Exporting) void {
 }
 
 fn followIds(x: *Exporting) void {
-    if (x.updating.table == null or !x.updating.settled()) return;
-    const p = x.updating;
-    x.updating = .none;
-    defer p.drop();
-    var out: skry.Result(W.CatalogError, skry.Slice(W.PluginGame)) = undefined;
-    p.take(&out) catch return;
-    const found = out.get() catch |err| return std.log.err("can't update the game ids: {s}", .{x.shared.why(err)});
-    x.putIds(found.slice()) catch |err| std.log.err("can't update the game ids: {t}", .{err});
+    const found = (lib_view.answered(&x.updating) orelse return) catch |err| return std.log.err("can't update the game ids: {s}", .{x.shared.why(err)});
+    x.putIds(found) catch |err| std.log.err("can't update the game ids: {t}", .{err});
 }
 
 /// Gives its games the ids `found` has. Any put elsewhere or renamed since it was asked is left.

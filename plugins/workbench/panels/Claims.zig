@@ -45,6 +45,7 @@ const Row = struct {
 
     /// 0 runs first of the hooks on one function.
     depth: u32,
+
     what: []const u8,
     whose: []const u8,
 
@@ -54,6 +55,7 @@ const Row = struct {
 
     /// The function its hook's on, or that it's for, if it is.
     hooked: []const u8,
+
     target: ?usize,
 
     /// Into its hook, and for how long in all.

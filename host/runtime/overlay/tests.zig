@@ -107,15 +107,15 @@ test "a strip needs no window, is built while it's open, and goes with its plugi
     var d: Describes = .{};
     const strip = h.plugins[1].panels().strip(.{ .key = .from("flying"), .open = false }, .owned(&d, Describes.build, Describes.drop));
     panels.follow(&windows);
-    try testing.expect(!panels.anyStrip() and !strip.isOpen());
+    try testing.expect(!panels.anyOpen(.strip) and !strip.isOpen());
     strip.setOpen(true);
     panels.follow(&windows);
-    try testing.expect(panels.anyStrip());
+    try testing.expect(panels.anyOpen(.strip));
     try reaches(&d.built, 1);
     try testing.expectEqual(0, windows.pages.items.len);
     h.plugins[1].unload();
     panels.follow(&windows);
-    try testing.expect(!panels.anyStrip());
+    try testing.expect(!panels.anyOpen(.strip));
     try testing.expectEqual(1, d.dropped.load(.monotonic));
 }
 

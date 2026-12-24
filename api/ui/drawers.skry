@@ -4,6 +4,7 @@ namespace Wraith;
 trait Shown<T> {
     /// The current value.
     fn get() T;
+
     fn canSet() bool;
     fn set(value: T) void;
 

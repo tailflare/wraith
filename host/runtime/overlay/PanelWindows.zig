@@ -1,4 +1,4 @@
-//! Plugins' panels in windows over the game, each with a tile on the bar, and their strips at its edges. Plugins use them from any thread, the rest is on the render thread.
+//! Plugins' panels over the game, with their tiles, edge strips and dialogs. Plugins use them from any thread, the rest is on the render thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -28,10 +28,19 @@ added: std.ArrayList(*Window) = .empty,
 
 /// The render thread's.
 all: std.ArrayList(*Window) = .empty,
+
 last: u32 = 0,
 
-/// One that's at an edge of the game, not in a window.
-pub const Strip = struct { place: W.StripPlace, width: u32 };
+/// Where one is.
+pub const Place = union(enum) {
+    window,
+
+    /// At an edge of the game.
+    strip: struct { place: W.StripPlace, width: u32 },
+
+    /// In the middle, over everything.
+    dialog: struct { width: u32 },
+};
 
 pub const Window = struct {
     a: std.mem.Allocator,
@@ -46,6 +55,7 @@ pub const Window = struct {
 
     /// Null once its plugin's done with it.
     panel: ?*kit.Panel,
+
     title: ?[]const u8 = null,
 
     /// What its plugin last asked for, until it's applied.
@@ -53,6 +63,7 @@ pub const Window = struct {
 
     /// Its contents', at the last frame.
     rect: ?Rect = null,
+
     open: os.atomic.Value(bool),
 
     /// What its plugin last asked for, until it's applied.
@@ -65,17 +76,21 @@ pub const Window = struct {
     id: u32 = 0,
     page: ?*kit.Windows.Page = null,
     options: kit.Windows.Options,
-    strip: ?Strip,
+    place: Place,
+
+    /// How far a dialog has faded in.
+    shown: f32 = 0,
 
     /// Its tile's, if it has one.
     order: i32,
+
     developer: bool,
     tile: bool,
 
     const Wanted = enum(u8) { nothing, open, closed };
     const Shape = struct { at: ?Vec2f, size: Vec2f };
 
-    fn create(a: std.mem.Allocator, o: W.PanelOptions, strip: ?Strip, build: Build, due: Due) error{OutOfMemory}!*Window {
+    fn create(a: std.mem.Allocator, o: W.PanelOptions, place: Place, build: Build, due: Due) error{OutOfMemory}!*Window {
         const x = try a.create(Window);
         errdefer a.destroy(x);
         const title = try a.dupe(u8, o.title.slice());
@@ -87,8 +102,12 @@ pub const Window = struct {
             .title = title,
             .open = .init(o.open),
             .wanted = .init(if (o.open) .open else .nothing),
-            .strip = strip,
-            .panel = try .create(.{ .a = a, .build = .init(x, describe), .wake = .{ .ctx = x, .func = wake }, .padding = if (o.flush) .zero else if (strip != null) .{ .x = 14, .y = 10 } else .{ .x = 16, .y = 16 }, .open = false }),
+            .place = place,
+            .panel = try .create(.{ .a = a, .build = .init(x, describe), .wake = .{ .ctx = x, .func = wake }, .padding = if (o.flush) .zero else switch (place) {
+                .window => .{ .x = 16, .y = 16 },
+                .strip => .{ .x = 14, .y = 10 },
+                .dialog => .zero,
+            }, .open = false }),
             .options = .{
                 .title = "",
                 .icon = if (kit.icon.find(o.icon.slice())) |found| found else null,
@@ -155,7 +174,6 @@ pub const Window = struct {
         x.title = copy;
     }
 
-    /// Null while it's closed.
     pub fn rectNow(x: *Window) ?math.Rect {
         x.lock.lock();
         defer x.lock.unlock();
@@ -172,6 +190,13 @@ pub const Window = struct {
 
     pub fn isOpen(x: *Window) bool {
         return x.open.load(.acquire);
+    }
+
+    /// As the player closes it.
+    fn close(x: *Window) void {
+        x.open.store(false, .release);
+        x.closed.store(true, .release);
+        x.due.call(.{});
     }
 
     /// Whether the player's closed it since the last call.
@@ -212,8 +237,8 @@ pub fn deinit(p: *PanelWindows) void {
 }
 
 /// Its plugin's, to `drop`.
-pub fn add(p: *PanelWindows, o: W.PanelOptions, strip: ?Strip, build: Build, due: Due) error{OutOfMemory}!*Window {
-    const x = try Window.create(p.a, o, strip, build, due);
+pub fn add(p: *PanelWindows, o: W.PanelOptions, place: Place, build: Build, due: Due) error{OutOfMemory}!*Window {
+    const x = try Window.create(p.a, o, place, build, due);
     p.lock.lock();
     defer p.lock.unlock();
     p.added.append(p.a, x) catch |err| {
@@ -256,7 +281,7 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
         p.last += 1;
         x.id = p.last;
     }
-    if (x.strip != null) {
+    if (x.place != .window) {
         panel.setOpen(x.isOpen());
         return true;
     }
@@ -285,9 +310,9 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
     return true;
 }
 
-/// There are strips to paint, also while the bar is closed.
-pub fn anyStrip(p: *const PanelWindows) bool {
-    for (p.all.items) |x| if (x.strip != null and x.isOpen()) return true;
+/// Whether there are strips or dialogs to paint, also while the bar is closed.
+pub fn anyOpen(p: *const PanelWindows, what: std.meta.Tag(Place)) bool {
+    for (p.all.items) |x| if (x.place == what and x.isOpen()) return true;
     return false;
 }
 
@@ -299,8 +324,8 @@ pub fn drawStrips(p: *PanelWindows, w: *kit.Widgets, r: Rect, usable: bool) void
     defer w.through = was;
     w.through = !usable;
     for (p.all.items) |x| {
-        const s = x.strip orelse continue;
-        if (!x.isOpen()) continue;
+        if (x.place != .strip or !x.isOpen()) continue;
+        const s = x.place.strip;
         const wide = @min(@as(f32, @floatFromInt(s.width)), r.w - 2 * gap);
         const high = x.heightIn(w, wide);
         if (wide <= 0 or high <= 0) continue;
@@ -312,6 +337,31 @@ pub fn drawStrips(p: *PanelWindows, w: *kit.Widgets, r: Rect, usable: bool) void
 
 /// Between a strip and what's by it.
 const gap = 16;
+
+/// The open dialogs, in the middle of the current window's surface.
+pub fn drawDialogs(p: *PanelWindows, w: *kit.Widgets) void {
+    for (p.all.items) |x| {
+        if (x.place != .dialog) continue;
+        if (!x.isOpen()) {
+            x.shown = 0;
+            continue;
+        }
+        const wide = kit.Dialog.room(@floatFromInt(x.place.dialog.width));
+        const high = x.heightIn(w, wide);
+        // Not built yet
+        if (high <= 0) continue;
+        var name: [24]u8 = undefined;
+        const id = std.fmt.bufPrintSentinel(&name, "Dialog {d}", .{x.id}, 0) catch unreachable;
+        const d = d: {
+            x.lock.lock();
+            defer x.lock.unlock();
+            break :d kit.Dialog.open(w, id, &x.shown, .{ .title = x.title orelse "", .wide = wide, .high = high });
+        };
+        defer d.close(w);
+        x.options.draw.func(x.options.draw.ctx, w, .{ .x = d.inside.x, .y = d.inside.y, .w = wide, .h = d.inside.h });
+        if (d.closed) x.close();
+    }
+}
 
 pub fn find(p: *const PanelWindows, id: u32) ?*kit.Windows.Page {
     for (p.all.items) |x| if (x.id == id) return x.page;
@@ -328,6 +378,27 @@ const Title = struct {
     fn due(_: *Title) void {}
 };
 
+test "a dialog needs no window, keeps its title and says as the player closes it" {
+    const a = std.testing.allocator;
+    var windows: kit.Windows = .init(a);
+    defer windows.deinit();
+    var p: PanelWindows = .{ .a = a };
+    defer p.deinit();
+    var t: Title = .{ .text = "Sure?" };
+    const x = try p.add(.{ .key = .from("sure"), .title = .from("SURE"), .open = true }, .{ .dialog = .{ .width = 300 } }, .init(&t, Title.build), .init(&t, Title.due));
+    p.follow(&windows);
+    try std.testing.expectEqual(0, windows.pages.items.len);
+    try std.testing.expect(p.anyOpen(.dialog) and !p.anyOpen(.strip));
+    try std.testing.expectEqualStrings("SURE", x.title.?);
+    x.close();
+    try std.testing.expect(!p.anyOpen(.dialog) and x.wasClosed() and !x.wasClosed());
+    x.setOpen(true);
+    try std.testing.expect(p.anyOpen(.dialog));
+    x.drop();
+    p.follow(&windows);
+    try std.testing.expect(!p.anyOpen(.dialog));
+}
+
 test "its window's as its plugin has it, and goes with it" {
     const a = std.testing.allocator;
     var windows: kit.Windows = .init(a);
@@ -335,8 +406,8 @@ test "its window's as its plugin has it, and goes with it" {
     var p: PanelWindows = .{ .a = a };
     defer p.deinit();
     var t: Title = .{ .text = "It's here" };
-    const one = try p.add(.{ .key = .from("one"), .title = .from("One"), .open = true }, null, .init(&t, Title.build), .init(&t, Title.due));
-    const two = try p.add(.{ .key = .from("two"), .title = .from("Two") }, null, .init(&t, Title.build), .init(&t, Title.due));
+    const one = try p.add(.{ .key = .from("one"), .title = .from("One"), .open = true }, .window, .init(&t, Title.build), .init(&t, Title.due));
+    const two = try p.add(.{ .key = .from("two"), .title = .from("Two") }, .window, .init(&t, Title.build), .init(&t, Title.due));
     p.follow(&windows);
     try std.testing.expect(one.isOpen() and !two.isOpen());
     try std.testing.expectEqual(2, windows.pages.items.len);

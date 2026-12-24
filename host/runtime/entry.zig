@@ -1,4 +1,4 @@
-//! Gets a plugin's `PluginMain`, if the API its `deps` has works with this Wraith. The same `.skb` matches, others are compared by name. Older APIs go through a bridge.
+//! Gets a plugin's `PluginMain`, if its API works with this Wraith. The same `.skb` matches, others are compared by name, and older ones are bridged.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -30,8 +30,7 @@ pub const Older = struct {
 /// A plugin's, as one built with Wraith's own API gives it.
 pub const Main = struct { plugin: W.PluginMain, older: ?*Older = null };
 
-/// The library's `PluginMain`, if the API `deps` has, the folder of the `.skb` it was built with, works with this
-/// Wraith. On `OtherApi`, `why` has the reason. Runs none of its code until it's known to work.
+/// The library's `PluginMain`, if the API in `deps`, its folder of `.skb`s, works with this Wraith. Runs none of its code until that's known.
 pub fn find(a: std.mem.Allocator, io: std.Io, api: *const Api, library: anytype, deps_folder: ?[]const u8, why: *[]const u8) Error!Main {
     const older = try check(a, io, api, deps_folder orelse return refuse(a, why, no_info, .{}), why);
     errdefer if (older) |o| o.destroy();

@@ -5,6 +5,7 @@ const os = @import("lib_os");
 const Fibers = @import("host_fibers").Fibers;
 const Roots = @import("shared_core").Roots;
 const Log = @import("shared_log");
+const Saver = @import("../Saver.zig");
 
 const Chosen = @This();
 
@@ -14,18 +15,15 @@ log: *Log,
 
 /// Guards the fields below, except the listeners.
 lock: os.sync.Mutex = .{},
+
 files: std.EnumArray(For, Entries) = .initFill(.empty),
 
 /// Where its files are, or null for only in memory. Set by `begin`, with the game's id.
 roots: ?Roots = null,
 install: []const u8 = "",
 
-/// One at a time writes the files.
-writing: std.Io.Mutex = .init,
-
-/// The task that saves, and whether it's still to.
-saver: Fibers.Group = .{},
-saving: bool = false,
+/// Waits a little, so a slider being dragged isn't a write each frame.
+saver: Saver = .{ .after = .fromMilliseconds(500) },
 
 /// Told after each change of theirs with no lock held.
 listeners: std.EnumArray(Part, ?Listener) = .initFill(null),
@@ -46,6 +44,7 @@ pub const Place = struct {
     path: []const []const u8,
 
     pub const tweaks: Place = .{ .in = .game, .path = &.{"tweaks"} };
+
     /// A tweak's key in every game, by `tweakKeys` and its id.
     pub fn tweakKey(path: *const [2][]const u8) Place {
         return .{ .in = .all, .path = path };
@@ -56,6 +55,7 @@ pub const Place = struct {
 
 /// By their path's names, with a 0 between them.
 const Entries = std.array_hash_map.String(Entry);
+
 const Entry = struct {
     /// JSON, or null to remove it from the file.
     text: ?[]const u8 = null,
@@ -65,9 +65,6 @@ const Entry = struct {
 };
 
 const scope = "wraith.chosen";
-
-/// So a slider being dragged isn't a write each frame.
-const save_after: std.Io.Duration = .fromMilliseconds(500);
 
 pub fn deinit(c: *Chosen) void {
     c.saver.cancel(c.fibers);
@@ -168,7 +165,7 @@ pub fn write(c: *Chosen, at: Place, json: ?[]const u8) error{OutOfMemory}!void {
         c.lock.lock();
         defer c.lock.unlock();
         try c.put(at.in, key, json, true);
-        if (c.roots != null and !c.saving) c.saveSoon();
+        if (c.roots != null) c.saver.changed(c.fibers, c, save);
     }
     if (at.in == .game) if (std.meta.stringToEnum(Part, at.path[0])) |part| c.told(part);
 }
@@ -177,34 +174,15 @@ fn told(c: *Chosen, part: Part) void {
     if (c.listeners.get(part)) |l| l.changed(l.ctx);
 }
 
-/// Under the lock.
-fn saveSoon(c: *Chosen) void {
-    c.saving = true;
-    c.saver.start(c.fibers, c, struct {
-        fn run(x: *Chosen) void {
-            // `flush` does as it ends
-            x.fibers.io().sleep(save_after, .awake) catch return;
-            x.save();
-        }
-    }.run) catch {
-        c.saving = false;
-    };
-}
-
 /// What isn't saved is now, as the runtime ends.
 pub fn flush(c: *Chosen) void {
-    c.saver.cancel(c.fibers);
-    c.save();
+    c.saver.close(c.fibers, c, save);
 }
 
 fn save(c: *Chosen) void {
-    const io = c.fibers.io();
-    c.writing.lockUncancelable(io);
-    defer c.writing.unlock(io);
     {
         c.lock.lock();
         defer c.lock.unlock();
-        c.saving = false;
         if (c.roots == null) return;
     }
     var arena: std.heap.ArenaAllocator = .init(c.a);

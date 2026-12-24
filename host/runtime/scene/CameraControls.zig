@@ -4,7 +4,6 @@ const std = @import("std");
 const os = @import("lib_os");
 const math = @import("lib_math");
 const wraith = @import("wraith");
-const Answers = @import("../game/Answers.zig");
 const Things = @import("../Things.zig");
 const Flight = @import("Flight.zig");
 const FlyingInput = @import("FlyingInput.zig");
@@ -138,12 +137,8 @@ const Control = struct {
         x.thing.drop();
     }
 
-    fn ofThing(t: *Things.Thing) *Control {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const x = ofThing(t);
+        const x = t.as(Control);
         const flight = taken: {
             x.of.lock.lock();
             defer x.of.lock.unlock();
@@ -163,7 +158,7 @@ const Control = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = ofThing(t);
+        const x = t.as(Control);
         const a = x.of.a;
         a.free(x.title);
         a.destroy(x);
@@ -260,12 +255,8 @@ const Flown = struct {
         f.thing.drop();
     }
 
-    fn ofThing(t: *Things.Thing) *Flown {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const f = ofThing(t);
+        const f = t.as(Flown);
         const steering, const is_held = taken: {
             f.of.lock.lock();
             defer f.of.lock.unlock();
@@ -279,7 +270,7 @@ const Flown = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const f = ofThing(t);
+        const f = t.as(Flown);
         f.of.a.destroy(f);
     }
 };
@@ -310,15 +301,6 @@ pub const Api = opaque {
         };
         return .from(x);
     }
-
-    pub fn controlledBy(p: *Api) []const u8 {
-        const c = p.of();
-        const a = Answers.fresh() catch return "";
-        c.lock.lock();
-        defer c.lock.unlock();
-        const x = c.all.getLastOrNull() orelse return "";
-        return a.dupe(u8, x.title) catch "";
-    }
 };
 
 /// On the host's plugin's task.
@@ -335,7 +317,7 @@ pub fn start(c: *CameraControls, api: W.Api) void {
 
 /// On the host's plugin's task, once every plugin's gone.
 pub fn stop(c: *CameraControls) void {
-    if (c.ticks.table != null) c.ticks.drop();
+    c.ticks.drop();
     c.ticks = .none;
     c.letGo();
     c.hands.stop();
@@ -393,7 +375,7 @@ pub fn tick(c: *CameraControls) void {
     const is_moved = c.top != top or c.camera != camera;
     if (is_moved and !c.board(v, top, camera)) return c.lose();
     // After the new ones are set, so the camera's never the game's between them
-    defer if (is_moved) inline for (last) |x| if (x.table != null) x.drop();
+    defer if (is_moved) inline for (last) |x| x.drop();
 
     const now = c.api.time().real();
     const seconds = std.math.clamp(now - c.stepped, 0, 0.1);
@@ -492,7 +474,7 @@ fn moved(c: *CameraControls, top: *Control, seconds: f64) ?W.CameraView {
 fn lose(c: *CameraControls) void {
     c.hands.take(null);
     inline for (.{ &c.place, &c.lens }) |x| {
-        if (x.table != null) x.drop();
+        x.drop();
         x.* = .none;
     }
     c.camera = null;

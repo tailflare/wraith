@@ -14,11 +14,13 @@ const Value = root.Value;
 
 /// Owns copies of names and data.
 arena: std.heap.ArenaAllocator,
+
 items: std.ArrayList(Item) = .empty,
 
 pub const Item = struct {
     /// From 1, 0 if from Zig.
     line: u32 = 0,
+
     kind: Kind,
 };
 
@@ -31,13 +33,16 @@ pub const Kind = union(enum) {
 pub const Data = struct {
     /// 1 (`db`), 2, 4 or 8 (`dq`).
     unit: u8,
+
     values: []const Datum,
 };
 
 pub const Datum = union(enum) {
     value: Value,
+
     /// `float` at unit 4, `double` at 8
     float: f64,
+
     /// `db` only
     text: []const u8,
 };
@@ -182,11 +187,15 @@ const Layout = struct {
     items: []const Item,
     sizes: []usize,
     addresses: []usize,
+
     /// Jumps lengthened earlier stay long so they can't shrink back
     long: []bool,
+
     labels: std.hash_map.String(usize) = .empty,
+
     /// So we only ask once per name
     resolved: std.hash_map.String(usize) = .empty,
+
     options: root.Options,
     diagnostic: ?*Diagnostic,
 

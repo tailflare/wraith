@@ -16,6 +16,7 @@ pub const borderless = @import("borderless.zig");
 pub const Tracker = @import("tracker.zig").Tracker;
 pub const Paths = @import("Paths.zig");
 pub const dlls = @import("dlls.zig");
+pub const Resources = @import("seen/Resources.zig");
 
 pub const Api = W.GraphicsApi;
 pub const Device = W.Device;
@@ -96,11 +97,11 @@ pub const color_space_hint = struct {
 
 /// How to handle the game's exclusive fullscreen. Any thread.
 pub const fullscreen = struct {
-    const Bits = bitpack struct(u32) { borderless: bool, reset_late: bool, _: u30 = 0 };
+    const Bits = bitpack struct(u32) { borderless: bool, _: u31 = 0 };
     var bits: os.atomic.Value(u32) = .init(@bitCast(bitsOf(.{})));
 
     fn bitsOf(how: W.Fullscreen) Bits {
-        return .{ .borderless = how.borderless, .reset_late = how.resetLate };
+        return .{ .borderless = how.borderless };
     }
 
     pub fn set(how: W.Fullscreen) void {
@@ -109,11 +110,11 @@ pub const fullscreen = struct {
 
     pub fn get() W.Fullscreen {
         const b: Bits = @bitCast(bits.load(.acquire));
-        return .{ .borderless = b.borderless, .resetLate = b.reset_late };
+        return .{ .borderless = b.borderless };
     }
 };
 
-/// Hears from a path, on the game's render thread. Release what you hold on `resize` and `detach`. A destroyed path doesn't call `detach`.
+/// Hears from a path, on the render thread. Release what you hold on `resize` and `detach`, which a destroyed path doesn't call.
 pub const Listener = struct {
     ctx: *anyopaque,
     attach: *const fn (ctx: *anyopaque, frame: *const Frame) void,
@@ -121,11 +122,15 @@ pub const Listener = struct {
 
     /// Once a frame `frame` had has gone out.
     shown: *const fn (ctx: *anyopaque, frame: *const Frame) void,
+
     resize: *const fn (ctx: *anyopaque, frame: *const Frame) void,
     detach: *const fn (ctx: *anyopaque, frame: *const Frame) void,
 
     /// Any present, whatever's reported.
     presented: ?*const fn (ctx: *anyopaque) void = null,
+
+    /// Where the path records what the game makes. Outlives the path.
+    resources: ?*Resources = null,
 
     /// Calls `T`'s `onAttach`, `onFrame`, `onShown`, `onResize` and `onDetach`, and `onPresented` if it has one.
     pub fn of(comptime T: type, ctx: *T) Listener {
@@ -164,6 +169,7 @@ pub const Recorder = struct {
 
     /// Each was shown after its own frame.
     in_order: bool = true,
+
     last: ?Frame = null,
 
     pub fn onAttach(r: *Recorder, f: *const Frame) void {
@@ -201,4 +207,6 @@ test {
     _ = borderless;
     _ = @import("handed.zig");
     _ = dlls;
+    _ = Resources;
+    _ = @import("seen/tests.zig");
 }

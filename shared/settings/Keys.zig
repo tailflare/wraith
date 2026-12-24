@@ -23,7 +23,7 @@ pub fn Keys(comptime T: type) type {
             k.arena.deinit();
         }
 
-        /// The current ones. The old contents of `now` are dropped.
+        /// Reads the current ones into `now`, whose old contents go.
         pub fn read(k: *Self, api: W.Api) void {
             const all = api.settings().of(T).get();
             _ = k.arena.reset(.retain_capacity);

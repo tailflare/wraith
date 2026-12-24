@@ -38,6 +38,7 @@ mixed: bool = false,
 
 /// They're to be laid out again.
 stale: bool = false,
+
 picks: lib_view.Picks,
 
 /// It's at its newest row, and stays there as more come.
@@ -64,6 +65,7 @@ pub const Block = struct {
 
     /// Of the log's.
     level: W.Level,
+
     text: []const u8,
     values: []Value,
 
@@ -80,6 +82,7 @@ pub const Row = struct {
     what: union(enum) {
         /// This much of its text.
         text: struct { start: u32, len: u32 },
+
         value: struct { of: *Value, depth: u16 },
 
         /// Shown instead of a value's contents.

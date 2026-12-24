@@ -111,6 +111,7 @@ pub const Pool = struct {
 
     /// Guards `scratch`.
     lock: os.sync.Mutex = .{},
+
     scratch: dyn.copy.Scratch = .{},
 
     pub fn init(a: Allocator) Pool {
@@ -164,8 +165,7 @@ pub fn as(s: *const Stored, a: Allocator, c: *const Component) error{OutOfMemory
     return converted(a, s.value, c);
 }
 
-/// A plugin's `x` as `c`'s type, through their units' bridge, in `a`. `x` itself if it's the same. Null if neither
-/// version works as the other, which `Bridges` logs.
+/// A plugin's `x` as `c`'s type, bridged in `a`, or `x` if it's the same. Null if neither version works as the other, which `Bridges` logs.
 pub fn converted(a: Allocator, x: dyn.Value, c: *const Component) error{OutOfMemory}!?dyn.Value {
     if (x.unit == c.unit and x.type == c.type and x.variant == c.variant) return x;
     var why: []const u8 = "";
@@ -176,8 +176,7 @@ pub fn converted(a: Allocator, x: dyn.Value, c: *const Component) error{OutOfMem
     return out;
 }
 
-/// Puts `x` at `to` as `T`, its text and lists still `x`'s, or in this task's answers if they're converted.
-/// False if neither version works as the other, which `Bridges` logs.
+/// Puts `x` at `to` as `T`, its text and lists still `x`'s, or in this task's answers if converted. False if it can't be, which `Bridges` logs.
 pub fn copyAs(bridges: *Bridges, x: dyn.Value, T: Type, to: [*]u8) error{OutOfMemory}!bool {
     const n: usize = @intCast(T.unit.mem(T.type, T.variant).size);
     if (x.unit == T.unit and x.type == T.type and x.variant == T.variant) {

@@ -25,12 +25,8 @@ const Hide = struct {
         x.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Hide {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Hide);
         const h = x.host;
         {
             h.lock.lock();
@@ -42,7 +38,7 @@ const Hide = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Hide);
         x.host.a.destroy(x);
     }
 

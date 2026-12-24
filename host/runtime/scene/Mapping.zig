@@ -44,6 +44,7 @@ const Access = struct {
 
         /// One that's an opaque itself, so it's its address.
         inside: *Symbol,
+
         call: *Call,
     },
 };
@@ -75,13 +76,13 @@ pub const On = struct {
 
     /// For one call of `load` or `store`.
     a: Allocator,
+
     object: usize,
     entity: W.EntityId,
 
     /// Why it failed, in `a`.
     why: []const u8 = "",
 
-    /// Null if it isn't there now.
     fn get(on: *On, from: Access) Error!?Value {
         const u = on.seen.unit;
         const place = switch (from.how) {
@@ -450,7 +451,7 @@ pub fn store(m: *const Mapping, on: *On, component: Value, was: Value) Error!voi
 
 const Did = enum { done, none, cant };
 
-/// Sets `to` from `from`, which is like it, apart from what's the same in `was`, a `from` too. `none` if it's an error or null.
+/// Sets `to` from `from`, which is like it, but for what's the same in `was`, a `from` too. `none` if it's an error or null.
 fn convert(to: Value, from: Value, was: ?Value) Did {
     return converted(to, from, was) catch .cant;
 }

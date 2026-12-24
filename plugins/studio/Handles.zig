@@ -133,7 +133,7 @@ pub fn open(h: *Handles) void {
 /// Once Studio's thread has ended.
 pub fn close(h: *Handles) void {
     // Nothing's dragged after this
-    if (h.gizmo.table != null) h.gizmo.drop();
+    h.gizmo.drop();
     h.gizmo = .none;
     h.items.deinit(h.a);
     h.grips.deinit(h.a);

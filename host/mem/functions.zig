@@ -9,7 +9,7 @@ pub const Error = error{ NoFunction, Unreadable };
 /// How far back to look for padding without an unwind table.
 const max_back = 1 << 20;
 
-/// The start of the function containing `addr`, from the x64 unwind table. Without one, guesses the nearest aligned address after padding or a ret.
+/// The start of the function containing `addr`, from the x64 unwind table, else guessed: aligned, after padding or a ret.
 pub fn startOf(memory: Memory, base: usize, addr: usize) Error!usize {
     if (try fromUnwind(memory, base, addr)) |start| return start;
     return fromPadding(memory, base, addr);

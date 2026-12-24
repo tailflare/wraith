@@ -1,4 +1,4 @@
-//! The claim table: every place in the game's memory that Wraith or a plugin uses, and whose it is. Anything looking for space asks here first.
+//! Every place in the game's memory that Wraith or a plugin uses, and whose. What looks for space asks here first.
 
 const std = @import("std");
 const sys = @import("lib_os");
@@ -7,16 +7,22 @@ const usage = @import("lib_usage");
 pub const Kind = enum {
     /// Code a hook replaced, or a hooked pointer.
     hook,
+
     /// Bytes written over the game's.
     patch,
+
     /// Code we put somewhere.
     code,
+
     /// A plugin's memory.
     memory,
+
     /// A small jump to code that's far away, or its pointer.
     relay,
+
     /// Padding of the game's that we keep things in.
     cave,
+
     /// Somewhere a plugin's about to write.
     reserved,
 };
@@ -25,6 +31,7 @@ pub const Kind = enum {
 pub const Who = struct {
     /// The plugin's id, or a script's of the project.
     id: []const u8,
+
     /// Whose memory it can write in. All the project's scripts share theirs.
     plugin: []const u8,
 
@@ -37,6 +44,7 @@ pub const Claim = struct {
     start: usize,
     len: usize,
     kind: Kind,
+
     /// Its `Who.id`, or for memory its `Who.plugin`. Empty for Wraith's own.
     owner: []const u8,
 
@@ -50,8 +58,10 @@ pub const Claim = struct {
 };
 
 const gpa = usage.heap.named("claims");
+
 /// Taken last, after any other.
 var lock: sys.sync.Mutex = .{};
+
 var claims: std.ArrayList(*Claim) = .empty;
 
 /// Claims a place, or `error.Claimed` if it can't be shared with what's there.

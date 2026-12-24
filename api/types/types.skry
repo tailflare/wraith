@@ -14,7 +14,7 @@ enum TypeOrigin {
 
 /// Something with types: a plugin's Skry library, Wraith's API, or a runtime in the game.
 struct TypeSourceInfo {
-    /// A unique id, like `example.mod`, `wraith` or `mono`. The project's is `project`, or `project/` and a path for a file's private types.
+    /// A unique id, like `example.tools`, `wraith` or `mono`. The project's is `project`, or `project/` and a path for a file's private types.
     id: string,
 
     title: string,

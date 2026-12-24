@@ -1,5 +1,4 @@
-//! Plugins installed from the catalog. Each has a `.catalog.json` beside its files saying which release it is, so
-//! updates and uninstalls leave plugins put there by hand alone.
+//! Plugins installed from the catalog. Each has a `.catalog.json` saying which release it is, so plugins put there by hand are left alone.
 
 const std = @import("std");
 const files = @import("lib_files");
@@ -58,7 +57,7 @@ pub const Place = struct {
     /// Where they're downloaded to first.
     downloads: []const u8,
 
-    /// The ids of Wraith's own, which are never installed.
+    /// The ids of the built-in plugins, which are never installed.
     builtins: []const []const u8 = &.{},
 
     /// The ids of dev builds, which are had without being installed.
@@ -124,6 +123,7 @@ fn isBuiltin(place: Place, id: []const u8) bool {
 const From = union(enum) {
     /// All of them, this one first.
     first: []const u8,
+
     only: []const u8,
 
     fn address(f: From) []const u8 {
@@ -139,10 +139,7 @@ fn fromOf(have: []const Installed, id: []const u8, first: []const u8) From {
     return .{ .first = first };
 }
 
-/// Installs `id` from `c`, at `version` or its newest this Wraith loads, after what it depends on. It's from the repository at
-/// `repository`, or for null where its installed copy is from, or the first with it.
-/// What it depends on that's built in, or installed at a version it works with, is left as it is. Nothing's installed if
-/// the catalog can't give all of it.
+/// Installs `id` from `c`, after what it depends on that's missing or too old, or nothing if any can't be had. A null `version` is the newest this Wraith loads. A null `repository` is where the installed copy is from, or the first with it.
 pub fn add(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, version: ?[]const u8, repository: ?[]const u8, essential: bool, why: *Why) Error![]Change {
     var changes: std.ArrayList(Change) = .empty;
     var seen: std.ArrayList([]const u8) = .empty;
@@ -183,7 +180,7 @@ pub fn havingFile(a: Allocator, c: *const catalog.Catalog, id: []const u8, sha25
 
 fn writeRecord(a: Allocator, io: std.Io, folder: []const u8, record: Record, why: *Why) Error!void {
     const path = try std.fs.path.join(a, &.{ folder, record_name });
-    files.writeOne(a, io, path, try std.json.Stringify.valueAlloc(a, record, .{})) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
+    files.writeOne(io, path, try std.json.Stringify.valueAlloc(a, record, .{})) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
 }
 
 /// Installs those of `depends`, which are `by`'s, that aren't here or are too old, as `add` does.
@@ -195,7 +192,7 @@ pub fn addNeeded(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Pla
     return changes.items;
 }
 
-/// Fails if anything `id`, from the repository at `first`, needs, or that needs, isn't here and can't be had from `c`.
+/// Fails if anything `id`, from the repository at `first`, needs, directly or not, isn't here and can't be had from `c`.
 fn checkNeeds(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, depends: []const W.Dependency, first: []const u8, why: *Why) Error!void {
     var seen: std.ArrayList([]const u8) = .empty;
     try seen.append(a, id);
@@ -254,8 +251,7 @@ const Found = struct {
     address: []const u8,
 };
 
-/// `id`'s release at `version`, or its newest this Wraith loads, saying why if there's none. One older than `min` is only
-/// given if there's nothing newer.
+/// `id`'s release at `version`, or its newest this Wraith loads, saying why if there's none. One older than `min` is only given if there's nothing newer.
 fn release(a: Allocator, c: *const catalog.Catalog, id: []const u8, version: ?[]const u8, min: ?[]const u8, from: From, why: *Why) Error!Found {
     var old: ?Found = null;
     var failed: ?[]const u8 = null;
@@ -356,8 +352,7 @@ pub fn needing(a: Allocator, all: []const Installed, id: []const u8) error{OutOf
     }
 }
 
-/// Takes out `id` and every plugin that depends on it, unless one was put there by hand. An essential's got again as a game it's
-/// for is played.
+/// Takes out `id` and every plugin that depends on it, unless one was put there by hand. An essential's installed again when a game it's for is played.
 pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why) Error![]Change {
     if (isBuiltin(place, id)) return why.fail("{s} comes with Wraith, so it can only be turned off", .{id});
     const all = try installed(a, place.api, io, place.plugins);
@@ -394,16 +389,14 @@ fn takeOut(a: Allocator, io: std.Io, have: *const Installed, why: *Why) Error!vo
     cwd.deleteTree(io, gone) catch {};
 }
 
-/// What `keep` did, and what it couldn't.
-pub const Kept = struct {
+/// What `prepare` did, and what it couldn't.
+pub const Prepared = struct {
     changes: []const Change,
     problems: []const []const u8,
 };
 
-/// Before a game is played: gets or updates its essentials, takes out or replaces releases the catalog pulled,
-/// updates those it disabled if there's a newer one, and, if `all`, updates its other plugins from the catalog. What's put there by hand is left alone, and what can't
-/// be done is skipped, so it never stops the game.
-pub fn keep(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, here: plugins.games.Here, all: bool) error{OutOfMemory}!Kept {
+/// Before a game is played: installs or updates its essentials, replaces or takes out releases the catalog pulled or disabled, and if `all`, updates its other plugins. What can't be done is skipped, so it never stops the game.
+pub fn prepare(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, here: plugins.games.Here, all: bool) error{OutOfMemory}!Prepared {
     var changes: std.ArrayList(Change) = .empty;
     var problems: std.ArrayList([]const u8) = .empty;
     var why: Why = .{ .a = a };
@@ -424,7 +417,7 @@ pub fn keep(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, h
         const stock = c.stockOf(record.repository orelse continue) orelse continue;
         const pulled = Index.pulled(stock, record.sha256) != null;
         if (!pulled) {
-            if (!(all or Index.disabled(stock, record.sha256) != null) or !fits(have, here)) continue;
+            if (!(all or Index.disabled(stock, record.sha256) != null) or !plugins.games.fits(have.games, here)) continue;
             const newest = Index.pick(Index.find(stock, have.id) orelse continue, null) orelse continue;
             if (!plugins.older(have.version, newest.manifest.plugin.version.slice())) continue;
         }
@@ -440,13 +433,6 @@ pub fn keep(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, h
         try changes.appendSlice(a, done);
     }
     return .{ .changes = changes.items, .problems = problems.items };
-}
-
-/// Whether it's for the game at `here`, or every game.
-fn fits(have: *const Installed, here: plugins.games.Here) bool {
-    if (have.games.len == 0) return true;
-    for (have.games) |set| for (set.tags) |t| if (t.is(here)) return true;
-    return false;
 }
 
 const testing = std.testing;
@@ -526,13 +512,13 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
 
     // A Unity game gets its essential, and again once it's uninstalled
     const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
-    const outcome = try keep(a, io, &c, place, here, false);
+    const outcome = try prepare(a, io, &c, place, here, false);
     try testing.expectEqual(0, outcome.problems.len);
     try testing.expectEqual(1, outcome.changes.len);
     try testing.expectEqualStrings("unity", outcome.changes[0].id);
     try testing.expectEqual(1, (try remove(a, io, place, "unity", &why)).len);
     try testing.expectEqual(null, try versionOf(a, io, place, "unity"));
-    try testing.expectEqual(1, (try keep(a, io, &c, place, here, false)).changes.len);
+    try testing.expectEqual(1, (try prepare(a, io, &c, place, here, false)).changes.len);
 
     // Updated, with everything else, only when told to
     site.releases.clearRetainingCapacity();
@@ -540,8 +526,8 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     _ = try site.publish("Tools", "1.1", false, "", "");
     _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
     c = try site.catalogOf();
-    try testing.expectEqual(0, (try keep(a, io, &c, place, here, false)).changes.len);
-    try testing.expectEqual(1, (try keep(a, io, &c, place, here, true)).changes.len);
+    try testing.expectEqual(0, (try prepare(a, io, &c, place, here, false)).changes.len);
+    try testing.expectEqual(1, (try prepare(a, io, &c, place, here, true)).changes.len);
     try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "tools")).?);
 
     // Turned off, so it's updated even when the rest aren't
@@ -551,7 +537,7 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
     site.disabled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Broken by a patch\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "tools" }))).?.sha256});
     c = try site.catalogOf();
-    try testing.expectEqual(1, (try keep(a, io, &c, place, here, false)).changes.len);
+    try testing.expectEqual(1, (try prepare(a, io, &c, place, here, false)).changes.len);
     try testing.expectEqualStrings("1.2", (try versionOf(a, io, place, "tools")).?);
     site.disabled = "";
 
@@ -561,7 +547,7 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
     site.pulled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Unsafe\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "tools" }))).?.sha256});
     c = try site.catalogOf();
-    const gone = try keep(a, io, &c, place, here, false);
+    const gone = try prepare(a, io, &c, place, here, false);
     try testing.expectEqual(1, gone.changes.len);
     try testing.expectEqual(null, gone.changes[0].version);
     try testing.expectEqual(null, try versionOf(a, io, place, "tools"));
@@ -719,17 +705,17 @@ test "one from another repository only updates from there, and its essentials do
     _ = try add(a, io, &c, place, "both", null, mine_at, false, &why);
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "both")).?);
     try testing.expectEqualStrings(mine_at, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "both" }))).?.repository.?);
-    // What it needs is from its own
+    // What it needs is from the same repository
     _ = try add(a, io, &c, place, "tools", null, null, false, &why);
     try testing.expectEqualStrings("3.0", (try versionOf(a, io, place, "base")).?);
 
     const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
-    try testing.expectEqual(0, (try keep(a, io, &c, place, here, true)).changes.len);
+    try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
 
     // Installed from the site, so another's newer one isn't taken for it
     _ = try remove(a, io, place, "base", &why);
     _ = try add(a, io, &c, place, "base", null, Repository.site, false, &why);
-    try testing.expectEqual(0, (try keep(a, io, &c, place, here, true)).changes.len);
+    try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "base")).?);
     const newer = [_]W.Dependency{.{ .id = .from("base"), .min = .from("2.0") }};
     try testing.expectError(error.Failed, addNeeded(a, io, &c, place, "the project", &newer, &why));
@@ -737,7 +723,7 @@ test "one from another repository only updates from there, and its essentials do
 
     // Its repository's gone, so it stays as it is
     c.others = &.{};
-    try testing.expectEqual(0, (try keep(a, io, &c, place, here, true)).changes.len);
+    try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
     try testing.expectError(error.Failed, add(a, io, &c, place, "both", null, null, false, &why));
     try testing.expectError(error.Failed, add(a, io, &c, place, "tools", null, mine_at, false, &why));
     try testing.expect(std.mem.endsWith(u8, why.text, "which isn't one of your repositories"));

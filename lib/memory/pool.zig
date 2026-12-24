@@ -18,6 +18,7 @@ pub fn Pool(comptime T: type) type {
 
         /// The most memory an arena keeps for reuse. Null for all of it.
         limit: ?usize = null,
+
         lock: SpinLock = .{},
         spare: std.ArrayList(*T) = .empty,
         is_over: bool = false,

@@ -1,4 +1,4 @@
-//! Draws with Vulkan, using our own command buffers on the game's present queue. They take over the present's semaphores, and load the game's image and leave it ready to present.
+//! Draws with Vulkan, using our own command buffers on the game's present queue. They take over the present's semaphores, and leave the image ready to present.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -77,6 +77,7 @@ const Slot = struct {
 
     /// What the present, or who's next, waits on.
     semaphore: Vk.VkSemaphore = none(Vk.VkSemaphore),
+
     vertices: Buffer = .{},
     indices: Buffer = .{},
 };
@@ -106,6 +107,7 @@ pub const Guest = struct {
 
     /// Takes our place in what the game's present waits on.
     chain: root.Chain,
+
     commands: Vk.VkCommandPool = none(Vk.VkCommandPool),
     upload: Slot = .{},
     slots: [in_flight]Slot = @splat(.{}),
@@ -113,6 +115,7 @@ pub const Guest = struct {
 
     /// `drawing` for each semaphore waited on. Reused.
     stages: std.ArrayList(Vk.VkPipelineStageFlags) = .empty,
+
     sampler: Vk.VkSampler = none(Vk.VkSampler),
     set_layout: Vk.VkDescriptorSetLayout = none(Vk.VkDescriptorSetLayout),
     layout: Vk.VkPipelineLayout = none(Vk.VkPipelineLayout),
@@ -130,6 +133,7 @@ pub const Guest = struct {
 
     /// Each is found by where it is here, one less than its `root.Texture`. Null is free.
     textures: std.ArrayList(?Texture) = .empty,
+
     pools: std.ArrayList(Vk.VkDescriptorPool) = .empty,
 
     const Target = struct { view: Vk.VkImageView = none(Vk.VkImageView), frame: Vk.VkFramebuffer = none(Vk.VkFramebuffer) };
@@ -540,23 +544,23 @@ pub const Guest = struct {
 };
 
 /// What a swapchain's images are read back as, and if red and blue are the other way round.
-fn readAs(format: Vk.VkFormat) ?struct { root.Format, bool } {
+fn readAs(format: Vk.VkFormat) ?root.Format {
     return switch (format) {
-        .VK_FORMAT_R8G8B8A8_UNORM, .VK_FORMAT_A8B8G8R8_UNORM_PACK32 => .{ .r8g8b8a8_unorm, false },
-        .VK_FORMAT_R8G8B8A8_SRGB, .VK_FORMAT_A8B8G8R8_SRGB_PACK32 => .{ .r8g8b8a8_srgb, false },
-        .VK_FORMAT_B8G8R8A8_UNORM => .{ .b8g8r8a8_unorm, false },
-        .VK_FORMAT_B8G8R8A8_SRGB => .{ .b8g8r8a8_srgb, false },
-        .VK_FORMAT_A2B10G10R10_UNORM_PACK32 => .{ .a2b10g10r10_unorm, false },
-        .VK_FORMAT_A2R10G10B10_UNORM_PACK32 => .{ .a2b10g10r10_unorm, true },
-        .VK_FORMAT_R16G16B16A16_SFLOAT => .{ .r16g16b16a16_sfloat, false },
+        .VK_FORMAT_R8G8B8A8_UNORM, .VK_FORMAT_A8B8G8R8_UNORM_PACK32 => .r8g8b8a8_unorm,
+        .VK_FORMAT_R8G8B8A8_SRGB, .VK_FORMAT_A8B8G8R8_SRGB_PACK32 => .r8g8b8a8_srgb,
+        .VK_FORMAT_B8G8R8A8_UNORM => .b8g8r8a8_unorm,
+        .VK_FORMAT_B8G8R8A8_SRGB => .b8g8r8a8_srgb,
+        .VK_FORMAT_A2B10G10R10_UNORM_PACK32 => .a2b10g10r10_unorm,
+        .VK_FORMAT_A2R10G10B10_UNORM_PACK32 => .a2r10g10b10_unorm,
+        .VK_FORMAT_R16G16B16A16_SFLOAT => .r16g16b16a16_sfloat,
         else => null,
     };
 }
 
-/// See `root.capture`. Signals the semaphores it waited on again, so the present works as before. Everything made here is freed after.
+/// See `root.capture`. Signals the semaphores it waited on again, so the present works as before.
 pub fn capture(a: std.mem.Allocator, handles: anytype, size: [2]u32, chain: root.Chain) root.CaptureError!root.Captured {
     if (!handles.copyable) return error.Unsupported;
-    const format, const swaps = readAs(@fromBackingInt(@bitCast(handles.format))) orelse return error.Unsupported;
+    const format = readAs(@fromBackingInt(@bitCast(handles.format))) orelse return error.Unsupported;
     var g: Guest = try .bare(a, handles, chain);
     defer g.deinit();
     const swapchain: Vk.VkSwapchainKHR = @fromBackingInt(handles.swapchain);
@@ -595,24 +599,22 @@ pub fn capture(a: std.mem.Allocator, handles: anytype, size: [2]u32, chain: root
     const waits = chain.pass(chain.ctx, 0) orelse &.{};
     try g.submit(s, waits, waits);
     try g.wait(s);
-    const c: root.Captured = try .copy(a, @ptrCast(buffer.at.?), pitch, size[0], size[1], format, false);
-    if (swaps) c.swapTens();
-    return c;
+    return .copy(a, @ptrCast(buffer.at.?), pitch, size[0], size[1], format, false);
 }
 
-/// See `root.read`. Every level, copied to a buffer packed as `root.Levels` is, in the layout it says it's in between frames.
+/// See `root.read`. Every level, copied to a buffer packed as `root.Levels` is, in the layout `texture` has between frames.
 pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, chain: root.Chain, why: *root.Unsupported) root.CaptureError!root.Read {
     if (texture.handle == 0) return error.Failed;
-    var levels: root.Levels = try .init(a, why, root.Format.fromVulkan(texture.format) orelse return root.unsupported(why, .{ .vulkan = texture.format }), texture.width, texture.height, texture.levels);
+    var levels: root.Levels = try .init(a, why, root.Format.fromVulkan(texture.format) orelse return root.unsupported(why, .{ .vulkan = texture.format }), texture.width, texture.height, texture.levels, texture.first(texture.width, texture.height, texture.levels));
     errdefer levels.deinit(a);
     var g: Guest = try .bare(a, handles, chain);
     defer g.deinit();
     var buffer: Buffer = try .init(&g, levels.read.pixels.len, .{ .VK_BUFFER_USAGE_TRANSFER_DST_BIT = true });
     defer buffer.deinit(&g);
-    const parts = try a.alloc(Vk.VkBufferImageCopy, texture.levels);
+    const parts = try a.alloc(Vk.VkBufferImageCopy, levels.read.levels);
     defer a.free(parts);
     var offset: usize = 0;
-    for (parts, 0..) |*p, l| {
+    for (parts, levels.first..) |*p, l| {
         const level: u5 = @intCast(l);
         p.* = .{
             .bufferOffset = offset,
@@ -660,6 +662,7 @@ pub const Shared = struct {
 
     /// Where it stays, for the textures.
     g: *Guest,
+
     family: u32,
     swapchain: u64,
     format: u32,
@@ -667,6 +670,7 @@ pub const Shared = struct {
 
     /// Red and blue are the other way round in theirs.
     swaps: bool,
+
     desc: struct { Width: u32, Height: u32 },
     awaited: Awaited(Opened),
     timer: ?Timer,
@@ -730,7 +734,10 @@ pub const Shared = struct {
         const device: Vk.VkDevice = @fromBackingInt(@bitCast(back.device));
         if (Vk.vkGetDeviceProcAddr(device, "vkGetMemoryWin32HandlePropertiesKHR") == null) return error.TooLate;
         if (!back.copyable) return error.Failed;
-        const format, const swaps = readAs(@fromBackingInt(@bitCast(back.format))) orelse return error.Failed;
+        const theirs = readAs(@fromBackingInt(@bitCast(back.format))) orelse return error.Failed;
+        // D3D11 only has the other one
+        const swaps = theirs == .a2r10g10b10_unorm;
+        const format: root.Format = if (swaps) .a2b10g10r10_unorm else theirs;
         const a = back.with.a;
         const g = try a.create(Guest);
         errdefer a.destroy(g);

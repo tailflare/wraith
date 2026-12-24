@@ -35,6 +35,7 @@ fibers: ?*Fibers = null,
 
 /// By text, which is ours.
 sigs: std.hash_map.String(Scan) = .empty,
+
 watch: os.module.Watch = undefined,
 
 /// The game's C#, for names that use it.
@@ -86,6 +87,7 @@ const Name = struct {
 
     /// Evaluations under way, which keep it once it's removed.
     holds: u32 = 0,
+
     removed: bool = false,
 };
 
@@ -385,6 +387,7 @@ const Lookup = struct {
 
     /// Why the last name asked for isn't anywhere.
     miss: ?Error = null,
+
     why: Problem,
 
     fn env(l: *Lookup) Location.Env {

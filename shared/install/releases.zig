@@ -70,6 +70,7 @@ pub const File = struct {
 
     /// In hex.
     sha256: []const u8,
+
     size: u64,
 };
 

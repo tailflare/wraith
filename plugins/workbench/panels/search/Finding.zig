@@ -1,6 +1,5 @@
 //! A search across its passes: what it's for, the running pass, and any error. Tool thread only.
 
-const std = @import("std");
 const wraith = @import("wraith");
 const lib_view = @import("lib_view");
 const Shared = @import("../../Shared.zig");
@@ -30,8 +29,7 @@ pass: Promise = .none,
 /// Why the last pass couldn't be.
 problem: Text = .{},
 
-const Result = skry.Result(W.SearchError, u64);
-const Promise = Skry.Promise(Result);
+const Promise = Skry.Promise(skry.Result(W.SearchError, u64));
 
 pub fn deinit(f: *Finding) void {
     f.leave();
@@ -41,8 +39,8 @@ pub fn deinit(f: *Finding) void {
 }
 
 fn leave(f: *Finding) void {
-    if (f.pass.table != null) f.pass.drop();
-    if (f.search.table != null) f.search.drop();
+    f.pass.drop();
+    f.search.drop();
     f.pass = .none;
     f.search = .none;
     f.state = .{};
@@ -93,9 +91,9 @@ pub fn follow(f: *Finding) bool {
         if (!f.state.running) f.unbegin();
         return false;
     }
-    if (!f.pass.settled()) return false;
+    const got = lib_view.answered(&f.pass) orelse return false;
     const first = f.state.passes == 1;
-    f.took() catch |err| {
+    _ = got catch |err| {
         f.problem.set(f.shared.a, f.shared.why(err)) catch {};
         f.unbegin();
         return false;
@@ -111,15 +109,6 @@ fn unbegin(f: *Finding) void {
     f.search.drop();
     f.search = .none;
     f.state = .{};
-}
-
-fn took(f: *Finding) !void {
-    const p = f.pass;
-    defer p.drop();
-    f.pass = .none;
-    var out: Result = undefined;
-    try p.take(&out);
-    _ = try out.get();
 }
 
 /// The pass under way, which leaves what there was.

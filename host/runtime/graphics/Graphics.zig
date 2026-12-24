@@ -5,10 +5,12 @@ const os = @import("lib_os");
 const usage = @import("lib_usage");
 const gfx = @import("host_gfx");
 const gpu = @import("lib_gpu");
+const Queued = @import("Queued.zig");
 const Fibers = @import("host_fibers").Fibers;
 const wraith = @import("wraith");
 const FrameStats = @import("FrameStats.zig");
 const Loop = @import("../time/Loop.zig");
+const Pacing = @import("../time/Pacing.zig");
 const Input = @import("../input/Input.zig");
 const Layers = @import("../overlay/Layers.zig");
 const Phases = @import("Phases.zig");
@@ -32,6 +34,9 @@ phases: Phases,
 
 /// The game's frames.
 loop: Loop,
+
+/// When they wait, to limit them.
+pacing: Pacing,
 
 /// When the last frame was passed on, and stats since then. Render thread only.
 presented: u64 = 0,
@@ -60,7 +65,11 @@ drawers: std.ArrayList(*Drawer) = .empty,
 frame: ?W.Frame = null,
 api: ?W.GraphicsApi = null,
 hints: Things.Newest(W.ColorSpace, applyHint),
+queued: Queued,
 fullscreens: Things.Newest(W.Fullscreen, applyFullscreen),
+counts_asked: Things.Newest(bool, applyCounting),
+marks_asked: Things.Newest(gfx.Resources.Marked, gfx.Resources.mark),
+saves_asked: Things.Newest(bool, applySaving),
 
 /// The list `told` goes through, reused. Guarded by `render_lock`.
 telling: std.ArrayList(*Drawer) = .empty,
@@ -76,7 +85,7 @@ looking: Fibers.Group = .{},
 
 /// Don't move it after this. Hooks nothing until `start`.
 pub fn init(g: *Graphics, a: std.mem.Allocator, fibers: *Fibers) void {
-    g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .hints = .{ .a = a }, .fullscreens = .{ .a = a } };
+    g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .pacing = .init(a), .queued = .{ .time = usage.timing.find("", .scope, "Waiting for the graphics card") catch null }, .hints = .{ .a = a }, .fullscreens = .{ .a = a }, .counts_asked = .{ .a = a }, .marks_asked = .{ .a = a }, .saves_asked = .{ .a = a } };
 }
 
 /// Adds the phases from `unit`, the API's. What rounds are for goes through `bridges`.
@@ -112,8 +121,12 @@ pub fn deinit(g: *Graphics, out: ?*Writer) bool {
     g.phases.deinit();
     g.drawers.deinit(g.a);
     g.telling.deinit(g.a);
+    g.pacing.deinit();
     g.hints.deinit();
     g.fullscreens.deinit();
+    g.counts_asked.deinit();
+    g.marks_asked.deinit();
+    g.saves_asked.deinit();
     return true;
 }
 
@@ -149,6 +162,11 @@ pub fn currentApi(g: *Graphics) ?W.GraphicsApi {
     return g.api;
 }
 
+/// What the game's made and used. Null until it's presented.
+pub fn resources(g: *Graphics) ?*gfx.Resources {
+    return (g.paths orelse return null).resources();
+}
+
 // `gfx.Listener`, on the render thread
 
 pub fn onAttach(g: *Graphics, f: *const gfx.Frame) void {
@@ -161,6 +179,13 @@ pub fn onAttach(g: *Graphics, f: *const gfx.Frame) void {
 }
 
 pub fn onFrame(g: *Graphics, f: *const gfx.Frame) void {
+    g.drawOn(f);
+    // Last, so what's after it takes as long each time
+    g.pacing.beforePresent();
+    g.presented = os.time.nanos();
+}
+
+fn drawOn(g: *Graphics, f: *const gfx.Frame) void {
     g.lockRender();
     defer g.unlockRender();
     g.setFrame(f.*);
@@ -170,20 +195,25 @@ pub fn onFrame(g: *Graphics, f: *const gfx.Frame) void {
         i.deliver();
     }
     g.phases.beforePresent();
-    g.presented = os.time.nanos();
 }
 
-pub fn onShown(g: *Graphics, _: *const gfx.Frame) void {
+pub fn onShown(g: *Graphics, f: *const gfx.Frame) void {
     if (g.showing) |r| if (g.presented != 0) r.add(os.time.nanos() -| g.presented);
     g.presented = 0;
     g.loop.shown();
-    g.lockRender();
-    defer g.unlockRender();
-    g.phases.afterPresent();
-    if (g.input) |i| i.shown();
+    {
+        g.lockRender();
+        defer g.unlockRender();
+        g.phases.afterPresent();
+        if (g.input) |i| i.shown();
+    }
+    // Last, so the next frame starts right after
+    g.queued.shown(&f.device, g.pacing.queued());
+    g.pacing.afterPresent();
 }
 
 pub fn onResize(g: *Graphics, _: *const gfx.Frame) void {
+    g.queued.letGo();
     g.lockRender();
     defer g.unlockRender();
     for (g.toTell()) |d| if (d.attached) d.tell(.resizing);
@@ -191,6 +221,7 @@ pub fn onResize(g: *Graphics, _: *const gfx.Frame) void {
 }
 
 pub fn onDetach(g: *Graphics, _: *const gfx.Frame) void {
+    g.queued.letGo();
     g.lockRender();
     defer g.unlockRender();
     for (g.toTell()) |d| if (d.attached) d.tell(.detach);
@@ -338,13 +369,9 @@ pub const Drawer = struct {
         d.thing.things.tasks.runInGame(C{ .drawer = d, .told = told }, C.run);
     }
 
-    fn of(t: *Things.Thing) *Drawer {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     /// Detaches it now, from the render thread or under its lock, then waits out its calls and drops it.
     fn end(t: *Things.Thing) void {
-        const d = of(t);
+        const d = t.as(Drawer);
         const g = d.graphics;
         const holding = g.render_holder.load(.acquire) == os.thread.currentId();
         if (!holding) g.lockRender();
@@ -355,7 +382,7 @@ pub const Drawer = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const d = of(t);
+        const d = t.as(Drawer);
         d.graphics.a.destroy(d);
     }
 };
@@ -370,8 +397,18 @@ fn applyFullscreen(how: ?W.Fullscreen) void {
     gfx.fullscreen.set(how orelse .{});
 }
 
+fn applySaving(on: ?bool) void {
+    gfx.Resources.saving.store(on orelse false, .monotonic);
+}
+
+fn applyCounting(on: ?bool) void {
+    gfx.Resources.counting.store(on orelse false, .monotonic);
+}
+
 test {
     _ = FrameStats;
+    _ = Pacing;
+    _ = Queued;
     _ = @import("LivePicture.zig");
     _ = @import("tests.zig");
 }

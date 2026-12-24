@@ -7,6 +7,7 @@ struct Listed {
 
     /// Cameras that aren't the game's, shown, added or changed.
     unusedCameras: bool = false,
+
     characters: bool = true,
     things: bool = true,
 }

@@ -26,6 +26,7 @@ api: *const Api,
 
 /// What its code sees.
 checked: ?PluginSkry.Checked.Seen = null,
+
 entries: Entries = .{},
 
 /// Once its things are gone.
@@ -137,18 +138,14 @@ pub const Stub = struct {
         s.to.invoke(.{ args, result });
     }
 
-    fn of(t: *Things.Thing) *Stub {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     /// Waits out running calls. Later ones do nothing.
     fn end(t: *Things.Thing) void {
-        of(t).to.end();
+        t.as(Stub).to.end();
     }
 
     /// Kept till its entries go, as code can still call it.
     fn destroy(t: *Things.Thing) void {
-        const s = of(t);
+        const s = t.as(Stub);
         s.entries.lock.lock();
         defer s.entries.lock.unlock();
         s.entries.retired.append(&s.retired);
@@ -204,14 +201,10 @@ const Caller = struct {
         c.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Caller {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(_: *Things.Thing) void {}
 
     fn destroy(t: *Things.Thing) void {
-        const c = of(t);
+        const c = t.as(Caller);
         c.plan.deinit(gpa);
         gpa.destroy(c);
     }
@@ -230,7 +223,6 @@ const plain = blk: {
     break :blk list[0..list.len].*;
 };
 
-/// Null for one that isn't of the enum.
 fn conventionOf(c: W.CallConvention) ?Unit.Convention {
     return switch (c) {
         .c => .c,

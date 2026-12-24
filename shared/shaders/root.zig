@@ -90,6 +90,8 @@ pub const Compiler = struct {
                 .geometry => .SLANG_STAGE_GEOMETRY,
                 .pixel => .SLANG_STAGE_FRAGMENT,
                 .compute => .SLANG_STAGE_COMPUTE,
+                .amplification => .SLANG_STAGE_AMPLIFICATION,
+                .mesh => .SLANG_STAGE_MESH,
                 _ => return said.wrong("unknown stage", .{}),
             }, &entry, &why), &why);
         } else if (module.findEntryPointByName(entry_name, &entry) < 0) return said.wrong("no function {s} with a stage, like [shader(\"pixel\")]", .{entry_name});
@@ -125,6 +127,7 @@ pub const Compiler = struct {
 pub const Made = struct {
     /// Null if it didn't compile.
     bytecode: ?[]const u8 = null,
+
     messages: []const W.ShaderMessage = &.{},
 
     /// D3D9's alone.

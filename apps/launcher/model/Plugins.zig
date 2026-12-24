@@ -3,6 +3,7 @@
 const std = @import("std");
 const W = @import("wraith").Wraith;
 const C = @import("shared_commands").Commands;
+const listing = @import("shared_plugin_listing");
 const engines = @import("shared_games").detect.rules;
 const Calls = @import("Calls.zig");
 const Model = @import("Model.zig");
@@ -19,6 +20,7 @@ names: Cached(C.Names, "Wraith.Commands.Names") = .{},
 
 /// It's changed since the ask in flight, so it's asked again.
 again: bool = false,
+
 show: Show = .yours,
 find: std.ArrayList(u8) = .empty,
 
@@ -50,6 +52,7 @@ file: Cached(C.PackageFile, "Wraith.Commands.PackageFile") = .{},
 
 /// How many times one's been read.
 file_reads: u64 = 0,
+
 file_installed: bool = false,
 
 pub const Show = enum { yours, installed, updates, all };
@@ -57,6 +60,7 @@ pub const Show = enum { yours, installed, updates, all };
 pub const Work = struct {
     /// "" for every update.
     id: []const u8,
+
     doing: W.PluginDoing,
 
     /// The ask whose answer shows it, or 0 while the daemon does it.
@@ -183,22 +187,12 @@ pub fn working(p: *const Plugins) ?Shown {
 }
 
 pub fn listingOf(p: *const Plugins, id: []const u8) ?*const W.PluginListing {
-    for (p.all.items) |*l| if (std.mem.eql(u8, l.id.slice(), id)) return l;
-    return null;
-}
-
-/// Whether the catalog has a newer version than the one installed.
-pub fn hasUpdate(l: *const W.PluginListing) bool {
-    if (l.builtin or l.byHand) return false;
-    const have = l.installed.optional() orelse return false;
-    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.manifest.plugin.version.slice());
-    const next = std.SemanticVersion.parse(l.manifest.plugin.version.slice()) catch return false;
-    return next.order(now) == .gt;
+    return listing.find(p.all.items, id);
 }
 
 pub fn updates(p: *const Plugins) usize {
     var n: usize = 0;
-    for (p.all.items) |*l| n += @intFromBool(hasUpdate(l));
+    for (p.all.items) |*l| n += @intFromBool(listing.hasUpdate(l));
     return n;
 }
 
@@ -220,7 +214,7 @@ pub fn picked(p: *const Plugins, a: std.mem.Allocator, builtins: bool) error{Out
         if (!builtins and !switch (p.show) {
             .yours => l.yours > 0 or l.installed.optional() != null,
             .installed => l.installed.optional() != null,
-            .updates => hasUpdate(l),
+            .updates => listing.hasUpdate(l),
             .all => true,
         }) continue;
         if (p.find.items.len > 0 and !matches(l, p.find.items)) continue;
@@ -228,15 +222,10 @@ pub fn picked(p: *const Plugins, a: std.mem.Allocator, builtins: bool) error{Out
     }
     std.mem.sort(*const W.PluginListing, out.items, {}, struct {
         fn less(_: void, x: *const W.PluginListing, y: *const W.PluginListing) bool {
-            return rank(x.essential, x.neededBy.len) < rank(y.essential, y.neededBy.len);
+            return listing.rank(x.essential, x.neededBy.len) < listing.rank(y.essential, y.neededBy.len);
         }
     }.less);
     return out.items;
-}
-
-/// Where a plugin's listed: essentials first, those others need last.
-pub fn rank(essential: bool, needed_by: usize) u2 {
-    return if (essential) 0 else if (needed_by > 0) 2 else 1;
 }
 
 fn matches(l: *const W.PluginListing, text: []const u8) bool {

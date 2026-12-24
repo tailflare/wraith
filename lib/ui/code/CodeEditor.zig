@@ -24,6 +24,7 @@ buffer: Buffer,
 
 /// Null for plain text.
 colours: ?Colours = null,
+
 finding: Finding,
 completing: Completing,
 read_only: bool = false,

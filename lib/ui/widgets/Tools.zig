@@ -89,6 +89,7 @@ pub const Kind = enum {
 
     /// It's on.
     on,
+
     danger,
 };
 
@@ -97,6 +98,7 @@ pub const Button = struct {
 
     /// Only its icon, with its label as its tip.
     bare: bool = false,
+
     kind: Kind = .plain,
     enabled: bool = true,
     tip: []const u8 = "",

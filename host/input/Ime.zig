@@ -1,4 +1,4 @@
-//! Lets our text boxes use the IME in games that turn it off, and puts its windows at the caret. The game's own `ImmAssociateContext` calls wait meanwhile.
+//! Lets our text boxes use the IME in games that turn it off. The game's own `ImmAssociateContext` calls wait meanwhile.
 
 const Ime = @This();
 
@@ -33,6 +33,7 @@ in: *Input,
 
 /// Any thread writes, the window thread applies.
 lock: os.sync.Mutex = .{},
+
 typing: bool = false,
 placement: ?window.Caret = null,
 queued: Atomic(bool) = .init(false),

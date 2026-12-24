@@ -55,6 +55,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
         pub const Callback = struct {
             /// The function or object it stands for.
             held: L.Held,
+
             kind: *Kind,
 
             /// What its `Skry.AnyValue`s are.
@@ -62,6 +63,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
 
             /// Whose it is.
             life: *script.Life,
+
             identity: ?Identity = null,
 
             /// How many times it was handed out and not released, under the script's lock.
@@ -69,6 +71,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
 
             /// Releases since then, under `dead_lock`.
             holders_gone: usize = 0,
+
             answers: Answers,
             prev: ?*Callback = null,
             next: ?*Callback = null,
@@ -88,6 +91,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
 
             /// Null for a `Done`.
             type: ?Unit.TypeId,
+
             resolver: rt.Resolver,
 
             pub fn fail(p: Pending) void {
@@ -177,7 +181,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             cx.handOver();
         }
 
-        /// Pushes the function and its arguments as script values, which the script now owns.
+        /// Pushes the function and its arguments as script values, which the script owns from here.
         fn prepare(cx: *S.Call, cb: *Callback, method: ?[]const u8, c: Calling) Fail!?struct { L.Callee, []const L.Value } {
             const callee = try L.callee(cx, cb.held, method) orelse return null;
             errdefer L.dropCallee(cx.on, callee);
@@ -196,7 +200,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             return .{ callee, args };
         }
 
-        /// An async function's promise, given back now.
+        /// An async function's promise, given back at once.
         fn promise(cx: *S.Call, name: []const u8, inner: ?Unit.TypeId, result: Value) Fail!Pending {
             const core = cx.core;
             var resolver: rt.Resolver = .none;

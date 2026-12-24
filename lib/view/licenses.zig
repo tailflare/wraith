@@ -1,5 +1,4 @@
-//! What's used and whose: each licence's name in a list, and the picked one's text beside it. The same in the overlay,
-//! the launcher and setup.
+//! What's used and whose: each licence's name in a list, and the picked one's text beside it.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;

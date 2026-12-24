@@ -1,4 +1,4 @@
-//! ImGui viewports: windows for panels dragged out of the main one, each a `W.Window`. Positions are relative to the main window's top left. On its own thread.
+//! ImGui viewports: windows for panels dragged out of the main one, each a `W.Window`. Positions are from the main window's top left. On its own thread.
 
 const std = @import("std");
 const gpu = @import("lib_gpu");
@@ -22,16 +22,19 @@ const backend = c.ImGuiBackendFlags_PlatformHasViewports | c.ImGuiBackendFlags_R
 pub const Owner = struct {
     ctx: *anyopaque,
 
-    /// Creates a hidden window, or returns null if it can't.
+    /// Creates a hidden window.
     create: *const fn (ctx: *anyopaque, shape: W.WindowShape) W.Window,
 
     /// The current drawing device. `error.DeviceLost` while it's being remade.
     drawing: *const fn (ctx: *anyopaque) anyerror!Drawing,
 
-    /// Drawing failed, and nothing here uses the device any more.
+    /// Drawing failed, and nothing here uses the device after.
     failed: *const fn (ctx: *anyopaque) void,
 
     places: ?Places,
+
+    /// Presents on a thread apart, so the game never waits for a display. Its device needs `Device.share`.
+    apart: bool = false,
 };
 
 /// Whoever says where the windows in them are.
@@ -305,10 +308,13 @@ pub fn after(v: *Viewports) void {
             d.appearing = null;
         };
         if (vp.*.Flags & c.ImGuiViewportFlags_IsMinimized != 0 or vp.*.DrawData == null) continue;
-        v.draw(d, vp.*.DrawData) catch |err| return v.fail(err);
-        p.queue.append(v.a, d) catch continue;
+        p.queue.ensureUnusedCapacity(v.a, 1) catch continue;
+        if (v.draw(d, vp.*.DrawData) catch |err| return v.fail(err)) p.queue.appendAssumeCapacity(d);
     }
-    if (idle and p.queue.items.len > 0) p.start() catch |err| {
+    if (!idle or p.queue.items.len == 0) return;
+    // The device is also the main window's, and only one thread can use it at a time
+    if (!v.owner.apart) return p.present();
+    p.start() catch |err| {
         log.err("can't show windows outside the main one: {t}", .{err});
         v.broken = true;
     };
@@ -322,7 +328,8 @@ fn fail(v: *Viewports, err: anyerror) void {
     v.broken = true;
 }
 
-fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !void {
+/// False if the display hasn't taken its last frame yet.
+fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !bool {
     const with = try v.owner.drawing(v.owner.ctx);
     const size = d.shape.rect;
     // Its device has been remade since
@@ -332,6 +339,7 @@ fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !void {
     };
     if (d.screen == null) d.screen = try .init(with.device, @fromBackingInt(@bitCast(d.window.handle())), .{ .width = size.width, .height = size.height, .clear = d.shape.clear });
     const screen = &d.screen.?;
+    if (!screen.ready(0)) return false;
     try screen.resize(size.width, size.height);
     const target = try screen.target();
     var f = try v.surface.frameOf(data, with.names);
@@ -343,9 +351,10 @@ fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !void {
     defer _ = span.end();
     with.drawer.clear(target, .{ 0, 0, 0, if (d.shape.clear) 0 else 1 });
     try with.drawer.draw(target, f);
+    return true;
 }
 
-/// Presents its windows on a thread apart, as a present can wait for the display.
+/// Presents its windows, on a thread apart if the owner wants.
 const Presenter = struct {
     thread: ?os.thread.Thread = null,
     go: os.sync.Signal = .{},
@@ -360,7 +369,7 @@ const Presenter = struct {
 
     /// Presents what's queued.
     fn start(p: *Presenter) error{SystemResources}!void {
-        if (p.thread == null) p.thread = try os.thread.spawn("Wraith windows", p, run);
+        if (p.thread == null) p.thread = try os.thread.spawn("Presenting windows", p, run);
         p.busy.store(true, .release);
         p.go.set();
     }
@@ -383,17 +392,21 @@ const Presenter = struct {
         p.queue = .empty;
     }
 
+    fn present(p: *Presenter) void {
+        for (p.queue.items) |d| {
+            _ = d.screen.?.present(false) catch |err| {
+                p.failed = err;
+                return;
+            };
+            d.presented = true;
+        }
+    }
+
     fn run(p: *Presenter) void {
         while (true) {
             _ = p.go.wait(null);
             if (p.over) return;
-            for (p.queue.items) |d| {
-                _ = d.screen.?.present(false) catch |err| {
-                    p.failed = err;
-                    break;
-                };
-                d.presented = true;
-            }
+            p.present();
             p.busy.store(false, .release);
             p.done.set();
         }
@@ -460,7 +473,6 @@ pub fn isFocused(v: *Viewports) bool {
     return false;
 }
 
-/// Null if it's the main one, or gone.
 pub fn windowOf(v: *Viewports, id: c.ImGuiID) ?W.Window {
     c.ImGui_SetCurrentContext(v.surface.context);
     const d = dataOf(c.ImGui_FindViewportByID(id)) orelse return null;

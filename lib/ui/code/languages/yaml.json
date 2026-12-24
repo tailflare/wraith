@@ -1,0 +1,9 @@
+{
+  "name": "YAML",
+  "extensions": ["yaml", "yml"],
+  "comments": [{ "begin": "#" }],
+  "strings": [{ "begin": "\"", "end": "\"", "escapes": ["\\"] }],
+  "words": { "constant": "true false null" },
+  "named": ":",
+  "letters": "-."
+}

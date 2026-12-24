@@ -62,6 +62,7 @@ const Now = struct {
 
     /// A heading for the rows after it, without a `value`.
     heading: bool = false,
+
     name: []const u8,
     value: []const u8 = "",
 

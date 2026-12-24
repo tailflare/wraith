@@ -11,8 +11,24 @@ const Skry = wraith.Skry;
 
 const gpa = usage.heap.named("jobs");
 
+/// A promise answered at once with what `work` gives for `ctx` and an allocator for the result.
+pub fn now(runtime: rt.Runtime, comptime R: type, ctx: anytype, comptime work: anytype) Skry.Promise(R) {
+    const pair = rt.make(runtime, Skry.Promise(R)) catch return .none;
+    if (work(ctx, rt.holding(&pair.resolver))) |given| rt.resolve(pair.resolver, given) else |_| pair.resolver.fail(.internal);
+    return pair.promise;
+}
+
 /// Runs `work` with copies of `args` and an allocator for its result. `held` stays alive until it's done.
 pub fn start(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
+    return startOn(.blocking, tasks, R, held, args, work);
+}
+
+/// As `start`, but on the task itself, for what waits on other calls and doesn't block.
+pub fn later(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
+    return startOn(.task, tasks, R, held, args, work);
+}
+
+fn startOn(comptime on: enum { blocking, task }, tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
     const Job = struct {
         tasks: *Tasks,
         resolver: rt.Resolver,
@@ -23,14 +39,18 @@ pub fn start(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comp
         const Job = @This();
 
         fn run(j: *Job) void {
-            j.tasks.fibers.runBlocking(j, blocking);
+            if (on == .blocking) j.tasks.fibers.runBlocking(j, elsewhere) else j.call();
             j.free();
         }
 
-        fn blocking(j: *Job) void {
+        fn elsewhere(j: *Job) void {
             defer Tasks.letGo();
+            j.call();
+        }
+
+        fn call(j: *Job) void {
             const given: R = @call(.auto, work, j.args ++ .{rt.holding(&j.resolver)});
-            // Not in use any more
+            // Nobody will take it
             if (j.resolver.cancelled()) drop(R, given);
             rt.resolve(j.resolver, given);
         }
@@ -80,7 +100,7 @@ pub fn drop(comptime R: type, given: R) void {
     if (!@hasDecl(R, "get")) return;
     const value = given.get() catch return;
     const V = @TypeOf(value);
-    if (V == Skry.Blob) return if (value.owner.table != null) value.owner.drop();
+    if (V == Skry.Blob) return value.owner.drop();
     if (@typeInfo(V) == .@"struct" and @hasDecl(V, "drop")) value.drop();
 }
 

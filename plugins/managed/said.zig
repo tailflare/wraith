@@ -183,7 +183,7 @@ pub fn Said(comptime R: type) type {
     };
 }
 
-/// A number, flag or character, or null if it isn't one.
+/// A number, flag or character.
 fn plain(a: Allocator, kind: t.ElementType, text: []const u8) ?Value {
     switch (kind) {
         .boolean => return if (std.mem.eql(u8, text, "true") or std.mem.eql(u8, text, "1")) .{ .flag = true } else if (std.mem.eql(u8, text, "false") or std.mem.eql(u8, text, "0")) .{ .flag = false } else null,

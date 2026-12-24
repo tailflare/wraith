@@ -28,6 +28,7 @@ pub const Row = struct {
 
     /// It's by its scope, rather than by the code that started it.
     named: bool,
+
     whose: []const u8,
     from: []const u8,
     is: W.TaskInfo,

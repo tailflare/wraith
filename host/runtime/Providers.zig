@@ -3,7 +3,6 @@
 const std = @import("std");
 const os = @import("lib_os");
 const wraith = @import("wraith");
-const Tasks = @import("Tasks.zig");
 const Things = @import("Things.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -19,7 +18,6 @@ all: std.DoublyLinkedList = .{},
 
 /// Goes up as any comes or goes.
 changes: os.atomic.Value(u32) = .init(0),
-watches: Things.Watches(Tasks.Work) = .{},
 
 pub const What = struct {
     kind: W.ProviderKind,
@@ -48,7 +46,6 @@ pub const Item = struct {
 /// Once no plugin's left. Those of ones that never unloaded are freed.
 pub fn deinit(p: *Providers) void {
     while (p.all.popFirst()) |n| p.free(.of(n));
-    p.watches.deinit(p.a);
 }
 
 /// One for `things`' plugin, to `put` or `free`. Null for Wraith's own. The name is copied.
@@ -85,7 +82,6 @@ pub fn remove(p: *Providers, x: *Item) void {
 
 pub fn moved(p: *Providers) void {
     _ = p.changes.fetchAdd(1, .release);
-    p.watches.tell({}, Things.anyWatch);
 }
 
 /// Those named `name`, or all for null, the newest first, in `a`.
@@ -177,7 +173,7 @@ const Held = struct {
     }
 };
 
-test "what's registered is listed till it's dropped or its plugin unloads, and a change is heard of" {
+test "what's registered is listed till it's dropped or its plugin unloads" {
     var h: Harness = undefined;
     try h.init(false);
     defer h.deinit();
@@ -186,20 +182,7 @@ test "what's registered is listed till it's dropped or its plugin unloads, and a
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var heard: os.atomic.Value(u32) = .init(0);
-    const watch = try p.watches.add(p.a, first, Tasks.Work.init(&heard, struct {
-        fn count(n: *os.atomic.Value(u32)) void {
-            _ = n.fetchAdd(1, .release);
-        }
-    }.count));
-    defer watch.drop();
-
     _ = try Held.add(second, .{ .kind = .phase, .name = "Example.Tick" });
-    for (0..1000) |_| {
-        if (heard.load(.acquire) > 0) break;
-        os.thread.sleepMs(2);
-    }
-    try testing.expectEqual(1, heard.load(.acquire));
     const mine = try Held.add(first, .{ .kind = .applies, .name = "Example.Hide" });
     _ = try Held.add(second, .{ .kind = .applies, .name = "Example.Hide" });
     const both = try p.list(a, "Example.Hide");

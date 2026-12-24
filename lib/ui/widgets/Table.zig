@@ -59,7 +59,11 @@ const step_w = 14;
 pub const Size = enum {
     /// For showing a lot at once.
     small,
+
     normal,
+
+    /// As `small`, with room for a picture in each row.
+    pictures,
 
     /// Names in a tree, with no titles over them and no row shaded.
     names,
@@ -84,6 +88,7 @@ const Measures = struct {
         return switch (s) {
             .small => .{ .row = 20, .head = 22, .text = 12, .title = 13 },
             .normal => .{ .row = 30, .head = 32, .text = 14, .title = 15 },
+            .pictures => .{ .row = 40, .head = 22, .text = 12, .title = 13 },
             .names => .{ .row = 22, .head = 0, .text = 12, .title = 14 },
             .tall => .{ .row = 32, .head = 0, .text = 14, .title = 14 },
         };
@@ -124,6 +129,7 @@ pub const Shape = struct {
 
     /// It has an arrow.
     folds: bool = false,
+
     open: bool = false,
 
     /// Others can be dropped in it.
@@ -156,6 +162,7 @@ pub const Column = struct {
 
     /// The least number of digits it fits.
     chars: u8 = 0,
+
     right: bool = false,
     centered: bool = false,
 
@@ -200,6 +207,7 @@ pub const State = struct {
 
         /// It was already selected, so releasing it here selects only it.
         alone: bool,
+
         moving: bool = false,
     } = null,
 

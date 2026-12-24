@@ -18,7 +18,7 @@ enum ShaderTarget {
     d3d9,
 }
 
-enum ShaderStage { vertex, hull, domain, geometry, pixel, compute }
+enum ShaderStage { vertex, hull, domain, geometry, pixel, compute, amplification, mesh }
 
 struct ShaderDefine {
     name: string,
@@ -38,6 +38,7 @@ struct ShaderSource {
 
     /// Null uses its `[shader("...")]`.
     stage: ?ShaderStage = null,
+
     defines: ?[]const ShaderDefine = null,
 
     /// Null uses the right one for the game's graphics API.
@@ -54,6 +55,7 @@ struct ShaderMessage {
 
     /// Where, a whole path. Empty, or 0, if it didn't say.
     file: string,
+
     line: u32,
     column: u32,
     text: string,
@@ -91,6 +93,7 @@ struct ShaderRegister {
 struct ShaderCompiled {
     /// For the graphics API to make a shader of. Null if it didn't compile.
     bytecode: ?[]const u8,
+
     messages: []const ShaderMessage,
 
     /// Only for D3D9, which needs to be told where everything goes.
@@ -104,6 +107,7 @@ error ShaderError {
 
     /// The game's graphics API has no target, like D3D8, or the game isn't presenting yet.
     Unsupported,
+
     Failed,
 }
 
@@ -111,4 +115,7 @@ error ShaderError {
 trait Shaders {
     /// Compiles a shader. Mistakes in it go in `messages`, not errors. Results are cached.
     [Parks] fn compile(source: ShaderSource) ShaderError!ShaderCompiled;
+
+    /// D3D bytecode as text, but for D3D12's DXIL.
+    [Parks] fn disassemble(bytecode: []const u8) ShaderError!string;
 }

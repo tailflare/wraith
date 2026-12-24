@@ -39,6 +39,7 @@ enum ControlKind { key, mouseButton, mouseAxis, padButton, padAxis }
 struct PadButtonOn {
     /// Which controller, 0 to 7.
     pad: u8,
+
     button: PadButton,
 }
 
@@ -46,6 +47,7 @@ struct PadButtonOn {
 struct PadAxisOn {
     /// Which controller, 0 to 7.
     pad: u8,
+
     axis: PadAxis,
 }
 

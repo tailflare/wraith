@@ -6,8 +6,8 @@ const atomic = @import("lib_atomic");
 const Pool = @import("lib_memory").Pool;
 const wraith = @import("wraith");
 const Entities = @import("Entities.zig");
+const Field = @import("../../Field.zig").Field;
 const Over = @import("Over.zig");
-const Workbench = @import("wraith_workbench").Wraith.Workbench;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -55,13 +55,13 @@ pub fn open(entities: *Entities, api: W.Api, over: ?*Over) error{OutOfMemory}!*R
 }
 
 pub fn close(x: *Reference) void {
-    if (x.added.table != null) x.added.drop();
+    x.added.drop();
     x.thread = 0;
     x.over = null;
     x.release();
 }
 
-fn release(x: *Reference) void {
+pub fn release(x: *Reference) void {
     if (!x.refs.release()) return;
     x.name.deinit();
     x.ones.deinit();
@@ -104,18 +104,18 @@ pub fn draw(x: *Reference, ui: Ui.View, value: W.Shown(W.EntityId)) void {
     const there = view.exists(entity);
     var buf: [32]u8 = undefined;
     const label: skry.String = if (@backingInt(entity) == 0) .from("Not set") else if (!there) .from("Not in the scene") else if (x.api.components(W.Name).read(view, entity)) |n| n.text else .from(std.fmt.bufPrint(&buf, "Entity {d}", .{@backingInt(entity)}) catch unreachable);
-    const lacks = if (there) lacking(view, entity, value.has()) else null;
+    const lacks = if (there) Entities.lacking(view, entity, value.has()) else null;
     const one = One.create(x, value) orelse return;
     defer one.letGo();
-    if (value.canSet()) ui.with(.{ .grow = 1 }).find("", label.slice(), @bitCast(@backingInt(entity)), one.held(One.all), one.held(One.set)) else ui.with(.{ .grow = 1, .tone = if (there) .plain else .quiet }).text(label.slice());
+    if (value.canSet()) ui.with(.{ .grow = 1 }).find("", label.slice(), @bitCast(@backingInt(entity)), one.held(all), one.held(set)) else ui.with(.{ .grow = 1, .tone = if (there) .plain else .quiet }).text(label.slice());
     if (lacks) |what| {
-        const said = std.mem.concat(x.a, u8, &.{ "No ", what.slice() }) catch return;
+        const said = std.mem.concat(x.a, u8, &.{ "No ", what }) catch return;
         defer x.a.free(said);
         ui.with(.{ .tone = .warning, .tip = .from(said), .icon = .from("triangle-alert") }).text("");
     }
     if (!is_ours) return;
-    ui.with(.{ .tone = .quiet, .icon = .from("arrow-right"), .tip = .from("Go to it"), .enabled = there }).button("", one.held(One.go));
-    if (x.over != null and value.canSet()) ui.with(.{ .tone = .quiet, .icon = .from("crosshair"), .on = x.isAsking(value.name()), .tip = .from("Click something in the game to use it here") }).button("", one.held(One.ask));
+    ui.with(.{ .tone = .quiet, .icon = .from("arrow-right"), .tip = .from("Go to it"), .enabled = there }).button("", one.held(go));
+    if (x.over != null and value.canSet()) ui.with(.{ .tone = .quiet, .icon = .from("crosshair"), .on = x.isAsking(value.name()), .tip = .from("Click something in the game to use it here") }).button("", one.held(ask));
 }
 
 pub fn summary(_: *Reference, _: W.EntityId) skry.String {
@@ -126,93 +126,47 @@ pub fn drop(x: *Reference) void {
     x.release();
 }
 
-/// The first of the components in `names` it hasn't, by label. Good as long as `view`.
-fn lacking(view: W.SceneView, entity: W.EntityId, names: []const skry.String) ?skry.String {
-    if (names.len == 0) return null;
-    const has = view.components(entity) catch return null;
-    for (names) |name| {
-        for (has) |*c| {
-            if (std.mem.eql(u8, c.name.slice(), name.slice())) break;
-        } else {
-            for (view.types()) |*t| if (std.mem.eql(u8, t.name.slice(), name.slice())) return t.label;
-            return name;
-        }
-    }
-    return null;
+// Its handlers
+
+const One = Field(Reference, W.EntityId);
+
+/// The ones with every component it needs, by name.
+fn all(o: *One) skry.ConstSlice(Ui.Choice) {
+    return list(o) catch .empty;
 }
 
-/// The handlers for one, as long as anything holds it.
-const One = struct {
-    of: *Reference,
-    value: W.Shown(W.EntityId),
-    arena: std.heap.ArenaAllocator,
-    refs: atomic.RefCount(u32) = .init(1),
+fn list(o: *One) error{OutOfMemory}!skry.ConstSlice(Ui.Choice) {
+    _ = o.arena.reset(.retain_capacity);
+    const a = o.arena.allocator();
+    const view = o.of.api.view();
+    if (view.table == null) return .empty;
+    defer view.drop();
+    var counts: std.hash_map.Auto(W.EntityId, usize) = .empty;
+    const names = o.value.has();
+    for (names) |name| for (view.havingNamed(name.slice())) |entity| {
+        (try counts.getOrPutValue(a, entity, 0)).value_ptr.* += 1;
+    };
+    var out: std.ArrayList(Ui.Choice) = .empty;
+    for (view.entities()) |*one| if (names.len == 0 or counts.get(one.entity) == names.len) {
+        try out.append(a, .{ .value = @bitCast(@backingInt(one.entity)), .label = .from(try a.dupe(u8, one.name.slice())) });
+    };
+    return .from(out.items);
+}
 
-    fn create(x: *Reference, value: W.Shown(W.EntityId)) ?*One {
-        const o = x.ones.take() catch return null;
-        x.refs.retain();
-        o.* = .{ .of = x, .value = value, .arena = o.arena };
-        return o;
-    }
+fn set(o: *One, to: i64) void {
+    o.value.set(@fromBackingInt(@bitCast(to)));
+}
 
-    fn letGo(o: *One) void {
-        if (!o.refs.release()) return;
-        const x = o.of;
-        x.ones.give(o);
-        x.release();
-    }
+fn go(o: *One) void {
+    o.of.visit = o.value.get();
+}
 
-    fn held(o: *One, comptime function: anytype) Holding(@TypeOf(function)) {
-        o.refs.retain();
-        return .owned(o, function, letGo);
-    }
-
-    /// The type with `F`, found by its arguments.
-    fn Holding(comptime F: type) type {
-        const params = @typeInfo(@TypeOf(Ui.View.find)).@"fn".param_types;
-        const f = @typeInfo(F).@"fn";
-        if (f.return_type.? != void) return params[4].?;
-        return if (f.param_types.len == 1) @typeInfo(@TypeOf(Ui.View.button)).@"fn".param_types[2].? else params[5].?;
-    }
-
-    /// The ones with every component it needs, by name.
-    fn all(o: *One) skry.ConstSlice(Ui.Choice) {
-        return o.list() catch .empty;
-    }
-
-    fn list(o: *One) error{OutOfMemory}!skry.ConstSlice(Ui.Choice) {
-        _ = o.arena.reset(.retain_capacity);
-        const a = o.arena.allocator();
-        const view = o.of.api.view();
-        if (view.table == null) return .empty;
-        defer view.drop();
-        var counts: std.hash_map.Auto(W.EntityId, usize) = .empty;
-        const names = o.value.has();
-        for (names) |name| for (view.having(name.slice())) |entity| {
-            (try counts.getOrPutValue(a, entity, 0)).value_ptr.* += 1;
-        };
-        var out: std.ArrayList(Ui.Choice) = .empty;
-        for (view.entities()) |*one| if (names.len == 0 or counts.get(one.entity) == names.len) {
-            try out.append(a, .{ .value = @bitCast(@backingInt(one.entity)), .label = .from(try a.dupe(u8, one.name.slice())) });
-        };
-        return .from(out.items);
-    }
-
-    fn set(o: *One, to: i64) void {
-        o.value.set(@fromBackingInt(@bitCast(to)));
-    }
-
-    fn go(o: *One) void {
-        o.of.visit = o.value.get();
-    }
-
-    fn ask(o: *One) void {
-        const x = o.of;
-        const over = x.over orelse return;
-        const name = o.value.name();
-        if (x.isAsking(name)) return over.setPicking(false);
-        x.name.set(x.a, name) catch return;
-        over.pickWith(o.value.has()) catch return;
-        x.asking = .{ .entity = x.entities.picked };
-    }
-};
+fn ask(o: *One) void {
+    const x = o.of;
+    const over = x.over orelse return;
+    const name = o.value.name();
+    if (x.isAsking(name)) return over.setPicking(false);
+    x.name.set(x.a, name) catch return;
+    over.pickWith(o.value.has()) catch return;
+    x.asking = .{ .entity = x.entities.picked };
+}

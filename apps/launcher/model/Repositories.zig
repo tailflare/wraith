@@ -12,10 +12,12 @@ m: *Model,
 
 /// The player's looking at them.
 is_open: bool = false,
+
 list: Cached(C.Repository, "Wraith.Commands.Repository") = .{},
 
 /// The address being typed.
 typed: std.ArrayList(u8) = .empty,
+
 adding: bool = false,
 
 pub fn deinit(r: *Repositories) void {

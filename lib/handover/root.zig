@@ -1,4 +1,4 @@
-//! Data a DLL passes to the next one loaded in its process, like a newer build of itself: named lists of plain values in one block. Skips any whose type's layout has changed.
+//! Data a DLL passes to the next one loaded in its process, like a newer build: named lists of plain values in one block. Skips types whose layout changed.
 
 const std = @import("std");
 

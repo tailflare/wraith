@@ -30,6 +30,7 @@ said: std.heap.ArenaAllocator,
 pub const Script = struct {
     /// None once it's over.
     session: W.ScriptSession,
+
     id: []const u8,
     title: []const u8,
     language: []const u8,

@@ -9,6 +9,7 @@ const WindowThread = @This();
 
 /// Null until the game's window is found.
 hooked: *const ?*lib.Input,
+
 place: Fibers.Place,
 
 /// A task's running, maybe in a call that takes messages itself.

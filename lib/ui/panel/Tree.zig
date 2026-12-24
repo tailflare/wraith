@@ -1,4 +1,4 @@
-//! What a panel's `build` described with `Wraith.Ui.View`. Plain data with copied text, so the drawing thread can read it while the plugin changes its own. State is in the `Panel`, by `Id`.
+//! What a panel's `build` described with `Wraith.Ui.View`. Plain data with copied text, so it can be drawn while the plugin runs. State is in the `Panel`, by `Id`.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
@@ -22,14 +22,15 @@ arena: std.heap.ArenaAllocator,
 root: Node,
 ids: std.hash_map.Auto(Id, *Node) = .empty,
 
-/// Nodes with their own tree.
+/// Nodes with a tree within them.
 parts: std.ArrayList(*Node) = .empty,
 
-/// What the plugin gave it to own.
+/// What the plugin handed over, to drop with the tree.
 drops: std.ArrayList(Drop) = .empty,
 
 /// The last there is.
 dialog: ?*Node = null,
+
 from: *Maker,
 failed: bool = false,
 
@@ -100,6 +101,7 @@ pub const Node = struct {
 
     /// The first one floating `over` its contents.
     over: ?*Node = null,
+
     on: bool = false,
     partly: bool = false,
     cut: bool = false,
@@ -114,6 +116,7 @@ pub const Node = struct {
 
     /// Exactly where it was put, by `With.at`.
     set: ?Rect = null,
+
     top: bool = false,
     folded: bool = false,
 
@@ -182,20 +185,24 @@ pub const What = union(enum) {
 
     /// `part` is the initial share, and `now` the current one. One above the other, or `beside` it.
     split: struct { part: f32, now: f32 = 0, beside: bool = false },
+
     dialog: struct { title: [:0]const u8, closed: Given("dialog", 2) },
     text: [:0]const u8,
     title: [:0]const u8,
     heading: [:0]const u8,
     tag: [:0]const u8,
     link: struct { label: [:0]const u8, clicked: Given("link", 2) },
+
     /// Null while how much isn't known.
     bar: ?f32,
+
     gap,
     button: struct { label: [:0]const u8, clicked: Given("button", 2) },
     press: Given("press", 1),
 
     /// `busy` from its click until it finishes.
     action: struct { label: [:0]const u8, run: Given("action", 2), busy: bool = false },
+
     toggle: struct { label: [:0]const u8, on: bool, changed: Given("toggle", 3) },
     slider: struct { label: [:0]const u8, value: f64, range: Ui.Range, changed: Given("slider", 4) },
     number: struct { label: [:0]const u8, value: f64, range: Ui.Range, changed: Given("number", 4) },
@@ -213,6 +220,7 @@ pub const What = union(enum) {
 
     /// Another thing's commands, read whenever they're shown.
     commands: Menu.Source,
+
     line,
     live: struct { ms: u32, build: Build, part: ?*Tree = null },
     list: struct { count: u64, height: f32, row: Given("list", 3), span: Span = .{ .from = 0, .to = 0 }, part: ?*Tree = null },
@@ -222,6 +230,7 @@ pub const What = union(enum) {
     editor: struct {
         /// The tree has a reference.
         of: *Editor,
+
         height: f32,
         changed: GivenIn(Ui.Editing, "changed", 1) = .none,
         entered: GivenIn(Ui.Editing, "entered", 1) = .none,
@@ -251,6 +260,7 @@ pub const Rowed = struct {
 
     /// The selection, if something else holds it. Null if the table does.
     picks: ?[]const u64 = null,
+
     lit: []const u64 = &.{},
     empty: [:0]const u8 = "",
     span: Span = .{ .from = 0, .to = 0 },
@@ -259,7 +269,7 @@ pub const Rowed = struct {
 
 pub const Choice = struct { value: i64, label: [:0]const u8 };
 
-/// The type of a parameter of one of `View`'s functions, as the functions' own have no names.
+/// The type of a parameter of one of `View`'s functions, as those types have no names.
 pub fn Given(comptime function: []const u8, comptime i: usize) type {
     return GivenIn(Ui.View, function, i);
 }
@@ -347,7 +357,7 @@ pub fn destroy(t: *Tree) void {
     t.from.trees.give(t);
 }
 
-/// The tree within `n`, if it's one with its own.
+/// The tree within `n`, if its kind can have one.
 pub fn partOf(n: *Node) *?*Tree {
     return switch (n.what) {
         .live => |*l| &l.part,

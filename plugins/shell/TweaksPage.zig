@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
-const rt = @import("skry_rt_zig");
 const handlers = @import("lib_view").handlers;
 const Keys = @import("shared_settings").Keys;
 const wraith = @import("wraith");
@@ -28,6 +27,7 @@ row_a: Allocator = undefined,
 
 /// Rows the player folded or unfolded.
 turned: Rows.Turned = .empty,
+
 search: []const u8 = "",
 keys: Keys(Saved.TweakKeys),
 only_on: bool = false,

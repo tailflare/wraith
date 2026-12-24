@@ -15,18 +15,24 @@ const log = std.log.scoped(.hook);
 id: u64 = 0,
 address: usize,
 bytes: []u8,
+
 /// What was there, to put back.
 original: []u8,
+
 by: Hook.By = .{},
+
 /// As a hook's.
 library: ?os.Library = null,
+
 claimed: ?*mem.claims.Claim = null,
 
 pub const Options = struct {
     /// A byte pattern or asm the code there has to be, see `expected`.
     expect: ?[]const u8 = null,
+
     /// NOPs out the rest of an instruction the bytes end inside of.
     pad: bool = false,
+
     /// Names `expect`'s asm can use.
     resolver: ?intel.Resolver = null,
 };
@@ -108,6 +114,7 @@ pub fn checkExpect(address: usize, expect: ?[]const u8, resolver: ?intel.Resolve
 pub const ExpectProblem = struct {
     /// Its asm didn't match.
     mismatch: intel.Mismatch,
+
     /// Its asm didn't make sense.
     diagnostic: intel.Diagnostic,
 
@@ -123,6 +130,7 @@ pub const ExpectProblem = struct {
 
 pub const ExpectOptions = struct {
     problem: ?*ExpectProblem = null,
+
     /// Names its asm can use. Modules without it.
     resolver: ?intel.Resolver = null,
 };
@@ -174,11 +182,15 @@ fn isPattern(text: []const u8) bool {
 pub const ReplaceOptions = struct {
     /// Bytes to replace, ending between instructions. 0 means what `expect` covers, or one instruction.
     size: usize = 0,
+
     /// A byte pattern or asm the code there has to be, see `expected`.
     expect: ?[]const u8 = null,
+
     problem: ?*ExpectProblem = null,
+
     /// Names `expect`'s asm can use.
     resolver: ?intel.Resolver = null,
+
     /// Data the code reads. If it doesn't fit in place, it's placed near that.
     reach: []const usize = &.{},
 };
@@ -186,6 +198,7 @@ pub const ReplaceOptions = struct {
 pub const Replacement = union(enum) {
     /// The code fit in place.
     patch: *Patch,
+
     /// It didn't, so it's an inject.
     hook: *Hook,
 
@@ -199,7 +212,7 @@ pub const Replacement = union(enum) {
     }
 };
 
-/// Replaces code with what `code` builds, in place or as an inject. Tried in place first, where it can return `error.NeedsCave` or `error.TooLong`.
+/// Replaces code with what `code` builds: in place, or as an inject after `error.NeedsCave` or `error.TooLong`.
 pub fn replace(address: usize, code: Hook.InjectBuild, options: ReplaceOptions, by: Hook.By) !Replacement {
     const size = try replaceSize(address, options);
     const gpa = registry.gpa;
@@ -232,6 +245,7 @@ pub const Data = struct {
 pub const Code = struct {
     address: usize,
     build: Hook.InjectBuild,
+
     /// Replaces code like `replace`. Null injects before it, like `Hook.createInject`.
     replace: ?ReplaceOptions = null,
 };
@@ -239,6 +253,7 @@ pub const Code = struct {
 pub const AllOptions = struct {
     /// What the data should be near, if no code uses it. See `Placement.Group.near`.
     near: usize = 0,
+
     /// Data placed before that the code reads.
     reach: []const usize = &.{},
 };
@@ -247,11 +262,12 @@ pub const AllOptions = struct {
 pub const Failure = struct {
     /// The code that failed. Null if there was no room for it all.
     index: ?usize = null,
+
     /// Bytes it all needed in one spot.
     bytes: usize = 0,
 };
 
-/// Places `data` and the code that reads it within reach of each other. All or nothing. Trial builds get an empty `data_out`, so assume it's near.
+/// Places `data` and the code that reads it in reach of each other, or neither. Trial builds get an empty `data_out`.
 pub fn replaceAll(data: []const Data, code: []const Code, options: AllOptions, by: Hook.By, data_out: []mem.Placement, code_out: []Replacement, failure: *Failure) !void {
     std.debug.assert(data_out.len == data.len and code_out.len == code.len);
     const gpa = registry.gpa;

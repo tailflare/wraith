@@ -18,12 +18,16 @@ pub const Error = error{
 pub const VTable = struct {
     /// All of `out`, or none of it on error.
     read: *const fn (context: ?*anyopaque, address: usize, out: []u8) Error!void,
+
     /// Null if the memory can't be written.
     write: ?*const fn (context: ?*anyopaque, address: usize, bytes: []const u8) Error!void = null,
+
     /// In place, or null. Optional, lets scans skip copying.
     direct: ?*const fn (context: ?*anyopaque, address: usize, len: usize) ?[]const u8 = null,
+
     /// Optional, lets a search cover everything.
     region_from: ?*const fn (context: ?*anyopaque, address: usize) ?Region = null,
+
     /// `read` without page checks, for big reads. Optional.
     read_in_region: ?*const fn (context: ?*anyopaque, address: usize, out: []u8) Error!void = null,
 };

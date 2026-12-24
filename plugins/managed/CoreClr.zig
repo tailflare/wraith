@@ -32,6 +32,7 @@ pub const modules = [_][]const u8{clr.fxr.coreclr_name};
 
 /// An object's first word is its `MethodTable`, which is its type's handle.
 pub const header_is_vtable = false;
+
 pub const layout: t.Layout = .{ .header = word, .count = word, .first = 2 * word };
 
 reflector: H.Reflector,

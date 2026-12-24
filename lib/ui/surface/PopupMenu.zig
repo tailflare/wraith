@@ -1,4 +1,4 @@
-//! A menu in its own window at the mouse, for things without a window, like a tray icon. Runs on its own thread until something is chosen or the player clicks elsewhere.
+//! A menu in a window at the mouse, for things without one, like a tray icon. Has a thread, until something is chosen or the player clicks elsewhere.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -46,6 +46,7 @@ shown: ?Shown = null,
 
 /// Measured on the first draw, then drawn in a window of that size, then shown.
 stage: enum { measuring, sized, open } = .measuring,
+
 size: math.Vec2f = .{ .x = 1, .y = 1 },
 chosen: bool = false,
 
@@ -53,38 +54,20 @@ pub fn open(a: std.mem.Allocator, options: Options) !*PopupMenu {
     const m = try a.create(PopupMenu);
     errdefer a.destroy(m);
     m.* = .{ .a = a, .thread = undefined, .on = undefined, .source = options.source, .gone = options.gone, .least = options.least, .at = native.cursor() };
-    m.thread = try .start(a, .{ .frame = .{ .ctx = m, .func = frame } });
+    m.thread = try .start(a, .{ .name = "Menu", .frame = .{ .ctx = m, .func = frame } });
     errdefer m.thread.stop();
     // Where it'll be, for its display's scale
     m.on = try .create(a, m.thread, .{ .x = m.at.x, .y = m.at.y, .width = 8, .height = 8, .topmost = true }, .{ .ctx = m, .func = onMessage });
     errdefer m.on.destroy();
-    const Make = struct {
-        m: *PopupMenu,
-        options: *const Options,
-        failed: ?anyerror = null,
-
-        fn go(x: *@This()) void {
-            x.m.shown = Shown.init(x.m.a, x.m.on.handle, x.options.surface) catch |err| {
-                x.failed = err;
-                return;
-            };
-        }
-    };
-    var make: Make = .{ .m = m, .options = &options };
-    try m.thread.run(&make, Make.go);
-    if (make.failed) |err| return err;
+    try Shown.start(&m.shown, m.a, m.thread, m.on.handle, options.surface);
     return m;
 }
 
-/// On any thread but its own.
+/// On any thread but the menu's.
 pub fn close(m: *PopupMenu) void {
-    m.thread.run(m, struct {
-        fn go(x: *PopupMenu) void {
-            x.left.store(true, .release);
-            if (x.shown) |*s| s.deinit();
-            x.shown = null;
-        }
-    }.go) catch {};
+    // Before the window goes, so losing the focus as it does isn't leaving
+    m.left.store(true, .release);
+    Shown.stop(&m.shown, m.thread);
     m.on.destroy();
     m.thread.stop();
     m.a.destroy(m);

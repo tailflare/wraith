@@ -30,7 +30,7 @@ undone: ?u64 = null,
 const io = @import("shared_builtin").io;
 
 pub fn deinit(x: *Listed) void {
-    for (x.handling) |one| if (one.table != null) one.drop();
+    for (x.handling) |one| one.drop();
 }
 
 /// Does `run`, with `args`, to the entries, as a step called `title`.
@@ -51,7 +51,7 @@ fn note(x: *Listed, title: []const u8, before: []const Row, after: []const Row) 
     if (same(before, after)) return;
     x.count += 1;
     const history = x.api.history();
-    history.changes(Workbench.ListChange, Workbench.ListRows).changed(.{ .number = x.count }, Workbench.ListRows{ .rows = .from(before) }, Workbench.ListRows{ .rows = .from(after) });
+    history.of(Workbench.ListChange, Workbench.ListRows).changed(.{ .number = x.count }, Workbench.ListRows{ .rows = .from(before) }, Workbench.ListRows{ .rows = .from(after) });
     history.step(title);
 }
 
@@ -73,7 +73,7 @@ pub fn setValue(x: *Listed, title: []const u8, entry: *const W.ListEntry, typed:
     if (!had) return;
     try memory.read(at.?, after);
     const history = x.api.history();
-    history.changes(Workbench.ListedValue, Workbench.WrittenBytes).changed(.{ .id = id }, Workbench.WrittenBytes{ .bytes = .from(before) }, Workbench.WrittenBytes{ .bytes = .from(after) });
+    history.of(Workbench.ListedValue, Workbench.WrittenBytes).changed(.{ .id = id }, Workbench.WrittenBytes{ .bytes = .from(before) }, Workbench.WrittenBytes{ .bytes = .from(after) });
     history.step(title);
 }
 
@@ -89,8 +89,8 @@ fn handle(x: *Listed) void {
     if (x.handling[0].table != null) return;
     const history = x.api.history();
     x.handling = .{
-        history.changes(Workbench.ListChange, Workbench.ListRows).handle(.init(x, putRows)),
-        history.changes(Workbench.ListedValue, Workbench.WrittenBytes).handle(.init(x, putValue)),
+        history.of(Workbench.ListChange, Workbench.ListRows).handle(.init(x, putRows)),
+        history.of(Workbench.ListedValue, Workbench.WrittenBytes).handle(.init(x, putValue)),
     };
 }
 

@@ -1,7 +1,5 @@
 //! Theme colours as `0xRRGGBBAA`, for `Wraith.Ui.Draw`.
 
-const std = @import("std");
-
 /// A game's own.
 pub const Palette = struct {
     sun: u32,
@@ -26,14 +24,6 @@ pub fn hash(id: []const u8) u32 {
 
 pub const floor = 0xFF8A3DFF;
 
-pub const fade = @import("lib_ui").parts.fade;
-
-pub fn mix(a: u32, b: u32, t: f32) u32 {
-    var out: u32 = 0;
-    for ([_]u5{ 24, 16, 8, 0 }) |by| {
-        const from: f32 = @floatFromInt((a >> by) & 0xFF);
-        const to: f32 = @floatFromInt((b >> by) & 0xFF);
-        out |= @as(u32, @intFromFloat(@round(std.math.lerp(from, to, t)))) << by;
-    }
-    return out;
-}
+const parts = @import("lib_ui").parts;
+pub const fade = parts.fade;
+pub const mix = parts.mix;

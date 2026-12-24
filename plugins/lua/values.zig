@@ -1,5 +1,4 @@
-//! Converts Wraith's values to and from Lua. Enums are names, structs and lists are tables, optionals are nil and traits are userdata called with `:`.
-//! Errors are raised. An async call yields its coroutine, or parks its task, and returns the value. Lua functions and tables work as functions and traits.
+//! Converts Wraith's values to and from Lua. An async call yields its coroutine, or parks its task, and returns the value.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -55,6 +54,7 @@ pub const Lang = struct {
         const known = game.knownAt(L, at) orelse return null;
         return if (known == .type) known.type else null;
     }
+
     pub const language = Engine.language;
     pub const PartWriter = parts.Writer;
     pub const newPart = parts.new;
@@ -151,10 +151,12 @@ pub const Lang = struct {
         c.lua_createtable(L, @intCast(@min(len, std.math.maxInt(c_int))), 0);
         return top(L);
     }
+
     /// The item's on top.
     pub fn listPut(L: On, l: c_int, i: usize, _: c_int) void {
         c.lua_rawseti(L, l, @intCast(i + 1));
     }
+
     pub fn record(L: On, n: usize) c_int {
         c.luaL_checkstack(L, 8, null);
         c.lua_createtable(L, 0, @intCast(@min(n, 64)));
@@ -163,8 +165,10 @@ pub const Lang = struct {
     pub fn recordPut(L: On, r: c_int, key: [*:0]const u8, _: c_int) void {
         c.lua_setfield(L, r, key);
     }
+
     /// The error unwinds the stack.
     pub fn discard(_: On, _: c_int) void {}
+
     pub fn newObject(L: On, o: Object) c_int {
         const at: *Object = @ptrCast(@alignCast(c.lua_newuserdatauv(L, @sizeOf(Object), 0).?));
         at.* = o;
@@ -180,6 +184,7 @@ pub const Lang = struct {
         game.pushView(L, v);
         return top(L);
     }
+
     /// It's on top.
     pub fn ret(_: On, v: ?c_int) c_int {
         return @intFromBool(v != null);
@@ -209,6 +214,7 @@ pub const Lang = struct {
     pub fn toFloat(L: On, at: c_int) ?f64 {
         return if (c.lua_type(L, at) == c.LUA_TNUMBER) c.lua_tonumberx(L, at, null) else null;
     }
+
     /// A string's or number's, copied to `a`.
     pub fn toText(L: On, at: c_int, a: std.mem.Allocator) error{OutOfMemory}!?[:0]const u8 {
         const kind = c.lua_type(L, at);
@@ -218,6 +224,7 @@ pub const Lang = struct {
         defer c.lua_settop(L, -2);
         return try a.dupeSentinel(u8, textAt(L, -1), 0);
     }
+
     pub fn toBytes(L: On, at: c_int, a: std.mem.Allocator) error{OutOfMemory}!?[]const u8 {
         return toText(L, at, a);
     }
@@ -241,10 +248,12 @@ pub const Lang = struct {
         field(L, at, key);
         return top(L);
     }
+
     /// Pops the last value made.
     pub fn drop(L: On, _: c_int) void {
         c.lua_settop(L, -2);
     }
+
     pub fn objectAt(L: On, at: c_int) ?*Object {
         const p = c.lua_touserdata(L, at) orelse return null;
         if (c.lua_getmetatable(L, at) == 0) return null;
@@ -400,8 +409,7 @@ pub fn isCancelled(L: State, at: c_int) bool {
     return std.mem.eql(u8, textAt(L, -1), script.cancelled);
 }
 
-/// An error of a set as Lua has it: `{ error = "NotFound", message = "no apple", where = "main.lua:3: Example.find" }`.
-/// `message` is the error's name if it has no explanation.
+/// An error by name, like `{ error = "NotFound", message = "no apple", where = "main.lua:3: Example.find" }`.
 fn pushError(L: State, r: script.Raised) void {
     c.lua_createtable(L, 0, 3);
     _ = c.lua_pushlstring(L, r.err.ptr, r.err.len);

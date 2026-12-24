@@ -39,7 +39,7 @@ pub fn with(m: *const Memory, a: Allocator, tag: []const u8, folder: []const u8)
     return .{ .last = last.items, .recent = recent.items };
 }
 
-/// Saves that `folder` was the last of `tag`, keeping what's in the file now.
+/// Saves that `folder` was the last of `tag`, and leaves the other tags as they are.
 pub fn save(a: Allocator, io: std.Io, path: []const u8, tag: []const u8, folder: []const u8) !void {
     const now = try (try read(a, io, path)).with(a, tag, folder);
     const text = try std.json.Stringify.valueAlloc(a, now, .{ .whitespace = .indent_2 });

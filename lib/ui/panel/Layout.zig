@@ -18,6 +18,7 @@ const tool_edge = 8;
 
 /// The gap between floating content and the edges.
 const over_edge = 5;
+
 const over_gap = 8;
 
 /// The least height for something that scrolls in the remaining space.

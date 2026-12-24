@@ -17,6 +17,7 @@ unseen: u8 = 0,
 
 /// What the last click stopped, so a click on its own button does only that.
 stopped: ?u64 = null,
+
 pressed: ?Pressed = null,
 
 /// A modifier pressed while listening. It becomes the key if it's released before another is pressed.

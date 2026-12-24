@@ -1,5 +1,4 @@
-//! A panel in a window of its own, for programs, as the overlay has panels in its windows. Built and drawn on the
-//! window's thread.
+//! A panel in a separate window, for programs. Built and drawn on the window's thread.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -56,7 +55,7 @@ pub fn open(a: std.mem.Allocator, options: Options) !*PanelWindow {
     return p;
 }
 
-/// On any thread but its own.
+/// On any thread but the window's.
 pub fn close(p: *PanelWindow) void {
     p.up.store(false, .release);
     p.window.close();

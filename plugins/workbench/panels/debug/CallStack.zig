@@ -21,6 +21,7 @@ at: ?u64 = null,
 pub const Whose = union(enum) {
     /// The selected stopped thread.
     stopped,
+
     thread: u32,
 
     /// A waiting task.
@@ -37,6 +38,7 @@ const columns = [_]Ui.Column{
 const Row = struct {
     /// How far up it is, from 0.
     key: u64,
+
     address: usize,
     name: []const u8,
 

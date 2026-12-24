@@ -153,7 +153,7 @@ const Commands = struct {
     }
 };
 
-/// The right click menu of `n`. An editor adds its own after its parents'.
+/// The right click menu of `n`. An editor's commands come after its parents'.
 fn clicked(x: *Painting, n: *const Node, m: *Menu) void {
     const root = &x.p.tree.?.root;
     if (n.what == .editor and root.commands) {

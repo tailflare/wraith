@@ -1,5 +1,4 @@
-//! Puts `SkeletonOverride`s and `BlendShapesOverride`s on what the game has, where a plugin says its `Pose` and `BlendWeights` are written.
-//! It remembers what was put, as the game may not have worked it out again since. Buffers are reused, so posing allocates nothing each frame.
+//! Puts bone and blend shape overrides on what the game has written. Remembers what was put, as the game may not work it out again each frame. Posing allocates nothing.
 
 const std = @import("std");
 const list = @import("../collections/list.zig");

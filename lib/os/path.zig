@@ -81,9 +81,9 @@ fn drivesOf(buf: *[26][3]u8, only_fixed: bool) []const [3]u8 {
 
 /// Renames a file, even a running exe, which std's rename can't as it asks to write it. Fails if `to` exists.
 pub fn move(gpa: std.mem.Allocator, from: []const u8, to: []const u8) error{ OutOfMemory, NotFound, Taken, Unexpected }!void {
-    const from_w = std.unicode.wtf8ToWtf16LeAllocZ(gpa, from) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotFound;
+    const from_w = try sys.wide(gpa, from) orelse return error.NotFound;
     defer gpa.free(from_w);
-    const to_w = std.unicode.wtf8ToWtf16LeAllocZ(gpa, to) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotFound;
+    const to_w = try sys.wide(gpa, to) orelse return error.NotFound;
     defer gpa.free(to_w);
     if (sys.ok(FileSystem.MoveFileExW(from_w, to_w, .{}))) return;
     return switch (F.GetLastError()) {

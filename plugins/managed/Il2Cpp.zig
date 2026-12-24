@@ -28,6 +28,7 @@ pub const shutdown = .{ .name = "il2cpp_shutdown", .args = 0 };
 
 /// An object's first word is its class.
 pub const header_is_vtable = false;
+
 pub const layout = t.unity_layout;
 
 /// Each `il2cpp_` export by its name after the prefix. Optional ones are only in some versions.

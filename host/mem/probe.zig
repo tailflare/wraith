@@ -1,4 +1,4 @@
-//! Reads and writes memory directly and catches faults, so small reads are cheap. Restores guard pages it touches. Has its own exception handler.
+//! Reads and writes memory directly, with an exception handler for faults. Restores guard pages it touches.
 
 const std = @import("std");
 const builtin = @import("builtin");

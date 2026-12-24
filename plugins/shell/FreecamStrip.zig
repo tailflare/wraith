@@ -20,7 +20,7 @@ pub fn open(s: *FreecamStrip) !void {
 
 /// In a task.
 pub fn close(s: *FreecamStrip) void {
-    if (s.panel.table != null) s.panel.drop();
+    s.panel.drop();
     s.panel = .none;
 }
 

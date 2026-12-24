@@ -14,6 +14,7 @@ a: std.mem.Allocator,
 
 /// While the game has a device.
 game: ?gpu.Guest = null,
+
 ours: ?Ours = null,
 
 pub const Ours = struct {
@@ -34,6 +35,8 @@ pub fn open(d: *Devices, s: *kit.Surface) !*Ours {
     if (d.ours == null) {
         const device: D3d.Device = try .create();
         errdefer device.release();
+        // `Viewports` presents with it on a thread apart
+        try device.share();
         d.ours = .{ .device = device, .drawer = try .init(device) };
         errdefer d.closeOurs();
         try s.textures(d, share);

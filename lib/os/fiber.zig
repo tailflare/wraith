@@ -1,4 +1,4 @@
-//! Win32 fibers: stacks that can continue on any thread, one at a time. They switch the stack bounds, SEH chain and fiber-local storage, so exceptions, stack probes and `Local` work.
+//! Win32 fibers: stacks that can continue on any thread, one at a time. Switching also moves the stack bounds, SEH chain and fiber-local storage, so exceptions, stack probes and `Local` work.
 
 const std = @import("std");
 const sys = @import("sys.zig");

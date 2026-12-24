@@ -86,6 +86,7 @@ struct NamedAddress {
 
     /// The plugin's id, or null for the player's address list.
     plugin: ?string,
+
     address: ?usize,
 
     /// Whether it's code or data. Null if it wasn't found.

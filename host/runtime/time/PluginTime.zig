@@ -3,6 +3,7 @@
 const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
 const PluginScene = @import("../scene/PluginScene.zig");
+const Pacing = @import("Pacing.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 
@@ -38,6 +39,10 @@ pub const PluginTime = opaque {
 
     pub fn frames(t: *PluginTime) W.Frames {
         return .from(&t.of().things.display.graphics.loop);
+    }
+
+    pub fn pacing(t: *PluginTime) W.Pacing {
+        return .from(@as(*Pacing.PluginPacing, @ptrCast(t.of().things)));
     }
 
     pub fn loops(t: *PluginTime) skry.ConstSlice(W.FrameLoop) {

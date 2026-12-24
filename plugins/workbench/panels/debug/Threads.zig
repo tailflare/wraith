@@ -29,6 +29,7 @@ const columns = [_]Ui.Column{
 const Row = struct {
     /// Its id.
     key: u64,
+
     name: []const u8,
     address: usize,
     where: []const u8,

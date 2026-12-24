@@ -1,5 +1,4 @@
-//! Hooks in JS: `wraith.hooks().hook(Game.spawn, (n) => ...)` and `hookAt(address, Game.spawn, handler, options)`.
-//! A hook has `original(...)`, `enable()`, `disable()` and `remove()`. Handler parameter names come from its source.
+//! Hooks in JS: `wraith.hooks().hook(Game.spawn, (n) => ...)`. A handler's parameter names come from its source.
 
 const std = @import("std");
 const script = @import("shared_script");

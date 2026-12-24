@@ -44,6 +44,7 @@ const Choices = struct {
 
     /// For every game on it.
     engine: ?[]const u8 = null,
+
     arch: ?Arch = null,
     yes: bool = false,
 };
@@ -182,11 +183,11 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
     // Apart, as `write` leaves out names with a dot
     const zig_built = language == .zig or c.build == .zig;
     const ignored = if (zig_built) "dist/\n.zig-cache/\nzig-out/\n" else if (language == .rust) "dist/\ntarget/\nCargo.lock\n" else if (language == .cs) "dist/\nbin/\nobj/\n" else if (language == .ts) "dist/\nnode_modules/\n" else "dist/\n";
-    lib_files.writeOne(s.a, s.io, try std.fs.path.join(s.a, &.{ whole, ".gitignore" }), ignored) catch |err| {
+    lib_files.writeOne(s.io, try std.fs.path.join(s.a, &.{ whole, ".gitignore" }), ignored) catch |err| {
         try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
         return false;
     };
-    if (language == .lua) lib_files.writeOne(s.a, s.io, try std.fs.path.join(s.a, &.{ whole, ".luarc.json" }), luarc) catch |err| {
+    if (language == .lua) lib_files.writeOne(s.io, try std.fs.path.join(s.a, &.{ whole, ".luarc.json" }), luarc) catch |err| {
         try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
         return false;
     };

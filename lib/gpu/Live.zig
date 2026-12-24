@@ -1,5 +1,4 @@
-//! The game's live picture, for our own windows. Its frames are copied on its render thread into a few shared textures, and each drawer copies the newest.
-//! Neither waits for the other. Reference counted. Any thread.
+//! The game's live picture, for our own windows. Its render thread copies frames into a few shared textures, and each drawer copies the newest, neither waiting. Reference counted. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -63,6 +62,7 @@ pub const Sent = struct {
 
     /// When, in nanoseconds.
     at: u64,
+
     look: Look,
 };
 
@@ -77,7 +77,7 @@ pub const Given = struct {
     /// Another's handles can be the same.
     turn: u32,
 
-    /// They're Windows' own handles, not D3D's older ones, which are opened another way.
+    /// They're NT handles, not D3D's older ones, which are opened another way.
     nt: bool = false,
 
     var turns: os.atomic.Value(u32) = .init(0);
@@ -148,14 +148,30 @@ pub fn release(l: *Live) void {
     l.a.destroy(l);
 }
 
-/// `Wraith.Ui.Picture`'s, which is only ever lent.
-pub fn drop(_: *Live) void {}
+/// A frame to draw, so what's drawn over it is seen from the same place.
+pub const Taken = struct {
+    of: *Live,
 
-/// Zero until there's a frame.
-pub fn size(l: *Live) math.Vec2f {
-    const n = l.current() orelse return .zero;
-    return .{ .x = @floatFromInt(n.width), .y = @floatFromInt(n.height) };
-}
+    /// From `take`. Null until there is one.
+    frame: ?Newest,
+
+    /// `Wraith.Ui.Picture`'s, which is only ever lent.
+    pub fn drop(_: *Taken) void {}
+
+    /// Zero until there's a frame.
+    pub fn size(t: *const Taken) math.Vec2f {
+        const n = t.frame orelse return .zero;
+        return .{ .x = @floatFromInt(n.width), .y = @floatFromInt(n.height) };
+    }
+
+    pub fn retain(t: Taken) void {
+        t.of.retain();
+    }
+
+    pub fn release(t: Taken) void {
+        t.of.release();
+    }
+};
 
 pub fn current(l: *Live) ?Newest {
     l.lock.lock();
@@ -170,6 +186,16 @@ pub fn take(l: *Live) ?Newest {
     const n = l.newest orelse return null;
     l.reading[n.place] += 1;
     return n;
+}
+
+/// Takes `n` once more, while it's taken. False if it's gone with the game's device.
+pub fn takeAgain(l: *Live, n: *const Newest) bool {
+    l.lock.lock();
+    defer l.lock.unlock();
+    const now = l.newest orelse return false;
+    if (now.given.turn != n.given.turn) return false;
+    l.reading[n.place] += 1;
+    return true;
 }
 
 pub fn giveBack(l: *Live, n: *const Newest) void {
@@ -326,7 +352,7 @@ test "a game's frames, as they're asked for, on a device of ours, and there once
     try game.paint(.{ 1, 0, 0, 1 });
     copyOf(l, &game, .{});
     try testing.expectEqual(null, l.current());
-    try testing.expectEqual(0, drawer.follow(&follower, l));
+    try testing.expectEqual(0, newestIn(&drawer, &follower, l));
     // Clear ones are drawn solid
     const Case = struct { [4]f32, Look, [3]f32 };
     const hdr: Look = .{ .output = .hdr10, .white = 80 };
@@ -346,7 +372,7 @@ test "a game's frames, as they're asked for, on a device of ours, and there once
         copyOf(l, &game, look);
         try game.present();
         try testing.expectEqual(i, l.current().?.sent.number);
-        try testing.expect(drawer.follow(&follower, l) != 0);
+        try testing.expect(newestIn(&drawer, &follower, l) != 0);
         // As small as one of its levels
         const got = try followed(&drawer, &follower, l);
         for ([4]f32{ want[2], want[1], want[0], 1 }, got) |w, g| try testing.expectApproxEqAbs(w * 255, @as(f32, @floatFromInt(g)), 3);
@@ -359,7 +385,48 @@ test "a game's frames, as they're asked for, on a device of ours, and there once
     // The game's device is gone, but what was drawn stays
     l.letGo();
     try testing.expectEqual(null, l.current());
-    try testing.expect(drawer.follow(&follower, l) != 0);
+    try testing.expect(newestIn(&drawer, &follower, l) != 0);
+}
+
+test "a taken frame's the one drawn, however many come after it" {
+    for ([_]Game.Api{ .d3d11, .d3d12, .d3d10, .d3d9 }) |api| {
+        var game = try Game.create(api);
+        defer game.destroy();
+        const device: d3d11.Device = try .create();
+        defer device.release();
+        var drawer: d3d11.Drawer = try .init(device);
+        defer drawer.deinit();
+        const l: *Live = try .create(testing.allocator);
+        defer l.release();
+        defer l.letGo();
+        var follower: d3d11.Follower = .{};
+        defer follower.deinit();
+        const until = os.time.nanos() + 5 * std.time.ns_per_s;
+        const paint = struct {
+            fn one(to: *Live, g: *Game, color: [4]f32) !void {
+                to.ask();
+                try g.paint(color);
+                copyOf(to, g, .{});
+                try g.present();
+                os.thread.sleepMs(1);
+            }
+        }.one;
+        while (l.current() == null) {
+            try testing.expect(os.time.nanos() < until);
+            try paint(l, &game, .{ 1, 0, 0, 1 });
+        }
+        const taken = l.take().?;
+        while (l.current().?.sent.number < taken.sent.number + 2 * most) {
+            try testing.expect(os.time.nanos() < until);
+            try paint(l, &game, .{ 0, 1, 0, 1 });
+        }
+        try testing.expect(l.takeAgain(&taken));
+        l.giveBack(&taken);
+        const got = try drawnOf(&drawer, drawer.follow(&follower, l, taken));
+        l.giveBack(&taken);
+        try testing.expectEqual(@as([most]u32, @splat(0)), l.reading);
+        for ([4]f32{ 0, 0, 1, 1 }, got) |w, g| try testing.expectApproxEqAbs(w * 255, @as(f32, @floatFromInt(g)), 3);
+    }
 }
 
 test "a D3D9 game's, whether or not its device is an Ex, let go before a reset" {
@@ -392,7 +459,7 @@ test "a D3D9 game's, whether or not its device is an Ex, let go before a reset" 
                 try testing.expect(game.on.d3d9.present());
                 os.thread.sleepMs(1);
             }
-            try testing.expect(drawer.follow(&follower, l) != 0);
+            try testing.expect(newestIn(&drawer, &follower, l) != 0);
             // Nothing's left being read
             try testing.expectEqual(@as([most]u32, @splat(0)), l.reading);
             try testing.expectEqual(@as(u32, if (resets) 128 else 64), l.current().?.width);
@@ -402,13 +469,24 @@ test "a D3D9 game's, whether or not its device is an Ex, let go before a reset" 
     }
 }
 
-/// The middle of what `f` has, BGRA.
+fn newestIn(drawer: *d3d11.Drawer, f: *d3d11.Follower, l: *Live) root.Texture {
+    const n = l.take();
+    defer if (n) |*x| l.giveBack(x);
+    return drawer.follow(f, l, n);
+}
+
+/// The middle of the newest, BGRA.
 fn followed(drawer: *d3d11.Drawer, f: *d3d11.Follower, l: *Live) ![4]u8 {
+    return drawnOf(drawer, newestIn(drawer, f, l));
+}
+
+/// The middle of `texture`, BGRA.
+fn drawnOf(drawer: *d3d11.Drawer, texture: root.Texture) ![4]u8 {
     var picture: d3d11.Picture = try .init(drawer.on, 4, 4);
     defer picture.deinit();
     const corner = 0xFFFFFFFF;
     const square = [_]root.Vertex{ .{ .x = 0, .y = 0, .u = 0, .v = 0, .color = corner }, .{ .x = 4, .y = 0, .u = 1, .v = 0, .color = corner }, .{ .x = 4, .y = 4, .u = 1, .v = 1, .color = corner }, .{ .x = 0, .y = 4, .u = 0, .v = 1, .color = corner } };
-    const list: root.List = .{ .vertices = &square, .indices = &.{ 0, 1, 2, 0, 2, 3 }, .commands = &.{.{ .clip = .{ 0, 0, 4, 4 }, .texture = drawer.follow(f, l), .first = 0, .count = 6, .vertex = 0 }} };
+    const list: root.List = .{ .vertices = &square, .indices = &.{ 0, 1, 2, 0, 2, 3 }, .commands = &.{.{ .clip = .{ 0, 0, 4, 4 }, .texture = texture, .first = 0, .count = 6, .vertex = 0 }} };
     drawer.clear(picture.target, .{ 0, 0, 0, 0 });
     try drawer.draw(picture.target, .{ .lists = &.{list}, .width = 4, .height = 4 });
     const got = try picture.read(testing.allocator);

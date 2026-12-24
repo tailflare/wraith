@@ -88,14 +88,17 @@ const Waiter = struct {
 
     /// Whose code waits.
     life: *script.Life,
+
     name: []const u8,
 
     /// Null for a `Done`.
     inner: ?script.TypeId,
+
     promise: script.AnyPromise,
 
     /// Resolves its Promise, and rejects it.
     settle: [2]Value,
+
     node: std.DoublyLinkedList.Node = .{},
 
     /// False once it's settled or given up on.

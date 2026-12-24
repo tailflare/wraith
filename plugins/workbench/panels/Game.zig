@@ -17,6 +17,7 @@ shared: *Shared,
 
 /// The game's, once it's first built.
 live: W.LivePicture = .none,
+
 rates: Rates,
 
 /// The text under the picture, updated a few times a second so it's readable.
@@ -36,7 +37,7 @@ pub fn open(p: *Game, shared: *Shared) void {
 
 pub fn close(p: *Game) void {
     p.view.close();
-    if (p.live.table != null) p.live.drop();
+    p.live.drop();
     p.rates.deinit();
     p.said.deinit();
 }

@@ -29,7 +29,7 @@ const log = std.log.scoped(.tools);
 pub const Frame = @typeInfo(@TypeOf(W.Tools.add)).@"fn".param_types[2].?;
 const Arrange = Mode.Arrange;
 
-const status_h = 23;
+const status_h = 27;
 
 /// Clear of the window's cut corner.
 const corner = 36;
@@ -234,17 +234,13 @@ fn of(ctx: *anyopaque) *Docked {
     return @ptrCast(@alignCast(ctx));
 }
 
-pub fn ofThing(t: *Things.Thing) *Docked {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 fn unref(x: *Docked) void {
     x.thing.unref();
 }
 
 /// What tells one from a plugin's other things.
 pub fn ends(t: *Things.Thing) void {
-    const x = ofThing(t);
+    const x = t.as(Docked);
     const ready, const tile = was: {
         x.lock.lock();
         defer x.lock.unlock();
@@ -253,19 +249,19 @@ pub fn ends(t: *Things.Thing) void {
         defer x.tile = .none;
         break :was .{ x.ready, x.tile };
     };
-    if (tile.table != null) tile.drop();
+    tile.drop();
     if (ready) x.tool.close();
     t.unref();
 }
 
 fn destroy(t: *Things.Thing) void {
-    const x = ofThing(t);
+    const x = t.as(Docked);
     x.logo.release();
     x.arena.deinit();
     x.a.destroy(x);
 }
 
-/// Its window's gone, or never was: nothing of its plugin's is called any more.
+/// Its window's gone, or never was: nothing of its plugin's is called after.
 fn ended(ctx: *anyopaque) void {
     const x = of(ctx);
     const things = x.thing.things;

@@ -9,8 +9,9 @@ pub const keys = @import("keys.zig");
 pub const wrap = @import("wrap.zig");
 pub const Picks = @import("Picks.zig");
 pub const Text = @import("Text.zig");
+pub const Tree = @import("tree.zig").Tree;
+pub const answered = @import("answered.zig").answered;
 pub const Licenses = @import("licenses.zig").Licenses;
-pub const about = @import("about.zig");
 
 test {
     _ = handlers;
@@ -22,6 +23,7 @@ test {
     _ = wrap;
     _ = Picks;
     _ = Text;
+    _ = @import("tree.zig");
+    _ = @import("answered.zig");
     _ = @import("licenses.zig");
-    _ = about;
 }

@@ -48,8 +48,7 @@ all: std.ArrayList(*Window) = .empty,
 loops: ToolLoops,
 
 monitors_lock: os.sync.Mutex = .{},
-monitors: [16]W.Monitor = undefined,
-monitor_count: usize = 0,
+monitors: std.ArrayList(W.Monitor) = .empty,
 monitors_at: u64 = 0,
 
 /// One of our windows was told the monitors changed.
@@ -86,6 +85,7 @@ pub const Front = struct {
 pub fn deinit(s: *Windows) void {
     if (s.thread) |t| t.stop();
     s.all.deinit(s.a);
+    s.monitors.deinit(s.a);
     s.loops.deinit();
 }
 
@@ -161,16 +161,12 @@ pub const Window = struct {
         o.destroy();
     }
 
-    fn of(t: *Things.Thing) *Window {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        of(t).close();
+        t.as(Window).close();
     }
 
     fn destroy(t: *Things.Thing) void {
-        const w = of(t);
+        const w = t.as(Window);
         w.title.deinit(w.windows.a);
         w.windows.a.destroy(w);
     }
@@ -435,13 +431,15 @@ pub fn list(s: *Windows, a: std.mem.Allocator) error{OutOfMemory}![]W.Monitor {
     defer s.monitors_lock.unlock();
     const now = os.time.ticks();
     if (s.monitors_stale.swap(false, .acq_rel) or now -% s.monitors_at > monitors_ms) {
-        var buf: [s.monitors.len]window.Monitor = undefined;
-        const all = window.monitors(&buf);
-        for (s.monitors[0..all.len], all) |*o, m| o.* = .{ .area = m.area, .work = m.work, .dpiScale = m.dpi_scale, .primary = m.primary, .hdr = window.display.on(m.handle).hdr, .handle = valueOf(m.handle) };
-        s.monitor_count = all.len;
+        errdefer s.monitors_stale.store(true, .release);
+        const all = try window.monitors(a);
+        defer a.free(all);
+        try s.monitors.ensureTotalCapacity(s.a, all.len);
+        s.monitors.clearRetainingCapacity();
+        for (all) |m| s.monitors.appendAssumeCapacity(.{ .area = m.area, .work = m.work, .dpiScale = m.dpi_scale, .primary = m.primary, .hdr = window.display.on(m.handle).hdr, .handle = valueOf(m.handle) });
         s.monitors_at = now;
     }
-    return a.dupe(W.Monitor, s.monitors[0..s.monitor_count]);
+    return a.dupe(W.Monitor, s.monitors.items);
 }
 
 /// The mouse as it is. Any thread.
@@ -458,10 +456,23 @@ pub fn mouseNow() W.MouseState {
     for (lib.members(Ui.MouseButton), vks) |b, vk| if (K.GetAsyncKeyState(vk) < 0) {
         down |= lib.bitOf(b);
     };
-    // A null cursor's hidden too, as some games hide it that way
+    // A null or blank cursor's hidden too, as some games hide it that way
     var info: M.CURSORINFO = .{ .cbSize = @sizeOf(M.CURSORINFO) };
-    const visible = sys.ok(M.GetCursorInfo(&info)) and @backingInt(info.flags) & @backingInt(M.CURSORINFO_FLAGS.CURSOR_SHOWING) != 0 and !sys.isNull(info.hCursor);
+    const visible = sys.ok(M.GetCursorInfo(&info)) and @backingInt(info.flags) & @backingInt(M.CURSORINFO_FLAGS.CURSOR_SHOWING) != 0 and !sys.isNull(info.hCursor) and !isBlank(info.hCursor);
     return .{ .at = .{ .x = p.x, .y = p.y }, .visible = visible, .buttons = @bitCast(down) };
+}
+
+/// The last cursors looked at, as looking is slow.
+var last_blank: Atomic(usize) = .init(0);
+var last_drawn: Atomic(usize) = .init(0);
+
+fn isBlank(cursor: M.HCURSOR) bool {
+    const value: usize = @bitCast(@backingInt(cursor));
+    if (last_drawn.load(.monotonic) == value) return false;
+    if (last_blank.load(.monotonic) == value) return true;
+    const blank = window.isBlankCursor(cursor);
+    (if (blank) &last_blank else &last_drawn).store(value, .monotonic);
+    return blank;
 }
 
 /// A plugin's `Things`, as its `Wraith.Windows`.
@@ -541,10 +552,6 @@ pub const Api = opaque {
 
     pub fn clientRect(_: *Api, w: usize) math.Rect {
         return if (w == 0) .{} else window.screenRect(handleOf(w));
-    }
-
-    pub fn lightApps(_: *Api) bool {
-        return (os.registry.dword(.user, literal("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), literal("AppsUseLightTheme")) orelse 0) != 0;
     }
 };
 

@@ -20,6 +20,7 @@ pub const Text = extern struct {
 pub const Recent = extern struct {
     /// How many there have been.
     count: u64 = 0,
+
     lines: [room]Line = @splat(.{}),
 
     const room = 40;
@@ -64,6 +65,7 @@ pub const What = struct {
 
     /// Like `access violation`.
     name: []const u8,
+
     continuable: bool,
     fault: ?Fault = null,
 
@@ -73,6 +75,7 @@ pub const What = struct {
     pub const Fault = struct {
         /// Like `reading`.
         access: []const u8,
+
         address: usize,
     };
 

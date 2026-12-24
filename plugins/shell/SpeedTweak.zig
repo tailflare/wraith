@@ -20,7 +20,7 @@ pub fn attach(s: *SpeedTweak) !void {
 
 /// In a task.
 pub fn detach(s: *SpeedTweak) void {
-    if (s.attached.table != null) s.attached.drop();
+    s.attached.drop();
     s.attached = .none;
     s.stop();
 }
@@ -37,7 +37,7 @@ pub fn changed(s: *SpeedTweak, values: Saved.GameSpeed) W.TweakError.Error!void 
 }
 
 pub fn stop(s: *SpeedTweak) void {
-    if (s.driving.table != null) s.driving.drop();
+    s.driving.drop();
     s.driving = .none;
 }
 

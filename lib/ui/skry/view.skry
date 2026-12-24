@@ -1,6 +1,6 @@
 namespace Wraith.Ui;
 
-/// `small` is for minor things, like filters, notes and small sections. `big` is for what a whole page is about.
+/// `small` is for minor things, like filters, notes and small sections. `big` is for what a whole page is about, or a table with pictures.
 enum Size { small, usual, big }
 
 /// Of a canvas, or of any other place.
@@ -10,11 +10,13 @@ enum Corner { topLeft, topRight, bottomLeft, bottomRight }
 struct With {
     /// Identifies it among its siblings, so it keeps its state as they come and go.
     key: string = "",
+
     tone: Tone = plain,
     icon: string = "",
 
     /// Shown as the mouse rests on it.
     tip: string = "",
+
     enabled: bool = true,
 
     /// Highlighted, like an active filter. On a chord, it starts listening for a key. On a field, search, finder or editor, it takes the keyboard when first shown.
@@ -113,6 +115,7 @@ struct Column {
 
     /// It always has room for this many digits.
     digits: u8 = 0,
+
     align: TextAlign = left,
     sorts: bool = true,
 
@@ -132,6 +135,7 @@ struct Sort {
 struct Shape {
     /// How deep it's nested.
     depth: u32 = 0,
+
     folds: bool = false,
     open: bool = false,
 
@@ -165,6 +169,7 @@ struct Line {
 
     /// Who wrote it, or empty.
     from: string = "",
+
     text: string,
 }
 
@@ -182,7 +187,7 @@ trait Table {
     /// Makes it a tree, with a shape for each key. Leave the contents of closed rows out of both.
     fn tree(shapes: []const Shape) void;
 
-    /// `by` is how its rows come now. The plugin has them, so it sorts them.
+    /// `by` is how its rows are sorted. The plugin has them, so it sorts them.
     fn sorted(by: ?Sort, changed: fn(by: Sort) void) void;
 
     /// Said while it has no rows.
@@ -202,6 +207,7 @@ trait Table {
 
     /// Double clicked, or Enter.
     fn opened(run: fn(key: u64) void) void;
+
     fn folded(changed: fn(key: u64, open: bool) void) void;
 
     /// Lets rows be dragged. Called with where they're dropped, `to`. Other selected rows move too. They go between rows, or into some in a tree.
@@ -222,10 +228,12 @@ trait View {
 
     /// A row that carries on under itself once it's full. A field gives up some of its width first.
     fn flow() View;
+
     fn column() View;
 
     /// As many columns as fit, each at least `width`.
     fn grid(width: f32) View;
+
     fn card() View;
 
     /// A main part of a page, lit along its top.
@@ -255,13 +263,13 @@ trait View {
     /// Scrolls past `height`, which a table or anything else that fills is as tall as. With 0 it fills the rest of the panel.
     fn scroll(height: f32) View;
 
-    /// Puts the first thing above the second, with a divider to drag, filling the rest of the panel. The first gets `part` of the height, but no more than its rows need. Double click the divider to reset it.
+    /// Puts the first thing above the second, with a divider to drag, filling the rest of the panel. The first gets `part` of the height, but no more than its rows need. A double click resets the divider.
     fn split(part: f32) View;
 
     /// As `split`, with the first at the left of the second.
     fn sides(part: f32) View;
 
-    /// A dialog over everything, shown while it's built. `closed` is called by its close button and Escape. Set its width with `With.width`. Without a title it's a plain box near the top that also closes on a click elsewhere. Without `closed` it has no close button and nothing closes it, for work that has to finish first.
+    /// A dialog over everything, shown while it's built, as wide as `With.width`. Its close button and Escape call `closed`, and without that nothing closes it, for work that has to finish first. Without a title it's a plain box near the top that a click elsewhere also closes.
     fn dialog(title: string, closed: ?fn() void) View;
 
     // To look at
@@ -270,10 +278,12 @@ trait View {
 
     /// What a whole page is.
     fn title(text: string) void;
+
     fn heading(text: string) void;
 
     /// What a panel is about, on one line, with controls on its right. `small` is for a second line.
     fn subject(text: string) View;
+
     fn tag(text: string) void;
 
     /// Text that's clicked, like a link on a page. Wraps like `text`.
@@ -307,10 +317,10 @@ trait View {
     /// A number to drag, or type with Ctrl or Shift click. Smaller than a slider. In a row its label goes inside, so keep it to a letter.
     fn number(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
 
-    /// A number with a button on each side, which change it by the range's step, or 1, and go on while they're held. The number's dragged by steps too, or typed with a click.
+    /// A number with a button on each side, which change it by the range's step, or 1, and repeat while held. The number can be dragged by steps too, or typed with a click.
     fn stepper(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
 
-    /// Like `number`, for several values. Shows a dash where they differ. Dragging moves each by the same amount, and typing sets them all. `changed` gets every value in order. Read only without values.
+    /// Like `number`, for several values, with a dash where they differ. Dragging moves each by the same amount, typing sets them all, and `changed` gets every value in order. Read only without values.
     fn numbers(label: string, values: []const f64, range: Range, changed: fn(to: []const f64) void) void;
 
     /// `changed` is called on every key, `entered` on Enter, and `done` when editing ends, by Enter, Escape or a click elsewhere. Escape restores the old text.
@@ -359,12 +369,10 @@ trait View {
     /// `count` rows of one `height`, each built when it comes into view, laid out like in `row`.
     fn list(count: u64, height: f32, row: fn(ui: View, index: u64) void) void;
 
-    /// A table with a row for each of `keys`, built as they scroll into view. What's added to a row goes in its columns in order.
-    /// Fills the rest of the panel. Has no header if its columns have no titles. Commands are for the row they're used on.
+    /// A table with a row for each of `keys`, built as they scroll into view, filling the rest of the panel. What's added to a row goes in its columns in order, and commands are for the row they're used on. Has no header if its columns have no titles.
     fn tableOf(columns: []const Column, keys: []const u64, row: fn(ui: View, index: u64) void) Table;
 
-    /// A log view with filter and copy, filling the rest of the panel. Shows `none` when empty, and holds the newest `limit` bytes.
-    /// Calls `since` every visible frame, on the drawing thread, with the last page's `next`, or 0 at the start. `cleared` is called by its Clear button.
+    /// A log view with filter and copy, filling the rest of the panel. Shows `none` when empty, and holds the newest `limit` bytes. Calls `since` every visible frame, on the drawing thread, with the last page's `next`, or 0 at the start. Its Clear button calls `cleared`.
     fn lines(limit: u64, none: string, since: fn(from: u64) LinesPage, cleared: ?fn() void) void;
 
     /// Shows `of`, as tall as its text up to `height`, then scrolls. With 0 it fills the rest of the panel. `With.on` gives it the keyboard when first shown.

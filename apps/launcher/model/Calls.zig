@@ -16,6 +16,7 @@ bell: *os.sync.Signal,
 
 /// Told why one failed.
 trouble: Trouble,
+
 all: std.ArrayList(*Call) = .empty,
 
 pub const Trouble = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque, why: []const u8) void };
@@ -25,6 +26,10 @@ pub const Call = struct {
     calls: *Calls,
     does: *const Does,
     quiet: bool,
+
+    /// Its promise is gone, so don't use it.
+    cancelled: bool = false,
+
     done: ?rt.Resolver = null,
 
     const Does = struct {
@@ -35,9 +40,12 @@ pub const Call = struct {
         end: *const fn (x: *Call, answered: bool) void,
     };
 
-    /// It's answered soon after, with nothing, unless it's too late.
+    /// The next `step` hears nothing from it, unless it's answered already.
     pub fn cancel(x: *Call) void {
+        if (x.cancelled or x.does.settled(x)) return;
+        x.cancelled = true;
         x.does.cancel(x);
+        x.calls.bell.set();
     }
 
     /// Done once it's been heard.
@@ -87,8 +95,8 @@ fn put(c: *Calls, p: anytype, ctx: anytype, comptime then: anytype, quiet: bool)
         fn end(x: *Call, answered: bool) void {
             const o = of(x);
             const calls = x.calls;
-            if (answered) then(o.ctx, calls.take(o.p, x.quiet)) else {
-                o.p.drop();
+            if (answered and !x.cancelled) then(o.ctx, calls.take(o.p, x.quiet)) else {
+                if (!x.cancelled) o.p.drop();
                 then(o.ctx, null);
             }
             if (x.done) |d| rt.resolve(d, {});
@@ -132,7 +140,7 @@ fn failed(c: *Calls, err: anyerror, quiet: bool) void {
 
 /// Handles one finished call. Returns whether there was one.
 pub fn step(c: *Calls) bool {
-    for (c.all.items, 0..) |x, i| if (x.does.settled(x)) {
+    for (c.all.items, 0..) |x, i| if (x.cancelled or x.does.settled(x)) {
         _ = c.all.orderedRemove(i);
         x.does.end(x, true);
         return true;
@@ -205,4 +213,46 @@ test "each is heard as it's answered, with why it failed said, unless it's quiet
     t.count = 0;
     try testing.expectEqual(null, t.calls.ask(@as(P, .none), &t, Test.hear));
     try testing.expectEqual(1, t.count);
+}
+
+test "a cancelled one is heard once, with nothing, whatever comes of it" {
+    var bell: os.sync.Signal = .{};
+    const runtime: rt.Runtime = .from(try skry_rt.Runtime.create(testing.allocator));
+    defer runtime.drop();
+    var t: Test = .{ .calls = .{ .a = testing.allocator, .io = testing.io, .runtime = runtime, .bell = &bell, .trouble = undefined } };
+    t.calls.trouble = .{ .ctx = &t, .func = Test.say };
+    defer t.calls.deinit();
+    const P = Skry.Promise(u32);
+
+    // The other side finishes before it's heard
+    const one = try rt.make(runtime, P);
+    const call = t.calls.ask(one.promise, &t, Test.hear).?;
+    call.cancel();
+    call.cancel();
+    try testing.expect(one.resolver.cancelled());
+    one.resolver.fail(.cancelled);
+    try testing.expect(bell.wait(0) and t.calls.step());
+    try testing.expect(!t.calls.step());
+    try testing.expectEqualSlices(?u32, &.{null}, t.heard[0..t.count]);
+
+    // And after
+    const two = try rt.make(runtime, P);
+    t.calls.ask(two.promise, &t, Test.hear).?.cancel();
+    try testing.expect(bell.wait(0) and t.calls.step());
+    rt.resolve(two.resolver, @as(u32, 2));
+
+    // The daemon goes first
+    const three = try rt.make(runtime, P);
+    t.calls.ask(three.promise, &t, Test.hear).?.cancel();
+    t.calls.drop();
+    three.resolver.fail(.gone);
+
+    // Answered already, so it's too late
+    const four = try rt.make(runtime, P);
+    const late = t.calls.ask(four.promise, &t, Test.hear).?;
+    rt.resolve(four.resolver, @as(u32, 4));
+    late.cancel();
+    try testing.expect(t.calls.step());
+    try testing.expectEqualSlices(?u32, &.{ null, null, null, 4 }, t.heard[0..t.count]);
+    try testing.expectEqual(0, t.len);
 }

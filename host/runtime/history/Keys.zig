@@ -26,8 +26,8 @@ pub fn start(k: *Keys) !void {
     k.undo.keys = input.context(true);
     k.redo.keys = input.context(true);
     if (k.undo.keys.table == null or k.redo.keys.table == null) return error.Closing;
-    _ = try k.undo.keys.bindKey("Wraith.HistorySettings.undo", .{ .undoes = true }, .init(k, undoPressed));
-    _ = try k.redo.keys.bindKey("Wraith.HistorySettings.redo", .{ .undoes = true }, .init(k, redoPressed));
+    _ = try k.undo.keys.bindKey(W.HistorySettings, "undo", .{ .undoes = true }, .init(k, undoPressed));
+    _ = try k.redo.keys.bindKey(W.HistorySettings, "redo", .{ .undoes = true }, .init(k, redoPressed));
 }
 
 /// Each frame.
@@ -38,7 +38,7 @@ pub fn follow(k: *Keys) void {
 }
 
 pub fn stop(k: *Keys) void {
-    for ([_]*One{ &k.undo, &k.redo }) |x| if (x.keys.table != null) x.keys.drop();
+    for ([_]*One{ &k.undo, &k.redo }) |x| x.keys.drop();
 }
 
 fn undoPressed(k: *Keys, e: W.InputEvent) void {

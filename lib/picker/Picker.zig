@@ -1,5 +1,4 @@
-//! One picking: what it shows, and what the player's chosen so far. Everything's called by whoever builds it, one at a
-//! time. After each build, `answer` is set once it's done.
+//! One picking: what it shows, and what the player's chosen so far. Whoever builds it makes every call. After each build, `answer` is set once it's done.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -25,7 +24,7 @@ pub const Kind = struct {
     extensions: []const []const u8 = &.{},
 };
 
-/// A folder beside the files, before the user's own.
+/// A folder beside the files, listed before the user's folders.
 pub const Place = struct { name: []const u8, icon: []const u8 = "folder", path: []const u8 };
 
 pub const Options = struct {
@@ -39,6 +38,7 @@ pub const Options = struct {
 
     /// Pickings with the same one open where the last was.
     tag: []const u8 = "",
+
     places: []const Place = &.{},
 
     /// The file with the last folders, or null to remember none.
@@ -63,6 +63,7 @@ last: std.heap.ArenaAllocator,
 
 /// A row's, till the next.
 said: std.heap.ArenaAllocator,
+
 options: Options,
 reader: Reader,
 answer: ?Answer = null,
@@ -96,6 +97,7 @@ busy: bool = true,
 
 /// There's already a file at this path, so it's asked first.
 replacing: ?[]const u8 = null,
+
 problem: Text = .{},
 
 /// `options` are copied. `wake` is called on another thread, for another build.
@@ -176,7 +178,7 @@ fn here(p: *const Picker) []const u8 {
 /// `path` as it's typed: in quotes as Explorer copies it, with either slash, or from the folder that's shown.
 fn whole(p: *Picker, a: Allocator, path: []const u8) error{OutOfMemory}![]const u8 {
     const typed = std.mem.trim(u8, path, " \"");
-    // On its own it's that drive's current folder
+    // A drive alone means that drive's current folder
     if (typed.len == 2 and typed[1] == ':') return std.mem.concat(a, u8, &.{ typed, "\\" });
     return std.fs.path.resolve(a, if (p.here().len > 0) &.{ p.here(), typed } else &.{typed});
 }

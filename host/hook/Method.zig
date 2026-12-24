@@ -15,7 +15,47 @@ pub fn Method(comptime callback: anytype) type {
     const info = @typeInfo(@TypeOf(callback)).@"fn";
     const Context = info.param_types[0].?;
     const Original = info.param_types[1].?;
-    const of = @typeInfo(@typeInfo(Original).pointer.child).@"fn";
+    const F = @typeInfo(Original).pointer.child;
+    return Detours(Context, F, struct {
+        fn call(ctx: Context, original: Original, args: ArgsTuple(F)) Returned(F) {
+            return @call(.auto, callback, .{ ctx, original } ++ args);
+        }
+    }.call, max, "");
+}
+
+/// As `Method`, for only hearing of `F`'s calls. `heard` is `fn (ctx: Context, args: anytype, result: anytype) void`, after each.
+/// `name` keeps ones apart that are otherwise the same.
+pub fn Heard(comptime name: []const u8, comptime Context: type, comptime F: type, comptime heard: anytype) type {
+    return Detours(Context, F, struct {
+        fn call(ctx: Context, original: *const F, args: ArgsTuple(F)) Returned(F) {
+            const result = @call(.auto, original, args);
+            heard(ctx, args, result);
+            return result;
+        }
+    }.call, max_heard, name);
+}
+
+/// As `Heard`, for what decides if and how `F` runs. `call` is `fn (ctx: Context, original: anytype, args: anytype)`, giving what `F` does.
+pub fn Around(comptime name: []const u8, comptime Context: type, comptime F: type, comptime call: anytype) type {
+    return Detours(Context, F, struct {
+        fn run(ctx: Context, original: *const F, args: ArgsTuple(F)) Returned(F) {
+            return call(ctx, original, args);
+        }
+    }.run, max_heard, name);
+}
+
+const ArgsTuple = std.meta.ArgsTuple;
+
+/// Fewer, as there are many of these.
+const max_heard = 8;
+
+fn Returned(comptime F: type) type {
+    return @typeInfo(F).@"fn".return_type.?;
+}
+
+fn Detours(comptime Context: type, comptime F: type, comptime call: fn (Context, *const F, ArgsTuple(F)) Returned(F), comptime most: usize, comptime name: []const u8) type {
+    const Original = *const F;
+    const of = @typeInfo(F).@"fn";
     const P = of.param_types;
     const R = of.return_type.?;
     const cc = of.attrs.@"callconv";
@@ -23,15 +63,18 @@ pub fn Method(comptime callback: anytype) type {
     return struct {
         pub const Fn = Original;
 
+        /// Used, or two alike would be one type and share what follows.
+        pub const called = name;
+
         var ctx: Context = undefined;
-        var hooks: [max]*Hook = undefined;
-        var addresses: [max]usize = undefined;
-        var originals: [max]usize = undefined;
+        var hooks: [most]*Hook = undefined;
+        var addresses: [most]usize = undefined;
+        var originals: [most]usize = undefined;
         var len: usize = 0;
 
         /// Hooks `address`, passing `context` to its calls. Does nothing if already hooked or full. One thread at a time.
         pub fn add(context: Context, address: usize, options: Hook.Options) !bool {
-            if (covers(address) or len == max) return false;
+            if (covers(address) or len == most) return false;
             std.debug.assert(len == 0 or ctx == context);
             ctx = context;
             var o = options;
@@ -74,7 +117,7 @@ pub fn Method(comptime callback: anytype) type {
         }
 
         const detours = blk: {
-            var all: [max]Original = undefined;
+            var all: [most]Original = undefined;
             for (&all, 0..) |*d, i| d.* = detourOf(i);
             break :blk all;
         };
@@ -83,47 +126,72 @@ pub fn Method(comptime callback: anytype) type {
             return switch (P.len) {
                 0 => &struct {
                     fn f() callconv(cc) R {
-                        return callback(ctx, next(i));
+                        return call(ctx, next(i), .{});
                     }
                 }.f,
                 1 => &struct {
                     fn f(a: P[0].?) callconv(cc) R {
-                        return callback(ctx, next(i), a);
+                        return call(ctx, next(i), .{a});
                     }
                 }.f,
                 2 => &struct {
                     fn f(a: P[0].?, b: P[1].?) callconv(cc) R {
-                        return callback(ctx, next(i), a, b);
+                        return call(ctx, next(i), .{ a, b });
                     }
                 }.f,
                 3 => &struct {
                     fn f(a: P[0].?, b: P[1].?, c: P[2].?) callconv(cc) R {
-                        return callback(ctx, next(i), a, b, c);
+                        return call(ctx, next(i), .{ a, b, c });
                     }
                 }.f,
                 4 => &struct {
                     fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?) callconv(cc) R {
-                        return callback(ctx, next(i), a, b, c, d);
+                        return call(ctx, next(i), .{ a, b, c, d });
                     }
                 }.f,
                 5 => &struct {
                     fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?) callconv(cc) R {
-                        return callback(ctx, next(i), a, b, c, d, e);
+                        return call(ctx, next(i), .{ a, b, c, d, e });
                     }
                 }.f,
                 6 => &struct {
                     fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?) callconv(cc) R {
-                        return callback(ctx, next(i), a, b, c, d, e, g);
+                        return call(ctx, next(i), .{ a, b, c, d, e, g });
                     }
                 }.f,
                 7 => &struct {
                     fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?, h: P[6].?) callconv(cc) R {
-                        return callback(ctx, next(i), a, b, c, d, e, g, h);
+                        return call(ctx, next(i), .{ a, b, c, d, e, g, h });
                     }
                 }.f,
                 8 => &struct {
                     fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?, h: P[6].?, j: P[7].?) callconv(cc) R {
-                        return callback(ctx, next(i), a, b, c, d, e, g, h, j);
+                        return call(ctx, next(i), .{ a, b, c, d, e, g, h, j });
+                    }
+                }.f,
+                9 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?, h: P[6].?, j: P[7].?, k: P[8].?) callconv(cc) R {
+                        return call(ctx, next(i), .{ a, b, c, d, e, g, h, j, k });
+                    }
+                }.f,
+                10 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?, h: P[6].?, j: P[7].?, k: P[8].?, m: P[9].?) callconv(cc) R {
+                        return call(ctx, next(i), .{ a, b, c, d, e, g, h, j, k, m });
+                    }
+                }.f,
+                11 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?, h: P[6].?, j: P[7].?, k: P[8].?, m: P[9].?, n: P[10].?) callconv(cc) R {
+                        return call(ctx, next(i), .{ a, b, c, d, e, g, h, j, k, m, n });
+                    }
+                }.f,
+                12 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?, h: P[6].?, j: P[7].?, k: P[8].?, m: P[9].?, n: P[10].?, o: P[11].?) callconv(cc) R {
+                        return call(ctx, next(i), .{ a, b, c, d, e, g, h, j, k, m, n, o });
+                    }
+                }.f,
+                15 => &struct {
+                    fn f(a: P[0].?, b: P[1].?, c: P[2].?, d: P[3].?, e: P[4].?, g: P[5].?, h: P[6].?, j: P[7].?, k: P[8].?, m: P[9].?, n: P[10].?, o: P[11].?, p: P[12].?, q: P[13].?, s: P[14].?) callconv(cc) R {
+                        return call(ctx, next(i), .{ a, b, c, d, e, g, h, j, k, m, n, o, p, q, s });
                     }
                 }.f,
                 else => @compileError("add a case for that many parameters"),
@@ -157,6 +225,27 @@ const Counter = struct {
         return original(a, b) + 100;
     }
 };
+
+const Listener = struct {
+    last: u32 = 0,
+
+    fn heard(l: *Listener, args: anytype, result: u32) void {
+        l.last = args[0] * 1000 + result;
+    }
+};
+
+test "one that only hears of calls leaves them as they are" {
+    const M = Heard("sum", *Listener, Sum, Listener.heard);
+    const f: *const volatile Sum = &sum;
+    var l: Listener = .{};
+    try testing.expect(try M.add(&l, @intFromPtr(&sum), .{}));
+    try testing.expectEqual(7, f(3, 4));
+    try testing.expectEqual(3007, l.last);
+    try testing.expect(M.remove());
+    try testing.expectEqual(9, f(4, 5));
+    try testing.expectEqual(3007, l.last);
+    try testing.expect(@import("registry.zig").deinit());
+}
 
 test "one callback on several addresses, each with its own original" {
     const M = Method(Counter.called);

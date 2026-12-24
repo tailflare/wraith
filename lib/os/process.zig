@@ -16,10 +16,7 @@ pub fn envAlloc(gpa: std.mem.Allocator, name: []const u8) error{ OutOfMemory, Un
     var buf: [32768]u16 = undefined;
     const len = sys.Win32.System.Environment.GetEnvironmentVariableW(name_buf[0..n :0], &buf[0], buf.len);
     if (len == 0 or len >= buf.len) return null;
-    return std.unicode.utf16LeToUtf8Alloc(gpa, buf[0..len]) catch |err| switch (err) {
-        error.OutOfMemory => error.OutOfMemory,
-        else => error.Unexpected,
-    };
+    return try std.unicode.wtf16LeToWtf8Alloc(gpa, buf[0..len]);
 }
 
 /// This process's memory, as Windows counts it.
@@ -219,12 +216,12 @@ pub fn spawn(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, 
         try cmd.append(gpa, ' ');
         try appendQuoted(gpa, &cmd, arg);
     }
-    const exe_w = std.unicode.utf8ToUtf16LeAllocZ(gpa, exe) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotFound;
+    const exe_w = try sys.wide(gpa, exe) orelse return error.NotFound;
     defer gpa.free(exe_w);
     // It may write to the command line, so it gets its own copy
-    const cmd_w = std.unicode.utf8ToUtf16LeAllocZ(gpa, cmd.items) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
+    const cmd_w = try sys.wide(gpa, cmd.items) orelse return error.Unexpected;
     defer gpa.free(cmd_w);
-    const cwd_w = if (options.cwd) |d| std.unicode.utf8ToUtf16LeAllocZ(gpa, d) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotFound else null;
+    const cwd_w = if (options.cwd) |d| try sys.wide(gpa, d) orelse return error.NotFound else null;
     defer if (cwd_w) |d| gpa.free(d);
     var si: Threading.STARTUPINFOEXW = .{ .StartupInfo = .{ .cb = @sizeOf(Threading.STARTUPINFOEXW) } };
     var room: [64]usize = undefined;
@@ -267,7 +264,7 @@ pub fn abort(code: u32) noreturn {
 
 /// Opens `target`, a link like `steam://rungameid/1` or a file, as the shell would.
 pub fn open(gpa: std.mem.Allocator, target: []const u8) error{ OutOfMemory, NotFound, Unexpected }!void {
-    const w = std.unicode.utf8ToUtf16LeAllocZ(gpa, target) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotFound;
+    const w = try sys.wide(gpa, target) orelse return error.NotFound;
     defer gpa.free(w);
     const Shell = sys.Win32.UI.Shell;
     // Above 32 is success
@@ -279,7 +276,7 @@ pub fn open(gpa: std.mem.Allocator, target: []const u8) error{ OutOfMemory, NotF
 pub fn showFile(gpa: std.mem.Allocator, path: []const u8) error{ OutOfMemory, NotFound, Unexpected }!void {
     const args = try std.fmt.allocPrint(gpa, "/select,\"{s}\"", .{path});
     defer gpa.free(args);
-    const w = std.unicode.wtf8ToWtf16LeAllocZ(gpa, args) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotFound;
+    const w = try sys.wide(gpa, args) orelse return error.NotFound;
     defer gpa.free(w);
     const L = std.unicode.utf8ToUtf16LeStringLiteral;
     const got: usize = @bitCast(@backingInt(sys.Win32.UI.Shell.ShellExecuteW(@bitCast(@as(usize, 0)), L("open"), L("explorer.exe"), w, null, .SW_SHOWNORMAL)));
@@ -310,6 +307,13 @@ pub fn exitsWithin(pid: u32, ms: u32) bool {
     const h = sys.opt(Threading.OpenProcess(.{ .PROCESS_SYNCHRONIZE = true }, sys.of(false), pid)) orelse return true;
     defer _ = F.CloseHandle(h);
     return @backingInt(Threading.WaitForSingleObject(h, ms)) == 0;
+}
+
+/// Whether nothing runs as `pid`. One we can't open is there.
+pub fn isGone(pid: u32) bool {
+    const h = sys.opt(Threading.OpenProcess(.{ .PROCESS_SYNCHRONIZE = true }, sys.of(false), pid)) orelse return F.GetLastError() == .ERROR_INVALID_PARAMETER;
+    defer _ = F.CloseHandle(h);
+    return @backingInt(Threading.WaitForSingleObject(h, 0)) == 0;
 }
 
 /// As the C runtime splits a command line back into arguments.

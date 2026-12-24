@@ -22,10 +22,12 @@ name: []const u8,
 
 /// Held while drawing it, for `drawn`, and while reading or changing `shown`.
 drawing: os.sync.Mutex = .{},
+
 lock: os.sync.Mutex = .{},
 
 /// Ids of the drawings its plugin turned on.
 shown: std.ArrayList(u32) = .empty,
+
 drawn: std.ArrayList(u32) = .empty,
 
 pub fn create(things: *Things, key: []const u8) error{ OutOfMemory, Closing }!W.LivePicture {
@@ -44,7 +46,7 @@ pub fn create(things: *Things, key: []const u8) error{ OutOfMemory, Closing }!W.
 fn end(_: *Things.Thing) void {}
 
 fn destroy(t: *Things.Thing) void {
-    const p: *LivePicture = @alignCast(@fieldParentPtr("thing", t));
+    const p = t.as(LivePicture);
     const a = t.things.display.graphics.a;
     a.free(p.name);
     p.shown.deinit(a);
@@ -69,8 +71,11 @@ pub fn age(p: *LivePicture) skry.Opt(f64) {
 }
 
 pub fn draw(p: *LivePicture, on: Ui.Draw, at: math.Vec2f, room: math.Vec2f) void {
-    on.picture(.from(p.of), at, room, 0xFFFFFFFF, false);
-    const seen = (p.of.current() orelse return).sent.look.seen orelse return;
+    // What's drawn over it is seen from where this frame was
+    var taken: gpu.Live.Taken = .{ .of = p.of, .frame = p.of.take() };
+    defer if (taken.frame) |*n| p.of.giveBack(n);
+    on.picture(.from(&taken), at, room, 0xFFFFFFFF, false);
+    const seen = (taken.frame orelse return).sent.look.seen orelse return;
     const layers = &p.thing.things.display.overlay.layers;
     p.drawing.lock();
     defer p.drawing.unlock();
@@ -102,7 +107,7 @@ pub fn show(p: *LivePicture, x: W.WorldDrawing, on: bool) void {
     defer layers.lock.unlock();
     p.lock.lock();
     defer p.lock.unlock();
-    // Also removes ones that no longer exist
+    // Also removes ones that are gone
     var n: usize = 0;
     var id: ?u32 = null;
     for (layers.worlds.items) |w| {

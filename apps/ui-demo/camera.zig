@@ -218,6 +218,7 @@ fn shoot(ui: Ui.View) void {
 
 /// As many as a big game has files.
 const files = 416_000;
+
 var keys: []u64 = &.{};
 var by: Ui.Sort = .{ .column = 0 };
 var picked: usize = 0;

@@ -42,8 +42,8 @@ pub fn open(p: *Picture, api: W.Api, tool: W.Tool, mover: *Mover, camera: *Camer
 /// Once nothing's drawn any more.
 pub fn close(p: *Picture) void {
     p.letGo();
-    if (p.panel.table != null) p.panel.drop();
-    if (p.live.table != null) p.live.drop();
+    p.panel.drop();
+    p.live.drop();
 }
 
 fn build(p: *Picture, all: Ui.View) void {
@@ -197,7 +197,7 @@ fn scroll(p: *Picture, mouse: Ui.Area) void {
 /// It's parked where it is, unless it was flying already.
 pub fn letGo(p: *Picture) void {
     if (p.held.table == null and p.scrolls_till == null) return;
-    if (p.held.table != null) p.held.drop();
+    p.held.drop();
     p.held = .none;
     p.scrolls_till = null;
     p.mover.aim(false);

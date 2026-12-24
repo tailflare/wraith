@@ -20,6 +20,7 @@ const log = std.log.scoped(.project);
 
 /// In its folder, where what starts with a dot isn't a file of its.
 const copy_name = ".unsaved.wrp";
+
 const plugin_file = "plugin.skry";
 const addresses_file = "addresses.wraith";
 
@@ -67,7 +68,7 @@ pub fn open(e: *Edits, a: Allocator, api: W.Api) !void {
 
 /// What isn't saved is copied. In a task.
 pub fn close(e: *Edits) void {
-    if (e.group.table != null) e.group.drop();
+    e.group.drop();
     e.group = .none;
     e.importers.close();
     e.api.tasks().blocking(.init(e, copy));
@@ -220,6 +221,7 @@ pub const unset_version = "0.0.0";
 pub const Identity = struct {
     /// Like `ExampleTools`.
     name: []const u8,
+
     plugin: W.Plugin,
     games: []const W.PluginGame,
 };
@@ -272,6 +274,7 @@ pub const Import = struct {
 
     /// Which of them run with the game.
     wrs: []const []const u8 = &.{},
+
     depends: []const W.Dependency = &.{},
 
     /// What's to be installed for it. More than `depends` if a package needs others in some games.

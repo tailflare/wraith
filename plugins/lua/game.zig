@@ -1,6 +1,4 @@
-//! Game code in Lua. Each namespace is a global: `Game.spawn(3)` calls, `Game.count` reads and `Game.count = 2` writes.
-//! `Game.Mob.at(address)` views memory as a struct, through Wraith's guarded memory.
-//! `Game.addresses.spawn()` gives an address.
+//! Game code in Lua, each namespace a global: `Game.spawn(3)`, `Game.count = 2`, `Game.Mob.at(address)`, `Game.addresses.spawn()`.
 
 const std = @import("std");
 const script = @import("shared_script");

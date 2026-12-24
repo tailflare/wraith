@@ -3,7 +3,6 @@
 const std = @import("std");
 const builtin = @import("shared_builtin");
 const wraith = @import("wraith");
-const rt = @import("skry_rt_zig");
 const Camera = @import("Camera.zig");
 const Mover = @import("Mover.zig");
 const Handles = @import("Handles.zig");
@@ -77,11 +76,11 @@ const Plugin = struct {
         p.mover.stop();
         p.handles.close();
         p.marks.close();
-        if (p.settings.table != null) p.settings.drop();
+        p.settings.drop();
         p.settings = .none;
         p.steps.deinit();
         if (p.window) |w| w.destroy();
-        if (p.mover.picker.table != null) p.mover.picker.drop();
+        p.mover.picker.drop();
         p.mover.picker = .none;
         p.window = null;
     }

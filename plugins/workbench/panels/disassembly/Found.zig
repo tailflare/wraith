@@ -5,7 +5,9 @@ const wraith = @import("wraith");
 const Shared = @import("../../Shared.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
-const Text = @import("lib_view").Text;
+const lib_view = @import("lib_view");
+const answered = lib_view.answered;
+const Text = lib_view.Text;
 
 const Found = @This();
 
@@ -75,33 +77,23 @@ pub fn makeSignature(f: *Found, address: usize) void {
 /// Takes the results. Call once a frame.
 pub fn take(f: *Found) void {
     const a = f.shared.a;
-    if (f.pointing.table != null and f.pointing.settled()) {
-        defer f.pointing = .none;
+    if (answered(&f.pointing)) |got| {
         f.looking.references = .done;
-        if (taken(References, f.pointing)) |all| {
+        if (got) |all| {
             f.references.clearRetainingCapacity();
-            f.references.appendSlice(a, all.slice()) catch {};
+            f.references.appendSlice(a, all) catch {};
         } else |err| {
             f.looking.references = .no;
             f.problem.set(a, f.shared.why(err)) catch {};
         }
     }
-    if (f.signing.table != null and f.signing.settled()) {
-        defer f.signing = .none;
+    if (answered(&f.signing)) |got| {
         f.looking.signature = .done;
-        if (taken(Signature, f.signing)) |found| {
-            f.signature.set(a, if (found.get()) |one| one.location.slice() else "") catch {};
+        if (got) |found| {
+            f.signature.set(a, if (found) |one| one.location.slice() else "") catch {};
         } else |err| {
             f.looking.signature = .no;
             f.problem.set(a, f.shared.why(err)) catch {};
         }
     }
-}
-
-/// Its result is valid until the next one
-fn taken(comptime T: type, p: Promise(T)) !T {
-    defer p.drop();
-    var out: skry.Result(W.CodeError, T) = undefined;
-    try p.take(&out);
-    return out.get();
 }

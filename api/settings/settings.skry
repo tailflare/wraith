@@ -96,6 +96,9 @@ struct SettingInfo {
 
     /// What it's called when it's empty, or empty for `None`.
     nothing: string,
+
+    /// Why it can't be used in this game, from `Settings.disable`. Empty if it can.
+    disabled: string,
 }
 
 /// A `Setting` with its fields, for showing and editing it. Skips ones that can't be shown.
@@ -125,28 +128,29 @@ error SettingError {
 
     /// A value that isn't of its kind, or a key there can't be.
     Invalid,
+    OutOfMemory,
 }
 
-/// Every running plugin's settings in a game, for showing them.
-trait SettingsControl {
-    /// By plugin title.
-    async fn list() []SettingGroup;
-
-    /// Saves it in its scope. Numbers are clamped to their range.
-    async fn set(name: SettingName, value: SettingValue) SettingError!void;
-
-    /// Removes the saved value in this scope.
-    async fn reset(name: SettingName) SettingError!void;
-
-    /// Sets where it's saved, for every game. Per-game settings start with the global value.
-    async fn setScope(name: SettingName, scope: SettingScope) SettingError!void;
-}
-
-/// What a plugin gets: the settings in its game, and word of them.
-trait Settings: SettingsControl {
+/// Every running plugin's settings in the game. Any thread.
+trait Settings {
     /// A `Saved` struct from this plugin or a dependency. Problems are logged once.
     fn of<T: struct>() Setting<T>;
 
     /// Calls `heard` in a task after any plugin's settings change, until the result is dropped.
     fn changed(heard: fn() void) ?Skry.Owned;
+
+    /// Every running plugin's, by its title.
+    fn list() []const SettingGroup;
+
+    /// Saves it in its scope. Numbers are clamped to their range.
+    fn set(name: SettingName, value: SettingValue) SettingError!void;
+
+    /// Removes the saved value in this scope.
+    fn reset(name: SettingName) SettingError!void;
+
+    /// Sets where it's saved, for every game. Per-game settings start with the global value.
+    fn setScope(name: SettingName, scope: SettingScope) SettingError!void;
+
+    /// Has a setting that doesn't work in this game be its default until dropped, and shows the player `why`. Any plugin's, loaded or not.
+    fn disable(name: SettingName, why: string) ?Skry.Owned;
 }

@@ -16,7 +16,6 @@ pub const Member = struct {
     /// `Class::name`, the native function of an `extern` method.
     internal: bool,
 
-    /// Null if it isn't one.
     pub fn parse(text: []const u8) ?Member {
         const colon = std.mem.indexOfScalar(u8, text, ':') orelse return null;
         const internal = std.mem.startsWith(u8, text[colon..], "::");
@@ -34,22 +33,14 @@ pub const Member = struct {
 
 /// Like `Game.Player`, or `Game.Player.Stats` for a nested one.
 pub fn fullName(b: anytype, a: Allocator, c: *t.Class) error{OutOfMemory}![]const u8 {
-    var chain: [16]*t.Class = undefined;
-    var n: usize = 0;
-    var here: ?*t.Class = c;
-    while (here) |x| : (here = b.classOuter(x)) {
-        if (n == chain.len) break;
-        chain[n] = x;
-        n += 1;
-    }
     var out: std.ArrayList(u8) = .empty;
-    const namespace = b.classNamespace(chain[n - 1]);
-    if (namespace.len > 0) try out.print(a, "{s}.", .{namespace});
-    while (n > 0) {
-        n -= 1;
-        try out.appendSlice(a, b.className(chain[n]));
-        if (n > 0) try out.append(a, '.');
+    if (b.classOuter(c)) |outer| {
+        try out.print(a, "{s}.", .{try fullName(b, a, outer)});
+    } else {
+        const namespace = b.classNamespace(c);
+        if (namespace.len > 0) try out.print(a, "{s}.", .{namespace});
     }
+    try out.appendSlice(a, b.className(c));
     return out.items;
 }
 

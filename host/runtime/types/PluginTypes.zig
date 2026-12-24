@@ -76,15 +76,11 @@ const Offer = struct {
         o.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Offer {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        of(t).types.remove(of(t).source);
+        t.as(Offer).types.remove(t.as(Offer).source);
     }
 
     fn destroy(t: *Things.Thing) void {
-        of(t).types.a.destroy(of(t));
+        t.as(Offer).types.a.destroy(t.as(Offer));
     }
 };

@@ -14,7 +14,7 @@ pub const Files = struct {
     kind: []const u8 = "Wraith.Plugin",
     kind_key: []const u8 = "Software\\Classes\\Wraith.Plugin",
 
-    /// What `.wrp` files are now, or null.
+    /// The kind `.wrp` files have.
     fn now(f: Files, a: std.mem.Allocator) ?[]const u8 {
         return os.registry.stringAlloc(a, .user, .native, f.extension_key, "") catch null;
     }
@@ -38,7 +38,7 @@ pub const Files = struct {
 
     pub fn unregister(f: Files, a: std.mem.Allocator) error{Unwritable}!void {
         os.registry.deleteKey(a, .user, f.kind_key) catch return error.Unwritable;
-        // Another program may have them now
+        // Another program may have taken them over
         if (f.now(a)) |kind| if (std.mem.eql(u8, kind, f.kind)) os.registry.deleteKey(a, .user, f.extension_key) catch return error.Unwritable;
         os.shell.kindsChanged();
     }

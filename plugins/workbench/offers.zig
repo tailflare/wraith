@@ -11,6 +11,7 @@ pub fn Offers(comptime T: type, comptime Does: type, comptime do: fn (*T, Does) 
         pub const Offer = struct {
             /// Null for a line.
             does: ?Does,
+
             label: []const u8 = "",
             keys: skry.ConstSlice(Ui.Chord) = .empty,
             tip: []const u8 = "",

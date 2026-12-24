@@ -14,6 +14,7 @@ const mix = paint.mix;
 
 /// How high a banner is.
 pub const high = 36;
+
 const button_w = 38;
 
 /// How far in the lines across the corner are.

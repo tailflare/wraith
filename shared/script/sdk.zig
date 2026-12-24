@@ -100,7 +100,7 @@ fn readSkb(a: Allocator, io: std.Io, path: []const u8) !?*const Unit {
     return unit;
 }
 
-/// The files of types, by name: each library's in its own, once, and a unit's own in `stem`'s.
+/// The files of types, by name: one for each library, and `stem`'s for what the unit declares.
 pub fn Files(comptime L: type) type {
     return struct {
         a: Allocator,
@@ -186,7 +186,7 @@ fn isNative(u: *const Unit, d: Unit.DeclId) bool {
     return k == .trait and k.trait.dispatch != .object;
 }
 
-/// Whether `t` is a Skry trait with a `drop`, which scripts' own objects don't need.
+/// Whether `t` is a Skry trait with a `drop`, which scripts' objects don't need.
 pub fn isOwned(u: *const Unit, t: Unit.TypeId) bool {
     const x = switch (u.resolved(t)) {
         .decl => |d| u.decl(d),
@@ -237,7 +237,7 @@ pub fn promised(u: *const Unit, t: Unit.TypeId) ??Unit.TypeId {
     return i.args[0].type;
 }
 
-/// Skry's promises, which are the language's own.
+/// Skry's promises, which become the language's.
 pub fn isPromise(x: *const Unit.Decl) bool {
     return std.mem.eql(u8, x.name, "Skry.Promise") or std.mem.eql(u8, x.name, "Skry.Done");
 }
@@ -279,13 +279,13 @@ pub fn isCallable(m: Unit.Trait.Method) bool {
     return m.generics.len <= 1;
 }
 
-/// Whether a generic function can be asked for trait `d`, whose name is then a value. Skry's own aren't.
+/// Whether a generic function can be asked for trait `d`, whose name is then a value. Not Skry's traits.
 pub fn isAskedFor(u: *const Unit, d: Unit.DeclId) bool {
     const x = u.decl(d);
     return x.kind == .trait and x.generics.len == 0 and x.instance == null and x.kind.trait.dispatch == .object and !u.isSkry(d);
 }
 
-/// What `d` is in the signature of a generic asking for `of`: its `T`, or what `T` itself is given as. Null for any other.
+/// What `d` is in the signature of a generic asking for `of`: its `T`, or what `T` itself is given as.
 pub fn genericName(a: Allocator, d: *const Unit.Decl, of: ?Unit.OfType) Error!?[]const u8 {
     const g = of orelse return if (std.mem.eql(u8, d.name, "Skry.AnyValue")) "any" else null;
     const is_trait = g.can_be == .trait;
@@ -300,7 +300,7 @@ pub fn unreserved(a: Allocator, name: []const u8, reserved: []const []const u8) 
     return name;
 }
 
-/// For a tool's tests: each file's text, by name, of `source` checked with Skry's own.
+/// For a tool's tests: each file's text, by name, of `source` checked with Skry's types.
 pub fn testFiles(comptime L: type, a: Allocator, source: []const u8) !Files(L) {
     var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
     const u = try a.create(Unit);

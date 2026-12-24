@@ -12,6 +12,7 @@ const Loop = @This();
 
 /// Its frames', at the top.
 node: *usage.timing.Node,
+
 record: FrameStats = .{},
 
 /// What counts its frames, if `record` doesn't.

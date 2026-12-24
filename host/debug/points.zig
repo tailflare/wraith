@@ -1,4 +1,4 @@
-//! Where threads stop: breakpoints and the ends of steps, as `int3`s or debug registers. Exceptions read them inside `reading`, without locks or allocating.
+//! Where threads stop: breakpoints and ends of steps. Exceptions read them inside `reading`, without locks or allocating.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -36,6 +36,7 @@ const Site = struct {
 
     /// The original byte.
     original: atomic.Value(u8),
+
     users: u32 = 1,
 
     /// Off as it's put in and taken out, while a thread that hits it tries again.
@@ -46,6 +47,7 @@ const Site = struct {
 
     /// Threads running the original instruction before the `int3` goes back.
     passing: atomic.Value(u32) = .init(0),
+
     next: atomic.Value(?*Site) = .init(null),
 
     fn put(s: *const Site, byte: u8) void {
@@ -59,6 +61,7 @@ const Point = struct {
 
     /// Only for whoever has `changing`.
     at: union(enum) { nowhere, site: *Site, slot: registers.Slot } = .nowhere,
+
     on: atomic.Value(bool) = .init(false),
     what: union(enum) { breakpoint: Breakpoint, landing: Landing },
     next: atomic.Value(?*Point) = .init(null),
@@ -71,6 +74,7 @@ const Breakpoint = struct {
 
     /// The id of the plugin it's for.
     plugin: []const u8,
+
     kind: atomic.Value(W.BreakpointKind),
     mode: atomic.Value(W.StopMode),
     every: atomic.Value(u32),
@@ -91,12 +95,14 @@ const Landing = struct {
 
     /// Only at this call depth, not in a deeper call with a lower stack pointer.
     sp: usize,
+
     mode: W.StopMode,
     done: atomic.Value(bool) = .init(false),
 };
 
 /// Held by whoever changes them, never in an exception.
 var changing: os.sync.Mutex = .{};
+
 var sites: atomic.Value(?*Site) = .init(null);
 var points: atomic.Value(?*Point) = .init(null);
 var pages: std.ArrayList(*Page) = .empty;
@@ -105,6 +111,7 @@ var next_site: u32 = 1;
 
 /// Recently removed ones, as a thread may have just hit one.
 var gone: [64]atomic.Value(usize) = @splat(.init(0));
+
 var gone_next: atomic.Value(u32) = .init(0);
 
 // This thread's
@@ -207,7 +214,7 @@ pub fn sweep(all: bool) void {
     }
 }
 
-/// Once nothing stops any more.
+/// Once nothing can stop.
 pub fn clear() void {
     changing.lock();
     defer changing.unlock();

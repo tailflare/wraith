@@ -1,5 +1,4 @@
-//! Dear ImGui through dear_bindings' C API, built with `imgui_config.h`. `c` has everything under dcimgui's names: `ImGui::Button` is `c.ImGui_Button`, or `c.ImGui_ButtonEx` with every argument.
-//! No platform or renderer backend. Whoever owns the context handles that.
+//! Dear ImGui through dear_bindings' C API, built with `imgui_config.h`: `ImGui::Button` is `c.ImGui_Button`, or `c.ImGui_ButtonEx` with every argument. Whoever owns the context handles the platform and rendering.
 
 const std = @import("std");
 
@@ -29,7 +28,8 @@ export fn wraith_imgui_assert_failed(expr: [*:0]const u8, file: [*:0]const u8, l
 }
 
 var heap: ?std.mem.Allocator = null;
-/// ImGui's own, from before the first `setAllocator`.
+
+/// ImGui's default allocator, from before the first `setAllocator`.
 var malloc: struct { alloc: c.ImGuiMemAllocFunc = null, free: c.ImGuiMemFreeFunc = null, user: ?*anyopaque = null } = .{};
 
 /// Makes ImGui allocate from `a`, or its default with null. Call before any context is made.

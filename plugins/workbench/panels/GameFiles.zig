@@ -60,6 +60,9 @@ const File = struct {
     /// Whose, by what each is called.
     by: []const u8,
 
+    /// `replaced by` whoever last did, or empty.
+    replaced: []const u8,
+
     fn path(r: File) []const u8 {
         return r.f.path.slice();
     }
@@ -78,6 +81,7 @@ const File = struct {
     }
 
     fn state(r: File) []const u8 {
+        if (r.replaced.len > 0) return r.replaced;
         if (r.f.handles > 0) return if (r.f.maps > 0) "open, mapped" else "open";
         if (r.f.isMissing) return "not found";
         if (r.isMissed()) return "never opened";
@@ -117,7 +121,7 @@ const File = struct {
             1, 8 => .quiet,
             5, 9 => .second,
             6 => if (r.f.byPlugins.len > 0) .second else .soft,
-            7 => if (r.f.handles > 0) .main else if (r.isMissed()) .warning else .quiet,
+            7 => if (r.replaced.len > 0) .second else if (r.f.handles > 0) .main else if (r.isMissed()) .warning else .quiet,
             11 => .warning,
             else => .soft,
         };
@@ -162,6 +166,9 @@ const Done = struct {
     /// Whose, by what each is called.
     by: []const u8,
 
+    /// `replaced by` whoever did, or empty.
+    replaced: []const u8,
+
     fn moves(r: Done) bool {
         return r.d.kind == .read or r.d.kind == .write;
     }
@@ -174,7 +181,7 @@ const Done = struct {
             3 => nameOf(r.d.path.slice()),
             4 => if (r.moves()) units.size(a, r.d.bytes) else "",
             5 => if (r.moves() and r.d.offset >= 0) units.say(a, "{X}", .{@as(u64, @intCast(r.d.offset))}) else "",
-            6 => switch (r.d.kind) {
+            6 => if (r.replaced.len > 0) r.replaced else switch (r.d.kind) {
                 .fail => reason(a, r.d.status),
                 .check => if (r.d.status == 0) "there" else reason(a, r.d.status),
                 else => "",
@@ -207,7 +214,7 @@ const Done = struct {
                 else => .soft,
             },
             3 => .plain,
-            6 => if (r.d.status == 0) .quiet else .warning,
+            6 => if (r.replaced.len > 0) .second else if (r.d.status == 0) .quiet else .warning,
             0, 7, 8 => .quiet,
             else => .soft,
         };
@@ -315,7 +322,7 @@ fn takeFiles(p: *GameFiles) !void {
             try by.appendSlice(a, p.names.items[i]);
         }
         if (!shown or (f.isMissing and f.opens == 0 and !p.missing)) continue;
-        try p.files.add(.{ .key = listing.keyOf(.{f.path.slice()}), .f = f, .ago = now - f.lastUsed, .by = by.items });
+        try p.files.add(.{ .key = listing.keyOf(.{f.path.slice()}), .f = f, .ago = now - f.lastUsed, .by = by.items, .replaced = try p.replacedBy(a, f.replacedBy.slice()) });
     }
 }
 
@@ -337,6 +344,10 @@ fn pluginOf(p: *GameFiles, id: []const u8) !usize {
     return p.plugins.items.len - 1;
 }
 
+fn replacedBy(p: *GameFiles, a: std.mem.Allocator, id: []const u8) ![]const u8 {
+    return if (id.len == 0) "" else std.mem.concat(a, u8, &.{ "replaced by ", p.names.items[try p.pluginOf(id)] });
+}
+
 fn takeDone(p: *GameFiles) !void {
     const now = p.shared.api.time().real();
     try p.nameAll();
@@ -345,7 +356,7 @@ fn takeDone(p: *GameFiles) !void {
         const d = all[all.len - 1 - back];
         const i: usize = if (d.byGame) 0 else 1 + try p.pluginOf(d.plugin.slice());
         if ((d.isMissing and !p.missing) or (p.side != 0 and p.side != i + 1)) continue;
-        try p.done.add(.{ .key = d.number, .d = d, .ago = now - d.time, .by = if (i == 0) game else try p.done.text(p.names.items[i - 1]) });
+        try p.done.add(.{ .key = d.number, .d = d, .ago = now - d.time, .by = if (i == 0) game else try p.done.text(p.names.items[i - 1]), .replaced = try p.replacedBy(p.done.arena.allocator(), d.replacedBy.slice()) });
     }
 }
 

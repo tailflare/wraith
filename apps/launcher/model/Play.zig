@@ -18,6 +18,7 @@ m: *Model,
 
 /// Set until Wraith attaches or the player cancels.
 starting: ?Starting = null,
+
 asking: union(enum) { nothing, anticheat: Guarded, exe: Exes } = .nothing,
 
 /// Which plugins the last game played was to have, for one that's asked about first.
@@ -28,6 +29,7 @@ pub const Starting = struct {
 
     /// The status, like `STARTING…`.
     what: []const u8,
+
     call: ?*Calls.Call = null,
 };
 
@@ -35,6 +37,7 @@ pub const Starting = struct {
 pub const Then = union(enum) {
     /// A game's id.
     play: []const u8,
+
     attach: []const u8,
     inject: u32,
 
@@ -51,6 +54,7 @@ pub const Guarded = struct {
 
     /// Anywhere on the PC.
     running: []const Found,
+
     then: Then,
 
     pub const Found = struct { label: []const u8, file: []const u8 };

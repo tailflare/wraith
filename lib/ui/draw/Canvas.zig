@@ -37,6 +37,7 @@ pub const Shared = struct {
 
     /// Whose `clip` is set in its list.
     clipped: ?*const Canvas = null,
+
     grabs: Grabs = .{},
 
     /// Animations from the last frame, and this one's.
@@ -81,6 +82,7 @@ const Grabs = struct {
 
     /// `held` has been drawn this frame.
     drawn: bool = false,
+
     nearest: ?struct { key: Key, distance: f32 } = null,
 
     fn settle(g: *Grabs) void {
@@ -646,7 +648,7 @@ test "the mouse goes to whoever's nearest it, till it's let go" {
         Run.frames(&s, &t, 3);
         try testing.expectEqual(@as(usize, @intFromFloat(m[2])), t.hovered().?);
     }
-    // Moved and pressed at once, it's whoever it's on now
+    // When it moves and presses at once, the press goes to what's under it after the move
     s.mouse(.{ .x = 31, .y = 30 });
     s.button(.left, true);
     Run.frames(&s, &t, 2);
@@ -662,7 +664,7 @@ test "the mouse goes to whoever's nearest it, till it's let go" {
     try testing.expect(t.got[0].released and !t.got[0].held);
     Run.frames(&s, &t, 1);
     try testing.expect(!t.got[0].released);
-    // If it disappears while held, it's no longer held when it returns
+    // If it disappears while held, it isn't held when it returns
     s.mouse(.{ .x = 31, .y = 30 });
     s.button(.left, true);
     Run.frames(&s, &t, 2);

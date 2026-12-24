@@ -5,14 +5,11 @@ const os = @import("lib_os");
 const Fibers = @import("host_fibers").Fibers;
 const StringPool = @import("lib_memory").StringPool;
 const W = @import("wraith").Wraith;
-const atomic = os.atomic;
+const Saver = @import("../Saver.zig");
 
 const Names = @This();
 
 const log = std.log.scoped(.assets);
-
-/// Saves after this long without changes.
-const quiet_ns = 2 * std.time.ns_per_s;
 
 a: std.mem.Allocator,
 lock: os.sync.Mutex = .{},
@@ -22,6 +19,7 @@ all: std.hash_map.Auto(u64, Known) = .empty,
 
 /// Names last as long as this does. Scopes repeat, so they're shared.
 texts: std.heap.ArenaAllocator,
+
 scopes: StringPool,
 
 /// Lines that aren't saved.
@@ -31,7 +29,9 @@ pending: std.ArrayList(u8) = .empty,
 is_stale: bool = false,
 
 /// There once they've somewhere to be saved.
-saver: ?Saver = null,
+file: ?File = null,
+
+saver: Saver = .{ .after = .fromSeconds(2) },
 
 pub const Known = struct {
     of: W.AssetId,
@@ -43,13 +43,9 @@ pub const Known = struct {
     is_saved: bool,
 };
 
-const Saver = struct {
+const File = struct {
     fibers: *Fibers,
     path: []const u8,
-
-    /// Goes up with `pending`. Used as a futex.
-    changes: atomic.Value(u32) = .init(0),
-    saving: Fibers.Group = .{},
 };
 
 pub fn init(a: std.mem.Allocator) Names {
@@ -87,18 +83,16 @@ pub fn open(n: *Names, fibers: *Fibers, path: []const u8) error{OutOfMemory}!voi
         const of, const name = parse(line) orelse continue;
         try n.put(of, name, true);
     }
-    n.saver = .{ .fibers = fibers, .path = copy };
-    errdefer n.saver = null;
-    try n.saver.?.saving.start(fibers, n, keepSaved);
+    n.file = .{ .fibers = fibers, .path = copy };
+    if (n.pending.items.len > 0) n.changed();
 }
 
 /// Call when nothing more will be learned. Saves the rest.
 pub fn close(n: *Names) void {
-    const s = if (n.saver) |*s| s else return;
-    s.saving.cancel(s.fibers);
-    n.save();
-    n.a.free(s.path);
-    n.saver = null;
+    const file = n.file orelse return;
+    n.saver.close(file.fibers, n, save);
+    n.a.free(file.path);
+    n.file = null;
 }
 
 /// The name of asset `of`, valid as long as this.
@@ -145,9 +139,8 @@ pub fn forgetAll(n: *Names) void {
 
 /// Has it saved soon. Under the lock.
 fn changed(n: *Names) void {
-    const s = if (n.saver) |*s| s else return;
-    _ = s.changes.fetchAdd(1, .release);
-    s.fibers.futexWake(&s.changes.raw, 1);
+    const file = n.file orelse return;
+    n.saver.changed(file.fibers, n, save);
 }
 
 /// Under the lock.
@@ -203,29 +196,12 @@ fn parse(line: []const u8) ?struct { W.AssetId, W.AssetId } {
     return .{ ids[0], ids[1] };
 }
 
-/// Its own task.
-fn keepSaved(n: *Names) void {
-    const s = &n.saver.?;
-    var seen: u32 = 0;
-    var saved: u32 = 0;
-    while (true) {
-        s.fibers.futexWait(&s.changes.raw, seen, true, if (seen == saved) null else quiet_ns) catch return;
-        const now = s.changes.load(.acquire);
-        // It can also wake for no reason, which saves early
-        if (now == seen and now != saved) {
-            n.save();
-            saved = now;
-        }
-        seen = now;
-    }
-}
-
 fn save(n: *Names) void {
-    const s = &n.saver.?;
+    const s = n.file.?;
     var lines: std.ArrayList(u8) = .empty;
     defer lines.deinit(n.a);
     if (n.takeAll(&lines)) |is_all| {
-        if (is_all) return replace(s.fibers.io(), n.a, s.path, lines.items) catch |err| {
+        if (is_all) return replace(s.fibers.io(), s.path, lines.items) catch |err| {
             n.lock.lock();
             defer n.lock.unlock();
             n.is_stale = true;
@@ -259,13 +235,11 @@ fn takeAll(n: *Names, lines: *std.ArrayList(u8)) error{OutOfMemory}!bool {
 }
 
 /// Whole or not at all.
-fn replace(io: std.Io, a: std.mem.Allocator, path: []const u8, lines: []const u8) !void {
-    const cwd = std.Io.Dir.cwd();
-    const new = try std.mem.concat(a, u8, &.{ path, ".new" });
-    defer a.free(new);
-    if (std.fs.path.dirname(path)) |dir| try cwd.createDirPath(io, dir);
-    try cwd.writeFile(io, .{ .sub_path = new, .data = lines });
-    try cwd.rename(new, cwd, path, io);
+fn replace(io: std.Io, path: []const u8, lines: []const u8) !void {
+    var file = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, lines);
+    try file.replace(io);
 }
 
 fn append(io: std.Io, path: []const u8, lines: []const u8) !void {

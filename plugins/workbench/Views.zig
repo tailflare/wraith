@@ -60,7 +60,7 @@ pub fn Views(comptime View: type) type {
             }
         }
 
-        /// The last used one, or null if there are none.
+        /// The last used one.
         pub fn last(s: *const Self) ?*View {
             return if (s.all.items.len > 0) &s.all.items[s.all.items.len - 1].view else null;
         }

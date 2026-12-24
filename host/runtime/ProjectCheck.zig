@@ -29,6 +29,7 @@ task: Fibers.Group = .{},
 
 /// A check is about to start, so it'll see any change made before that.
 asked: atomic.Value(bool) = .init(false),
+
 closed: atomic.Value(bool) = .init(false),
 
 /// Guards the rest. Held during a check.
@@ -275,7 +276,7 @@ pub fn readPlugin(x: *ProjectCheck, id: []const u8, stage: Tweaks.Stage) error{O
     }
 }
 
-/// Removes files that are no longer in the project.
+/// Removes files that have left the project.
 fn forget(x: *ProjectCheck, sources: *const PluginSkry.Sources) void {
     again: while (true) {
         var files = x.files.iterator();

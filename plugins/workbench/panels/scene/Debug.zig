@@ -17,7 +17,7 @@ showing: u32 = 0,
 kinds: listing.Rows(KindRow),
 entities: listing.Rows(EntityRow),
 
-/// The scene's generation when `entities` was listed.
+/// The scene's `changes` when `entities` was listed.
 listed_at: ?u64 = null,
 
 /// Components of the entities whose rows are drawn, since the last refresh.
@@ -31,7 +31,7 @@ said: std.ArrayList(u8) = .empty,
 const entities_often = 200;
 
 /// One component's value, as text.
-const Read = struct { component: []const u8, generation: u64, value: []const u8 };
+const Read = struct { component: []const u8, changes: u64, value: []const u8 };
 
 const shown = [_]wraith.skry.String{ .from("Components"), .from("Entities") };
 
@@ -102,7 +102,7 @@ const EntityRow = struct {
             1 => r.component,
             else => {
                 const now = r.panel.readOf(r.entity, r.component) orelse return "";
-                return if (column == 2) units.count(a, now.generation) else now.value;
+                return if (column == 2) units.count(a, now.changes) else now.value;
             },
         };
     }
@@ -220,8 +220,8 @@ fn takeEntities(p: *Debug) anyerror!void {
     const view = api.view();
     if (view.table == null) return;
     defer view.drop();
-    const generation = view.generation();
-    if (p.listed_at == generation) return;
+    const changes = view.changes();
+    if (p.listed_at == changes) return;
     p.listed_at = null;
     p.entities.restart();
     const a = p.entities.arena.allocator();
@@ -230,12 +230,12 @@ fn takeEntities(p: *Debug) anyerror!void {
     for (view.entities()) |one| try labels.put(p.shared.a, one.entity, try std.fmt.allocPrint(a, "{d} {s}", .{ @backingInt(one.entity), one.name.slice() }));
     for (view.types()) |one| {
         const component = try p.entities.text(one.name.slice());
-        for (view.having(component)) |entity| {
+        for (view.havingNamed(component)) |entity| {
             const label = labels.get(entity) orelse continue;
             try p.entities.add(.{ .key = listing.keyOf(.{ @backingInt(entity), component }), .panel = p, .entity = entity, .label = label, .component = component });
         }
     }
-    p.listed_at = generation;
+    p.listed_at = changes;
 }
 
 /// `entity`'s `component`, or null without a value yet. Lasts until the next refresh.
@@ -252,7 +252,7 @@ fn readAll(p: *Debug, entity: W.EntityId) ![]const Read {
     const a = p.reading.allocator();
     const from: []const W.ComponentInfo = view.components(entity) catch &.{};
     const all = try a.alloc(Read, from.len);
-    for (all, from) |*to, c| to.* = .{ .component = try a.dupe(u8, c.name.slice()), .generation = c.generation, .value = try valueOf(a, c) };
+    for (all, from) |*to, c| to.* = .{ .component = try a.dupe(u8, c.name.slice()), .changes = c.changes, .value = try valueOf(a, c) };
     try p.read.put(p.shared.a, entity, all);
     return all;
 }

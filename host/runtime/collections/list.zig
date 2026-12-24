@@ -24,6 +24,7 @@ pub const List = struct {
 
     /// Each item's.
     size: usize,
+
     ptr: ?[*]u8 = null,
     len: usize = 0,
     capacity: usize = 0,
@@ -155,6 +156,7 @@ pub fn elementOf(x: dyn.Value, i: u64) ?dyn.Value {
 pub const Rooms = struct {
     /// `each` lists per value. They don't move until `fit`.
     all: std.ArrayList(List) = .empty,
+
     each: usize = 0,
 
     pub fn deinit(r: *Rooms, a: Allocator) void {

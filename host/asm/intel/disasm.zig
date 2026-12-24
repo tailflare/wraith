@@ -15,6 +15,7 @@ pub const max_len = zydis.ZYDIS_MAX_INSTRUCTION_LENGTH;
 pub const Addresses = enum {
     /// `[0x7FF6A0002234]`
     absolute,
+
     /// `[rip+0x1234]`
     relative,
 };
@@ -32,8 +33,10 @@ pub const Instruction = struct {
     text_buf: [96]u8,
     ip_relative: ?usize = null,
     branch_target: ?usize = null,
+
     /// Counts hidden operands like a `pop`'s stack slot, not a `lea`'s.
     reads_memory: bool = false,
+
     writes_memory: bool = false,
 
     pub fn text(self: *const Instruction) [:0]const u8 {

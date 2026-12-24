@@ -1,4 +1,4 @@
-//! Hides DirectInput 8's keyboard and mouse from the game. Finds the methods on probe devices. Custom mouse formats are hidden whole while any button is.
+//! Hides DirectInput 8's keyboard and mouse from the game. Custom mouse formats are hidden whole while any button is.
 
 const DInput = @This();
 
@@ -98,6 +98,7 @@ router: *const Router,
 
 /// Guards the rest.
 lock: os.sync.Mutex = .{},
+
 held: Held = .{},
 
 /// Releases for its next `GetDeviceData`.
@@ -200,6 +201,7 @@ fn getDeviceData(self: *DInput, original: GetDeviceData, device: *Device, object
 
 /// X, Y and the wheel as i32s, then 4 or 8 buttons.
 const mouse_wheel = 8;
+
 const mouse_buttons = 12;
 
 pub fn stripState(kind: Kind, state: []u8, gate: Gate) void {

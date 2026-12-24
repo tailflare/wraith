@@ -44,10 +44,12 @@ owner: Names.Owner,
 
 /// The plugin its code belongs to, if that's another id, as a script's of the project is.
 plugin: []const u8 = "",
+
 log: *Log,
 
 /// Makes its promises and explains its errors.
 runtime: rt.Runtime,
+
 tasks: *Tasks,
 
 /// Everyone's in the game.
@@ -70,10 +72,12 @@ changes: std.DoublyLinkedList = .{},
 
 /// Changes undone while closing, kept until none of the plugin's code runs, as it can still drop them.
 undone: std.DoublyLinkedList = .{},
+
 closing: bool = false,
 
 /// Memory it has, by where it starts.
 held: std.hash_map.Auto(usize, Held) = .empty,
+
 reservations: std.DoublyLinkedList = .{},
 
 /// Reserved space.
@@ -226,6 +230,7 @@ pub const Change = struct {
 
     /// What a hook calls.
     detour: Detour = .none,
+
     node: std.DoublyLinkedList.Node = .{},
 
     /// In `changes`, under the lock.

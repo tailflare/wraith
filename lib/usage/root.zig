@@ -1,4 +1,4 @@
-//! Counts memory and time by owner, a plugin's id or empty for our own, and name. Records are shared across the process and last until `releaseAll`.
+//! Counts memory and time by name and owner, which is a plugin's id or empty for ours. Shared across the process until `releaseAll`.
 
 pub const heap = @import("heap.zig");
 pub const timing = @import("timing.zig");

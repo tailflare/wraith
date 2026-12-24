@@ -21,6 +21,7 @@ lock: os.sync.Mutex = .{},
 
 /// The newest last.
 done: std.ArrayList(Step) = .empty,
+
 undone: std.ArrayList(Step) = .empty,
 
 /// The last step's id.
@@ -128,10 +129,12 @@ const Change = struct {
 const Step = struct {
     /// Owns everything except the values' references.
     arena: std.heap.ArenaAllocator,
+
     id: u64,
 
     /// By `Time.real`.
     at: f64,
+
     title: []const u8,
     plugin: []const u8,
     changes: []Change,

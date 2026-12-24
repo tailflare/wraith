@@ -164,6 +164,7 @@ const Conn = struct {
 
     /// Unique.
     id: u64,
+
     line: *core.Line,
 
     /// The runtime's at the other end, if it's a game.
@@ -262,7 +263,7 @@ const Conn = struct {
         return .ready(c.daemon.runtime);
     }
 
-    /// Its game's id, or null if it hasn't joined.
+    /// Its game's id, once it's joined.
     fn gameOf(c: *Conn, a: std.mem.Allocator) ?[]const u8 {
         const d = c.daemon;
         d.lock.lock();
@@ -602,8 +603,7 @@ pub fn reload(d: *Daemon) void {
     _ = d.reloadWith(.none, null);
 }
 
-/// As `reload`, starting what `again` says again, in the game `only` connects, or every game. Whether a game has
-/// any of them.
+/// As `reload`, starting `again` again, in the game `only` connects, or every game. Whether a game has any of them.
 pub fn reloadWith(d: *Daemon, again: Restart, only: ?u64) bool {
     var named = false;
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
@@ -648,8 +648,7 @@ pub fn reloadWith(d: *Daemon, again: Restart, only: ?u64) bool {
     return named;
 }
 
-/// Reloads the game `conn` connects, starting `id`, or every plugin, again. Settles `resolver` as a `C.BootError` if
-/// `for_commands`, or else a `W.PluginError`.
+/// Reloads `conn`'s game, starting `id`, or every plugin, again. Fails as a `C.BootError` if `for_commands`, else a `W.PluginError`.
 fn reloadFor(d: *Daemon, conn: u64, id: ?[]const u8, resolver: rt.Resolver, for_commands: bool) void {
     const one: [1][]const u8 = .{id orelse ""};
     const named = d.reloadWith(if (id != null) .{ .some = &one } else .all, conn);
@@ -709,7 +708,7 @@ pub const Restart = union(enum) {
         return switch (r) {
             .none => false,
             .all => true,
-            .some => |ids| contains(ids, id),
+            .some => |ids| Catalog.contains(ids, id),
         };
     }
 };
@@ -762,8 +761,8 @@ const Others = struct {
     }
 };
 
-/// The plugin folders for `game`: dev builds, then built-ins, then installed. The first with an id wins, but for two
-/// dev builds of one id, neither of which loads, and one whose installed or built-in copy the player picked. Only those `from` allows.
+/// The plugin folders for `game`, of those `from` allows. The first with an id wins: dev builds, built-ins, then installed.
+/// Two dev builds of one id both lose, and so does one whose other copy the player picked.
 fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, from: L.PluginsFrom, again: Restart) error{OutOfMemory}![]L.Found {
     var out: std.ArrayList(L.Found) = .empty;
     var ids: std.ArrayList([]const u8) = .empty;
@@ -802,7 +801,7 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, from: L.PluginsFrom,
         };
         const id: ?[]const u8 = if (f.read == .ok) f.read.ok.id else null;
         if (id) |x| {
-            if (contains(ids.items, x)) continue;
+            if (Catalog.contains(ids.items, x)) continue;
             try ids.append(a, x);
         }
         try out.append(a, .{
@@ -818,8 +817,7 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, from: L.PluginsFrom,
     return out.items;
 }
 
-/// Where a game reads `f` from: a copy if it has code, which would be held, else where it is. Unless `fresh`, the
-/// last copy made, so a new build waits.
+/// Where a game reads `f` from: a copy if it has code, which would be held. The last one made, unless `fresh`.
 fn copyOf(d: *Daemon, f: plugins.Found, fresh: bool) []const u8 {
     const def = switch (f.read) {
         .ok => |x| x,
@@ -831,11 +829,6 @@ fn copyOf(d: *Daemon, f: plugins.Found, fresh: bool) []const u8 {
         log.warn("can't copy {s}, so it's loaded from where it is: {t}", .{ f.folder, err });
         return f.folder;
     };
-}
-
-fn contains(list: []const []const u8, item: []const u8) bool {
-    for (list) |x| if (std.mem.eql(u8, x, item)) return true;
-    return false;
 }
 
 /// Every dev folder, with its plugins and any problems.
@@ -1025,7 +1018,6 @@ fn forget(d: *Daemon) void {
     d.changes.mark(.games);
 }
 
-/// Installed games that are running, with or without Wraith. Called often, so it only looks for installs when needed.
 /// Every 2 seconds while anyone's watching, looks for games and anti-cheat starting or ending, which nothing tells of.
 fn lookAtRunning(d: *Daemon) void {
     if (!d.changes.watched() or os.time.nanos() -| d.looked < 2 * std.time.ns_per_s) return;
@@ -1161,7 +1153,7 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver) boot.Error!?Played {
     const a = p.arena.allocator();
     const install = try d.playable(a, p);
     const plan = stores.withPick(install.launch, p.exe);
-    if (p.plugins != .builtin) Catalog.keep(d, install, plan.gameExe.optional());
+    if (p.plugins != .builtin) Catalog.updateFor(d, install, plan.gameExe.optional());
     const with: boot.With = .{ .console = p.console, .plugins = p.plugins };
     if (plan.gameExe.optional()) |exe| if (d.proxyBeside(a, exe)) |_| {
         const in = try d.startProxied(a, exe, plan.start, &.{}, with, .{ .daemon = d, .resolver = resolver }) orelse return null;

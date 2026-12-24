@@ -1,4 +1,4 @@
-//! .NET's CoreCLR: attaches to a running one or starts one, loads assemblies and gets their `[UnmanagedCallersOnly]` methods. Uses hostfxr or Unity's own API.
+//! .NET's CoreCLR, through hostfxr or Unity's API: attaches to a running one or starts one, loads assemblies and gets their `[UnmanagedCallersOnly]` methods.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -87,9 +87,9 @@ fn open(a: Allocator, lib: os.Library, config: []const u8, root: ?[]const u8, jo
     const info = @typeInfo(fxr.Api).@"struct";
     inline for (info.field_names, info.field_types) |name, T| @field(api, name) = lib.find(T, "hostfxr_" ++ name) orelse return error.NoWayIn;
 
-    const config_w = try wide(a, config);
+    const config_w = try os.sys.wide(a, config) orelse return error.Unexpected;
     defer a.free(config_w);
-    const root_w = if (root) |r| try wide(a, r) else null;
+    const root_w = if (root) |r| try os.sys.wide(a, r) orelse return error.Unexpected else null;
     defer if (root_w) |r| a.free(r);
 
     hearing = why;
@@ -146,10 +146,6 @@ pub fn function(c: Clr, comptime F: type, comptime type_name: []const u8, compti
     var out: ?*const anyopaque = null;
     if (!fxr.status.ok(c.get(literal(type_name), literal(method), fxr.unmanaged_callers_only, null, null, &out))) return error.NotFound;
     return @ptrCast(out orelse return error.NotFound);
-}
-
-fn wide(a: Allocator, text: []const u8) Error![:0]u16 {
-    return std.unicode.wtf8ToWtf16LeAllocZ(a, text) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
 }
 
 /// Who's asking on this thread, as hostfxr's writer is one a thread and takes nothing.

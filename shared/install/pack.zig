@@ -53,7 +53,7 @@ pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8,
     try p.write(&.{ version, releases.signature_name }, &signature);
     try p.write(&.{ version, setup_name }, setup);
     for (builtins) |b| try p.write(&.{ version, "plugins", try std.fmt.allocPrint(a, "{s}.json", .{b.id}) }, b.manifest);
-    // Wraith's own, for the features it declares
+    // Wraith's manifest, for the features it declares
     for (read[2]) |f| if (std.mem.eql(u8, f.path, wraith_path)) try p.write(&.{ version, "plugins", "wraith.json" }, f.data);
 
     // What points at the newest
@@ -70,7 +70,7 @@ fn builtinsOf(a: std.mem.Allocator, framework: []const files.File, why: *Why) Wh
     var all: std.ArrayList(Builtin) = .empty;
     for (framework) |f| {
         if (!std.mem.startsWith(u8, f.path, plugins_path) or !std.mem.endsWith(u8, f.path, "/plugin.json")) continue;
-        // Only a plugin's own, not one deeper in it
+        // Only the plugin's manifest, not one deeper in it
         if (std.mem.count(u8, f.path[plugins_path.len..], "/") != 1) continue;
         const said = std.json.parseFromSliceLeaky(struct { id: []const u8 }, a, f.data, .{ .ignore_unknown_fields = true }) catch |err|
             return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("can't read {s}: {t}", .{ f.path, err });

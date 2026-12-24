@@ -24,6 +24,7 @@ a: std.mem.Allocator,
 
 /// Each has a stable address while it exists, as painting one can add more.
 states: std.hash_map.Auto(Id, *State) = .empty,
+
 pool: Pool(State),
 frame: u64 = 0,
 
@@ -70,6 +71,7 @@ const State = struct {
 
     /// When a live part was last due.
     due: f64 = 0,
+
     table: ?*tables.State = null,
     lit: ?Lit = null,
     lines: ?*lines.State = null,

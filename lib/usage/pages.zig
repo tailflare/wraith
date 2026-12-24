@@ -125,7 +125,7 @@ fn has(at: usize, len: usize) !bool {
 
 test "what heaps have is in their pages, till they give them back" {
     for ([_]Allocator{ allocator, small }) |a| {
-        // Either side of where they're no longer cut from a block
+        // Either side of the size where they stop being cut from a block
         for ([_]usize{ 1, 8, 24, 100, 4096, 5000, block / 4, block / 2 - 1, block / 2, block / 2 + 1, block - 1, block, block + 1, 10 * block }) |len| {
             errdefer std.debug.print("{d} bytes\n", .{len});
             // Enough for more than one block

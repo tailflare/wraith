@@ -10,6 +10,7 @@ pub const Image = struct {
 
     /// What x64's type information counts from.
     base: usize,
+
     mode: Mode,
 
     fn pointerSize(i: Image) usize {

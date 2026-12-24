@@ -36,6 +36,7 @@ fn Later(comptime function: anytype, comptime Args: type) type {
 
         /// Null once there's a result.
         failure: ?Skry.Failure = null,
+
         waiter: Tasks.Work = .none,
         where: Skry.Queue = .none,
         done: atomic.Value(bool) = .init(false),

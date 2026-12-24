@@ -44,7 +44,7 @@ pub fn clear(f: *Filter) void {
 pub fn find(f: *Filter) !void {
     f.those.clearRetainingCapacity();
     if (f.entities.now.table == null) return;
-    for (f.ticked.keys()) |name| for (f.entities.now.having(name)) |e| try f.those.put(f.entities.shared.a, e, {});
+    for (f.ticked.keys()) |name| for (f.entities.now.havingNamed(name)) |e| try f.those.put(f.entities.shared.a, e, {});
 }
 
 pub fn has(f: *const Filter, entity: W.EntityId) bool {

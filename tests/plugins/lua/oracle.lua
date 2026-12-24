@@ -51,7 +51,7 @@ O.boss = mob
 assert(O.Boss.instance.hp == 70)
 O.boss = nil
 
--- Functions taken, and kept past the call
+-- Functions taken, and held past the call
 assert(O.apply(function(n) return n * 2 end, 21) == 42)
 assert(O.apply(function() error("no") end, 1) == 0)
 local times = 0

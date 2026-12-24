@@ -7,6 +7,7 @@
 //! The first two are copied from the version's own `install` folder.
 
 const std = @import("std");
+const files = @import("lib_files");
 const os = @import("lib_os");
 const current = @import("current.zig");
 const releases = @import("releases.zig");
@@ -118,9 +119,7 @@ pub fn use(i: Install, a: std.mem.Allocator, io: std.Io, v: []const u8, why: *Wh
     }
     // Last, and whole, so what reads it gets the old one or the new
     const path = try std.fs.path.join(a, &.{ i.dir, current.versions, current.name });
-    const temp = try std.fmt.allocPrint(a, "{s}.new", .{path});
-    cwd.writeFile(io, .{ .sub_path = temp, .data = v }) catch |err| return why.fail("can't write {s}: {t}", .{ temp, err });
-    cwd.rename(temp, cwd, path, io) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
+    files.writeOne(io, path, v) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
 }
 
 /// Renames `file` out of the way, which works while it's running, unlike replacing it. `a` is an arena.

@@ -119,12 +119,12 @@ const News = struct { entity: W.EntityId, now: ?*Stored };
 fn news(h: *const Applier) ?News {
     if (h.heard == null) return null;
     const is_its = !h.leaving and (!h.by_one or h.kind.applier() == h);
-    for (h.known.keys()) |entity| if (!is_its or !h.kind.values.contains(entity)) return .{ .entity = entity, .now = null };
+    for (h.known.keys()) |entity| if ((!is_its or !h.kind.values.contains(entity)) and !h.scene.detached.has(entity)) return .{ .entity = entity, .now = null };
     if (!is_its) return null;
     // The previous one has to finish first
     if (h.by_one) for (h.kind.appliers.items) |x| if (x != h and x.known.count() > 0) return null;
     var all = h.kind.values.each();
-    while (all.next()) |one| if (!Stored.same(h.known.get(one[0]), one[1])) return .{ .entity = one[0], .now = one[1] };
+    while (all.next()) |one| if (!Stored.same(h.known.get(one[0]), one[1]) and !h.scene.detached.has(one[0])) return .{ .entity = one[0], .now = one[1] };
     return null;
 }
 
@@ -148,19 +148,23 @@ fn tellAll(h: *Applier) void {
     _ = tasks.lock(&h.turn, false);
     defer tasks.unlock(&h.turn);
     while (h.next()) |x| {
+        defer if (x.now) |now| now.unref();
         h.heard.?.call(.{ h, x.entity, x.now });
         if (x.now == null) h.forget(x.entity);
     }
 }
 
-/// The next change, valid until the next call.
+/// The next change, its value with a reference.
 fn next(h: *Applier) ?News {
     const s = h.scene;
     s.lock.lock();
     defer s.lock.unlock();
     if (h.news()) |x| {
         const now = x.now orelse return x;
-        if (h.know(x.entity, now)) return x else |_| {
+        if (h.know(x.entity, now)) {
+            now.ref();
+            return x;
+        } else |_| {
             s.log.print(.err, h.thing.things.id, "out of memory to apply {s}", .{h.kind.name});
         }
     }
@@ -181,9 +185,15 @@ fn forget(h: *Applier, entity: W.EntityId) void {
     const s = h.scene;
     s.lock.lock();
     defer s.lock.unlock();
-    h.known.fetchOrderedRemove(entity).?.value.unref();
+    (h.known.fetchOrderedRemove(entity) orelse return).value.unref();
     // Whoever's next may have waited for that
     if (h.by_one and h.known.count() == 0) for (h.kind.appliers.items) |x| if (x != h) x.tell();
+}
+
+/// `entity` is another object now, which has none of it on. Under the lock.
+pub fn renew(h: *Applier, entity: W.EntityId) void {
+    if (h.known.fetchOrderedRemove(entity)) |x| x.value.unref();
+    h.tell();
 }
 
 /// Takes it out of the list if it's over and isn't hearing anything. True once.
@@ -202,13 +212,9 @@ fn finish(h: *Applier) void {
     h.thing.unref();
 }
 
-fn of(t: *Things.Thing) *Applier {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 /// Undoes what it applied, here, then ends its function. From inside that, its run does as it returns.
 fn end(t: *Things.Thing) void {
-    const h = of(t);
+    const h = t.as(Applier);
     const s = h.scene;
     {
         s.lock.lock();
@@ -227,7 +233,7 @@ fn end(t: *Things.Thing) void {
 }
 
 fn destroy(t: *Things.Thing) void {
-    const h = of(t);
+    const h = t.as(Applier);
     const s = h.scene;
     {
         s.lock.lock();

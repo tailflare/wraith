@@ -1,7 +1,5 @@
-//! A script's QuickJS runtime and context, in its plugin's heap. Only JS's own globals.
-//! JS runs under its lock, one task at a time, and unlocks for every call out.
-//! Each call out sets its part of the frame list aside, so they can finish in any order.
-//! An interrupt handler stops code when the script stops or its task is cancelled.
+//! A script's QuickJS runtime and context, in its plugin's heap. Runs under its lock, one task at a time.
+//! Each call out unlocks and sets its part of the frame list aside, so they can finish in any order.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -39,6 +37,7 @@ lent: atomic.Value(u32) = .init(0),
 
 /// How often JS has left, for what waits on a Promise.
 runs: atomic.Value(u32) = .init(0),
+
 watched: atomic.Value(bool) = .init(false),
 
 /// Something waits for the lock to end some of it, so running JS should let go.

@@ -256,18 +256,53 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
         resolved = one;
         device.ResolveSubresource(@ptrCast(one), 0, @ptrCast(back), 0, desc.Format);
     }
-    desc.Usage = .D3D10_USAGE_STAGING;
-    desc.BindFlags = 0;
-    desc.CPUAccessFlags = @intCast(@backingInt(D.D3D10_CPU_ACCESS_FLAG.D3D10_CPU_ACCESS_READ));
-    desc.MiscFlags = 0;
-    var staging: *D.ID3D10Texture2D = undefined;
-    try check(device.CreateTexture2D(&desc, null, &staging));
+    const staging = try stagingOf(device, &desc);
     defer com.release(staging);
     device.CopyResource(@ptrCast(staging), @ptrCast(resolved orelse back));
     var m: D.D3D10_MAPPED_TEXTURE2D = .{};
     try check(staging.Map(0, .D3D10_MAP_READ, 0, &m));
     defer staging.Unmap(0);
     return .copy(a, @ptrCast(m.pData.?), m.RowPitch, desc.Width, desc.Height, root.fromDxgi(desc.Format) orelse return error.Unsupported, false);
+}
+
+/// A texture like `desc` that the CPU can read, which `desc` becomes.
+fn stagingOf(device: *D.ID3D10Device, desc: *D.D3D10_TEXTURE2D_DESC) Error!*D.ID3D10Texture2D {
+    desc.Usage = .D3D10_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = @intCast(@backingInt(D.D3D10_CPU_ACCESS_FLAG.D3D10_CPU_ACCESS_READ));
+    desc.MiscFlags = 0;
+    var staging: *D.ID3D10Texture2D = undefined;
+    try check(device.CreateTexture2D(desc, null, &staging));
+    return staging;
+}
+
+/// See `root.read`. Its first slice, if it's an array, through one staging copy.
+pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, why: *root.Unsupported) root.CaptureError!root.Read {
+    const device: *D.ID3D10Device = @ptrFromInt(handles.device);
+    if (texture.handle == 0) return error.Failed;
+    const source = com.query(D.ID3D10Texture2D, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return root.unsupported(why, .not_2d))) orelse return root.unsupported(why, .not_2d);
+    defer com.release(source);
+    var desc: D.D3D10_TEXTURE2D_DESC = .{};
+    source.GetDesc(&desc);
+    if (desc.SampleDesc.Count > 1) return root.unsupported(why, .{ .multisampled = desc.SampleDesc.Count });
+    const count = desc.MipLevels;
+    const first = texture.first(desc.Width, desc.Height, count);
+    var levels: root.Levels = try .init(a, why, root.fromDxgi(desc.Format) orelse return root.unsupported(why, .{ .dxgi = desc.Format }), desc.Width, desc.Height, count, first);
+    errdefer levels.deinit(a);
+    desc.Width = levels.read.width;
+    desc.Height = levels.read.height;
+    desc.MipLevels = levels.read.levels;
+    desc.ArraySize = 1;
+    const staging = try stagingOf(device, &desc);
+    defer com.release(staging);
+    for (first..count) |l| device.CopySubresourceRegion(@ptrCast(staging), @intCast(l - first), 0, 0, 0, @ptrCast(source), @intCast(l), null);
+    for (first..count) |l| {
+        var m: D.D3D10_MAPPED_TEXTURE2D = .{};
+        try check(staging.Map(@intCast(l - first), .D3D10_MAP_READ, 0, &m));
+        defer staging.Unmap(@intCast(l - first));
+        levels.add(@ptrCast(m.pData.?), m.RowPitch, @intCast(l));
+    }
+    return levels.read;
 }
 
 /// The game's frames in textures our device can open. D3D10's only have a lock if the game uses a newer DXGI than most do.
@@ -278,6 +313,7 @@ pub const Shared = struct {
 
     /// What a multisampled frame's resolved into first.
     resolved: ?*D.ID3D10Texture2D,
+
     timer: ?Timer,
 
     const Timer = dxgi.Timer(Queries);

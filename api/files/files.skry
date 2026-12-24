@@ -38,6 +38,7 @@ error FilesError {
 
     /// The path is empty, leaves its folder, or doesn't exist here.
     InvalidPath,
+
     Failed,
 }
 
@@ -54,6 +55,7 @@ struct FileInfo {
 struct FileData {
     /// The path inside its folder or zip, with `/`.
     path: string,
+
     data: []const u8,
 }
 
@@ -61,12 +63,13 @@ struct FileData {
 struct FileVersion {
     /// Like `1.2.3.4`.
     version: string,
+
     description: string,
     product: string,
     company: string,
 }
 
-/// Files, whole at a time. Any thread.
+/// Files, whole or a part at a time. Any thread.
 trait Files {
     /// The whole path, like for showing the player.
     fn fullPath(from: FilesFrom, path: string) FilesError!string;
@@ -78,6 +81,12 @@ trait Files {
 
     /// Adds to the end. Creates the file and its folders.
     [Parks] fn append(from: FilesFrom, path: string, data: []const u8) FilesError!void;
+
+    /// Reads it a part at a time.
+    [Parks] fn open(from: FilesFrom, path: string) FilesError!ByteReader;
+
+    /// Writes it a part at a time. Replaces the file once it's finished. Creates its folders.
+    [Parks] fn create(from: FilesFrom, path: string) FilesError!ByteWriter;
 
     /// A folder's contents, by name.
     [Parks] fn list(from: FilesFrom, path: string) FilesError![]const FileInfo;

@@ -86,7 +86,6 @@ test "monitors have the primary first, and where the mouse is and Windows' theme
     try testing.expect(monitors.len != 0 and monitors[0].primary);
     try testing.expect(monitors[0].dpiScale >= 1 and monitors[0].area.width >= monitors[0].work.width);
     _ = w.mouse();
-    _ = w.lightApps();
     _ = w.underCursor();
     _ = w.focused();
 }
@@ -167,6 +166,7 @@ const Content = struct {
 
     /// Set to make it create another window, stored in `more`.
     tool: *ToolThread = undefined,
+
     wants: os.atomic.Value(bool) = .init(false),
     more: W.Window = .none,
 

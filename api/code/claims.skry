@@ -26,7 +26,7 @@ enum ClaimKind {
     /// A small jump to code that's far away, or the pointer it goes through.
     relay,
 
-    /// Padding of the game's that Wraith keeps something in.
+    /// Padding of the game's that Wraith put something in.
     cave,
 
     /// Somewhere a plugin's about to write, from `Code.reserve`.
@@ -56,6 +56,7 @@ struct Claim {
 
     /// Calls and their time in nanoseconds, including the original. Only with `Usage.timeCalls`.
     calls: u64,
+
     total: u64,
 
     /// Calls running in the hook now. Injects don't count theirs.

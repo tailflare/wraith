@@ -10,11 +10,13 @@ enum PluginState {
 
     /// Its start failed, and it's being undone.
     failing,
+
     stopping,
     stopped,
 
     /// Never started, because a dependency didn't or its code is missing.
     skipped,
+
     failed,
 
     /// Turned off in this game, for other games, or needs a plugin that's off.
@@ -68,6 +70,7 @@ struct PluginListing {
 
     /// Its installed version, if it is.
     installed: ?string,
+
     builtin: bool,
 
     /// Put in the plugins folder by hand, so never updated or uninstalled.
@@ -126,6 +129,7 @@ struct PluginWork {
 
     /// Bytes downloaded, of `total`. Both 0 until it downloads.
     done: u64,
+
     total: u64,
 }
 
@@ -148,6 +152,7 @@ struct PluginsChanged {
 error CatalogError {
     /// Not in the catalog, or not installed.
     NotFound,
+
     Failed,
 }
 
@@ -194,6 +199,7 @@ struct Located {
 
     /// Its full name, like `Game.Player.heal`.
     decl: string,
+
     params: []const TypeParam,
 
     /// What it returns, with an empty name.
@@ -233,6 +239,7 @@ enum ProviderKind {
 
     /// Has a component's values from the game.
     reads,
+
     phase,
 
     /// A trait's object, for other plugins.
@@ -240,6 +247,7 @@ enum ProviderKind {
 
     /// Draws a type's values.
     drawer,
+
     tweak,
     settings,
     panel,
@@ -251,6 +259,7 @@ enum ProviderKind {
 struct Provider {
     /// Its id and title.
     plugin: string,
+
     title: string,
     kind: ProviderKind,
 
@@ -302,7 +311,7 @@ trait Plugins: PluginControl {
     /// What the daemon's doing to plugins.
     async fn work() PluginWork;
 
-    /// Finds what's declared with `attribute`, one of this plugin's own `[Locates]` attributes, like `UnityPlugin.Unity`, in every plugin using it, this one included. Null if it isn't this plugin's, or another finds it. Dropping it forgets what it found, to be found again.
+    /// Finds what every plugin declares with `attribute`, a `[Locates]` one of this plugin's, like `UnityPlugin.Unity`. Null if it isn't this plugin's, or something finds it already. Dropping it forgets what it found.
     fn locate(attribute: string, by: DeclFinder) ?Skry.Owned;
 
     /// Every plugin providing `T`, the newest first. Wraith's own aren't in it.
@@ -312,7 +321,4 @@ trait Plugins: PluginControl {
 
     /// As `providers`, of everything.
     fn provided() []const Provider;
-
-    /// Calls `heard` in a task after `provided` changes, until the result is dropped. Quick changes are merged.
-    fn providedChanged(heard: fn() void) ?Skry.Owned;
 }

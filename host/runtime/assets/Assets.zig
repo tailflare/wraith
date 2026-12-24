@@ -1,4 +1,4 @@
-//! The game's assets, their folders and recent use. There can be hundreds of thousands, so entries are small and scans release the lock.
+//! The game's assets, their folders and recent use. There can be hundreds of thousands, so entries are small and scans let go of the lock.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,6 +6,7 @@ const wraith = @import("wraith");
 const Ring = @import("lib_memory").Ring;
 const StringPool = @import("lib_memory").StringPool;
 const Names = @import("Names.zig");
+const Offers = @import("Offers.zig");
 const Things = @import("../Things.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -27,11 +28,17 @@ lock: os.sync.Mutex = .{},
 
 /// By its source and its key.
 all: std.array_hash_map.Auto(Key, Asset) = .empty,
+
+/// Their numbers by `hashOf` each id. It can be one that's gone.
+by_id: std.hash_map.Auto(u64, u32) = .empty,
+
 uses: std.ArrayList(Use) = .empty,
 sources: std.ArrayList(Source) = .empty,
 
 /// The newest last.
 handlers: std.ArrayList(*Handler) = .empty,
+
+offers: Offers = .{},
 
 /// Type, scope and source names, as they repeat a lot. The first is empty.
 words: StringPool,
@@ -48,6 +55,7 @@ typed: std.hash_map.Auto(Spot, u32) = .empty,
 
 /// The rest of their text, which stays as long as this does.
 texts: std.heap.ArenaAllocator,
+
 names: Names,
 changed: os.atomic.Value(u32) = .init(0),
 done: Ring(Done),
@@ -65,9 +73,15 @@ const Source = struct {
 pub const Reader = struct {
     /// Keeps it there.
     thing: *Things.Thing,
-    read: Things.Callback(Read),
 
-    pub const Read = @typeInfo(@TypeOf(W.Assets.addSource)).@"fn".param_types[3].?;
+    open: Things.Callback(Open),
+
+    /// What it has open for others, under `lock`.
+    opened: std.DoublyLinkedList = .{},
+
+    lock: os.sync.Mutex = .{},
+
+    pub const Open = @typeInfo(@TypeOf(W.Assets.addSource)).@"fn".param_types[3].?;
 };
 
 const Key = struct { source: u16, key: u64 };
@@ -78,20 +92,24 @@ const Asset = struct {
 
     /// In `words`.
     type: u32,
+
     from: u32,
 
     /// In `uses`, or `none`.
     use: u32 = none,
+
     place: Place = .nowhere,
 
     /// The lowercase type it was counted as, in `words`. Defaults to the path's extension.
     counted: u32 = 0,
+
     source: u16,
     kind: W.AssetKind,
     listed: bool = false,
 
     /// Its source removed it.
     removed: bool = false,
+
     naming: W.AssetNaming,
 };
 
@@ -99,6 +117,7 @@ const Asset = struct {
 const Place = union(enum) {
     /// It doesn't exist.
     nowhere,
+
     folder: u32,
 
     /// It has no name, and this is where it's from.
@@ -115,6 +134,10 @@ const Use = struct {
     last: u64 = 0,
     missing: bool = false,
     loaded: bool = false,
+
+    /// The thread its replacement went to as a file, and whose it was, in `words`. For the next `used` there.
+    given_to: u32 = 0,
+    given_by: u32 = 0,
 };
 
 const Folder = struct { parent: u32, count: u32 = 0 };
@@ -127,6 +150,10 @@ const Done = struct {
     asset: u32,
     outcome: W.AssetOutcome,
     only_checked: bool,
+
+    /// Who replaced it, in `words`.
+    replaced_by: u32 = 0,
+
     took: u64 = 0,
 };
 
@@ -140,9 +167,11 @@ pub fn init(a: Allocator) error{OutOfMemory}!Assets {
 
 pub fn deinit(x: *Assets) void {
     x.all.deinit(x.a);
+    x.by_id.deinit(x.a);
     x.uses.deinit(x.a);
     x.sources.deinit(x.a);
     x.handlers.deinit(x.a);
+    x.offers.deinit();
     x.words.deinit();
     x.folders.deinit(x.a);
     x.unnamed.deinit(x.a);
@@ -151,6 +180,20 @@ pub fn deinit(x: *Assets) void {
     x.texts.deinit();
     x.names.deinit();
     x.done.deinit(x.a);
+}
+
+/// `text`, for as long as this lasts. Empty if there's no memory.
+pub fn keep(x: *Assets, text: []const u8) []const u8 {
+    x.lock.lock();
+    defer x.lock.unlock();
+    return x.words.at(x.words.number(text) catch return "");
+}
+
+/// A source's name.
+pub fn titleOf(x: *Assets, source: u16) []const u8 {
+    x.lock.lock();
+    defer x.lock.unlock();
+    return x.sources.items[source].title;
 }
 
 /// The place in `sources` of a plugin's with this title.
@@ -182,18 +225,22 @@ pub fn leave(x: *Assets, source: u16, reader: *Reader) void {
     if (s.reader == reader) s.reader = null;
 }
 
-/// Opens assets of some types.
+/// Shows assets of some types.
 pub const Handler = struct {
     thing: *Things.Thing,
 
     types: []const W.AssetType,
-    open: Things.Callback(Open),
+    picture: Things.Callback(Picture),
 
     /// Null for types that have one thing alone.
     items: ?Things.Callback(Items),
 
-    pub const Open = @typeInfo(@TypeOf(W.Assets.handle)).@"fn".param_types[2].?;
+    /// Null if it only shows them.
+    read: ?Things.Callback(Read),
+
+    pub const Picture = @typeInfo(@TypeOf(W.Assets.handle)).@"fn".param_types[2].?;
     pub const Items = @typeInfo(@TypeOf(W.Assets.handle)).@"fn".param_types[3].?;
+    pub const Read = @typeInfo(@TypeOf(W.Assets.handle)).@"fn".param_types[4].?;
 
     fn typeNamed(h: *const Handler, t: []const u8) ?*const W.AssetType {
         for (h.types) |*one| if (std.ascii.eqlIgnoreCase(one.name.slice(), t)) return one;
@@ -247,10 +294,8 @@ fn handles(x: *const Assets, k: *const Asset) ?*Handler {
 pub const Readable = struct {
     /// With a reference to its `thing`.
     reader: *Reader,
-    ids: []const W.AssetId,
 
-    /// In bytes, if it's known.
-    size: ?u64,
+    ids: []const W.AssetId,
 };
 
 /// The asset `number` is and what reads it. Its ids are in `a`.
@@ -263,7 +308,7 @@ pub fn readable(x: *Assets, a: Allocator, number: u32) error{ OutOfMemory, NotFo
     const reader = x.sources.items[k.source].reader orelse return error.Unsupported;
     const ids = try a.dupe(W.AssetId, k.ids);
     reader.thing.ref();
-    return .{ .reader = reader, .ids = ids, .size = if (k.size == unknown_size) null else k.size };
+    return .{ .reader = reader, .ids = ids };
 }
 
 pub fn list(x: *Assets, source: u16, entries: []const W.AssetEntry) error{OutOfMemory}!void {
@@ -278,11 +323,7 @@ pub fn list(x: *Assets, source: u16, entries: []const W.AssetEntry) error{OutOfM
         k.listed = true;
         k.size = e.size.get() orelse unknown_size;
         if (e.isLoaded) {
-            if (k.use == none) {
-                try x.uses.append(x.a, .{});
-                k.use = @intCast(x.uses.items.len - 1);
-            }
-            x.uses.items[k.use].loaded = true;
+            (try x.useOf(k)).loaded = true;
         }
         try x.settle(k);
     }
@@ -319,33 +360,67 @@ pub fn used(x: *Assets, source: u16, use: W.AssetUse) u64 {
     defer x.lock.unlock();
     defer x.moved();
     const i = x.placeOf(.{ .source = source, .key = use.key }, use.kind, ids, .used, use.type.slice(), use.from.slice(), false) catch return 0;
+    return x.usedAt(i, use.outcome, use.onlyChecked, x.words.number(use.replacedBy.slice()) catch 0) catch 0;
+}
+
+/// A source's asset at `path` is opened as a file, or only checked, as `by`'s if one replaces it. With `calls_used`, `used` is to have `by` too.
+pub fn openedFile(x: *Assets, source: u16, path: []const u8, only_checked: bool, outcome: W.AssetOutcome, by: []const u8, calls_used: bool) void {
+    if (calls_used and by.len == 0) return;
+    const i = x.withId(&.{ .kind = .path, .scope = .empty, .text = .from(path), .value = 0 }) orelse return;
+    x.lock.lock();
+    defer x.lock.unlock();
     const k = &x.all.values()[i];
+    if (k.source != source) return;
+    const word = x.words.number(by) catch return;
+    if (!calls_used) {
+        defer x.moved();
+        _ = x.usedAt(i, outcome, only_checked, word) catch return;
+        return;
+    }
+    const u = x.useOf(k) catch return;
+    u.given_to = os.thread.currentId();
+    u.given_by = word;
+}
+
+/// Under `lock`.
+fn useOf(x: *Assets, k: *Asset) error{OutOfMemory}!*Use {
     if (k.use == none) {
-        x.uses.append(x.a, .{}) catch return 0;
+        try x.uses.append(x.a, .{});
         k.use = @intCast(x.uses.items.len - 1);
     }
-    const u = &x.uses.items[k.use];
+    return &x.uses.items[k.use];
+}
+
+/// `used`, under `lock`. `replaced_by` is in `words`.
+fn usedAt(x: *Assets, i: u32, outcome: W.AssetOutcome, only_checked: bool, replaced_by: u32) error{OutOfMemory}!u64 {
+    const k = &x.all.values()[i];
+    const u = try x.useOf(k);
     const now = os.time.nanos();
-    u.missing = use.outcome == .missing;
-    if (use.onlyChecked) {
+    u.missing = outcome == .missing;
+    if (only_checked) {
         u.checks += 1;
         if (u.asks == 0) u.last = now;
     } else {
         u.asks += 1;
         u.last = now;
-        went(u, use.outcome);
+        went(u, outcome);
     }
     x.settle(k) catch {};
     const thread = os.thread.currentId();
-    const is_asked = use.outcome == .asked and !use.onlyChecked;
+    var by = replaced_by;
+    if (u.given_to == thread) {
+        if (by == 0) by = u.given_by;
+        u.given_to = 0;
+    }
+    const is_asked = outcome == .asked and !only_checked;
     if (!is_asked) if (x.done.newest(0)) |last| {
-        if (last.asset == i and last.outcome == use.outcome and last.only_checked == use.onlyChecked and last.thread == thread) {
+        if (last.asset == i and last.outcome == outcome and last.only_checked == only_checked and last.thread == thread and last.replaced_by == by) {
             last.count += 1;
             return 0;
         }
     };
     const number = x.done.count;
-    x.done.add(.{ .number = number, .at = now, .thread = thread, .asset = i, .outcome = use.outcome, .only_checked = use.onlyChecked });
+    x.done.add(.{ .number = number, .at = now, .thread = thread, .asset = i, .outcome = outcome, .only_checked = only_checked, .replaced_by = by });
     return if (is_asked) ((@as(u64, i) + 1) << 32) | @as(u32, @truncate(number)) else 0;
 }
 
@@ -407,12 +482,14 @@ fn placeOf(x: *Assets, key: Key, kind: W.AssetKind, ids: []const W.AssetId, how:
             k.kind = kind;
             k.type = type_at;
             k.from = from_at;
+            try x.indexIds(@intCast(i));
             return @intCast(i);
         }
         if (k.naming != .listed and nameOf(ids) != null) k.naming = how;
         // A new id, like the path of one known by its hash
         if (ids.len > k.ids.len) {
             k.ids = try x.copyOf(ids);
+            try x.indexIds(@intCast(i));
             if (saves) if (nameOf(ids)) |name| try x.names.learn(ids[0], name);
         }
         // A use's type is what it was loaded as, like `Object`, not what it is
@@ -423,7 +500,46 @@ fn placeOf(x: *Assets, key: Key, kind: W.AssetKind, ids: []const W.AssetId, how:
     const named = try x.withName(ids, how, saves);
     try x.all.ensureUnusedCapacity(x.a, 1);
     x.all.putAssumeCapacityNoClobber(key, .{ .ids = named.ids, .type = type_at, .from = from_at, .source = key.source, .kind = kind, .naming = named.naming });
-    return @intCast(x.all.count() - 1);
+    const number: u32 = @intCast(x.all.count() - 1);
+    try x.indexIds(number);
+    return number;
+}
+
+fn indexIds(x: *Assets, number: u32) error{OutOfMemory}!void {
+    for (x.all.values()[number].ids) |*id| {
+        const at = try x.by_id.getOrPut(x.a, hashOf(id));
+        if (!at.found_existing or !x.has(at.value_ptr.*, id)) at.value_ptr.* = number;
+    }
+}
+
+/// Whether it exists, with this id.
+fn has(x: *const Assets, number: u32, id: *const W.AssetId) bool {
+    const k = &x.all.values()[number];
+    if (!x.isThere(k)) return false;
+    for (k.ids) |*one| if (Offers.isSame(one, id)) return true;
+    return false;
+}
+
+/// The same for ids that `Offers.isSame` says are.
+fn hashOf(id: *const W.AssetId) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    h.update(std.mem.asBytes(&id.kind));
+    h.update(id.scope.slice());
+    switch (id.kind) {
+        .hash, .number => h.update(std.mem.asBytes(&id.value)),
+        .path => {
+            var rest = id.text.slice();
+            var part: [64]u8 = undefined;
+            while (rest.len > 0) {
+                const n = @min(rest.len, part.len);
+                for (part[0..n], rest[0..n]) |*to, c| to.* = if (c == '\\') '/' else std.ascii.toLower(c);
+                h.update(part[0..n]);
+                rest = rest[n..];
+            }
+        },
+        else => h.update(id.text.slice()),
+    }
+    return h.final();
 }
 
 /// Copies `ids`, adding a learned name if they have none.
@@ -596,6 +712,26 @@ fn nameOf(ids: []const W.AssetId) ?W.AssetId {
 
 // Any thread
 
+pub fn withId(x: *Assets, id: *const W.AssetId) ?u32 {
+    x.lock.lock();
+    defer x.lock.unlock();
+    const known = x.by_id.get(hashOf(id)) orelse return null;
+    if (x.has(known, id)) return known;
+    // That one's gone, but another can have the same id
+    for (0..x.all.count()) |i| if (x.has(@intCast(i), id)) return @intCast(i);
+    return null;
+}
+
+/// Every id of a source's asset that has `id`, in `a`. Null if it has none.
+pub fn idsWith(x: *Assets, a: Allocator, source: u16, id: *const W.AssetId) error{OutOfMemory}!?[]W.AssetId {
+    if (x.offers.count.load(.acquire) == 0) return null;
+    const i = x.withId(id) orelse return null;
+    x.lock.lock();
+    defer x.lock.unlock();
+    const k = &x.all.values()[i];
+    return if (k.source == source) try a.dupe(W.AssetId, k.ids) else null;
+}
+
 /// A result and its sort key: text, then a number.
 const Row = struct { number: u32, text: []const u8 = "", value: u64 = 0 };
 
@@ -662,7 +798,6 @@ const In = struct {
     }
 };
 
-/// Null if the place doesn't exist.
 fn lookIn(x: *Assets, q: W.AssetQuery) error{OutOfMemory}!?In {
     const path = q.folder.slice();
     if (path.len == 0) return .{};
@@ -867,6 +1002,7 @@ pub fn activity(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetActivity {
             .outcome = d.outcome,
             .onlyChecked = d.only_checked,
             .thread = d.thread,
+            .replacedBy = .from(x.words.at(d.replaced_by)),
             .count = d.count,
             .took = seconds(d.took),
         };

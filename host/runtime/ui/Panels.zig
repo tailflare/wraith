@@ -1,4 +1,4 @@
-//! `Wraith.Panels`: plugins' panels, each in a window over the game and built in tasks.
+//! `Wraith.Panels`: plugins' panels, in windows, strips and dialogs over the game, built in tasks.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -29,7 +29,6 @@ pub const Panel = struct {
     /// For `showing` and `over`.
     lock: os.sync.Mutex = .{},
 
-    /// Null once it's over.
     showing: ?*Showing = null,
 
     over: bool = false,
@@ -40,18 +39,23 @@ pub const Panel = struct {
 
     /// Null with `build` and `closed` dropped if it can't be.
     fn window(things: *Things, options: W.PanelOptions, build: Build, closed: Closed) ?*Panel {
-        return add(things, options, null, build, closed);
+        return add(things, options, .window, build, closed);
     }
 
     /// As `window`, but at an edge of the game.
     fn strip(things: *Things, o: W.StripOptions, build: Build) ?*Panel {
-        return add(things, .{ .key = o.key, .title = .empty, .open = o.open, .tile = false }, .{ .place = o.place, .width = o.width }, build, .none);
+        return add(things, .{ .key = o.key, .title = .empty, .open = o.open, .tile = false }, .{ .strip = .{ .place = o.place, .width = o.width } }, build, .none);
     }
 
-    fn add(things: *Things, options: W.PanelOptions, at: ?PanelWindows.Strip, build: Build, closed: Closed) ?*Panel {
+    /// As `window`, but in the middle of the game, over everything.
+    fn dialog(things: *Things, o: W.DialogOptions, build: Build, closed: Closed) ?*Panel {
+        return add(things, .{ .key = o.key, .title = o.title, .open = o.open, .tile = false }, .{ .dialog = .{ .width = o.width } }, build, closed);
+    }
+
+    fn add(things: *Things, options: W.PanelOptions, at: PanelWindows.Place, build: Build, closed: Closed) ?*Panel {
         const p = create(things, options.key.slice(), build, closed) catch {
             build.drop();
-            if (closed.table != null) closed.drop();
+            closed.drop();
             return null;
         };
         const one = things.display.overlay.panels.add(options, at, .init(p, describe), .init(p, due)) catch null;
@@ -125,7 +129,7 @@ pub const Panel = struct {
         while (true) {
             if (p.take()) |showing| {
                 const was_closed = closed: {
-                    // Free its contents before telling the plugin that nothing calls it any more
+                    // Free its contents before telling the plugin that nothing calls it
                     const enters = p.build.enter();
                     defer if (enters) p.build.leave();
                     defer showing.release();
@@ -199,12 +203,8 @@ pub const Panel = struct {
         p.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Panel {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const p = of(t);
+        const p = t.as(Panel);
         const showing = out: {
             p.lock.lock();
             defer p.lock.unlock();
@@ -219,7 +219,7 @@ pub const Panel = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const p = of(t);
+        const p = t.as(Panel);
         p.a.destroy(p);
     }
 };
@@ -252,5 +252,10 @@ pub const Api = opaque {
     pub fn strip(x: *Api, options: W.StripOptions, build: Build) W.Panel {
         const things: *Things = @ptrCast(@alignCast(x));
         return .from(Panel.strip(things, options, build) orelse return .none);
+    }
+
+    pub fn dialog(x: *Api, options: W.DialogOptions, build: Build, closed: Closed) W.Panel {
+        const things: *Things = @ptrCast(@alignCast(x));
+        return .from(Panel.dialog(things, options, build, closed) orelse return .none);
     }
 };

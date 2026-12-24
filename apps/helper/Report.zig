@@ -32,6 +32,7 @@ thread: u32,
 
 /// The panic message, if it was one of ours.
 panic: ?[]const u8 = null,
+
 what: shared.What,
 ip: Frame,
 registers: []const Register,
@@ -44,6 +45,7 @@ log: []const Line,
 
 /// The player's, by name, for the window it's shown in. It isn't written.
 theme: []const u8 = "",
+
 files: Files,
 
 pub const arch = if (builtin.cpu.arch == .x86) "x86" else "x64";

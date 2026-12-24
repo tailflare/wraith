@@ -10,6 +10,7 @@ error SearchError {
 
     /// A pass is running.
     Busy,
+
     Failed,
 }
 
@@ -17,6 +18,7 @@ error SearchError {
 enum SearchCompare {
     /// Floats match to the decimals typed, so `1.5` finds what shows as 1.5.
     equal,
+
     notEqual,
     bigger,
     smaller,
@@ -26,6 +28,7 @@ enum SearchCompare {
 
     /// Any value, for when it isn't known yet. Only for the first pass.
     unknown,
+
     changed,
     unchanged,
     increased,
@@ -49,7 +52,7 @@ struct SearchOptions {
     /// For text.
     ignoreCase: bool = false,
 
-    /// Pauses the game while a pass reads, so values don't change.
+    /// Pauses the game while a pass reads, so values don't change. An `unknown` pass always does.
     pause: bool = false,
 
     /// Only memory from here, up to `to`.

@@ -1,6 +1,4 @@
-//! A `.wrs`'s JS. Each part is an async function inside its parent's scope.
-//! `data` has the statics in scope, and functions are called by name. A hook's code has `original`.
-//! `start` runs after its code, `tick` before each game tick, `changed` as a value changes and `stop` when the part stops. Each part has its own `wraith`, so what it makes goes with it.
+//! A `.wrs`'s JS. Each part is an async function inside its parent's scope, with its own `wraith`, so what it makes goes with it.
 
 const std = @import("std");
 const script = @import("shared_script");

@@ -7,6 +7,7 @@ enum PathFor {
 
     /// A file that's new, or to be replaced. The player's asked first.
     save,
+
     folder,
 }
 

@@ -37,12 +37,88 @@ pub fn copySwapped(to: [*]u8, to_pitch: usize, from: [*]const u8, from_pitch: us
     }
 }
 
-fn check(hr: sys.Win32.Foundation.HRESULT) Error!void {
+pub fn check(hr: sys.Win32.Foundation.HRESULT) Error!void {
     if (!com.ok(hr)) return error.Failed;
 }
 
-fn n(v: anytype) u32 {
+/// A constant's value.
+pub fn n(v: anytype) u32 {
     return @intCast(if (@typeInfo(@TypeOf(v)) == .@"enum") @backingInt(v) else v);
+}
+
+/// Writes `pixels` to `at` in level `level` of `tex`, a texture of `D3d`'s.
+pub fn fill(comptime D3d: type, tex: anytype, level: u32, at: root.Region, pixels: [*]const u8, pitch: u32) Error!void {
+    var rect: sys.Win32.Foundation.RECT = .{ .left = @intCast(at.x), .top = @intCast(at.y), .right = @intCast(at.x + at.width), .bottom = @intCast(at.y + at.height) };
+    var locked: D3d.D3DLOCKED_RECT = .{};
+    try check(tex.LockRect(level, &locked, &rect, 0));
+    defer _ = tex.UnlockRect(level);
+    copySwapped(@ptrCast(locked.pBits.?), @intCast(locked.Pitch), pixels, pitch, at.width, at.height);
+}
+
+/// The vertices and indices of `D3d`'s frames, whose interfaces' names end with `v`, remade bigger when needed.
+pub fn Buffers(comptime D3d: type, comptime v: []const u8, comptime OneVertex: type, comptime format: u32) type {
+    return struct {
+        const Self = @This();
+        const Device = @field(D3d, "IDirect3DDevice" ++ v);
+        const Vertices = @field(D3d, "IDirect3DVertexBuffer" ++ v);
+        const Indices = @field(D3d, "IDirect3DIndexBuffer" ++ v);
+
+        /// Its functions that make them can share them.
+        const shares = @hasDecl(D3d, "IDirect3DDevice9");
+
+        vertices: ?*Vertices = null,
+        indices: ?*Indices = null,
+        vertices_room: usize = 0,
+        indices_room: usize = 0,
+
+        pub fn letGo(b: *Self) void {
+            if (b.vertices) |x| com.release(x);
+            if (b.indices) |x| com.release(x);
+            b.* = .{};
+        }
+
+        pub fn upload(b: *Self, device: *Device, f: *const root.Frame) Error!void {
+            const want = f.count();
+            const usage = n(D3d.D3DUSAGE_DYNAMIC) | n(D3d.D3DUSAGE_WRITEONLY);
+            if (want.vertices > b.vertices_room) {
+                const room = root.roomFor(want.vertices);
+                var made: *Vertices = undefined;
+                const size: u32 = @intCast(room * @sizeOf(OneVertex));
+                try check(if (shares) device.CreateVertexBuffer(size, usage, format, .D3DPOOL_DEFAULT, &made, null) else device.CreateVertexBuffer(size, usage, format, .D3DPOOL_DEFAULT, &made));
+                if (b.vertices) |old| com.release(old);
+                b.vertices = made;
+                b.vertices_room = room;
+            }
+            if (want.indices > b.indices_room) {
+                const room = root.roomFor(want.indices);
+                var made: *Indices = undefined;
+                const size: u32 = @intCast(room * @sizeOf(root.Index));
+                try check(if (shares) device.CreateIndexBuffer(size, usage, .D3DFMT_INDEX32, .D3DPOOL_DEFAULT, &made, null) else device.CreateIndexBuffer(size, usage, .D3DFMT_INDEX32, .D3DPOOL_DEFAULT, &made));
+                if (b.indices) |old| com.release(old);
+                b.indices = made;
+                b.indices_room = room;
+            }
+            {
+                const out = try lock(OneVertex, b.vertices.?);
+                defer _ = b.vertices.?.Unlock();
+                var i: usize = 0;
+                // Its pixels' centres are on whole numbers
+                for (f.lists) |l| for (l.vertices) |x| {
+                    out[i] = .{ .x = (x.x - f.origin[0]) * f.scale - 0.5, .y = (x.y - f.origin[1]) * f.scale - 0.5, .color = swapped(x.color), .u = x.u, .v = x.v };
+                    i += 1;
+                };
+            }
+            const out = try lock(root.Index, b.indices.?);
+            defer _ = b.indices.?.Unlock();
+            f.gatherIndices(out);
+        }
+
+        fn lock(comptime T: type, buffer: anytype) Error![*]T {
+            var out: *anyopaque = undefined;
+            try check(buffer.Lock(0, 0, @ptrCast(&out), n(D3d.D3DLOCK_DISCARD)));
+            return @ptrCast(@alignCast(out));
+        }
+    };
 }
 
 /// See `root.Guest`.
@@ -56,11 +132,7 @@ pub const Guest = struct {
     /// The game's state while ours is set. It holds references, so free it before a reset.
     state: ?*D.IDirect3DStateBlock9 = null,
 
-    // Remade bigger when needed
-    vertices: ?*D.IDirect3DVertexBuffer9 = null,
-    indices: ?*D.IDirect3DIndexBuffer9 = null,
-    vertices_room: usize = 0,
-    indices_room: usize = 0,
+    buffers: Buffers(D, "9", Vertex, fvf) = .{},
 
     pub fn init(_: std.mem.Allocator, handles: anytype) Error!Guest {
         const device: *D.IDirect3DDevice9 = @ptrFromInt(handles.device);
@@ -76,13 +148,8 @@ pub const Guest = struct {
     /// Of all in its default pool, which a reset fails with any of.
     pub fn letGo(g: *Guest) void {
         if (g.state) |s| com.release(s);
-        if (g.vertices) |b| com.release(b);
-        if (g.indices) |b| com.release(b);
         g.state = null;
-        g.vertices = null;
-        g.indices = null;
-        g.vertices_room = 0;
-        g.indices_room = 0;
+        g.buffers.letGo();
     }
 
     // Textures
@@ -91,20 +158,12 @@ pub const Guest = struct {
         var tex: *D.IDirect3DTexture9 = undefined;
         try check(g.device.CreateTexture(levels[0].width, levels[0].height, @intCast(levels.len), if (g.ex) n(D.D3DUSAGE_DYNAMIC) else 0, .D3DFMT_A8R8G8B8, if (g.ex) .D3DPOOL_DEFAULT else .D3DPOOL_MANAGED, &tex, null));
         errdefer com.release(tex);
-        for (levels, 0..) |l, i| try fill(tex, @intCast(i), .{ .x = 0, .y = 0, .width = l.width, .height = l.height }, l.data, l.width * 4);
+        for (levels, 0..) |l, i| try fill(D, tex, @intCast(i), .{ .x = 0, .y = 0, .width = l.width, .height = l.height }, l.data, l.width * 4);
         return @intFromPtr(tex);
     }
 
     pub fn update(_: *Guest, texture: root.Texture, at: root.Region, pixels: [*]const u8, pitch: u32) Error!void {
-        return fill(textureOf(texture), 0, at, pixels, pitch);
-    }
-
-    fn fill(tex: *D.IDirect3DTexture9, level: u32, at: root.Region, pixels: [*]const u8, pitch: u32) Error!void {
-        var rect: sys.Win32.Foundation.RECT = .{ .left = @intCast(at.x), .top = @intCast(at.y), .right = @intCast(at.x + at.width), .bottom = @intCast(at.y + at.height) };
-        var locked: D.D3DLOCKED_RECT = .{};
-        try check(tex.LockRect(level, &locked, &rect, 0));
-        defer _ = tex.UnlockRect(level);
-        copySwapped(@ptrCast(locked.pBits.?), @intCast(locked.Pitch), pixels, pitch, at.width, at.height);
+        return fill(D, textureOf(texture), 0, at, pixels, pitch);
     }
 
     pub fn destroy(_: *Guest, texture: root.Texture) void {
@@ -124,7 +183,7 @@ pub const Guest = struct {
         var target: *D.IDirect3DSurface9 = undefined;
         try check(g.chain.GetBackBuffer(0, .D3DBACKBUFFER_TYPE_MONO, &target));
         defer com.release(target);
-        try g.upload(&f);
+        try g.buffers.upload(d, &f);
 
         if (g.state) |s| try check(s.Capture()) else {
             var made: *D.IDirect3DStateBlock9 = undefined;
@@ -143,7 +202,10 @@ pub const Guest = struct {
         _ = d.SetDepthStencilSurface(null);
         var view: D.D3DVIEWPORT9 = .{ .Width = f.width, .Height = f.height, .MaxZ = 1 };
         _ = d.SetViewport(&view);
-        g.setPipeline();
+        setPipeline(d);
+        _ = d.SetStreamSource(0, g.buffers.vertices, 0, @sizeOf(Vertex));
+        _ = d.SetIndices(g.buffers.indices);
+        _ = d.SetRenderState(.D3DRS_SCISSORTESTENABLE, 1);
 
         const began = com.ok(d.BeginScene());
         defer if (began) {
@@ -164,98 +226,54 @@ pub const Guest = struct {
         const at: D.D3DTEXTUREFILTERTYPE = if (sharp) .D3DTEXF_POINT else .D3DTEXF_LINEAR;
         for ([_]struct { D.D3DSAMPLERSTATETYPE, D.D3DTEXTUREFILTERTYPE }{ .{ .D3DSAMP_MINFILTER, at }, .{ .D3DSAMP_MAGFILTER, at }, .{ .D3DSAMP_MIPFILTER, if (sharp) .D3DTEXF_NONE else at } }) |s| _ = g.device.SetSamplerState(0, s[0], @intCast(@backingInt(s[1])));
     }
-
-    /// Straight alpha over, textures by their vertices' colours, and nothing else.
-    fn setPipeline(g: *Guest) void {
-        const d = g.device;
-        _ = d.SetPixelShader(null);
-        _ = d.SetVertexShader(null);
-        _ = d.SetFVF(fvf);
-        _ = d.SetStreamSource(0, g.vertices, 0, @sizeOf(Vertex));
-        _ = d.SetIndices(g.indices);
-        for ([_]struct { D.D3DRENDERSTATETYPE, u32 }{
-            .{ .D3DRS_FILLMODE, n(D.D3DFILLMODE.D3DFILL_SOLID) },
-            .{ .D3DRS_SHADEMODE, n(D.D3DSHADEMODE.D3DSHADE_GOURAUD) },
-            .{ .D3DRS_CULLMODE, n(D.D3DCULL.D3DCULL_NONE) },
-            .{ .D3DRS_ZENABLE, 0 },
-            .{ .D3DRS_ZWRITEENABLE, 0 },
-            .{ .D3DRS_STENCILENABLE, 0 },
-            .{ .D3DRS_ALPHATESTENABLE, 0 },
-            .{ .D3DRS_ALPHABLENDENABLE, 1 },
-            .{ .D3DRS_BLENDOP, n(D.D3DBLENDOP.D3DBLENDOP_ADD) },
-            .{ .D3DRS_SRCBLEND, n(D.D3DBLEND.D3DBLEND_SRCALPHA) },
-            .{ .D3DRS_DESTBLEND, n(D.D3DBLEND.D3DBLEND_INVSRCALPHA) },
-            .{ .D3DRS_SEPARATEALPHABLENDENABLE, 1 },
-            .{ .D3DRS_BLENDOPALPHA, n(D.D3DBLENDOP.D3DBLENDOP_ADD) },
-            .{ .D3DRS_SRCBLENDALPHA, n(D.D3DBLEND.D3DBLEND_ONE) },
-            .{ .D3DRS_DESTBLENDALPHA, n(D.D3DBLEND.D3DBLEND_INVSRCALPHA) },
-            .{ .D3DRS_SCISSORTESTENABLE, 1 },
-            .{ .D3DRS_FOGENABLE, 0 },
-            .{ .D3DRS_SPECULARENABLE, 0 },
-            .{ .D3DRS_LIGHTING, 0 },
-            .{ .D3DRS_CLIPPING, 1 },
-            .{ .D3DRS_COLORWRITEENABLE, 0xF },
-            .{ .D3DRS_SRGBWRITEENABLE, 0 },
-        }) |s| _ = d.SetRenderState(s[0], s[1]);
-        for ([_]struct { u32, D.D3DTEXTURESTAGESTATETYPE, u32 }{
-            .{ 0, .D3DTSS_COLOROP, n(D.D3DTEXTUREOP.D3DTOP_MODULATE) },
-            .{ 0, .D3DTSS_COLORARG1, D.D3DTA_TEXTURE },
-            .{ 0, .D3DTSS_COLORARG2, D.D3DTA_DIFFUSE },
-            .{ 0, .D3DTSS_ALPHAOP, n(D.D3DTEXTUREOP.D3DTOP_MODULATE) },
-            .{ 0, .D3DTSS_ALPHAARG1, D.D3DTA_TEXTURE },
-            .{ 0, .D3DTSS_ALPHAARG2, D.D3DTA_DIFFUSE },
-            .{ 0, .D3DTSS_TEXCOORDINDEX, 0 },
-            .{ 0, .D3DTSS_TEXTURETRANSFORMFLAGS, 0 },
-            .{ 1, .D3DTSS_COLOROP, n(D.D3DTEXTUREOP.D3DTOP_DISABLE) },
-            .{ 1, .D3DTSS_ALPHAOP, n(D.D3DTEXTUREOP.D3DTOP_DISABLE) },
-        }) |s| _ = d.SetTextureStageState(s[0], s[1], s[2]);
-        for ([_]struct { D.D3DSAMPLERSTATETYPE, u32 }{
-            .{ .D3DSAMP_ADDRESSU, n(D.D3DTEXTUREADDRESS.D3DTADDRESS_CLAMP) },
-            .{ .D3DSAMP_ADDRESSV, n(D.D3DTEXTUREADDRESS.D3DTADDRESS_CLAMP) },
-            .{ .D3DSAMP_SRGBTEXTURE, 0 },
-        }) |s| _ = d.SetSamplerState(0, s[0], s[1]);
-    }
-
-    fn upload(g: *Guest, f: *const root.Frame) Error!void {
-        const want = f.count();
-        const usage = n(D.D3DUSAGE_DYNAMIC) | n(D.D3DUSAGE_WRITEONLY);
-        if (want.vertices > g.vertices_room) {
-            const room = root.roomFor(want.vertices);
-            var made: *D.IDirect3DVertexBuffer9 = undefined;
-            try check(g.device.CreateVertexBuffer(@intCast(room * @sizeOf(Vertex)), usage, fvf, .D3DPOOL_DEFAULT, &made, null));
-            if (g.vertices) |old| com.release(old);
-            g.vertices = made;
-            g.vertices_room = room;
-        }
-        if (want.indices > g.indices_room) {
-            const room = root.roomFor(want.indices);
-            var made: *D.IDirect3DIndexBuffer9 = undefined;
-            try check(g.device.CreateIndexBuffer(@intCast(room * @sizeOf(root.Index)), usage, .D3DFMT_INDEX32, .D3DPOOL_DEFAULT, &made, null));
-            if (g.indices) |old| com.release(old);
-            g.indices = made;
-            g.indices_room = room;
-        }
-        {
-            const out = try lock(Vertex, g.vertices.?);
-            defer _ = g.vertices.?.Unlock();
-            var i: usize = 0;
-            // Its pixels' centres are on whole numbers
-            for (f.lists) |l| for (l.vertices) |v| {
-                out[i] = .{ .x = (v.x - f.origin[0]) * f.scale - 0.5, .y = (v.y - f.origin[1]) * f.scale - 0.5, .color = swapped(v.color), .u = v.u, .v = v.v };
-                i += 1;
-            };
-        }
-        const out = try lock(root.Index, g.indices.?);
-        defer _ = g.indices.?.Unlock();
-        f.gatherIndices(out);
-    }
-
-    fn lock(comptime T: type, buffer: anytype) Error![*]T {
-        var out: *anyopaque = undefined;
-        try check(buffer.Lock(0, 0, &out, n(D.D3DLOCK_DISCARD)));
-        return @ptrCast(@alignCast(out));
-    }
 };
+
+/// Straight alpha over, textures by their vertices' colours, and nothing else.
+fn setPipeline(d: *D.IDirect3DDevice9) void {
+    _ = d.SetPixelShader(null);
+    _ = d.SetVertexShader(null);
+    _ = d.SetFVF(fvf);
+    for ([_]struct { D.D3DRENDERSTATETYPE, u32 }{
+        .{ .D3DRS_FILLMODE, n(D.D3DFILLMODE.D3DFILL_SOLID) },
+        .{ .D3DRS_SHADEMODE, n(D.D3DSHADEMODE.D3DSHADE_GOURAUD) },
+        .{ .D3DRS_CULLMODE, n(D.D3DCULL.D3DCULL_NONE) },
+        .{ .D3DRS_ZENABLE, 0 },
+        .{ .D3DRS_ZWRITEENABLE, 0 },
+        .{ .D3DRS_STENCILENABLE, 0 },
+        .{ .D3DRS_ALPHATESTENABLE, 0 },
+        .{ .D3DRS_ALPHABLENDENABLE, 1 },
+        .{ .D3DRS_BLENDOP, n(D.D3DBLENDOP.D3DBLENDOP_ADD) },
+        .{ .D3DRS_SRCBLEND, n(D.D3DBLEND.D3DBLEND_SRCALPHA) },
+        .{ .D3DRS_DESTBLEND, n(D.D3DBLEND.D3DBLEND_INVSRCALPHA) },
+        .{ .D3DRS_SEPARATEALPHABLENDENABLE, 1 },
+        .{ .D3DRS_BLENDOPALPHA, n(D.D3DBLENDOP.D3DBLENDOP_ADD) },
+        .{ .D3DRS_SRCBLENDALPHA, n(D.D3DBLEND.D3DBLEND_ONE) },
+        .{ .D3DRS_DESTBLENDALPHA, n(D.D3DBLEND.D3DBLEND_INVSRCALPHA) },
+        .{ .D3DRS_FOGENABLE, 0 },
+        .{ .D3DRS_SPECULARENABLE, 0 },
+        .{ .D3DRS_LIGHTING, 0 },
+        .{ .D3DRS_CLIPPING, 1 },
+        .{ .D3DRS_COLORWRITEENABLE, 0xF },
+        .{ .D3DRS_SRGBWRITEENABLE, 0 },
+    }) |s| _ = d.SetRenderState(s[0], s[1]);
+    for ([_]struct { u32, D.D3DTEXTURESTAGESTATETYPE, u32 }{
+        .{ 0, .D3DTSS_COLOROP, n(D.D3DTEXTUREOP.D3DTOP_MODULATE) },
+        .{ 0, .D3DTSS_COLORARG1, D.D3DTA_TEXTURE },
+        .{ 0, .D3DTSS_COLORARG2, D.D3DTA_DIFFUSE },
+        .{ 0, .D3DTSS_ALPHAOP, n(D.D3DTEXTUREOP.D3DTOP_MODULATE) },
+        .{ 0, .D3DTSS_ALPHAARG1, D.D3DTA_TEXTURE },
+        .{ 0, .D3DTSS_ALPHAARG2, D.D3DTA_DIFFUSE },
+        .{ 0, .D3DTSS_TEXCOORDINDEX, 0 },
+        .{ 0, .D3DTSS_TEXTURETRANSFORMFLAGS, 0 },
+        .{ 1, .D3DTSS_COLOROP, n(D.D3DTEXTUREOP.D3DTOP_DISABLE) },
+        .{ 1, .D3DTSS_ALPHAOP, n(D.D3DTEXTUREOP.D3DTOP_DISABLE) },
+    }) |s| _ = d.SetTextureStageState(s[0], s[1], s[2]);
+    for ([_]struct { D.D3DSAMPLERSTATETYPE, u32 }{
+        .{ .D3DSAMP_ADDRESSU, n(D.D3DTEXTUREADDRESS.D3DTADDRESS_CLAMP) },
+        .{ .D3DSAMP_ADDRESSV, n(D.D3DTEXTUREADDRESS.D3DTADDRESS_CLAMP) },
+        .{ .D3DSAMP_SRGBTEXTURE, 0 },
+    }) |s| _ = d.SetSamplerState(0, s[0], s[1]);
+}
 
 /// What they draw on, which a state block doesn't hold.
 const Targets = struct {
@@ -462,7 +480,7 @@ const Timer = struct {
     }
 };
 
-/// A target other devices can open by `handle`. D3D9 only allows it on Ex devices, though any can do it, so the check is patched out during the call.
+/// A target other devices can open by `handle`. D3D9 only allows it on Ex devices, so its check is patched out during the call.
 fn share(device: *D.IDirect3DDevice9, width: u32, height: u32, format: D.D3DFORMAT, handle: *usize) Error!*D.IDirect3DTexture9 {
     return shareAsIs(device, width, height, format, handle) catch |err| {
         const found = ExCheck.find(os.module.systemLoaded("d3d9.dll") orelse return err) orelse return err;
@@ -484,7 +502,7 @@ fn shareAsIs(device: *D.IDirect3DDevice9, width: u32, height: u32, format: D.D3D
     return error.Failed;
 }
 
-/// The check in `CreateTexture` that refuses shared handles on non-Ex devices. One byte of a branch, so it's safe to patch while running, and only calls with a handle reach it.
+/// The check in `CreateTexture` that refuses shared handles on non-Ex devices. One byte of a branch only calls with a handle reach, so it's safe to patch while running.
 const ExCheck = struct {
     at: usize,
 
@@ -554,73 +572,170 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
     return read(a, @ptrCast(locked.pBits.?), @intCast(locked.Pitch), desc.Width, desc.Height, desc.Format);
 }
 
-/// See `root.read`. Managed and system memory ones lock as they are, and default pool ones go to system memory first,
-/// through a render target if they aren't one. Compressed ones in the default pool can't be.
+/// See `root.read`. Managed and system memory textures lock as they are, and default pool ones go to system memory first, through a render target if they aren't one. Formats that can't be copied, like compressed ones, are drawn as BGRA.
 pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, why: *root.Unsupported) root.CaptureError!root.Read {
     const device: *D.IDirect3DDevice9 = @ptrFromInt(handles.device);
     if (texture.handle == 0) return error.Failed;
     const source = com.query(D.IDirect3DTexture9, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return root.unsupported(why, .not_2d))) orelse return root.unsupported(why, .not_2d);
     defer com.release(source);
     const count = source.GetLevelCount();
+    var biggest: D.D3DSURFACE_DESC = .{};
+    try check(source.GetLevelDesc(0, &biggest));
+    const first = texture.first(biggest.Width, biggest.Height, count);
     var levels: ?root.Levels = null;
     errdefer if (levels) |*x| x.deinit(a);
-    for (0..count) |l| {
+    var format: D.D3DFORMAT = undefined;
+    for (first..count) |l| {
         var level: *D.IDirect3DSurface9 = undefined;
         try check(source.GetSurfaceLevel(@intCast(l), &level));
         defer com.release(level);
         var desc: D.D3DSURFACE_DESC = .{};
         try check(level.GetDesc(&desc));
-        const format, const unused_alpha = formatOf(desc.Format) orelse return root.unsupported(why, .{ .d3d9 = desc.Format });
-        if (levels == null) levels = try .init(a, why, format, desc.Width, desc.Height, count);
-        var system: ?*D.IDirect3DSurface9 = null;
-        defer if (system) |s| com.release(s);
+        if (l == first) format = desc.Format;
+        var copy: ?Copy = null;
+        defer if (copy) |c| c.deinit();
         if (desc.Pool == .D3DPOOL_DEFAULT) {
-            var made: *D.IDirect3DSurface9 = undefined;
-            try check(device.CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, .D3DPOOL_SYSTEMMEM, &made, null));
-            system = made;
-            var target: ?*D.IDirect3DSurface9 = null;
-            defer if (target) |t| com.release(t);
-            if (desc.Usage & @as(u32, @bitCast(D.D3DUSAGE_RENDERTARGET)) == 0) {
-                var one: *D.IDirect3DSurface9 = undefined;
-                try check(device.CreateRenderTarget(desc.Width, desc.Height, desc.Format, .D3DMULTISAMPLE_NONE, 0, sys.of(false), &one, null));
-                target = one;
-                try check(device.StretchRect(level, null, one, null, .D3DTEXF_NONE));
-            }
-            try check(device.GetRenderTargetData(target orelse level, made));
+            const drawn = desc.Usage & @as(u32, @bitCast(D.D3DUSAGE_RENDERTARGET)) != 0;
+            copy = Copy.of(device, desc, format, !drawn or format != desc.Format) catch |err| other: {
+                if (l != first) return err;
+                format = .D3DFMT_A8R8G8B8;
+                break :other try Copy.of(device, desc, format, true);
+            };
+            if (copy.?.target) |t| if (format == desc.Format) try check(device.StretchRect(level, null, t, null, .D3DTEXF_NONE)) else try drawLevel(device, source, @intCast(l), t, desc);
+            try check(device.GetRenderTargetData(copy.?.target orelse level, copy.?.system));
         }
-        const surface = system orelse level;
+        const what = formatOf(format) orelse return root.unsupported(why, .{ .d3d9 = format });
+        if (levels == null) levels = try .init(a, why, what.format, biggest.Width, biggest.Height, count, first);
+        const surface = if (copy) |c| c.system else level;
         var locked: D.D3DLOCKED_RECT = .{};
         try check(surface.LockRect(&locked, null, D.D3DLOCK_READONLY));
         defer _ = surface.UnlockRect();
         const x = &levels.?;
         const at = x.at;
         x.add(@ptrCast(locked.pBits.?), @intCast(locked.Pitch), @intCast(l));
-        if (unused_alpha) for (std.mem.bytesAsSlice([4]u8, x.read.pixels[at..x.at])) |*p| {
-            p[3] = 0xFF;
-        };
+        what.fill(x.read.pixels[at..x.at]);
     }
     return (levels orelse return root.unsupported(why, .{ .size = .{ .width = 0, .height = 0, .levels = 0 } })).read;
 }
 
-/// What a texture's format is, and whether its alpha is left over, as `X8R8G8B8`'s is.
-fn formatOf(format: D.D3DFORMAT) ?struct { root.Format, bool } {
+/// What a level on the GPU is read through.
+const Copy = struct {
+    system: *D.IDirect3DSurface9,
+
+    /// Null for one that's a render target itself.
+    target: ?*D.IDirect3DSurface9,
+
+    fn of(device: *D.IDirect3DDevice9, desc: D.D3DSURFACE_DESC, format: D.D3DFORMAT, through: bool) Error!Copy {
+        var system: *D.IDirect3DSurface9 = undefined;
+        try check(device.CreateOffscreenPlainSurface(desc.Width, desc.Height, format, .D3DPOOL_SYSTEMMEM, &system, null));
+        if (!through) return .{ .system = system, .target = null };
+        errdefer com.release(system);
+        var target: *D.IDirect3DSurface9 = undefined;
+        try check(device.CreateRenderTarget(desc.Width, desc.Height, format, .D3DMULTISAMPLE_NONE, 0, sys.of(false), &target, null));
+        return .{ .system = system, .target = target };
+    }
+
+    fn deinit(c: Copy) void {
+        com.release(c.system);
+        if (c.target) |x| com.release(x);
+    }
+};
+
+/// Fills `target` with a level of the same size, whatever its format. The game's state is put back.
+fn drawLevel(d: *D.IDirect3DDevice9, source: *D.IDirect3DTexture9, level: u32, target: *D.IDirect3DSurface9, desc: D.D3DSURFACE_DESC) Error!void {
+    var state: *D.IDirect3DStateBlock9 = undefined;
+    try check(d.CreateStateBlock(.D3DSBT_ALL, &state));
+    defer com.release(state);
+    const theirs: Targets = .save(d);
+    defer {
+        theirs.restore(d);
+        _ = state.Apply();
+    }
+    try check(d.SetRenderTarget(0, target));
+    for (1..4) |i| if (theirs.color[i] != null) {
+        _ = d.SetRenderTarget(@intCast(i), null);
+    };
+    _ = d.SetDepthStencilSurface(null);
+    var view: D.D3DVIEWPORT9 = .{ .Width = desc.Width, .Height = desc.Height, .MaxZ = 1 };
+    try check(d.SetViewport(&view));
+    setPipeline(d);
+    _ = d.SetRenderState(.D3DRS_SCISSORTESTENABLE, 0);
+    _ = d.SetRenderState(.D3DRS_ALPHABLENDENABLE, 0);
+    for ([_]struct { D.D3DSAMPLERSTATETYPE, u32 }{
+        .{ .D3DSAMP_MINFILTER, n(D.D3DTEXTUREFILTERTYPE.D3DTEXF_POINT) },
+        .{ .D3DSAMP_MAGFILTER, n(D.D3DTEXTUREFILTERTYPE.D3DTEXF_POINT) },
+        .{ .D3DSAMP_MIPFILTER, n(D.D3DTEXTUREFILTERTYPE.D3DTEXF_POINT) },
+        .{ .D3DSAMP_MIPMAPLODBIAS, 0 },
+        .{ .D3DSAMP_MAXMIPLEVEL, level },
+    }) |s| _ = d.SetSamplerState(0, s[0], s[1]);
+    try check(d.SetTexture(0, @ptrCast(source)));
+    const right = @as(f32, @floatFromInt(desc.Width)) - 0.5;
+    const bottom = @as(f32, @floatFromInt(desc.Height)) - 0.5;
+    var corners = [_]Vertex{
+        .{ .x = -0.5, .y = -0.5, .color = 0xFFFFFFFF, .u = 0, .v = 0 },
+        .{ .x = right, .y = -0.5, .color = 0xFFFFFFFF, .u = 1, .v = 0 },
+        .{ .x = -0.5, .y = bottom, .color = 0xFFFFFFFF, .u = 0, .v = 1 },
+        .{ .x = right, .y = bottom, .color = 0xFFFFFFFF, .u = 1, .v = 1 },
+    };
+    const began = com.ok(d.BeginScene());
+    defer if (began) {
+        _ = d.EndScene();
+    };
+    try check(d.DrawPrimitiveUP(.D3DPT_TRIANGLESTRIP, 2, &corners, @sizeOf(Vertex)));
+}
+
+/// What a texture's format is, and where its alpha is left over, as `X8R8G8B8`'s is.
+pub const TextureFormat = struct {
+    format: root.Format,
+
+    /// Its leftover bits, in each `[]u8` as long as this.
+    unused: []const u8 = "",
+
+    /// Makes `pixels` opaque if their alpha is left over.
+    pub fn fill(f: TextureFormat, pixels: []u8) void {
+        if (f.unused.len == 0) return;
+        for (pixels, 0..) |*p, i| p.* |= f.unused[i % f.unused.len];
+    }
+};
+
+/// Null for one that can't be read. D3D8 uses the same numbers.
+pub fn formatOf(format: D.D3DFORMAT) ?TextureFormat {
     const fourcc = struct {
         fn of(comptime s: *const [4]u8) i32 {
             return @bitCast(std.mem.readInt(u32, s, .little));
         }
     }.of;
     return switch (@backingInt(format)) {
-        21 => .{ .b8g8r8a8_unorm, false },
-        22 => .{ .b8g8r8a8_unorm, true },
-        31 => .{ .a2b10g10r10_unorm, false },
-        32 => .{ .r8g8b8a8_unorm, false },
-        113 => .{ .r16g16b16a16_sfloat, false },
-        116 => .{ .r32g32b32a32_sfloat, false },
-        fourcc("DXT1") => .{ .bc1_rgba_unorm, false },
-        fourcc("DXT2"), fourcc("DXT3") => .{ .bc2_unorm, false },
-        fourcc("DXT4"), fourcc("DXT5") => .{ .bc3_unorm, false },
-        fourcc("ATI1"), fourcc("BC4U") => .{ .bc4_unorm, false },
-        fourcc("ATI2"), fourcc("BC5U") => .{ .bc5_unorm, false },
+        20 => .{ .format = .b8g8r8_unorm },
+        21 => .{ .format = .b8g8r8a8_unorm },
+        22 => .{ .format = .b8g8r8a8_unorm, .unused = "\x00\x00\x00\xFF" },
+        23 => .{ .format = .r5g6b5_unorm },
+        24 => .{ .format = .a1r5g5b5_unorm, .unused = "\x00\x80" },
+        25 => .{ .format = .a1r5g5b5_unorm },
+        26 => .{ .format = .a4r4g4b4_unorm },
+        28 => .{ .format = .a8_unorm },
+        30 => .{ .format = .a4r4g4b4_unorm, .unused = "\x00\xF0" },
+        31 => .{ .format = .a2b10g10r10_unorm },
+        32 => .{ .format = .r8g8b8a8_unorm },
+        33 => .{ .format = .r8g8b8a8_unorm, .unused = "\x00\x00\x00\xFF" },
+        34 => .{ .format = .r16g16_unorm },
+        35 => .{ .format = .a2r10g10b10_unorm },
+        36 => .{ .format = .r16g16b16a16_unorm },
+        // Luminance, as texzel has a DDS's
+        50 => .{ .format = .r8_unorm },
+        51 => .{ .format = .r8g8_unorm },
+        81 => .{ .format = .r16_unorm },
+        111 => .{ .format = .r16_sfloat },
+        112 => .{ .format = .r16g16_sfloat },
+        113 => .{ .format = .r16g16b16a16_sfloat },
+        114 => .{ .format = .r32_sfloat },
+        115 => .{ .format = .r32g32_sfloat },
+        116 => .{ .format = .r32g32b32a32_sfloat },
+        fourcc("DXT1") => .{ .format = .bc1_rgba_unorm },
+        fourcc("DXT2"), fourcc("DXT3") => .{ .format = .bc2_unorm },
+        fourcc("DXT4"), fourcc("DXT5") => .{ .format = .bc3_unorm },
+        fourcc("ATI1"), fourcc("BC4U") => .{ .format = .bc4_unorm },
+        fourcc("ATI2"), fourcc("BC5U") => .{ .format = .bc5_unorm },
         else => null,
     };
 }
@@ -630,11 +745,7 @@ pub fn read(a: std.mem.Allocator, from: [*]const u8, pitch: usize, width: u32, h
     switch (format) {
         .D3DFMT_A8R8G8B8, .D3DFMT_X8R8G8B8 => return .copy(a, from, pitch, width, height, .b8g8r8a8_unorm, false),
         .D3DFMT_A2B10G10R10 => return .copy(a, from, pitch, width, height, .a2b10g10r10_unorm, false),
-        .D3DFMT_A2R10G10B10 => {
-            const c: root.Captured = try .copy(a, from, pitch, width, height, .a2b10g10r10_unorm, false);
-            c.swapTens();
-            return c;
-        },
+        .D3DFMT_A2R10G10B10 => return .copy(a, from, pitch, width, height, .a2r10g10b10_unorm, false),
         .D3DFMT_A16B16G16R16F => return .copy(a, from, pitch, width, height, .r16g16b16a16_sfloat, false),
         .D3DFMT_A32B32G32R32F => return .copy(a, from, pitch, width, height, .r32g32b32a32_sfloat, false),
         .D3DFMT_R5G6B5, .D3DFMT_X1R5G5B5, .D3DFMT_A1R5G5B5 => {

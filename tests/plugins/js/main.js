@@ -18,9 +18,9 @@ async function saves() {
     look.set({ ...now, scale: 2.5, title: "second", key: [] });
     const heard = await changed;
     util.assert(heard.scale === 2.5 && heard.title === "second" && heard.key.length === 0 && look.get().scale === 2.5);
-    const group = (await wraith.settings().list())[0];
+    const group = wraith.settings().list()[0];
     util.assert(group.name === "Example.Look" && group.settings[0].value.number === 2.5);
-    await wraith.settings().set({ plugin: group.plugin, group: group.name, setting: "key" }, { keys: now.key });
+    wraith.settings().set({ plugin: group.plugin, group: group.name, setting: "key" }, { keys: now.key });
     util.assert(look.get().key[0].control.key === "f8");
 }
 
@@ -39,9 +39,11 @@ function change() {
     const mid = hooks.mid(at, (cpu) => {
         if (cpu.rax !== undefined) cpu.rax = 40; else cpu.eax = 40;
     }, { replace: 5 });
-    const hook = hooks.hook(Example.code, (hook) => hook.original() + 2);
+    const hook = hooks.hook(Example.code, (hook) => hook.original() + 2, { enabled: false });
     // One's left for its unloading to take out
     hooks.hookAt(at, Example.code, function (hook, context) { return hook.original() + context.more; }, { context: { more: 3 } });
+    util.assert(Example.code() === 43, Example.code());
+    hook.enable();
     util.assert(Example.code() === 45, Example.code());
     hook.disable();
     util.assert(Example.code() === 43);
@@ -62,10 +64,10 @@ function bind() {
         if (event.what.press) util.said(event.what.press.key === "f8" && event.to === "binding" ? "pressed" : "pressed wrong");
     });
     // The newest gets it, with F8 too
-    context.bindKey("Example.Look.key", {}, (event) => {
+    context.bindKey(Example.Look, "key", {}, (event) => {
         if (event.what.press) util.said(event.to === "binding" ? "pressed" : "pressed wrong");
     });
-    util.raises("Invalid", () => context.bindKey("Example.Look.scale", {}, () => {}));
+    util.raises("Invalid", () => context.bindKeyNamed("Example.Look.scale", {}, () => {}));
     util.raises("Invalid", () => context.bind({ control: { mouseAxis: "wheelY" } }, {}, () => {}));
     context.enable(true);
     util.assert(context.isEnabled() && input.gameHas("keyboard") && !input.isHeld({ key: "f8" }));

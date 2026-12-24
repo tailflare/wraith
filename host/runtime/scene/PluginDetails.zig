@@ -9,6 +9,7 @@ const Relay = @import("../drawers/Relay.zig");
 const Things = @import("../Things.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
+const Skry = wraith.Skry;
 const skry = wraith.skry;
 
 const PluginDetails = @This();
@@ -60,14 +61,19 @@ fn say(p: *PluginDetails, comptime fmt: []const u8, args: anytype) void {
 var nothing: Nothing = .{};
 
 const Nothing = struct {
-    pub fn add(_: *Nothing, _: W.DetailsSectionOptions, draw: Details.Draw) W.DetailsSection {
+    pub fn add(_: *Nothing, _: Skry.TypeId, _: W.DetailsSectionOptions, draw: Details.Draw) W.DetailsSection {
+        draw.drop();
+        return .none;
+    }
+
+    pub fn addNamed(_: *Nothing, _: []const u8, _: W.DetailsSectionOptions, draw: Details.Draw) W.DetailsSection {
         draw.drop();
         return .none;
     }
 
     pub fn show(_: *Nothing, _: Ui.View, _: []const W.Pick) void {}
 
-    pub fn generation(_: *Nothing, _: []const W.Pick) u64 {
+    pub fn changes(_: *Nothing, _: []const W.Pick) u64 {
         return 0;
     }
 };
@@ -76,15 +82,23 @@ const Named = struct {
     of: *PluginDetails,
     name: []const u8,
 
-    pub fn add(x: *Named, options: W.DetailsSectionOptions, draw: Details.Draw) W.DetailsSection {
-        return .from(x.of.everyones().add(x.of.things, x.name, options, draw) catch |err| {
+    pub fn add(x: *Named, T: Skry.TypeId, options: W.DetailsSectionOptions, draw: Details.Draw) W.DetailsSection {
+        const component = x.of.scene.nameOf(T) orelse {
+            draw.drop();
+            return .none;
+        };
+        return x.addNamed(component, options, draw);
+    }
+
+    pub fn addNamed(x: *Named, component: []const u8, options: W.DetailsSectionOptions, draw: Details.Draw) W.DetailsSection {
+        return .from(x.of.everyones().add(x.of.things, x.name, component, options, draw) catch |err| {
             if (err == error.OutOfMemory) x.of.say("out of memory for a section of {s}", .{x.name});
             draw.drop();
             return .none;
         });
     }
 
-    pub fn generation(x: *Named, picks: []const W.Pick) u64 {
+    pub fn changes(x: *Named, picks: []const W.Pick) u64 {
         const s = x.of.everyones();
         var h: std.hash.Wyhash = .init(0);
         s.lock.lock();

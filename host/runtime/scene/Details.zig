@@ -15,9 +15,10 @@ lock: os.sync.Mutex = .{},
 
 /// As shown.
 all: std.ArrayList(*Section) = .empty,
+
 last: u64 = 0,
 
-pub const Draw = @typeInfo(@TypeOf(W.Details.add)).@"fn".param_types[2].?;
+pub const Draw = @typeInfo(@TypeOf(W.Details.addNamed)).@"fn".param_types[3].?;
 
 pub fn init(a: Allocator) Details {
     return .{ .a = a };
@@ -56,12 +57,8 @@ pub const Section = struct {
         x.thing.unref();
     }
 
-    fn ofThing(t: *Things.Thing) *Section {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const x = ofThing(t);
+        const x = t.as(Section);
         {
             x.of.lock.lock();
             defer x.of.lock.unlock();
@@ -72,7 +69,7 @@ pub const Section = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = ofThing(t);
+        const x = t.as(Section);
         const a = x.of.a;
         x.free(a);
         a.destroy(x);
@@ -84,7 +81,7 @@ pub const Section = struct {
 };
 
 /// `draw` is still the caller's on an error.
-pub fn add(s: *Details, things: *Things, where: []const u8, options: W.DetailsSectionOptions, draw: Draw) error{ OutOfMemory, Closing }!*Section {
+pub fn add(s: *Details, things: *Things, where: []const u8, component: []const u8, options: W.DetailsSectionOptions, draw: Draw) error{ OutOfMemory, Closing }!*Section {
     const a = s.a;
     const x = try a.create(Section);
     errdefer a.destroy(x);
@@ -93,7 +90,7 @@ pub fn add(s: *Details, things: *Things, where: []const u8, options: W.DetailsSe
     errdefer x.draws.forget();
     errdefer x.free(a);
     x.where = try a.dupe(u8, where);
-    x.component = try a.dupe(u8, options.component.slice());
+    x.component = try a.dupe(u8, component);
     x.without = try a.dupe(u8, options.without.slice());
     x.title = try a.dupe(u8, options.title.slice());
     s.lock.lock();

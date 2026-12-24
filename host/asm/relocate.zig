@@ -15,6 +15,7 @@ pub const RelocateResult = struct {
     stolen_len: u8,
     trampoline_len: u16,
     original_bytes: [max_stolen_bytes]u8,
+
     /// Trampoline offset per source byte offset (`stolen_len` is the jump back). Null mid-instruction.
     starts: [max_stolen_bytes + 1]?u16 = @splat(null),
 
@@ -297,6 +298,7 @@ fn pickScratch(d: insn.DecodedInsn, vvvv: ?u4) ?u8 {
 /// A VEX, EVEX or REX2 escape after the legacy prefixes.
 const Escape = struct {
     kind: enum { vex2, vex3, evex, rex2 },
+
     /// Where its first byte is.
     at: usize,
 
@@ -341,6 +343,7 @@ fn isTerminator(d: insn.DecodedInsn) bool {
 
 const tests = struct {
     const testing = std.testing;
+
     /// Too far from anything a test runs at to reach with a disp32.
     const far = 0x7FF0_0000_0000;
 

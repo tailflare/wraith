@@ -29,6 +29,7 @@ arena: std.heap.ArenaAllocator,
 
 /// By path, null until it's read. Each is read once.
 files: std.hash_map.String(?File) = .empty,
+
 unread: std.ArrayList([]const u8) = .empty,
 reading: bool = false,
 
@@ -38,6 +39,7 @@ const File = struct {
 
     /// It's a graphics DLL that isn't Windows' own.
     replaced: bool = false,
+
     what: []const u8 = "",
     version: []const u8 = "",
     company: []const u8 = "",
@@ -120,7 +122,7 @@ pub fn open(p: *Modules, shared: *Shared) void {
 
 pub fn close(p: *Modules) void {
     // Waits for running reads
-    if (p.group.table != null) p.group.drop();
+    p.group.drop();
     p.view.close();
     p.rows.deinit();
     p.files.deinit(p.shared.a);

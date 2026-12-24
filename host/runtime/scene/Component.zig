@@ -351,7 +351,7 @@ pub fn info(c: *const Component, a: Allocator, now: ?dyn.Value, applied: W.Appli
         .canSet = can_set,
         .has = try Field.listed(a, c.has),
         .values = .from(values.items),
-        .generation = generation,
+        .changes = generation,
     };
 }
 

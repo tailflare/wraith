@@ -5,6 +5,7 @@ const kit = @import("lib_ui");
 const W = @import("wraith").Wraith;
 const skry = @import("wraith").skry;
 const Link = @import("shared_link").Link;
+const listing = @import("shared_plugin_listing");
 const Game = @import("../model/Game.zig");
 const Model = @import("../model/Model.zig");
 const Play = @import("../model/Play.zig");
@@ -131,7 +132,7 @@ fn rowsOf(p: Page) ![]const Row {
     const rows = try unsortedRows(p);
     std.mem.sort(Row, rows, {}, struct {
         fn less(_: void, x: Row, y: Row) bool {
-            return Plugins.rank(x.kind == .essential, x.needed_by.len) < Plugins.rank(y.kind == .essential, y.needed_by.len);
+            return listing.rank(x.kind == .essential, x.needed_by.len) < listing.rank(y.kind == .essential, y.needed_by.len);
         }
     }.less);
     return rows;
@@ -142,7 +143,7 @@ fn unsortedRows(p: Page) ![]Row {
     var out: std.ArrayList(Row) = .empty;
     if (game.pid != 0 and game.plugins.heard) {
         for (game.plugins.items) |*one| {
-            const l = listingOf(game, one.id.slice());
+            const l = listing.find(game.listed.items, one.id.slice());
             var by: std.ArrayList([]const u8) = .empty;
             for (one.neededBy.slice()) |id| try by.append(p.a, for (game.plugins.items) |*x| {
                 if (std.mem.eql(u8, x.id.slice(), id.slice())) break x.title.slice();
@@ -186,13 +187,8 @@ fn unsortedRows(p: Page) ![]Row {
 /// The titles of the installed plugins `ids` names.
 fn titlesOf(p: Page, game: *const Game, ids: []const skry.String) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
-    for (ids) |id| if (listingOf(game, id.slice())) |l| if (l.installed.optional() != null) try out.append(p.a, l.manifest.plugin.title.slice());
+    for (ids) |id| if (listing.find(game.listed.items, id.slice())) |l| if (l.installed.optional() != null) try out.append(p.a, l.manifest.plugin.title.slice());
     return out.items;
-}
-
-fn listingOf(game: *const Game, id: []const u8) ?*const W.PluginListing {
-    for (game.listed.items) |*l| if (std.mem.eql(u8, l.id.slice(), id)) return l;
-    return null;
 }
 
 fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
@@ -250,7 +246,7 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
     head.with(.{ .grow = 1 }).heading(r.title);
     const tags = head.with(.{ .spacing = 6 }).flow();
     tags.with(.{ .size = .small }).tag(r.version);
-    if (listingOf(game, r.id)) |l| if (Plugins.hasUpdate(l) and !l.off) tags.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{l.manifest.plugin.version.slice()}));
+    if (listing.find(game.listed.items, r.id)) |l| if (listing.hasUpdate(l) and !l.off) tags.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{l.manifest.plugin.version.slice()}));
     switch (r.kind) {
         .dev => {
             tags.with(.{ .size = .small, .tone = .warning }).tag("DEV FOLDER");
@@ -334,7 +330,7 @@ fn changesSaid(p: Page, out: *std.ArrayList(u8)) !void {
 
 /// An essential that isn't installed, or an update to one that's on.
 fn startsWith(l: *const W.PluginListing) bool {
-    return (l.essential and l.installed.optional() == null) or (Plugins.hasUpdate(l) and !l.off);
+    return (l.essential and l.installed.optional() == null) or (listing.hasUpdate(l) and !l.off);
 }
 
 fn details(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) !void {

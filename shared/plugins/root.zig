@@ -53,7 +53,7 @@ pub fn addDepends(a: std.mem.Allocator, out: *std.ArrayList(W.Dependency), more:
     }
 }
 
-/// A `skry.json` for plugin `d`, built, so Skry's tools read its folder as a library. It uses the API's and `uses`.
+/// A `skry.json` for plugin `d`, built, so Skry's tools read its folder as a library. It uses the API and `uses`.
 pub fn libraryFile(a: std.mem.Allocator, d: Definition, uses: []const []const u8) error{OutOfMemory}![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     var w: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .whitespace = .indent_2 } };
@@ -92,13 +92,13 @@ pub const Problem = union(enum) {
     /// The namespace of its `Wraith.Plugin`.
     bad_name: []const u8,
 
-    /// Its own or a dependency's.
+    /// The invalid id, the plugin's or a dependency's.
     bad_id: []const u8,
 
     no_title,
     no_version,
 
-    /// The invalid version, its own or a dependency's.
+    /// The invalid version, the plugin's or a dependency's.
     bad_version: []const u8,
 
     no_code,
@@ -109,7 +109,7 @@ pub const Problem = union(enum) {
     /// A listed feature that isn't a plugin's id and a feature's.
     not_feature: []const u8,
 
-    /// One of its own features it lists but doesn't declare, in full.
+    /// One of the plugin's features it lists but doesn't declare, in full.
     not_declared: []const u8,
 
     /// A declared feature's id that's invalid, used twice, or a sub-feature of one it doesn't declare.
@@ -227,7 +227,7 @@ fn checkFeatures(d: Definition) ?Problem {
     return null;
 }
 
-/// Only its own are checked, as others' aren't here. One its dependencies could have isn't its own.
+/// Only the plugin's features are checked, not those a dependency could declare.
 fn wrongFeature(d: Definition, name: []const u8) ?Problem {
     if (!isId(name) or std.mem.findScalar(u8, name, '.') == null) return .{ .not_feature = name };
     const feature = featureIn(d.id, name) orelse return null;
@@ -317,7 +317,7 @@ pub fn scriptOf(m: *const W.Plugin) ?Script {
     return null;
 }
 
-/// The languages `m` has files of its own code in, which its code or its preludes are.
+/// The languages of `m`'s code and preludes.
 pub fn languagesIn(a: std.mem.Allocator, m: *const W.Plugin) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     if (scriptOf(m)) |s| try out.append(a, s.language);
@@ -392,9 +392,7 @@ pub const Found = struct {
     read: Read,
 };
 
-/// The plugins in `dir`: itself, or each folder in it. Empty if it doesn't exist. Allocated in `a`.
-/// If `built`, it's a dev folder: a project that `wraith build` has built is its `dist`, and they're found at any depth,
-/// but in folders a `.wraithignore` lists.
+/// The plugins in `dir`: itself, or each folder in it. If `built`, it's a dev folder: built projects count as their `dist`, at any depth, but not in folders a `.wraithignore` lists. Allocated in `a`.
 pub fn scan(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
     if (try readIn(a, api, io, dir, built)) |f| return out.append(a, f);
     var ignored: std.ArrayList([]const u8) = .empty;
@@ -446,7 +444,7 @@ fn isIgnored(ignored: []const []const u8, folder: []const u8) bool {
     return false;
 }
 
-/// What tools make, which has no plugins of its own.
+/// Folders tools make, which have no plugins.
 fn isBuildFolder(name: []const u8) bool {
     for ([_][]const u8{ "node_modules", "zig-out", "zig-pkg", "target", "obj", "bin" }) |x| if (std.ascii.eqlIgnoreCase(name, x)) return true;
     return false;
@@ -580,7 +578,7 @@ test "plugins found in a folder, or the folder itself" {
     try testing.expectEqualStrings("example.one", found.items[0].read.ok.id);
     try testing.expect(found.items[1].read == .bad);
 
-    // A plugin's own folder is that plugin
+    // A plugin's folder is that plugin
     found.clearRetainingCapacity();
     try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "one" }), false, &found);
     try testing.expectEqual(1, found.items.len);

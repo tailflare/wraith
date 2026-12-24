@@ -205,8 +205,13 @@ fn groupNamed(o: *const PluginSettings, name: []const u8) ?struct { *Store.Entry
 /// The key at `name`, like `Example.Keys.hide`.
 pub fn keyNamed(o: *const PluginSettings, name: []const u8) ?Store.Key {
     const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return null;
-    _, const g = o.groupNamed(name[0..dot]) orelse return null;
-    const f = g.field(name[dot + 1 ..]) orelse return null;
+    return o.keyIn(name[0..dot], name[dot + 1 ..]);
+}
+
+/// As `keyNamed`, for `field` of the settings called `group`.
+pub fn keyIn(o: *const PluginSettings, group: []const u8, field: []const u8) ?Store.Key {
+    _, const g = o.groupNamed(group) orelse return null;
+    const f = g.field(field) orelse return null;
     return if (f.as.kind == .keys) .{ .group = g, .field = f } else null;
 }
 
@@ -216,20 +221,32 @@ pub fn of(o: *PluginSettings, T: Skry.TypeId) Setting {
     return if (o.objects.get(o.store.a, o, T)) |x| .{ .self = x, .table = &Object.table } else .{ .self = o, .table = &Object.nothing };
 }
 
-pub fn list(o: *PluginSettings) Skry.Promise(skry.Slice(W.SettingGroup)) {
-    return o.store.list();
+pub fn list(o: *PluginSettings) skry.ConstSlice(W.SettingGroup) {
+    const a = Answers.fresh() catch return .empty;
+    return .from(o.store.list(a) catch return .empty);
 }
 
-pub fn set(o: *PluginSettings, name: W.SettingName, value: W.SettingValue) Skry.Promise(W.SettingError) {
-    return o.store.changing(name, .{ .value = value });
+pub fn set(o: *PluginSettings, name: W.SettingName, value: W.SettingValue) W.SettingError {
+    return o.change(name, .{ .value = value });
 }
 
-pub fn reset(o: *PluginSettings, name: W.SettingName) Skry.Promise(W.SettingError) {
-    return o.store.changing(name, .reset);
+pub fn reset(o: *PluginSettings, name: W.SettingName) W.SettingError {
+    return o.change(name, .reset);
 }
 
-pub fn setScope(o: *PluginSettings, name: W.SettingName, scope: W.SettingScope) Skry.Promise(W.SettingError) {
-    return o.store.changing(name, .{ .scope = scope });
+pub fn setScope(o: *PluginSettings, name: W.SettingName, scope: W.SettingScope) W.SettingError {
+    return o.change(name, .{ .scope = scope });
+}
+
+fn change(o: *PluginSettings, name: W.SettingName, to: Store.Change) W.SettingError {
+    return .from(o.store.change(name, to));
+}
+
+pub fn disable(o: *PluginSettings, name: W.SettingName, why: []const u8) Skry.Owned {
+    return .from(o.store.disable(o.things, name, why) catch |err| {
+        if (err == error.OutOfMemory) o.say("out of memory to disable {s}", .{name.setting.slice()});
+        return .none;
+    });
 }
 
 pub fn changed(o: *PluginSettings, heard: Tasks.Work) Skry.Owned {

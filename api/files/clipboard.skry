@@ -3,6 +3,7 @@ namespace Wraith;
 error ClipboardError {
     /// Another program is using it.
     Busy,
+
     Failed,
 }
 

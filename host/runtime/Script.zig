@@ -21,12 +21,14 @@ about: About,
 
 /// What runs its language, which stays while this is here.
 runner: *Plugins.Entry,
+
 lifetime: Lifetime,
 source: *ScriptSource,
 raw: W.Script,
 
 /// The same, refusing calls once it's closed.
 guarded: W.Script,
+
 sessions: Sessions.Attached = .{},
 
 /// A script's origin and id. Owned by its maker, and outlives it.
@@ -40,6 +42,7 @@ pub const About = struct {
 
     /// The plugin its file is in, or the project.
     plugin: []const u8,
+
     kind: Kind,
 
     pub const Kind = union(enum) { console, file: *ScriptFile.Running };

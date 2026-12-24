@@ -18,8 +18,12 @@ pub const Frame = struct {
 };
 
 pub const Options = struct {
+    /// Shows in debuggers.
+    name: []const u8 = "Wraith windows",
+
     /// Its windows' icon, which it takes, even if it fails to start.
     icon: root.Icon = .{},
+
     frame: ?Frame = null,
 };
 
@@ -39,6 +43,7 @@ handle: F.HANDLE,
 
 /// Message-only, there to be posted to.
 control: F.HWND,
+
 id: u32,
 
 /// user32's `DefWindowProcW`, used as the class's proc because ours goes with this module.
@@ -49,14 +54,17 @@ instance: F.HINSTANCE,
 
 /// What its windows show, destroyed as it stops.
 icon: root.Icon = .{},
+
 frame: ?Frame,
 
 /// Guards `tasks`, `spare` and `stopped`.
 lock: os.sync.Mutex = .{},
+
 tasks: std.ArrayList(Task) = .empty,
 
 /// The last list that was run, emptied, for its room to be used again.
 spare: std.ArrayList(Task) = .empty,
+
 stopped: bool = false,
 
 const Start = struct {
@@ -115,6 +123,10 @@ pub fn start(allocator: std.mem.Allocator, options: Options) !*Thread {
     // An earlier load of this module may have registered it
     if (W.RegisterClassExW(&class) == 0 and F.GetLastError() != .ERROR_CLASS_ALREADY_EXISTS) return error.RegisterClassFailed;
 
+    // Nameless if this fails
+    const name = std.unicode.wtf8ToWtf16LeAllocZ(allocator, options.name) catch null;
+    defer if (name) |n| allocator.free(n);
+
     const t = try allocator.create(Thread);
     errdefer allocator.destroy(t);
     t.* = .{ .allocator = allocator, .handle = undefined, .control = undefined, .id = 0, .default_proc = default_proc, .instance = instance, .icon = icon, .frame = options.frame };
@@ -124,7 +136,7 @@ pub fn start(allocator: std.mem.Allocator, options: Options) !*Thread {
     // Not std.Thread, as its spawn fails on threads with an activation context
     var id: u32 = 0;
     const handle = sys.opt(Threading.CreateThread(null, os.thread.stack_reserve, Start.run, &s, .{ .STACK_SIZE_PARAM_IS_A_RESERVATION = true }, &id)) orelse return error.CreateThreadFailed;
-    _ = Threading.SetThreadDescription(handle, std.unicode.utf8ToUtf16LeStringLiteral("Wraith windows"));
+    if (name) |n| _ = Threading.SetThreadDescription(handle, n);
     waitAnswering(ready);
     const control = s.control orelse {
         waitAnswering(handle);
@@ -207,7 +219,7 @@ fn runTasks(t: *Thread) void {
         batch.clearRetainingCapacity();
         t.lock.lock();
         defer t.lock.unlock();
-        // One that pumps messages can have run more in the middle of these, leaving its own
+        // A task that pumps messages can have run more tasks in the middle of these, leaving their list
         if (t.spare.capacity == 0) t.spare = batch else batch.deinit(t.allocator);
     }
 }

@@ -13,6 +13,7 @@
 //!     fn put(row, column, ui) bool                    Draws it, or false for the text
 //!     fn before(a, b, sort) bool                      Instead of `order`
 //!     fn searches(column) bool                        Whether the filter looks in it
+//!     const holds = true                              They stay in place while the mouse is on one
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -27,6 +28,7 @@ pub fn Rows(comptime Row: type) type {
     return struct {
         const Self = @This();
         const is_tree = @hasField(Row, "under");
+        const holds = @hasDecl(Row, "holds");
 
         a: std.mem.Allocator,
         clipboard: W.Clipboard,
@@ -35,6 +37,7 @@ pub fn Rows(comptime Row: type) type {
 
         /// For one row's text.
         said: std.heap.ArenaAllocator,
+
         all: std.ArrayList(Row) = .empty,
 
         /// The visible rows in order, with their keys.
@@ -48,6 +51,12 @@ pub fn Rows(comptime Row: type) type {
         /// For putting them in their tree.
         nesting: std.heap.ArenaAllocator,
         sort: ?Ui.Sort,
+        size: Ui.Size = .small,
+
+        /// The mouse is on one, so they keep the places in `places` unless `resorts`.
+        over: bool = false,
+        resorts: bool = true,
+        places: std.hash_map.Auto(u64, usize) = .empty,
 
         /// `shown` needs rebuilding, as the rows, sorting or filter changed.
         stale: bool = true,
@@ -69,6 +78,7 @@ pub fn Rows(comptime Row: type) type {
             s.keys.deinit(s.a);
             s.shapes.deinit(s.a);
             s.folded.deinit(s.a);
+            s.places.deinit(s.a);
             s.picks.deinit(s.a);
             s.filter.deinit(s.a);
             s.nesting.deinit();
@@ -114,8 +124,26 @@ pub fn Rows(comptime Row: type) type {
                     return a.order(b, x.column) == @as(std.math.Order, if (x.down) .gt else .lt);
                 }
             }.less);
+            if (holds) try s.hold();
             if (is_tree) try s.nest();
             for (s.shown.items) |row| s.keys.appendAssumeCapacity(row.key);
+        }
+
+        /// Puts them where they were if the mouse is on one, with new ones last.
+        fn hold(s: *Self) error{OutOfMemory}!void {
+            if (s.over and !s.resorts) std.mem.sort(Row, s.shown.items, &s.places, struct {
+                fn less(places: *const std.hash_map.Auto(u64, usize), a: Row, b: Row) bool {
+                    const last = std.math.maxInt(usize);
+                    return (places.get(a.key) orelse last) < (places.get(b.key) orelse last);
+                }
+            }.less);
+            s.resorts = false;
+            s.places.clearRetainingCapacity();
+            for (s.shown.items, 0..) |row, i| try s.places.put(s.a, row.key, i);
+        }
+
+        fn setOver(s: *Self, key: ?u64) void {
+            s.over = key != null;
         }
 
         /// Puts each visible row after its parent, without the folded ones.
@@ -179,7 +207,7 @@ pub fn Rows(comptime Row: type) type {
         /// `none` is shown when it's empty.
         pub fn table(s: *Self, ui: Ui.View, none: []const u8, opened: Opened) error{OutOfMemory}!void {
             try s.arrangeNow();
-            const t = ui.with(.{ .size = .small }).tableOf(s.columns, @as([]const u64, s.keys.items), .init(s, build));
+            const t = ui.with(.{ .size = s.size }).tableOf(s.columns, @as([]const u64, s.keys.items), .init(s, build));
             t.empty(if (s.filter.items.len > 0) "No matches." else none);
             if (is_tree) {
                 t.tree(@as([]const Ui.Shape, s.shapes.items));
@@ -188,6 +216,7 @@ pub fn Rows(comptime Row: type) type {
             if (for (s.columns) |one| {
                 if (one.sorts) break true;
             } else false) t.sorted(if (s.sort) |by| by else null, .init(s, setSort));
+            if (holds) t.hovered(.init(s, setOver));
             t.picked(.init(s, setPicks));
             t.opened(opened);
             if (s.shows) |key| t.show(&[_]u64{key});
@@ -216,6 +245,7 @@ pub fn Rows(comptime Row: type) type {
 
         fn setSort(s: *Self, by: Ui.Sort) void {
             s.sort = by;
+            s.resorts = true;
             s.stale = true;
         }
 
@@ -383,4 +413,43 @@ test "the filter doesn't read columns it doesn't search" {
     rows.setFilter("an");
     try rows.arrange();
     try testing.expectEqualSlices(u64, &.{1}, rows.keys.items);
+}
+
+const Drawn = struct {
+    key: u64,
+    draws: u32,
+
+    pub const holds = true;
+
+    fn text(_: Drawn, _: usize, _: std.mem.Allocator) []const u8 {
+        return "";
+    }
+
+    fn order(a: Drawn, b: Drawn, _: usize) std.math.Order {
+        return std.math.order(a.draws, b.draws);
+    }
+};
+
+test "rows stay in place while the mouse is on one" {
+    const testing = std.testing;
+    var rows: Rows(Drawn) = .init(testing.allocator, .none, &.{.{ .title = .from("Draws") }}, .{ .column = 0, .down = true });
+    defer rows.deinit();
+    const again = struct {
+        fn again(r: *Rows(Drawn), all: []const Drawn) ![]const u64 {
+            r.restart();
+            for (all) |x| try r.add(x);
+            try r.arrange();
+            return r.keys.items;
+        }
+    }.again;
+    try testing.expectEqualSlices(u64, &.{ 2, 1 }, try again(&rows, &.{ .{ .key = 1, .draws = 1 }, .{ .key = 2, .draws = 2 } }));
+    rows.setOver(2);
+    const now: []const Drawn = &.{ .{ .key = 3, .draws = 9 }, .{ .key = 1, .draws = 5 }, .{ .key = 2, .draws = 2 } };
+    try testing.expectEqualSlices(u64, &.{ 2, 1, 3 }, try again(&rows, now));
+    rows.setSort(.{ .column = 0 });
+    try testing.expectEqualSlices(u64, &.{ 2, 1, 3 }, try again(&rows, now));
+    rows.setSort(.{ .column = 0, .down = true });
+    try testing.expectEqualSlices(u64, &.{ 3, 1, 2 }, try again(&rows, now));
+    rows.setOver(null);
+    try testing.expectEqualSlices(u64, &.{ 1, 2 }, try again(&rows, &.{ .{ .key = 2, .draws = 2 }, .{ .key = 1, .draws = 5 } }));
 }

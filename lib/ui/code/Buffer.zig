@@ -20,6 +20,7 @@ lines: std.ArrayList(u32) = .empty,
 
 /// Goes up with every change to the text.
 changes: u32 = 0,
+
 undo: std.ArrayList(Snapshot) = .empty,
 redo: std.ArrayList(Snapshot) = .empty,
 

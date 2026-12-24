@@ -1,5 +1,4 @@
-//! The player's input to fly the camera, from the game or tool windows, by their keys and settings.
-//! The cursor stays visible. Holding a mouse button on the game locks it to look around.
+//! The player's input to fly the camera, from the game or tool windows. The cursor stays visible, and a held button on the game locks it to look around.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,7 +13,6 @@ const FlyingInput = @This();
 const Held = enum { forward, back, left, right, up, down, faster, slower, turnLeft, turnRight, lookUp, lookDown, rollLeft, rollRight, zoomIn, zoomOut };
 
 const Flag = os.atomic.Value(bool);
-const group = "Wraith.FlyingKeys.";
 const everything: W.InputDevices = .{ .keyboard = true, .mouse = true, .pads = true };
 
 api: W.Api = .none,
@@ -85,17 +83,17 @@ pub fn start(h: *FlyingInput, api: W.Api) !void {
     h.frames = api.phases().before(W.DrawUi, .init(h, frame));
     inline for (.{ h.follows, h.game_keys, h.tool_keys, h.hears, h.frames }) |x| if (x.table == null) return error.Closing;
     inline for (comptime std.enums.values(Held)) |what| {
-        _ = try h.game_keys.bindKey(group ++ @tagName(what), .{ .inTools = false, .held = true }, .init(h, whileHeld(what)));
-        _ = try h.tool_keys.bindKey(group ++ @tagName(what), .{ .held = true }, .init(h, whileHeld(what)));
+        _ = try h.game_keys.bindKey(W.FlyingKeys, @tagName(what), .{ .inTools = false, .held = true }, .init(h, whileHeld(what)));
+        _ = try h.tool_keys.bindKey(W.FlyingKeys, @tagName(what), .{ .held = true }, .init(h, whileHeld(what)));
     }
-    _ = try h.game_keys.bindKey(group ++ "level", .{ .inTools = false, .held = true }, .init(h, level));
-    _ = try h.tool_keys.bindKey(group ++ "level", .{ .held = true }, .init(h, level));
+    _ = try h.game_keys.bindKey(W.FlyingKeys, "level", .{ .inTools = false, .held = true }, .init(h, level));
+    _ = try h.tool_keys.bindKey(W.FlyingKeys, "level", .{ .held = true }, .init(h, level));
 }
 
 pub fn stop(h: *FlyingInput) void {
     h.take(null);
     inline for (.{ &h.game_keys, &h.tool_keys, &h.hears, &h.frames, &h.follows }) |x| {
-        if (x.table != null) x.drop();
+        x.drop();
         x.* = .none;
     }
 }
@@ -146,9 +144,9 @@ fn letGameGo(h: *FlyingInput) void {
         h.stopLooking();
         h.look_mode = null;
     }
-    if (h.layer.table != null) h.layer.drop();
+    h.layer.drop();
     h.layer = .none;
-    if (h.mode.table != null) h.mode.drop();
+    h.mode.drop();
     h.mode = .none;
     h.has_input.store(false, .release);
 }
@@ -276,7 +274,7 @@ fn frame(h: *FlyingInput) void {
 fn stopLooking(h: *FlyingInput) void {
     h.looking.store(false, .release);
     const mode = h.look_mode orelse return;
-    if (mode.table != null) mode.drop();
+    mode.drop();
     h.look_mode = .none;
 }
 

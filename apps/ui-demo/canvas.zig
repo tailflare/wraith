@@ -106,7 +106,7 @@ fn words(d: Ui.Draw) void {
     _ = d.text(.{ .x = 300, .y = 90 }, "HEADING", .{ .font = .heading, .size = 34, .spacing = 5, .glow = 16, .glowColor = d.colors().accent });
 }
 
-/// Made like Wraith's own.
+/// Made like Wraith's button.
 fn pill(d: Ui.Draw, id: u64, at: Vec2f, size: Vec2f, label: []const u8) bool {
     const g = d.grabIn(id, at, size);
     const lit = d.ease(id, if (g.hovered) 1 else 0, 0.15);

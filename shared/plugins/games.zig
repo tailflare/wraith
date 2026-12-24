@@ -6,7 +6,7 @@ const W = @import("wraith").Wraith;
 const Ast = lang.Ast;
 const Allocator = std.mem.Allocator;
 
-/// A family: games sharing types, at places of their own.
+/// A family: games sharing types, each with other addresses.
 pub const Set = struct {
     name: []const u8,
     tags: []const Tag,
@@ -42,8 +42,7 @@ pub const Tag = struct {
         return t.engine != null and t.exes.len == 0 and t.ids.len == 0;
     }
 
-    /// How it matches the game at `here`, or null if it doesn't. A store id is what counts. An exe tells apart a
-    /// game's tags that share an id, and matches by itself only a copy no id matches.
+    /// How it matches the game at `here`. A store id is what counts. An exe tells apart tags that share an id, and matches by itself only a copy no id matches.
     pub fn match(t: Tag, here: Here) ?Match {
         const exe = here.exe.len > 0 and for (t.exes) |x| {
             if (std.ascii.eqlIgnoreCase(x, here.exe)) break true;
@@ -59,6 +58,13 @@ pub const Tag = struct {
     }
 };
 
+/// Whether a plugin declaring `sets` is for the game at `here`. One declaring none is for every game.
+pub fn fits(sets: []const Set, here: Here) bool {
+    if (sets.len == 0) return true;
+    for (sets) |set| for (set.tags) |t| if (t.is(here)) return true;
+    return false;
+}
+
 /// How a tag matches a game, the best first.
 pub const Match = enum { id_and_exe, id, exe, engine };
 
@@ -66,6 +72,7 @@ pub const Match = enum { id_and_exe, id, exe, engine };
 pub const Here = struct {
     /// Like `game.exe`.
     exe: []const u8 = "",
+
     ids: []const []const u8 = &.{},
     engine: ?[]const u8 = null,
 };

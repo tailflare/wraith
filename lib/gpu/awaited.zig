@@ -12,6 +12,7 @@ pub fn Awaited(comptime T: type) type {
 
         /// The copy in progress to each.
         coming: [Live.most]?Live.Sent = @splat(null),
+
         given: Live.Given,
 
         /// The last one copied to, and the newest finished one.

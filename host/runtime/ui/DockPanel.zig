@@ -37,8 +37,6 @@ used: os.atomic.Value(bool) = .init(false),
 /// Under its tool's lock, for its page.
 count: ?u64 = null,
 
-unsaved: bool = false,
-
 /// Null once it's released, which happens under its tool's lock.
 view: ?*kit.Panel,
 
@@ -128,28 +126,24 @@ fn from(ctx: *anyopaque) *DockPanel {
     return @ptrCast(@alignCast(ctx));
 }
 
-fn ofThing(t: *Things.Thing) *DockPanel {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 /// It's looked at each frame anyway.
 pub fn woken(_: *anyopaque) void {}
 
 fn end(t: *Things.Thing) void {
-    const p = ofThing(t);
+    const p = t.as(DockPanel);
     p.build.end();
     p.open.store(false, .release);
 }
 
 fn destroy(t: *Things.Thing) void {
-    const p = ofThing(t);
+    const p = t.as(DockPanel);
     p.a.free(p.key);
     p.a.free(p.title);
     p.of.thing.unref();
     p.a.destroy(p);
 }
 
-/// The tool no longer uses it. Frees everything from its plugin.
+/// The tool's done with it. Frees everything from its plugin.
 pub fn letGo(p: *DockPanel) void {
     p.build.end();
     p.open.store(false, .release);
@@ -222,12 +216,6 @@ pub fn setCount(p: *DockPanel, count: ?u64) void {
     p.count = count;
 }
 
-pub fn setUnsaved(p: *DockPanel, unsaved: bool) void {
-    p.of.lock.lock();
-    defer p.of.lock.unlock();
-    p.unsaved = unsaved;
-}
-
 pub fn closing(p: *DockPanel, run: Run) void {
     const one = p.a.create(Closing) catch return run.drop();
     one.* = .init(p.thing.things, run);
@@ -242,7 +230,6 @@ pub fn closing(p: *DockPanel, run: Run) void {
 /// Updates its page's title and icon. Call with its tool's lock held.
 pub fn tell(p: *DockPanel) void {
     p.page.count = if (p.count) |n| std.math.lossyCast(usize, n) else null;
-    p.page.unsaved = p.unsaved;
 }
 
 pub const Taken = union(enum) { title: []const u8, closing: *Closing };

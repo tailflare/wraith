@@ -1,5 +1,4 @@
-//! Copies of plugins and the runtime that games load, so where they're installed or built is never held, and can be
-//! replaced while games run. One folder for each run of the daemon, each copy in it numbered as it's made.
+//! Copies of plugins and the runtime for games to load, so the originals can be replaced while games run.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -17,6 +16,7 @@ lock: os.sync.Mutex = .{},
 
 /// The number the next copy has.
 next: u32 = 1,
+
 made: std.ArrayList(Copy) = .empty,
 
 const Copy = struct {
@@ -76,8 +76,7 @@ fn takeOut(gpa: std.mem.Allocator, io: std.Io, parent: []const u8, name: []const
     cwd.deleteTree(io, if (name[0] == '.') from else gone) catch {};
 }
 
-/// A copy of `from`, the folder, or only of `files` in it if any are given, named after `name`. Made again only if
-/// a file of it changed. It's ours, and lasts till `sweep` takes it out.
+/// A copy of `from`, or only of `files` in it if any are given, made again only if one changed. Ours, till `sweep`.
 pub fn of(c: *Copies, from: []const u8, files: []const []const u8, name: []const u8) ![]const u8 {
     const stamp = try c.stampOf(from, files);
     c.lock.lock();
@@ -122,8 +121,7 @@ fn sameFiles(x: []const []const u8, y: []const []const u8) bool {
     return true;
 }
 
-/// Takes out each copy not in `used`, but for the newest of what's still there, which a game may be about to load.
-/// One a game still holds is left, for the next sweep.
+/// Removes copies not in `used`, but the newest of each, which a game may be about to load, and any still held.
 pub fn sweep(c: *Copies, used: []const []const u8) void {
     c.lock.lock();
     defer c.lock.unlock();

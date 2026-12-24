@@ -140,7 +140,7 @@ fn fromQueue(self: *Subclass, m: *W.MSG) void {
     if (@atomicLoad(usize, slot(self.stub, .handler), .seq_cst) == 0) return;
     const message: Message = .{ .window = self.window, .msg = m.message, .wparam = @backingInt(m.wParam), .lparam = @backingInt(m.lParam) };
     if (self.handler.func(self.handler.ctx, &message) != null) {
-        // Its loop won't translate it now, so make its chars here, which come back through the queue
+        // Its loop won't translate it, so make its chars here, which come back through the queue
         if (m.message == W.WM_KEYDOWN or m.message == W.WM_SYSKEYDOWN) _ = W.TranslateMessage(m);
         m.message = W.WM_NULL;
         self.queued.set = false;
@@ -149,9 +149,9 @@ fn fromQueue(self: *Subclass, m: *W.MSG) void {
     self.queued = .{ .set = true, .msg = m.message, .wparam = @backingInt(m.wParam), .lparam = @backingInt(m.lParam), .time = m.time };
 }
 
-/// Restores the original proc if nobody subclassed after us, and frees once no handler is running. If one still is after the wait, returns false and leaks it, and whatever its handler uses must be leaked too.
+/// Restores the original proc if nobody subclassed after us, and frees once no handler is running. False if one still is after the wait: then it's leaked, and what its handler uses must be too.
 pub fn uninstall(self: *Subclass) bool {
-    // The stub only forwards from now on
+    // From here the stub only forwards
     @atomicStore(usize, slot(self.stub, .handler), 0, .seq_cst);
     const unhooked = self.unhookQueue();
 

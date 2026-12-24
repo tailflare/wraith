@@ -75,6 +75,7 @@ const Display = struct {
 
     /// On the screen.
     at: math.Rect,
+
     turned: Turned,
 
     /// What its values are by, for white to be 1.

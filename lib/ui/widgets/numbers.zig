@@ -112,9 +112,10 @@ const step_w = 28;
 
 /// How far a stepper's number is dragged for each step.
 const step_drag = 8;
+
 pub const stepper_w = number_w + 2 * step_w;
 
-/// A number between buttons that change it by a step, again and again while they're held. It's dragged by steps too, and typed by a click. Returns the new value.
+/// A number between buttons that change it by a step, repeating while held. It's dragged by steps too, and typed with a click. Returns the new value.
 pub fn stepper(w: *Widgets, id: [*:0]const u8, r: Rect, range: Ui.Range, value: f64) ?f64 {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
@@ -258,7 +259,7 @@ fn allowed(range: anytype, typed: anytype) @TypeOf(range.step) {
     return std.math.clamp(if (whole) @round(typed) else typed, range.min, range.max);
 }
 
-/// How many decimals to show: as many as its step has, or the value's own if it's between steps.
+/// How many decimals to show: as many as its step has, or as the value has if it's between steps.
 fn places(range: anytype, value: f64) usize {
     var n: usize = if (range.step >= 1 or (range.step == 0 and range.max - range.min >= 50)) 0 else if (range.step >= 0.1) 1 else 2;
     if (range.step == 0) return n;

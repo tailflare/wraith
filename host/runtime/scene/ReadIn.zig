@@ -30,12 +30,8 @@ pub fn drop(x: *ReadIn) void {
     x.thing.drop();
 }
 
-fn of(t: *Things.Thing) *ReadIn {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 fn end(t: *Things.Thing) void {
-    const x = of(t);
+    const x = t.as(ReadIn);
     const s = x.scene;
     s.lock.lock();
     defer s.lock.unlock();
@@ -44,6 +40,6 @@ fn end(t: *Things.Thing) void {
 }
 
 fn destroy(t: *Things.Thing) void {
-    const x = of(t);
+    const x = t.as(ReadIn);
     x.scene.a.destroy(x);
 }

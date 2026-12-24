@@ -1,0 +1,88 @@
+//! `Bounds` for entities with `BoundsFromChildren` or `BoundsFromPose`, worked out only as they're read.
+
+const std = @import("std");
+const wraith = @import("wraith");
+const Mat4d = @import("lib_math").Mat4d;
+const Vec3d = @import("lib_math").Vec3d;
+const W = wraith.Wraith;
+const Skry = wraith.Skry;
+
+const log = std.log.scoped(.bounds);
+
+const WorkedOutBounds = @This();
+
+scene: W.Scene = .none,
+bounds: W.Components(W.Bounds) = .none,
+poses: W.Components(W.Pose) = .none,
+posed: W.Components(W.BoundsFromPose) = .none,
+
+/// Its map and watches.
+owned: [3]Skry.Owned = @splat(.none),
+
+/// On the host's plugin's task.
+pub fn start(b: *WorkedOutBounds, scene: W.Scene) void {
+    b.scene = scene;
+    b.bounds = scene.components(W.Bounds);
+    b.poses = scene.components(W.Pose);
+    b.posed = scene.components(W.BoundsFromPose);
+    b.owned = .{
+        b.bounds.map(.init(b, read)).asOwned(),
+        b.scene.watch(W.BoundsFromChildren, .init(b, added), .init(b, removed)),
+        b.scene.watch(W.BoundsFromPose, .init(b, added), .init(b, removed)),
+    };
+}
+
+/// On the host's plugin's task.
+pub fn stop(b: *WorkedOutBounds) void {
+    var i = b.owned.len;
+    while (i > 0) {
+        i -= 1;
+        b.owned[i].drop();
+    }
+    b.owned = @splat(.none);
+}
+
+fn added(b: *WorkedOutBounds, entity: W.EntityId) void {
+    b.bounds.add(entity, .{}) catch |err| log.warn("can't give {d} bounds: {t}", .{ @backingInt(entity), err });
+}
+
+fn removed(b: *WorkedOutBounds, entity: W.EntityId) void {
+    b.bounds.remove(entity) catch {};
+}
+
+/// From the last frame's, as they're read in the same one.
+fn read(b: *WorkedOutBounds, entity: W.EntityId, into: *W.Bounds) bool {
+    const v = b.scene.view();
+    if (v.table == null) return false;
+    defer v.drop();
+    if (b.posed.read(v, entity)) |posed| {
+        into.* = around((b.poses.read(v, entity) orelse return false).bones.items(), posed.skin) orelse return false;
+        return true;
+    }
+    var box: ?W.Bounds = null;
+    b.gather(v, entity, &box);
+    into.* = box orelse return false;
+    return true;
+}
+
+/// Without bones at the very middle of the world, which aren't placed.
+fn around(bones: []const Mat4d, skin: f64) ?W.Bounds {
+    var box: ?W.Bounds = null;
+    for (bones) |bone| {
+        const at = bone.getTranslation();
+        if (at.x == 0 and at.y == 0 and at.z == 0) continue;
+        box = if (box) |was| .{ .min = was.min.min(at), .max = was.max.max(at) } else .{ .min = at, .max = at };
+    }
+    const x = box orelse return null;
+    const far: Vec3d = .init(skin, skin, skin);
+    return .{ .min = x.min.sub(far), .max = x.max.add(far) };
+}
+
+/// Every one under `entity`, as a child's own needn't hold its children.
+fn gather(b: *WorkedOutBounds, v: W.SceneView, entity: W.EntityId, box: *?W.Bounds) void {
+    for (v.children(entity)) |child| {
+        if (child == entity) continue;
+        if (b.bounds.read(v, child)) |x| box.* = if (box.*) |was| .{ .min = was.min.min(x.min), .max = was.max.max(x.max) } else x.*;
+        b.gather(v, child, box);
+    }
+}

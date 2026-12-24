@@ -7,7 +7,6 @@ const Model = @import("../model/Model.zig");
 const words = @import("../model/words.zig");
 
 const Ui = kit.Ui;
-const Str = kit.String;
 
 const Page = @This();
 

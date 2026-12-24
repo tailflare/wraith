@@ -5,6 +5,7 @@ const atomic = @import("lib_atomic");
 const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const Tweaks = @import("shared_tweaks");
+const fade = @import("lib_view").parts.fade;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -24,6 +25,7 @@ context: W.InputContext = .none,
 
 /// The version of the shortcuts when last bound.
 bound: u64 = 0,
+
 drawing: Skry.Owned = .none,
 
 /// Where the list is.
@@ -40,6 +42,7 @@ pub const Wants = struct {
 
     /// A toast for each key.
     says: atomic.Value(bool) = .init(true),
+
     opacity: atomic.Value(f32) = .init(0.9),
 
     /// Of everything over the game.
@@ -55,8 +58,8 @@ pub fn start(a: std.mem.Allocator, api: W.Api, wants: *const Wants) !Skry.Owned 
 }
 
 fn end(p: *PlayerTweaks) void {
-    if (p.drawing.table != null) p.drawing.drop();
-    if (p.context.table != null) p.context.drop();
+    p.drawing.drop();
+    p.context.drop();
     p.release();
 }
 
@@ -128,7 +131,7 @@ fn bind(p: *PlayerTweaks) void {
     const now = hashOf(p.tweaks.all);
     if (now == p.bound) return;
     p.bound = now;
-    if (p.context.table != null) p.context.drop();
+    p.context.drop();
     p.context = .none;
     if (now == 0) return;
     p.context = p.api.input().context(false);
@@ -231,13 +234,4 @@ fn mark(d: Ui.Draw, at: Vec2f, t: *const W.TweakInfo) void {
     const color = if (t.state == .failed) colors.danger else if (!t.on) colors.dim else if (t.state == .running) colors.success else colors.warn;
     if (t.mode == .once) return d.shape(&[_]Vec2f{ .{ .x = at.x - 3, .y = at.y - 4 }, .{ .x = at.x + 4, .y = at.y }, .{ .x = at.x - 3, .y = at.y + 4 } }, color);
     d.circle(at, 4, color, if (t.on or t.state == .failed) 0 else 1.5);
-}
-
-fn fade(color: u32, part: f32) u32 {
-    const alpha: u32 = @intFromFloat(@as(f32, @floatFromInt(color & 0xFF)) * std.math.clamp(part, 0, 1));
-    return (color & 0xFFFFFF00) | alpha;
-}
-
-test "fading leaves the colour" {
-    try std.testing.expectEqual(0x1234567F, fade(0x123456FF, 0.5));
 }

@@ -1,12 +1,15 @@
-//! Hooks on functions, pointers and code, newest first, and patches. Detours have the same type as the function, and run as tasks by default.
+//! Hooks on functions, pointers and code, and patches. Detours have the function's type, and run as tasks by default.
 
 pub const Hook = @import("Hook.zig");
 pub const Patch = @import("Patch.zig");
 pub const Method = @import("Method.zig").Method;
+pub const Heard = @import("Method.zig").Heard;
+pub const Around = @import("Method.zig").Around;
 pub const registry = @import("registry.zig");
 
 /// What runs detours as tasks.
 pub const Runner = @import("gate.zig").Runner;
+
 pub const setRunner = @import("gate.zig").setRunner;
 
 /// Destroys every hook left, putting their targets back.

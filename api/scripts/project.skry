@@ -9,6 +9,7 @@ error ProjectError {
 
     /// It has no valid `plugin.skry`.
     NotAPlugin,
+
     Failed,
 }
 
@@ -19,6 +20,7 @@ struct FileProblem {
 
     /// From 1, or 0 for the whole file.
     line: u32 = 0,
+
     column: u32 = 0,
     message: string,
 }
@@ -54,6 +56,7 @@ trait Project {
 
     /// Creates or replaces the file at `path`.
     fn write(path: string, data: []const u8) ProjectError!void;
+
     fn remove(path: string) void;
 
     /// The paths in `folder`, empty for all, that end with `suffix`, in order.

@@ -50,6 +50,7 @@ const Shown = struct {
 
     /// The names of anti-cheat running on the PC, or empty.
     anticheat: []const u8 = "",
+
     recent: []const Recent = &.{},
 
     /// Who's signed in, null for a guest.
@@ -76,6 +77,7 @@ const Recent = struct {
 
     /// The current page.
     picked: bool,
+
     cover: *Covers.Cover,
     sun: paint.Color,
 };

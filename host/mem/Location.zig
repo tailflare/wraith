@@ -1,4 +1,4 @@
-//! Parses locations like `game.exe+0x10`, `[player.base]+8`, `kernel32.dll!Sleep` or `Sig("48 8B 05 ??", Rip)`. Supports `+ - * / %`, and hex as 0x or `0FFh`.
+//! Parses locations like `game.exe+0x10`, `[player.base]+8`, `kernel32.dll!Sleep` or `Sig("48 8B 05 ??", Rip)`, with `+ - * / %`.
 
 const std = @import("std");
 
@@ -9,12 +9,16 @@ const Sig = @import("Sig.zig");
 
 pub const Env = struct {
     symbols: Symbols = .none,
+
     /// For `[x]`. Without it they can't be read.
     memory: ?Memory = null,
+
     /// Looked up before `symbols`, like a tweak's own names.
     scope: Symbols = .none,
+
     /// What text starting with + or - is relative to. Without it a leading - is just negative.
     base: ?usize = null,
+
     /// Set if it read memory (`[x]`), so the answer holds only now.
     read: ?*bool = null,
 };

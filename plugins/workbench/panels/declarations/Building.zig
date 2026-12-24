@@ -15,6 +15,7 @@ pub const Of = struct {
     file: []const u8,
     type: []const u8,
     name: []const u8 = "",
+
     /// Null for after the last.
     offset: ?u32 = null,
 

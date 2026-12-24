@@ -18,6 +18,7 @@ const Frame = native.Frame;
 pub const Gate = extern struct {
     /// How many calls are running in it.
     active: os.atomic.Value(u32) = .init(0),
+
     address: usize,
 };
 

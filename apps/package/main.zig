@@ -43,7 +43,7 @@ pub fn main(init: std.process.Init) !u8 {
 fn describe(a: std.mem.Allocator, io: std.Io, dist: []const u8) !void {
     const api = try Api.init(a);
     const manifest = try plugins.Manifest.write(a, &api, &plugins.wraith(build_info.version), &.{});
-    try lib_files.writeOne(a, io, try std.fs.path.join(a, &.{ dist, "docs", "plugins", "wraith.json" }), manifest);
+    try lib_files.writeOne(io, try std.fs.path.join(a, &.{ dist, "docs", "plugins", "wraith.json" }), manifest);
 
     const from = try std.fs.path.join(a, &.{ dist, "framework", "bin", "plugins" });
     var dir = try std.Io.Dir.cwd().openDir(io, from, .{ .iterate = true });
@@ -59,7 +59,7 @@ fn describe(a: std.mem.Allocator, io: std.Io, dist: []const u8) !void {
             return error.Failed;
         };
         const id = (try plugins.Manifest.read(a, &api, text)).?.id.slice();
-        try lib_files.writeOne(a, io, try std.fs.path.join(a, &.{ folder, plugins.Manifest.file_name }), text);
-        try lib_files.writeOne(a, io, try std.fs.path.join(a, &.{ dist, "docs", "plugins", try std.fmt.allocPrint(a, "{s}.json", .{id}) }), text);
+        try lib_files.writeOne(io, try std.fs.path.join(a, &.{ folder, plugins.Manifest.file_name }), text);
+        try lib_files.writeOne(io, try std.fs.path.join(a, &.{ dist, "docs", "plugins", try std.fmt.allocPrint(a, "{s}.json", .{id}) }), text);
     }
 }

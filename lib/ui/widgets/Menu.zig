@@ -53,6 +53,7 @@ pub const Command = struct {
 
     /// It's ticked.
     on: bool = false,
+
     danger: bool = false,
     icon: ?u16 = null,
 

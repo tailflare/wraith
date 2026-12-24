@@ -55,7 +55,7 @@ pub fn init(shared: *Shared, file: File, from: *Declarations) Cursor {
 
 pub fn deinit(x: *Cursor) void {
     // Waits for running lookups
-    if (x.group.table != null) x.group.drop();
+    x.group.drop();
     if (x.made) |*one| one.deinit();
     x.tweak.deinit();
     x.written.deinit();

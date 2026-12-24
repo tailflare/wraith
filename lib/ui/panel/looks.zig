@@ -7,6 +7,7 @@ const Node = Tree.Node;
 
 /// The gap above a section's contents, and between things side by side.
 pub const gap = 10;
+
 pub const card_edge = 16;
 
 /// Beside what scrolls, for its bar.

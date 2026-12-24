@@ -1,4 +1,4 @@
-//! Keeps the game thinking it's active while one of our windows is, and keeps ours in front. Each tick compares the real state with the wanted one and takes a step.
+//! Has the game think it's active while one of our windows is, and ours stay in front. Each tick takes a step to that.
 
 const Focus = @This();
 
@@ -24,6 +24,7 @@ const active = M.WA_ACTIVE;
 
 /// The timer on the game's window, running while a window needs raising or a focus change is pending.
 const timer_id: usize = 0x5752_4146;
+
 const timer_ms = 100;
 
 /// How long a loss waits for observers' frame, which may not come, as while minimized.
@@ -36,6 +37,7 @@ const Where = enum { game, ours, other };
 const Seen = union(enum) {
     /// No window, like while Windows switches. Goes by the last events.
     unknown,
+
     game,
     ours: Handle,
     other: Handle,
@@ -89,6 +91,7 @@ timing: Atomic(bool) = .init(false),
 
 /// Guards the focus state and the list of raised windows.
 lock: os.sync.Mutex = .{},
+
 where: Where = .game,
 
 /// Ours that should have the focus. Under `lock`.
@@ -176,7 +179,7 @@ pub fn ourWindowActivated(self: *Focus, w: Handle) void {
     self.step(null, .ours_only);
 }
 
-/// Our window `w` was shown without activating, like a viewport dragged out. Goes in front unless another program is active. Any thread.
+/// `w` was shown without activating, like a viewport dragged out. In front unless another program is active. Any thread.
 pub fn ourWindowShown(self: *Focus, w: Handle) void {
     if (!self.isOurs(w)) return;
     {
@@ -187,7 +190,7 @@ pub fn ourWindowShown(self: *Focus, w: Handle) void {
     self.tick();
 }
 
-/// Our window `w` is closing. If it's in the foreground, passes that to our previous window, its owner or the game. Any thread.
+/// `w` is closing. If it's in the foreground, our previous window, its owner or the game is next. Any thread.
 pub fn ourWindowClosing(self: *Focus, w: Handle) void {
     if (foreground() != w) return;
     const before = before: {
@@ -294,7 +297,7 @@ fn post(self: *Focus) void {
     if (!self.in.post(.focus)) self.posted.store(false, .release);
 }
 
-/// Activation moved to `to`. Ours stop being kept in front if another program has it. Under `lock`.
+/// Activation moved to `to`. Ours don't stay in front if another program has it. Under `lock`.
 fn moveTo(self: *Focus, to: Where) void {
     if (to == .other or (to == .game and self.where == .ours)) self.front.len = 0;
     if (to != .ours) self.expected = null;
@@ -355,7 +358,7 @@ fn frontStep(self: *Focus, game: Handle, seen: Seen) Front {
     return f;
 }
 
-/// Tells the game what it should think: active while it or ours is. Losing focus goes to observers first. Returns whether it was told.
+/// Tells the game it's active while it or ours is. Observers hear of a lost focus first. Returns whether it was told.
 fn gameStep(self: *Focus, a: *Input.Attached, want_active: bool, thread: u32) bool {
     const told = self.game_active.load(.acquire);
     if (want_active) {
@@ -405,11 +408,10 @@ pub fn foreground() ?Handle {
     return sys.opt(M.GetForegroundWindow());
 }
 
-/// Sees the game window's messages before input does. Holds back deactivations so `step` can send them. A result eats the message.
+/// Sees the game window's messages before input does. Deactivations wait for `step` to send them. A result eats the message.
 pub fn onMessage(self: *Focus, a: *Input.Attached, m: *const window.Message) ?isize {
     // Messages Windows sends while we're giving the game focus messages go straight to it
     if (self.giving()) return null;
-    if (window.passing_activation.load(.acquire)) return null;
     switch (m.msg) {
         M.WM_ACTIVATEAPP => {
             if (m.wparam != 0) {
@@ -557,7 +559,7 @@ fn getWindow(self: *Focus, original: M.GetForegroundWindow_fn) Handle {
     return self.in.gameWindow() orelse real;
 }
 
-/// Whether this thread is sending the game a fake focus message. Changes it makes meanwhile mustn't really activate its window.
+/// Whether this thread is sending the game a fake focus message, which mustn't really activate its window.
 fn giving(self: *const Focus) bool {
     return self.giving_thread.load(.acquire) == os.thread.currentId();
 }

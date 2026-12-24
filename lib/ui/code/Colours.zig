@@ -16,6 +16,7 @@ const Line = struct {
 
     /// The state at its start and end, from when it was last scanned.
     states: ?struct { State, State } = null,
+
     spans: std.ArrayList(Span) = .empty,
 };
 
@@ -27,6 +28,7 @@ hashes: std.ArrayList(u64) = .empty,
 
 /// As many from the first as are right.
 known: usize = 0,
+
 changes: ?u32 = null,
 
 /// The most it takes of a frame, in nanoseconds.

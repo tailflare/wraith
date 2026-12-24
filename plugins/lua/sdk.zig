@@ -1,5 +1,4 @@
-//! `wraith-lua-sdk.exe`: writes LuaLS annotations for a script's `.skry`.
-//! Each library gets a `<library>.lua`, and the runtime's own are in `runtime.lua`. `check` compiles Lua files.
+//! `wraith-lua-sdk.exe`: writes LuaLS annotations for a script's `.skry`. `check` compiles Lua files.
 
 const std = @import("std");
 const sdk = @import("script_sdk");
@@ -49,6 +48,7 @@ const Declarations = struct {
 
     /// Tables for game code and types themselves, parents first.
     tables: std.array_hash_map.String(Is) = .empty,
+
     code: std.ArrayList(u8) = .empty,
 
     /// Types whose views have methods, each declared once.
@@ -59,7 +59,6 @@ const Declarations = struct {
     pub fn text(f: *Declarations, a: Allocator) Error![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         try out.appendSlice(a, f.types.items);
-        // Classes, so a name that isn't in one is flagged. A type's own name is its values' class.
         // LuaLS infers a generic's `T` from a `---@type`, never from what a class inherits
         for (f.tables.keys(), f.tables.values()) |t, is| switch (is) {
             .space => try out.print(a, "\n---@class {s}\n{s} = {{}}\n", .{ t, t }),

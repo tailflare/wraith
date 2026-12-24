@@ -70,12 +70,8 @@ const Finder = struct {
         f.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Finder {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const f = of(t);
+        const f = t.as(Finder);
         // First, as a running call can add to `found`
         f.by.end();
         {
@@ -92,7 +88,7 @@ const Finder = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const f = of(t);
+        const f = t.as(Finder);
         gpa.free(f.attribute);
         gpa.destroy(f);
     }
@@ -118,7 +114,7 @@ const Held = struct {
     }
 };
 
-/// `Plugins.locate`: has `plugin` find `attribute` for every plugin using it. Null if it isn't the plugin's own, or another finds it.
+/// `Plugins.locate`: has `plugin` find `attribute` for every plugin using it. It has to be its own, and found by nobody else.
 pub fn add(plugin: *Plugin, things: *Things, attribute: []const u8, by: W.DeclFinder) ?*Finder {
     if (by.table == null or !declares(plugin, attribute)) return null;
     const f = gpa.create(Finder) catch return null;
@@ -259,8 +255,7 @@ pub fn checkedOf(id: []const u8) ?Seen {
     return null;
 }
 
-/// Where function or static `d` of `seen` is, or 0. Null while that can't be known. `slot` has it from then on, if there is one,
-/// and has to last as long as what it's for.
+/// Where function or static `d` of `seen` is, or 0. Null while that can't be known. Saved in `slot`, which lasts as long as what it's for.
 pub fn address(l: *Locating, seen: Seen, d: Unit.DeclId, slot: ?*usize) ?usize {
     if (slot) |s| switch (os.atomic.load(usize, s, .monotonic)) {
         0 => {},
@@ -382,8 +377,7 @@ fn know(l: *Locating, by: *const anyopaque, slot: ?*usize, at: usize) usize {
     return at;
 }
 
-/// The plugin finding `x`'s attribute, if it's `x`'s or one it depends on, with a reference. With none, `slot` is
-/// missed till one starts.
+/// The plugin finding `x`'s attribute, if `x` can use it, with a reference. With none, `slot` is missed till one starts.
 fn finderFor(x: *Asked, slot: ?*usize) ?*Finder {
     lock.lock();
     defer lock.unlock();
@@ -396,7 +390,7 @@ fn finderFor(x: *Asked, slot: ?*usize) ?*Finder {
     return null;
 }
 
-/// What tells apart what's found: what it's for, its name, and where, as a script can be edited to have it somewhere else.
+/// Tells apart what's found: what it's for, its name, and where, as a script can be edited to move it.
 fn keyOf(a: std.mem.Allocator, id: []const u8, name: []const u8, attribute: *const Unit.Attribute, v: usize) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.print(a, "{s}\x00{s}", .{ id, name });

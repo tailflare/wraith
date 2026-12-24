@@ -27,6 +27,7 @@ pub const Error = points.Error || stops.Error;
 
 /// Exceptions are handled from first use until `deinit`, as one can arrive late.
 var started = false;
+
 var starting: os.sync.Mutex = .{};
 
 fn start() error{CantInstall}!void {

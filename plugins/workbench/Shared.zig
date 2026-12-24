@@ -13,6 +13,7 @@ const Edits = @import("Edits.zig");
 const Loops = @import("Loops.zig");
 const Patches = @import("places/Patches.zig");
 const Listed = @import("Listed.zig");
+const Rendering = @import("Rendering.zig");
 const Rewrites = @import("Rewrites.zig");
 const Running = @import("Running.zig");
 const Starts = @import("Starts.zig");
@@ -37,6 +38,7 @@ keys: Keys,
 
 /// Every panel, seen or not.
 following: std.ArrayList(Described.Following) = .empty,
+
 titles: Titles,
 loops: Loops,
 symbols: Symbols,
@@ -51,6 +53,7 @@ rewrites: Rewrites = .{},
 tweaks: Tweaks,
 watching: Watching,
 debugging: Debugging,
+rendering: Rendering,
 
 /// Why the last watch didn't start, and where that was to be.
 watch_problem: struct { address: usize = 0, text: lib_view.Text = .{} } = .{},
@@ -135,6 +138,7 @@ pub const New = struct {
 
     /// How many bytes it has.
     size: usize,
+
     hex: bool = false,
 };
 
@@ -144,6 +148,7 @@ pub const Edit = struct {
 
     /// The problem or byte to go to in it.
     problem: ?W.FileProblem = null,
+
     place: ?u32 = null,
 };
 
@@ -175,7 +180,7 @@ pub const Over = struct {
 };
 
 pub fn init(a: std.mem.Allocator, api: W.Api, tool: W.Tool, project: *Edits) Shared {
-    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .titles = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api) };
+    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .titles = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .{ .api = api } };
 }
 
 /// Each frame, before anything's built.
@@ -196,6 +201,7 @@ pub fn edits(s: *Shared, path: []const u8) void {
 
 pub fn deinit(s: *Shared) void {
     s.rewrites.deinit();
+    s.rendering.deinit();
     s.calls.stop();
     s.patches.deinit();
     s.listed.deinit();

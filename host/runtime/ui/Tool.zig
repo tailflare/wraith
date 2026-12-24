@@ -31,6 +31,7 @@ pub const Options = struct {
 
     /// Its theme, until `draw` gives the widgets another.
     theme: kit.Theme,
+
     ctx: *anyopaque,
 
     /// Its widgets, each frame, in no ImGui window yet.
@@ -52,6 +53,7 @@ options: Options,
 
 /// `open` has set `thread`.
 ready: os.atomic.Value(bool) = .init(false),
+
 thread: *ToolThread = undefined,
 
 /// Whoever opened it, and the window's.
@@ -61,6 +63,7 @@ window: W.Window = .none,
 
 /// For choosing keys in it.
 picker: Picker,
+
 fonts: ?kit.fonts.System = null,
 shown: ?kit.Shown = null,
 
@@ -75,6 +78,7 @@ drawn: bool = false,
 
 /// It can't be drawn, which has been logged.
 broken: bool = false,
+
 state: ?kit.Ui.TileState = null,
 
 /// The focus has gone since the last frame that was drawn.
@@ -82,6 +86,7 @@ lost: bool = false,
 
 /// The surface's been told the mouse isn't on it.
 away: bool = true,
+
 held: u8 = 0,
 typing: W.TextBox = .none,
 

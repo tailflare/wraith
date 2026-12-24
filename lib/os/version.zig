@@ -25,7 +25,7 @@ pub const Versions = struct { file: Version, product: Version };
 
 /// Null if there's no version resource, which is common for games.
 pub fn ofFile(gpa: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?Versions {
-    const wide = std.unicode.utf8ToUtf16LeAllocZ(gpa, path) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    const wide = try sys.wide(gpa, path) orelse return null;
     defer gpa.free(wide);
     const data = try load(gpa, wide) orelse return null;
     defer gpa.free(data);
@@ -47,7 +47,7 @@ pub const FileInfo = struct {
 
 /// Null if there's no version resource.
 pub fn fileInfo(gpa: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?FileInfo {
-    const wide = std.unicode.utf8ToUtf16LeAllocZ(gpa, path) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    const wide = try sys.wide(gpa, path) orelse return null;
     defer gpa.free(wide);
     const data = try load(gpa, wide) orelse return null;
     defer gpa.free(data);

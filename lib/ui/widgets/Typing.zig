@@ -7,6 +7,7 @@ const Rect = @import("../draw/paint.zig").Rect;
 
 /// Whose value it is, 0 if it's none's.
 id: c.ImGuiID = 0,
+
 text: Widgets.Text = .{},
 
 /// Frames left for its box to take the keyboard. It's over if it doesn't.

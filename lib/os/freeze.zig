@@ -26,14 +26,19 @@ pub const CodeRange = struct {
 pub const Avoid = struct {
     /// No thread's IP can be in these.
     executing: []const CodeRange = &.{},
+
     /// No thread's registers can point into these.
     referenced: []const CodeRange = &.{},
+
     /// Also check threads in Windows' own code, like sleeping ones, whose registers can hold old values.
     referenced_asleep: bool = true,
+
     /// No thread may be about to return into these ranges: none can have an address in them on its stack. Leftover addresses count too.
     returning: []const CodeRange = &.{},
+
     /// Excludes matching threads.
     except: ?Except = null,
+
     /// Avoids threads holding the loader lock.
     loader_lock: bool = false,
 };
@@ -41,6 +46,7 @@ pub const Avoid = struct {
 /// For `Avoid.keep`.
 pub const Info = struct {
     id: u32,
+
     /// 0 if unknown.
     start: usize,
 };
@@ -204,8 +210,10 @@ fn inAny(ranges: []const CodeRange, addr: usize) bool {
 pub const Frozen = struct {
     allocator: std.mem.Allocator,
     handles: std.ArrayList(HANDLE),
+
     /// The first `frozen` handles are the suspended threads, the rest just get closed.
     frozen: usize = 0,
+
     suspended: bool = false,
 
     /// Resumes them all before closing any. Closing can be hooked and need a lock a frozen thread holds.

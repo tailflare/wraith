@@ -9,6 +9,7 @@ const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
 const About = @import("../About.zig");
 const Answers = @import("../game/Answers.zig");
+const Bytes = @import("Bytes.zig");
 const jobs = @import("../jobs.zig");
 const Picking = @import("Picking.zig");
 const Project = @import("../player/Project.zig");
@@ -75,6 +76,22 @@ pub fn append(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) 
 
 pub fn appendAsync(f: *Files, from: W.FilesFrom, path: []const u8, data: []const u8) Skry.Promise(W.FilesError) {
     return f.start(W.FilesError, .{ from, path, data }, appendAt);
+}
+
+pub fn open(f: *Files, from: W.FilesFrom, path: []const u8) Error!W.ByteReader {
+    return jobs.wait(f.tasks, Error, f.openAsync(from, path));
+}
+
+pub fn openAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, W.ByteReader)) {
+    return f.start(skry.Result(W.FilesError, W.ByteReader), .{ from, path }, openAt);
+}
+
+pub fn create(f: *Files, from: W.FilesFrom, path: []const u8) Error!W.ByteWriter {
+    return jobs.wait(f.tasks, Error, f.createAsync(from, path));
+}
+
+pub fn createAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(skry.Result(W.FilesError, W.ByteWriter)) {
+    return f.start(skry.Result(W.FilesError, W.ByteWriter), .{ from, path }, createAt);
 }
 
 pub fn list(f: *Files, from: W.FilesFrom, path: []const u8) Error![]const W.FileInfo {
@@ -203,7 +220,8 @@ fn baseIn(f: *const Files, a: Allocator, from: W.FilesFrom, about: W.About) !?[]
     };
 }
 
-fn resolved(f: *const Files, a: Allocator, from: W.FilesFrom, path: []const u8) ![]const u8 {
+/// A whole one, however it's given.
+pub fn resolved(f: *const Files, a: Allocator, from: W.FilesFrom, path: []const u8) ![]const u8 {
     if (path.len == 0) return rt.explain(f.tasks.runtime, error.InvalidPath, "the path is empty", .{});
     if (std.fs.path.isAbsolute(path)) return std.fs.path.resolve(a, &.{path});
     const in = try f.base(a, from);
@@ -253,6 +271,8 @@ fn explained(f: *const Files, err: anyerror) Error {
         error.BadPathName, error.NameTooLong => rt.explain(r, error.InvalidPath, "not a valid file name", .{}),
         error.BadZip => rt.explain(r, error.Failed, "not a valid zip", .{}),
         error.OutOfMemory => rt.explain(r, error.Failed, "out of memory", .{}),
+        // Explained already
+        error.Failed => error.Failed,
         else => rt.explain(r, error.Failed, "{t}", .{err}),
     };
 }
@@ -286,7 +306,127 @@ fn readAt(c: Call, from: W.FilesFrom, path: []const u8) !Skry.Blob {
 
 fn writeAt(c: Call, from: W.FilesFrom, path: []const u8, data: []const u8) !void {
     if (try c.files.inProject(c.a, from, path)) |x| return x[0].write(x[1], data) catch |err| return badName(err);
-    return files.writeOne(c.a, c.files.io(), try c.files.resolved(c.a, from, path), data);
+    return files.writeOne(c.files.io(), try c.files.resolved(c.a, from, path), data);
+}
+
+/// A file that's open for its reader.
+const OpenFile = struct {
+    file: std.Io.File,
+    len: u64,
+
+    pub fn size(o: *const OpenFile) ?u64 {
+        return o.len;
+    }
+
+    pub fn close(o: *OpenFile, things: *Things) void {
+        o.file.close(Bytes.ioOf(things));
+    }
+
+    pub fn readInto(o: *OpenFile, things: *Things, offset: u64, into: []u8) Bytes.Error!usize {
+        return o.file.readPositionalAll(Bytes.ioOf(things), into, offset) catch |err| Bytes.explained(things, err);
+    }
+};
+
+fn openAt(c: Call, from: W.FilesFrom, path: []const u8) !W.ByteReader {
+    const things = c.files.things orelse return error.NoPlugin;
+    if (try c.files.inProject(c.a, from, path) != null) {
+        const data = try bytesOf(c, from, path);
+        return Bytes.Reader(Bytes.OfBlob).create(things, .{ .blob = try Bytes.blobOf(things, data) });
+    }
+    const on = c.files.io();
+    const file = try cwd().openFile(on, try c.files.resolved(c.a, from, path), .{});
+    const stat = file.stat(on) catch |err| {
+        file.close(on);
+        return err;
+    };
+    if (stat.kind == .directory) {
+        file.close(on);
+        return error.IsDir;
+    }
+    return Bytes.Reader(OpenFile).create(things, .{ .file = file, .len = stat.size });
+}
+
+/// A file written beside the one it replaces once it's finished.
+const NewFile = struct {
+    /// Null once it's closed.
+    file: ?std.Io.File,
+
+    at: u64 = 0,
+
+    /// Both `gpa`'s.
+    part: []const u8,
+    full: []const u8,
+
+    fn open(on: std.Io, folder: []const u8, full: []const u8) !NewFile {
+        const part = try std.fmt.allocPrint(gpa, "{s}\\.{s}.{d}-{d}.part", .{ folder, std.fs.path.basename(full), std.os.windows.GetCurrentProcessId(), parts.fetchAdd(1, .monotonic) });
+        errdefer gpa.free(part);
+        const copy = try gpa.dupe(u8, full);
+        errdefer gpa.free(copy);
+        return .{ .file = try cwd().createFile(on, part, .{}), .part = part, .full = copy };
+    }
+
+    pub fn write(n: *NewFile, things: *Things, data: []const u8) Bytes.Error!void {
+        n.file.?.writePositionalAll(Bytes.ioOf(things), data, n.at) catch |err| return Bytes.explained(things, err);
+        n.at += data.len;
+    }
+
+    pub fn finish(n: *NewFile, things: *Things) Bytes.Error!void {
+        const on = Bytes.ioOf(things);
+        n.file.?.close(on);
+        n.file = null;
+        cwd().rename(n.part, cwd(), n.full, on) catch |err| {
+            cwd().deleteFile(on, n.part) catch {};
+            return Bytes.explained(things, err);
+        };
+    }
+
+    pub fn close(n: *NewFile, things: *Things) void {
+        const on = Bytes.ioOf(things);
+        if (n.file) |file| {
+            file.close(on);
+            cwd().deleteFile(on, n.part) catch {};
+        }
+        gpa.free(n.part);
+        gpa.free(n.full);
+    }
+};
+
+/// Gathered for a file of the project, which is in memory.
+const NewInProject = struct {
+    project: *Project,
+
+    /// `gpa`'s.
+    path: []const u8,
+
+    data: std.ArrayList(u8) = .empty,
+
+    pub fn write(n: *NewInProject, things: *Things, data: []const u8) Bytes.Error!void {
+        n.data.appendSlice(gpa, data) catch |err| return Bytes.explained(things, err);
+    }
+
+    pub fn finish(n: *NewInProject, things: *Things) Bytes.Error!void {
+        n.project.write(n.path, n.data.items) catch |err| return if (err == error.InvalidPath) rt.explain(things.tasks.runtime, error.Failed, "not a valid file name", .{}) else Bytes.explained(things, err);
+    }
+
+    pub fn close(n: *NewInProject, _: *Things) void {
+        n.data.deinit(gpa);
+        gpa.free(n.path);
+    }
+};
+
+/// For each one's own name while it's written.
+var parts: os.atomic.Value(u32) = .init(0);
+
+fn createAt(c: Call, from: W.FilesFrom, path: []const u8) !W.ByteWriter {
+    const things = c.files.things orelse return error.NoPlugin;
+    if (try c.files.inProject(c.a, from, path)) |x| return Bytes.Writer(NewInProject).create(things, .{ .project = x[0], .path = try gpa.dupe(u8, x[1]) });
+    const on = c.files.io();
+    const full = try c.files.resolved(c.a, from, path);
+    const stat: ?std.Io.File.Stat = cwd().statFile(on, full, .{}) catch |err| if (err == error.FileNotFound) null else return err;
+    if (stat) |s| if (s.kind == .directory) return error.IsDir;
+    const folder = std.fs.path.dirname(full) orelse full;
+    try cwd().createDirPath(on, folder);
+    return Bytes.Writer(NewFile).create(things, try .open(on, folder, full));
 }
 
 fn badName(err: error{ OutOfMemory, InvalidPath }) error{ OutOfMemory, BadPathName } {
@@ -417,7 +557,7 @@ fn versionAt(c: Call, from: W.FilesFrom, path: []const u8) !W.FileVersion {
 }
 
 fn readZipAt(c: Call, from: W.FilesFrom, path: []const u8) !skry.ConstSlice(W.FileData) {
-    const there = try files.zip.read(c.held, try c.held.dupe(u8, try bytesOf(c, from, path)));
+    const there = try files.zip.read(c.held, try bytesOf(c, from, path));
     const all = try c.held.alloc(W.FileData, there.len);
     for (there, all) |one, *to| to.* = .{ .path = .from(one.path), .data = .from(one.data) };
     return .from(all);
@@ -489,6 +629,26 @@ test "files are written whole, added to, read, listed, moved and removed, inside
     try testing.expect((try f.version(.plugin, system)).version.slice().len > 0);
     try testing.expectError(error.NotFound, f.version(.plugin, "x/none"));
 
+    it.things = &h.plugins[0].things;
+    const to = try f.create(.plugin, "parts/a.txt");
+    try to.write("one");
+    try to.write(" two");
+    try testing.expectError(error.NotFound, f.info(.plugin, "parts/a.txt"));
+    try to.finish();
+    to.drop();
+    const dropped = try f.create(.plugin, "parts/a.txt");
+    try dropped.write("three");
+    dropped.drop();
+    try testing.expectEqual(1, (try f.list(.plugin, "parts")).len);
+    const reader = try f.open(.plugin, "parts/a.txt");
+    defer reader.drop();
+    try testing.expectEqual(7, reader.size().?);
+    const last = try reader.read(4, 100);
+    defer last.owner.drop();
+    try testing.expectEqualStrings("two", last.bytes.slice());
+    try testing.expectError(error.NotFound, f.open(.plugin, "parts/none"));
+    try testing.expectError(error.WrongKind, f.create(.plugin, "parts"));
+
     try testing.expectError(error.InvalidPath, f.fullPath(.plugin, "../other"));
     try testing.expectError(error.InvalidPath, f.fullPath(.plugin, ""));
     try testing.expectError(error.InvalidPath, f.fullPath(.data, "a"));
@@ -542,6 +702,17 @@ test "the project's code has its files as they are in memory" {
     try f.remove(.plugin, "Moved/in/b.txt");
     try f.writeZip(.plugin, "all.zip", &[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }});
     try testing.expectEqualStrings("one", (try f.readZip(.plugin, "all.zip"))[0].data.slice());
+
+    it.things = &h.plugins[0].things;
+    const to = try f.create(.plugin, "new.txt");
+    try to.write("new");
+    try to.finish();
+    to.drop();
+    const reader = try f.open(.plugin, "New.txt");
+    defer reader.drop();
+    const new = try reader.read(1, 9);
+    defer new.owner.drop();
+    try testing.expectEqualStrings("ew", new.bytes.slice());
 
     // Whole paths are the folder's, which only has what's saved
     project.folder = try a.dupe(u8, root);

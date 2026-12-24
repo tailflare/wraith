@@ -16,6 +16,7 @@ drawn: kit.Toasts,
 
 /// For what follows.
 lock: os.sync.Mutex = .{},
+
 staying: std.ArrayList(Staying) = .empty,
 last: u32 = 0,
 

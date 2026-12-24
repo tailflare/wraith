@@ -511,7 +511,7 @@ test "a click goes to the same thing once it's built again, or nowhere" {
     try testing.expectEqual(2, t.p.said.items.len);
     t.frames(1);
     try testing.expectEqual(2, x.clicks);
-    // Now where it was is the one that can't be used
+    // The disabled one is where it was
     t.click(50, 156);
     t.frames(1);
     try testing.expectEqual(2, x.clicks);
@@ -1970,7 +1970,7 @@ test "what's put exactly somewhere takes no room, is as big as it's said to be, 
     const button = Tree.laid(root.first).?;
     try testing.expectEqual(group.next, button);
     try testing.expectEqual(0, button.at.y);
-    // What fills the rest isn't kept from it by what's over it
+    // What fills the rest still does, whatever's put over it
     try testing.expectEqual(360, root.last.?.at.bottom());
     try testing.expectEqual(100, group.at.x);
     try testing.expectEqual(300, group.at.h);

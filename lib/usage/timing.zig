@@ -1,5 +1,4 @@
-//! Counts time by who spends it and where. `find` gets an owner's record, and `begin` times a run.
-//! Runs nest on the same task, up to the frame they're in: the game's, a tool's, or none.
+//! Counts time by who spends it and where. `find` gets an owner's record, and `begin` times a run. Runs nest on the same task, up to the frame they're in: the game's, a tool's, or none.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -14,7 +13,7 @@ pub const Kind = enum {
     /// Showing one, waiting for the display included.
     show,
 
-    /// One of a plugin's own, by name.
+    /// One of a plugin's scopes, by name.
     scope,
 
     /// Runs of its tasks, each until it waits or ends.
@@ -48,6 +47,7 @@ pub const Figures = struct {
 pub const Tally = struct {
     /// Held for a few stores, so its figures agree.
     lock: atomic.SpinLock = .{},
+
     figures: Figures = .{},
 
     pub fn add(t: *Tally, ns: u64) void {
@@ -99,6 +99,7 @@ pub const Node = struct {
 
     /// Its record's next.
     next: ?*Node = null,
+
     tally: Tally = .{},
 };
 
@@ -184,6 +185,7 @@ pub const Record = struct {
 
     /// A hook's.
     address: usize = 0,
+
     next: ?*Record = null,
 
     /// One for each place it's run in, newest first.
@@ -332,7 +334,7 @@ test "in a hook's detour it's whoever's called it, and in what's timed in that i
     const again = begin(try findHook("example.hooks", 0x2000));
     try testing.expectEqualStrings("example.draws", whose().?);
     for ([_]Span{ again, drawing, detour, called }) |s| _ = s.end();
-    // Its tasks elsewhere are its own
+    // Its tasks elsewhere count as the plugin's
     set(&background);
     try testing.expectEqualStrings("", whose().?);
     const working = begin(try find("example.hooks", .task, ""));

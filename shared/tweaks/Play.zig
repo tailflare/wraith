@@ -90,7 +90,7 @@ pub fn build(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo) !void {
     const id = try a.dupe(u8, t.id.slice());
     if (t.help.len > 0) ui.with(.{ .key = .from("help"), .tone = .soft }).text(t.help.slice());
     p.problems(ui, t);
-    if (t.mode == .live) return p.api.scene().show(ui.with(.{ .key = .from("live"), .spacing = 4 }).column(), &.{W.game_entity}, t.component.slice(), .init(p, tried));
+    if (t.mode == .live) return p.api.scene().showNamed(ui.with(.{ .key = .from("live"), .spacing = 4 }).column(), &.{W.game_entity}, t.component.slice(), .init(p, tried));
     const in = ui.with(.{ .key = .from("key"), .spacing = 4 }).column();
     room(in, "State").with(.{ .tone = toneOf(t), .grow = 1, .cut = true }).text(stateOf(t));
     if (t.onBy.len > 0) room(in, "Turned on by").with(.{ .grow = 1, .cut = true, .tip = .from("Goes off when that stops") }).text(t.onBy.slice());

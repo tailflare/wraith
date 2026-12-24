@@ -1,5 +1,4 @@
-//! Converts Wraith's values to and from JS. 64-bit integers past 2^53 are BigInt, bytes are Uint8Array, enums are names, structs are objects and optionals are null.
-//! Errors are thrown, and async calls return a Promise. JS functions and objects work as functions and traits.
+//! Converts Wraith's values to and from JS. 64-bit integers past 2^53 are BigInt.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -48,6 +47,7 @@ pub const Lang = struct {
         const t = game.thingAt(ctx, v) orelse return null;
         return if (t.* == .type) t.type else null;
     }
+
     pub const paramNames = hooks.paramNames;
     pub const hookObject = hooks.hookObject;
     pub const separators = typed.separators;
@@ -91,6 +91,7 @@ pub const Lang = struct {
     pub fn enterOver(core: *Core) void {
         Engine.of(core).enterOver();
     }
+
     pub fn leave(core: *Core) void {
         Engine.of(core).leave();
     }
@@ -107,11 +108,13 @@ pub const Lang = struct {
     pub fn boolean(ctx: On, v: bool) JSValue {
         return c.JS_NewBool(ctx, v);
     }
+
     /// A number while it's exact, else a BigInt.
     pub fn int(ctx: On, v: i64) JSValue {
         const exact = 1 << 53;
         return if (v > -exact and v < exact) c.JS_NewInt64(ctx, v) else c.JS_NewBigInt64(ctx, v);
     }
+
     pub fn uint(ctx: On, v: u64) JSValue {
         return if (v < 1 << 53) c.JS_NewInt64(ctx, @intCast(v)) else c.JS_NewBigUint64(ctx, v);
     }
@@ -176,6 +179,7 @@ pub const Lang = struct {
     pub fn truthy(ctx: On, v: JSValue) bool {
         return c.JS_ToBool(ctx, v) > 0;
     }
+
     /// A whole number's or BigInt's, one past an i64 being its 64 bits.
     pub fn toInt(ctx: On, v: JSValue) ?i64 {
         if (c.JS_IsBigInt(v)) {
@@ -196,6 +200,7 @@ pub const Lang = struct {
         if (!(f >= -0x1p63 and f < 0x1p63) or @trunc(f) != f) return null;
         return @intFromFloat(f);
     }
+
     pub fn toFloat(ctx: On, v: JSValue) ?f64 {
         if (c.JS_IsBigInt(v)) return @floatFromInt(toInt(ctx, v) orelse return null);
         return number(ctx, v);
@@ -205,6 +210,7 @@ pub const Lang = struct {
         var out: f64 = 0;
         return if (c.JS_ToFloat64(ctx, &out, v) == 0) out else null;
     }
+
     /// A string's or number's, copied to `a`.
     pub fn toText(ctx: On, v: JSValue, a: std.mem.Allocator) error{OutOfMemory}!?[:0]const u8 {
         if (!c.JS_IsString(v) and !c.JS_IsNumber(v)) return null;
@@ -212,6 +218,7 @@ pub const Lang = struct {
         defer s.free();
         return try a.dupeSentinel(u8, s.slice(), 0);
     }
+
     /// A Uint8Array's or ArrayBuffer's bytes, or a string's UTF-8, copied.
     pub fn toBytes(ctx: On, v: JSValue, a: std.mem.Allocator) error{OutOfMemory}!?[]const u8 {
         if (c.JS_IsString(v)) return try toText(ctx, v, a);
@@ -225,14 +232,17 @@ pub const Lang = struct {
         }
         return null;
     }
+
     pub fn isList(_: On, v: JSValue) bool {
         return c.JS_IsArray(v);
     }
+
     /// A plain JS object, not one of ours.
     pub fn isRecord(ctx: On, v: JSValue) bool {
         if (!c.JS_IsObject(v) or c.JS_IsArray(v) or c.JS_IsFunction(ctx, v)) return false;
         return !Engine.from(ctx).classes.has(c.JS_GetClassID(v));
     }
+
     pub fn isCallable(ctx: On, v: JSValue) bool {
         return c.JS_IsFunction(ctx, v);
     }
@@ -254,6 +264,7 @@ pub const Lang = struct {
         const classes = &Engine.from(ctx).classes;
         return attached(Object, v, classes.object) orelse attached(Object, v, classes.function);
     }
+
     /// As `typeof` gives it, arrays and null told apart.
     pub fn typeName(ctx: On, v: JSValue) []const u8 {
         if (objectAt(ctx, v)) |o| return Engine.from(ctx).core.objectName(o);
@@ -268,6 +279,7 @@ pub const Lang = struct {
         if (c.JS_IsArray(v)) return "array";
         return "object";
     }
+
     pub fn identity(_: On, v: JSValue) usize {
         return qjs.pointer(v);
     }

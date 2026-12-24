@@ -1,4 +1,4 @@
-//! Finds code by bytes, like `Sig("48 8B 05 ??", Rip)`, or by text it uses, like `Str("fdk::ui::Manager::LoadLayout", Function)`, or a C++ class's table, like `Class("ed9::Application")`. The last two survive updates better.
+//! Finds code by bytes, text it uses or a C++ class's table: `Sig("48 8B ??", Rip)`, `Str("text", Function)` or `Class("ns::Name")`. The last two survive updates better.
 
 const Sig = @This();
 
@@ -21,17 +21,24 @@ const addr_digits = std.fmt.comptimePrint("{d}", .{@sizeOf(usize) * 2});
 
 /// Has to match exactly once, unless `first_match`, then `resolve` runs from the match.
 pattern: []const u8 = "",
+
 /// Instead of `pattern`: finds the instruction that points at this text, which must be a full string in the module.
 refers: ?[]const u8 = null,
+
 /// Instead of `pattern`: finds the table of the C++ class of this name, by MSVC's type information.
 class: ?[]const u8 = null,
+
 resolve: []const Step = &.{},
+
 /// Null is the game's exe.
 module: ?[]const u8 = null,
+
 /// Empty is the whole image.
 section: []const u8 = ".text",
+
 /// Takes the first match even if there are more, `FirstMatch` in text.
 first_match: bool = false,
+
 /// Which copies it may be found in, `Sources(live, disk)` in text. Null leaves it to whoever looks.
 sources: ?Sources = null,
 
@@ -41,14 +48,19 @@ pub const usual_steps = 16;
 /// In ZON it's `.rip`, `.follow`, `.rel32`, `.function`, `.abs` or `.{ .offset = n }`.
 pub const Step = union(enum) {
     offset: isize,
+
     /// Where the instruction here points, see `host_mem.Address.rip`.
     rip,
+
     /// Through a jmp or call here, for thunks.
     follow,
+
     /// Where the 32-bit relative offset here points, see `host_mem.Address.rel32`.
     rel32,
+
     /// The start of the function this is in, see `host_mem.Address.function`.
     function,
+
     /// The address the instruction uses outright, see `host_mem.Address.abs`.
     abs,
 };

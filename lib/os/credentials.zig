@@ -11,12 +11,12 @@ pub const Saved = struct { user: []u8, secret: []u8 };
 
 /// What's saved as `target`, in `gpa`, or null if there's nothing.
 pub fn read(gpa: std.mem.Allocator, target: []const u8) Error!?Saved {
-    const target_w = try wide(gpa, target);
+    const target_w = try sys.wide(gpa, target) orelse return error.Unexpected;
     defer gpa.free(target_w);
     var got: *Cred.CREDENTIALW = undefined;
     if (!sys.ok(Cred.CredReadW(target_w, .CRED_TYPE_GENERIC, 0, &got))) return null;
     defer Cred.CredFree(@ptrCast(got));
-    const user: []u8 = if (got.UserName) |u| std.unicode.utf16LeToUtf8Alloc(gpa, std.mem.sliceTo(@as([*:0]const u16, @ptrCast(u)), 0)) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected else try gpa.dupe(u8, "");
+    const user: []u8 = if (got.UserName) |u| try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.sliceTo(@as([*:0]const u16, @ptrCast(u)), 0)) else try gpa.dupe(u8, "");
     errdefer gpa.free(user);
     const blob: [*]const u8 = @ptrCast(got.CredentialBlob orelse return .{ .user = user, .secret = try gpa.dupe(u8, "") });
     return .{ .user = user, .secret = try gpa.dupe(u8, blob[0..got.CredentialBlobSize]) };
@@ -24,9 +24,9 @@ pub fn read(gpa: std.mem.Allocator, target: []const u8) Error!?Saved {
 
 /// Saves `secret` as `target`, named `user`, on this PC only.
 pub fn write(gpa: std.mem.Allocator, target: []const u8, user: []const u8, secret: []const u8) Error!void {
-    const target_w = try wide(gpa, target);
+    const target_w = try sys.wide(gpa, target) orelse return error.Unexpected;
     defer gpa.free(target_w);
-    const user_w = try wide(gpa, user);
+    const user_w = try sys.wide(gpa, user) orelse return error.Unexpected;
     defer gpa.free(user_w);
     var c: Cred.CREDENTIALW = std.mem.zeroes(Cred.CREDENTIALW);
     c.Type = .CRED_TYPE_GENERIC;
@@ -40,13 +40,9 @@ pub fn write(gpa: std.mem.Allocator, target: []const u8, user: []const u8, secre
 
 /// Deletes what's saved as `target`, if anything is.
 pub fn delete(gpa: std.mem.Allocator, target: []const u8) Error!void {
-    const target_w = try wide(gpa, target);
+    const target_w = try sys.wide(gpa, target) orelse return error.Unexpected;
     defer gpa.free(target_w);
     _ = Cred.CredDeleteW(target_w, .CRED_TYPE_GENERIC, 0);
-}
-
-fn wide(gpa: std.mem.Allocator, text: []const u8) Error![:0]u16 {
-    return std.unicode.utf8ToUtf16LeAllocZ(gpa, text) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
 }
 
 const testing = std.testing;

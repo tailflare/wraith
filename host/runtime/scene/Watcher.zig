@@ -31,7 +31,7 @@ over: bool = false,
 const Event = struct { entity: W.EntityId, added: bool };
 
 /// What `Scene.watch` takes, either of them.
-pub const Function = @typeInfo(@TypeOf(W.Scene.watch)).@"fn".param_types[2].?;
+pub const Function = @typeInfo(@TypeOf(W.Scene.watchNamed)).@"fn".param_types[2].?;
 
 const Heard = struct {
     added: Function,
@@ -120,13 +120,9 @@ fn finish(x: *Watcher) void {
     x.thing.unref();
 }
 
-fn of(t: *Things.Thing) *Watcher {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 /// Waits out a running call, and a run that's on calls nothing more.
 fn end(t: *Things.Thing) void {
-    const x = of(t);
+    const x = t.as(Watcher);
     {
         x.scene.lock.lock();
         defer x.scene.lock.unlock();
@@ -137,7 +133,7 @@ fn end(t: *Things.Thing) void {
 }
 
 fn destroy(t: *Things.Thing) void {
-    const x = of(t);
+    const x = t.as(Watcher);
     const s = x.scene;
     x.pending.deinit(s.a);
     x.telling_now.deinit(s.a);

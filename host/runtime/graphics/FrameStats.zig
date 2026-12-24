@@ -12,6 +12,7 @@ const Stats = W.FrameStats;
 
 /// Every frame for `most_window` up to about 540 fps. Any faster and the window's shorter.
 pub const capacity = 32768;
+
 const least_window = 0.5;
 const most_window = 60;
 const least_factor = 1.2;
@@ -28,6 +29,7 @@ count: atomic.Value(u64) = .init(0),
 
 /// `count` at the last reset. Older ones don't count.
 since: atomic.Value(u64) = .init(0),
+
 total: atomic.Value(u64) = .init(0),
 shortest: atomic.Value(u32) = .init(std.math.maxInt(u32)),
 longest: atomic.Value(u32) = .init(0),
@@ -45,6 +47,7 @@ scratch: [capacity]f64 = undefined,
 
 /// Guarded by `lock`, as it's copied out whole.
 cache: Stats = .{},
+
 lock: os.sync.Mutex = .{},
 
 /// 0 to work them out next time.

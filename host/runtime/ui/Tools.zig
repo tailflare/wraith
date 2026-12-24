@@ -15,7 +15,7 @@ pub const Api = opaque {
         const things: *Things = @ptrCast(@alignCast(x));
         const t = things.display.providers.find(.tool, plugin, key) orelse return false;
         defer t.unref();
-        Docked.ofThing(t).focus();
+        t.as(Docked).focus();
         return true;
     }
 };

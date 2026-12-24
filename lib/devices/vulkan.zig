@@ -347,7 +347,7 @@ pub const Game = struct {
         return rows.copied(a, @ptrCast(at.?), @as(usize, g.extent.width) * 4, g.extent.width, g.extent.height, bgra);
     }
 
-    /// From now on the present waits on `signal`, and whoever signals it waits on the result. 0 only asks.
+    /// The present then waits on `signal`, and whoever signals it waits on the result. 0 only asks.
     pub fn pass(g: *Game, signal: u64) []const u64 {
         g.passed = .{@backingInt(g.waits)};
         if (signal != 0) g.waits = @fromBackingInt(signal);

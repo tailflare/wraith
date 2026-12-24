@@ -1,4 +1,4 @@
-//! The arrow after the game's name in the title bar, with which game of each family this is. Found by exe, or chosen by the player.
+//! The menu after the game's name in the status bar, with which game of each family this is. Found by exe, or chosen by the player.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -15,6 +15,7 @@ api: W.Api,
 
 /// The value of `targets.changes` this is from.
 at: ?u32 = null,
+
 arena: std.heap.ArenaAllocator,
 all: []One = &.{},
 
@@ -65,19 +66,32 @@ fn nth(tags: []const skry.String, tag: skry.String) ?i64 {
     return null;
 }
 
-/// Adds its arrow, if there's any to pick. Handlers are in `a`.
+/// Adds its menu, named after what's picked, if there's any to pick. Handlers are in `a`.
 pub fn build(f: *Families, a: std.mem.Allocator, ui: Ui.View) !void {
     try f.read();
     if (f.all.len == 0) return;
     const known = for (f.all) |one| {
         if (one.now == null) break false;
     } else true;
-    const menu = ui.with(.{ .key = .from("families"), .icon = .from("chevron-down"), .tone = if (known) .plain else .warning, .tip = .from(if (known) "Which game this is" else "Pick which game this is") }).menu("");
+    const menu = ui.with(.{ .key = .from("families"), .icon = .from("chevron-down"), .tone = if (known) .quiet else .warning, .tip = .from(if (known) "Which game this is" else "Pick which game this is") }).menu(try f.said(a));
     for (f.all) |*one| {
         menu.line();
         menu.heading(one.name);
         for (one.choices) |x| menu.with(.{ .key = .from(try std.fmt.allocPrint(a, "{s} {d}", .{ one.name, x.value })), .on = one.now == x.value }).command(x.label, &.{}, try lib_view.handlers.press(a, pick, .{ f, one.name, x.value }));
     }
+}
+
+/// Each family's pick, in `a`.
+fn said(f: *const Families, a: std.mem.Allocator) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (f.all) |*one| {
+        const label = for (one.choices) |x| {
+            if (one.now == x.value) break x.label;
+        } else "Not known";
+        if (out.items.len > 0) try out.appendSlice(a, ", ");
+        try out.appendSlice(a, label);
+    }
+    return out.items;
 }
 
 fn pick(f: *Families, name: []const u8, value: i64) void {

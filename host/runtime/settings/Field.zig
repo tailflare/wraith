@@ -329,6 +329,7 @@ pub fn info(f: *const Field, a: Allocator, value: W.SettingValue, is_default: bo
         .optional = f.optional,
         .start = .from(f.start()),
         .nothing = try copied(a, f.nothing),
+        .disabled = .empty,
     };
 }
 

@@ -1,4 +1,4 @@
-//! Makes the shortest unique signature for an address, or for code pointing to it with `Rip`. Values that change between builds are wildcards.
+//! Makes the shortest unique signature for an address, or for code pointing to it. What changes between builds is `??`.
 
 const std = @import("std");
 const atomic = @import("lib_os").atomic;
@@ -16,17 +16,24 @@ const originals = @import("originals.zig");
 pub const Options = struct {
     /// Shorter ones match by chance after an update.
     min_len: usize = 3,
+
     /// The minimum number of fixed bytes, as those make it unique.
     min_fixed: usize = 0,
+
     /// Longest it tries, since longer ones break sooner.
     max_len: usize = 256,
+
     /// Code pointing at it to try. Past that, the first ones found.
     max_refs: usize = 2000,
+
     /// On x86, also match code with the address in it, like `push offset text`. For finding uses, not signatures.
     immediates: bool = false,
+
     /// Which code it is, for an exe read from disk that isn't this process's kind.
     mode: insn.Mode = .native,
+
     cancel: ?Cancel = null,
+
     /// How many addresses were tried, to show progress.
     progress: ?*Atomic(u32) = null,
 };
@@ -40,10 +47,13 @@ pub const Cancel = struct {
 pub const Found = struct {
     /// Null bytes are wildcards.
     pattern: []const ?u8,
+
     /// Where it matches.
     at: usize,
+
     /// Empty when it's at the address itself.
     resolve: []const Sig.Step,
+
     /// The address and the code pointing at it.
     places: usize,
 };
@@ -105,6 +115,8 @@ pub fn references(arena: std.mem.Allocator, code: []const u8, base: usize, targe
 
 /// Where the instruction holding a 4-byte field at `q` starts, if it points at `target`.
 fn startOf(code: []const u8, base: usize, q: usize, target: usize, immediates: bool, mode: insn.Mode) ?usize {
+    // `fild [x]` without its first byte is `add eax, x`
+    if (immediates and mode == .x86) if (startOf(code, base, q, target, false, mode)) |s| return s;
     var back: usize = 1;
     while (back <= @min(q, insn.max_len - 4)) : (back += 1) {
         const s = q - back;
@@ -315,6 +327,14 @@ const tests = struct {
         const found = (try make(arena.allocator(), &c, base, base + 32, .{ .min_fixed = 3 })).?;
         try testing.expectEqualStrings("B8 ?? ?? ?? ?? B9 ?? ?? ?? ?? C3", format(found.pattern, &buf));
         try testing.expectEqual(0, found.resolve.len);
+    }
+
+    test "an x86 instruction that reads the address, not the one a byte into it" {
+        const loads = [_]u8{ 0x90, 0xDB, 0x05, 0x00, 0x20, 0x00, 0x00, 0x90, 0x68, 0x00, 0x20, 0x00, 0x00, 0x90 };
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const got = try references(arena.allocator(), &loads, 0x1000, 0x2000, .{ .immediates = true, .mode = .x86 });
+        try testing.expectEqualSlices(usize, &.{ 0x1001, 0x1008 }, got);
     }
 
     test "nothing unique" {

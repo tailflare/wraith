@@ -33,12 +33,14 @@ lines: std.ArrayList(f32) = .empty,
 pub const Place = Ui.BarPlace;
 
 pub const Tile = struct {
-    /// Its own, and what `draw` says was pressed.
+    /// Unique on the bar, and what `draw` says was pressed.
     id: u32,
+
     label: []const u8,
 
     /// Its label's first letter without one.
     icon: ?u21 = null,
+
     state: Ui.TileState = .{},
 
     /// Draws a line between different groups.
@@ -48,6 +50,7 @@ pub const Tile = struct {
 pub const Options = struct {
     /// In the order they're shown.
     tiles: []const Tile,
+
     show: bool = true,
     place: Place = .bottom,
 };

@@ -33,6 +33,7 @@ struct FlightInput {
 
     /// In radians, right and up.
     right: f64,
+
     up: f64,
 
     /// To the left, in radians.
@@ -108,9 +109,6 @@ trait Cameras {
     ///     control = api.cameras().control("Photo mode");
     ///     flight = control.fly(game);
     fn control(title: string) ?CameraControl;
-
-    /// The `title` of who has it. Empty for the game.
-    fn controlledBy() string;
 }
 
 /// What turns the camera with the mouse.

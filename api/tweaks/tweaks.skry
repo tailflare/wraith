@@ -63,6 +63,7 @@ enum ChildrenFollow {
 
     /// They go off with it, and stay off.
     off,
+
     none,
 }
 
@@ -105,6 +106,7 @@ enum TweakState {
 
     /// On, but still being applied.
     starting,
+
     running,
 
     /// Off, but still being removed.
@@ -118,6 +120,7 @@ enum TweakState {
 struct TweakPlace {
     /// In its plugin.
     file: string,
+
     line: u32,
 }
 
@@ -128,6 +131,7 @@ struct TweakInfo {
 
     /// The parent group's id, or empty.
     parent: string,
+
     kind: TweakKind,
     mode: TweakMode,
     title: string,
@@ -135,10 +139,12 @@ struct TweakInfo {
 
     /// Its plugin's id, or empty for the project.
     plugin: string,
+
     pluginTitle: string,
 
     /// Where it's declared. A group can be in several files.
     places: []const TweakPlace,
+
     key: ?Ui.Chord,
 
     /// The player hasn't changed its shortcut.
@@ -149,6 +155,7 @@ struct TweakInfo {
 
     /// Off, but with active tweaks in it.
     isPartOn: bool,
+
     state: TweakState,
 
     /// Why it `failed`.
@@ -176,6 +183,7 @@ error TweakError {
 
     /// A value that isn't of its kind, or a key there can't be.
     Invalid,
+
     Failed,
 }
 
@@ -189,6 +197,7 @@ trait Tweaks {
 
     /// Turns it on or off. What a script or plugin turned on goes off as it stops.
     fn setOn(id: string, on: bool) TweakError!void;
+
     fn isOn(id: string) bool;
 
     /// Runs one with `once`.
@@ -208,6 +217,7 @@ trait Tweaks {
 
     /// Null for none.
     fn setKey(id: string, key: ?Ui.Chord) TweakError!void;
+
     fn resetKey(id: string) TweakError!void;
 
     /// Moves it before `before`, in the same group or plugin, or last if empty.

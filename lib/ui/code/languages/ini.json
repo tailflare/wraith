@@ -1,0 +1,11 @@
+{
+  "name": "INI",
+  "extensions": ["ini", "cfg", "toml", "properties"],
+  "comments": [{ "begin": ";" }, { "begin": "#" }],
+  "strings": [{ "begin": "\"", "end": "\"", "escapes": ["\\"] }],
+  "words": { "constant": "true false" },
+  "any_case": true,
+  "attributes": "[",
+  "named": "=",
+  "letters": "-."
+}

@@ -35,6 +35,9 @@ pub const Kind = enum {
 
 const kinds = std.enums.values(Kind);
 
+/// What makes the devices DXGI shows, which can load after it.
+const device_dlls = @import("seen/dxgi.zig").dlls;
+
 /// Null where it isn't hooked.
 const Hooked = struct {
     dxgi: ?*gfx.dxgi.Path = null,
@@ -71,6 +74,7 @@ claimed: os.atomic.Value(bool) = .init(false),
 
 /// Held while paths go in or out.
 lock: os.sync.RwLock = .{},
+
 hooked: Hooked = .{},
 enabled: bool = false,
 
@@ -89,6 +93,10 @@ wake: os.sync.Signal = .{},
 
 /// A bit for each `Kind` whose DLL has loaded.
 loaded: os.atomic.Value(u32) = .init(0),
+
+/// One for each of `device_dlls`.
+devices_loaded: os.atomic.Value(u32) = .init(0),
+
 stopping: os.atomic.Value(bool) = .init(false),
 
 /// Hooks loaded APIs now, and the rest when they load. Reports nothing until `enable`.
@@ -96,7 +104,8 @@ pub fn create(gpa: std.mem.Allocator, listener: gfx.Listener, options: Options) 
     const p = try gpa.create(Paths);
     errdefer gpa.destroy(p);
     p.* = .{ .gpa = gpa, .listener = listener, .options = options, .relays = undefined, .watch = .{ .ctx = p, .changed = dllChanged } };
-    for (kinds) |kind| p.relays.set(kind, .{ .paths = p, .kind = kind });
+    errdefer p.freeSeen();
+    for (kinds) |kind| p.relays.set(kind, .{ .paths = p, .kind = kind, .seen = .{ .a = gpa, .names = .init(gpa) } });
     try p.watch.start();
     errdefer p.watch.stop();
 
@@ -138,8 +147,19 @@ pub fn destroy(p: *Paths) bool {
     p.wake.set();
     p.thread.?.join();
     if (!p.keepOnly(null)) return false;
+    p.freeSeen();
     p.gpa.destroy(p);
     return true;
+}
+
+fn freeSeen(p: *Paths) void {
+    for (&p.relays.values) |*r| r.seen.deinit();
+}
+
+/// What the game's made and used, once it's known what it presents with.
+pub fn resources(p: *Paths) ?*gfx.Resources {
+    const current = p.current.load(.acquire);
+    return if (current == nobody) null else &p.relays.getPtr(@fromBackingInt(@intCast(current))).seen;
 }
 
 pub fn isHooked(p: *Paths, kind: Kind) bool {
@@ -161,16 +181,14 @@ pub fn chainOn(p: *Paths, signal: u64) ?[]const u64 {
 fn dllChanged(ctx: ?*anyopaque, change: os.module.Watch.Change) void {
     const p: *Paths = @ptrCast(@alignCast(ctx.?));
     if (!change.loaded) return;
-    for (kinds) |kind| if (nameIs(change.name, kind.dll())) {
+    for (kinds) |kind| if (change.is(kind.dll())) {
         _ = p.loaded.fetchOr(bitOf(kind), .release);
         p.wake.set();
     };
-}
-
-fn nameIs(name: []const u16, dll: []const u8) bool {
-    if (name.len != dll.len) return false;
-    for (name, dll) |a, b| if (a > 127 or std.ascii.toLower(@intCast(a)) != b) return false;
-    return true;
+    for (device_dlls, 0..) |dll, i| if (change.is(dll)) {
+        _ = p.devices_loaded.fetchOr(@as(u32, 1) << @intCast(i), .release);
+        p.wake.set();
+    };
 }
 
 fn bitOf(kind: Kind) u32 {
@@ -181,20 +199,26 @@ fn run(p: *Paths) void {
     while (!p.stopping.load(.acquire)) {
         const loaded = p.loaded.swap(0, .acquire);
         inline for (kinds) |kind| if (loaded & bitOf(kind) != 0) p.addLoaded(kind);
+        const made = p.devices_loaded.swap(0, .acquire);
+        for (device_dlls, 0..) |dll, i| if (made & (@as(u32, 1) << @intCast(i)) != 0) p.findDevices(dll);
         p.probeLate();
         _ = p.wake.wait(if (p.waiting.count() != 0) poll_ms else null);
     }
 }
 
+fn findDevices(p: *Paths, dll: []const u8) void {
+    const held = os.Library.ready(p.gpa, dll) orelse return;
+    defer held.close();
+    p.lock.lockShared();
+    defer p.lock.unlockShared();
+    if (p.hooked.dxgi) |path| path.findDevices();
+}
+
 fn addLoaded(p: *Paths, comptime kind: Kind) void {
-    const base = os.module.findBase(kind.dll()) orelse return;
-    // Loading it again waits for it to initialize
-    const path = (os.module.pathOf(p.gpa, base) catch return) orelse return;
-    defer p.gpa.free(path);
-    const held = os.Library.open(p.gpa, path) catch return;
+    const held = os.Library.ready(p.gpa, kind.dll()) orelse return;
     defer held.close();
     // It just loaded, so the game hasn't used it yet
-    p.add(kind, base, true);
+    p.add(kind, held.base(), true);
 }
 
 fn add(p: *Paths, comptime kind: Kind, base: usize, early: bool) void {
@@ -212,7 +236,8 @@ fn add(p: *Paths, comptime kind: Kind, base: usize, early: bool) void {
         if (early and early_able) ", where the game makes its device" else "",
     });
 
-    const listener: gfx.Listener = .of(Relay, p.relays.getPtr(kind));
+    var listener: gfx.Listener = .of(Relay, p.relays.getPtr(kind));
+    listener.resources = &p.relays.getPtr(kind).seen;
     const made = if (p.options.from) |from| Path.createFrom(p.gpa, listener, from) else if (early_able and early) Path.createEarly(p.gpa, listener) else Path.create(p.gpa, listener);
     const path = made catch |err| switch (@as(anyerror, err)) {
         error.NotInUse => return log.info("{t}: not used by the game", .{kind}),
@@ -284,6 +309,9 @@ fn claim(p: *Paths, kind: Kind) void {
 const Relay = struct {
     paths: *Paths,
     kind: Kind,
+
+    /// What the game makes and uses through it.
+    seen: gfx.Resources,
 
     /// What the listener was told about. The path holds the references, so after that it's only for comparing.
     attached: ?gfx.Frame = null,

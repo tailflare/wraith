@@ -10,6 +10,7 @@ const modes = @import("modes.zig");
 const Bar = @import("Bar.zig");
 const Status = @import("Status.zig");
 const StopBar = @import("StopBar.zig");
+const danger = @import("danger.zig");
 const Debugging = @import("Debugging.zig");
 const Documents = @import("Documents.zig");
 const Edits = @import("Edits.zig");
@@ -52,6 +53,8 @@ const Panels = struct {
     environment: @import("panels/Environment.zig"),
     game: @import("panels/Game.zig"),
     input: @import("panels/Input.zig"),
+    textures: @import("panels/rendering/Textures.zig"),
+    shaders: @import("panels/rendering/Shaders.zig"),
     game_files: @import("panels/GameFiles.zig"),
     assets: @import("panels/assets/Browser.zig"),
     asset_use: @import("panels/assets/Use.zig"),
@@ -108,14 +111,14 @@ pub fn open(heaps: *Heaps, api: W.Api, project: *Edits) !*Workbench {
     b.ready.store(true, .release);
     b.keys = api.input().context(true);
     if (b.keys.table != null) {
-        if (b.keys.bindKey("Wraith.Workbench.Look.open", .{ .inTools = false }, .init(b, keyed))) |_| b.keys.enable(true) else |err| log.warn("can't set its key: {t}", .{err});
+        if (b.keys.bindKey(Settings.Look, "open", .{ .inTools = false }, .init(b, keyed))) |_| b.keys.enable(true) else |err| log.warn("can't set its key: {t}", .{err});
     }
     return b;
 }
 
 /// In a task.
 pub fn close(b: *Workbench) void {
-    if (b.keys.table != null) b.keys.drop();
+    b.keys.drop();
     // Its thread has ended after this
     b.tool.drop();
     if (b.made) b.free();
@@ -140,7 +143,7 @@ fn make(b: *Workbench) void {
     b.documents.files.declarations = &b.panels.declarations;
     b.finder = .init(b, a);
     b.bar = .init(b, a);
-    b.status = .{ .shared = &b.shared, .arena = .init(a), .log = &b.panels.log, .stopped = &b.panels.stopped.view.page };
+    b.status = .{ .shared = &b.shared, .arena = .init(a), .families = .init(a, b.api), .file = &b.file, .log = &b.panels.log, .stopped = &b.panels.stopped.view.page };
     b.stop_bar = .{ .d = &b.shared.debugging, .arena = .init(a) };
     b.empty = .init(a);
     b.settings = .init(a, b.api, settings_of);
@@ -151,7 +154,11 @@ fn make(b: *Workbench) void {
     b.tool.banner(.init(&b.stop_bar, StopBar.build));
     inline for (modes.all, 0..) |mode, i| b.tool.mode(mode.label, .init(b, struct {
         fn arrange(to: *Workbench, at: W.Layout) void {
-            modes.all[i].arrange(at, .init(to, if (i == modes.workspace) nothing else noAsset));
+            modes.all[i].arrange(at, .init(to, switch (i) {
+                modes.workspace => nothing,
+                modes.rendering => noneDrawn,
+                else => noAsset,
+            }));
         }
     }.arrange));
     b.panels.project.view.page.panel.focus();
@@ -159,8 +166,8 @@ fn make(b: *Workbench) void {
 }
 
 fn free(b: *Workbench) void {
-    if (b.settings_changes.table != null) b.settings_changes.drop();
-    if (b.settings_panel.table != null) b.settings_panel.drop();
+    b.settings_changes.drop();
+    b.settings_panel.drop();
     b.settings.deinit();
     b.bar.deinit();
     inline for (panel_names) |name| @field(b.panels, name).close();
@@ -179,6 +186,11 @@ fn settingsChanged(b: *Workbench) void {
     if (b.settings_panel.table != null) b.settings_panel.changed();
 }
 
+/// Rendering's only there once the Danger menu's allowed.
+pub fn hasMode(b: *const Workbench, i: usize) bool {
+    return i != modes.rendering or danger.isAllowed(b.api);
+}
+
 /// Closed if they're seen.
 pub fn toggleSettings(b: *Workbench) void {
     const p = b.settings_panel;
@@ -194,6 +206,11 @@ fn nothing(b: *Workbench, ui: Ui.View) void {
 /// In Explore's middle, while nothing's open.
 fn noAsset(_: *Workbench, ui: Ui.View) void {
     _ = Documents.middle(ui, "Open something from Assets to see it here.");
+}
+
+/// In Rendering's.
+fn noneDrawn(_: *Workbench, ui: Ui.View) void {
+    _ = Documents.middle(ui, "Open a texture or shader to see it here.");
 }
 
 /// Shown and in use.
@@ -266,6 +283,16 @@ fn debug(b: *Workbench) void {
     if (shows == .all) b.show(&p.view.page);
 }
 
+/// Shows `what` in the one of `views` that has it, or a new one.
+fn opened(b: *Workbench, views: anytype, what: anytype) void {
+    const p = views.find(what) orelse new: {
+        const made = views.add() catch return;
+        made.show(what);
+        break :new made;
+    };
+    b.show(&p.view.page);
+}
+
 /// What a panel asks to have opened, shown or closed.
 fn settle(b: *Workbench) void {
     const s = &b.shared;
@@ -306,6 +333,13 @@ fn settle(b: *Workbench) void {
             },
         }
     }
+    if (s.rendering.opens) |one| {
+        s.rendering.opens = null;
+        switch (one) {
+            .texture => |x| b.opened(&b.documents.textures, x),
+            .shader => |x| b.opened(&b.documents.shaders, x),
+        }
+    }
     if (s.entity) |entity| {
         s.entity = null;
         b.panels.scene.goTo(entity);
@@ -313,7 +347,7 @@ fn settle(b: *Workbench) void {
     }
     if (s.visit) |page| {
         s.visit = null;
-        if (page.panel.table != null and !page.panel.isOpen()) for (&modes.all, 0..) |*mode, i| if (mode.has(page.key)) {
+        if (page.panel.table != null and !page.panel.isOpen()) for (&modes.all, 0..) |*mode, i| if (mode.has(page.key) and b.hasMode(i)) {
             b.tool.setMode(@intCast(i));
             break;
         };
@@ -337,6 +371,7 @@ fn frame(b: *Workbench, seen: bool) void {
         if (!b.made) return;
         b.panels.scene.setShown(false);
         b.panels.input.setShown(false);
+        b.shared.rendering.show(false);
         return b.shared.calls.settle();
     }
     if (!b.made) b.make();
@@ -344,6 +379,12 @@ fn frame(b: *Workbench, seen: bool) void {
     b.tool.setLook(look.theme.get(), look.opacity);
     b.panels.scene.setShown(true);
     b.panels.input.setShown(true);
+    const draws = b.hasMode(modes.rendering);
+    b.panels.textures.view.setThere(draws);
+    b.panels.shaders.view.setThere(draws);
+    const drawing = b.tool.currentMode() == modes.rendering;
+    if (drawing and !draws) b.tool.setMode(modes.workspace);
+    b.shared.rendering.show(drawing and draws);
     b.shared.titles.frame();
     b.panels.log.follow();
     b.panels.console.follow();
@@ -374,6 +415,7 @@ test {
     _ = @import("panels/frames/scale.zig");
     _ = @import("kinds.zig");
     _ = @import("units.zig");
+    _ = @import("panels/rendering/names.zig");
     _ = @import("places/Picked.zig");
     _ = @import("panels/search/ways.zig");
     _ = @import("panels/console/Value.zig");

@@ -30,6 +30,7 @@ error ImageError {
 
     /// An unsupported format or file.
     Unsupported,
+
     Failed,
 }
 
@@ -40,6 +41,7 @@ struct ImageEdit {
 
     /// The channels to show. A single one is grey, and without alpha it's opaque.
     red: bool = true,
+
     green: bool = true,
     blue: bool = true,
     alpha: bool = true,
@@ -67,6 +69,12 @@ trait Image: Skry.Owned {
     /// Applies `edit`. The result is `rgba8`, or `rgba16f` if it's HDR or floats.
     [Parks] fn edited(edit: ImageEdit) ImageError!Image;
 
+    /// At `size`, in the same format, with its smaller levels made again if it had any.
+    [Parks] fn resized(size: Math.Size) ImageError!Image;
+
+    /// The part of the first level in `rect`, in the same format if it's on block edges, else as `edited` gives.
+    [Parks] fn cropped(rect: Math.Rect) ImageError!Image;
+
     /// A picture for `Ui.Draw`, smooth at any size. Makes smaller levels if there are none. HDR is tone mapped.
     [Parks] fn picture() ImageError!Ui.Picture;
 
@@ -89,5 +97,6 @@ error CaptureError {
 
     /// The game's frames use an unsupported format or can't be read.
     Unsupported,
+
     Failed,
 }

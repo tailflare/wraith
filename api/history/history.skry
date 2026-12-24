@@ -2,8 +2,8 @@ namespace Wraith;
 
 /// The player's undo history, in one order for all plugins. Any thread. Scene changes are already in it and only need a `step`.
 trait History {
-    /// Undo for this plugin's own data. `Of` says which thing and `V` is its value. Both must be plain structs.
-    fn changes<Of: struct, V: struct>() Changes<Of, V>;
+    /// Undo for this plugin's own data. `Of` says which thing and `V` is its value. Both are copied, so they can't have pointers, functions or objects.
+    fn of<Of: struct, V: struct>() Changes<Of, V>;
 
     /// Groups this plugin's changes since its last step into one, like when a drag ends. Does nothing if nothing changed.
     fn step(title: string) void;
@@ -13,6 +13,7 @@ trait History {
 
     /// The title of the next undo or redo, or null if there's none.
     fn undoes() ?string;
+
     fn redoes() ?string;
     fn undo() void;
     fn redo() void;
@@ -21,7 +22,7 @@ trait History {
     fn steps() []const HistoryStep;
 
     /// Goes up when `steps` changes.
-    fn revision() u64;
+    fn changes() u64;
 
     /// Undoes or redoes until the step with this `id` is the latest. 0 undoes everything.
     fn goTo(id: u64) void;
@@ -55,14 +56,17 @@ struct HistorySettings {
 struct HistoryStep {
     /// Its alone, and more than any before it.
     id: u64,
+
     title: string,
 
     /// When it was done, by `Time.real`.
     at: f64,
+
     isUndone: bool,
 
     /// The plugin's id.
     plugin: string,
+
     changes: []const HistoryChange,
 }
 
@@ -78,6 +82,7 @@ struct HistoryChange {
 
     /// Whether there was one, and is.
     had: bool,
+
     has: bool,
 }
 
@@ -90,5 +95,6 @@ struct HistoryDifference {
 
     /// As text, bytes in hex, and null for none.
     before: ?string,
+
     after: ?string,
 }

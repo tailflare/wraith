@@ -4,8 +4,8 @@ const std = @import("std");
 const Plugin = @import("Plugin.zig");
 const PluginSkry = @import("PluginSkry.zig");
 const Tasks = @import("Tasks.zig");
-const BoundsFromChildren = @import("scene/BoundsFromChildren.zig");
 const Cameras = @import("scene/Cameras.zig");
+const WorkedOutBounds = @import("scene/WorkedOutBounds.zig");
 
 const HostPlugin = @This();
 
@@ -13,7 +13,7 @@ const HostPlugin = @This();
 plugin: ?*Plugin = null,
 
 cameras: Cameras = .{},
-bounds: BoundsFromChildren = .{},
+bounds: WorkedOutBounds = .{},
 
 /// Before any other plugin's loaded.
 pub fn start(h: *HostPlugin, host: Plugin.Host) !void {

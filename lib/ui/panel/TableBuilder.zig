@@ -13,6 +13,7 @@ const TableBuilder = @This();
 
 /// Null if out of memory, so its handlers are dropped.
 v: ?*Builder = null,
+
 n: *Tree.Node = undefined,
 
 /// Which columns it can be sorted by, once something sorts it.

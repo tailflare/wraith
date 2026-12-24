@@ -1,5 +1,4 @@
-//! ES modules: `./x` is `x.js` beside the file. Each runs once per script.
-//! QuickJS can't load one while another's code is out on a call, so `import()` waits for its turn.
+//! ES modules, each run once per script. QuickJS can't load one during another's call out, so `import()` waits its turn.
 
 const std = @import("std");
 const script = @import("shared_script");

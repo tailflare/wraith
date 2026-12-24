@@ -30,6 +30,7 @@ const Console = struct {
 
     /// It has a reference to it.
     session: *Session,
+
     arena: std.heap.ArenaAllocator,
     id: []const u8,
     title: []const u8,
@@ -239,7 +240,7 @@ pub fn ringAll(s: *Consoles) void {
     for (s.all.items) |c| c.bell.ring();
 }
 
-/// Attaches `session` to the console `id`. Null if it doesn't exist.
+/// Attaches `session` to the console `id`.
 pub fn attach(s: *Consoles, session: *Session, id: []const u8) ?bool {
     s.lock.lock();
     defer s.lock.unlock();

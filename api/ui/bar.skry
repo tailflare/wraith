@@ -53,6 +53,7 @@ trait Bar {
 
     /// Shows it, or hides it and the windows over the game.
     fn toggle() void;
+
     fn isOpen() bool;
 
     /// Adds figures to the developer bar, until dropped. `facts` is called every frame it's shown, on the render thread.
@@ -66,5 +67,6 @@ trait Toasts {
 
     /// Changes a toast and restarts its time. False if it's gone.
     fn update(id: u32, toast: Ui.Toast) bool;
+
     fn dismiss(id: u32) void;
 }

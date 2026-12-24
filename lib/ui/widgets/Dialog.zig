@@ -13,6 +13,7 @@ alpha: f32,
 
 /// It's to be closed, by its x or Escape.
 closed: bool,
+
 back: paint.Painter,
 
 pub const edge = 26;

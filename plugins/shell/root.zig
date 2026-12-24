@@ -1,13 +1,14 @@
-//! The player's UI besides the bar: tweaks, plugins, settings, log and about windows, screenshots, muting, and the developer bar's stats.
+//! The player's UI besides the bar: tweaks, plugins, settings, log and about windows, screenshots, muting, fullscreen, and the developer bar's stats.
 
 const std = @import("std");
 const builtin = @import("shared_builtin");
 const wraith = @import("wraith");
-const rt = @import("skry_rt_zig");
 const About = @import("About.zig");
 const Facts = @import("Facts.zig");
 const Log = @import("Log.zig");
 const Freecam = @import("Freecam.zig");
+const FrameLimit = @import("FrameLimit.zig");
+const Fullscreen = @import("Fullscreen.zig");
 const HudTweak = @import("HudTweak.zig");
 const LicensesPage = @import("LicensesPage.zig");
 const Looks = @import("Looks.zig");
@@ -31,6 +32,8 @@ const Shell = struct {
     heaps: builtin.Heaps(enum { main }) = undefined,
     looks: Looks = undefined,
     muting: Muting = undefined,
+    fullscreen: Fullscreen = undefined,
+    frame_limit: FrameLimit = undefined,
     hud: HudTweak = undefined,
     speed: SpeedTweak = undefined,
     freecam: Freecam = undefined,
@@ -77,10 +80,15 @@ const Shell = struct {
         const a = s.heaps.get(.main);
         s.looks.start(api, a);
         s.muting = .{ .api = api };
+        s.fullscreen = .{ .api = api };
+        s.frame_limit = .{ .api = api };
         s.hud = .{ .api = api };
         s.speed = .{ .api = api };
         s.freecam = .{ .api = api };
         s.shots = .{ .a = a, .api = api };
+        // First, as the game may be about to make its device
+        try s.fullscreen.start();
+        try s.frame_limit.start();
         s.frames = try PlayerTweaks.start(a, api, &s.wants);
         const ours = api.settings().of(Saved.Overlay);
         const wraiths = api.settings().of(W.OverlaySettings);
@@ -105,8 +113,8 @@ const Shell = struct {
         try s.freecam.attach();
         s.keys = api.input().context(true);
         if (s.keys.table == null) return error.Closing;
-        _ = try s.keys.bindKey("Wraith.Shell.Screenshots.take", .{ .inTools = false }, .init(&s.shots, whenPressed(Screenshots.take)));
-        _ = try s.keys.bindKey("Wraith.Shell.Audio.mute", .{ .inTools = false }, .init(&s.muting, whenPressed(Muting.toggle)));
+        _ = try s.keys.bindKey(Saved.Screenshots, "take", .{ .inTools = false }, .init(&s.shots, whenPressed(Screenshots.take)));
+        _ = try s.keys.bindKey(Saved.Audio, "mute", .{ .inTools = false }, .init(&s.muting, whenPressed(Muting.toggle)));
         s.keys.enable(true);
     }
 
@@ -155,7 +163,7 @@ const Shell = struct {
     /// Anything that can still be called stays until it's unloaded.
     fn close(s: *Shell) void {
         inline for (.{ &s.changes[0], &s.changes[1], &s.changes[2], &s.looks_again, &s.facts_shown, &s.keys, &s.frames, &s.pads }) |x| {
-            if (x.table != null) x.drop();
+            x.drop();
             x.* = .none;
         }
         // About's buttons open the log and licences
@@ -167,6 +175,8 @@ const Shell = struct {
         s.speed.detach();
         s.freecam.detach();
         s.muting.stop();
+        s.fullscreen.stop();
+        s.frame_limit.stop();
         s.shots.stop();
     }
 };

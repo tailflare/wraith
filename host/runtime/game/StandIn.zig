@@ -19,6 +19,7 @@ name: []const u8,
 
 /// Like `Game.Player:Heal`.
 method: []const u8,
+
 signature: Unit.Signature,
 plan: dyn.Plan,
 closure: *dyn.Closure,

@@ -52,6 +52,7 @@ const Test = struct {
 
     /// What was in the last change that was only borrowed.
     listed: usize = 0,
+
     last: Stats = .{},
     noted: usize = 0,
 

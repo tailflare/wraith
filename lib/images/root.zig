@@ -18,6 +18,7 @@ pub const Error = error{
 
     /// The format or file isn't supported.
     Unsupported,
+
     OutOfMemory,
 
     /// `io`'s task is.
@@ -45,6 +46,7 @@ pub const Image = struct {
 
     /// Each half the last.
     levels: u32 = 1,
+
     space: Space = .srgb,
 
     /// Where SDR white is, in nits, for HDR.
@@ -162,7 +164,7 @@ pub fn convert(a: Allocator, io: ?std.Io, image: Image, format: Format) Error!Im
     out.space = switch (image.space) {
         .srgb => .srgb,
         .scrgb => if (floats) .scrgb else .srgb,
-        .hdr10 => if (floats) .scrgb else if (format == .a2b10g10r10_unorm) .hdr10 else .srgb,
+        .hdr10 => if (floats) .scrgb else if (format == .a2b10g10r10_unorm or format == .a2r10g10b10_unorm) .hdr10 else .srgb,
     };
     const maps = image.isHdr() and out.space == .srgb;
     var bytes: std.ArrayList(u8) = .empty;
@@ -200,6 +202,31 @@ pub fn withLevels(a: Allocator, io: ?std.Io, image: Image) Error!Image {
     return out;
 }
 
+/// At another size and in the same format, allocated with `a`. The smaller levels are made again, if it has any.
+pub fn resized(a: Allocator, io: ?std.Io, image: Image, width: u32, height: u32) Error!Image {
+    try image.check();
+    var out = image;
+    out.width = width;
+    out.height = height;
+    out.levels = 1;
+    if (width == 0 or height == 0) return error.Unsupported;
+    out.shape().check() catch return error.Unsupported;
+    const raw = try image.float(a, io, 0);
+    defer raw.deinit();
+    // PQ can't be averaged
+    if (image.space == .hdr10) return error.Unsupported;
+    const linear = image.isHdr() or texzel.Transfer.of(image.format) == .linear;
+    const to = try core.resize(a, Float, raw, out.shape().levelDimensions(0), .{ .srgb = !linear });
+    defer to.deinit();
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(a);
+    try append(a, io, &bytes, to, image.format);
+    out.pixels = try bytes.toOwnedSlice(a);
+    if (image.levels == 1) return out;
+    defer a.free(out.pixels);
+    return withLevels(a, io, out);
+}
+
 /// How `edited` differs from the original.
 pub const Edit = struct {
     /// Only this level, or the last if there aren't as many. Null for all of them.
@@ -210,6 +237,7 @@ pub const Edit = struct {
 
     /// In stops.
     exposure: f32 = 0,
+
     flip: bool = false,
 };
 
@@ -240,8 +268,7 @@ pub fn edited(a: Allocator, io: ?std.Io, image: Image, edit: Edit) Error!Image {
     return .{ .width = size.width, .height = size.height, .format = format, .levels = levels, .space = if (image.isHdr()) .scrgb else .srgb, .white = image.white, .pixels = try bytes.toOwnedSlice(a) };
 }
 
-/// The first level's `rect`, from its top left, kept in the image's bounds, allocated with `a`. Its own format when it's on block edges,
-/// else as `edited` gives it.
+/// The first level's `rect`, clamped to the image, allocated with `a`. Keeps the format when it's on block edges, else as `edited` gives it.
 pub fn cropped(a: Allocator, io: ?std.Io, image: Image, rect: math.Rect) Error!Image {
     try image.check();
     const x = @min(@as(u32, @intCast(@max(rect.x, 0))), image.width);
@@ -429,6 +456,30 @@ test "levels are made down to one pixel, and are there through conversion and a 
     defer a.free(back.pixels);
     try testing.expectEqual(3, back.levels);
     try testing.expectEqualSlices(u8, all.pixels, back.pixels);
+}
+
+test "another size, with its levels" {
+    const a = testing.allocator;
+    const texels: [64][4]u8 = @splat(.{ 200, 40, 90, 255 });
+    const image: Image = .{ .width = 8, .height = 8, .format = .r8g8b8a8_unorm, .pixels = std.mem.asBytes(&texels) };
+    const wide = try resized(a, null, image, 12, 4);
+    defer a.free(wide.pixels);
+    try testing.expectEqual(1, wide.levels);
+    try testing.expectEqualSlices(u8, std.mem.asBytes(texels[0..48]), wide.pixels);
+
+    const all = try withLevels(a, null, image);
+    defer a.free(all.pixels);
+    const small = try resized(a, null, all, 4, 4);
+    defer a.free(small.pixels);
+    try testing.expectEqual(3, small.levels);
+    try testing.expectEqualSlices(u8, std.mem.asBytes(texels[0 .. 16 + 4 + 1]), small.pixels);
+
+    const blocks = try convert(a, null, image, .bc7_unorm);
+    defer a.free(blocks.pixels);
+    const bigger = try resized(a, null, blocks, 16, 16);
+    defer a.free(bigger.pixels);
+    try testing.expectEqual(16 * 16, bigger.pixels.len);
+    try testing.expectError(error.Unsupported, resized(a, null, image, 0, 4));
 }
 
 test "one level, upside down, brighter, and by channel" {

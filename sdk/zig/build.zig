@@ -71,13 +71,13 @@ pub fn build(b: *std.Build) void {
     const skry = b.addModule("skry", .{ .root_source_file = b.path("skry.zig") });
     const lib_math = b.addModule("lib_math", .{ .root_source_file = b.path("lib_math.zig") });
     const skryrt = generated(b, "skryrt", &.{.{ .name = "skry", .module = skry }});
-    _ = generated(b, "skry_rt_zig", &.{.{ .name = "api", .module = skryrt }});
+    const skry_rt_zig = generated(b, "skry_rt_zig", &.{.{ .name = "api", .module = skryrt }});
     const math = generated(b, "wraith_math", &.{ .{ .name = "skry", .module = skry }, .{ .name = "lib_math", .module = lib_math } });
     const gpu = generated(b, "wraith_gpu", &.{.{ .name = "skry", .module = skry }});
     const ui = generated(b, "wraith_ui", &.{ .{ .name = "skry", .module = skry }, .{ .name = "wraith_math", .module = math } });
     const uses = [_]std.Build.Module.Import{ .{ .name = "skry", .module = skry }, .{ .name = "skryrt", .module = skryrt }, .{ .name = "wraith_math", .module = math }, .{ .name = "wraith_gpu", .module = gpu }, .{ .name = "wraith_ui", .module = ui } };
     const wraith = generated(b, "wraith", &uses);
-    _ = b.addModule("wraith_sdk", .{ .root_source_file = b.path("wraith_sdk/root.zig"), .imports = &.{.{ .name = "wraith", .module = wraith }} });
+    _ = b.addModule("wraith_sdk", .{ .root_source_file = b.path("wraith_sdk/root.zig"), .imports = &.{ .{ .name = "wraith", .module = wraith }, .{ .name = "skry_rt_zig", .module = skry_rt_zig } } });
     var imports: std.ArrayList(std.Build.Module.Import) = .empty;
     imports.appendSlice(b.allocator, &(uses ++ [_]std.Build.Module.Import{.{ .name = "wraith", .module = wraith }})) catch @panic("out of memory");
     for (project.libraries) |name| {

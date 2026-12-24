@@ -18,15 +18,22 @@ const Detour = W.Detour(AnyFn);
 /// A plugin's `Game`, as its hooks.
 pub const Hooks = opaque {
     pub fn add(h: *Hooks, F: *const Skry.FnShape, at: ?*const AnyFn, detour: Game.Detour, into: *Detour, options: W.HookOptions) W.HookError {
-        return .from(h.added(.function, F, if (at) |a| @intFromPtr(a) else 0, detour, into, options));
+        return .from(h.said(void, options.without, h.added(.function, F, if (at) |a| @intFromPtr(a) else 0, detour, into, options)));
     }
 
     pub fn addSlot(h: *Hooks, F: *const Skry.FnShape, slot: ?*?*const AnyFn, detour: Game.Detour, into: *Detour, options: W.HookOptions) W.HookError {
-        return .from(h.added(.slot, F, if (slot) |s| @intFromPtr(s) else 0, detour, into, options));
+        return .from(h.said(void, options.without, h.added(.slot, F, if (slot) |s| @intFromPtr(s) else 0, detour, into, options)));
     }
 
     pub fn mid(h: *Hooks, at: ?*u8, callback: Game.MidCallback, options: W.MidHookOptions) skry.Result(W.HookError, W.Hook) {
-        return .from(h.reached(if (at) |a| @intFromPtr(a) else 0, callback, options));
+        return .from(h.said(W.Hook, options.without, h.reached(if (at) |a| @intFromPtr(a) else 0, callback, options)));
+    }
+
+    /// `made`, once the log says what's `without` it if it failed.
+    fn said(h: *Hooks, comptime T: type, without: skry.String, made: Error!T) Error!T {
+        const g = h.game();
+        if (without.slice().len > 0) _ = made catch |err| g.log.print(.err, g.owner.id, "can't hook the game, so {s}: {s}", .{ without.slice(), rt.explanation(g.runtime, err) });
+        return made;
     }
 
     fn game(h: *Hooks) *Game {
@@ -113,7 +120,7 @@ pub const Hooks = opaque {
             return h.explained(err, address);
         };
         c.* = .{ .game = g, .what = undefined, .callback = callback };
-        const made = hook.Hook.createMid(address, .{ .ctx = c, .call = call }, o.replace, .{ .direct = h.direct(o.direct, address), .by = g.by() }) catch |err| {
+        const made = hook.Hook.createMid(address, .{ .ctx = c, .call = call }, o.replace, .{ .direct = h.direct(o.direct, address), .enabled = o.enabled, .by = g.by() }) catch |err| {
             g.a.destroy(c);
             callback.drop();
             return h.explained(err, address);
@@ -270,6 +277,20 @@ test "a callback gets and changes the registers, and is dropped with its hook or
     try testing.expect(adder.dropped);
     try testing.expectEqual(12, f.*(3, 4));
 
+    var later: Adder = .{};
+    const off = try h.get(h.game.hooks().mid(@ptrCast(@constCast(&product)), .owned(&later, Adder.call, Adder.drop), .{ .enabled = false }));
+    defer off.drop();
+    try testing.expectEqual(12, f.*(3, 4));
+    try testing.expectEqual(0, later.reached);
+    off.setEnabled(true);
+    try testing.expectEqual(40, f.*(3, 4));
+
+    try testing.expectError(error.NotFound, h.game.hooks().mid(null, .init(&later, Adder.call), .{ .without = .from("nothing's added") }));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const said = (try h.log.since(arena.allocator(), 0)).entries.slice();
+    try testing.expectEqualStrings("can't hook the game, so nothing's added: the code to hook wasn't found", said[said.len - 1].message.slice());
+
     var other: Adder = .{};
     try testing.expectError(error.InvalidAddress, h.game.hooks().mid(@ptrFromInt(0x10), .owned(&other, Adder.call, Adder.drop), .{}));
     try testing.expectEqualStrings("nothing to hook at 0x10", rt.explanation(h.runtime, error.InvalidAddress));
@@ -301,7 +322,7 @@ test "closing takes hooks out, newest first, and dropping one after does nothing
 /// A detour that waits forever, until it's cancelled.
 const Waiter = struct {
     var tasks: W.Tasks = undefined;
-    var in: std.atomic.Value(bool) = .init(false);
+    var in: os.atomic.Value(bool) = .init(false);
     var told = false;
 
     fn detour(a: u32, _: u32) callconv(.c) u32 {

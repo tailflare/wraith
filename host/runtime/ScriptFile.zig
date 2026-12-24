@@ -1,4 +1,4 @@
-//! A running file. Each namespace's code is a block, started from the top and stopped in reverse. Files with tweaks start blocks only when wanted.
+//! A running file. Each namespace's code is a block, started from the top, stopped in reverse. Those of tweaks start when wanted.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -34,6 +34,7 @@ files: *ScriptFiles,
 
 /// Its key here, which its tweaks' ids start with.
 key: []const u8,
+
 place: Place,
 task: Fibers.Group = .{},
 
@@ -71,6 +72,7 @@ busy: bool = false,
 
 /// It's for a family of games, so it restarts when the chosen one changes.
 in_family: bool = false,
+
 state: W.ScriptFileState = .starting,
 problems: []const Problem = &.{},
 
@@ -103,6 +105,7 @@ pub const Place = struct {
 pub const Problem = struct {
     /// Empty for this one.
     file: []const u8 = "",
+
     line: u32 = 0,
     column: u32 = 0,
     message: []const u8,
@@ -245,6 +248,7 @@ pub const Running = struct {
 
     /// The `Tweaks.hashOf` each one's values, as its code last heard.
     heard: []u64 = &.{},
+
     live: Tweaks.Live = undefined,
 
     /// The languages it has code in.

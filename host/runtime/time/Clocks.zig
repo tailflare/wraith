@@ -27,6 +27,7 @@ const Clock = struct {
 
     /// Once all of its functions are.
     hooked: os.atomic.Value(bool) = .init(false),
+
     hooks: [4]?*Hook = @splat(null),
 };
 

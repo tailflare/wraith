@@ -20,6 +20,7 @@ const Self = @This();
 
 state: State,
 memory: Memory = .local,
+
 /// Copy of the code it came from. `rip`, `follow` and `rel32` read it, since live code may be hooked.
 source: CodeSource = .live,
 

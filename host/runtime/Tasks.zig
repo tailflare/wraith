@@ -164,6 +164,31 @@ pub fn serve(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void)
     return true;
 }
 
+/// Runs `function` as `serve` does and waits for it, on a thread of the game's. False if it can't run.
+pub fn serveNow(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) bool {
+    const C = struct {
+        tasks: *Tasks,
+        ctx: @TypeOf(ctx),
+
+        /// A futex. Nothing may touch this after it's set.
+        done: atomic.Value(u32) = .init(0),
+
+        const C = @This();
+
+        fn run(c: *C) void {
+            const f = c.tasks.fibers;
+            function(c.ctx);
+            const word = &c.done.raw;
+            c.done.store(1, .release);
+            f.futexWake(word, 1);
+        }
+    };
+    var c: C = .{ .tasks = t, .ctx = ctx };
+    if (!t.serve(&c, C.run)) return false;
+    while (c.done.load(.acquire) == 0) t.fibers.futexWait(&c.done.raw, 0, false, null) catch unreachable;
+    return true;
+}
+
 /// Frees this task's data when it ends, as its stack is reused.
 pub fn letGo() void {
     skry_rt.letGo();

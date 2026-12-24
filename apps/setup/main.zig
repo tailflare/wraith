@@ -1,5 +1,5 @@
-//! `wraith-setup.exe`: installs Wraith for this user, downloading its newest release. Each release has it as `Wraith.exe`,
-//! which is what the Start menu runs: in an install it opens the launcher, and `--uninstall` takes it all out.
+//! `wraith-setup.exe`: installs Wraith for this user, downloading its newest release. `--uninstall` takes it out.
+//! It's also each release's `Wraith.exe`, which opens the launcher when it's in an install.
 
 const std = @import("std");
 const os = @import("lib_os");

@@ -1,4 +1,4 @@
-//! Tells `wraith-helper` about a crash over a pipe. The process may be broken by then, so everything is set up ahead and memory comes straight from Windows.
+//! Tells `wraith-helper` about a crash over a pipe. All is set up ahead, with memory from Windows, as the process may be broken by then.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,6 +16,7 @@ var memory: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
 
 /// What the helper is sent, filled in ahead of time.
 pub var crash: L.Crash = undefined;
+
 var helper_exe: []const u8 = "";
 var after: L.AfterCrash = .handBack;
 

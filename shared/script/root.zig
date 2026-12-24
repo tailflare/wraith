@@ -53,6 +53,7 @@ pub const Fail = error{ OutOfMemory, Raise };
 pub const Object = struct {
     /// Its data pointer and table, or a COM or Virtual object's address alone.
     pair: [2]usize,
+
     type: Type,
 
     /// What its `Skry.AnyValue`s or `Skry.Any`s are: the `T` a generic function was asked for.
@@ -79,6 +80,7 @@ pub const Life = struct {
 
     /// Its `wraith`'s.
     tasks: W.Tasks,
+
     is_over: bool = false,
 
     /// Every `Object` that's `owned`.
@@ -94,6 +96,7 @@ pub const Life = struct {
 
 /// Memory viewed as a struct.
 pub const View = struct { at: usize, type: DeclId };
+
 /// Promises all have the same table except for `take`, so any can be waited on as this.
 pub const AnyPromise = Skry.Promise(u8);
 
@@ -138,8 +141,10 @@ pub fn Script(comptime L: type) type {
         /// A script's unit, API, stand-ins and calls. The language's own struct has it as `core`.
         pub const Core = struct {
             gpa: Allocator,
-            /// The file's or console's, with its own `wraith`.
+
+            /// The file's or console's, with its `wraith`.
             life: Life,
+
             source: W.ScriptSource,
             runtime: rt.Runtime,
             tasks: W.Tasks,
@@ -148,6 +153,7 @@ pub fn Script(comptime L: type) type {
 
             /// The unit and everything derived from it.
             arena: std.heap.ArenaAllocator,
+
             unit: *const Unit,
             variant: usize,
             names: std.hash_map.String(DeclId) = .empty,
@@ -173,21 +179,23 @@ pub fn Script(comptime L: type) type {
 
             /// Ones native code no longer uses, freed by whoever locks next.
             dead: ?*Serve.Callback = null,
+
             dead_lock: sync.SpinLock = .{},
 
-            /// Files being required now, by key.
+            /// Files being required, by key.
             requiring: std.hash_map.String(void) = .empty,
 
             /// Its hooks, newest first.
             hooked: ?*Hooks.Hooked = null,
 
-            /// A `.wrs`'s own functions in this language, once started, and its parts that are, by index.
+            /// A `.wrs`'s functions in this language, once started, and its started parts, by index.
             made: std.hash_map.Auto(DeclId, *Hooks.Hooked) = .empty,
             made_lock: sync.SpinLock = .{},
             parts: std.hash_map.Auto(u32, Parts.Started) = .empty,
 
             /// Every `Repl` on it.
             repls: std.DoublyLinkedList = .{},
+
             repls_lock: sync.SpinLock = .{},
 
             /// Calls' scratch.
@@ -375,7 +383,7 @@ pub fn Script(comptime L: type) type {
                 if (core.tables.contains(o.pair[1])) {
                     const cb: *Serve.Callback = @ptrFromInt(o.pair[0]);
                     const v = L.fromHeld(on, cb.held);
-                    // The script's own object again, with nothing to free
+                    // The script's object again, with nothing to free
                     if (o.owned) core.bury(cb);
                     return v;
                 }
@@ -453,14 +461,14 @@ pub fn Script(comptime L: type) type {
                 return @intCast(core.unit.mem(t, core.variant).size);
             }
 
-            /// Whether scripts have `d` itself, to ask for it or for what's in it: a struct, or a trait of Skry's own.
+            /// Whether scripts have `d` itself, to ask for it or for what's in it: a struct, or a trait that isn't Skry's.
             pub fn isType(core: *const Core, d: DeclId) bool {
                 const x = core.unit.decl(d);
                 if (x.kind == .trait) return x.generics.len == 0 and x.instance == null and x.kind.trait.dispatch == .object and !core.unit.isSkry(d);
                 return core.isViewed(d);
             }
 
-            /// Whether a pointer to `d` is a view of it: it's laid out, or one of the game's own opaque ones.
+            /// Whether a pointer to `d` is a view of it: it's laid out, or one of the game's opaque types.
             pub fn isViewed(core: *const Core, d: DeclId) bool {
                 return core.isLaidOut(d) or (core.unit.decl(d).kind == .@"opaque" and !core.unit.isSkry(d));
             }
@@ -484,6 +492,7 @@ pub fn Script(comptime L: type) type {
 
             /// What owns the things it makes.
             life: *Life,
+
             room: *Room,
 
             /// Memory for copies during the call, and for results until they're taken.
@@ -515,6 +524,7 @@ pub fn Script(comptime L: type) type {
 
             /// The `[Parks]` function's async version it's calling.
             async_version: ?*const Unit.Trait.Method = null,
+
             is_room_taken: bool = false,
 
             /// Its arguments' memory if the call's promise needs it until it settles, to give back to `rooms`.
@@ -538,7 +548,7 @@ pub fn Script(comptime L: type) type {
                 return error.Raise;
             }
 
-            /// The called function now owns its arguments.
+            /// The called function owns its arguments from here.
             pub fn handOver(cx: *Call) void {
                 cx.made.clearRetainingCapacity();
             }
@@ -607,7 +617,7 @@ pub fn Script(comptime L: type) type {
                     // Dropped by the script, so not again when it's collected
                     if (o.owned and dispatch == .object and dropSlot(u, d) == x.slot) Core.given(o);
                     const gave = try call(cx, name, x.method.signature, plan, table[x.slot], args);
-                    // Ends the script's own loops. Waiting again would only end at once
+                    // Ends the script's loops, as waiting again would only end at once
                     if (x.method.async_version != null and core.tasks.checkCancel()) {
                         core.tasks.recancel();
                         return raise(cx, name, cancelled);
@@ -735,7 +745,7 @@ pub fn Script(comptime L: type) type {
             return give(cx, name, cx.core.valueAt(t, into));
         }
 
-        /// `x` as the script's own.
+        /// `x` as a value of the script's language.
         pub fn push(cx: *Call, x: Value) Fail!Val {
             return pushed(cx, x) catch |err| switch (err) {
                 error.OutOfMemory => error.OutOfMemory,
@@ -1137,7 +1147,7 @@ pub const Method = struct {
     trait: DeclId,
 };
 
-/// Every method of `d` and its bases, its own first. Skry traits nest each base's table, while COM and Virtual ones continue it.
+/// Every method of `d`, then its bases'. Skry traits nest each base's table, while COM and Virtual ones continue it.
 pub fn methodsOf(a: Allocator, u: *const Unit, d: DeclId, variant: usize) error{OutOfMemory}![]const Method {
     var out: std.ArrayList(Method) = .empty;
     try addMethods(a, u, d, variant, 0, &out);

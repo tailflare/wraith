@@ -12,7 +12,7 @@ pub const Error = error{ OutOfMemory, InvalidPath, NotLoaded };
 
 /// Loads `path`, its own dependencies found beside it first.
 pub fn open(a: std.mem.Allocator, path: []const u8) Error!Library {
-    const wide = std.unicode.utf8ToUtf16LeAllocZ(a, path) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidPath;
+    const wide = try sys.wide(a, path) orelse return error.InvalidPath;
     defer a.free(wide);
     const module = L.LoadLibraryExW(wide, sys.none(sys.Win32.Foundation.HANDLE), .{ .LOAD_WITH_ALTERED_SEARCH_PATH = true });
     if (sys.isNull(module)) return error.NotLoaded;
@@ -21,10 +21,19 @@ pub fn open(a: std.mem.Allocator, path: []const u8) Error!Library {
 
 /// `path` if it's loaded already, without loading it again.
 pub fn loaded(a: std.mem.Allocator, path: []const u8) Error!?Library {
-    const wide = std.unicode.utf8ToUtf16LeAllocZ(a, path) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidPath;
+    const wide = try sys.wide(a, path) orelse return error.InvalidPath;
     defer a.free(wide);
     const module = L.GetModuleHandleW(wide);
     return if (sys.isNull(module)) null else .{ .module = module };
+}
+
+/// `name` if it's loaded already, held until this is closed, once it's initialized.
+pub fn ready(a: std.mem.Allocator, name: []const u8) ?Library {
+    const modules = @import("module.zig");
+    const path = (modules.pathOf(a, modules.findBase(name) orelse return null) catch return null) orelse return null;
+    defer a.free(path);
+    // Loading it again waits until it's initialized
+    return open(a, path) catch null;
 }
 
 /// Export `name` as `T`, a function pointer type.
@@ -41,7 +50,7 @@ pub fn close(l: Library) void {
     _ = sys.Win32.Foundation.FreeLibrary(l.module);
 }
 
-/// The one holding `address`, like this code's own DLL, without holding it loaded.
+/// The one holding `address`, like this code's DLL, without holding it loaded.
 pub fn containing(address: *const anyopaque) ?Library {
     return at(@intFromPtr(address), L.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT);
 }
@@ -65,12 +74,9 @@ pub fn pin(address: *const anyopaque) void {
     _ = L.GetModuleHandleExW(flags, @ptrCast(@alignCast(address)), &module);
 }
 
-/// Its path. Null for the exe's own.
+/// Its path, or the exe's for null.
 pub fn pathAlloc(l: ?Library, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u8 {
-    var buf: [32768]u16 = undefined;
-    const n = L.GetModuleFileNameW(if (l) |x| x.module else sys.none(sys.Win32.Foundation.HMODULE), &buf[0], buf.len);
-    if (n == 0 or n == buf.len) return error.Unexpected;
-    return std.unicode.utf16LeToUtf8Alloc(a, buf[0..n]) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
+    return try @import("module.zig").pathOf(a, if (l) |x| x.base() else 0) orelse return error.Unexpected;
 }
 
 /// Unloads it and ends this thread, so its own code can unload it.
@@ -88,6 +94,10 @@ test "kernel32's exports" {
     try std.testing.expectError(error.NotLoaded, open(std.testing.allocator, "nothing-here.example.dll"));
     try std.testing.expect(try loaded(std.testing.allocator, "kernel32.dll") != null);
     try std.testing.expectEqual(null, try loaded(std.testing.allocator, "nothing-here.example.dll"));
+    const held = ready(std.testing.allocator, "kernel32.dll").?;
+    defer held.close();
+    try std.testing.expectEqual(k.base(), held.base());
+    try std.testing.expectEqual(null, ready(std.testing.allocator, "nothing-here.example.dll"));
     const ours = containing(@ptrCast(&open)).?;
     const exe = try pathAlloc(ours, std.testing.allocator);
     defer std.testing.allocator.free(exe);

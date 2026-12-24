@@ -35,6 +35,8 @@ fn module(l: Layers) *std.Build.Module {
     m.addImport("shared_themes", l.shared.themes);
     m.addImport("shared_updating", l.shared.updating);
     m.addImport("shared_about", l.shared.about);
+    m.addImport("shared_about_page", l.shared.about_page);
+    m.addImport("shared_plugin_listing", l.shared.plugin_listing);
     m.addImport("lib_view", l.lib.view);
     m.addImport("lib_picker", l.lib.picker);
     m.addImport("shared_log_lines", l.shared.log_lines);

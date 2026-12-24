@@ -36,7 +36,7 @@ struct Pose {
 
 /// Null values stay the game's.
 struct BoneOverride {
-    /// A bone in its entity's `Skeleton`. Ignored if it no longer exists.
+    /// A bone in its entity's `Skeleton`. Ignored if it doesn't exist.
     [Hidden] bone: PartId,
 
     /// `onTop` goes on top of the game's. The others replace it, relative to its parent.

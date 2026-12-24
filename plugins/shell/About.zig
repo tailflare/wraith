@@ -2,12 +2,11 @@
 
 const std = @import("std");
 const view = @import("lib_view");
+const about = @import("shared_about_page");
 const wraith = @import("wraith");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = wraith.Wraith;
-
-const about = view.about;
 
 const About = @This();
 

@@ -29,6 +29,7 @@ lock: os.sync.Mutex = .{},
 
 /// The game's, or the daemon's.
 pid: ?u32 = null,
+
 picks: u32 = 0,
 
 /// Read but not shown yet. Reading pauses until it's taken.

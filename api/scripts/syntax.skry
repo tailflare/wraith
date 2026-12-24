@@ -14,12 +14,14 @@ struct SyntaxValue {
 struct SyntaxArgument {
     /// Empty without one, as in `Range(1, 5)`.
     name: string = "",
+
     value: SyntaxValue,
 }
 
 struct SyntaxAttribute {
     /// As written, like `Label`.
     name: string,
+
     arguments: []const SyntaxArgument,
 }
 
@@ -29,10 +31,12 @@ struct SyntaxPart {
 
     /// The full name, like `Combat.MaxBravery`. For code, its language.
     name: string,
+
     doc: string,
 
     /// From its doc or attributes to just past it, in bytes.
     start: u32,
+
     end: u32,
     attributes: []const SyntaxAttribute,
 
@@ -67,6 +71,7 @@ error SyntaxError {
 
     /// It can't be written there.
     InvalidValue,
+
     Failed,
 }
 
@@ -105,6 +110,7 @@ trait Syntax {
 
     /// The edit that adds a field to the struct, union or bitfield `type`.
     fn addField(text: string, type: string, field: SyntaxField) SyntaxError!SyntaxEdit;
+
     fn setFieldType(text: string, type: string, field: string, to: string, nextAt: ?u32) SyntaxError!SyntaxEdit;
 
     /// Renames a field or an enum's member.
@@ -115,6 +121,7 @@ trait Syntax {
 
     /// Adds a member to the end of an enum or error set. If `value` is empty, it's the last one plus 1.
     fn addMember(text: string, type: string, name: string, value: string) SyntaxError!SyntaxEdit;
+
     fn setMember(text: string, type: string, name: string, value: string) SyntaxError!SyntaxEdit;
 
     /// Sets a struct's size in bytes, including padding at the end.

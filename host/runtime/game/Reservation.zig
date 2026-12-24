@@ -19,6 +19,7 @@ game: *Game,
 
 /// Guards `relays`.
 lock: os.sync.Mutex = .{},
+
 places: std.ArrayList(*claims.Claim) = .empty,
 memory: std.ArrayList(Game.Held) = .empty,
 relays: std.ArrayList(Relay) = .empty,

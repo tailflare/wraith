@@ -3,7 +3,10 @@
 const std = @import("std");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
-const handlers = @import("lib_view").handlers;
+const lib_view = @import("lib_view");
+const listing = @import("shared_plugin_listing");
+const handlers = lib_view.handlers;
+const answered = lib_view.answered;
 const copied = @import("lib_memory").copied;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
@@ -83,7 +86,7 @@ pub fn init(a: std.mem.Allocator, api: W.Api) PluginsPage {
 }
 
 pub fn deinit(p: *PluginsPage) void {
-    inline for (.{ &p.asking_running, &p.asking_listed, &p.changing, &p.setting, &p.reloading, &p.asking_work, &p.watching }) |x| if (x.table != null) x.drop();
+    inline for (.{ &p.asking_running, &p.asking_listed, &p.changing, &p.setting, &p.reloading, &p.asking_work, &p.watching }) |x| x.drop();
     p.work_text.deinit(p.a);
     p.running.clear();
     p.listed.clear();
@@ -120,71 +123,28 @@ fn ask(p: *PluginsPage) void {
 
 /// Takes any answers, then asks again if it's time.
 fn hear(p: *PluginsPage) void {
-    if (p.asking_running.table != null and p.asking_running.settled()) {
-        const x = p.asking_running;
-        p.asking_running = .none;
-        defer x.drop();
-        var out: skry.Slice(W.PluginInfo) = undefined;
-        if (x.take(&out)) |_| p.running.set(p.a, out.slice()) else |_| {}
-    }
-    if (p.asking_listed.table != null and p.asking_listed.settled()) {
-        const x = p.asking_listed;
-        p.asking_listed = .none;
-        defer x.drop();
-        var out: skry.Result(W.CatalogError, skry.Slice(W.PluginListing)) = undefined;
-        x.take(&out) catch {};
-        // Without the daemon the list stays as it was
-        if (out.get()) |list| p.listed.set(p.a, list.slice()) else |_| {}
-    }
-    if (p.changing.table != null and p.changing.settled()) {
-        const x = p.changing;
-        p.changing = .none;
-        defer x.drop();
-        var out: skry.Result(W.CatalogError, skry.Slice(W.PluginChange)) = undefined;
-        if (x.take(&out)) |_| {
-            if (out.get()) |changes| p.told(changes.slice()) else |err| p.failed(err);
-        } else |err| p.failed(err);
+    if (answered(&p.asking_running)) |got| if (got) |list| p.running.set(p.a, list) else |_| {};
+    // Without the daemon the list stays as it was
+    if (answered(&p.asking_listed)) |got| if (got) |list| p.listed.set(p.a, list) else |_| {};
+    if (answered(&p.changing)) |got| {
+        if (got) |changes| p.told(changes) else |err| p.failed(err);
         p.done();
     }
-    if (p.setting.table != null and p.setting.settled()) {
-        const x = p.setting;
-        p.setting = .none;
-        defer x.drop();
-        var out: W.PluginError = undefined;
-        if (x.take(&out)) |_| out.check() catch |err| p.failed(err) else |err| p.failed(err);
+    for ([_]*Skry.Promise(W.PluginError){ &p.setting, &p.reloading }) |slot| if (answered(slot)) |got| {
+        got catch |err| p.failed(err);
         p.wanted.running = true;
-    }
-    if (p.reloading.table != null and p.reloading.settled()) {
-        const x = p.reloading;
-        p.reloading = .none;
-        defer x.drop();
-        var out: W.PluginError = undefined;
-        if (x.take(&out)) |_| out.check() catch |err| p.failed(err) else |err| p.failed(err);
+    };
+    if (answered(&p.asking_work)) |got| if (got) |work| p.heardWork(work) else |_| {};
+    if (answered(&p.watching)) |got| if (got) |now| {
+        p.seen = now.change;
+        p.wanted.running = p.wanted.running or now.list;
+        p.wanted.listed = p.wanted.listed or now.available;
+        p.wanted.work = p.wanted.work or now.work;
+    } else |_| {
+        // Without the daemon, its own list's still asked for now and then
+        p.retry_at = p.api.time().real() + every;
         p.wanted.running = true;
-    }
-    if (p.asking_work.table != null and p.asking_work.settled()) {
-        const x = p.asking_work;
-        p.asking_work = .none;
-        defer x.drop();
-        var out: W.PluginWork = undefined;
-        if (x.take(&out)) |_| p.heardWork(out) else |_| {}
-    }
-    if (p.watching.table != null and p.watching.settled()) {
-        const x = p.watching;
-        p.watching = .none;
-        defer x.drop();
-        var out: W.PluginsChanged = undefined;
-        if (x.take(&out)) |_| {
-            p.seen = out.change;
-            p.wanted.running = p.wanted.running or out.list;
-            p.wanted.listed = p.wanted.listed or out.available;
-            p.wanted.work = p.wanted.work or out.work;
-        } else |_| {
-            // Without the daemon, its own list's still asked for now and then
-            p.retry_at = p.api.time().real() + every;
-            p.wanted.running = true;
-        }
-    }
+    };
     p.ask();
 }
 
@@ -248,13 +208,11 @@ fn toast(p: *PluginsPage, kind: Ui.ToastKind, title: []const u8, text: []const u
 }
 
 fn titleOf(p: *const PluginsPage, id: []const u8) []const u8 {
-    for (p.listed.items) |*l| if (std.mem.eql(u8, l.id.slice(), id)) return l.manifest.plugin.title.slice();
-    return id;
+    return listing.titleOf(p.listed.items, id);
 }
 
 fn listingOf(p: *const PluginsPage, id: []const u8) ?*const W.PluginListing {
-    for (p.listed.items) |*l| if (std.mem.eql(u8, l.id.slice(), id)) return l;
-    return null;
+    return listing.find(p.listed.items, id);
 }
 
 fn infoOf(p: *const PluginsPage, id: []const u8) ?*const W.PluginInfo {
@@ -262,23 +220,11 @@ fn infoOf(p: *const PluginsPage, id: []const u8) ?*const W.PluginInfo {
     return null;
 }
 
-/// Whether the catalog has a newer version than the one installed.
-fn hasUpdate(l: *const W.PluginListing) bool {
-    if (l.builtin or l.byHand) return false;
-    const have = l.installed.optional() orelse return false;
-    const now = std.SemanticVersion.parse(have) catch return !std.mem.eql(u8, have, l.manifest.plugin.version.slice());
-    const next = std.SemanticVersion.parse(l.manifest.plugin.version.slice()) catch return false;
-    return next.order(now) == .gt;
-}
-
-fn toneOf(t: W.TagTone) Ui.Tone {
-    return switch (t) {
-        .main => .main,
-        .second => .second,
-        .warning => .warning,
-        .danger => .danger,
-        else => .plain,
-    };
+/// The titles of `ids`, or the ids of any not running.
+fn namesOf(p: *const PluginsPage, a: std.mem.Allocator, ids: []const skry.String) ![]const []const u8 {
+    const names = try a.alloc([]const u8, ids.len);
+    for (ids, names) |id, *name| name.* = if (p.infoOf(id.slice())) |one| one.title.slice() else id.slice();
+    return names;
 }
 
 fn isMore(l: *const W.PluginListing) bool {
@@ -306,7 +252,7 @@ fn setTab(p: *PluginsPage, tab: u32) void {
 fn here(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
     if (!p.running.heard) return ui.with(.{ .tone = .quiet }).text("Loading…");
     var updates: usize = 0;
-    for (p.listed.items) |*l| updates += @intFromBool(hasUpdate(l));
+    for (p.listed.items) |*l| updates += @intFromBool(listing.hasUpdate(l));
     const top = ui.row();
     top.gap();
     top.with(.{ .enabled = p.reloading.table == null }).button("RELOAD ALL", try handlers.press(a, reload, .{ p, "" }));
@@ -341,7 +287,7 @@ fn here(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
 
 fn rank(p: *const PluginsPage, one: *const W.PluginInfo) u2 {
     const essential = if (p.listingOf(one.id.slice())) |l| l.essential else false;
-    return if (essential) 0 else if (one.neededBy.len > 0) 2 else 1;
+    return listing.rank(essential, one.neededBy.len);
 }
 
 /// Built-ins and essentials, which are only turned off after a warning.
@@ -370,9 +316,8 @@ fn row(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.PluginI
 
     var said: std.ArrayList(u8) = .empty;
     try said.print(a, "{s} {s} in this game. Turn it off only if it causes trouble.", .{ if (one.source == .builtin) "Wraith comes with" else if (p.isSet(one)) "Wraith needs" else "Other plugins need", one.title.slice() });
-    const by = one.neededBy.slice();
-    for (by, 0..) |x, i| try said.print(a, "{s}{s}", .{ if (i == 0) " " else if (i + 1 == by.len) " and " else ", ", if (p.infoOf(x.slice())) |i_| i_.title.slice() else x.slice() });
-    if (by.len > 0) try said.appendSlice(a, if (by.len == 1) " needs it, so it stops too." else " need it, so they stop too.");
+    const by = try p.namesOf(a, one.neededBy.slice());
+    if (by.len > 0) try said.print(a, " {s} {s}", .{ try listing.joined(a, by), if (by.len == 1) "needs it, so it stops too." else "need it, so they stop too." });
     const box = ui.with(.{ .tone = .warning, .spacing = 10 }).card();
     box.text(said.items);
     const acts = box.with(.{ .spacing = 10 }).row();
@@ -388,18 +333,13 @@ fn detail(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.Plug
     ui.with(.{ .size = .small, .tone = .quiet }).text(if (author) |by| try std.fmt.allocPrint(a, "by {s} · {s}", .{ by, one.version.slice() }) else one.version.slice());
     if (one.problem.optional()) |why| ui.with(.{ .tone = .danger }).text(why);
     if (l) |x| if (x.manifest.plugin.summary.optional()) |summary| ui.text(summary);
-    const by = one.neededBy.slice();
-    if (by.len > 0) {
-        var names: std.ArrayList(u8) = .empty;
-        for (by, 0..) |x, i| try names.print(a, "{s}{s}", .{ if (i > 0) ", " else "", if (p.infoOf(x.slice())) |i_| i_.title.slice() else x.slice() });
-        ui.named("Needed by").text(names.items);
-    }
+    if (one.neededBy.len > 0) ui.named("Needed by").text(try std.mem.join(a, ", ", try p.namesOf(a, one.neededBy.slice())));
     if (one.source == .dev) ui.named("Folder").text(one.folder.slice());
     const acts = ui.with(.{ .spacing = 10 }).flow();
     if (!one.off) acts.with(.{ .enabled = p.reloading.table == null }).button("RELOAD", try handlers.press(a, reload, .{ p, id }));
     const x = l orelse return;
     const working = p.isWorking();
-    if (hasUpdate(x)) acts.with(.{ .tone = .main, .enabled = !working }).button(try std.fmt.allocPrint(a, "UPDATE {s}", .{x.manifest.plugin.version.slice()}), try handlers.press(a, update, .{ p, id }));
+    if (listing.hasUpdate(x)) acts.with(.{ .tone = .main, .enabled = !working }).button(try std.fmt.allocPrint(a, "UPDATE {s}", .{x.manifest.plugin.version.slice()}), try handlers.press(a, update, .{ p, id }));
     if (x.page.optional()) |page| acts.button("ON THE SITE", try handlers.press(a, follow, .{ p, try a.dupe(u8, page) }));
     if (x.installed.optional() != null and !x.builtin and !x.byHand and !x.essential) {
         const warning = std.mem.eql(u8, p.uninstall_warning.items, id);
@@ -407,11 +347,8 @@ fn detail(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.Plug
         const press = if (above.len > 0) try handlers.press(a, warnUninstall, .{ p, id }) else try handlers.press(a, uninstall, .{ p, id });
         acts.with(.{ .tone = .danger, .enabled = !working, .on = warning }).button(if (above.len > 0) "UNINSTALL…" else "UNINSTALL", press);
         if (warning) {
-            var said: std.ArrayList(u8) = .empty;
-            for (above, 0..) |n, i| try said.print(a, "{s}{s}", .{ if (i == 0) "" else if (i + 1 == above.len) " and " else ", ", p.titleOf(n.slice()) });
-            try said.print(a, " {s} on {s} and won't start without it, so {s} uninstalled too.", .{ if (above.len == 1) "relies" else "rely", one.title.slice(), if (above.len == 1) "it's" else "they're" });
             const box = ui.with(.{ .tone = .warning, .spacing = 10 }).card();
-            box.text(said.items);
+            box.text(try listing.takesAlong(a, p.listed.items, one.title.slice(), above));
             const sure = box.with(.{ .spacing = 10 }).row();
             sure.with(.{ .tone = .danger }).button(if (above.len == 1) "UNINSTALL BOTH" else "UNINSTALL ALL", try handlers.press(a, uninstall, .{ p, id }));
             sure.button("KEEP THEM", .init(p, unwarnUninstall));
@@ -433,7 +370,7 @@ fn getMore(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
         if (l.manifest.plugin.summary.optional()) |summary| about.with(.{ .tone = .quiet }).text(summary);
         if (l.tags.len > 0) {
             const tags = about.with(.{ .spacing = 6 }).flow();
-            for (l.tags.slice()) |t| tags.with(.{ .key = t.id, .size = .small, .tone = toneOf(t.tone) }).tag(t.title.slice());
+            for (l.tags.slice()) |t| tags.with(.{ .key = t.id, .size = .small, .tone = listing.toneOf(t.tone) }).tag(t.title.slice());
         }
         if (std.mem.eql(u8, p.busy.items, id)) {
             c.with(.{ .size = .small, .tone = .main }).text("INSTALLING…");

@@ -30,7 +30,7 @@ now: Now = .{},
 /// An added camera to pick once it's made, by its key.
 waiting: ?u32 = null,
 
-/// Who the picks are of, each once, kept between looks so they don't allocate.
+/// Who the picks are of, each once. Reused, so looking doesn't allocate.
 tops: std.ArrayList(W.EntityId) = .empty,
 
 pub const Now = struct {
@@ -112,7 +112,7 @@ fn read(x: *Commands) !Now {
         now.edited = true;
         break;
     };
-    if (scene.components(W.SkeletonOverride).applied() == .yes) for (v.having("Wraith.Skeleton")) |one| {
+    if (scene.components(W.SkeletonOverride).applied() == .yes) for (v.having(W.Skeleton)) |one| {
         if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
         for (pose.bonesOf(scene, v, one)) |b| if (b.parent.get() != null and b.rest.get() != null) {
             now.can_rest = true;
@@ -185,7 +185,7 @@ pub fn reset(x: *Commands) void {
     for (v.edits()) |one| {
         if (!isUnder(scene, v, one.entity, tops)) continue;
         const name = one.component.slice();
-        (if (one.kind == .state) scene.remove(one.entity, name) else scene.letGo(one.entity, name)) catch |err| std.log.warn("can't reset {s}: {t}", .{ name, err });
+        (if (one.kind == .state) scene.removeNamed(one.entity, name) else scene.letGoNamed(one.entity, name)) catch |err| std.log.warn("can't reset {s}: {t}", .{ name, err });
     }
     x.steps.did("Reset");
 }
@@ -212,7 +212,7 @@ pub fn restPose(x: *Commands) void {
     const tops = x.topsOf(scene, v, x.picker.all()) catch return;
     var edits: std.ArrayList(W.BoneOverride) = .empty;
     defer edits.deinit(x.a);
-    for (v.having("Wraith.Skeleton")) |one| {
+    for (v.having(W.Skeleton)) |one| {
         if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
         edits.clearRetainingCapacity();
         for (pose.bonesOf(scene, v, one)) |b| {
@@ -303,7 +303,7 @@ pub fn removeCamera(x: *Commands) void {
 /// Shows and picks the camera added for `key`, once it's there. One undo step.
 fn pickAdded(x: *Commands, scene: W.Scene, v: W.SceneView, key: u32) void {
     const added = scene.components(W.AddedCamera);
-    for (v.having("Wraith.AddedCamera")) |e| {
+    for (v.having(W.AddedCamera)) |e| {
         const one = added.read(v, e) orelse continue;
         if (one.key != key) continue;
         x.waiting = null;

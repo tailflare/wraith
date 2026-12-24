@@ -25,6 +25,7 @@ pub const Draw = @typeInfo(@TypeOf(W.Overlay.add)).@"fn".param_types[2].?;
 pub const Place = struct {
     /// The live picture's address, or 0 for the game.
     id: usize = 0,
+
     size: Vec2f,
     seen: gpu.Live.Seen,
 };
@@ -41,6 +42,7 @@ drawers: std.ArrayList(*Drawer) = .empty,
 
 /// In the order added, except a gizmo, which moves to the end when shown again.
 worlds: std.ArrayList(*WorldDrawing) = .empty,
+
 last: u32 = 0,
 
 /// Once no plugin's left.
@@ -167,12 +169,8 @@ const Drawer = struct {
         x.thing.drop();
     }
 
-    fn of(t: *Things.Thing) *Drawer {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn end(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Drawer);
         {
             x.host.lock.lock();
             defer x.host.lock.unlock();
@@ -183,7 +181,7 @@ const Drawer = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const x = of(t);
+        const x = t.as(Drawer);
         x.host.a.destroy(x);
     }
 };

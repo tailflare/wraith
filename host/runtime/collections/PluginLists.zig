@@ -18,6 +18,7 @@ checked: ?PluginSkry.Checked.Seen = null,
 
 /// For `items`.
 a: std.mem.Allocator,
+
 items: ByType.ByType(PluginLists, Item) = .{},
 
 /// A list item, of which only the size is known.
@@ -37,13 +38,10 @@ const Item = struct {
 const Made = struct {
     /// First, as its table takes that.
     list: list.List,
+
     thing: Things.Thing,
 
     const table = list.List.tableWith(drop);
-
-    fn of(t: *Things.Thing) *Made {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
 
     fn drop(self: ?*anyopaque) callconv(.c) void {
         const l: *list.List = @ptrCast(@alignCast(self));
@@ -56,7 +54,7 @@ const Made = struct {
     }
 
     fn destroy(t: *Things.Thing) void {
-        const m = of(t);
+        const m = t.as(Made);
         m.list.deinit();
         list.gpa.destroy(m);
     }

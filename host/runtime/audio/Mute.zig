@@ -23,6 +23,7 @@ holds: os.atomic.Value(u32) = .init(0),
 
 /// The thread that plays ours, which is never silenced.
 ours: os.atomic.Value(u32) = .init(0),
+
 hooked: bool = false,
 
 /// For `handed`.

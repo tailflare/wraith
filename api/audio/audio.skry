@@ -3,6 +3,7 @@ namespace Wraith;
 error AudioError {
     /// It isn't a WAV, or it's compressed.
     InvalidSound,
+
     Failed,
 }
 
@@ -13,6 +14,7 @@ enum SystemSound { default, info, warning, error, question, notification }
 trait Sound: Skry.Owned {
     /// False once it has ended or was stopped, or if it couldn't be played.
     fn isPlaying() bool;
+
     fn stop() void;
 }
 

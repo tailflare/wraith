@@ -56,12 +56,8 @@ pub fn drop(x: *Lacking) void {
     x.thing.drop();
 }
 
-fn of(t: *Things.Thing) *Lacking {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 fn end(t: *Things.Thing) void {
-    const x = of(t);
+    const x = t.as(Lacking);
     const s = x.scene;
     s.lock.lock();
     defer s.lock.unlock();
@@ -71,7 +67,7 @@ fn end(t: *Things.Thing) void {
 }
 
 fn destroy(t: *Things.Thing) void {
-    const x = of(t);
+    const x = t.as(Lacking);
     const a = x.scene.a;
     if (x.fields) |names| free(a, names);
     a.destroy(x);

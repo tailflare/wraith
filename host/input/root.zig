@@ -32,6 +32,7 @@ pub const Owner = u16;
 pub const Origin = struct {
     /// An `HWND`, 0 for controllers.
     window: usize = 0,
+
     time: u32 = 0,
     source: W.InputSource = .injected,
     ours: bool = false,

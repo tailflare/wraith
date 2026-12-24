@@ -27,6 +27,7 @@ shown: bool = false,
 
 /// Only its top shows.
 folded: bool,
+
 sources: Sources,
 
 const Sources = struct {

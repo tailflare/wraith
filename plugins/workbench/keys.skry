@@ -19,6 +19,7 @@ namespace Wraith.Workbench;
     [Label("New disassembly"), Key("Ctrl+Shift+D")] newDisassembly: []const Ui.Chord,
     [Label("Go to Workspace")] workspace: []const Ui.Chord,
     [Label("Go to Explore")] explore: []const Ui.Chord,
+    [Label("Go to Rendering")] rendering: []const Ui.Chord,
     [Label("Go to Diagnostics")] diagnostics: []const Ui.Chord,
 }
 

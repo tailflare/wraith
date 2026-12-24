@@ -1,11 +1,9 @@
 namespace Wraith;
 
 struct DetailsSectionOptions {
-    /// Shown when the selection has this component, by full name, like `Wraith.Skeleton`.
-    component: string,
-
-    /// Skips things with this component, as that has its own section.
+    /// Skips things with this component, by full name, as that has its own section.
     without: string = "",
+
     title: string,
 
     /// The lowest is the first, then whichever was added first.
@@ -20,14 +18,17 @@ trait DetailsSection: Skry.Owned {
 
 /// Details of the selection, added by plugins. Any thread.
 ///
-///     api.details("studio").add({ component: "Wraith.Camera", title: "Camera" }, drawCamera);
+///     api.details("studio").add<Camera>({ title: "Camera" }, drawCamera);
 trait Details {
-    /// Adds a section. `draw` gets the matching `picks`, the active one last.
-    fn add(options: DetailsSectionOptions, draw: fn(ui: Ui.View, picks: []const Pick) void) ?DetailsSection;
+    /// Adds a section, shown when the selection has a `T`. `draw` gets the matching `picks`, the active one last.
+    fn add<T: struct>(options: DetailsSectionOptions, draw: fn(ui: Ui.View, picks: []const Pick) void) ?DetailsSection;
 
-    /// Shows every section for `picks` in one of this plugin's panels. Rebuild it when `generation` changes.
+    /// As `add`, by the component's full name.
+    fn addNamed(component: string, options: DetailsSectionOptions, draw: fn(ui: Ui.View, picks: []const Pick) void) ?DetailsSection;
+
+    /// Shows every section for `picks` in one of this plugin's panels. Rebuild it when `changes` does.
     fn show(ui: Ui.View, picks: []const Pick) void;
 
     /// Goes up when `show` would give something else for `picks`, except for live values.
-    fn generation(picks: []const Pick) u64;
+    fn changes(picks: []const Pick) u64;
 }

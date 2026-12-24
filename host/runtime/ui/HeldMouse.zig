@@ -37,19 +37,15 @@ pub fn create(s: *Windows, things: *Things, monitors: []const W.Monitor) !*HeldM
     return h;
 }
 
-fn of(t: *Things.Thing) *HeldMouse {
-    return @alignCast(@fieldParentPtr("thing", t));
-}
-
 fn end(t: *Things.Thing) void {
-    const h = of(t);
+    const h = t.as(HeldMouse);
     h.windows.held.store(null, .release);
     put(h.from);
     refresh();
 }
 
 fn destroy(t: *Things.Thing) void {
-    const h = of(t);
+    const h = t.as(HeldMouse);
     h.windows.a.destroy(h);
 }
 

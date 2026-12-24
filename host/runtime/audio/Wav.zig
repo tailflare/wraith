@@ -9,6 +9,7 @@ rate: u32,
 
 /// Which speakers they're for, 0 if it doesn't say.
 speakers: u32,
+
 sample: Sample,
 
 /// The file's.

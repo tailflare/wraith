@@ -183,6 +183,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
 
             /// Its taker's.
             a: Allocator,
+
             out: std.ArrayList(W.ScriptValue) = .empty,
 
             /// Adds `v`, and holds on to it if it can be expanded.

@@ -1,5 +1,4 @@
-//! A whole plugin in one file, a `.wrp`: a zip of its folder and its `Manifest`, and in `extra/` what isn't installed,
-//! like its symbols, which the site takes out.
+//! A whole plugin in one file, a `.wrp`: a zip of its folder and its `Manifest`, and in `extra/` what isn't installed, like its symbols, which the site takes out.
 
 const std = @import("std");
 const lib_files = @import("lib_files");

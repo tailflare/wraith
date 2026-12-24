@@ -41,18 +41,14 @@ pub fn shortcut(gpa: std.mem.Allocator, path: []const u8, target: []const u8, de
     if (!com.ok(Com.CoCreateInstance(&class, null, .{ .CLSCTX_INPROC_SERVER = true }, @constCast(&Shell.IShellLinkW.IID), &made))) return error.Unexpected;
     defer com.release(made);
     const link: *Shell.IShellLinkW = @ptrCast(@alignCast(made));
-    const exe = try wide(a, target);
+    const exe = try sys.wide(a, target) orelse return error.Unexpected;
     if (!com.ok(link.SetPath(exe))) return error.Unexpected;
-    _ = link.SetDescription(try wide(a, description));
-    _ = link.SetWorkingDirectory(try wide(a, std.fs.path.dirname(target) orelse "."));
+    _ = link.SetDescription(try sys.wide(a, description) orelse return error.Unexpected);
+    _ = link.SetWorkingDirectory(try sys.wide(a, std.fs.path.dirname(target) orelse ".") orelse return error.Unexpected);
     _ = link.SetIconLocation(exe, 0);
     const file = com.query(Com.IPersistFile, made) orelse return error.Unexpected;
     defer com.release(file);
-    if (!com.ok(file.Save(try wide(a, path), sys.of(true)))) return error.Unexpected;
-}
-
-fn wide(a: std.mem.Allocator, text: []const u8) error{ OutOfMemory, Unexpected }![:0]u16 {
-    return std.unicode.wtf8ToWtf16LeAllocZ(a, text) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
+    if (!com.ok(file.Save(try sys.wide(a, path) orelse return error.Unexpected, sys.of(true)))) return error.Unexpected;
 }
 
 const testing = std.testing;

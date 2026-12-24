@@ -1,4 +1,4 @@
-//! `wraith-daemon`: runs in the background for each user. Tracks games, attaches Wraith and manages plugins. Exits if one is already running.
+//! `wraith-daemon`: tracks games, attaches Wraith and manages plugins, once for each user.
 //! `wraith-daemon [--name <pipe>] [--home <folder>] [--idle-ms <ms>]`
 
 const std = @import("std");

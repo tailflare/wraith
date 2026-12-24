@@ -22,7 +22,8 @@ rows: listing.Rows(Row),
 of: Of = .all,
 
 /// The state it was last built for.
-revision: ?u64 = null,
+changes: ?u64 = null,
+
 entity: W.EntityId = W.game_entity,
 file: lib_view.Text = .{},
 
@@ -106,13 +107,13 @@ pub fn close(p: *History) void {
 
 pub fn seen(p: *History) void {
     const s = p.shared;
-    const revision = s.api.history().revision();
+    const changes = s.api.history().changes();
     const is_other = switch (p.of) {
         .all => false,
         .entity => p.entity != s.picked,
         .file => !std.mem.eql(u8, p.file.get(), s.editing.get()),
     };
-    if (p.revision != revision or is_other) p.view.changed();
+    if (p.changes != changes or is_other) p.view.changed();
 }
 
 pub fn used(p: *History) void {
@@ -148,7 +149,7 @@ fn commands(p: *History, ui: Ui.View) !void {
 fn take(p: *History, a: std.mem.Allocator) !void {
     const s = p.shared;
     const history = s.api.history();
-    p.revision = history.revision();
+    p.changes = history.changes();
     p.entity = s.picked;
     try p.file.set(s.a, s.editing.get());
     const steps = (try copied(a, history.steps()));
@@ -308,7 +309,7 @@ fn from(ctx: *anyopaque) *History {
 
 fn moves(ctx: *anyopaque) u64 {
     const p = from(ctx);
-    return listing.keyOf(.{ if (p.rows.picked()) |one| one.key else 0, p.revision orelse 0 });
+    return listing.keyOf(.{ if (p.rows.picked()) |one| one.key else 0, p.changes orelse 0 });
 }
 
 fn inspectCommands(ctx: *anyopaque, _: std.mem.Allocator, ui: Ui.View) !void {

@@ -22,6 +22,7 @@ name: []const u8,
 
 /// All of it, from its headers on, with zeros where nothing's in the file.
 bytes: []const u8,
+
 base: usize,
 sections: []const coff.SectionHeader,
 mode: insn.Mode,
@@ -189,6 +190,7 @@ pub const Lookup = struct {
     pub const Seen = struct {
         /// As written.
         text: []const u8,
+
         result: union(enum) {
             scanned: Scanned,
 

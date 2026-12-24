@@ -30,6 +30,7 @@ const Bar = @import("overlay/Bar.zig");
 const Overlay = @import("overlay/Overlay.zig");
 const Toasts = @import("overlay/Toasts.zig");
 const Tasks = @import("Tasks.zig");
+const Pacing = @import("time/Pacing.zig");
 const Things = @import("Things.zig");
 const W = wraith.Wraith;
 
@@ -116,6 +117,10 @@ pub const Plugin = struct {
         return .from(&p.things.display.graphics.loop);
     }
 
+    pub fn pacing(p: *Plugin) W.Pacing {
+        return .from(@as(*Pacing.PluginPacing, @ptrCast(&p.things)));
+    }
+
     pub fn audio(p: *Plugin) W.Audio {
         return .from(@as(*Audio.Api, @ptrCast(&p.things)));
     }
@@ -166,7 +171,7 @@ pub fn init(h: *Harness, on_fibers: bool) !void {
     try h.display.graphics.declare(&h.api.unit, h.api.variant, &h.bridges);
     h.log = .init(a);
     h.chosen = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
-    h.settings = .{ .a = a, .chosen = &h.chosen, .runtime = h.runtime, .log = &h.log, .input = &h.display.input };
+    h.settings = .{ .a = a, .chosen = &h.chosen, .log = &h.log, .input = &h.display.input };
     for (&h.plugins, [_][]const u8{ "example.first", "example.second" }) |*p, id| p.* = .{
         .api = &h.api,
         .bridges = &h.bridges,

@@ -89,16 +89,12 @@ const Search = struct {
         return s;
     }
 
-    fn of(t: *Things.Thing) *Search {
-        return @alignCast(@fieldParentPtr("thing", t));
-    }
-
     fn ended(t: *Things.Thing) void {
-        of(t).over.store(true, .release);
+        t.as(Search).over.store(true, .release);
     }
 
     fn destroy(t: *Things.Thing) void {
-        const s = of(t);
+        const s = t.as(Search);
         s.engine.deinit();
         gpa.destroy(s);
     }
@@ -160,6 +156,7 @@ const Pass = struct {
 
     /// Holds a copy of the typed text, which is only valid until it starts.
     arena: std.heap.ArenaAllocator,
+
     value: []const u8 = "",
     to: []const u8 = "",
 
@@ -201,7 +198,7 @@ const Pass = struct {
         s.said.running = true;
     }
 
-    /// It isn't busy any more, having taken `took` if it got to its end.
+    /// It isn't busy, having taken `took` if it got to its end.
     fn over(p: *Pass, took: ?u64) void {
         const s = p.search;
         s.lock.lock();

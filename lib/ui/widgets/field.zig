@@ -51,11 +51,13 @@ pub const Look = struct {
 
     /// The space left after it, or the same as before it, up to 12.
     right: ?f32 = null,
+
     size: f32 = 13,
     hint: [*:0]const u8 = "",
 
     /// Smaller and plainer, for where there are many.
     small: bool = false,
+
     flags: c.ImGuiInputTextFlags = 0,
 };
 

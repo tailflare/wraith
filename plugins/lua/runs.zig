@@ -1,7 +1,5 @@
-//! Coroutines whose async calls yield instead of parking their task, resumed as tasks once what they wait for settles.
-//! `wraith:async(f)` runs `f` as one and gives a `Promise`, and a Lua implementation of an async function runs as one.
-//! Elsewhere, like in a call that has to answer at once or in the script's own coroutines, async calls park the task.
-//! `[Parks]` calls do the same, and one that moves its caller resumes the coroutine where it ends up.
+//! Coroutines whose async calls yield instead of parking their task: `wraith:async(f)`, and async functions written in Lua.
+//! Calls that have to answer at once, and the script's own coroutines, park the task. `[Parks]` calls always do.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -39,6 +37,7 @@ pub const Run = struct {
     pub const Ends = union(enum) {
         /// A registry ref to the `Promise` it settles.
         promise: c_int,
+
         serve: Pending,
     };
 };

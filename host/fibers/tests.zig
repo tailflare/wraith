@@ -433,11 +433,11 @@ test "thousands of tasks, reusing fibers" {
     var gate: Io.Event = .unset;
     var held: Io.Group = .init;
     for (0..20) |_| held.async(io, waitFor, .{ io, &gate, &n });
-    while (n.load(.acquire) < 5020) std.atomic.spinLoopHint();
+    while (n.load(.acquire) < 5020) atomic.spinLoopHint();
     gate.set(io);
     try held.await(io);
     // Any can be going back still, and the last to is on top
-    while (!areAllBack(&f)) std.atomic.spinLoopHint();
+    while (!areAllBack(&f)) atomic.spinLoopHint();
     try testing.expectEqual(8, f.idle_count);
     const fiber = f.idle.?.fiber.handle;
     for (0..3) |_| {
@@ -773,7 +773,7 @@ test "a group of our own is waited for by several, cancelled, and used again" {
     try testing.expectEqual(5, o.cancelled.load(.acquire));
     try testing.expectEqual(53, o.ran.load(.acquire));
 
-    // No longer cancelled
+    // Not cancelled now
     try o.group.start(&f, &o, Grouped.one);
     o.group.wait(&f);
     try testing.expectEqual(54, o.ran.load(.acquire));
