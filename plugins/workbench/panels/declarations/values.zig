@@ -193,7 +193,8 @@ fn text(memory: W.Memory, s: Slot, at: usize, a: std.mem.Allocator) Error![]cons
     if (items.count.tag == .ended) {
         const most = std.math.maxInt(u32);
         const got = if (wide) memory.readText16(run.first, most) else memory.readText(run.first, most);
-        return quoted((got catch return error.Unreadable), a);
+        const is = got catch return error.Unreadable;
+        return quoted(if (wide) is else try decoded(memory, items, is), a);
     }
     if (run.count == 0) return quoted("", a);
     const size = std.math.cast(u32, run.count *| @min(items.stride, 2)) orelse std.math.maxInt(u32);
@@ -201,10 +202,14 @@ fn text(memory: W.Memory, s: Slot, at: usize, a: std.mem.Allocator) Error![]cons
     if (bytes.len == 0) return error.Unreadable;
     // One with room for more than it has
     const fixed = items.count.tag == .fixed;
-    if (!wide) return quoted(if (fixed) std.mem.sliceTo(bytes, 0) else bytes, a);
+    if (!wide) return quoted(try decoded(memory, items, if (fixed) std.mem.sliceTo(bytes, 0) else bytes), a);
     const units16 = a.alloc(u16, bytes.len / 2) catch return "";
     @memcpy(std.mem.sliceAsBytes(units16), bytes[0 .. units16.len * 2]);
     return quoted(std.unicode.wtf16LeToWtf8Alloc(a, if (fixed) std.mem.sliceTo(units16, 0) else units16) catch return "", a);
+}
+
+fn decoded(memory: W.Memory, items: W.TypeItems, bytes: []const u8) Error![]const u8 {
+    return if (items.encoding == .utf8) bytes else memory.decode(bytes, items.encoding) catch error.Unreadable;
 }
 
 /// On one line.
@@ -218,7 +223,7 @@ fn quoted(of: []const u8, a: std.mem.Allocator) []const u8 {
 
 /// The current value with `typed` written over it, in `a`. `names` turns a member's name into its value.
 pub fn typedOver(a: std.mem.Allocator, memory: W.Memory, s: Slot, at: usize, typed: []const u8, names: anytype) ![]u8 {
-    if (s.isText()) return textOf(a, s, typed);
+    if (s.isText()) return textOf(a, memory, s, typed);
     const x = try parse(s, std.mem.trim(u8, typed, " "), names);
     var all = try whole(memory, s.size, at);
     const by: u6 = @intCast(@min(s.bit, 63));
@@ -229,7 +234,7 @@ pub fn typedOver(a: std.mem.Allocator, memory: W.Memory, s: Slot, at: usize, typ
 }
 
 /// All the room there is, with zeros after it.
-fn textOf(a: std.mem.Allocator, s: Slot, typed: []const u8) ![]u8 {
+fn textOf(a: std.mem.Allocator, memory: W.Memory, s: Slot, typed: []const u8) ![]u8 {
     const room = try a.alloc(u8, s.size);
     errdefer a.free(room);
     @memset(room, 0);
@@ -237,7 +242,7 @@ fn textOf(a: std.mem.Allocator, s: Slot, typed: []const u8) ![]u8 {
         const wide = std.unicode.wtf8ToWtf16LeAlloc(a, typed) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotOne;
         defer a.free(wide);
         try put(room, std.mem.sliceAsBytes(wide));
-    } else try put(room, typed);
+    } else try put(room, if (s.items.?.encoding == .utf8) typed else memory.encode(typed, s.items.?.encoding) catch return error.NotOne);
     return room;
 }
 

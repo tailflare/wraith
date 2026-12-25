@@ -36,6 +36,13 @@ struct AddressRange { start: usize, size: usize }
 /// What a value is: a number, text, or bytes like `48 8B ?? 05`.
 enum ValueKind { i8, u8, i16, u16, i32, u32, i64, u64, f32, f64, text, utf16, bytes }
 
+/// How bytes are text. All but the first three are older Asian games'.
+enum TextEncoding { utf8, latin1, cp1252, shiftJis, gbk, big5, eucKr }
+
+/// How a `utf8` or `cstring` field's text is written, like `Encoding(shiftJis)`.
+[On(field, static)]
+attribute Encoding { encoding: TextEncoding }
+
 /// Which copy of the game's code to use: now, before Wraith changed it, or on disk.
 enum CodeSource { live, snapshot, disk }
 
@@ -75,6 +82,12 @@ trait Memory {
 
     /// UTF-16 up to a 0, or `most` units.
     fn readText16(address: usize, most: u32) MemoryError!string;
+
+    /// As UTF-8, up to a 0.
+    fn decode(bytes: []const u8, encoding: TextEncoding) MemoryError!string;
+
+    /// `Unwritable` if it can't have one of the characters. No 0 after.
+    fn encode(text: string, encoding: TextEncoding) MemoryError![]const u8;
 
     /// With a 0 after.
     fn writeText(address: usize, text: string) MemoryError!void;

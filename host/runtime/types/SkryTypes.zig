@@ -106,6 +106,7 @@ const Whole = struct {
                 var r = row(.variable, d.name, d.doc);
                 r.fullName = .from(d.name);
                 try w.hold(a, x.type, &r);
+                w.encode(d.attributes, &r);
                 try rows.append(a, r);
             },
             .function => |x| {
@@ -152,6 +153,7 @@ const Whole = struct {
     fn addField(w: *const Whole, a: Allocator, f: *const Unit.Field, rows: *std.ArrayList(W.TypeRow)) OutOfMemory!void {
         var r = row(.field, f.name, f.doc);
         if (f.type) |t| try w.hold(a, t, &r);
+        w.encode(f.attributes, &r);
         try rows.append(a, r);
     }
 
@@ -243,6 +245,17 @@ const Whole = struct {
             },
             else => w.holdOne(at, r),
         }
+    }
+
+    /// Its text's `Encoding`.
+    fn encode(w: *const Whole, attributes: []const Unit.Attribute, r: *W.TypeRow) void {
+        var items = r.items.get() orelse return;
+        const written = w.unit.attribute(attributes, "Wraith.Encoding") orelse return;
+        items.encoding = switch (written.arg(0, w.variant) orelse return) {
+            .member => |m| @fromBackingInt(@intCast(m)),
+            else => return,
+        };
+        r.items = .from(items);
     }
 
     fn run(r: W.TypeRow, holds: W.TypeHolds, count: W.TypeCount, pointed: bool, stride: u32) W.TypeRow {
@@ -526,6 +539,32 @@ fn methodOf(w: *const Whole, d: *const Unit.Decl) ?[]const u8 {
 }
 
 const testing = std.testing;
+
+test "text says how it's written, on each target" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    const unit = try lang.check(a, &.{
+        .{ .path = "wraith.skry", .source =
+        \\namespace Wraith;
+        \\enum TextEncoding { utf8, latin1, cp1252, shiftJis }
+        \\[On(field, static)] attribute Encoding { encoding: TextEncoding }
+        },
+        .{ .path = "game.skry", .source =
+        \\namespace Game;
+        \\use Wraith;
+        \\struct Person { [Encoding(shiftJis)] name: [8]utf8, [Encoding(x86: cp1252)] title: cstring, [Encoding(shiftJis)] age: i32 }
+        },
+    }, .{}, &diagnostics);
+    for ([_]Unit.Platform{ .windows_x64, .windows_x86 }, [_]W.TextEncoding{ .utf8, .cp1252 }) |platform, title| {
+        const w: Whole = .{ .unit = &unit, .variant = unit.variant(platform, &.{}).?, .list = &.{} };
+        const rows = (try w.outlineOf(a, unit.decl(unit.find("Game.Person").?))).rows.slice();
+        try testing.expectEqual(.shiftJis, rows[0].items.get().?.encoding);
+        try testing.expectEqual(title, rows[1].items.get().?.encoding);
+        try testing.expectEqual(null, rows[2].items.get());
+    }
+}
 
 test "fields, members and functions say where they are and how they're read" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

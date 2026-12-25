@@ -25,6 +25,7 @@ pub const credentials = @import("credentials.zig");
 pub const pc = @import("pc.zig");
 pub const shell = @import("shell.zig");
 pub const clipboard = @import("clipboard.zig");
+pub const codepage = @import("codepage.zig");
 pub const process = @import("process.zig");
 pub const Console = @import("Console.zig");
 pub const version = @import("version.zig");
@@ -57,6 +58,7 @@ test {
     _ = credentials;
     _ = pc;
     _ = shell;
+    _ = codepage;
     _ = process;
     _ = Console;
     _ = version;

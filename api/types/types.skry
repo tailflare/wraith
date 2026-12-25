@@ -94,6 +94,9 @@ struct TypeItems {
 
     /// From one to the next.
     stride: u32,
+
+    /// How one-byte characters are written.
+    encoding: TextEncoding = utf8,
 }
 
 enum TypeRowKind { field, member, variable, function }

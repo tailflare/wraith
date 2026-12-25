@@ -56,6 +56,19 @@ pub const Memory = opaque {
         return .from(m.text16(address, most));
     }
 
+    pub fn decode(m: *Memory, bytes: []const u8, encoding: W.TextEncoding) W.MemoryError.Error!skry.String {
+        const text_ = std.mem.sliceTo(bytes, 0);
+        const page = pageOf(encoding) orelse return .from((try m.answers()).dupe(u8, text_) catch return m.fail(error.Unreadable, "out of memory", .{}));
+        const out = os.codepage.decode(try m.answers(), text_, page) catch return m.fail(error.Unreadable, "out of memory", .{});
+        return .from(out orelse return m.fail(error.Unreadable, "Windows doesn't have {t}", .{encoding}));
+    }
+
+    pub fn encode(m: *Memory, value: []const u8, encoding: W.TextEncoding) W.MemoryError.Error!skry.ConstSlice(u8) {
+        const page = pageOf(encoding) orelse return .from((try m.answers()).dupe(u8, value) catch return m.fail(error.Unwritable, "out of memory", .{}));
+        const out = os.codepage.encode(try m.answers(), value, page) catch return m.fail(error.Unwritable, "out of memory", .{});
+        return .from(out orelse return m.fail(error.Unwritable, "{t} can't write all of {s}", .{ encoding, value }));
+    }
+
     pub fn writeText(m: *Memory, address: usize, value: []const u8) W.MemoryError {
         const t = value;
         return .from(if (m.put(address, t)) m.put(address + t.len, &.{0}) else |err| err);
@@ -143,6 +156,19 @@ pub const Memory = opaque {
     pub fn exported(m: *Memory, module_name: []const u8, name: []const u8) W.MemoryError.Error!usize {
         const found = m.find(module_name) catch |err| return err;
         return os.module.findExport(found.base, name) orelse m.fail(error.NotFound, "{s} doesn't export {s}", .{ module_name, name });
+    }
+
+    /// Windows' code page, or null for UTF-8.
+    fn pageOf(encoding: W.TextEncoding) ?u32 {
+        return switch (encoding) {
+            .latin1 => 28591,
+            .cp1252 => 1252,
+            .shiftJis => 932,
+            .gbk => 936,
+            .big5 => 950,
+            .eucKr => 949,
+            else => null,
+        };
     }
 
     fn fail(m: *Memory, err: anytype, comptime fmt: []const u8, args: anytype) @TypeOf(err) {
@@ -374,6 +400,28 @@ test "regions and modules say where things are" {
     const free = m.freeRanges();
     try testing.expect(free.len > 0);
     for (free) |f| try testing.expect(f.size > 0 and (at < f.start or at - f.start >= f.size));
+}
+
+test "text in every encoding, and what one can't write" {
+    var h: Game.Harness = undefined;
+    try h.init();
+    defer h.deinit();
+    const m = h.game.memory();
+    const Case = struct { W.TextEncoding, []const u8, []const u8 };
+    for ([_]Case{
+        .{ .utf8, "é", "é" },
+        .{ .latin1, "\xE9", "é" },
+        .{ .cp1252, "\x80", "€" },
+        .{ .shiftJis, "\x83\x4A\x83\x43", "カイ" },
+        .{ .gbk, "\xC4\xE3", "你" },
+        .{ .big5, "\xA7\x41", "你" },
+        .{ .eucKr, "\xC7\xD1", "한" },
+    }) |case| {
+        try testing.expectEqualStrings(case[2], try m.decode(case[1], case[0]));
+        try testing.expectEqualSlices(u8, case[1], try m.encode(case[2], case[0]));
+    }
+    try testing.expectEqualStrings("Kai", try m.decode("Kai\x00junk", .shiftJis));
+    try testing.expectError(error.Unwritable, m.encode("é", .shiftJis));
 }
 
 test "reads come from the copy asked for, as far as it goes" {
