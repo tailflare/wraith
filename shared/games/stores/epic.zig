@@ -41,8 +41,52 @@ pub fn identify(arena: std.mem.Allocator, io: std.Io, exe: []const u8, places: s
     return null;
 }
 
+/// A picture Epic has of a game. Its launcher only saves where it is.
+pub const Art = struct {
+    url: []const u8,
+
+    /// In lowercase hex.
+    md5: []const u8,
+};
+
+const Shape = @import("steam.zig").Shape;
+
+/// The picture of the installed game `namespace`, from the launcher's saved catalog. Null if it has none.
+pub fn art(arena: std.mem.Allocator, io: std.Io, places: stores.Places, namespace: []const u8, shape: Shape) stores.Error!?Art {
+    const id = for (try items(arena, io, places)) |item| {
+        if (item.isGame() and std.mem.eql(u8, item.CatalogNamespace, namespace)) break item.CatalogItemId;
+    } else return null;
+    const data = std.fs.path.dirname(places.epic.?) orelse return null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(arena, &.{ data, "Catalog", "catcache.bin" }), arena, .unlimited) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    // JSON in base64
+    const base64 = std.base64.standard.Decoder;
+    const json = try arena.alloc(u8, base64.calcSizeForSlice(text) catch return null);
+    base64.decode(json, text) catch return null;
+    const Listed = struct {
+        id: []const u8 = "",
+        namespace: []const u8 = "",
+        keyImages: []const struct { type: []const u8 = "", url: []const u8 = "", md5: []const u8 = "" } = &.{},
+    };
+    const listed = std.json.parseFromSliceLeaky([]const Listed, arena, json, .{ .ignore_unknown_fields = true }) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    const kinds: [2][]const u8 = if (shape == .tall) .{ "DieselGameBoxTall", "DieselGameBox" } else .{ "DieselGameBox", "DieselGameBoxTall" };
+    for (listed) |x| {
+        if (!std.mem.eql(u8, x.id, id) or !std.mem.eql(u8, x.namespace, namespace)) continue;
+        for (kinds) |kind| for (x.keyImages) |i| {
+            if (!std.mem.eql(u8, i.type, kind) or !std.mem.startsWith(u8, i.url, "https://") or !isMd5(i.md5)) continue;
+            return .{ .url = i.url, .md5 = try std.ascii.allocLowerString(arena, i.md5) };
+        };
+    }
+    return null;
+}
+
+fn isMd5(text: []const u8) bool {
+    for (text) |c| if (!std.ascii.isHex(c)) return false;
+    return text.len == 32;
+}
+
 const Item = struct {
     CatalogNamespace: []const u8 = "",
+    CatalogItemId: []const u8 = "",
     AppName: []const u8 = "",
     DisplayName: ?[]const u8 = null,
     InstallLocation: []const u8 = "",

@@ -388,6 +388,37 @@ test "Epic discover" {
     try testing.expectEqualStrings(tree.path("Epic\\Sugar\\Bin/cake.exe"), found.items[0].exe.?);
 }
 
+test "an Epic game's picture is the one its launcher's catalog names, the shape asked for first" {
+    var tree: Tree = try .init();
+    defer tree.deinit();
+    const a = tree.arena();
+    for ([_][2][]const u8{ .{ "cake", "one" }, .{ "pie", "two" }, .{ "tart", "three" } }) |x| {
+        try tree.put(try std.fmt.allocPrint(a, "Data\\Manifests\\{s}.item", .{x[0]}), try std.fmt.allocPrint(a,
+            \\{{"CatalogNamespace": "{s}", "CatalogItemId": "{s}", "AppName": "App", "InstallLocation": "C:\\\\Games"}}
+        , .{ x[0], x[1] }));
+    }
+    const catalog =
+        \\[{"id": "dlc", "namespace": "cake", "keyImages": [{"type": "DieselGameBoxTall", "url": "https://example.com/dlc", "md5": "00000000000000000000000000000000"}]},
+        \\ {"id": "one", "namespace": "cake", "keyImages": [
+        \\  {"type": "DieselGameBox", "url": "https://example.com/wide", "md5": "0123456789ABCDEF0123456789abcdef"},
+        \\  {"type": "DieselGameBoxTall", "url": "https://example.com/tall", "md5": "11111111111111111111111111111111"}]},
+        \\ {"id": "two", "namespace": "pie", "keyImages": [
+        \\  {"type": "DieselGameBoxTall", "url": "C:\\\\example.jpg", "md5": "11111111111111111111111111111111"},
+        \\  {"type": "DieselGameBox", "url": "https://example.com/pie", "md5": "22222222222222222222222222222222"}]}]
+    ;
+    const encoder = std.base64.standard.Encoder;
+    try tree.put("Data\\Catalog\\catcache.bin", encoder.encode(try a.alloc(u8, encoder.calcSize(catalog.len)), catalog));
+    const places: stores.Places = .{ .epic = tree.path("Data\\Manifests") };
+
+    const wide = (try epic.art(a, testing.io, places, "cake", .wide)).?;
+    try testing.expectEqualStrings("https://example.com/wide", wide.url);
+    try testing.expectEqualStrings("0123456789abcdef0123456789abcdef", wide.md5);
+    try testing.expectEqualStrings("https://example.com/tall", (try epic.art(a, testing.io, places, "cake", .tall)).?.url);
+    try testing.expectEqualStrings("https://example.com/pie", (try epic.art(a, testing.io, places, "pie", .tall)).?.url);
+    try testing.expectEqual(null, try epic.art(a, testing.io, places, "tart", .tall));
+    try testing.expectEqual(null, try epic.art(a, testing.io, places, "other", .tall));
+}
+
 test "Xbox discover" {
     var tree: Tree = try .init();
     defer tree.deinit();

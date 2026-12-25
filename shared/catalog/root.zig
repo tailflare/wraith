@@ -116,6 +116,18 @@ pub fn picture(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const
     return data;
 }
 
+/// The picture at `url` whose MD5 is `md5`, in hex, saved in `folder` the first time.
+pub fn storePicture(a: std.mem.Allocator, io: std.Io, folder: []const u8, url: []const u8, md5: []const u8, why: *Why) Error![]const u8 {
+    const saved = try std.fs.path.join(a, &.{ folder, "stores", md5 });
+    if (install.fetch.text(a, io, saved, why)) |data| return data else |err| if (err == error.OutOfMemory) return err;
+    const data = try install.fetch.text(a, io, url, why);
+    var sum: [16]u8 = undefined;
+    std.crypto.hash.Md5.hash(data, &sum, .{});
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(sum, .lower), md5)) return why.fail("{s} isn't the picture its store names", .{url});
+    files.writeOne(io, saved, data) catch |err| return why.fail("can't write {s}: {t}", .{ saved, err });
+    return data;
+}
+
 /// The copy saved in `folder` last, without asking the site.
 pub fn getSaved(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
     return read(a, api, io, folder, source.key, why);
@@ -315,4 +327,23 @@ test "a game's picture is checked and saved, then read from where it's saved" {
     try tmp.dir.deleteTree(io, "site");
     try testing.expectEqualStrings("picture", try picture(a, io, source, folder, path, &why));
     try testing.expectError(error.Failed, picture(a, io, source, folder, "pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", &why));
+}
+
+test "a store's picture is checked and saved, then read from where it's saved" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const url = try std.fs.path.join(a, &.{ top, "store.jpg" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "store.jpg", .data = "picture" });
+    var why: Why = .{ .a = a };
+    const md5 = "5456fc54c74a297ce994998c2873b370";
+
+    try testing.expectError(error.Failed, storePicture(a, io, top, url, "00000000000000000000000000000000", &why));
+    try testing.expectEqualStrings("picture", try storePicture(a, io, top, url, md5, &why));
+    try tmp.dir.deleteFile(io, "store.jpg");
+    try testing.expectEqualStrings("picture", try storePicture(a, io, top, url, md5, &why));
 }

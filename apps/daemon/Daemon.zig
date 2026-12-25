@@ -1057,9 +1057,10 @@ pub fn installOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) boot.Error!W.
     return rt.explain(d.runtime, error.NotFound, "no game {s} is installed", .{id});
 }
 
-/// `install`'s picture from Steam's library cache, else the site's, saved the first time.
+/// `install`'s picture from Steam's library cache or Epic, else the site's, saved the first time.
 fn pictureOf(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shape) error{OutOfMemory}!?C.Picture {
     if (try d.steamPicture(a, install, shape)) |p| return p;
+    if (try d.epicPicture(a, install, shape)) |p| return p;
     return d.catalogPicture(a, install, shape);
 }
 
@@ -1071,6 +1072,24 @@ fn steamPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.S
     const path = (stores.steamArt(a, d.io(), root, appid, if (shape == .tall) .tall else .wide) catch return null) orelse return null;
     const data = (try stores.files.read(a, d.io(), path)) orelse return null;
     return .{ .type = .from("image/jpeg"), .data = .from(data) };
+}
+
+/// From Epic, where its launcher's saved catalog says, if it's an Epic game.
+fn epicPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shape) error{OutOfMemory}!?C.Picture {
+    const id = install.id.slice();
+    if (!std.mem.startsWith(u8, id, "epic.")) return null;
+    const art = try stores.epicArt(a, d.io(), try d.places(a), id["epic.".len..], if (shape == .tall) .tall else .wide) orelse return null;
+    const folder = d.options.roots.catalog(a) catch return null;
+    var why: installing.Why = .{ .a = a };
+    const data = @import("shared_catalog").storePicture(a, d.io(), folder, art.url, art.md5, &why) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            log.info("no picture for {s}: {s}", .{ id, why.text });
+            return null;
+        },
+    };
+    const type_name = if (std.mem.startsWith(u8, data, "\x89PNG")) "image/png" else "image/jpeg";
+    return .{ .type = .from(type_name), .data = .from(@constCast(data)) };
 }
 
 /// The site's, from the catalog saved last, or the site's if none is.

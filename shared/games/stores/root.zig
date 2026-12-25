@@ -23,6 +23,7 @@ pub const isGdk = xbox.isGdk;
 
 /// A Steam app's header in Steam's library cache.
 pub const steamArt = steam.art;
+pub const epicArt = epic.art;
 
 pub const Store = enum {
     steam,
