@@ -242,14 +242,31 @@ const Game = struct {
         return if (known) false else null;
     }
 
+    /// How many bases down from tag `at` the first in the range is. Null if there's none.
+    fn stepsTo(set: plugins.games.Set, tag: usize, i: usize, range: @FieldType(Ast.Pick, "range")) ?u32 {
+        var at = tag;
+        var steps: u32 = 0;
+        while (switch (range) {
+            .one => at != i,
+            .onward => at < i,
+            .through => at > i,
+        }) : (steps += 1) at = set.tags[at].base orelse return null;
+        return steps;
+    }
+
+    /// The fewest steps from the game to a tag they name.
+    fn nearness(g: Game, picks: []const Ast.Pick) ?u32 {
+        var least: ?u32 = null;
+        for (picks) |p| if (!p.negated) for (g.sets) |set| for (set.tags, 0..) |t, i| if (std.mem.eql(u8, t.name, p.name)) {
+            const steps = stepsTo(set, g.tagOf(set) orelse continue, i, p.range) orelse continue;
+            least = @min(least orelse steps, steps);
+        };
+        return least;
+    }
+
     fn isIt(g: Game, p: Ast.Pick) ?bool {
         for (g.sets) |set| for (set.tags, 0..) |t, i| if (std.mem.eql(u8, t.name, p.name)) {
-            const at = g.tagOf(set) orelse return null;
-            return switch (p.range) {
-                .one => at == i,
-                .onward => at >= i,
-                .through => at <= i,
-            };
+            return stepsTo(set, g.tagOf(set) orelse return null, i, p.range) != null;
         };
         const platforms = lang.platformsNamed(p.name) orelse return null;
         return platforms.contains(switch (g.mode) {
@@ -282,9 +299,16 @@ const Locations = struct {
         /// The other keys, for one without a key.
         others: []const []const Ast.Pick = &.{},
 
+        /// Its key and all of them, for one with a key. The one naming the nearest tag holds.
+        key: ?[]const Ast.Pick = null,
+        keys: []const []const Ast.Pick = &.{},
+
         fn isIn(l: Location, game: Game) bool {
             for (l.only) |x| if (game.isAny(x) == false) return false;
             for (l.others) |x| if (game.isAny(x) == true) return false;
+            if (l.key) |key| if (game.nearness(key)) |steps| for (l.keys) |x| {
+                if ((game.nearness(x) orelse continue) < steps) return false;
+            };
             return true;
         }
     };
@@ -358,7 +382,9 @@ const Locations = struct {
         for ([_][]const u8{ "At", "Patch", "Inject" }) |known| {
             if (std.mem.eql(u8, x.name[x.name.len - 1], known)) break;
         } else return;
-        for (x.args orelse return, 0..) |arg, i| {
+        var keys: std.ArrayList([]const Ast.Pick) = .empty;
+        for (x.args orelse return) |arg| if (arg.key) |picks| try keys.append(a, picks);
+        for (x.args.?, 0..) |arg, i| {
             var needs: std.ArrayList([]const Ast.Pick) = .empty;
             try needs.appendSlice(a, only);
             var others: std.ArrayList([]const Ast.Pick) = .empty;
@@ -371,7 +397,7 @@ const Locations = struct {
                 try needs.append(a, picks);
             } else {
                 if (i > 0) continue;
-                for (x.args.?) |other| if (other.key) |picks| try others.append(a, picks);
+                others = keys;
             }
             var text: std.Io.Writer.Allocating = .init(a);
             write(&text.writer, arg.value, true) catch return error.OutOfMemory;
@@ -380,6 +406,8 @@ const Locations = struct {
                 .text = text.written(),
                 .only = needs.items,
                 .others = others.items,
+                .key = arg.key,
+                .keys = keys.items,
             });
         }
     }

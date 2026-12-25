@@ -16,6 +16,9 @@ pub const Tag = struct {
     name: []const u8,
     platforms: lang.Unit.Platforms,
 
+    /// The tag before it that it's built on.
+    base: ?u32 = null,
+
     /// What the game runs as, like `game.exe`.
     exes: []const []const u8 = &.{},
 
@@ -102,7 +105,11 @@ fn collect(a: Allocator, items: []const Ast.Item, out: *std.ArrayList(Set)) erro
         .namespace => |n| try collect(a, n.items orelse continue, out),
         .targets => |t| {
             const tags = try a.alloc(Tag, t.tags.len);
-            for (t.tags, tags) |from, *to| to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .exes = try textsOf(a, from.attributes, "Exes"), .ids = try textsOf(a, from.attributes, "GameId"), .engine = try engineOf(a, from.attributes), .depends = try dependsIn(a, from.attributes), .features = try textsOf(a, from.attributes, "Features"), .without = try textsOf(a, from.attributes, "Without") };
+            for (t.tags, tags) |from, *to| {
+                const attributes = try std.mem.concat(a, Ast.Attribute, &.{ from.attributes, from.inherited });
+                defer a.free(attributes);
+                to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .base = from.base, .exes = try textsOf(a, attributes, "Exes"), .ids = try textsOf(a, attributes, "GameId"), .engine = try engineOf(a, attributes), .depends = try dependsIn(a, attributes), .features = try textsOf(a, attributes, "Features"), .without = try textsOf(a, attributes, "Without") };
+            }
             try out.append(a, .{ .name = try a.dupe(u8, t.name), .tags = tags });
         },
         else => {},
@@ -212,6 +219,16 @@ test "families in a file, with what else is in it unknown, and none in one that'
     try testing.expectEqual(source.len, rest.len);
     try testing.expectEqual(0, (try in(a, rest)).len);
     try testing.expect(std.mem.indexOf(u8, rest, "static s: Unknown;") != null);
+}
+
+test "a tag built on another has what it doesn't say itself" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const tags = (try in(arena.allocator(), "targets G { [GameId(\"steam.1\"), Exes(\"a.exe\")] One: x64, [Exes(\"b.exe\")] Other: One }"))[0].tags;
+    try testing.expectEqual(0, tags[1].base.?);
+    try testing.expectEqual(.id_and_exe, tags[1].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);
+    try testing.expectEqual(.id, tags[0].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);
+    try testing.expect(tags[1].platforms.contains(.windows_x64) and !tags[1].platforms.contains(.windows_x86));
 }
 
 test "a tag's game, by its id, else its exe, else its engine" {

@@ -51,6 +51,9 @@ pub const Found = struct {
     /// The store's own id, like Steam's app id.
     key: []const u8,
 
+    /// What the store starts it by, if that isn't its id, like Epic's AppName.
+    start_key: ?[]const u8 = null,
+
     name: ?[]const u8 = null,
     dir: []const u8,
 
@@ -290,7 +293,7 @@ pub fn plan(arena: std.mem.Allocator, io: std.Io, f: Found, places: Places) Erro
         if (try launchers.setUpFor(arena, io, places, f)) |exe| break :start startExe(exe);
         switch (f.store) {
             .steam => break :start startStore(try std.fmt.allocPrint(arena, "steam://rungameid/{s}", .{f.key})),
-            .epic => break :start startStore(try std.fmt.allocPrint(arena, "com.epicgames.launcher://apps/{s}?action=launch&silent=true", .{f.key})),
+            .epic => break :start startStore(try std.fmt.allocPrint(arena, "com.epicgames.launcher://apps/{s}?action=launch&silent=true", .{f.start_key orelse f.key})),
             // Packaged apps start through the shell, with an id the config doesn't have
             .xbox => break :start start_none,
             .gog, .itch, .local => {},

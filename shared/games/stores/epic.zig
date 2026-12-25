@@ -1,4 +1,5 @@
-//! Epic Games Store: the launcher's `.item` manifests, and `.egstore` beside each game.
+//! Epic Games Store: the launcher's `.item` manifests, and `.egstore` beside each game. A game's id is its namespace, as
+//! each of its builds has its own AppName.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,7 +12,7 @@ pub fn discover(arena: std.mem.Allocator, io: std.Io, places: stores.Places, int
         const dir = files.trimDir(item.InstallLocation);
         if (!files.exists(io, dir)) continue;
         const exe = if (item.LaunchExecutable.len > 0) try std.fs.path.join(arena, &.{ dir, item.LaunchExecutable }) else null;
-        try into.append(arena, .{ .store = .epic, .key = item.AppName, .name = item.DisplayName, .dir = dir, .exe = exe });
+        try into.append(arena, .{ .store = .epic, .key = item.CatalogNamespace, .start_key = item.AppName, .name = item.DisplayName, .dir = dir, .exe = exe });
     }
 }
 
@@ -23,24 +24,25 @@ pub fn identify(arena: std.mem.Allocator, io: std.Io, exe: []const u8, places: s
         if (!item.isGame() or !os.path.within(item.InstallLocation, exe)) continue;
         if (installed == null or item.InstallLocation.len > installed.?.InstallLocation.len) installed = item;
     }
-    if (installed) |item| return .{ .store = .epic, .key = item.AppName, .name = item.DisplayName, .dir = files.trimDir(item.InstallLocation) };
+    if (installed) |item| return .{ .store = .epic, .key = item.CatalogNamespace, .start_key = item.AppName, .name = item.DisplayName, .dir = files.trimDir(item.InstallLocation) };
 
     var dirs = os.path.ancestors(exe, files.max_depth);
     while (dirs.next()) |dir| {
         for (try files.list(arena, io, try std.fs.path.join(arena, &.{ dir, ".egstore" }), "", ".mancpn")) |path| {
             const text = try files.read(arena, io, path) orelse continue;
-            const mancpn = std.json.parseFromSliceLeaky(struct { AppName: []const u8 }, arena, text, .{ .ignore_unknown_fields = true }) catch continue;
-            if (mancpn.AppName.len == 0) continue;
+            const mancpn = std.json.parseFromSliceLeaky(struct { AppName: []const u8, CatalogNamespace: []const u8 }, arena, text, .{ .ignore_unknown_fields = true }) catch continue;
+            if (mancpn.AppName.len == 0 or mancpn.CatalogNamespace.len == 0) continue;
             const name = for (all) |item| {
                 if (std.mem.eql(u8, item.AppName, mancpn.AppName)) break item.DisplayName;
             } else null;
-            return .{ .store = .epic, .key = mancpn.AppName, .name = name, .dir = dir };
+            return .{ .store = .epic, .key = mancpn.CatalogNamespace, .start_key = mancpn.AppName, .name = name, .dir = dir };
         }
     }
     return null;
 }
 
 const Item = struct {
+    CatalogNamespace: []const u8 = "",
     AppName: []const u8 = "",
     DisplayName: ?[]const u8 = null,
     InstallLocation: []const u8 = "",
@@ -56,7 +58,7 @@ const Item = struct {
     HostInstallationGuid: ?[]const u8 = null,
 
     fn isGame(i: Item) bool {
-        if (i.AppName.len == 0 or i.InstallLocation.len == 0 or !i.bIsApplication) return false;
+        if (i.CatalogNamespace.len == 0 or i.AppName.len == 0 or i.InstallLocation.len == 0 or !i.bIsApplication) return false;
         if (i.HostInstallationGuid) |host| if (host.len > 0) return false;
         const main = i.MainGameAppName orelse return true;
         return main.len == 0 or std.mem.eql(u8, main, i.AppName);

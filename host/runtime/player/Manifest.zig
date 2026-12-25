@@ -223,7 +223,7 @@ fn aimed(a: Allocator, source: []const u8, to: []const W.PluginGame, why: *[]con
             for (sets, 0..) |set, i| if (std.mem.eql(u8, set.name, g.family.slice())) break :find .{ i, null };
             break :find .{ 0, null };
         };
-        try written[i].append(a, if (was) |x| (if (isSame(x.is, g)) x.text else try std.mem.concat(a, u8, &.{ said(x.text), try tagOf(a, x.tag.name, g, if (isAlike(x.is.platforms.slice(), g.platforms.slice())) x.tag.platforms else null) })) else try tagOf(a, try nameOf(a, g.name.slice()), g, null));
+        try written[i].append(a, if (was) |x| (if (isSame(x.is, g)) x.text else try std.mem.concat(a, u8, &.{ said(x.text), try tagOf(a, x.tag.name, g, if (isAlike(x.is.platforms.slice(), g.platforms.slice())) (if (x.tag.base) |b| &.{.{ .at = 0, .name = items.items[i].kind.targets.tags[b].name }} else x.tag.platforms) else null) })) else try tagOf(a, try nameOf(a, g.name.slice()), g, null));
     }
     if (items.items.len == 0) {
         if (to.len == 0) return source;
@@ -293,7 +293,7 @@ fn isAlike(x: []const skry.String, y: []const skry.String) bool {
     return true;
 }
 
-/// `g` as a tag called `name`. `platforms` is how they were written, if they're the same.
+/// `g` as a tag called `name`. `platforms` is how they or its base were written, if they're the same.
 fn tagOf(a: Allocator, name: []const u8, g: *const W.PluginGame, platforms: ?[]const lang.Ast.Targets.Platform) error{OutOfMemory}![]const u8 {
     var all: std.ArrayList([]const u8) = .empty;
     const depends = try a.alloc(skry.String, g.depends.len);

@@ -254,26 +254,26 @@ test "Epic game ID" {
     defer tree.deinit();
     const a = tree.arena();
     try tree.put("manifests\\A1.item", try std.fmt.allocPrint(a,
-        \\{{"AppName": "Sugar", "DisplayName": "Cake Game", "InstallLocation": {s}}}
+        \\{{"CatalogNamespace": "cake", "AppName": "Sugar", "DisplayName": "Cake Game", "InstallLocation": {s}}}
     , .{tree.json("Epic\\Sugar")}));
     try tree.put("Copied\\.egstore\\B2.mancpn",
-        \\{"FormatVersion": 0, "AppName": "Sugar", "CatalogNamespace": "x"}
+        \\{"FormatVersion": 0, "AppName": "Sugar", "CatalogNamespace": "cake"}
     );
     // An engine plugin's manifest points at the engine folder. Exes there aren't the plugin
     try tree.put("manifests\\C3.item", try std.fmt.allocPrint(a,
-        \\{{"AppName": "Bridge", "bIsApplication": false, "HostInstallationGuid": "DC7C", "InstallLocation": {s}}}
+        \\{{"CatalogNamespace": "ue", "AppName": "Bridge", "bIsApplication": false, "HostInstallationGuid": "DC7C", "InstallLocation": {s}}}
     , .{tree.json("Epic\\UE_5.8")}));
     var places = tree.places();
     places.epic = tree.path("manifests");
 
     const installed = try stores.identify(a, testing.io, tree.path("Epic\\Sugar\\Bin\\cake.exe"), places);
-    try testing.expectEqualStrings("epic.Sugar", installed.id.slice());
+    try testing.expectEqualStrings("epic.cake", installed.id.slice());
     try testing.expectEqualStrings("Cake Game", installed.name.optional().?);
     try testing.expectEqualStrings(tree.path("Epic\\Sugar"), installed.dir.slice());
 
     // Moved from where the launcher put it, but .egstore still says what it is
     const copied = try stores.identify(a, testing.io, tree.path("Copied\\cake.exe"), places);
-    try testing.expectEqualStrings("epic.Sugar", copied.id.slice());
+    try testing.expectEqualStrings("epic.cake", copied.id.slice());
     try testing.expectEqualStrings("Cake Game", copied.name.optional().?);
 
     // A sibling folder with the same prefix isn't inside it
@@ -314,7 +314,7 @@ test "store launches" {
     const a = state.allocator();
     const io = testing.io;
     try testing.expectEqualStrings("steam://rungameid/1245620", (try stores.plan(a, io, .{ .store = .steam, .key = "1245620", .dir = "D:\\x" }, .{})).start.get().?.store.slice());
-    try testing.expectEqualStrings("com.epicgames.launcher://apps/Sugar?action=launch&silent=true", (try stores.plan(a, io, .{ .store = .epic, .key = "Sugar", .dir = "D:\\x" }, .{})).start.get().?.store.slice());
+    try testing.expectEqualStrings("com.epicgames.launcher://apps/Sugar?action=launch&silent=true", (try stores.plan(a, io, .{ .store = .epic, .key = "cake", .start_key = "Sugar", .dir = "D:\\x" }, .{})).start.get().?.store.slice());
     try testing.expectEqualStrings("D:\\x\\x.exe", (try stores.plan(a, io, .{ .store = .gog, .key = "1", .dir = "D:\\x", .exe = "D:\\x\\x.exe" }, .{})).start.get().?.exe.slice());
     const xbox_game = try stores.plan(a, io, .{ .store = .xbox, .key = "A", .dir = "D:\\x", .exe = "D:\\x\\x.exe" }, .{});
     try testing.expect(xbox_game.start.tag == .none);
@@ -373,17 +373,18 @@ test "Epic discover" {
     const a = tree.arena();
     const sugar = tree.json("Epic\\Sugar");
     try tree.put("manifests\\A1.item", try std.fmt.allocPrint(a,
-        \\{{"AppName": "Sugar", "DisplayName": "Cake Game", "InstallLocation": {s}, "LaunchExecutable": "Bin/cake.exe"}}
+        \\{{"CatalogNamespace": "cake", "AppName": "Sugar", "DisplayName": "Cake Game", "InstallLocation": {s}, "LaunchExecutable": "Bin/cake.exe"}}
     , .{sugar}));
     try tree.put("manifests\\C3.item", try std.fmt.allocPrint(a,
-        \\{{"AppName": "Bridge", "bIsApplication": false, "InstallLocation": {s}}}
+        \\{{"CatalogNamespace": "ue", "AppName": "Bridge", "bIsApplication": false, "InstallLocation": {s}}}
     , .{sugar}));
     try tree.put("Epic\\Sugar\\Bin\\cake.exe", "");
 
     var found: std.ArrayList(stores.Found) = .empty;
     try epic.discover(a, testing.io, .{ .epic = tree.path("manifests") }, &found);
     try testing.expectEqual(1, found.items.len);
-    try testing.expectEqualStrings("Sugar", found.items[0].key);
+    try testing.expectEqualStrings("cake", found.items[0].key);
+    try testing.expectEqualStrings("Sugar", found.items[0].start_key.?);
     try testing.expectEqualStrings(tree.path("Epic\\Sugar\\Bin/cake.exe"), found.items[0].exe.?);
 }
 
