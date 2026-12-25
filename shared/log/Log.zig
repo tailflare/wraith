@@ -20,6 +20,9 @@ gone: u64 = 0,
 size: u64 = 0,
 limit: u64 = 1 << 20,
 
+/// Lower levels aren't written.
+lowest: W.Level = .trace,
+
 /// For a crash's report.
 recent: crash.Recent = .{},
 
@@ -62,6 +65,7 @@ pub fn deinit(l: *Log) void {
 
 /// Adds `message` under `scope`. Dropped if out of memory.
 pub fn write(l: *Log, level: W.Level, scope: []const u8, message: []const u8) void {
+    if (@backingInt(level) > @backingInt(l.lowest)) return;
     const s = l.a.dupe(u8, scope) catch return;
     const m = l.a.dupe(u8, message) catch return l.a.free(s);
     l.lock.lock();

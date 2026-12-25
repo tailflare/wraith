@@ -56,6 +56,7 @@ pub const Harness = struct {
         h.tmp = testing.tmpDir(.{});
         h.api = try .init(a);
         h.log = .init(a);
+        h.log.lowest = .info;
         h.bridges = .{ .a = a };
         try h.names.init(a);
         h.runtime = .from(try skry_rt.Runtime.create(a));
@@ -467,6 +468,34 @@ test "the daemon's new list starts what's new, stops what's gone, and moves one 
     plugins.stop();
     plugins.idle();
     try testing.expect(plugins.settled);
+}
+
+test "a list the daemon sends before its first is read, or partway, takes its place" {
+    for (0..3) |read_first| {
+        var h: Harness = undefined;
+        try h.init(2);
+        defer h.deinit();
+        errdefer h.show();
+        const plugins = &h.plugins;
+        const base = try h.fake("base", "example.base", fakes.c, "");
+        const top = try h.fake("top", "example.top", fakes.zig, "{ id: \"example.base\" }");
+        const gone = try h.fake("gone", "example.gone", fakes.cpp, "");
+        const first = [_][]const u8{ gone, base, top };
+
+        for (first[0..read_first]) |f| try plugins.read(io, f, .{});
+        const pair = try rt.make(h.runtime, Skry.Done);
+        try plugins.change(io, &.{ .{ .folder = base, .read = .{} }, .{ .folder = top, .read = .{} } }, pair.resolver);
+        for (first[read_first..]) |f| try plugins.read(io, f, .{});
+        try plugins.start();
+        plugins.idle();
+        try rt.await(io, pair.promise);
+        try testing.expectEqual(2, plugins.list.items.len - 1);
+        for (plugins.list.items) |e| try testing.expectEqual(.running, e.state);
+        try testing.expectEqual(null, plugins.named("example.gone"));
+        try testing.expectEqual(2, h.times("started"));
+        plugins.stop();
+        plugins.idle();
+    }
 }
 
 test "a package is read, with why one can't be" {

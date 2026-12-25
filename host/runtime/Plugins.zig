@@ -78,6 +78,9 @@ packages: Fibers.Group = .{},
 /// New ones from the daemon's last list, added once nothing's starting or stopping. Under the lock.
 added: std.ArrayList(*Entry) = .empty,
 
+/// Whether the daemon has sent a list since the first, which is out of date then. Under the lock.
+is_relisted: bool = false,
+
 /// One needs others now, as the game's another, so `order` is to run again. Under the lock.
 is_out_of_order: bool = false,
 
@@ -312,9 +315,12 @@ pub const Read = struct {
     disabled: ?[]const u8 = null,
 };
 
-/// Reads the plugin in `folder`, if there is one. Skips it if its id is taken.
+/// Reads the plugin in `folder`, of the daemon's first list, if there is one. Skips it if its id is taken or there's a newer list.
 pub fn read(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Allocator.Error!void {
     const e = try p.entryOf(io, folder, how) orelse return;
+    p.lock.lock();
+    defer p.lock.unlock();
+    if (p.is_relisted) return p.drop(e);
     for (p.list.items) |x| if (std.mem.eql(u8, x.id(), e.id())) {
         p.print(.warn, "{s}: {s} is already at {s}", .{ e.from, e.id(), x.from });
         return p.drop(e);
@@ -365,6 +371,7 @@ pub fn change(p: *Plugins, io: std.Io, found: []const Found, answer: ?rt.Resolve
     p.lock.lock();
     defer p.lock.unlock();
     try p.changed_answers.ensureUnusedCapacity(p.a, 1);
+    p.is_relisted = true;
     for (p.list.items) |e| if (e != p.project) {
         if (e.next == .moves) p.drop(e.next.moves);
         e.next = for (found) |f| {
@@ -485,7 +492,11 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
 
 /// Sorts them by dependencies, then starts the ready ones.
 pub fn start(p: *Plugins) std.mem.Allocator.Error!void {
-    try p.order();
+    {
+        p.lock.lock();
+        defer p.lock.unlock();
+        try p.order();
+    }
     // Its files can run before its turn to start
     const project = p.project;
     project.plugin = Plugin.load(p.host, .{ .id = project.id(), .title = project_title, .code = .none }) catch return error.OutOfMemory;
@@ -901,6 +912,7 @@ fn bringUp(p: *Plugins, e: *Entry) void {
     const a = arena.allocator();
     var why: []const u8 = "";
     const plugin = if (e == p.project) e.plugin.? else blk: {
+        p.print(.debug, "loading {s} {s} from {s}", .{ e.id(), e.definition.version, e.folder });
         const path, const loaded = p.loadIn(a, e, &why) catch return p.settle(e, .skipped);
         const plugin = loaded catch |err| {
             p.lock.lock();
@@ -914,6 +926,7 @@ fn bringUp(p: *Plugins, e: *Entry) void {
         p.lock.lock();
         defer p.lock.unlock();
         e.plugin = plugin;
+        p.print(.debug, "loaded {s}, starting it", .{e.id()});
         break :blk plugin;
     };
     var started = plugin.start();
@@ -929,6 +942,7 @@ fn bringUp(p: *Plugins, e: *Entry) void {
         defer p.lock.unlock();
         if (started) {
             e.state = .running;
+            if (e != p.project) p.print(.debug, "started {s}", .{e.id()});
             return;
         }
         e.state = .failing;
@@ -1239,8 +1253,13 @@ fn takeDown(p: *Plugins, e: *Entry) void {
     const plugin = e.plugin orelse return;
     // Undoes active tweaks while its code still can
     p.host.player.tweaks.release(&plugin.lifetime.things) catch p.print(.err, "out of memory to undo {s}'s tweak changes", .{e.id()});
+    if (e != p.project) p.print(.debug, "stopping {s}", .{e.id()});
     plugin.stop();
+    if (e != p.project) p.print(.debug, "stopped {s}, unloading it", .{e.id()});
+    const code: ?usize = if (plugin.code == .library) plugin.code.library.base() else null;
     plugin.unload();
+    const stays = if (code) |at| os.Library.containing(@ptrFromInt(at)) != null else false;
+    if (e != p.project) p.print(.debug, "unloaded {s}{s}", .{ e.id(), if (stays) ", but its code is still in memory" else "" });
     e.plugin = null;
     if (e != p.project) return;
     for (p.bridged.items) |c| c.unref();
