@@ -336,6 +336,39 @@ test "a plugin turned off stops with those needing it, and starts again once on"
     try testing.expect(plugins.settled);
 }
 
+test "a library runs only while a plugin that's on needs it, and is only listed then" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const plugins = &h.plugins;
+
+    try plugins.read(io, try h.folder("base", "example.base", "title: \"Base\", library: true", null), .{});
+    try plugins.read(io, try h.folder("mid", "example.mid", "title: \"Mid\", library: true, depends: { { id: \"example.base\" } }", null), .{});
+    try plugins.read(io, try h.folder("top", "example.top", "title: \"Top\", depends: { { id: \"example.mid\" } }", null), .{ .off = true });
+    try plugins.start();
+    plugins.idle();
+    const a = h.arena.allocator();
+    for ([_][]const u8{ "example.base", "example.mid", "example.top" }) |id| try testing.expectEqual(.off, plugins.named(id).?.state);
+    const alone = try plugins.infos(a);
+    try testing.expectEqual(1, alone.len);
+    try testing.expectEqualStrings("example.top", alone[0].id.slice());
+
+    try testing.expect(plugins.set("example.top", true));
+    plugins.idle();
+    try testing.expect(plugins.settled);
+    for (plugins.list.items) |e| try testing.expectEqual(.running, e.state);
+    try testing.expectEqual(3, (try plugins.infos(a)).len);
+
+    try testing.expect(plugins.set("example.top", false));
+    plugins.idle();
+    try testing.expect(plugins.settled);
+    try testing.expectEqual(.off, plugins.named("example.base").?.state);
+    try testing.expectEqual(1, (try plugins.infos(a)).len);
+    plugins.stop();
+    plugins.idle();
+}
+
 test "a plugin that supersedes another stops it and starts in its place, and two naming each other both run" {
     var h: Harness = undefined;
     try h.init(2);

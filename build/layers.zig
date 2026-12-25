@@ -506,6 +506,7 @@ pub const Layers = struct {
             .shared_commands = l.shared.commands,
             .shared_games = l.shared.games,
             .shared_plugins = l.shared.plugins,
+            .shared_plugin_listing = l.shared.plugin_listing,
             .shared_units = l.shared.units,
             .wraith = l.api,
             .skry_dyn = l.v.dyn(l.t).dyn,

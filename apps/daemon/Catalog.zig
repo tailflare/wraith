@@ -5,6 +5,7 @@ const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const catalog = @import("shared_catalog");
 const plugins = @import("shared_plugins");
+const listing = @import("shared_plugin_listing");
 const rules = @import("shared_games").detect.rules;
 const stores = @import("shared_games").stores;
 const installing = @import("shared_install");
@@ -269,7 +270,7 @@ pub fn availableLater(d: *Daemon, game: ?[]const u8, resolver: rt.Resolver) void
     }));
 }
 
-/// The catalog's plugins, then other installed ones, then built-ins.
+/// The catalog's plugins, other installed ones and built-ins, in the order they're listed. For a game, only libraries it loads.
 fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?[]const u8) (Error || error{OutOfMemory})!skry.Slice(W.PluginListing) {
     const got = try get(d, a, try d.settings.repositories(a));
     const c = &got;
@@ -290,9 +291,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
         const id = each.id.slice();
         // Listed with the built-ins below
         if (contains(place.builtins, id) or contains(seen.items, id)) continue;
-        const installed = for (have) |i| {
-            if (std.mem.eql(u8, i.id, id)) break i;
-        } else null;
+        const installed = installs.find(have, id);
         const record = if (installed) |i| i.record else null;
         // An installed one's is where it's from
         const from = if (record) |r| r.repository orelse continue else first.address;
@@ -301,9 +300,13 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
         const r = plugins.Index.pick(p, null) orelse continue;
         try seen.append(a, id);
         const m = &r.manifest;
-        if (here) |h| if (try catalog.essentials.fit(a, m, h) == null) continue;
+        const is_library = m.plugin.library;
+        if (here) |h| {
+            if (try catalog.essentials.fit(a, m, h) == null) continue;
+            if (is_library and !(installed != null and try installs.loadsIn(a, have, installed.?, h, off))) continue;
+        }
         var count: u32 = 0;
-        for (yours) |h| count += @intFromBool(try catalog.essentials.fit(a, m, h) != null);
+        for (yours) |h| count += @intFromBool(if (is_library) installed != null and try installs.loadsIn(a, have, installed.?, h, &.{}) else try catalog.essentials.fit(a, m, h) != null);
         const is_site = std.mem.eql(u8, from, Repository.site);
         try out.append(out_a, .{
             .id = .from(try out_a.dupe(u8, id)),
@@ -330,9 +333,10 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
         // Listed above, or not for this game
         if (!builtin and contains(seen.items, def.id)) continue;
         const record = if (builtin) null else try installs.recordIn(a, d.io(), f.folder);
-        if (here) |h| if (!plugins.games.fits(def.games, h)) continue;
+        const installed = if (builtin) null else installs.find(have, def.id);
+        if (here) |h| if (!try loadsIn(a, have, installed, &def, h, off)) continue;
         var count: u32 = 0;
-        for (yours) |h| count += @intFromBool(plugins.games.fits(def.games, h));
+        for (yours) |h| count += @intFromBool(try loadsIn(a, have, installed, &def, h, &.{}));
         try out.append(out_a, .{
             .id = .from(try out_a.dupe(u8, def.id)),
             .manifest = try manifestCopy(d, out_a, &try plugins.Manifest.of(a, &def, &.{})),
@@ -350,7 +354,13 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .disabled = .from(null),
         });
     };
+    std.mem.sort(W.PluginListing, out.items, {}, listing.isBefore);
     return .from(out.items);
+}
+
+/// Whether the one at `def`, `installed` if it is, loads in the game at `h`.
+fn loadsIn(a: std.mem.Allocator, have: []const installs.Installed, installed: ?*const installs.Installed, def: *const plugins.Definition, h: Here, off: []const []const u8) error{OutOfMemory}!bool {
+    return if (installed) |i| installs.loadsIn(a, have, i, h, off) else plugins.games.fits(def.games, h);
 }
 
 /// The addresses of every repository with `id` for this Wraith, `first`'s first, in `out_a`.

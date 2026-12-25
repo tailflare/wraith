@@ -68,6 +68,10 @@ struct Plugin {
     [Hidden]
     supersedes: []string = {},
 
+    /// Only loaded and listed in a game where a plugin that's on `depends` on it.
+    [Hidden]
+    library: bool = false,
+
     /// Scripts run before the code of each file that `use`s its namespace, like `lua/init.lua`, if it has any in that language.
     [Hidden]
     preludes: []string = {},

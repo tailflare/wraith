@@ -78,7 +78,7 @@ fn offer(p: Page, ui: Ui.View) !void {
     box.heading(try p.print("Install {s} {s}?", .{ about.title.slice(), version }));
     if (about.author.optional()) |by| box.with(.{ .size = .small, .tone = .quiet }).text(try p.print("by {s}", .{by}));
     if (about.summary.optional()) |summary| box.text(summary);
-    box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, one.manifest.games.slice(), one.yours)).slice());
+    box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, &one.manifest, one.yours)).slice());
     if (have) |v| box.text(try p.print("You have {s}.", .{v}));
     if (try alsoInstalls(p, &one.manifest)) |also| box.text(also.slice());
     const acts = box.with(.{ .spacing = 10 }).row();
@@ -103,7 +103,7 @@ fn file(p: Page, ui: Ui.View) !void {
     box.heading(try p.print("Install {s}?", .{named}));
     box.with(.{ .size = .small, .tone = .quiet }).text(if (about.author.optional()) |by| try p.print("by {s} · {s}", .{ by, l.file_path.items }) else try p.a.dupe(u8, l.file_path.items));
     if (about.summary.optional()) |summary| box.text(summary);
-    box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, one.manifest.games.slice(), 0)).slice());
+    box.with(.{ .size = .small, .tone = .quiet }).text((try forWhat(p, &one.manifest, 0)).slice());
     if (one.installed.optional()) |v| box.text(if (v.len > 0) try p.print("Replaces {s}, which you have.", .{v}) else "Replaces the one you have.");
     if (try alsoInstalls(p, &one.manifest)) |also| box.text(also.slice());
     if (one.disabled.optional()) |why| box.with(.{ .tone = .danger }).text(try p.print("Turned off where it's from: {s}", .{why}));
@@ -168,7 +168,7 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (other) |r| c.with(.{ .size = .small, .tone = .quiet }).text(try p.print("From {s}", .{r}));
 
     const foot = c.with(.{ .spacing = 10 }).row();
-    foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text((try forWhat(p, one.manifest.games.slice(), one.yours)).slice());
+    foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text((try forWhat(p, &one.manifest, one.yours)).slice());
     const busy = l.isBusy(id);
     if (busy) return foot.with(.{ .size = .small, .tone = .main }).text("WORKING…");
     if (listing.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}), try p.press(Plugins.update, .{ l, id }));
@@ -212,6 +212,7 @@ pub fn uninstallWarning(p: Page, ui: Ui.View, one: *const W.PluginListing) !void
 fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (one.essential) ui.with(.{ .size = .small, .tone = .warning }).tag("ESSENTIAL");
     for (one.tags.slice()) |t| ui.with(.{ .key = t.id, .size = .small, .tone = listing.toneOf(t.tone) }).tag(try p.upper(t.title.slice()));
+    if (one.manifest.plugin.library) ui.with(.{ .size = .small, .tone = .second }).tag("LIBRARY");
     if (one.builtin) ui.with(.{ .size = .small, .tone = .second }).tag("BUILT-IN");
     if (listing.hasUpdate(one)) ui.with(.{ .size = .small, .tone = .main, .on = true }).tag(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}));
     if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag(if (one.byHand) "BY HAND" else if (one.repository.optional() == null) "FROM A FILE" else "INSTALLED");
@@ -223,7 +224,9 @@ fn forEngine(g: W.PluginGame) bool {
 }
 
 /// The games it's for, or its engines and how many of the player's games those are.
-fn forWhat(p: Page, games: []const W.PluginGame, yours: u32) !Str {
+fn forWhat(p: Page, m: *const W.PluginManifest, yours: u32) !Str {
+    const games = m.games.slice();
+    if (m.plugin.library and games.len == 0) return .from("Used by other plugins");
     var out: std.ArrayList(u8) = .empty;
     var named = false;
     var engined = false;

@@ -259,12 +259,12 @@ fn here(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
     if (updates > 0) top.with(.{ .tone = .main, .enabled = !p.isWorking() }).button(try std.fmt.allocPrint(a, "UPDATE ALL · {d}", .{updates}), try handlers.press(a, update, .{ p, "" }));
     const sides = ui.sides(0.5);
     const list = sides.scroll(0).with(.{ .spacing = 8 }).column();
-    // Built-ins that are off show with the rest, so they're found again. Essentials first, those others need last
+    // Built-ins that are off show with the rest, so they're found again. Ordered as the catalog's list is
     var shown: std.ArrayList(*const W.PluginInfo) = .empty;
     for (p.running.items) |*one| if (one.fits and (one.source != .builtin or one.off)) try shown.append(a, one);
     std.mem.sort(*const W.PluginInfo, shown.items, p, struct {
         fn less(q: *const PluginsPage, x: *const W.PluginInfo, y: *const W.PluginInfo) bool {
-            return q.rank(x) < q.rank(y);
+            return listing.rankIn(q.listed.items, x.id.slice()) < listing.rankIn(q.listed.items, y.id.slice());
         }
     }.less);
     for (shown.items) |one| try p.row(a, list, one);
@@ -283,11 +283,6 @@ fn here(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
     const right = sides.scroll(0).with(.{ .spacing = 12 }).column();
     const one = p.infoOf(p.picked.items) orelse return right.with(.{ .tone = .quiet }).text("Pick a plugin.");
     try p.detail(a, right, one);
-}
-
-fn rank(p: *const PluginsPage, one: *const W.PluginInfo) u2 {
-    const essential = if (p.listingOf(one.id.slice())) |l| l.essential else false;
-    return listing.rank(essential, one.neededBy.len);
 }
 
 /// Built-ins and essentials, which are only turned off after a warning.

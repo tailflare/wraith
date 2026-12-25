@@ -130,9 +130,9 @@ const Row = struct {
 
 fn rowsOf(p: Page) ![]const Row {
     const rows = try unsortedRows(p);
-    std.mem.sort(Row, rows, {}, struct {
-        fn less(_: void, x: Row, y: Row) bool {
-            return listing.rank(x.kind == .essential, x.needed_by.len) < listing.rank(y.kind == .essential, y.needed_by.len);
+    std.mem.sort(Row, rows, p.m.game.listed.items, struct {
+        fn less(all: []const W.PluginListing, x: Row, y: Row) bool {
+            return listing.rankIn(all, x.id) < listing.rankIn(all, y.id);
         }
     }.less);
     return rows;

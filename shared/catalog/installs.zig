@@ -41,6 +41,7 @@ pub const Installed = struct {
     folder: []const u8,
     games: []const plugins.games.Set,
     depends: []const W.Dependency,
+    library: bool,
 
     /// Null if it was put there by hand.
     record: ?Record,
@@ -97,7 +98,7 @@ pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8) 
             .ok => |d| d,
             .bad => continue,
         };
-        try out.append(a, .{ .id = d.id, .version = d.version, .folder = f.folder, .games = d.games, .depends = d.depends, .record = try recordIn(a, io, f.folder) });
+        try out.append(a, .{ .id = d.id, .version = d.version, .folder = f.folder, .games = d.games, .depends = d.depends, .library = d.plugin.library, .record = try recordIn(a, io, f.folder) });
     }
     return out.items;
 }
@@ -109,7 +110,7 @@ pub fn recordIn(a: Allocator, io: std.Io, folder: []const u8) error{OutOfMemory}
     return std.json.parseFromSliceLeaky(Record, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
 }
 
-fn find(all: []const Installed, id: []const u8) ?*const Installed {
+pub fn find(all: []const Installed, id: []const u8) ?*const Installed {
     for (all) |*i| if (std.mem.eql(u8, i.id, id)) return i;
     return null;
 }
@@ -352,6 +353,19 @@ pub fn needing(a: Allocator, all: []const Installed, id: []const u8) error{OutOf
     }
 }
 
+/// Whether `have`, of `all`, loads in the game at `here`. A library only does if one that isn't in `off` depends on it.
+pub fn loadsIn(a: Allocator, all: []const Installed, have: *const Installed, here: plugins.games.Here, off: []const []const u8) error{OutOfMemory}!bool {
+    if (!plugins.games.fits(have.games, here)) return false;
+    if (!have.library) return true;
+    for (try needing(a, all, have.id)) |x| {
+        if (x.library or !plugins.games.fits(x.games, here)) continue;
+        for (off) |id| {
+            if (std.mem.eql(u8, id, x.id)) break;
+        } else return true;
+    }
+    return false;
+}
+
 /// Takes out `id` and every plugin that depends on it, unless one was put there by hand. An essential's installed again when a game it's for is played.
 pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why) Error![]Change {
     if (isBuiltin(place, id)) return why.fail("{s} comes with Wraith, so it can only be turned off", .{id});
@@ -412,12 +426,13 @@ pub fn prepare(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place
         };
         try changes.appendSlice(a, done);
     }
-    for (try installed(a, place.api, io, place.plugins)) |*have| {
+    const all_installed = try installed(a, place.api, io, place.plugins);
+    for (all_installed) |*have| {
         const record = have.record orelse continue;
         const stock = c.stockOf(record.repository orelse continue) orelse continue;
         const pulled = Index.pulled(stock, record.sha256) != null;
         if (!pulled) {
-            if (!(all or Index.disabled(stock, record.sha256) != null) or !plugins.games.fits(have.games, here)) continue;
+            if (!(all or Index.disabled(stock, record.sha256) != null) or !try loadsIn(a, all_installed, have, here, &.{})) continue;
             const newest = Index.pick(Index.find(stock, have.id) orelse continue, null) orelse continue;
             if (!plugins.older(have.version, newest.manifest.plugin.version.slice())) continue;
         }
@@ -577,6 +592,38 @@ test "what a plugin needs in some game is installed with it, and taking that out
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "two")).?);
     try testing.expectEqual(2, (try remove(a, io, place, "two", &why)).len);
     try testing.expectEqual(null, try versionOf(a, io, place, "top"));
+}
+
+test "a library's only updated for a game with a plugin that needs it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const api = try Api.init(a);
+    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
+    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
+    var why: Why = .{ .a = a };
+    const depends = ", depends: { { id: \"tiles\" } }";
+    const games = "targets Games { [GameId(\"steam.1\")] Made }";
+    _ = try site.publish("Tiles", "1.0", false, ", library: true", "");
+    _ = try site.publish("Maker", "1.0", false, depends, games);
+    var c = try site.catalogOf();
+    try testing.expectEqual(2, (try add(a, io, &c, place, "maker", null, null, false, &why)).len);
+
+    site.releases.clearRetainingCapacity();
+    _ = try site.publish("Tiles", "1.1", false, ", library: true", "");
+    _ = try site.publish("Maker", "1.0", false, depends, games);
+    c = try site.catalogOf();
+    try testing.expectEqual(0, (try prepare(a, io, &c, place, .{ .ids = &.{"steam.2"} }, true)).changes.len);
+    const all = try installed(a, &api, io, place.plugins);
+    const here: plugins.games.Here = .{ .ids = &.{"steam.1"} };
+    try testing.expect(try loadsIn(a, all, find(all, "tiles").?, here, &.{}));
+    try testing.expect(!try loadsIn(a, all, find(all, "tiles").?, here, &.{"maker"}));
+    try testing.expectEqual(1, (try prepare(a, io, &c, place, here, true)).changes.len);
+    try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "tiles")).?);
 }
 
 test "a package is installed after what it needs, or nothing is" {

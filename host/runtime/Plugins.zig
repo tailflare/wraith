@@ -807,10 +807,29 @@ pub fn running(p: *Plugins, e: *const Entry) bool {
     return e.state == .running;
 }
 
-/// Not stopping, not off, for this game, not superseded, and nothing it needs isn't.
+/// Not off, for this game, and not superseded.
+fn isOn(p: *const Plugins, e: *const Entry) bool {
+    return !e.off and e.disabled == null and p.fits(e) and !p.isTaken(e) and p.standIn(e) == null;
+}
+
+/// Whether what's at `i` is a library that nothing on depends on.
+fn isUnneeded(p: *const Plugins, i: usize) bool {
+    const e = p.list.items[i];
+    if (!e.definition.plugin.library) return false;
+    if (p.is) |x| for (x.depends) |d| if (std.mem.eql(u8, d.slice(), e.id())) return false;
+    // What depends on it comes after it
+    for (p.list.items[i + 1 ..], i + 1..) |o, at| {
+        if (std.mem.findScalar(u32, o.needs, @intCast(i)) == null) continue;
+        // One that moves still needs it, so it isn't started again too
+        if (o.next != .goes and p.isOn(o) and !p.isUnneeded(at)) return false;
+    }
+    return true;
+}
+
+/// Not stopping, on, a library only if it's needed, and nothing it needs isn't.
 fn wanted(p: *const Plugins, i: usize) bool {
     const e = p.list.items[i];
-    if (p.stopping or e.off or e.disabled != null or e.next != .stays or !p.fits(e) or p.isTaken(e) or p.standIn(e) != null) return false;
+    if (p.stopping or e.next != .stays or !p.isOn(e) or p.isUnneeded(i)) return false;
     for (e.needs) |at| {
         // They start again once it is what it's to be
         if (p.list.items[at] == p.project and p.turns == .into) return false;
@@ -1287,6 +1306,7 @@ fn retire(p: *Plugins, i: usize) bool {
     switch (e.state) {
         .found => {
             e.state = if (p.stopping) .skipped else .off;
+            if (!p.stopping and p.isOn(e) and p.isUnneeded(i)) p.print(.info, "{s} is a library no plugin on here needs, so it isn't loaded", .{e.id()});
             return true;
         },
         .stopped => if (!p.stopping) {
@@ -1328,14 +1348,14 @@ pub fn set(p: *Plugins, id: []const u8, on: bool) bool {
     return true;
 }
 
-/// Their state now, as `Wraith.PluginInfo`s in `a`.
+/// Their state now, as `Wraith.PluginInfo`s in `a`, without libraries nothing needs.
 pub fn infos(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.PluginInfo {
     p.lock.lock();
     defer p.lock.unlock();
     const plugins = p.list.items;
     var out: std.ArrayList(W.PluginInfo) = try .initCapacity(a, plugins.len);
     for (plugins, 0..) |e, i| {
-        if (e == p.project) continue;
+        if (e == p.project or p.isUnneeded(i)) continue;
         var by: std.ArrayList(skry.String) = .empty;
         for (plugins[i + 1 ..]) |later| {
             if (later != p.project and !later.off and std.mem.indexOfScalar(u32, later.needs, @intCast(i)) != null) try by.append(a, .from(try a.dupe(u8, later.id())));

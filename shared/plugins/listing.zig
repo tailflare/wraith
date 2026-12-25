@@ -27,9 +27,38 @@ pub fn hasUpdate(l: *const W.PluginListing) bool {
     return next.order(now) == .gt;
 }
 
-/// Where a plugin's listed: essentials first, those others need last.
-pub fn rank(essential: bool, needed_by: usize) u2 {
-    return if (essential) 0 else if (needed_by > 0) 2 else 1;
+/// Where a plugin's listed, the first lowest.
+pub const Rank = enum {
+    essential,
+
+    /// Featured, for some games or engines.
+    featured,
+
+    /// Featured, for every game.
+    featured_any,
+
+    some,
+    any,
+    library,
+};
+
+pub fn rankOf(l: *const W.PluginListing) Rank {
+    if (l.manifest.plugin.library) return .library;
+    if (l.essential) return .essential;
+    const is_any = l.manifest.games.len == 0;
+    for (l.tags.slice()) |t| if (std.mem.eql(u8, t.id.slice(), "featured")) return if (is_any) .featured_any else .featured;
+    return if (is_any) .any else .some;
+}
+
+/// Whether `x` goes before `y`. Built-ins go last.
+pub fn isBefore(_: void, x: W.PluginListing, y: W.PluginListing) bool {
+    if (x.builtin != y.builtin) return y.builtin;
+    return @backingInt(rankOf(&x)) < @backingInt(rankOf(&y));
+}
+
+/// `rankOf` the one called `id`. One that isn't listed, like a dev build, is for some games.
+pub fn rankIn(all: []const W.PluginListing, id: []const u8) u8 {
+    return @backingInt(if (find(all, id)) |l| rankOf(l) else Rank.some);
 }
 
 pub fn toneOf(t: W.TagTone) Ui.Tone {
@@ -58,8 +87,34 @@ pub fn takesAlong(a: Allocator, all: []const W.PluginListing, title: []const u8,
 
 const testing = std.testing;
 
-test "essentials are first, and what others need last" {
-    try testing.expect(rank(true, 3) < rank(false, 0) and rank(false, 0) < rank(false, 1));
+test "essentials are first, then featured, each for some games before every one, then libraries and built-ins" {
+    const Made = struct {
+        var games = [_]W.PluginGame{undefined};
+        var featured = [_]W.PluginTag{.{ .id = .from("featured"), .title = .from("Featured"), .tone = .main }};
+
+        fn of(id: []const u8, how: struct { essential: bool = false, featured: bool = false, any: bool = false, library: bool = false, builtin: bool = false }) W.PluginListing {
+            var l: W.PluginListing = undefined;
+            l.id = .from(id);
+            l.essential = how.essential;
+            l.builtin = how.builtin;
+            l.tags = if (how.featured) .from(&featured) else .empty;
+            l.manifest.games = if (how.any) .empty else .from(&games);
+            l.manifest.plugin.library = how.library;
+            return l;
+        }
+    };
+    var all = [_]W.PluginListing{
+        Made.of("shell", .{ .any = true, .builtin = true }),
+        Made.of("library", .{ .any = true, .library = true, .featured = true }),
+        Made.of("any", .{ .any = true }),
+        Made.of("some", .{}),
+        Made.of("featured_any", .{ .any = true, .featured = true }),
+        Made.of("featured", .{ .featured = true }),
+        Made.of("essential", .{ .essential = true, .featured = true }),
+    };
+    std.mem.sort(W.PluginListing, &all, {}, isBefore);
+    for (all, [_][]const u8{ "essential", "featured", "featured_any", "some", "any", "library", "shell" }) |l, id| try testing.expectEqualStrings(id, l.id.slice());
+    try testing.expectEqual(@backingInt(Rank.some), rankIn(&all, "missing"));
 }
 
 test "what goes along is said by name" {

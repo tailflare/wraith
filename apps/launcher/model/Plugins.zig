@@ -220,11 +220,6 @@ pub fn picked(p: *const Plugins, a: std.mem.Allocator, builtins: bool) error{Out
         if (p.find.items.len > 0 and !matches(l, p.find.items)) continue;
         try out.append(a, l);
     }
-    std.mem.sort(*const W.PluginListing, out.items, {}, struct {
-        fn less(_: void, x: *const W.PluginListing, y: *const W.PluginListing) bool {
-            return listing.rank(x.essential, x.neededBy.len) < listing.rank(y.essential, y.neededBy.len);
-        }
-    }.less);
     return out.items;
 }
 

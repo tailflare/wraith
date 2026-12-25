@@ -351,8 +351,8 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try tmp.dir.writeFile(io, .{ .sub_path = "tools-1.0.wrp", .data = bytes });
     var sha: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
-    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":false,\"tags\":[\"library\"],\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
-    for ([_][2][]const u8{ .{ plugins.Index.file_name, index }, .{ "games.json", "{}" }, .{ "engines.json", "{\"engines\":{\"fdk\":{\"name\":\"Falcom FDK\"}}}" }, .{ "tags.json", "{\"tags\":{\"library\":{\"title\":\"Library\",\"tone\":\"second\"}}}" } }) |f| {
+    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":false,\"tags\":[\"featured\"],\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
+    for ([_][2][]const u8{ .{ plugins.Index.file_name, index }, .{ "games.json", "{}" }, .{ "engines.json", "{\"engines\":{\"fdk\":{\"name\":\"Falcom FDK\"}}}" }, .{ "tags.json", "{\"tags\":{\"featured\":{\"title\":\"Featured\",\"tone\":\"main\"}}}" } }) |f| {
         try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.sig", .{f[0]}), .data = &try installing.keys.sign(f[1], &pair.secret) });
     }
@@ -380,7 +380,7 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     const listed = try rt.await(c.io(), daemon.available(null));
     try testing.expectEqual(3, listed.len);
     try testing.expectEqual(1, listed[0].tags.len);
-    try testing.expectEqualStrings("Library", listed[0].tags.slice()[0].title.slice());
+    try testing.expectEqualStrings("Featured", listed[0].tags.slice()[0].title.slice());
     try testing.expectEqual(null, listed[0].installed.optional());
     try testing.expect(std.mem.endsWith(u8, listed[0].page.optional().?, "/plugins/tools"));
     try testing.expectEqual(0, listed[0].manifest.files.len);
@@ -1195,6 +1195,21 @@ test "installed games played, unless they've anti-cheat" {
     };
 }
 
+/// A library's in a game's list only with what needs it, and in the whole list either way.
+fn listsLibrary(r: *Running, cli: *Client, daemon: C.Daemon, game: []const u8) !void {
+    defer r.tmp.dir.deleteTree(testing.io, "plugins") catch {};
+    try r.tmp.dir.createDirPath(testing.io, "plugins/tiles");
+    try r.tmp.dir.createDirPath(testing.io, "plugins/maker");
+    try r.write("plugins/tiles", "plugin.skry", "namespace Tiles;\nconst plugin: Wraith.Plugin = {{ title: \"Tiles\", version: \"1.0\", library: true }};", .{});
+    try testing.expectEqual(1, (try rt.await(cli.io(), daemon.available(null))).len);
+    try testing.expectEqual(0, (try rt.await(cli.io(), daemon.available(game))).len);
+    try r.write("plugins/maker", "plugin.skry", "namespace Maker;\nconst plugin: Wraith.Plugin = {{ title: \"Maker\", version: \"1.0\", depends: {{ {{ id: \"tiles\" }} }} }};", .{});
+    const listed = try rt.await(cli.io(), daemon.available(game));
+    try testing.expectEqual(2, listed.len);
+    try testing.expectEqualStrings("maker", listed[0].id.slice());
+    try testing.expectEqualStrings("tiles", listed[1].id.slice());
+}
+
 fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8, is_x64: bool) !void {
     const cwd = std.Io.Dir.cwd();
     try r.tmp.dir.createDirPath(testing.io, "plain");
@@ -1215,6 +1230,7 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
     @memcpy(id, one.id.slice());
     // Listed already
     try testing.expectEqualStrings(id, (try rt.await(cli.io(), daemon.addGame(plain))).id.slice());
+    try listsLibrary(r, cli, daemon, id);
     const other = try rt.await(cli.io(), daemon.addGame(guarded));
     var other_buf: [64]u8 = undefined;
     const other_id = other_buf[0..other.id.len];
