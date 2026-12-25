@@ -223,7 +223,7 @@ pub fn capture(a: std.mem.Allocator, handles: anytype) root.CaptureError!root.Ca
     return d3d9.read(a, @ptrCast(locked.pBits.?), @intCast(locked.Pitch), desc.Width, desc.Height, @fromBackingInt(@bitCast(@backingInt(desc.Format))));
 }
 
-/// See `root.read`. Managed and system memory ones lock as they are, and default pool ones are copied to an image surface first.
+/// See `root.read`. Managed and system memory ones lock as they are, and default pool ones are copied to one in system memory first.
 pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture2D, why: *root.Unsupported) root.CaptureError!root.Read {
     const device: *D.IDirect3DDevice8 = @ptrFromInt(handles.device);
     if (texture.handle == 0) return error.Failed;
@@ -233,6 +233,9 @@ pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture
     var biggest: D.D3DSURFACE_DESC = .{};
     try check(source.GetLevelDesc(0, &biggest));
     const first = texture.first(biggest.Width, biggest.Height, count);
+    // Not image surfaces, as software rendering copies no compressed level smaller than a block to one
+    var copies: ?*D.IDirect3DTexture8 = null;
+    defer if (copies) |c| com.release(c);
     var levels: ?root.Levels = null;
     errdefer if (levels) |*x| x.deinit(a);
     for (first..count) |l| {
@@ -249,13 +252,15 @@ pub fn readTexture(a: std.mem.Allocator, handles: anytype, texture: root.Texture
         var copy: ?*D.IDirect3DSurface8 = null;
         defer if (copy) |c| com.release(c);
         if (desc.Pool == .D3DPOOL_DEFAULT) {
-            var made: *D.IDirect3DSurface8 = undefined;
-            // Compressed ones are whole blocks
-            const width = std.mem.alignForward(u32, desc.Width, x.block.width);
-            const height = std.mem.alignForward(u32, desc.Height, x.block.height);
-            try check(device.CreateImageSurface(width, height, desc.Format, &made));
-            copy = made;
-            try check(device.CopyRects(level, null, 0, made, null));
+            if (copies == null) {
+                var made: *D.IDirect3DTexture8 = undefined;
+                try check(device.CreateTexture(biggest.Width, biggest.Height, count, 0, biggest.Format, .D3DPOOL_SYSTEMMEM, &made));
+                copies = made;
+            }
+            var to: *D.IDirect3DSurface8 = undefined;
+            try check(copies.?.GetSurfaceLevel(@intCast(l), &to));
+            copy = to;
+            try check(device.CopyRects(level, null, 0, to, null));
         }
         const surface = copy orelse level;
         var locked: D.D3DLOCKED_RECT = .{};

@@ -893,7 +893,15 @@ fn waitSession(c: *Client, daemon: C.Daemon, pid: u32) !void {
         for ((try rt.await(c.io(), daemon.sessions()))) |s| if (s.pid == pid) return;
         os.thread.sleepMs(20);
     }
+    std.debug.print("game {d} didn't join, and {s}\n", .{ pid, if (os.process.exitsWithin(pid, 0)) "is gone" else if (try hasWraith(pid)) "has Wraith loaded" else "runs without Wraith" });
     return error.TimedOut;
+}
+
+fn hasWraith(pid: u32) !bool {
+    var modules: os.process.Modules = try .init(pid);
+    defer modules.deinit();
+    while (modules.next()) |name| if (std.ascii.startsWithIgnoreCase(name, "wraith_")) return true;
+    return false;
 }
 
 test "a game that crashes is reported, and ended once the player closes the helper's window" {
