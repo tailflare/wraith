@@ -17,6 +17,7 @@ const Atomic = os.atomic.Value;
 const Router = input.Router;
 const Pad = Pads.Pad;
 const Method = hook.Method;
+const Motors = @import("Motors.zig").Motors;
 const HRESULT = os.sys.Win32.Foundation.HRESULT;
 const G = os.sys.Win32.UI.Input.GameInput;
 const log = std.log.scoped(.input);
@@ -122,14 +123,22 @@ const Next = Method(getNextReading);
 const Keys = Method(getKeyState);
 const Mice = Method(getMouseState);
 const Gamepads = Method(getGamepadState);
+const Rumbles = Method(setRumbleState);
+
+fn rumble(device: *G.IGameInputDevice, v: G.GameInputRumbleParams) void {
+    var out = v;
+    device.SetRumbleState(&out);
+}
 
 /// `GetKeyState`'s array may be null, to count them.
 const GetKeyState = *const fn (reading: *G.IGameInputReading, max: u32, out: ?[*]G.GameInputKeyState) callconv(.winapi) u32;
 
 router: *const Router,
 
-/// Held to add to a reading's methods, as readings turn up.
+/// Held to add to a reading's methods and its device's, as readings turn up.
 lock: os.sync.Mutex = .{},
+
+motors: Motors(G.IGameInputDevice, G.GameInputRumbleParams, rumble),
 
 /// The last mouse state the game saw, which it keeps seeing while its mouse is taken.
 mouse_seen: [4]Atomic(i64) = @splat(.init(0)),
@@ -140,7 +149,7 @@ pub fn create(allocator: std.mem.Allocator, router: *const Router) !*GameInput {
     defer _ = gi.Release();
     const self = try allocator.create(GameInput);
     errdefer allocator.destroy(self);
-    self.* = .{ .router = router };
+    self.* = .{ .router = router, .motors = .{ .a = allocator } };
     errdefer _ = unhook(self);
     _ = try Current.add(self, @intFromPtr(gi.vtbl.GetCurrentReading), input.hooking);
     _ = try Next.add(self, @intFromPtr(gi.vtbl.GetNextReading), input.hooking);
@@ -151,6 +160,7 @@ pub fn create(allocator: std.mem.Allocator, router: *const Router) !*GameInput {
 /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
 pub fn destroy(self: *GameInput, allocator: std.mem.Allocator) bool {
     if (!self.unhook()) return false;
+    self.motors.deinit();
     allocator.destroy(self);
     return true;
 }
@@ -164,7 +174,8 @@ fn unhook(self: *GameInput) bool {
     const keys = Keys.remove();
     const mice = Mice.remove();
     const pads = Gamepads.remove();
-    return current and next and keys and mice and pads;
+    const rumbles = Rumbles.remove();
+    return current and next and keys and mice and pads and rumbles;
 }
 
 fn getCurrentReading(self: *GameInput, original: @FieldType(G.IGameInput.VTable, "GetCurrentReading"), gi: *G.IGameInput, kind: G.GameInputKind, device: ?*G.IGameInputDevice, out: **G.IGameInputReading) HRESULT {
@@ -179,17 +190,22 @@ fn getNextReading(self: *GameInput, original: @FieldType(G.IGameInput.VTable, "G
     return result;
 }
 
-/// Hooks a reading's methods, if they're new.
+/// Hooks a reading's methods and its device's, if they're new.
 fn learn(self: *GameInput, reading: *G.IGameInputReading) void {
     const keys = @intFromPtr(reading.vtbl.GetKeyState);
     const mouse = @intFromPtr(reading.vtbl.GetMouseState);
     const pad = @intFromPtr(reading.vtbl.GetGamepadState);
+    var device: *G.IGameInputDevice = undefined;
+    reading.GetDevice(&device);
+    defer _ = device.Release();
+    const motors = @intFromPtr(device.vtbl.SetRumbleState);
     self.lock.lock();
     defer self.lock.unlock();
-    if (Keys.covers(keys) and Mice.covers(mouse) and Gamepads.covers(pad)) return;
+    if (Keys.covers(keys) and Mice.covers(mouse) and Gamepads.covers(pad) and Rumbles.covers(motors)) return;
     _ = Keys.add(self, keys, input.hooking) catch |err| log.warn("can't hide GameInput's keys from the game: {t}", .{err});
     _ = Mice.add(self, mouse, input.hooking) catch |err| log.warn("can't hide GameInput's mouse from the game: {t}", .{err});
     _ = Gamepads.add(self, pad, input.hooking) catch |err| log.warn("can't hide GameInput's gamepads from the game: {t}", .{err});
+    _ = Rumbles.add(self, motors, input.hooking) catch |err| log.warn("can't stop GameInput's vibration: {t}", .{err});
 }
 
 fn keyOf(k: G.GameInputKeyState) ?Ui.Key {
@@ -235,6 +251,17 @@ fn getGamepadState(self: *GameInput, original: @FieldType(G.IGameInputReading.VT
     Gaming.strip(&r, Gaming.hiddenOf(self.router), !self.router.gameHas(.pad));
     out.* = stateOf(r);
     return true;
+}
+
+fn setRumbleState(self: *GameInput, original: @FieldType(G.IGameInputDevice.VTable, "SetRumbleState"), device: *G.IGameInputDevice, params: ?*G.GameInputRumbleParams) void {
+    if (input.bypass.active()) return original(device, params);
+    self.motors.lock.lock();
+    defer self.motors.lock.unlock();
+    var out = self.motors.heard(device, if (params) |p| p.* else .{});
+    // It can go on through XInput, which we hook too
+    input.bypass.begin();
+    defer input.bypass.end();
+    original(device, &out);
 }
 
 const testing = std.testing;

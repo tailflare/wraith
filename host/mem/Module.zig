@@ -65,8 +65,10 @@ pub fn section(m: Module, name_: []const u8) !Range {
     return .{ .start = s.start, .len = s.len };
 }
 
-pub fn text(m: Module) !Range {
-    return m.section(".text");
+/// Its code, whatever that section's called.
+pub fn code(m: Module) !Range {
+    const s = try sys.module.code(m.base) orelse return error.NoCode;
+    return .{ .start = s.start, .len = s.len };
 }
 
 pub fn symbol(m: Module, name_: []const u8) Address {
@@ -87,14 +89,14 @@ const tests = struct {
 
     test "main .text scan" {
         const main_module = Module.main();
-        const code = @intFromPtr(&uniqueCode);
+        const at = @intFromPtr(&uniqueCode);
 
-        try std.testing.expectEqual(main_module.base, (try Module.containing(code)).base);
-        const text_range = try main_module.text();
-        try std.testing.expect(text_range.contains(code));
+        try std.testing.expectEqual(main_module.base, (try Module.containing(at)).base);
+        const text_range = try main_module.code();
+        try std.testing.expect(text_range.contains(at));
         try std.testing.expect((try main_module.range()).contains(text_range.end() - 1));
 
-        try std.testing.expectEqual(code, try text_range.scan("unique code", "B8 EF BE AD DE B9 0D F0 AD 0B C3").unwrap());
+        try std.testing.expectEqual(at, try text_range.scan("unique code", "B8 EF BE AD DE B9 0D F0 AD 0B C3").unwrap());
         try std.testing.expectError(error.SectionNotFound, main_module.section(".nope"));
     }
 
@@ -116,7 +118,7 @@ const tests = struct {
         var it = try kernel32.sections();
         var found_text = false;
         while (it.next()) |s| {
-            if (std.mem.eql(u8, s.name(), ".text")) found_text = s.executable and s.start == (try kernel32.text()).start;
+            if (std.mem.eql(u8, s.name(), ".text")) found_text = s.executable and s.start == (try kernel32.code()).start;
         }
         try std.testing.expect(found_text);
         // The test is linked into the exe itself

@@ -45,7 +45,7 @@ pub const SwapChain = struct {
         if (s.owns_window) window.destroy(s.window);
     }
 
-    /// For `gpu.Guest`.
+    /// For `gpu.read` and `render.Painter`.
     pub fn handles(s: SwapChain) struct { device: usize, context: usize, swapChain: usize } {
         return .{ .device = @intFromPtr(s.device), .context = @intFromPtr(s.context), .swapChain = @intFromPtr(s.swap_chain) };
     }
@@ -56,15 +56,20 @@ pub const SwapChain = struct {
         return @ptrCast(@alignCast(out));
     }
 
-    /// Every pixel of its next frame `color`.
-    pub fn paint(s: SwapChain, color: [4]f32) !void {
+    /// Its next frame's, for the caller to release.
+    pub fn target(s: SwapChain) !*D.ID3D11RenderTargetView {
         const texture = try s.back();
         defer com.release(texture);
-        var target: *D.ID3D11RenderTargetView = undefined;
-        if (!com.ok(s.device.CreateRenderTargetView(@ptrCast(texture), null, &target))) return error.ClearFailed;
-        defer com.release(target);
+        var out: *D.ID3D11RenderTargetView = undefined;
+        return if (com.ok(s.device.CreateRenderTargetView(@ptrCast(texture), null, &out))) out else error.NoTarget;
+    }
+
+    /// Every pixel of its next frame `color`.
+    pub fn paint(s: SwapChain, color: [4]f32) !void {
+        const into = try s.target();
+        defer com.release(into);
         var rgba = color;
-        s.context.ClearRenderTargetView(target, &rgba[0]);
+        s.context.ClearRenderTargetView(into, &rgba[0]);
     }
 
     /// The next frame so far, RGBA from the top left with no gaps.

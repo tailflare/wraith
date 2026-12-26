@@ -199,7 +199,7 @@ test "what's found is kept for the next run, as it changes, unless its module's 
     try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
     defer fibers.deinit();
 
-    const text = try mem.Module.main().text();
+    const text = try mem.Module.main().code();
     const at = at: {
         var c: SigCache = undefined;
         try c.open(testing.allocator, &fibers, path);

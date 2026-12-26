@@ -106,7 +106,7 @@ fn provide(start: usize, len: usize) ?[*]const u8 {
 
 test "original scans read the copy" {
     const Range = @import("Range.zig");
-    const text_section = try root.Module.main().text();
+    const text_section = try root.Module.main().code();
 
     var snapshot = try take(std.testing.allocator, root.Module.main().base);
     defer snapshot.deinit();

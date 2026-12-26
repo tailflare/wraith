@@ -1,0 +1,18 @@
+namespace Wraith.Shell;
+
+/// When the game's sound or vibration is on.
+enum When {
+    [Label("Always")]
+    always,
+
+    /// Off while another program's in use.
+    [Label("When the game or Wraith is focused")]
+    gameOrWraith,
+
+    /// Off in Wraith's windows outside the game too, like the workbench.
+    [Label("When the game is focused")]
+    game,
+
+    [Label("Never")]
+    never,
+}

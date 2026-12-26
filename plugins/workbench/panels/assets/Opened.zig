@@ -488,7 +488,7 @@ fn ways(p: *const Opened) []const As {
 
 fn drawPicture(p: *Opened, d: Ui.Draw, all: Vec2f) void {
     _ = p.said.reset(.retain_capacity);
-    p.texture.draw(p.said.allocator(), d, all);
+    _ = p.texture.draw(p.said.allocator(), d, all);
 }
 
 fn draw(p: *Opened, d: Ui.Draw, all: Vec2f) void {

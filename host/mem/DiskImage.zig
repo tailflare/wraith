@@ -219,7 +219,7 @@ test "laid out like it's loaded" {
 
     var image = try fromFile(gpa, file, main.base);
     defer image.deinit();
-    const text = try main.text();
+    const text = try main.code();
     const copy = image.find(text.start, text.len).?[0..text.len];
     // Nothing in a test hooks its own code, so with relocations done it's the same as live
     const live = @as([*]const u8, @ptrFromInt(text.start))[0..text.len];

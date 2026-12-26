@@ -63,19 +63,30 @@ pub fn section(e: *const Exe, name: []const u8) ?refs.Data {
     return null;
 }
 
+/// As `lib_os.module.code` has it.
+fn codeSection(e: *const Exe) ?*const coff.SectionHeader {
+    var first: ?*const coff.SectionHeader = null;
+    for (e.sections) |*s| if (s.flags.MEM_EXECUTE) {
+        if (std.mem.eql(u8, s.getName() orelse "", ".text")) return s;
+        if (first == null) first = s;
+    };
+    return first;
+}
+
 fn part(e: *const Exe, s: *const coff.SectionHeader) refs.Data {
     return .{ .bytes = e.bytes[s.virtual_address..][0..s.virtual_size], .base = e.base + s.virtual_address };
 }
 
 /// The shortest unique sig for `target`, or for code pointing at it. Null if nothing's unique.
 pub fn make(e: *const Exe, arena: std.mem.Allocator, target: usize, options: sig_maker.Options) !?sig_maker.Made {
-    const code = e.section(".text") orelse return error.NoCode;
+    const where = e.codeSection() orelse return error.NoCode;
+    const code = e.part(where);
     var o = options;
     o.mode = e.mode;
     const found = try sig_maker.make(arena, code.bytes, code.base, target, o) orelse return null;
     var sig: Sig = .{ .pattern = try scans.formatAlloc(arena, found.pattern), .resolve = found.resolve, .section = "" };
-    // It's unique in `.text`, but data can have the same bytes
-    if ((try e.scan(arena, sig)).count != 1) sig.section = ".text";
+    // It's unique in the code, but data can have the same bytes
+    if ((try e.scan(arena, sig)).count != 1) sig.section = where.getName() orelse return null;
     return .{ .sig = sig, .found = found };
 }
 
@@ -115,14 +126,15 @@ pub fn scan(e: *const Exe, arena: std.mem.Allocator, sig: Sig) !Scanned {
 
 /// The code that uses `text`, a full string, in order.
 pub fn uses(e: *const Exe, arena: std.mem.Allocator, text: []const u8) ![]const usize {
-    const code = e.section(".text") orelse return error.NoCode;
+    const code = e.part(e.codeSection() orelse return error.NoCode);
     return refs.findIn(arena, code.bytes, code.base, try e.data(arena), text, std.math.maxInt(usize), e.mode);
 }
 
 /// Its sections but the code.
 fn data(e: *const Exe, arena: std.mem.Allocator) ![]const refs.Data {
     var out: std.ArrayList(refs.Data) = .empty;
-    for (e.sections) |*s| if (!std.mem.eql(u8, s.getName() orelse "", ".text")) try out.append(arena, e.part(s));
+    const code = e.codeSection();
+    for (e.sections) |*s| if (s != code) try out.append(arena, e.part(s));
     return out.items;
 }
 

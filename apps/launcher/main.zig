@@ -90,6 +90,7 @@ fn handOver(io: std.Io, link: []const u8) u8 {
 
 test {
     _ = App;
+    _ = @import("Desktop.zig");
     _ = @import("Screenshots.zig");
     _ = @import("model/Calls.zig");
     _ = @import("model/Covers.zig");

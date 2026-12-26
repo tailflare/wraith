@@ -1,0 +1,175 @@
+namespace Wraith;
+
+/// What one of the game's commands does.
+enum DrawnKind {
+    draw,
+    dispatch,
+
+    /// Traces rays.
+    rays,
+
+    clear,
+    copy,
+
+    /// Makes one of each pixel's samples, or a smaller one.
+    resolve,
+
+    /// One Wraith couldn't follow.
+    unknown,
+}
+
+enum CullMode { none, front, back }
+
+enum Comparison { never, less, equal, lessEqual, greater, notEqual, greaterEqual, always }
+
+/// How a pipeline draws, besides its shaders.
+struct DrawState {
+    cull: CullMode = none,
+    wireframe: bool = false,
+
+    /// Null draws whatever's in front.
+    depth: ?Comparison = null,
+
+    writesDepth: bool = false,
+    stencil: bool = false,
+
+    /// Any of its targets.
+    blends: bool = false,
+}
+
+/// A texture that's drawn into.
+struct DrawnTarget {
+    /// As `SeenTexture.handle`. On OpenGL, a renderbuffer's is its number plus 2^32, and the window's is 2^33.
+    handle: u64,
+
+    /// Of `level`.
+    size: Math.Size,
+
+    level: u32 = 0,
+
+    /// Of an array, the first it's drawn into.
+    layer: u32 = 0,
+
+    /// As its API names it, like `R11G11B10_FLOAT`.
+    format: string,
+
+    depth: bool = false,
+}
+
+/// A texture a command reads, or writes other than as a target.
+struct DrawnTexture {
+    /// As `SeenTexture.handle`.
+    handle: u64,
+
+    /// The shader that has it. Null for a copy, and in ray tracing.
+    stage: ?ShaderStage = null,
+
+    /// Its register, like 3 for `t3`, or `u3` if it's `written`.
+    register: u32 = 0,
+
+    space: u32 = 0,
+    level: u32 = 0,
+    written: bool = false,
+}
+
+/// One of the game's commands, in the order the graphics card gets them.
+struct DrawnCommand {
+    kind: DrawnKind,
+
+    /// As its API names it, like `DrawIndexedInstanced`.
+    name: string,
+
+    /// Vertices or indices for a draw, or thread groups. 0 if only the graphics card knows.
+    count: u32 = 0,
+
+    instances: u32 = 0,
+
+    /// As `SeenShader.handle`: its pixel shader on OpenGL and D3D8 to D3D11, or its first. 0 for none.
+    pipeline: u64 = 0,
+
+    /// Its shaders pick textures themselves, which `DrawnFrame.textures` doesn't have.
+    picks: bool = false,
+
+    /// How many pixels it wrote, in a frame taken with `FrameTaking.spots`.
+    pixels: ?u32 = null,
+
+    /// How long the GPU took for it and those like it right after, which have null.
+    nanos: ?u64 = null,
+}
+
+/// Commands in a row that draw into the same.
+struct DrawnPass {
+    /// The game's own name for it. Most games have none.
+    name: string = "",
+
+    /// The first of its commands, and how many.
+    first: u32,
+
+    count: u32,
+
+    /// Empty for compute and copies.
+    targets: []const DrawnTarget,
+
+    /// How long the graphics card took. Null if it wasn't told.
+    nanos: ?u64 = null,
+}
+
+/// What to find out about a frame as it's taken.
+struct FrameTaking {
+    /// Which pixels each draw writes, for `DrawnFrame.drewAt`. Slower, and takes memory.
+    spots: bool = false,
+
+    /// Copies what each pass reads and leaves, for `DrawnFrame.readAfter`. Takes GPU memory till the frame's dropped.
+    pictures: bool = false,
+
+    /// The longest side of those copies, by the finished frame's, up to 3840 pixels. Null for full size.
+    scale: ?f32 = null,
+}
+
+/// Whether a command wrote a spot. Unknown for one that draws in several places at once, or in none of `DrawnFrame.sizes`.
+enum Drew { unknown, no, yes }
+
+/// What the game drew in one frame. Never changes. Any thread.
+trait DrawnFrame: Skry.Owned {
+    fn passes() []const DrawnPass;
+    fn commands() []const DrawnCommand;
+
+    /// What `command` reads and writes, besides its targets.
+    fn textures(command: u32) []const DrawnTexture;
+
+    /// All it's drawn with.
+    fn shaders(command: u32) []const SeenShader;
+
+    /// Null for what doesn't draw, or for a pipeline made before Wraith came.
+    fn state(command: u32) ?DrawState;
+
+    /// Lists of commands the game had begun before this, which are `unknown` commands in it.
+    fn missed() u32;
+
+    /// Whether it was taken with `FrameTaking.spots` where they can be.
+    fn hasSpots() bool;
+
+    /// Whether each of `commands` wrote `at`, from 0 to 1, if it `hasSpots`. Any thread.
+    async fn drewAt(at: Math.Vec2f) CaptureError![]const Drew;
+
+    /// What `handle` had as `pass` ended, if taken with `FrameTaking.pictures`. Any thread.
+    async fn readAfter(pass: u32, handle: u64) CaptureError!Image;
+
+    /// As `readAfter`, but small and solid, as `Graphics.preview`. Outlasts the frame. Null if there's no copy.
+    fn previewAfter(pass: u32, handle: u64, side: u32) ?Ui.Picture;
+
+    /// As `previewAfter`, at its full size.
+    fn viewAfter(pass: u32, handle: u64) ?TextureView;
+
+    /// The finished frame, without Wraith's overlay, if it was taken with `FrameTaking.pictures`. As `readAfter`.
+    async fn read() CaptureError!Image;
+
+    /// As `read`, as a view. Null if it couldn't be copied.
+    fn view() ?TextureView;
+
+    /// The finished frame's size, then those of what the game stretched to it, if any.
+    fn sizes() []const Math.Size;
+
+    /// Which copy `readAfter` gives, the same until `handle` changes. Null if there's none.
+    fn copyAfter(pass: u32, handle: u64) ?u32;
+}

@@ -35,6 +35,9 @@ pub const Tag = struct {
     features: []const []const u8 = &.{},
     without: []const []const u8 = &.{},
 
+    /// What its `Packed` says, if it is, like `auto` or `a.dll!B`.
+    packed_until: ?[]const u8 = null,
+
     /// Whether it names nothing to tell its game by.
     pub fn namesNothing(t: Tag) bool {
         return t.exes.len == 0 and t.ids.len == 0 and t.engine == null;
@@ -86,10 +89,10 @@ pub fn statedEngine(tags: []const Tag, here: Here) ?[]const u8 {
     return null;
 }
 
-/// The games `source` declares, in `a`, an arena. None if it doesn't parse.
-pub fn in(a: Allocator, source: []const u8) error{OutOfMemory}![]const Set {
+/// The games `source` declares, in `a`, an arena. None if it doesn't parse. `temp` is for parsing.
+pub fn in(a: Allocator, temp: Allocator, source: []const u8) error{OutOfMemory}![]const Set {
     if (std.mem.indexOf(u8, source, "targets") == null) return &.{};
-    var arena: std.heap.ArenaAllocator = .init(a);
+    var arena: std.heap.ArenaAllocator = .init(temp);
     defer arena.deinit();
     const ast = lang.parse(arena.allocator(), source, null) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -108,7 +111,7 @@ fn collect(a: Allocator, items: []const Ast.Item, out: *std.ArrayList(Set)) erro
             for (t.tags, tags) |from, *to| {
                 const attributes = try std.mem.concat(a, Ast.Attribute, &.{ from.attributes, from.inherited });
                 defer a.free(attributes);
-                to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .base = from.base, .exes = try textsOf(a, attributes, "Exes"), .ids = try textsOf(a, attributes, "GameId"), .engine = try engineOf(a, attributes), .depends = try dependsIn(a, attributes), .features = try textsOf(a, attributes, "Features"), .without = try textsOf(a, attributes, "Without") };
+                to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .base = from.base, .exes = try textsOf(a, attributes, "Exes"), .ids = try textsOf(a, attributes, "GameId"), .engine = try engineOf(a, attributes), .depends = try dependsIn(a, attributes), .features = try textsOf(a, attributes, "Features"), .without = try textsOf(a, attributes, "Without"), .packed_until = try packedIn(a, attributes) };
             }
             try out.append(a, .{ .name = try a.dupe(u8, t.name), .tags = tags });
         },
@@ -162,6 +165,22 @@ pub fn dependencyText(a: Allocator, d: W.Dependency) error{OutOfMemory}![]const 
     return if (d.min.optional()) |min| std.mem.concat(a, u8, &.{ d.id.slice(), "@", min }) else a.dupe(u8, d.id.slice());
 }
 
+/// `Packed` as `auto`, `Packed(steam)` as `steam`, and `Packed({ call: "a.dll!B" })` as `a.dll!B`.
+fn packedIn(a: Allocator, attributes: []const Ast.Attribute) error{OutOfMemory}!?[]const u8 {
+    for (attributes) |x| {
+        if (!std.mem.eql(u8, x.name[x.name.len - 1], "Packed")) continue;
+        const args = x.args orelse return "auto";
+        if (args.len != 1) return "auto";
+        switch (args[0].value.kind) {
+            .path => |path| return try a.dupe(u8, path[path.len - 1]),
+            .literal => |list| if (list.len == 1 and list[0].value.kind == .string) return try lang.lex.unescaped(a, list[0].value.kind.string),
+            else => {},
+        }
+        return "auto";
+    }
+    return null;
+}
+
 /// What the attribute called `name` lists, one or more.
 fn textsOf(a: Allocator, attributes: []const Ast.Attribute, name: []const u8) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
@@ -206,7 +225,7 @@ test "families in a file, with what else is in it unknown, and none in one that'
         \\    static s: Unknown;
         \\}
     ;
-    const sets = try in(a, source);
+    const sets = try in(a, testing.allocator, source);
     try testing.expectEqual(1, sets.len);
     const tags = sets[0].tags;
     try testing.expectEqualStrings("Kai", tags[0].name);
@@ -214,17 +233,18 @@ test "families in a file, with what else is in it unknown, and none in one that'
     try testing.expect(tags[0].platforms.contains(.windows_x64) and !tags[0].platforms.contains(.windows_x86));
     try testing.expect(tags[1].is(.{ .exe = "b.exe" }) and tags[1].platforms.contains(.windows_x86));
     try testing.expectEqual(0, tags[2].exes.len);
-    try testing.expectEqual(0, (try in(a, "targets Trails { Kai")).len);
+    try testing.expectEqual(0, (try in(a, testing.allocator, "targets Trails { Kai")).len);
     const rest = try without(a, source);
     try testing.expectEqual(source.len, rest.len);
-    try testing.expectEqual(0, (try in(a, rest)).len);
+    try testing.expectEqual(0, (try in(a, testing.allocator, rest)).len);
     try testing.expect(std.mem.indexOf(u8, rest, "static s: Unknown;") != null);
 }
 
 test "a tag built on another has what it doesn't say itself" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const tags = (try in(arena.allocator(), "targets G { [GameId(\"steam.1\"), Exes(\"a.exe\")] One: x64, [Exes(\"b.exe\")] Other: One }"))[0].tags;
+    const tags = (try in(arena.allocator(), testing.allocator, "targets G { [Packed, GameId(\"steam.1\"), Exes(\"a.exe\")] One: x64, [Exes(\"b.exe\")] Other: One, Last, [Packed(steam)] Steams, [Packed({ call: \"a.dll!B\" })] Calls }"))[0].tags;
+    for (tags, [_]?[]const u8{ "auto", "auto", null, "steam", "a.dll!B" }) |t, want| try testing.expectEqualDeep(want, t.packed_until);
     try testing.expectEqual(0, tags[1].base.?);
     try testing.expectEqual(.id_and_exe, tags[1].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);
     try testing.expectEqual(.id, tags[0].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);
@@ -234,7 +254,7 @@ test "a tag built on another has what it doesn't say itself" {
 test "a tag's game, by its id, else its exe, else its engine" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const tags = (try in(arena.allocator(),
+    const tags = (try in(arena.allocator(), testing.allocator,
         \\targets G {
         \\    [GameId("steam.1"), Exes("a.exe")] Exe,
         \\    [Wraith.GameId({ "steam.1", "gog.2" })] Id,

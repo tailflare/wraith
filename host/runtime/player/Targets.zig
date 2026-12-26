@@ -63,8 +63,11 @@ const Set = struct {
     /// It's in the project, so list it even if it's not for this game.
     in_project: bool,
 
+    /// What `current`'s `Packed` says.
+    packed_until: ?[]const u8,
+
     fn same(x: Set, y: Set) bool {
-        if (!std.mem.eql(u8, x.name, y.name) or x.tags.len != y.tags.len or !alike(x.current, y.current) or !alike(x.found, y.found) or x.in_project != y.in_project) return false;
+        if (!std.mem.eql(u8, x.name, y.name) or x.tags.len != y.tags.len or !alike(x.current, y.current) or !alike(x.found, y.found) or x.in_project != y.in_project or !alike(x.packed_until, y.packed_until)) return false;
         for (x.tags, y.tags) |p, q| if (!std.mem.eql(u8, p, q)) return false;
         return true;
     }
@@ -122,6 +125,17 @@ pub fn changed(t: *Targets, file: ?[]const u8) void {
     t.find();
 }
 
+/// When this game's packed code is there, as `games.Tag` has it, in `a`. Any other counts over `auto`.
+pub fn packedUntil(t: *Targets, a: Allocator) error{OutOfMemory}!?[]const u8 {
+    t.lock.lock();
+    defer t.lock.unlock();
+    var best: ?[]const u8 = null;
+    for (t.now.sets) |set| if (set.packed_until) |until| {
+        if (best == null or std.mem.eql(u8, best.?, "auto")) best = until;
+    };
+    return if (best) |b| try a.dupe(u8, b) else null;
+}
+
 fn hasSkry(file: []const u8) bool {
     return std.mem.endsWith(u8, file, ".skry") or std.mem.endsWith(u8, file, ".wrs");
 }
@@ -149,7 +163,7 @@ fn read(t: *Targets) error{OutOfMemory}!bool {
     const offered = all.items.len;
     for (try t.project.list(a, "", "")) |file| {
         if (!hasSkry(file)) continue;
-        try all.appendSlice(a, try games.in(a, t.project.read(a, file) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else continue));
+        try all.appendSlice(a, try games.in(a, a, t.project.read(a, file) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else continue));
     }
     var out: std.ArrayList(Set) = .empty;
     for (all.items, 0..) |set, i| {
@@ -179,14 +193,20 @@ fn of(t: *const Targets, a: Allocator, set: games.Set, picked: ?[]const u8, in_p
     var found_by: games.Match = .engine;
     var several = false;
     var last: ?games.Tag = null;
+    var picked_tag: ?games.Tag = null;
+    var found_tag: ?games.Tag = null;
     for (set.tags) |tag| {
         if (!tag.platforms.contains(dyn.platform.?)) continue;
         try tags.append(a, try a.dupe(u8, tag.name));
         last = tag;
+        if (picked) |p| if (std.mem.eql(u8, p, tag.name)) {
+            picked_tag = tag;
+        };
         const by = tag.match(t.here) orelse continue;
         if (found != null and @backingInt(by) > @backingInt(found_by)) continue;
         several = found != null and by == found_by;
         found = tags.getLast();
+        found_tag = tag;
         found_by = by;
     }
     // Two as good are for the player
@@ -194,7 +214,7 @@ fn of(t: *const Targets, a: Allocator, set: games.Set, picked: ?[]const u8, in_p
     // One that names nothing is this game's, but not one naming another
     if (found == null and tags.items.len == 1 and last.?.namesNothing()) found = tags.items[0];
     const pick_ = if (picked) |p| named(tags.items, p) else null;
-    return .{ .name = try a.dupe(u8, set.name), .tags = tags.items, .found = found, .current = pick_ orelse found, .in_project = in_project };
+    return .{ .name = try a.dupe(u8, set.name), .tags = tags.items, .found = found, .current = pick_ orelse found, .in_project = in_project, .packed_until = if (picked_tag orelse if (found != null) found_tag else null) |tag| if (tag.packed_until) |until| try a.dupe(u8, until) else null else null };
 }
 
 fn named(tags: []const []const u8, name: []const u8) ?[]const u8 {
@@ -336,11 +356,19 @@ test "a family's game is the one picked, else the one found, and the project's a
     try testing.expectEqual(null, try t.current(a, "Far"));
     try t.pick("Far", "There");
     try testing.expectEqualStrings("There", (try t.current(a, "Far")).?);
+    try testing.expectEqual(null, try t.packedUntil(a));
     // By the store's id, else the engine
     t.here = .{ .exe = "x.exe", .ids = &.{"steam.2"}, .engine = "unity" };
     try h.player.project.write("c.skry", "targets Ids { [GameId(\"steam.1\")] First, [Engine(unity)] Made, [GameId(\"steam.2\")] Second }\ntargets Same { [GameId(\"steam.2\")] A, [GameId(\"steam.2\")] B }\ntargets Unreal { [Engine(unreal)] Any }");
     try testing.expectEqualStrings("Second", (try t.current(a, "Ids")).?);
     try testing.expectEqual(null, try t.current(a, "Same"));
+    try h.player.project.write("d.skry", "targets Packs { [Packed, GameId(\"steam.1\")] Other, [GameId(\"steam.2\")] This }");
+    try testing.expectEqual(null, try t.packedUntil(a));
+    try t.pick("Packs", "Other");
+    try testing.expectEqualStrings("auto", (try t.packedUntil(a)).?);
+    try t.pick("Packs", null);
+    try h.player.project.write("d.skry", "targets Packs { [Packed, GameId(\"steam.2\")] This }\ntargets Also { [Packed(graphics), GameId(\"steam.2\")] This }");
+    try testing.expectEqualStrings("graphics", (try t.packedUntil(a)).?);
     try testing.expectEqual(null, try t.current(a, "Unreal"));
     try testing.expectEqual(0, h.log.entries.len);
     try h.player.chosen.write(.games, "[]");

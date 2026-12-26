@@ -318,6 +318,10 @@ pub fn press(r: *Relay, clicked: Given("press", 1)) void {
     r.ui.press(r.held(clicked));
 }
 
+pub fn doubled(r: *Relay, clicked: Given("doubled", 1)) void {
+    r.ui.doubled(r.held(clicked));
+}
+
 pub fn action(r: *Relay, label: []const u8, work: Given("action", 2)) void {
     r.ui.action(label, r.held(work));
 }

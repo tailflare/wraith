@@ -116,6 +116,6 @@ trait Shaders {
     /// Compiles a shader. Mistakes in it go in `messages`, not errors. Results are cached.
     [Parks] fn compile(source: ShaderSource) ShaderError!ShaderCompiled;
 
-    /// D3D bytecode as text, but for D3D12's DXIL.
+    /// Bytecode as text: D3D's, or Vulkan's SPIR-V.
     [Parks] fn disassemble(bytecode: []const u8) ShaderError!string;
 }

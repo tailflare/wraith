@@ -13,6 +13,7 @@ const Api = @import("shared_units");
 const Game = @import("game/Game.zig");
 const Display = @import("Display.zig");
 const About = @import("About.zig");
+const Environment = @import("Environment.zig");
 const Assets = @import("assets/Assets.zig");
 const GameFiles = @import("files/GameFiles.zig");
 const entry = @import("entry.zig");
@@ -161,6 +162,9 @@ pub const Host = struct {
 
     /// Where it's running. Null in a test, which is nowhere.
     about: ?*About = null,
+
+    /// What reports say of that. Null in a test.
+    environment: ?*Environment = null,
 
     /// What files the game uses. Null in a test, which hooks nothing.
     game_files: ?*GameFiles = null,

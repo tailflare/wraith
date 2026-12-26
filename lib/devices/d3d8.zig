@@ -52,7 +52,7 @@ pub const Device = struct {
         if (d.owns_window) window.destroy(d.window);
     }
 
-    /// For `gpu.Guest`.
+    /// For `gpu.read` and `render.Painter`.
     pub fn handles(d: Device) struct { device: usize } {
         return .{ .device = @intFromPtr(d.device) };
     }

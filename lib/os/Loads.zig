@@ -8,6 +8,7 @@ const module = @import("module.zig");
 const sync = @import("sync.zig");
 const thread = @import("thread.zig");
 const Library = @import("Library.zig");
+const Native = @import("sys.zig").Win32.System.Native;
 
 pub const Dll = struct {
     /// In lower case, like `dinput8.dll`.
@@ -16,6 +17,37 @@ pub const Dll = struct {
     /// Called once, and the DLL stays loaded until it returns. A slow one delays the rest.
     ready: *const fn (ctx: *anyopaque, base: usize) void,
 };
+
+/// A loaded DLL that another thread of ours has yet to hear of.
+pub const Telling = struct {
+    slot: atomic.Value(?*atomic.Value(u32)) = .init(null),
+
+    /// On the thread that loaded it, in the loader lock.
+    pub fn begin(t: *Telling) void {
+        if (t.slot.load(.acquire) != null) return;
+        for (&loaders) |*slot| if (slot.cmpxchgStrong(0, thread.currentId(), .acq_rel, .monotonic) == null) return t.slot.store(slot, .release);
+    }
+
+    /// It has, or never will.
+    pub fn end(t: *Telling) void {
+        const slot = t.slot.swap(null, .acq_rel) orelse return;
+        slot.store(0, .release);
+        // Only its thread waits
+        Native.RtlWakeAddressSingle(&slot.raw);
+    }
+};
+
+/// The thread that loaded each `Telling`, or 0. With no room left, it isn't waited for.
+var loaders: [64]atomic.Value(u32) = @splat(.init(0));
+
+/// Waits till all that this thread has loaded is told of. Never in the loader lock, or from `ready`.
+pub fn settle() void {
+    const id = thread.currentId();
+    for (&loaders) |*slot| while (slot.load(.acquire) == id) {
+        var was = id;
+        _ = Native.RtlWaitOnAddress(&slot.raw, &was, @sizeOf(u32), null);
+    };
+}
 
 gpa: std.mem.Allocator,
 ctx: *anyopaque,
@@ -32,6 +64,9 @@ started: sync.Signal = .{},
 
 /// A bit for each of `dlls` that's loaded but not reported yet.
 loaded: atomic.Value(u32) = .init(0),
+
+/// For each of `loaded`.
+telling: [32]Telling = @splat(.{}),
 
 stopping: atomic.Value(bool) = .init(false),
 
@@ -56,6 +91,7 @@ pub fn destroy(l: *Loads) void {
     l.stopping.store(true, .release);
     l.wake.set();
     l.worker.join();
+    for (&l.telling) |*t| t.end();
     l.gpa.destroy(l);
 }
 
@@ -68,6 +104,7 @@ fn changed(ctx: ?*anyopaque, change: module.Watch.Change) void {
     const l: *Loads = @ptrCast(@alignCast(ctx.?));
     if (!change.loaded) return;
     for (l.dlls, 0..) |dll, i| if (change.is(dll.name)) {
+        l.telling[i].begin();
         l.note(i);
         l.wake.set();
     };
@@ -76,10 +113,12 @@ fn changed(ctx: ?*anyopaque, change: module.Watch.Change) void {
 fn run(l: *Loads) void {
     var told: u32 = 0;
     while (!l.stopping.load(.acquire)) {
-        var now = l.loaded.swap(0, .acquire) & ~told;
+        var now = l.loaded.swap(0, .acquire);
         while (now != 0) : (now &= now - 1) {
             const i = @ctz(now);
-            if (l.tell(l.dlls[i])) told |= @as(u32, 1) << @intCast(i);
+            const bit = @as(u32, 1) << @intCast(i);
+            if (told & bit == 0 and l.tell(l.dlls[i])) told |= bit;
+            l.telling[i].end();
         }
         l.started.set();
         _ = l.wake.wait(null);
@@ -125,10 +164,11 @@ test "one loaded later is told of once" {
     try testing.expectEqual(0, count.calls.load(.acquire));
     const held = Library.open(testing.allocator, name) catch return error.SkipZigTest;
     defer held.close();
-    var waited: u32 = 0;
-    while (count.calls.load(.acquire) == 0 and waited < 2000) : (waited += 1) thread.sleepMs(1);
+    settle();
+    try testing.expectEqual(1, count.calls.load(.acquire));
     try testing.expectEqual(module.findBase(name).?, count.base.load(.acquire));
     (try Library.open(testing.allocator, name)).close();
+    settle();
     thread.sleepMs(20);
     try testing.expectEqual(1, count.calls.load(.acquire));
 }

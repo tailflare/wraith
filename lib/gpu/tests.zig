@@ -1,29 +1,26 @@
-//! Tests each API's guest over our own game.
+//! Tests `Painter` over our own game.
 
 const std = @import("std");
 const builtin = @import("builtin");
+const os = @import("lib_os");
 const Game = @import("lib_devices").Game;
 const window = @import("lib_window");
-const os = @import("lib_os");
 const root = @import("root.zig");
 
-const com = os.com;
-const texzel = @import("texzel");
-const Graphics = os.sys.Win32.Graphics;
-
+const drawing = root.drawing;
 const testing = std.testing;
 const a = testing.allocator;
 const blue = [4]f32{ 0, 0, 1, 1 };
 
 /// A 4 by 4 square in half pixels, so 8 by 8, red at half alpha with its right half clipped. The list before it is empty, so it's offset.
 const Square = struct {
-    const color = 0x800000FF;
-    const vertices = [_]root.Vertex{ .{ .x = 10, .y = 0, .u = 0, .v = 0, .color = color }, .{ .x = 14, .y = 0, .u = 1, .v = 0, .color = color }, .{ .x = 14, .y = 4, .u = 1, .v = 1, .color = color }, .{ .x = 10, .y = 4, .u = 0, .v = 1, .color = color } };
+    const color: u32 = 0x800000FF;
+    const vertices = [_]drawing.Vertex{ .{ .pos = .{ 10, 0 }, .uv = .{ 0, 0 }, .color = @bitCast(color) }, .{ .pos = .{ 14, 0 }, .uv = .{ 1, 0 }, .color = @bitCast(color) }, .{ .pos = .{ 14, 4 }, .uv = .{ 1, 1 }, .color = @bitCast(color) }, .{ .pos = .{ 10, 4 }, .uv = .{ 0, 1 }, .color = @bitCast(color) } };
 
-    commands: [1]root.Command,
-    lists: [2]root.List,
+    commands: [1]drawing.Command,
+    lists: [2]drawing.List,
 
-    fn set(s: *Square, texture: root.Texture, sharp: bool) void {
+    fn set(s: *Square, texture: drawing.Texture, sharp: bool) void {
         s.commands = .{.{ .clip = .{ 0, 0, 12, 100 }, .texture = texture, .first = 0, .count = 6, .vertex = 0, .sharp = sharp }};
         s.lists = .{
             .{ .vertices = vertices[0..3], .indices = &.{ 0, 1, 2 }, .commands = &.{} },
@@ -31,7 +28,7 @@ const Square = struct {
         };
     }
 
-    fn frame(s: *const Square, size: [2]u32) root.Frame {
+    fn frame(s: *const Square, size: [2]u32) drawing.Frame {
         return .{ .lists = &s.lists, .origin = .{ 10, 0 }, .scale = 2, .width = size[0], .height = size[1] };
     }
 
@@ -52,34 +49,33 @@ const Square = struct {
 
 /// Five frames, its back buffers resized after the first.
 fn drawnOn(api: Game.Api) !void {
-    var game = Game.create(api) catch |err| switch (err) {
-        error.NoVulkan, error.NoVulkanDevice, error.UnsupportedColorSpace => return error.SkipZigTest,
-        else => return err,
-    };
+    var game: Game = try .createOrSkip(api);
     defer game.destroy();
-    if (api == .opengl and !game.on.opengl.hasDriver()) return error.SkipZigTest;
-    var guest: root.Guest = try .init(a, game.handles(), .{ .ctx = &game, .pass = Game.pass });
-    defer guest.deinit();
+    try drawnOver(&game);
+}
+
+fn drawnOver(game: *Game) !void {
+    var painter = try root.Painter.init(a, game.handles());
+    defer painter.deinit();
 
     // One with smaller levels, one that's changed later
     const black: [4]u32 = @splat(0xFF000000);
     const white: [4]u32 = @splat(0xFFFFFFFF);
-    const smaller = try guest.create(&.{ .{ .width = 2, .height = 2, .data = std.mem.asBytes(&white) }, .{ .width = 1, .height = 1, .data = std.mem.asBytes(&white) } });
-    defer guest.destroy(smaller);
-    const changed = try guest.create(&.{.{ .width = 2, .height = 2, .data = std.mem.asBytes(&black) }});
-    defer guest.destroy(changed);
-    try guest.update(changed, .{ .x = 0, .y = 0, .width = 2, .height = 2 }, std.mem.asBytes(&white), 8);
+    const smaller = try painter.create(&.{ .{ .width = 2, .height = 2, .data = std.mem.asBytes(&white) }, .{ .width = 1, .height = 1, .data = std.mem.asBytes(&white) } });
+    defer painter.destroy(smaller);
+    const changed = try painter.create(&.{.{ .width = 2, .height = 2, .data = std.mem.asBytes(&black) }});
+    defer painter.destroy(changed);
+    try painter.update(changed, .{ .x = 0, .y = 0, .width = 2, .height = 2 }, std.mem.asBytes(&white), 8);
 
     // White, then black, each drawn two pixels wide
     const stripes: [16]u32 = @bitCast([4][4]u32{ .{ 0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000 }, .{ 0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000 }, .{ 0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000 }, .{ 0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000 } });
-    const striped = try guest.create(&.{.{ .width = 4, .height = 4, .data = std.mem.asBytes(&stripes) }});
-    defer guest.destroy(striped);
+    const striped = try painter.create(&.{.{ .width = 4, .height = 4, .data = std.mem.asBytes(&stripes) }});
+    defer painter.destroy(striped);
 
-    try theirs(&game, .put);
     for (0..5) |i| {
         // Which fails if its buffers are still held
         if (i == 1) {
-            guest.letGo();
+            painter.letGo();
             try testing.expect(window.setSize(game.handle(), .{ .width = 192, .height = 160 }));
             try game.fit();
         }
@@ -87,8 +83,7 @@ fn drawnOn(api: Game.Api) !void {
         var square: Square = undefined;
         square.set(if (i > 2) striped else if (i == 2) smaller else changed, i == 3);
         try game.paint(blue);
-        try guest.draw(game.handles(), square.frame(.{ size.width, size.height }));
-        try theirs(&game, .check);
+        try painter.draw(game.handles(), game.shown(root.Shown).waits, square.frame(.{ size.width, size.height }));
         const pixels = try game.read(a);
         defer a.free(pixels);
         try testing.expectEqual(size.width * size.height * 4, pixels.len);
@@ -98,193 +93,7 @@ fn drawnOn(api: Game.Api) !void {
                 try Square.near(.{ red, 0, 127 }, pixels, .{ size.width, size.height }, .{ x, 3 });
             }
         } else try Square.expect(pixels, .{ size.width, size.height });
-        try captured(&game, pixels, .{ size.width, size.height });
         try game.present();
-    }
-}
-
-/// A capture matches the frame, but opaque, and the frame is still shown.
-fn captured(game: *Game, pixels: []const u8, size: [2]u32) !void {
-    const c = try root.capture(a, game.handles(), size, .{ .ctx = game, .pass = Game.pass });
-    defer a.free(c.pixels);
-    try testing.expectEqual(size, [2]u32{ c.width, c.height });
-    try testing.expectEqual(pixels.len, c.pixels.len);
-    const bgra = switch (c.format) {
-        .b8g8r8a8_unorm, .b8g8r8a8_srgb => true,
-        else => false,
-    };
-    for (std.mem.bytesAsSlice([4]u8, pixels), std.mem.bytesAsSlice([4]u8, c.pixels)) |want, got| {
-        try testing.expectEqual([4]u8{ want[0], want[1], want[2], 255 }, if (bgra) .{ got[2], got[1], got[0], got[3] } else got);
-    }
-}
-
-/// One made in each pool and format reads back as it was filled, every level.
-fn readBack(comptime D: type, game: *Game, device: anytype) !void {
-    const fourcc = struct {
-        fn of(comptime s: *const [4]u8) D.D3DFORMAT {
-            return @fromBackingInt(@bitCast(std.mem.readInt(u32, s, .little)));
-        }
-    }.of;
-    const Case = struct { made: D.D3DFORMAT, read: root.Format, bytes: u8, block: u8 = 1, opaque_from: ?u8 = null };
-    for ([_]Case{
-        .{ .made = .D3DFMT_A8R8G8B8, .read = .b8g8r8a8_unorm, .bytes = 4 },
-        .{ .made = .D3DFMT_X8R8G8B8, .read = .b8g8r8a8_unorm, .bytes = 4, .opaque_from = 3 },
-        .{ .made = .D3DFMT_R5G6B5, .read = .r5g6b5_unorm, .bytes = 2 },
-        .{ .made = .D3DFMT_A4R4G4B4, .read = .a4r4g4b4_unorm, .bytes = 2 },
-        // D3D9's only
-        .{ .made = @fromBackingInt(35), .read = .a2r10g10b10_unorm, .bytes = 4 },
-        .{ .made = .D3DFMT_L8, .read = .r8_unorm, .bytes = 1 },
-        .{ .made = fourcc("DXT1"), .read = .bc1_rgba_unorm, .bytes = 8, .block = 4 },
-        .{ .made = fourcc("DXT5"), .read = .bc3_unorm, .bytes = 16, .block = 4 },
-    }) |c| for ([_]D.D3DPOOL{ .D3DPOOL_MANAGED, .D3DPOOL_DEFAULT }) |pool| {
-        if (c.read == .a2r10g10b10_unorm and !@hasDecl(D, "IDirect3DTexture9")) continue;
-        errdefer std.debug.print("{t}, {t}\n", .{ c.read, pool });
-        const filled = try make(D, device, c.made, if (pool == .D3DPOOL_DEFAULT) .D3DPOOL_SYSTEMMEM else pool);
-        defer _ = filled.Release();
-        var want: std.ArrayList(u8) = .empty;
-        defer want.deinit(a);
-        for (0..filled.GetLevelCount()) |l| {
-            var locked: D.D3DLOCKED_RECT = .{};
-            try testing.expect(com.ok(filled.LockRect(@intCast(l), &locked, null, 0)));
-            defer _ = filled.UnlockRect(@intCast(l));
-            const wide = (@max(@as(usize, 16) >> @intCast(l), 1) + c.block - 1) / c.block * c.bytes;
-            const high = (@max(@as(usize, 8) >> @intCast(l), 1) + c.block - 1) / c.block;
-            const to: [*]u8 = @ptrCast(locked.pBits.?);
-            for (0..high) |y| for (to[y * @as(usize, @intCast(locked.Pitch)) ..][0..wide], 0..) |*b, x| {
-                b.* = @truncate(x * 7 + y * 31 + l * 101);
-                try want.append(a, if (c.opaque_from) |from| if (x % c.bytes == from) 255 else b.* else b.*);
-            };
-        }
-        var texture = filled;
-        if (pool == .D3DPOOL_DEFAULT) {
-            texture = try make(D, device, c.made, pool);
-            try testing.expect(com.ok(device.UpdateTexture(@ptrCast(filled), @ptrCast(texture))));
-        }
-        defer if (texture != filled) {
-            _ = texture.Release();
-        };
-        try expectRead(game, @intFromPtr(texture), c.read, want.items);
-    };
-}
-
-/// 16 by 8, with every level.
-fn make(comptime D: type, device: anytype, format: D.D3DFORMAT, pool: D.D3DPOOL) !(if (@hasDecl(D, "IDirect3DTexture9")) *D.IDirect3DTexture9 else *D.IDirect3DTexture8) {
-    var t: if (@hasDecl(D, "IDirect3DTexture9")) *D.IDirect3DTexture9 else *D.IDirect3DTexture8 = undefined;
-    const hr = if (@hasDecl(D, "IDirect3DTexture9")) device.CreateTexture(16, 8, 0, 0, format, pool, &t, null) else device.CreateTexture(16, 8, 0, 0, format, pool, &t);
-    try testing.expect(com.ok(hr));
-    return t;
-}
-
-fn expectRead(game: *Game, handle: usize, format: root.Format, want: []const u8) !void {
-    var why: root.Unsupported = .api;
-    const got = root.read(a, game.handles(), .{ .handle = handle }, .{ .ctx = game, .pass = Game.pass }, &why) catch |err| {
-        std.debug.print("{t}: {f}\n", .{ err, why });
-        return err;
-    };
-    defer a.free(got.pixels);
-    try testing.expectEqual([3]u32{ 16, 8, 5 }, [3]u32{ got.width, got.height, got.levels });
-    if (game.on != .d3d9 or got.format == format) {
-        try testing.expectEqual(format, got.format);
-        return testing.expectEqualSlices(u8, want, got.pixels);
-    }
-    // One D3D9 only has on the GPU, and can't draw into
-    try testing.expectEqual(root.Format.b8g8r8a8_unorm, got.format);
-    var from: usize = 0;
-    var at: usize = 0;
-    for (0..got.levels) |l| {
-        const size: texzel.core.Dimensions = .{ .width = @max(@as(u32, 16) >> @intCast(l), 1), .height = @max(@as(u32, 8) >> @intCast(l), 1) };
-        const block = format.block().?;
-        const length = std.math.divCeil(usize, size.width, block.width) catch unreachable;
-        const bytes = length * (std.math.divCeil(usize, size.height, block.height) catch unreachable) * block.bytes;
-        const image = try texzel.decodeSurface(a, texzel.pixel_formats.BGRA8U, format, size, want[from..][0..bytes], .{});
-        defer image.deinit();
-        for (std.mem.sliceAsBytes(image.data), got.pixels[at..][0 .. image.data.len * 4], 0..) |w, g, i| {
-            // D3D9 has luminance in all three
-            if (format == .r8_unorm and i % 4 != 2) continue;
-            if (@abs(@as(i32, w) - g) > 8) {
-                std.debug.print("level {d}, byte {d} is {d}, not {d}\n", .{ l, i, g, w });
-                return error.TestUnexpectedPixel;
-            }
-        }
-        from += bytes;
-        at += image.data.len * 4;
-    }
-}
-
-/// D3D10's and D3D11's textures, made filled, of one format a pixel at a time and one in blocks.
-fn readBackMade(comptime D: type, comptime name: []const u8, game: *Game, device: anytype) !void {
-    for ([_]struct { @FieldType(@field(D, name ++ "_TEXTURE2D_DESC"), "Format"), root.Format, usize, usize }{
-        .{ .DXGI_FORMAT_R8G8B8A8_UNORM, .r8g8b8a8_unorm, 4, 1 },
-        .{ .DXGI_FORMAT_BC3_UNORM, .bc3_unorm, 16, 4 },
-    }) |c| {
-        errdefer std.debug.print("{t}\n", .{c[1]});
-        var bytes: [1024]u8 = undefined;
-        for (&bytes, 0..) |*b, i| b.* = @truncate(i * 7);
-        var data: [5]@field(D, name ++ "_SUBRESOURCE_DATA") = undefined;
-        var at: usize = 0;
-        for (&data, 0..) |*d, l| {
-            const row = (@max(@as(usize, 16) >> @intCast(l), 1) + c[3] - 1) / c[3] * c[2];
-            const high = (@max(@as(usize, 8) >> @intCast(l), 1) + c[3] - 1) / c[3];
-            d.* = .{ .pSysMem = @ptrCast(&bytes[at]), .SysMemPitch = @intCast(row) };
-            at += row * high;
-        }
-        var desc: @field(D, name ++ "_TEXTURE2D_DESC") = .{ .Width = 16, .Height = 8, .MipLevels = 5, .ArraySize = 1, .Format = c[0], .SampleDesc = .{ .Count = 1 } };
-        desc.BindFlags = if (@typeInfo(@TypeOf(desc.BindFlags)) == .int) 8 else @bitCast(@as(u32, 8));
-        var t: *@field(D, "I" ++ name ++ "Texture2D") = undefined;
-        try testing.expect(com.ok(device.CreateTexture2D(&desc, @ptrCast(&data), &t)));
-        defer _ = t.Release();
-        try expectRead(game, @intFromPtr(t), c[1], bytes[0..at]);
-    }
-}
-
-fn readOn(api: Game.Api) !void {
-    var game: Game = try .create(api);
-    defer game.destroy();
-    switch (game.on) {
-        .d3d8 => |g| if (builtin.cpu.arch == .x86) try readBack(Graphics.Direct3D8, &game, g.device),
-        .d3d9 => |g| try readBack(Graphics.Direct3D9, &game, g.device),
-        .d3d10 => |g| try readBackMade(Graphics.Direct3D10, "D3D10", &game, g.device),
-        .d3d11 => |g| try readBackMade(Graphics.Direct3D11, "D3D11", &game, g.device),
-        else => unreachable,
-    }
-}
-
-test "a D3D8 game's textures read back" {
-    if (builtin.cpu.arch != .x86) return error.SkipZigTest;
-    try readOn(.d3d8);
-}
-
-test "a D3D9 game's textures read back" {
-    try readOn(.d3d9);
-}
-
-test "a D3D10 game's textures read back" {
-    try readOn(.d3d10);
-}
-
-test "a D3D11 game's textures read back" {
-    try readOn(.d3d11);
-}
-
-/// Sets or checks some of `game`'s state, which has to survive our drawing.
-fn theirs(game: *Game, what: enum { put, check }) !void {
-    switch (game.on) {
-        // A reset puts back its defaults
-        .d3d9 => |g| {
-            if (what == .put) return;
-            var now: u32 = 0;
-            _ = g.device.GetRenderState(.D3DRS_CULLMODE, &now);
-            try testing.expectEqual(@backingInt(Graphics.Direct3D9.D3DCULL.D3DCULL_CCW), @as(i32, @intCast(now)));
-        },
-        .d3d11 => |g| {
-            var view: Graphics.Direct3D11.D3D11_VIEWPORT = .{ .Width = 7, .Height = 9, .MaxDepth = 1 };
-            if (what == .put) return g.context.RSSetViewports(1, &view);
-            var count: u32 = 1;
-            var now: Graphics.Direct3D11.D3D11_VIEWPORT = .{};
-            g.context.RSGetViewports(&count, &now);
-            try testing.expectEqual(view, now);
-        },
-        else => {},
     }
 }
 
@@ -295,6 +104,13 @@ test "drawn over a D3D8 game" {
 
 test "drawn over a D3D9 game" {
     try drawnOn(.d3d9);
+}
+
+test "drawn over a D3D9 game on an Ex device" {
+    var game: Game = .{ .on = .{ .d3d9 = try .create(.{ .ex = true }) } };
+    defer game.destroy();
+    try game.fit();
+    try drawnOver(&game);
 }
 
 test "drawn over a D3D10 game" {
@@ -315,4 +131,96 @@ test "drawn over an OpenGL game" {
 
 test "drawn over a Vulkan game" {
     try drawnOn(.vulkan);
+}
+
+test "a D3D11 game's textures read back, from a level on, with a depth one as its depth" {
+    const com = os.com;
+    const D = os.sys.Win32.Graphics.Direct3D11;
+    var game: Game = try .create(.d3d11);
+    defer game.destroy();
+    const on = game.on.d3d11;
+    const device = try root.Device.create(a, game.handles());
+    defer device.release();
+    var why: root.Unsupported = .empty;
+    const Read = struct {
+        fn whole(from: root.Device, texture: *D.ID3D11Texture2D, which: root.Reading.Which, said: *root.Unsupported) !root.Read {
+            return root.Reading.now(a, from, .{ .handle = @intFromPtr(texture), .states = .{ .all = .{ .access = 0 } } }, which, said);
+        }
+    };
+
+    // Two levels of blocks, 4 by 2 of them then 2 by 1
+    var bytes: [160]u8 = undefined;
+    for (&bytes, 0..) |*b, i| b.* = @intCast(i);
+    const data = [2]D.D3D11_SUBRESOURCE_DATA{ .{ .pSysMem = &bytes, .SysMemPitch = 64 }, .{ .pSysMem = &bytes[128], .SysMemPitch = 32 } };
+    var desc: D.D3D11_TEXTURE2D_DESC = .{ .Width = 16, .Height = 8, .MipLevels = 2, .ArraySize = 1, .Format = .DXGI_FORMAT_BC3_UNORM, .SampleDesc = .{ .Count = 1 }, .BindFlags = .{ .D3D11_BIND_SHADER_RESOURCE = true } };
+    var blocks: *D.ID3D11Texture2D = undefined;
+    try testing.expect(com.ok(on.device.CreateTexture2D(&desc, @constCast(&data[0]), &blocks)));
+    defer com.release(blocks);
+    const all = try Read.whole(device, blocks, .{}, &why);
+    defer a.free(all.pixels);
+    try testing.expectEqual(.bc3_unorm, all.format);
+    try testing.expectEqualSlices(u8, &bytes, all.pixels);
+    const small = try Read.whole(device, blocks, .{ .largest = 8 }, &why);
+    defer a.free(small.pixels);
+    try testing.expectEqual([3]u32{ 8, 4, 1 }, [3]u32{ small.width, small.height, small.levels });
+    try testing.expectEqualSlices(u8, bytes[128..], small.pixels);
+
+    for ([_]@FieldType(D.D3D11_TEXTURE2D_DESC, "Format"){ .DXGI_FORMAT_D24_UNORM_S8_UINT, .DXGI_FORMAT_D32_FLOAT_S8X24_UINT, .DXGI_FORMAT_D32_FLOAT }) |format| {
+        errdefer std.debug.print("{t}\n", .{format});
+        desc = .{ .Width = 8, .Height = 4, .MipLevels = 1, .ArraySize = 1, .Format = format, .SampleDesc = .{ .Count = 1 }, .BindFlags = .{ .D3D11_BIND_DEPTH_STENCIL = true } };
+        var depth: *D.ID3D11Texture2D = undefined;
+        try testing.expect(com.ok(on.device.CreateTexture2D(&desc, null, &depth)));
+        defer com.release(depth);
+        var view: *D.ID3D11DepthStencilView = undefined;
+        try testing.expect(com.ok(on.device.CreateDepthStencilView(@ptrCast(depth), null, &view)));
+        defer com.release(view);
+        on.context.ClearDepthStencilView(view, @bitCast(@as(u32, 3)), 0.25, 0xFF);
+        const got = try Read.whole(device, depth, .{}, &why);
+        defer a.free(got.pixels);
+        try testing.expectEqual(.r32_sfloat, got.format);
+        try testing.expectEqual(8 * 4 * 4, got.pixels.len);
+        for (std.mem.bytesAsSlice(f32, got.pixels)) |v| try testing.expectApproxEqAbs(0.25, v, 0.0001);
+    }
+
+    desc = .{ .Width = 8, .Height = 4, .MipLevels = 1, .ArraySize = 1, .Format = .DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = .{ .Count = 4 }, .BindFlags = .{ .D3D11_BIND_RENDER_TARGET = true } };
+    var many: *D.ID3D11Texture2D = undefined;
+    try testing.expect(com.ok(on.device.CreateTexture2D(&desc, null, &many)));
+    defer com.release(many);
+    var into: *D.ID3D11RenderTargetView = undefined;
+    try testing.expect(com.ok(on.device.CreateRenderTargetView(@ptrCast(many), null, &into)));
+    defer com.release(into);
+    var red: [4]f32 = .{ 1, 0, 0, 1 };
+    on.context.ClearRenderTargetView(into, &red[0]);
+    const one = try Read.whole(device, many, .{}, &why);
+    defer a.free(one.pixels);
+    try testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255 }, one.pixels[one.pixels.len - 4 ..]);
+}
+
+test "a D3D10 game's textures read back, with its state as it was" {
+    const com = os.com;
+    const D = os.sys.Win32.Graphics.Direct3D10;
+    var game: Game = try .create(.d3d10);
+    defer game.destroy();
+    const on = game.on.d3d10;
+    const device = try root.Device.create(a, game.handles());
+    defer device.release();
+    const pixels = [4]u32{ 0xFF0000FF, 0xFF00FF00, 0xFFFF0000, 0xFFFFFFFF };
+    var data: D.D3D10_SUBRESOURCE_DATA = .{ .pSysMem = @constCast(&pixels), .SysMemPitch = 8 };
+    var desc: D.D3D10_TEXTURE2D_DESC = .{ .Width = 2, .Height = 2, .MipLevels = 1, .ArraySize = 1, .Format = .DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = .{ .Count = 1 }, .BindFlags = 0x8 };
+    var texture: *D.ID3D10Texture2D = undefined;
+    try testing.expect(com.ok(on.device.CreateTexture2D(&desc, &data, &texture)));
+    defer com.release(texture);
+    var view: ?*D.ID3D10ShaderResourceView = null;
+    try testing.expect(com.ok(on.device.CreateShaderResourceView(@ptrCast(texture), null, @ptrCast(&view))));
+    defer com.release(view.?);
+    on.device.PSSetShaderResources(3, 1, &view.?);
+    var why: root.Unsupported = .empty;
+    const got = try root.Reading.now(a, device, .{ .handle = @intFromPtr(texture), .states = .{ .all = .{ .access = 0 } } }, .{}, &why);
+    defer a.free(got.pixels);
+    try testing.expectEqual(.r8g8b8a8_unorm, got.format);
+    try testing.expectEqualSlices(u8, std.mem.asBytes(&pixels), got.pixels);
+    var bound: ?*D.ID3D10ShaderResourceView = null;
+    on.device.PSGetShaderResources(3, 1, @ptrCast(&bound));
+    defer if (bound) |b| com.release(b);
+    try testing.expectEqual(view, bound);
 }

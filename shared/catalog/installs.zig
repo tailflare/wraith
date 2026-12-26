@@ -679,7 +679,7 @@ test "a package is installed after what it needs, or nothing is" {
 
 fn packageWith(a: Allocator, api: *const Api, depends: []const u8) !plugins.Package {
     const text = try std.fmt.allocPrint(a, "namespace Example.Mine;\nconst plugin: Wraith.Plugin = {{ title: \"Mine\", version: \"1.0\", depends: {{ {s} }} }};", .{depends});
-    return .{ .definition = (try plugins.parse(a, api, text)).ok, .files = try a.dupe(files.File, &.{.{ .path = "plugin.skry", .data = text }}) };
+    return .{ .definition = (try plugins.parse(a, a, api, text)).ok, .files = try a.dupe(files.File, &.{.{ .path = "plugin.skry", .data = text }}) };
 }
 
 test "taking one out takes out what depends on it, unless one of those can't be" {

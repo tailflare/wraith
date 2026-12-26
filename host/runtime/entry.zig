@@ -73,7 +73,7 @@ fn check(a: std.mem.Allocator, io: std.Io, api: *const Api, path: []const u8, wh
     errdefer older.arena.deinit();
     const in = older.arena.allocator();
     var problem: []const u8 = "";
-    older.unit = lang.skb.readFolder(in, io, cwd, path, "Wraith", &problem) catch |err| return switch (err) {
+    older.unit = lang.skb.readFolder(in, a, io, cwd, path, "Wraith", &problem) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => refuse(a, why, "can't read its API info, so it may need a newer Wraith: {s}", .{if (problem.len > 0) problem else @errorName(err)}),
     };
@@ -143,7 +143,7 @@ fn testEntry() callconv(.c) W.PluginMain {
 
 /// The API's own files with `from` replaced by `to`, checked in `a`.
 fn changed(a: std.mem.Allocator, from: []const u8, to: []const u8) !lang.Unit {
-    const used = try Api.librariesOf(a, try Api.read(a));
+    const used = try Api.librariesOf(a, try Api.read(a, a));
     const wraith = used[used.len - 1].unit;
     var inputs: std.ArrayList(lang.CheckInput) = .empty;
     var found: usize = 0;

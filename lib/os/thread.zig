@@ -47,8 +47,8 @@ pub fn spawn(comptime name: []const u8, ctx: anytype, comptime function: fn (@Ty
     const C = @TypeOf(ctx);
     const Entry = struct {
         fn run(p: ?*anyopaque) callconv(.winapi) u32 {
-            const listed = list(currentId());
-            defer if (listed) |slot| slot.store(0, .release);
+            const listed = enlist();
+            defer listed.leave();
             if (C == void) function({}) else function(@ptrCast(@alignCast(p)));
             return 0;
         }
@@ -61,9 +61,23 @@ pub fn spawn(comptime name: []const u8, ctx: anytype, comptime function: fn (@Ty
     return t;
 }
 
-/// Threads made by `spawn`, within `reach` of their id's hash. Not thread-local, as hooks ask before a new thread has any.
+/// Threads made by `spawn`, or that `enlist`, by their id's hash. Not thread-local, as hooks ask before a new thread has any.
 var spawned: [1024 + reach]atomic.Value(u32) = @splat(.init(0));
 const reach = 16;
+
+/// A thread's place among ours.
+pub const Enlisted = struct {
+    slot: ?*atomic.Value(u32),
+
+    pub fn leave(e: Enlisted) void {
+        if (e.slot) |slot| slot.store(0, .release);
+    }
+};
+
+/// Has this thread be one of ours, if `spawn` didn't make it, until it leaves.
+pub fn enlist() Enlisted {
+    return .{ .slot = list(currentId()) };
+}
 
 /// Null with no room left, and then it isn't known as ours.
 fn list(id: u32) ?*atomic.Value(u32) {
@@ -76,11 +90,19 @@ fn near(id: u32) *[reach]atomic.Value(u32) {
     return spawned[(id >> 2) % (spawned.len - reach) ..][0..reach];
 }
 
-/// Whether `spawn` made this thread.
+/// Whether this thread's ours, from `spawn` or `enlist`.
 pub fn isOurs() bool {
     const id = currentId();
     for (near(id)) |*slot| if (slot.load(.monotonic) == id) return true;
     return false;
+}
+
+/// Ends this thread with no DLL or TLS callbacks, which can crash in a game that isn't set up yet. Leaks what they'd free.
+pub fn endQuietly(code: u32) noreturn {
+    const id = currentId();
+    for (near(id)) |*slot| if (slot.load(.monotonic) == id) slot.store(0, .release);
+    _ = Threading.TerminateThread(Threading.GetCurrentThread(), code);
+    unreachable;
 }
 
 /// What `sleepMs` calls, like `time.counter`.

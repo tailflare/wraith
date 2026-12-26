@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const os = @import("lib_os");
 const wraith = @import("wraith");
 const folders = @import("shared_plugins");
+const crash = @import("shared_crash");
 const lang = @import("skry_lang");
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -165,6 +166,9 @@ pub const Entry = struct {
     skry: PluginSkry,
     source: W.PluginSource,
 
+    /// The address of the repository it's installed from, if it is. In `arena`.
+    repository: ?[]const u8 = null,
+
     /// Turned off in this game.
     off: bool,
 
@@ -313,6 +317,9 @@ pub const Read = struct {
 
     /// Why the site turned this version off, if it did.
     disabled: ?[]const u8 = null,
+
+    /// The address of the repository it's installed from, if it is.
+    repository: ?[]const u8 = null,
 };
 
 /// Reads the plugin in `folder`, of the daemon's first list, if there is one. Skips it if its id is taken or there's a newer list.
@@ -336,7 +343,7 @@ fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Alloc
     errdefer arena.deinit();
     const a = arena.allocator();
     const from = how.from orelse folder;
-    const r = try folders.read(a, p.host.api, io, folder) orelse {
+    const r = try folders.read(a, p.a, p.host.api, io, folder) orelse {
         p.print(.err, "{s}: no {s}", .{ from, folders.file_name });
         arena.deinit();
         return null;
@@ -350,7 +357,7 @@ fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Alloc
         },
     };
     const e = try p.a.create(Entry);
-    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .from = try a.dupe(u8, from), .definition = definition, .skry = .{ .id = definition.id, .api = p.host.api, .bridges = p.host.bridges, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off, .replaces = how.replaces, .disabled = if (how.disabled) |why| try a.dupe(u8, why) else null };
+    e.* = .{ .arena = undefined, .folder = try a.dupe(u8, folder), .from = try a.dupe(u8, from), .definition = definition, .skry = .{ .id = definition.id, .api = p.host.api, .bridges = p.host.bridges, .targets = &p.host.player.targets }, .source = how.source, .off = how.off, .saved_off = how.off, .replaces = how.replaces, .disabled = if (how.disabled) |why| try a.dupe(u8, why) else null, .repository = if (how.repository) |address| try a.dupe(u8, address) else null };
     e.arena = arena;
     return e;
 }
@@ -450,7 +457,7 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
                 p.host.player.targets.withdraw(e.definition.games);
                 e.skry.deinit();
                 e.arena.deinit();
-                const now: Entry = .{ .arena = n.arena, .folder = n.folder, .from = n.from, .definition = n.definition, .skry = n.skry, .source = n.source, .off = e.off, .saved_off = e.saved_off, .replaces = n.replaces, .disabled = n.disabled };
+                const now: Entry = .{ .arena = n.arena, .folder = n.folder, .from = n.from, .definition = n.definition, .skry = n.skry, .source = n.source, .off = e.off, .saved_off = e.saved_off, .replaces = n.replaces, .disabled = n.disabled, .repository = n.repository };
                 // Its last task may still be leaving its group
                 inline for (@typeInfo(Entry).@"struct".field_names) |name| if (comptime !std.mem.eql(u8, name, "task")) {
                     @field(e, name) = @field(now, name);
@@ -1391,6 +1398,30 @@ pub fn infos(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.Plug
             .neededBy = .from(by.items),
             .replaces = .from(e.replaces),
             .fits = e.definition.games.len == 0 or p.host.player.targets.mark(e.definition.games) != null,
+        });
+    }
+    return out.items;
+}
+
+/// The same, as a crash report reads them, in `a`.
+pub fn details(p: *Plugins, a: std.mem.Allocator) error{OutOfMemory}![]crash.Plugin {
+    p.lock.lock();
+    defer p.lock.unlock();
+    var out: std.ArrayList(crash.Plugin) = try .initCapacity(a, p.list.items.len);
+    for (p.list.items, 0..) |e, i| {
+        if (e == p.project or p.isUnneeded(i)) continue;
+        out.appendAssumeCapacity(.{
+            .id = .of(try a.dupe(u8, e.id())),
+            .version = .of(try a.dupe(u8, e.definition.version)),
+            .source = .of(switch (e.source) {
+                .dev => "from a dev folder",
+                .builtin => "built in",
+                .installed => if (e.repository) |address| try std.fmt.allocPrint(a, "from {s}", .{address}) else "from a file",
+                _ => "unknown",
+            }),
+            .folder = .of(try a.dupe(u8, e.from)),
+            .problem = .of(if (e.problem) |why| try a.dupe(u8, why) else ""),
+            .state = @intFromPtr(&e.state),
         });
     }
     return out.items;

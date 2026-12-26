@@ -264,6 +264,10 @@ pub fn press(v: *Builder, clicked: Given("press", 1)) void {
     _ = v.add(.{ .press = v.dropLater(clicked) });
 }
 
+pub fn doubled(v: *Builder, clicked: Given("doubled", 1)) void {
+    _ = v.add(.{ .doubled = v.dropLater(clicked) });
+}
+
 pub fn action(v: *Builder, label: []const u8, run: Given("action", 2)) void {
     _ = v.add(.{ .action = .{ .label = v.labelled(label), .run = v.dropLater(run) } });
 }

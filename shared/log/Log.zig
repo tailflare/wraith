@@ -23,6 +23,9 @@ limit: u64 = 1 << 20,
 /// Lower levels aren't written.
 lowest: W.Level = .trace,
 
+/// Whether an error's been written.
+failed: os.atomic.Value(bool) = .init(false),
+
 /// For a crash's report.
 recent: crash.Recent = .{},
 
@@ -72,6 +75,7 @@ pub fn write(l: *Log, level: W.Level, scope: []const u8, message: []const u8) vo
     defer l.lock.unlock();
     const e: Entry = .{ .level = level, .at = os.time.unix(), .scope = s, .message = m };
     l.entries.pushBack(l.a, e) catch return e.free(l.a);
+    if (level == .err) l.failed.store(true, .release);
     l.recent.add(std.enums.tagName(W.Level, level) orelse "?", s, m);
     if (l.file) |f| f.write(level, e.at, s, m);
     l.size += e.bytes();

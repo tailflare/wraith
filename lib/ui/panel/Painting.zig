@@ -94,6 +94,10 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
         // Canvases in it can take the mouse from it
         if (s.clicked and x.w.canvases.grabs.hovered == null) x.say(p_, .clicked);
     };
+    if (n.doubled) |twice| if (twice.enabled) {
+        const over = if (n.press != null) x.within == true else x.over and r.has(.{ .x = mouse.x, .y = mouse.y });
+        if (over and c.ImGui_IsMouseDoubleClicked(c.ImGuiMouseButton_Left) and x.w.canvases.grabs.hovered == null) x.say(twice, .clicked);
+    };
     switch (n.what) {
         .row, .flow, .column, .grid => x.inside(n, at),
         .over => {
@@ -168,7 +172,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
             if (s.clicked) x.say(n, .clicked);
         },
         .bar => |part| x.w.progress(r, part),
-        .gap, .command, .commands, .line, .press, .dialog, .backdrop, .corner => {},
+        .gap, .command, .commands, .line, .press, .doubled, .dialog, .backdrop, .corner => {},
         .button => |b| x.button(n, r, b.label),
         .action => |b| {
             const waiting = b.busy or x.unanswered(n) != null;
@@ -229,7 +233,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
 
 /// The mouse does something there, so a title bar isn't moved by it.
 fn takes(n: *const Node) bool {
-    if (n.press != null or n.tip.len > 0) return true;
+    if (n.press != null or n.doubled != null or n.tip.len > 0) return true;
     return switch (n.what) {
         .menu, .popup, .button, .action, .toggle, .slider, .number, .stepper, .numbers, .search, .field, .choice, .pick, .find, .chord, .tabs, .editor, .list, .finder, .table, .lines => true,
         else => false,

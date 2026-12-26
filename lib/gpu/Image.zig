@@ -4,7 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const texzel = @import("texzel");
 const math = @import("lib_math");
-const Pixels = @import("root.zig").Pixels;
+const Pixels = @import("drawing.zig").Pixels;
 
 const Rgba = texzel.pixel_formats.RGBA8U;
 const Raw = texzel.core.RawImageData(Rgba);

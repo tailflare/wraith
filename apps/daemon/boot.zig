@@ -5,6 +5,7 @@ const os = @import("lib_os");
 const inject = @import("inject.zig");
 const Watch = @import("Watch.zig");
 const Copies = @import("Copies.zig");
+const proxies = @import("proxies.zig");
 const L = @import("shared_link").Link;
 const C = @import("shared_commands").Commands;
 const W = @import("wraith").Wraith;
@@ -52,6 +53,9 @@ pub const With = struct {
     plugins: L.PluginsFrom = .anywhere,
 };
 
+/// One at a time, as two can see the same game start.
+var holding: os.sync.Mutex = .{};
+
 /// Where the runtime is, and the daemon's pipe it joins on.
 pub const Loader = struct {
     gpa: std.mem.Allocator,
@@ -65,7 +69,23 @@ pub const Loader = struct {
     pub fn load(l: Loader, pid: u32, how: How, with: With) Error!C.Injected {
         const p = inject.Process.open(pid) catch |err| return mapped(err);
         defer p.close();
+        // A proxy holds it at its entry point itself
+        if (how == .starting and !l.isProxied(pid)) {
+            holding.lock();
+            defer holding.unlock();
+            // Another watch got in first
+            if (p.hasModule(runtimeName(p.arch))) return .{ .pid = pid, .arch = archOf(p), .reloaded = false };
+            return l.held(p, null, with);
+        }
         return l.into(p, how, with);
+    }
+
+    fn isProxied(l: Loader, pid: u32) bool {
+        var arena: std.heap.ArenaAllocator = .init(l.gpa);
+        defer arena.deinit();
+        const exe = os.process.imagePathAlloc(arena.allocator(), pid) catch return false;
+        const beside: proxies.Folder = .{ .a = arena.allocator(), .io = l.copies.io, .exe = exe };
+        return (beside.find() catch return false) != null;
     }
 
     /// Loads the runtime in `pid` again, going on from where it was. `NotOurs` if it isn't in.
@@ -76,8 +96,10 @@ pub const Loader = struct {
         return l.into(p, .running, with);
     }
 
-    fn into(l: Loader, p: inject.Process, how: How, with: With) Error!C.Injected {
+    fn into(l: Loader, process: inject.Process, how: How, with: With) Error!C.Injected {
         const gpa = l.gpa;
+        var p = process;
+        p.is_starting = how != .running;
         const name = runtimeName(p.arch);
         const reloaded = how == .running and (p.findModule(name) catch |err| return mapped(err)) != null;
         var unloaded: L.Unload = .{};
@@ -115,36 +137,48 @@ pub const Loader = struct {
             return mapped(err);
         };
         switch (code) {
-            0 => {},
+            // It's 0 too if the game closed meanwhile
+            0 => if (p.exited()) return error.NotFound,
             // A proxy got it in first, and keeps it loaded
             L.alreadyIn => p.unloadModule(gpa, base) catch |err| return mapped(err),
             else => return error.Failed,
         }
-        return .{ .pid = p.pid, .arch = switch (p.arch) {
+        return .{ .pid = p.pid, .arch = archOf(p), .reloaded = reloaded };
+    }
+
+    fn archOf(p: inject.Process) @FieldType(C.Injected, "arch") {
+        return switch (p.arch) {
             .x86 => .x86,
             .x64 => .x64,
-        }, .reloaded = reloaded };
+        };
     }
 
     /// Starts `exe` in its folder with Wraith attached before its code runs. Stops it if that fails.
     pub fn launch(l: Loader, exe: []const u8, args: []const []const u8, with: With) Error!C.Injected {
         if (!std.fs.path.isAbsolute(exe)) return error.NotFound;
+        // Before a watch can see it
+        holding.lock();
+        defer holding.unlock();
         const game = os.process.spawn(l.gpa, exe, args, .{ .detached = true, .cwd = std.fs.path.dirname(exe), .paused = true }) catch |err| return switch (err) {
             error.NotFound => error.NotFound,
             else => error.Failed,
         };
         defer game.close();
-        return l.held(game, with) catch |err| {
+        const p = inject.Process.open(game.pid) catch |err| {
+            game.kill();
+            return mapped(err);
+        };
+        defer p.close();
+        return l.held(p, game, with) catch |err| {
             game.kill();
             return err;
         };
     }
 
-    fn held(l: Loader, game: os.process.Spawned, with: With) Error!C.Injected {
-        const p = inject.Process.open(game.pid) catch |err| return mapped(err);
-        defer p.close();
+    /// `paused` is let go once it can't get past its entry point. Under `holding`.
+    fn held(l: Loader, p: inject.Process, paused: ?os.process.Spawned, with: With) Error!C.Injected {
         const at_entry = p.holdAtEntry() catch |err| return mapped(err);
-        game.go();
+        if (paused) |game| game.go();
         defer p.release(at_entry);
         p.waitModule("kernel32.dll") catch |err| return mapped(err);
         return l.into(p, .{ .held = at_entry }, with);
@@ -153,7 +187,10 @@ pub const Loader = struct {
     /// Starts it with `start`, waits for `w` to see it, then attaches. Null if `stop` is set first.
     pub fn watch(l: Loader, w: *Watch, start: W.Start, with: With, stop: anytype) Error!?C.Injected {
         try l.startPlain(start, &.{});
-        return l.next(w, with, stop, null);
+        if (try l.next(w, with, stop, Watch.give_up_ms)) |got| return got;
+        if (stop.stopped()) return null;
+        w.gave_up = true;
+        return error.TimedOut;
     }
 
     /// As the player would, without Wraith: by its store's link, or an exe with `args`.
@@ -187,8 +224,8 @@ pub const Loader = struct {
     }
 
     /// The next to start that it gets into. Null if stopped first, or if none starts within `timeout_ms`.
-    fn next(l: Loader, w: *Watch, with: With, stop: anytype, timeout_ms: ?u32) Error!?C.Injected {
-        var waited: u32 = 0;
+    fn next(l: Loader, w: *Watch, with: With, stop: anytype, timeout_ms: u32) Error!?C.Injected {
+        const start = os.time.nanos();
         while (!stop.stopped()) {
             if (w.poll() catch return error.Failed) |pid| {
                 if (l.loadRetrying(pid, with, stop)) |got| return got else |err| {
@@ -198,9 +235,8 @@ pub const Loader = struct {
                     continue;
                 }
             }
+            if (os.time.nanos() - start >= @as(u64, timeout_ms) * std.time.ns_per_ms) return null;
             os.thread.sleepMs(poll_ms);
-            waited += poll_ms;
-            if (timeout_ms) |t| if (waited >= t) return null;
         }
         return null;
     }
@@ -211,6 +247,7 @@ pub const Loader = struct {
         var how: How = .starting;
         while (true) {
             return l.load(pid, how, with) catch |err| {
+                log.info("can't get into {d} yet: {t}", .{ pid, err });
                 if (waited >= retry_ms or stop.stopped() or os.process.exitsWithin(pid, retry_step_ms)) return err;
                 waited += retry_step_ms;
                 how = .running;
@@ -224,7 +261,7 @@ pub const How = union(enum) {
     /// Already running. Reloads Wraith if it's attached.
     running,
 
-    /// Just started. Held paused once its loader is ready, so we load before its code runs, unless loading stalls.
+    /// Just started. Held at its entry point, or paused once its loader is ready if it has a proxy.
     starting,
 
     /// Held at its entry point, so in before its own code runs.
@@ -234,7 +271,10 @@ pub const How = union(enum) {
 const max_restarts = 5;
 const restart_window_ms = 10_000;
 const restart_start_ms = 30_000;
-const poll_ms = 50;
+
+/// Often enough to see one before it gets past its entry point.
+const poll_ms = 5;
+
 const retry_ms = 30_000;
 const retry_step_ms = 500;
 

@@ -329,17 +329,19 @@ pub const Skry = struct {
         const b = v.b;
         // It includes generated headers
         const sources = b.addWriteFiles();
-        const draw = sources.addCopyFile(b.path(shaders_dir ++ "/draw.slang"), "draw.slang");
+        for ([_][]const u8{ "draw.slang", "look.slang", "picture.slang", "shared.slang", "spots.slang" }) |name| _ = sources.addCopyFile(b.path(b.fmt("{s}/{s}", .{ shaders_dir, name })), name);
         _ = sources.addCopyFile(v.shaders_slang, "shaders.gen.slang");
         const compile = b.addRunArtifact(tool);
         compile.addDirectoryArg(v.slang_dlls.slang);
         compile.addDirectoryArg(v.slang_dlls.dxc);
-        compile.addFileArg(draw);
+        compile.addDirectoryArg(sources.getDirectory());
         const out = compile.addOutputDirectoryArg("shaders");
         const checked = b.addRunArtifact(v.tool);
         checked.addArg("slang");
         _ = checked.addOutputFileArg("shaders.gen.slang");
-        for ([_][]const u8{ "dxbc", "dxil", "spirv" }) |target| for ([_][]const u8{ "vsList", "psList" }) |entry| {
+        for ([_][]const u8{ "dxbc", "dxil", "spirv" }) |target| for ([_][]const u8{ "vsList", "psList", "csSpots", "psPlain", "psLook", "csRanges" }, 0..) |entry, i| {
+            // The last are only for our own device
+            if (i >= 3 and !std.mem.eql(u8, target, "dxbc")) continue;
             checked.addArg("--reflection");
             checked.addFileArg(out.path(b, b.fmt("{s}/{s}.json", .{ target, entry })));
         };

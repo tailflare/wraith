@@ -7,7 +7,9 @@ const sources = @import("sources");
 
 const Unit = @This();
 
-arena: std.heap.ArenaAllocator,
+/// Null for one from `other`.
+arena: ?std.heap.ArenaAllocator,
+
 unit: lang.Unit,
 
 /// Each of `skbs` as a unit, read once.
@@ -37,18 +39,29 @@ pub fn of(gpa: std.mem.Allocator, name: []const u8) Error!Unit {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
-    const all = try read(a);
+    const all = try read(a, gpa);
+    var u = try named(all, name);
+    u.arena = arena;
+    return u;
+}
+
+/// Library `name`'s, read with `u`, which has to outlast it.
+pub fn other(u: *const Unit, name: []const u8) error{Unsupported}!Unit {
+    return named(u.all, name);
+}
+
+fn named(all: []const *const lang.Unit, name: []const u8) error{Unsupported}!Unit {
     const unit = for (skbs, all) |l, u| {
         if (std.mem.eql(u8, l.name, name)) break u.*;
     } else unreachable;
     const variant = unit.variant(dyn.platform orelse return error.Unsupported, &.{}) orelse return error.Unsupported;
-    return .{ .arena = arena, .unit = unit, .all = all, .variant = variant };
+    return .{ .arena = null, .unit = unit, .all = all, .variant = variant };
 }
 
-/// Each of `skbs` as a unit, in `a`.
-pub fn read(a: std.mem.Allocator) error{OutOfMemory}![]const *const lang.Unit {
+/// Each of `skbs` as a unit, in `a`, an arena. What's only for reading is `temp`'s.
+pub fn read(a: std.mem.Allocator, temp: std.mem.Allocator) error{OutOfMemory}![]const *const lang.Unit {
     var problem: []const u8 = "";
-    return lang.skb.readAll(a, &skbs, &problem) catch |err| switch (err) {
+    return lang.skb.readAll(a, temp, &skbs, &problem) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         // The build made them
         else => std.debug.panic("an embedded .skb can't be read: {s}", .{problem}),
@@ -75,7 +88,7 @@ pub fn check(u: *const Unit, a: std.mem.Allocator, file: lang.CheckInput, diagno
 }
 
 pub fn deinit(u: *Unit) void {
-    u.arena.deinit();
+    if (u.arena) |*arena| arena.deinit();
 }
 
 /// Declaration `name`, which the unit has.

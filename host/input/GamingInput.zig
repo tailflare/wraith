@@ -14,6 +14,7 @@ const com = os.com;
 const Router = input.Router;
 const Pad = Pads.Pad;
 const Method = hook.Method;
+const Motors = @import("Motors.zig").Motors;
 const HRESULT = os.sys.Win32.Foundation.HRESULT;
 const WinRT = os.sys.Win32.System.WinRT;
 const G = os.sys.Win32.UI.Input.GamingInput;
@@ -168,11 +169,18 @@ pub fn source(allocator: std.mem.Allocator) !Pads.Source {
 
 const Lists = Method(getGamepads);
 const Readings = Method(getCurrentReading);
+const Vibrations = Method(putVibration);
+
+fn vibrate(pad: *G.IGamepad, v: G.GamepadVibration) void {
+    _ = pad.put_Vibration(v);
+}
 
 router: *const Router,
 
-/// Held to add to `Readings`, as gamepads turn up.
+/// Held to add to `Readings` and `Vibrations`, as gamepads turn up.
 lock: os.sync.Mutex = .{},
+
+motors: Motors(G.IGamepad, G.GamepadVibration, vibrate),
 
 /// Hooks the game's gamepad list, and the gamepads there are. Once the DLL's loaded.
 pub fn create(allocator: std.mem.Allocator, router: *const Router) !*Gaming {
@@ -182,7 +190,7 @@ pub fn create(allocator: std.mem.Allocator, router: *const Router) !*Gaming {
     defer _ = s.Release();
     const self = try allocator.create(Gaming);
     errdefer allocator.destroy(self);
-    self.* = .{ .router = router };
+    self.* = .{ .router = router, .motors = .{ .a = allocator } };
     _ = try Lists.add(self, @intFromPtr(s.vtbl.get_Gamepads), input.hooking);
     // The game may have its list already
     self.learn(gamepads(s));
@@ -194,13 +202,15 @@ pub fn destroy(self: *Gaming, allocator: std.mem.Allocator) bool {
     const lists = Lists.remove();
     self.lock.lock();
     const readings = Readings.remove();
+    const vibrations = Vibrations.remove();
     self.lock.unlock();
-    if (!lists or !readings) return false;
+    if (!lists or !readings or !vibrations) return false;
+    self.motors.deinit();
     allocator.destroy(self);
     return true;
 }
 
-/// Hooks the readings of `pads`, letting go of each.
+/// Hooks the readings and motors of `pads`, letting go of each.
 fn learn(self: *Gaming, pads: [input.max_pads]?*G.IGamepad) void {
     self.lock.lock();
     defer self.lock.unlock();
@@ -208,6 +218,7 @@ fn learn(self: *Gaming, pads: [input.max_pads]?*G.IGamepad) void {
         const p = pad orelse continue;
         defer _ = p.Release();
         _ = Readings.add(self, @intFromPtr(p.vtbl.GetCurrentReading), input.hooking) catch |err| log.warn("can't hide a gamepad from the game: {t}", .{err});
+        _ = Vibrations.add(self, @intFromPtr(p.vtbl.put_Vibration), input.hooking) catch |err| log.warn("can't stop a gamepad's vibration: {t}", .{err});
     }
 }
 
@@ -225,6 +236,17 @@ fn getCurrentReading(self: *Gaming, original: MethodOf("IGamepad", "GetCurrentRe
     if (!com.ok(result) or input.bypass.active()) return result;
     strip(out, hiddenOf(self.router), !self.router.gameHas(.pad));
     return result;
+}
+
+fn putVibration(self: *Gaming, original: MethodOf("IGamepad", "put_Vibration"), pad: *G.IGamepad, v: G.GamepadVibration) HRESULT {
+    if (input.bypass.active()) return original(pad, v);
+    self.motors.lock.lock();
+    defer self.motors.lock.unlock();
+    const out = self.motors.heard(pad, v);
+    // It can go on through XInput, which we hook too
+    input.bypass.begin();
+    defer input.bypass.end();
+    return original(pad, out);
 }
 
 fn MethodOf(comptime interface: []const u8, comptime method: []const u8) type {

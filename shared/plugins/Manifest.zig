@@ -67,6 +67,7 @@ pub fn gamesOf(a: Allocator, sets: []const plugins.games.Set) error{OutOfMemory}
             .depends = .from(try a.dupe(W.Dependency, tag.depends)),
             .features = try texts(a, tag.features),
             .without = try texts(a, tag.without),
+            .packedUntil = .from(tag.packed_until),
         });
     };
     return games.items;

@@ -24,6 +24,9 @@ const call_ms = 30_000;
 /// How long a call into a paused process can take before resuming it, as it may need a lock a paused thread holds.
 const stall_ms = 250;
 
+/// A jump to itself.
+const spin = [_]u8{ 0xEB, 0xFE };
+
 /// How long a process just started has to get its loader up.
 const ready_ms = 5000;
 
@@ -32,6 +35,9 @@ pub const Process = struct {
     pid: u32,
     handle: F.HANDLE,
     arch: Arch,
+
+    /// It hasn't set up what its thread callbacks use yet, so calls end with none.
+    is_starting: bool = false,
 
     /// `ArchMismatch` for an x64 one from x86.
     pub fn open(pid: u32) Error!Process {
@@ -50,6 +56,11 @@ pub const Process = struct {
     /// A module's base by file name, any case, 32-bit ones too. Null if it isn't loaded.
     pub fn findModule(p: Process, name: []const u8) Error!?usize {
         return p.findBy(name, .name);
+    }
+
+    /// Whether one's loaded, without waiting for a process that's just started.
+    pub fn hasModule(p: Process, name: []const u8) bool {
+        return (p.findModuleNow(name, .name) catch null) != null;
     }
 
     /// A module's base by its full path, any case, as two of one name can be loaded from different folders.
@@ -152,7 +163,7 @@ pub const Process = struct {
         _ = try p.call(try p.findExport(gpa, kernel32, "FreeLibrary"), base);
     }
 
-    /// Makes a paused process run its loader, then spin at its entry point until `release`.
+    /// Has a paused or starting process spin at its entry point until `release`. One past it goes on.
     pub fn holdAtEntry(p: Process) Error!L.Held {
         var info: Threading.PROCESS_BASIC_INFORMATION = undefined;
         if (@backingInt(Native.NtQueryInformationProcess(p.handle, .ProcessBasicInformation, @ptrCast(&info), @sizeOf(@TypeOf(info)), null)) < 0) return error.Failed;
@@ -166,15 +177,25 @@ pub const Process = struct {
         var rva: [4]u8 = undefined;
         try p.read(base + std.mem.readInt(u32, dos[60..64], .little) + 40, &rva);
         const at = base + std.mem.readInt(u32, &rva, .little);
-        const spin = [_]u8{ 0xEB, 0xFE };
         var held: L.Held = .{ .at = at, .size = spin.len };
         try p.read(at, held.was[0..spin.len]);
+        // Another daemon's, which lets it go
+        if (std.mem.eql(u8, held.was[0..spin.len], &spin)) return .{ .at = at };
         try p.patch(at, &spin);
         return held;
     }
 
     /// Lets one held at its entry point go on.
     pub fn release(p: Process, held: L.Held) void {
+        if (held.size == 0) return;
+        // Something else can be holding it there too, which puts our spin back as it lets go
+        for (0..ready_ms) |_| {
+            var now: [spin.len]u8 = undefined;
+            p.read(@intCast(held.at), &now) catch return;
+            if (std.mem.eql(u8, &now, &spin)) break;
+            if (p.exited()) return;
+            os.thread.sleepMs(1);
+        } else return;
         p.patch(@intCast(held.at), held.was[0..held.size]) catch {};
     }
 
@@ -183,13 +204,16 @@ pub const Process = struct {
         var waited: u32 = 0;
         while (true) : (waited += 1) {
             if (p.exited()) return error.Exited;
-            if ((p.findModuleNow(name, .name) catch null) != null) return;
+            if (p.hasModule(name)) return;
             if (waited >= ready_ms) return error.TimedOut;
             os.thread.sleepMs(1);
         }
     }
 
+    /// Pauses it, as one that's running there could read half of it.
     fn patch(p: Process, at: usize, bytes: []const u8) Error!void {
+        try p.pause();
+        defer p.unpause();
         var was: Memory.PAGE_PROTECTION_FLAGS = undefined;
         if (!sys.ok(Memory.VirtualProtectEx(p.handle, @ptrFromInt(at), bytes.len, .{ .PAGE_EXECUTE_READWRITE = true }, &was))) return lastError();
         defer {
@@ -250,16 +274,35 @@ pub const Process = struct {
 
     /// Lets a paused process go if the call stalls.
     fn callPaused(p: Process, address: usize, arg: usize, paused: ?*bool) Error!u32 {
-        const thread = sys.opt(Threading.CreateRemoteThread(p.handle, null, 0, @ptrFromInt(address), @ptrFromInt(arg), 0, null)) orelse return lastError();
+        const quiet: ?usize = if (p.is_starting) try p.putQuiet(address) else null;
+        // It may still be running there if it timed out
+        var running = false;
+        defer if (quiet) |at| if (!running) p.free(at);
+        const thread = sys.opt(Threading.CreateRemoteThread(p.handle, null, 0, @ptrFromInt(quiet orelse address), @ptrFromInt(arg), 0, null)) orelse return lastError();
         defer _ = F.CloseHandle(thread);
+        running = true;
         if (paused) |was| if (was.* and !try p.waitFor(thread, stall_ms)) {
             p.unpause();
             was.* = false;
         };
         if (!try p.waitFor(thread, call_ms)) return error.TimedOut;
+        running = false;
         var code: u32 = 0;
         if (!sys.ok(Threading.GetExitCodeThread(thread, &code))) return error.Failed;
         return code;
+    }
+
+    /// Code there that calls `address`, then ends its thread with no callbacks. Free with `free`.
+    fn putQuiet(p: Process, address: usize) Error!usize {
+        const kernel32 = try p.findModule("kernel32.dll") orelse return error.Failed;
+        const end = try p.findExport(std.heap.page_allocator, kernel32, "TerminateThread");
+        var buffer: [64]u8 = undefined;
+        const code = quietCode(&buffer, p.arch, address, end);
+        const at = Memory.VirtualAllocEx(p.handle, null, code.len, .{ .MEM_COMMIT = true, .MEM_RESERVE = true }, .{ .PAGE_EXECUTE_READWRITE = true }) orelse return lastError();
+        errdefer p.free(@intFromPtr(at));
+        if (!sys.ok(Debug.WriteProcessMemory(p.handle, at, @constCast(code.ptr), code.len, null))) return lastError();
+        _ = Debug.FlushInstructionCache(p.handle, at, code.len);
+        return @intFromPtr(at);
     }
 
     /// False if it timed out.
@@ -365,7 +408,62 @@ fn lastError() Error {
     };
 }
 
+/// A thread's start that calls `address`, then `end` (`TerminateThread`) on itself with what it gave.
+fn quietCode(buffer: *[64]u8, arch: Arch, address: usize, end: usize) []const u8 {
+    var w: std.Io.Writer = .fixed(buffer);
+    write(&w, arch, address, end) catch unreachable;
+    return w.buffered();
+}
+
+fn write(w: *std.Io.Writer, arch: Arch, address: usize, end: usize) std.Io.Writer.Error!void {
+    switch (arch) {
+        .x64 => {
+            // sub rsp, 28h / mov rax, address / call rax
+            try w.writeAll(&.{ 0x48, 0x83, 0xEC, 0x28, 0x48, 0xB8 });
+            try w.writeInt(u64, address, .little);
+            // mov edx, eax / mov rcx, -2 / mov rax, end / call rax
+            try w.writeAll(&.{ 0xFF, 0xD0, 0x89, 0xC2, 0x48, 0xC7, 0xC1, 0xFE, 0xFF, 0xFF, 0xFF, 0x48, 0xB8 });
+            try w.writeInt(u64, end, .little);
+            try w.writeAll(&.{ 0xFF, 0xD0, 0xCC });
+        },
+        .x86 => {
+            // push [esp + 4] / mov eax, address / call eax
+            try w.writeAll(&.{ 0xFF, 0x74, 0x24, 0x04, 0xB8 });
+            try w.writeInt(u32, @intCast(address), .little);
+            // push eax / push -2 / mov eax, end / call eax
+            try w.writeAll(&.{ 0xFF, 0xD0, 0x50, 0x6A, 0xFE, 0xB8 });
+            try w.writeInt(u32, @intCast(end), .little);
+            try w.writeAll(&.{ 0xFF, 0xD0, 0xCC });
+        },
+    }
+}
+
 const testing = std.testing;
+
+test "a call into one that's starting gives its answer with no thread callbacks" {
+    // Only a thread's end with callbacks frees its fiber-local values
+    const Called = struct {
+        var freed: os.atomic.Value(u32) = .init(0);
+        var index: u32 = 0;
+
+        fn free(_: ?*anyopaque) callconv(.winapi) void {
+            _ = freed.fetchAdd(1, .monotonic);
+        }
+
+        fn run(arg: ?*anyopaque) callconv(.winapi) u32 {
+            _ = Threading.FlsSetValue(index, arg);
+            return @truncate(@intFromPtr(arg) + 1);
+        }
+    };
+    Called.index = Threading.FlsAlloc(Called.free);
+    var p = try Process.open(std.os.windows.GetCurrentProcessId());
+    defer p.close();
+    try testing.expectEqual(42, try p.call(@intFromPtr(&Called.run), 41));
+    try testing.expectEqual(1, Called.freed.load(.monotonic));
+    p.is_starting = true;
+    try testing.expectEqual(42, try p.call(@intFromPtr(&Called.run), 41));
+    try testing.expectEqual(1, Called.freed.load(.monotonic));
+}
 
 test "it finds modules and exports as Windows does" {
     const p = try Process.open(std.os.windows.GetCurrentProcessId());
@@ -385,6 +483,38 @@ test "a process that isn't there" {
     // Pids are multiples of four, so this is never one
     try testing.expectError(error.NotFound, Process.open(3));
 }
+
+test "one held at its entry point goes on as it was" {
+    const Round = struct {
+        fn run(failed: *os.atomic.Value(u32)) void {
+            for (0..held_rounds) |_| once() catch {
+                _ = failed.fetchAdd(1, .monotonic);
+            };
+        }
+
+        fn once() !void {
+            const child = try os.process.spawn(std.heap.page_allocator, "C:\\Windows\\System32\\cmd.exe", &.{ "/c", "exit", "7" }, .{ .paused = true, .detached = true });
+            defer child.close();
+            defer child.kill();
+            const p = try Process.open(child.pid);
+            defer p.close();
+            const held = try p.holdAtEntry();
+            child.go();
+            // It's spinning by then
+            os.thread.sleepMs(30);
+            p.release(held);
+            if (!os.process.exitsWithin(child.pid, 10_000)) return error.StillHeld;
+            try testing.expectEqual(7, child.exitCode());
+        }
+    };
+    var failed: os.atomic.Value(u32) = .init(0);
+    var threads: [4]std.Thread = undefined;
+    for (&threads) |*t| t.* = try .spawn(.{}, Round.run, .{&failed});
+    for (threads) |t| t.join();
+    try testing.expectEqual(0, failed.load(.monotonic));
+}
+
+const held_rounds = 4;
 
 test "stdcall names" {
     try testing.expect(nameMatches("wraith_init@4", "wraith_init"));

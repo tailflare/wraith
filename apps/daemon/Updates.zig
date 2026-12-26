@@ -62,12 +62,12 @@ pub fn tick(u: *Updates) void {
     if (u.daemon.options.install == null) return;
     if (!u.cleaned) {
         u.cleaned = true;
-        u.group.concurrent(u.daemon.io(), clean, .{u}) catch {};
+        Daemon.begin(&u.group, u.daemon.io(), clean, .{u}) catch {};
     }
     const last = u.checked.load(.monotonic);
     if (last != 0 and os.time.nanos() -| last < check_every_ns) return;
     u.checked.store(os.time.nanos(), .monotonic);
-    u.group.concurrent(u.daemon.io(), byItself, .{u}) catch {};
+    Daemon.begin(&u.group, u.daemon.io(), byItself, .{u}) catch {};
 }
 
 /// What the last update replaced.
@@ -95,7 +95,7 @@ pub fn setEarlyAccess(u: *Updates, on: bool) Error!void {
     const d = u.daemon;
     d.settings.setEarlyAccess(on) catch |err| return d.refuse(error.Failed, "can't save early access: {t}", .{err});
     d.changes.mark(.machine);
-    if (d.options.install != null) u.group.concurrent(d.io(), recheck, .{u}) catch {};
+    if (d.options.install != null) Daemon.begin(&u.group, d.io(), recheck, .{u}) catch {};
 }
 
 fn recheck(u: *Updates) void {

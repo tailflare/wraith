@@ -3,7 +3,7 @@
 const std = @import("std");
 const os = @import("lib_os");
 const kit = @import("lib_ui");
-const gpu = @import("lib_gpu");
+const Image = @import("lib_gpu").Image;
 const c = @import("lib_imgui").c;
 const wraith = @import("wraith");
 const resources = @import("shared_resources");
@@ -23,7 +23,7 @@ pub const width = 240;
 
 a: std.mem.Allocator,
 m: *Model,
-logo: *gpu.Image,
+logo: *Image,
 
 /// Over `shown`.
 lock: os.sync.Mutex = .{},
@@ -62,7 +62,7 @@ const Shown = struct {
     page: []const u8 = "",
 
     /// Their picture, held till the next `tell`.
-    picture: ?*gpu.Image = null,
+    picture: ?*Image = null,
 
     fn deinit(s: *Shown) void {
         if (s.picture) |p| p.release();

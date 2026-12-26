@@ -19,7 +19,7 @@ const Dialog = @This();
 /// How long our window has to be drawn.
 const window_ms = 5000;
 
-const Tab = enum { stack, log, registers };
+const Tab = enum { stack, log, registers, plugins, memory, modules, environment };
 
 a: std.mem.Allocator,
 io: std.Io,
@@ -54,7 +54,9 @@ pub fn ask(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, report: *
     _ = HiDpi.SetProcessDpiAwarenessContext(HiDpi.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const d = init(a, arena, io, report) catch return .handBack;
     if (!d.ready(open, window_ms)) return d.box(arena);
-    d.window.on.show(true);
+    // As Windows puts it behind a topmost game if it can't have the focus
+    if (os.sys.opt(M.GetForegroundWindow())) |front| native.bringOver(&.{d.window.on.handle}, front);
+    d.window.on.show(false);
     d.window.on.focus();
     d.window.wait();
     return d.answer;
@@ -187,7 +189,7 @@ const row_h = 18;
 fn details(d: *Dialog, w: *kit.Widgets, in: Rect) void {
     const t = &w.theme.colors;
     var x = in.x;
-    for (std.enums.values(Tab), [_][:0]const u8{ "STACK", "LOG", "REGISTERS" }) |tab, label| {
+    for (std.enums.values(Tab), [_][:0]const u8{ "STACK", "LOG", "REGISTERS", "PLUGINS", "MEMORY", "MODULES", "ENVIRONMENT" }) |tab, label| {
         var clicked = false;
         x = w.tab(label, x, in.y, d.tab == tab, label, &clicked);
         if (clicked) d.tab = tab;
@@ -216,8 +218,30 @@ fn details(d: *Dialog, w: *kit.Widgets, in: Rect) void {
             w.p.textIn(style.in(t.soft), row, .left, text);
             row.y += row_h;
         },
+        .plugins => for (d.report.plugins) |*one| line(w, &row, if (one.problem != null) t.warn else t.soft, "{f}", .{one}),
+        .memory => {
+            for (d.report.memory.rows()) |one| line(w, &row, t.soft, "{s: <18} {f}", .{ one.name, Report.Size{ .bytes = one.bytes } });
+            row.y += row_h;
+            if (d.report.heaps.len > 0) line(w, &row, t.soft, "Wraith's and its plugins' (now, at most, how many)", .{});
+            for (d.report.heaps) |*one| line(w, &row, t.soft, "{f}", .{one});
+        },
+        .modules => for (d.report.modules) |*one| line(w, &row, t.soft, "{f}", .{one}),
+        .environment => {
+            var group: []const u8 = "";
+            for (d.report.environment) |one| {
+                if (!std.mem.eql(u8, group, one.group)) line(w, &row, t.dim, "{s}", .{one.group});
+                group = one.group;
+                line(w, &row, t.soft, "  {s}: {s}", .{ one.name, one.value });
+            }
+        },
     }
     inside.close(w, row.y + 8 - inside.from.y);
+}
+
+/// Draws one, wrapped, and moves `row` past it.
+fn line(w: *kit.Widgets, row: *Rect, color: paint.Color, comptime fmt: []const u8, args: anytype) void {
+    const text = std.fmt.allocPrint(w.scratch(), fmt, args) catch return;
+    row.y += @max(w.p.block(w.mono(12).in(color), row.x, row.y, .{ .room = row.w, .fit = .wrap }, text).y, row_h);
 }
 
 const testing = std.testing;

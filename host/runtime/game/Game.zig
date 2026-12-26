@@ -514,6 +514,7 @@ pub const Harness = struct {
 test {
     _ = Answers;
     _ = Originals;
+    _ = @import("Unpacking.zig");
     _ = @import("Memory.zig");
     _ = @import("Code.zig");
     _ = @import("Hooks.zig");

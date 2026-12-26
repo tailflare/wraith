@@ -3,7 +3,7 @@
 const std = @import("std");
 const os = @import("lib_os");
 const kit = @import("lib_ui");
-const gpu = @import("lib_gpu");
+const Image = @import("lib_gpu").Image;
 const resources = @import("shared_resources");
 const updating = @import("shared_updating");
 const Model = @import("../model/Model.zig");
@@ -14,7 +14,7 @@ const Update = @This();
 
 a: std.mem.Allocator,
 m: *Model,
-logo: *gpu.Image,
+logo: *Image,
 
 /// Over `shown`.
 lock: os.sync.Mutex = .{},

@@ -357,7 +357,7 @@ fn told(p: *Panel, said: Said) void {
         .button => |x| if (said.what == .clicked) call(x.clicked, .{}),
         .link => |x| if (said.what == .clicked) call(x.clicked, .{}),
         .command => |x| if (said.what == .clicked) call(x.run, .{}),
-        .press => |x| if (said.what == .clicked) call(x, .{}),
+        inline .press, .doubled => |x| if (said.what == .clicked) call(x, .{}),
         .dialog => |x| if (said.what == .clicked) call(x.closed, .{}),
         .lines => |x| if (said.what == .clicked) call(x.cleared, .{}),
         .action => |x| if (said.what == .clicked) p.start(n.id, x.run),

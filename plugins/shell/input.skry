@@ -1,0 +1,11 @@
+namespace Wraith.Shell;
+
+[Saved, Order(-4)] struct Input {
+    /// Nothing of Wraith's or its plugins' takes the gamepads from the game.
+    [Label("Ignore gamepads")]
+    gameKeepsPads: bool = false,
+
+    /// When gamepads vibrate, for the game or a plugin.
+    [Label("Gamepad vibration")]
+    vibrates: When = always,
+}

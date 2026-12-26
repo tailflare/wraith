@@ -135,6 +135,9 @@ fn handleOf(root: Root) Registry.HKEY {
 
 const testing = std.testing;
 
+/// Each architecture's tests have their own, as they run at once.
+const test_key = "Software\\Wraith\\Tests\\" ++ @tagName(@import("builtin").cpu.arch);
+
 test "Windows' own folder" {
     const gpa = testing.allocator;
     const root = (try stringAlloc(gpa, .machine, .native, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "SystemRoot")).?;
@@ -148,7 +151,7 @@ test "Windows' own folder" {
 
 test "a value written, read as stored, and deleted" {
     const gpa = testing.allocator;
-    const key = "Software\\Wraith\\Tests";
+    const key = test_key;
     try setString(gpa, .user, key, "Example", "%SystemRoot%\\example", .expand);
     const raw = (try rawStringAlloc(gpa, .user, key, "Example")).?;
     defer gpa.free(raw);
@@ -164,11 +167,11 @@ test "a value written, read as stored, and deleted" {
 test "a number, and a key deleted with all in it" {
     const gpa = testing.allocator;
     const L = std.unicode.utf8ToUtf16LeStringLiteral;
-    try setDword(gpa, .user, "Software\\Wraith\\Tests\\Deleted\\Inner", "Example", 7);
-    try testing.expectEqual(7, dword(.user, L("Software\\Wraith\\Tests\\Deleted\\Inner"), L("Example")));
-    try deleteKey(gpa, .user, "Software\\Wraith\\Tests\\Deleted");
-    try deleteKey(gpa, .user, "Software\\Wraith\\Tests\\Deleted");
-    try testing.expectEqual(null, dword(.user, L("Software\\Wraith\\Tests\\Deleted\\Inner"), L("Example")));
+    try setDword(gpa, .user, test_key ++ "\\Deleted\\Inner", "Example", 7);
+    try testing.expectEqual(7, dword(.user, L(test_key ++ "\\Deleted\\Inner"), L("Example")));
+    try deleteKey(gpa, .user, test_key ++ "\\Deleted");
+    try deleteKey(gpa, .user, test_key ++ "\\Deleted");
+    try testing.expectEqual(null, dword(.user, L(test_key ++ "\\Deleted\\Inner"), L("Example")));
 }
 
 test "subkeys, in both views" {

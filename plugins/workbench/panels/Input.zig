@@ -261,6 +261,7 @@ fn takeNow(p: *Input) !void {
         .observer => "Observer",
         .gameMouse => if (h.gameMouse.get() == .point) "Game uses a pointer" else "Game uses mouse look",
         .padsWithheld => "Leaves controllers to the game",
+        .rumbleStopped => "Stops vibration",
         // They're in the stack
         .mode, _ => "",
     }, switch (h.kind) {

@@ -10,6 +10,7 @@ const rt = @import("skry_rt_zig");
 const L = @import("shared_link").Link;
 
 const Debug = os.sys.Win32.System.Diagnostics.Debug;
+const M = os.sys.Win32.UI.WindowsAndMessaging;
 
 /// Only one thread at a time uses it.
 var memory: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
@@ -24,6 +25,9 @@ var runtime: rt.Runtime = .none;
 var line: *core.Line = undefined;
 var helper: L.Helper = .none;
 
+/// The helper's process, once it's started.
+var helper_pid: u32 = 0;
+
 /// The helper's end of the pipe, until it starts.
 var theirs: ?os.pipe.End = null;
 
@@ -37,9 +41,9 @@ var wake: os.sync.Signal = .{};
 /// It's been told of, and `after`'s set.
 var told: os.sync.Signal = .{};
 
-pub fn start(recent: *const shared.Recent, unit: *const core.Unit) !void {
+pub fn start(recent: *const shared.Recent, details: *const shared.Details, unit: *const core.Unit) !void {
     const a = memory.allocator();
-    crash = .{ .pid = std.os.windows.GetCurrentProcessId(), .thread = 0, .pointers = 0, .recent = @intFromPtr(recent), .path = .from(""), .theme = .neon };
+    crash = .{ .pid = std.os.windows.GetCurrentProcessId(), .thread = 0, .pointers = 0, .recent = @intFromPtr(recent), .details = @intFromPtr(details), .path = .from(""), .theme = .neon };
     errdefer _ = memory.reset(.free_all);
     runtime = .from(try skry_rt.Runtime.create(a));
     errdefer runtime.drop();
@@ -92,10 +96,13 @@ pub fn report(id: u32, info: *Debug.EXCEPTION_POINTERS) L.AfterCrash {
     if (theirs) |end| {
         // Here, as this thread may have the process's heap locked, which starting one takes
         const process = os.process.spawn(memory.allocator(), helper_exe, &.{}, .{ .detached = true, .stdio = end }) catch return .handBack;
+        helper_pid = process.pid;
         process.close();
         end.close();
         theirs = null;
     }
+    // Else its window can't have the focus, as the game does
+    _ = M.AllowSetForegroundWindow(helper_pid);
     crash.thread = id;
     crash.pointers = @intFromPtr(info);
     wake.set();
@@ -133,6 +140,7 @@ const testing = std.testing;
 
 test "a helper that dies, or won't start, hands crashes back" {
     const recent: shared.Recent = .{};
+    const details: shared.Details = .{};
     var unit = try @import("shared_link").unit(testing.allocator);
     defer unit.deinit();
     var info: Debug.EXCEPTION_POINTERS = .{};
@@ -141,7 +149,7 @@ test "a helper that dies, or won't start, hands crashes back" {
     const ends = try std.fs.path.join(testing.allocator, &.{ windows, "System32", "whoami.exe" });
     defer testing.allocator.free(ends);
     for (0..2) |_| {
-        try start(&recent, &unit);
+        try start(&recent, &details, &unit);
         defer stop();
         try testing.expectEqual(.handBack, report(1, &info));
         try reportIn("C:\\example\\none.exe", "C:\\example\\crash");

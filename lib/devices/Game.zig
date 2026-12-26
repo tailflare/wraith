@@ -16,7 +16,7 @@ const x86 = builtin.cpu.arch == .x86;
 
 pub const Api = enum { d3d8, d3d9, d3d10, d3d11, d3d12, opengl, vulkan };
 
-/// What `gpu.Guest` takes, named as it names them.
+/// What `gpu.read` and `render.Painter` take, named as they name them.
 pub const Handles = union(Api) {
     /// Windows only has it for x86
     d3d8: if (x86) Of(d3d8.Device) else noreturn,
@@ -54,6 +54,11 @@ pub fn create(api: Api) !Game {
     errdefer g.destroy();
     try g.fit();
     return g;
+}
+
+/// Skips the test on a machine without Vulkan.
+pub fn createOrSkip(api: Api) !Game {
+    return create(api) catch |err| if (err == error.NoVulkan or err == error.NoVulkanDevice) error.SkipZigTest else err;
 }
 
 pub fn destroy(g: *Game) void {
@@ -115,8 +120,8 @@ pub fn present(g: *Game) !void {
     }
 }
 
-/// What Vulkan's present waits on, for `gpu.Chain`. `ctx` is the game.
-pub fn pass(ctx: *anyopaque, signal: u64) ?[]const u64 {
-    const g: *Game = @ptrCast(@alignCast(ctx));
-    return g.on.vulkan.pass(signal);
+/// The current frame as `T`, which is `render.Shown`. Good until the next.
+pub fn shown(g: *Game, comptime T: type) T {
+    const size = window.clientSize(g.handle());
+    return .{ .size = .{ size.width, size.height }, .waits = if (g.on == .vulkan) g.on.vulkan.waited() else &.{} };
 }

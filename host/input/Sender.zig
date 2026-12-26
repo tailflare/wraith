@@ -40,6 +40,9 @@ game: [xinput.slots]Vibration = @splat(.{}),
 /// Ours, which counts over the game's.
 ours: [xinput.slots]?Vibration = @splat(null),
 
+/// None runs, whoever sets it.
+is_still: bool = false,
+
 /// What tests see instead of Windows, so they press nothing on the desktop.
 sent_for_tests: if (builtin.is_test) std.ArrayList(Record) else void = if (builtin.is_test) .empty else {},
 
@@ -164,7 +167,7 @@ pub fn rumble(s: *Sender, pad: usize, v: ?Vibration) bool {
     s.lock.lock();
     defer s.lock.unlock();
     s.ours[pad] = v;
-    var out = v orelse s.game[pad];
+    var out = s.motorsOf(pad);
     input.bypass.begin();
     defer input.bypass.end();
     if (set(@intCast(pad), &out) == xinput.success) return true;
@@ -172,13 +175,33 @@ pub fn rumble(s: *Sender, pad: usize, v: ?Vibration) bool {
     return false;
 }
 
-/// What the game sets, passed on unless we have that one.
+/// What `pad`'s motors are to run at. Under `lock`.
+fn motorsOf(s: *const Sender, pad: usize) Vibration {
+    return if (s.is_still) .{} else s.ours[pad] orelse s.game[pad];
+}
+
+/// Stops them all, or runs them as they were last set. Any thread.
+pub fn stopMotors(s: *Sender, on: bool) void {
+    s.lock.lock();
+    defer s.lock.unlock();
+    if (s.is_still == on) return;
+    s.is_still = on;
+    const set = xinput.findSet() orelse return;
+    input.bypass.begin();
+    defer input.bypass.end();
+    for (0..xinput.slots) |pad| {
+        var out = s.motorsOf(pad);
+        _ = set(@intCast(pad), &out);
+    }
+}
+
+/// What the game sets, passed on unless we have that one or they're stopped.
 pub fn gameSets(s: *Sender, original: SetState, user: u32, v: *Vibration) u32 {
     if (input.bypass.active() or user >= s.game.len) return original(user, v);
     s.lock.lock();
     defer s.lock.unlock();
     s.game[user] = v.*;
-    var out = s.ours[user] orelse v.*;
+    var out = s.motorsOf(user);
     // `xinput9_1_0`'s calls another we hook, which isn't to wait for this lock
     input.bypass.begin();
     defer input.bypass.end();

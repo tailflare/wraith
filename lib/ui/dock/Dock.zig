@@ -131,8 +131,8 @@ pub const Top = struct {
 pub const Plan = union(enum) {
     tabs: []const []const u8,
 
-    /// Where documents go, which is there while it has none too. One at most.
-    documents,
+    /// Where documents go, after these. It's there while it has none too. One at most.
+    documents: []const []const u8,
 
     across: Pair,
     down: Pair,
@@ -143,8 +143,7 @@ pub const Plan = union(enum) {
     /// It says where the page called `id` is.
     pub fn has(p: *const Plan, id: []const u8) bool {
         return switch (p.*) {
-            .documents => false,
-            .tabs => |ids| for (ids) |one| {
+            .documents, .tabs => |ids| for (ids) |one| {
                 if (std.mem.eql(u8, one, id)) break true;
             } else false,
             .across, .down => |pair| pair.first.has(id) or pair.second.has(id),
@@ -325,14 +324,13 @@ fn gather(d: *Dock, n: *const Node, to: *Node.Tabs) !void {
 /// Null if none of it's there.
 fn make(d: *Dock, plan: *const Plan, pages: []const *Page) error{OutOfMemory}!?*Node {
     switch (plan.*) {
-        .tabs => |ids| {
-            var tabs: Node.Tabs = .{};
+        .documents, .tabs => |ids| {
+            var tabs: Node.Tabs = .{ .documents = plan.* == .documents };
             errdefer tabs.pages.deinit(d.a);
             for (ids) |id| for (pages) |p| if (std.mem.eql(u8, p.id, id)) try tabs.pages.append(d.a, p);
-            if (tabs.pages.items.len == 0) return null;
+            if (tabs.pages.items.len == 0 and !tabs.documents) return null;
             return try d.node(.{ .what = .{ .tabs = tabs } });
         },
-        .documents => return try d.node(.{ .what = .{ .tabs = .{ .documents = true } } }),
         .across, .down => |pair, axis| {
             const first = try d.make(pair.first, pages);
             errdefer if (first) |n| d.free(n);
@@ -498,8 +496,7 @@ fn settle(d: *Dock, p: *Page) !void {
 /// Puts it with its neighbors in the plan, or splits it from what the plan has beside it.
 fn planned(d: *Dock, root: *Node, plan: *const Plan, p: *Page) error{OutOfMemory}!enum { elsewhere, nowhere, there } {
     switch (plan.*) {
-        .documents => return .elsewhere,
-        .tabs => |ids| {
+        .documents, .tabs => |ids| {
             for (ids) |id| {
                 if (std.mem.eql(u8, id, p.id)) break;
             } else return .elsewhere;
@@ -1016,7 +1013,7 @@ const Docs = struct {
     asks: ?*Page = null,
 
     const ids = [_][]const u8{ "side", "other", "low", "one", "two", "three" };
-    const plan: Plan = .{ .across = .{ .part = 0.25, .first = &.{ .tabs = &.{ "side", "other" } }, .second = &.{ .down = .{ .part = 0.5, .first = &.documents, .second = &.{ .tabs = &.{"low"} } } } } };
+    const plan: Plan = .{ .across = .{ .part = 0.25, .first = &.{ .tabs = &.{ "side", "other" } }, .second = &.{ .down = .{ .part = 0.5, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{"low"} } } } } };
 
     fn open(t: *Docs) !void {
         t.* = .{ .d = .init(testing.allocator), .pages = undefined };

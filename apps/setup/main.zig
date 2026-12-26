@@ -5,7 +5,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const window = @import("lib_window");
 const kit = @import("lib_ui");
-const gpu = @import("lib_gpu");
+const Image = @import("lib_gpu").Image;
 const c = @import("lib_imgui").c;
 const core = @import("shared_core");
 const resources = @import("shared_resources");
@@ -217,7 +217,7 @@ const App = struct {
     picker_news: atomic.Value(bool) = .init(false),
 
     window: *kit.Window = undefined,
-    logo: *gpu.Image = undefined,
+    logo: *Image = undefined,
 
     /// The window's, for the licences' too.
     surface: kit.Surface.Options = undefined,

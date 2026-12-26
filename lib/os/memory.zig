@@ -39,6 +39,24 @@ fn query(at: usize) ?Memory.MEMORY_BASIC_INFORMATION {
     return if (Memory.VirtualQuery(@ptrFromInt(at), &info, @sizeOf(Memory.MEMORY_BASIC_INFORMATION)) == 0) null else info;
 }
 
+const Information = sys.Win32.System.SystemInformation;
+
+fn statusNow() ?Information.MEMORYSTATUSEX {
+    var status: Information.MEMORYSTATUSEX = .{ .dwLength = @sizeOf(Information.MEMORYSTATUSEX) };
+    return if (sys.ok(Information.GlobalMemoryStatusEx(&status))) status else null;
+}
+
+/// How many bytes of addresses the process has. 2 GB for a 32-bit one that isn't large address aware.
+pub fn addressSpace() error{Unexpected}!u64 {
+    return (statusNow() orelse return error.Unexpected).ullTotalVirtual;
+}
+
+/// Less than a quarter of the process's addresses is free, or an eighth of the PC's memory.
+pub fn isShort() bool {
+    const status = statusNow() orelse return false;
+    return status.ullAvailVirtual < status.ullTotalVirtual / 4 or status.ullAvailPhys < status.ullTotalPhys / 8;
+}
+
 /// RWX pages within `rel32` range of `target`. Null if there's no space.
 pub fn allocNear(target: usize, size: usize) error{ InvalidSize, Unexpected }!?PageSlice {
     return allocNearSpan(target, target +| 1, size);
@@ -338,6 +356,11 @@ const testing = std.testing;
 
 fn nearby(x: u32) callconv(.c) u32 {
     return x + 42;
+}
+
+test "a process has all the addresses it can" {
+    // The build makes 32-bit tests large address aware
+    try std.testing.expect(try addressSpace() > 3 << 30);
 }
 
 test "pages near a target are in reach of it, and run" {

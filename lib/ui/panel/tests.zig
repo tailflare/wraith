@@ -665,6 +665,7 @@ test "folded, it stays so while it's closed" {
 
 const Places = struct {
     pressed: u32 = 0,
+    twice: u32 = 0,
     inner: u32 = 0,
     grabbed: bool = false,
     over: bool = false,
@@ -675,12 +676,17 @@ const Places = struct {
         for (0..5) |_| flow.with(.{ .width = 140 }).canvas(10, .none);
         const place = ui.column();
         place.press(.init(t, press));
+        place.doubled(.init(t, double));
         place.with(.{ .aspect = 6 }).canvas(0, .init(t, draw));
         place.with(.{ .width = 100 }).button("In it", .init(t, go));
     }
 
     fn press(t: *Places) void {
         t.pressed += 1;
+    }
+
+    fn double(t: *Places) void {
+        t.twice += 1;
     }
 
     fn go(t: *Places) void {
@@ -708,14 +714,19 @@ test "a place is clicked as one, but for what's used in it" {
     t.click(150, 60);
     t.frames(2);
     try testing.expectEqual(1, x.pressed);
+    try testing.expectEqual(0, x.twice);
     try testing.expect(x.over);
+    t.click(150, 60);
+    t.frames(2);
+    try testing.expectEqual(2, x.pressed);
+    try testing.expectEqual(1, x.twice);
     t.click(10, 60);
     t.frames(2);
     try testing.expect(x.grabbed);
-    try testing.expectEqual(1, x.pressed);
+    try testing.expectEqual(2, x.pressed);
     t.click(50, 110);
     t.frames(2);
-    try testing.expectEqual(1, x.pressed);
+    try testing.expectEqual(2, x.pressed);
     try testing.expectEqual(1, x.inner);
 }
 

@@ -243,7 +243,7 @@ const Conn = struct {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(W.PluginError)) catch return .none;
         const copy = if (id) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
-        d.group.concurrent(d.io(), reloadFor, .{ d, c.id, copy, pair.resolver, false }) catch reloadFor(d, c.id, copy, pair.resolver, false);
+        begin(&d.group, d.io(), reloadFor, .{ d, c.id, copy, pair.resolver, false }) catch reloadFor(d, c.id, copy, pair.resolver, false);
         return pair.promise;
     }
 
@@ -276,7 +276,7 @@ const Conn = struct {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameAvailable)) catch return .none;
         const game = c.gameOf(rt.holding(&pair.resolver)) orelse return failed(pair);
-        d.group.concurrent(d.io(), Catalog.availableForLater, .{ d, game, pair.resolver }) catch Catalog.availableForLater(d, game, pair.resolver);
+        begin(&d.group, d.io(), Catalog.availableForLater, .{ d, game, pair.resolver }) catch Catalog.availableForLater(d, game, pair.resolver);
         return pair.promise;
     }
 
@@ -284,7 +284,7 @@ const Conn = struct {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Games)) catch return .none;
         const game = c.gameOf(rt.holding(&pair.resolver)) orelse return failed(pair);
-        d.group.concurrent(d.io(), Catalog.gamesLater, .{ d, game, pair.resolver }) catch Catalog.gamesLater(d, game, pair.resolver);
+        begin(&d.group, d.io(), Catalog.gamesLater, .{ d, game, pair.resolver }) catch Catalog.gamesLater(d, game, pair.resolver);
         return pair.promise;
     }
 
@@ -292,7 +292,7 @@ const Conn = struct {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Games)) catch return .none;
         const copy = d.unit.copiesOf("Wraith.PluginGame", W.PluginGame, list, rt.holding(&pair.resolver)) catch return failed(pair);
-        d.group.concurrent(d.io(), Catalog.updateIdsLater, .{ d, copy, pair.resolver }) catch Catalog.updateIdsLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.updateIdsLater, .{ d, copy, pair.resolver }) catch Catalog.updateIdsLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -300,7 +300,7 @@ const Conn = struct {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
-        d.group.concurrent(d.io(), Catalog.installForLater, .{ d, copy, pair.resolver }) catch Catalog.installForLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.installForLater, .{ d, copy, pair.resolver }) catch Catalog.installForLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -308,7 +308,7 @@ const Conn = struct {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, path) catch return failed(pair);
-        d.group.concurrent(d.io(), Catalog.installPackageForLater, .{ d, copy, pair.resolver }) catch Catalog.installPackageForLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.installPackageForLater, .{ d, copy, pair.resolver }) catch Catalog.installPackageForLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -321,7 +321,7 @@ const Conn = struct {
             .id = .from(a.dupe(u8, x.id.slice()) catch return failed(pair)),
             .min = .from(if (x.min.optional()) |m| a.dupe(u8, m) catch return failed(pair) else null),
         };
-        d.group.concurrent(d.io(), Catalog.installNeededForLater, .{ d, copy, pair.resolver }) catch Catalog.installNeededForLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.installNeededForLater, .{ d, copy, pair.resolver }) catch Catalog.installNeededForLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -329,7 +329,7 @@ const Conn = struct {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
         const copy = if (id) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
-        d.group.concurrent(d.io(), Catalog.updateForLater, .{ d, copy, pair.resolver }) catch Catalog.updateForLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.updateForLater, .{ d, copy, pair.resolver }) catch Catalog.updateForLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -337,7 +337,7 @@ const Conn = struct {
         const d = c.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.GameChanged)) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
-        d.group.concurrent(d.io(), Catalog.uninstallForLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallForLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.uninstallForLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallForLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -349,12 +349,25 @@ const Conn = struct {
         const copy = d.unit.copyOf("Wraith.ShaderSource", &source, rt.holding(&pair.resolver)) catch return failed(pair);
         const asked: *const W.ShaderSource = @ptrCast(@alignCast(copy.value.ptr));
         const of = rt.holding(&pair.resolver).dupe(u8, plugin) catch return failed(pair);
-        d.group.concurrent(d.io(), compileLater, .{ d, c.id, asked, of, pair.resolver }) catch return failed(pair);
+        begin(&d.group, d.io(), compileLater, .{ d, c.id, asked, of, pair.resolver }) catch return failed(pair);
         return pair.promise;
     }
 
+    const Disassembled = skry.Result(W.ShaderError, skry.String);
+
+    pub fn disassembleShader(c: *Conn, bytecode: []const u8) Skry.Promise(Disassembled) {
+        const d = c.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Disassembled)) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, bytecode) catch return failed(pair);
+        begin(&d.group, d.io(), disassembleLater, .{ d, copy, pair.resolver }) catch return failed(pair);
+        return pair.promise;
+    }
+
+    fn disassembleLater(d: *Daemon, bytecode: []const u8, resolver: rt.Resolver) void {
+        rt.resolve(resolver, Disassembled.from(d.shaders.disassemble(rt.holding(&resolver), bytecode)));
+    }
+
     fn compileLater(d: *Daemon, conn: u64, source: *const W.ShaderSource, plugin: []const u8, resolver: rt.Resolver) void {
-        defer skry_rt.letGo();
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
         var game: GameFiles = .{ .daemon = d, .conn = conn, .plugin = plugin };
@@ -422,7 +435,7 @@ pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     defer gpa.free(loaded);
     d.copies = try .init(gpa, d.io(), loaded);
     d.dev_watch = .init(d);
-    d.group.concurrent(d.io(), DevWatch.run, .{&d.dev_watch}) catch log.warn("dev plugins won't reload as they're rebuilt, as there's no thread for it", .{});
+    begin(&d.group, d.io(), DevWatch.run, .{&d.dev_watch}) catch log.warn("dev plugins won't reload as they're rebuilt, as there's no thread for it", .{});
     return d;
 }
 
@@ -549,6 +562,14 @@ pub fn refuse(d: *Daemon, err: anytype, comptime fmt: []const u8, args: anytype)
     return rt.explain(d.runtime, err, fmt, args);
 }
 
+/// As `refuse`, unless a reason's been given already.
+fn refuseOr(d: *Daemon, err: anytype, comptime fmt: []const u8, args: anytype) @TypeOf(err) {
+    const why = rt.explanation(d.runtime, err);
+    if (why.len == 0) return d.refuse(err, fmt, args);
+    // Reading it took it from this task
+    return rt.explain(d.runtime, err, "{s}", .{why});
+}
+
 fn nameOf(s: *const L.Session) []const u8 {
     return s.install.name.optional() orelse std.fs.path.basename(s.exe.slice());
 }
@@ -643,7 +664,7 @@ pub fn reloadWith(d: *Daemon, again: Restart, only: ?u64) bool {
             d.gpa.free(folders);
             continue;
         };
-        d.group.concurrent(d.io(), reloaded, .{ d, g.conn, x[1], x[0], folders }) catch reloaded(d, g.conn, x[1], x[0], folders);
+        begin(&d.group, d.io(), reloaded, .{ d, g.conn, x[1], x[0], folders }) catch reloaded(d, g.conn, x[1], x[0], folders);
     }
     return named;
 }
@@ -657,7 +678,6 @@ fn reloadFor(d: *Daemon, conn: u64, id: ?[]const u8, resolver: rt.Resolver, for_
 }
 
 fn reloaded(d: *Daemon, conn: u64, regiven: u32, asked: Skry.Done, folders: []const []const u8) void {
-    defer skry_rt.letGo();
     defer {
         freeAll(d.gpa, folders);
         d.gpa.free(folders);
@@ -773,7 +793,7 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, from: L.PluginsFrom,
     const saved = try Catalog.allSaved(d, a);
     for (builds, 0..) |b, i| {
         const id = b.id orelse {
-            try out.append(a, .{ .folder = .from(b.found.folder), .from = .from(b.found.folder), .source = .dev, .off = false, .restart = false, .replaces = .from(null), .disabled = .from(null) });
+            try out.append(a, .{ .folder = .from(b.found.folder), .from = .from(b.found.folder), .source = .dev, .repository = .from(null), .off = false, .restart = false, .replaces = .from(null), .disabled = .from(null) });
             continue;
         };
         if (b.twin) |j| {
@@ -787,6 +807,7 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, from: L.PluginsFrom,
             .folder = .from(d.copyOf(b.found, again.has(id) or how.reloadsOf(id))),
             .from = .from(b.found.folder),
             .source = .dev,
+            .repository = .from(null),
             .off = Settings.indexOf(off, id) != null,
             .restart = again.has(id),
             .replaces = .from(replaces),
@@ -808,6 +829,7 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, from: L.PluginsFrom,
             .folder = .from(d.copyOf(f, true)),
             .from = .from(f.folder),
             .source = if (i < others.builtins) .builtin else .installed,
+            .repository = .from(if (i < others.builtins) null else try Catalog.repositoryOf(d, a, f.folder)),
             .off = if (id) |x| Settings.indexOf(off, x) != null else false,
             .restart = if (id) |x| again.has(x) else false,
             .replaces = .from(null),
@@ -877,6 +899,17 @@ fn failed(pair: anytype) @TypeOf(pair.promise) {
     return pair.promise;
 }
 
+/// Starts `call` as a task in `group`, which frees what it was told as it ends.
+pub fn begin(group: *std.Io.Group, on: std.Io, comptime call: anytype, args: anytype) std.Io.ConcurrentError!void {
+    const Task = struct {
+        fn run(all: @TypeOf(args)) @typeInfo(@TypeOf(call)).@"fn".return_type.? {
+            defer skry_rt.letGo();
+            return @call(.auto, call, all);
+        }
+    };
+    return group.concurrent(on, Task.run, .{args});
+}
+
 /// Runs `call` with `args` and its promise's resolver as a task in the group, or right here if it can't.
 fn later(d: *Daemon, comptime P: type, comptime call: anytype, args: anytype) P {
     return d.laterIn(&d.group, P, call, args);
@@ -885,7 +918,7 @@ fn later(d: *Daemon, comptime P: type, comptime call: anytype, args: anytype) P 
 fn laterIn(d: *Daemon, group: *std.Io.Group, comptime P: type, comptime call: anytype, args: anytype) P {
     const pair = rt.make(d.runtime, P) catch return .none;
     const all = args ++ .{pair.resolver};
-    group.concurrent(d.io(), call, all) catch @call(.auto, call, all);
+    begin(group, d.io(), call, all) catch @call(.auto, call, all);
     return pair.promise;
 }
 
@@ -1023,7 +1056,7 @@ fn lookAtRunning(d: *Daemon) void {
     if (!d.changes.watched() or os.time.nanos() -| d.looked < 2 * std.time.ns_per_s) return;
     if (d.looking.swap(true, .acq_rel)) return;
     d.looked = os.time.nanos();
-    d.group.concurrent(d.io(), lookedAtRunning, .{d}) catch lookedAtRunning(d);
+    begin(&d.group, d.io(), lookedAtRunning, .{d}) catch lookedAtRunning(d);
 }
 
 fn lookedAtRunning(d: *Daemon) void {
@@ -1183,7 +1216,11 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver) boot.Error!?Played {
     // Watching first, so it can't start unseen
     var w = Watch.init(d.gpa, target) catch return error.Failed;
     errdefer w.deinit();
-    const in = try d.loader().watch(&w, plan.start, with, Stop{ .daemon = d, .resolver = resolver }) orelse {
+    const seen = d.loader().watch(&w, plan.start, with, Stop{ .daemon = d, .resolver = resolver }) catch |err| {
+        if (w.gave_up) return d.refuse(err, "{s} didn't start within 5 minutes", .{install.name.optional() orelse p.id});
+        return err;
+    };
+    const in = seen orelse {
         w.deinit();
         return null;
     };
@@ -1314,7 +1351,7 @@ fn devSet(d: *Daemon, change: Settings.DevChange) Served.Dev {
         rt.resolve(pair.resolver, R.from(d.refuse(error.Failed, "can't save the dev settings: {t}", .{err})));
         return pair.promise;
     };
-    if (change == .use_installed) d.group.concurrent(d.io(), reload, .{d}) catch d.reload();
+    if (change == .use_installed) begin(&d.group, d.io(), reload, .{d}) catch d.reload();
     const list = d.devFolders(rt.holding(&pair.resolver)) catch return failed(pair);
     rt.resolve(pair.resolver, R.from(skry.Slice(C.DevFolder).from(list)));
     d.changes.mark(.machine);
@@ -1333,7 +1370,7 @@ fn devChange(d: *Daemon, folder: []const u8, add_it: bool) Served.Dev {
         return pair.promise;
     };
     d.dev_watch.again();
-    d.group.concurrent(d.io(), reload, .{d}) catch d.reload();
+    begin(&d.group, d.io(), reload, .{d}) catch d.reload();
     const list = d.devFolders(rt.holding(&pair.resolver)) catch return failed(pair);
     rt.resolve(pair.resolver, R.from(skry.Slice(C.DevFolder).from(list)));
     d.changes.mark(.machine);
@@ -1599,7 +1636,7 @@ const Served = struct {
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer p.destroy();
         const injected = d.attachTo(p) catch |err| {
-            const why = if (rt.explanation(d.runtime, err).len > 0) err else d.refuse(err, "can't attach to {s}: {t}", .{ p.id, err });
+            const why = d.refuseOr(err, "can't attach to {s}: {t}", .{ p.id, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, p.console)));
@@ -1619,7 +1656,7 @@ const Served = struct {
         var w = Watch.init(d.gpa, target) catch return resolver.fail(.internal);
         defer w.deinit();
         const got = d.loader().watch(&w, stores.start_none, with, Stop{ .daemon = d, .resolver = resolver }) catch |err| {
-            const why = d.refuse(err, "can't attach to {s}: {t}", .{ text, err });
+            const why = if (w.gave_up) d.refuse(err, "{s} didn't start within 5 minutes", .{text}) else d.refuse(err, "can't attach to {s}: {t}", .{ text, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
         const injected = got orelse return resolver.fail(.cancelled);
@@ -1656,7 +1693,6 @@ const Served = struct {
     }
 
     fn pluginsLater(d: *Daemon, asked: Skry.Promise(skry.Slice(W.PluginInfo)), resolver: rt.Resolver) void {
-        defer skry_rt.letGo();
         const list = rt.await(d.io(), asked) catch return resolver.fail(.gone);
         const copies = d.unit.copiesOf("Wraith.PluginInfo", W.PluginInfo, list, rt.holding(&resolver)) catch return resolver.fail(.internal);
         rt.resolve(resolver, skry.Result(C.BootError, skry.Slice(W.PluginInfo)).from(skry.Slice(W.PluginInfo).from(copies)));
@@ -1687,7 +1723,6 @@ const Served = struct {
 
     /// Each running copy's answer. It saves it too.
     fn setLater(d: *Daemon, asked: []Skry.Promise(W.PluginError), resolver: rt.Resolver) void {
-        defer skry_rt.letGo();
         defer d.gpa.free(asked);
         var found = true;
         for (asked) |x| {
@@ -1710,7 +1745,7 @@ const Served = struct {
             return pair.promise;
         };
         const copy = if (id) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
-        d.group.concurrent(d.io(), reloadFor, .{ d, of, copy, pair.resolver, true }) catch reloadFor(d, of, copy, pair.resolver, true);
+        begin(&d.group, d.io(), reloadFor, .{ d, of, copy, pair.resolver, true }) catch reloadFor(d, of, copy, pair.resolver, true);
         return pair.promise;
     }
 
@@ -1721,7 +1756,6 @@ const Served = struct {
     }
 
     fn dumpLater(d: *Daemon, pid: u32, path: []u8, resolver: rt.Resolver) void {
-        defer skry_rt.letGo();
         defer d.gpa.free(path);
         rt.resolve(resolver, C.BootError.from(if (d.dumpOf(pid, path)) |_| {} else |err| err));
     }
@@ -1743,7 +1777,6 @@ const Served = struct {
     }
 
     fn readLogLater(d: *Daemon, asked: Skry.Promise(W.LogPage), resolver: rt.Resolver) void {
-        defer skry_rt.letGo();
         const page = rt.await(d.io(), asked) catch return resolver.fail(.gone);
         const copy = d.unit.copyOf("Wraith.LogPage", &page, rt.holding(&resolver)) catch return resolver.fail(.internal);
         rt.resolve(resolver, Page.from(@as(*const W.LogPage, @ptrCast(@alignCast(copy.value.ptr))).*));
@@ -1761,7 +1794,6 @@ const Served = struct {
     }
 
     fn usageLater(d: *Daemon, asked: Skry.Promise(W.UsageFigures), resolver: rt.Resolver) void {
-        defer skry_rt.letGo();
         const figures = rt.await(d.io(), asked) catch return resolver.fail(.gone);
         const copy = d.unit.copyOf("Wraith.UsageFigures", &figures, rt.holding(&resolver)) catch return resolver.fail(.internal);
         rt.resolve(resolver, skry.Result(C.BootError, W.UsageFigures).from(@as(*const W.UsageFigures, @ptrCast(@alignCast(copy.value.ptr))).*));
@@ -1845,7 +1877,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(skry.Result(C.BootError, skry.Slice(W.Exe)))) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
-        d.group.concurrent(d.io(), exesLater, .{ d, copy, pair.resolver }) catch exesLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), exesLater, .{ d, copy, pair.resolver }) catch exesLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -1869,7 +1901,7 @@ const Served = struct {
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer p.destroy();
         const got = d.playIn(p, resolver) catch |err| {
-            const why = if (rt.explanation(d.runtime, err).len > 0) err else d.refuse(err, "can't play {s}: {t}", .{ p.id, err });
+            const why = d.refuseOr(err, "can't play {s}: {t}", .{ p.id, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
         var played = got orelse return resolver.fail(.cancelled);
@@ -1886,7 +1918,7 @@ const Served = struct {
 
     fn playWithoutLater(d: *Daemon, w: *Without, resolver: rt.Resolver) void {
         defer w.destroy();
-        rt.resolve(resolver, C.BootError.from(if (d.startWithout(w)) |_| {} else |err| if (rt.explanation(d.runtime, err).len > 0) err else d.refuse(err, "can't start {s}: {t}", .{ w.id, err })));
+        rt.resolve(resolver, C.BootError.from(if (d.startWithout(w)) |_| {} else |err| d.refuseOr(err, "can't start {s}: {t}", .{ w.id, err })));
     }
 
     pub fn proxy(s: *Served, exe: []const u8) Skry.Promise(skry.Result(C.BootError, skry.Opt(C.Proxy))) {
@@ -1920,7 +1952,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(skry.Result(C.BootError, skry.Opt(C.Picture)))) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
-        d.group.concurrent(d.io(), pictureLater, .{ d, copy, shape, pair.resolver }) catch pictureLater(d, copy, shape, pair.resolver);
+        begin(&d.group, d.io(), pictureLater, .{ d, copy, shape, pair.resolver }) catch pictureLater(d, copy, shape, pair.resolver);
         return pair.promise;
     }
 
@@ -2021,21 +2053,21 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Available)) catch return .none;
         const copy = if (game) |g| rt.holding(&pair.resolver).dupe(u8, g) catch return failed(pair) else null;
-        d.group.concurrent(d.io(), Catalog.availableLater, .{ d, copy, pair.resolver }) catch Catalog.availableLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.availableLater, .{ d, copy, pair.resolver }) catch Catalog.availableLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
     pub fn names(s: *Served) Skry.Promise(C.Names) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(C.Names)) catch return .none;
-        d.group.concurrent(d.io(), Catalog.namesLater, .{ d, pair.resolver }) catch Catalog.namesLater(d, pair.resolver);
+        begin(&d.group, d.io(), Catalog.namesLater, .{ d, pair.resolver }) catch Catalog.namesLater(d, pair.resolver);
         return pair.promise;
     }
 
     pub fn repositories(s: *Served) Skry.Promise(Catalog.Repositories) {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Repositories)) catch return .none;
-        d.group.concurrent(d.io(), Catalog.repositoriesLater, .{ d, pair.resolver }) catch Catalog.repositoriesLater(d, pair.resolver);
+        begin(&d.group, d.io(), Catalog.repositoriesLater, .{ d, pair.resolver }) catch Catalog.repositoriesLater(d, pair.resolver);
         return pair.promise;
     }
 
@@ -2043,7 +2075,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Added)) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, address) catch return failed(pair);
-        d.group.concurrent(d.io(), Catalog.addRepositoryLater, .{ d, copy, pair.resolver }) catch Catalog.addRepositoryLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.addRepositoryLater, .{ d, copy, pair.resolver }) catch Catalog.addRepositoryLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -2058,7 +2090,7 @@ const Served = struct {
         const id_copy = a.dupe(u8, id) catch return failed(pair);
         const version_copy = if (version) |v| a.dupe(u8, v) catch return failed(pair) else null;
         const repository_copy = if (repository) |r| a.dupe(u8, r) catch return failed(pair) else null;
-        d.group.concurrent(d.io(), Catalog.installLater, .{ d, id_copy, version_copy, repository_copy, pair.resolver }) catch Catalog.installLater(d, id_copy, version_copy, repository_copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.installLater, .{ d, id_copy, version_copy, repository_copy, pair.resolver }) catch Catalog.installLater(d, id_copy, version_copy, repository_copy, pair.resolver);
         return pair.promise;
     }
 
@@ -2066,7 +2098,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Read)) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, path) catch return failed(pair);
-        d.group.concurrent(d.io(), Catalog.readPackageLater, .{ d, copy, pair.resolver }) catch Catalog.readPackageLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.readPackageLater, .{ d, copy, pair.resolver }) catch Catalog.readPackageLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -2074,7 +2106,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, path) catch return failed(pair);
-        d.group.concurrent(d.io(), Catalog.installPackageLater, .{ d, copy, pair.resolver }) catch Catalog.installPackageLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.installPackageLater, .{ d, copy, pair.resolver }) catch Catalog.installPackageLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -2082,7 +2114,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
-        d.group.concurrent(d.io(), Catalog.uninstallLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.uninstallLater, .{ d, copy, pair.resolver }) catch Catalog.uninstallLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -2090,7 +2122,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(Catalog.Changed)) catch return .none;
         const copy = if (id) |x| rt.holding(&pair.resolver).dupe(u8, x) catch return failed(pair) else null;
-        d.group.concurrent(d.io(), Catalog.updateLater, .{ d, copy, pair.resolver }) catch Catalog.updateLater(d, copy, pair.resolver);
+        begin(&d.group, d.io(), Catalog.updateLater, .{ d, copy, pair.resolver }) catch Catalog.updateLater(d, copy, pair.resolver);
         return pair.promise;
     }
 
@@ -2116,7 +2148,7 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Ended) catch return .none;
         const copy = rt.holding(&pair.resolver).dupe(u8, code) catch return failed(pair);
-        d.account.group.concurrent(d.io(), Account.connectLater, .{ &d.account, copy, pair.resolver }) catch Account.connectLater(&d.account, copy, pair.resolver);
+        begin(&d.account.group, d.io(), Account.connectLater, .{ &d.account, copy, pair.resolver }) catch Account.connectLater(&d.account, copy, pair.resolver);
         return pair.promise;
     }
 

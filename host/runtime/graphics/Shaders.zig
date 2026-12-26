@@ -69,10 +69,22 @@ fn textOf(s: *Shaders, code: []const u8, a: Allocator) Error!skry.String {
     if (code.len == 0) return rt.explain(r, error.Unsupported, "it's empty", .{});
     var out: *os.sys.Win32.Graphics.Direct3D.ID3DBlob = undefined;
     const hr = Fxc.D3DDisassemble(@constCast(code.ptr), code.len, 0, null, &out);
-    if (!os.com.ok(hr)) return rt.explain(r, error.Unsupported, "it isn't D3D bytecode, or it's DXIL", .{});
+    if (!os.com.ok(hr)) return s.askText(code, a);
     defer _ = out.Release();
     const text = @as([*]const u8, @ptrCast(out.GetBufferPointer().?))[0..out.GetBufferSize()];
     return .from(a.dupe(u8, std.mem.trimEnd(u8, text, "\x00")) catch return error.Failed);
+}
+
+/// The daemon's, as what reads DXIL and SPIR-V has no x86 build.
+fn askText(s: *Shaders, code: []const u8, a: Allocator) Error!skry.String {
+    const r = s.things.tasks.runtime;
+    for ([_][]const u8{ "DXBC", "\x03\x02\x23\x07" }) |magic| {
+        if (std.mem.startsWith(u8, code, magic)) break;
+    } else return rt.explain(r, error.Unsupported, "it isn't D3D's or Vulkan's bytecode", .{});
+    const daemon = if (s.daemon) |d| d.* else L.Daemon.none;
+    if (daemon.table == null) return rt.explain(r, error.Failed, "can't reach the daemon to disassemble it", .{});
+    const text = rt.await(s.things.tasks.fibers.io(), daemon.disassembleShader(code)) catch |err| return if (rt.isFailure(err)) rt.explain(r, error.Failed, "lost the daemon: {t}", .{err}) else @errorCast(err);
+    return .from(a.dupe(u8, text) catch return error.Failed);
 }
 
 fn ask(s: *Shaders, asked: W.ShaderSource, held: Allocator) Error!W.ShaderCompiled {
@@ -216,6 +228,10 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
             return .ready(d.runtime, W.ShaderCompiled{ .bytecode = .from("bytes"), .messages = .from(&.{}), .registers = .from(&.{}) });
         }
 
+        pub fn disassembleShader(d: *@This(), bytecode: []const u8) Skry.Promise(Disassembled) {
+            return .ready(d.runtime, @as([]const u8, if (bytecode[0] == 3) "; SPIR-V" else "; DXIL"));
+        }
+
         // Not asked here
         pub fn available(_: *@This()) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginListing))) {
             return .none;
@@ -297,8 +313,11 @@ test "a shader's asked of the daemon by its whole path, for the game's graphics 
     try testing.expectError(error.NotFound, s.compile(source));
     try testing.expectEqualStrings("no such file", rt.explanation(h.runtime, error.NotFound));
 
-    try testing.expect(std.mem.find(u8, try s.disassemble(@import("lib_gpu").flat_shader), "ps_4_0") != null);
+    try testing.expect(std.mem.find(u8, try s.disassemble(@import("lib_gpu").shaders.dxbc.psFlat), "ps_4_0") != null);
     try testing.expectError(error.Unsupported, s.disassemble("not one"));
+    // Only the daemon can read these
+    try testing.expectEqualStrings("; SPIR-V", try s.disassemble("\x03\x02\x23\x07"));
+    try testing.expectEqualStrings("; DXIL", try s.disassemble("DXBC, but not one FXC reads"));
 
     source.file = .from("../a.slang");
     try testing.expectError(error.Failed, s.compile(source));

@@ -1,0 +1,40 @@
+namespace Wraith;
+
+/// What a `TextureView` shows.
+struct ViewInfo {
+    /// Of its first level.
+    size: Math.Size,
+
+    /// Each half the last.
+    levels: u32,
+
+    /// Null for one that isn't known.
+    format: ?Gpu.Format,
+
+    /// A depth or whole numbers, which are mostly black or white unless they're stretched.
+    data: bool,
+}
+
+/// The least and most of each channel, red first.
+struct ViewRange {
+    least: Math.Vec4f,
+    most: Math.Vec4f,
+}
+
+/// One of the game's textures at full size, on the GPU. Only there while it's drawn in a window of ours. Any thread.
+trait TextureView: Skry.Owned {
+    /// Null until it's there.
+    fn info() ?ViewInfo;
+
+    /// Draws `look`'s level over `size`, as `Image.edited` would. `sharp` shows each pixel. Does nothing over the game itself.
+    fn draw(draw: Ui.Draw, at: Math.Vec2f, size: Math.Vec2f, look: ImageEdit, sharp: bool) void;
+
+    /// Of the level it shows. Null until it's known.
+    fn range() ?ViewRange;
+
+    /// A pixel of the level it shows, as it was last drawn.
+    fn pixel(x: u32, y: u32) ?Math.Vec4f;
+
+    /// Why it can't be shown, or empty.
+    fn problem() string;
+}

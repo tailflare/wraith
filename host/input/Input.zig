@@ -136,6 +136,10 @@ focus: ?*Focus = null,
 ime: ?*Ime = null,
 sender: Sender = .{},
 
+/// Guards `motors_stopped`, which an API that loads later goes by.
+motors_lock: os.sync.Mutex = .{},
+motors_stopped: bool = false,
+
 const release_words = (Control.count + 63) / 64;
 
 const KeyState = Method(getKeyState);
@@ -433,6 +437,11 @@ pub fn isInFront(self: *const Input) bool {
     const handle = self.gameWindow() orelse return false;
     const front = Focus.foreground() orelse return false;
     return front == handle or window.isChild(front, handle);
+}
+
+/// Whether another window's active, ours or another program's. Not while Windows switches, when none is.
+pub fn isBehind(self: *const Input) bool {
+    return self.gameWindow() != null and Focus.foreground() != null and !self.isInFront();
 }
 
 /// Pub for tests.
@@ -919,7 +928,10 @@ fn hookApi(comptime Api: type, ctx: *anyopaque, comptime field: []const u8, comp
         if (err == error.NoGameInput) return;
         return log.warn("can't hide " ++ name ++ " from the game: {t}", .{err});
     };
+    self.motors_lock.lock();
+    defer self.motors_lock.unlock();
     @field(self, field).store(made, .release);
+    if (@hasField(Api, "motors")) made.motors.stop(self.motors_stopped);
     log.debug("hiding " ++ name ++ " from the game too", .{});
 }
 
@@ -939,6 +951,15 @@ fn hookXInput(ctx: *anyopaque, base: usize) void {
     }
     const keystroke = os.module.findExport(base, "XInputGetKeystroke") orelse return;
     _ = PadKeystroke.add(self, keystroke, input.hooking) catch |err| log.warn("can't hide controller keystrokes from the game: {t}", .{err});
+}
+
+/// Stops every controller's motors, or runs them as they were last set. Any thread.
+pub fn stopMotors(self: *Input, on: bool) void {
+    self.motors_lock.lock();
+    defer self.motors_lock.unlock();
+    self.motors_stopped = on;
+    self.sender.stopMotors(on);
+    inline for (.{ &self.gaming, &self.game_input }) |api| if (api.load(.acquire)) |a| a.motors.stop(on);
 }
 
 fn xinputSetState(self: *Input, original: Sender.SetState, user: u32, vibration: *Sender.Vibration) u32 {

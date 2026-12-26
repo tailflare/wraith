@@ -72,19 +72,23 @@ pub const Tests = struct {
     cached: *std.Build.Step,
     full: *std.Build.Step,
 
-    /// `-Dtests`: only of modules with this in their paths, like `host/runtime`.
-    of: []const u8,
+    /// `-Dtests`: only of modules with one of these in their paths, like `host/runtime`.
+    of: []const []const u8,
 
     /// `-Dfilter`: only run tests with one of these in their names, like `tests_managed`.
     filters: []const []const u8,
+
+    /// `-Dparts`: how many programs a slow module's tests are run as at once.
+    parts: u32,
 
     pub fn init(b: *std.Build) Tests {
         const t: Tests = .{
             .b = b,
             .cached = b.step("test", "Run tests whose code changed"),
             .full = b.step("test-full", "Run every test, changed or not"),
-            .of = b.option([]const u8, "tests", "Only test modules with this in their paths, like host/runtime") orelse "",
+            .of = b.option([]const []const u8, "tests", "Only test modules with this in their paths, like host/runtime") orelse &.{""},
             .filters = b.option([]const []const u8, "filter", "Only run tests with this in their names, like tests_managed") orelse &.{},
+            .parts = b.option(u32, "parts", "How many programs to run slow tests as at once") orelse @intCast(@max(2, (std.Thread.getCpuCount() catch 4) -| 2)),
         };
         // Everything installed builds too, so code no test reaches still compiles
         t.dependOn(b.getInstallStep());
@@ -93,20 +97,53 @@ pub const Tests = struct {
 
     /// Each module's own tests.
     pub fn add(t: Tests, modules: []const *Module) void {
-        for (modules) |m| if (t.covers(m.root_source_file.?.getDisplayName())) t.addCompiled(t.b.addTest(.{ .root_module = m, .filters = t.filters }));
+        for (modules) |m| t.addAs(m, .{});
+    }
+
+    pub const How = struct {
+        name: []const u8 = "test",
+
+        /// Instead of `-Dfilter`'s.
+        filters: ?[]const []const u8 = null,
+
+        /// Runs `Tests.parts` programs at once, each with some of the tests.
+        split: bool = false,
+
+        /// Runs while no other tests do, for those that need the mouse, the focus or window order.
+        alone: bool = false,
+    };
+
+    pub fn addAs(t: Tests, m: *Module, how: How) void {
+        if (!t.covers(m.root_source_file.?.getDisplayName())) return;
+        const compile = t.b.addTest(.{ .name = how.name, .root_module = m, .filters = how.filters orelse t.filters, .test_runner = .{ .path = t.b.path("build/test_runner.zig"), .mode = .server } });
+        const exe = exeOf(t.b, compile);
+        const parts = if (how.split) t.parts else 1;
+        for (0..parts) |i| for ([_]*std.Build.Step{ t.cached, t.full }) |step| {
+            const run = if (exe) |file| t.b.addRunFile(file) else t.b.addRunArtifact(compile);
+            if (exe != null) run.enableTestRunnerMode();
+            if (parts != 1) run.addArg(t.b.fmt("--part={d}/{d}", .{ i, parts }));
+            if (how.alone) run.addArg("--alone");
+            if (step == t.full) run.has_side_effects = true;
+            step.dependOn(&run.step);
+        };
     }
 
     pub fn covers(t: Tests, path: []const u8) bool {
         const slashed = t.b.allocator.dupe(u8, path) catch @panic("OOM");
         std.mem.replaceScalar(u8, slashed, '\\', '/');
-        return std.mem.indexOf(u8, slashed, t.of) != null;
+        for (t.of) |part| if (std.mem.find(u8, slashed, part) != null) return true;
+        return false;
     }
 
-    pub fn addCompiled(t: Tests, compile: *std.Build.Step.Compile) void {
-        t.cached.dependOn(&t.b.addRunArtifact(compile).step);
-        const run = t.b.addRunArtifact(compile);
-        run.has_side_effects = true;
-        t.full.dependOn(&run.step);
+    /// 32-bit ones get 4 GB of addresses, as graphics drivers take most of 2.
+    fn exeOf(b: *std.Build, compile: *std.Build.Step.Compile) ?std.Build.LazyPath {
+        if (compile.rootModuleTarget().cpu.arch != .x86) return null;
+        const tool = b.addRunArtifact(b.addExecutable(.{ .name = "large", .root_module = b.createModule(.{ .root_source_file = b.path("build/large.zig"), .target = b.graph.host }) }));
+        tool.addFileArg(compile.getEmittedBin());
+        tool.addFileArg(compile.getEmittedPdb());
+        const exe = tool.addOutputFileArg("test.exe");
+        _ = tool.addOutputFileArg("test.pdb");
+        return exe;
     }
 
     pub fn dependOn(t: Tests, step: *std.Build.Step) void {

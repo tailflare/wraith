@@ -1,4 +1,4 @@
-//! The player's fullscreen setting, and a dialog if the game was already in exclusive fullscreen as Wraith was attached.
+//! The player's fullscreen and recording settings, and a dialog if the game was already in exclusive fullscreen.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -24,6 +24,7 @@ seen: bool = false,
 /// Over `said`.
 lock: std.Io.Mutex = .init,
 said: Skry.Owned = .none,
+unrecorded: Skry.Owned = .none,
 
 pub fn start(f: *Fullscreen) !void {
     const display = f.api.settings().of(Saved.Display);
@@ -36,7 +37,7 @@ pub fn start(f: *Fullscreen) !void {
 
 /// In a task.
 pub fn stop(f: *Fullscreen) void {
-    inline for (.{ &f.changes, &f.frames, &f.dialog, &f.said }) |x| {
+    inline for (.{ &f.changes, &f.frames, &f.dialog, &f.said, &f.unrecorded }) |x| {
         x.drop();
         x.* = .none;
     }
@@ -50,6 +51,10 @@ fn follow(f: *Fullscreen, to: Saved.Display) void {
     const before = f.said;
     f.said = f.api.graphics().fullscreen(.{ .borderless = to.borderless });
     before.drop();
+    if (to.recordsRendering) {
+        f.unrecorded.drop();
+        f.unrecorded = .none;
+    } else if (f.unrecorded.table == null) f.unrecorded = f.api.graphics().record(false);
 }
 
 /// Each frame, as a game can come back to fullscreen after Wraith is attached.

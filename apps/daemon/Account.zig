@@ -93,7 +93,7 @@ pub fn deinit(acc: *Account) void {
 pub fn tick(acc: *Account) void {
     if (acc.checked == 0 or os.time.nanos() -| acc.checked >= check_every_ns) {
         acc.checked = os.time.nanos();
-        acc.group.concurrent(acc.daemon.io(), check, .{acc}) catch {};
+        Daemon.begin(&acc.group, acc.daemon.io(), check, .{acc}) catch {};
     }
     const late = late: {
         acc.lock.lock();

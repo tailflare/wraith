@@ -4,6 +4,7 @@ const std = @import("std");
 const imgui = @import("lib_imgui");
 const math = @import("lib_math");
 const gpu = @import("lib_gpu");
+const drawing = gpu.drawing;
 const fonts = @import("../draw/fonts.zig");
 const paint = @import("../draw/paint.zig");
 const Theme = @import("../draw/Theme.zig");
@@ -60,7 +61,7 @@ height: u32 = 0,
 room: paint.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
 /// The target's encoding, and its SDR white in nits for HDR.
-output: gpu.Output = .srgb,
+output: drawing.Output = .srgb,
 white: f32 = 80,
 
 /// While text's being typed into.
@@ -74,8 +75,8 @@ undoes: bool = false,
 box: c.ImGuiID = 0,
 
 // What to draw. Reused
-lists: std.ArrayList(gpu.List) = .empty,
-commands: std.ArrayList(gpu.Command) = .empty,
+lists: std.ArrayList(drawing.List) = .empty,
+commands: std.ArrayList(drawing.Command) = .empty,
 
 pub fn init(a: std.mem.Allocator, options: Options) !Surface {
     imgui.setAssertHandler(asserted);
@@ -207,11 +208,11 @@ pub fn cursor(s: *Surface) c.ImGuiMouseCursor {
     return c.ImGui_GetMouseCursor();
 }
 
-/// Draws the last frame over `target`. Always use the same `lib_gpu` drawer until `release`.
+/// Draws the last frame over `target`. Always use the same drawer until `release`.
 pub fn draw(s: *Surface, drawer: anytype, target: anytype) !void {
     c.ImGui_SetCurrentContext(s.context);
     for (imgui.items(c.ImGui_GetPlatformIO().*.Textures)) |t| try upload(drawer, t.?);
-    try s.ui.pictures.upload(drawer);
+    try s.ui.pictures.upload(s.a, drawer);
     var f = try s.frameOf(c.ImGui_GetDrawData(), null);
     f.width = s.width;
     f.height = s.height;
@@ -221,7 +222,7 @@ pub fn draw(s: *Surface, drawer: anytype, target: anytype) !void {
 }
 
 /// Maps the textures `draw` made to another drawer's.
-pub const Names = std.hash_map.Auto(gpu.Texture, gpu.Texture);
+pub const Names = std.hash_map.Auto(drawing.Texture, drawing.Texture);
 
 /// Every texture `draw`'s drawer has, for another to have too: `each(ctx, texture, levels)`.
 pub fn textures(s: *Surface, ctx: anytype, each: anytype) !void {
@@ -232,7 +233,7 @@ pub fn textures(s: *Surface, ctx: anytype, each: anytype) !void {
     var it = s.ui.pictures.all.iterator();
     while (it.next()) |e| if (e.value_ptr.texture != 0) switch (e.value_ptr.what) {
         .image => |p| try each(ctx, e.value_ptr.texture, p.levels),
-        .live => {},
+        .shown => {},
     };
 }
 
@@ -240,7 +241,7 @@ pub fn textures(s: *Surface, ctx: anytype, each: anytype) !void {
 pub fn release(s: *Surface, drawer: anytype) void {
     c.ImGui_SetCurrentContext(s.context);
     for (imgui.items(c.ImGui_GetPlatformIO().*.Textures)) |t| forget(drawer, t.?);
-    s.ui.pictures.forget(drawer);
+    s.ui.pictures.forget(s.a, drawer);
 }
 
 fn upload(drawer: anytype, t: *c.ImTextureData) !void {
@@ -259,7 +260,7 @@ fn upload(drawer: anytype, t: *c.ImTextureData) !void {
     c.ImTextureData_SetStatus(t, c.ImTextureStatus_OK);
 }
 
-fn levelsOf(t: *c.ImTextureData) [1]gpu.Pixels {
+fn levelsOf(t: *c.ImTextureData) [1]drawing.Pixels {
     return .{.{ .width = @intCast(t.Width), .height = @intCast(t.Height), .data = @ptrCast(c.ImTextureData_GetPixels(t).?) }};
 }
 
@@ -270,12 +271,12 @@ fn forget(drawer: anytype, t: *c.ImTextureData) void {
 }
 
 comptime {
-    for ([_][2][]const u8{ .{ "pos", "x" }, .{ "uv", "u" }, .{ "col", "color" } }) |f| std.debug.assert(@offsetOf(c.ImDrawVert, f[0]) == @offsetOf(gpu.Vertex, f[1]));
-    std.debug.assert(@sizeOf(c.ImDrawVert) == @sizeOf(gpu.Vertex) and @sizeOf(c.ImDrawIdx) == @sizeOf(gpu.Index));
+    for ([_][2][]const u8{ .{ "pos", "pos" }, .{ "uv", "uv" }, .{ "col", "color" } }) |f| std.debug.assert(@offsetOf(c.ImDrawVert, f[0]) == @offsetOf(drawing.Vertex, f[1]));
+    std.debug.assert(@sizeOf(c.ImDrawVert) == @sizeOf(drawing.Vertex) and @sizeOf(c.ImDrawIdx) == @sizeOf(drawing.Index));
 }
 
 /// One viewport's frame after `draw`, with textures mapped by `names` if it's for another drawer. Valid until the next one. The caller may change its size.
-pub fn frameOf(s: *Surface, data: *c.ImDrawData, names: ?*const Names) !gpu.Frame {
+pub fn frameOf(s: *Surface, data: *c.ImDrawData, names: ?*const Names) !drawing.Frame {
     s.lists.clearRetainingCapacity();
     s.commands.clearRetainingCapacity();
     const lists = imgui.items(data.CmdLists);
@@ -366,7 +367,7 @@ fn testFrame(s: *Surface, width: u32, height: u32, scale: f32) void {
 }
 
 test "drawn the same on another device, sharper at twice the scale, beside another on its thread" {
-    const D3d = gpu.d3d11;
+    const D3d = gpu.d3d11.drawing;
     var s: Surface = try .init(testing.allocator, test_options);
     defer s.deinit();
     var other: Surface = try .init(testing.allocator, test_options);
@@ -374,7 +375,7 @@ test "drawn the same on another device, sharper at twice the scale, beside anoth
     var seen: [3][]u8 = @splat(&.{});
     defer for (seen) |p| testing.allocator.free(p);
     for (&seen, [_]f32{ 1, 1, 2 }) |*out, scale| {
-        const device: D3d.Device = try .create();
+        const device: D3d.On = try .create();
         defer device.release();
         var drawer: D3d.Drawer = try .init(device);
         defer drawer.deinit();

@@ -6,6 +6,7 @@ const Rates = @import("../Rates.zig");
 const units = @import("../units.zig");
 const described = @import("../Described.zig");
 const Environment = @import("Environment.zig");
+const Texture = @import("assets/Texture.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
@@ -62,7 +63,14 @@ fn draw(p: *Game, d: Ui.Draw, all: Vec2f) void {
         // Ask for it here, as the game is only copied while something draws it
         const size: Vec2f = if (p.live.size()) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
         const drawn = size.scale(@min(room.x / size.x, room.y / size.y));
-        p.live.draw(d, room.sub(drawn).scale(0.5), drawn);
+        const at = room.sub(drawn).scale(0.5);
+        p.live.draw(d, at, drawn);
+        const r = &p.shared.rendering;
+        const area = d.area(0, .zero, room);
+        if (r.shown and area.pressed) if (Texture.partOf(area.at, at, drawn)) |spot| {
+            r.clicked = spot;
+            p.shared.raise = r.page;
+        };
     }
     for (p.lines, 0..) |line, i| {
         const y = room.y + 4 + @as(f32, @floatFromInt(i)) * row_h;
@@ -86,8 +94,13 @@ fn take(p: *Game, now: u64) !void {
     };
     const format = if (api.graphics().frame()) |f| f.format.slice() else "";
     p.lines[0] = units.say(a, "{d} x {d}  {s}  {s}  {s} old", .{ size.width, size.height, Environment.deviceName(p.shared), format, time(a, p.live.age() orelse 0) });
-    p.lines[1] = units.say(a, "Game {d:.0} fps  Copied {d:.0}/s  Missed {d:.0}/s  Render thread {s}  GPU {s}", .{
-        frames, copied, missed, time(a, s.cpu), if (s.gpu.get()) |t| time(a, t) else "unknown",
+    const how = if (s.way.get()) |way| switch (way) {
+        .shared_texture => " (shared texture)",
+        .memory => " (through memory)",
+        else => "",
+    } else "";
+    p.lines[1] = units.say(a, "Game {d:.0} fps  Copied {d:.0}/s{s}  Missed {d:.0}/s  Render thread {s}", .{
+        frames, copied, how, missed, time(a, s.cpu),
     });
 }
 

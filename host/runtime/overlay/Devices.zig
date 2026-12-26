@@ -2,9 +2,11 @@
 
 const std = @import("std");
 const gpu = @import("lib_gpu");
+const drawing = gpu.drawing;
 const kit = @import("lib_ui");
+const Unseen = @import("../graphics/Ours.zig");
 
-const D3d = gpu.d3d11;
+const D3d = gpu.d3d11.drawing;
 
 const Devices = @This();
 
@@ -13,18 +15,65 @@ const log = std.log.scoped(.overlay);
 a: std.mem.Allocator,
 
 /// While the game has a device.
-game: ?gpu.Guest = null,
+game: ?OnGame = null,
 
 ours: ?Ours = null,
 
+/// Draws on the game's frames, unseen by what records what it does.
+pub const OnGame = struct {
+    painter: gpu.Painter,
+
+    pub fn init(a: std.mem.Allocator, on: anytype) gpu.Failure!OnGame {
+        const ours: Unseen = .enter();
+        defer ours.leave();
+        return .{ .painter = try .init(a, on) };
+    }
+
+    pub fn deinit(g: *OnGame) void {
+        const ours: Unseen = .enter();
+        defer ours.leave();
+        g.painter.deinit();
+    }
+
+    pub fn letGo(g: *OnGame) void {
+        const ours: Unseen = .enter();
+        defer ours.leave();
+        g.painter.letGo();
+    }
+
+    fn create(g: *OnGame, levels: []const drawing.Pixels) gpu.Failure!drawing.Texture {
+        const ours: Unseen = .enter();
+        defer ours.leave();
+        return g.painter.create(levels);
+    }
+
+    fn update(g: *OnGame, texture: drawing.Texture, at: drawing.Region, pixels: [*]const u8, pitch: u32) gpu.Failure!void {
+        const ours: Unseen = .enter();
+        defer ours.leave();
+        try g.painter.update(texture, at, pixels, pitch);
+    }
+
+    fn destroy(g: *OnGame, texture: drawing.Texture) void {
+        const ours: Unseen = .enter();
+        defer ours.leave();
+        g.painter.destroy(texture);
+    }
+
+    fn draw(g: *OnGame, on: anytype, waits: []const u64, f: drawing.Frame) gpu.Failure!void {
+        const ours: Unseen = .enter();
+        defer ours.leave();
+        try g.painter.draw(on, waits, f);
+    }
+};
+
 pub const Ours = struct {
-    device: D3d.Device,
+    device: D3d.On,
     drawer: D3d.Drawer,
 
     /// Maps its textures to the game's.
     names: kit.Surface.Names = .empty,
 
-    fn add(o: *Ours, a: std.mem.Allocator, name: gpu.Texture, levels: []const gpu.Pixels) !void {
+    fn add(o: *Ours, a: std.mem.Allocator, name: drawing.Texture, levels: []const drawing.Pixels) !void {
         try o.names.ensureUnusedCapacity(a, 1);
         o.names.putAssumeCapacity(name, try o.drawer.create(levels));
     }
@@ -33,7 +82,7 @@ pub const Ours = struct {
 /// Ours, with the textures that `s` has already.
 pub fn open(d: *Devices, s: *kit.Surface) !*Ours {
     if (d.ours == null) {
-        const device: D3d.Device = try .create();
+        const device: D3d.On = try .create();
         errdefer device.release();
         // `Viewports` presents with it on a thread apart
         try device.share();
@@ -44,7 +93,7 @@ pub fn open(d: *Devices, s: *kit.Surface) !*Ours {
     return &d.ours.?;
 }
 
-fn share(d: *Devices, name: gpu.Texture, levels: []const gpu.Pixels) !void {
+fn share(d: *Devices, name: drawing.Texture, levels: []const drawing.Pixels) !void {
     try d.ours.?.add(d.a, name, levels);
 }
 
@@ -59,26 +108,27 @@ pub fn closeOurs(d: *Devices) void {
     d.ours = null;
 }
 
-// A `lib_gpu` device, on the game's frames
+// A device of ours, on the game's frames
 
-pub fn create(d: *Devices, levels: []const gpu.Pixels) !gpu.Texture {
+pub fn create(d: *Devices, levels: []const drawing.Pixels) !drawing.Texture {
     const made = try d.game.?.create(levels);
     if (d.ours) |*o| o.add(d.a, made, levels) catch |err| log.warn("a window skipped a frame: {t}", .{err});
     return made;
 }
 
-pub fn update(d: *Devices, texture: gpu.Texture, at: gpu.Region, pixels: [*]const u8, pitch: u32) !void {
+pub fn update(d: *Devices, texture: drawing.Texture, at: drawing.Region, pixels: [*]const u8, pitch: u32) !void {
     try d.game.?.update(texture, at, pixels, pitch);
     const o = if (d.ours) |*o| o else return;
     const drawn = o.names.get(texture) orelse return;
     o.drawer.update(drawn, at, pixels, pitch) catch |err| log.warn("a window has an old frame: {t}", .{err});
 }
 
-pub fn destroy(d: *Devices, texture: gpu.Texture) void {
+pub fn destroy(d: *Devices, texture: drawing.Texture) void {
     d.game.?.destroy(texture);
     if (d.ours) |*o| if (o.names.fetchRemove(texture)) |drawn| o.drawer.destroy(drawn.value);
 }
 
-pub fn draw(d: *Devices, on: anytype, f: gpu.Frame) !void {
-    try d.game.?.draw(on, f);
+/// `to` has the game's device `on`, and what its present `waits` on.
+pub fn draw(d: *Devices, to: anytype, f: drawing.Frame) !void {
+    try d.game.?.draw(to.on, to.waits, f);
 }

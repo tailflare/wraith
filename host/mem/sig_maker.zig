@@ -1,7 +1,8 @@
 //! Makes the shortest unique signature for an address, or for code pointing to it. What changes between builds is `??`.
 
 const std = @import("std");
-const atomic = @import("lib_os").atomic;
+const os = @import("lib_os");
+const atomic = os.atomic;
 
 const insn = @import("host_asm").insn;
 const Atomic = @import("lib_os").atomic.Value;
@@ -11,6 +12,7 @@ const Sig = @import("Sig.zig");
 const scans = @import("scans.zig");
 const Memory = @import("Memory.zig");
 const Module = @import("root.zig").Module;
+const Range = @import("Range.zig");
 const originals = @import("originals.zig");
 
 pub const Options = struct {
@@ -237,10 +239,11 @@ pub const Made = struct {
     found: Found,
 };
 
-/// For this process. Scans the module's `.text`, the copy from before any hooks if there is one.
+/// For this process. Scans the module's code as it was before any hooks, if there's a copy.
 pub fn forAddress(arena: std.mem.Allocator, target: usize, options: Options) !?Made {
     const module = try Module.containing(target);
-    const text = try module.text();
+    const section = try os.module.codeAt(module.base, target) orelse return error.NoCode;
+    const text: Range = .{ .start = section.start, .len = section.len };
     const code = originals.earliest(text.start, text.len) orelse
         Memory.local.direct(text.start, text.len) orelse return error.Unreadable;
     const found = try make(arena, code, text.start, target, options) orelse return null;
@@ -252,6 +255,7 @@ pub fn forAddress(arena: std.mem.Allocator, target: usize, options: Options) !?M
             .pattern = try scans.formatAlloc(arena, found.pattern),
             .resolve = found.resolve,
             .module = name,
+            .section = try arena.dupe(u8, section.name()),
         },
         .found = found,
     };

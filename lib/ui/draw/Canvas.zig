@@ -467,7 +467,7 @@ pub fn ease(v: *Canvas, id: u64, to: f32, seconds: f32) f32 {
 
 const testing = std.testing;
 const Surface = @import("../surface/Surface.zig");
-const gpu = @import("lib_gpu").d3d11;
+const drawing = @import("lib_gpu").d3d11.drawing;
 
 const test_size = 100;
 
@@ -493,11 +493,11 @@ const Seen = struct {
 
     fn of(scale: usize, drawn: fn (void, Ui.Draw) void) !Seen {
         const size: u32 = @intCast(test_size * scale);
-        const device: gpu.Device = try .create();
+        const device: drawing.On = try .create();
         defer device.release();
-        var drawer: gpu.Drawer = try .init(device);
+        var drawer: drawing.Drawer = try .init(device);
         defer drawer.deinit();
-        var seen: gpu.Picture = try .init(device, size, size);
+        var seen: drawing.Picture = try .init(device, size, size);
         defer seen.deinit();
         var s: Surface = try .init(testing.allocator, Surface.test_options);
         defer s.deinit();

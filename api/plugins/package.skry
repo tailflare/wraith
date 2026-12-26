@@ -49,6 +49,10 @@ struct PluginGame {
 
     [Hidden]
     without: []string,
+
+    /// When its packed code is there: `auto`, `steam` or a function like `steam_api64.dll!SteamAPI_Init`. Empty if it isn't packed.
+    [Label("Packed until")]
+    packedUntil: ?string = null,
 }
 
 struct PackedFile {

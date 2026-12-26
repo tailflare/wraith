@@ -18,7 +18,7 @@ pub const Error = error{ OutOfMemory, NotAPlugin };
 /// Null without a `plugin.skry`. All of it's `a`'s, for an arena.
 pub fn read(a: Allocator, api: *const Api, project: *Project) error{OutOfMemory}!?folders.Read {
     const text = project.read(a, folders.file_name) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
-    return try folders.parse(a, api, text);
+    return try folders.parse(a, a, api, text);
 }
 
 pub const Change = union(enum) {
@@ -45,7 +45,7 @@ pub fn change(a: Allocator, api: *const Api, project: *Project, exe: []const u8,
 }
 
 fn valid(a: Allocator, api: *const Api, text: []const u8, why: *[]const u8) Error!folders.Definition {
-    switch (try folders.parse(a, api, text)) {
+    switch (try folders.parse(a, a, api, text)) {
         .ok => |d| return d,
         .bad => |p| {
             why.* = try std.fmt.allocPrint(a, "{f}", .{p});
@@ -208,7 +208,7 @@ fn aimed(a: Allocator, source: []const u8, to: []const W.PluginGame, why: *[]con
     var items: std.ArrayList(*const lang.Ast.Item) = .empty;
     try targetsIn(a, ast.items, &items);
     // In the same order
-    const sets = try folders.games.in(a, source);
+    const sets = try folders.games.in(a, a, source);
     const written = try a.alloc(std.ArrayList([]const u8), @max(items.items.len, 1));
     @memset(written, .empty);
     const all = try folders.Manifest.gamesOf(a, sets);
@@ -282,7 +282,7 @@ fn targetsIn(a: Allocator, items: []const lang.Ast.Item, out: *std.ArrayList(*co
 
 fn isSame(x: *const W.PluginGame, y: *const W.PluginGame) bool {
     inline for (.{ "platforms", "exes", "ids", "features", "without" }) |name| if (!isAlike(@field(x, name).slice(), @field(y, name).slice())) return false;
-    if (x.depends.len != y.depends.len) return false;
+    if (x.depends.len != y.depends.len or !std.mem.eql(u8, x.packedUntil.slice(), y.packedUntil.slice())) return false;
     for (x.depends.slice(), y.depends.slice()) |d, e| if (!std.mem.eql(u8, d.id.slice(), e.id.slice()) or !std.mem.eql(u8, d.min.slice(), e.min.slice())) return false;
     return std.mem.eql(u8, x.engine.slice(), y.engine.slice());
 }
@@ -296,6 +296,13 @@ fn isAlike(x: []const skry.String, y: []const skry.String) bool {
 /// `g` as a tag called `name`. `platforms` is how they or its base were written, if they're the same.
 fn tagOf(a: Allocator, name: []const u8, g: *const W.PluginGame, platforms: ?[]const lang.Ast.Targets.Platform) error{OutOfMemory}![]const u8 {
     var all: std.ArrayList([]const u8) = .empty;
+    const until = g.packedUntil.slice();
+    if (until.len > 0) try all.append(a, if (std.mem.eql(u8, until, "auto"))
+        "Packed"
+    else if (std.meta.stringToEnum(W.PackedUntilKind, until) != null)
+        try std.fmt.allocPrint(a, "Packed({s})", .{until})
+    else
+        try std.fmt.allocPrint(a, "Packed({{ call: {s} }})", .{try quoted(a, until)}));
     const depends = try a.alloc(skry.String, g.depends.len);
     for (g.depends.slice(), depends) |d, *to| to.* = .from(try folders.games.dependencyText(a, d));
     for ([_][]const u8{ "GameId", "Exes", "Depends", "Features", "Without" }, [_][]const skry.String{ g.ids.slice(), g.exes.slice(), depends, g.features.slice(), g.without.slice() }) |attribute, values| {
@@ -416,7 +423,7 @@ test "its games are changed, added and taken out, and the rest of them left as w
     const a = arena.allocator();
     var why: []const u8 = "";
     const source = "namespace X;\ntargets Trails {\n    /// The first\n    [Exes(\"kai.exe\")]\n    Kai: x64,\n    [Wraith.GameId(\"steam.2\"), Without(\"wraith.posing\")] Cs2: { windows-x86, linux-x64 },\n}\nstruct A {}\n";
-    const now = try folders.Manifest.gamesOf(a, try folders.games.in(a, source));
+    const now = try folders.Manifest.gamesOf(a, try folders.games.in(a, a, source));
     try testing.expectEqual(2, now.len);
     try testing.expectEqualStrings("Trails", now[0].family.slice());
     try testing.expectEqualStrings(source, try aimed(a, source, now, &why));
@@ -432,9 +439,14 @@ test "its games are changed, added and taken out, and the rest of them left as w
     try testing.expect(std.mem.indexOf(u8, then, "    /// The first\n    [Exes(\"kai.exe\")]\n    Kai: x64,\n") != null);
     try testing.expect(std.mem.indexOf(u8, then, "[GameId(\"steam.2\"), Exes({ \"a.exe\", \"b.exe\" }), Without(\"wraith.posing\")] Cs2: { windows-x86, linux-x64 },") != null);
     try testing.expect(std.mem.indexOf(u8, then, "[Engine({ custom: \"FDK\" })] G2Swords,\n}\nstruct A {}") != null);
+    var packed_one = now[0];
+    for ([_][]const u8{ "auto", "steam", "a.dll!B" }, [_][]const u8{ "[Packed, Exes(\"kai.exe\")]", "[Packed(steam), Exes(\"kai.exe\")]", "[Packed({ call: \"a.dll!B\" }), Exes(\"kai.exe\")]" }) |until, want| {
+        packed_one.packedUntil = .from(until);
+        try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ packed_one, now[1] }, &why), want) != null);
+    }
     now[0].exes = .from(&exes);
     try testing.expect(std.mem.indexOf(u8, try aimed(a, source, now, &why), "    /// The first\n    [Exes({ \"a.exe\", \"b.exe\" })] Kai: x64,\n") != null);
-    const read_back = try folders.games.in(a, then);
+    const read_back = try folders.games.in(a, a, then);
     try testing.expectEqual(3, read_back[0].tags.len);
     try testing.expect(read_back[0].tags[2].forEngine());
 

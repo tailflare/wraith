@@ -1,23 +1,31 @@
-//! Draws triangles and textures with each graphics API, one file per API. `Guest` draws on a game's frames, and D3D11's `Screen` in our own windows.
+//! What Wraith does on a game's graphics device, with the same calls for each API.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const os = @import("lib_os");
 const texzel = @import("texzel");
-const Shaders = @import("wraith_gpu_shaders").Wraith.Gpu.Shaders;
+const Vk = @import("vulkan").Vulkan;
 
-pub const d3d8 = @import("d3d8.zig");
-pub const d3d9 = @import("d3d9.zig");
-pub const d3d10 = @import("d3d10.zig");
-pub const d3d11 = @import("d3d11.zig");
-pub const d3d12 = @import("d3d12.zig");
-pub const opengl = @import("opengl.zig");
-pub const vulkan = @import("vulkan.zig");
+pub const bytecode = @import("bytecode.zig");
+pub const d3d8 = @import("d3d8/root.zig");
+pub const d3d9 = @import("d3d9/root.zig");
+pub const d3d10 = @import("d3d10/root.zig");
+pub const d3d11 = @import("d3d11/root.zig");
+pub const d3d12 = @import("d3d12/root.zig");
+pub const drawing = @import("drawing.zig");
+pub const dxgi = @import("dxgi.zig");
 pub const Image = @import("Image.zig");
-pub const Live = @import("Live.zig");
-pub const Desktop = @import("Desktop.zig");
+pub const opengl = @import("opengl/root.zig");
+pub const Shared = @import("Shared.zig");
+pub const Lists = @import("Lists.zig");
+pub const Views = @import("Views.zig");
+pub const vulkan = @import("vulkan/root.zig");
 
-const x86 = builtin.cpu.arch == .x86;
+/// Windows only has it for x86.
+pub const has_d3d8 = builtin.cpu.arch == .x86;
+
+/// Ours, compiled for each API.
+pub const shaders = @import("compiled_shaders");
 
 /// What pixels are.
 pub const Format = texzel.core.Format;
@@ -30,407 +38,430 @@ pub fn fromDxgi(f: Dxgi) ?Format {
     return .fromDxgi(@fromBackingInt(@intCast(@backingInt(f))));
 }
 
-/// D3D10 and 11's bytecode for a pixel shader that takes nothing and is all magenta.
-pub const flat_shader: []const u8 = @import("compiled_shaders").dxbc.psFlat;
-
 pub fn toDxgi(f: Format) ?Dxgi {
     return @fromBackingInt(@intCast(@backingInt(f.toDxgi() orelse return null)));
 }
 
-pub const Error = error{
-    Failed,
+/// The sRGB one of `f` or its plain one, with the same bits. `f` itself where there's none.
+pub fn withSrgb(f: Format, srgb: bool) Format {
+    const name = std.enums.tagName(Format, f) orelse return f;
+    const from, const to = if (srgb) .{ "_unorm", "_srgb" } else .{ "_srgb", "_unorm" };
+    if (!std.mem.endsWith(u8, name, from)) return f;
+    var room: [64]u8 = undefined;
+    const other = std.fmt.bufPrint(&room, "{s}{s}", .{ name[0 .. name.len - from.len], to }) catch return f;
+    return std.meta.stringToEnum(Format, other) orelse f;
+}
+
+pub fn isCompressed(f: Format) bool {
+    const block = f.block() orelse return false;
+    return block.width > 1;
+}
+
+test withSrgb {
+    try std.testing.expectEqual(.bc1_rgba_srgb, withSrgb(.bc1_rgba_unorm, true));
+    try std.testing.expectEqual(.r8g8b8a8_unorm, withSrgb(.r8g8b8a8_srgb, false));
+    try std.testing.expectEqual(.bc5_unorm, withSrgb(.bc5_unorm, true));
+}
+
+pub const Failure = error{
+    OutOfMemory,
 
     /// The GPU is gone or its driver restarted. Remake everything on a new device.
     DeviceLost,
 
-    OutOfMemory,
+    Failed,
 };
 
-/// What a target's pixels are.
-pub const Output = Shaders.Output;
+pub const Error = Failure || error{Unsupported};
 
-/// A texture made by a `Drawer`, or 0 for none.
-pub const Texture = u64;
+/// Submits our work on a game's queue, on the thread it presents on. D3D10's is `d3d11`.
+pub const Device = union(enum) {
+    d3d8: if (has_d3d8) *d3d8.Device else noreturn,
+    d3d9: *d3d9.Device,
+    d3d11: *d3d11.Device,
+    d3d12: *d3d12.Device,
+    opengl: *opengl.Device,
+    vulkan: *vulkan.Device,
 
-pub const Vertex = extern struct {
-    x: f32,
-    y: f32,
-    u: f32,
-    v: f32,
-
-    /// Red lowest, alpha highest, as sRGB.
-    color: u32,
-};
-
-pub const Index = u32;
-
-/// `count` of its list's indices, drawn with `texture`, cut to `clip`.
-pub const Command = struct {
-    /// Left, top, right and bottom, as the vertices are.
-    clip: [4]f32,
-
-    texture: Texture,
-    first: u32,
-    count: u32,
-
-    /// Added to each index.
-    vertex: u32,
-
-    /// Erases what's under it instead of drawing, so a window shows what's behind it. D3D11 only, which is what our windows use.
-    erase: bool = false,
-
-    /// Draws hard pixels instead of blending them. Always uses the biggest level.
-    sharp: bool = false,
-};
-
-pub const List = struct { vertices: []const Vertex, indices: []const Index, commands: []const Command };
-
-/// What to draw, and where.
-pub const Frame = struct {
-    lists: []const List,
-
-    /// What the vertices are at the target's top left.
-    origin: [2]f32 = .{ 0, 0 },
-
-    /// Pixels for each one of theirs.
-    scale: f32 = 1,
-
-    /// The target's, in pixels.
-    width: u32,
-    height: u32,
-
-    /// How to encode it, and the display's SDR white in nits for HDR.
-    output: Output = .srgb,
-    white: f32 = 80,
-
-    pub const Count = struct { vertices: usize = 0, indices: usize = 0 };
-
-    /// Nothing to draw, or nowhere to.
-    pub fn isEmpty(f: *const Frame) bool {
-        return f.width == 0 or f.height == 0 or f.count().indices == 0;
-    }
-
-    /// Its lists', together.
-    pub fn count(f: *const Frame) Count {
-        var n: Count = .{};
-        for (f.lists) |l| {
-            n.vertices += l.vertices.len;
-            n.indices += l.indices.len;
-        }
-        return n;
-    }
-
-    /// Its lists' into two buffers with room for `count`.
-    pub fn gather(f: *const Frame, vertices: [*]Vertex, indices: [*]Index) void {
-        var v: usize = 0;
-        for (f.lists) |l| {
-            @memcpy(vertices[v..][0..l.vertices.len], l.vertices);
-            v += l.vertices.len;
-        }
-        f.gatherIndices(indices);
-    }
-
-    pub fn gatherIndices(f: *const Frame, indices: [*]Index) void {
-        var i: usize = 0;
-        for (f.lists) |l| {
-            @memcpy(indices[i..][0..l.indices.len], l.indices);
-            i += l.indices.len;
-        }
-    }
-
-    /// What its draws are from the buffers `gather` fills.
-    pub fn draws(f: *const Frame) Draws {
-        return .{ .frame = f };
-    }
-
-    /// For the shaders, on a target that `encodes` sRGB itself or doesn't.
-    pub fn constants(f: *const Frame, encodes: bool) Shaders.Frame {
-        const x = 2 * f.scale / @as(f32, @floatFromInt(f.width));
-        const y = -2 * f.scale / @as(f32, @floatFromInt(f.height));
-        return .{
-            .scale = .{ x, y },
-            .offset = .{ -1 - f.origin[0] * x, 1 - f.origin[1] * y },
-            .output = if (f.output == .srgb and encodes) .linearRgb else f.output,
-            .white = f.white,
-            .sharp = 0,
+    /// `on` is a union of each API's handles.
+    pub fn create(a: std.mem.Allocator, on: anytype) Failure!Device {
+        return switch (on) {
+            .d3d8 => |handles| if (has_d3d8) .{ .d3d8 = try .create(a, @ptrFromInt(handles.device)) } else error.Failed,
+            .d3d9 => |handles| .{ .d3d9 = try .create(a, @ptrFromInt(handles.device)) },
+            .d3d10 => |handles| {
+                const as = try d3d10.under(handles);
+                return .{ .d3d11 = try .create(a, @ptrFromInt(as.device), @ptrFromInt(as.context), .d3d10) };
+            },
+            .d3d11 => |handles| .{ .d3d11 = try .create(a, @ptrFromInt(handles.device), @ptrFromInt(handles.context), .d3d11) },
+            .d3d12 => |handles| .{ .d3d12 = try .create(a, @ptrFromInt(handles.device), @ptrFromInt(handles.queue)) },
+            .opengl => |handles| .{ .opengl = try .create(a, handles.context) },
+            .vulkan => |handles| .{ .vulkan = try .create(a, handles) },
         };
     }
 
-    /// `clip` in the target's pixels: left, top, right and bottom, or null if nothing's left of it.
-    fn cut(f: *const Frame, clip: [4]f32) ?[4]i32 {
-        var out: [4]i32 = undefined;
-        const most = [4]f32{ @floatFromInt(f.width), @floatFromInt(f.height), @floatFromInt(f.width), @floatFromInt(f.height) };
-        for (&out, clip, 0..) |*o, v, i| o.* = @intFromFloat(std.math.clamp((v - f.origin[i % 2]) * f.scale, 0, most[i]));
-        return if (out[2] > out[0] and out[3] > out[1]) out else null;
-    }
-};
-
-/// A frame's commands that show, each where it is in every list's vertices and indices together.
-pub const Draws = struct {
-    frame: *const Frame,
-    list: usize = 0,
-    command: usize = 0,
-    before: Frame.Count = .{},
-
-    pub const Draw = struct {
-        /// Left, top, right and bottom, in the target's pixels.
-        cut: [4]i32,
-
-        texture: Texture,
-        first: u32,
-        count: u32,
-        vertex: u32,
-
-        /// How many of its list's there are from `vertex`.
-        vertices: u32,
-
-        erase: bool,
-        sharp: bool,
-    };
-
-    pub fn next(d: *Draws) ?Draw {
-        while (d.list < d.frame.lists.len) {
-            const l = &d.frame.lists[d.list];
-            if (d.command == l.commands.len) {
-                d.before.vertices += l.vertices.len;
-                d.before.indices += l.indices.len;
-                d.list += 1;
-                d.command = 0;
-                continue;
-            }
-            const cmd = &l.commands[d.command];
-            d.command += 1;
-            // Not made yet, like when its upload failed
-            if (cmd.texture == 0 or cmd.count < 3) continue;
-            return .{
-                .cut = d.frame.cut(cmd.clip) orelse continue,
-                .texture = cmd.texture,
-                .first = @intCast(d.before.indices + cmd.first),
-                .count = cmd.count,
-                .vertex = @intCast(d.before.vertices + cmd.vertex),
-                .vertices = @intCast(l.vertices.len - cmd.vertex),
-                .erase = cmd.erase,
-                .sharp = cmd.sharp,
-            };
+    /// Before the game's device goes.
+    pub fn release(d: Device) void {
+        switch (d) {
+            inline else => |x| x.release(),
         }
-        return null;
+    }
+
+    pub fn isOf(d: Device, on: anytype) bool {
+        return switch (on) {
+            .d3d8 => |handles| if (!has_d3d8) false else d == .d3d8 and d.d3d8.isOf(@ptrFromInt(handles.device)),
+            .d3d9 => |handles| d == .d3d9 and d.d3d9.isOf(@ptrFromInt(handles.device)),
+            .d3d10 => |handles| {
+                if (d != .d3d11) return false;
+                const as = d3d10.under(handles) catch return false;
+                return d.d3d11.isOf(@ptrFromInt(as.device), @ptrFromInt(as.context));
+            },
+            .d3d11 => |handles| d == .d3d11 and d.d3d11.isOf(@ptrFromInt(handles.device), @ptrFromInt(handles.context)),
+            .d3d12 => |handles| d == .d3d12 and d.d3d12.isOf(@ptrFromInt(handles.device), @ptrFromInt(handles.queue)),
+            .opengl => |handles| d == .opengl and d.opengl.isOf(handles.context),
+            .vulkan => |handles| d == .vulkan and d.vulkan.isOf(handles),
+        };
+    }
+
+    /// Call once a frame. What the GPU's done with gets there in it.
+    pub fn step(d: Device) Failure!void {
+        switch (d) {
+            inline else => |x| try x.step(),
+        }
+    }
+
+    /// Copies a part of a texture. It's ready once a later `send`'s mark is reached.
+    pub fn share(d: Device, texture: Texture, part: Shared.Part, why: *Unsupported) Error!*Shared {
+        return switch (d) {
+            inline .d3d8, .d3d9, .opengl => |x| x.share(texture, part, why),
+            .d3d11 => |x| x.share(x.context, texture, part, why),
+            inline .d3d12, .vulkan => |x| x.share(null, texture, part, null, why),
+        };
+    }
+
+    /// As `share`, of the frame about to be shown.
+    pub fn shareFrame(d: Device, on: anytype, shown: Shown, why: *Unsupported) Error!*Shared {
+        return switch (on) {
+            .d3d8 => if (!has_d3d8) error.Failed else if (d == .d3d8) d.d3d8.shareFrame(why) else error.Failed,
+            .d3d9 => |handles| if (d == .d3d9) d.d3d9.shareFrame(@ptrFromInt(handles.swapChain), why) else error.Failed,
+            inline .d3d10, .d3d11 => |handles| if (d == .d3d11) d.d3d11.shareFrame(@ptrFromInt(handles.swapChain), why) else error.Failed,
+            .d3d12 => |handles| if (d == .d3d12) d.d3d12.shareFrame(@ptrFromInt(handles.swapChain), why) else error.Failed,
+            .opengl => if (d == .opengl) d.opengl.shareFrame(shown.size, why) else error.Failed,
+            .vulkan => |handles| if (d == .vulkan) d.vulkan.shareFrame(handles, shown.size, why) else error.Failed,
+        };
+    }
+
+    /// Has the GPU start on what's been shared, and gives the mark after it. `waits` are as in `Shown`.
+    pub fn send(d: Device, waits: []const u64) Failure!u64 {
+        return switch (d) {
+            .vulkan => |x| x.send(waits),
+            inline else => |x| x.send(),
+        };
+    }
+
+    /// `x`'s commands are with the GPU by mark `at`.
+    pub fn sent(d: Device, x: *const Shared, at: u64) void {
+        switch (d) {
+            inline else => |of| of.shares.sent(x, at),
+        }
     }
 };
 
-/// How big to make a buffer for `want`, with space to grow.
-pub fn roomFor(want: usize) usize {
-    return want + want / 2 + 1024;
-}
+pub const Reading = @import("Reading.zig");
 
-/// RGBA, 8 bits each, its rows with no gaps.
-pub const Pixels = struct { width: u32, height: u32, data: [*]const u8 };
+/// Tells when a game's GPU got to marks in what it runs.
+pub const Clock = union(enum) {
+    d3d9: *d3d9.Clock,
+    d3d11: *d3d11.Clock,
+    d3d12: *d3d12.Clock,
+    opengl: *opengl.Clock,
+    vulkan: *vulkan.Clock,
 
-/// A part of a texture, in pixels.
-pub const Region = struct { x: u32, y: u32, width: u32, height: u32 };
+    pub fn create(d: Device) Error!Clock {
+        return switch (d) {
+            // It has no timestamps
+            .d3d8 => error.Unsupported,
+            .d3d9 => |x| .{ .d3d9 = try .create(x) },
+            .d3d11 => |x| .{ .d3d11 = try .create(x) },
+            .d3d12 => |x| .{ .d3d12 = try .create(x) },
+            .opengl => |x| .{ .opengl = try .create(x) },
+            .vulkan => |x| .{ .vulkan = try .create(x) },
+        };
+    }
 
-/// Takes over the semaphores a Vulkan present waits on: it waits on `signal`, and we wait on the returned ones. Null outside a present or if nothing waits on `signal`. 0 only asks.
-pub const Chain = struct { ctx: *anyopaque, pass: *const fn (ctx: *anyopaque, signal: u64) ?[]const u64 };
+    /// Before its device is released.
+    pub fn destroy(c: Clock) void {
+        switch (c) {
+            inline else => |x| x.destroy(),
+        }
+    }
 
-/// Draws on someone else's swap chain, like a game's, right before each present, then restores their state. On their render thread.
-pub const Guest = union(enum) {
-    /// Windows only has it for x86
-    d3d8: if (x86) d3d8.Guest else noreturn,
+    /// Reads those `marked`, in order, which have been submitted. On the thread the game presents on.
+    pub fn read(c: Clock, marked: []const u32) Error!Times {
+        return switch (c) {
+            .d3d9 => |x| .{ .d3d9 = try x.read(marked) },
+            .d3d11 => |x| .{ .d3d11 = try x.read(marked) },
+            .d3d12 => |x| .{ .d3d12 = try x.read(marked) },
+            .opengl => |x| .{ .opengl = try x.read(marked) },
+            .vulkan => |x| .{ .vulkan = try x.read(marked) },
+        };
+    }
+};
 
-    d3d9: d3d9.Guest,
-    d3d10: d3d10.Guest,
-    d3d11: d3d11.Guest,
-    d3d12: d3d12.Guest,
-    opengl: opengl.Guest,
-    vulkan: vulkan.Guest,
+/// A `Clock`'s, on their way. Any thread, one at a time.
+pub const Times = union(enum) {
+    d3d9: *d3d9.Times,
+    d3d11: *d3d11.Times,
+    d3d12: d3d12.Times,
+    opengl: *opengl.Times,
+    vulkan: vulkan.Times,
 
-    /// `on` is a union of each API's handles, named as `Guest`'s are.
-    pub fn init(a: std.mem.Allocator, on: anytype, chain: Chain) Error!Guest {
+    /// False if they aren't there after `ms`.
+    pub fn wait(t: *const Times, ms: u32) bool {
+        return switch (t.*) {
+            inline else => |x| x.wait(ms),
+        };
+    }
+
+    /// By their numbers. Once they're there, allocated with `a`.
+    pub fn get(t: *const Times, a: std.mem.Allocator) Error![]u64 {
+        return switch (t.*) {
+            inline else => |x| x.get(a),
+        };
+    }
+
+    pub fn drop(t: *const Times) void {
+        switch (t.*) {
+            inline else => |x| x.drop(),
+        }
+    }
+};
+
+/// The frame about to be shown.
+pub const Shown = struct {
+    /// In pixels.
+    size: [2]u32,
+
+    /// The semaphores a Vulkan present waits on. Ours waits for them too, then signals them again.
+    waits: []const u64 = &.{},
+};
+
+/// Draws on a game's swap chain right before each present. On its render thread.
+pub const Painter = union(enum) {
+    d3d8: if (has_d3d8) d3d8.Painter else noreturn,
+    d3d9: d3d9.Painter,
+    d3d11: d3d11.Painter,
+    d3d12: d3d12.Painter,
+    opengl: opengl.Painter,
+    vulkan: vulkan.Painter,
+
+    /// `on` is a union of each API's handles.
+    pub fn init(a: std.mem.Allocator, on: anytype) Failure!Painter {
         return switch (on) {
-            .d3d8 => |handles| if (x86) .{ .d3d8 = try .init(a, handles) } else error.Failed,
-            .vulkan => |handles| .{ .vulkan = try .init(a, handles, chain) },
-            inline else => |handles, api| @unionInit(Guest, @tagName(api), try .init(a, handles)),
+            .d3d8 => |handles| if (has_d3d8) .{ .d3d8 = try .init(a, handles) } else error.Failed,
+            .d3d9 => |handles| .{ .d3d9 = try .init(a, handles) },
+            .d3d10 => |handles| .{ .d3d11 = try .init(a, try d3d10.under(handles)) },
+            .d3d11 => |handles| .{ .d3d11 = try .init(a, handles) },
+            .d3d12 => |handles| .{ .d3d12 = try .init(a, handles) },
+            .opengl => |handles| .{ .opengl = try .init(a, handles) },
+            .vulkan => |handles| .{ .vulkan = try .init(a, handles) },
         };
     }
 
     /// After its textures are destroyed.
-    pub fn deinit(g: *Guest) void {
-        switch (g.*) {
-            inline else => |*device| device.deinit(),
+    pub fn deinit(p: *Painter) void {
+        switch (p.*) {
+            inline else => |*x| x.deinit(),
         }
-        g.* = undefined;
+        p.* = undefined;
     }
 
-    /// Of its buffers, before they're resized.
-    pub fn letGo(g: *Guest) void {
-        switch (g.*) {
-            inline else => |*device| device.letGo(),
+    /// Of the game's buffers, before they're resized.
+    pub fn letGo(p: *Painter) void {
+        switch (p.*) {
+            inline else => |*x| x.letGo(),
         }
     }
 
-    /// Starts at full size, then halves it until it's close to the drawn size.
-    pub fn create(g: *Guest, levels: []const Pixels) Error!Texture {
-        return switch (g.*) {
-            inline else => |*device| device.create(levels),
+    /// From full size on, each level half the last.
+    pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Texture {
+        return switch (p.*) {
+            inline else => |*x| x.create(levels),
         };
     }
 
     /// `pixels` is `at`'s top left, each row `pitch` bytes after the last.
-    pub fn update(g: *Guest, texture: Texture, at: Region, pixels: [*]const u8, pitch: u32) Error!void {
-        return switch (g.*) {
-            inline else => |*device| device.update(texture, at, pixels, pitch),
+    pub fn update(p: *Painter, texture: drawing.Texture, at: drawing.Region, pixels: [*]const u8, pitch: u32) Failure!void {
+        return switch (p.*) {
+            inline else => |*x| x.update(texture, at, pixels, pitch),
         };
     }
 
-    pub fn destroy(g: *Guest, texture: Texture) void {
-        if (texture != 0) switch (g.*) {
-            inline else => |*device| device.destroy(texture),
+    pub fn destroy(p: *Painter, texture: drawing.Texture) void {
+        if (texture != 0) switch (p.*) {
+            inline else => |*x| x.destroy(texture),
         };
     }
 
-    /// Draws over the frame about to be shown. `on` is this frame's state.
-    pub fn draw(g: *Guest, on: anytype, f: Frame) Error!void {
+    /// Over the frame about to be shown. `on` is this frame's state, and `waits` are as in `Shown`.
+    pub fn draw(p: *Painter, on: anytype, waits: []const u64, f: drawing.Frame) Failure!void {
         if (f.isEmpty()) return;
         switch (on) {
-            .d3d8 => |handles| if (x86 and g.* == .d3d8) try g.d3d8.draw(handles, f),
-            inline else => |handles, api| if (g.* == @field(std.meta.Tag(Guest), @tagName(api))) try @field(g, @tagName(api)).draw(handles, f),
+            .d3d8 => if (has_d3d8) if (p.* == .d3d8) try p.d3d8.draw(f),
+            .d3d9 => |handles| if (p.* == .d3d9) try p.d3d9.draw(handles, f),
+            inline .d3d10, .d3d11 => |handles| if (p.* == .d3d11) try p.d3d11.draw(handles, f),
+            .d3d12 => |handles| if (p.* == .d3d12) try p.d3d12.draw(handles, f),
+            .opengl => |handles| if (p.* == .opengl) try p.opengl.draw(handles, f),
+            .vulkan => |handles| if (p.* == .vulkan) try p.vulkan.draw(handles, waits, f),
         }
     }
 };
 
-/// Someone else's frame, for reading back.
-pub const Captured = struct {
-    width: u32,
-    height: u32,
-
-    /// 8 bits each or 10 for colours, or halves or whole floats.
+/// A 2D texture's bytes, with every level after the last and no gaps.
+pub const Picture = struct {
+    /// Never an sRGB one, as whether it's that is up to how the game's is used.
     format: Format,
 
-    /// From the top left with no gaps. Opaque, as a frame is whatever's left in its alpha.
-    pixels: []u8,
+    width: u32,
+    height: u32,
+    levels: u32,
+    bytes: []const u8,
 
-    /// Rows `pitch` bytes apart, which go up from the last if `up`.
-    pub fn copy(a: std.mem.Allocator, from: [*]const u8, pitch: usize, width: u32, height: u32, format: Format, up: bool) CaptureError!Captured {
-        const row = @as(usize, width) * (bytesOf(format) orelse return error.Unsupported);
-        const out = try a.alloc(u8, row * height);
-        for (0..height) |y| @memcpy(out[y * row ..][0..row], from[(if (up) height - 1 - y else y) * pitch ..][0..row]);
-        const c: Captured = .{ .width = width, .height = height, .format = format, .pixels = out };
-        c.makeOpaque();
-        return c;
-    }
+    pub const Level = struct { width: u32, height: u32, row: u32, rows: u32, bytes: []const u8 };
 
-    /// What a pixel takes, or null for what a frame's never read back as.
-    pub fn bytesOf(format: Format) ?u32 {
-        return switch (format) {
-            .r8g8b8a8_unorm, .r8g8b8a8_srgb, .b8g8r8a8_unorm, .b8g8r8a8_srgb, .a2b10g10r10_unorm, .a2r10g10b10_unorm => 4,
-            .r16g16b16a16_sfloat => 8,
-            .r32g32b32a32_sfloat => 16,
-            else => null,
-        };
-    }
+    pub const Levels = struct {
+        of: *const Picture,
+        l: u32 = 0,
+        at: usize = 0,
 
-    fn makeOpaque(c: Captured) void {
-        switch (c.format) {
-            .r16g16b16a16_sfloat => for (std.mem.bytesAsSlice([4]f16, c.pixels)) |*p| {
-                p[3] = 1;
-            },
-            .r32g32b32a32_sfloat => for (std.mem.bytesAsSlice([4]f32, c.pixels)) |*p| {
-                p[3] = 1;
-            },
-            .a2b10g10r10_unorm, .a2r10g10b10_unorm => for (std.mem.bytesAsSlice([4]u8, c.pixels)) |*p| {
-                p[3] |= 0xC0;
-            },
-            else => for (std.mem.bytesAsSlice([4]u8, c.pixels)) |*p| {
-                p[3] = 0xFF;
-            },
+        pub fn next(x: *Levels) ?Level {
+            if (x.l == x.of.levels) return null;
+            const width = @max(x.of.width >> @intCast(x.l), 1);
+            const height = @max(x.of.height >> @intCast(x.l), 1);
+            const p = x.of.format.pitch(.{ .width = width, .height = height });
+            defer x.l += 1;
+            defer x.at += p.row * p.rows;
+            return .{ .width = width, .height = height, .row = @intCast(p.row), .rows = @intCast(p.rows), .bytes = x.of.bytes[x.at..][0 .. p.row * p.rows] };
         }
+    };
+
+    pub fn each(p: *const Picture) Levels {
+        return .{ .of = p };
     }
 };
 
-pub const CaptureError = Error || error{
-    /// Its format's none a frame's read back as, or it doesn't let itself be read.
-    Unsupported,
+/// How the GPU has a texture, as its API numbers it.
+pub const State = union(enum) {
+    /// D3D12's `D3D12_RESOURCE_STATES`.
+    access: u32,
+
+    /// D3D12's `D3D12_BARRIER_LAYOUT`, or Vulkan's `VkImageLayout`.
+    layout: i32,
 };
 
-/// A texture of someone else's, like a game's, as its engine has it.
-pub const Texture2D = struct {
-    /// Its D3D texture or resource, GL texture name or `VkImage`.
+/// Of each part of a texture: its levels, layers and planes, in the API's order.
+pub const States = struct {
+    all: State,
+
+    /// The parts that are in another.
+    others: []const Other = &.{},
+
+    pub const Other = struct { index: u32, state: State };
+
+    pub fn of(s: *const States, index: u32) State {
+        for (s.others) |o| if (o.index == index) return o.state;
+        return s.all;
+    }
+};
+
+/// A texture of the game's.
+pub const Texture = struct {
     handle: u64,
+    states: States,
 
-    /// D3D12's resource state or Vulkan's image layout between frames. 0 for shader read.
-    state: u32 = 0,
+    /// What it is, where its API can't say, which is only Vulkan.
+    what: ?What = null,
 
-    /// Vulkan's can't be asked, so its `VkFormat`, size and levels.
-    format: u32 = 0,
-    width: u32 = 0,
-    height: u32 = 0,
-    levels: u32 = 1,
-
-    /// Only levels no bigger than this, or the smallest if they all are. 0 for all.
-    largest: u32 = 0,
-
-    /// The first level to read, of one of that size.
-    pub fn first(t: *const Texture2D, width: u32, height: u32, levels: u32) u32 {
-        if (t.largest == 0 or levels > 32) return 0;
-        var l: u32 = 0;
-        while (l + 1 < levels and @max(width, height) >> @intCast(l) > t.largest) l += 1;
-        // A copy of blocks has to start with whole ones
-        while (l > 0 and ((width >> @intCast(l)) % 4 != 0 or (height >> @intCast(l)) % 4 != 0)) l -= 1;
-        return l;
-    }
+    /// `format` is as its API numbers it, and `family` the only queues that have it, if that's known.
+    pub const What = struct { format: u32, width: u32, height: u32, levels: u32, layers: u32 = 1, samples: u32 = 1, depth: u32 = 1, is_2d: bool = true, is_sparse: bool = false, family: ?u32 = null };
 };
 
-test "the first level for a small picture" {
-    const t: Texture2D = .{ .handle = 0, .largest = 64 };
-    try std.testing.expectEqual(4, t.first(1024, 512, 11));
-    try std.testing.expectEqual(1, t.first(1024, 512, 2));
-    try std.testing.expectEqual(0, t.first(64, 64, 7));
-    // 8 of 1000 is 125
-    try std.testing.expectEqual(1, t.first(1000, 1000, 10));
-    try std.testing.expectEqual(0, (Texture2D{ .handle = 0 }).first(4096, 4096, 13));
+/// The smallest level that isn't smaller than `side`.
+pub fn levelFor(width: u32, height: u32, levels: u32, side: u32) u32 {
+    var l: u32 = 0;
+    while (l + 1 < @min(levels, 32) and @max(width, height) >> @intCast(l + 1) >= side) l += 1;
+    return l;
 }
 
-/// Why `read` gave `Unsupported`, said as `it isn't a 2D texture`.
-pub const Unsupported = union(enum) {
-    /// This graphics API's textures can't be read.
-    api,
+/// The size of what's `width` by `height` in `side` by `side`, never bigger than it is.
+pub fn fitted(width: u32, height: u32, side: u32) [2]u32 {
+    const longest = @max(width, height);
+    if (longest <= side) return .{ width, height };
+    var out: [2]u32 = .{ width, height };
+    for (&out) |*x| x.* = @max(1, @as(u32, @intCast(@as(u64, x.*) * side / longest)));
+    return out;
+}
 
+test fitted {
+    try std.testing.expectEqual([2]u32{ 64, 1 }, fitted(4096, 4, 64));
+    try std.testing.expectEqual([2]u32{ 128, 72 }, fitted(3840, 2160, 128));
+    try std.testing.expectEqual([2]u32{ 16, 8 }, fitted(16, 8, 64));
+}
+
+/// Why something gave `Unsupported`, said as `it isn't a 2D texture`.
+pub const Unsupported = union(enum) {
     not_2d,
 
     /// Its samples.
     multisampled: u32,
 
-    size: struct { width: u32, height: u32, levels: u32 },
-
-    /// A format that can't be read back, as each API numbers it.
     dxgi: Dxgi,
+
+    /// D3D8's too, whose numbers are the same.
     d3d9: os.sys.Win32.Graphics.Direct3D9.D3DFORMAT,
-    vulkan: u32,
+
+    /// An internal format.
     opengl: u32,
 
-    /// Compressed, in an OpenGL that can't read those back.
-    compressed,
+    /// A `VkFormat`.
+    vulkan: u32,
+
+    /// The game didn't say it would be.
+    not_copyable,
+
+    /// Nothing's been put in it yet.
+    empty,
+
+    /// Only parts of it are in memory.
+    sparse,
+
+    /// Set up for a queue this isn't on.
+    other_queue,
+
+    /// The pass only tests against it, so what it's in can't be told there.
+    only_tested,
 
     pub fn format(u: Unsupported, w: *std.Io.Writer) std.Io.Writer.Error!void {
         switch (u) {
-            .api => try w.writeAll("this graphics API's textures can't be read"),
             .not_2d => try w.writeAll("it isn't a 2D texture"),
             .multisampled => |n| try w.print("it's multisampled, with {d} samples", .{n}),
-            .size => |s| try w.print("it's {d} by {d} with {d} levels", .{ s.width, s.height, s.levels }),
-            .dxgi => |f| try formatNamed(w, f),
-            .d3d9 => |f| try formatNamed(w, f),
-            .vulkan => |f| try formatNamed(w, @as(@import("vulkan").Vulkan.VkFormat, @fromBackingInt(@bitCast(f)))),
+            inline .dxgi, .d3d9 => |f| if (std.enums.tagName(@TypeOf(f), f)) |name| try w.print("its format, {s}, can't be read", .{name}) else try w.print("its format, {d}, can't be read", .{@backingInt(f)}),
             .opengl => |f| try w.print("its format, OpenGL's 0x{X}, can't be read", .{f}),
-            .compressed => try w.writeAll("it's compressed, and this OpenGL can't read those"),
+            .vulkan => |f| if (std.enums.tagName(Vk.VkFormat, @fromBackingInt(@bitCast(f)))) |name| try w.print("its format, {s}, can't be read", .{name}) else try w.print("its format, {d}, can't be read", .{f}),
+            .not_copyable => try w.writeAll("the game made it so it can't be copied"),
+            .empty => try w.writeAll("the game hasn't put anything in it yet"),
+            .sparse => try w.writeAll("the game only has parts of it in memory"),
+            .other_queue => try w.writeAll("another of the game's queues has it"),
+            .only_tested => try w.writeAll("this pass only tests against it, so look at one before it"),
         }
-    }
-
-    fn formatNamed(w: *std.Io.Writer, f: anytype) std.Io.Writer.Error!void {
-        if (std.enums.tagName(@TypeOf(f), f)) |name| return w.print("its format, {s}, can't be read", .{name});
-        try w.print("its format, {d}, can't be read", .{@backingInt(f)});
     }
 };
 
-/// A texture read back, every level, in its own format.
+pub fn unsupported(why: *Unsupported, given: Unsupported) error{Unsupported} {
+    why.* = given;
+    return error.Unsupported;
+}
+
+/// A texture read back in its own format, or a depth as R32 or R16.
 pub const Read = struct {
     width: u32,
     height: u32,
@@ -439,140 +470,52 @@ pub const Read = struct {
 
     /// The biggest level first, each from its top left with no gaps.
     pixels: []u8,
-};
 
-/// A `Read` filled a level at a time.
-pub const Levels = struct {
-    read: Read,
-    block: texzel.core.format.Block,
-
-    /// Which of the texture's the biggest here is.
-    first: u32,
-
-    /// Where the next level goes.
-    at: usize = 0,
-
-    /// For a texture that size, from level `first`. `format` must have a texzel name, as `fromDxgi` and `fromVulkan` give.
-    pub fn init(a: std.mem.Allocator, why: *Unsupported, format: Format, width: u32, height: u32, levels: u32, first: u32) CaptureError!Levels {
-        const block = format.block().?;
-        if (width == 0 or height == 0 or levels == 0 or levels > 32) return unsupported(why, .{ .size = .{ .width = width, .height = height, .levels = levels } });
-        var all: usize = 0;
-        for (first..levels) |l| all += size(block, width, height, @intCast(l)).bytes();
-        return .{ .read = .{ .width = @max(width >> @intCast(first), 1), .height = @max(height >> @intCast(first), 1), .levels = levels - first, .format = format, .pixels = try a.alloc(u8, all) }, .block = block, .first = first };
-    }
-
-    /// The rows of blocks of the texture's level `l`, and how long each is.
-    pub const Shape = struct {
-        row: usize,
-        rows: u32,
-
-        fn bytes(s: Shape) usize {
-            return s.row * s.rows;
+    /// Has its last row first. Only for one level.
+    pub fn turnOver(r: *Read) void {
+        const rows: Rows = .of(r.format, r.width, r.height, 0);
+        for (0..rows.count / 2) |y| {
+            const other = r.pixels[(rows.count - 1 - y) * rows.row ..][0..rows.row];
+            for (r.pixels[y * rows.row ..][0..rows.row], other) |*x, *o| std.mem.swap(u8, x, o);
         }
-    };
-
-    fn size(block: texzel.core.format.Block, width: u32, height: u32, l: u5) Shape {
-        const w = @max(width >> l, 1);
-        const h = @max(height >> l, 1);
-        return .{ .row = @as(usize, (w + block.width - 1) / block.width) * block.bytes, .rows = (h + block.height - 1) / block.height };
-    }
-
-    pub fn shape(x: *const Levels, l: u32) Shape {
-        return size(x.block, x.read.width, x.read.height, @intCast(l - x.first));
-    }
-
-    /// The next level, its rows of blocks `pitch` bytes apart.
-    pub fn add(x: *Levels, from: [*]const u8, pitch: usize, l: u32) void {
-        const s = x.shape(l);
-        for (0..s.rows) |y| @memcpy(x.read.pixels[x.at + y * s.row ..][0..s.row], from[y * pitch ..][0..s.row]);
-        x.at += s.bytes();
-    }
-
-    /// Where the next level goes, for what writes it packed.
-    pub fn place(x: *Levels, l: u32) []u8 {
-        const room = x.read.pixels[x.at..][0..x.shape(l).bytes()];
-        x.at += room.len;
-        return room;
-    }
-
-    pub fn deinit(x: *Levels, a: std.mem.Allocator) void {
-        a.free(x.read.pixels);
     }
 };
 
-/// Reads back every level of `texture`, allocated with `a`. `on` and `chain` are as in `Guest`. Runs on the render thread and waits for the GPU.
-pub fn read(a: std.mem.Allocator, on: anytype, texture: Texture2D, chain: Chain, why: *Unsupported) CaptureError!Read {
-    return switch (on) {
-        .d3d8 => |handles| if (x86) d3d8.readTexture(a, handles, texture, why) else unsupported(why, .api),
-        .d3d9 => |handles| d3d9.readTexture(a, handles, texture, why),
-        .d3d10 => |handles| d3d10.readTexture(a, handles, texture, why),
-        .d3d11 => |handles| d3d11.readTexture(a, handles, texture, why),
-        .d3d12 => |handles| d3d12.readTexture(a, handles, texture, why),
-        .opengl => opengl.readTexture(a, texture, why),
-        .vulkan => |handles| vulkan.readTexture(a, handles, texture, chain, why),
-    };
-}
+/// The rows of blocks of a level, and how many bytes each is.
+pub const Rows = struct {
+    row: usize,
+    count: usize,
 
-/// Says `given` in `why`.
-pub fn unsupported(why: *Unsupported, given: Unsupported) error{Unsupported} {
-    why.* = given;
-    return error.Unsupported;
-}
+    pub fn of(format: Format, width: u32, height: u32, level: u32) Rows {
+        const block = format.block().?;
+        const w: usize = @max(width >> @intCast(level), 1);
+        const h: usize = @max(height >> @intCast(level), 1);
+        return .{ .row = (w + block.width - 1) / block.width * block.bytes, .count = (h + block.height - 1) / block.height };
+    }
 
-test "levels are packed as their blocks are" {
-    const a = std.testing.allocator;
-    var why: Unsupported = .api;
-    var x: Levels = try .init(a, &why, .bc1_rgba_unorm, 10, 4, 3, 0);
-    defer x.deinit(a);
-    // 3 by 1 blocks, then 2 by 1, then 1 by 1, of 8 bytes
-    try std.testing.expectEqual(48, x.read.pixels.len);
-    const rows: [2][32]u8 = .{ @splat(1), @splat(2) };
-    x.add(@ptrCast(&rows), 32, 0);
-    try std.testing.expectEqualSlices(u8, &@as([24]u8, @splat(1)), x.read.pixels[0..24]);
-    x.add(@ptrCast(&rows), 32, 1);
-    x.add(@ptrCast(&rows), 32, 2);
-    try std.testing.expectEqual(48, x.at);
-    try std.testing.expectEqual(Format.bc1_rgba_unorm, fromDxgi(.DXGI_FORMAT_BC1_TYPELESS).?);
-    try std.testing.expectEqual(null, fromDxgi(.DXGI_FORMAT_NV12));
-    var said: std.Io.Writer.Allocating = .init(a);
-    defer said.deinit();
-    try said.writer.print("{f}", .{Unsupported{ .dxgi = .DXGI_FORMAT_NV12 }});
-    try std.testing.expectEqualStrings("its format, DXGI_FORMAT_NV12, can't be read", said.written());
-}
-
-/// Reads back the frame about to be shown, `size` pixels, allocated with `a`. `on` and `chain` are as in `Guest`. Runs on the render thread and waits for the GPU.
-pub fn capture(a: std.mem.Allocator, on: anytype, size: [2]u32, chain: Chain) CaptureError!Captured {
-    return switch (on) {
-        .d3d8 => |handles| if (x86) d3d8.capture(a, handles) else error.Failed,
-        .d3d9 => |handles| d3d9.capture(a, handles),
-        .d3d10 => |handles| d3d10.capture(a, handles),
-        .d3d11 => |handles| d3d11.capture(a, handles),
-        .d3d12 => |handles| d3d12.capture(a, handles),
-        .opengl => |handles| opengl.capture(a, handles, size),
-        .vulkan => |handles| vulkan.capture(a, handles, size, chain),
-    };
-}
-
-test "a clip in pixels, and where a command is in every list together" {
-    var f: Frame = .{ .lists = &.{}, .origin = .{ 10, 0 }, .scale = 2, .width = 100, .height = 50 };
-    try std.testing.expectEqual([4]i32{ 10, 4, 60, 50 }, f.cut(.{ 15, 2, 40, 900 }).?);
-    try std.testing.expectEqual(null, f.cut(.{ 70, 0, 80, 10 }));
-
-    const corner: Vertex = .{ .x = 0, .y = 0, .u = 0, .v = 0, .color = 0 };
-    const all: [4]f32 = .{ 0, 0, 900, 900 };
-    f.lists = &.{
-        .{ .vertices = &@as([3]Vertex, @splat(corner)), .indices = &.{ 0, 1, 2 }, .commands = &.{.{ .clip = all, .texture = 0, .first = 0, .count = 3, .vertex = 0 }} },
-        .{ .vertices = &@as([5]Vertex, @splat(corner)), .indices = &.{ 0, 1, 2, 0, 1, 2 }, .commands = &.{.{ .clip = all, .texture = 7, .first = 3, .count = 3, .vertex = 1 }} },
-    };
-    var draws = f.draws();
-    try std.testing.expectEqual(Draws.Draw{ .cut = .{ 0, 0, 100, 50 }, .texture = 7, .first = 6, .count = 3, .vertex = 4, .vertices = 4, .erase = false, .sharp = false }, draws.next().?);
-    try std.testing.expectEqual(null, draws.next());
-}
+    pub fn bytes(r: Rows) usize {
+        return r.row * r.count;
+    }
+};
 
 test {
-    _ = @import("tests.zig");
+    _ = bytecode;
+    if (has_d3d8) _ = d3d8;
+    _ = d3d9;
     _ = d3d11;
+    _ = d3d12;
+    _ = @import("d3d12/views_tests.zig");
+    _ = drawing;
+    _ = @import("inputs.zig");
+    _ = d3d11.drawing.Screen;
+    _ = d3d11.drawing.Picture;
     _ = Image;
-    _ = Live;
-    _ = Desktop;
+    _ = Shared;
+    _ = @import("views_tests.zig");
+    _ = @import("d3d9/views_tests.zig");
+    _ = @import("vulkan/views_tests.zig");
+    _ = @import("opengl/views_tests.zig");
+    _ = opengl;
+    _ = vulkan;
+    _ = @import("tests.zig");
 }

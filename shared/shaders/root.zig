@@ -5,6 +5,7 @@ const os = @import("lib_os");
 const S = @import("slang").Slang;
 const wraith = @import("wraith");
 const d3d9 = @import("d3d9.zig");
+pub const disassemble = @import("text.zig").of;
 const W = wraith.Wraith;
 const skry = wraith.skry;
 const Allocator = std.mem.Allocator;
@@ -334,4 +335,5 @@ test messagesOf {
 
 test {
     _ = d3d9;
+    _ = @import("text.zig");
 }

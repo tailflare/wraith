@@ -63,6 +63,33 @@ fn shaderLater(s: *Served, source: *const W.ShaderSource, resolver: rt.Resolver)
     rt.resolve(resolver, Shader.from(s.shader(rt.holding(&resolver), source.*)));
 }
 
+const Disassembled = skry.Result(W.ShaderError, skry.String);
+
+pub fn disassembleShader(s: *Served, bytecode: []const u8) Skry.Promise(Disassembled) {
+    const pair = rt.make(s.runtime, Skry.Promise(Disassembled)) catch return .none;
+    const copy = rt.holding(&pair.resolver).dupe(u8, bytecode) catch {
+        pair.resolver.fail(.internal);
+        return pair.promise;
+    };
+    s.group.concurrent(s.io, disassembleLater, .{ s, copy, pair.resolver }) catch pair.resolver.fail(.internal);
+    return pair.promise;
+}
+
+fn disassembleLater(s: *Served, bytecode: []const u8, resolver: rt.Resolver) void {
+    defer skry_rt.letGo();
+    rt.resolve(resolver, Disassembled.from(s.textOf(rt.holding(&resolver), bytecode)));
+}
+
+fn textOf(s: *Served, a: std.mem.Allocator, bytecode: []const u8) W.ShaderError.Error!skry.String {
+    if (builtin.cpu.arch != .x86_64) return rt.explain(s.runtime, error.Unsupported, "only the x64 helper can disassemble shaders", .{});
+    return .from(shaders.disassemble(a, s.folder, bytecode) catch |err| return switch (err) {
+        error.OutOfMemory => rt.explain(s.runtime, error.Failed, "out of memory", .{}),
+        error.NotLoaded => rt.explain(s.runtime, error.Failed, "can't load what reads it from {s}", .{s.folder}),
+        error.Unknown => rt.explain(s.runtime, error.Unsupported, "it isn't DXIL or SPIR-V", .{}),
+        error.Broken => rt.explain(s.runtime, error.Failed, "its bytecode is broken", .{}),
+    });
+}
+
 pub fn reportCrash(s: *Served, at: L.Crash) Skry.Promise(L.AfterCrash) {
     const pair = rt.make(s.runtime, Skry.Promise(L.AfterCrash)) catch return .none;
     const copy = s.unit.copyOf("Wraith.Link.Crash", &at, rt.holding(&pair.resolver)) catch {

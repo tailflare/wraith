@@ -1,7 +1,7 @@
 //! ImGui viewports: windows for panels dragged out of the main one, each a `W.Window`. Positions are from the main window's top left. On its own thread.
 
 const std = @import("std");
-const gpu = @import("lib_gpu");
+const d3d11 = @import("lib_gpu").d3d11.drawing;
 const imgui = @import("lib_imgui");
 const kit = @import("lib_ui");
 const math = @import("lib_math");
@@ -52,8 +52,8 @@ pub const Places = struct {
 };
 
 pub const Drawing = struct {
-    device: gpu.d3d11.Device,
-    drawer: *gpu.d3d11.Drawer,
+    device: d3d11.On,
+    drawer: *d3d11.Drawer,
 
     /// Maps its textures to `Surface.draw`'s, if those are from another device.
     names: ?*const kit.Surface.Names = null,
@@ -96,7 +96,7 @@ const Data = struct {
     /// As last set, or moved by the player.
     shape: W.WindowShape,
 
-    screen: ?gpu.d3d11.Screen = null,
+    screen: ?d3d11.Screen = null,
 
     /// Shown after its first frame, with `showWindow`'s settings.
     appearing: ?struct { activate: bool } = null,

@@ -14,6 +14,7 @@ const Loops = @import("Loops.zig");
 const Patches = @import("places/Patches.zig");
 const Listed = @import("Listed.zig");
 const Rendering = @import("Rendering.zig");
+const Replacing = @import("Replacing.zig");
 const Rewrites = @import("Rewrites.zig");
 const Running = @import("Running.zig");
 const Starts = @import("Starts.zig");
@@ -54,6 +55,7 @@ tweaks: Tweaks,
 watching: Watching,
 debugging: Debugging,
 rendering: Rendering,
+replacing: Replacing,
 
 /// Why the last watch didn't start, and where that was to be.
 watch_problem: struct { address: usize = 0, text: lib_view.Text = .{} } = .{},
@@ -90,6 +92,9 @@ asset: ?AssetGo = null,
 
 /// Textures are opened upside down, as the last was.
 flips_textures: bool = false,
+
+/// Textures are opened without tone mapping, as the last was.
+clips_textures: bool = false,
 
 /// One to be shown where it is, likewise.
 raise: ?*Page = null,
@@ -180,7 +185,7 @@ pub const Over = struct {
 };
 
 pub fn init(a: std.mem.Allocator, api: W.Api, tool: W.Tool, project: *Edits) Shared {
-    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .titles = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .{ .api = api } };
+    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .titles = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .init(a, api), .replacing = .{ .a = a, .api = api } };
 }
 
 /// Each frame, before anything's built.
@@ -192,6 +197,10 @@ pub fn follow(s: *Shared) void {
     s.tweaks.follow();
     s.debugging.follow();
     s.symbols.follow();
+    if (s.replacing.follow()) {
+        if (s.replacing.takeShown()) |what| s.rendering.unmark(&what);
+        s.again();
+    }
 }
 
 /// The file at `path` is the one in use.
@@ -201,6 +210,7 @@ pub fn edits(s: *Shared, path: []const u8) void {
 
 pub fn deinit(s: *Shared) void {
     s.rewrites.deinit();
+    s.replacing.deinit();
     s.rendering.deinit();
     s.calls.stop();
     s.patches.deinit();

@@ -86,7 +86,7 @@ const Docks = struct {
     fn work(d: *Docks, at: W.Layout) void {
         const sides = at.across(0.3);
         sides.tabs(&[_]skry.String{.from("list")});
-        sides.documents(.init(d, buildEmpty));
+        sides.documents(&.{}, .init(d, buildEmpty));
     }
 
     fn look(_: *Docks, at: W.Layout) void {

@@ -148,7 +148,7 @@ fn addApp(l: Layers, tests: Tests, name: []const u8, path: []const u8, descripti
     common.addResources(b, exe, description, b.path("shared/resources/wraith.manifest"));
     common.ship(b, exe, "bin");
     const tested = l.app(path);
-    tests.add(&.{tested});
+    tests.addAs(tested, .{ .split = true });
     return .{ .exe = exe, .tested = tested };
 }
 
@@ -218,7 +218,7 @@ fn installInGame(l: Layers, tests: Tests, boot: Boot) void {
     const fake_zig = l.t.library(b.fmt("fake_zig_{s}", .{arch}), fake);
     boot.options.addOptionPath(b.fmt("fake_{s}", .{arch}), fake_zig.getEmittedBin());
 
-    tests.add(&l.lib.all());
+    for (l.lib.all()) |m| tests.addAs(m, .{ .alone = m == l.lib.window });
     const runtime_tests = l.runtime();
     // .NET stays in a process for good, so plugins in Wraith's .NET are tested in another process
     const dotnet_tests = l.runtimeFrom("host/runtime/tests_dotnet.zig");
@@ -231,11 +231,13 @@ fn installInGame(l: Layers, tests: Tests, boot: Boot) void {
         m.addImport("test_clr_game", clr_game);
         m.addImport("test_dotnet_plugin", dotnet_fake);
     }
-    if (tests.covers("host/runtime/tests_dotnet.zig")) tests.addCompiled(b.addTest(.{ .name = "tests_dotnet", .root_module = dotnet_tests, .filters = &.{"tests_dotnet"} }));
+    tests.addAs(dotnet_tests, .{ .name = "tests_dotnet", .filters = &.{"tests_dotnet"} });
     const code = l.code();
     const hook_tests = l.code().hook;
     hook_tests.addCSourceFile(.{ .file = b.path("host/hook/unwind_tests.c") });
-    tests.add(&.{ code.@"asm", code.mem, code.debug, hook_tests, l.gfx(code.hook), l.input(code.hook), runtime_tests, l.script(), l.fibers(), l.helper(), l.proxy("version") });
+    tests.add(&.{ code.@"asm", code.mem, code.debug, hook_tests, l.gpu(code.hook), l.script(), l.fibers(), l.helper(), l.proxy("version") });
+    tests.addAs(runtime_tests, .{ .split = true });
+    tests.addAs(l.input(code.hook), .{ .alone = true });
 }
 
 /// `tests/fakes/game.zig` as `name`_<arch>.exe.
@@ -299,15 +301,15 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
     options.addOptionPath("cpp", l.t.library(b.fmt("fake_cpp_{s}", .{l.t.arch()}), cpp).getEmittedBin());
 
     // Missing languages get an empty path, and tests skip them
-    if (rust.triple(l.t)) |triple| {
-        const skry = rust.crate(l.t, triple, .{ .name = "skry", .root = v.skry_rust });
-        const skryrt = rust.crate(l.t, triple, .{ .name = "skryrt", .root = v.rt_rust, .deps = &.{.{ "skry", skry }} });
-        const math = rust.crate(l.t, triple, .{ .name = "wraith_math", .root = v.math_rust, .deps = &.{.{ "skry", skry }} });
-        const gpu = rust.crate(l.t, triple, .{ .name = "wraith_gpu", .root = v.gpu_rust, .deps = &.{.{ "skry", skry }} });
-        const ui = rust.crate(l.t, triple, .{ .name = "wraith_ui", .root = v.ui_rust, .deps = &.{ .{ "skry", skry }, .{ "wraith_math", math } } });
-        const api = rust.crate(l.t, triple, .{ .name = "wraith", .root = v.api_rust, .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_gpu", gpu }, .{ "wraith_ui", ui } } });
-        const example = rust.crate(l.t, triple, .{ .name = "wraith_tests_plugins", .root = v.example.rust, .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_gpu", gpu }, .{ "wraith_ui", ui }, .{ "wraith", api } } });
-        options.addOptionPath("rust", rust.crate(l.t, triple, .{ .name = b.fmt("fake_rust_{s}", .{l.t.arch()}), .root = b.path("tests/plugins/fake.rs"), .kind = "cdylib", .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_gpu", gpu }, .{ "wraith_ui", ui }, .{ "wraith", api }, .{ "wraith_tests_plugins", example } } }));
+    if (rust.targetOf(l.t)) |target| {
+        const skry = rust.crate(l.t, target, .{ .name = "skry", .root = v.skry_rust });
+        const skryrt = rust.crate(l.t, target, .{ .name = "skryrt", .root = v.rt_rust, .deps = &.{.{ "skry", skry }} });
+        const math = rust.crate(l.t, target, .{ .name = "wraith_math", .root = v.math_rust, .deps = &.{.{ "skry", skry }} });
+        const gpu = rust.crate(l.t, target, .{ .name = "wraith_gpu", .root = v.gpu_rust, .deps = &.{.{ "skry", skry }} });
+        const ui = rust.crate(l.t, target, .{ .name = "wraith_ui", .root = v.ui_rust, .deps = &.{ .{ "skry", skry }, .{ "wraith_math", math } } });
+        const api = rust.crate(l.t, target, .{ .name = "wraith", .root = v.api_rust, .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_gpu", gpu }, .{ "wraith_ui", ui } } });
+        const example = rust.crate(l.t, target, .{ .name = "wraith_tests_plugins", .root = v.example.rust, .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_gpu", gpu }, .{ "wraith_ui", ui }, .{ "wraith", api } } });
+        options.addOptionPath("rust", rust.crate(l.t, target, .{ .name = b.fmt("fake_rust_{s}", .{l.t.arch()}), .root = b.path("tests/plugins/fake.rs"), .kind = "cdylib", .deps = &.{ .{ "skry", skry }, .{ "skryrt", skryrt }, .{ "wraith_math", math }, .{ "wraith_gpu", gpu }, .{ "wraith_ui", ui }, .{ "wraith", api }, .{ "wraith_tests_plugins", example } } }));
     } else options.addOption([]const u8, "rust", "");
     if (cs.runtimeId(l.t)) |rid| {
         options.addOptionPath("cs", cs.library(l.t, rid, "tests/plugins/cs", "Fake", &fakeCs(v)));

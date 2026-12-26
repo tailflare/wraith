@@ -66,6 +66,7 @@ test {
     _ = @import("held.zig");
     _ = @import("xinput.zig");
     _ = @import("Pads.zig");
+    _ = @import("Motors.zig");
     _ = @import("GamingInput.zig");
     _ = @import("GameInput.zig");
     _ = @import("DInput.zig");

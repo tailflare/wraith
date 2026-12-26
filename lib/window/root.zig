@@ -107,8 +107,17 @@ pub fn clientSize(window: Handle) Size {
 
 /// Invisible, for tests and for finding things out. `destroy` it, from this thread.
 pub fn createHidden() error{CreateWindowFailed}!Handle {
+    return createHiddenAs(.{});
+}
+
+/// Topmost from the start, as Windows can ignore `HWND_TOPMOST` for a window never shown.
+pub fn createHiddenTopmost() error{CreateWindowFailed}!Handle {
+    return createHiddenAs(.{ .WS_EX_TOPMOST = true });
+}
+
+fn createHiddenAs(style: W.WINDOW_EX_STYLE) error{CreateWindowFailed}!Handle {
     const class = std.unicode.utf8ToUtf16LeStringLiteral("STATIC");
-    const made = W.CreateWindowExW(.{}, class, null, W.WINDOW_STYLE.WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, sys.none(Handle), sys.none(W.HMENU), sys.none(F.HINSTANCE), null);
+    const made = W.CreateWindowExW(style, class, null, W.WINDOW_STYLE.WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, sys.none(Handle), sys.none(W.HMENU), sys.none(F.HINSTANCE), null);
     return sys.opt(made) orelse error.CreateWindowFailed;
 }
 
@@ -152,6 +161,22 @@ pub fn makeBorderless(window: Handle, width: u32, height: u32, how: Borderless) 
     const over: u32 = @intFromBool(how.overhang and w == area.width and h == area.height);
     place(window, .{ .x = x, .y = y - @as(i32, @intCast(over)), .width = w, .height = h + over });
     return was;
+}
+
+/// As `Borderless.overhang`, for one that covers its monitor exactly without a frame. False for any other.
+pub fn overhang(window: Handle) bool {
+    var info: Gdi.MONITORINFO = .{ .cbSize = @sizeOf(Gdi.MONITORINFO) };
+    if (!sys.ok(Gdi.GetMonitorInfoW(Gdi.MonitorFromWindow(window, .MONITOR_DEFAULTTONEAREST), &info))) return false;
+    const area = rectOf(info.rcMonitor);
+    if (!std.meta.eql(outerRect(window), area) or !std.meta.eql(screenRect(window), area)) return false;
+    place(window, .{ .x = area.x, .y = area.y - 1, .width = area.width, .height = area.height + 1 });
+    return true;
+}
+
+/// Where it is on the screen, with its frame.
+pub fn outerRect(window: Handle) Rect {
+    var rect: F.RECT = .{};
+    return if (sys.ok(W.GetWindowRect(window, &rect))) rectOf(rect) else .{};
 }
 
 /// Back as `makeBorderless` found it. Doesn't wait either.
@@ -481,13 +506,24 @@ test "borderless over its monitor or centred, and back" {
     try std.testing.expect(dpiScale(window) >= 1);
 }
 
+/// Says why if Windows won't, as it didn't once.
+fn setTopmost(window: Handle, on: bool) !void {
+    const is_set = sys.ok(W.SetWindowPos(window, if (on) W.HWND_TOPMOST else W.HWND_NOTOPMOST, 0, 0, 0, 0, raise));
+    const err = sys.Win32.Foundation.GetLastError();
+    if (is_set and isTopmost(window) == on) return;
+    var pid: u32 = 0;
+    const active = W.GetForegroundWindow();
+    _ = W.GetWindowThreadProcessId(active, &pid);
+    std.debug.print("SetWindowPos gave {}, {t}, with {x} of process {d} active\n", .{ is_set, err, @backingInt(active), pid });
+    return error.NotSet;
+}
+
 test "brought to front above a topmost window, and back out from among them" {
     const over = try createHidden();
     defer destroy(over);
     const w = try createHidden();
     defer destroy(w);
-    _ = W.SetWindowPos(over, W.HWND_TOPMOST, 0, 0, 0, 0, raise);
-    try std.testing.expect(isTopmost(over));
+    try setTopmost(over, true);
     try std.testing.expect(!isAbove(w, over));
     bringToFront(w, over);
     pump();
@@ -520,7 +556,7 @@ test "brought over a window in order, among the topmost if it is, and back out" 
     defer destroy(second);
     // Asked again, as it may have been raised since, they keep their order
     for ([_]bool{ false, true, true, false }) |topmost| {
-        _ = W.SetWindowPos(over, if (topmost) W.HWND_TOPMOST else W.HWND_NOTOPMOST, 0, 0, 0, 0, raise);
+        try setTopmost(over, topmost);
         if (!topmost) for ([_]Handle{ first, second }) |w| leaveFront(w, over);
         pump();
         try std.testing.expectEqual(topmost, isTopmost(over));

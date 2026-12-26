@@ -58,7 +58,7 @@ pub const Context = struct {
         return !std.mem.startsWith(u8, std.mem.span(version), "1.1");
     }
 
-    /// For `gpu.Guest`.
+    /// For `gpu.read` and `render.Painter`.
     pub fn handles(c: Context) struct { context: usize, dc: usize } {
         return .{ .context = @bitCast(@backingInt(c.context)), .dc = @bitCast(@backingInt(c.dc)) };
     }

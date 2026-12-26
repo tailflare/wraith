@@ -1,7 +1,8 @@
 //! Formats numbers so they're easy to read, usually in the frame's `scratch`.
 
 const std = @import("std");
-const number = @import("lib_view").numbers.commas;
+const numbers = @import("lib_view").numbers;
+const number = numbers.commas;
 const W = @import("wraith").Wraith;
 
 /// Nanoseconds since Windows started, for timings.
@@ -17,11 +18,7 @@ pub fn time(a: std.mem.Allocator, ns: u64) []const u8 {
 }
 
 pub fn size(a: std.mem.Allocator, bytes: u64) []const u8 {
-    const f: f64 = @floatFromInt(bytes);
-    if (bytes < 1 << 10) return say(a, "{d} B", .{bytes});
-    if (bytes < 100 << 10) return say(a, "{d:.1} KB", .{f / (1 << 10)});
-    if (bytes < 1 << 30) return say(a, "{d:.1} MB", .{f / (1 << 20)});
-    return say(a, "{d:.1} GB", .{f / (1 << 30)});
+    return say(a, "{f}", .{numbers.Memory{ .bytes = bytes }});
 }
 
 pub fn count(a: std.mem.Allocator, n: u64) []const u8 {

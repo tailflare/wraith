@@ -112,6 +112,10 @@ pads_withheld: Things.Newest(bool, unheard),
 /// What plugins run the controllers' motors at.
 rumbles: std.ArrayList(*Rumble) = .empty,
 
+/// Who has every motor stopped, guarded by `stops_lock`.
+stops: std.ArrayList(*RumbleStop) = .empty,
+stops_lock: os.sync.Mutex = .{},
+
 /// The value of `pads_withheld` when modes last changed. Guarded by `lock`.
 pads_game: bool = false,
 
@@ -161,6 +165,7 @@ pub fn deinit(i: *Input) bool {
     i.game_mouse.deinit();
     i.pads_withheld.deinit();
     i.rumbles.deinit(i.a);
+    i.stops.deinit(i.a);
     return true;
 }
 
@@ -199,7 +204,7 @@ pub fn deliver(i: *Input) void {
         h.settleCursor();
         h.sender.settle();
         const held = i.hold.load(.acquire);
-        h.wantCursor(if (held) .hidden else if (i.cursor.load(.acquire)) .shown else .game);
+        h.wantCursor(if (held) .hidden else if (i.cursor.load(.acquire) or h.isBehind()) .shown else .game);
         h.holdCursor(held and h.isInFront());
         // Focus steps toward what it should be each frame
         if (h.focus) |f| f.tick();
@@ -675,6 +680,15 @@ fn listHolds(i: *Input, a: std.mem.Allocator) error{OutOfMemory}![]W.InputHold {
             try out.append(a, h);
         }
     }
+    i.stops_lock.lock();
+    defer i.stops_lock.unlock();
+    for (i.stops.items) |s| {
+        var h = blank;
+        h.kind = .rumbleStopped;
+        h.plugin = .from(try a.dupe(u8, s.thing.things.id));
+        h.active = true;
+        try out.append(a, h);
+    }
     return out.items;
 }
 
@@ -996,6 +1010,44 @@ const Rumble = struct {
     }
 };
 
+/// Every motor stopped, while there's one.
+const RumbleStop = struct {
+    thing: Things.Thing,
+    input: *Input,
+
+    fn create(things: *Things) error{ OutOfMemory, Closing }!*RumbleStop {
+        const i = &things.display.input;
+        const s = try i.a.create(RumbleStop);
+        errdefer i.a.destroy(s);
+        s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .input = i };
+        i.stops_lock.lock();
+        defer i.stops_lock.unlock();
+        try i.stops.ensureUnusedCapacity(i.a, 1);
+        try things.add(&s.thing);
+        i.stops.appendAssumeCapacity(s);
+        if (i.hooked) |h| h.stopMotors(true);
+        return s;
+    }
+
+    pub fn drop(s: *RumbleStop) void {
+        s.thing.drop();
+    }
+
+    fn end(t: *Things.Thing) void {
+        const s = t.as(RumbleStop);
+        const i = s.input;
+        i.stops_lock.lock();
+        defer i.stops_lock.unlock();
+        _ = i.stops.orderedRemove(std.mem.indexOfScalar(*RumbleStop, i.stops.items, s).?);
+        if (i.hooked) |h| h.stopMotors(i.stops.items.len > 0);
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const s = t.as(RumbleStop);
+        s.input.a.destroy(s);
+    }
+};
+
 /// The newest's, or the game's own without one. Under `lock`.
 fn settleRumble(i: *Input, pad: u8) void {
     var newest: ?lib.Sender.Vibration = null;
@@ -1161,6 +1213,10 @@ pub const Api = opaque {
     pub fn rumble(x: *Api, pad: u8, slow: f32, fast: f32) W.InputError.Error!Skry.Owned {
         const speed = lib.Sender.speed;
         return .from(Rumble.create(x.things(), pad, .{ .wLeftMotorSpeed = speed(slow), .wRightMotorSpeed = speed(fast) }) catch |err| return codeOf(err));
+    }
+
+    pub fn stopRumble(x: *Api) Skry.Owned {
+        return .from(RumbleStop.create(x.things()) catch return .none);
     }
 };
 

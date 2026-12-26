@@ -1,6 +1,6 @@
 namespace Wraith.Studio;
 
-/// What the picture no longer says this game can't do.
+/// What the status bar no longer says this game can't do.
 [Saved, Hidden, Scope(game)]
 struct ClosedNotices {
     camera: bool = false,

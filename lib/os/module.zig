@@ -195,6 +195,40 @@ pub fn section(base: usize, name: []const u8) error{InvalidImage}!?Section {
     return null;
 }
 
+/// The game's code: `.text`, or the first section that runs, as packers rename them.
+pub fn code(base: usize) error{InvalidImage}!?Section {
+    var it = try sections(base);
+    var first: ?Section = null;
+    while (it.next()) |s| if (s.executable) {
+        if (std.mem.eql(u8, s.name(), ".text")) return s;
+        if (first == null) first = s;
+    };
+    return first;
+}
+
+/// The section that runs with `address` in it, as packers can split the code, or `code`.
+pub fn codeAt(base: usize, address: usize) error{InvalidImage}!?Section {
+    var it = try sections(base);
+    while (it.next()) |s| if (s.executable and address >= s.start and address - s.start < s.len) return s;
+    return code(base);
+}
+
+/// The headers of an image with `all`, for tests.
+pub fn fake(image: []align(8) u8, all: []const struct { name: []const u8, at: u32, len: u32, flags: u32 }) void {
+    std.mem.writeInt(u16, image[0..2], 0x5A4D, .little);
+    std.mem.writeInt(i32, image[0x3c..0x40], 0x40, .little);
+    std.mem.writeInt(u32, image[0x40..0x44], 0x4550, .little);
+    std.mem.writeInt(u16, image[0x46..0x48], @intCast(all.len), .little);
+    for (all, 0..) |s, i| {
+        const h = image[0x58 + i * 40 ..][0..40];
+        @memset(h, 0);
+        @memcpy(h[0..s.name.len], s.name);
+        std.mem.writeInt(u32, h[8..12], s.len, .little);
+        std.mem.writeInt(u32, h[12..16], s.at, .little);
+        std.mem.writeInt(u32, h[36..40], s.flags, .little);
+    }
+}
+
 /// The loader follows forwarders.
 pub fn findExport(base: usize, name: []const u8) ?usize {
     // MSVC's decorated names are at most this
@@ -354,6 +388,21 @@ test "modules by name and address, their headers and exports" {
     // Tests are linked into the exe
     try testing.expectEqual(mainBase(), selfBase());
     try testing.expectError(error.InvalidImage, imageSize(0x10));
+}
+
+test "code is found by whether it runs, when a packer's renamed it" {
+    var image: [0x200]u8 align(8) = @splat(0);
+    const base = @intFromPtr(&image);
+    // Named as in Tales of Berseria, whose code is in both that run
+    fake(&image, &.{ .{ .name = ".tls", .at = 0x1000, .len = 0x100, .flags = 0x4000_0000 }, .{ .name = ".rdata", .at = 0x2000, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".xdata", .at = 0x3000, .len = 0x100, .flags = 0x6000_0060 } });
+    try testing.expectEqual(base + 0x2000, (try code(base)).?.start);
+    try testing.expectEqual(base + 0x3000, (try codeAt(base, base + 0x3010)).?.start);
+    try testing.expectEqual(base + 0x2000, (try codeAt(base, base + 0x1010)).?.start);
+    // One that's named as usual is it, wherever it is
+    fake(&image, &.{ .{ .name = ".rdata", .at = 0x1000, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".text", .at = 0x2000, .len = 0x100, .flags = 0x6000_0020 } });
+    try testing.expectEqual(base + 0x2000, (try code(base)).?.start);
+    fake(&image, &.{.{ .name = ".data", .at = 0x1000, .len = 0x100, .flags = 0x4000_0040 }});
+    try testing.expectEqual(null, try code(base));
 }
 
 test "a function found when it's first wanted" {

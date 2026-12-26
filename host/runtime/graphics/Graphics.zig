@@ -3,8 +3,12 @@
 const std = @import("std");
 const os = @import("lib_os");
 const usage = @import("lib_usage");
-const gfx = @import("host_gfx");
+const presents = @import("host_gpu").presents;
 const gpu = @import("lib_gpu");
+const host_gpu = @import("host_gpu");
+const Observer = host_gpu.Observer;
+const Ours = @import("Ours.zig");
+const Reads = @import("Reads.zig");
 const Queued = @import("Queued.zig");
 const Fibers = @import("host_fibers").Fibers;
 const wraith = @import("wraith");
@@ -16,7 +20,9 @@ const Layers = @import("../overlay/Layers.zig");
 const Phases = @import("Phases.zig");
 const Bridges = @import("../Bridges.zig");
 const Images = @import("Images.zig");
+const Matches = @import("Matches.zig");
 const Things = @import("../Things.zig");
+const Environment = @import("../Environment.zig");
 const Writer = @import("lib_handover").Writer;
 const Reader = @import("lib_handover").Reader;
 const W = wraith.Wraith;
@@ -50,7 +56,7 @@ input: ?*Input = null,
 messages_before: u64 = 0,
 
 /// Null when nothing's hooked, as in tests.
-paths: ?*gfx.Paths = null,
+paths: ?*presents.Paths = null,
 
 /// Held while plugins draw, so nothing is detached from another thread then.
 render_lock: os.sync.Mutex = .{},
@@ -64,12 +70,28 @@ lock: os.sync.Mutex = .{},
 drawers: std.ArrayList(*Drawer) = .empty,
 frame: ?W.Frame = null,
 api: ?W.GraphicsApi = null,
+
+/// Told as what a frame is changes. Null in a test.
+environment: ?*Environment = null,
+
+/// Set as `api` first is.
+first: ?*Fibers.Signal = null,
+
+/// Its device was made before Wraith came.
+is_late: bool = false,
+
 hints: Things.Newest(W.ColorSpace, applyHint),
 queued: Queued,
 fullscreens: Things.Newest(W.Fullscreen, applyFullscreen),
 counts_asked: Things.Newest(bool, applyCounting),
-marks_asked: Things.Newest(gfx.Resources.Marked, gfx.Resources.mark),
-saves_asked: Things.Newest(bool, applySaving),
+marks_asked: Things.Newest(host_gpu.Marked, host_gpu.mark),
+records_asked: Things.Newest(bool, applyRecording),
+matches: Matches = .{},
+
+/// What the game does with its graphics API. Null as `paths` is.
+observer: ?*Observer = null,
+
+reads: Reads = .{},
 
 /// The list `told` goes through, reused. Guarded by `render_lock`.
 telling: std.ArrayList(*Drawer) = .empty,
@@ -77,22 +99,33 @@ telling: std.ArrayList(*Drawer) = .empty,
 /// Where its world's seen from. Null when nothing says, as in some tests.
 layers: ?*Layers = null,
 
-/// Its frames as they play, once something's wanted them.
-live: os.atomic.Value(?*gpu.Live) = .init(null),
+/// Pictures of its frames and textures, once something's wanted one.
+views: os.atomic.Value(?*gpu.Views) = .init(null),
+
+/// The last number `host_gpu.previewed` was given.
+previewed_last: u32 = 0,
 
 /// Looking at the game's DLLs, once it presents.
 looking: Fibers.Group = .{},
 
 /// Don't move it after this. Hooks nothing until `start`.
 pub fn init(g: *Graphics, a: std.mem.Allocator, fibers: *Fibers) void {
-    g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .pacing = .init(a), .queued = .{ .time = usage.timing.find("", .scope, "Waiting for the graphics card") catch null }, .hints = .{ .a = a }, .fullscreens = .{ .a = a }, .counts_asked = .{ .a = a }, .marks_asked = .{ .a = a }, .saves_asked = .{ .a = a } };
+    g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .pacing = .init(a), .queued = .{ .time = usage.timing.find("", .scope, "Waiting for the graphics card") catch null }, .hints = .{ .a = a }, .fullscreens = .{ .a = a }, .counts_asked = .{ .a = a }, .marks_asked = .{ .a = a }, .records_asked = .{ .a = a } };
 }
 
 /// Adds the phases from `unit`, the API's. What rounds are for goes through `bridges`.
 pub fn declare(g: *Graphics, unit: *const Unit, variant: usize, bridges: *Bridges) error{OutOfMemory}!void {
     g.phases.bridges = bridges;
     try g.phases.declare(unit, variant, true);
-    g.phases.phaseOf(W.DrawUi).opens = .{ .context = g, .call = copyLive };
+    g.phases.phaseOf(W.DrawUi).opens = .{ .context = g, .call = stepViews };
+}
+
+/// Sets `signal` at the first present, until this is given null. False if that's been.
+pub fn wakeAtFirst(g: *Graphics, signal: ?*Fibers.Signal) bool {
+    g.lock.lock();
+    defer g.lock.unlock();
+    g.first = signal;
+    return g.api == null;
 }
 
 /// Hooks the game's graphics API. `early` if no game code has run yet. `from` is the previous runtime's state.
@@ -101,6 +134,7 @@ pub fn start(g: *Graphics, early: bool, from: ?Reader) !void {
         g.loop.record.take(f);
         g.takeCounts(f);
     }
+    g.observer = try .create(usage.heap.named("render"));
     g.paths = try .create(g.a, .of(Graphics, g), .{ .early = early, .from = from });
     g.paths.?.enable();
 }
@@ -111,12 +145,17 @@ pub fn deinit(g: *Graphics, out: ?*Writer) bool {
         if (out) |w| p.handOver(w) catch |err| log.warn("the next runtime has to find the game's graphics again: {t}", .{err});
         if (!p.destroy()) return false;
     }
+    g.matches.letGo(g.fibers);
+    g.reads.letGo(g.observer);
+    if (g.observer) |o| if (!o.destroy()) return false;
     if (out) |w| g.loop.record.handOver(w) catch |err| log.warn("frame times were reset: {t}", .{err});
     if (out) |w| w.put(Counts, "threads.counts", &.{g.counts()}) catch |err| log.warn("thread counts were reset: {t}", .{err});
     g.looking.wait(g.fibers);
-    if (g.live.load(.acquire)) |l| {
-        l.letGo();
-        l.release();
+    host_gpu.previewed.store(0, .monotonic);
+    if (g.views.load(.acquire)) |v| {
+        v.letGo();
+        v.forget();
+        v.release();
     }
     g.phases.deinit();
     g.drawers.deinit(g.a);
@@ -126,7 +165,8 @@ pub fn deinit(g: *Graphics, out: ?*Writer) bool {
     g.fullscreens.deinit();
     g.counts_asked.deinit();
     g.marks_asked.deinit();
-    g.saves_asked.deinit();
+    g.records_asked.deinit();
+    g.matches.deinit();
     return true;
 }
 
@@ -162,42 +202,74 @@ pub fn currentApi(g: *Graphics) ?W.GraphicsApi {
     return g.api;
 }
 
-/// What the game's made and used. Null until it's presented.
-pub fn resources(g: *Graphics) ?*gfx.Resources {
-    return (g.paths orelse return null).resources();
+/// An API's side of `observer`.
+pub const Modern = union(enum) { d3d8: if (gpu.has_d3d8) *host_gpu.D3D8 else noreturn, d3d9: *host_gpu.D3D9, d3d10: *host_gpu.D3D10, d3d11: *host_gpu.D3D11, d3d12: *host_gpu.D3D12, opengl: *host_gpu.OpenGL, vulkan: *host_gpu.Vulkan };
+
+/// What it makes and draws. Null until it's presented.
+pub fn modern(g: *Graphics) ?Modern {
+    const o = g.observer orelse return null;
+    return switch (g.currentApi() orelse return null) {
+        .d3d8 => if (gpu.has_d3d8) .{ .d3d8 = &o.d3d8 } else null,
+        .d3d9 => .{ .d3d9 = &o.d3d9 },
+        .d3d10 => .{ .d3d10 = &o.d3d10 },
+        .d3d11 => .{ .d3d11 = &o.d3d11 },
+        .d3d12 => .{ .d3d12 = &o.d3d12 },
+        .opengl => .{ .opengl = &o.opengl },
+        .vulkan => .{ .vulkan = &o.vulkan },
+        else => null,
+    };
 }
 
-// `gfx.Listener`, on the render thread
+/// The game's textures. Null until it's presented.
+pub fn textures(g: *Graphics) ?*host_gpu.Textures {
+    return switch (g.modern() orelse return null) {
+        inline else => |x| &x.seen,
+    };
+}
 
-pub fn onAttach(g: *Graphics, f: *const gfx.Frame) void {
+// `presents.Listener`, on the render thread
+
+pub fn onAttach(g: *Graphics, f: *const presents.Frame) void {
     g.lock.lock();
     const first = g.api == null;
     g.api = f.device.tag;
+    if (first) if (g.first) |s| s.set();
     g.lock.unlock();
+    if (first) {
+        const seen = g.textures();
+        const is_late = seen == null or !seen.?.saw_device.load(.monotonic);
+        g.lock.lock();
+        g.is_late = is_late;
+        g.lock.unlock();
+        if (is_late) log.info("late: the game made its {t} device before Wraith was in, so what it made till then may be missing", .{f.device.tag}) else log.info("early: Wraith was in before the game made its {t} device", .{f.device.tag});
+    }
     // Off the game's thread, as it reads files
     if (first) g.looking.start(g.fibers, f.device.tag, noteDlls) catch {};
 }
 
-pub fn onFrame(g: *Graphics, f: *const gfx.Frame) void {
+pub fn onFrame(g: *Graphics, f: *const presents.Frame) void {
     g.drawOn(f);
     // Last, so what's after it takes as long each time
     g.pacing.beforePresent();
     g.presented = os.time.nanos();
 }
 
-fn drawOn(g: *Graphics, f: *const gfx.Frame) void {
+fn drawOn(g: *Graphics, f: *const presents.Frame) void {
     g.lockRender();
     defer g.unlockRender();
     g.setFrame(f.*);
+    if (g.observer) |o| o.step(f.device, .{ f.size.width, f.size.height });
     g.settle(null, f);
     if (g.input) |i| {
-        i.attach(gfx.windowOf(f));
+        i.attach(presents.windowOf(f));
         i.deliver();
     }
+    g.reads.step();
+    g.matches.step(g, f);
     g.phases.beforePresent();
 }
 
-pub fn onShown(g: *Graphics, f: *const gfx.Frame) void {
+pub fn onShown(g: *Graphics, f: *const presents.Frame) void {
     if (g.showing) |r| if (g.presented != 0) r.add(os.time.nanos() -| g.presented);
     g.presented = 0;
     g.loop.shown();
@@ -210,58 +282,179 @@ pub fn onShown(g: *Graphics, f: *const gfx.Frame) void {
     // Last, so the next frame starts right after
     g.queued.shown(&f.device, g.pacing.queued());
     g.pacing.afterPresent();
+    // Only the game's thread can ask D3D9's GPU, and by now it's often done
+    if (f.device.tag == .d3d9) {
+        g.lockRender();
+        defer g.unlockRender();
+        g.reads.step();
+    }
 }
 
-pub fn onResize(g: *Graphics, _: *const gfx.Frame) void {
+pub fn onResize(g: *Graphics, f: *const presents.Frame) void {
     g.queued.letGo();
     g.lockRender();
     defer g.unlockRender();
     for (g.toTell()) |d| if (d.attached) d.tell(.resizing);
-    if (g.live.load(.acquire)) |l| l.resizing();
+    // Its device resets only once nothing's left of ours
+    if (f.device.tag == .d3d8 or f.device.tag == .d3d9) g.letGo();
 }
 
-pub fn onDetach(g: *Graphics, _: *const gfx.Frame) void {
+pub fn onDetach(g: *Graphics, _: *const presents.Frame) void {
     g.queued.letGo();
     g.lockRender();
     defer g.unlockRender();
     for (g.toTell()) |d| if (d.attached) d.tell(.detach);
-    if (g.live.load(.acquire)) |l| l.letGo();
+    g.letGo();
     g.setFrame(null);
 }
 
-/// Runs before anything of ours is drawn, once the game's update has been read.
-fn copyLive(context: *anyopaque) void {
-    const g: *Graphics = @ptrCast(@alignCast(context));
-    const l = g.live.load(.acquire) orelse return;
-    const f = g.currentFrame() orelse return;
-    const seen = if (l.isAsked()) (if (g.layers) |x| x.seen() else null) else null;
-    const look: gpu.Live.Look = .{ .seen = seen, .output = switch (f.colorSpace) {
-        .scrgb => .scRgb,
-        .hdr10 => .hdr10,
-        else => .srgb,
-    }, .white = f.sdrWhite };
-    l.copy(f.device.get() orelse return, .{ f.size.width, f.size.height }, .{ .ctx = g, .pass = Images.passOn }, look);
+/// Of what's on the game's device.
+fn letGo(g: *Graphics) void {
+    const ours: Ours = .enter();
+    defer ours.leave();
+    if (g.views.load(.acquire)) |v| v.letGo();
+    g.matches.letGo(g.fibers);
+    g.reads.letGo(g.observer);
 }
 
-/// Its frames as they play, which it has. Any thread.
-pub fn livePicture(g: *Graphics) error{OutOfMemory}!*gpu.Live {
+/// Runs before anything of ours is drawn, once the game's update has been read.
+fn stepViews(context: *anyopaque) void {
+    const g: *Graphics = @ptrCast(@alignCast(context));
+    const v = g.views.load(.acquire) orelse return;
+    const ours: Ours = .enter();
+    defer ours.leave();
+    const heard = host_gpu.previewed.load(.monotonic);
+    // What a stopped frame only read is the game's own till it's written
+    const is_showing = v.isShowing() or g.reads.is_taking or g.reads.saved.isAny();
+    if (is_showing != (heard != 0)) {
+        if (is_showing) g.previewed_last = @max(g.previewed_last +% 1, 1);
+        host_gpu.previewed.store(if (is_showing) g.previewed_last else 0, .monotonic);
+    }
+    v.step(OnGame{ .of = g, .heard = heard });
+}
+
+/// The semaphores the present of a Vulkan game waits on, in a draw phase.
+pub fn waits(g: *Graphics) []const u64 {
+    return (g.paths orelse return &.{}).chainOn(0) orelse &.{};
+}
+
+/// The game, for `gpu.Views`.
+pub const OnGame = struct {
+    of: *Graphics,
+
+    /// As `host_gpu.previewed` was for the last frame.
+    heard: u32 = 0,
+
+    pub fn device(o: OnGame) gpu.Failure!gpu.Device {
+        const f = o.of.currentFrame() orelse return error.DeviceLost;
+        return Reads.deviceOf(o.of, f.device.get() orelse return error.DeviceLost);
+    }
+
+    pub fn enter(o: OnGame) void {
+        if (o.of.modern()) |m| switch (m) {
+            inline else => |x| x.hold(),
+        };
+    }
+
+    pub fn leave(o: OnGame) void {
+        if (o.of.modern()) |m| switch (m) {
+            inline else => |x| x.carryOn(),
+        };
+    }
+
+    pub fn waits(o: OnGame) []const u64 {
+        return o.of.waits();
+    }
+
+    pub fn frame(o: OnGame, on: gpu.Device, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
+        return Reads.shareFrame(o.of, on, why);
+    }
+
+    pub fn saved(o: OnGame, id: u32, number: u32) gpu.Failure!*gpu.Shared {
+        return o.of.reads.saved.get(id, number);
+    }
+
+    /// As `Held.version`. Null for one that shaders or draws can change too.
+    pub fn versionOf(o: OnGame, handle: u64) ?gpu.Views.Version {
+        const m = o.of.modern() orelse return null;
+        const what, const at = switch (m) {
+            inline else => |x| x.seen.describe(handle),
+        } orelse return null;
+        return if (host_gpu.Textures.tellsWrites(&what)) o.versionAt(at) else null;
+    }
+
+    fn versionAt(o: OnGame, at: host_gpu.Textures.Version) ?gpu.Views.Version {
+        const m = o.of.modern() orelse return null;
+        const is_heard = m != .d3d12 and m != .vulkan;
+        if (is_heard and o.heard == 0) return null;
+        return .{ .number = at.number, .writes = at.writes, .heard = if (is_heard) o.heard else 0 };
+    }
+
+    /// The game's own, for a step's copy that's still the same as.
+    pub fn liveOf(o: OnGame, id: u32, number: u32) ?u64 {
+        const x = o.of.reads.saved.liveOf(id, number) orelse return null;
+        const version = o.versionOf(x.handle) orelse return null;
+        return if (std.meta.eql(version, x.version)) x.handle else null;
+    }
+
+    pub fn hold(o: OnGame, handle: u64) error{ Gone, NotYet }!gpu.Views.Held {
+        const m = o.of.modern() orelse return error.Gone;
+        const what, const at = switch (m) {
+            inline else => |x| x.seen.describe(handle),
+        } orelse return error.Gone;
+        var out: gpu.Views.Held = .{
+            .what = .{ .handle = handle, .states = .{ .all = .{ .access = 0 } } },
+            .version = o.versionAt(at),
+            .is_target = !host_gpu.Textures.tellsWrites(&what),
+        };
+        switch (m) {
+            .d3d12 => |x| out.what = ((x.borrow(borrowing, handle) catch return error.NotYet) orelse return error.Gone).texture,
+            .vulkan => |x| out.what = ((x.borrow(borrowing, o.of.currentFrame().?.device.get().?.vulkan.device, handle) catch return error.NotYet) orelse return error.Gone).texture,
+            inline else => |x| if ((x.seen.hold(handle) orelse return error.Gone).object) |object| {
+                out.holder = @intFromPtr(object);
+            },
+        }
+        return out;
+    }
+
+    pub fn drop(o: OnGame, held: gpu.Views.Held) void {
+        switch (o.of.modern().?) {
+            .d3d12 => (host_gpu.D3D12.Borrowed{ .a = borrowing, .texture = held.what }).drop(),
+            .vulkan => |x| {
+                // It has to last till the copy's done
+                if (o.of.reads.device.?.vulkan.sending()) |sent| x.readBy(held.what.handle, sent);
+                (host_gpu.Vulkan.Borrowed{ .a = borrowing, .texture = held.what }).drop();
+            },
+            else => if (held.holder != 0) (host_gpu.Textures.Held{ .object = @ptrFromInt(held.holder) }).drop(),
+        }
+    }
+
+    const borrowing = usage.heap.named("render");
+};
+
+/// Pictures of its frames and textures, which it has. Any thread.
+pub fn viewsOf(g: *Graphics) error{OutOfMemory}!*gpu.Views {
     g.lock.lock();
     defer g.lock.unlock();
-    if (g.live.load(.acquire)) |l| return l;
-    const l = try gpu.Live.create(g.a);
-    g.live.store(l, .release);
-    return l;
+    if (g.views.load(.acquire)) |v| return v;
+    const v = try gpu.Views.create(usage.heap.named("render"));
+    g.views.store(v, .release);
+    return v;
 }
 
 fn setFrame(g: *Graphics, f: ?W.Frame) void {
     g.lock.lock();
-    defer g.lock.unlock();
+    const was = g.frame;
     g.frame = f;
+    g.lock.unlock();
+    const e = g.environment orelse return;
+    const same = if (was) |*x| if (f) |*y| Environment.isSame(x, y) else false else f == null;
+    if (!same) e.touch();
 }
 
 fn noteDlls(api: W.GraphicsApi) void {
     const gpa = usage.heap.named("graphics");
-    var report = gfx.dlls.scan(gpa) catch |err| return log.warn("the game uses {t}, but its DLLs can't be read: {t}", .{ api, err });
+    var report = presents.dlls.scan(gpa) catch |err| return log.warn("the game uses {t}, but its DLLs can't be read: {t}", .{ api, err });
     defer report.deinit();
     log.info("the game uses {t}", .{api});
     for (report.dlls) |*d| if (d.replaced()) log.info("{s} is {f}, at {s}", .{ d.name, d, d.path });
@@ -390,19 +583,19 @@ pub const Drawer = struct {
 // What plugins say of its output
 
 fn applyHint(space: ?W.ColorSpace) void {
-    gfx.color_space_hint.set(space);
+    presents.color_space_hint.set(space);
 }
 
 fn applyFullscreen(how: ?W.Fullscreen) void {
-    gfx.fullscreen.set(how orelse .{});
+    presents.fullscreen.set(how orelse .{});
 }
 
-fn applySaving(on: ?bool) void {
-    gfx.Resources.saving.store(on orelse false, .monotonic);
+fn applyRecording(on: ?bool) void {
+    Observer.setOn(on orelse true);
 }
 
 fn applyCounting(on: ?bool) void {
-    gfx.Resources.counting.store(on orelse false, .monotonic);
+    host_gpu.counting.store(on orelse false, .monotonic);
 }
 
 test {
@@ -410,5 +603,7 @@ test {
     _ = Pacing;
     _ = Queued;
     _ = @import("LivePicture.zig");
+    _ = @import("Preview.zig");
+    _ = @import("TextureView.zig");
     _ = @import("tests.zig");
 }

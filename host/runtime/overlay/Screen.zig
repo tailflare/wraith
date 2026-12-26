@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const os = @import("lib_os");
-const gpu = @import("lib_gpu");
 const kit = @import("lib_ui");
 const c = @import("lib_imgui").c;
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -58,15 +57,19 @@ history_keys: HistoryKeys,
 frames: Skry.Owned = .none,
 drawing: Skry.Owned = .none,
 looks: Skry.Owned = .none,
+mice: Skry.Owned = .none,
 
 /// Includes the developer bar, or did when it closed, so what fills the screen doesn't jump.
 with_developer: bool = false,
 
-/// For `look`.
+/// For `look` and `game_mouse`.
 lock: os.sync.Mutex = .{},
 
 /// The player's settings.
 look: W.OverlaySettings,
+
+/// How they say the game uses the mouse.
+game_mouse: W.GameMouseSaid,
 
 /// Its scale, but not while something's dragged, like what sets it.
 scale: f32,
@@ -156,6 +159,7 @@ fn make(over: *Overlay, api: W.Api) !*Screen {
         .picker = .{ .input = api.input() },
         .history_keys = .{ .api = api },
         .look = look,
+        .game_mouse = api.settings().of(W.InputSettings).get().gameMouse,
         .scale = look.scale,
         .devices = .{ .a = drawing },
         .viewports = .{ .a = a, .windows = api.windows(), .surface = &o.surface, .owner = .{
@@ -192,7 +196,8 @@ fn begin(o: *Screen) !void {
     o.viewports.start();
     try o.input.open(api, &o.viewports, &o.windows, &o.picker);
     o.looks = api.settings().of(W.OverlaySettings).changed(.init(o, lookChanged));
-    if (o.looks.table == null) return error.Closing;
+    o.mice = api.settings().of(W.InputSettings).changed(.init(o, mouseChanged));
+    if (o.looks.table == null or o.mice.table == null) return error.Closing;
     o.keys = api.input().context(true);
     if (o.keys.table == null) return error.Closing;
     _ = try o.keys.bindKey(W.OverlaySettings, "bar", .{}, .init(o, pressed));
@@ -213,9 +218,16 @@ fn lookChanged(o: *Screen, look: W.OverlaySettings) void {
     o.look = look;
 }
 
+fn mouseChanged(o: *Screen, to: W.InputSettings) void {
+    o.lock.lock();
+    defer o.lock.unlock();
+    o.game_mouse = to.gameMouse;
+}
+
 /// In a task. Its end is `drop`, between frames.
 pub fn close(o: *Screen) void {
     o.looks.drop();
+    o.mice.drop();
     o.drawing.drop();
 }
 
@@ -287,14 +299,14 @@ fn frame(o: *Screen) void {
 
 fn draw(o: *Screen, f: *const W.Frame, opened: bool) !void {
     const device = f.device.get() orelse return error.UnknownGraphics;
-    if (o.devices.game == null) o.devices.game = try .init(o.devices.a, device, .{ .ctx = o, .pass = pass });
+    if (o.devices.game == null) o.devices.game = try .init(o.devices.a, device);
     const now = os.time.nanos();
     const step: f32 = if (o.last == 0) 1.0 / 60.0 else @as(f32, @floatFromInt(now -| o.last)) / std.time.ns_per_s;
     o.last = now;
     const says = says: {
         o.lock.lock();
         defer o.lock.unlock();
-        break :says o.look.gameMouse;
+        break :says o.game_mouse;
     };
     o.input.before(f, opened, !o.over.hides.any() and o.over.panels.anyOpen(.dialog), says);
     const s = &o.surface;
@@ -315,7 +327,7 @@ fn draw(o: *Screen, f: *const W.Frame, opened: bool) !void {
     };
     s.white = f.sdrWhite;
     const rendering = o.enter(.rendering);
-    const drawn = s.draw(&o.devices, device);
+    const drawn = s.draw(&o.devices, .{ .on = device, .waits = o.api.graphics().chain(0) orelse &.{} });
     o.viewports.after();
     o.leave(.rendering, rendering);
     // Once nothing of theirs is held
@@ -471,9 +483,4 @@ fn moved(ctx: *anyopaque, viewport: c.ImGuiID, r: Rect) void {
 
 fn closeIn(ctx: *anyopaque, viewport: c.ImGuiID) void {
     of(ctx).windows.closeIn(viewport);
-}
-
-/// `gpu.Chain`'s, for a Vulkan game.
-fn pass(ctx: *anyopaque, signal: u64) ?[]const u64 {
-    return of(ctx).api.graphics().chain(signal);
 }

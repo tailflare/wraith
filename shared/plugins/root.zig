@@ -155,8 +155,8 @@ pub const Read = union(enum) {
     bad: Problem,
 };
 
-/// The plugin in `folder`, or null if it has none. What it holds is in `a`.
-pub fn read(a: std.mem.Allocator, api: *const Api, io: std.Io, folder: []const u8) std.mem.Allocator.Error!?Read {
+/// The plugin in `folder`, or null if it has none. In `a`, an arena. `temp` is as in `parse`.
+pub fn read(a: std.mem.Allocator, temp: std.mem.Allocator, api: *const Api, io: std.Io, folder: []const u8) std.mem.Allocator.Error!?Read {
     const cwd = std.Io.Dir.cwd();
     const path = try std.fs.path.join(a, &.{ folder, file_name });
     const text = cwd.readFileAlloc(io, path, a, .limited(1 << 20)) catch |err| switch (err) {
@@ -164,12 +164,12 @@ pub fn read(a: std.mem.Allocator, api: *const Api, io: std.Io, folder: []const u
         error.FileNotFound => return null,
         else => return .{ .bad = .{ .text = try std.fmt.allocPrint(a, file_name ++ ": can't read it: {t}", .{err}) } },
     };
-    return try parse(a, api, text);
+    return try parse(a, temp, api, text);
 }
 
-/// The plugin `text` says it is, checked with `api`. All of it's `a`'s.
-pub fn parse(a: std.mem.Allocator, api: *const Api, text: []const u8) std.mem.Allocator.Error!Read {
-    var arena: std.heap.ArenaAllocator = .init(a);
+/// The plugin `text` says it is, checked with `api`. In `a`, an arena. Checking takes megabytes of `temp`.
+pub fn parse(a: std.mem.Allocator, temp: std.mem.Allocator, api: *const Api, text: []const u8) std.mem.Allocator.Error!Read {
+    var arena: std.heap.ArenaAllocator = .init(temp);
     defer arena.deinit();
     const x = arena.allocator();
     var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
@@ -198,7 +198,7 @@ pub fn parse(a: std.mem.Allocator, api: *const Api, text: []const u8) std.mem.Al
     const name = try a.dupe(u8, full[0 .. std.mem.findScalarLast(u8, full, '.') orelse 0]);
     const plugin: *const W.Plugin = @ptrCast(@alignCast(value.ptr));
     const id = plugin.id.optional() orelse try std.ascii.allocLowerString(a, name);
-    var d: Definition = .{ .id = id, .name = name, .version = plugin.version.slice(), .plugin = plugin, .games = try games.in(a, text) };
+    var d: Definition = .{ .id = id, .name = name, .version = plugin.version.slice(), .plugin = plugin, .games = try games.in(a, temp, text) };
     var depends: std.ArrayList(W.Dependency) = .empty;
     try addDepends(a, &depends, plugin.depends.slice());
     for (d.games) |g| for (g.tags) |t| try addDepends(a, &depends, t.depends);
@@ -454,9 +454,9 @@ fn isBuildFolder(name: []const u8) bool {
 fn readIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool) std.mem.Allocator.Error!?Found {
     if (built) {
         const dist = try std.fs.path.join(a, &.{ dir, "dist" });
-        if (try read(a, api, io, dist)) |r| return .{ .folder = dist, .read = r };
+        if (try read(a, a, api, io, dist)) |r| return .{ .folder = dist, .read = r };
     }
-    return .{ .folder = dir, .read = try read(a, api, io, dir) orelse return null };
+    return .{ .folder = dir, .read = try read(a, a, api, io, dir) orelse return null };
 }
 
 pub const isId = naming.isId;
@@ -466,10 +466,24 @@ pub const older = naming.older;
 
 const testing = std.testing;
 
+test "only the plugin is left once it's read" {
+    var api = try Api.init(testing.allocator);
+    defer api.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // The second is for no game here, so it's checked twice
+    for ([_][]const u8{ "", "targets Game { [Exes(\"a.exe\")] First: linux-x64 }" }) |games_text| {
+        const text = try std.mem.concat(arena.allocator(), u8, &.{ "namespace Example.Tools; use Wraith; const plugin: Plugin = { title: \"Tools\", version: \"1.0\" }; ", games_text });
+        const r = try parse(arena.allocator(), testing.allocator, &api, text);
+        try testing.expectEqualStrings("Tools", r.ok.plugin.title.slice());
+    }
+    try testing.expect(arena.queryCapacity() < 64 << 10);
+}
+
 fn expectProblem(api: *const Api, text: []const u8, expected: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const r = try parse(arena.allocator(), api, text);
+    const r = try parse(arena.allocator(), testing.allocator, api, text);
     errdefer if (r == .ok) std.debug.print("no problems: {s}\n", .{text});
     try testing.expect(r == .bad);
     try testing.expectFmt(expected, "{f}", .{r.bad});
@@ -479,7 +493,7 @@ test "what a plugin says it is" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const api = try Api.init(arena.allocator());
-    const r = try parse(arena.allocator(), &api,
+    const r = try parse(arena.allocator(), testing.allocator, &api,
         \\namespace Example.Tools;
         \\use Wraith;
         \\const plugin: Plugin = {

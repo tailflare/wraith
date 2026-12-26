@@ -64,7 +64,7 @@ pub const Device = struct {
         if (d.owns_window) window.destroy(d.window);
     }
 
-    /// For `gpu.Guest`.
+    /// For `gpu.read` and `render.Painter`.
     pub fn handles(d: Device) struct { device: usize, swapChain: usize } {
         var chain: *D.IDirect3DSwapChain9 = undefined;
         _ = d.device.GetSwapChain(0, &chain);

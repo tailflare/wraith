@@ -71,7 +71,7 @@ pub const SwapChain = struct {
         window.destroy(s.window);
     }
 
-    /// For `gpu.Guest`.
+    /// For `gpu.read` and `render.Painter`.
     pub fn handles(s: SwapChain) struct { device: usize, queue: usize, swapChain: usize } {
         return .{ .device = @intFromPtr(s.device), .queue = @intFromPtr(s.queue), .swapChain = @intFromPtr(s.swap_chain) };
     }
@@ -94,6 +94,49 @@ pub const SwapChain = struct {
         one.move(target, .D3D12_RESOURCE_STATE_PRESENT, .{ .D3D12_RESOURCE_STATE_RENDER_TARGET = true });
         var rgba = color;
         one.list.ClearRenderTargetView(view, &rgba[0], 0, null);
+        one.move(target, .{ .D3D12_RESOURCE_STATE_RENDER_TARGET = true }, .D3D12_RESOURCE_STATE_PRESENT);
+        one.run();
+    }
+
+    /// Three vertices with `state`, onto its next frame. Waits for it.
+    pub fn draw(s: SwapChain, state: *D.ID3D12PipelineState, root: *D.ID3D12RootSignature) !void {
+        return s.drawWith(state, root, null);
+    }
+
+    /// As `draw`, with the start of `views` as its first table.
+    pub fn drawWith(s: SwapChain, state: *D.ID3D12PipelineState, root: *D.ID3D12RootSignature, views: ?*D.ID3D12DescriptorHeap) !void {
+        return s.drawAcross(state, root, views, &.{1});
+    }
+
+    /// As `drawWith`, once for each of `parts`, over that much of its width from the left.
+    pub fn drawAcross(s: SwapChain, state: *D.ID3D12PipelineState, root: *D.ID3D12RootSignature, views: ?*D.ID3D12DescriptorHeap, parts: []const f32) !void {
+        const target = try s.back();
+        defer com.release(target);
+        var desc: D.D3D12_DESCRIPTOR_HEAP_DESC = .{ .Type = .D3D12_DESCRIPTOR_HEAP_TYPE_RTV, .NumDescriptors = 1 };
+        const heap = try made(D.ID3D12DescriptorHeap, D.ID3D12Device.CreateDescriptorHeap, .{ s.device, &desc });
+        defer com.release(heap);
+        var view = heap.GetCPUDescriptorHandleForHeapStart();
+        s.device.CreateRenderTargetView(target, null, view);
+        const what = target.GetDesc();
+        const one: OneOff = try .begin(s);
+        defer one.deinit();
+        one.move(target, .D3D12_RESOURCE_STATE_PRESENT, .{ .D3D12_RESOURCE_STATE_RENDER_TARGET = true });
+        var port: D.D3D12_VIEWPORT = .{ .Width = @floatFromInt(what.Width), .Height = @floatFromInt(what.Height), .MaxDepth = 1 };
+        one.list.OMSetRenderTargets(1, &view, sys.of(false), null);
+        one.list.RSSetViewports(1, &port);
+        one.list.IASetPrimitiveTopology(.D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        one.list.SetGraphicsRootSignature(root);
+        if (views) |x| {
+            var first = x;
+            one.list.SetDescriptorHeaps(1, &first);
+            one.list.SetGraphicsRootDescriptorTable(0, x.GetGPUDescriptorHandleForHeapStart());
+        }
+        one.list.SetPipelineState(state);
+        for (parts) |part| {
+            var rect: sys.Win32.Foundation.RECT = .{ .right = @trunc(port.Width * part), .bottom = @intCast(what.Height) };
+            one.list.RSSetScissorRects(1, &rect);
+            one.list.DrawInstanced(3, 1, 0, 0);
+        }
         one.move(target, .{ .D3D12_RESOURCE_STATE_RENDER_TARGET = true }, .D3D12_RESOURCE_STATE_PRESENT);
         one.run();
     }

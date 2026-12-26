@@ -160,7 +160,7 @@ fn make(w: *Window) void {
     w.cast.open(w.a, w.api, w.tool, w.mover.picker, &w.commands);
     w.notices = .{ .api = w.api };
     w.notices.read();
-    w.picture.open(w.api, w.tool, w.mover, w.camera, &w.commands, w.marks, w.handles, &w.notices);
+    w.picture.open(w.api, w.tool, w.mover, w.camera, &w.commands, w.marks, w.handles);
     w.details.open(w.a, w.api, w.tool, w.mover.picker, &w.cast, w.camera, &w.commands, w.speed, w.steps, w.marks);
     w.speed_panel = w.tool.add(.{ .key = .from("speed"), .title = .from("Speed"), .icon = .from("gauge") }, .init(w.speed, Speed.build));
     w.settings_page = .init(w.a, w.api, "wraith.studio");
@@ -222,6 +222,7 @@ fn hide(w: *Window) void {
 fn status(w: *Window, ui: Ui.View) void {
     const row = ui.with(.{ .spacing = 18 }).row();
     var text: [64]u8 = undefined;
+    w.notices.build(row);
     const posed = w.posedCount();
     if (posed > 0) row.with(.{ .key = .from("posed") }).text(std.fmt.bufPrint(&text, "{d} {s} posed", .{ posed, if (posed == 1) "bone" else "bones" }) catch "");
     row.with(.{ .key = .from("space"), .grow = 1 }).text("");

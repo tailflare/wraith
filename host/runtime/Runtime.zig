@@ -19,6 +19,7 @@ const L = link.Link;
 const skry = wraith.skry;
 const Shaders = @import("graphics/Shaders.zig");
 const About = @import("About.zig");
+const Environment = @import("Environment.zig");
 const crash = @import("crash/handler.zig");
 const Log = @import("shared_log");
 const LogConsole = @import("LogConsole.zig");
@@ -29,6 +30,7 @@ const GameFiles = @import("files/GameFiles.zig");
 const Types = @import("types/Types.zig");
 const Display = @import("Display.zig");
 const Originals = @import("game/Originals.zig");
+const Unpacking = @import("game/Unpacking.zig");
 const SigCache = @import("game/SigCache.zig");
 const Bridges = @import("Bridges.zig");
 const Plugins = @import("Plugins.zig");
@@ -84,11 +86,15 @@ originals: Originals = undefined,
 /// Where sigs were found in this game, from when it's known which it is.
 sigs: ?SigCache = null,
 
+/// Null if it couldn't be hooked.
+loading: ?hook.Loading = null,
+
 /// Runs its plugins' detours.
 runner: hook.Runner = undefined,
 
 figures: Usage,
 about: About,
+environment: Environment = undefined,
 
 /// The daemon's pipe, from `Init`. Empty for this user's own.
 pipe: []const u8,
@@ -135,8 +141,7 @@ pub fn start(init: *const L.Init) !*Runtime {
     errdefer r.api.deinit();
     errdefer r.bridges.deinit();
     errdefer r.log.deinit();
-    r.unit = try link.unit(usage.heap.named("link"));
-    errdefer r.unit.deinit();
+    r.unit = try link.unitIn(&r.api);
     try r.fibers.init(usage.heap.named("fibers"), .{ .stack = task_stack, .max_idle = 16 });
     errdefer r.fibers.deinit();
     try r.names.init(usage.heap.named("names"));
@@ -152,8 +157,10 @@ pub fn start(init: *const L.Init) !*Runtime {
     errdefer r.history.deinit();
     try r.scene.init(usage.heap.named("scene"), &r.log, &r.bridges, &r.api.unit, r.api.variant);
     errdefer r.scene.deinit();
-    try r.plugins.init(runtime, .{ .a = usage.heap.named("plugins"), .fibers = &r.fibers, .api = &r.api, .bridges = &r.bridges, .log = &r.log, .names = &r.names, .player = &r.player, .types = &r.types, .display = &r.display, .settings = &r.settings, .scene = &r.scene, .history = &r.history, .usage = .from(&r.figures), .about = &r.about, .game_files = &r.game_files, .assets = &r.assets, .daemon = &r.daemon, .host_plugin = &r.host_plugin });
+    try r.plugins.init(runtime, .{ .a = usage.heap.named("plugins"), .fibers = &r.fibers, .api = &r.api, .bridges = &r.bridges, .log = &r.log, .names = &r.names, .player = &r.player, .types = &r.types, .display = &r.display, .settings = &r.settings, .scene = &r.scene, .history = &r.history, .usage = .from(&r.figures), .about = &r.about, .game_files = &r.game_files, .assets = &r.assets, .daemon = &r.daemon, .host_plugin = &r.host_plugin, .environment = &r.environment });
     errdefer r.plugins.deinit();
+    r.environment = .init(usage.heap.named("environment"), &r.about, &r.plugins, &r.display.graphics);
+    errdefer r.environment.deinit();
     try mem.probe.init();
     errdefer mem.probe.deinit();
     r.originals.take(&r.fibers, &init.held);
@@ -161,16 +168,25 @@ pub fn start(init: *const L.Init) !*Runtime {
     r.runner = Game.runner(&r.fibers);
     hook.setRunner(&r.runner);
     Log.for_std.store(&r.log, .release);
-    crash.install(&r.log.recent, &r.unit);
+    crash.install(&r.log.recent, &r.environment.details, &r.unit);
     errdefer crash.uninstall();
-    // A daemon with its own pipe says where when joining
-    if (pipe.len == 0) r.reportIn(core.Roots.ofUser(r.found.allocator()) catch null, r.about.said.bin.slice());
+    // Another daemon says where when joining, which can take seconds
+    const is_usual = pipe.len == 0 or std.mem.eql(u8, pipe, core.daemon.pipeName(r.found.allocator()) catch "");
+    if (is_usual) r.reportIn(core.Roots.ofUser(r.found.allocator()) catch null, r.about.said.bin.slice());
     r.display.init(.{ .graphics = usage.heap.named("graphics"), .audio = usage.heap.named("audio"), .input = usage.heap.named("input"), .windows = usage.heap.named("windows"), .overlay = usage.heap.named("overlay") }, &r.fibers);
+    r.display.graphics.environment = &r.environment;
     try r.display.graphics.declare(&r.api.unit, r.api.variant, &r.bridges);
     r.scene.follow(&r.display.graphics.phases);
     r.display.overlay.layers.camera = .{ .context = r, .now = cameraNow };
+    // First, for what the game loads as the rest goes in
+    r.loading = hook.Loading.start() catch |err| no: {
+        r.print(.warn, "can't hold the game while a DLL it loads is hooked: {t}", .{err});
+        break :no null;
+    };
+    errdefer _ = r.leaveLoading();
     r.display.start(init.early, .at(@intCast(init.handover))) catch |err| r.print(.err, "can't hook the game's graphics: {t}", .{err});
     errdefer _ = r.display.deinit(null);
+    r.sayWhen(init);
     r.game_files.start(usage.heap.named("game files"));
     errdefer _ = r.game_files.deinit();
     r.scene.time.clocks = try .create(usage.heap.named("clocks"));
@@ -183,6 +199,34 @@ pub fn start(init: *const L.Init) !*Runtime {
     errdefer if (r.console) |c| c.close();
     try r.main.start(&r.fibers, r, run);
     return r;
+}
+
+/// Whether any of the game's code ran before Wraith was in.
+fn sayWhen(r: *Runtime, init: *const L.Init) void {
+    if (!init.early) return r.print(.info, "late: attached while the game was running", .{});
+    // The daemon has it spin there, and a proxy never lets it get that far
+    const spin = [_]u8{ 0xEB, 0xFE };
+    const held = &init.held;
+    if (held.size == 0) return r.print(.info, "attached as the game started, but it wasn't held", .{});
+    const at: usize = @intCast(held.at);
+    const spins = held.size == spin.len and std.mem.eql(u8, @as([*]const u8, @ptrFromInt(at))[0..spin.len], &spin);
+    if (!spins or isAnyAt(at)) return r.print(.info, "early: the game was held till Wraith was in", .{});
+    r.print(.info, "late: the game was past its entry point before it could be held", .{});
+}
+
+/// Whether a thread's at `address`, or gets there within a moment.
+fn isAnyAt(address: usize) bool {
+    var arena: std.heap.ArenaAllocator = .init(usage.heap.named("runtime"));
+    defer arena.deinit();
+    for (0..10) |_| {
+        for (debug.debugger.threads.list(arena.allocator()) catch return false) |t| {
+            const one = os.freeze.one(t.id) catch continue;
+            defer one.let();
+            if ((if (@sizeOf(usize) == 4) one.ctx.Eip else one.ctx.Rip) == address) return true;
+        }
+        os.thread.sleepMs(5);
+    }
+    return false;
 }
 
 /// A windows' thread, which `lib_os` didn't make.
@@ -210,10 +254,11 @@ pub fn finish(r: *Runtime, out: ?*handover.Writer) bool {
     r.assets.names.close();
     const clocks_gone = if (r.scene.time.clocks) |c| c.destroy() else true;
     const files_gone = r.game_files.deinit();
-    if (!r.display.deinit(out) or !clocks_gone or !files_gone or !hook.deinit()) {
-        r.print(.err, "a call is still in a hook, so it stays loaded", .{});
+    if (!r.display.deinit(out) or !clocks_gone or !files_gone or !r.leaveLoading() or !hook.deinit()) {
+        r.print(.err, "something of the game's can still call Wraith, so it stays loaded", .{});
         return false;
     }
+    r.environment.deinit();
     // Once no hook can tick it or draw from it
     r.history.deinit();
     r.scene.deinit();
@@ -227,7 +272,6 @@ pub fn finish(r: *Runtime, out: ?*handover.Writer) bool {
     r.names.wakeOn(null);
     r.fibers.deinit();
     r.names.deinit();
-    r.unit.deinit();
     if (r.console) |c| c.close();
     r.log.deinit();
     r.bridges.deinit();
@@ -240,23 +284,87 @@ pub fn finish(r: *Runtime, out: ?*handover.Writer) bool {
     return true;
 }
 
+/// False if a call never left.
+fn leaveLoading(r: *Runtime) bool {
+    return if (r.loading) |l| l.stop() else true;
+}
+
 /// Its main task.
 fn run(r: *Runtime) void {
-    r.join() catch |err| r.print(.err, "can't reach the daemon: {t}", .{err});
+    // Nothing else shows what goes wrong before there's a daemon
+    if (r.log.failed.load(.acquire)) r.openConsole();
+    r.join() catch |err| {
+        r.print(.err, "can't reach the daemon: {t}", .{err});
+        r.reportIn(core.Roots.ofUser(r.found.allocator()) catch null, r.about.said.bin.slice());
+        r.openConsole();
+    };
+    r.describe();
     // What joining told it is done with
     Tasks.letGo();
     r.host_plugin.start(r.plugins.host) catch |err| r.print(.err, "can't load Wraith's plugin: {t}", .{err});
     if (r.host_plugin.plugin) |p| r.display.overlay.start(p) catch |err| r.print(.err, "can't draw over the game: {t}", .{err});
-    r.plugins.start() catch {};
+    if (r.awaitUnpacked()) r.plugins.start() catch {};
     while (!r.stopping.load(.acquire)) {
         r.plugins.wake.wait();
         r.plugins.step();
+        r.describe();
     }
     r.plugins.stop();
     r.plugins.idle();
     r.display.overlay.stop();
     r.host_plugin.stop();
     r.player.chosen.flush();
+}
+
+/// Has crash reports say what's so now.
+fn describe(r: *Runtime) void {
+    r.environment.update() catch r.print(.warn, "out of memory to say what's running in crash reports", .{});
+}
+
+/// Waits for a packed game's own code. False if Wraith's stopping.
+fn awaitUnpacked(r: *Runtime) bool {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text = (r.player.targets.packedUntil(arena.allocator()) catch return true) orelse return true;
+    const until = Unpacking.Until.parse(text) orelse until: {
+        r.print(.err, "Packed: {s} isn't a way to tell, nor a DLL's function like a.dll!B, so it's as auto", .{text});
+        break :until .auto;
+    };
+    const exe = mem.Module.main().base;
+    const stub = Unpacking.steamsStub(exe);
+    if (until == .steam and stub == null) {
+        r.print(.info, "Steam didn't pack this exe, so plugins don't wait", .{});
+        return true;
+    }
+    const wake = &r.plugins.wake;
+    const graphics = &r.display.graphics;
+    // It outlives this if a call's stuck in it
+    const u = gpa.create(Unpacking) catch return true;
+    u.* = .{ .a = gpa, .ctx = wake, .wake = wakeUp, .until = until, .exe = exe, .stub = stub };
+    u.start();
+    defer if (u.stop()) gpa.destroy(u) else r.print(.warn, "a call never left a hook that heard the game unpack", .{});
+    defer _ = graphics.wakeAtFirst(null);
+    // One attached to late has a window already
+    const has_window = switch (until) {
+        .auto, .steam, .window => os.process.hasWindow(std.os.windows.GetCurrentProcessId()),
+        .input, .graphics, .call => false,
+    };
+    if (graphics.wakeAtFirst(wake) and !has_window) {
+        r.print(.info, "the game's code is packed, so plugins wait till it's there", .{});
+        while (u.first() == null and graphics.currentApi() == null) {
+            if (r.stopping.load(.acquire)) return false;
+            u.hookLoaded();
+            r.describe();
+            wake.wait();
+        }
+        if (u.first()) |f| r.print(.info, "the game's code is there, as it called {s}!{s}", .{ f.dll, f.name }) else r.print(.info, "the game's code is there, as it drew", .{});
+    }
+    r.originals.takeUnpacked();
+    return true;
+}
+
+fn wakeUp(wake: ?*anyopaque) void {
+    @as(*Fibers.Signal, @ptrCast(@alignCast(wake.?))).set();
 }
 
 /// Says which game this is, and reads the plugins the daemon picks for it.
@@ -307,7 +415,7 @@ fn join(r: *Runtime) !void {
     if (r.plugins_from == .builtin) r.print(.info, "started without plugins, so its project isn't opened", .{}) else try r.player.project.begin(try roots.project(a, install.id.slice()), install.name.optional() orelse std.fs.path.stem(exe));
     r.openSigs(try roots.gameSigs(a, install.id.slice())) catch |err| r.print(.warn, "can't save the signature cache: {t}", .{err});
     r.assets.names.open(&r.fibers, try roots.gameNames(a, install.id.slice())) catch |err| r.print(.warn, "can't save asset names: {t}", .{err});
-    for (found.plugins.slice()) |f| try r.plugins.read(io, f.folder.slice(), .{ .source = f.source, .off = f.off, .from = f.from.slice() });
+    for (found.plugins.slice()) |f| try r.plugins.read(io, f.folder.slice(), .{ .source = f.source, .off = f.off, .from = f.from.slice(), .repository = f.repository.optional() });
     r.print(.info, "attached to {s}, with {d} plugin{s}", .{ install.name.optional() orelse install.id.slice(), found.plugins.len, if (found.plugins.len == 1) "" else "s" });
 }
 
@@ -337,7 +445,7 @@ pub fn setPlugins(r: *Runtime, found: []L.Found) wraith.Skry.Done {
         pair.resolver.fail(.internal);
         return pair.promise;
     };
-    for (found, list) |f, *o| o.* = .{ .folder = f.folder.slice(), .read = .{ .source = f.source, .off = f.off, .from = f.from.slice(), .restart = f.restart, .replaces = f.replaces.get(), .disabled = f.disabled.optional() } };
+    for (found, list) |f, *o| o.* = .{ .folder = f.folder.slice(), .read = .{ .source = f.source, .off = f.off, .from = f.from.slice(), .restart = f.restart, .replaces = f.replaces.get(), .disabled = f.disabled.optional(), .repository = f.repository.optional() } };
     r.plugins.change(r.fibers.io(), list, pair.resolver) catch pair.resolver.fail(.internal);
     return pair.promise;
 }
@@ -434,6 +542,7 @@ fn saveOff(context: *anyopaque, id: []const u8, on: bool) void {
 /// Tells the daemon the game's plugins have changed, for whoever shows them.
 fn tellListed(context: *anyopaque) void {
     const r: *Runtime = @ptrCast(@alignCast(context));
+    r.environment.touch();
     if (r.line == null) return;
     r.daemon.pluginsChanged().drop();
 }
@@ -481,13 +590,27 @@ fn unmark() void {
 pub fn wraithInit(arg: ?*anyopaque) callconv(.winapi) u32 {
     const init: *const L.Init = @ptrCast(@alignCast(arg orelse return 2));
     var b: Beginning = .{ .init = init };
-    onOurThread(&b, Beginning.run);
+    if (!init.early) {
+        onOurThread(&b, Beginning.run);
+        return b.code;
+    }
+    const thread = os.thread.spawn("Wraith runtime", &b, Beginning.runEarly) catch {
+        b.run();
+        return b.code;
+    };
+    thread.join();
     return b.code;
 }
 
 const Beginning = struct {
     init: *const L.Init,
     code: u32 = 3,
+
+    /// The game hasn't set up what its thread callbacks use yet.
+    fn runEarly(b: *Beginning) void {
+        b.run();
+        os.thread.endQuietly(0);
+    }
 
     fn run(b: *Beginning) void {
         current_lock.lock();

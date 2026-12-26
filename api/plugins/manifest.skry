@@ -89,6 +89,33 @@ attribute GameId { ids: []string }
 [On(tag)]
 attribute Engine { engine: GameEngine }
 
+/// Its exe's code is packed or encrypted till the game's own code runs, so no plugin starts before.
+[On(tag)]
+attribute Packed { until: PackedUntil = auto }
+
+enum PackedUntilKind { auto, steam, window, input, graphics, call }
+
+/// How to tell a packed game's code is there. Drawing a frame always counts.
+union PackedUntil: PackedUntilKind {
+    /// Any of those below but `call`, whichever is first.
+    auto,
+
+    /// Its own code runs, in an exe packed by Steam. Other exes aren't packed.
+    steam,
+
+    /// It makes a window.
+    window,
+
+    /// It asks for a mouse, keyboard or controller.
+    input,
+
+    /// It sets up its graphics.
+    graphics,
+
+    /// Anything calls this function of a DLL, like `steam_api64.dll!SteamAPI_Init`.
+    call: string,
+}
+
 /// The engines detection finds from a game's files, and `custom` for any other.
 enum GameEngineKind {
     unity,

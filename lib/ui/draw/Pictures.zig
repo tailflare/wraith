@@ -1,4 +1,4 @@
-//! Textures for the images and live game pictures a surface shows, loaded while they're visible. Drawing uses them by `ref`.
+//! Textures for the images and the game's pictures a surface shows, loaded while they're visible.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -7,21 +7,27 @@ const math = @import("lib_math");
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Image = gpu.Image;
-const Live = gpu.Live;
+const Views = gpu.Views;
+const Viewer = gpu.d3d11.Viewer;
 
 const Pictures = @This();
 
 /// By where each is.
 all: std.hash_map.Auto(usize, Shown) = .empty,
 
+/// Made when one of the game's is first shown.
+viewer: ?Viewer = null,
+
 pub const Picture = union(enum) {
     image: *Image,
-    live: Live.Taken,
+
+    /// The game's.
+    shown: Views.Shown,
 
     fn key(p: Picture) usize {
         return switch (p) {
             .image => |x| @intFromPtr(x),
-            .live => |x| @intFromPtr(x.of),
+            .shown => |x| @intFromPtr(x.of),
         };
     }
 
@@ -31,42 +37,42 @@ pub const Picture = union(enum) {
         };
     }
 
+    fn retain(p: Picture) void {
+        switch (p) {
+            .image => |x| x.retain(),
+            .shown => |x| x.of.retain(),
+        }
+    }
+
     fn release(p: Picture) void {
         switch (p) {
-            inline else => |x| x.release(),
+            .image => |x| x.release(),
+            .shown => |x| x.of.release(),
         }
     }
 };
 
 const Shown = struct {
     what: Picture,
-    texture: gpu.Texture = 0,
+    texture: gpu.drawing.Texture = 0,
 
-    /// Whose `texture` is, for a live one.
-    follower: gpu.d3d11.Follower = .{},
+    /// Whose `texture` is, for one of the game's, and the copy it was painted with till that's drawn.
+    picture: Viewer.Picture = .{},
 
-    /// The live frame it was painted with, till that's drawn.
-    taken: ?Live.Newest = null,
+    copy: ?*gpu.Shared = null,
 
     /// Since it was last drawn.
     frames: u32 = 0,
 
-    /// `x`'s frame instead of the last.
-    fn take(s: *Shown, x: Live.Taken) void {
-        s.giveBack();
-        const n = x.frame orelse return;
-        if (x.of.takeAgain(&n)) s.taken = n;
-    }
-
-    fn giveBack(s: *Shown) void {
-        if (s.taken) |*n| s.what.live.of.giveBack(n);
-        s.taken = null;
+    fn take(s: *Shown, x: ?*gpu.Shared) void {
+        if (s.copy) |old| old.release();
+        s.copy = x;
     }
 
     fn letGo(s: *Shown, drawer: anytype) void {
-        s.giveBack();
+        s.take(null);
         if (s.what == .image) drawer.destroy(s.texture);
-        s.follower.deinit();
+        s.picture.deinit();
         s.texture = 0;
     }
 };
@@ -74,27 +80,35 @@ const Shown = struct {
 /// How many frames one outlasts being seen.
 const lasts_for = 120;
 
-/// What to draw `p` with, or null without the memory.
-pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture) ?c.ImTextureRef {
+/// What to draw one with, and how big it is.
+pub const Ref = struct { texture: c.ImTextureRef, size: math.Vec2f };
+
+/// Null without the memory, or before there's anything.
+pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture) ?Ref {
     const slot = t.all.getOrPut(a, p.key()) catch return null;
     if (!slot.found_existing) {
-        switch (p) {
-            inline else => |x| x.retain(),
-        }
+        p.retain();
         slot.value_ptr.* = .{ .what = p };
     }
-    slot.value_ptr.frames = 0;
-    if (p == .live) slot.value_ptr.take(p.live);
-    return .{ ._TexData = null, ._TexID = p.key() };
+    const s = slot.value_ptr;
+    s.frames = 0;
+    if (p == .shown) {
+        // How it's looked at can change
+        s.what.shown.look = p.shown.look;
+        if (p.shown.copy) |x| x.retain();
+        s.take(p.shown.copy orelse p.shown.of.take());
+        if (s.copy == null) return null;
+    }
+    return .{ .texture = .{ ._TexData = null, ._TexID = p.key() }, .size = p.size() };
 }
 
 /// `ref`'s texture on the GPU, 0 if it's not there.
-pub fn textureOf(t: *const Pictures, id: c.ImTextureID) gpu.Texture {
+pub fn textureOf(t: *const Pictures, id: c.ImTextureID) gpu.drawing.Texture {
     return if (t.all.get(@intCast(id))) |s| s.texture else 0;
 }
 
 /// Call before drawing each frame. Uploads the ones it needs, and frees ones unused for a while.
-pub fn upload(t: *Pictures, drawer: anytype) !void {
+pub fn upload(t: *Pictures, a: std.mem.Allocator, drawer: anytype) !void {
     var it = t.all.iterator();
     while (it.next()) |e| {
         const s = e.value_ptr;
@@ -112,26 +126,32 @@ pub fn upload(t: *Pictures, drawer: anytype) !void {
                 s.texture = try drawer.create(p.levels);
             },
             // Only our own windows show it, as the game already has it
-            .live => |p| {
-                defer s.giveBack();
-                if (@TypeOf(drawer) != *gpu.d3d11.Drawer or !drawn) continue;
-                p.of.ask();
-                s.texture = drawer.follow(&s.follower, p.of, s.taken);
+            .shown => |*x| {
+                defer s.take(null);
+                if (@TypeOf(drawer) != *gpu.d3d11.drawing.Drawer or !drawn) continue;
+                x.of.level.store(x.look.level, .monotonic);
+                x.of.ask();
+                if (t.viewer == null) t.viewer = try .init(drawer.on);
+                if (s.copy) |copy| s.texture = s.picture.show(&t.viewer.?, a, x.of, copy, x.look);
             },
         }
     }
+    if (t.viewer) |*v| v.tidy();
 }
 
 /// Frees them from the GPU until they're drawn again.
-pub fn forget(t: *Pictures, drawer: anytype) void {
+pub fn forget(t: *Pictures, a: std.mem.Allocator, drawer: anytype) void {
     var it = t.all.valueIterator();
     while (it.next()) |s| s.letGo(drawer);
+    if (t.viewer) |*v| v.deinit(a);
+    t.viewer = null;
 }
 
 /// Gets ours from a `Wraith.Ui.Draw` picture, or null if it isn't one.
 pub fn of(given: Ui.Picture) ?Picture {
     if (given.table == &Ui.Picture.Impl(Image).table) return .{ .image = @ptrCast(@alignCast(given.self)) };
-    if (given.table == &Ui.Picture.Impl(Live.Taken).table) return .{ .live = @as(*const Live.Taken, @ptrCast(@alignCast(given.self))).* };
+    if (given.table == &Ui.Picture.Impl(Views.Shown).table) return .{ .shown = @as(*const Views.Shown, @ptrCast(@alignCast(given.self))).* };
+    if (given.table == &Ui.Picture.Impl(Views.View).table) return .{ .shown = .{ .of = @ptrCast(@alignCast(given.self)) } };
     return null;
 }
 
@@ -139,7 +159,7 @@ pub fn of(given: Ui.Picture) ?Picture {
 pub fn deinit(t: *Pictures, a: std.mem.Allocator) void {
     var it = t.all.valueIterator();
     while (it.next()) |s| {
-        s.giveBack();
+        s.take(null);
         s.what.release();
     }
     t.all.deinit(a);
@@ -151,7 +171,7 @@ const testing = std.testing;
 const Surface = @import("../surface/Surface.zig");
 
 test "drawn filling its room inside a shape, made again on another device, and let go once unseen" {
-    const D3d = gpu.d3d11;
+    const D3d = gpu.d3d11.drawing;
     const file = try Image.testFile(64, 32);
     defer testing.allocator.free(file);
     const p = try Image.read(testing.allocator, file, null);
@@ -161,7 +181,7 @@ test "drawn filling its room inside a shape, made again on another device, and l
     var s: Surface = try .init(testing.allocator, Surface.test_options);
     defer s.deinit();
     for (0..2) |_| {
-        const device: D3d.Device = try .create();
+        const device: D3d.On = try .create();
         defer device.release();
         var drawer: D3d.Drawer = try .init(device);
         defer drawer.deinit();
@@ -185,11 +205,11 @@ test "drawn filling its room inside a shape, made again on another device, and l
         }
     }
     try testing.expectEqual(2, p.refs.holders());
-    const device: D3d.Device = try .create();
+    const device: D3d.On = try .create();
     defer device.release();
     var drawer: D3d.Drawer = try .init(device);
     defer drawer.deinit();
     defer s.release(&drawer);
-    for (0..lasts_for + 2) |_| try s.ui.pictures.upload(&drawer);
+    for (0..lasts_for + 2) |_| try s.ui.pictures.upload(testing.allocator, &drawer);
     try testing.expectEqual(1, p.refs.holders());
 }

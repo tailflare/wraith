@@ -1,4 +1,4 @@
-//! Compiles shaders in helper processes and caches them for every game, until a compiler or source file changes. Failures aren't cached.
+//! Compiles and disassembles shaders in helper processes, and caches them until a compiler or source file changes.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -22,6 +22,7 @@ const Error = W.ShaderError.Error;
 
 /// How long one can take. Big ones can keep DXC busy for most of a minute.
 const compile_s = 180;
+const longest: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(compile_s), .clock = .awake } };
 
 gpa: Allocator,
 io: std.Io,
@@ -165,16 +166,33 @@ fn make(s: *Shaders, a: Allocator, given: *Given, source: W.ShaderSource) (Error
     defer s.free.post(s.io);
     const helper = try s.helpers.start(.x64, .from(given));
     defer helper.end();
-    const compiled = rt.awaitFor(s.io, helper.calls.compileShader(source), .{ .duration = .{ .raw = .fromSeconds(compile_s), .clock = .awake } }) catch |err| {
+    const compiled = rt.awaitFor(s.io, helper.calls.compileShader(source), longest) catch |err| {
         if (!rt.isFailure(err)) return @errorCast(err);
-        const what = .{ source.entry.slice(), source.file.slice() };
-        if (err == error.Timeout) return s.refuse("compiling {s} in {s} took over {d} s", what ++ .{compile_s});
-        if (s.helpers.closed) return s.refuse("Wraith is stopping", .{});
-        if (os.process.exitsWithin(helper.process.pid, 1000)) if (helper.process.exitCode()) |code| return s.refuse("the compiler crashed on {s} in {s}, with 0x{x}", what ++ .{code});
-        return s.refuse("compiling {s} in {s} failed: {t}", what ++ .{err});
+        return s.failure(&helper, err, "compiling {s} in {s}", .{ source.entry.slice(), source.file.slice() });
     };
     const copy = s.unit.copyOf("Wraith.ShaderCompiled", &compiled, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
     return @as(*const W.ShaderCompiled, @ptrCast(@alignCast(copy.value.ptr))).*;
+}
+
+/// DXIL or SPIR-V as text, in `a`. On a thread that may block.
+pub fn disassemble(s: *Shaders, a: Allocator, bytecode: []const u8) Error!skry.String {
+    s.free.waitUncancelable(s.io);
+    defer s.free.post(s.io);
+    const helper = s.helpers.start(.x64, .none) catch |err| return if (err == error.OutOfMemory) rt.explain(s.runtime, error.Failed, "out of memory", .{}) else error.Failed;
+    defer helper.end();
+    const text = rt.awaitFor(s.io, helper.calls.disassembleShader(bytecode), longest) catch |err| {
+        if (!rt.isFailure(err)) return @errorCast(err);
+        return s.failure(&helper, err, "disassembling a shader of {d} bytes", .{bytecode.len});
+    };
+    return .from(a.dupe(u8, text) catch return rt.explain(s.runtime, error.Failed, "out of memory", .{}));
+}
+
+/// Why `helper` never answered, while `doing` something.
+fn failure(s: *Shaders, helper: *const Helpers.Helper, err: anyerror, comptime doing: []const u8, what: anytype) Error {
+    if (err == error.Timeout) return s.refuse(doing ++ " took over {d} s", what ++ .{compile_s});
+    if (s.helpers.closed) return s.refuse("Wraith is stopping", .{});
+    if (os.process.exitsWithin(helper.process.pid, 1000)) if (helper.process.exitCode()) |code| return s.refuse("the compiler crashed " ++ doing ++ ", with 0x{x}", what ++ .{code});
+    return s.refuse(doing ++ " failed: {t}", what ++ .{err});
 }
 
 fn refuse(s: *Shaders, comptime fmt: []const u8, args: anytype) Error {

@@ -45,13 +45,19 @@ pub fn DllMain(_: *anyopaque, reason: u32, _: ?*anyopaque) std.os.windows.BOOL {
         return .TRUE;
     }
     EntryGate.hold(gate_ms) catch |err| log(.OPEN_ALWAYS, "can't hold the game until Wraith loads, so it may miss the start: {t}", .{err});
-    const thread = os.thread.spawn("Wraith loader", {}, load) catch |err| {
+    const thread = os.thread.spawn("Wraith loader", {}, loadQuietly) catch |err| {
         log(.OPEN_ALWAYS, "can't start loading Wraith: {t}", .{err});
         EntryGate.open();
         return .TRUE;
     };
     thread.detach();
     return .TRUE;
+}
+
+/// The game hasn't set up what its thread callbacks use as this ends.
+fn loadQuietly(_: void) void {
+    load({});
+    os.thread.endQuietly(0);
 }
 
 /// Runs once the loader lock's free.

@@ -47,7 +47,9 @@ pub fn show(p: *Picture, what: W.SeenTexture) void {
     p.title.set(p.shared.a, names.titleOf(a, &what)) catch return;
     p.view.page.entitle(p.title.get());
     // Its handle keeps those just like it apart
-    p.texture.showSeen(what.handle, units.say(a, "{s} {X}", .{ names.titleOf(a, &what), what.handle }));
+    const name = units.say(a, "{s} {X}", .{ names.titleOf(a, &what), what.handle });
+    // The alpha of one that's drawn into is often 0
+    p.texture.showView(p.shared.api.graphics().view(what.handle), .{ .texture = what.handle }, !what.target, p.shared.flips_textures, name);
 }
 
 pub fn used(p: *Picture) void {
@@ -62,13 +64,13 @@ pub fn build(p: *Picture, a: std.mem.Allocator, in: Ui.View) !void {
 }
 
 pub fn seen(p: *Picture) void {
-    // Its task doesn't say when it's done
+    // It doesn't say when it's there
     p.view.changed();
 }
 
 fn draw(p: *Picture, d: Ui.Draw, all: Vec2f) void {
     _ = p.said.reset(.retain_capacity);
-    p.texture.draw(p.said.allocator(), d, all);
+    _ = p.texture.draw(p.said.allocator(), d, all);
 }
 
 fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {

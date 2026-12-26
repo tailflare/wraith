@@ -378,7 +378,7 @@ test "regions and modules say where things are" {
     const m = h.game.memory();
     const exe = m.main();
     try testing.expect(exe.base != 0 and exe.size > 0 and std.ascii.endsWithIgnoreCase(exe.name.slice(), ".exe"));
-    const text = try mem.Module.main().text();
+    const text = try mem.Module.main().code();
     const r = try m.regionAt(text.start + 0x1234);
     try testing.expectEqual(text.start, r.start);
     try testing.expect(r.readable and r.executable and !r.writable);
@@ -429,7 +429,7 @@ test "reads come from the copy asked for, as far as it goes" {
     try h.init();
     defer h.deinit();
     const m = h.game.memory();
-    const text = try mem.Module.main().text();
+    const text = try mem.Module.main().code();
     const live: [*]const u8 = @ptrFromInt(text.start);
     for ([_]W.CodeSource{ .live, .snapshot, .disk }) |source| try testing.expectEqualSlices(u8, live[0..32], m.readAvailable(text.start, 32, source));
     // Past the section's end, only the part inside

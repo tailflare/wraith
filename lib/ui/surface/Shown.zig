@@ -4,7 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const math = @import("lib_math");
 const native = @import("lib_window");
-const gpu = @import("lib_gpu").d3d11;
+const drawing = @import("lib_gpu").d3d11.drawing;
 const c = @import("lib_imgui").c;
 const Surface = @import("Surface.zig");
 const messages = @import("messages.zig");
@@ -47,9 +47,9 @@ looked: u64 = 0,
 complained: bool = false,
 
 const Gpu = struct {
-    device: gpu.Device,
-    drawer: gpu.Drawer,
-    screen: gpu.Screen,
+    device: drawing.On,
+    drawer: drawing.Drawer,
+    screen: drawing.Screen,
 };
 
 pub fn init(a: std.mem.Allocator, window: native.Handle, options: Surface.Options) !Shown {
@@ -160,9 +160,9 @@ fn paint(s: *Shown, size: math.Size) !void {
 }
 
 fn startGpu(window: native.Handle, size: math.Size) !Gpu {
-    const device: gpu.Device = try .create();
+    const device: drawing.On = try .create();
     errdefer device.release();
-    var drawer: gpu.Drawer = try .init(device);
+    var drawer: drawing.Drawer = try .init(device);
     errdefer drawer.deinit();
     return .{ .device = device, .drawer = drawer, .screen = try .init(device, window, .{ .width = size.width, .height = size.height, .clear = native.isClear(window) }) };
 }

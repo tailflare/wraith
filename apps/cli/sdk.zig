@@ -484,7 +484,7 @@ fn newEnough(s: Sdk, place: []const u8, id: []const u8, min: ?[]const u8, older:
 fn forked(s: Sdk, path: []const u8) !?Dependency {
     const is_skb = std.mem.endsWith(u8, path, ".skb");
     const folder = if (is_skb) std.fs.path.dirname(path) orelse "." else path;
-    const read = try plugins.read(s.a, s.api, s.io, folder) orelse {
+    const read = try plugins.read(s.a, s.a, s.api, s.io, folder) orelse {
         try s.wrong.print("--fork {s} has no " ++ plugins.file_name ++ "\n", .{folder});
         return null;
     };
@@ -528,7 +528,7 @@ fn download(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8, older
     }
     const folder = try std.fs.path.join(s.a, &.{ try roots.dependencies(s.a), version });
     const at = try std.fs.path.join(s.a, &.{ folder, id });
-    const saved = if (try plugins.read(s.a, s.api, s.io, at)) |read| switch (read) {
+    const saved = if (try plugins.read(s.a, s.a, s.api, s.io, at)) |read| switch (read) {
         .ok => |d| if (std.mem.eql(u8, d.version, version)) d else null,
         .bad => null,
     } else null;

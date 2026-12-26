@@ -1,6 +1,7 @@
 //! A plugin's `Wraith.LivePicture`, one of its `Things`, over the one the game has.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const os = @import("lib_os");
 const gpu = @import("lib_gpu");
 const math = @import("lib_math");
@@ -15,7 +16,7 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const LivePicture = @This();
 
 thing: Things.Thing,
-of: *gpu.Live,
+of: *gpu.Views.View,
 
 /// Its plugin's id, a `/` and its key, which what the player has shown over it is saved under.
 name: []const u8,
@@ -32,7 +33,8 @@ drawn: std.ArrayList(u32) = .empty,
 
 pub fn create(things: *Things, key: []const u8) error{ OutOfMemory, Closing }!W.LivePicture {
     const g = &things.display.graphics;
-    const of = try g.livePicture();
+    const of = try (try g.viewsOf()).view(.frame, 0);
+    errdefer of.release();
     const p = try g.a.create(LivePicture);
     errdefer g.a.destroy(p);
     const name = try std.mem.concat(g.a, u8, &.{ things.id, "/", key });
@@ -48,6 +50,7 @@ fn end(_: *Things.Thing) void {}
 fn destroy(t: *Things.Thing) void {
     const p = t.as(LivePicture);
     const a = t.things.display.graphics.a;
+    p.of.release();
     a.free(p.name);
     p.shown.deinit(a);
     p.drawn.deinit(a);
@@ -61,21 +64,27 @@ pub fn drop(p: *LivePicture) void {
 }
 
 pub fn size(p: *LivePicture) skry.Opt(math.Size) {
-    const n = p.of.current() orelse return .none;
-    return .from(math.Size{ .width = n.width, .height = n.height });
+    const x = p.of.take() orelse {
+        p.of.ask();
+        return .none;
+    };
+    defer x.release();
+    return .from(math.Size{ .width = x.of.size[0], .height = x.of.size[1] });
 }
 
 pub fn age(p: *LivePicture) skry.Opt(f64) {
-    const n = p.of.current() orelse return .none;
-    return .from(seconds(os.time.nanos() -| n.sent.at));
+    const x = p.of.take() orelse return .none;
+    defer x.release();
+    return .from(seconds(os.time.nanos() -| x.of.frame.?.at));
 }
 
 pub fn draw(p: *LivePicture, on: Ui.Draw, at: math.Vec2f, room: math.Vec2f) void {
     // What's drawn over it is seen from where this frame was
-    var taken: gpu.Live.Taken = .{ .of = p.of, .frame = p.of.take() };
-    defer if (taken.frame) |*n| p.of.giveBack(n);
+    const x = p.of.take() orelse return p.of.ask();
+    defer x.release();
+    var taken: gpu.Views.Shown = .{ .of = p.of, .copy = x };
     on.picture(.from(&taken), at, room, 0xFFFFFFFF, false);
-    const seen = (taken.frame orelse return).sent.look.seen orelse return;
+    const seen = x.of.frame.?.seen orelse return;
     const layers = &p.thing.things.display.overlay.layers;
     p.drawing.lock();
     defer p.drawing.unlock();
@@ -176,17 +185,20 @@ fn commands(ctx: *anyopaque, m: *kit.Menu) void {
 }
 
 pub fn stats(p: *LivePicture) W.LiveStats {
-    const s = p.of.figures();
+    const s = p.of.of.figures();
+    const newest = p.of.take();
+    defer if (newest) |x| x.release();
     return .{
         .copied = s.copied,
         .missed = s.missed,
+        .way = if (newest) |x| .from(@as(W.LiveWay, if (x.handle == 0) .memory else .shared_texture)) else .none,
         .cpu = seconds(s.cpu),
-        .gpu = if (s.gpu) |ns| .from(seconds(ns)) else .none,
-        .problem = .from(if (s.problem) |why| switch (why) {
-            .api => "D3D8 games aren't supported here yet.",
-            .sharing => "The game's graphics device can't share frames.",
-            .late => "The game made its graphics device before Wraith was attached. Start the game with Wraith instead.",
-            .other_gpu => "The game uses a different GPU than Wraith.",
+        .problem = .from(if (p.of.why()) |why| switch (why) {
+            error.Unsupported => "The game's frames can't be copied.",
+            error.OutOfMemory => "Out of memory.",
+            error.DeviceLost => "The game's graphics device is lost.",
+            error.Failed => "The game's graphics device can't share frames.",
+            error.OtherGpu => "The game uses a different GPU than Wraith.",
         } else ""),
     };
 }
@@ -197,33 +209,89 @@ fn seconds(ns: u64) f64 {
 
 const testing = std.testing;
 const Harness = @import("../Harness.zig");
-const gfx = @import("host_gfx");
+const presents = @import("host_gpu").presents;
 const Game = @import("lib_devices").Game;
 
-test "the game's frames, only while they're drawn, and gone with its device" {
+test "a D3D8 game's frames, only while they're drawn, and gone with its device" {
+    if (builtin.cpu.arch != .x86) return error.SkipZigTest;
+    try playedOn(.d3d8);
+}
+
+test "a D3D9 game's frames, only while they're drawn, and gone with its device" {
+    try playedOn(.d3d9);
+}
+
+test "a D3D10 game's frames, only while they're drawn, and gone with its device" {
+    try playedOn(.d3d10);
+}
+
+test "a D3D11 game's frames, only while they're drawn, and gone with its device" {
+    try playedOn(.d3d11);
+}
+
+test "a D3D12 game's frames, only while they're drawn, and gone with its device" {
+    try playedOn(.d3d12);
+}
+
+test "an OpenGL game's frames, only while they're drawn, and gone with its device" {
+    try playedOn(.opengl);
+}
+
+test "a Vulkan game's frames, only while they're drawn, and gone with its device" {
+    try playedOn(.vulkan);
+}
+
+fn playedOn(api: Game.Api) !void {
     var h: Harness = undefined;
     try h.init(true);
     defer h.deinit();
-    var game = try Game.create(.d3d11);
+    var game = try Game.createOrSkip(api);
     defer game.destroy();
+    // Windows' own OpenGL can't
+    if (api == .opengl and !gpu.opengl.canShare()) return error.SkipZigTest;
     const g = &h.display.graphics;
-    const handles = game.handles().d3d11;
-    const frame: gfx.Frame = .{ .device = .of(.{ .d3d11 = .{ .device = handles.device, .context = handles.context, .swapChain = handles.swapChain } }), .size = .{ .width = 1, .height = 1 } };
+    const window = @import("lib_window").clientSize(game.handle());
+    try game.paint(@splat(0));
+    var frame: presents.Frame = frameOf(&game, window);
     const live = h.plugins[0].drawing().live("game");
     try testing.expect(live.table != null);
     g.onFrame(&frame);
     g.onShown(&frame);
     try testing.expectEqual(null, live.size());
-    g.live.load(.acquire).?.ask();
-    g.onFrame(&frame);
-    g.onShown(&frame);
-    const window = @import("lib_window").clientSize(game.handle());
+    // It's there once the GPU has copied it
+    const until = os.time.nanos() + 5 * std.time.ns_per_s;
+    while (live.size() == null) {
+        try testing.expect(os.time.nanos() < until);
+        frame = frameOf(&game, window);
+        g.onFrame(&frame);
+        g.onShown(&frame);
+        try game.present();
+        try game.paint(@splat(0));
+        os.thread.sleepMs(1);
+    }
     try testing.expectEqual(window.width, live.size().?.width);
     try testing.expect(live.age().? < 10);
-    try testing.expectEqual(1, live.stats().copied);
+    try testing.expect(live.stats().copied > 0);
+    try testing.expectEqual(@as(W.LiveWay, if (api == .d3d8) .memory else .shared_texture), live.stats().way.get().?);
+    if (api == .d3d8 or api == .d3d9) {
+        g.onResize(&frame);
+        try game.fit();
+    }
     g.onDetach(&frame);
     try testing.expectEqual(null, live.size());
     live.drop();
+}
+
+fn frameOf(game: *Game, big: math.Size) presents.Frame {
+    return .{ .size = big, .device = .of(switch (game.handles()) {
+        .d3d8 => |x| .{ .d3d8 = .{ .device = x.device } },
+        .d3d9 => |x| .{ .d3d9 = .{ .device = x.device, .swapChain = x.swapChain, .isEx = false } },
+        .d3d10 => |x| .{ .d3d10 = .{ .device = x.device, .swapChain = x.swapChain } },
+        .d3d11 => |x| .{ .d3d11 = .{ .device = x.device, .context = x.context, .swapChain = x.swapChain } },
+        .d3d12 => |x| .{ .d3d12 = .{ .device = x.device, .queue = x.queue, .swapChain = x.swapChain } },
+        .vulkan => |x| .{ .vulkan = .{ .device = x.device, .queue = x.queue, .swapchain = x.swapchain, .instance = x.instance, .physicalDevice = x.physicalDevice, .queueFamily = x.queueFamily, .format = x.format, .imageIndex = x.imageIndex, .copyable = x.copyable } },
+        .opengl => |x| .{ .opengl = .{ .context = x.context, .dc = x.dc } },
+    }) };
 }
 
 test "only what its plugin shows is over it, till the player says otherwise" {

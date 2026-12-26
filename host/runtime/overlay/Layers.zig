@@ -27,7 +27,7 @@ pub const Place = struct {
     id: usize = 0,
 
     size: Vec2f,
-    seen: gpu.Live.Seen,
+    seen: gpu.Shared.Frame.Seen,
 };
 
 a: std.mem.Allocator,
@@ -60,7 +60,7 @@ pub fn isEmpty(o: *Layers) bool {
 }
 
 /// The game's current view.
-pub fn seen(o: *Layers) ?gpu.Live.Seen {
+pub fn seen(o: *Layers) ?gpu.Shared.Frame.Seen {
     const c = o.camera orelse return null;
     const now = c.now(c.context) orelse return null;
     return .{ .view = now.view, .projection = now.projection.mul(now.screen) };
@@ -222,7 +222,7 @@ pub const World = struct {
     /// The smallest clip space `w` that's in front of the camera.
     const front = 1e-3;
 
-    fn init(on: Ui.Draw, size: Vec2f, from: gpu.Live.Seen) World {
+    fn init(on: Ui.Draw, size: Vec2f, from: gpu.Shared.Frame.Seen) World {
         return .{
             .on = on,
             .size = size,

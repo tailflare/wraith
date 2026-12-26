@@ -49,6 +49,55 @@ fn place(c: Code, e: *const Exe, text: []const u8) !?usize {
     return if (found.why == null) found.at else null;
 }
 
+/// The DLLs in an exe's folder and those in it, read as locations name them.
+const Dlls = struct {
+    c: Code,
+    folder: []const u8,
+
+    /// Each one's path from there. Null till one's asked for.
+    paths: ?[]const []const u8 = null,
+
+    read: std.ArrayList(Exe) = .empty,
+
+    fn of(c: Code, exe: []const u8) Dlls {
+        return .{ .c = c, .folder = std.fs.path.dirname(exe) orelse "." };
+    }
+
+    /// The one called `name` with the exe's bitness.
+    fn named(d: *Dlls, name: []const u8, mode: mem.insn.Mode) !?Exe {
+        for (d.read.items) |e| if (std.ascii.eqlIgnoreCase(e.name, name) and e.mode == mode) return e;
+        if (d.paths == null) d.paths = try d.list();
+        for (d.paths.?) |path| if (std.ascii.eqlIgnoreCase(std.fs.path.basename(path), name)) {
+            const e = try d.c.open(try std.fs.path.join(d.c.a, &.{ d.folder, path })) orelse continue;
+            if (e.mode != mode) continue;
+            try d.read.append(d.c.a, e);
+            return e;
+        };
+        return null;
+    }
+
+    fn list(d: Dlls) ![]const []const u8 {
+        const c = d.c;
+        var all: std.ArrayList([]const u8) = .empty;
+        d.gather(&all) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            try c.wrong.print("can't look for DLLs in {s}: {t}\n", .{ d.folder, err });
+        };
+        return all.items;
+    }
+
+    fn gather(d: Dlls, all: *std.ArrayList([]const u8)) !void {
+        const c = d.c;
+        var dir = try std.Io.Dir.cwd().openDir(c.io, d.folder, .{ .iterate = true });
+        defer dir.close(c.io);
+        var walker = try dir.walk(c.a);
+        defer walker.deinit(c.io);
+        while (try walker.next(c.io)) |x| {
+            if (x.kind == .file and std.ascii.endsWithIgnoreCase(x.basename, ".dll")) try all.append(c.a, try c.a.dupe(u8, x.path));
+        }
+    }
+};
+
 const Located = struct {
     at: usize = 0,
 
@@ -147,8 +196,9 @@ fn str(c: Code, args: []const []const u8) !bool {
 
 fn find(c: Code, args: []const []const u8) !bool {
     const e = try c.open(args[0]) orelse return false;
+    var dlls: Dlls = .of(c, args[0]);
     var good = true;
-    for (args[1..]) |text| if (try c.say(&e, text, text, false) != .ok) {
+    for (args[1..]) |text| if (try c.say(&e, &dlls, text, text, false) != .ok) {
         good = false;
     };
     return good;
@@ -156,10 +206,11 @@ fn find(c: Code, args: []const []const u8) !bool {
 
 const Verdict = enum { ok, wrong, unknown };
 
-/// Says where `text` is, as `name`'s.
-fn say(c: Code, e: *const Exe, name: []const u8, text: []const u8, shorter: bool) !Verdict {
+/// Says where `text` is, as `name`'s. In one of `dlls` if it names that.
+fn say(c: Code, e: *const Exe, dlls: ?*Dlls, name: []const u8, text: []const u8, shorter: bool) !Verdict {
     const found = try c.locate(e, text);
     if (found.unknown) |what| {
+        if (dlls) |d| if (try d.named(what, e.mode)) |dll| return c.say(&dll, null, name, text, shorter);
         try c.out.print("unknown  {s}: {s} is only in the running game\n", .{ name, what });
         return .unknown;
     }
@@ -201,6 +252,7 @@ fn check(c: Code, given: []const []const u8) !bool {
             good = false;
             continue;
         };
+        var dlls: Dlls = .of(c, path);
         const game: Game = .{ .sets = found.sets.items, .exe = e.name, .mode = e.mode };
         try c.out.print("{s}, {t}", .{ e.name, e.mode });
         for (game.sets) |set| if (game.tagOf(set)) |i| try c.out.print(", {s}", .{set.tags[i].name});
@@ -208,7 +260,7 @@ fn check(c: Code, given: []const []const u8) !bool {
         var counts: std.EnumArray(Verdict, usize) = .initFill(0);
         for (found.list.items) |l| {
             if (!l.isIn(game)) continue;
-            counts.getPtr(try c.say(&e, l.name, l.text, shorter)).* += 1;
+            counts.getPtr(try c.say(&e, &dlls, l.name, l.text, shorter)).* += 1;
             try c.out.flush();
         }
         try c.out.print("{d} ok, {d} wrong, {d} unknown\n", .{ counts.get(.ok), counts.get(.wrong), counts.get(.unknown) });
@@ -348,7 +400,7 @@ const Locations = struct {
             l.is_wrong = true;
             return;
         };
-        try l.sets.appendSlice(c.a, try plugins.games.in(c.a, source));
+        try l.sets.appendSlice(c.a, try plugins.games.in(c.a, c.a, source));
         try l.items(.{ .path = path, .source = source }, "", &.{}, ast.items);
     }
 
@@ -472,7 +524,7 @@ const Locations = struct {
 
 fn testGathered(a: Allocator, source: []const u8) !Locations {
     var l: Locations = .{ .c = .{ .a = a, .io = std.testing.io, .out = undefined, .wrong = undefined } };
-    try l.sets.appendSlice(a, try plugins.games.in(a, source));
+    try l.sets.appendSlice(a, try plugins.games.in(a, a, source));
     try l.items(.{ .path = "a.wrs", .source = source }, "", &.{}, (try lang.parse(a, source, null)).items);
     return l;
 }
@@ -502,6 +554,26 @@ test "what files say is somewhere" {
         try std.testing.expectEqualStrings(want[0], got.name);
         try std.testing.expectEqualStrings(want[1], got.text);
     }
+}
+
+test "a location in a DLL is looked for in the exe's folder" {
+    const testing = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const program = try std.Io.Dir.cwd().readFileAlloc(testing.io, (try mem.Module.main().path(a)).?, a, .unlimited);
+    try tmp.dir.createDirPath(testing.io, "data/x64");
+    for ([_][]const u8{ "game.exe", "data/x64/Engine.dll" }) |path| try tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = program });
+    var out: std.Io.Writer.Allocating = .init(a);
+    const c: Code = .{ .a = a, .io = testing.io, .out = &out.writer, .wrong = &out.writer };
+    const exe = try tmp.dir.realPathFileAlloc(testing.io, "game.exe", a);
+    try testing.expect(try c.find(&.{ exe, "\"engine.dll\" + 0x10" }));
+    try testing.expect(std.mem.find(u8, out.written(), "Engine.dll+0x10") != null);
+    out.clearRetainingCapacity();
+    try testing.expect(!try c.find(&.{ exe, "\"other.dll\" + 0x10" }));
+    try testing.expect(std.mem.startsWith(u8, out.written(), "unknown"));
 }
 
 test "an exe is checked for what its tag has" {

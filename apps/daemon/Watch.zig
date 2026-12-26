@@ -11,6 +11,11 @@ target: Target,
 /// Running at `init`, ignored, or checked and not it.
 known: std.ArrayList(u32) = .empty,
 
+/// Nothing started in `give_up_ms`.
+gave_up: bool = false,
+
+pub const give_up_ms = 5 * std.time.ms_per_min;
+
 pub const Target = union(enum) {
     /// Any case.
     name: []const u8,

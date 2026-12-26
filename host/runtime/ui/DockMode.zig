@@ -156,30 +156,36 @@ pub const Place = struct {
     }
 
     pub fn tabs(p: *Place, keys: []const skry.String) void {
-        p.copy(keys) catch {
+        const ids = p.copy(keys) catch {
             p.of.short = true;
+            return;
         };
-    }
-
-    fn copy(p: *Place, keys: []const skry.String) !void {
-        const a = p.of.arena.allocator();
-        const ids = try a.alloc([]const u8, keys.len);
-        for (ids, keys) |*to, key| to.* = try a.dupe(u8, key.slice());
         p.put(.{ .plan = .{ .tabs = ids } });
     }
 
-    pub fn documents(p: *Place, build: Build) void {
+    fn copy(p: *Place, keys: []const skry.String) ![]const []const u8 {
+        const a = p.of.arena.allocator();
+        const ids = try a.alloc([]const u8, keys.len);
+        for (ids, keys) |*to, key| to.* = try a.dupe(u8, key.slice());
+        return ids;
+    }
+
+    pub fn documents(p: *Place, keys: []const skry.String, build: Build) void {
         const m = p.of;
         if (m.empty != null or p.len == p.room) {
             build.drop();
             return log.warn("{s}'s layout has more than one place for documents", .{m.label});
         }
+        const ids = p.copy(keys) catch {
+            m.short = true;
+            return build.drop();
+        };
         const view = kit.Panel.create(.{ .a = m.a, .build = .init(m, describe), .wake = .{ .ctx = m, .func = DockPanel.woken }, .look = .small, .docked = true }) catch {
             m.short = true;
             return build.drop();
         };
         m.empty = .{ .build = .init(m.things, build), .view = view };
-        p.put(.{ .plan = .documents });
+        p.put(.{ .plan = .{ .documents = ids } });
     }
 
     /// Null if it's empty. If it has one thing, returns just that.

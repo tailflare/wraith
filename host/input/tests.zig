@@ -35,7 +35,12 @@ const Rig = struct {
     claims: ?input.Chord = null,
 
     fn init(self: *Rig) !void {
-        self.* = .{ .hwnd = try window.createHidden(), .input = undefined };
+        try self.initWith(try window.createHidden());
+    }
+
+    /// `hwnd` is destroyed with it.
+    fn initWith(self: *Rig, hwnd: Handle) !void {
+        self.* = .{ .hwnd = hwnd, .input = undefined };
         errdefer window.destroy(self.hwnd);
         game.install(self.hwnd);
         errdefer game.uninstall(self.hwnd);
@@ -91,6 +96,9 @@ const game = struct {
     /// The key in the last `WM_INPUT` it read, and whether it was going up.
     var raw_key: ?raw.KeyRecord = null;
 
+    /// It leaves the topmost as it loses the focus, as SDL's do.
+    var leaves_topmost = false;
+
     fn count(msg: u32) u32 {
         return counts[msg];
     }
@@ -103,6 +111,7 @@ const game = struct {
         counts = @splat(0);
         last_wparams = @splat(0);
         raw_key = null;
+        leaves_topmost = false;
         prev = window.setLong(w, .GWLP_WNDPROC, @bitCast(@intFromPtr(&proc)));
     }
 
@@ -119,6 +128,7 @@ const game = struct {
             var buf: [raw.max_size]u8 align(8) = undefined;
             if (raw.read(sys.Win32.UI.Input.GetRawInputData, @backingInt(lparam), &buf)) |record| raw_key = raw.keyOf(record, raw.native);
         }
+        if (msg == M.WM_ACTIVATEAPP and @backingInt(wparam) == 0 and leaves_topmost) _ = M.SetWindowPos(w, M.HWND_NOTOPMOST, 0, 0, 0, 0, .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true });
         // A game's own proc leaves it to DefWindowProc, which a STATIC's doesn't call
         if (msg == M.WM_ACTIVATE) return M.DefWindowProcW(w, msg, wparam, lparam);
         return M.CallWindowProcW(@ptrFromInt(@as(usize, @bitCast(prev))), w, msg, wparam, lparam);
@@ -281,7 +291,7 @@ test "the cursor stands still for the game while it hasn't the mouse" {
 
 test "a taken cursor is heard though the game drops its moves and makes its own" {
     var rig: Rig = undefined;
-    try rig.init();
+    try rig.initWith(try window.createHiddenTopmost());
     defer rig.deinit();
     var at: F.POINT = .{};
     _ = M.GetCursorPos(&at);
@@ -629,7 +639,7 @@ const stay: M.SET_WINDOW_POS_FLAGS = .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, 
 
 test "ours with the focus is kept in front of a topmost game, and goes back once it hasn't it" {
     var rig: Rig = undefined;
-    try rig.init();
+    try rig.initWith(try window.createHiddenTopmost());
     defer rig.deinit();
     const ours = try window.createHidden();
     defer window.destroy(ours);
@@ -638,7 +648,6 @@ test "ours with the focus is kept in front of a topmost game, and goes back once
     rig.ours = ours;
     const focus = rig.input.focus.?;
     defer Focus.setForegroundForTests(null);
-    _ = M.SetWindowPos(rig.hwnd, M.HWND_TOPMOST, 0, 0, 0, 0, stay);
     try testing.expect(window.isTopmost(rig.hwnd));
 
     Focus.setForegroundForTests(ours);
@@ -690,15 +699,53 @@ test "ours with the focus again goes above the program that had it, not just abo
     }
 }
 
+test "a topmost game that loses to another program goes behind it and ours, which stay in order" {
+    var rig: Rig = undefined;
+    try rig.initWith(try window.createHiddenTopmost());
+    defer rig.deinit();
+    const first = try window.createHidden();
+    defer window.destroy(first);
+    const second = try window.createHidden();
+    defer window.destroy(second);
+    rig.ours = first;
+    rig.also = second;
+    // One on the game's thread would count as the game
+    const thread = try window.Thread.start(testing.allocator, .{});
+    defer thread.stop();
+    const program = try window.Window.create(testing.allocator, thread, .{}, .{ .ctx = &rig, .func = unheard });
+    defer program.destroy();
+    const focus = rig.input.focus.?;
+    defer Focus.setForegroundForTests(null);
+    game.leaves_topmost = true;
+    for ([_]Handle{ first, second }) |w| {
+        Focus.setForegroundForTests(w);
+        focus.tick();
+        window.pump();
+    }
+    try testing.expect(window.isAbove(second, first) and window.isAbove(first, rig.hwnd));
+
+    Focus.setForegroundForTests(program.handle);
+    _ = rig.send(M.WM_ACTIVATEAPP, 0, @intCast(window.threadOf(program.handle)));
+    window.pump();
+    try testing.expect(!focus.game_active.load(.acquire));
+    try testing.expect(!window.isTopmost(rig.hwnd));
+    try testing.expect(window.isAbove(program.handle, second));
+    try testing.expect(window.isAbove(second, first));
+    try testing.expect(window.isAbove(first, rig.hwnd));
+}
+
+fn unheard(_: *anyopaque, _: *window.Window, _: *const window.Message) ?isize {
+    return null;
+}
+
 test "ours shown without activating goes in front of a topmost game, and back once another program has activation" {
     var rig: Rig = undefined;
-    try rig.init();
+    try rig.initWith(try window.createHiddenTopmost());
     defer rig.deinit();
     const ours = try window.createHidden();
     defer window.destroy(ours);
     rig.ours = ours;
     const focus = rig.input.focus.?;
-    _ = M.SetWindowPos(rig.hwnd, M.HWND_TOPMOST, 0, 0, 0, 0, stay);
     try testing.expect(!window.isAbove(ours, rig.hwnd));
 
     focus.ourWindowShown(ours);
@@ -888,6 +935,10 @@ test "the game's motors run as it sets them, but while ours count" {
     v.wLeftMotorSpeed = 7;
     _ = s.gameSets(&setMotors, 1, &v);
     try testing.expectEqual(Motors{ .right = 65535 }, motors);
+    try testing.expectEqual(7, s.game[1].wLeftMotorSpeed);
+    s.is_still = true;
+    _ = s.gameSets(&setMotors, 1, &v);
+    try testing.expectEqual(Motors{}, motors);
     try testing.expectEqual(7, s.game[1].wLeftMotorSpeed);
 }
 

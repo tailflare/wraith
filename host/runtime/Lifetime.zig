@@ -13,6 +13,7 @@ const Skry = wraith.Skry;
 const skry = wraith.skry;
 const skry_rt = @import("skry_rt");
 const rt = @import("skry_rt_zig");
+const Answers = @import("game/Answers.zig");
 const Calls = @import("game/Calls.zig");
 const Game = @import("game/Game.zig");
 const ScopedLog = @import("ScopedLog.zig");
@@ -275,7 +276,13 @@ const Handed = struct {
 
     pub fn about(h: *Handed) W.About {
         if (h.lifetime.plugin.host.about) |b| return b.get();
-        return .{ .version = .empty, .uptime = 0, .runtime = .empty, .base = 0, .exe = .empty, .install = .from(null), .roaming = .empty, .local = .empty, .devPlugins = .empty };
+        return .{ .version = .empty, .uptime = 0, .runtime = .empty, .base = 0, .exe = .empty, .addressSpace = 0, .install = .from(null), .roaming = .empty, .local = .empty, .devPlugins = .empty };
+    }
+
+    pub fn environment(h: *Handed) skry.ConstSlice(W.EnvironmentFact) {
+        const e = h.lifetime.plugin.host.environment orelse return .empty;
+        const a = Answers.fresh() catch return .empty;
+        return .from(e.facts(a, .all) catch return .empty);
     }
 
     pub fn theme(h: *Handed) W.Theme {
@@ -515,5 +522,6 @@ const Handed = struct {
     pub fn setEngine(h: *Handed, engine: W.EngineInfo) void {
         const said = h.lifetime.plugin.host.about orelse return;
         said.setEngine(engine) catch |err| h.lifetime.scoped.log.write(.err, h.lifetime.plugin.id, @errorName(err));
+        if (h.lifetime.plugin.host.environment) |e| e.touch();
     }
 };

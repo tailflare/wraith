@@ -11,6 +11,11 @@ pub fn unit(gpa: std.mem.Allocator) Unit.Error!Unit {
     return .of(gpa, "Wraith.Link");
 }
 
+/// `unit`, from what `api` has already read. `api` has to outlast it.
+pub fn unitIn(api: *const Unit) error{Unsupported}!Unit {
+    return api.other("Wraith.Link");
+}
+
 test "the link's traits can cross" {
     var u = try unit(std.testing.allocator);
     defer u.deinit();

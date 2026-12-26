@@ -113,7 +113,7 @@ fn of(a: Allocator, api: *const Api, all: []const File, why: *[]const u8) Error!
         why.* = "it isn't a plugin, it has no " ++ plugins.file_name;
         return error.NotAPlugin;
     };
-    switch (try plugins.parse(a, api, text)) {
+    switch (try plugins.parse(a, a, api, text)) {
         .ok => |d| return .{ .definition = d, .files = all },
         .bad => |p| {
             why.* = try std.fmt.allocPrint(a, "{f}", .{p});
@@ -166,7 +166,7 @@ fn put(p: *const Package, a: Allocator, io: std.Io, folder: []const u8) !void {
 /// The version of plugin `id` in `folder`, in `a`, or null without one.
 pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8, id: []const u8) error{OutOfMemory}!?[]const u8 {
     const path = try std.fs.path.join(a, &.{ folder, id });
-    return switch (try plugins.read(a, api, io, path) orelse return null) {
+    return switch (try plugins.read(a, a, api, io, path) orelse return null) {
         .ok => |d| d.version,
         .bad => "",
     };

@@ -29,10 +29,7 @@ var current: ?*Originals = null;
 /// Copies the code before anything hooks. `held` has the bytes from before our loader. Don't move it until `release`.
 pub fn take(o: *Originals, fibers: *Fibers, held: *const L.Held) void {
     o.* = .{ .fibers = fibers };
-    o.snapshot = mem.CodeSnapshot.take(snapshot_gpa, mem.Module.main().base) catch |err| no: {
-        log.warn("can't copy the game's code: {t}", .{err});
-        break :no null;
-    };
+    o.snapshot = copied();
     if (o.snapshot) |*s| {
         s.put(@intCast(held.at), held.was[0..held.size]);
         s.install();
@@ -40,6 +37,24 @@ pub fn take(o: *Originals, fibers: *Fibers, held: *const L.Held) void {
     current = o;
     _ = mem.originals.setProvider(.disk, provideDisk);
     o.reading.start(fibers, o, readDisk) catch o.done();
+}
+
+/// Copies the code again, once a packed game has unpacked it. Before anything asks for it.
+pub fn takeUnpacked(o: *Originals) void {
+    _ = mem.originals.setProvider(.disk, null);
+    o.reading.wait(o.fibers);
+    if (o.disk) |*d| d.deinit();
+    o.disk = null;
+    if (o.snapshot) |*s| s.deinit();
+    o.snapshot = copied();
+    if (o.snapshot) |*s| s.install();
+}
+
+fn copied() ?mem.CodeSnapshot {
+    return mem.CodeSnapshot.take(snapshot_gpa, mem.Module.main().base) catch |err| {
+        log.warn("can't copy the game's code: {t}", .{err});
+        return null;
+    };
 }
 
 /// Once nothing asks for either.
@@ -83,7 +98,7 @@ test "both copies hold the exe's code, and neither answers once released" {
     try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
     defer fibers.deinit();
     var o: Originals = undefined;
-    const text = try mem.Module.main().text();
+    const text = try mem.Module.main().code();
     const held: L.Held = .{ .at = text.start + 64, .size = 2, .was = @splat(0xF1) };
     o.take(&fibers, &held);
     const live: [*]const u8 = @ptrFromInt(text.start);
@@ -92,6 +107,10 @@ test "both copies hold the exe's code, and neither answers once released" {
         try testing.expectEqual(null, mem.originals.find(source, text.start, text.len + 1));
     }
     try testing.expectEqualSlices(u8, &.{ 0xF1, 0xF1, live[66] }, mem.originals.find(.snapshot, text.start + 64, 3).?);
+    // As it is in memory now, once that's unpacked
+    o.takeUnpacked();
+    try testing.expectEqualSlices(u8, live[64..67], mem.originals.find(.snapshot, text.start + 64, 3).?);
+    try testing.expectEqual(null, mem.originals.find(.disk, text.start, 16));
     o.release();
     for ([_]mem.CodeSource{ .snapshot, .disk }) |source| try testing.expectEqual(null, mem.originals.find(source, text.start, 16));
 }

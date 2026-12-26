@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const math = @import("lib_math");
-const gpu = @import("lib_gpu").d3d11;
+const drawing = @import("lib_gpu").d3d11.drawing;
 const Shown = @import("Shown.zig");
 const Surface = @import("Surface.zig");
 
@@ -30,11 +30,11 @@ pub const Options = struct {
 pub fn shoot(a: std.mem.Allocator, io: std.Io, path: []const u8, o: Options) !void {
     const w: u32 = @intFromFloat(@as(f32, @floatFromInt(o.width)) * o.scale);
     const h: u32 = @intFromFloat(@as(f32, @floatFromInt(o.height)) * o.scale);
-    const device: gpu.Device = try .create();
+    const device: drawing.On = try .create();
     defer device.release();
-    var drawer: gpu.Drawer = try .init(device);
+    var drawer: drawing.Drawer = try .init(device);
     defer drawer.deinit();
-    var picture: gpu.Picture = try .init(device, w, h);
+    var picture: drawing.Picture = try .init(device, w, h);
     defer picture.deinit();
     var surface: Surface = try .init(a, o.surface);
     defer surface.deinit();

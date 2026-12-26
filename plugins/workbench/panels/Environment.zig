@@ -1,17 +1,12 @@
 //! Environment: the Wraith version, process, game and folders, to copy into a report.
 
 const std = @import("std");
-const builtin = @import("builtin");
-const rt = @import("skry_rt_zig");
 const Shared = @import("../Shared.zig");
-const units = @import("../units.zig");
 const listing = @import("Rows.zig");
 const described = @import("../Described.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Environment = @This();
-
-const io = @import("shared_builtin").io;
 
 view: described.Described(Environment),
 shared: *Shared,
@@ -88,110 +83,14 @@ fn list(p: *Environment, ui: Ui.View) void {
 }
 
 fn take(p: *Environment) !void {
-    const api = p.shared.api;
+    // Its rows can ask Wraith for more, so their text is copied
     const a = p.rows.arena.allocator();
-    // Its text stays as long as Wraith does
-    const about = api.about();
-    var plugins: usize = 0;
-    var running: usize = 0;
-    {
-        const all = (try rt.await(io, api.plugins().list()));
-        plugins = all.len;
-        for (all) |one| running += @intFromBool(one.state == .running);
+    var group: []const u8 = "";
+    for (p.shared.api.environment()) |*f| {
+        if (!std.mem.eql(u8, group, f.group.slice())) {
+            group = try a.dupe(u8, f.group.slice());
+            try p.rows.add(.{ .key = p.rows.all.items.len, .heading = true, .name = group });
+        }
+        try p.rows.add(.{ .key = p.rows.all.items.len, .name = try a.dupe(u8, f.name.slice()), .value = try a.dupe(u8, f.value.slice()) });
     }
-    try p.heading("Wraith");
-    try p.add("Version", about.version.slice());
-    try p.add("Built", @tagName(builtin.mode) ++ ", Zig " ++ builtin.zig_version_string);
-    try p.say("Up for", "{f}", .{Up{ .ms = about.uptime }});
-    try p.say("Plugins", "{d} of {d} running", .{ running, plugins });
-    try p.add("Runtime", about.runtime.slice());
-    try p.say("Loaded at", "{X}", .{about.base});
-
-    const memory = (try rt.await(io, api.usage().figures())).process;
-    try p.heading("Process");
-    try p.say("Id", "{d}", .{std.os.windows.GetCurrentProcessId()});
-    try p.add("Architecture", arch);
-    try p.say("Memory", "{s}, {s} private", .{ units.size(a, memory.workingSet), units.size(a, memory.privateBytes) });
-
-    try p.heading("Game");
-    try p.add("Exe", about.exe.slice());
-    if (about.install.get()) |in| {
-        if (in.name.optional()) |name| try p.add("Name", name);
-        try p.add("Game", in.game.optional() orelse "unknown to Wraith");
-        try p.add("Install", in.id.slice());
-        try p.add("From", in.store.slice());
-        try p.add("Folder", in.dir.slice());
-        if (in.build.optional()) |which| try p.add("Build", which);
-        if (in.engine.get()) |e| try p.add("Engine", try std.mem.join(a, " ", &.{ e.label.slice(), e.version.optional() orelse "", e.variant.optional() orelse "" }));
-        for (in.anticheat.slice()) |one| try p.add("Anti-cheat", one.label.slice());
-    } else try p.add("Install", "unknown");
-
-    try p.renderer();
-
-    try p.heading("Folders");
-    try p.add("Roaming", about.roaming.slice());
-    try p.add("Local", about.local.slice());
-    try p.add("Dev plugins", about.devPlugins.slice());
-}
-
-/// What the game's frames are, as the last one was.
-fn renderer(p: *Environment) !void {
-    const graphics = p.shared.api.graphics();
-    try p.heading("Renderer");
-    const f = graphics.frame() orelse return p.add("Graphics", deviceName(p.shared));
-    const is_ex = if (f.device.get()) |d| d == .d3d9 and d.d3d9.isEx else false;
-    try p.add("Graphics", if (is_ex) "D3D9Ex" else deviceName(p.shared));
-    const unknown = "unknown";
-    try p.add("GPU", f.gpu.optional() orelse unknown);
-    try p.say("Back buffer", "{d} x {d}", .{ f.size.width, f.size.height });
-    // Names of Wraith's own, which stay
-    try p.add("Pixel format", f.format.optional() orelse unknown);
-    try p.add("Color space", switch (f.colorSpace) {
-        .srgb => "sRGB, SDR",
-        .scrgb => "scRGB, HDR, linear",
-        .hdr10 => "HDR10, BT.2020 with PQ",
-        _ => unknown,
-    });
-    if (f.colorSpace != .srgb) try p.say("SDR white", "{d:.0} nits", .{f.sdrWhite});
-    if (f.buffers > 0) try p.say("Back buffers", "{d}", .{f.buffers});
-    try p.add("Presents", f.presents.optional() orelse unknown);
-    if (f.interval.get()) |n| switch (n) {
-        0 => try p.add("Vsync", "Off"),
-        1 => try p.add("Vsync", "On"),
-        else => try p.say("Vsync", "Every {d} refreshes", .{n}),
-    } else try p.add("Vsync", unknown);
-    if (f.samples > 0) try if (f.samples == 1) p.add("Multisampling", "Off") else p.say("Multisampling", "{d}x", .{f.samples});
-    try p.add("Fullscreen", if (f.fullscreen) "Exclusive" else "No");
-    try p.say("Scale", "{d:.0}%", .{f.dpiScale * 100});
-}
-
-/// `name` is always there.
-fn heading(p: *Environment, name: []const u8) !void {
-    try p.rows.add(.{ .key = p.rows.all.items.len, .heading = true, .name = name });
-}
-
-/// `name` is always there, and `value` as long as the rows.
-fn add(p: *Environment, name: []const u8, value: []const u8) !void {
-    try p.rows.add(.{ .key = p.rows.all.items.len, .name = name, .value = value });
-}
-
-fn say(p: *Environment, name: []const u8, comptime fmt: []const u8, args: anytype) !void {
-    try p.add(name, try std.fmt.allocPrint(p.rows.arena.allocator(), fmt, args));
-}
-
-const Up = struct {
-    ms: u64,
-
-    pub fn format(u: Up, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        const s = u.ms / std.time.ms_per_s;
-        if (s >= 3600) try w.print("{d}h ", .{s / 3600});
-        if (s >= 60) try w.print("{d}m ", .{(s / 60) % 60});
-        try w.print("{d}s", .{s % 60});
-    }
-};
-
-test Up {
-    var buf: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("42s", try std.fmt.bufPrint(&buf, "{f}", .{Up{ .ms = 42_500 }}));
-    try std.testing.expectEqualStrings("2h 0m 5s", try std.fmt.bufPrint(&buf, "{f}", .{Up{ .ms = 7_205_000 }}));
 }

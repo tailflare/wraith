@@ -103,6 +103,9 @@ front: Handles = .{},
 /// Ours brought in front of the game. Under `lock`.
 raised: Handles = .{},
 
+/// The lowest of ours put behind another program, which the game goes behind too. Under `lock`.
+lowest: ?Handle = null,
+
 /// The thread activation last went to, named in the loss given the game. Under `lock`.
 lost_to: u32 = 0,
 
@@ -301,6 +304,7 @@ fn post(self: *Focus) void {
 fn moveTo(self: *Focus, to: Where) void {
     if (to == .other or (to == .game and self.where == .ours)) self.front.len = 0;
     if (to != .ours) self.expected = null;
+    if (to != .other) self.lowest = null;
     self.where = to;
 }
 
@@ -325,6 +329,7 @@ const Front = struct {
     behind: ?Handle = null,
 
     fn apply(f: *const Front, game: Handle) void {
+        // The first ends up lowest, as each goes right behind the program
         for (f.lower.slice()) |w| window.leaveFront(w, f.behind);
         if (!f.active) return window.bringOver(f.raise.slice(), game);
         for (f.raise.slice()) |w| window.bringToFront(w, game);
@@ -340,14 +345,13 @@ fn frontStep(self: *Focus, game: Handle, seen: Seen) Front {
         const w = self.front.items[i];
         if (!sys.ok(M.IsWindow(w))) self.front.remove(w);
     }
-    i = self.raised.len;
-    while (i > 0) {
-        i -= 1;
-        const w = self.raised.items[i];
+    const was = self.raised;
+    for (was.slice()) |w| {
         if (self.front.has(w)) continue;
         self.raised.remove(w);
         if (sys.ok(M.IsWindow(w))) f.lower.put(w);
     }
+    if (seen == .other and f.lower.len > 0) self.lowest = f.lower.items[0];
     for (self.front.slice()) |w| {
         if (self.raised.has(w) and window.isAbove(w, game)) continue;
         // All of them again, in order, so the one with the focus stays on top
@@ -565,7 +569,24 @@ fn giving(self: *const Focus) bool {
 }
 
 fn setWindowPos(self: *Focus, original: Native.NtUserSetWindowPos_fn, w: Handle, after: Handle, x: i32, y: i32, cx: i32, cy: i32, flags: M.SET_WINDOW_POS_FLAGS) F.BOOL {
-    return original(w, after, x, y, cx, cy, if (self.giving()) flags.with(.{ .SWP_NOACTIVATE = true }) else flags);
+    if (!self.giving()) return original(w, after, x, y, cx, cy, flags);
+    return original(w, self.afterFront(w, after), x, y, cx, cy, flags.with(.{ .SWP_NOACTIVATE = true }));
+}
+
+/// A game told late that it lost the focus drops behind what's in front, and ours with it, not over them.
+fn afterFront(self: *Focus, w: Handle, after: Handle) Handle {
+    if (after != M.HWND_NOTOPMOST or self.game_active.load(.acquire)) return after;
+    const front = foreground() orelse return after;
+    if (front == w) return after;
+    self.lock.lock();
+    const lowest = self.lowest;
+    self.lock.unlock();
+    for ([_]?Handle{ lowest, front }) |one| {
+        const x = one orelse continue;
+        // After a topmost one, it'd be topmost too
+        if (sys.ok(M.IsWindow(x)) and !window.isTopmost(x)) return x;
+    }
+    return after;
 }
 
 /// The active window, or the focus.

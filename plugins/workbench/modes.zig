@@ -6,12 +6,15 @@ const W = wraith.Wraith;
 const String = wraith.skry.String;
 
 /// Builds what's shown where documents go while there are none.
-pub const Empty = @typeInfo(@TypeOf(W.Layout.documents)).@"fn".param_types[1].?;
+pub const Empty = @typeInfo(@TypeOf(W.Layout.documents)).@"fn".param_types[2].?;
 
 /// Where panels are, by their keys.
 const Plan = union(enum) {
     tabs: []const []const u8,
-    documents,
+
+    /// Where documents go, after these.
+    documents: []const []const u8,
+
     across: Pair,
     down: Pair,
 
@@ -20,8 +23,7 @@ const Plan = union(enum) {
 
     fn has(plan: *const Plan, key: []const u8) bool {
         return switch (plan.*) {
-            .documents => false,
-            .tabs => |keys| for (keys) |one| {
+            .documents, .tabs => |keys| for (keys) |one| {
                 if (std.mem.eql(u8, one, key)) break true;
             } else false,
             .across, .down => |pair| pair.first.has(key) or pair.second.has(key),
@@ -46,11 +48,11 @@ pub const Mode = struct {
 
 fn put(plan: *const Plan, at: W.Layout, empty: Empty) void {
     switch (plan.*) {
-        .documents => at.documents(empty),
-        .tabs => |keys| {
+        .documents, .tabs => |keys, kind| {
             var copy: [most]String = undefined;
             for (keys, copy[0..keys.len]) |key, *to| to.* = .from(key);
-            at.tabs(@as([]const String, copy[0..keys.len]));
+            const these: []const String = copy[0..keys.len];
+            if (kind == .documents) at.documents(these, empty) else at.tabs(these);
         },
         .across, .down => |pair, axis| {
             const in = if (axis == .across) at.across(pair.part) else at.down(pair.part);
@@ -69,8 +71,7 @@ const most = most: {
 
 fn mostIn(plan: *const Plan) usize {
     return switch (plan.*) {
-        .documents => 0,
-        .tabs => |keys| keys.len,
+        .documents, .tabs => |keys| keys.len,
         .across, .down => |pair| @max(mostIn(pair.first), mostIn(pair.second)),
     };
 }
@@ -97,7 +98,7 @@ const work: Plan = .{ .across = .{
     .first = &.{ .tabs = &.{ "project", "search", "declarations" } },
     .second = &.{ .across = .{
         .part = 0.7,
-        .first = &.{ .down = .{ .part = 0.68, .first = &.documents, .second = &.{ .tabs = &.{ "addresses", "console", "history", "sessions", "log", "breakpoints", "watches", "stopped" } } } },
+        .first = &.{ .down = .{ .part = 0.68, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{ "addresses", "console", "history", "sessions", "log", "breakpoints", "watches", "stopped" } } } },
         .second = &.{ .tabs = &.{ "inspector", "registers" } },
     } },
 } };
@@ -106,18 +107,14 @@ const work: Plan = .{ .across = .{
 const looking: Plan = .{ .across = .{
     .part = 0.22,
     .first = &.{ .tabs = &.{ "scene", "assets", "history" } },
-    .second = &.{ .across = .{ .part = 0.6, .first = &.documents, .second = &.{ .tabs = &.{"inspector"} } } },
+    .second = &.{ .across = .{ .part = 0.6, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{"inspector"} } } },
 } };
 
-/// Textures and shaders on the left, the open ones over the game's picture, and the Inspector on the right.
-const drawing: Plan = .{ .across = .{
-    .part = 0.27,
-    .first = &.{ .tabs = &.{ "textures", "shaders" } },
-    .second = &.{ .across = .{
-        .part = 0.7,
-        .first = &.{ .down = .{ .part = 0.55, .first = &.documents, .second = &.{ .tabs = &.{"game"} } } },
-        .second = &.{ .tabs = &.{"inspector"} },
-    } },
+/// The frame, textures and shaders are tabs, with the Inspector and the live game at their right and the steps along the bottom.
+const drawing: Plan = .{ .down = .{
+    .part = 0.64,
+    .first = &.{ .across = .{ .part = 0.75, .first = &.{ .documents = &.{ "frame", "textures", "shaders" } }, .second = &.{ .down = .{ .part = 0.66, .first = &.{ .tabs = &.{"inspector"} }, .second = &.{ .tabs = &.{"game"} } } } } },
+    .second = &.{ .tabs = &.{"steps"} },
 } };
 
 /// Frames on the left with timings, memory, threads and the log below. Activity on the right at full height, as its lists are long.
@@ -133,6 +130,6 @@ test "each panel's in the modes it's for" {
     try std.testing.expect(all[explore].has("scene") and !all[workspace].has("scene"));
     try std.testing.expect(all[0].has("log") and all[3].has("log"));
     try std.testing.expect(all[explore].has("history") and all[workspace].has("history"));
-    try std.testing.expect(all[rendering].has("game") and all[rendering].has("textures"));
+    try std.testing.expect(all[rendering].has("steps") and all[rendering].has("frame") and all[rendering].has("game"));
     try std.testing.expect(all[explore].has("inspector") and all[workspace].has("inspector"));
 }

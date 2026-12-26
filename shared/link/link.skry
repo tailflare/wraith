@@ -96,6 +96,9 @@ struct Found {
 
     source: Wraith.PluginSource,
 
+    /// The address of the repository it's installed from. Null for one from a file.
+    repository: ?string,
+
     /// Turned off in this game by the player.
     off: bool,
 
@@ -170,6 +173,9 @@ trait Daemon {
     /// Like `Wraith.Shaders.compile` for `plugin`. `file` has to be a full path and `target` has to be set.
     async fn compileShader(source: Wraith.ShaderSource, plugin: string) Wraith.ShaderError!Wraith.ShaderCompiled;
 
+    /// Like `Wraith.Shaders.disassemble`, for DXIL and SPIR-V.
+    async fn disassembleShader(bytecode: []const u8) Wraith.ShaderError!string;
+
     /// As `Wraith.Plugins.changes`. `list` says any game's plugins have changed.
     async fn pluginChanges(change: u64) Wraith.PluginsChanged;
 
@@ -184,6 +190,9 @@ trait Daemon {
 trait Helper {
     /// Compiles `source`, which has its `code`. Only on x64.
     async fn compileShader(source: Wraith.ShaderSource) Wraith.ShaderError!Wraith.ShaderCompiled;
+
+    /// DXIL or SPIR-V as text. Only on x64.
+    async fn disassembleShader(bytecode: []const u8) Wraith.ShaderError!string;
 
     /// Writes its report and a minidump, then asks the player what happens now. At the game's bitness only.
     async fn reportCrash(crash: Crash) AfterCrash;
@@ -202,6 +211,9 @@ struct Crash {
 
     /// The log's last lines, a `shared_crash.Recent` in the game's memory.
     recent: u64,
+
+    /// What else the report says, a `shared_crash.Details` in the game's memory.
+    details: u64,
 
     /// Where its files go, a whole path less their extensions.
     path: string,

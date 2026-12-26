@@ -39,6 +39,7 @@ pub fn init(a: std.mem.Allocator) !About {
             .runtime = .from(runtime),
             .base = @bitCast(@backingInt(ours.module)),
             .exe = .from(try os.Library.pathAlloc(null, a)),
+            .addressSpace = try os.memory.addressSpace(),
             .install = .from(null),
             .roaming = .empty,
             .local = .empty,

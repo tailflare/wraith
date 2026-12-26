@@ -434,6 +434,39 @@ test "one going waits for the calls in it, which finish as it was" {
     try testing.expectEqual(7, subTarget(10, 3));
 }
 
+/// Parked, then takes out another hook before it's done.
+const Taking = struct {
+    var original: usize = 0;
+    var other: *Hook = undefined;
+
+    fn detour(a: i32, b: i32) callconv(.c) i32 {
+        Parked.in.set();
+        _ = Parked.go.wait(null);
+        gone(other);
+        return @as(*const SubFn, @ptrFromInt(original))(a, b);
+    }
+};
+
+test "one going waits for a call that takes out others, on its place too" {
+    defer finish();
+    for ([_]*const SubFn{ &addTarget, &subTarget }) |place| {
+        Parked.in = .{};
+        Parked.go = .{};
+        Taking.other = try Plus100.on(@intFromPtr(place));
+        const h = try Hook.createFn(@intFromPtr(&subTarget), @intFromPtr(&Taking.detour), .{ .original = &Taking.original });
+        var got: i32 = 0;
+        const t = try os.thread.spawn("test", &got, Parked.call);
+        _ = Parked.in.wait(null);
+        const releasing = try os.thread.spawn("test", {}, Parked.release);
+        gone(h);
+        t.join();
+        releasing.join();
+        try testing.expectEqual(7, got);
+        try testing.expectEqual(7, subTarget(10, 3));
+        try testing.expectEqual(13, addTarget(10, 3));
+    }
+}
+
 test "one whose call won't finish is left, says so, and goes once it has" {
     defer finish();
     const waits = registry.destroy_timeout_ms;

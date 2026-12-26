@@ -88,13 +88,17 @@ pub const Lib = struct {
         const math = t.module("lib/math/root.zig", .{});
         const window = t.module("lib/window/root.zig", .{ .lib_os = os, .lib_math = math });
         // A namespace for each target's, as a package is built one way in each
-        const texzel = t.b.createNamespace().dependency("texzel", .{ .target = t.target, .optimize = t.optimize }).module("texzel");
+        const texzel = t.b.createNamespace().dependency("texzel", .{ .target = t.target, .optimize = .fast }).module("texzel");
         const imgui = t.module("lib/imgui/root.zig", .{ .imgui_c = native.imgui(t) });
         const vulkan = Skry.module(t, types, v.vulkan);
         const devices = t.module("lib/devices/root.zig", .{ .lib_os = os, .lib_window = window, .vulkan = vulkan });
-        const gpu = t.module("lib/gpu/root.zig", .{ .lib_os = os, .lib_window = window, .lib_math = math, .lib_devices = devices, .vulkan = vulkan, .texzel = texzel, .wraith_gpu_shaders = Skry.module(t, types, v.shaders) });
+        const opengl = Skry.module(t, types, v.opengl);
+        const shader_types = Skry.module(t, types, v.shaders);
+        const rendering = t.module("lib/gpu/root.zig", .{ .lib_os = os, .lib_window = window, .lib_math = math, .lib_devices = devices, .opengl = opengl, .vulkan = vulkan, .texzel = texzel, .wraith_gpu_shaders = shader_types });
         // None for the layers that compile them
-        if (v.shaders_compiled) |file| gpu.addImport("compiled_shaders", t.moduleAt(file, .{}));
+        if (v.shaders_compiled) |file| {
+            rendering.addImport("compiled_shaders", t.moduleAt(file, .{}));
+        }
         const math_types = t.moduleAt(v.math, .{ .skry = types, .lib_math = math });
         const gpu_types = t.moduleAt(v.gpu, .{ .skry = types, .texzel = texzel });
         const ui_types = t.moduleAt(v.ui, .{ .skry = types, .wraith_math = math_types });
@@ -115,11 +119,11 @@ pub const Lib = struct {
             .math_types = math_types,
             .gpu_types = gpu_types,
             .vulkan = vulkan,
-            .opengl = Skry.module(t, types, v.opengl),
+            .opengl = opengl,
             .devices = devices,
-            .gpu = gpu,
+            .gpu = rendering,
             .images = t.module("lib/images/root.zig", .{ .texzel = texzel, .lib_math = math }),
-            .ui = t.module("lib/ui/root.zig", .{ .lib_imgui = imgui, .lib_memory = memory, .lib_gpu = gpu, .lib_os = os, .lib_window = window, .lib_math = math, .lib_view = view, .wraith_ui = ui_types }),
+            .ui = t.module("lib/ui/root.zig", .{ .lib_imgui = imgui, .lib_memory = memory, .lib_gpu = rendering, .lib_os = os, .lib_window = window, .lib_math = math, .lib_view = view, .wraith_ui = ui_types }),
             .view = view,
             .picker = t.module("lib/picker/root.zig", .{ .lib_os = os, .lib_view = view, .wraith_ui = ui_types }),
             .ui_types = ui_types,
@@ -312,9 +316,9 @@ pub const Layers = struct {
         return .{ .@"asm" = asm_, .mem = mem, .hook = hook, .debug = debug };
     }
 
-    /// `host/gfx`: the game's graphics, over its `hook`.
-    pub fn gfx(l: Layers, hook: *Module) *Module {
-        return l.t.module("host/gfx/root.zig", .{ .host_hook = hook, .lib_gpu = l.lib.gpu, .lib_os = l.lib.os, .lib_memory = l.lib.memory, .lib_handover = l.lib.handover, .lib_window = l.lib.window, .lib_math = l.lib.math, .lib_devices = l.lib.devices, .vulkan = l.lib.vulkan, .opengl = l.lib.opengl, .wraith = l.api });
+    /// `host/gpu`: what the game does with its graphics API and where it presents, over its `hook`.
+    pub fn gpu(l: Layers, hook: *Module) *Module {
+        return l.t.module("host/gpu/root.zig", .{ .host_hook = hook, .lib_gpu = l.lib.gpu, .lib_handover = l.lib.handover, .lib_math = l.lib.math, .lib_window = l.lib.window, .lib_memory = l.lib.memory, .lib_os = l.lib.os, .lib_devices = l.lib.devices, .opengl = l.lib.opengl, .vulkan = l.lib.vulkan, .wraith = l.api });
     }
 
     /// `host/input`: the game's input, over its `hook`.
@@ -344,13 +348,14 @@ pub const Layers = struct {
             .host_mem = game.mem,
             .host_hook = game.hook,
             .host_debug = game.debug,
-            .host_gfx = l.gfx(game.hook),
+            .host_gpu = l.gpu(game.hook),
             .host_input = l.input(game.hook),
             .lib_math = l.lib.math,
             .lib_window = l.lib.window,
             .lib_devices = l.lib.devices,
             .lib_gpu = l.lib.gpu,
             .lib_images = l.lib.images,
+            .lib_view = l.lib.view,
             .lib_compression = l.lib.compression,
             .wraith = l.api,
             .wraith_ui = l.lib.ui_types,
@@ -470,6 +475,8 @@ pub const Layers = struct {
             .lib_window = l.lib.window,
             .lib_imgui = l.lib.imgui,
             .lib_ui = l.lib.ui,
+            .lib_usage = l.lib.usage,
+            .lib_view = l.lib.view,
             .shared_crash = l.shared.crash,
             .shared_resources = l.shared.resources,
             .shared_core = l.shared.core,

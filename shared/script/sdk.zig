@@ -75,7 +75,7 @@ fn usage(comptime L: type) u8 {
 /// Parses and checks `root`, as scripts see it, with its name. Null after printing why.
 fn checked(a: Allocator, io: std.Io, root: lang.library.Root, libraries: []const lang.library.Given) !?struct { *const Unit, []const u8 } {
     var problem: []const u8 = "";
-    const loaded = lang.library.load(a, io, std.Io.Dir.cwd(), root, libraries, &problem) catch |err| {
+    const loaded = lang.library.load(a, a, io, std.Io.Dir.cwd(), root, libraries, &problem) catch |err| {
         std.debug.print("{s}\n", .{if (problem.len > 0) problem else @errorName(err)});
         return null;
     };
@@ -93,7 +93,7 @@ fn checked(a: Allocator, io: std.Io, root: lang.library.Root, libraries: []const
 fn readSkb(a: Allocator, io: std.Io, path: []const u8) !?*const Unit {
     var problem: []const u8 = "";
     const unit = try a.create(Unit);
-    unit.* = lang.skb.readFolder(a, io, std.Io.Dir.cwd(), std.fs.path.dirname(path) orelse ".", std.fs.path.stem(path), &problem) catch |err| {
+    unit.* = lang.skb.readFolder(a, a, io, std.Io.Dir.cwd(), std.fs.path.dirname(path) orelse ".", std.fs.path.stem(path), &problem) catch |err| {
         std.debug.print("{s}: {s}\n", .{ path, if (problem.len > 0) problem else @errorName(err) });
         return null;
     };

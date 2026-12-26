@@ -521,9 +521,16 @@ const Finding = struct {
 
     fn references(f: Finding, a: std.mem.Allocator, cancel: mem.sig_maker.Cancel) anyerror!skry.ConstSlice(usize) {
         const m = try mem.Module.containing(f.address);
-        const text = try m.text();
-        const code = mem.originals.earliest(text.start, text.len) orelse mem.Memory.local.direct(text.start, text.len) orelse return error.Unreadable;
-        return .from(try mem.sig_maker.references(a, code, text.start, f.address, .{ .max_refs = f.most, .immediates = true, .cancel = cancel }));
+        var out: std.ArrayList(usize) = .empty;
+        var sections = try m.sections();
+        while (sections.next()) |s| {
+            if (!s.executable or s.len == 0) continue;
+            const code = mem.originals.earliest(s.start, s.len) orelse mem.Memory.local.direct(s.start, s.len) orelse return error.Unreadable;
+            const left = f.most - @as(u32, @intCast(out.items.len));
+            if (left == 0) break;
+            try out.appendSlice(a, try mem.sig_maker.references(a, code, s.start, f.address, .{ .max_refs = left, .immediates = true, .cancel = cancel }));
+        }
+        return .from(out.items);
     }
 
     fn signature(f: Finding, a: std.mem.Allocator, cancel: mem.sig_maker.Cancel) anyerror!skry.Opt(W.Signature) {

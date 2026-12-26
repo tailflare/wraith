@@ -13,6 +13,7 @@ const HudTweak = @import("HudTweak.zig");
 const LicensesPage = @import("LicensesPage.zig");
 const Looks = @import("Looks.zig");
 const Muting = @import("Muting.zig");
+const Pads = @import("Pads.zig");
 const Page = @import("Page.zig").Page;
 const PlayerTweaks = @import("PlayerTweaks.zig");
 const PluginsPage = @import("PluginsPage.zig");
@@ -32,6 +33,7 @@ const Shell = struct {
     heaps: builtin.Heaps(enum { main }) = undefined,
     looks: Looks = undefined,
     muting: Muting = undefined,
+    pads: Pads = undefined,
     fullscreen: Fullscreen = undefined,
     frame_limit: FrameLimit = undefined,
     hud: HudTweak = undefined,
@@ -58,9 +60,6 @@ const Shell = struct {
     /// Each frame, for `tweaks_page`.
     looks_again: Skry.Owned = .none,
 
-    /// Held while the player leaves controllers to the game.
-    pads: Skry.Owned = .none,
-
     pub fn start(s: *Shell, given: W.Api) Skry.Promise(W.StartError) {
         s.wraith = given;
         s.heaps = .init(given);
@@ -79,7 +78,8 @@ const Shell = struct {
         const api = s.wraith;
         const a = s.heaps.get(.main);
         s.looks.start(api, a);
-        s.muting = .{ .api = api };
+        s.muting = .init(api);
+        s.pads = .init(api);
         s.fullscreen = .{ .api = api };
         s.frame_limit = .{ .api = api };
         s.hud = .{ .api = api };
@@ -108,6 +108,7 @@ const Shell = struct {
         for (s.changes) |x| if (x.table == null) return error.Closing;
         try s.shots.start();
         try s.muting.start();
+        try s.pads.start();
         try s.hud.attach();
         try s.speed.attach();
         try s.freecam.attach();
@@ -143,11 +144,6 @@ const Shell = struct {
         s.wants.lists.store(to.tweaksOnScreen, .monotonic);
         s.wants.says.store(to.tweakToasts, .monotonic);
         s.wraith.log().setLimit(@as(u64, to.logSize) << 20);
-        if (to.gameKeepsPads == (s.pads.table != null)) return;
-        if (to.gameKeepsPads) s.pads = s.wraith.input().withholdPads() else {
-            s.pads.drop();
-            s.pads = .none;
-        }
     }
 
     fn followOverlay(s: *Shell, to: W.OverlaySettings) void {
@@ -162,7 +158,7 @@ const Shell = struct {
 
     /// Anything that can still be called stays until it's unloaded.
     fn close(s: *Shell) void {
-        inline for (.{ &s.changes[0], &s.changes[1], &s.changes[2], &s.looks_again, &s.facts_shown, &s.keys, &s.frames, &s.pads }) |x| {
+        inline for (.{ &s.changes[0], &s.changes[1], &s.changes[2], &s.looks_again, &s.facts_shown, &s.keys, &s.frames }) |x| {
             x.drop();
             x.* = .none;
         }
@@ -175,6 +171,7 @@ const Shell = struct {
         s.speed.detach();
         s.freecam.detach();
         s.muting.stop();
+        s.pads.stop();
         s.fullscreen.stop();
         s.frame_limit.stop();
         s.shots.stop();

@@ -52,8 +52,8 @@ trait Layout {
     /// Groups panels as tabs, by their keys. Missing ones are skipped until they exist.
     fn tabs(keys: []const string) void;
 
-    /// Where documents go. Only once per layout. `empty` is shown when there are none, and its commands are in the + menu.
-    fn documents(empty: fn(ui: Ui.View) void) void;
+    /// Where documents go, after the panels in `keys`. Once per layout. `empty` is shown when it has neither.
+    fn documents(keys: []const string, empty: fn(ui: Ui.View) void) void;
 }
 
 /// A panel docked in a tool. Dropping it removes it, which is how documents close.

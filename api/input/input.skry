@@ -192,7 +192,7 @@ enum GameMouse {
     point,
 }
 
-enum InputHoldKind { mode, context, observer, gameMouse, padsWithheld }
+enum InputHoldKind { mode, context, observer, gameMouse, padsWithheld, rumbleStopped }
 
 /// Something a plugin holds on the input, for showing who has what.
 struct InputHold {
@@ -290,4 +290,7 @@ trait Input {
 
     /// Runs a controller's slow and fast motors, 0 to 1, whatever the game sets, until dropped. The newest wins.
     fn rumble(pad: u8, slow: f32, fast: f32) InputError!Skry.Owned;
+
+    /// Stops every controller's motors, the game's and plugins', until the result is dropped. Any thread.
+    fn stopRumble() ?Skry.Owned;
 }

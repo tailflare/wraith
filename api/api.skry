@@ -8,6 +8,9 @@ trait Api {
     /// Info about Wraith and the game.
     fn about() About;
 
+    /// All a report should say about where Wraith's running, as crash reports do.
+    fn environment() []const EnvironmentFact;
+
     /// The player's theme. It can change at any time.
     fn theme() Theme;
 

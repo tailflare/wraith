@@ -1,8 +1,9 @@
-//! The fonts, each merged with Lucide's icons, brand logos and Windows' fonts for other scripts. Those are memory mapped, so unused ones cost nothing.
+//! The fonts, each merged with Lucide's icons, brand logos and Windows' fonts for other scripts, mapped once for all.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
-const Win32 = @import("lib_os").sys.Win32;
+const os = @import("lib_os");
+const Win32 = os.sys.Win32;
 const Io = std.Io;
 
 const lucide = @embedFile("fonts/Lucide.ttf");
@@ -146,15 +147,28 @@ pub fn order() [scripts]Script {
     return out;
 }
 
+const Maps = [scripts]?Io.File.MemoryMap;
+
+/// Every `System`'s, as they're 65 MB, and 32-bit games have only 2 GB of address space.
+var mapped: struct { lock: os.sync.Mutex = .{}, users: usize = 0, maps: Maps = @splat(null) } = .{};
+
 /// One font per script found, in `order`.
 pub const System = struct {
-    maps: [scripts]?Io.File.MemoryMap = @splat(null),
+    maps: Maps = @splat(null),
 
     pub fn open(io: Io) System {
-        var s: System = .{};
+        mapped.lock.lock();
+        defer mapped.lock.unlock();
+        if (mapped.users == 0) mapped.maps = mapAll(io);
+        mapped.users += 1;
+        return .{ .maps = mapped.maps };
+    }
+
+    fn mapAll(io: Io) Maps {
+        var maps: Maps = @splat(null);
         var dir_buf: [600]u8 = undefined;
-        const dir = fontsDir(&dir_buf) orelse return s;
-        for (order(), &s.maps) |script, *slot| {
+        const dir = fontsDir(&dir_buf) orelse return maps;
+        for (order(), &maps) |script, *slot| {
             for (files(script)) |name| {
                 var path_buf: [700]u8 = undefined;
                 const path = std.fmt.bufPrint(&path_buf, "{s}\\{s}", .{ dir, name }) catch continue;
@@ -162,12 +176,17 @@ pub const System = struct {
                 break;
             }
         }
-        return s;
+        return maps;
     }
 
     /// After the atlas that points into them is gone.
     pub fn close(s: *System, io: Io) void {
-        for (&s.maps) |*m| if (m.*) |*mm| {
+        s.* = undefined;
+        mapped.lock.lock();
+        defer mapped.lock.unlock();
+        mapped.users -= 1;
+        if (mapped.users != 0) return;
+        for (&mapped.maps) |*m| if (m.*) |*mm| {
             const file = mm.file;
             mm.destroy(io);
             file.close(io);
@@ -210,6 +229,18 @@ fn fontsDir(buf: []u8) ?[]const u8 {
     var windows: [520]u8 = undefined;
     const n = std.unicode.utf16LeToUtf8(&windows, wide[0..len]) catch return null;
     return std.fmt.bufPrint(buf, "{s}\\Fonts", .{windows[0..n]}) catch null;
+}
+
+test "the system's fonts are mapped once, till the last to use them closes" {
+    const io = std.testing.io;
+    var first: System = .open(io);
+    var second: System = .open(io);
+    try std.testing.expectEqual(2, mapped.users);
+    for (first.maps, second.maps) |a, b| if (a) |m| try std.testing.expectEqual(m.memory.ptr, b.?.memory.ptr);
+    first.close(io);
+    for (second.maps) |m| if (m) |mm| try std.testing.expect(mm.memory[0] != 0xFF);
+    second.close(io);
+    for (mapped.maps) |m| try std.testing.expect(m == null);
 }
 
 test "the system's fonts cover the scripts ours don't" {

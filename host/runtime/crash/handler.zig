@@ -94,9 +94,9 @@ const exits = struct {
     }
 };
 
-/// `recent` and `unit`, for `shared_link`, must last until `uninstall`. Nothing is reported until `reportIn`.
-pub fn install(recent: *const shared.Recent, unit: *const core.Unit) void {
-    reporter.start(recent, unit) catch |err| log.warn("crashes won't be reported: {t}", .{err});
+/// All of them, `unit` for `shared_link`, must last until `uninstall`. Nothing is reported until `reportIn`.
+pub fn install(recent: *const shared.Recent, details: *const shared.Details, unit: *const core.Unit) void {
+    reporter.start(recent, details, unit) catch |err| log.warn("crashes won't be reported: {t}", .{err});
     next.store(@intFromPtr(Debug.SetUnhandledExceptionFilter(filtered)), .release);
     state.store(.idle, .release);
     keeping.start() catch |err| log.warn("crashes may skip Wraith if the game sets its own handler: {t}", .{err});

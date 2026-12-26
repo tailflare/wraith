@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const os = @import("lib_os");
+const usage = @import("lib_usage");
 const shared = @import("shared_crash");
 const Dialog = @import("Dialog.zig");
 const Report = @import("Report.zig");
@@ -11,6 +12,7 @@ const sys = os.sys;
 const F = sys.Win32.Foundation;
 const Debug = sys.Win32.System.Diagnostics.Debug;
 const Threading = sys.Win32.System.Threading;
+const Memory = sys.Win32.System.Memory;
 const L = @import("shared_link").Link;
 const W = @import("wraith").Wraith;
 
@@ -37,6 +39,7 @@ fn write(a: std.mem.Allocator, io: std.Io, at: L.Crash) !Report {
 
     const x86 = builtin.cpu.arch == .x86;
     const ip: usize = if (x86) context.Eip else context.Rip;
+    const details = game.read(shared.Details, @intCast(at.details)) catch shared.Details{};
     var r: Report = .{
         .version = @import("build_info").version,
         .exe = if (os.process.imagePathAlloc(a, at.pid)) |p| std.fs.path.basename(p) else |_| "?",
@@ -48,6 +51,12 @@ fn write(a: std.mem.Allocator, io: std.Io, at: L.Crash) !Report {
         .registers = registersOf(a, &context),
         .stack = game.stack(a, if (x86) context.Esp else context.Rsp),
         .log = logOf(a, &game, @intCast(at.recent)),
+        .up_ms = if (details.started == 0) 0 else (usage.timing.now() -| details.started) / std.time.ns_per_ms,
+        .plugins = pluginsOf(a, &game, details.plugins),
+        .environment = factsOf(a, &game, details.facts),
+        .memory = memoryOf(process),
+        .heaps = heapsOf(a, &game, details.heaps),
+        .modules = loadedOf(a, game.modules),
         .theme = std.enums.tagName(W.Theme, at.theme) orelse "",
         .files = .{
             .report = try std.mem.concat(a, u8, &.{ at.path.slice(), shared.report_ext }),
@@ -97,6 +106,12 @@ const Game = struct {
         if (at == 0) return false;
         var n: usize = 0;
         return sys.ok(Debug.ReadProcessMemory(g.process, @ptrFromInt(at), out.ptr, out.len, &n)) and n == out.len;
+    }
+
+    /// All of a list, or none of it.
+    fn listAt(g: *const Game, a: std.mem.Allocator, from: anytype) []const @TypeOf(from).Item {
+        const out = a.alloc(@TypeOf(from).Item, from.len) catch return &.{};
+        return if (from.len == 0 or g.readInto(from.at, std.mem.sliceAsBytes(out))) out else &.{};
     }
 
     fn textAt(g: *const Game, a: std.mem.Allocator, from: shared.Text) []const u8 {
@@ -207,6 +222,92 @@ fn logOf(a: std.mem.Allocator, game: *const Game, at: usize) []const Report.Line
     return out.items;
 }
 
+fn factsOf(a: std.mem.Allocator, game: *const Game, from: shared.List(shared.Fact)) []const Report.Fact {
+    const found = game.listAt(a, from);
+    const out = a.alloc(Report.Fact, found.len) catch return &.{};
+    for (found, out) |f, *to| to.* = .{ .group = game.textAt(a, f.group), .name = game.textAt(a, f.name), .value = game.textAt(a, f.value) };
+    return out;
+}
+
+fn pluginsOf(a: std.mem.Allocator, game: *const Game, from: shared.List(shared.Plugin)) []const Report.Plugin {
+    const found = game.listAt(a, from);
+    const out = a.alloc(Report.Plugin, found.len) catch return &.{};
+    for (found, out) |f, *to| to.* = .{
+        .id = game.textAt(a, f.id),
+        .version = game.textAt(a, f.version),
+        .state = if (game.read(W.PluginState, f.state)) |s| std.enums.tagName(W.PluginState, s) orelse "?" else |_| "?",
+        .source = game.textAt(a, f.source),
+        .folder = game.textAt(a, f.folder),
+        .problem = if (f.problem.len == 0) null else game.textAt(a, f.problem),
+    };
+    return out;
+}
+
+/// Its addresses by what has them, as Windows says.
+fn memoryOf(process: F.HANDLE) Report.Memory {
+    var m: Report.Memory = .{};
+    const Status = sys.Win32.System.ProcessStatus;
+    var c: Status.PROCESS_MEMORY_COUNTERS_EX = .{ .cb = @sizeOf(Status.PROCESS_MEMORY_COUNTERS_EX) };
+    if (sys.ok(Status.K32GetProcessMemoryInfo(process, @ptrCast(&c), c.cb))) {
+        m.working_set = c.WorkingSetSize;
+        m.committed = c.PrivateUsage;
+    }
+    var at: usize = 0;
+    var info: Memory.MEMORY_BASIC_INFORMATION = .{};
+    while (Memory.VirtualQueryEx(process, @ptrFromInt(at), &info, @sizeOf(Memory.MEMORY_BASIC_INFORMATION)) != 0) {
+        const size: usize = info.RegionSize;
+        if (info.State.MEM_FREE) {
+            m.free += size;
+            m.largest_free = @max(m.largest_free, size);
+        } else if (info.State.MEM_RESERVE) m.reserved += size else if (info.Type.MEM_IMAGE) m.images += size else if (info.Type.MEM_MAPPED) m.mapped += size else m.private += size;
+        at = std.math.add(usize, @intFromPtr(info.BaseAddress), size) catch break;
+    }
+    return m;
+}
+
+/// Wraith's and its plugins' that were ever used, the biggest first.
+fn heapsOf(a: std.mem.Allocator, game: *const Game, in: shared.Heaps) []const Report.Heap {
+    var out: std.ArrayList(Report.Heap) = .empty;
+    var at = game.read(usize, in.first) catch return &.{};
+    while (at != 0) : (at = game.read(usize, at + in.next) catch break) {
+        const owner = game.read([]const u8, at + in.owner) catch break;
+        const name = game.read([]const u8, at + in.name) catch break;
+        const peak = game.read(usize, at + in.peak) catch break;
+        if (peak == 0) continue;
+        out.append(a, .{
+            .owner = game.textAt(a, .of(owner)),
+            .name = game.textAt(a, .of(name)),
+            .live = game.read(usize, at + in.live) catch break,
+            .peak = peak,
+            .count = game.read(usize, at + in.count) catch break,
+        }) catch break;
+    }
+    std.mem.sort(Report.Heap, out.items, {}, struct {
+        fn before(_: void, x: Report.Heap, y: Report.Heap) bool {
+            return x.live > y.live;
+        }
+    }.before);
+    return out.items;
+}
+
+/// In the order of their addresses.
+fn loadedOf(a: std.mem.Allocator, modules: []const Module) []const Report.Module {
+    const out = a.alloc(Report.Module, modules.len) catch return &.{};
+    for (modules, out) |*m, *to| to.* = .{
+        .name = m.in.name,
+        .address = m.in.base,
+        .size = m.in.size,
+        .version = if (os.version.ofFile(a, m.in.path) catch null) |v| std.fmt.allocPrint(a, "{f}", .{v.file}) catch null else null,
+        .path = m.in.path,
+    };
+    std.mem.sort(Report.Module, out, {}, struct {
+        fn before(_: void, x: Report.Module, y: Report.Module) bool {
+            return x.address < y.address;
+        }
+    }.before);
+    return out;
+}
+
 /// Writes the dump on its own thread, in case it hangs. False if it failed.
 fn dump(a: std.mem.Allocator, process: F.HANDLE, pid: u32, path: []const u8, at: os.dump.At) bool {
     const Dumping = struct {
@@ -283,14 +384,33 @@ test "a crash in a process, here this one, written from its facts" {
     const pointers: Debug.EXCEPTION_POINTERS = .{ .ExceptionRecord = &record, .ContextRecord = &context };
     var recent: shared.Recent = .{};
     recent.add("info", "wraith.runtime", "before the crash");
+    const state: W.PluginState = .starting;
+    const plugins = [_]shared.Plugin{.{ .id = .of("example.one"), .version = .of("1.2.0"), .source = .of("from a file"), .folder = .of("C:\\example\\one"), .problem = .{}, .state = @intFromPtr(&state) }};
+    const facts = [_]shared.Fact{.{ .group = .of("Renderer"), .name = .of("GPU"), .value = .of("Example 1") }};
+    const Record = usage.heap.Record;
+    const heap = try usage.heap.find("example.one", "models");
+    const bytes = try heap.allocator().alloc(u8, 5 << 20);
+    defer heap.allocator().free(bytes);
+    const details: shared.Details = .{ .started = usage.timing.now(), .facts = .of(&facts), .plugins = .of(&plugins), .heaps = .{ .first = @intFromPtr(&usage.heap.records.first_), .next = @offsetOf(Record, "next"), .owner = @offsetOf(Record, "owner"), .name = @offsetOf(Record, "name"), .live = @offsetOf(Record, "live_bytes"), .peak = @offsetOf(Record, "peak_bytes"), .count = @offsetOf(Record, "live_allocs") } };
 
     const base = try std.fs.path.join(a, &.{ dir, "new", "kai-42-crash" });
-    const at: L.Crash = .{ .pid = std.os.windows.GetCurrentProcessId(), .thread = os.thread.currentId(), .pointers = @intFromPtr(&pointers), .recent = @intFromPtr(&recent), .path = .from(base), .theme = .ember };
+    const at: L.Crash = .{ .pid = std.os.windows.GetCurrentProcessId(), .thread = os.thread.currentId(), .pointers = @intFromPtr(&pointers), .recent = @intFromPtr(&recent), .details = @intFromPtr(&details), .path = .from(base), .theme = .ember };
     const r = try write(a, testing.io, at);
     try testing.expectEqualStrings("access violation", r.what.name);
     try testing.expect(r.stack.len > 0 and std.mem.find(u8, r.ip.where, "crash.zig:") != null);
     try testing.expectEqual(null, r.panic);
     try testing.expectEqualStrings("ember", r.theme);
+    try testing.expectEqualStrings("starting", r.plugins[0].state);
+    try testing.expectEqual(null, r.plugins[0].problem);
+    try testing.expectEqualStrings("Example 1", r.environment[0].value);
+    try testing.expectEqualStrings("models", r.heaps[0].name);
+    try testing.expectEqual(5 << 20, r.heaps[0].live);
+    try testing.expect(r.memory.images > 0 and r.memory.private > 5 << 20 and r.memory.largest_free > 0 and r.memory.largest_free <= r.memory.free);
+    for (r.modules) |*m| {
+        if (!std.ascii.eqlIgnoreCase(m.name, "kernel32.dll")) continue;
+        try testing.expect(m.version != null and m.size > 0 and std.fs.path.isAbsolute(m.path));
+        break;
+    } else return error.TestUnexpectedResult;
     const dumped = try tmp.dir.readFileAlloc(testing.io, "new/kai-42-crash.dmp", a, .unlimited);
     try testing.expectEqualStrings("MDMP", dumped[0..4]);
     try testing.expect((try tmp.dir.readFileAlloc(testing.io, "new/kai-42-crash.json", a, .unlimited)).len > 0);

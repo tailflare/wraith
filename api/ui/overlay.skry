@@ -139,20 +139,6 @@ trait Overlay {
     fn hide(ended: fn() void) ?Skry.Owned;
 }
 
-/// The player's setting for how the game uses the mouse.
-enum GameMouseSaid {
-    [Label("Default")]
-    plugin,
-
-    /// The cursor is hidden, and moving the mouse turns the camera.
-    [Label("Look")]
-    look,
-
-    /// The cursor is showing. The game gets the mouse and keyboard except over Wraith's windows.
-    [Label("Point")]
-    point,
-}
-
 /// The player's overlay settings. Wraith's own, but any plugin can read them.
 [Saved, Label("Overlay"), Order(-5)]
 struct OverlaySettings {
@@ -186,8 +172,4 @@ struct OverlaySettings {
 
     [Label("Window opacity"), Range(0.3, 1), Step(0.05)]
     opacity: f32 = 0.9,
-
-    /// How this game uses the mouse. If it has a cursor, the bar only takes input over its own windows.
-    [Label("The game's mouse"), Scope(game)]
-    gameMouse: GameMouseSaid = plugin,
 }

@@ -53,6 +53,8 @@ const Panels = struct {
     environment: @import("panels/Environment.zig"),
     game: @import("panels/Game.zig"),
     input: @import("panels/Input.zig"),
+    steps: @import("panels/rendering/Steps.zig"),
+    frame: @import("panels/rendering/Frame.zig"),
     textures: @import("panels/rendering/Textures.zig"),
     shaders: @import("panels/rendering/Shaders.zig"),
     game_files: @import("panels/GameFiles.zig"),
@@ -133,6 +135,7 @@ fn keyed(b: *Workbench, e: W.InputEvent) void {
 fn make(b: *Workbench) void {
     const a = b.panels_a;
     b.shared = .init(a, b.api, b.tool, b.project);
+    b.shared.rendering.open(&b.shared);
     b.file = .init(&b.shared);
     inline for (panel_names, &b.pages) |name, *page| {
         const p = &@field(b.panels, name);
@@ -210,7 +213,7 @@ fn noAsset(_: *Workbench, ui: Ui.View) void {
 
 /// In Rendering's.
 fn noneDrawn(_: *Workbench, ui: Ui.View) void {
-    _ = Documents.middle(ui, "Open a texture or shader to see it here.");
+    _ = Documents.middle(ui, "Take a frame to see it here.");
 }
 
 /// Shown and in use.
@@ -337,7 +340,10 @@ fn settle(b: *Workbench) void {
         s.rendering.opens = null;
         switch (one) {
             .texture => |x| b.opened(&b.documents.textures, x),
-            .shader => |x| b.opened(&b.documents.shaders, x),
+            .shader => |x| {
+                b.panels.shaders.goTo(&x);
+                b.show(&b.panels.shaders.view.page);
+            },
         }
     }
     if (s.entity) |entity| {
@@ -380,6 +386,8 @@ fn frame(b: *Workbench, seen: bool) void {
     b.panels.scene.setShown(true);
     b.panels.input.setShown(true);
     const draws = b.hasMode(modes.rendering);
+    b.panels.steps.view.setThere(draws);
+    b.panels.frame.view.setThere(draws);
     b.panels.textures.view.setThere(draws);
     b.panels.shaders.view.setThere(draws);
     const drawing = b.tool.currentMode() == modes.rendering;
@@ -415,7 +423,14 @@ test {
     _ = @import("panels/frames/scale.zig");
     _ = @import("kinds.zig");
     _ = @import("units.zig");
+    _ = @import("Ghost.zig");
+    _ = @import("panels/rendering/details.zig");
+    _ = @import("panels/rendering/Order.zig");
+    _ = @import("panels/rendering/Taken.zig");
+    _ = @import("panels/rendering/stepping.zig");
+    _ = @import("panels/rendering/scope.zig");
     _ = @import("panels/rendering/names.zig");
+    _ = @import("panels/rendering/wording.zig");
     _ = @import("places/Picked.zig");
     _ = @import("panels/search/ways.zig");
     _ = @import("panels/console/Value.zig");

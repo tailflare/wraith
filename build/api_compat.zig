@@ -42,7 +42,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn read(a: std.mem.Allocator, io: std.Io, folder: []const u8, name: []const u8) !lang.Unit {
     var problem: []const u8 = "";
-    return lang.skb.readFolder(a, io, std.Io.Dir.cwd(), folder, name, &problem) catch |err| {
+    return lang.skb.readFolder(a, a, io, std.Io.Dir.cwd(), folder, name, &problem) catch |err| {
         if (problem.len > 0) std.debug.print("{s}/{s}.skb: {s}\n", .{ folder, name, problem });
         return err;
     };

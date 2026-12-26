@@ -185,7 +185,7 @@ struct GameTexture {
     /// D3D12's resource state or Vulkan's image layout between frames. 0 for shader read.
     state: u32 = 0,
 
-    /// Vulkan's can't be asked, so its `VkFormat`, size and levels.
+    /// Vulkan's can't be asked, so its `VkFormat`, size and levels. Not needed if it's `seen`.
     format: u32 = 0,
 
     size: Math.Size = { width: 0, height: 0 },
@@ -203,6 +203,17 @@ struct GameTexture {
 
 enum TextureShape { line, flat, volume, cube }
 
+/// What a texture is by what's in it, the same each time the game runs.
+struct TextureId {
+    /// Of its first level's pixels.
+    hash: u64,
+
+    size: Math.Size,
+
+    /// As `Graphics.read` gives it, and never an sRGB one.
+    format: Gpu.Format,
+}
+
 /// A texture the game made. Counts are only since `Graphics.countUses`.
 struct SeenTexture {
     /// As `GameTexture.handle`.
@@ -219,25 +230,34 @@ struct SeenTexture {
     /// As its API names it, like `BC7_UNORM`.
     format: string = "",
 
+    /// As its API numbers it, like a `DXGI_FORMAT`.
+    formatNumber: u32 = 0,
+
     /// The game draws into it.
     target: bool = false,
+
+    /// Shaders can write it, on D3D11, D3D12 and Vulkan. That isn't in `writes`.
+    storage: bool = false,
 
     /// Times it was filled, counting what it was made with.
     writes: u32 = 0,
 
-    /// Times it was bound. Not known for D3D12 and Vulkan.
+    /// Times it was bound, or used by a draw on D3D9 and up, OpenGL and Vulkan.
     uses: u32 = 0,
 
     /// Frames since it was last bound, 0 if that was in the last one.
     idle: ?u32 = null,
 
-    /// The last frame's draws with a pixel shader and it bound. Null if they aren't counted, as only D3D9's and D3D11's are.
+    /// The last frame's draws with it bound, for a pixel shader on D3D8 and D3D9 and any shader elsewhere. Null if they aren't counted.
     draws: ?u32 = null,
+
+    /// Null until something's needed it, and once it's written again.
+    id: ?TextureId = null,
 }
 
 /// A shader the game made. Counts are only since `Graphics.countUses`.
 struct SeenShader {
-    /// The shader object, or for D3D12 and Vulkan its pipeline, and for OpenGL its program.
+    /// The shader, or its pipeline on D3D12 and Vulkan, or its program on OpenGL. D3D8's is its number, plus 2^32 for a vertex shader.
     handle: u64,
 
     /// Null for ray tracing, or if it isn't known.
@@ -249,13 +269,16 @@ struct SeenShader {
     /// Its bytecode's or source's, in bytes.
     length: u32,
 
-    /// Times it was bound.
+    /// What its code is, `d3d9` for D3D8's too.
+    format: ?ShaderTarget = null,
+
+    /// Times it was bound, or drawn with on OpenGL and D3D8 to D3D11.
     uses: u32 = 0,
 
     /// Frames since it was last bound, 0 if that was in the last one.
     idle: ?u32 = null,
 
-    /// The last frame's draws or dispatches with it. Null if they aren't counted, as only D3D9's and D3D11's are.
+    /// The last frame's draws or dispatches with it. Null if they aren't counted.
     draws: ?u32 = null,
 }
 
@@ -306,6 +329,18 @@ trait Graphics {
     /// Reads a texture back on the next frame, every level in its own format, BCn included. Any thread.
     async fn read(texture: GameTexture) CaptureError!Image;
 
+    /// Shows `image`, of any size, in place of a 2D texture, until dropped or it's freed. The newest wins. Any thread.
+    async fn replaceTexture(handle: u64, image: Image) CaptureError!Skry.Owned;
+
+    /// Reads which texture this is on the next frame. Any thread.
+    async fn identifyTexture(handle: u64) CaptureError!TextureId;
+
+    /// As `replaceTexture`, for every texture that has `id`. Reads those like it to tell, which slows the game a little. Any thread.
+    async fn replaceTextures(id: TextureId, image: Image) CaptureError!Skry.Owned;
+
+    /// Whether shaders' code and textures are recorded as the game makes them. On by default. The newest wins. Any thread.
+    fn record(on: bool) ?Skry.Owned;
+
     /// The textures the game's made since Wraith came, and older ones once they're used while counting, until they're freed. Any thread.
     fn textures() []const SeenTexture;
 
@@ -315,18 +350,28 @@ trait Graphics {
     /// Counts binds, writes and draws until dropped, which slows the game a little. Any thread.
     fn countUses() ?Skry.Owned;
 
-    /// Marks what's drawn with a texture until dropped. Null if this API's can't be, as only D3D9's and D3D11's can. Any thread.
+    /// Marks what's drawn with a texture until dropped. Any thread.
     fn markTexture(handle: u64, how: Mark) ?Skry.Owned;
 
-    /// As `markTexture`, for a shader. A compute shader can only be hidden.
+    /// As `markTexture`, for a shader. Compute shaders can only be hidden, as can D3D12's and Vulkan's that weren't recorded.
     fn markShader(shader: SeenShader, how: Mark) ?Skry.Owned;
 
-    /// Saves the code of shaders the game makes until dropped, for `shaderCode`. Any thread.
-    fn saveShaders() ?Skry.Owned;
-
-    /// A shader's bytecode by its hash, or its source on OpenGL. Null if it wasn't saved. Any thread.
+    /// A shader's bytecode by its hash, or its source on OpenGL. Any thread.
     fn shaderCode(hash: u64) ?Skry.Blob;
 
     /// The last frame's draws, 0 unless they're counted. Any thread.
     fn calls() FrameCalls;
+
+    /// Every command of the game's next frame, which it slows down. D3D8's has no times. Any thread.
+    async fn takeFrame(how: FrameTaking) CaptureError!DrawnFrame;
+
+    /// Whether the game made its device before Wraith came, so some of what it has may be unknown. Any thread.
+    fn isLate() bool;
+
+    /// A small picture of one of `textures`, solid, with depths stretched, kept as the texture is while it's drawn.
+    /// It has no size until it's there, which drawing it or asking for its size starts. Any thread.
+    fn preview(handle: u64, side: u32) ?Ui.Picture;
+
+    /// One of `textures` at full size, kept as the texture is while it's drawn. Any thread.
+    fn view(handle: u64) ?TextureView;
 }

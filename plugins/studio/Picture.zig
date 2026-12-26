@@ -9,7 +9,6 @@ const Commands = @import("Commands.zig");
 const Mover = @import("Mover.zig");
 const Handles = @import("Handles.zig");
 const Marks = @import("Marks.zig");
-const Notices = @import("Notices.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = wraith.Wraith;
@@ -22,7 +21,6 @@ camera: *Camera,
 commands: *Commands,
 marks: *Marks,
 handles: *Handles,
-notices: *Notices,
 tool: W.Tool,
 panel: W.DockPanel,
 
@@ -35,8 +33,8 @@ held: W.HeldMouse = .none,
 /// When it's still again after the wheel moved it with no button held, by `Time.real`.
 scrolls_till: ?f64 = null,
 
-pub fn open(p: *Picture, api: W.Api, tool: W.Tool, mover: *Mover, camera: *Camera, commands: *Commands, marks: *Marks, handles: *Handles, notices: *Notices) void {
-    p.* = .{ .api = api, .mover = mover, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .notices = notices, .tool = tool, .panel = tool.add(.{ .key = .from("picture"), .title = .from("Game"), .icon = .from("monitor") }, .init(p, build)) };
+pub fn open(p: *Picture, api: W.Api, tool: W.Tool, mover: *Mover, camera: *Camera, commands: *Commands, marks: *Marks, handles: *Handles) void {
+    p.* = .{ .api = api, .mover = mover, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .tool = tool, .panel = tool.add(.{ .key = .from("picture"), .title = .from("Game"), .icon = .from("monitor") }, .init(p, build)) };
 }
 
 /// Once nothing's drawn any more.
@@ -60,7 +58,6 @@ fn build(p: *Picture, all: Ui.View) void {
     ui.canvas(0, .init(p, draw));
     const corner = ui.with(.{ .key = .from("tools"), .spacing = 6 }).over(.topLeft).row();
     p.tools(corner.with(.{ .key = .from("buttons"), .spacing = 2 }).column());
-    p.notices.build(corner);
     const seen = ui.with(.{ .key = .from("seen") }).over(.topRight).row();
     seen.with(.{ .key = .from("fps") }).live(1, .init(p, rate));
     if (p.live.table != null) p.live.drawings(seen.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu("Shown"));

@@ -383,4 +383,7 @@ trait View {
 
     /// As `canvas`, behind all of the place this is put in.
     fn backdrop(draw: fn(draw: Draw, size: Math.Vec2f) void) void;
+
+    /// A double click anywhere in this place. A `press` hears each of its clicks too.
+    fn doubled(clicked: fn() void) void;
 }

@@ -5,7 +5,7 @@ struct AnimationClip {
     [Hidden] id: PartId,
     name: string,
 
-    /// In seconds.
+    /// In seconds. 0 for one the game hasn't loaded, which it is once it's played.
     length: f64,
 
     loops: bool = false,

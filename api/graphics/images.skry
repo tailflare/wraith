@@ -51,6 +51,12 @@ struct ImageEdit {
 
     /// Upside down, as some games have them.
     isFlipped: bool = false,
+
+    /// From its least as black to its most as white, in 8 bits.
+    isStretched: bool = false,
+
+    /// HDR in 8 bits, with 1 as white and what's brighter cut off, not tone mapped.
+    isClipped: bool = false,
 }
 
 /// A picture in memory. Never changes, edits make new ones. Any thread.
@@ -66,7 +72,7 @@ trait Image: Skry.Owned {
     /// With every level below the first made from it.
     [Parks] fn withLevels() ImageError!Image;
 
-    /// Applies `edit`. The result is `rgba8`, or `rgba16f` if it's HDR or floats.
+    /// Applies `edit`. Gives `rgba8`, or `rgba16f` for HDR and floats and `rgba32f` for integers unless it's stretched or clipped.
     [Parks] fn edited(edit: ImageEdit) ImageError!Image;
 
     /// At `size`, in the same format, with its smaller levels made again if it had any.

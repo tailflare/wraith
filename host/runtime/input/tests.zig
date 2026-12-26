@@ -545,6 +545,19 @@ test "holds say who has what" {
     try testing.expect(!i.isTyping());
 }
 
+test "a plugin that stops vibration is said to till it's dropped" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const i = h.plugins[0].input();
+    const stopped = i.stopRumble();
+    const holds = i.holds();
+    try testing.expectEqual(1, holds.len);
+    try testing.expect(holds[0].kind == .rumbleStopped and holds[0].active);
+    stopped.drop();
+    try testing.expectEqual(0, i.holds().len);
+}
+
 test "chords are named as they read" {
     var h: Harness = undefined;
     try h.init(true);
@@ -564,7 +577,12 @@ const Focused = struct {
     heard: Heard = .{},
 
     fn init(f: *Focused) !void {
-        f.* = .{ .game = try window.createHidden() };
+        try f.initWith(try window.createHidden());
+    }
+
+    /// `game` is destroyed with it.
+    fn initWith(f: *Focused, game: window.Handle) !void {
+        f.* = .{ .game = game };
         try f.h.init(true);
         f.h.display.input.start();
         _ = f.h.plugins[0].input().observe(.init(&f.heard, Heard.event));
@@ -604,6 +622,20 @@ test "ours losing focus to another program: observers hear first, the game frame
     // A frame's started since it was queued, and been shown
     f.h.present();
     try testing.expect(!f.active());
+}
+
+test "the cursor shows over the game while another window's in front, and is the game's otherwise" {
+    var f: Focused = undefined;
+    try f.init();
+    defer f.deinit();
+    defer lib.Focus.setForegroundForTests(null);
+    const want = &f.h.display.input.hooked.?.cursor_want;
+    // None is in front as Windows switches
+    for ([_]?window.Handle{ f.game, @fromBackingInt(0x10), null, f.game }, [_]lib.Input.CursorWant{ .game, .shown, .game, .game }) |front, wanted| {
+        lib.Focus.setForegroundForTests(front);
+        f.h.frame();
+        try testing.expectEqual(wanted, want.load(.acquire));
+    }
 }
 
 test "the game losing focus to another program is held back till observers have had a frame" {
@@ -657,6 +689,34 @@ test "a loss given late can't activate the game again" {
     // Its other calls aren't changed. Last, as it may activate the window
     _ = M.SetWindowPos(f.game, sys.none(F.HWND), 0, 0, 0, 0, .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, .SWP_NOZORDER = true });
     try testing.expect(!Topmost.flags.?.SWP_NOACTIVATE);
+}
+
+test "a topmost game told late that it lost the focus goes behind what's in front" {
+    var f: Focused = undefined;
+    try f.initWith(try window.createHiddenTopmost());
+    defer f.deinit();
+    defer lib.Focus.setForegroundForTests(null);
+    try testing.expect(f.h.display.input.hooked.?.detach());
+    Topmost.original = window.setLong(f.game, .GWLP_WNDPROC, @bitCast(@intFromPtr(&Topmost.proc)));
+    f.h.display.input.attach(f.game);
+    // One on the game's thread would count as the game
+    const thread = try window.Thread.start(testing.allocator, .{});
+    defer thread.stop();
+    const program = try window.Window.create(testing.allocator, thread, .{}, .{ .ctx = &f, .func = unheard });
+    defer program.destroy();
+    const other = program.handle;
+    try testing.expect(window.isTopmost(f.game));
+    lib.Focus.setForegroundForTests(other);
+    f.lose();
+    f.h.present();
+    f.h.present();
+    try testing.expect(!f.active());
+    try testing.expect(!window.isTopmost(f.game));
+    try testing.expect(window.isAbove(other, f.game));
+}
+
+fn unheard(_: *anyopaque, _: *window.Window, _: *const window.Message) ?isize {
+    return null;
 }
 
 /// A plugin's task on the game window's thread.

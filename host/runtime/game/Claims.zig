@@ -258,7 +258,7 @@ test "what changed outside Wraith is claimed, in all the exe's code, and what Wr
     var hooked: W.Detour(Sum) = undefined;
     try h.check(h.game.hooks().add(Sum, &sum, .from(detour), &hooked, .{}));
 
-    const text = try mem.Module.main().text();
+    const text = try mem.Module.main().code();
     var seen: usize = 0;
     for (h.game.claims().at(text.start, text.len)) |c| switch (c.kind) {
         .changed, .changedBefore => {

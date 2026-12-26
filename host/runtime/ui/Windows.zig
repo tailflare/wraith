@@ -4,7 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const math = @import("lib_math");
 const window = @import("lib_window");
-const gfx = @import("host_gfx");
+const presents = @import("host_gpu").presents;
 const lib = @import("host_input");
 const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
@@ -136,8 +136,8 @@ pub const Window = struct {
         const o: *window.Window = try .create(s.a, t, shapeOf(shape), .{ .ctx = w, .func = onMessage });
         errdefer o.destroy();
         // Ours before it can be shown or present
-        try gfx.our_windows.add(s.a, o.handle);
-        errdefer gfx.our_windows.remove(s.a, o.handle);
+        try presents.our_windows.add(s.a, o.handle);
+        errdefer presents.our_windows.remove(s.a, o.handle);
         try s.input.addWindow(o.handle, sink != null);
         errdefer s.input.removeWindow(o.handle);
         w.on = o;
@@ -157,7 +157,7 @@ pub const Window = struct {
             break :mine w.on orelse return;
         };
         w.windows.input.removeWindow(o.handle);
-        gfx.our_windows.remove(w.windows.a, o.handle);
+        presents.our_windows.remove(w.windows.a, o.handle);
         o.destroy();
     }
 

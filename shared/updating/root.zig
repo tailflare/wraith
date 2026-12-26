@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const kit = @import("lib_ui");
-const gpu = @import("lib_gpu");
+const Image = @import("lib_gpu").Image;
 
 const paint = kit.paint;
 const Rect = paint.Rect;
@@ -22,7 +22,7 @@ pub const Shown = struct {
 };
 
 /// The whole of `r`, as the launcher shows an update.
-pub fn draw(ui: *kit.Widgets, logo: *gpu.Image, r: Rect, s: Shown) void {
+pub fn draw(ui: *kit.Widgets, logo: *Image, r: Rect, s: Shown) void {
     backdrop(ui, r);
     const middle = r.x + r.w / 2;
     const side = @min(190, r.h * 0.32);
@@ -71,7 +71,7 @@ pub fn backdrop(ui: *kit.Widgets, r: Rect) void {
 }
 
 /// The ghost, floating at `at`, `side` across.
-pub fn mascot(ui: *kit.Widgets, logo: *gpu.Image, at: Vec2f, side: f32) void {
+pub fn mascot(ui: *kit.Widgets, logo: *Image, at: Vec2f, side: f32) void {
     const t = &ui.theme.colors;
     const p = ui.p;
     const bob: f32 = @floatCast(@sin(@mod(ui.time / 3, 1) * std.math.tau));

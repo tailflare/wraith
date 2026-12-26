@@ -191,7 +191,7 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
         try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
         return false;
     };
-    switch (try plugins.read(s.a, s.api, s.io, whole) orelse unreachable) {
+    switch (try plugins.read(s.a, s.a, s.api, s.io, whole) orelse unreachable) {
         .ok => |d| if (!try s.generate(whole, d)) return false,
         .bad => |p| {
             try s.wrong.print("{s}: {f}\n", .{ whole, p });

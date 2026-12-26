@@ -1,0 +1,202 @@
+/// What `lib/gpu` and its shaders share. `zig build shaders` writes `shaders.gen.slang` from it.
+namespace Wraith.Gpu.Shaders;
+
+/// How a target's pixels are encoded, from the sRGB that's drawn.
+[Shader]
+enum Output: u32 {
+    /// sRGB, unchanged.
+    srgb,
+
+    /// Linear, 1 being 80 nits.
+    scRgb,
+
+    /// ST 2084 in BT.2020.
+    hdr10,
+
+    /// Linear, for a target that encodes sRGB itself.
+    linearRgb,
+}
+
+/// What our UI's drawn with, in the order ImGui has it.
+[VertexInput]
+struct Vertex {
+    [Semantic("POSITION")]
+    pos: [2]f32,
+
+    [Semantic("TEXCOORD")]
+    uv: [2]f32,
+
+    /// Red first, as sRGB.
+    [Semantic("COLOR"), Normalized]
+    color: [4]u8,
+}
+
+/// Of what D3D9 draws a copy on, as its shaders can't tell which corner they're at.
+[VertexInput]
+struct Corner {
+    [Semantic("POSITION")]
+    pos: [3]f32,
+
+    /// Where in the texture, then its level.
+    [Semantic("TEXCOORD")]
+    at: [4]f32,
+}
+
+[ConstantBuffer, Align(16)]
+struct Frame {
+    /// Pixels to clip space: scale, then offset.
+    scale: [2]f32,
+    offset: [2]f32,
+    output: Output,
+
+    /// The display's SDR white, in nits.
+    white: f32,
+
+    /// 1 to draw pixels as squares, for APIs that pass this with each draw.
+    sharp: u32,
+}
+
+/// What's done with what a shared texture is read as, where that isn't what it is.
+[Shader]
+enum Unpack: u32 {
+    none,
+
+    /// Its lowest 24 bits are a depth.
+    depth24,
+
+    /// Two are in halves of 16 bits: floats, or whole numbers with a sign or without.
+    rg32Float,
+    rg32Uint,
+    rg32Sint,
+
+    b5g6r5,
+    b5g5r5a1,
+    b4g4r4a4,
+
+    /// Three pixels in a row are its red, green and blue.
+    rgb32Float,
+
+    /// Its red and green are a depth's high and low byte.
+    depth16,
+    rgb32Whole,
+
+    /// Only an alpha.
+    a8,
+
+    /// Two pixels have a green each, and share a red and blue.
+    rgbg,
+    grgb,
+
+    /// 10 bits a color, where 384 is 0 and 894 is 1.
+    xrBias,
+}
+
+/// For a shared texture, as plain colors.
+[ConstantBuffer, Align(16)]
+struct Plain {
+    unpack: Unpack,
+
+    /// How many of each pixel's samples count.
+    samples: u32,
+}
+
+/// For a picture of a texture, shown as it's asked to be.
+[ConstantBuffer, Align(16)]
+struct Look {
+    /// 1 for each that shows.
+    channels: [4]f32,
+
+    /// The texture's, and what it's drawn as, in pixels.
+    size: [2]f32,
+    to: [2]f32,
+
+    /// How many across and down are averaged for each pixel.
+    points: u32,
+
+    /// The one that's grey, or -1.
+    only: i32,
+
+    /// What light's multiplied by.
+    bright: f32,
+
+    /// 1 if it only has red, which is grey, and 2 if that's alpha.
+    grey: u32,
+
+    /// 1 for its last row at the top.
+    flipped: u32,
+
+    /// 1 for its least as black and its most as white.
+    stretched: u32,
+
+    /// How it's encoded, and what its white is in nits.
+    output: Output,
+    white: f32,
+
+    /// 1 to cut off what's brighter than white, not tone map it.
+    clipped: u32,
+}
+
+/// How many threads across and down find a texture's ranges at once.
+[Shader]
+const rangeThreads: u32 = 16;
+
+/// What a channel has, but for what isn't a number. In floats' order, as `ordered` in `look.slang`.
+[StructuredBuffer]
+struct Range {
+    least: u32,
+    most: u32,
+}
+
+/// A block, which has a list of what wrote in it, in pixels.
+[Shader]
+const block: [2]u32 = { 8, 4 };
+
+/// A tile, which has one of what wrote all of it, in blocks.
+[Shader]
+const tileWidth: u32 = 8;
+
+[Shader]
+const tileHeight: u32 = 16;
+
+/// How many words a row of their texture has.
+[Shader]
+const listsAcross: u32 = 4096;
+
+/// A draw in one of those lists.
+struct Entry {
+    /// One more than the index of the one before it, or 0.
+    next: u32,
+
+    /// A bit for each pixel it wrote, a row after another.
+    bits: u32,
+
+    draw: u32,
+}
+
+/// For the lists of what wrote each pixel.
+[ConstantBuffer, Align(16)]
+struct Lists {
+    /// How many tiles a row has.
+    across: u32,
+
+    /// Which word the blocks' lists start at, then the tiles', then the entries.
+    blocks: u32,
+
+    tiles: u32,
+    entries: u32,
+
+    /// The draw to add.
+    draw: u32,
+
+    /// How many entries there's room for.
+    room: u32,
+
+    /// Of what's drawn into.
+    width: u32,
+
+    height: u32,
+    samples: u32,
+
+    /// Of the canvas, where each has a draw.
+    channel: u32 = 0,
+}

@@ -30,6 +30,15 @@ struct LivePictureSettings {
     drawings: string = "",
 }
 
+/// How a frame gets from the game to who draws it.
+enum LiveWay {
+    /// In a texture both can use, so it never leaves the graphics card.
+    shared_texture,
+
+    /// Through memory, as the game's graphics API can't share it. Slower.
+    memory,
+}
+
 /// What live pictures cost the game, which all of them share.
 struct LiveStats {
     /// Frames copied.
@@ -38,11 +47,11 @@ struct LiveStats {
     /// Frames that weren't, as every place for one was still being read.
     missed: u64,
 
+    /// Null until there's a picture.
+    way: ?LiveWay,
+
     /// How long the last copy took on the game's render thread, in seconds.
     cpu: f64,
-
-    /// What one took of the GPU lately, in seconds. Null where it isn't known.
-    gpu: ?f64,
 
     /// Why there's no picture, or empty.
     problem: string,

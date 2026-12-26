@@ -20,6 +20,29 @@ enum Output : uint
 };
 #endif
 
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_Vertex
+#define SKRY_SLANG_Wraith_Gpu_Shaders_Vertex
+/// What our UI's drawn with, in the order ImGui has it.
+struct Vertex
+{
+    float2 pos : POSITION;
+    float2 uv : TEXCOORD;
+    /// Red first, as sRGB.
+    float4 color : COLOR;
+};
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_Corner
+#define SKRY_SLANG_Wraith_Gpu_Shaders_Corner
+/// Of what D3D9 draws a copy on, as its shaders can't tell which corner they're at.
+struct Corner
+{
+    float3 pos : POSITION;
+    /// Where in the texture, then its level.
+    float4 at : TEXCOORD;
+};
+#endif
+
 #ifndef SKRY_SLANG_Wraith_Gpu_Shaders_Frame
 #define SKRY_SLANG_Wraith_Gpu_Shaders_Frame
 struct Frame
@@ -33,6 +56,147 @@ struct Frame
     /// 1 to draw pixels as squares, for APIs that pass this with each draw.
     uint sharp;
     uint _pad0;
+};
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_Unpack
+#define SKRY_SLANG_Wraith_Gpu_Shaders_Unpack
+/// What's done with what a shared texture is read as, where that isn't what it is.
+enum Unpack : uint
+{
+    none_ = 0,
+    /// Its lowest 24 bits are a depth.
+    depth24 = 1,
+    /// Two are in halves of 16 bits: floats, or whole numbers with a sign or without.
+    rg32Float = 2,
+    rg32Uint = 3,
+    rg32Sint = 4,
+    b5g6r5 = 5,
+    b5g5r5a1 = 6,
+    b4g4r4a4 = 7,
+    /// Three pixels in a row are its red, green and blue.
+    rgb32Float = 8,
+    /// Its red and green are a depth's high and low byte.
+    depth16 = 9,
+    rgb32Whole = 10,
+    /// Only an alpha.
+    a8 = 11,
+    /// Two pixels have a green each, and share a red and blue.
+    rgbg = 12,
+    grgb = 13,
+    /// 10 bits a color, where 384 is 0 and 894 is 1.
+    xrBias = 14,
+};
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_Plain
+#define SKRY_SLANG_Wraith_Gpu_Shaders_Plain
+/// For a shared texture, as plain colors.
+struct Plain
+{
+    Wraith.Gpu.Shaders.Unpack unpack;
+    /// How many of each pixel's samples count.
+    uint samples;
+    uint _pad0;
+    uint _pad1;
+};
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_Look
+#define SKRY_SLANG_Wraith_Gpu_Shaders_Look
+/// For a picture of a texture, shown as it's asked to be.
+struct Look
+{
+    /// 1 for each that shows.
+    float4 channels;
+    /// The texture's, and what it's drawn as, in pixels.
+    float2 size;
+    float2 to;
+    /// How many across and down are averaged for each pixel.
+    uint points;
+    /// The one that's grey, or -1.
+    int only;
+    /// What light's multiplied by.
+    float bright;
+    /// 1 if it only has red, which is grey, and 2 if that's alpha.
+    uint grey;
+    /// 1 for its last row at the top.
+    uint flipped;
+    /// 1 for its least as black and its most as white.
+    uint stretched;
+    /// How it's encoded, and what its white is in nits.
+    Wraith.Gpu.Shaders.Output output;
+    float white;
+    /// 1 to cut off what's brighter than white, not tone map it.
+    uint clipped;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
+};
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_rangeThreads
+#define SKRY_SLANG_Wraith_Gpu_Shaders_rangeThreads
+/// How many threads across and down find a texture's ranges at once.
+static const uint rangeThreads = 16u;
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_Range
+#define SKRY_SLANG_Wraith_Gpu_Shaders_Range
+/// What a channel has, but for what isn't a number. In floats' order, as `ordered` in `look.slang`.
+struct Range
+{
+    uint least;
+    uint most;
+};
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_block
+#define SKRY_SLANG_Wraith_Gpu_Shaders_block
+/// A block, which has a list of what wrote in it, in pixels.
+static const uint2 block = uint2(8u, 4u);
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_tileWidth
+#define SKRY_SLANG_Wraith_Gpu_Shaders_tileWidth
+/// A tile, which has one of what wrote all of it, in blocks.
+static const uint tileWidth = 8u;
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_tileHeight
+#define SKRY_SLANG_Wraith_Gpu_Shaders_tileHeight
+static const uint tileHeight = 16u;
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_listsAcross
+#define SKRY_SLANG_Wraith_Gpu_Shaders_listsAcross
+/// How many words a row of their texture has.
+static const uint listsAcross = 4096u;
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_Lists
+#define SKRY_SLANG_Wraith_Gpu_Shaders_Lists
+/// For the lists of what wrote each pixel.
+struct Lists
+{
+    /// How many tiles a row has.
+    uint across;
+    /// Which word the blocks' lists start at, then the tiles', then the entries.
+    uint blocks;
+    uint tiles;
+    uint entries;
+    /// The draw to add.
+    uint draw;
+    /// How many entries there's room for.
+    uint room;
+    /// Of what's drawn into.
+    uint width;
+    uint height;
+    uint samples;
+    /// Of the canvas, where each has a draw.
+    uint channel;
+    uint _pad0;
+    uint _pad1;
 };
 #endif
 

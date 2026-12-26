@@ -75,6 +75,9 @@ const Start = struct {
     fn run(param: *anyopaque) callconv(.winapi) u32 {
         const s: *Start = @ptrCast(@alignCast(param));
         const t = s.thread;
+        // So what it draws isn't taken for the game's
+        const listed = os.thread.enlist();
+        defer listed.leave();
         const control = sys.opt(W.CreateWindowExW(.{}, class_name, null, .{}, 0, 0, 0, 0, W.HWND_MESSAGE, sys.none(W.HMENU), t.instance, null));
         if (control) |c| {
             _ = root.setLong(c, .GWLP_USERDATA, @bitCast(@intFromPtr(t)));
@@ -296,8 +299,10 @@ test "tasks run on the thread in order, and run waits" {
         order: [3]u32 = @splat(0),
         n: usize = 0,
         thread: u32 = 0,
+        is_ours: bool = false,
 
         fn add(s: *@This()) void {
+            s.is_ours = os.thread.isOurs();
             s.thread = Threading.GetCurrentThreadId();
             s.n += 1;
             s.order[s.n - 1] = @intCast(s.n);
@@ -310,5 +315,6 @@ test "tasks run on the thread in order, and run waits" {
     try std.testing.expectEqual(3, seen.n);
     try std.testing.expectEqual([3]u32{ 1, 2, 3 }, seen.order);
     try std.testing.expectEqual(t.id, seen.thread);
+    try std.testing.expect(seen.is_ours);
     try std.testing.expect(seen.thread != Threading.GetCurrentThreadId());
 }

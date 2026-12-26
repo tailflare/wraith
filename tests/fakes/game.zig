@@ -4,6 +4,7 @@
 //! - `--draws` draws with D3D11.
 //! - `--shows [api]` draws in a window with any API in `Game.Api`.
 //! - `--fullscreen` goes fullscreen and shows whether it thinks it still is.
+//! - `--opens` makes a hidden window once the event `Local\Wraith.Opens.<pid>` is set.
 //! - `--wraith-first` exits unless Wraith loaded before its own code ran.
 
 const std = @import("std");
@@ -52,6 +53,7 @@ pub fn main(init: std.process.Init) !void {
     const flag = args.next() orelse "";
     if (std.mem.eql(u8, flag, "--exits")) return os.thread.sleepMs(try std.fmt.parseInt(u32, args.next() orelse "0", 10));
     if (std.mem.eql(u8, flag, "--wraith-first") and !try wraithIn()) return;
+    if (std.mem.eql(u8, flag, "--opens")) try open();
     const shows = std.mem.eql(u8, flag, "--shows");
     const fullscreen = std.mem.eql(u8, flag, "--fullscreen");
     if (shows or fullscreen or std.mem.eql(u8, flag, "--draws")) {
@@ -73,6 +75,18 @@ pub fn main(init: std.process.Init) !void {
         }
     }
     while (true) os.thread.sleepMs(1000);
+}
+
+fn open() !void {
+    const Win32 = os.sys.Win32;
+    const W = Win32.UI.WindowsAndMessaging;
+    var buf: [64]u8 = undefined;
+    var name: [64:0]u16 = @splat(0);
+    _ = try std.unicode.utf8ToUtf16Le(&name, try std.fmt.bufPrint(&buf, "Local\\Wraith.Opens.{d}", .{std.os.windows.GetCurrentProcessId()}));
+    const event = os.sys.opt(Win32.System.Threading.CreateEventW(null, os.sys.of(true), os.sys.of(false), &name)) orelse return error.NoEvent;
+    _ = Win32.System.Threading.WaitForSingleObject(event, std.math.maxInt(u32));
+    const made = W.CreateWindowExW(.{}, std.unicode.utf8ToUtf16LeStringLiteral("STATIC"), null, .{}, 0, 0, 64, 64, os.sys.none(Win32.Foundation.HWND), os.sys.none(W.HMENU), @fromBackingInt(@intCast(os.module.mainBase())), null);
+    if (os.sys.isNull(made)) return error.NoWindow;
 }
 
 /// Starts our fake Mono, if it's beside the exe.

@@ -1,9 +1,15 @@
 //! What the game's textures and shaders are called, and what's known of them for the Inspector.
 
 const std = @import("std");
+const listing = @import("../Rows.zig");
 const Facts = @import("../../places/Facts.zig");
 const units = @import("../../units.zig");
 const W = @import("wraith").Wraith;
+
+/// Another at the same address has another, unless it's just like it.
+pub fn keyOf(t: *const W.SeenTexture) u64 {
+    return listing.keyOf(.{ t.handle, t.size.width, t.size.height, t.levels, t.format.slice() });
+}
 
 /// Like `1024 x 512`, with its depth or layers if it has more than one.
 pub fn sizeOf(a: std.mem.Allocator, t: *const W.SeenTexture) []const u8 {
@@ -11,6 +17,12 @@ pub fn sizeOf(a: std.mem.Allocator, t: *const W.SeenTexture) []const u8 {
     const more = @max(t.depth, t.layers);
     if (more > 1) return units.say(a, "{d} x {d} x {d}", .{ t.size.width, t.size.height, more });
     return units.say(a, "{d} x {d}", .{ t.size.width, t.size.height });
+}
+
+/// Like `1024`, or `1024 x 512` if it isn't square.
+pub fn shortSize(a: std.mem.Allocator, t: *const W.SeenTexture) []const u8 {
+    if (t.shape == .cube or @max(t.depth, t.layers) > 1 or t.size.width != t.size.height) return sizeOf(a, t);
+    return units.say(a, "{d}", .{t.size.width});
 }
 
 pub fn typeOf(t: *const W.SeenTexture) []const u8 {
@@ -30,6 +42,7 @@ pub fn titleOf(a: std.mem.Allocator, t: *const W.SeenTexture) []const u8 {
 pub fn texture(f: Facts, t: *const W.SeenTexture) !void {
     const a = f.a;
     try f.shared.rendering.control(f, .{ .texture = t.* });
+    try f.shared.replacing.control(f, t);
     f.say("Size", .plain, sizeOf(a, t));
     f.say("Format", .plain, t.format.slice());
     f.say("Mips", .plain, units.count(a, t.levels));
@@ -57,6 +70,17 @@ pub fn stageOf(s: *const W.SeenShader) []const u8 {
     };
 }
 
+fn codeOf(format: W.ShaderTarget) []const u8 {
+    return switch (format) {
+        .dxbc => "DXBC",
+        .dxil => "DXIL",
+        .spirv => "SPIR-V",
+        .glsl => "GLSL",
+        .d3d9 => "D3D bytecode",
+        else => "Unknown",
+    };
+}
+
 /// Empty for one made before Wraith came.
 pub fn hashOf(a: std.mem.Allocator, s: *const W.SeenShader) []const u8 {
     return if (s.hash == 0) "" else units.say(a, "{X:0>16}", .{s.hash});
@@ -70,6 +94,7 @@ pub fn shader(f: Facts, s: *const W.SeenShader) !void {
     const a = f.a;
     try f.shared.rendering.control(f, .{ .shader = s.* });
     f.say("Stage", .plain, stageOf(s));
+    if (s.format.get()) |x| f.say("Type", .plain, codeOf(x));
     f.say("Hash", .plain, hashOf(a, s));
     if (s.length > 0) f.say("Size", .plain, units.size(a, s.length));
     if (s.draws.get()) |n| f.say("Draws", .soft, units.say(a, "{s} in the last frame", .{units.count(a, n)}));

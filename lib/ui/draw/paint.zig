@@ -6,6 +6,7 @@ const c = imgui.c;
 const math = @import("lib_math");
 const Face = @import("fonts.zig").Face;
 const Glitch = @import("Glitch.zig");
+const Pictures = @import("Pictures.zig");
 
 const Vec2f = math.Vec2f;
 
@@ -493,14 +494,15 @@ pub const Painter = struct {
     }
 
     /// Draws a picture that covers `r`, clipped to a convex outline and cropped to keep its shape.
-    pub fn picture(p: Painter, points: []const Vec2f, texture: c.ImTextureRef, size: Vec2f, r: Rect, color: Color, sharp: bool) void {
+    pub fn picture(p: Painter, points: []const Vec2f, what: *const Pictures.Ref, r: Rect, color: Color, sharp: bool) void {
+        const size = what.size;
         if (points.len < 3 or !(size.x > 0 and size.y > 0)) return;
         const all = size.scale(@max(r.w / size.x, r.h / size.y));
         const from: Vec2f = .{ .x = r.x + (r.w - all.x) / 2, .y = r.y + (r.h - all.y) / 2 };
         const edge = p.list._FringeScale / 2 * turn(points);
         if (sharp) c.ImDrawList_AddCallback(p.list, sharpening);
         defer if (sharp) c.ImDrawList_AddCallback(p.list, drawing);
-        c.ImDrawList_PushTexture(p.list, texture);
+        c.ImDrawList_PushTexture(p.list, what.texture);
         defer c.ImDrawList_PopTexture(p.list);
         const n: u32 = @intCast(points.len);
         c.ImDrawList_PrimReserve(p.list, @intCast((n - 2) * 3 + n * 6), @intCast(n * 2));

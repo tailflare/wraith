@@ -208,6 +208,12 @@ pub fn isFromSite(d: *Daemon, a: std.mem.Allocator, folder: []const u8) error{Ou
     return record.isFrom(Repository.site);
 }
 
+/// The address of the repository the copy installed in `folder` is from, or null for one from a file.
+pub fn repositoryOf(d: *Daemon, a: std.mem.Allocator, folder: []const u8) error{OutOfMemory}!?[]const u8 {
+    const record = try installs.recordIn(a, d.io(), folder) orelse return null;
+    return record.repository;
+}
+
 /// Why the repository the copy installed in `folder` is from disabled it, if it did.
 pub fn disabledWhy(d: *Daemon, a: std.mem.Allocator, saved: *const catalog.Catalog, folder: []const u8) error{OutOfMemory}!?[]const u8 {
     const record = try installs.recordIn(a, d.io(), folder) orelse return null;

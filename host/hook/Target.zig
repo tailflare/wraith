@@ -30,6 +30,9 @@ bottom: usize,
 /// Oldest first.
 hooks: std.ArrayList(*Hook) = .empty,
 
+/// Hooks taken out whose calls are waited for, which still reach its code.
+leaving: std.ArrayList(*Hook) = .empty,
+
 /// Where a replacing hook continues: just past the code, or in the trampoline if the patch covered more.
 resume_addr: usize = 0,
 
@@ -120,6 +123,7 @@ pub fn discard(t: *Target, gpa: std.mem.Allocator) void {
     if (t.place) |*place| place.free();
     if (t.claimed) |c| mem.claims.drop(c);
     t.hooks.deinit(gpa);
+    t.leaving.deinit(gpa);
     gpa.destroy(t);
 }
 
@@ -128,6 +132,7 @@ pub fn destroy(t: *Target, gpa: std.mem.Allocator) void {
     std.debug.assert(t.hooks.items.len == 0);
     defer gpa.destroy(t);
     t.hooks.deinit(gpa);
+    t.leaving.deinit(gpa);
     // Still claimed if it's still patched
     if (t.place != null and !t.unpatch()) return;
     if (t.claimed) |c| mem.claims.drop(c);

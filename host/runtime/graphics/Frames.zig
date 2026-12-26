@@ -2,14 +2,19 @@
 
 const std = @import("std");
 const wraith = @import("wraith");
-const gfx = @import("host_gfx");
+const presents = @import("host_gpu").presents;
+const host_gpu = @import("host_gpu");
 const Answers = @import("../game/Answers.zig");
 const Bytes = @import("../files/Bytes.zig");
 const Things = @import("../Things.zig");
+const Drawn = @import("Drawn.zig");
 const Graphics = @import("Graphics.zig");
 const Images = @import("Images.zig");
 const LivePicture = @import("LivePicture.zig");
+const Preview = @import("Preview.zig");
+const TextureView = @import("TextureView.zig");
 const W = wraith.Wraith;
+const Ui = @import("wraith_ui").Wraith.Ui;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 
@@ -37,7 +42,7 @@ pub const Drawing = opaque {
     pub fn replacedDlls(_: *Drawing) skry.ConstSlice(W.GraphicsDll) {
         const a = Answers.fresh() catch return .from(&.{});
         // Freed with the rest of the answer
-        const report = gfx.dlls.scan(a) catch return .from(&.{});
+        const report = presents.dlls.scan(a) catch return .from(&.{});
         var out: std.ArrayList(W.GraphicsDll) = .empty;
         for (report.dlls) |*one| if (one.replaced()) out.append(a, .{
             .name = .from(one.name),
@@ -74,14 +79,36 @@ pub const Drawing = opaque {
         return Images.read(d.things(), texture);
     }
 
+    pub fn replaceTexture(d: *Drawing, handle: u64, image: W.Image) Skry.Promise(Images.Replacing) {
+        return Images.replace(d.things(), handle, image);
+    }
+
+    pub fn identifyTexture(d: *Drawing, handle: u64) Skry.Promise(Images.Identified) {
+        return Images.identify(d.things(), handle);
+    }
+
+    pub fn replaceTextures(d: *Drawing, id: W.TextureId, image: W.Image) Skry.Promise(Images.Replacing) {
+        return Images.replaceAll(d.things(), id, image);
+    }
+
+    pub fn record(d: *Drawing, on: bool) Skry.Owned {
+        const s = d.things();
+        return .from(s.display.graphics.records_asked.say(s, on) catch return .none);
+    }
+
     pub fn textures(d: *Drawing) skry.ConstSlice(W.SeenTexture) {
-        const seen = d.things().display.graphics.resources() orelse return .from(&.{});
-        return .from(seen.listTextures(Answers.fresh() catch return .from(&.{})) catch &.{});
+        const seen = d.things().display.graphics.textures() orelse return .from(&.{});
+        return .from(seen.list(Answers.fresh() catch return .from(&.{})) catch &.{});
     }
 
     pub fn shaders(d: *Drawing) skry.ConstSlice(W.SeenShader) {
-        const seen = d.things().display.graphics.resources() orelse return .from(&.{});
-        return .from(seen.listShaders(Answers.fresh() catch return .from(&.{})) catch &.{});
+        return switch (d.things().display.graphics.modern() orelse return .from(&.{})) {
+            inline else => |x| .from(x.listShaders(Answers.fresh() catch return .from(&.{})) catch &.{}),
+        };
+    }
+
+    pub fn takeFrame(d: *Drawing, how: W.FrameTaking) Skry.Promise(Drawn.Taken) {
+        return Drawn.take(d.things(), how);
     }
 
     pub fn countUses(d: *Drawing) Skry.Owned {
@@ -90,36 +117,47 @@ pub const Drawing = opaque {
     }
 
     pub fn markTexture(d: *Drawing, handle: u64, how: W.Mark) Skry.Owned {
-        return d.mark(.{ .what = .{ .texture = handle }, .how = how });
+        return d.mark(.{ .what = .texture, .handle = handle, .how = how });
     }
 
     pub fn markShader(d: *Drawing, shader: W.SeenShader, how: W.Mark) Skry.Owned {
         const stage = shader.stage.get() orelse return .none;
         if (stage == .compute and how != .hide) return .none;
-        return d.mark(.{ .what = .{ .shader = .{ .handle = shader.handle, .stage = stage } }, .how = how });
+        return d.mark(.{ .handle = shader.handle, .how = how });
     }
 
-    fn mark(d: *Drawing, what: gfx.Resources.Marked) Skry.Owned {
+    fn mark(d: *Drawing, what: host_gpu.Marked) Skry.Owned {
         const g = &d.things().display.graphics;
-        switch (g.currentApi() orelse return .none) {
-            .d3d9, .d3d11 => {},
-            else => return .none,
-        }
+        if (g.currentApi() == null) return .none;
         return .from(g.marks_asked.say(d.things(), what) catch return .none);
     }
 
-    pub fn saveShaders(d: *Drawing) Skry.Owned {
-        const s = d.things();
-        return .from(s.display.graphics.saves_asked.say(s, true) catch return .none);
+    pub fn shaderCode(d: *Drawing, hash: u64) skry.Opt(Skry.Blob) {
+        const code = switch (d.things().display.graphics.modern() orelse return .none) {
+            inline else => |x| x.findCode(hash),
+        } orelse return .none;
+        defer code.drop();
+        return .from(Bytes.blobOf(d.things(), code.bytes) catch null);
     }
 
-    pub fn shaderCode(d: *Drawing, hash: u64) skry.Opt(Skry.Blob) {
-        const seen = d.things().display.graphics.resources() orelse return .none;
-        return .from(Bytes.blobOf(d.things(), seen.codeOf(hash) orelse return .none) catch null);
+    pub fn preview(d: *Drawing, handle: u64, side: u32) Ui.Picture {
+        return Preview.create(d.things(), .{ .texture = handle }, side) catch .none;
+    }
+
+    pub fn view(d: *Drawing, handle: u64) W.TextureView {
+        return TextureView.create(d.things(), .{ .texture = handle }) catch .none;
+    }
+
+    pub fn isLate(d: *Drawing) bool {
+        const g = &d.things().display.graphics;
+        g.lock.lock();
+        defer g.lock.unlock();
+        return g.is_late;
     }
 
     pub fn calls(d: *Drawing) W.FrameCalls {
-        const seen = d.things().display.graphics.resources() orelse return .{};
-        return .{ .draws = seen.last_draws.load(.monotonic), .dispatches = seen.last_dispatches.load(.monotonic) };
+        return switch (d.things().display.graphics.modern() orelse return .{}) {
+            inline else => |x| .{ .draws = x.uses.last_draws.load(.monotonic), .dispatches = x.uses.last_dispatches.load(.monotonic) },
+        };
     }
 };

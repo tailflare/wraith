@@ -16,7 +16,7 @@ const log = std.log.scoped(.hook);
 
 pub const gpa = usage.heap.named("hooks");
 
-/// Guards everything here. Also held while a target's last hook waits for its calls, so nothing patches over it meanwhile.
+/// Guards everything here. Never held while waiting for calls, as those take it.
 var lock: os.sync.Mutex = .{};
 
 var targets: std.ArrayList(*Target) = .empty;
@@ -60,6 +60,8 @@ pub fn deinit() bool {
         } orelse break;
         if (!remove(hook)) clear = false;
     }
+    // Ones other threads are taking out
+    while (isLeaving()) os.thread.sleepMs(1);
     lock.lock();
     defer lock.unlock();
     freeLeft();
@@ -74,6 +76,14 @@ pub fn deinit() bool {
     };
     guard.deinit();
     return clear;
+}
+
+fn isLeaving() bool {
+    lock.lock();
+    defer lock.unlock();
+    return for (targets.items) |t| {
+        if (t.leaving.items.len != 0) break true;
+    } else false;
 }
 
 /// What `add` hooks, and with what.
@@ -141,6 +151,8 @@ pub fn add(spec: Spec) !*Hook {
     if (first and !created) return error.AlreadyHooked;
 
     try t.hooks.ensureUnusedCapacity(gpa, 1);
+    // So taking them all out can't fail
+    try t.leaving.ensureTotalCapacity(gpa, t.leaving.items.len + t.hooks.items.len + 1);
     const hook = try gpa.create(Hook);
     errdefer gpa.destroy(hook);
     const room = switch (spec.kind) {
@@ -215,49 +227,60 @@ pub fn remove(hook: *Hook) bool {
     // Released last, with none of our code left in it
     var library: ?os.Library = null;
     defer if (library) |l| l.close();
+    const t = (takeOut(hook) catch return false) orelse return true;
+    // Unlocked, as its calls can add and remove hooks too
+    const finished = hook.waitForCalls(destroy_timeout_ms);
     lock.lock();
-    var locked = true;
-    defer if (locked) lock.unlock();
+    defer lock.unlock();
+    _ = t.leaving.swapRemove(std.mem.findScalar(*Hook, t.leaving.items, hook).?);
+    if (!finished) {
+        log.warn("Calls into hook {d} on 0x{x} are still running after {d}ms, leaving it", .{ hook.id, hook.address(), destroy_timeout_ms });
+        leave(hook);
+        return false;
+    }
+    if (!freeStub(hook)) {
+        leave(hook);
+        return true;
+    }
+    library = hook.library;
+    gpa.destroy(hook);
+    if (isUnused(t)) dropTarget(t);
+    return true;
+}
+
+/// Its target, which stays while it's in `leaving`. Null if it's gone already.
+fn takeOut(hook: *Hook) error{Replaced}!?*Target {
+    lock.lock();
+    defer lock.unlock();
     // Found before it's touched, as it may be gone
     const t, const i = for (targets.items) |t| {
         if (std.mem.indexOfScalar(*Hook, t.hooks.items, hook)) |i| break .{ t, i };
-    } else return true;
+    } else return null;
     const next = hook.next().load(.acquire);
     if (i == t.hooks.items.len - 1) {
         t.setHead(hook.entry(), next) catch |err| {
             // Someone else replaced the slot and may still call ours, so it just passes calls on now
             log.warn("Something else replaced hook {d} on 0x{x} ({}), leaking it", .{ hook.id, t.address, err });
             hook.closing.store(true, .seq_cst);
-            return false;
+            return error.Replaced;
         };
     } else t.hooks.items[i + 1].next().store(next, .release);
     _ = t.hooks.orderedRemove(i);
-
-    const last = t.hooks.items.len == 0;
-    if (!last) {
-        lock.unlock();
-        locked = false;
-    }
     hook.closing.store(true, .seq_cst);
-    // Its calls may still be heading for the trampoline, so they finish first
-    if (!hook.waitForCalls(destroy_timeout_ms)) {
-        log.warn("Calls into hook {d} on 0x{x} are still running after {d}ms, leaving it", .{ hook.id, hook.address(), destroy_timeout_ms });
-        if (!locked) lock.lock();
-        locked = true;
-        leave(hook);
-        return false;
-    }
-    if (!freeStub(hook)) {
-        if (!locked) lock.lock();
-        locked = true;
-        leave(hook);
-        return true;
-    }
-    library = hook.library;
-    gpa.destroy(hook);
-    // Leftovers of an old one may still run its code
-    if (last and leftAt(t) == null) dropTarget(t);
-    return true;
+    t.leaving.appendAssumeCapacity(hook);
+    // Calls in ones that went before it still go on to it
+    for (t.leaving.items) |h| pass(h, hook.entry(), next);
+    for (left.items) |one| if (one.hook.target == t) pass(one.hook, hook.entry(), next);
+    return t;
+}
+
+fn pass(h: *Hook, from: usize, to: usize) void {
+    if (h.next().load(.acquire) == from) h.next().store(to, .release);
+}
+
+/// Whether no call can still reach its code through a hook.
+fn isUnused(t: *const Target) bool {
+    return t.hooks.items.len == 0 and t.leaving.items.len == 0 and leftAt(t) == null;
 }
 
 fn leave(hook: *Hook) void {
@@ -292,7 +315,7 @@ fn freeLeft() void {
     while (i > 0) {
         i -= 1;
         const t = targets.items[i];
-        if (t.hooks.items.len == 0 and leftAt(t) == null) dropTarget(t);
+        if (isUnused(t)) dropTarget(t);
     }
 }
 

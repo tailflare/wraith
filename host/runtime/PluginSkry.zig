@@ -333,7 +333,11 @@ pub const Sources = struct {
         var given: std.ArrayList(lang.library.Given) = .empty;
         for (Api.skbs, api.all) |l, u| {
             const built = try builtIn(a, io, deps, l.name);
-            const same = if (built) |path| std.mem.eql(u8, try std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited), l.text) else true;
+            const same = if (built) |path| same: {
+                const text = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .unlimited);
+                defer gpa.free(text);
+                break :same std.mem.eql(u8, text, l.text);
+            } else true;
             try given.append(a, .{ .name = l.name, .from = if (same) .{ .unit = u } else .{ .skb = built.? } });
         }
         if (folders.len > 1) for (folders[1..]) |f| {
@@ -342,7 +346,7 @@ pub const Sources = struct {
             } else try given.append(a, if (try builtIn(a, io, deps, f.name)) |path| .{ .name = f.name, .from = .{ .skb = path } } else try givenOf(a, io, f));
         };
         try given.append(a, .{ .name = root.name, .from = .{ .folder = if (root.path.len > 0) try std.fs.path.resolve(a, &.{root.path}) else "" }, .uses = try usesOf(a, root) });
-        const found = try lang.library.load(a, io, std.Io.Dir.cwd(), .{ .given = root.name }, given.items, problem);
+        const found = try lang.library.load(a, gpa, io, std.Io.Dir.cwd(), .{ .given = root.name }, given.items, problem);
         const all = try a.dupe(lang.library.Library, found.libraries);
         for (folders) |f| if (f.inputs) |its| for (all) |*l| {
             if (l.unit == null and std.mem.eql(u8, l.name, f.name)) l.inputs = its;

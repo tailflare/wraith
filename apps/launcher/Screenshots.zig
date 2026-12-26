@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
-const gpu = @import("lib_gpu");
+const Desktop = @import("Desktop.zig");
 const math = @import("lib_math");
 const images = @import("lib_images");
 const window = @import("lib_window");
@@ -173,7 +173,7 @@ fn take(s: *Screenshots, a: std.mem.Allocator, toast: *u32) !Said {
     const unseen = if (s.toasts) |t| t.unseen else false;
     if (unseen) toast.* = s.say(saving);
     const at = os.time.local();
-    const shot: gpu.Desktop = try .read(s.a, if (s.of) |w| frameOf(w) else null);
+    const shot: Desktop = try .read(s.a, if (s.of) |w| frameOf(w) else null);
     defer shot.deinit();
     // Hide our window, as it'd be in the picture
     if (!unseen) toast.* = s.say(saving);

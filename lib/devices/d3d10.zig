@@ -36,7 +36,7 @@ pub const SwapChain = struct {
         window.destroy(s.window);
     }
 
-    /// For `gpu.Guest`.
+    /// For `gpu.read` and `render.Painter`.
     pub fn handles(s: SwapChain) struct { device: usize, swapChain: usize } {
         return .{ .device = @intFromPtr(s.device), .swapChain = @intFromPtr(s.swap_chain) };
     }

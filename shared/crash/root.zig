@@ -16,6 +16,58 @@ pub const Text = extern struct {
     }
 };
 
+/// A list in the game's memory.
+pub fn List(comptime T: type) type {
+    return extern struct {
+        at: usize = 0,
+        len: usize = 0,
+
+        pub const Item = T;
+
+        pub fn of(all: []const T) @This() {
+            return .{ .at = @intFromPtr(all.ptr), .len = all.len };
+        }
+    };
+}
+
+/// What a report says besides the crash, which the runtime has ready.
+pub const Details = extern struct {
+    /// When Wraith got in, by `lib_usage.timing.now`.
+    started: u64 = 0,
+
+    facts: List(Fact) = .{},
+    plugins: List(Plugin) = .{},
+    heaps: Heaps = .{},
+};
+
+/// A `Wraith.EnvironmentFact`.
+pub const Fact = extern struct { group: Text, name: Text, value: Text };
+
+pub const Plugin = extern struct {
+    id: Text,
+    version: Text,
+
+    /// Like `built in` or `from https://example.com`.
+    source: Text,
+
+    folder: Text,
+    problem: Text,
+
+    /// Where its `Wraith.PluginState` is, as it changes.
+    state: usize,
+};
+
+/// Where `lib_usage`'s heaps are: the first one's pointer, and where each part of one is.
+pub const Heaps = extern struct {
+    first: usize = 0,
+    next: usize = 0,
+    owner: usize = 0,
+    name: usize = 0,
+    live: usize = 0,
+    peak: usize = 0,
+    count: usize = 0,
+};
+
 /// Where the log's last lines are, as the helper can't follow the log itself.
 pub const Recent = extern struct {
     /// How many there have been.

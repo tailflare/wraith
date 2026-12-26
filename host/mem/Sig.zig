@@ -113,9 +113,15 @@ fn cachedSource(self: Sig, use: Sources) ?CodeSource {
     const gpa = first.allocator();
     const k = self.key(gpa) catch return null;
     defer gpa.free(k);
-    // Copies scan the same range, which is `.text` for whole-image sigs
-    const r = (if (self.section.len == 0) self.codeRange() else self.range()) catch return null;
-    const hit = root.scans.cached(r.start, r.len, k, self.first_match) orelse return null;
+    if (self.section.len > 0) return cachedIn(self.range() catch return null, k, self.first_match, use);
+    // Copies scan each section that runs for whole-image sigs
+    var it = (self.moduleOf() catch return null).sections() catch return null;
+    while (it.next()) |s| if (s.executable) if (cachedIn(.{ .start = s.start, .len = s.len }, k, self.first_match, use)) |source| return source;
+    return null;
+}
+
+fn cachedIn(r: root.Range, k: []const u8, first_match: bool, use: Sources) ?CodeSource {
+    const hit = root.scans.cached(r.start, r.len, k, first_match) orelse return null;
     return if (hit.source != .live and use.has(hit.source)) hit.source else null;
 }
 
@@ -141,20 +147,47 @@ pub fn patternIn(text: []const u8) ?[]const u8 {
     return text[start + 1 .. end];
 }
 
-/// Where it's looked for in live memory: text references in code, so `.text` when it's the whole image.
-pub fn searched(self: Sig) !root.Range {
-    return if (self.refers != null and self.section.len == 0) self.codeRange() else self.range();
-}
-
 /// Just the match, before `resolve`, in live memory.
 pub fn find(self: Sig, name: []const u8) Address {
     return self.findIn(name, .live);
 }
 
-/// The match before `resolve`, in one copy. Searches `.text`, as copies only have code.
+/// The match before `resolve`, in one copy.
 pub fn findIn(self: Sig, name: []const u8, source: CodeSource) Address {
-    if (self.refers) |text| return self.findRef(name, text, source);
-    const r = (if (source != .live and self.section.len == 0) self.codeRange() else self.range()) catch |err| return failed(name, err);
+    // Copies only have code, and only code uses text
+    if (self.section.len == 0 and (source != .live or self.refers != null)) return self.findInCode(name, source, self.moduleOf() catch |err| return failed(name, err));
+    return self.findInRange(name, source, self.range() catch |err| return failed(name, err));
+}
+
+/// In every section that runs, as packers can split the code.
+fn findInCode(self: Sig, name: []const u8, source: CodeSource, module: Module) Address {
+    var it = module.sections() catch |err| return failed(name, err);
+    var found: ?Address = null;
+    var missed: ?Address = null;
+    while (it.next()) |s| {
+        if (!s.executable or s.len == 0) continue;
+        const one = self.findInRange(name, source, .{ .start = s.start, .len = s.len });
+        _ = one.unwrap() catch |err| switch (err) {
+            error.PatternNotUnique => return one,
+            // A missing copy matters less than a miss somewhere else
+            error.NoOriginalCopy => {
+                if (missed == null) missed = one;
+                continue;
+            },
+            else => {
+                missed = one;
+                continue;
+            },
+        };
+        if (self.first_match) return one;
+        if (found != null) return failed(name, error.PatternNotUnique);
+        found = one;
+    }
+    return found orelse missed orelse failed(name, error.NoCode);
+}
+
+fn findInRange(self: Sig, name: []const u8, source: CodeSource, r: root.Range) Address {
+    if (self.refers) |text| return self.findRef(name, text, source, r);
     var stack: [1024]u8 = undefined;
     var first: std.heap.BufferFirstAllocator = .init(&stack, usage.heap.named("memory"));
     const gpa = first.allocator();
@@ -167,8 +200,8 @@ pub fn findIn(self: Sig, name: []const u8, source: CodeSource) Address {
 
 /// The class's table, then its steps. It's data, so only live memory has it.
 fn findClass(self: Sig, name: []const u8, class: []const u8) Address {
-    const module = (if (self.module) |m| Module.find(m) else Module.main()) catch |err| return failed(name, err);
-    const code = module.text() catch |err| return failed(name, err);
+    const module = self.moduleOf() catch |err| return failed(name, err);
+    const code = module.code() catch |err| return failed(name, err);
     const started = sys.time.nanos();
     var arena: std.heap.ArenaAllocator = .init(usage.heap.named("memory"));
     defer arena.deinit();
@@ -194,8 +227,7 @@ fn findClass(self: Sig, name: []const u8, class: []const u8) Address {
 }
 
 /// The instruction pointing at `text`, checked where it was last time first. Reported like a scan.
-fn findRef(self: Sig, name: []const u8, text: []const u8, source: CodeSource) Address {
-    const r = self.searched() catch |err| return failed(name, err);
+fn findRef(self: Sig, name: []const u8, text: []const u8, source: CodeSource, r: root.Range) Address {
     const started = sys.time.nanos();
     var arena: std.heap.ArenaAllocator = .init(usage.heap.named("memory"));
     defer arena.deinit();
@@ -258,13 +290,12 @@ const max_refs = 64;
 
 /// Where it's scanned.
 pub fn range(self: Sig) !root.Range {
-    const module = if (self.module) |m| try Module.find(m) else Module.main();
+    const module = try self.moduleOf();
     return if (self.section.len == 0) module.range() else module.section(self.section);
 }
 
-fn codeRange(self: Sig) !root.Range {
-    const module = if (self.module) |m| try Module.find(m) else Module.main();
-    return module.text();
+fn moduleOf(self: Sig) !Module {
+    return if (self.module) |m| Module.find(m) else Module.main();
 }
 
 /// Runs `resolve` from a match in live memory.
@@ -321,7 +352,7 @@ test "as location text" {
 }
 
 test "falls through the copies" {
-    const text = try Module.main().text();
+    const text = try Module.main().code();
     // A pattern from live code, put in a fake disk copy somewhere else in .text
     const Copies = struct {
         var buf: []u8 = &.{};
@@ -355,6 +386,32 @@ test "falls through the copies" {
     try std.testing.expectError(error.PatternNotUnique, sig.locate("marker").unwrap());
     const first: Sig = .{ .pattern = sig.pattern, .first_match = true };
     try std.testing.expectEqual(text.start + at, try first.locate("marker").unwrap());
+}
+
+test "found in the copy of any section that runs" {
+    var image: [0x400]u8 align(8) = @splat(0);
+    const base = @intFromPtr(&image);
+    sys.module.fake(&image, &.{ .{ .name = ".rdata", .at = 0x200, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".data", .at = 0x300, .len = 0x80, .flags = 0x4000_0040 }, .{ .name = ".xdata", .at = 0x380, .len = 0x80, .flags = 0x6000_0060 } });
+    const Copy = struct {
+        var bytes: [0x400]u8 = @splat(0);
+        var start: usize = 0;
+        fn provide(s: usize, len: usize) ?[*]const u8 {
+            if (s < start or s + len > start + bytes.len) return null;
+            return bytes[s - start ..].ptr;
+        }
+    };
+    Copy.start = base;
+    const marker = [_]u8{ 0x48, 0x83, 0xEC, 0x38, 0x8B, 0x0D };
+    @memcpy(Copy.bytes[0x390..][0..marker.len], &marker);
+    @memcpy(Copy.bytes[0x310..][0..marker.len], &marker);
+    const previous = originals.setProvider(.snapshot, Copy.provide);
+    defer _ = originals.setProvider(.snapshot, previous);
+    const sig: Sig = .{ .pattern = "48 83 EC 38 8B 0D", .section = "" };
+    const module: Module = .{ .base = base };
+    try std.testing.expectEqual(base + 0x390, try sig.findInCode("marker", .snapshot, module).unwrap());
+    // One in each is as loose as two in one
+    @memcpy(Copy.bytes[0x210..][0..marker.len], &marker);
+    try std.testing.expectError(error.PatternNotUnique, sig.findInCode("marker", .snapshot, module).unwrap());
 }
 
 /// Points at a string no other code has, for finding it by.

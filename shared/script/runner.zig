@@ -75,7 +75,7 @@ pub fn Runner(comptime Engine: type) type {
             s.* = .{ .source = source, .runtime = wraith.runtime(), .heap = heap, .engine = undefined, .preparing = .{ .tasks = wraith.tasks() } };
             const gpa = s.heap.allocator();
             var arena: std.heap.ArenaAllocator = .init(gpa);
-            const unit, const variant = unitOf(arena.allocator(), source, wraith.log()) catch |err| {
+            const unit, const variant = unitOf(arena.allocator(), gpa, source, wraith.log()) catch |err| {
                 arena.deinit();
                 return err;
             };
@@ -205,8 +205,8 @@ pub fn whyOf(a: Allocator, runtime: rt.Runtime, err: anyerror) error{OutOfMemory
     return a.dupe(u8, if (why.len > 0) why else @errorName(err));
 }
 
-/// A script's unit in `a`, and this platform's variant of it.
-pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemory, Failed }!struct { *const lang.Unit, usize } {
+/// A script's unit and this platform's variant of it, in `a`, an arena. `temp` is for reading.
+pub fn unitOf(a: Allocator, temp: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemory, Failed }!struct { *const lang.Unit, usize } {
     const sources = source.sources();
     const inputs = try a.alloc(lang.CheckInput, sources.len);
     for (sources, inputs) |s, *in| in.* = .{ .path = s.path.slice(), .source = s.text.slice(), .private = s.is_private, .outside = s.is_outside };
@@ -214,7 +214,7 @@ pub fn unitOf(a: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemo
     const skbs = try a.alloc(lang.skb.Library, given.len);
     for (given, skbs) |l, *to| to.* = .{ .name = l.name.slice(), .text = l.skb.slice() };
     var why: []const u8 = "";
-    const read = lang.skb.readAll(a, skbs, &why) catch |err| {
+    const read = lang.skb.readAll(a, temp, skbs, &why) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         log.write(.err, try std.fmt.allocPrint(a, "can't read what it uses: {s}", .{if (why.len > 0) why else @errorName(err)}));
         return error.Failed;

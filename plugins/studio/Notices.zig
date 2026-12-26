@@ -1,4 +1,4 @@
-//! Says over the picture what this game can't do, until each is closed.
+//! Says in the status bar what this game can't do, until it's closed.
 
 const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
@@ -18,10 +18,10 @@ now: atomic.Value(u8) = .init(0),
 
 /// Each field of `ClosedNotices`, by whether it's lacking.
 const lines = .{
-    .{ "camera", lacksCamera, "Camera isn't supported" },
-    .{ "posing", unapplied(W.SkeletonOverride), "Posing isn't supported" },
-    .{ "blendShapes", unapplied(W.BlendShapesOverride), "Blend shapes aren't supported" },
-    .{ "speed", unapplied(W.Speed), "Speed isn't supported" },
+    .{ "camera", lacksCamera, "Camera" },
+    .{ "posing", unapplied(W.SkeletonOverride), "Posing" },
+    .{ "blendShapes", unapplied(W.BlendShapesOverride), "Blend shapes" },
+    .{ "speed", unapplied(W.Speed), "Speed" },
 };
 
 fn unapplied(comptime T: type) fn (W.Scene) bool {
@@ -62,25 +62,27 @@ pub fn isAnyClosed(n: *const Notices) bool {
     return false;
 }
 
+/// One line in the status bar.
 pub fn build(n: *Notices, ui: Ui.View) void {
     const now = n.now.load(.acquire);
     if (now == 0) return;
-    const card = ui.with(.{ .key = .from("notices"), .spacing = 2 }).card();
+    const row = ui.with(.{ .key = .from("notices"), .spacing = 6 }).row();
+    row.with(.{ .key = .from("says"), .tone = .quiet, .icon = .from("triangle-alert") }).text("Not supported in this game:");
     inline for (lines, 0..) |l, i| if (now & (1 << i) != 0) {
-        const row = card.with(.{ .key = .from(l[0]), .spacing = 4 }).row();
-        row.with(.{ .tone = .warning, .size = .small }).text(l[2]);
-        row.with(.{ .size = .small, .tone = .quiet, .icon = .from("x"), .tip = .from("Hide in this game") }).button("", .init(n, closes(l[0])));
+        const is_last = now >> i == 1;
+        row.with(.{ .key = .from(l[0]), .tone = .soft }).text(if (is_last) l[2] else l[2] ++ ",");
     };
+    row.with(.{ .key = .from("hide"), .size = .small, .tone = .quiet, .icon = .from("x"), .tip = .from("Hide in this game") }).button("", .init(n, close));
 }
 
-fn closes(comptime field: []const u8) fn (*Notices) void {
-    return struct {
-        fn close(n: *Notices) void {
-            var now = n.api.settings().of(Studio.ClosedNotices).get();
-            @field(now, field) = true;
-            n.api.settings().of(Studio.ClosedNotices).set(now);
-        }
-    }.close;
+/// Those that are shown.
+fn close(n: *Notices) void {
+    const shown = n.now.load(.acquire);
+    var now = n.api.settings().of(Studio.ClosedNotices).get();
+    inline for (lines, 0..) |l, i| if (shown & (1 << i) != 0) {
+        @field(now, l[0]) = true;
+    };
+    n.api.settings().of(Studio.ClosedNotices).set(now);
 }
 
 pub fn showAll(n: *Notices) void {

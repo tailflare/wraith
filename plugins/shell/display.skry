@@ -5,6 +5,10 @@ namespace Wraith.Shell;
     [Label("Borderless fullscreen")]
     borderless: bool = true,
 
+    /// Records the game's shaders and D3D12 textures as it runs, for the workbench. Takes some memory. Turn it off if the game has trouble with it, then start the game again.
+    [Label("Record rendering")]
+    recordsRendering: bool = true,
+
     /// Frames a second at most, evenly apart. 0 leaves it to the game.
     [Label("Frame rate limit"), Range(0, 1000), Step(1), Control(stepper), Unit(" fps")]
     frameLimit: f64 = 0,

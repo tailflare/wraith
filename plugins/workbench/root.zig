@@ -4,7 +4,6 @@ const std = @import("std");
 const builtin = @import("shared_builtin");
 const wraith = @import("wraith");
 const Edits = @import("Edits.zig");
-const Rendering = @import("Rendering.zig");
 const Workbench = @import("Workbench.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -30,7 +29,6 @@ const Plugin = struct {
     }
 
     fn open(p: *Plugin) W.StartError.Error!void {
-        Rendering.save(p.api);
         p.project.open(p.heaps.get(.main), p.api) catch |err| {
             std.log.err("can't edit the project: {t}", .{err});
             return error.Failed;
