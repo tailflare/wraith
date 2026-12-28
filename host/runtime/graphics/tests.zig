@@ -900,6 +900,8 @@ fn capturedOn(api: devices.Game.Api) !void {
     // Loaded first, as a game's would be
     var game: devices.Game = try .createOrSkip(api);
     defer game.destroy();
+    // Windows' own OpenGL can't
+    if (api == .opengl and !lib_gpu.opengl.canShare()) return error.SkipZigTest;
     try h.display.graphics.start(false, null);
     const Step = struct {
         fn go(on: *devices.Game) !void {
@@ -1017,10 +1019,19 @@ fn previewOf(view: W.TextureView) *lib_gpu.Views.View {
     return @as(*@import("TextureView.zig"), @ptrCast(@alignCast(view.self))).of[0].?;
 }
 
-test "a stopped frame tells which of a game's draws wrote any spot" {
+test "a stopped frame tells which of a D3D11 game's draws wrote any spot" {
     try spottedOn(.d3d11);
+}
+
+test "a stopped frame tells which of a D3D12 game's draws wrote any spot" {
     try spottedOn(.d3d12);
+}
+
+test "a stopped frame tells which of a Vulkan game's draws wrote any spot" {
     try spottedOn(.vulkan);
+}
+
+test "a stopped frame tells which of an OpenGL game's draws wrote any spot" {
     try spottedOn(.opengl);
 }
 
@@ -1169,13 +1180,13 @@ const Halves = union(enum) {
 };
 
 fn spottedOn(api: devices.Game.Api) !void {
-    errdefer std.debug.print("on {t}\n", .{api});
     var h: Harness = undefined;
     try h.init(true);
     defer h.deinit();
     const g = h.plugins[0].drawing();
-    var game: devices.Game = try .create(api);
+    var game: devices.Game = try .createOrSkip(api);
     defer game.destroy();
+    if (api == .opengl and !lib_gpu.opengl.canShare()) return error.SkipZigTest;
     try h.display.graphics.start(false, null);
     const until = os.time.nanos() + 60 * std.time.ns_per_s;
     // Its device was there first, and is only known from a frame

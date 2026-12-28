@@ -1958,10 +1958,15 @@ const Served = struct {
 
     fn pictureLater(d: *Daemon, id: []const u8, shape: C.Shape, resolver: rt.Resolver) void {
         const R = skry.Result(C.BootError, skry.Opt(C.Picture));
-        const a = rt.holding(&resolver);
+        // The catalog's read on several threads, which can't share what the answer holds
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
         const install = d.installOf(a, id) catch |err| return rt.resolve(resolver, R.from(err));
         const found = d.pictureOf(a, install, shape) catch return resolver.fail(.internal);
-        rt.resolve(resolver, R.from(skry.Opt(C.Picture).from(found)));
+        const p = found orelse return rt.resolve(resolver, R.from(@as(skry.Opt(C.Picture), .none)));
+        const copy = d.unit.copyOf("Wraith.Commands.Picture", &p, rt.holding(&resolver)) catch return resolver.fail(.internal);
+        rt.resolve(resolver, R.from(skry.Opt(C.Picture).from(@as(*const C.Picture, @ptrCast(@alignCast(copy.value.ptr))).*)));
     }
 
     pub fn machine(s: *Served) Skry.Promise(C.Machine) {

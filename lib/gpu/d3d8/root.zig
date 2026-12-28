@@ -72,6 +72,16 @@ pub const Device = struct {
 
     pub fn makeShared(d: *Device, shape: *const Shared.Shape, _: *Shared) Failure!Held {
         var out: Held = undefined;
+        const w, const h = .{ shape.size[0], shape.size[1] };
+        // Software rendering copies no compressed level smaller than a block to an image surface, so it's a texture's
+        if (shape.native != 0 and (w % 4 != 0 or h % 4 != 0)) if (Form.of(@fromBackingInt(@bitCast(shape.native)))) |form| if (root.isCompressed(form.format)) {
+            var level: u5 = 1;
+            while ((w << level) % 4 != 0 or (h << level) % 4 != 0) level += 1;
+            var texture: *D.IDirect3DTexture8 = undefined;
+            try check(d.device.CreateTexture(w << level, h << level, level + 1, 0, @fromBackingInt(@bitCast(shape.native)), .D3DPOOL_SYSTEMMEM, &texture));
+            defer com.release(texture);
+            return Source.levelOf(texture, level);
+        };
         try check(d.device.CreateImageSurface(shape.size[0], shape.size[1], if (shape.native == 0) .D3DFMT_A8R8G8B8 else @fromBackingInt(@bitCast(shape.native)), &out));
         return out;
     }

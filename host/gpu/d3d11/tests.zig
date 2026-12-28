@@ -178,6 +178,7 @@ test "textures and shaders are listed until they're freed, with how often draws 
         x.VSSetShader(vs, null, 0);
         x.PSSetShader(ps, null, 0);
         x.PSSetShaderResources(0, 2, @ptrCast(&views));
+        x.IASetPrimitiveTopology(.D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         x.Draw(3, 0);
     }
     com.release(deferred);

@@ -51,6 +51,7 @@ const Square = struct {
 fn drawnOn(api: Game.Api) !void {
     var game: Game = try .createOrSkip(api);
     defer game.destroy();
+    if (api == .opengl and !game.on.opengl.hasDriver()) return error.SkipZigTest;
     try drawnOver(&game);
 }
 

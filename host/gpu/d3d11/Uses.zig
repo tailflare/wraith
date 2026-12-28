@@ -145,6 +145,9 @@ pub fn Uses(comptime which: api.Which) type {
                     heard(u, a);
                     // What its annotations are on isn't one
                     defer if (I != IAnnotation) u.table.look(u, &u.calls, a[0]);
+                    // D3D11 does some by calling others
+                    _ = root.ours.enter();
+                    defer _ = root.ours.leave();
                     return @call(.auto, original, a);
                 }
             }.call);
@@ -347,7 +350,11 @@ pub fn Uses(comptime which: api.Which) type {
                     l.copyAfter(u, context, 0);
                 }
             }
-            const hr = @call(.auto, original, a);
+            const hr = done: {
+                _ = root.ours.enter();
+                defer _ = root.ours.leave();
+                break :done @call(.auto, original, a);
+            };
             if (com.ok(hr)) u.madeList(context, if (a[2]) |out| @intFromPtr(out.*) else null) catch {};
             return hr;
         }

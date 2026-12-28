@@ -19,6 +19,7 @@ fn read(on: root.Device, texture: u32, which: root.Reading.Which) !root.Read {
 test "an OpenGL game's textures read back, with what it had set as it was" {
     var game: Game = try .create(.opengl);
     defer game.destroy();
+    if (!root.opengl.canShare()) return error.SkipZigTest;
     const reader = try root.Device.create(a, game.handles());
     defer reader.release();
     var names: [2]u32 = @splat(0);
@@ -52,6 +53,7 @@ test "an OpenGL game's textures read back, with what it had set as it was" {
 test "an OpenGL game's cube reads back whole" {
     var game: Game = try .create(.opengl);
     defer game.destroy();
+    if (!root.opengl.canShare()) return error.SkipZigTest;
     const reader = try root.Device.create(a, game.handles());
     defer reader.release();
     var name: u32 = 0;

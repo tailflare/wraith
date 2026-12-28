@@ -511,11 +511,19 @@ fn setTopmost(window: Handle, on: bool) !void {
     const is_set = sys.ok(W.SetWindowPos(window, if (on) W.HWND_TOPMOST else W.HWND_NOTOPMOST, 0, 0, 0, 0, raise));
     const err = sys.Win32.Foundation.GetLastError();
     if (is_set and isTopmost(window) == on) return;
-    var pid: u32 = 0;
-    const active = W.GetForegroundWindow();
-    _ = W.GetWindowThreadProcessId(active, &pid);
-    std.debug.print("SetWindowPos gave {}, {t}, with {x} of process {d} active\n", .{ is_set, err, @backingInt(active), pid });
+    std.debug.print("SetWindowPos gave {}, {t}\n", .{ is_set, err });
+    sayActive();
     return error.NotSet;
+}
+
+/// For tests that raise windows, as Windows may not let them while another program is active.
+pub fn sayActive() void {
+    const active = W.GetForegroundWindow();
+    var pid: u32 = 0;
+    _ = W.GetWindowThreadProcessId(active, &pid);
+    const path = os.process.imagePathAlloc(std.testing.allocator, pid) catch null;
+    defer if (path) |p| std.testing.allocator.free(p);
+    std.debug.print("active is {x} of process {d}, {s}\n", .{ @backingInt(active), pid, path orelse "unknown" });
 }
 
 test "brought to front above a topmost window, and back out from among them" {

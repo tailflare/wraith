@@ -676,6 +676,7 @@ test "ours with the focus is kept in front of a topmost game, and goes back once
 }
 
 test "ours with the focus again goes above the program that had it, not just above the game" {
+    errdefer window.sayActive();
     var rig: Rig = undefined;
     try rig.init();
     defer rig.deinit();
