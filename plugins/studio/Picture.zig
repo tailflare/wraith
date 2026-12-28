@@ -146,7 +146,7 @@ fn pick(p: *Picture) void {
 
 fn draw(p: *Picture, d: Ui.Draw, room: Vec2f) void {
     if (p.live.table == null or room.x < 8 or room.y < 8) return p.letGo();
-    d.rect(.zero, room, 0x000000FF, 0, 0);
+    d.rect(.zero, room, d.colors().well, 0, 0);
     const known = p.live.size();
     // Ask for it here, as the game is only copied while something draws it
     const size: Vec2f = if (known) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;

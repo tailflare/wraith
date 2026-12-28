@@ -523,7 +523,7 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
     const drawn = size.scale(scale);
     const from = middle.add(t.pan).sub(drawn.scale(0.5));
 
-    d.rect(.zero, room, 0x202020FF, 0, 0);
+    d.rect(.zero, room, d.colors().well, 0, 0);
     const colours = @as(u32, @intFromBool(look.red)) + @intFromBool(look.green) + @intFromBool(look.blue);
     if (look.alpha and colours > 0 and on.isSeeThrough(t)) checks(a, d, from, drawn, room, scale);
     const sharp = switch (t.filter) {

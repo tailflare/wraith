@@ -59,7 +59,7 @@ fn draw(p: *Game, d: Ui.Draw, all: Vec2f) void {
     const room: Vec2f = .{ .x = all.x, .y = all.y - status_h };
     const colors = d.colors();
     if (room.x >= 8 and room.y >= 8) {
-        d.rect(.zero, room, 0x000000FF, 0, 0);
+        d.rect(.zero, room, colors.well, 0, 0);
         // Ask for it here, as the game is only copied while something draws it
         const size: Vec2f = if (p.live.size()) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
         const drawn = size.scale(@min(room.x / size.x, room.y / size.y));

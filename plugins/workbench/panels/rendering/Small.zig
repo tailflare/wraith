@@ -75,7 +75,7 @@ pub const One = struct {
             .now => |handle| s.shared.api.graphics().preview(handle, side),
             .after => |t| if (s.frame) |f| f.previewAfter(t.pass, t.handle, step_side) else .none,
         };
-        d.rect(.zero, all, 0x202020FF, 2, 0);
+        d.rect(.zero, all, d.colors().well, 2, 0);
         if (x.picture.table == null) return;
         const size = x.picture.size();
         if (size.x < 1 or size.y < 1) return;
@@ -89,7 +89,7 @@ pub const One = struct {
             .now => |handle| s.shared.api.graphics().view(handle),
             .after => |t| if (s.frame) |f| f.viewAfter(t.pass, t.handle) else .none,
         };
-        d.rect(.zero, all, 0x202020FF, 2, 0);
+        d.rect(.zero, all, d.colors().well, 2, 0);
         if (x.view.table == null) return;
         const info = x.view.info();
         const size: Vec2f = if (info) |i| .{ .x = @floatFromInt(i.size.width), .y = @floatFromInt(i.size.height) } else .{ .x = 1, .y = 1 };

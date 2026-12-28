@@ -75,7 +75,7 @@ sealed class Fake : IPluginMain
         return right;
     }
 
-    static Detour_fn0void hooked, left;
+    static readonly Detour<Example.Get> hooked = new(), left = new();
 
     /// Tests that `At` locations are found, by name too, or missing. Same for the game's C#
     unsafe bool found()
@@ -100,13 +100,13 @@ sealed class Fake : IPluginMain
         var now = look.get();
         if (now.scale != 1.5f || now.title.ToString() != "first") return false;
         var heard = new System.Threading.ManualResetEventSlim();
-        if (look.changed(Setting_fn1pc_Tvoid<Example.Look>.Owned(x => { if (x.scale == 2.5f && x.title.ToString() == "second") heard.Set(); })).table == null) return false;
+        if (look.changed(x => { if (x.scale == 2.5f && x.title.ToString() == "second") heard.Set(); }).IsNull) return false;
         now.scale = 2.5f;
-        now.title = Skry.Str.Of("second"u8);
+        now.title = "second";
         look.set(now);
         var right = heard.Wait(5000) && look.get().scale == 2.5f;
         now.scale = 1.5f;
-        now.title = Skry.Str.Of("first"u8);
+        now.title = "first";
         look.set(now);
         return right;
     }
@@ -119,7 +119,7 @@ sealed class Fake : IPluginMain
         wraith.memory().write(at, code.assemble("mov eax, 1\nret"u8, at));
         var function = (delegate* unmanaged[Cdecl]<uint>)at;
         var written = (byte*)at;
-        var patch = code.patchAsm(written, "mov eax, 2"u8, new PatchOptions { expect = Skry.Str.Of("mov eax, 1"u8) });
+        var patch = code.patchAsm(written, "mov eax, 2"u8, new PatchOptions { expect = "mov eax, 1" });
         if (function() != 2) return false;
         patch.Dispose();
 
@@ -133,14 +133,12 @@ sealed class Fake : IPluginMain
             cpu->rax = 40;
 #endif
         }, new MidHookOptions { replace = 5 });
-        fixed (Detour_fn0void* into = &hooked)
-            hooks.add((void*)function, Example.Fn_0u32.Owned(() => ((delegate* unmanaged[Cdecl]<uint>)hooked.original)() + 2), into, new HookOptions());
+        hooks.add(function, () => hooked.original() + 2, hooked, new());
         var right = function() == 42;
         hooked.hook.Dispose();
         mid.Dispose();
         // Left for its unloading to take out
-        fixed (Detour_fn0void* into = &left)
-            hooks.add((void*)function, Example.Fn_0u32.Owned(() => ((delegate* unmanaged[Cdecl]<uint>)left.original)() + 2), into, new HookOptions());
+        hooks.add(function, () => left.original() + 2, left, new());
         return right;
     }
 
