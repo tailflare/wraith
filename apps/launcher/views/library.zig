@@ -93,6 +93,7 @@ fn card(p: Page, grid: Ui.View, g: *const W.Install) !void {
         .palette = .of(id),
         .live = live,
         .guarded = g.anticheat.slice().len > 0,
+        .starting = try .of(m, g),
     });
     ui.with(.{ .aspect = 3.0 / 4.0, .spill = 20 }).canvas(0, .owned(cover, Cover.draw, Cover.drop));
     const tags = ui.with(.{ .spacing = 6 }).flow();

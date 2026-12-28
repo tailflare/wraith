@@ -6,11 +6,11 @@ const dyn = @import("skry_dyn");
 const W = @import("wraith").Wraith;
 const Api = @import("shared_units");
 const skry_rt = @import("skry_rt");
+const folders = @import("shared_plugins");
 
 pub const Error = error{ OutOfMemory, NotAPlugin, OtherApi };
 
-/// The folder in a plugin's with the `.skb` of each library it was built with, as `skry skb` writes it.
-pub const deps = "deps";
+pub const deps = folders.levels.deps;
 
 /// Between Wraith and a plugin built with an older API of the same level.
 pub const Older = struct {
@@ -77,24 +77,12 @@ fn check(a: std.mem.Allocator, io: std.Io, api: *const Api, path: []const u8, wh
         error.OutOfMemory => error.OutOfMemory,
         else => refuse(a, why, "can't read its API info, so it may need a newer Wraith: {s}", .{if (problem.len > 0) problem else @errorName(err)}),
     };
-    const level = levelOf(&older.unit);
+    const level = folders.levels.levelOf(&older.unit);
     if (level != W.api_level) return refuse(a, why, "{s}", .{if (level < W.api_level) needs_update else needs_wraith});
     if (try against(a, api, older, why)) return older;
     older.arena.deinit();
     a.destroy(older);
     return null;
-}
-
-/// The `api_level` `u` has, 0 if it has none.
-fn levelOf(u: *const lang.Unit) i128 {
-    const id = u.find("Wraith.api_level") orelse return 0;
-    return switch (u.decl(id).kind) {
-        .constant => |c| switch (c.value) {
-            .int => |v| v,
-            else => 0,
-        },
-        else => 0,
-    };
 }
 
 /// Whether a plugin built with `older`'s unit needs its bridge, made here, to run with Wraith's API.

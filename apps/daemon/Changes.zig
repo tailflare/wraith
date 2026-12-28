@@ -25,7 +25,7 @@ at: std.EnumArray(Part, u64) = .initFill(1),
 /// Who's waiting for a change, by their connection.
 waiting: std.ArrayList(Waiting) = .empty,
 
-pub const Part = enum { sessions, running, games, plugins, plugin_work, updates, account, machine };
+pub const Part = enum { sessions, running, games, plugins, plugin_work, starting, updates, account, machine };
 
 /// What a game's told of, for `Wraith.Plugins.changes`. Its own list changing is a session's, so any game's counts.
 const for_games: std.EnumSet(Part) = .initMany(&.{ .sessions, .plugins, .plugin_work });
@@ -124,6 +124,7 @@ fn answer(c: *Changes, x: Waiting) void {
         .games = c.since(.games, from),
         .plugins = c.since(.plugins, from),
         .pluginWork = c.since(.plugin_work, from),
+        .starting = c.since(.starting, from),
         .updates = c.since(.updates, from),
         .account = c.since(.account, from),
         .machine = c.since(.machine, from),

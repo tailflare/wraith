@@ -55,7 +55,7 @@ pub fn open(a: std.mem.Allocator) !void {
         .draw = .{ .ctx = @constCast(like[4]), .func = run },
     }));
     for ([_]Page{ .colour, .console, .tweaks }) |page| try windows.open(pages.get(page));
-    _ = push(.{ .kind = .success, .title = .from("Wraith is ready"), .text = .from("Press Insert to hide the bar."), .seconds = 12 });
+    _ = push(.{ .kind = .success, .title = .from("Wraith is ready"), .text = .from("Press [[key:Insert]] to hide the bar."), .marked = true, .mascot = true, .seconds = 12 });
     save();
     _ = push(.{ .kind = .warning, .title = .from("Boost hook missing"), .text = .from("Endless boost needs one this build doesn't have."), .seconds = 20 });
 }

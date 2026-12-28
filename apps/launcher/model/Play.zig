@@ -21,17 +21,24 @@ starting: ?Starting = null,
 
 asking: union(enum) { nothing, anticheat: Guarded, exe: Exes } = .nothing,
 
+/// The game it just got into, till its session is here.
+entered: ?Entered = null,
+
 /// Which plugins the last game played was to have, for one that's asked about first.
 plugins: L.PluginsFrom = .anywhere,
+
+pub const Entered = struct { id: []const u8, pid: u32 };
 
 pub const Starting = struct {
     id: []const u8,
 
-    /// The status, like `STARTING...`.
-    what: []const u8,
+    step: Step,
 
     call: ?*Calls.Call = null,
 };
+
+/// How far a game's starting is, `without` Wraith or not.
+pub const Step = enum { none, without, waiting, checking, starting, attaching };
 
 /// What to do if the player continues anyway.
 pub const Then = union(enum) {
@@ -77,6 +84,44 @@ pub const Entering = @TypeOf(C.Daemon.launch(undefined, undefined, undefined, un
 pub fn deinit(p: *Play) void {
     p.close();
     if (p.starting) |s| p.m.a.free(s.id);
+    p.settled();
+}
+
+/// How far game `id`'s starting is.
+pub fn stepOf(p: *const Play, id: []const u8) Step {
+    const s = p.starting orelse return .none;
+    return if (std.mem.eql(u8, s.id, id)) s.step else .none;
+}
+
+/// Game `id`'s process, if it's the one it just got into.
+pub fn enteredOf(p: *const Play, id: []const u8) ?u32 {
+    const e = p.entered orelse return null;
+    return if (std.mem.eql(u8, e.id, id)) e.pid else null;
+}
+
+/// The game it just got into has its session, or has ended.
+pub fn settled(p: *Play) void {
+    if (p.entered) |e| p.m.a.free(e.id);
+    p.entered = null;
+}
+
+/// The daemon's step has changed.
+pub fn askStep(p: *Play) void {
+    const d = p.m.daemon orelse return;
+    if (p.starting != null) p.m.calls.askQuietly(d.starting(), p, heardSteps);
+}
+
+fn heardSteps(p: *Play, answer: ?Calls.Answer(@TypeOf(C.Daemon.starting(undefined)))) void {
+    const s = if (p.starting) |*s| s else return;
+    for (answer orelse return) |x| if (std.mem.eql(u8, x.id.slice(), s.id)) {
+        s.step = switch (x.step) {
+            .checking => .checking,
+            .starting => .starting,
+            .attaching => .attaching,
+            _ => return,
+        };
+        p.m.changed();
+    };
 }
 
 /// Closes the question without an answer.
@@ -109,9 +154,15 @@ pub fn playWithout(p: *Play, id: []const u8) void {
     var arena: std.heap.ArenaAllocator = .init(p.m.a);
     defer arena.deinit();
     const args = strings(arena.allocator(), if (o.start == .exe) o.args else "") catch return;
-    p.starting = .{ .id = p.m.a.dupe(u8, id) catch return, .what = "STARTING..." };
+    p.begin(id, .without) catch return;
     const call = p.m.calls.ask(d.playWithout(id, if (o.start == .exe) exe else o.exe, args), p, heardWithout);
     if (p.starting) |*s| s.call = call;
+}
+
+fn begin(p: *Play, id: []const u8, step: Step) error{OutOfMemory}!void {
+    p.starting = .{ .id = try p.m.a.dupe(u8, id), .step = step };
+    p.settled();
+    p.m.changed();
 }
 
 fn heardWithout(p: *Play, _: ?void) void {
@@ -132,8 +183,11 @@ fn into(p: *Play, id: []const u8, how: enum { play, attach }, ignore_anticheat: 
     if (how == .play and o.start == .exe and exe == null) return p.askExe(id);
     if (!ignore_anticheat and p.guarded(g.anticheat.slice())) return p.guard(words.nameOf(g), g.anticheat.slice(), if (how == .play) .{ .play = id } else .{ .attach = id });
 
-    const what = if (how == .attach) "ATTACHING..." else if (o.start == .wait) "WAITING..." else "STARTING...";
-    p.starting = .{ .id = p.m.a.dupe(u8, id) catch return, .what = what };
+    p.begin(id, if (how == .attach) .attaching else switch (o.start) {
+        .usual => .checking,
+        .wait => .waiting,
+        .exe => .starting,
+    }) catch return;
     const entering: Entering = if (how == .attach) d.attach(id, o.exe, o.console, ignore_anticheat) else switch (o.start) {
         .usual => d.play(id, o.exe, o.console, ignore_anticheat, p.plugins),
         .wait => d.watch(exe orelse g.dir.slice(), o.console, p.plugins),
@@ -158,6 +212,10 @@ fn strings(a: std.mem.Allocator, typed: []const u8) ![]Str {
 }
 
 fn heardIn(p: *Play, answer: ?C.Injected) void {
+    if (answer) |in| if (p.starting) |s| if (p.m.sessionOf(s.id) == null) {
+        p.settled();
+        p.entered = if (p.m.a.dupe(u8, s.id)) |id| .{ .id = id, .pid = in.pid } else |_| null;
+    };
     p.started();
     if (answer != null and p.m.prefs.saved.trayWhilePlaying) p.m.front.hide(p.m.front.ctx);
 }

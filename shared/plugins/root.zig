@@ -7,6 +7,7 @@ const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
 const naming = @import("shared_plugin_names");
 
+pub const levels = @import("levels.zig");
 pub const games = @import("games.zig");
 pub const Manifest = @import("Manifest.zig");
 pub const Index = @import("Index.zig");
@@ -635,6 +636,7 @@ test "plugins found in a folder, or the folder itself" {
 }
 
 test {
+    _ = levels;
     _ = games;
     _ = Manifest;
     _ = Index;

@@ -48,7 +48,7 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
     const m = p.m;
     const id = g.id.slice();
     const all = page.with(.{ .padding = Page.edge }).column();
-    const behind = try Hero.create(m.a, try m.covers.of(id, .wide));
+    const behind = try Hero.create(m.a, try m.covers.of(id, .wide), try .of(m, g));
     all.backdrop(.owned(behind, Hero.draw, Hero.drop));
     const ui = all.with(.{ .width = 680, .spacing = 14 }).column();
     try back(p, ui);
@@ -58,7 +58,8 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
     try p.found(tags, .usual, g.engine.get(), g.anticheat.slice());
     if (archOf(g, s)) |arch| tags.tag(try p.upper(@tagName(arch)));
     const without = m.attachableOf(id);
-    if (s != null) tags.with(.{ .tone = .main, .on = true }).tag("ATTACHED") else if (without != null) tags.tag("NOT ATTACHED");
+    const entered = m.play.enteredOf(id);
+    if (s != null or entered != null) tags.with(.{ .tone = .main, .on = true }).tag("ATTACHED") else if (without != null and m.play.stepOf(id) == .none) tags.tag("NOT ATTACHED");
     if (s) |x| switch (x.pluginsFrom) {
         .anywhere => {},
         .site => tags.with(.{ .tone = .warning }).tag("NO THIRD-PARTY PLUGINS"),
@@ -67,7 +68,7 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
     };
 
     ui.with(.{ .size = .big }).title(try p.upper(words.nameOf(g)));
-    const when = if (s) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (without) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (g.lastPlayed.get()) |at| try std.fmt.allocPrint(p.a, "Last played {s}", .{try words.ago(p.a, at)}) else "Never played";
+    const when = if (s) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (entered) |pid| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{pid}) else if (without) |x| try std.fmt.allocPrint(p.a, "Running, pid {d}", .{x.pid}) else if (g.lastPlayed.get()) |at| try std.fmt.allocPrint(p.a, "Last played {s}", .{try words.ago(p.a, at)}) else "Never played";
     var line: std.ArrayList(u8) = .empty;
     try line.appendSlice(p.a, when);
     if (g.build.optional()) |build| try line.print(p.a, " · build {s}", .{build});
@@ -77,14 +78,20 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
     const acts = ui.with(.{ .spacing = 12 }).flow();
     const main = acts.with(.{ .size = .big, .tone = .main, .enabled = m.canEnter() });
     const lost = m.daemon == null;
-    const waiting = if (m.play.starting) |x| if (std.mem.eql(u8, x.id, id)) x else null else null;
+    const step = m.play.stepOf(id);
     if (lost) main.button("RECONNECTING...", .none) else if (s) |x| {
         main.button("RELOAD", try p.press(Running.enter, .{ &m.running, x.pid, m.prefs.of(id).console }));
         acts.with(.{ .size = .big, .tone = .second, .enabled = m.running.busy == 0 }).button("DETACH", try p.press(Running.takeOut, .{ &m.running, x.pid }));
-    } else if (waiting) |x| {
-        const checking = if (m.plugins.daemonWork()) |w| w.doing == .checking else false;
-        main.button(if (checking) "CHECKING PLUGINS..." else x.what, .none);
+    } else if (step != .none) {
+        main.button(switch (step) {
+            .none, .without, .starting => "STARTING...",
+            .waiting => "WAITING...",
+            .checking => "CHECKING PLUGINS...",
+            .attaching => "ATTACHING...",
+        }, .none);
         acts.with(.{ .size = .big }).button("CANCEL", .init(&m.play, Play.giveUp));
+    } else if (entered != null) {
+        main.button("ATTACHED", .none);
     } else {
         if (without != null) main.button("ATTACH", try p.press(Play.attach, .{ &m.play, id })) else {
             const both = acts.with(.{ .spacing = 2 }).row();
@@ -177,7 +184,7 @@ fn unsortedRows(p: Page) ![]Row {
             .on = !one.off,
             .kind = if (one.builtin) .builtin else if (one.essential) .essential else if (one.byHand) .by_hand else .installed,
             .summary = one.manifest.plugin.summary.optional(),
-            .problem = if (one.disabled.optional()) |why| try std.fmt.allocPrint(p.a, "Turned off where it's from: {s}", .{why}) else null,
+            .problem = if (one.disabled.optional()) |why| try std.fmt.allocPrint(p.a, "Turned off where it's from: {s}", .{why}) else if (one.supersededBy.optional()) |by| try std.fmt.allocPrint(p.a, "{s} runs in its place", .{by}) else listing.otherWraith(one),
             .needed_by = try titlesOf(p, game, one.neededBy.slice()),
         });
     }
@@ -207,7 +214,7 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
     if (mine == 0) kit.parts.empty(ui, "No plugins installed for this game.", .part, .color).button("FIND PLUGINS", try p.press(Model.go, .{ p.m, Model.Screen.plugins, "" }));
 
     var more: std.ArrayList(*const W.PluginListing) = .empty;
-    for (game.listed.items) |*l| if (l.installed.optional() == null and !l.builtin) try more.append(p.a, l);
+    for (game.listed.items) |*l| if (l.installed.optional() == null and !l.builtin and l.supersededBy.optional() == null) try more.append(p.a, l);
     if (more.items.len > 0) {
         const head = ui.with(.{ .spacing = 14 }).row();
         head.with(.{ .grow = 1 }).heading(try p.print("MORE FOR {s}", .{try p.upper(words.nameOf(g))}));
@@ -330,7 +337,7 @@ fn changesSaid(p: Page, out: *std.ArrayList(u8)) !void {
 
 /// An essential that isn't installed, or an update to one that's on.
 fn startsWith(l: *const W.PluginListing) bool {
-    return (l.essential and l.installed.optional() == null) or (listing.hasUpdate(l) and !l.off);
+    return (l.essential and l.installed.optional() == null and l.supersededBy.optional() == null) or (listing.hasUpdate(l) and !l.off);
 }
 
 fn details(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) !void {

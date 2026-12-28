@@ -110,12 +110,12 @@ pub fn createHidden() error{CreateWindowFailed}!Handle {
     return createHiddenAs(.{});
 }
 
-/// Topmost from the start, as Windows can ignore `HWND_TOPMOST` for a window never shown.
+/// Topmost from the start.
 pub fn createHiddenTopmost() error{CreateWindowFailed}!Handle {
     return createHiddenAs(.{ .WS_EX_TOPMOST = true });
 }
 
-/// Shown but clear, for tests that raise it, as Windows can ignore `HWND_TOPMOST` for one never shown.
+/// Shown but clear, for tests that raise it.
 pub fn createClear() error{CreateWindowFailed}!Handle {
     const w = try createHiddenAs(.{ .WS_EX_LAYERED = true, .WS_EX_TRANSPARENT = true, .WS_EX_TOOLWINDOW = true, .WS_EX_NOACTIVATE = true });
     _ = W.SetLayeredWindowAttributes(w, sys.none(F.COLORREF), 0, .{ .LWA_ALPHA = true });
@@ -247,11 +247,13 @@ const raise: W.SET_WINDOW_POS_FLAGS = .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true,
 /// Puts `window` on top without activating it, topmost if `over` is. For an active one. Undo with `leaveFront`.
 pub fn bringToFront(window: Handle, over: ?Handle) void {
     const topmost = if (over) |o| isTopmost(o) else false;
-    _ = W.SetWindowPos(window, if (topmost) W.HWND_TOPMOST else W.HWND_TOP, 0, 0, 0, 0, raise);
+    if (topmost) toTop(window) else _ = W.SetWindowPos(window, W.HWND_TOP, 0, 0, 0, 0, raise);
 }
 
 /// `window` over every other, the topmost too, without activating it.
 pub fn toTop(window: Handle) void {
+    // Windows can ignore `HWND_TOPMOST` after a key press elsewhere, unless this came first
+    if (!isTopmost(window)) _ = W.SetWindowPos(window, W.HWND_NOTOPMOST, 0, 0, 0, 0, raise);
     _ = W.SetWindowPos(window, W.HWND_TOPMOST, 0, 0, 0, 0, raise);
 }
 
@@ -267,7 +269,7 @@ pub fn bringOver(windows: []const Handle, over: Handle) void {
     while (above) |a| : (above = before(a)) if (std.mem.findScalar(Handle, windows, a) == null) break;
     const topmost = isTopmost(over);
     for (windows) |w| {
-        if (topmost and !isTopmost(w)) _ = W.SetWindowPos(w, W.HWND_TOPMOST, 0, 0, 0, 0, raise);
+        if (topmost and !isTopmost(w)) toTop(w);
         _ = W.SetWindowPos(w, above orelse W.HWND_TOP, 0, 0, 0, 0, raise);
     }
     // There's no window above to follow, so put it below them
@@ -521,7 +523,7 @@ test "borderless over its monitor or centred, and back" {
 }
 
 fn setTopmost(window: Handle, on: bool) !void {
-    try std.testing.expect(sys.ok(W.SetWindowPos(window, if (on) W.HWND_TOPMOST else W.HWND_NOTOPMOST, 0, 0, 0, 0, raise)));
+    if (on) toTop(window) else leaveFront(window, null);
     try std.testing.expectEqual(on, isTopmost(window));
 }
 

@@ -97,5 +97,6 @@ test {
     _ = @import("model/Plugins.zig");
     _ = @import("model/Prefs.zig");
     _ = @import("model/words.zig");
+    _ = @import("views/Starting.zig");
     _ = @import("model/Updates.zig");
 }

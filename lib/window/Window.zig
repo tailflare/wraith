@@ -405,6 +405,8 @@ fn apply(o: *Window) void {
         const rect = ws.frame();
         var flags: W.SET_WINDOW_POS_FLAGS = .{ .SWP_NOACTIVATE = true, .SWP_NOZORDER = !topmost_changed };
         if (restyled) flags = flags.with(W.SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED);
+        // First, as `toTop` does
+        if (topmost_changed and ws.topmost) _ = W.SetWindowPos(hwnd, W.HWND_NOTOPMOST, 0, 0, 0, 0, .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, .SWP_NOACTIVATE = true });
         const after = if (!topmost_changed) sys.none(F.HWND) else if (ws.topmost) W.HWND_TOPMOST else W.HWND_NOTOPMOST;
         _ = W.SetWindowPos(hwnd, after, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, flags);
     }

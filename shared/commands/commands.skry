@@ -193,9 +193,21 @@ struct Changes {
     plugins: bool,
 
     pluginWork: bool,
+    starting: bool,
     updates: bool,
     account: bool,
     machine: bool,
+}
+
+/// How far a game being played is. `starting` till it's seen running.
+enum StartStep { checking, starting, attaching }
+
+/// A game `play` is starting.
+struct Starting {
+    /// The game's.
+    id: string,
+
+    step: StartStep,
 }
 
 /// What an update's doing.
@@ -308,6 +320,9 @@ trait Daemon {
 
     /// Starts an installed game with Wraith attached, directly or through its store. A proxy loads Wraith instead if there's one. `exe` overrides the store's exe.
     async fn play(id: string, exe: ?string, console: bool, ignoreAntiCheat: bool, plugins: Link.PluginsFrom) BootError!Injected;
+
+    /// The games `play` is starting now.
+    async fn starting() []Starting;
 
     /// Starts an installed game without Wraith, even one with a proxy. With `args`, it's by its exe.
     async fn playWithout(id: string, exe: ?string, args: []string) BootError!void;

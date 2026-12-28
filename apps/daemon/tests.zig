@@ -1362,6 +1362,23 @@ fn listsLibrary(r: *Running, cli: *Client, daemon: C.Daemon, game: []const u8) !
     try testing.expectEqualStrings("example.tiles", listed[1].id.slice());
 }
 
+/// In a game's list, the plugin another runs in place of names it. In the whole list none does.
+fn listsSuperseded(r: *Running, cli: *Client, daemon: C.Daemon, game: []const u8) !void {
+    defer r.tmp.dir.deleteTree(testing.io, "plugins") catch {};
+    try r.tmp.dir.createDirPath(testing.io, "plugins/base");
+    try r.tmp.dir.createDirPath(testing.io, "plugins/fix");
+    try r.write("plugins/base", "plugin.skry", "namespace Example.Base;\nconst plugin: Wraith.Plugin = {{ title: \"Base\", version: \"1.0\" }};", .{});
+    try r.write("plugins/fix", "plugin.skry", "namespace Example.Fix;\nconst plugin: Wraith.Plugin = {{ title: \"Fix\", version: \"1.0\", supersedes: {{ \"example.base\" }} }};", .{});
+    for ([_]?[]const u8{ game, null }, [_]?[]const u8{ "Fix", null }) |of, by| {
+        const listed = try rt.await(cli.io(), daemon.available(of));
+        try testing.expectEqual(2, listed.len);
+        for (listed) |l| {
+            const said = if (std.mem.eql(u8, l.id.slice(), "example.base")) by else null;
+            if (said) |title| try testing.expectEqualStrings(title, l.supersededBy.optional() orelse "") else try testing.expect(l.supersededBy.optional() == null);
+        }
+    }
+}
+
 fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8, is_x64: bool) !void {
     const cwd = std.Io.Dir.cwd();
     try r.tmp.dir.createDirPath(testing.io, "plain");
@@ -1383,6 +1400,7 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
     // Listed already
     try testing.expectEqualStrings(id, (try rt.await(cli.io(), daemon.addGame(plain))).id.slice());
     try listsLibrary(r, cli, daemon, id);
+    try listsSuperseded(r, cli, daemon, id);
     const other = try rt.await(cli.io(), daemon.addGame(guarded));
     var other_buf: [64]u8 = undefined;
     const other_id = other_buf[0..other.id.len];
@@ -1412,6 +1430,7 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
 
     const in = try rt.await(cli.io(), daemon.play(id, null, false, false, .anywhere));
     defer _ = os.process.kill(in.pid);
+    try testing.expectEqual(0, (try rt.await(cli.io(), daemon.starting())).len);
     try waitSession(cli, daemon, in.pid);
     const running = try rt.await(cli.io(), daemon.processes(true));
     for (running) |p| {

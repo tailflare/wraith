@@ -25,6 +25,7 @@ const Roots = core.Roots;
 const Updates = @import("Updates.zig");
 const OldFiles = @import("OldFiles.zig");
 const Account = @import("Account.zig");
+const Starts = @import("Starts.zig");
 const Work = @import("Work.zig");
 const Changes = @import("Changes.zig");
 const Catalog = @import("Catalog.zig");
@@ -72,6 +73,7 @@ changes: Changes,
 
 /// What's being done to plugins.
 work: Work,
+starts: Starts,
 
 /// What the launcher shows as Wraith's log, once `main` has `std.log` write there.
 logged: Log,
@@ -406,7 +408,7 @@ const GameFiles = struct {
 pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     const d = try gpa.create(Daemon);
     errdefer gpa.destroy(d);
-    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .old_files = .{ .daemon = d }, .account = undefined, .changes = .{ .gpa = gpa }, .work = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
+    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .old_files = .{ .daemon = d }, .account = undefined, .changes = .{ .gpa = gpa }, .work = undefined, .starts = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
     errdefer d.logged.deinit();
     errdefer d.threaded.deinit();
     d.unit = try commands.unit(gpa);
@@ -426,6 +428,7 @@ pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
         .free = .{ .permits = std.Thread.getCpuCount() catch 4 },
     };
     d.work = .{ .gpa = gpa, .changes = &d.changes };
+    d.starts = .{ .gpa = gpa, .changes = &d.changes };
     d.updates = try .init(d);
     errdefer d.updates.deinit();
     d.account = try .init(d);
@@ -461,6 +464,7 @@ pub fn destroy(d: *Daemon) void {
     d.updates.deinit();
     d.account.deinit();
     d.work.deinit();
+    d.starts.deinit();
     d.changes.deinit();
     d.moving.deinit(d.gpa);
     d.consoles.deinit(d.gpa);
@@ -1014,10 +1018,17 @@ fn booted(d: *Daemon, injected: C.Injected, console: bool) C.Injected {
     return injected;
 }
 
-/// Whether a wait for a game should end: its caller's gone, or the daemon's closing.
+/// A wait for a game. It ends if its caller's gone, or the daemon's closing.
 const Stop = struct {
     daemon: *Daemon,
     resolver: ?rt.Resolver = null,
+
+    /// Told as it's found.
+    start: ?*Starts.Start = null,
+
+    pub fn found(s: Stop, is_found: bool) void {
+        if (s.start) |x| x.to(if (is_found) .attaching else .starting);
+    }
 
     pub fn stopped(s: Stop) bool {
         if (s.daemon.stopping.load(.acquire)) return true;
@@ -1220,22 +1231,27 @@ fn playable(d: *Daemon, a: std.mem.Allocator, p: *Play) boot.Error!W.Install {
 }
 
 /// Null if its caller gave up first.
-fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver) boot.Error!?Played {
+fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver, start: *Starts.Start) boot.Error!?Played {
     const a = p.arena.allocator();
     const install = try d.playable(a, p);
     const plan = stores.withPick(install.launch, p.exe);
     if (p.plugins != .builtin) Catalog.updateFor(d, install, plan.gameExe.optional());
+    start.to(.starting);
     const with: boot.With = .{ .console = p.console, .plugins = p.plugins };
+    const stop_if: Stop = .{ .daemon = d, .resolver = resolver, .start = start };
     if (plan.gameExe.optional()) |exe| if (d.proxyBeside(a, exe)) |_| {
-        const in = try d.startProxied(a, exe, plan.start, &.{}, with, .{ .daemon = d, .resolver = resolver }) orelse return null;
+        const in = try d.startProxied(a, exe, plan.start, &.{}, with, stop_if) orelse return null;
         return .{ .in = in };
     };
-    if (stores.startsGame(plan)) return .{ .in = try d.loader().launch(stores.exeOf(plan.start).?, &.{}, with) };
+    if (stores.startsGame(plan)) {
+        start.to(.attaching);
+        return .{ .in = try d.loader().launch(stores.exeOf(plan.start).?, &.{}, with) };
+    }
     const target: Watch.Target = if (plan.gameExe.optional()) |exe| .{ .path = exe } else .{ .folder = install.dir.slice() };
     // Watching first, so it can't start unseen
     var w = Watch.init(d.gpa, target) catch return error.Failed;
     errdefer w.deinit();
-    const seen = d.loader().watch(&w, plan.start, with, Stop{ .daemon = d, .resolver = resolver }) catch |err| {
+    const seen = d.loader().watch(&w, plan.start, with, stop_if) catch |err| {
         if (w.gave_up) return d.refuse(err, "{s} didn't start within 5 minutes", .{install.name.optional() orelse p.id});
         return err;
     };
@@ -1309,6 +1325,7 @@ fn startProxied(d: *Daemon, a: std.mem.Allocator, exe: []const u8, start: W.Star
     try d.loader().startPlain(start, args);
     while (!stop_if.stopped()) : (os.thread.sleepMs(50)) {
         const pid = (w.poll() catch return error.Failed) orelse continue;
+        stop_if.found(true);
         var waited: u32 = 0;
         while (waited < proxied_ms and !stop_if.stopped()) : (waited += 50) {
             if (d.archOf(pid)) |arch| return .{ .pid = pid, .arch = arch, .reloaded = false };
@@ -1318,6 +1335,7 @@ fn startProxied(d: *Daemon, a: std.mem.Allocator, exe: []const u8, start: W.Star
             return d.refuse(error.TimedOut, "the proxy beside {s} didn't load Wraith. See {s} there", .{ exe, L.proxyLog });
         }
         // Gone already, as when its store starts it over
+        stop_if.found(false);
         w.ignore(pid) catch return error.Failed;
     }
     return null;
@@ -1919,12 +1937,16 @@ const Served = struct {
         _ = d.booting.fetchAdd(1, .acq_rel);
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer p.destroy();
-        const got = d.playIn(p, resolver) catch |err| {
+        var start: Starts.Start = .{ .starts = &d.starts, .id = p.id };
+        d.starts.begin(&start) catch return resolver.fail(.internal);
+        defer start.end();
+        const got = d.playIn(p, resolver, &start) catch |err| {
             const why = d.refuseOr(err, "can't play {s}: {t}", .{ p.id, err });
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
         var played = got orelse return resolver.fail(.cancelled);
         defer if (played.watch) |*w| w.deinit();
+        start.end();
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(played.in, p.console)));
         if (played.watch) |*w| d.loader().follow(w, played.in.pid, .{ .console = p.console, .plugins = p.plugins }, Stop{ .daemon = d });
     }
@@ -2165,6 +2187,13 @@ const Served = struct {
         const d = s.daemon;
         const pair = rt.make(d.runtime, Skry.Promise(W.PluginWork)) catch return .none;
         d.work.answer(pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn starting(s: *Served) Skry.Promise(skry.Slice(C.Starting)) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(skry.Slice(C.Starting))) catch return .none;
+        d.starts.answer(pair.resolver);
         return pair.promise;
     }
 

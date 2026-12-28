@@ -611,6 +611,7 @@ fn available(c: Cli, args: []const []const u8) !void {
     for (list) |p| {
         try c.out.print("{s} {s}  {s}", .{ p.id.slice(), p.manifest.plugin.version.slice(), p.manifest.plugin.title.slice() });
         if (p.installed.optional()) |v| try c.out.print("  (installed: {s})", .{v});
+        if (p.otherLevel.get()) |level| try c.out.print("  (for API level {d}, so it isn't loaded)", .{level});
         if (p.essential) try c.out.writeAll("  (essential)");
         if (p.repository.optional()) |r| if (!std.mem.eql(u8, r, "wraith.io")) try c.out.print("  (from {s})", .{r});
         if (p.builtin) try c.out.writeAll("  (built in)") else if (p.byHand) try c.out.writeAll("  (by hand)");

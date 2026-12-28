@@ -18,6 +18,29 @@ pub fn titleOf(all: []const W.PluginListing, id: []const u8) []const u8 {
     return if (find(all, id)) |l| l.manifest.plugin.title.slice() else id;
 }
 
+/// The one of `all`, a game's, that runs in place of `l`.
+pub fn standIn(all: []const W.PluginListing, l: *const W.PluginListing) ?*const W.PluginListing {
+    const id = l.id.slice();
+    for (all) |*by| {
+        if (by.off or by.disabled.optional() != null or by.otherLevel.get() != null or !(by.essential or by.installed.optional() != null)) continue;
+        if (supersedes(by, id) and !supersedes(l, by.id.slice())) return by;
+    }
+    return null;
+}
+
+/// Why no game loads its installed version, if it's for another Wraith.
+pub fn otherWraith(l: *const W.PluginListing) ?[]const u8 {
+    const level = l.otherLevel.get() orelse return null;
+    if (level > W.api_level) return "It needs a newer Wraith, so games don't load it.";
+    return if (hasUpdate(l)) "For an older Wraith, so games don't load it till it's updated." else "For an older Wraith, so games don't load it.";
+}
+
+fn supersedes(l: *const W.PluginListing, id: []const u8) bool {
+    return for (l.manifest.plugin.supersedes.slice()) |x| {
+        if (std.mem.eql(u8, x.slice(), id)) break true;
+    } else false;
+}
+
 /// Whether the catalog has a newer version than the one installed.
 pub fn hasUpdate(l: *const W.PluginListing) bool {
     if (l.builtin or l.byHand) return false;

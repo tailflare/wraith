@@ -226,6 +226,7 @@ fn heardChanges(m: *Model, answer: ?C.Changes) void {
         m.game.askListed();
     }
     if (c.pluginWork) m.plugins.askWork();
+    if (c.starting) m.play.askStep();
     if (c.updates) m.updates.ask();
     if (c.account) m.account.ask();
     if (c.machine) m.machine.load();
@@ -315,6 +316,7 @@ fn hearSessions(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.sessions(undef
     } else true;
     if (same) return;
     m.sessions.set(m.a, m.unit, list);
+    if (m.play.entered) |e| if (m.sessionOf(e.id) != null) m.play.settled();
     m.changed();
     // When they were last played has changed too
     m.askGames();
@@ -328,7 +330,10 @@ fn hearAttachable(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.attachable(u
         if (x.pid != y.pid or !std.mem.eql(u8, x.id.slice(), y.id.slice())) break false;
     } else true;
     if (same) return;
+    const was_there = if (m.play.entered) |e| m.isAttachable(e.pid) else false;
     m.attachable.set(m.a, m.unit, list);
+    // It ended without a session
+    if (was_there and !m.isAttachable(m.play.entered.?.pid)) m.play.settled();
     m.changed();
 }
 
@@ -463,9 +468,15 @@ pub fn sessionOf(m: *const Model, id: []const u8) ?*const Link.Session {
     return null;
 }
 
+fn isAttachable(m: *const Model, pid: u32) bool {
+    return for (m.attachable.items) |x| {
+        if (x.pid == pid) break true;
+    } else false;
+}
+
 /// The game's, while it runs without Wraith.
 pub fn attachableOf(m: *const Model, id: []const u8) ?*const C.Attachable {
-    if (m.sessionOf(id) != null) return null;
+    if (m.sessionOf(id) != null or m.play.enteredOf(id) != null) return null;
     for (m.attachable.items) |*x| if (std.mem.eql(u8, x.id.slice(), id)) return x;
     return null;
 }

@@ -3,8 +3,10 @@
 const std = @import("std");
 const kit = @import("lib_ui");
 const Covers = @import("../model/Covers.zig");
+const Image = @import("lib_gpu").Image;
 const colors = @import("colors.zig");
 const emblems = @import("emblems.zig");
+const Starting = @import("Starting.zig");
 const Vec2f = @import("lib_math").Vec2f;
 
 const Ui = kit.Ui;
@@ -23,17 +25,22 @@ live: bool,
 /// It has anti-cheat.
 guarded: bool,
 
-const Of = struct { cover: *Covers.Cover, name: []const u8, palette: colors.Palette, live: bool, guarded: bool };
+starting: Starting,
 
+const Of = struct { cover: *Covers.Cover, name: []const u8, palette: colors.Palette, live: bool, guarded: bool, starting: Starting };
+
+/// Takes `of.starting`, even if it fails.
 pub fn create(a: std.mem.Allocator, of: Of) !*Cover {
+    errdefer of.starting.deinit();
     const f = try a.create(Cover);
     errdefer a.destroy(f);
-    f.* = .{ .a = a, .cover = of.cover, .name = try std.ascii.allocUpperString(a, of.name), .palette = of.palette, .live = of.live, .guarded = of.guarded };
+    f.* = .{ .a = a, .cover = of.cover, .name = try std.ascii.allocUpperString(a, of.name), .palette = of.palette, .live = of.live, .guarded = of.guarded, .starting = of.starting };
     return f;
 }
 
 pub fn drop(f: *Cover) void {
     f.a.free(f.name);
+    f.starting.deinit();
     f.a.destroy(f);
 }
 
@@ -52,12 +59,9 @@ pub fn draw(f: *Cover, d: Ui.Draw, size: Vec2f) void {
 
     const image = f.cover.look();
     defer if (image) |i| i.release();
-    const grown = 1 + 0.06 * near;
-    if (image) |i| {
-        const all = size.scale(grown);
-        const from = size.sub(all).scale(0.5).add(jolt.by).add(.{ .x = 0, .y = top });
-        d.pictureIn(&edge, .from(i), from, all, jolt.on(0xFFFFFFFF), false);
-    } else f.plain(d, size, top, grown, jolt);
+    const now = f.starting.now(d);
+    now.picture(d, size, Face{ .f = f, .image = image, .edge = &edge, .size = size, .top = top, .grown = 1 + 0.06 * near, .jolt = jolt }, Face.draw);
+    f.starting.draw(d, now, &edge, .{ .x = size.x / 2, .y = top + size.y * 0.42 }, size.x - 20, 92);
     d.path(&[_]Vec2f{ .{ .x = 0.5, .y = top + 0.5 }, .{ .x = size.x - 0.5, .y = top + 0.5 }, .{ .x = size.x - 0.5, .y = top + size.y - cut - 0.2 }, .{ .x = size.x - cut - 0.2, .y = top + size.y - 0.5 }, .{ .x = 0.5, .y = top + size.y - 0.5 } }, colors.mix(if (f.live) accent else if (f.guarded) d.colors().danger else d.colors().line, accent, lift), 1, true);
 
     if (f.live) {
@@ -67,6 +71,23 @@ pub fn draw(f: *Cover, d: Ui.Draw, size: Vec2f) void {
         _ = d.text(.{ .x = 16, .y = top + 13 }, "LIVE", s);
     }
 }
+
+const Face = struct {
+    f: *const Cover,
+    image: ?*Image,
+    edge: []const Vec2f,
+    size: Vec2f,
+    top: f32,
+    grown: f32,
+    jolt: Jolt,
+
+    fn draw(x: Face, d: Ui.Draw) void {
+        const i = x.image orelse return x.f.plain(d, x.size, x.top, x.grown, x.jolt);
+        const all = x.size.scale(x.grown);
+        const from = x.size.sub(all).scale(0.5).add(x.jolt.by).add(.{ .x = 0, .y = x.top });
+        d.pictureIn(x.edge, .from(i), from, all, x.jolt.on(0xFFFFFFFF), false);
+    }
+};
 
 /// Its emblem and its name, for a game with no picture.
 fn plain(f: *const Cover, d: Ui.Draw, size: Vec2f, top: f32, grown: f32, jolt: Jolt) void {

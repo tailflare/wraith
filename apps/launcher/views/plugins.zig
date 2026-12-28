@@ -168,10 +168,13 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (about.summary.optional()) |summary| c.text(summary);
     const other = if (one.repository.optional()) |r| if (std.mem.eql(u8, r, "wraith.io")) null else r else null;
     if (one.disabled.optional()) |why| c.with(.{ .tone = .danger }).text(try p.print("Turned off where it's from: {s}", .{why}));
+    if (listing.otherWraith(one)) |why| c.with(.{ .tone = .warning }).text(why);
     if (other) |r| c.with(.{ .size = .small, .tone = .quiet }).text(try p.print("From {s}", .{r}));
 
     const foot = c.with(.{ .spacing = 10 }).row();
-    foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text((try forWhat(p, &one.manifest, one.yours)).slice());
+    // An older one's may not be known
+    const for_what = if (one.otherLevel.get() != null and one.manifest.games.len == 0) "" else (try forWhat(p, &one.manifest, one.yours)).slice();
+    foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text(for_what);
     const busy = l.isBusy(id);
     if (busy) return foot.with(.{ .size = .small, .tone = .main }).text("WORKING...");
     if (listing.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}), try p.press(Plugins.update, .{ l, id }));

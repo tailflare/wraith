@@ -52,17 +52,14 @@ fn get(d: *Daemon, a: std.mem.Allocator, others: []const Repository.Added) error
     return c;
 }
 
-/// Each install's engine: what a plugin's tag says, else the one detected, else the site's, by the site's name for it.
+/// Each install's engine: the site's, else what a plugin's tag says, else the one detected, by the site's name for it.
 pub fn stateEngines(d: *Daemon, a: std.mem.Allocator, list: []W.Install) error{OutOfMemory}!void {
     const saved = try getSaved(d, a);
     const tags = try engineTags(d, a, if (saved) |*c| &c.plugins else null);
-    if (tags.len > 0) try applyTags(a, tags, if (saved) |c| c.games else null, list);
+    for (list) |*install| try stateEngine(a, tags, if (saved) |c| c.games else null, install);
     const c = if (saved) |*c| c else return;
     const names: Names = try .of(a, c);
     for (list) |*install| {
-        if (install.engine.get() == null) if (try siteEngine(a, c.games, install)) |id| {
-            install.engine = .from(engineNamed(id));
-        };
         var engine = install.engine.get() orelse continue;
         engine.label = .from(names.engine(engine.id.slice()) orelse continue);
         install.engine = .from(engine);
@@ -79,16 +76,19 @@ fn engineNamed(id: []const u8) W.EngineInfo {
 }
 
 /// `text` is the catalog's games, if it's saved.
-fn applyTags(a: std.mem.Allocator, tags: []const plugins.games.Tag, text: ?[]const u8, list: []W.Install) error{OutOfMemory}!void {
-    for (list) |*install| {
-        var ids: std.ArrayList([]const u8) = .empty;
-        for ([_]?[]const u8{ install.id.slice(), install.game.optional() }) |id| try ids.appendSlice(a, try stores.catalog.idsOf(a, text, id orelse continue));
-        const exe = if (install.launch.gameExe.optional()) |x| std.fs.path.basename(x) else "";
-        const said = plugins.games.statedEngine(tags, .{ .exe = exe, .ids = ids.items }) orelse continue;
-        // What detection found of the same engine says more
-        if (install.engine.get()) |found| if (std.ascii.eqlIgnoreCase(found.id.slice(), said)) continue;
-        install.engine = .from(engineNamed(said));
-    }
+fn stateEngine(a: std.mem.Allocator, tags: []const plugins.games.Tag, text: ?[]const u8, install: *W.Install) error{OutOfMemory}!void {
+    const said = (if (text) |t| try siteEngine(a, t, install) else null) orelse try taggedEngine(a, tags, text, install) orelse return;
+    // What detection found of the same engine says more
+    if (install.engine.get()) |found| if (std.ascii.eqlIgnoreCase(found.id.slice(), said)) return;
+    install.engine = .from(engineNamed(said));
+}
+
+fn taggedEngine(a: std.mem.Allocator, tags: []const plugins.games.Tag, text: ?[]const u8, install: *const W.Install) error{OutOfMemory}!?[]const u8 {
+    if (tags.len == 0) return null;
+    var ids: std.ArrayList([]const u8) = .empty;
+    for ([_]?[]const u8{ install.id.slice(), install.game.optional() }) |id| try ids.appendSlice(a, try stores.catalog.idsOf(a, text, id orelse continue));
+    const exe = if (install.launch.gameExe.optional()) |x| std.fs.path.basename(x) else "";
+    return plugins.games.statedEngine(tags, .{ .exe = exe, .ids = ids.items });
 }
 
 /// Every plugin's tags that name an engine, Wraith's built-ins too.
@@ -329,6 +329,8 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .off = contains(off, id),
             .neededBy = try neededBy(a, out_a, have, id),
             .disabled = .from(if (record) |x| if (plugins.Index.disabled(stock, x.sha256)) |t| try out_a.dupe(u8, t.why.slice()) else null else null),
+            .supersededBy = .from(null),
+            .otherLevel = .from(try otherLevel(d, a, installed)),
         });
     };
     for ([_][]const plugins.Found{ local.items, built.items }, [_]bool{ false, true }) |found, builtin| for (found) |f| {
@@ -358,10 +360,46 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .off = contains(off, def.id),
             .neededBy = try neededBy(a, out_a, have, def.id),
             .disabled = .from(null),
+            .supersededBy = .from(null),
+            .otherLevel = .from(try otherLevel(d, a, installed)),
         });
+    };
+    // Which games it's for isn't known
+    if (here == null) for (have) |*i| {
+        if (!i.unread) continue;
+        const level = try otherLevel(d, a, i) orelse continue;
+        const record = i.record.?;
+        const plugin: W.Plugin = .{ .title = .from(i.id), .version = .from(i.version), .id = .from(i.id) };
+        try out.append(out_a, .{
+            .id = .from(try out_a.dupe(u8, i.id)),
+            .manifest = try manifestCopy(d, out_a, &try plugins.Manifest.of(a, &.{ .id = i.id, .name = i.id, .version = i.version, .plugin = &plugin }, &.{})),
+            .installed = .from(try out_a.dupe(u8, i.version)),
+            .builtin = false,
+            .byHand = false,
+            .essential = false,
+            .tags = .empty,
+            .yours = 0,
+            .repository = .from(if (record.repository) |r| try out_a.dupe(u8, r) else null),
+            .repositories = .empty,
+            .page = .from(null),
+            .off = false,
+            .neededBy = .empty,
+            .disabled = .from(null),
+            .supersededBy = .from(null),
+            .otherLevel = .from(level),
+        });
+    };
+    if (here != null) for (out.items) |*l| {
+        l.supersededBy = .from(if (listing.standIn(out.items, l)) |by| try out_a.dupe(u8, by.manifest.plugin.title.slice()) else null);
     };
     std.mem.sort(W.PluginListing, out.items, {}, listing.isBefore);
     return .from(out.items);
+}
+
+/// The API level `installed` was built for, if it isn't this Wraith's.
+fn otherLevel(d: *Daemon, a: std.mem.Allocator, installed: ?*const installs.Installed) error{OutOfMemory}!?u32 {
+    const level = try plugins.levels.levelIn(a, d.io(), (installed orelse return null).folder) orelse return null;
+    return if (level == W.api_level) null else level;
 }
 
 /// Whether the one at `def`, `installed` if it is, loads in the game at `h`.
@@ -708,11 +746,11 @@ pub fn updateFor(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     }
 }
 
-test "a game's engine is a tag's, by any of its ids, else the one found, else the site's" {
+test "a game's engine is the site's, else a tag's, by any of its ids, else the one found" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const text = "{\"games\":{\"one\":{\"engine\":\"fdk\"}},\"ids\":{\"steam.1\":\"one\",\"gog.2\":\"one\"}}";
+    const text = "{\"games\":{\"one\":{\"engine\":\"fdk\"},\"two\":{}},\"ids\":{\"steam.1\":\"one\",\"gog.2\":\"one\",\"steam.3\":\"two\",\"gog.4\":\"two\"}}";
     var list = [1]W.Install{std.mem.zeroes(W.Install)};
     list[0].id = .from("gog.2");
     try std.testing.expectEqualStrings("fdk", (try siteEngine(a, text, &list[0])).?);
@@ -722,8 +760,15 @@ test "a game's engine is a tag's, by any of its ids, else the one found, else th
     try std.testing.expectEqualStrings("fdk", (try siteEngine(a, text, &list[0])).?);
     list[0].id = .from("gog.2");
     list[0].game = .from(null);
-    try applyTags(a, &.{.{ .name = "One", .platforms = .full, .ids = &.{"steam.1"}, .engine = "unity" }}, text, &list);
-    try std.testing.expectEqualStrings("unity", list[0].engine.get().?.id.slice());
+    const tags = [_]plugins.games.Tag{.{ .name = "One", .platforms = .full, .ids = &.{ "steam.1", "steam.3" }, .engine = "nts" }};
+    const unity: W.EngineInfo = .{ .id = .from("unity"), .label = .empty, .variant = .empty, .version = .from("2021.3"), .file = .empty };
+    for ([_][]const u8{ "gog.2", "gog.4", "steam.5" }, [_][]const u8{ "fdk", "nts", "unity" }) |id, engine| {
+        list[0].id = .from(id);
+        list[0].engine = .from(unity);
+        try stateEngine(a, &tags, text, &list[0]);
+        try std.testing.expectEqualStrings(engine, list[0].engine.get().?.id.slice());
+    }
+    try std.testing.expectEqualStrings("2021.3", list[0].engine.get().?.version.optional().?);
 }
 
 test "a game has every id it's known by but this PC's" {

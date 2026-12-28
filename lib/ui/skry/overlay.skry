@@ -50,4 +50,7 @@ struct Toast {
 
     /// Its progress, from 0 to 1.
     progress: ?f32,
+
+    /// Wraith's ghost, in place of its icon.
+    mascot: bool = false,
 }

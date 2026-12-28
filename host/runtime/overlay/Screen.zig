@@ -216,7 +216,7 @@ fn begin(o: *Screen) !void {
     const text = if (opens.len > 0) try std.fmt.allocPrint(o.arena.allocator(), "Press {s} to open it.", .{api.input().chordMark(opens[0])}) else "No key is set to open the bar.";
     const greeted = api.settings().of(W.Greeted);
     if (greeted.get().attached) {
-        _ = api.toasts().push(.{ .kind = .success, .title = .from(title), .text = .from(text), .marked = true });
+        _ = api.toasts().push(.{ .kind = .success, .title = .from(title), .text = .from(text), .marked = true, .mascot = true });
     } else {
         o.peek = .{ .title = title, .text = text, .is_left = look.toasts == .bottomLeft or look.toasts == .topLeft };
         greeted.set(.{ .attached = true });

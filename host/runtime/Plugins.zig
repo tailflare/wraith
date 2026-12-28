@@ -343,6 +343,12 @@ fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Alloc
     errdefer arena.deinit();
     const a = arena.allocator();
     const from = how.from orelse folder;
+    // The launcher says so, as nobody can do anything about it here
+    if (how.source == .installed) if (try folders.levels.levelIn(p.a, io, folder)) |level| if (level != W.api_level) {
+        p.print(.info, "{s} is for {s}, so it isn't loaded", .{ from, if (level < W.api_level) "an older Wraith" else "a newer Wraith" });
+        arena.deinit();
+        return null;
+    };
     const r = try folders.read(a, p.a, p.host.api, io, folder) orelse {
         p.print(.err, "{s}: no {s}", .{ from, folders.file_name });
         arena.deinit();

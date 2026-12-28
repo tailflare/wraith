@@ -101,6 +101,12 @@ struct PluginListing {
 
     /// Why the site turned off its installed version, which doesn't load, if it did.
     disabled: ?string,
+
+    /// The title of the plugin that runs in its place in the game asked for.
+    supersededBy: ?string,
+
+    /// The API level its installed version is for, if games don't load it as it's another Wraith's.
+    otherLevel: ?u32,
 }
 
 /// What installing or updating did to one plugin.

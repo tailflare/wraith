@@ -228,10 +228,12 @@ pub const Loader = struct {
         const start = os.time.nanos();
         while (!stop.stopped()) {
             if (w.poll() catch return error.Failed) |pid| {
+                stop.found(true);
                 if (l.loadRetrying(pid, with, stop)) |got| return got else |err| {
                     // Already closed, like a launcher that started the game
                     if (!os.process.exitsWithin(pid, 0)) return err;
                     w.ignore(pid) catch return error.Failed;
+                    stop.found(false);
                     continue;
                 }
             }

@@ -45,6 +45,9 @@ pub const Installed = struct {
 
     /// Null if it was put there by hand.
     record: ?Record,
+
+    /// Its `plugin.skry` can't be read, like one another Wraith had, so its id is its folder's and little's known.
+    unread: bool = false,
 };
 
 /// Where plugins go.
@@ -94,11 +97,16 @@ pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8) 
     try plugins.scan(a, api, io, folder, false, &found);
     var out: std.ArrayList(Installed) = .empty;
     for (found.items) |f| {
+        const record = try recordIn(a, io, f.folder);
         const d = switch (f.read) {
             .ok => |d| d,
-            .bad => continue,
+            .bad => {
+                const r = record orelse continue;
+                try out.append(a, .{ .id = std.fs.path.basename(f.folder), .version = r.version, .folder = f.folder, .games = &.{}, .depends = &.{}, .library = false, .record = r, .unread = true });
+                continue;
+            },
         };
-        try out.append(a, .{ .id = d.id, .version = d.version, .folder = f.folder, .games = d.games, .depends = d.depends, .library = d.plugin.library, .record = try recordIn(a, io, f.folder) });
+        try out.append(a, .{ .id = d.id, .version = d.version, .folder = f.folder, .games = d.games, .depends = d.depends, .library = d.plugin.library, .record = record });
     }
     return out.items;
 }
@@ -403,13 +411,32 @@ fn takeOut(a: Allocator, io: std.Io, have: *const Installed, why: *Why) Error!vo
     cwd.deleteTree(io, gone) catch {};
 }
 
+/// Takes out the essentials the site no longer has for this Wraith, which nobody picked, but for those another plugin needs.
+fn takeOutGone(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, changes: *std.ArrayList(Change), problems: *std.ArrayList([]const u8)) error{OutOfMemory}!void {
+    if (c.missing != null) return;
+    const all = try installed(a, place.api, io, place.plugins);
+    for (all) |*have| {
+        const record = have.record orelse continue;
+        if (!record.essential or !record.isFrom(Repository.site)) continue;
+        if (Index.find(&c.plugins, have.id)) |p| if (Index.pick(p, null) != null) continue;
+        if ((try needing(a, all, have.id)).len > 0) continue;
+        var why: Why = .{ .a = a };
+        takeOut(a, io, have, &why) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            try problems.append(a, why.text);
+            continue;
+        };
+        try changes.append(a, .{ .id = have.id, .version = null, .was = have.version });
+    }
+}
+
 /// What `prepare` did, and what it couldn't.
 pub const Prepared = struct {
     changes: []const Change,
     problems: []const []const u8,
 };
 
-/// Before a game is played: installs or updates its essentials, replaces or takes out releases the catalog pulled or disabled, and if `all`, updates its other plugins. What can't be done is skipped, so it never stops the game.
+/// Before a game is played: installs or updates its essentials, takes out those the site no longer has, replaces or takes out releases the catalog pulled or disabled, and if `all`, updates its other plugins. What can't be done is skipped, so it never stops the game.
 pub fn prepare(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, here: plugins.games.Here, all: bool) error{OutOfMemory}!Prepared {
     var changes: std.ArrayList(Change) = .empty;
     var problems: std.ArrayList([]const u8) = .empty;
@@ -447,6 +474,7 @@ pub fn prepare(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place
         };
         try changes.appendSlice(a, done);
     }
+    try takeOutGone(a, io, c, place, &changes, &problems);
     return .{ .changes = changes.items, .problems = problems.items };
 }
 
@@ -570,6 +598,49 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     _ = try remove(a, io, place, "example.base", &why);
     try testing.expectEqual(null, try versionOf(a, io, place, "example.base"));
     try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.mine")).?);
+}
+
+test "an essential the site no longer has is taken out, read or not, and one that was picked stays" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const api = try Api.init(a);
+    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
+    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
+    var why: Why = .{ .a = a };
+    const here: plugins.games.Here = .{ .engine = "unity" };
+
+    for ([_][]const u8{ "Unity", "Needed", "Stays" }) |name| _ = try site.publish(name, "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+    _ = try site.publish("Picked", "1.0", false, ", depends: { { id: \"example.needed\" } }", "");
+    var c = try site.catalogOf();
+    try testing.expectEqual(3, (try prepare(a, io, &c, place, here, false)).changes.len);
+    _ = try add(a, io, &c, place, "example.picked", null, null, false, &why);
+    // As one's left by a Wraith whose ids were other
+    try tmp.dir.createDirPath(io, "plugins/unity");
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/unity/plugin.skry", .data = "namespace UnityPlugin;\nconst plugin: Wraith.Plugin = { title: \"Unity\", id: \"unity\", version: \"0.5\" };" });
+    try writeRecord(a, io, try std.fs.path.join(a, &.{ place.plugins, "unity" }), .{ .version = "0.5", .sha256 = "", .essential = true }, &why);
+    try testing.expectEqualStrings("0.5", (try versionOf(a, io, place, "unity")).?);
+
+    // Without the site's list nothing goes
+    const none: catalog.Catalog = blk: {
+        var x: catalog.Catalog = .none;
+        x.missing = "offline";
+        break :blk x;
+    };
+    try testing.expectEqual(0, (try prepare(a, io, &none, place, here, true)).changes.len);
+
+    site.releases.clearRetainingCapacity();
+    _ = try site.publish("Stays", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+    c = try site.catalogOf();
+    const gone = try prepare(a, io, &c, place, here, false);
+    try testing.expectEqual(0, gone.problems.len);
+    try testing.expectEqual(2, gone.changes.len);
+    for ([_][]const u8{ "unity", "example.unity" }) |id| try testing.expectEqual(null, try versionOf(a, io, place, id));
+    for ([_][]const u8{ "example.stays", "example.picked", "example.needed" }) |id| try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, id)).?);
 }
 
 test "what a plugin needs in some game is installed with it, and taking that out takes it out" {

@@ -38,6 +38,7 @@ const Slot = struct {
     title: std.ArrayList(u8) = .empty,
     text: std.ArrayList(u8) = .empty,
     marked: bool = false,
+    mascot: bool = false,
     seconds: f32 = 0,
     progress: ?f32 = null,
 
@@ -81,6 +82,7 @@ const Slot = struct {
         s.text.appendSliceAssumeCapacity(text);
         s.kind = toast.kind;
         s.marked = toast.marked;
+        s.mascot = toast.mascot;
         s.seconds = @max(0, toast.seconds);
         s.progress = if (toast.progress.get()) |p| std.math.clamp(p, 0, 1) else null;
     }
@@ -105,7 +107,7 @@ pub fn push(t: *Toasts, id: u32, toast: Ui.Toast) void {
     if (t.live == t.slots.items.len) t.slots.append(t.a, .{}) catch return;
     const s = &t.slots.items[t.live];
     s.set(t.a, toast) catch return;
-    s.* = .{ .id = id, .kind = s.kind, .title = s.title, .text = s.text, .marked = s.marked, .seconds = s.seconds, .progress = s.progress, .filled = s.progress orelse 0 };
+    s.* = .{ .id = id, .kind = s.kind, .title = s.title, .text = s.text, .marked = s.marked, .mascot = s.mascot, .seconds = s.seconds, .progress = s.progress, .filled = s.progress orelse 0 };
     t.live += 1;
 }
 
@@ -214,15 +216,20 @@ const Look = struct {
     text_h: f32 = 0,
     high: f32,
 
-    const left = 20 + 20 + 14;
+    /// Where its text starts.
+    left: f32,
+
+    const ghost_side = 56;
     const right = 18;
     const top = 15;
     const line_h = 20;
 
     fn of(w: *const Widgets, s: *const Slot, wide: f32) Look {
         const t = &w.theme.colors;
+        const left: f32 = if (s.mascot) 14 + ghost_side + 14 else 20 + 20 + 14;
         var l: Look = .{
-            .lit = switch (s.kind) {
+            .left = left,
+            .lit = if (s.mascot) t.second else switch (s.kind) {
                 .success => t.success,
                 .warning => t.warn,
                 .failure => t.danger,
@@ -238,7 +245,7 @@ const Look = struct {
         l.high += l.text_h;
         if (s.title.items.len > 0) l.high += line_h + if (l.text_h > 0) @as(f32, 5) else 0;
         if (s.waiting() or s.progress != null) l.high += 14;
-        l.high = @max(l.high, top + line_h + 16);
+        l.high = @max(l.high, @as(f32, if (s.mascot) ghost_side + 16 else top + line_h + 16));
         return l;
     }
 
@@ -270,7 +277,7 @@ const Look = struct {
         l.put(w, s, it, r);
     }
 
-    fn put(l: *const Look, w: *const Widgets, s: *const Slot, it: Widgets.State, r: Rect) void {
+    fn put(l: *const Look, w: *Widgets, s: *const Slot, it: Widgets.State, r: Rect) void {
         const t = &w.theme.colors;
         const p = w.p;
         const shape: Shape = .cut(r, 14, 14);
@@ -278,10 +285,10 @@ const Look = struct {
         p.fillShape(shape, fade(t.card, 0.98));
         p.outline(shape, if (s.kind == .failure) t.danger else mix(t.lineOn, t.accent, it.hover), 1);
         p.fill(.{ .x = r.x, .y = r.y, .w = 3, .h = r.h }, l.lit);
-        l.sign(w, s, .{ .x = r.x + 20, .y = r.y + top, .w = 20, .h = 20 });
+        if (s.mascot) w.mascot(.{ .x = r.x + 14 + ghost_side / 2, .y = r.y + r.h / 2 }, ghost_side, .{ .look = .plain, .shadow = false }) else l.sign(w, s, .{ .x = r.x + 20, .y = r.y + top, .w = 20, .h = 20 });
 
-        const x = r.x + left;
-        const room = r.w - left - right;
+        const x = r.x + l.left;
+        const room = r.w - l.left - right;
         var y = r.y + top;
         if (s.title.items.len > 0) {
             var beside = 30 * it.hover;

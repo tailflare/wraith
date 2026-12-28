@@ -8,10 +8,14 @@ const Client = @import("model/Client.zig");
 const Model = @import("model/Model.zig");
 const Screens = @import("views/Screens.zig");
 const Screenshots = @import("Screenshots.zig");
+const Starting = @import("views/Starting.zig");
 const about = @import("shared_about");
 
 const M = os.sys.Win32.UI.WindowsAndMessaging;
 const log = std.log.scoped(.launcher);
+
+/// Hides the window once the game's cover has finished.
+const hide_timer: usize = 0x5752_4849;
 
 const App = @This();
 
@@ -137,7 +141,7 @@ fn say(ctx: *anyopaque, why: []const u8) void {
 }
 
 fn hide(ctx: *anyopaque) void {
-    of(ctx).shown.on.hide();
+    of(ctx).shown.thread.post(of(ctx), hideSoon) catch {};
 }
 
 fn quit(ctx: *anyopaque) void {
@@ -206,7 +210,12 @@ fn commands(ctx: *anyopaque, m: *kit.Menu) void {
 
 // The window's thread's
 
+fn hideSoon(app: *App) void {
+    if (kit.motion.isReduced() or M.SetTimer(app.shown.on.handle, hide_timer, Starting.ends_ms, null) == 0) app.shown.on.hide();
+}
+
 fn open(app: *App) void {
+    _ = M.KillTimer(app.shown.on.handle, hide_timer);
     app.shown.on.show(true);
     app.shown.on.focus();
 }
@@ -222,6 +231,11 @@ fn onMessage(ctx: *anyopaque, on: *window.Window, m: *const window.Message) ?isi
             }
             return 0;
         }
+    }
+    if (m.msg == M.WM_TIMER and m.wparam == hide_timer) {
+        _ = M.KillTimer(app.shown.on.handle, hide_timer);
+        on.hide();
+        return 0;
     }
     // Another was started, with a link if it had one
     if (window.Single.received(m)) |link| {
