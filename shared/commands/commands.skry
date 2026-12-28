@@ -73,6 +73,9 @@ struct DevFolder {
 
     /// Why some can't load.
     problems: []string,
+
+    /// Its plugins load.
+    on: bool,
 }
 
 /// Our DLL beside a game, named like one of Windows', so the game loads Wraith however it's started.
@@ -156,6 +159,14 @@ struct Feature {
 struct Names {
     engines: []EngineName,
     features: []Feature,
+}
+
+/// A game wraith.io has.
+struct SiteGame {
+    /// Like `example-game`.
+    id: string,
+
+    name: string,
 }
 
 /// Somewhere plugins come from. wraith.io is built in, and always first.
@@ -315,6 +326,12 @@ trait Daemon {
     /// A game added by hand taken off the list. `NotFound` if it wasn't added by hand.
     async fn removeGame(id: string) BootError!void;
 
+    /// Every game wraith.io has, by name.
+    async fn siteGames() BootError![]SiteGame;
+
+    /// Says which of wraith.io's games one added by hand is, or that it's none. Its engine, picture and plugins are then that game's.
+    async fn linkGame(id: string, game: ?string) BootError!void;
+
     /// The exes in a game's folder that might be it, the one it starts first.
     async fn exes(id: string) BootError![]Wraith.Exe;
 
@@ -354,6 +371,9 @@ trait Daemon {
     /// Dev folders. Each call gives the list after its change.
     async fn devAdd(folder: string) BootError![]DevFolder;
     async fn devRemove(folder: string) BootError![]DevFolder;
+
+    /// Whether the plugins in dev folder `folder` load. `NotFound` if it isn't one.
+    async fn setDevFolder(folder: string, on: bool) BootError![]DevFolder;
 
     /// Whether dev plugins reload as they're rebuilt.
     async fn setDevReloads(on: bool) BootError!void;

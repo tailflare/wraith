@@ -186,6 +186,59 @@ test "a docked tool without modes has its panels as tabs, and is dropped with th
     d.more.drop();
 }
 
+fn openWith(api: W.Api, d: *Docks) void {
+    d.tool = api.tools().add(.{ .key = .from("docks"), .title = .from("Example docks"), .size = .{ .width = 640, .height = 400 } }, .init(d, Docks.frame));
+    d.list = d.tool.add(.{ .key = .from("list"), .title = .from("List") }, .init(d, Docks.buildList));
+    d.more = d.tool.add(.{ .key = .from("more"), .title = .from("More") }, .init(d, Docks.buildMore));
+    d.tool.mode("work", .init(d, Docks.work));
+    d.tool.mode("look", .init(d, Docks.look));
+}
+
+fn isIn(d: *Docks, mode: u32) bool {
+    return d.tool.currentMode() == mode;
+}
+
+test "a docked tool's as the player left it once it's made again, till every window's put back" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const api = try start(&h);
+    const chosen = &h.player.chosen;
+    const at: @import("../player/Chosen.zig").Place = .{ .in = .all, .path = &.{ "windows", "example.docks", "docks" } };
+    var d: Docks = .{};
+    openWith(api, &d);
+    try reaches(&d.frames, 3);
+    // Nothing's saved for one that's only been opened
+    try testing.expectEqual(null, try chosen.read(testing.allocator, at));
+    d.tool.setMode(1);
+    d.list.focus();
+    for (0..5000) |_| {
+        const text = try chosen.read(testing.allocator, at) orelse "";
+        defer testing.allocator.free(text);
+        if (std.mem.find(u8, text, "list") != null) break;
+        os.thread.sleepMs(1);
+    } else return error.TestTimedOut;
+    d.tool.drop();
+    d.list.drop();
+    d.more.drop();
+
+    var again: Docks = .{};
+    openWith(api, &again);
+    try until(&again, @as(u32, 1), isIn);
+    try again.wait();
+    try testing.expect(again.list.isOpen() and again.more.isOpen());
+    api.overlay().putWindowsBack();
+    try until(&again, @as(u32, 0), isIn);
+    again.tool.setMode(1);
+    try until(&again, @as(u32, 1), isIn);
+    try again.wait();
+    try testing.expect(!again.list.isOpen() and again.more.isOpen());
+    again.tool.drop();
+    again.list.drop();
+    again.more.drop();
+}
+
 test "a path's picked over the docked tool in use, and let go as it's answered or the tool goes" {
     const Picking = @import("../files/Picking.zig");
     const Heard = struct {

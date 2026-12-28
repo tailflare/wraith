@@ -50,6 +50,9 @@ pub const Cover = struct {
     state: enum { unseen, wanted, asked, here, none } = .unseen,
     image: ?*Image = null,
 
+    /// It's changed since it was asked for.
+    stale: bool = false,
+
     /// The last frame it was drawn in.
     seen: u64 = 0,
 
@@ -123,7 +126,26 @@ pub fn give(c: *Covers, x: *Cover, file: ?[]const u8) void {
     defer c.lock.unlock();
     x.image = image;
     x.state = if (image == null) .none else .here;
+    if (x.stale) c.drop(x);
     c.trim();
+}
+
+/// Game `id`'s have changed, so they're requested again as they're next drawn.
+pub fn forget(c: *Covers, id: []const u8) void {
+    c.lock.lock();
+    defer c.lock.unlock();
+    for ([_]Shape{ .wide, .tall }) |shape| {
+        const x = c.all.get(.{ .id = id, .shape = shape }) orelse continue;
+        if (x.state == .asked) x.stale = true else c.drop(x);
+    }
+}
+
+/// Under the lock.
+fn drop(_: *Covers, x: *Cover) void {
+    if (x.image) |i| i.release();
+    x.image = null;
+    x.state = .unseen;
+    x.stale = false;
 }
 
 /// The request failed, so it's requested again when it's next drawn.
@@ -143,9 +165,7 @@ fn trim(c: *Covers) void {
     };
     const x = oldest orelse return;
     if (count <= max_covers or x.seen + 1 >= c.frame) return;
-    x.image.?.release();
-    x.image = null;
-    x.state = .unseen;
+    c.drop(x);
 }
 
 test "fetched as they're seen, the newest first, and the oldest let go" {
@@ -170,6 +190,17 @@ test "fetched as they're seen, the newest first, and the oldest let go" {
     c.give(two, null);
     try std.testing.expectEqual(null, two.look());
     try std.testing.expectEqual(null, c.next());
+    c.give(one, file);
+    one.look().?.release();
+
+    // Changed once it's here, and as it's asked for
+    c.forget("one");
+    try std.testing.expectEqual(null, one.look());
+    try std.testing.expectEqual(one, c.next().?);
+    c.forget("one");
+    c.give(one, file);
+    try std.testing.expectEqual(null, one.look());
+    try std.testing.expectEqual(one, c.next().?);
     c.give(one, file);
     one.look().?.release();
 

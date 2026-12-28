@@ -111,11 +111,11 @@ fn anyUnwatched(w: *const DevWatch) bool {
     return false;
 }
 
-/// Watches the dev folders the settings have, and stops watching those they don't.
+/// Watches the dev folders that are on, and stops watching those they don't.
 fn follow(w: *DevWatch) void {
     var arena: std.heap.ArenaAllocator = .init(w.d.gpa);
     defer arena.deinit();
-    const listed = w.d.settings.devFolders(arena.allocator()) catch return;
+    const listed = w.d.settings.devFoldersOn(arena.allocator()) catch return;
     var i: usize = 0;
     while (i < w.folders.items.len) {
         const f = w.folders.items[i];

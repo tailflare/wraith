@@ -61,6 +61,27 @@ pub fn engineOf(a: std.mem.Allocator, text: []const u8, id: []const u8) error{Ou
     return if (engine.len > 0) engine else null;
 }
 
+/// What the site calls install `id`'s game, if it knows it.
+pub fn nameOf(a: std.mem.Allocator, text: []const u8, id: []const u8) error{OutOfMemory}!?[]const u8 {
+    const game = try gameOf(a, text, id) orelse return null;
+    return string(game.get("name"));
+}
+
+pub const Game = struct { slug: []const u8, name: []const u8 };
+
+/// Every game the site has, by name.
+pub fn games(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const Game {
+    const all = try section(a, text, "games") orelse return &.{};
+    const out = try a.alloc(Game, all.count());
+    for (out, all.keys(), all.values()) |*o, slug, game| o.* = .{ .slug = slug, .name = (if (game == .object) string(game.object.get("name")) else null) orelse slug };
+    std.mem.sort(Game, out, {}, struct {
+        fn less(_: void, x: Game, y: Game) bool {
+            return std.ascii.lessThanIgnoreCase(x.name, y.name);
+        }
+    }.less);
+    return out;
+}
+
 fn gameOf(a: std.mem.Allocator, text: []const u8, id: []const u8) error{OutOfMemory}!?std.json.ObjectMap {
     const slug = try slugOf(a, text, id) orelse return null;
     const all = try section(a, text, "games") orelse return null;
@@ -145,6 +166,24 @@ test "a game's engine, if the site knows it" {
     try std.testing.expectEqualStrings("fdk", (try engineOf(a, text, "gog.1")).?);
     try std.testing.expectEqual(null, try engineOf(a, text, "far"));
     try std.testing.expectEqual(null, try engineOf(a, text, "steam.9"));
+}
+
+test "every game, by name, and what one's called" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text =
+        \\{"games":{"kai":{"name":"Kai"},"far":{"name":"Far"},"nameless":{}},"ids":{"kai":"kai","gog.1":"kai","nameless":"nameless"}}
+    ;
+    const all = try games(a, text);
+    try std.testing.expectEqual(3, all.len);
+    for (all, [_][]const u8{ "far", "kai", "nameless" }, [_][]const u8{ "Far", "Kai", "nameless" }) |g, slug, name| {
+        try std.testing.expectEqualStrings(slug, g.slug);
+        try std.testing.expectEqualStrings(name, g.name);
+    }
+    try std.testing.expectEqualStrings("Kai", (try nameOf(a, text, "gog.1")).?);
+    try std.testing.expectEqual(null, try nameOf(a, text, "nameless"));
+    try std.testing.expectEqual(0, (try games(a, "not json")).len);
 }
 
 test "a game's pictures, only where pictures are" {

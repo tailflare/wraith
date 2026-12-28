@@ -15,6 +15,7 @@ const PanelWindows = @This();
 
 const log = std.log.scoped(.panels);
 
+const Places = @import("../ui/Places.zig");
 const Build = @import("../ui/Panels.zig").Build;
 const Due = @import("../ui/Panels.zig").Due;
 
@@ -33,7 +34,8 @@ last: u32 = 0,
 
 /// Where one is.
 pub const Place = union(enum) {
-    window,
+    /// Null if where the player leaves it isn't saved. Copied.
+    window: ?Places.Named,
 
     /// At an edge of the game.
     strip: struct { place: W.StripPlace, width: u32 },
@@ -78,6 +80,9 @@ pub const Window = struct {
     options: kit.Windows.Options,
     place: Place,
 
+    /// `Places.resets` when its layout was read.
+    resets: u32 = 0,
+
     /// How far a dialog has faded in.
     shown: f32 = 0,
 
@@ -95,6 +100,8 @@ pub const Window = struct {
         errdefer a.destroy(x);
         const title = try a.dupe(u8, o.title.slice());
         errdefer a.free(title);
+        const where: Place = if (place == .window) .{ .window = if (place.window) |n| try n.copy(a) else null } else place;
+        errdefer if (where == .window) if (where.window) |n| n.free(a);
         x.* = .{
             .a = a,
             .build = build,
@@ -102,7 +109,7 @@ pub const Window = struct {
             .title = title,
             .open = .init(o.open),
             .wanted = .init(if (o.open) .open else .nothing),
-            .place = place,
+            .place = where,
             .panel = try .create(.{ .a = a, .build = .init(x, describe), .wake = .{ .ctx = x, .func = wake }, .padding = if (o.flush) .zero else switch (place) {
                 .window => .{ .x = 16, .y = 16 },
                 .strip => .{ .x = 14, .y = 10 },
@@ -138,6 +145,7 @@ pub const Window = struct {
     fn release(x: *Window) void {
         if (!x.refs.release()) return;
         if (x.title) |t| x.a.free(t);
+        if (x.place == .window) if (x.place.window) |n| n.free(x.a);
         x.a.destroy(x);
     }
 
@@ -207,6 +215,31 @@ pub const Window = struct {
     pub fn setOpen(x: *Window, open: bool) void {
         x.open.store(open, .release);
         x.wanted.store(if (open) .open else .closed, .release);
+    }
+
+    /// Where the player left it, or where it first is.
+    fn arrange(x: *Window, windows: *kit.Windows) void {
+        const n = x.place.window orelse return;
+        const page = x.page.?;
+        x.resets = n.places.resets.load(.acquire);
+        page.in_game = n.inGame();
+        page.placed = false;
+        var arena: std.heap.ArenaAllocator = .init(x.a);
+        defer arena.deinit();
+        windows.arrange(page, n.read(arena.allocator(), kit.Windows.Layout));
+    }
+
+    /// As the player's changed it.
+    fn savePlace(x: *Window, windows: *kit.Windows) void {
+        const n = x.place.window orelse return;
+        const page = x.page.?;
+        if (x.resets != n.places.resets.load(.acquire)) return x.arrange(windows);
+        const now = kit.Windows.layoutOf(page);
+        if (page.placed) if (now) |layout| n.save(layout);
+        page.placed = false;
+        if (!page.flipped) return;
+        page.flipped = false;
+        if (n.flip(now)) x.arrange(windows) else page.in_game = n.inGame();
     }
 
     /// Closes its window at the next frame.
@@ -287,6 +320,7 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
     }
     if (x.page == null) {
         x.page = windows.add(x.options) catch return true;
+        x.arrange(windows);
     }
     const page = x.page.?;
     if (x.title) |title| {
@@ -305,6 +339,7 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
         .open => windows.open(page) catch |err| log.err("{s} can't open: {t}", .{ page.title, err }),
         .closed => windows.close(page),
     }
+    x.savePlace(windows);
     x.rect = windows.contentsOf(page);
     panel.setOpen(windows.isSeen(page));
     return true;
@@ -406,8 +441,8 @@ test "its window's as its plugin has it, and goes with it" {
     var p: PanelWindows = .{ .a = a };
     defer p.deinit();
     var t: Title = .{ .text = "It's here" };
-    const one = try p.add(.{ .key = .from("one"), .title = .from("One"), .open = true }, .window, .init(&t, Title.build), .init(&t, Title.due));
-    const two = try p.add(.{ .key = .from("two"), .title = .from("Two") }, .window, .init(&t, Title.build), .init(&t, Title.due));
+    const one = try p.add(.{ .key = .from("one"), .title = .from("One"), .open = true }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
+    const two = try p.add(.{ .key = .from("two"), .title = .from("Two") }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
     p.follow(&windows);
     try std.testing.expect(one.isOpen() and !two.isOpen());
     try std.testing.expectEqual(2, windows.pages.items.len);
@@ -430,4 +465,54 @@ test "its window's as its plugin has it, and goes with it" {
     p.follow(&windows);
     try std.testing.expectEqual(1, windows.pages.items.len);
     two.drop();
+}
+
+test "its window's where the player left it, for every game or this one, till they're all put back" {
+    const a = std.testing.allocator;
+    const Fibers = @import("host_fibers").Fibers;
+    const Chosen = @import("../player/Chosen.zig");
+    const Log = @import("shared_log");
+    var fibers: Fibers = undefined;
+    try fibers.init(a, .{ .workers = 1, .stack = 1 << 20 });
+    defer fibers.deinit();
+    var logs: Log = .init(a);
+    defer logs.deinit();
+    var chosen: Chosen = .{ .a = a, .fibers = &fibers, .log = &logs };
+    defer chosen.deinit();
+    var places: Places = .{};
+    var t: Title = .{ .text = "Here" };
+    const place: Place = .{ .window = .{ .places = &places, .chosen = &chosen, .plugin = "example.a", .key = "one" } };
+    const options: W.PanelOptions = .{ .key = .from("one"), .title = .from("One"), .open = true };
+    const to: Rect = .{ .x = 70, .y = 80, .w = 400, .h = 300 };
+    for (0..2) |round| {
+        var windows: kit.Windows = .init(a);
+        defer windows.deinit();
+        var p: PanelWindows = .{ .a = a };
+        defer p.deinit();
+        const x = try p.add(options, place, .init(&t, Title.build), .init(&t, Title.due));
+        defer x.drop();
+        p.follow(&windows);
+        const page = x.page.?;
+        try std.testing.expectEqual(false, page.in_game);
+        if (round == 0) {
+            page.frame.?.rect = to;
+            windows.pin(page.frame.?);
+            p.follow(&windows);
+            try std.testing.expect(!page.placed);
+            continue;
+        }
+        try std.testing.expectEqual(to, page.frame.?.rect);
+        try std.testing.expect(page.frame.?.pinned);
+        windows.flip(page.frame.?);
+        p.follow(&windows);
+        try std.testing.expectEqual(true, page.in_game);
+        windows.pin(page.frame.?);
+        p.follow(&windows);
+        windows.flip(page.frame.?);
+        p.follow(&windows);
+        try std.testing.expect(page.frame.?.pinned and page.in_game == false);
+        places.reset(&chosen);
+        p.follow(&windows);
+        try std.testing.expect(!page.frame.?.pinned and page.frame.?.rect.x != to.x);
+    }
 }

@@ -156,11 +156,12 @@ fn paintAll(ctx: *anyopaque, s: *Surface) void {
     ui.p.textIn(ui.strong(14).in(ui.theme.colors.soft), .{ .x = 14, .y = 2, .w = @max(end - 20, 0), .h = bar.h - 3 }, .left, w.banner);
     c.ImGui_End();
     w.on.setGrips(&.{ui_frame.pixels(.{ .x = 0, .y = 0, .w = end, .h = bar.h })});
-    if (pressed) |one| w.on.press(switch (one) {
-        .minimize => .minimize,
-        .maximize => if (maximized) .restore else .maximize,
-        .close => .close,
-    });
+    if (pressed) |one| switch (one) {
+        .minimize => w.on.press(.minimize),
+        .maximize => w.on.press(if (maximized) .restore else .maximize),
+        .close => w.on.press(.close),
+        .every_game, .this_game => {},
+    };
     s.room = .{ .x = 0, .y = bar.h, .w = all.w, .h = @max(all.h - bar.h, 1) };
     w.draw.func(w.draw.ctx, s);
     ui_frame.finish(ui, c.ImGui_GetMainViewport().?, all, look);

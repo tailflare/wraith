@@ -39,6 +39,9 @@ const usage_text =
     \\  games [add <exe>|remove <id>|exes <id>]
     \\                             List installed games, add or remove one, or list
     \\                             a game's exes
+    \\  games [site|link <id> <game>|unlink <id>]
+    \\                             List wraith.io's games, or say which of them one
+    \\                             you added is
     \\  play <id> [--exe <path>] [--console] [--ignore-anticheat]
     \\       [--plugins site|builtin] [--without-wraith]
     \\                             Start an installed game with Wraith attached, and with only
@@ -90,6 +93,7 @@ const usage_text =
     \\                             sdk, build, pack and publish take --fork <id>=<folder or
     \\                             .skb>, to build against that copy of a dependency
     \\  dev [add|remove <folder>]  Load plugins straight from where you build them
+    \\  dev on|off <folder>        Load the plugins in a dev folder, or not
     \\  dev reload [<id>] on|off   Whether dev plugins, or one, reload as they're rebuilt
     \\  dev use <id> installed|dev Load a plugin's installed or built-in copy in place of
     \\                             its dev build, or the dev build again
@@ -255,7 +259,11 @@ const Cli = struct {
     /// A repository's address. A folder from where this was run is made whole, if it's there.
     fn address(c: Cli, text: []const u8) ![]const u8 {
         if (std.mem.find(u8, text, "://") != null or std.mem.eql(u8, text, "wraith.io")) return text;
-        return std.Io.Dir.cwd().realPathFileAlloc(c.io, text, c.arena) catch |err| if (err == error.OutOfMemory) err else text;
+        return c.wholeIfThere(text);
+    }
+
+    fn wholeIfThere(c: Cli, path: []const u8) ![]const u8 {
+        return std.Io.Dir.cwd().realPathFileAlloc(c.io, path, c.arena) catch |err| if (err == error.OutOfMemory) err else path;
     }
 };
 
@@ -382,6 +390,18 @@ fn games(c: Cli, args: []const []const u8) !void {
     if (args.len == 2 and std.mem.eql(u8, args[0], "remove")) {
         try c.await(c.daemon.removeGame(args[1]));
         return c.out.writeAll("Removed.\n");
+    }
+    if (args.len == 1 and std.mem.eql(u8, args[0], "site")) {
+        for (try c.await(c.daemon.siteGames())) |g| try c.out.print("{s}  {s}\n", .{ g.id.slice(), g.name.slice() });
+        return;
+    }
+    if (args.len == 3 and std.mem.eql(u8, args[0], "link")) {
+        try c.await(c.daemon.linkGame(args[1], args[2]));
+        return c.out.writeAll("Linked.\n");
+    }
+    if (args.len == 2 and std.mem.eql(u8, args[0], "unlink")) {
+        try c.await(c.daemon.linkGame(args[1], null));
+        return c.out.writeAll("Unlinked.\n");
     }
     if (args.len == 2 and std.mem.eql(u8, args[0], "exes")) {
         const list = try c.await(c.daemon.exes(args[1]));
@@ -587,15 +607,18 @@ fn dev(c: Cli, args: []const []const u8) !void {
     else if (args.len == 3 and std.mem.eql(u8, args[0], "use") and (std.mem.eql(u8, args[2], "installed") or std.mem.eql(u8, args[2], "dev")))
         try c.await(c.daemon.useInstalled(args[1], std.mem.eql(u8, args[2], "installed")))
     else if (args.len == 2 and std.mem.eql(u8, args[0], "add"))
-        try c.await(c.daemon.devAdd(args[1]))
+        try c.await(c.daemon.devAdd(try c.whole(args[1])))
     else if (args.len == 2 and std.mem.eql(u8, args[0], "remove"))
-        try c.await(c.daemon.devRemove(args[1]))
+        try c.await(c.daemon.devRemove(try c.wholeIfThere(args[1])))
+    else if (args.len == 2 and (std.mem.eql(u8, args[0], "on") or std.mem.eql(u8, args[0], "off")))
+        try c.await(c.daemon.setDevFolder(try c.wholeIfThere(args[1]), std.mem.eql(u8, args[0], "on")))
     else
         return error.Usage;
     if (list.len == 0) return c.out.writeAll("No dev folders.\n");
     if (!machine.devReloads) try c.out.writeAll("Dev plugins don't reload as they're rebuilt.\n");
     for (list) |f| {
-        try c.out.print("{s}\n", .{f.folder.slice()});
+        try c.out.print("{s}{s}\n", .{ f.folder.slice(), if (f.on) "" else "  (off, so its plugins aren't loaded)" });
+        if (!f.on) continue;
         for (f.plugins.slice()) |x| {
             try c.out.print("    {s}{s}{s}\n", .{ x.id.slice(), if (x.usesInstalled) "  (its installed copy loads)" else if (x.replaces.get()) |r| if (r == .builtin) "  (in place of the built-in)" else "  (in place of the installed copy)" else "", if (x.reloads) "" else "  (doesn't reload)" });
             if (x.problem.optional()) |why| try c.out.print("      {s}\n", .{why});

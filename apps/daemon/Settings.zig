@@ -37,6 +37,9 @@ const Wide = struct {
     /// The ids of plugins whose installed or built-in copy loads in place of their dev build.
     useInstalled: []const []const u8 = &.{},
 
+    /// The dev folders whose plugins don't load.
+    devFoldersOff: []const []const u8 = &.{},
+
     /// Where plugins come from besides wraith.io.
     repositories: []const Repository.Added = &.{},
 };
@@ -185,6 +188,7 @@ pub const DevChange = union(enum) {
     reloads: bool,
     plugin_reloads: struct { []const u8, bool },
     use_installed: struct { []const u8, bool },
+    folder: struct { []const u8, bool },
 };
 
 pub fn setDev(s: *Settings, change: DevChange) Error!void {
@@ -199,6 +203,7 @@ pub fn setDev(s: *Settings, change: DevChange) Error!void {
         .reloads => |on| wide.devReloads = on,
         .plugin_reloads => |x| wide.devNotReloaded = try listed(a, wide.devNotReloaded, x[0], !x[1]),
         .use_installed => |x| wide.useInstalled = try listed(a, wide.useInstalled, x[0], x[1]),
+        .folder => |x| wide.devFoldersOff = try listed(a, wide.devFoldersOff, x[0], !x[1]),
     }
     try s.write(a, path, wide);
 }
@@ -217,6 +222,16 @@ pub fn devFolders(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}![]const
     return s.readDev(a);
 }
 
+/// Those whose plugins load.
+pub fn devFoldersOn(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}![]const []const u8 {
+    s.lock.lock();
+    defer s.lock.unlock();
+    const off = (try s.read(Wide, a, try s.roots.settings(a))).devFoldersOff;
+    var out: std.ArrayList([]const u8) = .empty;
+    for (try s.readDev(a)) |folder| if (indexOf(off, folder) == null) try out.append(a, folder);
+    return out.items;
+}
+
 /// Adds a dev folder, unless it's there already, any case.
 pub fn addDev(s: *Settings, folder: []const u8) Error!void {
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
@@ -228,8 +243,9 @@ pub fn addDev(s: *Settings, folder: []const u8) Error!void {
     if (indexOf(was, folder) == null) try s.writeDev(a, try with(a, was, folder));
 }
 
-/// Removes a dev folder, if it's there.
+/// Removes a dev folder, if it's there. It's on if it's added again.
 pub fn removeDev(s: *Settings, folder: []const u8) Error!void {
+    try s.setDev(.{ .folder = .{ folder, true } });
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -368,6 +384,8 @@ test "kept between runs" {
         try s.setDev(.{ .plugin_reloads = .{ "example.a", false } });
         try s.setDev(.{ .use_installed = .{ "example.b", true } });
         try s.setDev(.{ .reloads = false });
+        try s.addDev("C:\\dev\\three");
+        try s.setDev(.{ .folder = .{ "c:\\dev\\Three", false } });
     }
     var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
     try testing.expectEqual(.ember, try s.theme());
@@ -377,8 +395,12 @@ test "kept between runs" {
     try testing.expectEqualStrings("example.a", how.not_reloaded[0]);
     try testing.expectEqualStrings("example.b", how.use_installed[0]);
     const folders = try s.devFolders(a);
-    try testing.expectEqual(1, folders.len);
+    try testing.expectEqual(2, folders.len);
     try testing.expectEqualStrings("C:\\dev\\one", folders[0]);
+    try testing.expectEqual(1, (try s.devFoldersOn(a)).len);
+    try s.removeDev("C:\\dev\\three");
+    try s.addDev("C:\\dev\\three");
+    try testing.expectEqual(2, (try s.devFoldersOn(a)).len);
     const off = try s.offIn(a, "steam.1");
     try testing.expectEqual(1, off.len);
     try testing.expectEqualStrings("example.b", off[0]);

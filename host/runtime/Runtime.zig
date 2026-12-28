@@ -407,6 +407,7 @@ fn join(r: *Runtime) !void {
     // Valid until this thread takes it again, so read it now
     const found = try rt.await(io, joined);
     if (found.engine.get() != null) install.engine = found.engine;
+    if (found.game.optional() != null) install.game = found.game;
     r.player.targets.here = try hereOf(r.found.allocator(), exe, &install);
     if (found.console) r.openConsole();
     r.takeLook(found.look);

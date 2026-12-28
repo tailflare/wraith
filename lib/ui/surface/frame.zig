@@ -31,7 +31,22 @@ pub const Look = struct {
     color: ?paint.Color = null,
 };
 
-pub const Button = enum { minimize, maximize, close };
+pub const Button = enum {
+    minimize,
+    maximize,
+    close,
+
+    /// Its layout's for every game.
+    every_game,
+
+    /// Its layout's only for this one.
+    this_game,
+};
+
+/// What pressing the button for that does.
+pub fn scopeTip(in_game: bool) [:0]const u8 {
+    return if (in_game) "Layout only for this game. Click to use every game's." else "Layout for every game. Click to have one for this game.";
+}
 
 /// Paints `r`, the top of the window. Its contents go over this.
 pub fn banner(w: *Widgets, r: Area, look: Look) void {
@@ -60,9 +75,14 @@ pub fn buttons(w: *Widgets, r: Area, all: []const Button, maximized: bool) struc
             .minimize => icon.named("minus"),
             .maximize => if (maximized) icon.named("copy") else icon.named("square"),
             .close => icon.named("x"),
+            .every_game => icon.named("globe"),
+            .this_game => icon.named("gamepad-2"),
         };
         const s = w.item(@tagName(one), at, false);
-        if (s.entered != null) c.ImGui_SetMouseCursor(c.ImGuiMouseCursor_Arrow);
+        if (s.entered != null) {
+            c.ImGui_SetMouseCursor(c.ImGuiMouseCursor_Arrow);
+            if (one == .every_game or one == .this_game) w.tip(scopeTip(one == .this_game));
+        }
         w.p.fill(at, fade(if (one == .close) w.theme.colors.danger else w.theme.colors.second, 0.35 * s.hover));
         w.icon(at, 13, mix(w.theme.colors.dim, w.theme.colors.text, s.hover), of);
         if (s.clicked) pressed = one;

@@ -74,6 +74,18 @@ test "added games" {
     } else return error.TestNotListed;
     try testing.expect(listed.added);
     try testing.expectEqualStrings(exe, listed.launch.gameExe.optional().?);
+    try testing.expectEqual(null, listed.game.optional());
+
+    // Which of the site's it is, then none again
+    for ([_]?[]const u8{ "odd-game", null }) |game| {
+        try testing.expect(try stores.setGame(a, testing.io, g.id.slice(), game, places));
+        for (try stores.discover(a, testing.io, places)) |d| {
+            if (!std.mem.eql(u8, d.id.slice(), g.id.slice())) continue;
+            if (game) |want| try testing.expectEqualStrings(want, d.game.optional().?) else try testing.expectEqual(null, d.game.optional());
+            break;
+        } else return error.TestNotListed;
+    }
+    try testing.expect(!try stores.setGame(a, testing.io, "local.other-1", "odd-game", places));
 
     try testing.expect(try stores.remove(a, testing.io, g.id.slice(), places));
     try testing.expect(!try stores.remove(a, testing.io, g.id.slice(), places));

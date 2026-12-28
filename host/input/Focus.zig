@@ -100,6 +100,9 @@ expected: ?Handle = null,
 /// Our windows to keep in front of the game, the last focused one last. Under `lock`.
 front: Handles = .{},
 
+/// Ours that closed, but show till they're gone. They stay in front as the game gets the focus. Under `lock`.
+leaving: Handles = .{},
+
 /// Ours brought in front of the game. Under `lock`.
 raised: Handles = .{},
 
@@ -182,7 +185,7 @@ pub fn ourWindowActivated(self: *Focus, w: Handle) void {
     self.step(null, .ours_only);
 }
 
-/// `w` was shown without activating, like a viewport dragged out. In front unless another program is active. Any thread.
+/// `w` is about to show, activated or not. In front unless another program is active. Any thread.
 pub fn ourWindowShown(self: *Focus, w: Handle) void {
     if (!self.isOurs(w)) return;
     {
@@ -193,13 +196,14 @@ pub fn ourWindowShown(self: *Focus, w: Handle) void {
     self.tick();
 }
 
-/// `w` is closing. If it's in the foreground, our previous window, its owner or the game is next. Any thread.
-pub fn ourWindowClosing(self: *Focus, w: Handle) void {
-    if (foreground() != w) return;
+/// `closing` are, or are about to hide. If one's in the foreground, our previous window, its owner or the game is next. Any thread.
+pub fn ourWindowsClosing(self: *Focus, closing: []const Handle) void {
+    const w = foreground() orelse return;
+    if (std.mem.indexOfScalar(Handle, closing, w) == null) return;
     const before = before: {
         self.lock.lock();
         defer self.lock.unlock();
-        self.front.remove(w);
+        for (closing) |x| self.front.remove(x);
         var i = self.front.len;
         while (i > 0) {
             i -= 1;
@@ -208,12 +212,44 @@ pub fn ourWindowClosing(self: *Focus, w: Handle) void {
         }
         break :before null;
     };
-    const next = before orelse sys.opt(M.GetWindow(w, .GW_OWNER)) orelse self.in.gameWindow() orelse return;
+    const owner = if (sys.opt(M.GetWindow(w, .GW_OWNER))) |o| if (std.mem.indexOfScalar(Handle, closing, o) == null) o else null else null;
+    const next = before orelse owner orelse self.in.gameWindow() orelse return;
     if (builtin.is_test) {
         foreground_for_tests = next;
         return;
     }
     _ = M.SetForegroundWindow(next);
+}
+
+/// `all` closed, but show till `ourWindowsLeft`. If one has the focus, it goes on now. Any thread.
+pub fn ourWindowsLeaving(self: *Focus, all: []const Handle) void {
+    const w = foreground() orelse return;
+    if (std.mem.findScalar(Handle, all, w) == null) return;
+    // Topmost first, so the game never covers them as it's activated
+    for (all) |x| window.toTop(x);
+    {
+        self.lock.lock();
+        defer self.lock.unlock();
+        for (all) |x| {
+            self.leaving.put(x);
+            self.raised.put(x);
+        }
+    }
+    self.ourWindowsClosing(all);
+    self.tick();
+}
+
+/// They're hidden, or opened again. Any thread.
+pub fn ourWindowsLeft(self: *Focus, all: []const Handle) void {
+    {
+        self.lock.lock();
+        defer self.lock.unlock();
+        for (all) |x| {
+            self.leaving.remove(x);
+            if (self.expected != x) self.front.remove(x);
+        }
+    }
+    self.tick();
 }
 
 /// Ours lost activation to `thread`'s window. Any thread.
@@ -303,6 +339,7 @@ fn post(self: *Focus) void {
 /// Activation moved to `to`. Ours don't stay in front if another program has it. Under `lock`.
 fn moveTo(self: *Focus, to: Where) void {
     if (to == .other or (to == .game and self.where == .ours)) self.front.len = 0;
+    if (to == .other) self.leaving.len = 0;
     if (to != .ours) self.expected = null;
     if (to != .other) self.lowest = null;
     self.where = to;
@@ -347,7 +384,7 @@ fn frontStep(self: *Focus, game: Handle, seen: Seen) Front {
     }
     const was = self.raised;
     for (was.slice()) |w| {
-        if (self.front.has(w)) continue;
+        if (self.front.has(w) or self.leaving.has(w)) continue;
         self.raised.remove(w);
         if (sys.ok(M.IsWindow(w))) f.lower.put(w);
     }
@@ -357,6 +394,7 @@ fn frontStep(self: *Focus, game: Handle, seen: Seen) Front {
         // All of them again, in order, so the one with the focus stays on top
         f.raise = self.front;
         self.raised = self.front;
+        for (self.leaving.slice()) |x| self.raised.put(x);
         break;
     }
     return f;
@@ -483,6 +521,7 @@ pub fn onMessage(self: *Focus, a: *Input.Attached, m: *const window.Message) ?is
                 return 0;
             }
         },
+        M.WM_WINDOWPOSCHANGING => self.belowLeaving(@ptrFromInt(@as(usize, @bitCast(m.lparam)))),
         // It may have gone over ours. Not a step here: it's inside the game's own call
         M.WM_WINDOWPOSCHANGED => self.tick(),
         M.WM_TIMER => if (m.wparam == timer_id) {
@@ -492,6 +531,20 @@ pub fn onMessage(self: *Focus, a: *Input.Attached, m: *const window.Message) ?is
         else => {},
     }
     return null;
+}
+
+/// A topmost game goes over every window as it's activated, so it goes below those closing.
+fn belowLeaving(self: *Focus, to: *M.WINDOWPOS) void {
+    if (to.flags.SWP_NOZORDER or !window.isTopmost(to.hwnd)) return;
+    const after = to.hwndInsertAfter;
+    if (after == M.HWND_BOTTOM or after == M.HWND_NOTOPMOST) return;
+    self.lock.lock();
+    defer self.lock.unlock();
+    if (self.leaving.len == 0) return;
+    const lowest = self.leaving.items[0];
+    // Behind one it owns, like its IME's, which goes to the top with it
+    const top = after == M.HWND_TOP or after == M.HWND_TOPMOST or M.GetAncestor(after, .GA_ROOTOWNER) == to.hwnd;
+    if (top or window.isAbove(after, lowest)) to.hwndInsertAfter = lowest;
 }
 
 /// Works out where activation went from the game window's messages.

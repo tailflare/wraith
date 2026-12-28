@@ -258,7 +258,7 @@ test "a tool draws on its own thread, hears its input there, and goes with its p
         var heard: Heard = .{};
         _ = p.input().observe(.init(&heard, Heard.event));
         var c: Content = .{};
-        c.tool = try ToolThread.create(&p.things, options, .of(&c));
+        c.tool = try ToolThread.create(&p.things, options, .{}, .of(&c));
         try c.waitFrames();
         try testing.expectEqualStrings("a", c.got());
         try testing.expect(c.thread != os.thread.currentId());
@@ -312,7 +312,7 @@ test "a tool draws on its own thread, hears its input there, and goes with its p
         try testing.expectEqual(.frame, in.record.kind);
         try testing.expect(in != &usage.timing.game and in.tally.get().calls > 0);
         var late: Content = .{};
-        try testing.expectError(error.Closing, ToolThread.create(&p.things, options, .of(&late)));
+        try testing.expectError(error.Closing, ToolThread.create(&p.things, options, .{}, .of(&late)));
     }
 }
 
@@ -323,7 +323,7 @@ test "a tool's frame that's given lists allocates nothing once it's had its firs
     const p = &h.plugins[0];
     const windows = p.windows();
     var c: Content = .{ .asks = .init(&windows) };
-    c.tool = try ToolThread.create(&p.things, options, .of(&c));
+    c.tool = try ToolThread.create(&p.things, options, .{}, .of(&c));
     for (0..5) |_| try c.waitFrames();
     const answers = try usage.heap.find("", "answers");
     const before = answers.allocs.load(.monotonic);
@@ -339,13 +339,13 @@ test "a tool's dropped from any thread, its own too" {
     defer h.deinit();
     const things = &h.plugins[0].things;
     var first: Content = .{};
-    first.tool = try ToolThread.create(things, options, .of(&first));
+    first.tool = try ToolThread.create(things, options, .{}, .of(&first));
     try first.waitFrames();
     first.tool.drop();
     try testing.expectEqualStrings("ad.", first.got());
 
     var second: Content = .{};
-    second.tool = try ToolThread.create(things, options, .of(&second));
+    second.tool = try ToolThread.create(things, options, .{}, .of(&second));
     try second.waitFrames();
     const handle = handleOf(second.window);
     second.leaves.store(true, .release);

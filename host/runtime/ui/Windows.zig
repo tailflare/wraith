@@ -201,6 +201,12 @@ pub const Window = struct {
         if (w.on) |o| o.setShape(shapeOf(shape));
     }
 
+    pub fn setRect(w: *Window, r: math.Rect) void {
+        w.lock.lock();
+        defer w.lock.unlock();
+        if (w.on) |o| o.setRect(r);
+    }
+
     pub fn setTitle(w: *Window, title: []const u8) void {
         {
             const s = w.windows;
@@ -221,8 +227,8 @@ pub const Window = struct {
     }
 
     pub fn show(w: *Window, activate: bool) void {
-        // In front of the game all the same, as a panel dragged off it, and before it's seen
-        if (!activate) w.windows.input.windowShown(w.hwnd() orelse return);
+        // In front of the game before it's seen, as activating it doesn't put it over a topmost one
+        w.windows.input.windowShown(w.hwnd() orelse return);
         w.lock.lock();
         defer w.lock.unlock();
         if (w.on) |o| o.show(activate);

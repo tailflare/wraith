@@ -38,6 +38,9 @@ spare: Place,
 /// There wasn't the memory for all of it.
 short: bool = false,
 
+/// Its dock's `signature` as last saved.
+signed: u64 = 0,
+
 /// What to show while no documents are open.
 const Empty = struct {
     build: Things.Callback(Build),
@@ -87,11 +90,13 @@ pub fn has(m: *const Mode, key: []const u8) bool {
     return if (m.plan) |p| p.has(key) else false;
 }
 
-/// Resets its panels to the plan, using the ones in `pages`.
-pub fn put(m: *Mode, pages: []const *Dock.Page) error{OutOfMemory}!void {
-    const plan = m.plan orelse return;
+/// Puts `pages` as in `saved`, or in the plan, or all as tabs without one.
+pub fn put(m: *Mode, pages: []const *Dock.Page, saved: ?*const Dock.Saved) error{OutOfMemory}!void {
     if (m.empty != null) m.dock.documents = .{ .ctx = m, .menu = menu, .empty = showEmpty };
-    try m.dock.set(plan, pages);
+    if (saved) |s| return m.dock.restore(s, m.plan, pages);
+    if (m.plan) |plan| return m.dock.set(plan, pages);
+    for (pages) |p| m.dock.remove(p);
+    for (pages) |p| try m.dock.open(p);
 }
 
 fn from(ctx: *anyopaque) *Mode {

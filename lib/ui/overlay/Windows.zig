@@ -94,9 +94,22 @@ pub const Page = struct {
     rect: ?Rect = null,
     out: bool = false,
     pinned: bool = false,
+    state: State = .free,
+
+    /// Whether its layout's only for this game. Null shows no button for that.
+    in_game: ?bool = null,
+
+    /// The player pressed that. Its owner's to clear, with the next.
+    flipped: bool = false,
+
+    /// The player's put it somewhere.
+    placed: bool = false,
 };
 
 pub const State = enum { free, maximized, left, right };
+
+/// How the player left a window.
+pub const Layout = struct { rect: Rect, state: State = .free, out: bool = false, pinned: bool = false };
 
 pub const Frame = struct {
     id: u32,
@@ -235,16 +248,62 @@ pub fn open(w: *Windows, p: *Page) !void {
         w.frames.appendAssumeCapacity(f);
         return w.use(f);
     }
+    if (w.joins(p)) |f| {
+        try f.tabs.append(w.a, p);
+        p.frame = f;
+        f.picked = f.tabs.items.len - 1;
+        return w.use(f);
+    }
+    const f = try w.frameFor(p, p.rect orelse w.firstOf(p));
+    f.out = p.out;
+    f.pinned = p.pinned;
+    f.state = p.state;
+    w.use(f);
+}
+
+/// The open one it was a tab of, which is just where it was.
+fn joins(w: *const Windows, p: *const Page) ?*Frame {
+    const was = p.rect orelse return null;
+    for (w.frames.items) |f| if (std.meta.eql(f.rect, was) and f.state == p.state and f.out == p.out) return f;
+    return null;
+}
+
+/// Where it goes if the player never moved it.
+fn firstOf(w: *const Windows, p: *const Page) Rect {
     // Each a little further down, so one doesn't cover another
     const step: f32 = @floatFromInt((w.frames.items.len % 8) * 32);
     const size = p.of.size;
-    const f = try w.frameFor(p, p.rect orelse at: {
-        const at = p.of.at orelse Vec2f{ .x = w.all.x + (w.all.w - size.x) / 2 + step, .y = w.all.y + (w.all.h - size.y) / 3 + step };
-        break :at .{ .x = @round(at.x), .y = @round(at.y), .w = size.x, .h = size.y };
-    });
+    const at = p.of.at orelse Vec2f{ .x = w.all.x + (w.all.w - size.x) / 2 + step, .y = w.all.y + (w.all.h - size.y) / 3 + step };
+    return .{ .x = @round(at.x), .y = @round(at.y), .w = size.x, .h = size.y };
+}
+
+/// Null if it's never been open.
+pub fn layoutOf(p: *const Page) ?Layout {
+    if (p.frame) |f| return .{ .rect = f.rect, .state = f.state, .out = f.out, .pinned = f.pinned };
+    return .{ .rect = p.rect orelse return null, .state = p.state, .out = p.out, .pinned = p.pinned };
+}
+
+/// Puts it as `to`, or where it first goes if null. It needn't be open.
+pub fn arrange(w: *Windows, p: *Page, to: ?Layout) void {
+    p.rect = if (to) |x| x.rect else null;
+    if (p.of.fixed) if (p.rect) |*r| {
+        r.w = p.of.size.x;
+        r.h = p.of.size.y;
+    };
+    p.state = if (to) |x| (if (p.of.fixed) .free else x.state) else .free;
+    p.out = if (to) |x| x.out else false;
+    p.pinned = if (to) |x| x.pinned else false;
+    const f = p.frame orelse return;
+    if (w.holds(f)) w.drag = null;
+    f.rect = p.rect orelse w.firstOf(p);
+    f.state = p.state;
     f.out = p.out;
     f.pinned = p.pinned;
-    w.use(f);
+}
+
+/// The player's put it somewhere.
+fn tell(f: *const Frame) void {
+    for (f.tabs.items) |p| p.placed = true;
 }
 
 /// Where `p`'s closed frame is in `left`.
@@ -265,6 +324,7 @@ pub fn close(w: *Windows, p: *Page) void {
     p.rect = f.rect;
     p.out = f.out;
     p.pinned = f.pinned;
+    p.state = f.state;
     if (f.tabs.items.len == 1 and !f.comes.isGone()) {
         w.release(f);
         p.frame = null;
@@ -420,6 +480,7 @@ pub fn moved(w: *Windows, viewport: c.ImGuiID, r: Rect) void {
     if (w.drag) |d| if (d.f == f) return;
     f.rect = r;
     f.state = .free;
+    tell(f);
 }
 
 /// All the pages in the window `viewport`, as the system asks.
@@ -457,7 +518,19 @@ pub fn rectIn(w: *const Windows, s: State) Rect {
 
 /// Or back to where it was.
 pub fn maximize(_: *Windows, f: *Frame) void {
-    if (!f.fixed()) f.state = if (f.state == .maximized) .free else .maximized;
+    if (f.fixed()) return;
+    f.state = if (f.state == .maximized) .free else .maximized;
+    tell(f);
+}
+
+pub fn pin(_: *Windows, f: *Frame) void {
+    f.pinned = !f.pinned;
+    tell(f);
+}
+
+/// Between its layout being for every game and for this one.
+pub fn flip(_: *Windows, f: *Frame) void {
+    for (f.tabs.items) |p| p.flipped = p.in_game != null and p.in_game == f.page().in_game;
 }
 
 /// The screen may be another size, smaller than where some are.
@@ -586,6 +659,7 @@ pub fn dragged(w: *Windows, mouse: Vec2f) void {
 pub fn dropped(w: *Windows) void {
     const d = w.drag orelse return;
     w.drag = null;
+    defer tell(if (d.what == .move and d.what.move == .join) d.what.move.join else d.f);
     if (d.what != .move) return w.settle(d.f);
     switch (d.what.move) {
         .here => w.settle(d.f),
@@ -877,6 +951,27 @@ test "closed by the system, with every page it has" {
     f.viewport = 7;
     t.w.closeIn(7);
     try testing.expect(t.pages[0].frame == null and t.pages[1].frame == null and t.pages[2].frame != null);
+}
+
+test "a window's as it was left once it's arranged so, open or not, and where it first was with none" {
+    var t: Test = try .init();
+    defer t.w.deinit();
+    const p = t.pages[0];
+    const first = p.frame.?.rect;
+    try testing.expect(!p.placed);
+    t.w.grab(p.frame.?, .{ .x = 300, .y = 110 });
+    t.w.dragged(.{ .x = 350, .y = 130 });
+    t.w.dropped();
+    try testing.expect(p.placed and !t.pages[1].placed);
+    t.w.maximize(p.frame.?);
+    const left = Windows.layoutOf(p).?;
+    t.w.arrange(p, null);
+    try testing.expectEqual(first.w, p.frame.?.rect.w);
+    try testing.expect(p.frame.?.state == .free);
+    t.w.close(p);
+    t.w.arrange(p, left);
+    try t.w.open(p);
+    try testing.expectEqual(left, Windows.layoutOf(p).?);
 }
 
 test "pinned, it's still so once it's closed and opened, and let go on the game" {

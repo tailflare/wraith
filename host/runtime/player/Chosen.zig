@@ -112,6 +112,8 @@ fn load(c: *Chosen, a: std.mem.Allocator, in: For, path: []const u8) !void {
 /// How many names a path has after its first.
 fn depthOf(part: []const u8) u32 {
     if (std.mem.eql(u8, part, "tweakKeys")) return 1;
+    // Its plugin and key
+    if (std.mem.eql(u8, part, "windows") or std.mem.eql(u8, part, "windowScopes")) return 2;
     // Its plugin, whether it's values or scopes, then its group and its own
     return if (std.mem.eql(u8, part, "settings")) 4 else 0;
 }
@@ -168,6 +170,19 @@ pub fn write(c: *Chosen, at: Place, json: ?[]const u8) error{OutOfMemory}!void {
         if (c.roots != null) c.saver.changed(c.fibers, c, save);
     }
     if (at.in == .game) if (std.meta.stringToEnum(Part, at.path[0])) |part| c.told(part);
+}
+
+/// Removes everything saved under `first`, for every game and this one.
+pub fn forget(c: *Chosen, first: []const u8) void {
+    c.lock.lock();
+    defer c.lock.unlock();
+    for (&c.files.values) |*entries| for (entries.keys(), entries.values()) |k, *e| {
+        const rest = std.mem.cutPrefix(u8, k, first) orelse continue;
+        if (rest.len == 0 or rest[0] != 0) continue;
+        if (e.text) |t| c.a.free(t);
+        e.* = .{ .unsaved = true };
+    };
+    if (c.roots != null) c.saver.changed(c.fibers, c, save);
 }
 
 fn told(c: *Chosen, part: Part) void {

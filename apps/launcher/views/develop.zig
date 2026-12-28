@@ -25,8 +25,15 @@ pub fn show(p: Page, page: Ui.View) !void {
     for (machine.folders.items) |*f| {
         const one = folders.with(.{ .key = f.folder, .spacing = 6 }).card();
         const name = one.row();
-        name.with(.{ .size = .small, .grow = 1 }).text(f.folder.slice());
-        name.with(.{ .tone = .danger, .icon = .from("trash"), .tip = .from("Remove") }).button("", try p.press(Machine.removeFolder, .{ machine, f.folder.slice() }));
+        const folder = try p.a.dupe(u8, f.folder.slice());
+        name.with(.{ .size = .small, .grow = 1, .tone = if (f.on) .plain else .quiet }).text(folder);
+        name.with(.{ .tip = .from("Load the plugins in this folder") }).toggle("", f.on, try p.toggled(Machine.setFolder, .{ machine, folder }));
+        name.with(.{ .tone = .danger, .icon = .from("trash"), .tip = .from("Remove") }).button("", try p.press(Machine.removeFolder, .{ machine, folder }));
+        if (!f.on) {
+            const n = f.plugins.slice().len;
+            p.note(one, try p.print("{d} {s}, not loaded", .{ n, if (n == 1) "plugin" else "plugins" }));
+            continue;
+        }
         for (f.plugins.slice()) |*x| try plugin(p, one, x);
         for (f.problems.slice()) |why| one.with(.{ .tone = .danger }).text(try p.print("●  {s}", .{why.slice()}));
         if (f.plugins.slice().len == 0 and f.problems.slice().len == 0) p.note(one, "No plugins found");

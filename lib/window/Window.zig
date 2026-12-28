@@ -197,6 +197,18 @@ pub fn setShape(o: *Window, shape: Shape) void {
     }.f, .{shape});
 }
 
+/// Where its client area is on the screen.
+pub fn setRect(o: *Window, r: math.Rect) void {
+    o.update(struct {
+        fn f(w: *State, to: math.Rect) void {
+            w.shape.x = to.x;
+            w.shape.y = to.y;
+            w.shape.width = @max(to.width, 1);
+            w.shape.height = @max(to.height, 1);
+        }
+    }.f, .{r});
+}
+
 pub fn setTitle(o: *Window, title: []const u8) void {
     const wide = std.unicode.wtf8ToWtf16LeAllocZ(o.allocator, title) catch return;
     const was = was: {

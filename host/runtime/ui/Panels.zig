@@ -39,7 +39,12 @@ pub const Panel = struct {
 
     /// Null with `build` and `closed` dropped if it can't be.
     fn window(things: *Things, options: W.PanelOptions, build: Build, closed: Closed) ?*Panel {
-        return add(things, options, .window, build, closed);
+        return add(things, options, .{ .window = .{
+            .places = &things.display.places,
+            .chosen = things.settings.store.chosen,
+            .plugin = things.id,
+            .key = options.key.slice(),
+        } }, build, closed);
     }
 
     /// As `window`, but at an edge of the game.

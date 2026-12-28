@@ -12,6 +12,8 @@ const Things = @import("../Things.zig");
 const DockPanel = @import("DockPanel.zig");
 const Mode = @import("DockMode.zig");
 const Build = @import("Panels.zig").Build;
+const Places = @import("Places.zig");
+const ToolThread = @import("ToolThread.zig");
 const Picking = @import("../files/Picking.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
@@ -37,6 +39,18 @@ const logo_w = 39;
 
 const name_gap = 10;
 const bar_buttons = [_]frame.Button{ .maximize, .close };
+
+/// How the player left it.
+const Layout = struct {
+    /// While it isn't maximized.
+    rect: ?math.Rect = null,
+
+    maximized: bool = false,
+    mode: ?[]const u8 = null,
+
+    /// By their labels.
+    modes: std.json.ArrayHashMap(Dock.Saved) = .{},
+};
 
 thing: Things.Thing,
 a: std.mem.Allocator,
@@ -68,6 +82,30 @@ mode_at: os.atomic.Value(u32) = .init(0),
 theme: ?W.Theme = null,
 
 // Its thread's
+
+/// Its window's first, before its display's scale.
+size: math.Size,
+
+place: Places.Named,
+saved: ?Layout = null,
+
+/// What `saved` is in.
+saved_in: std.heap.ArenaAllocator,
+
+/// `saved` is only this game's.
+in_game: bool = false,
+
+/// `Places.resets` when `saved` was read.
+resets: u32,
+
+/// `signature` when it was last saved, and at the last frame. Null before its first.
+signed: ?u64 = null,
+
+last: u64 = 0,
+signed_at: usize = 0,
+
+/// Its window's been moved, and its panels follow at the next frame.
+moving: bool = false,
 
 framed: Things.Callback(Frame),
 
@@ -182,11 +220,17 @@ fn tryCreate(things: *Things, options: W.ToolOptions, framed: Frame) !*Docked {
         const x = try a.create(Docked);
         errdefer a.destroy(x);
         // References for its holder, itself until it ends, and its window
-        x.* = .{ .thing = .{ .things = things, .end = ends, .destroy = destroy, .refs = .init(3) }, .a = a, .themes = undefined, .arena = .init(a), .framed = undefined, .plain = undefined };
+        x.* = .{ .thing = .{ .things = things, .end = ends, .destroy = destroy, .refs = .init(3) }, .a = a, .themes = undefined, .arena = .init(a), .framed = undefined, .plain = undefined, .size = options.size, .place = undefined, .saved_in = .init(a), .resets = undefined };
         errdefer x.arena.deinit();
+        errdefer x.saved_in.deinit();
         x.themes = try .read(x.arena.allocator());
         x.name = try x.arena.allocator().dupe(u8, options.title.slice());
         x.plain = .init(a, things);
+        const places = &things.display.places;
+        x.resets = places.resets.load(.acquire);
+        x.place = try .copy(.{ .places = places, .chosen = things.settings.store.chosen, .plugin = things.id, .key = options.key.slice() }, x.arena.allocator());
+        x.in_game = x.place.inGame();
+        x.saved = x.place.read(x.saved_in.allocator(), Layout);
         try things.addProviding(&x.thing, .{ .kind = .tool, .name = options.key.slice() });
         break :make x;
     };
@@ -198,6 +242,7 @@ fn tryCreate(things: *Things, options: W.ToolOptions, framed: Frame) !*Docked {
     // It ends with this, on an error too
     const tool = Tool.open(a, things, .{
         .window = options,
+        .at = x.whereSaved(),
         .theme = x.themes.of(api.theme()).*,
         .ctx = x,
         .places = .{ .ctx = x, .rebase = rebase, .moved = moved, .close = closeIn },
@@ -250,6 +295,7 @@ pub fn ends(t: *Things.Thing) void {
 fn destroy(t: *Things.Thing) void {
     const x = t.as(Docked);
     x.arena.deinit();
+    x.saved_in.deinit();
     x.a.destroy(x);
 }
 
@@ -451,6 +497,8 @@ fn commandsOfPanels(ctx: *anyopaque, m: *kit.Menu) void {
 
 /// Handles requests since the last frame.
 fn follow(x: *Docked) void {
+    // What comes and goes by itself isn't the player's change
+    var changes = false;
     var gone: ?*DockPanel = null;
     var fresh: ?*DockPanel = null;
     {
@@ -469,31 +517,191 @@ fn follow(x: *Docked) void {
             i += 1;
             p.tell();
             if (p.placed or p.page.document != null) continue;
+            x.pages.ensureUnusedCapacity(x.a, 1 + count(fresh)) catch continue;
             p.placed = true;
-            x.pages.append(x.a, &p.page) catch {
-                p.placed = false;
-                continue;
-            };
             p.next = null;
             var last = &fresh;
             while (last.*) |one| last = &one.next;
             last.* = p;
         }
     }
+    for (x.doing.items) |one| changes = changes or one == .add_mode;
+    changes = x.signed != null and (changes or gone != null or fresh != null);
+    if (changes and x.signature() != x.signed.?) x.save(null);
+    defer x.doing.clearRetainingCapacity();
     while (gone) |p| {
         gone = p.next;
         x.hide(&p.page);
         if (std.mem.findScalar(*Dock.Page, x.pages.items, &p.page)) |i| _ = x.pages.orderedRemove(i);
         p.letGo();
     }
+    var next = fresh;
+    while (next) |p| : (next = p.next) x.pages.appendAssumeCapacity(&p.page);
     for (x.doing.items) |one| if (one == .add_mode) x.take(one.add_mode);
-    while (fresh) |p| {
-        fresh = p.next;
-        if (x.modes.items.len == 0) x.plain.dock.open(&p.page) catch {};
-        for (x.modes.items) |m| m.dock.add(&p.page) catch {};
+    if (fresh) |first| {
+        if (x.modes.items.len == 0) x.settle(&x.plain, first) catch {};
+        for (x.modes.items) |m| x.settle(m, first) catch {};
     }
+    if (changes) x.sign();
     for (x.doing.items) |one| x.do(one);
-    x.doing.clearRetainingCapacity();
+}
+
+fn count(first: ?*DockPanel) usize {
+    var n: usize = 0;
+    var next = first;
+    while (next) |p| : (next = p.next) n += 1;
+    return n;
+}
+
+/// Puts new panels where the player had them in `m`, or where it says.
+fn settle(x: *Docked, m: *Mode, first: *DockPanel) !void {
+    const saved = x.savedOf(m);
+    var next: ?*DockPanel = first;
+    if (saved) |s| while (next) |p| : (next = p.next) {
+        if (m.dock.find(&p.page) == null and s.opens(p.page.id)) return x.layOut(m);
+    };
+    next = first;
+    while (next) |p| : (next = p.next) {
+        if (m.dock.find(&p.page) != null) continue;
+        if (saved) |s| if (s.closes(p.page.id)) continue;
+        if (m == &x.plain) try m.dock.open(&p.page) else try m.dock.add(&p.page);
+    }
+}
+
+fn savedOf(x: *const Docked, m: *const Mode) ?*const Dock.Saved {
+    return if (x.saved) |*s| s.modes.map.getPtr(m.label) else null;
+}
+
+/// Puts its panels as the player had them, or as it says.
+fn layOut(x: *Docked, m: *Mode) error{OutOfMemory}!void {
+    if (m.dock.documents == null) for (x.modes.items) |other| if (other.dock.documents != null) {
+        try m.dock.giveDocuments(&other.dock);
+        break;
+    };
+    try m.put(x.pages.items, x.savedOf(m));
+    for (m.dock.outs.items) |o| o.at = x.on.fitted(o.at);
+}
+
+/// Changes as anything that's saved does.
+fn signature(x: *Docked) u64 {
+    const w = x.on.window;
+    // It's nowhere
+    if (w.isMinimized()) return x.signed orelse 0;
+    var h: std.hash.Wyhash = .init(x.at);
+    const maximized = w.isMaximized();
+    h.update(&.{@intFromBool(maximized)});
+    if (!maximized) h.update(std.mem.asBytes(&w.rect()));
+    h.update(std.mem.asBytes(&x.plain.dock.signature()));
+    for (x.modes.items) |m| h.update(std.mem.asBytes(&m.dock.signature()));
+    return h.final();
+}
+
+fn sign(x: *Docked) void {
+    x.signed = x.signature();
+    x.signed_at = x.at;
+    x.plain.signed = x.plain.dock.signature();
+    for (x.modes.items) |m| m.signed = m.dock.signature();
+}
+
+/// Saves what the player changed, once it's let go.
+fn watch(x: *Docked) void {
+    if (x.moving) return;
+    const was = x.signed orelse return x.sign();
+    const now = x.signature();
+    defer x.last = now;
+    if (now == was or now != x.last) return;
+    if (@as(u8, @bitCast(x.thing.things.api.windows().mouse().buttons)) == 0) x.save(null);
+}
+
+/// Without the changes in `except`.
+fn save(x: *Docked, except: ?*const Mode) void {
+    x.trySave(except) catch log.err("Out of memory to save where {s} is", .{x.name});
+    x.sign();
+}
+
+fn trySave(x: *Docked, except: ?*const Mode) error{OutOfMemory}!void {
+    var arena: std.heap.ArenaAllocator = .init(x.a);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var to = try x.window(a);
+    if (x.modes.items.len == 0) try x.saveMode(a, &to, &x.plain, except);
+    for (x.modes.items) |m| try x.saveMode(a, &to, m, except);
+    x.place.save(to);
+    x.reread();
+}
+
+/// `saved`, with its window as it is.
+fn window(x: *Docked, a: std.mem.Allocator) error{OutOfMemory}!Layout {
+    var to: Layout = x.saved orelse .{};
+    to.modes.map = try to.modes.map.clone(a);
+    const w = x.on.window;
+    if (!w.isMinimized()) {
+        to.maximized = w.isMaximized();
+        if (!to.maximized) to.rect = w.rect();
+    }
+    // One that isn't here yet is still the one it was in
+    if (x.at != x.signed_at) to.mode = x.current().label;
+    return to;
+}
+
+fn saveMode(x: *Docked, a: std.mem.Allocator, to: *Layout, m: *const Mode, except: ?*const Mode) !void {
+    if (m == except) {
+        _ = to.modes.map.orderedRemove(m.label);
+        return;
+    }
+    if (m.dock.signature() == m.signed) return;
+    var now = try m.dock.save(a, x.pages.items);
+    if (to.modes.map.getPtr(m.label)) |was| try now.addAbsent(a, was, x.pages.items);
+    try to.modes.map.put(a, m.label, now);
+}
+
+fn reread(x: *Docked) void {
+    var arena: std.heap.ArenaAllocator = .init(x.a);
+    x.in_game = x.place.inGame();
+    x.saved = x.place.read(arena.allocator(), Layout);
+    x.saved_in.deinit();
+    x.saved_in = arena;
+}
+
+/// Where its window goes.
+fn whereSaved(x: *const Docked) ToolThread.At {
+    const s = x.saved orelse return .{};
+    return .{ .rect = s.rect, .maximized = s.maximized };
+}
+
+/// All of it as in `saved`, its panels at the next frame, once they're counted from where it is.
+fn move(x: *Docked) void {
+    x.on.thread.place(x.size, x.whereSaved());
+    x.moving = true;
+}
+
+/// What's left of `move`, or all of it once every window's put back.
+fn catchUp(x: *Docked) void {
+    const resets = x.place.places.resets.load(.acquire);
+    if (resets != x.resets) {
+        x.resets = resets;
+        x.reread();
+        return x.move();
+    }
+    if (!x.moving) return;
+    x.moving = false;
+    if (x.modes.items.len == 0) x.layOut(&x.plain) catch {};
+    for (x.modes.items) |m| x.layOut(m) catch {};
+    const label = if (x.saved) |s| s.mode orelse "" else "";
+    x.enterMode(for (x.modes.items, 0..) |m, i| {
+        if (std.mem.eql(u8, m.label, label)) break i;
+    } else 0);
+    x.sign();
+}
+
+/// Between its layout being for every game and for this one.
+fn flip(x: *Docked) void {
+    if (x.signed != null and x.signature() != x.signed.?) x.save(null);
+    var arena: std.heap.ArenaAllocator = .init(x.a);
+    defer arena.deinit();
+    const goes = x.place.flip(x.window(arena.allocator()) catch return);
+    x.reread();
+    if (goes) x.move();
 }
 
 fn forEachDock(x: *Docked, p: *Dock.Page, comptime f: fn (d: *Dock, p: *Dock.Page) void) void {
@@ -512,20 +720,27 @@ fn take(x: *Docked, m: *Mode) void {
 fn tryTake(x: *Docked, m: *Mode) !void {
     try x.modes.ensureUnusedCapacity(x.a, 1);
     m.of = x;
-    try m.put(x.pages.items);
+    try m.put(x.pages.items, x.savedOf(m));
+    for (m.dock.outs.items) |o| o.at = x.on.fitted(o.at);
     if (x.modes.items.len == 0) {
         if (m.dock.documents != null) try x.plain.dock.giveDocuments(&m.dock);
         x.plain.dock.deinit();
         x.plain.dock = .init(x.a);
     }
     x.modes.appendAssumeCapacity(m);
+    const label = if (x.saved) |s| s.mode orelse return else return;
+    if (std.mem.eql(u8, m.label, label)) x.enterMode(x.modes.items.len - 1);
 }
 
 fn do(x: *Docked, one: Ask) void {
     switch (one) {
         .add_mode => return,
         .mode => |to| return x.enterMode(to),
-        .put_back => return x.arrange() catch log.err("Out of memory to reset a tool's layout", .{}),
+        .put_back => {
+            x.save(x.current());
+            x.layOut(x.current()) catch log.err("Out of memory to reset a tool's layout", .{});
+            return x.sign();
+        },
         .part => |p| {
             const s = x.strips.getPtr(p.which);
             if (s.*) |old| x.letGoPart(old);
@@ -569,15 +784,6 @@ fn modeWith(x: *const Docked, page: *const Dock.Page) ?usize {
     if (x.modes.items.len == 0 or x.modes.items[x.at].dock.documents != null) return null;
     for (x.modes.items, 0..) |m, i| if (m.dock.documents != null) return i;
     return null;
-}
-
-fn arrange(x: *Docked) !void {
-    const m = x.current();
-    if (m.dock.documents == null) for (x.modes.items) |other| if (other.dock.documents != null) {
-        try m.dock.giveDocuments(&other.dock);
-        break;
-    };
-    try m.put(x.pages.items);
 }
 
 /// Runs the plugin's, if it's still to be.
@@ -635,6 +841,7 @@ fn draw(ctx: *anyopaque, tool: *Tool, s: *kit.Surface) void {
     const x = of(ctx);
     const w = &s.ui;
     x.on = tool;
+    x.catchUp();
     x.follow();
     x.tell(true);
     x.follow();
@@ -672,6 +879,7 @@ fn draw(ctx: *anyopaque, tool: *Tool, s: *kit.Surface) void {
     x.drawBar(w, .{ .x = 0, .y = 0, .w = all.w, .h = frame.high });
     if (x.strips.get(.status)) |one| drawStatus(one, w, .{ .x = 0, .y = inside.bottom(), .w = all.w, .h = low });
     frame.finish(w, c.ImGui_GetMainViewport().?, all, .{ .lit = x.lit, .whole = x.maximized });
+    x.watch();
     var i: usize = 0;
     while (i < x.picks.items.len) {
         const p = x.picks.items[i];
@@ -689,7 +897,8 @@ fn drawBar(x: *Docked, w: *kit.Widgets, r: Rect) void {
     frame.banner(w, r, .{ .lit = x.lit });
     const in: Rect = .{ .x = r.x, .y = r.y + 2, .w = r.w, .h = r.h - 3 };
     w.mascot(.{ .x = in.x + 21, .y = in.y + 16 }, 30, .{ .look = .plain, .floats = false, .shadow = false });
-    const hit, const buttons = frame.buttons(w, r, &bar_buttons, x.maximized);
+    const all = [_]frame.Button{if (x.in_game) .this_game else .every_game} ++ bar_buttons;
+    const hit, const buttons = frame.buttons(w, r, &all, x.maximized);
     const style = w.display(11, 1.2).in(w.theme.colors.text);
     const before = logo_w + @ceil(style.width(x.name)) + name_gap;
     w.p.textIn(style, .{ .x = in.x + logo_w, .y = in.y, .w = @max(@min(before, buttons - in.x) - logo_w, 1), .h = in.h }, .left, x.name);
@@ -697,6 +906,7 @@ fn drawBar(x: *Docked, w: *kit.Widgets, r: Rect) void {
         .minimize => {},
         .maximize => x.on.window.setMaximized(!x.maximized),
         .close => x.on.hide(),
+        .every_game, .this_game => x.flip(),
     };
     x.grips.clearRetainingCapacity();
     const b = x.strips.get(.bar) orelse {
@@ -749,6 +959,7 @@ fn outBar(ctx: *anyopaque, w: *kit.Widgets, o: *Dock.Out, r: Rect) void {
         .minimize => {},
         .maximize => its.setMaximized(!maximized),
         .close => x.closing = o.viewport,
+        .every_game, .this_game => {},
     };
 }
 

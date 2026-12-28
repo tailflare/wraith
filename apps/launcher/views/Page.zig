@@ -21,6 +21,7 @@ pub const edge = 40;
 const Press = kit.handlers.Press;
 const Toggled = kit.handlers.Toggled;
 const Typed = kit.handlers.Typed;
+const Searched = kit.handlers.Searched;
 const Picked = kit.handlers.Picked;
 
 pub fn print(p: Page, comptime format: []const u8, args: anytype) ![]const u8 {
@@ -43,6 +44,10 @@ pub fn toggled(p: Page, comptime func: anytype, args: anytype) !Toggled {
 
 pub fn typed(p: Page, comptime func: anytype, args: anytype) !Typed {
     return kit.handlers.typed(p.a, func, args);
+}
+
+pub fn searched(p: Page, comptime func: anytype, args: anytype) !Searched {
+    return kit.handlers.searched(p.a, func, args);
 }
 
 pub fn picked(p: Page, comptime func: anytype, args: anytype) !Picked {

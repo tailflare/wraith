@@ -526,7 +526,7 @@ fn placeOf(v: *const Viewports, r: math.Rect) Rect {
 }
 
 /// Converts from screen pixels. `size` is used for sizes if they scale differently.
-fn unitsOf(v: *const Viewports, r: math.Rect, size: ?f32) Rect {
+pub fn unitsOf(v: *const Viewports, r: math.Rect, size: ?f32) Rect {
     return .{
         .x = @as(f32, @floatFromInt(r.x - v.origin.x)) / v.main.each.x,
         .y = @as(f32, @floatFromInt(r.y - v.origin.y)) / v.main.each.y,
@@ -535,14 +535,19 @@ fn unitsOf(v: *const Viewports, r: math.Rect, size: ?f32) Rect {
     };
 }
 
+/// In screen pixels.
+pub fn screenRect(v: *const Viewports, r: Rect) math.Rect {
+    return .{
+        .x = v.origin.x + @as(i32, @intFromFloat(@round(r.x * v.main.each.x))),
+        .y = v.origin.y + @as(i32, @intFromFloat(@round(r.y * v.main.each.y))),
+        .width = @intFromFloat(@max(@round(r.w * v.main.one), 1)),
+        .height = @intFromFloat(@max(@round(r.h * v.main.one), 1)),
+    };
+}
+
 /// Its place on the screen. Ignores changes under a unit, as ImGui uses whole numbers.
 fn rectOf(v: *const Viewports, vp: *const c.ImGuiViewport, is: ?math.Rect) math.Rect {
-    var out: math.Rect = .{
-        .x = v.origin.x + @as(i32, @intFromFloat(@round(vp.Pos.x * v.main.each.x))),
-        .y = v.origin.y + @as(i32, @intFromFloat(@round(vp.Pos.y * v.main.each.y))),
-        .width = @intFromFloat(@max(@round(vp.Size.x * v.main.one), 1)),
-        .height = @intFromFloat(@max(@round(vp.Size.y * v.main.one), 1)),
-    };
+    var out = v.screenRect(.{ .x = vp.Pos.x, .y = vp.Pos.y, .w = vp.Size.x, .h = vp.Size.y });
     const r = is orelse return out;
     if (near(out.x, r.x, v.main.each.x) and near(out.y, r.y, v.main.each.y)) {
         out.x = r.x;

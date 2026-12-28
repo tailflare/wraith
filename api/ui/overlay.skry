@@ -137,6 +137,9 @@ trait Overlay {
 
     /// Hides everything over the game, until dropped or the player opens the bar, which calls `ended`.
     fn hide(ended: fn() void) ?Skry.Owned;
+
+    /// Puts every window and tool where it first was, in every game, and forgets which were only for this one.
+    fn putWindowsBack() void;
 }
 
 /// What the player's been told in this game.

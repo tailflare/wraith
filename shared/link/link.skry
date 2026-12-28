@@ -132,6 +132,9 @@ struct Joined {
 
     /// The engine a plugin's tag for the game says, over what detection found.
     engine: ?Wraith.EngineInfo,
+
+    /// Which of the site's games it is, if the player said.
+    game: ?string,
 }
 
 /// How the player wants Wraith to look.

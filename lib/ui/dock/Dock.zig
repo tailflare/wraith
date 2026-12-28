@@ -8,6 +8,7 @@ const Rect = @import("../draw/paint.zig").Rect;
 const Menu = @import("../widgets/Menu.zig");
 const Tools = @import("../widgets/Tools.zig");
 const painting = @import("painting.zig");
+pub const Saved = @import("Saved.zig");
 
 const Dock = @This();
 
@@ -299,7 +300,11 @@ fn free(d: *Dock, n: *Node) void {
 
 /// Arranges `pages` and the open documents as in `plan`.
 pub fn set(d: *Dock, plan: *const Plan, pages: []const *Page) error{OutOfMemory}!void {
-    const root = try d.make(plan, pages);
+    try d.become(plan, try d.make(plan, pages));
+}
+
+/// `root` in place of all there is but its documents.
+fn become(d: *Dock, plan: ?*const Plan, root: ?*Node) error{OutOfMemory}!void {
     const last = d.document;
     if (if (root) |n| forDocuments(n) else null) |n| {
         errdefer d.free(root.?);
@@ -354,6 +359,121 @@ fn join(d: *Dock, axis: Axis, part: f32, first: *Node, second: *Node) !*Node {
     return out;
 }
 
+// As the player left it
+
+/// Its layout, allocated with `a`. `pages` are all but documents, and their ids aren't copied.
+pub fn save(d: *const Dock, a: std.mem.Allocator, pages: []const *Page) error{OutOfMemory}!Saved {
+    var outs: std.ArrayList(Saved.Window) = .empty;
+    var none = false;
+    for (d.outs.items) |o| if (try saveIn(a, o.root, &none)) |root| try outs.append(a, .{ .at = o.at, .root = root });
+    var closed: std.ArrayList([]const u8) = .empty;
+    for (pages) |p| if (d.find(p) == null) try closed.append(a, p.id);
+    // The first place for documents is all it has
+    var documents = if (d.plan) |plan| plan.hasDocuments() else false;
+    return .{ .root = if (d.root) |n| try saveIn(a, n, &documents) else null, .outs = outs.items, .closed = closed.items };
+}
+
+/// Null if it only has documents, unless `documents` has a place for them left, which it takes.
+fn saveIn(a: std.mem.Allocator, n: *const Node, documents: *bool) error{OutOfMemory}!?Saved.Part {
+    switch (n.what) {
+        .tabs => |*t| {
+            var ids: std.ArrayList([]const u8) = .empty;
+            for (t.pages.items) |p| if (p.document == null) try ids.append(a, p.id);
+            const holds = t.documents and documents.*;
+            if (holds) documents.* = false;
+            if (ids.items.len == 0 and !holds) return null;
+            const shown = if (t.page()) |p| (if (p.document == null) p.id else null) else null;
+            return .{ .tabs = .{ .ids = ids.items, .shown = shown, .documents = holds, .away = t.away } };
+        },
+        .split => |s| {
+            const first = try saveIn(a, s.kids[0], documents);
+            const second = try saveIn(a, s.kids[1], documents);
+            const kids = try a.alloc(Saved.Part, 2);
+            kids[0] = first orelse return second;
+            kids[1] = second orelse return first;
+            const pair: Saved.Pair = .{ .part = s.part, .first = &kids[0], .second = &kids[1] };
+            return if (s.axis == .across) .{ .across = pair } else .{ .down = pair };
+        },
+    }
+}
+
+/// Arranges `pages` as in `saved`, and new ones and the open documents as in `plan`. With no plan, documents stay where they are.
+pub fn restore(d: *Dock, saved: *const Saved, plan: ?*const Plan, pages: []const *Page) error{OutOfMemory}!void {
+    if (plan == null and d.anyDocument() != null) {
+        for (pages) |p| if (d.find(p) == null and !saved.closes(p.id)) try d.settle(p);
+        return;
+    }
+    const root = if (saved.root) |*part| try d.remake(part, pages) else null;
+    // It's from before the plan had a place for documents
+    if (plan) |planned_| if (planned_.hasDocuments() and (root == null or forDocuments(root.?) == null)) {
+        if (root) |n| d.free(n);
+        return d.set(planned_, pages);
+    };
+    try d.become(plan, root);
+    for (saved.outs) |*one| {
+        const n = try d.remake(&one.root, pages) orelse continue;
+        errdefer d.free(n);
+        try d.addOut(n, one.at);
+    }
+    for (pages) |p| if (d.find(p) == null and !saved.closes(p.id)) {
+        if (plan == null) try d.settle(p) else try d.add(p);
+    };
+}
+
+/// Null if none of it's there.
+fn remake(d: *Dock, part: *const Saved.Part, pages: []const *Page) error{OutOfMemory}!?*Node {
+    switch (part.*) {
+        .tabs => |of| {
+            var tabs: Node.Tabs = .{ .documents = of.documents, .away = of.away };
+            errdefer tabs.pages.deinit(d.a);
+            for (of.ids) |id| for (pages) |p| if (std.mem.eql(u8, p.id, id)) {
+                if (of.shown) |shown| if (std.mem.eql(u8, shown, id)) {
+                    tabs.picked = tabs.pages.items.len;
+                };
+                try tabs.pages.append(d.a, p);
+            };
+            if (tabs.pages.items.len == 0 and !tabs.documents) return null;
+            return try d.node(.{ .what = .{ .tabs = tabs } });
+        },
+        .across, .down => |pair, axis| {
+            const first = try d.remake(pair.first, pages);
+            errdefer if (first) |n| d.free(n);
+            const second = try d.remake(pair.second, pages);
+            errdefer if (second) |n| d.free(n);
+            return try d.join(if (axis == .across) .across else .down, std.math.clamp(pair.part, 0, 1), first orelse return second, second orelse return first);
+        },
+    }
+}
+
+/// Changes as anything `save` gives does. Allocates nothing.
+pub fn signature(d: *const Dock) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    if (d.root) |n| sign(&h, n);
+    for (d.outs.items) |o| {
+        h.update(std.mem.asBytes(&o.at));
+        sign(&h, o.root);
+    }
+    return h.final();
+}
+
+fn sign(h: *std.hash.Wyhash, n: *const Node) void {
+    switch (n.what) {
+        .tabs => |*t| {
+            h.update(&.{ 0, @intFromBool(t.documents), @intFromBool(t.away) });
+            const shown = t.page();
+            for (t.pages.items) |p| if (p.document == null) {
+                h.update(p.id);
+                h.update(&.{@intFromBool(p == shown)});
+            };
+        },
+        .split => |*s| {
+            h.update(&.{ 1, @intFromBool(s.axis == .across) });
+            h.update(std.mem.asBytes(&s.part));
+            for (s.kids) |k| sign(h, k);
+        },
+    }
+}
+
 // Its current pages
 
 /// Null if it isn't in the dock or floating.
@@ -404,11 +524,11 @@ pub fn open(d: *Dock, p: *Page) error{OutOfMemory}!void {
     d.use(p);
 }
 
-/// Adds it where the plan says, if it does, after the others there. What's shown doesn't change.
+/// Adds it where the plan says, if it does, after the others there, or where there's most room if they've all gone.
 pub fn add(d: *Dock, p: *Page) error{OutOfMemory}!void {
     const plan = d.plan orelse return;
     if (!plan.has(p.id) or d.find(p) != null) return;
-    if (d.root) |root| _ = try d.planned(root, plan, p) else d.root = try d.alone(p);
+    try d.settle(p);
 }
 
 /// Like `open`, but in its own window at `r` if it isn't open yet.
@@ -418,10 +538,16 @@ pub fn openOut(d: *Dock, p: *Page, r: Rect) error{OutOfMemory}!void {
 }
 
 fn newOut(d: *Dock, p: *Page, r: Rect) !void {
+    const n = try d.alone(p);
+    errdefer d.free(n);
+    try d.addOut(n, r);
+}
+
+/// `root` is its from here.
+fn addOut(d: *Dock, root: *Node, r: Rect) !void {
     try d.outs.ensureUnusedCapacity(d.a, 1);
     const o = try d.a.create(Out);
-    errdefer d.a.destroy(o);
-    o.* = .{ .id = d.outs_made, .root = try d.alone(p), .at = r };
+    o.* = .{ .id = d.outs_made, .root = root, .at = r };
     d.outs_made += 1;
     d.outs.appendAssumeCapacity(o);
 }
@@ -1293,6 +1419,86 @@ test "a page dragged off its window has one of its own, which others join, till 
     try testing.expectEqual(1, t.d.outs.items.len);
     // Where it's planned
     try t.expect(1, .{ 257, 0, 750, 600 });
+}
+
+test "as it was left, through JSON, with pages that weren't there then as planned" {
+    var t: Test = undefined;
+    try t.open();
+    defer t.d.deinit();
+    t.d.outside = .{ .window = .{ .x = -10, .y = -30, .w = 1027, .h = 650 }, .ctx = &t, .bar = noBar };
+    t.d.find(&t.pages[0]).?.over.?.what.split.part = 0.4;
+    t.d.takeOut(&t.pages[1]);
+    try t.d.open(&t.pages[3]);
+    t.d.splitOff(&t.pages[3], .bottom);
+    t.d.close(&t.pages[2]);
+    const was = t.d.signature();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try std.json.Stringify.valueAlloc(a, try t.d.save(a, &.{ &t.pages[0], &t.pages[1], &t.pages[2], &t.pages[3] }), .{});
+    const saved = try std.json.parseFromSliceLeaky(Saved, a, text, .{});
+
+    try t.d.set(&Test.plan, &.{&t.pages[0]});
+    try testing.expect(t.d.signature() != was);
+    try t.d.restore(&saved, &Test.plan, &.{ &t.pages[3], &t.pages[2], &t.pages[1], &t.pages[0] });
+    try testing.expectEqual(was, t.d.signature());
+    try testing.expect(t.d.outOf(&t.pages[1]) != null);
+    try testing.expectEqual(null, t.d.find(&t.pages[2]));
+
+    // It said nothing of this one
+    const less: Saved = .{ .root = .{ .tabs = .{ .ids = &.{"d"} } } };
+    try t.d.restore(&less, &Test.plan, &.{ &t.pages[0], &t.pages[3] });
+    try testing.expect(t.d.find(&t.pages[0]) != null and t.d.outs.items.len == 0);
+}
+
+test "one that isn't there as it's saved keeps its place, with what it was with or beside" {
+    var t: Test = undefined;
+    try t.open();
+    defer t.d.deinit();
+    const all = [_]*Page{ &t.pages[0], &t.pages[1], &t.pages[2], &t.pages[3] };
+    try t.d.set(&Test.plan, &all);
+    t.d.outside = .{ .window = .{ .x = -10, .y = -30, .w = 1027, .h = 650 }, .ctx = &t, .bar = noBar };
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (all, 0..) |gone, i| for ([_]bool{ false, true }) |out| {
+        // The plan doesn't have it, so it's only ever out
+        if (i == 3 and !out) continue;
+        try t.d.set(&Test.plan, &all);
+        if (out) try t.d.openOut(gone, .{ .x = 1100, .y = 10, .w = 200, .h = 100 });
+        if (out) t.d.takeOut(gone);
+        const was = t.d.signature();
+        const first = try t.d.save(a, &all);
+        var rest = all;
+        std.mem.swap(*Page, &rest[i], &rest[3]);
+        t.d.remove(gone);
+        var now = try t.d.save(a, rest[0..3]);
+        try testing.expect(!now.opens(gone.id) and !now.closes(gone.id));
+        try now.addAbsent(a, &first, rest[0..3]);
+        try testing.expect(now.opens(gone.id));
+        try t.d.restore(&now, &Test.plan, &all);
+        try testing.expect(t.d.find(gone) != null);
+        try testing.expectEqual(out, t.d.outOf(gone) != null);
+        // Its order among its tabs may have changed
+        if (out) try testing.expectEqual(was, t.d.signature());
+    };
+}
+
+test "documents stay open as a layout's restored, and have their place in it" {
+    var t: Docs = undefined;
+    try t.open();
+    defer t.d.deinit();
+    for (3..5) |i| try t.d.open(&t.pages[i]);
+    t.d.close(&t.pages[2]);
+    const was = t.d.signature();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const saved = try t.d.save(arena.allocator(), &.{ &t.pages[0], &t.pages[1], &t.pages[2] });
+    try t.put();
+    try t.d.restore(&saved, &Docs.plan, &.{ &t.pages[0], &t.pages[1], &t.pages[2] });
+    try testing.expectEqual(was, t.d.signature());
+    try testing.expectEqual([4]f32{ 257, 0, 750, 607 }, t.at(3));
+    try testing.expectEqual(t.d.find(&t.pages[3]), t.d.find(&t.pages[4]));
 }
 
 test "a window's closed with all its pages" {

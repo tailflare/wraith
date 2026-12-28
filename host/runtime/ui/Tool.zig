@@ -29,6 +29,8 @@ const unseen_ms = 30;
 pub const Options = struct {
     window: W.ToolOptions,
 
+    at: ToolThread.At = .{},
+
     /// Its theme, until `draw` gives the widgets another.
     theme: kit.Theme,
 
@@ -97,7 +99,7 @@ pub fn open(a: std.mem.Allocator, things: *Things, options: Options) !*Tool {
         return err;
     };
     x.* = .{ .a = a, .api = things.api, .options = options, .picker = .{ .input = things.api.input() } };
-    x.thread = ToolThread.create(things, options.window, .of(x)) catch |err| {
+    x.thread = ToolThread.create(things, options.window, options.at, .of(x)) catch |err| {
         x.drop();
         x.release();
         return err;
@@ -134,6 +136,13 @@ pub fn isFocused(x: *const Tool) bool {
 /// The window of `viewport`, or null if it doesn't exist yet. Only on its own thread.
 pub fn windowOf(x: *Tool, viewport: c.ImGuiID) ?W.Window {
     return if (viewport == 0) null else x.viewports.windowOf(viewport);
+}
+
+/// `r` of its frame, or in view if there's nothing there. In `draw`.
+pub fn fitted(x: *const Tool, r: kit.paint.Rect) kit.paint.Rect {
+    const at = x.viewports.screenRect(r);
+    const to = native.fitted(x.a, at) catch return r;
+    return if (std.meta.eql(at, to)) r else x.viewports.unitsOf(to, x.viewports.main.one);
 }
 
 // `ToolThread.Content`
@@ -286,6 +295,7 @@ fn paint(ctx: *anyopaque, s: *kit.Surface) void {
     x.picker.step();
     s.ui.chords = x.picker.chords();
     x.options.draw(x.options.ctx, x, s);
+    s.glitch(if (x.ready.load(.acquire)) &x.thread.comes else &.{});
 }
 
 fn after(x: *Tool) void {

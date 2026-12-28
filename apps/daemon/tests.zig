@@ -329,7 +329,12 @@ test "dev folders" {
     const added = try rt.await(c.io(), daemon.devAdd(folder));
     try testing.expectEqual(1, added.len);
     try testing.expectEqualStrings("example.mine", added[0].plugins.slice()[0].id.slice());
+    try testing.expect(added[0].on);
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.machine())).dev.len);
+    try testing.expectError(error.NotFound, rt.await(c.io(), daemon.setDevFolder("C:\\example", false)));
+    const off = try rt.await(c.io(), daemon.setDevFolder(folder, false));
+    try testing.expect(!off[0].on);
+    try testing.expectEqual(1, off[0].plugins.len);
     try testing.expectEqual(0, (try rt.await(c.io(), daemon.devRemove(folder))).len);
 }
 
@@ -426,6 +431,72 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectEqualStrings("wraith.io", (try rt.await(c.io(), daemon.readPackage(same))).repository.optional().?);
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.installPackage(same))).len);
     try testing.expectEqualStrings("wraith.io", (try rt.await(c.io(), daemon.available(null)))[0].repository.optional().?);
+}
+
+test "a game added by hand is one of the site's once it's linked" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const pair = installing.keys.generate(io);
+    var sha: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash("a picture", &sha, .{});
+    const at = try std.fmt.allocPrint(a, "pictures/{s}.jpg", .{&std.fmt.bytesToHex(sha, .lower)});
+    try tmp.dir.createDirPath(io, "pictures");
+    try tmp.dir.writeFile(io, .{ .sub_path = at, .data = "a picture" });
+    const site = try std.fmt.allocPrint(a, "{{\"games\":{{\"other\":{{\"name\":\"Other\"}},\"kai\":{{\"name\":\"Kai\",\"engine\":\"fdk\",\"wide\":\"{s}\"}}}},\"ids\":{{\"kai\":\"kai\",\"steam.1\":\"kai\",\"other\":\"other\"}}}}", .{at});
+    for ([_][2][]const u8{ .{ plugins.Index.file_name, "{\"plugins\":[],\"disabled\":[],\"pulled\":[]}" }, .{ "games.json", site } }) |f| {
+        try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+        try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.sig", .{f[0]}), .data = &try installing.keys.sign(f[1], &pair.secret) });
+    }
+    try tmp.dir.createDirPath(io, "My Kai");
+    try tmp.dir.writeFile(io, .{ .sub_path = "My Kai/start.exe", .data = "MZ" });
+
+    var r: Running = undefined;
+    try r.start("linked", .{ .bin = try std.fs.path.join(a, &.{ top, "bin" }), .catalog = .{ .url = top, .key = &pair.public } });
+    defer r.finish();
+    var c: Client = undefined;
+    try c.connect(r.name(), try commands.unit(testing.allocator));
+    defer c.close();
+    const daemon = try c.client(C.Daemon, "Wraith.Commands.Daemon");
+    try c.line.start();
+
+    const id = try a.dupe(u8, (try rt.await(c.io(), daemon.addGame(try std.fs.path.join(a, &.{ top, "My Kai", "start.exe" })))).id.slice());
+    try testing.expect(try rt.await(c.io(), daemon.picture(id, .wide)) == null);
+    const listed = try rt.await(c.io(), daemon.siteGames());
+    try testing.expectEqual(2, listed.len);
+    try testing.expectEqualStrings("kai", listed[0].id.slice());
+    try testing.expectEqualStrings("Kai", listed[0].name.slice());
+    try testing.expectError(error.NotFound, rt.await(c.io(), daemon.linkGame(id, "nothing")));
+    try testing.expectError(error.NotFound, rt.await(c.io(), daemon.linkGame("local.other-1", "kai")));
+
+    // By any of its ids
+    try rt.await(c.io(), daemon.linkGame(id, "steam.1"));
+    {
+        const g = (try rt.await(c.io(), daemon.games()))[0];
+        try testing.expectEqualStrings("kai", g.game.optional().?);
+        try testing.expectEqualStrings("Kai", g.name.optional().?);
+        try testing.expectEqualStrings("fdk", g.engine.get().?.id.slice());
+    }
+    try testing.expectEqualStrings("a picture", (try rt.await(c.io(), daemon.picture(id, .wide))).?.data.slice());
+    {
+        var game: Client = undefined;
+        try game.connect(r.name(), try link.unit(testing.allocator));
+        defer game.close();
+        const joining = try game.client(L.Daemon, "Wraith.Link.Daemon");
+        try game.line.start();
+        const joined = try rt.await(game.io(), joining.join(.{ .pid = 1234, .exe = .from("C:\\example\\start.exe"), .arch = .x64, .version = .from("0.0.0"), .install = .{ .id = .from(id) } }));
+        try testing.expectEqualStrings("kai", joined.game.optional().?);
+        try testing.expectEqualStrings("fdk", joined.engine.get().?.id.slice());
+    }
+
+    try rt.await(c.io(), daemon.linkGame(id, null));
+    const g = (try rt.await(c.io(), daemon.games()))[0];
+    try testing.expectEqual(null, g.game.optional());
+    try testing.expectEqualStrings("My Kai", g.name.optional().?);
 }
 
 test "a repository is added, installed from, and removed, and the site's stays" {
@@ -675,6 +746,13 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     const picked = try rt.await(cli.io(), daemon.useInstalled("wraith.shell", true));
     try testing.expect(picked[1].plugins.slice()[0].usesInstalled);
     try waitFor(&fake_runtime.replaced, 0);
+    _ = try rt.await(cli.io(), daemon.useInstalled("wraith.shell", false));
+    try waitFor(&fake_runtime.replaced, 1);
+
+    // Nor does anything in a dev folder that's off
+    _ = try rt.await(cli.io(), daemon.setDevFolder(shell, false));
+    try waitFor(&fake_runtime.replaced, 0);
+    try testing.expectEqual(3, fake_runtime.plugins.load(.acquire));
 
     // Two dev builds of one id are an error, so neither loads
     const twin = try r.plugin("dev3\\mine", "example.mine");

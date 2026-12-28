@@ -10,6 +10,7 @@ const Input = @import("input/Input.zig");
 const Windows = @import("ui/Windows.zig");
 const Editors = @import("ui/Editors.zig");
 const Panels = @import("ui/Panels.zig");
+const Places = @import("ui/Places.zig");
 const Tools = @import("ui/Tools.zig");
 const Overlay = @import("overlay/Overlay.zig");
 const Drawers = @import("drawers/Drawers.zig");
@@ -27,6 +28,9 @@ overlay: Overlay,
 drawers: Drawers,
 details: Details,
 editors: Editors,
+
+/// Where the player leaves its windows.
+places: Places,
 
 /// What its plugins provide.
 providers: Providers,
@@ -57,6 +61,7 @@ pub fn init(d: *Display, heaps: Heaps, fibers: *Fibers) void {
     d.drawers = .init(heaps.overlay);
     d.details = .init(heaps.overlay);
     d.editors = .init(heaps.overlay);
+    d.places = .{};
     d.providers = .{ .a = heaps.overlay };
     d.progress = .{};
     d.graphics.input = &d.input;
@@ -88,6 +93,7 @@ test {
     _ = Windows;
     _ = Tools;
     _ = Panels;
+    _ = Places;
     _ = Editors;
     _ = Overlay;
     _ = Drawers;

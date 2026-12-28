@@ -252,8 +252,8 @@ pub fn bringToFront(window: Handle, over: ?Handle) void {
 
 /// `window` over every other, the topmost too, without activating it.
 pub fn toTop(window: Handle) void {
-    // Windows can ignore `HWND_TOPMOST` after a key press elsewhere, unless this came first
-    if (!isTopmost(window)) _ = W.SetWindowPos(window, W.HWND_NOTOPMOST, 0, 0, 0, 0, raise);
+    // After a key press elsewhere, Windows ignores `HWND_TOPMOST` unless it's in front of our others
+    if (!isTopmost(window)) _ = W.SetWindowPos(window, W.HWND_TOP, 0, 0, 0, 0, raise);
     _ = W.SetWindowPos(window, W.HWND_TOPMOST, 0, 0, 0, 0, raise);
 }
 
@@ -455,6 +455,83 @@ pub fn centred(width: u32, height: u32) Rect {
     return .{ .x = area.x + @as(i32, @intCast((area.width - w) / 2)), .y = area.y + @as(i32, @intCast((area.height - h) / 2)), .width = w, .height = h };
 }
 
+/// `r`, or in view on the nearest display if its top can't be reached or it's too big for them.
+pub fn fitted(a: std.mem.Allocator, r: Rect) error{OutOfMemory}!Rect {
+    const all = try monitors(a);
+    defer a.free(all);
+    return fittedIn(all, r);
+}
+
+/// How much of a window's top has to be seen for it to be moved by.
+const least_top: Size = .{ .width = 100, .height = 16 };
+
+fn fittedIn(all: []const Monitor, r: Rect) Rect {
+    var on: ?*const Monitor = null;
+    var nearest: u64 = 0;
+    var seen: u64 = 0;
+    var reached = false;
+    for (all) |*m| {
+        const top = overlap(.{ .x = r.x, .y = r.y, .width = r.width, .height = @min(r.height, 32) }, m.work);
+        reached = reached or (top.width >= @min(least_top.width, r.width) and top.height >= @min(least_top.height, r.height));
+        const in = overlap(r, m.area);
+        seen += @as(u64, in.width) * in.height;
+        const from = apart(r, m.area);
+        if (on != null and (from > nearest or (from == nearest and @as(u64, in.width) * in.height <= size: {
+            const best = overlap(r, on.?.area);
+            break :size @as(u64, best.width) * best.height;
+        }))) continue;
+        on = m;
+        nearest = from;
+    }
+    const work = (on orelse return r).work;
+    const fits = r.width <= work.width and r.height <= work.height;
+    if (reached and (fits or seen == @as(u64, r.width) * r.height)) return r;
+    const width = @min(r.width, work.width);
+    const height = @min(r.height, work.height);
+    return .{
+        .x = std.math.clamp(r.x, work.x, work.x + @as(i32, @intCast(work.width - width))),
+        .y = std.math.clamp(r.y, work.y, work.y + @as(i32, @intCast(work.height - height))),
+        .width = width,
+        .height = height,
+    };
+}
+
+fn overlap(a: Rect, b: Rect) Rect {
+    const x = @max(a.x, b.x);
+    const y = @max(a.y, b.y);
+    return .{ .x = x, .y = y, .width = @intCast(@max(@min(endOf(a.x, a.width), endOf(b.x, b.width)) - x, 0)), .height = @intCast(@max(@min(endOf(a.y, a.height), endOf(b.y, b.height)) - y, 0)) };
+}
+
+/// How far, across and down.
+fn apart(a: Rect, b: Rect) u64 {
+    const x = @max(b.x - endOf(a.x, a.width), a.x - endOf(b.x, b.width), 0);
+    const y = @max(b.y - endOf(a.y, a.height), a.y - endOf(b.y, b.height), 0);
+    return @as(u64, @intCast(x)) + @as(u64, @intCast(y));
+}
+
+fn endOf(at: i32, size: u32) i32 {
+    return at + @as(i32, @intCast(size));
+}
+
+test "a saved place stays if it can be reached, over two displays too, and else is on the nearest" {
+    const one: Rect = .{ .width = 1920, .height = 1080 };
+    const two: Rect = .{ .x = 1920, .width = 1920, .height = 1080 };
+    var all: [2]Monitor = undefined;
+    for (&all, [_]Rect{ one, two }) |*m, area| m.* = .{ .area = area, .work = .{ .x = area.x, .width = area.width, .height = 1040 }, .dpi_scale = 1, .primary = area.x == 0, .handle = sys.none(Gdi.HMONITOR) };
+    const expect = std.testing.expectEqual;
+    for ([_]Rect{
+        .{ .x = 100, .y = 100, .width = 800, .height = 600 },
+        // Partly off
+        .{ .x = -500, .y = 900, .width = 800, .height = 600 },
+        .{ .x = 200, .y = 0, .width = 3000, .height = 1000 },
+    }) |r| try expect(r, fittedIn(&all, r));
+    // That display's gone
+    try expect(Rect{ .x = 1120, .y = 100, .width = 800, .height = 600 }, fittedIn(all[0..1], .{ .x = 2500, .y = 100, .width = 800, .height = 600 }));
+    try expect(Rect{ .x = 0, .y = 0, .width = 1920, .height = 1040 }, fittedIn(all[0..1], .{ .x = 200, .y = 0, .width = 3000, .height = 1200 }));
+    // Its top's above them
+    try expect(Rect{ .x = 2000, .y = 0, .width = 800, .height = 600 }, fittedIn(&all, .{ .x = 2000, .y = -300, .width = 800, .height = 600 }));
+}
+
 fn scaled(n: u32, by: f32) u32 {
     return std.math.lossyCast(u32, @as(f32, @floatFromInt(n)) * by);
 }
@@ -545,6 +622,20 @@ test "brought to front above a topmost window, and back out from among them" {
     bringToFront(w, null);
     pump();
     try std.testing.expect(!isTopmost(w));
+}
+
+test "topmost after a key press elsewhere, with another made since" {
+    const Keys = sys.Win32.UI.Input.KeyboardAndMouse;
+    const f24 = 0x87;
+    Keys.keybd_event(f24, 0, .{}, 0);
+    Keys.keybd_event(f24, 0, .{ .KEYEVENTF_KEYUP = true }, 0);
+    // Till Windows has seen it
+    os.thread.sleepMs(50);
+    const w = try createClear();
+    defer destroy(w);
+    const since = try createClear();
+    defer destroy(since);
+    try setTopmost(w, true);
 }
 
 test "left behind the taskbar, it isn't among the topmost" {

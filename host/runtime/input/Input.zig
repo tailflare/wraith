@@ -353,7 +353,7 @@ pub fn addWindow(i: *Input, w: Handle, is_tool: bool) error{OutOfMemory}!void {
 /// Before it's destroyed.
 pub fn removeWindow(i: *Input, w: Handle) void {
     // While it's still ours
-    if (i.focus()) |f| f.ourWindowClosing(w);
+    if (i.focus()) |f| f.ourWindowsClosing(&.{w});
     i.setTypingIn(w, .none);
     i.ours_lock.lock();
     defer i.ours_lock.unlock();
@@ -388,9 +388,18 @@ pub fn windowActivated(i: *Input, w: Handle) void {
     if (i.focus()) |f| f.ourWindowActivated(w);
 }
 
-/// Without activating.
+/// About to show, activated or not.
 pub fn windowShown(i: *Input, w: Handle) void {
     if (i.focus()) |f| f.ourWindowShown(w);
+}
+
+/// They closed, but show till `windowsLeft`. One with the focus gives it up now.
+pub fn windowsLeaving(i: *Input, all: []const Handle) void {
+    if (i.focus()) |f| f.ourWindowsLeaving(all);
+}
+
+pub fn windowsLeft(i: *Input, all: []const Handle) void {
+    if (i.focus()) |f| f.ourWindowsLeft(all);
 }
 
 /// Our window lost the focus to one of `thread`'s, from `WM_ACTIVATEAPP`'s lParam.

@@ -11,6 +11,7 @@ const develop = @import("develop.zig");
 const exes = @import("exes.zig");
 const game = @import("game.zig");
 const library = @import("library.zig");
+const linking = @import("linking.zig");
 const plugins = @import("plugins.zig");
 const processes = @import("processes.zig");
 const repositories = @import("repositories.zig");
@@ -40,6 +41,7 @@ pub fn show(p: Page, ui: kit.Ui.View) !void {
         return;
     }
     if (m.processes.is_open) try processes.show(p, ui);
+    if (m.linking.id.items.len > 0) try linking.show(p, ui);
     if (m.repositories.is_open) try repositories.show(p, ui);
     switch (m.play.asking) {
         .nothing => {},

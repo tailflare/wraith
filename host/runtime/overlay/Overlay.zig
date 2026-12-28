@@ -118,6 +118,11 @@ pub const Api = opaque {
     pub fn hide(x: *Api, ended: Tasks.Work) wraith.Skry.Owned {
         return Hides.add(x.things(), ended);
     }
+
+    pub fn putWindowsBack(x: *Api) void {
+        const t = x.things();
+        t.display.places.reset(t.settings.store.chosen);
+    }
 };
 
 test {

@@ -88,6 +88,14 @@ extern "C" void wraith_each_list(void (*each)(void* ctx, ImDrawList* list), void
     each_list(ImGui::GetCurrentWindow(), each, ctx);
 }
 
+extern "C" void wraith_every_list(void (*each)(void* ctx, ImDrawList* list, const ImGuiViewport* in, bool covers), void* ctx) {
+    for (ImGuiWindow* window : wraith_imgui_context->Windows) {
+        if (!window->Active || window->Hidden || window->Viewport == nullptr) continue;
+        const ImVec2 size = window->Viewport->Size;
+        each(ctx, window->DrawList, window->Viewport, window->Size.x >= size.x && window->Size.y >= size.y);
+    }
+}
+
 extern "C" void wraith_to_back() {
     ImGui::BringWindowToDisplayBack(ImGui::GetCurrentWindow());
 }

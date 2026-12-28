@@ -13,6 +13,7 @@ const Calls = @import("Calls.zig");
 const Covers = @import("Covers.zig");
 const Game = @import("Game.zig");
 const Library = @import("Library.zig");
+const Linking = @import("Linking.zig");
 const Logs = @import("Logs.zig");
 const Machine = @import("Machine.zig");
 const Play = @import("Play.zig");
@@ -81,6 +82,7 @@ covers: Covers,
 prefs: Prefs,
 library: Library,
 game: Game,
+linking: Linking,
 plugins: Plugins,
 repositories: Repositories,
 play: Play,
@@ -144,6 +146,7 @@ pub fn init(m: *Model, a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, un
         .prefs = .init(a, io, prefs_path),
         .library = .{ .m = m },
         .game = .{ .m = m },
+        .linking = .{ .m = m },
         .plugins = .{ .m = m },
         .repositories = .{ .m = m },
         .play = .{ .m = m },
@@ -167,6 +170,7 @@ pub fn deinit(m: *Model) void {
     m.prefs.deinit();
     m.library.deinit();
     m.game.deinit();
+    m.linking.deinit();
     m.plugins.deinit();
     m.repositories.deinit();
     m.play.deinit();
@@ -362,7 +366,9 @@ pub fn refresh(m: *Model) Done {
 }
 
 fn hearGames(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.games(undefined)))) void {
-    m.games.set(m.a, m.unit, (answer orelse return));
+    const list = answer orelse return;
+    for (list) |*g| if (m.gameOf(g.id.slice())) |was| if (!std.mem.eql(u8, g.game.slice(), was.game.slice())) m.covers.forget(g.id.slice());
+    m.games.set(m.a, m.unit, list);
     m.changed();
 }
 

@@ -52,12 +52,15 @@ fn get(d: *Daemon, a: std.mem.Allocator, others: []const Repository.Added) error
     return c;
 }
 
-/// Each install's engine: the site's, else what a plugin's tag says, else the one detected, by the site's name for it.
-pub fn stateEngines(d: *Daemon, a: std.mem.Allocator, list: []W.Install) error{OutOfMemory}!void {
+/// Each install's engine: the site's, else what a plugin's tag says, else the one detected, by the site's name for it. One added by hand is called what the site calls it.
+pub fn stateGames(d: *Daemon, a: std.mem.Allocator, list: []W.Install) error{OutOfMemory}!void {
     const saved = try getSaved(d, a);
     const tags = try engineTags(d, a, if (saved) |*c| &c.plugins else null);
     for (list) |*install| try stateEngine(a, tags, if (saved) |c| c.games else null, install);
     const c = if (saved) |*c| c else return;
+    for (list) |*install| if (install.added) if (install.game.optional()) |game| if (try stores.catalog.nameOf(a, c.games, game)) |name| {
+        install.name = .from(name);
+    };
     const names: Names = try .of(a, c);
     for (list) |*install| {
         var engine = install.engine.get() orelse continue;
@@ -228,7 +231,7 @@ fn placeOf(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }!in
     var builtins: std.ArrayList([]const u8) = .empty;
     for (found.items) |f| if (f.read == .ok) try builtins.append(a, f.read.ok.id);
     var dev: std.ArrayList([]const u8) = .empty;
-    for (try d.devBuilds(a, try d.settings.devFolders(a))) |b| if (b.twin == null) try dev.append(a, b.id orelse continue);
+    for (try d.devBuilds(a, try d.settings.devFoldersOn(a))) |b| if (b.twin == null) try dev.append(a, b.id orelse continue);
     return .{
         .api = &d.unit,
         .plugins = try d.options.roots.plugins(a),

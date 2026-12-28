@@ -39,7 +39,7 @@ pub fn show(p: Page, page: Ui.View) !void {
         bar.with(.{ .size = .small, .on = l.show == show_ }).button(try p.print("{s} {d}", .{ label, count }), try p.press(Plugins.setShow, .{ l, show_ }));
     }
     bar.gap();
-    bar.with(.{ .width = 260 }).field("Find a plugin", l.find.items, try p.typed(Plugins.setFind, .{l}), .none, .none);
+    bar.with(.{ .width = 260 }).search("Find a plugin", l.find.items, try p.searched(Plugins.setFind, .{l}));
 
     if (!l.all.heard) return p.note(ui, "Loading...");
     const shown = try l.picked(p.a, false);

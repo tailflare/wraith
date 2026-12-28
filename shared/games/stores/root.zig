@@ -190,9 +190,9 @@ pub fn discover(arena: std.mem.Allocator, io: std.Io, places: Places) Error![]W.
     var out: std.ArrayList(W.Install) = .empty;
     for (found.items) |f| try addOnce(arena, &out, try install(arena, io, f, places));
     // After the stores', so a store's entry for the same game wins
-    if (places.added) |file| for (try added.read(arena, io, file)) |exe| {
-        if (!files.exists(io, exe)) continue;
-        try addOnce(arena, &out, try addedInstall(arena, io, exe, places));
+    if (places.added) |file| for (try added.read(arena, io, file)) |game| {
+        if (!files.exists(io, game.exe)) continue;
+        try addOnce(arena, &out, try addedInstall(arena, io, game, places));
     };
     std.mem.sort(W.Install, out.items, {}, byName);
     return out.items;
@@ -215,7 +215,7 @@ pub const Added = struct { install: W.Install, new: bool };
 /// Adds `exe` to the list, unless it's already there.
 pub fn add(arena: std.mem.Allocator, io: std.Io, exe: []const u8, places: Places) error{ OutOfMemory, NoAddedFile, Unexpected }!Added {
     const file = places.added orelse return error.NoAddedFile;
-    const i = try addedInstall(arena, io, exe, places);
+    const i = try addedInstall(arena, io, .{ .exe = exe }, places);
     for (try discover(arena, io, places)) |listed| {
         if (std.mem.eql(u8, listed.id.slice(), i.id.slice())) return .{ .install = listed, .new = false };
     }
@@ -226,20 +226,35 @@ pub fn add(arena: std.mem.Allocator, io: std.Io, exe: []const u8, places: Places
 /// False if it wasn't added by hand.
 pub fn remove(arena: std.mem.Allocator, io: std.Io, id: []const u8, places: Places) error{ OutOfMemory, Unexpected }!bool {
     const file = places.added orelse return false;
-    var left: std.ArrayList([]const u8) = .empty;
-    const exes = try added.read(arena, io, file);
-    for (exes) |exe| {
-        const i = try identify(arena, io, exe, places);
-        if (!std.mem.eql(u8, i.id.slice(), id)) try left.append(arena, exe);
+    var left: std.ArrayList(added.Game) = .empty;
+    const games = try added.read(arena, io, file);
+    for (games) |game| {
+        const i = try identify(arena, io, game.exe, places);
+        if (!std.mem.eql(u8, i.id.slice(), id)) try left.append(arena, game);
     }
-    if (left.items.len == exes.len) return false;
+    if (left.items.len == games.len) return false;
     try added.write(arena, io, file, left.items);
     return true;
 }
 
-fn addedInstall(arena: std.mem.Allocator, io: std.Io, exe: []const u8, places: Places) Error!W.Install {
-    var i = try identify(arena, io, exe, places);
+/// Says which of the site's games install `id` is, or that it's none. False if it wasn't added by hand.
+pub fn setGame(arena: std.mem.Allocator, io: std.Io, id: []const u8, game: ?[]const u8, places: Places) error{ OutOfMemory, Unexpected }!bool {
+    const file = places.added orelse return false;
+    const games = try arena.dupe(added.Game, try added.read(arena, io, file));
+    var found = false;
+    for (games) |*g| {
+        if (!std.mem.eql(u8, (try identify(arena, io, g.exe, places)).id.slice(), id)) continue;
+        g.game = game;
+        found = true;
+    }
+    if (found) try added.write(arena, io, file, games);
+    return found;
+}
+
+fn addedInstall(arena: std.mem.Allocator, io: std.Io, game: added.Game, places: Places) Error!W.Install {
+    var i = try identify(arena, io, game.exe, places);
     i.added = true;
+    if (game.game) |g| i.game = .from(g);
     if (i.name.optional() == null) i.name = .from(std.fs.path.basename(i.dir.slice()));
     return i;
 }

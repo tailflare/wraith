@@ -7,6 +7,7 @@ const skry = @import("wraith").skry;
 const Link = @import("shared_link").Link;
 const listing = @import("shared_plugin_listing");
 const Game = @import("../model/Game.zig");
+const Linking = @import("../model/Linking.zig");
 const Model = @import("../model/Model.zig");
 const Play = @import("../model/Play.zig");
 const Plugins = @import("../model/Plugins.zig");
@@ -343,7 +344,16 @@ fn startsWith(l: *const W.PluginListing) bool {
 fn details(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) !void {
     const box = p.box(ui, "DETAILS");
     const engine = p.fact(box, "ENGINE");
-    if (g.engine.get()) |e| try gaveAway(p, engine, try words.detected(p.a, e), e.file.optional() orelse "Said by a plugin") else engine.text("Unknown");
+    if (g.engine.get()) |e| {
+        const said = try words.detected(p.a, e);
+        if (e.file.optional()) |file| try gaveAway(p, engine, said, file) else engine.text(said);
+    } else engine.text("Unknown");
+    // Those from a store are known by its id
+    if (g.added) {
+        const which = p.fact(box, "GAME ON WRAITH.IO").row();
+        which.with(.{ .size = .small, .grow = 1 }).text(g.game.optional() orelse "Not picked");
+        which.with(.{ .size = .small }).button(if (g.game.optional() == null) "PICK" else "CHANGE", try p.press(Linking.show, .{ &p.m.linking, g.id.slice() }));
+    }
     const guards = p.fact(box, "ANTI-CHEAT");
     for (g.anticheat.slice()) |one| try gaveAway(p, guards, one.label.slice(), one.file.slice());
     if (g.anticheat.slice().len == 0) guards.text("None found");

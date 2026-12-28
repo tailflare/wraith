@@ -7,6 +7,7 @@ const icon = @import("../draw/icon.zig");
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("../widgets/Widgets.zig");
 const Glitch = @import("../draw/Glitch.zig");
+const surface_frame = @import("../surface/frame.zig");
 const Windows = @import("Windows.zig");
 const Frame = Windows.Frame;
 const Page = Windows.Page;
@@ -184,10 +185,15 @@ const Painting = struct {
         const t = &x.w.theme.colors;
         if (x.button("close", last(bar), icon.named("x"), t.dim, t.danger, t.bg, 1).clicked) x.todo = .{ .close = f.page() };
         if (!f.fixed() and x.button("maximize", last(bar), if (f.state == .maximized) icon.named("copy") else icon.named("square"), t.dim, t.accent, t.accentLight, 0.18).clicked) x.ws.maximize(f);
+        if (f.page().in_game) |in_game| {
+            const s = x.button("scope", last(bar), if (in_game) icon.named("gamepad-2") else icon.named("globe"), if (in_game) t.accent else t.dim, t.accent, t.accentLight, 0.18);
+            if (s.clicked) x.ws.flip(f);
+            if (s.entered != null) x.w.tip(surface_frame.scopeTip(in_game));
+        }
         // Off the game it's always seen
         if (f.out) return;
         const pin = x.button("pin", last(bar), icon.named("pin"), if (f.pinned) t.accent else t.dim, t.accent, t.accentLight, 0.18);
-        if (pin.clicked) f.pinned = !f.pinned;
+        if (pin.clicked) x.ws.pin(f);
         if (pin.entered != null) x.w.tip(if (f.pinned) "Hide with the bar" else "Keep showing when the bar is closed");
     }
 

@@ -140,10 +140,17 @@ pub fn removeFolder(x: *Machine, folder: []const u8) void {
     _ = x.m.calls.ask(d.devRemove(folder), x, heardFolders);
 }
 
-/// How many plugins in the folders can't load.
+/// Loads the plugins in `folder`, or not.
+pub fn setFolder(x: *Machine, folder: []const u8, on: bool) void {
+    const d = x.m.daemon orelse return;
+    _ = x.m.calls.ask(d.setDevFolder(folder, on), x, heardFolders);
+}
+
+/// How many plugins in the folders that are on can't load.
 pub fn problems(x: *const Machine) usize {
     var n: usize = 0;
     for (x.folders.items) |f| {
+        if (!f.on) continue;
         n += f.problems.slice().len;
         for (f.plugins.slice()) |one| n += @intFromBool(one.problem.optional() != null);
     }

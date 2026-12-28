@@ -286,6 +286,12 @@ fn groupRows(s: *Settings, a: Allocator, part: Ui.View, g: *const W.SettingGroup
         try value.browse(a, s.a, row, s.api, id, i, setPath, .{ s.api, try At.of(a, g, i) });
         try after(s, a, row, g, i);
     }
+    if (std.mem.eql(u8, g.name.slice(), "Wraith.OverlaySettings"))
+        part.with(.{ .key = .from("windows"), .tip = .from("Studio, the workbench and every other window go back to how they first were, in every game") }).button("Put all windows back", .init(s, putWindowsBack));
+}
+
+fn putWindowsBack(s: *Settings) void {
+    s.api.overlay().putWindowsBack();
 }
 
 /// Puts it back, and where it's saved.

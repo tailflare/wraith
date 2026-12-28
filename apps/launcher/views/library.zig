@@ -23,7 +23,7 @@ pub fn show(p: Page, page: Ui.View) !void {
     const ui, const head = p.titled(page, "LIBRARY");
     head.tag(try p.print("{d} {s} · {d} {s}", .{ games.len, if (games.len == 1) "GAME" else "GAMES", stores.count(), if (stores.count() == 1) "STORE" else "STORES" }));
     head.gap();
-    head.field("Search games", m.library.find.items, try p.typed(Library.setFind, .{&m.library}), .none, .none);
+    head.with(.{ .width = 188 }).search("Search games", m.library.find.items, try p.searched(Library.setFind, .{&m.library}));
     head.action("REFRESH", .init(m, Model.refresh));
     head.with(.{ .tone = .main }).button("+ ADD A GAME", .init(m, Model.addGame));
 
