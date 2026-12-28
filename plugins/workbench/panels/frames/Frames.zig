@@ -136,9 +136,9 @@ pub fn build(p: *Frames, a: std.mem.Allocator, ui: Ui.View) !void {
     const corner = ui.corner();
     try p.shared.loops.choose(&p.shared.titles, a, corner);
     corner.with(.{ .tone = .quiet }).text("over the last");
-    corner.with(.{ .key = .from("window"), .width = 72, .tip = .from("Drag, or Ctrl+click to type") }).number("", stats.windowLimit, .{ .min = 0.5, .max = 60, .step = 0.5, .unit = .from(" s") }, .init(p, setWindow));
+    corner.with(.{ .key = .from("window"), .width = 72, .marked = true, .tip = .from("Drag, or [[key:Ctrl+MouseLeft]] to type") }).number("", stats.windowLimit, .{ .min = 0.5, .max = 60, .step = 0.5, .unit = .from(" s") }, .init(p, setWindow));
     corner.with(.{ .tone = .quiet }).text("a hitch is");
-    corner.with(.{ .key = .from("hitch"), .width = 64, .tip = .from("How many times longer than usual. Drag, or Ctrl+click to type") }).number("", stats.hitchFactor, .{ .min = 1.2, .max = 10, .step = 0.1, .unit = .from("x") }, .init(p, setHitch));
+    corner.with(.{ .key = .from("hitch"), .width = 64, .marked = true, .tip = .from("How many times longer than usual. Drag, or [[key:Ctrl+MouseLeft]] to type") }).number("", stats.hitchFactor, .{ .min = 1.2, .max = 10, .step = 0.1, .unit = .from("x") }, .init(p, setHitch));
     corner.with(.{ .tip = .from("Clears the figures") }).button("Reset", .init(p, reset));
 
     if (stats.frames == 0) return ui.with(.{ .padding = 8 }).row().with(.{ .grow = 1, .tone = .quiet }).text(if (loop.owner.len == 0) "The game hasn't drawn a frame yet." else "No frames yet.");

@@ -36,7 +36,7 @@ pub fn show(p: Page, page: Ui.View) !void {
     const watch = soon.row();
     watch.with(.{ .grow = 1 }).field("game.exe, or a path", r.watch_for.items, try p.typed(Running.setWatch, .{r}), .none, .none);
     watch.with(.{ .tone = .second }).button("FOLDER", .init(r, Running.pickFolder));
-    watch.with(.{ .tone = .main, .enabled = r.watching == null and isTyped(r.watch_for.items) }).button("WATCH", .init(r, Running.watch));
+    watch.with(.{ .tone = .main, .enabled = m.daemon != null and r.watching == null and isTyped(r.watch_for.items) }).button("WATCH", .init(r, Running.watch));
     if (r.watching) |w| {
         const waiting = soon.row();
         waiting.with(.{ .tone = .main, .grow = 1 }).text(try p.print("● Waiting for {s}", .{w.what}));
@@ -48,7 +48,7 @@ pub fn show(p: Page, page: Ui.View) !void {
     const launch = exe.row();
     launch.with(.{ .grow = 1 }).field("Exe path and arguments", r.exe.items, try p.typed(Running.setExe, .{r}), .none, .none);
     launch.with(.{ .tone = .second }).button("BROWSE", .init(r, Running.browse));
-    launch.with(.{ .tone = .main, .enabled = r.busy == 0 and isTyped(r.exe.items) }).button("LAUNCH", .init(r, Running.launch));
+    launch.with(.{ .tone = .main, .enabled = m.canEnter() and isTyped(r.exe.items) }).button("LAUNCH", .init(r, Running.launch));
 }
 
 fn isTyped(text: []const u8) bool {
@@ -73,7 +73,7 @@ fn heads(ui: Ui.View, runtime: []const u8) void {
 /// Games with Wraith attached.
 fn joined(p: Page, ui: Ui.View) !void {
     const m = p.m;
-    if (m.sessions.items.len == 0) return p.note(ui, "Not attached to any games.");
+    if (m.sessions.items.len == 0) return kit.parts.empty(ui, "Not attached to any games.", .part, .color).button("GO TO THE LIBRARY", try p.press(Model.go, .{ m, Model.Screen.library, "" }));
     heads(ui, "RUNTIME");
     for (m.sessions.items) |*s| {
         const row = ui.with(.{ .key = .from(try p.print("{d}", .{s.pid})) }).row();
@@ -87,7 +87,7 @@ fn joined(p: Page, ui: Ui.View) !void {
         const acts = row.with(.{ .width = widths.acts, .spacing = 8 }).row();
         acts.gap();
         acts.with(.{ .tone = .second, .enabled = m.running.busy == 0 }).button("RELOAD", try p.press(Running.reload, .{ &m.running, s.pid }));
-        acts.with(.{ .enabled = m.running.busy == 0 }).button("DETACH", try p.press(Running.takeOut, .{ &m.running, s.pid }));
+        acts.with(.{ .enabled = m.daemon != null and m.running.busy == 0 }).button("DETACH", try p.press(Running.takeOut, .{ &m.running, s.pid }));
     }
 }
 
@@ -108,6 +108,6 @@ fn others(p: Page, ui: Ui.View, list: []const *const C.Attachable) !void {
         row.with(.{ .width = widths.runtime }).text("");
         const acts = row.with(.{ .width = widths.acts, .spacing = 8 }).row();
         acts.gap();
-        acts.with(.{ .tone = .main, .enabled = m.play.starting == null }).button("ATTACH", try p.press(Play.attach, .{ &m.play, id }));
+        acts.with(.{ .tone = .main, .enabled = m.canEnter() }).button("ATTACH", try p.press(Play.attach, .{ &m.play, id }));
     }
 }

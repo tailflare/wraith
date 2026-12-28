@@ -31,7 +31,7 @@ struct EditorOptions {
     /// The language for highlighting, by name or file extension, like `js`. Plain if empty or unknown.
     language: string = "",
 
-    /// Shown while it's empty.
+    /// Shown while it's empty, with the keys and icons in it drawn, like `[[key:Enter]]`.
     hint: string = "",
 
     /// Has line numbers, and room past its end, as a whole file does.

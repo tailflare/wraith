@@ -279,12 +279,12 @@ pub const run_tip = "";
 pub fn describe(d: *Debugging, a: std.mem.Allocator, ui: Ui.View, keys: bool) !void {
     const press = lib_view.handlers.press;
     const k = &d.keys;
-    ui.with(.{ .enabled = d.can(.run), .tip = try tipped(a, run_tip, k.run, keys) }).command("Continue", if (keys) k.run.slice() else &.{}, try press(a, go, .{ d, W.ResumeHow.run }));
+    ui.with(.{ .enabled = d.can(.run), .marked = true, .tip = try tipped(a, run_tip, k.run, keys) }).command("Continue", if (keys) k.run.slice() else &.{}, try press(a, go, .{ d, W.ResumeHow.run }));
     inline for (steps) |s| {
         const its = @field(k, s.key);
-        ui.with(.{ .enabled = d.can(s.how), .tip = try tipped(a, s.tip, its, keys) }).command(s.label, if (keys) its.slice() else &.{}, try press(a, go, .{ d, @as(W.ResumeHow, s.how) }));
+        ui.with(.{ .enabled = d.can(s.how), .marked = true, .tip = try tipped(a, s.tip, its, keys) }).command(s.label, if (keys) its.slice() else &.{}, try press(a, go, .{ d, @as(W.ResumeHow, s.how) }));
     }
-    ui.with(.{ .enabled = d.can(.skip), .tip = try tipped(a, skip_tip, k.skip, keys) }).command("Skip it", if (keys) k.skip.slice() else &.{}, try press(a, go, .{ d, W.ResumeHow.skip }));
+    ui.with(.{ .enabled = d.can(.skip), .marked = true, .tip = try tipped(a, skip_tip, k.skip, keys) }).command("Skip it", if (keys) k.skip.slice() else &.{}, try press(a, go, .{ d, W.ResumeHow.skip }));
     ui.with(.{ .enabled = d.can(.crash), .tip = .from(crash_tip) }).command("Let it crash", &.{}, try press(a, go, .{ d, W.ResumeHow.crash }));
     ui.with(.{ .enabled = d.any() }).command("Continue all threads", &.{}, .init(d, goAll));
 }

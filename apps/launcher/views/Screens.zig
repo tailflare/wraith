@@ -40,9 +40,9 @@ last: std.heap.ArenaAllocator,
 
 /// In place, as its panel points at it.
 pub fn init(s: *Screens, a: std.mem.Allocator, m: *Model, themes: Themes) !void {
-    s.* = .{ .m = m, .themes = themes, .theme = .init(m.prefs.saved.theme), .panel = undefined, .nav = try .init(a, m), .update = undefined, .log_box = .init(a, m), .error_box = .{ .a = a }, .last = .init(a) };
+    s.* = .{ .m = m, .themes = themes, .theme = .init(m.prefs.saved.theme), .panel = undefined, .nav = .init(a, m), .update = undefined, .log_box = .init(a, m), .error_box = .{ .a = a }, .last = .init(a) };
     errdefer s.nav.deinit();
-    s.update = try .init(a, m);
+    s.update = .init(a, m);
     errdefer s.update.deinit();
     s.panel = try .create(.{ .a = a, .build = .init(s, build), .wake = .{ .ctx = s, .func = wake } });
 }

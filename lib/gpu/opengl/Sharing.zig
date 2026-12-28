@@ -281,8 +281,12 @@ pub fn mark(s: *Sharing) Failure!u64 {
     return s.marks.mark(s);
 }
 
+/// Both sides have to be, as a D3D11 texture only has what's written once unlocking it is done there.
 pub fn reached(s: *Sharing) Failure!u64 {
-    return s.marks.reached();
+    const at = try s.marks.reached();
+    const dx = if (s.dx) |*dx| dx else return at;
+    const there = dx.fence.reached();
+    return if (there >= dx.fence.last) at else @min(at, there);
 }
 
 const Mark = struct {

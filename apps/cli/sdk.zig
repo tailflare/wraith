@@ -91,8 +91,8 @@ pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
     var good = true;
     for (found) |f| switch (f.read) {
         .ok => |d| {
-            if (!plugins.isPublic(d.id)) {
-                try s.wrong.print("{s}: \"{s}\" can't have a dot, as only Wraith's own plugins can. Use one like ExampleTools\n", .{ f.folder, d.name });
+            if (doing == .publish and !plugins.isPublic(d.id)) {
+                try s.wrong.print("{s}: {s} is only for this PC. Set its id in " ++ plugins.file_name ++ " to one with your name on wraith.io, like example.tools\n", .{ f.folder, d.id });
                 good = false;
                 continue;
             }
@@ -101,7 +101,7 @@ pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
                 .build => try s.build(f.folder, d, debug),
                 .pack => try s.pack(f.folder, d, "") != null,
                 // Asked first, so one the site has or won't take isn't built
-                .publish => if (repo) |*r| try s.publishTo(r, f.folder, d) else switch (try uploading.?.check(.{ .id = d.id, .version = d.version, .author = d.plugin.author.optional(), .apiLevel = W.api_level })) {
+                .publish => if (repo) |*r| try s.publishTo(r, f.folder, d) else switch (try uploading.?.check(.{ .id = d.id, .version = d.version, .apiLevel = W.api_level })) {
                     .refused => false,
                     .already => true,
                     .new => if (try s.pack(f.folder, d, "")) |p| try uploading.?.upload(p) else false,
@@ -426,13 +426,14 @@ fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition, deps: []con
     };
     var good = true;
     for (names.items) |name| {
-        // The longest id it starts with, as a feature of wraith.studio's isn't Wraith's
+        // The longest id it starts with, as a feature of wraith.unity's isn't Wraith's
         var owner: ?plugins.Definition = null;
         for (known.items) |k| if (plugins.featureIn(k.id, name) != null and (owner == null or k.id.len > owner.?.id.len)) {
             owner = k;
         };
         const k = owner orelse continue;
         const feature = plugins.featureIn(k.id, name).?;
+        if (std.mem.eql(u8, k.id, "wraith") and isOther(k, feature)) continue;
         for (k.plugin.declares.slice()) |f| {
             if (std.mem.eql(u8, f.id.slice(), feature)) break;
         } else {
@@ -441,6 +442,13 @@ fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition, deps: []con
         }
     }
     return good;
+}
+
+/// Whether `feature`, in what's Wraith's by its name, is of a plugin that isn't here, like `unity.console`.
+fn isOther(all: plugins.Definition, feature: []const u8) bool {
+    const first = feature[0 .. std.mem.findScalar(u8, feature, '.') orelse return false];
+    for (all.plugin.declares.slice()) |f| if (std.mem.eql(u8, f.id.slice(), first)) return false;
+    return true;
 }
 
 /// Where the plugins that come with Wraith are.

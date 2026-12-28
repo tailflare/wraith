@@ -33,11 +33,11 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
     const last = in.row();
     last.gap();
     if (m.updates.offered()) |newest| {
-        last.with(.{ .tone = .main }).button(try p.print("Update to {s}", .{newest}), .init(&m.updates, Updates.want));
+        last.with(.{ .tone = .main }).button(try p.print("UPDATE TO {s}", .{newest}), .init(&m.updates, Updates.want));
     } else {
-        last.button(if (m.updates.checking) "Checking for updates" else if (m.updates.looked) "Up to date, check again" else "Check for updates", .init(m, Model.checkUpdates));
+        last.button(if (m.updates.checking) "CHECKING FOR UPDATES" else if (m.updates.looked) "UP TO DATE, CHECK AGAIN" else "CHECK FOR UPDATES", .init(m, Model.checkUpdates));
     }
-    last.button("Licences", .init(m, Model.showLicenses));
+    last.button("LICENCES", .init(m, Model.showLicenses));
     last.gap();
     in.canvas(about.whose_height, .from(about.whose));
 }
@@ -53,5 +53,5 @@ fn follow(m: *Model, l: *const about.Link) void {
 const Shown = struct { version: []const u8 };
 
 fn drawLogo(s: *const Shown, d: kit.Ui.Draw, size: Vec2f) void {
-    about.logo(d, size, s.version, @as(f64, @floatFromInt(os.time.nanos())) / std.time.ns_per_s);
+    about.logo(d, size, s.version, .color);
 }

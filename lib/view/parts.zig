@@ -22,6 +22,39 @@ fn drawOff(d: Ui.Draw, size: Vec2f) void {
     if (over > 0) d.rect(.zero, size, fade(d.colors().second, 0.12 * over), 0, 0);
 }
 
+/// A still ghost over what an empty place says, in the middle of it. What to do about it goes in what's returned.
+pub fn empty(ui: Ui.View, says: []const u8, place: enum {
+    /// The rest of the panel.
+    page,
+
+    /// As high as it needs, like in a box.
+    part,
+}, comptime look: Ui.Ghost) Ui.View {
+    const all = ui.with(.{ .key = .from("empty"), .spacing = 14 }).column();
+    if (place == .page) all.with(.{ .key = .from("above") }).canvas(0, .from(drawNothing));
+    all.with(.{ .key = .from("ghost") }).canvas(if (place == .page) 180 else 96, .from(Ghost(look).draw));
+    const line = all.with(.{ .key = .from("says") }).row();
+    line.gap();
+    line.with(.{ .tone = .soft, .size = if (place == .page) .big else .usual }).text(says);
+    line.gap();
+    const under = all.with(.{ .key = .from("under") }).row();
+    under.gap();
+    const do = under.with(.{ .key = .from("do"), .spacing = 6 }).flow();
+    under.gap();
+    if (place == .page) all.with(.{ .key = .from("below") }).canvas(0, .from(drawNothing));
+    return do;
+}
+
+fn drawNothing(_: Ui.Draw, _: Vec2f) void {}
+
+fn Ghost(comptime look: Ui.Ghost) type {
+    return struct {
+        fn draw(d: Ui.Draw, size: Vec2f) void {
+            d.mascot(size.scale(0.5), @min(size.x, size.y), look, false);
+        }
+    };
+}
+
 /// `color`, as `Draw` has them, less solid.
 pub fn fade(color: u32, alpha: f32) u32 {
     const was: f32 = @floatFromInt(color & 0xFF);

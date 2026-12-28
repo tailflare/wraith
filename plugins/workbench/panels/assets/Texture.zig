@@ -649,7 +649,7 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
     const d = given.within(.zero, room);
     const on: On = t.viewed(d) orelse {
         // Its problem's above it
-        if (t.whyNot().len == 0 and (busy or t.view.table != null)) Ghost.draw(t.shared, given, all, units.say(a, "Opening {s}", .{t.name.get()}));
+        if (t.whyNot().len == 0 and (busy or t.view.table != null)) Ghost.draw(given, all, units.say(a, "Opening {s}", .{t.name.get()}));
         return null;
     };
     const look = on.look;

@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const kit = @import("lib_ui");
-const Image = @import("lib_gpu").Image;
 
 const paint = kit.paint;
 const Rect = paint.Rect;
@@ -22,12 +21,12 @@ pub const Shown = struct {
 };
 
 /// The whole of `r`, as the launcher shows an update.
-pub fn draw(ui: *kit.Widgets, logo: *Image, r: Rect, s: Shown) void {
+pub fn draw(ui: *kit.Widgets, r: Rect, s: Shown) void {
     backdrop(ui, r);
     const middle = r.x + r.w / 2;
     const side = @min(190, r.h * 0.32);
     const top = r.y + r.h * 0.12;
-    mascot(ui, logo, .{ .x = middle, .y = top + side / 2 }, side);
+    ui.mascot(.{ .x = middle, .y = top + side / 2 }, side, .{});
     var y = top + side + 24;
     y = heading(ui, middle, y, s.heading);
     if (s.line.len > 0) y = line(ui, middle, y + 8, s.line);
@@ -58,7 +57,7 @@ pub fn backdrop(ui: *kit.Widgets, r: Rect) void {
         p.line(.{ .x = middle + x * 0.2, .y = horizon }, .{ .x = middle + x * 1.6, .y = r.bottom() }, color, 1);
     }
     // Rows coming nearer, nearer ones further apart
-    const moved: f32 = @floatCast(@mod(ui.time / 2.4, 1));
+    const moved: f32 = if (kit.motion.isReduced()) 0 else @floatCast(@mod(ui.time / 2.4, 1));
     for (0..24) |n| {
         const far = @as(f32, @floatFromInt(n)) + 1 - moved;
         if (far <= 0) continue;
@@ -68,16 +67,6 @@ pub fn backdrop(ui: *kit.Widgets, r: Rect) void {
     }
     // Lost in the distance
     p.fadeOut(from, r.bottom(), horizon);
-}
-
-/// The ghost, floating at `at`, `side` across.
-pub fn mascot(ui: *kit.Widgets, logo: *Image, at: Vec2f, side: f32) void {
-    const t = &ui.theme.colors;
-    const p = ui.p;
-    const bob: f32 = @floatCast(@sin(@mod(ui.time / 3, 1) * std.math.tau));
-    p.light(.{ .x = at.x, .y = at.y + side * 0.55 }, side * 0.45, side * 0.08 * (1.1 - 0.2 * bob), fade(t.accent, 0.25));
-    const r: Rect = .{ .x = at.x - side / 2, .y = at.y - side / 2 - 4 * bob, .w = side, .h = side };
-    ui.picture(p, .{ .image = logo }, paint.Shape.rect(r).slice(), r, 0xFFFFFFFF, false);
 }
 
 /// Big and glowing, centred on `middle`. Returns where it ends.
@@ -108,12 +97,7 @@ pub fn progress(ui: *kit.Widgets, r: Rect, done: ?f32, step: []const u8) void {
     if (done) |d| {
         const full: Rect = .{ .x = in.x, .y = in.y, .w = in.w * std.math.clamp(d, 0, 1), .h = in.h };
         p.across(full, &stops);
-        // A sweep of light along it
-        p.clip(full);
-        const sweep = 60;
-        const x = full.x - sweep + (full.w + sweep) * time;
-        p.across(.{ .x = x, .y = full.y, .w = sweep, .h = full.h }, &.{ .{ .at = 0, .color = fade(0xFFFFFFFF, 0) }, .{ .at = 0.5, .color = fade(0xFFFFFFFF, 0.5) }, .{ .at = 1, .color = fade(0xFFFFFFFF, 0) } });
-        p.unclip();
+        if (!kit.motion.isReduced()) sweep(ui, full, time);
     } else {
         const w = in.w * 0.3;
         const swing = (1 - @cos(time * std.math.tau)) / 2;
@@ -126,4 +110,13 @@ pub fn progress(ui: *kit.Widgets, r: Rect, done: ?f32, step: []const u8) void {
         var buf: [8]u8 = undefined;
         p.textIn(small, under, .right, std.fmt.bufPrint(&buf, "{d}%", .{@as(u32, @intFromFloat(@round(std.math.clamp(d, 0, 1) * 100)))}) catch "");
     }
+}
+
+/// A light running along `r`, `time` of the way from 0 to 1.
+fn sweep(ui: *kit.Widgets, r: Rect, time: f32) void {
+    const p = ui.p;
+    p.clip(r);
+    defer p.unclip();
+    const w = 60;
+    p.across(.{ .x = r.x - w + (r.w + w) * time, .y = r.y, .w = w, .h = r.h }, &.{ .{ .at = 0, .color = fade(0xFFFFFFFF, 0) }, .{ .at = 0.5, .color = fade(0xFFFFFFFF, 0.5) }, .{ .at = 1, .color = fade(0xFFFFFFFF, 0) } });
 }

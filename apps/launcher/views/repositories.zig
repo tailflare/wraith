@@ -11,14 +11,14 @@ pub fn show(p: Page, ui: Ui.View) !void {
     const of = &p.m.repositories;
     const d = ui.with(.{ .width = 700, .spacing = 14 }).dialog("REPOSITORIES", .init(of, Repositories.close));
     p.note(d, "Where your plugins come from. Only add ones you trust, as plugins can do anything on your PC.");
-    if (!of.list.heard) p.note(d, "Loading…");
+    if (!of.list.heard) p.note(d, "Loading...");
     const rows = d.with(.{ .spacing = 8 }).column();
     for (of.list.items) |*one| try row(p, rows, one);
 
     const add = d.row();
     add.with(.{ .grow = 1 }).field("https://example.com/plugins", of.typed.items, try p.typed(Repositories.setTyped, .{of}), .init(of, Repositories.entered), .none);
-    add.with(.{ .enabled = !of.adding }).button("FOLDER…", .init(of, Repositories.addFolder));
-    add.with(.{ .tone = .main, .enabled = !of.adding and of.typed.items.len > 0 }).button(if (of.adding) "ADDING…" else "ADD", .init(of, Repositories.addTyped));
+    add.with(.{ .enabled = !of.adding }).button("FOLDER...", .init(of, Repositories.addFolder));
+    add.with(.{ .tone = .main, .enabled = !of.adding and of.typed.items.len > 0 }).button(if (of.adding) "ADDING..." else "ADD", .init(of, Repositories.addTyped));
 }
 
 fn row(p: Page, ui: Ui.View, one: *const C.Repository) !void {

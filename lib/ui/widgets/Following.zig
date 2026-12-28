@@ -54,5 +54,5 @@ pub fn end(f: *Following, w: *Widgets, r: Rect, rows: usize, row_h: f32) f32 {
 fn newest(f: *Following, w: *Widgets, r: Rect) void {
     var t: Tools = .within(w, .{ .x = r.x, .y = r.bottom() - 32, .w = r.w - Widgets.scroll_w - 8, .h = 24 });
     t.end();
-    if (t.button("Newest", .{ .icon = icon.named("arrow-down"), .tip = "Go to the newest and follow (End)" })) f.on = true;
+    if (t.button("Newest", .{ .icon = icon.named("arrow-down"), .tip = "Go to the newest and follow [[key:End]]", .marked = true })) f.on = true;
 }

@@ -567,6 +567,7 @@ test "chords are named as they read" {
     try testing.expectEqual(.f8, chord.control.get().?.key);
     try testing.expect(chord.mods.ctrl and !chord.mods.shift);
     try testing.expectEqualStrings("Ctrl+F8", i.chordText(chord));
+    try testing.expectEqualStrings("[[key:Ctrl+F8]]", i.chordMark(chord));
     try testing.expect(i.chord("Nothing") == null);
 }
 

@@ -208,7 +208,7 @@ fn does(p: *Search, a: std.mem.Allocator, ui: Ui.View) void {
     const f = &p.finding;
     if (f.running()) {
         ui.with(.{ .key = .from("cancel"), .icon = .from("x"), .tip = .from("Keeps the previous results") }).button("Cancel", .init(f, Finding.cancel));
-    } else ui.with(.{ .key = .from("look"), .icon = .from("search"), .tone = .main, .tip = .from(if (f.begun()) "Search the results again (Enter)" else "Search the game's memory (Enter)") }).button(if (f.begun()) "Next search" else "First search", .init(p, look));
+    } else ui.with(.{ .key = .from("look"), .icon = .from("search"), .tone = .main, .marked = true, .tip = .from(if (f.begun()) "Search the results again [[key:Enter]]" else "Search the game's memory [[key:Enter]]") }).button(if (f.begun()) "Next search" else "First search", .init(p, look));
     ui.with(.{ .key = .from("new"), .enabled = f.begun() or f.running(), .tip = .from("Start a new search") }).button("New", .init(p, restart));
     ui.with(.{ .key = .from("undo"), .icon = .from("undo-2"), .tone = .quiet, .enabled = p.undoes(), .tip = .from("Undo the last search") }).button("", .init(p, undo));
     const quiet = ui.with(.{ .key = .from("went"), .tone = .quiet });

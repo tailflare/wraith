@@ -233,8 +233,7 @@ fn colour(w: *Widgets, r: Rect) void {
 
 fn about(w: *Widgets, r: Rect) void {
     const t = &w.theme.colors;
-    const bob: f32 = @floatCast(4 * @sin(w.time * 2));
-    w.icon(.{ .x = r.x, .y = r.y + 20 + bob, .w = r.w, .h = 200 }, 145, t.text, icon("wraith"));
+    w.mascot(.{ .x = r.x + r.w / 2, .y = r.y + 120 }, 170, .{});
     w.p.textIn(w.title(), .{ .x = r.x, .y = r.y + 236, .w = r.w, .h = 44 }, .center, "WRAITH");
     w.p.textIn(w.body(16).in(t.soft), .{ .x = r.x, .y = r.y + 286, .w = r.w, .h = 24 }, .center, "The UI demo, over a made-up game");
 }

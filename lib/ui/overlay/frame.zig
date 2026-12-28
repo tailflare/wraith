@@ -6,6 +6,7 @@ const Vec2f = @import("lib_math").Vec2f;
 const icon = @import("../draw/icon.zig");
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("../widgets/Widgets.zig");
+const Glitch = @import("../draw/Glitch.zig");
 const Windows = @import("Windows.zig");
 const Frame = Windows.Frame;
 const Page = Windows.Page;
@@ -26,7 +27,7 @@ const grip = 30;
 pub const flags = c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings;
 
 /// Done once they're all painted, as it can change the list.
-const Todo = union(enum) { none, use: *Frame, close: *Page, part: *Page };
+const Todo = union(enum) { none, use: *Frame, close: *Page, part: *Page, unfocus };
 
 pub fn drawAll(ws: *Windows, w: *Widgets) void {
     const io = c.ImGui_GetIO();
@@ -35,10 +36,11 @@ pub fn drawAll(ws: *Windows, w: *Widgets) void {
         if (io.*.MouseDown[0]) ws.dragged(mouse) else ws.dropped();
     }
     var x: Painting = .{ .ws = ws, .w = w, .mouse = mouse, .settled = for (ws.frames.items) |f| {
-        if (f.to_front and seen(ws, f)) break false;
+        if (f.to_front and !f.comes.isGone()) break false;
     } else true };
     ws.painting = true;
-    for (ws.frames.items) |f| if (seen(ws, f)) x.draw(f);
+    for (ws.left.items) |f| x.draw(f);
+    for (ws.frames.items) |f| if (!f.comes.isGone()) x.draw(f);
     ws.painting = false;
     switch (x.todo) {
         .none => if (c.ImGui_IsMouseClicked(c.ImGuiMouseButton_Left) and !c.ImGui_IsWindowHovered(c.ImGuiHoveredFlags_AnyWindow | c.ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
@@ -47,11 +49,8 @@ pub fn drawAll(ws: *Windows, w: *Widgets) void {
         .use => |f| ws.raise(f),
         .close => |p| ws.close(p),
         .part => |p| ws.part(p, mouse) catch {},
+        .unfocus => ws.useNext(),
     }
-}
-
-fn seen(ws: *const Windows, f: *const Frame) bool {
-    return f.stays() or ws.opened or ws.holds(f);
 }
 
 const Painting = struct {
@@ -86,6 +85,8 @@ const Painting = struct {
         place(x.ws, f);
         _ = c.ImGui_Begin(name, null, flags | w.inputFlags());
         defer c.ImGui_End();
+        defer x.glitch(f, r);
+        if (f.closed and x.todo == .none and c.ImGui_IsWindowFocused(c.ImGuiFocusedFlags_RootAndChildWindows)) x.todo = .unfocus;
         f.viewport = if (f.out) c.ImGui_GetWindowViewport().*.ID else 0;
         if (x.settled and !through and x.ws.used != f and c.ImGui_IsWindowFocused(c.ImGuiFocusedFlags_RootAndChildWindows)) x.todo = .{ .use = f };
         f.lit = w.ease(f.lit, x.ws.used == f);
@@ -119,7 +120,7 @@ const Painting = struct {
 
         const held_by: Windows.Edges = if (sized) x.edges(f, r.inset(-out)) else .{};
         var bar: Rect = .{ .x = r.x, .y = r.y + 2, .w = r.w, .h = bar_h - 3 };
-        if (!through) x.buttons(f, &bar);
+        if (!through or !f.pinned) x.buttons(f, &bar);
         if (f.tabs.items.len > 1) x.tabs(f, &bar);
         x.title(f, bar);
         x.page(f, r, cut, sized, held_by);
@@ -136,6 +137,26 @@ const Painting = struct {
         c.ImDrawList_PopClipRect(p.list);
     }
 
+    /// Its page is drawn apart from it, as is each part of that which scrolls, so each is cut alike.
+    fn glitch(x: *Painting, f: *const Frame, r: Rect) void {
+        if (f.comes.at >= 1 and f.comes.alpha >= 1) return;
+        var each: Each = .{ .w = x.w, .comes = &f.comes, .r = r };
+        c.wraith_each_list(Each.apply, &each);
+    }
+
+    const Each = struct {
+        w: *const Widgets,
+        comes: *const Glitch,
+        r: Rect,
+        is_first: bool = true,
+
+        fn apply(ctx: ?*anyopaque, list: ?*c.ImDrawList) callconv(.c) void {
+            const e: *Each = @ptrCast(@alignCast(ctx.?));
+            e.comes.apply(e.w.painter(list.?), .{ .vertex = 0, .index = 0 }, e.r, if (e.is_first) &e.w.theme.colors else null);
+            e.is_first = false;
+        }
+    };
+
     fn moving(ws: *const Windows, f: *const Frame) bool {
         return ws.holds(f) and ws.drag.?.what == .move;
     }
@@ -146,7 +167,7 @@ const Painting = struct {
         // Opens in front of the game, but the game stays active
         var as: c.ImGuiViewportFlags = c.ImGuiViewportFlags_NoAutoMerge | c.ImGuiViewportFlags_NoFocusOnAppearing;
         // The window under it gets the mouse while it's dragged
-        if (moving(ws, f)) as |= c.ImGuiViewportFlags_NoInputs;
+        if (moving(ws, f) or f.closed) as |= c.ImGuiViewportFlags_NoInputs;
         c.ImGui_SetNextWindowClass(&.{ .ParentViewportId = std.math.maxInt(c.ImGuiID), .ViewportFlagsOverrideSet = as, .DockingAllowUnclassed = true });
     }
 
@@ -274,7 +295,7 @@ const Painting = struct {
         const p = w.p;
         c.ImDrawList_PushClipRectFullScreen(p.list);
         defer c.ImDrawList_PopClipRect(p.list);
-        if (f.lit < 1 and !w.through) p.fillShape(.cut(in, cut, cut), fade(t.bg, 0.3 * (1 - f.lit)));
+        if (f.lit < 1 and !(w.through and f.pinned)) p.fillShape(.cut(in, cut, cut), fade(t.bg, 0.3 * (1 - f.lit)));
         if (!sized) return;
         x.light(r.inset(1), cut, by);
         const hit: Hit = .at("grip", at, c.ImGuiMouseCursor_ResizeNWSE);

@@ -5,7 +5,7 @@ namespace Wraith;
 ///     namespace Example.Tools;
 ///     use Wraith;
 ///
-///     const plugin: Plugin = { title: "Tools", version: "1.0.0", lua: "src/plugin.lua" };
+///     const plugin: Plugin = { title: "Tools", id: "example.tools", version: "1.0.0", lua: "src/plugin.lua" };
 ///     targets Game { [Exes("game.exe")] First, [Exes("game2.exe")] Second: x64 }
 struct Plugin {
     title: string,
@@ -13,7 +13,7 @@ struct Plugin {
     /// Like `1.2.0`.
     version: string,
 
-    /// Its namespace in lower case, unless this says otherwise.
+    /// Its owner's name on wraith.io and its own, like `example.tools`. If it's left out, its namespace gives it.
     [Hidden]
     id: ?string,
 
@@ -64,7 +64,7 @@ struct Plugin {
     [Hidden]
     wraith: string = "",
 
-    /// Plugins it replaces wherever it runs, like `unity` for a Unity game the Unity plugin breaks. Not ones it depends on. Two that name each other both run.
+    /// Plugins it replaces wherever it runs, like `wraith.unity` for a Unity game the Unity plugin breaks. Not ones it depends on. Two that name each other both run.
     [Hidden]
     supersedes: []string = {},
 
@@ -158,7 +158,7 @@ union GameEngine: GameEngineKind {
     custom: string,
 }
 
-/// More plugins it `depends` on, for this game only. The lowest version one needs goes after an `@`, like `unity@1.0`.
+/// More plugins it `depends` on, for this game only. The lowest version one needs goes after an `@`, like `example.tools@1.0`.
 [On(tag)]
 attribute Depends { plugins: []string }
 

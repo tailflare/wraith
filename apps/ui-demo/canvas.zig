@@ -28,11 +28,25 @@ pub fn draw(d: Ui.Draw, size: Vec2f, time: f64) void {
     title(d, .{ .x = 40, .y = 310 }, "SHAPES");
     shapes(d.within(.{ .x = 40, .y = 340 }, .{ .x = 560, .y = 150 }));
     title(d, .{ .x = 40, .y = 520 }, "TEXT");
+    title(d, .{ .x = 660, .y = 560 }, "KEYS");
+    keys(d.within(.{ .x = 660, .y = 590 }, .{ .x = 580, .y = 300 }));
     words(d.within(.{ .x = 40, .y = 550 }, .{ .x = 560, .y = 300 }));
+    const ghosts = d.within(.{ .x = 1020, .y = 60 }, .{ .x = 220, .y = 380 });
+    for ([_]Ui.Ghost{ .color, .plain }, [_]f32{ 100, 290 }) |look, y| {
+        ghosts.rect(.{ .x = 20, .y = y - 90 }, .{ .x = 180, .y = 180 }, d.colors().line, 0, 1);
+        ghosts.mascot(.{ .x = 110, .y = y }, 180, look, false);
+    }
     title(d, .{ .x = 660, .y = 460 }, "A BUTTON");
     var buf: [32]u8 = undefined;
     const label = if (clicks == 0) "TELEPORT" else std.fmt.bufPrint(&buf, "TELEPORTED {d}", .{clicks}) catch unreachable;
     if (pill(d, 100, .{ .x = 660, .y = 495 }, .{ .x = 260, .y = 44 }, label)) clicks += 1;
+}
+
+fn keys(d: Ui.Draw) void {
+    const all = "Press [[key:Ctrl+F8]] or [[key:Insert]] to open it, and [[key:Escape]] to close it. [[key:Ctrl]] adds. [[key:Ctrl+Shift+Z]] [[key:Left]] [[key:7]] [[key:Slash]] Hold [[key:MouseRight]] to look, [[key:MouseWheelY]] for speed, [[key:MouseX1]]. " ++
+        "[[key:Pad1.A]] [[key:Pad1.B]] [[key:Pad1.X]] [[key:Pad1.Y]] [[key:Pad1.LeftShoulder]] [[key:Pad1.RightTrigger]] [[key:Pad1.DpadUp]] [[key:Pad1.Start]] [[key:Pad1.LeftStick]] [[key:Pad1.LeftX]] [[key:Pad2.Back]] and [[icon:ghost]] [[icon:github]] [[icon:wraith]] [[icon:trash]], but not [[this]].";
+    var y: f32 = 0;
+    for ([_]f32{ 13, 16, 24 }) |size| y += d.text(.{ .y = y }, all, .{ .size = size, .marked = true, .room = 580, .fit = .wrap }).y + 14;
 }
 
 fn title(d: Ui.Draw, at: Vec2f, text: []const u8) void {

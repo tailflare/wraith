@@ -1,5 +1,6 @@
 {
 	"name": "Terminal",
+	"shade": "dark",
 	"colors": {
 		"bg": "#020603",
 		"side": "#06100a",

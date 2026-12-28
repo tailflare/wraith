@@ -34,7 +34,7 @@ pub fn main(init: std.process.Init) !u8 {
     var failed: usize = 0;
     for (cases) |c| {
         const folder = try std.fs.path.join(a, &.{ root, c.name });
-        const made = try std.mem.concat(a, []const u8, &.{ &.{ wraith, "new", folder, "--yes", "--name", c.name, "--arch", "both" }, c.args });
+        const made = try std.mem.concat(a, []const u8, &.{ &.{ wraith, "new", folder, "--yes", "--name", c.name, "--owner", "example", "--arch", "both" }, c.args });
         if (!try ran(a, io, c.name, made) or !try ran(a, io, c.name, &.{ wraith, "build", folder })) failed += 1;
     }
     if (failed == 0) {

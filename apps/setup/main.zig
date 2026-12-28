@@ -5,7 +5,6 @@ const std = @import("std");
 const os = @import("lib_os");
 const window = @import("lib_window");
 const kit = @import("lib_ui");
-const Image = @import("lib_gpu").Image;
 const c = @import("lib_imgui").c;
 const core = @import("shared_core");
 const resources = @import("shared_resources");
@@ -217,7 +216,6 @@ const App = struct {
     picker_news: atomic.Value(bool) = .init(false),
 
     window: *kit.Window = undefined,
-    logo: *Image = undefined,
 
     /// The window's, for the licences' too.
     surface: kit.Surface.Options = undefined,
@@ -247,14 +245,13 @@ const App = struct {
     fn show(app: *App, arena: std.mem.Allocator) !void {
         var system: kit.fonts.System = .open(app.io);
         defer system.close(app.io);
-        app.logo = try .read(app.gpa, resources.logo_png, .{ .width = 256, .height = 256 });
-        defer app.logo.release();
         app.surface = .{ .system = &system, .theme = try .parse(arena, resources.themeCalled("neon").json) };
         // Closed while the fonts it uses are open
         defer if (app.licenses) |*l| {
             l.deinit();
             app.licenses = null;
         };
+        kit.motion.reduce(window.isMotionReduced());
         app.window = try .open(app.gpa, .{
             .title = title,
             .width = 720,
@@ -409,7 +406,7 @@ const App = struct {
         updating.backdrop(ui, all);
         const middle = all.x + all.w / 2;
         const side = 120;
-        updating.mascot(ui, app.logo, .{ .x = middle, .y = all.y + 36 + side / 2 }, side);
+        ui.mascot(.{ .x = middle, .y = all.y + 36 + side / 2 }, side, .{});
         const top = all.y + 36 + side + 20;
         const foot: Rect = .{ .x = all.x + 40, .y = all.bottom() - 40 - kit.Widgets.button_h, .w = all.w - 80, .h = kit.Widgets.button_h };
         switch (app.page.load(.acquire)) {

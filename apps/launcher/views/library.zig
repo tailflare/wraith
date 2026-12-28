@@ -32,7 +32,9 @@ pub fn show(p: Page, page: Ui.View) !void {
     for (m.sessions.items) |*s| try banner(p, ui.with(.{ .key = .from(try p.print("{d}", .{s.pid})), .tone = .main }).card(), s);
 
     const shown = try m.library.picked(p.a, found);
-    if (shown.len == 0) return p.note(ui, if (!m.games.heard) "Looking for games…" else if (games.len == 0) "No games found. Add one by its exe." else "No matches.");
+    if (!m.games.heard) return p.note(ui, "Looking for games...");
+    if (games.len == 0) return kit.parts.empty(ui, "No games found. You can add one by its exe.", .page, .color).button("ADD A GAME", .init(m, Model.addGame));
+    if (shown.len == 0) return kit.parts.empty(ui, "No games match.", .page, .color).button("SHOW ALL", .init(&m.library, Library.showAll));
     const grid = ui.with(.{ .spacing = 16 }).grid(168);
     for (shown) |g| try card(p, grid, g);
 }

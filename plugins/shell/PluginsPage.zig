@@ -250,7 +250,7 @@ fn setTab(p: *PluginsPage, tab: u32) void {
 }
 
 fn here(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
-    if (!p.running.heard) return ui.with(.{ .tone = .quiet }).text("Loading…");
+    if (!p.running.heard) return ui.with(.{ .tone = .quiet }).text("Loading...");
     var updates: usize = 0;
     for (p.listed.items) |*l| updates += @intFromBool(listing.hasUpdate(l));
     const top = ui.row();
@@ -340,7 +340,7 @@ fn detail(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.Plug
         const warning = std.mem.eql(u8, p.uninstall_warning.items, id);
         const above = x.neededBy.slice();
         const press = if (above.len > 0) try handlers.press(a, warnUninstall, .{ p, id }) else try handlers.press(a, uninstall, .{ p, id });
-        acts.with(.{ .tone = .danger, .enabled = !working, .on = warning }).button(if (above.len > 0) "UNINSTALL…" else "UNINSTALL", press);
+        acts.with(.{ .tone = .danger, .enabled = !working, .on = warning }).button(if (above.len > 0) "UNINSTALL..." else "UNINSTALL", press);
         if (warning) {
             const box = ui.with(.{ .tone = .warning, .spacing = 10 }).card();
             box.text(try listing.takesAlong(a, p.listed.items, one.title.slice(), above));
@@ -352,7 +352,7 @@ fn detail(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.Plug
 }
 
 fn getMore(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
-    if (!p.listed.heard) return ui.with(.{ .tone = .quiet }).text("Loading…");
+    if (!p.listed.heard) return ui.with(.{ .tone = .quiet }).text("Loading...");
     const list = ui.scroll(0).with(.{ .spacing = 8 }).column();
     var any = false;
     for (p.listed.items) |*l| {
@@ -368,7 +368,7 @@ fn getMore(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
             for (l.tags.slice()) |t| tags.with(.{ .key = t.id, .size = .small, .tone = listing.toneOf(t.tone) }).tag(t.title.slice());
         }
         if (std.mem.eql(u8, p.busy.items, id)) {
-            c.with(.{ .size = .small, .tone = .main }).text("INSTALLING…");
+            c.with(.{ .size = .small, .tone = .main }).text("INSTALLING...");
         } else c.with(.{ .tone = .main, .enabled = !p.isWorking() }).button("INSTALL", try handlers.press(a, install, .{ p, id }));
     }
     if (!any) list.with(.{ .tone = .quiet }).text("Nothing more for this game.");

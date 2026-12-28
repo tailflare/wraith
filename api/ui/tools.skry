@@ -110,8 +110,8 @@ trait Tool: Panel {
     /// Adds commands to `menu` that show or hide each panel, this mode's first.
     fn panels(menu: Ui.View) void;
 
-    /// Sets the theme, or null for the player's, and the opacity.
-    fn setLook(theme: ?Theme, opacity: f32) void;
+    /// Null for the player's.
+    fn setTheme(theme: ?Theme) void;
 }
 
 trait Tools {

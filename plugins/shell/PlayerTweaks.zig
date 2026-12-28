@@ -184,11 +184,11 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
     const all = p.tweaks.all;
     const input = p.api.input();
     const name: Ui.TextStyle = .{ .size = 14, .color = d.colors().text };
-    const small: Ui.TextStyle = .{ .font = .code, .size = 11, .color = d.colors().dim };
+    const small: Ui.TextStyle = .{ .size = 13, .color = d.colors().dim, .marked = true };
     var wide: f32 = 0;
     var n: f32 = 0;
     for (all) |*t| if (isListed(t)) {
-        const key = if (t.key.get()) |k| d.measure(input.chordText(k), small).x + 16 else 0;
+        const key = if (t.key.get()) |k| d.measure(input.chordMark(k), small).x + 16 else 0;
         wide = @max(wide, d.measure(t.title.slice(), name).x + key);
         n += 1;
     };
@@ -216,7 +216,7 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
         if (!t.on) title.color = d.colors().dim;
         line(d, .{ .x = x + mark_w, .y = y }, t.title.slice(), title);
         if (t.key.get()) |k| {
-            const said = input.chordText(k);
+            const said = input.chordMark(k);
             line(d, .{ .x = p.at.x + size.x - pad - d.measure(said, small).x, .y = y }, said, small);
         }
         y += row_h;

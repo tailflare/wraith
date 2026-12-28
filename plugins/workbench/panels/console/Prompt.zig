@@ -25,7 +25,7 @@ draft: Text = .{},
 
 /// Where it stays.
 pub fn open(p: *Prompt, of: *Console) !void {
-    p.* = .{ .a = of.shared.a, .of = of, .editor = of.shared.api.editors().make(.{ .hint = .from("Enter runs, Shift+Enter adds a line") }) };
+    p.* = .{ .a = of.shared.a, .of = of, .editor = of.shared.api.editors().make(.{ .hint = .from("[[key:Enter]] runs, [[key:Shift+Enter]] adds a line") }) };
     if (p.editor.table == null) return error.Closing;
 }
 

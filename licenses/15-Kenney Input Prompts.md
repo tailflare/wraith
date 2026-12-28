@@ -1,0 +1,17 @@
+https://kenney.nl/assets/input-prompts
+
+The mouse and controller buttons, by Kenney. CC0. The logos and button symbols are still their owners' trademarks.
+
+```
+Input Prompts (1.5A)
+
+Created/distributed by Kenney (www.kenney.nl)
+Creation date: 11-07-2026
+
+License: (Creative Commons Zero, CC0)
+http://creativecommons.org/publicdomain/zero/1.0/
+
+You can use this content for personal, educational, and commercial purposes.
+
+Support by crediting 'Kenney' or 'www.kenney.nl' (this is not a requirement)
+```

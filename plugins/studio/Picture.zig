@@ -68,13 +68,13 @@ fn build(p: *Picture, all: Ui.View) void {
 }
 
 fn tools(p: *Picture, ui: Ui.View) void {
-    ui.with(.{ .key = .from("pick"), .icon = .from("crosshair"), .on = p.marks.picking.load(.acquire) and !p.marks.for_orbit.load(.acquire), .tip = .from("Click something in the picture or the game to select it. Ctrl adds or removes. Escape stops. Turn off to select bones") }).button("", .init(p, pick));
+    ui.with(.{ .key = .from("pick"), .icon = .from("crosshair"), .on = p.marks.picking.load(.acquire) and !p.marks.for_orbit.load(.acquire), .marked = true, .tip = .from("Click something in the picture or the game to select it. [[key:Ctrl]] adds or removes. [[key:Escape]] stops. Turn off to select bones") }).button("", .init(p, pick));
     if (!p.handles.up.load(.acquire)) return;
     const mode = p.handles.mode.load(.acquire);
     var said: std.heap.ArenaAllocator = .init(p.commands.a);
     defer said.deinit();
     const now = &p.commands.keys.now;
-    inline for (modes) |m| ui.with(.{ .key = .from(m.icon), .icon = .from(m.icon), .on = mode == m.mode, .tip = .from(tipped(said.allocator(), m.tip, @field(now, m.key).slice()) catch m.tip) }).button("", .init(p, m.pick));
+    inline for (modes) |m| ui.with(.{ .key = .from(m.icon), .icon = .from(m.icon), .on = mode == m.mode, .marked = true, .tip = .from(tipped(said.allocator(), m.tip, @field(now, m.key).slice()) catch m.tip) }).button("", .init(p, m.pick));
 }
 
 const modes = .{
@@ -101,7 +101,7 @@ fn axes(p: *Picture, ui: Ui.View) void {
         .{ Handles.Align.parent, "Parent", "Align the gizmo to the parent" },
     }) |one| joined.with(.{ .key = .from(one[1]), .size = .small, .on = now == one[0], .tip = .from(one[2]) }).button(one[1], .init(p, aligns(one[0])));
     ui.with(.{ .key = .from("around"), .size = .small, .icon = .from("circle-dot"), .on = p.handles.around.load(.acquire), .tip = .from("Rotate and scale everything around its shared center") }).button("", .init(p, toggleAround));
-    ui.with(.{ .key = .from("snap"), .size = .small, .icon = .from("magnet"), .on = p.handles.snaps.load(.acquire), .tip = .from("Snap. Hold Ctrl to switch") }).button("", .init(p, toggleSnap));
+    ui.with(.{ .key = .from("snap"), .size = .small, .icon = .from("magnet"), .on = p.handles.snaps.load(.acquire), .marked = true, .tip = .from("Snap. Hold [[key:Ctrl]] to switch") }).button("", .init(p, toggleSnap));
 }
 
 fn aligns(comptime to: Handles.Align) fn (*Picture) void {

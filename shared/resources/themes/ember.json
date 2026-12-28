@@ -1,5 +1,6 @@
 {
 	"name": "Ember",
+	"shade": "dark",
 	"colors": {
 		"bg": "#120a08",
 		"side": "#1a0f0b",

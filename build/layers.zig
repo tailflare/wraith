@@ -104,6 +104,8 @@ pub const Lib = struct {
         const ui_types = t.moduleAt(v.ui, .{ .skry = types, .wraith_math = math_types });
         const memory = t.module("lib/memory/root.zig", .{ .lib_atomic = atomic });
         const view = t.module("lib/view/root.zig", .{ .lib_math = math, .wraith_ui = ui_types });
+        const ui = t.module("lib/ui/root.zig", .{ .lib_imgui = imgui, .lib_memory = memory, .lib_gpu = rendering, .lib_os = os, .lib_window = window, .lib_math = math, .lib_view = view, .wraith_ui = ui_types, .prompts_made = common.promptsModule(t.b) });
+        ui.addAnonymousImport("mascot.png", .{ .root_source_file = t.b.path("shared/resources/logo.png") });
         return .{
             .atomic = atomic,
             .os = os,
@@ -123,7 +125,7 @@ pub const Lib = struct {
             .devices = devices,
             .gpu = rendering,
             .images = t.module("lib/images/root.zig", .{ .texzel = texzel, .lib_math = math }),
-            .ui = t.module("lib/ui/root.zig", .{ .lib_imgui = imgui, .lib_memory = memory, .lib_gpu = rendering, .lib_os = os, .lib_window = window, .lib_math = math, .lib_view = view, .wraith_ui = ui_types }),
+            .ui = ui,
             .view = view,
             .picker = t.module("lib/picker/root.zig", .{ .lib_os = os, .lib_view = view, .wraith_ui = ui_types }),
             .ui_types = ui_types,
@@ -256,7 +258,7 @@ pub const Shared = struct {
             .install = install,
             .install_current = t.module("shared/install/current.zig", .{}),
             .catalog = t.module("shared/catalog/root.zig", .{ .lib_files = lib.files, .build_info = build_info, .wraith = api, .shared_install = install, .shared_plugins = plugins, .shared_games = games, .shared_units = unit }),
-            .updating = t.module("shared/updating/root.zig", .{ .lib_ui = lib.ui, .lib_gpu = lib.gpu, .lib_math = lib.math }),
+            .updating = t.module("shared/updating/root.zig", .{ .lib_ui = lib.ui, .lib_math = lib.math }),
             .licenses = common.licensesModule(t.b),
             .about = t.module("shared/about/root.zig", .{ .lib_os = lib.os, .lib_ui = lib.ui, .lib_window = lib.window, .lib_view = lib.view, .wraith_ui = lib.ui_types, .shared_licenses = common.licensesModule(t.b) }),
             .about_page = t.module("shared/about/page.zig", .{ .lib_math = lib.math, .lib_view = lib.view, .wraith_ui = lib.ui_types }),

@@ -79,6 +79,15 @@ extern "C" void wraith_to_front() {
         if (popup.Window) ImGui::BringWindowToDisplayFront(popup.Window);
 }
 
+static void each_list(ImGuiWindow* window, void (*each)(void*, ImDrawList*), void* ctx) {
+    each(ctx, window->DrawList);
+    for (ImGuiWindow* child : window->DC.ChildWindows) each_list(child, each, ctx);
+}
+
+extern "C" void wraith_each_list(void (*each)(void* ctx, ImDrawList* list), void* ctx) {
+    each_list(ImGui::GetCurrentWindow(), each, ctx);
+}
+
 extern "C" void wraith_to_back() {
     ImGui::BringWindowToDisplayBack(ImGui::GetCurrentWindow());
 }

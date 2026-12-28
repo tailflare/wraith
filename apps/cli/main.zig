@@ -70,7 +70,7 @@ const usage_text =
     \\                             Check every location in a folder's .skry and .wrs files
     \\                             against each exe. --shorter suggests shorter signatures
     \\  new [<folder>] [--lang zig|c|cpp|rust|cs] [--name <Name>] [--title <text>]
-    \\      [--author <text>] [--build zig|cmake] [--runtime aot|clr] [--game <id or exe>]
+    \\      [--author <text>] [--owner <name>] [--build zig|cmake] [--runtime aot|clr] [--game <id or exe>]
     \\      [--engine <id>] [--arch x64|x86|both] [--yes]
     \\                             Make a plugin project, asking for what isn't given.
     \\                             --engine makes it for every game on that engine.

@@ -306,7 +306,7 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
         .closed => windows.close(page),
     }
     x.rect = windows.contentsOf(page);
-    panel.setOpen(page.frame != null);
+    panel.setOpen(windows.isSeen(page));
     return true;
 }
 

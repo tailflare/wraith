@@ -347,6 +347,12 @@ fn propertiesOf(window: Handle) ?*Properties.IPropertyStore {
     return @ptrCast(@alignCast(out));
 }
 
+/// Whether the player turned off Windows' own animations.
+pub fn isMotionReduced() bool {
+    var animates = sys.of(true);
+    return sys.ok(W.SystemParametersInfoW(.SPI_GETCLIENTAREAANIMATION, 0, &animates, .{})) and !sys.ok(animates);
+}
+
 /// A dark title bar, as Windows 10 20H1 and later draw.
 pub fn setDarkTitle(window: Handle, dark: bool) void {
     var on = sys.of(dark);

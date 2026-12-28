@@ -279,6 +279,9 @@ trait Input {
     /// What `chord` reads back.
     fn chordText(chord: Ui.Chord) string;
 
+    /// Like `[[key:Ctrl+F8]]`, which text that's `marked` draws as the keys.
+    fn chordMark(chord: Ui.Chord) string;
+
     /// Holds a key or mouse button down, as if the player did, until dropped or the game isn't in front. Any thread.
     fn press(control: Ui.Control) InputError!Skry.Owned;
 

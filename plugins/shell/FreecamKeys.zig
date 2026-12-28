@@ -39,7 +39,7 @@ chords: [rows.len][most]?Ui.Chord = @splat(@splat(null)),
 
 const at: Vec2f = .{ .x = 16, .y = 64 };
 const pad = 10;
-const row_h = 18;
+const row_h = 20;
 const keys_at = 110;
 const wide = 300;
 
@@ -64,7 +64,7 @@ pub fn draw(x: *const FreecamKeys, api: W.Api, d: Ui.Draw, look: W.LookWith) voi
     for (&rows, &x.chords) |*row, *chords| shown += @intFromBool(row.mouse != .none or chords[0] != null);
     d.rect(at, .{ .x = wide, .y = @as(f32, @floatFromInt(shown)) * row_h + 2 * pad }, (colors.bg & 0xFFFFFF00) | 0xB0, 4, 0);
     const label: Ui.TextStyle = .{ .size = 13, .color = colors.dim };
-    const key: Ui.TextStyle = .{ .font = .code, .size = 12, .color = colors.text };
+    const key: Ui.TextStyle = .{ .size = 13, .color = colors.text, .marked = true };
     var i: usize = 0;
     for (&rows, &x.chords) |*row, *chords| {
         // One with no key has nothing to say
@@ -75,9 +75,9 @@ pub fn draw(x: *const FreecamKeys, api: W.Api, d: Ui.Draw, look: W.LookWith) voi
         var along = at.x + pad + keys_at;
         switch (row.mouse) {
             .look => _ = d.text(.{ .x = along, .y = y }, lookedWith(look), key),
-            .wheel => _ = d.text(.{ .x = along, .y = y }, "Mouse wheel", key),
+            .wheel => _ = d.text(.{ .x = along, .y = y }, "[[key:MouseWheelY]]", key),
             .none => for (chords) |chord| if (chord) |one| {
-                along += d.text(.{ .x = along, .y = y }, api.input().chordText(one), key).x + 8;
+                along += d.text(.{ .x = along, .y = y }, api.input().chordMark(one), key).x + 6;
             },
         }
     }
@@ -85,9 +85,9 @@ pub fn draw(x: *const FreecamKeys, api: W.Api, d: Ui.Draw, look: W.LookWith) voi
 
 fn lookedWith(look: W.LookWith) []const u8 {
     return switch (look) {
-        .middle => "Hold the middle button",
-        .left => "Hold the left button",
-        .always => "Mouse",
-        else => "Hold the right button",
+        .middle => "Hold [[key:MouseMiddle]]",
+        .left => "Hold [[key:MouseLeft]]",
+        .always => "[[icon:mouse-move]]",
+        else => "Hold [[key:MouseRight]]",
     };
 }

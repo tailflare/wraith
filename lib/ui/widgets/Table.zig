@@ -111,6 +111,9 @@ pub const Options = struct {
 
     /// What it says with no rows.
     empty: []const u8 = "",
+
+    /// Draws the keys and icons in `empty`.
+    marked: bool = false,
 };
 
 /// Dragging moves the selected rows here, instead of selecting more.
@@ -263,7 +266,10 @@ pub fn open(w: *Widgets, id: [*:0]const u8, r: Rect, columns: []const Column, st
     for (columns, wides, 0..) |one, *of, i| of.* = needs(w, m, one, if (state.sort) |by| by.column == i else false);
     measure(columns, state, wide, wides);
     if (m.head > 0) heads(w, m, r, wides, columns, state, options.shapes.len > 0);
-    if (keys.len == 0 and options.empty.len > 0) _ = w.p.block(w.body(14).in(w.theme.colors.dim), r.x + 10, r.y + if (m.head > 0) @as(f32, 30) else 8, .{ .room = r.w - 20, .fit = .wrap }, options.empty);
+    if (keys.len == 0 and options.empty.len > 0) {
+        const plain = w.body(14).in(w.theme.colors.dim);
+        _ = w.p.block(if (options.marked) w.marked(plain) else plain, r.x + 10, r.y + if (m.head > 0) @as(f32, 30) else 8, .{ .room = r.w - 20, .fit = .wrap }, options.empty);
+    }
     // The rows get the keyboard when their parent does
     const focused = options.takes_keys and c.ImGui_IsWindowFocused(0) and !c.ImGui_IsAnyItemActive();
     var t: Table = .{ .w = w, .columns = columns, .options = options, .m = m, .state = state, .keys = keys, .s = w.scroll("rows", body), .view = body, .wide = wide, .wides = wides };

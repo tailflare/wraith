@@ -149,7 +149,7 @@ fn engineOf(a: Allocator, attributes: []const Ast.Attribute) error{OutOfMemory}!
     return null;
 }
 
-/// `Depends("unity@1.0")` as `unity`, 1.0 or newer.
+/// `Depends("example.tools@1.0")` as `example.tools`, 1.0 or newer.
 fn dependsIn(a: Allocator, attributes: []const Ast.Attribute) error{OutOfMemory}![]const W.Dependency {
     const all = try textsOf(a, attributes, "Depends");
     const out = try a.alloc(W.Dependency, all.len);

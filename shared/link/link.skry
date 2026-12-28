@@ -124,8 +124,8 @@ struct Joined {
     roaming: string,
     local: string,
 
-    /// The player's theme, until `Runtime.setTheme`.
-    theme: Wraith.Theme,
+    /// Until `Runtime.setLook`.
+    look: Look,
 
     /// Wraith's folder, with its helpers and .NET. The runtime is loaded from a copy.
     bin: string,
@@ -134,10 +134,18 @@ struct Joined {
     engine: ?Wraith.EngineInfo,
 }
 
+/// How the player wants Wraith to look.
+struct Look {
+    theme: Wraith.Theme,
+
+    /// Nothing moves by itself, and what shows or hides only fades.
+    reduceMotion: bool,
+}
+
 /// Served by the runtime.
 trait Runtime {
-    /// The player changed the theme.
-    async fn setTheme(theme: Wraith.Theme) void;
+    /// The player changed it.
+    async fn setLook(look: Look) void;
 
     /// Of the game's log, as `Wraith.Log.since`.
     async fn readLog(from: u64) Wraith.LogPage;

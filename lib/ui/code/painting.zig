@@ -106,7 +106,7 @@ pub fn paint(e: *const CodeEditor, w: *Widgets, at: *const Where, lines: [2]u32)
         text(e, w, at, line);
     }
     marks(e, w, at, lines);
-    if (b.len() == 0 and e.hint.len > 0) w.p.textIn(w.body(13).in(t.dim), .{ .x = at.text.x, .y = at.top(0), .w = @max(r.right() - at.text.x, 1), .h = line_h }, .left, e.hint);
+    if (b.len() == 0 and e.hint.len > 0) w.p.textIn(w.marked(w.body(13).in(t.dim)), .{ .x = at.text.x, .y = at.top(0), .w = @max(r.right() - at.text.x, 1), .h = line_h }, .left, e.hint);
     if (e.active and @mod(w.time - e.moved, 1.06) < 0.53) {
         const to = at.of(b, b.cursor);
         w.p.fill(.{ .x = @round(to.x) - 1, .y = to.y + 1, .w = 2, .h = line_h - 2 }, t.accent);

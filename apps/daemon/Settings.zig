@@ -1,4 +1,4 @@
-//! The daemon's saved settings: theme, dev folders and how their plugins load, and each game's disabled plugins and last played time. Any thread.
+//! The daemon's saved settings: how it looks, dev folders and how their plugins load, and each game's disabled plugins and last played time. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,6 +21,9 @@ pub const Error = error{ OutOfMemory, Unwritable };
 const Wide = struct {
     /// Its name in `Wraith.Theme`.
     theme: []const u8 = "",
+
+    /// Null for as Windows has it.
+    reduceMotion: ?bool = null,
 
     /// Wraith updates to releases before everyone gets them.
     earlyAccess: bool = false,
@@ -81,6 +84,28 @@ pub fn setTheme(s: *Settings, to: W.Theme) Error!void {
     const path = try s.roots.settings(a);
     var wide = try s.read(Wide, a, path);
     wide.theme = std.enums.tagName(W.Theme, to) orelse return;
+    try s.write(a, path, wide);
+}
+
+/// Null until the player sets it.
+pub fn reduceMotion(s: *Settings) error{OutOfMemory}!?bool {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    return (try s.read(Wide, a, try s.roots.settings(a))).reduceMotion;
+}
+
+pub fn setReduceMotion(s: *Settings, on: bool) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const path = try s.roots.settings(a);
+    var wide = try s.read(Wide, a, path);
+    wide.reduceMotion = on;
     try s.write(a, path, wide);
 }
 
@@ -330,6 +355,8 @@ test "kept between runs" {
         try testing.expectEqual(null, try s.lastPlayed("steam.1"));
         try testing.expectEqual(.neon, try s.theme());
         try s.setTheme(.ember);
+        try testing.expectEqual(null, try s.reduceMotion());
+        try s.setReduceMotion(false);
         try s.addDev("C:\\dev\\one");
         try s.addDev("C:\\dev\\two");
         try s.addDev("c:\\DEV\\one");
@@ -344,6 +371,7 @@ test "kept between runs" {
     }
     var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
     try testing.expectEqual(.ember, try s.theme());
+    try testing.expectEqual(false, try s.reduceMotion());
     const how = try s.dev(a);
     try testing.expect(!how.reloads and !how.reloadsOf("example.c"));
     try testing.expectEqualStrings("example.a", how.not_reloaded[0]);

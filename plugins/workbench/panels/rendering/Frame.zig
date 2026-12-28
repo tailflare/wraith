@@ -275,7 +275,7 @@ fn picture(p: *Frame, d: Ui.Draw, all: Vec2f) void {
     const r = &p.shared.rendering;
     const t = &r.taken;
     const a = p.said.allocator();
-    if (t.taking != null) return Ghost.draw(p.shared, d, all, "Taking a frame, with a copy of what each step leaves");
+    if (t.taking != null) return Ghost.draw(d, all, "Taking a frame, with a copy of what each step leaves");
     if (p.insideOf() != null) {
         _ = p.inside.draw(a, d, all);
         return;
@@ -285,7 +285,7 @@ fn picture(p: *Frame, d: Ui.Draw, all: Vec2f) void {
             _ = d.text(.{ .x = 0, .y = all.y / 2 - 10 }, "This step doesn't draw, so it has no picture.", .{ .size = 16, .color = d.colors().dim, .room = all.x, .@"align" = .center });
             return;
         };
-        if (!std.meta.eql(p.asked, want)) return Ghost.draw(p.shared, d, all, units.say(a, "Opening step {d}", .{want.pass + 1}));
+        if (!std.meta.eql(p.asked, want)) return Ghost.draw(d, all, units.say(a, "Opening step {d}", .{want.pass + 1}));
         const shown = p.after.draw(a, d, all) orelse return;
         // Only one of the picture's own shapes has the same spots
         if (stepping.isShaped(s.size, t.frame.?.sizes())) p.spotted(d, shown);

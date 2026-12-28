@@ -1,4 +1,4 @@
-//! The daemon's settings: theme, start with Windows, PATH and dev folders.
+//! The daemon's settings: how Wraith looks, start with Windows, PATH and dev folders.
 
 const std = @import("std");
 const C = @import("shared_commands").Commands;
@@ -37,6 +37,7 @@ pub fn load(x: *Machine) void {
 fn heard(x: *Machine, answer: ?C.Machine) void {
     const now = answer orelse return;
     x.showTheme(now.theme);
+    x.showReduceMotion(now.reduceMotion);
     x.startup.set(x.m.a, x.m.unit, &.{now.startup});
     x.cli.set(x.m.a, x.m.unit, &.{now.cli});
     x.folders.set(x.m.a, x.m.unit, now.dev.slice());
@@ -82,10 +83,23 @@ fn showTheme(x: *Machine, theme: W.Theme) void {
 pub fn setTheme(x: *Machine, theme: W.Theme) void {
     const d = x.m.daemon orelse return;
     x.showTheme(theme);
-    _ = x.m.calls.ask(d.setTheme(theme), x, savedTheme);
+    _ = x.m.calls.ask(d.setTheme(theme), x, savedLook);
 }
 
-fn savedTheme(_: *Machine, _: ?void) void {}
+fn showReduceMotion(x: *Machine, on: bool) void {
+    if (x.m.prefs.saved.reduceMotion == on) return;
+    x.m.prefs.set(.reduceMotion, on);
+    x.m.changed();
+}
+
+/// Of every game too.
+pub fn setReduceMotion(x: *Machine, on: bool) void {
+    const d = x.m.daemon orelse return;
+    x.showReduceMotion(on);
+    _ = x.m.calls.ask(d.setReduceMotion(on), x, savedLook);
+}
+
+fn savedLook(_: *Machine, _: ?void) void {}
 
 fn heardStartup(x: *Machine, answer: ?C.Startup) void {
     x.startup.set(x.m.a, x.m.unit, &.{answer orelse return});

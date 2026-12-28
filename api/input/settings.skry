@@ -14,10 +14,23 @@ enum GameMouseSaid {
     point,
 }
 
+/// Whose buttons Wraith shows for a controller.
+enum ControllerButtons {
+    [Label("Xbox")]
+    xbox,
+
+    [Label("PlayStation")]
+    playStation,
+}
+
 /// The player's input settings. Wraith's own, but any plugin can read them.
 [Saved, Label("Input"), Order(-4)]
 struct InputSettings {
     /// How this game uses the mouse. If it has a cursor, the bar only takes input over its own windows.
     [Label("The game's mouse"), Scope(game)]
     gameMouse: GameMouseSaid = plugin,
+
+    /// The buttons Wraith shows for a controller. Any controller works with either.
+    [Label("Controller buttons")]
+    controllerButtons: ControllerButtons = xbox,
 }

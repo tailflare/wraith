@@ -27,7 +27,7 @@ plugins: L.PluginsFrom = .anywhere,
 pub const Starting = struct {
     id: []const u8,
 
-    /// The status, like `STARTING…`.
+    /// The status, like `STARTING...`.
     what: []const u8,
 
     call: ?*Calls.Call = null,
@@ -109,7 +109,7 @@ pub fn playWithout(p: *Play, id: []const u8) void {
     var arena: std.heap.ArenaAllocator = .init(p.m.a);
     defer arena.deinit();
     const args = strings(arena.allocator(), if (o.start == .exe) o.args else "") catch return;
-    p.starting = .{ .id = p.m.a.dupe(u8, id) catch return, .what = "STARTING…" };
+    p.starting = .{ .id = p.m.a.dupe(u8, id) catch return, .what = "STARTING..." };
     const call = p.m.calls.ask(d.playWithout(id, if (o.start == .exe) exe else o.exe, args), p, heardWithout);
     if (p.starting) |*s| s.call = call;
 }
@@ -132,7 +132,7 @@ fn into(p: *Play, id: []const u8, how: enum { play, attach }, ignore_anticheat: 
     if (how == .play and o.start == .exe and exe == null) return p.askExe(id);
     if (!ignore_anticheat and p.guarded(g.anticheat.slice())) return p.guard(words.nameOf(g), g.anticheat.slice(), if (how == .play) .{ .play = id } else .{ .attach = id });
 
-    const what = if (how == .attach) "ATTACHING…" else if (o.start == .wait) "WAITING…" else "STARTING…";
+    const what = if (how == .attach) "ATTACHING..." else if (o.start == .wait) "WAITING..." else "STARTING...";
     p.starting = .{ .id = p.m.a.dupe(u8, id) catch return, .what = what };
     const entering: Entering = if (how == .attach) d.attach(id, o.exe, o.console, ignore_anticheat) else switch (o.start) {
         .usual => d.play(id, o.exe, o.console, ignore_anticheat, p.plugins),

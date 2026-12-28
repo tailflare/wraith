@@ -2,11 +2,14 @@
 
 const c = @import("lib_imgui").c;
 const icon = @import("../draw/icon.zig");
+const caps = @import("../draw/caps.zig");
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
+const keys = @import("lib_view").keys;
 const Rect = paint.Rect;
 
 const off_w = 24;
+const caps_h = 18;
 
 /// What one likes to have.
 pub const chord_w = 150;
@@ -25,9 +28,16 @@ pub fn chord(w: *Widgets, id: [*:0]const u8, r: Rect, now: []const u8, tips: boo
     const s = w.item("key", key, listening);
     if (listening) w.p.fill(key, colors.selected);
     w.p.outline(.rect(key), if (listening) colors.accent else paint.mix(if (has) colors.lineStrong else colors.line, colors.accent, s.hover), 1);
-    const style = if (listening) w.body(13).in(colors.accentLight) else w.mono(12).in(if (has) colors.text else paint.mix(colors.mute, colors.text, s.hover));
-    w.p.textIn(style, key.inset(1), .center, if (listening) "Press a key..." else if (has) now else "No key");
-    if ((s.entered orelse 0) > 0.4 and tips) w.tip(if (listening) "Escape cancels" else "Press to record a key");
+    const drawn = if (has and !listening) keys.parse(now) else null;
+    if (drawn) |one| {
+        const wide = caps.width(&w.faces, one, caps_h);
+        // One that's wider than the box starts at its left
+        _ = caps.draw(w.p, &w.faces, .{ .x = key.x + @max((key.w - wide) / 2, 4), .y = key.y + (key.h - caps_h) / 2 }, one, caps_h, colors.text);
+    } else {
+        const style = if (listening) w.body(13).in(colors.accentLight) else w.mono(12).in(if (has) colors.text else paint.mix(colors.mute, colors.text, s.hover));
+        w.p.textIn(style, key.inset(1), .center, if (listening) "Press a key..." else if (has) now else "No key");
+    }
+    if ((s.entered orelse 0) > 0.4 and tips) w.tipWith(if (listening) "[[key:Escape]] cancels" else "Press to record a key", true);
     if (s.clicked) {
         if (Widgets.typesInstead() or w.chords == null) w.typeOver(me, now) else w.chords.?.toggle(me);
     }

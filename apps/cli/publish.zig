@@ -15,7 +15,6 @@ const audience = "https%3A%2F%2Fwraith.io";
 pub const Plan = struct {
     id: []const u8,
     version: []const u8,
-    author: ?[]const u8,
     apiLevel: u32,
 };
 
@@ -75,11 +74,7 @@ pub const Uploads = struct {
     /// Whether the site would take it, before it's built. Refused says why.
     pub fn check(u: *Uploads, p: Plan) !Checked {
         if (u.as == .simulate) {
-            // What can be known without the site. Any version, so 0.0.0 examples can't go out but are packed
-            if (p.author == null) {
-                try u.s.wrong.print("{s}: it has no author. Set it to the account publishing it\n", .{p.id});
-                return .refused;
-            }
+            // Any version, so 0.0.0 examples can't go out but are packed
             return .new;
         }
         const Said = struct { already: bool = false, status: ?[]const u8 = null, @"error": ?[]const u8 = null };

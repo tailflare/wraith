@@ -37,6 +37,7 @@ const Slot = struct {
     kind: Ui.ToastKind = .info,
     title: std.ArrayList(u8) = .empty,
     text: std.ArrayList(u8) = .empty,
+    marked: bool = false,
     seconds: f32 = 0,
     progress: ?f32 = null,
 
@@ -79,6 +80,7 @@ const Slot = struct {
         s.text.clearRetainingCapacity();
         s.text.appendSliceAssumeCapacity(text);
         s.kind = toast.kind;
+        s.marked = toast.marked;
         s.seconds = @max(0, toast.seconds);
         s.progress = if (toast.progress.get()) |p| std.math.clamp(p, 0, 1) else null;
     }
@@ -103,7 +105,7 @@ pub fn push(t: *Toasts, id: u32, toast: Ui.Toast) void {
     if (t.live == t.slots.items.len) t.slots.append(t.a, .{}) catch return;
     const s = &t.slots.items[t.live];
     s.set(t.a, toast) catch return;
-    s.* = .{ .id = id, .kind = s.kind, .title = s.title, .text = s.text, .seconds = s.seconds, .progress = s.progress, .filled = s.progress orelse 0 };
+    s.* = .{ .id = id, .kind = s.kind, .title = s.title, .text = s.text, .marked = s.marked, .seconds = s.seconds, .progress = s.progress, .filled = s.progress orelse 0 };
     t.live += 1;
 }
 
@@ -227,7 +229,7 @@ const Look = struct {
                 else => t.accent,
             },
             .title = w.display(13, 1.5),
-            .text = w.body(16).in(t.soft),
+            .text = if (s.marked) w.marked(w.body(16).in(t.soft)) else w.body(16).in(t.soft),
             .block = .{ .room = wide - left - right, .fit = .wrap },
             .high = top + 16,
         };

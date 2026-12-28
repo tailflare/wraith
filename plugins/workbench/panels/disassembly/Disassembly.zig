@@ -176,8 +176,8 @@ fn tools(ctx: *anyopaque, a: std.mem.Allocator, t: Ui.View) error{OutOfMemory}!v
     const p = of(ctx);
     const point = if (p.picked.first()) |at| p.shared.debugging.pointAt(at) != null else false;
     t.with(.{ .key = .from("accesses"), .enabled = p.accesses() != null, .tip = .from("Find every address it reads or writes") }).button("What it accesses", .init(p, watchIt));
-    t.with(.{ .key = .from("breakpoint"), .on = point, .enabled = point or p.canBreak(), .tip = .from(try lib_view.keys.tipped(a, "Stop at the selected instruction", p.shared.keys.debug.now.breakpoint.slice())) }).button("Breakpoint", .init(p, toggleIt));
-    t.with(.{ .key = .from("asm"), .enabled = p.canWrite(), .tip = .from(try lib_view.keys.tipped(a, "Change the selected instructions", p.shared.keys.panel.now.editAsm.slice())) }).button("Edit asm", .init(p, write));
+    t.with(.{ .key = .from("breakpoint"), .on = point, .enabled = point or p.canBreak(), .marked = true, .tip = .from(try lib_view.keys.tipped(a, "Stop at the selected instruction", p.shared.keys.debug.now.breakpoint.slice())) }).button("Breakpoint", .init(p, toggleIt));
+    t.with(.{ .key = .from("asm"), .enabled = p.canWrite(), .marked = true, .tip = .from(try lib_view.keys.tipped(a, "Change the selected instructions", p.shared.keys.panel.now.editAsm.slice())) }).button("Edit asm", .init(p, write));
     t.with(.{ .key = .from("follow"), .tip = .from("Follow the stopped thread") }).toggle("Follow", p.follows, .init(p, setFollows));
 }
 

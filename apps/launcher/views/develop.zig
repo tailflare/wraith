@@ -21,7 +21,7 @@ pub fn show(p: Page, page: Ui.View) !void {
     top.with(.{ .enabled = machine.reloads != null }).toggle("Reload when rebuilt", machine.reloads orelse false, .init(machine, Machine.setReloads));
     top.with(.{ .tone = .main }).button("+ FOLDER", .init(machine, Machine.addFolder));
     p.note(folders, "Load plugins straight from where you build them.");
-    if (machine.folders.items.len == 0) p.note(folders, "No dev folders.");
+    if (machine.folders.items.len == 0) kit.parts.empty(folders, "No dev folders.", .part, .color).button("ADD A FOLDER", .init(machine, Machine.addFolder));
     for (machine.folders.items) |*f| {
         const one = folders.with(.{ .key = f.folder, .spacing = 6 }).card();
         const name = one.row();

@@ -338,7 +338,10 @@ fn did(f: *File, how: anyerror!void) void {
         f.import = f.shared.project.imported;
         return f.confirm() catch |err| f.fail(err);
     }
-    if (f.asking == .exporting) f.exporting.done(f.path.get());
+    if (f.asking == .exporting) {
+        f.exporting.done(f.path.get());
+        _ = f.shared.api.toasts().push(.{ .kind = .success, .title = .from("Plugin exported"), .text = .from(f.path.get()) });
+    }
     f.asking = .nothing;
 }
 

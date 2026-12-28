@@ -1,8 +1,9 @@
-//! The glitch effect for showing and hiding: a fade, cut into three shifted strips with coloured edges. Only what's drawn shifts, not the mouse areas.
+//! The glitch effect for showing and hiding: a fade, cut into three shifted strips with coloured edges. Only what's drawn shifts, not the mouse areas. With motion reduced, it only fades.
 
 const std = @import("std");
 const paint = @import("paint.zig");
 const Theme = @import("Theme.zig");
+const motion = @import("motion.zig");
 const Rect = paint.Rect;
 
 const Glitch = @This();
@@ -59,18 +60,18 @@ pub fn isGone(g: *const Glitch) bool {
 
 /// Null while it's still.
 pub fn jolt(g: *const Glitch) ?Jolt {
-    if (g.at >= 1) return null;
+    if (g.at >= 1 or motion.isReduced()) return null;
     return jolts[@intFromFloat(g.at * jolts.len)];
 }
 
-/// Applies it to everything painted since `from`, covering `r` and its surroundings.
-pub fn apply(g: *const Glitch, p: paint.Painter, from: paint.Mark, r: Rect, colors: *const Theme.Colors) void {
+/// Applies it to everything painted since `from`, covering `r` and its surroundings. Its ends have no `colors` if that's null.
+pub fn apply(g: *const Glitch, p: paint.Painter, from: paint.Mark, r: Rect, colors: ?*const Theme.Colors) void {
     if (g.jolt()) |one| {
         var j = one;
         const scale = std.math.clamp(@max(r.w, r.h) / usual, 1, 3);
         for (&j.by) |*by| by.* *= scale;
         j.apart *= scale;
-        p.glitch(from, r, j, .{ paint.fade(colors.accent, 0.7), paint.fade(colors.second, 0.7) });
+        p.glitch(from, r, j, if (colors) |t| .{ paint.fade(t.accent, 0.7), paint.fade(t.second, 0.7) } else .{ 0, 0 });
     }
     if (g.alpha < 1) p.dim(from, g.alpha);
 }
@@ -83,6 +84,9 @@ test "it's less out of place as it comes, more as it goes, and still between" {
     var g: Glitch = .{};
     try testing.expect(g.isGone());
     try testing.expectEqual(jolts[0], g.jolt().?);
+    motion.reduce(true);
+    try testing.expectEqual(null, g.jolt());
+    motion.reduce(false);
     g.step(in * 0.6, true);
     try testing.expectEqual(jolts[2], g.jolt().?);
     try testing.expectEqual(1, g.alpha);

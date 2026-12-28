@@ -120,6 +120,12 @@ pub fn setFind(l: *Library, text: []const u8) void {
     l.m.write(&l.find, text);
 }
 
+/// Without a search or filters.
+pub fn showAll(l: *Library) void {
+    l.setFind("");
+    l.clear();
+}
+
 pub fn clear(l: *Library) void {
     l.only_running = false;
     l.store.chosen.clearRetainingCapacity();

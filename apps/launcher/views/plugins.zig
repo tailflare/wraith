@@ -41,17 +41,20 @@ pub fn show(p: Page, page: Ui.View) !void {
     bar.gap();
     bar.with(.{ .width = 260 }).field("Find a plugin", l.find.items, try p.typed(Plugins.setFind, .{l}), .none, .none);
 
-    if (!l.all.heard) return p.note(ui, "Loading…");
+    if (!l.all.heard) return p.note(ui, "Loading...");
     const shown = try l.picked(p.a, false);
-    if (shown.len == 0) p.note(ui, if (l.find.items.len > 0) "No matches." else switch (l.show) {
-        .yours => "None for your games.",
-        .installed => "None installed.",
-        .updates => "All up to date.",
-        .all => "None.",
-    });
+    const rest = try l.picked(p.a, true);
+    if (shown.len == 0) {
+        const none = kit.parts.empty(ui, if (l.find.items.len > 0) "No plugins match." else switch (l.show) {
+            .yours => "No plugins for your games.",
+            .installed => "No plugins installed.",
+            .updates => "All up to date.",
+            .all => "No plugins.",
+        }, if (rest.len == 0) .page else .part, .color);
+        if (l.show != .all or l.find.items.len > 0) none.button("SHOW ALL", .init(l, Plugins.showAll));
+    }
     for (shown) |one| try card(p, ui, one);
 
-    const rest = try l.picked(p.a, true);
     if (rest.len == 0) return;
     const fold = ui.box().with(.{ .folded = true, .spacing = 12 }).section("BUILT-INS");
     for (rest) |one| try card(p, fold, one);
@@ -62,7 +65,7 @@ fn offer(p: Page, ui: Ui.View) !void {
     const l = &p.m.plugins;
     if (l.offer.items.len == 0) return;
     const box = ui.with(.{ .tone = .main, .spacing = 10 }).card();
-    if (!l.all.heard) return box.text("Loading…");
+    if (!l.all.heard) return box.text("Loading...");
     const one = l.listingOf(l.offer.items) orelse {
         box.text(try p.print("There's no plugin {s} in the catalog.", .{l.offer.items}));
         return box.button("OK", .init(l, Plugins.dismiss));
@@ -70,7 +73,7 @@ fn offer(p: Page, ui: Ui.View) !void {
     const about = &one.manifest.plugin;
     const version = if (l.offer_version.items.len > 0) l.offer_version.items else one.manifest.plugin.version.slice();
     const have = one.installed.optional();
-    if (l.isBusy(one.id.slice())) return box.text(try p.print("Installing {s} {s}…", .{ about.title.slice(), version }));
+    if (l.isBusy(one.id.slice())) return box.text(try p.print("Installing {s} {s}...", .{ about.title.slice(), version }));
     if (have != null and std.mem.eql(u8, have.?, version)) {
         box.text(try p.print("{s} {s} is installed.", .{ about.title.slice(), version }));
         return box.button("OK", .init(l, Plugins.dismiss));
@@ -91,11 +94,11 @@ fn file(p: Page, ui: Ui.View) !void {
     const l = &p.m.plugins;
     if (l.file_path.items.len == 0) return;
     const box = ui.with(.{ .key = .from("file"), .tone = .main, .spacing = 10 }).card();
-    if (l.file.items.len == 0) return box.text("Loading…");
+    if (l.file.items.len == 0) return box.text("Loading...");
     const one = &l.file.items[0];
     const about = &one.manifest.plugin;
     const named = try p.print("{s} {s}", .{ about.title.slice(), about.version.slice() });
-    if (l.isBusy(one.manifest.id.slice())) return box.text(try p.print("Installing {s}…", .{named}));
+    if (l.isBusy(one.manifest.id.slice())) return box.text(try p.print("Installing {s}...", .{named}));
     if (l.file_installed) {
         box.text(try p.print("{s} is installed.", .{named}));
         return box.button("OK", .init(l, Plugins.dismissFile));
@@ -170,7 +173,7 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     const foot = c.with(.{ .spacing = 10 }).row();
     foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text((try forWhat(p, &one.manifest, one.yours)).slice());
     const busy = l.isBusy(id);
-    if (busy) return foot.with(.{ .size = .small, .tone = .main }).text("WORKING…");
+    if (busy) return foot.with(.{ .size = .small, .tone = .main }).text("WORKING...");
     if (listing.hasUpdate(one)) foot.with(.{ .tone = .main }).button(try p.print("UPDATE {s}", .{one.manifest.plugin.version.slice()}), try p.press(Plugins.update, .{ l, id }));
     if (one.installed.optional() == null and !one.builtin) foot.with(.{ .tone = .main }).button("INSTALL", try p.press(Plugins.install, .{ l, id }));
     if (!one.builtin and !one.byHand and one.repositories.len > 1) {
@@ -192,7 +195,7 @@ pub fn uninstallButton(p: Page, ui: Ui.View, one: *const W.PluginListing) !void 
     const l = &p.m.plugins;
     const id = try p.a.dupe(u8, one.id.slice());
     const ask = one.neededBy.slice().len > 0 or one.essential;
-    ui.with(.{ .tone = .danger, .on = std.mem.eql(u8, l.warning.items, id) }).button(if (ask) "UNINSTALL…" else "UNINSTALL", if (ask) try p.press(Plugins.warn, .{ l, id }) else try p.press(Plugins.uninstall, .{ l, id }));
+    ui.with(.{ .tone = .danger, .on = std.mem.eql(u8, l.warning.items, id) }).button(if (ask) "UNINSTALL..." else "UNINSTALL", if (ask) try p.press(Plugins.warn, .{ l, id }) else try p.press(Plugins.uninstall, .{ l, id }));
 }
 
 /// What uninstalling it means, if `uninstallButton` asked.

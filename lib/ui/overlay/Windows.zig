@@ -5,6 +5,7 @@ const c = @import("lib_imgui").c;
 const Vec2f = @import("lib_math").Vec2f;
 const Widgets = @import("../widgets/Widgets.zig");
 const Rect = @import("../draw/paint.zig").Rect;
+const Glitch = @import("../draw/Glitch.zig");
 const frame = @import("frame.zig");
 
 const Windows = @This();
@@ -17,6 +18,9 @@ pub const reach = 5;
 /// How near an edge of the screen a window's dragged to go to it.
 const near = 12;
 
+/// How much faster they come and go than what's smaller.
+const faster = 2;
+
 /// How much of a window's title always stays on the screen.
 const reachable = 80;
 
@@ -25,6 +29,9 @@ pages: std.ArrayList(*Page) = .empty,
 
 /// In order, with the front ones last.
 frames: std.ArrayList(*Frame) = .empty,
+
+/// Closed, each with its last page, and painted till they've gone.
+left: std.ArrayList(*Frame) = .empty,
 
 /// The active one, until the game is clicked.
 used: ?*Frame = null,
@@ -119,6 +126,11 @@ pub const Frame = struct {
     /// How active it looks, from 0 to 1, animated.
     lit: f32 = 0,
 
+    comes: Glitch = .{},
+
+    /// It's in `left`.
+    closed: bool = false,
+
     pub fn page(f: *const Frame) *Page {
         return f.tabs.items[f.picked];
     }
@@ -165,6 +177,8 @@ pub fn init(a: std.mem.Allocator) Windows {
 pub fn deinit(w: *Windows) void {
     for (w.frames.items) |f| w.free(f);
     w.frames.deinit(w.a);
+    for (w.left.items) |f| w.free(f);
+    w.left.deinit(w.a);
     for (w.pages.items) |p| w.forget(p);
     w.pages.deinit(w.a);
 }
@@ -192,6 +206,7 @@ pub fn add(w: *Windows, o: Options) !*Page {
 
 pub fn remove(w: *Windows, p: *Page) void {
     w.close(p);
+    if (w.leftOf(p)) |i| w.free(w.left.orderedRemove(i));
     _ = w.pages.orderedRemove(std.mem.findScalar(*Page, w.pages.items, p).?);
     w.forget(p);
 }
@@ -210,6 +225,16 @@ pub fn open(w: *Windows, p: *Page) !void {
         f.picked = std.mem.findScalar(*Page, f.tabs.items, p).?;
         return w.use(f);
     }
+    if (w.leftOf(p)) |i| {
+        // It comes back from wherever it is
+        try w.frames.ensureUnusedCapacity(w.a, 1);
+        const f = w.left.orderedRemove(i);
+        f.closed = false;
+        f.rect = p.rect.?;
+        p.frame = f;
+        w.frames.appendAssumeCapacity(f);
+        return w.use(f);
+    }
     // Each a little further down, so one doesn't cover another
     const step: f32 = @floatFromInt((w.frames.items.len % 8) * 32);
     const size = p.of.size;
@@ -222,6 +247,17 @@ pub fn open(w: *Windows, p: *Page) !void {
     w.use(f);
 }
 
+/// Where `p`'s closed frame is in `left`.
+fn leftOf(w: *const Windows, p: *const Page) ?usize {
+    for (w.left.items, 0..) |f, i| if (f.page() == p) return i;
+    return null;
+}
+
+/// It's open, or still painted as it goes.
+pub fn isSeen(w: *const Windows, p: *const Page) bool {
+    return p.frame != null or w.leftOf(p) != null;
+}
+
 /// Its frame goes with its last page.
 pub fn close(w: *Windows, p: *Page) void {
     std.debug.assert(!w.painting);
@@ -229,6 +265,12 @@ pub fn close(w: *Windows, p: *Page) void {
     p.rect = f.rect;
     p.out = f.out;
     p.pinned = f.pinned;
+    if (f.tabs.items.len == 1 and !f.comes.isGone()) {
+        w.release(f);
+        p.frame = null;
+        f.closed = true;
+        return w.left.append(w.a, f) catch w.free(f);
+    }
     w.take(p);
     if (f.tabs.items.len == 0) w.drop(f);
 }
@@ -251,6 +293,17 @@ pub fn leave(w: *Windows) void {
 /// The focus is back.
 pub fn back(w: *Windows) void {
     w.leaving = 0;
+}
+
+/// The active one's closed, so it's the next one over the game, or the game.
+pub fn useNext(w: *Windows) void {
+    var i = w.frames.items.len;
+    while (i > 0) {
+        i -= 1;
+        const f = w.frames.items[i];
+        if (!f.out and !w.through(f)) return w.use(f);
+    }
+    c.ImGui_SetWindowFocusStr(null);
 }
 
 fn use(w: *Windows, f: *Frame) void {
@@ -287,12 +340,17 @@ fn take(_: *Windows, p: *Page) void {
 }
 
 fn drop(w: *Windows, f: *Frame) void {
+    w.release(f);
+    w.free(f);
+}
+
+/// It's no longer one of the open ones.
+fn release(w: *Windows, f: *Frame) void {
     if (w.used == f) w.used = null;
     if (w.drag) |d| if (d.f == f or (d.what == .move and d.what.move == .join and d.what.move.join == f)) {
         w.drag = null;
     };
     _ = w.frames.orderedRemove(std.mem.findScalar(*Frame, w.frames.items, f).?);
-    w.free(f);
 }
 
 /// Where it's shown.
@@ -352,8 +410,8 @@ pub fn opacityOf(w: *const Windows, f: *const Frame) f32 {
 
 /// There are some to paint even while it isn't `opened`.
 pub fn anyStays(w: *const Windows) bool {
-    for (w.frames.items) |f| if (f.stays()) return true;
-    return false;
+    for (w.frames.items) |f| if (f.stays() or !f.comes.isGone()) return true;
+    return w.left.items.len > 0;
 }
 
 /// The system or the player put the window `viewport` somewhere else.
@@ -420,7 +478,7 @@ pub fn fit(w: *Windows, all: Rect) void {
 
 /// It can only be seen: the mouse and keyboard go through it.
 pub fn through(w: *const Windows, f: *const Frame) bool {
-    return !w.opened and !f.out and !w.holds(f);
+    return f.closed or (!w.opened and !f.out and !w.holds(f));
 }
 
 /// Whether the mouse is holding it.
@@ -455,6 +513,7 @@ pub fn part(w: *Windows, p: *Page, mouse: Vec2f) !void {
     const made = try w.frameFor(p, .{ .x = mouse.x + hold.x, .y = mouse.y + hold.y, .w = size.x, .h = size.y });
     made.out = f.out;
     made.pinned = f.pinned;
+    made.comes = .there;
     const i = std.mem.findScalar(*Page, f.tabs.items, p).?;
     _ = f.tabs.orderedRemove(i);
     if (f.picked > i or f.picked == f.tabs.items.len) f.picked -|= 1;
@@ -585,6 +644,13 @@ pub fn draw(w: *Windows, ui: *Widgets, all: Rect, opened: bool) bool {
         c.ImGui_SetWindowFocusStr(null);
         w.used = null;
     };
+    for (w.frames.items) |f| f.comes.step(ui.step * faster, f.stays() or opened or w.holds(f));
+    var i: usize = 0;
+    while (i < w.left.items.len) {
+        const f = w.left.items[i];
+        f.comes.step(ui.step * faster, false);
+        if (f.comes.isGone()) w.free(w.left.orderedRemove(i)) else i += 1;
+    }
     frame.drawAll(w, ui);
     return w.landed;
 }
@@ -832,6 +898,57 @@ test "pinned, it's still so once it's closed and opened, and let go on the game"
     }
 }
 
+test "a closed one is painted till it's gone, or comes back, and a removed one goes at once" {
+    const Surface = @import("../surface/Surface.zig");
+    const Over = struct {
+        s: Surface,
+        t: Test,
+        painted: u32 = 0,
+
+        fn step(o: *@This(), seconds: f32, opened: bool) u32 {
+            o.painted = 0;
+            o.s.begin(1000, 800, 1, seconds);
+            defer o.s.end();
+            o.s.ui.begin();
+            _ = o.t.w.draw(&o.s.ui, .{ .x = 0, .y = 0, .w = 1000, .h = 800 }, opened);
+            return o.painted;
+        }
+
+        fn page(ctx: *anyopaque, _: *Widgets, _: Rect) void {
+            const o: *@This() = @ptrCast(@alignCast(ctx));
+            o.painted += 1;
+        }
+    };
+    var o: Over = .{ .s = try .init(testing.allocator, Surface.test_options), .t = try .init() };
+    defer o.s.deinit();
+    defer o.t.w.deinit();
+    const w = &o.t.w;
+    for (o.t.pages) |p| p.of.draw = .{ .ctx = &o, .func = Over.page };
+    try testing.expectEqual(3, o.step(0.02, true));
+    for (0..10) |_| _ = o.step(0.02, true);
+    const p = o.t.pages[0];
+    const f = p.frame.?;
+    w.close(p);
+    try testing.expect(p.frame == null and w.isSeen(p) and w.through(f));
+    try testing.expectEqual(3, o.step(0.02, true));
+    try w.open(p);
+    try testing.expectEqual(f, p.frame.?);
+    try testing.expect(!w.through(f) and f.comes.at < 1);
+    w.close(p);
+    for (0..12) |_| _ = o.step(0.02, true);
+    try testing.expect(!w.isSeen(p));
+    try testing.expectEqual(2, o.step(0.02, true));
+    // As the bar closes
+    try testing.expectEqual(2, o.step(0.02, false));
+    try testing.expect(w.anyStays());
+    for (0..12) |_| _ = o.step(0.02, false);
+    try testing.expect(!w.anyStays());
+    try testing.expectEqual(0, o.step(0.02, false));
+    try testing.expectEqual(2, o.step(0.02, true));
+    w.remove(o.t.pages[1]);
+    try testing.expectEqual(1, o.step(0.02, true));
+}
+
 test "with the mouse: put in use, dragged, sized by its grip, and closed" {
     const Surface = @import("../surface/Surface.zig");
     const Over = struct {
@@ -844,7 +961,8 @@ test "with the mouse: put in use, dragged, sized by its grip, and closed" {
             o.s.mouse(.{ .x = x, .y = y });
             o.s.button(.left, down);
             for (0..3) |_| {
-                o.s.begin(1000, 800, 1, 0.02);
+                // Any glitch is over by the next
+                o.s.begin(1000, 800, 1, 0.2);
                 defer o.s.end();
                 o.s.ui.begin();
                 _ = o.t.w.draw(&o.s.ui, .{ .x = 0, .y = 0, .w = 1000, .h = 800 }, o.opened);

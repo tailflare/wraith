@@ -33,5 +33,8 @@ void wraith_own_key(ImGuiKey key, ImGuiID id);
 // Moves the current window in front of every other, except popups.
 void wraith_to_front(void);
 
+// Calls `each` with the drawing of the current window, then of every child it had in this frame.
+void wraith_each_list(void (*each)(void* ctx, ImDrawList* list), void* ctx);
+
 // Moves the current window behind every other.
 void wraith_to_back(void);

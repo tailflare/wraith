@@ -4,9 +4,9 @@ const c = @import("lib_imgui").c;
 const Vec2f = @import("lib_math").Vec2f;
 const skry = @import("wraith_ui").skry;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const keys_text = @import("lib_view").keys;
 const painting = @import("../draw/paint.zig");
 const icon = @import("../draw/icon.zig");
+const caps = @import("../draw/caps.zig");
 const Widgets = @import("Widgets.zig");
 const Rect = painting.Rect;
 const fade = painting.fade;
@@ -35,6 +35,8 @@ const command_h = 24;
 const big_command_h = 34;
 const line_h = 9;
 const heading_h = 22;
+const keys_h = 16;
+const between = 8;
 
 pub const Source = struct {
     ctx: *anyopaque,
@@ -62,6 +64,9 @@ pub const Command = struct {
 
     /// What it does, once the mouse has been on it a moment.
     tip: []const u8 = "",
+
+    /// Draws the keys and icons in its tip.
+    marked: bool = false,
 };
 
 /// True when it's chosen.
@@ -78,7 +83,7 @@ pub fn command(m: *Menu, o: Command) bool {
             return o.enabled and w.hears(o.keys.slice(), .{ .typing = c.ImGui_GetIO().*.WantTextInput });
         },
         .measuring => |*v| {
-            const keys = if (o.keys.len > 0) 24 + w.mono(11).width(textOf(w, o)) else 0;
+            const keys = if (o.keys.len > 0) 24 + keysWidth(w, o) else 0;
             v.wide = @max(v.wide, @ceil(left + text.width(o.label) + keys + 12));
             v.high += high;
             return false;
@@ -101,8 +106,8 @@ pub fn command(m: *Menu, o: Command) bool {
             const letter = o.icon orelse if (o.on) icon.named("check") else null;
             if (letter) |l| w.icon(.{ .x = r.x + 8, .y = r.y, .w = left - 16, .h = r.h }, if (m.big) 16 else 12, if (o.on) t.accent else if (o.enabled and !o.danger) t.dim else color, l);
             w.p.textIn(text.in(color), .{ .x = r.x + left, .y = r.y, .w = r.w - left - 12, .h = r.h }, .left, o.label);
-            if (o.keys.len > 0) w.p.textIn(w.mono(11).in(t.dim), .{ .x = r.x, .y = r.y, .w = r.w - 12, .h = r.h }, .right, textOf(w, o));
-            if (o.tip.len > 0 and (s.entered orelse 0) > 0.4) w.tip(o.tip);
+            if (o.keys.len > 0) drawKeys(w, o, r.right() - 12, r.y + (r.h - keys_h) / 2);
+            if (o.tip.len > 0 and (s.entered orelse 0) > 0.4) w.tipWith(o.tip, o.marked);
             if (s.clicked and !o.stays) {
                 c.ImGui_CloseCurrentPopup();
                 m.chosen = true;
@@ -112,8 +117,15 @@ pub fn command(m: *Menu, o: Command) bool {
     }
 }
 
-fn textOf(w: *Widgets, o: Command) []const u8 {
-    return keys_text.listed(w.scratch(), o.keys.slice()) catch "";
+fn keysWidth(w: *const Widgets, o: Command) f32 {
+    var x: f32 = 0;
+    for (o.keys.slice(), 0..) |one, i| x += caps.width(&w.faces, one, keys_h) + if (i > 0) between else @as(f32, 0);
+    return x;
+}
+
+fn drawKeys(w: *const Widgets, o: Command, right: f32, y: f32) void {
+    var x = right - keysWidth(w, o);
+    for (o.keys.slice()) |one| x += caps.draw(w.p, &w.faces, .{ .x = x, .y = y }, one, keys_h, w.theme.colors.dim) + between;
 }
 
 /// A title for the items after it.

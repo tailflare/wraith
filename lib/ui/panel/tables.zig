@@ -76,7 +76,7 @@ pub fn paint(x: *Painting, n: *Node, r: Rect, v: *const Tree.Rowed) void {
     };
 
     // A value being typed has the keyboard
-    var t: Table = .open(x.w, "table", r, v.columns, &s.table, v.keys, .{ .size = sizeOf(n, v), .shapes = v.shapes, .drags = if (v.dragged.table == null) .none else if (takes(v.shapes)) .anywhere else .siblings, .takes_keys = !x.w.isTyping(null), .empty = v.empty, .lit = v.lit });
+    var t: Table = .open(x.w, "table", r, v.columns, &s.table, v.keys, .{ .size = sizeOf(n, v), .shapes = v.shapes, .drags = if (v.dragged.table == null) .none else if (takes(v.shapes)) .anywhere else .siblings, .takes_keys = !x.w.isTyping(null), .empty = v.empty, .marked = n.marked, .lit = v.lit });
     const view = x.view;
     const over = x.over;
     x.enter(t.view);

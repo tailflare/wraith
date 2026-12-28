@@ -10,7 +10,6 @@ const modes = @import("modes.zig");
 const Bar = @import("Bar.zig");
 const Status = @import("Status.zig");
 const StopBar = @import("StopBar.zig");
-const danger = @import("danger.zig");
 const Debugging = @import("Debugging.zig");
 const Documents = @import("Documents.zig");
 const Edits = @import("Edits.zig");
@@ -189,11 +188,6 @@ fn settingsChanged(b: *Workbench) void {
     if (b.settings_panel.table != null) b.settings_panel.changed();
 }
 
-/// Rendering's only there once the Danger menu's allowed.
-pub fn hasMode(b: *const Workbench, i: usize) bool {
-    return i != modes.rendering or danger.isAllowed(b.api);
-}
-
 /// Closed if they're seen.
 pub fn toggleSettings(b: *Workbench) void {
     const p = b.settings_panel;
@@ -207,13 +201,17 @@ fn nothing(b: *Workbench, ui: Ui.View) void {
 }
 
 /// In Explore's middle, while nothing's open.
-fn noAsset(_: *Workbench, ui: Ui.View) void {
-    _ = Documents.middle(ui, "Open something from Assets to see it here.");
+fn noAsset(b: *Workbench, ui: Ui.View) void {
+    Documents.middle(ui, "Open something from Assets to see it here.").with(.{ .size = .small, .icon = .from("images") }).button("Assets", .init(&b.panels.assets.view.page, toPage));
 }
 
 /// In Rendering's.
-fn noneDrawn(_: *Workbench, ui: Ui.View) void {
-    _ = Documents.middle(ui, "Take a frame to see it here.");
+fn noneDrawn(b: *Workbench, ui: Ui.View) void {
+    Documents.middle(ui, "Take a frame to see it here.").with(.{ .size = .small, .icon = .from("monitor-play") }).button("Frame", .init(&b.panels.frame.view.page, toPage));
+}
+
+fn toPage(page: *Page) void {
+    page.panel.focus();
 }
 
 /// Shown and in use.
@@ -353,7 +351,7 @@ fn settle(b: *Workbench) void {
     }
     if (s.visit) |page| {
         s.visit = null;
-        if (page.panel.table != null and !page.panel.isOpen()) for (&modes.all, 0..) |*mode, i| if (mode.has(page.key) and b.hasMode(i)) {
+        if (page.panel.table != null and !page.panel.isOpen()) for (&modes.all, 0..) |*mode, i| if (mode.has(page.key)) {
             b.tool.setMode(@intCast(i));
             break;
         };
@@ -381,18 +379,10 @@ fn frame(b: *Workbench, seen: bool) void {
         return b.shared.calls.settle();
     }
     if (!b.made) b.make();
-    const look = b.shared.api.settings().of(Settings.Look).get();
-    b.tool.setLook(look.theme.get(), look.opacity);
+    b.tool.setTheme(b.shared.api.settings().of(Settings.Look).get().theme.get());
     b.panels.scene.setShown(true);
     b.panels.input.setShown(true);
-    const draws = b.hasMode(modes.rendering);
-    b.panels.steps.view.setThere(draws);
-    b.panels.frame.view.setThere(draws);
-    b.panels.textures.view.setThere(draws);
-    b.panels.shaders.view.setThere(draws);
-    const drawing = b.tool.currentMode() == modes.rendering;
-    if (drawing and !draws) b.tool.setMode(modes.workspace);
-    b.shared.rendering.show(drawing and draws);
+    b.shared.rendering.show(b.tool.currentMode() == modes.rendering);
     b.shared.titles.frame();
     b.panels.log.follow();
     b.panels.console.follow();

@@ -47,6 +47,9 @@ said: std.heap.ArenaAllocator,
 
 pictures: Pictures = .{},
 
+/// `mascot`'s, once it's drawn.
+ghost_image: ?*Image = null,
+
 /// The open `List`'s.
 search: List.Search = .{},
 
@@ -201,6 +204,7 @@ pub fn deinit(w: *Widgets) void {
     w.said.deinit();
     w.canvases.deinit(w.a);
     w.pictures.deinit(w.a);
+    if (w.ghost_image) |image| image.release();
 }
 
 /// Ready for the mouse and keyboard at `r`.
@@ -264,13 +268,17 @@ pub fn ease(w: *const Widgets, from: f32, up: bool) f32 {
 
 /// One of `fonts/`'s, `size` big in the middle of `r`.
 pub fn icon(w: *const Widgets, r: Rect, size: f32, color: Color, of: u21) void {
-    var buf: [4]u8 = undefined;
-    const text = buf[0 .. std.unicode.utf8Encode(of, &buf) catch return];
-    const style: Style = .{ .face = w.faces.icons, .size = size, .color = color };
-    _ = w.p.text(style, r.x + (r.w - style.width(text)) / 2, r.y + (r.h - size) / 2, text);
+    w.p.icon(&w.faces, r, size, color, of);
 }
 
 // Text
+
+/// `style` with the keys and icons in its text drawn, as `marks` has them.
+pub fn marked(w: *const Widgets, style: Style) Style {
+    var out = style;
+    out.marks = &w.faces;
+    return out;
+}
 
 pub fn body(w: *const Widgets, size: f32) Style {
     return .{ .face = w.faces.text, .size = size, .color = w.theme.colors.text };
@@ -372,6 +380,8 @@ pub const entry = @import("field.zig").entry;
 pub const line = @import("field.zig").line;
 pub const entered = @import("field.zig").entered;
 
+pub const mascot = @import("mascot.zig").mascot;
+
 pub const ghostAt = @import("ghost.zig").ghostAt;
 pub const ghost = @import("ghost.zig").ghost;
 
@@ -407,6 +417,7 @@ pub const under = @import("sheet.zig").under;
 pub const Modal = @import("sheet.zig").Modal;
 pub const modal = @import("sheet.zig").modal;
 pub const tip = @import("sheet.zig").tip;
+pub const tipWith = @import("sheet.zig").tipWith;
 pub const rested = @import("sheet.zig").rested;
 
 pub const Badge = @import("nav.zig").Badge;

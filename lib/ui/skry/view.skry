@@ -17,6 +17,9 @@ struct With {
     /// Shown as the mouse rests on it.
     tip: string = "",
 
+    /// Draws the keys and icons in its text and tip, like `[[key:Ctrl+F8]]`, `[[key:Ctrl]]`, `[[key:Pad1.A]]` and `[[icon:ghost]]`.
+    marked: bool = false,
+
     enabled: bool = true,
 
     /// Highlighted, like an active filter. On a chord, it starts listening for a key. On a field, search, finder or editor, it takes the keyboard when first shown.

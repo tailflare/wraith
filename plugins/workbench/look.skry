@@ -8,8 +8,4 @@ namespace Wraith.Workbench;
     /// The workbench's colours.
     [Nothing("Same as Wraith")]
     theme: ?Theme,
-
-    /// The game or desktop shows through it.
-    [Label("Window opacity"), Range(0.3, 1), Step(0.05)]
-    opacity: f32 = 0.9,
 }

@@ -8,6 +8,7 @@ const Io = std.Io;
 
 const lucide = @embedFile("fonts/Lucide.ttf");
 const mono_ttf = @embedFile("fonts/JetBrainsMono-Regular.ttf");
+const prompts = @import("prompts.zig").ttf;
 const simple_icons = @embedFile("fonts/SimpleIcons.ttf");
 const wraith = @embedFile("fonts/Wraith.ttf");
 
@@ -51,6 +52,7 @@ pub const Faces = struct {
         merged.MergeMode = true;
         _ = addTo(atlas, simple_icons, &merged);
         _ = addTo(atlas, wraith, &merged);
+        _ = addTo(atlas, prompts, &merged);
         return .{ .font = font, .line = lineOf(lucide) };
     }
 

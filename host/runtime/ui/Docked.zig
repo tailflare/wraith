@@ -5,11 +5,9 @@ const os = @import("lib_os");
 const math = @import("lib_math");
 const c = @import("lib_imgui").c;
 const kit = @import("lib_ui");
-const resources = @import("shared_resources");
 const Themes = @import("shared_themes");
 const Tool = @import("Tool.zig");
 const wraith = @import("wraith");
-const Image = @import("lib_gpu").Image;
 const Things = @import("../Things.zig");
 const DockPanel = @import("DockPanel.zig");
 const Mode = @import("DockMode.zig");
@@ -46,7 +44,6 @@ tool: *Tool = undefined,
 tile: W.Tile = .none,
 themes: Themes,
 arena: std.heap.ArenaAllocator,
-logo: *Image,
 
 /// Beside it.
 name: []const u8 = "",
@@ -69,7 +66,6 @@ holds: std.ArrayList(*DockPanel) = .empty,
 mode_at: os.atomic.Value(u32) = .init(0),
 
 theme: ?W.Theme = null,
-opacity: f32 = 1,
 
 // Its thread's
 
@@ -185,11 +181,8 @@ fn tryCreate(things: *Things, options: W.ToolOptions, framed: Frame) !*Docked {
         if (things.api.table == null) return error.Closing;
         const x = try a.create(Docked);
         errdefer a.destroy(x);
-        // Drawn at twice the size, for places that scale it up
-        const logo: *Image = try .read(a, resources.logo_png, .{ .width = 48, .height = 48 });
-        errdefer logo.release();
         // References for its holder, itself until it ends, and its window
-        x.* = .{ .thing = .{ .things = things, .end = ends, .destroy = destroy, .refs = .init(3) }, .a = a, .themes = undefined, .arena = .init(a), .logo = logo, .framed = undefined, .plain = undefined };
+        x.* = .{ .thing = .{ .things = things, .end = ends, .destroy = destroy, .refs = .init(3) }, .a = a, .themes = undefined, .arena = .init(a), .framed = undefined, .plain = undefined };
         errdefer x.arena.deinit();
         x.themes = try .read(x.arena.allocator());
         x.name = try x.arena.allocator().dupe(u8, options.title.slice());
@@ -256,7 +249,6 @@ pub fn ends(t: *Things.Thing) void {
 
 fn destroy(t: *Things.Thing) void {
     const x = t.as(Docked);
-    x.logo.release();
     x.arena.deinit();
     x.a.destroy(x);
 }
@@ -413,11 +405,10 @@ pub fn commands(x: *Docked, menu: Ui.View) void {
     kit.Panel.addCommands(menu, .{ .ctx = x, .func = commandsOfUsed }, .none);
 }
 
-pub fn setLook(x: *Docked, theme: ?W.Theme, opacity: f32) void {
+pub fn setTheme(x: *Docked, theme: ?W.Theme) void {
     x.lock.lock();
     defer x.lock.unlock();
     x.theme = theme;
-    x.opacity = std.math.clamp(opacity, 0, 1);
 }
 
 // Its thread
@@ -648,10 +639,10 @@ fn draw(ctx: *anyopaque, tool: *Tool, s: *kit.Surface) void {
     x.tell(true);
     x.follow();
     x.maximized = tool.window.isMaximized();
+    tool.shown.?.opacity = x.thing.things.display.overlay.opacity.load(.monotonic);
     {
         x.lock.lock();
         defer x.lock.unlock();
-        tool.shown.?.opacity = x.opacity;
         w.theme = x.themes.of(x.theme orelse x.thing.things.api.theme()).*;
     }
     const size = s.io.DisplaySize;
@@ -697,8 +688,7 @@ fn draw(ctx: *anyopaque, tool: *Tool, s: *kit.Surface) void {
 fn drawBar(x: *Docked, w: *kit.Widgets, r: Rect) void {
     frame.banner(w, r, .{ .lit = x.lit });
     const in: Rect = .{ .x = r.x, .y = r.y + 2, .w = r.w, .h = r.h - 3 };
-    const logo: Rect = .{ .x = in.x + 9, .y = in.y + 4, .w = 24, .h = 24 };
-    w.picture(w.p, .{ .image = x.logo }, kit.paint.Shape.rect(logo).slice(), logo, 0xFFFFFFFF, false);
+    w.mascot(.{ .x = in.x + 21, .y = in.y + 16 }, 30, .{ .look = .plain, .floats = false, .shadow = false });
     const hit, const buttons = frame.buttons(w, r, &bar_buttons, x.maximized);
     const style = w.display(11, 1.2).in(w.theme.colors.text);
     const before = logo_w + @ceil(style.width(x.name)) + name_gap;

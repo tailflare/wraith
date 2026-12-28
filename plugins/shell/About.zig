@@ -51,5 +51,5 @@ fn follow(x: *About, l: *const about.Link) void {
 }
 
 fn drawLogo(x: *About, d: Ui.Draw, size: Vec2f) void {
-    about.logo(d, size, x.api.about().version.slice(), x.api.time().real());
+    about.logo(d, size, x.api.about().version.slice(), .plain);
 }

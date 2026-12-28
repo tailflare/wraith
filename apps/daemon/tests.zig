@@ -345,13 +345,13 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     var why: []const u8 = "";
     const api = try core.Unit.init(a);
     const files = [_]@import("lib_files").File{
-        .{ .path = "plugin.skry", .data = "namespace Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\" };" },
+        .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\" };" },
     };
     const bytes = try plugins.Package.pack(a, &api, &files, &.{}, &why);
     try tmp.dir.writeFile(io, .{ .sub_path = "tools-1.0.wrp", .data = bytes });
     var sha: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
-    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":false,\"tags\":[\"featured\"],\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
+    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"example.tools\",\"essential\":false,\"tags\":[\"featured\"],\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), std.json.fmt(try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" }), .{}), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
     for ([_][2][]const u8{ .{ plugins.Index.file_name, index }, .{ "games.json", "{}" }, .{ "engines.json", "{\"engines\":{\"fdk\":{\"name\":\"Falcom FDK\"}}}" }, .{ "tags.json", "{\"tags\":{\"featured\":{\"title\":\"Featured\",\"tone\":\"main\"}}}" } }) |f| {
         try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.sig", .{f[0]}), .data = &try installing.keys.sign(f[1], &pair.secret) });
@@ -382,7 +382,7 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectEqual(1, listed[0].tags.len);
     try testing.expectEqualStrings("Featured", listed[0].tags.slice()[0].title.slice());
     try testing.expectEqual(null, listed[0].installed.optional());
-    try testing.expect(std.mem.endsWith(u8, listed[0].page.optional().?, "/plugins/tools"));
+    try testing.expect(std.mem.endsWith(u8, listed[0].page.optional().?, "/plugins/example.tools"));
     try testing.expectEqual(0, listed[0].manifest.files.len);
     try testing.expectEqualStrings("example.mine", listed[1].id.slice());
     try testing.expectEqualStrings("example.mine", listed[1].manifest.id.slice());
@@ -390,24 +390,24 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectEqualStrings("wraith.shell", listed[2].id.slice());
     try testing.expect(listed[2].builtin and !listed[2].byHand);
     try testing.expectEqualStrings("Falcom FDK", (try rt.await(c.io(), daemon.names())).engines.slice()[0].name.slice());
-    const added = try rt.await(c.io(), daemon.installPlugin("tools", null, null));
+    const added = try rt.await(c.io(), daemon.installPlugin("example.tools", null, null));
     try testing.expectEqual(1, added.len);
     try testing.expectEqualStrings("1.0", added[0].version.optional().?);
     try testing.expectEqualStrings("1.0", (try rt.await(c.io(), daemon.available(null)))[0].installed.optional().?);
     try testing.expectEqual(0, (try rt.await(c.io(), daemon.updatePlugins(null))).len);
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.installPlugin("missing", null, null)));
     try testing.expectEqualStrings("missing isn't in the catalog", rt.explanation(c.runtime, error.Failed));
-    try testing.expectEqual(1, (try rt.await(c.io(), daemon.uninstallPlugin("tools"))).len);
-    try testing.expectError(error.Failed, rt.await(c.io(), daemon.uninstallPlugin("tools")));
+    try testing.expectEqual(1, (try rt.await(c.io(), daemon.uninstallPlugin("example.tools"))).len);
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.uninstallPlugin("example.tools")));
 
     // A file of one, with what it needs
     const needing = [_]@import("lib_files").File{
-        .{ .path = "plugin.skry", .data = "namespace Example.Shared;\nconst plugin: Wraith.Plugin = { title: \"Shared\", version: \"1.0\", depends: { { id: \"tools\" } } };" },
+        .{ .path = "plugin.skry", .data = "namespace Example.Shared;\nconst plugin: Wraith.Plugin = { title: \"Shared\", version: \"1.0\", depends: { { id: \"example.tools\" } } };" },
     };
     try tmp.dir.writeFile(io, .{ .sub_path = "shared.wrp", .data = try plugins.Package.pack(a, &api, &needing, &.{}, &why) });
     const both = try rt.await(c.io(), daemon.installPackage(try std.fs.path.join(a, &.{ top, "shared.wrp" })));
     try testing.expectEqual(2, both.len);
-    try testing.expectEqualStrings("tools", both[0].id.slice());
+    try testing.expectEqualStrings("example.tools", both[0].id.slice());
     try testing.expectEqualStrings("example.shared", both[1].id.slice());
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.installPackage("shared.wrp")));
 
@@ -419,7 +419,7 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.updatePlugins("example.shared")));
     try testing.expectEqualStrings("example.shared was installed from a file, so it isn't updated", rt.explanation(c.runtime, error.Failed));
     for (try rt.await(c.io(), daemon.available(null))) |l| if (std.mem.eql(u8, l.id.slice(), "example.shared")) try testing.expect(!l.byHand and l.repository.optional() == null);
-    try testing.expectEqual(2, (try rt.await(c.io(), daemon.uninstallPlugin("tools"))).len);
+    try testing.expectEqual(2, (try rt.await(c.io(), daemon.uninstallPlugin("example.tools"))).len);
 
     // The catalog's own file is as if it was installed from it
     const same = try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" });
@@ -439,14 +439,14 @@ test "a repository is added, installed from, and removed, and the site's stays" 
     var why: []const u8 = "";
     const api = try core.Unit.init(a);
     const files = [_]@import("lib_files").File{
-        .{ .path = "plugin.skry", .data = "namespace Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\" };" },
+        .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\" };" },
     };
     const bytes = try plugins.Package.pack(a, &api, &files, &.{}, &why);
     try tmp.dir.createDirPath(io, "mine");
     try tmp.dir.writeFile(io, .{ .sub_path = "mine/tools-1.0.wrp", .data = bytes });
     var sha: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
-    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":true,\"tags\":[\"featured\"],\"releases\":[{{\"manifest\":{s},\"file\":\"tools-1.0.wrp\",\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
+    const index = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"example.tools\",\"essential\":true,\"tags\":[\"featured\"],\"releases\":[{{\"manifest\":{s},\"file\":\"tools-1.0.wrp\",\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}],\"disabled\":[],\"pulled\":[]}}", .{ try plugins.Package.describe(a, &api, &files, null, &why), bytes.len, &std.fmt.bytesToHex(sha, .lower) });
     try tmp.dir.writeFile(io, .{ .sub_path = "mine/" ++ plugins.Index.file_name, .data = index });
     const at = try std.fs.path.join(a, &.{ top, "mine" });
 
@@ -474,7 +474,7 @@ test "a repository is added, installed from, and removed, and the site's stays" 
     try testing.expectEqualStrings(at, listed[0].repository.optional().?);
     // Only the site's count
     try testing.expect(!listed[0].essential and listed[0].tags.len == 0 and listed[0].page.optional() == null);
-    try testing.expectEqual(1, (try rt.await(c.io(), daemon.installPlugin("tools", null, at))).len);
+    try testing.expectEqual(1, (try rt.await(c.io(), daemon.installPlugin("example.tools", null, at))).len);
 
     // A game started without third-party plugins has the site's, and one without plugins neither
     var game: Client = undefined;
@@ -489,10 +489,10 @@ test "a repository is added, installed from, and removed, and the site's stays" 
             try testing.expectEqual(count, (try rt.await(game.io(), joined.join(session))).plugins.len);
         }
         // As if it was the site's
-        if (i == 0) try r.write("plugins\\tools", ".catalog.json", "{{\"version\":\"1.0\",\"sha256\":\"{s}\",\"repository\":\"{s}\"}}", .{ &std.fmt.bytesToHex(sha, .lower), "wraith.io" });
+        if (i == 0) try r.write("plugins\\example.tools", ".catalog.json", "{{\"version\":\"1.0\",\"sha256\":\"{s}\",\"repository\":\"{s}\"}}", .{ &std.fmt.bytesToHex(sha, .lower), "wraith.io" });
     }
     const record = std.json.fmt(at, .{});
-    try r.write("plugins\\tools", ".catalog.json", "{{\"version\":\"1.0\",\"sha256\":\"{s}\",\"repository\":{f}}}", .{ &std.fmt.bytesToHex(sha, .lower), record });
+    try r.write("plugins\\example.tools", ".catalog.json", "{{\"version\":\"1.0\",\"sha256\":\"{s}\",\"repository\":{f}}}", .{ &std.fmt.bytesToHex(sha, .lower), record });
 
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.removeRepository("wraith.io")));
     try rt.await(c.io(), daemon.removeRepository(at));
@@ -500,13 +500,14 @@ test "a repository is added, installed from, and removed, and the site's stays" 
     const left = try rt.await(c.io(), daemon.available(null));
     try testing.expectEqual(1, left.len);
     try testing.expect(!left[0].byHand and left[0].repository.optional() != null and left[0].repositories.len == 0);
-    try testing.expectError(error.Failed, rt.await(c.io(), daemon.updatePlugins("tools")));
+    try testing.expectError(error.Failed, rt.await(c.io(), daemon.updatePlugins("example.tools")));
 }
 
-/// A game's runtime, as it hears of the theme.
+/// A game's runtime, as it hears how it should look.
 const FakeRuntime = struct {
     runtime: rt.Runtime,
     theme: os.atomic.Value(W.Theme) = .init(.neon),
+    reduces_motion: os.atomic.Value(bool) = .init(false),
     entries: [1]W.LogEntry = .{.{ .level = .warn, .at = 5, .scope = .from("example.one"), .message = .from("hello") }},
 
     /// How many plugins it was given last, once it's given new ones.
@@ -518,8 +519,9 @@ const FakeRuntime = struct {
     /// How many it's been told to start again, in every list.
     restarted: os.atomic.Value(u32) = .init(0),
 
-    pub fn setTheme(f: *FakeRuntime, theme: W.Theme) Skry.Done {
-        f.theme.store(theme, .release);
+    pub fn setLook(f: *FakeRuntime, look: L.Look) Skry.Done {
+        f.reduces_motion.store(look.reduceMotion, .release);
+        f.theme.store(look.theme, .release);
         return .ready(f.runtime);
     }
 
@@ -601,7 +603,7 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     const session: L.Session = .{ .pid = 1234, .exe = .from("C:\\example\\game.exe"), .arch = .x64, .version = .from("0.0.0"), .install = .{ .id = .from("example-game") } };
     const told = try rt.await(game.io(), joined.join(session));
     try testing.expect(!told.console);
-    try testing.expectEqual(.neon, told.theme);
+    try testing.expectEqual(.neon, told.look.theme);
     const found = told.plugins;
     try testing.expectEqual(2, found.len);
     try testing.expectEqual(.dev, found.slice()[0].source);
@@ -648,6 +650,14 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
         if (fake_runtime.theme.load(.acquire) == .ember) break;
         os.thread.sleepMs(10);
     } else return error.NotHeard;
+    for ([_]bool{ true, false }) |on| {
+        try rt.await(cli.io(), daemon.setReduceMotion(on));
+        try testing.expectEqual(on, (try rt.await(cli.io(), daemon.machine())).reduceMotion);
+        for (0..6000) |_| {
+            if (fake_runtime.reduces_motion.load(.acquire) == on) break;
+            os.thread.sleepMs(10);
+        } else return error.NotHeard;
+    }
 
     // Given its plugins again, as they changed, with one more
     const other = try r.plugin("plugins\\tools", "wraith.tools");
@@ -1342,14 +1352,14 @@ fn listsLibrary(r: *Running, cli: *Client, daemon: C.Daemon, game: []const u8) !
     defer r.tmp.dir.deleteTree(testing.io, "plugins") catch {};
     try r.tmp.dir.createDirPath(testing.io, "plugins/tiles");
     try r.tmp.dir.createDirPath(testing.io, "plugins/maker");
-    try r.write("plugins/tiles", "plugin.skry", "namespace Tiles;\nconst plugin: Wraith.Plugin = {{ title: \"Tiles\", version: \"1.0\", library: true }};", .{});
+    try r.write("plugins/tiles", "plugin.skry", "namespace Example.Tiles;\nconst plugin: Wraith.Plugin = {{ title: \"Tiles\", version: \"1.0\", library: true }};", .{});
     try testing.expectEqual(1, (try rt.await(cli.io(), daemon.available(null))).len);
     try testing.expectEqual(0, (try rt.await(cli.io(), daemon.available(game))).len);
-    try r.write("plugins/maker", "plugin.skry", "namespace Maker;\nconst plugin: Wraith.Plugin = {{ title: \"Maker\", version: \"1.0\", depends: {{ {{ id: \"tiles\" }} }} }};", .{});
+    try r.write("plugins/maker", "plugin.skry", "namespace Example.Maker;\nconst plugin: Wraith.Plugin = {{ title: \"Maker\", version: \"1.0\", depends: {{ {{ id: \"example.tiles\" }} }} }};", .{});
     const listed = try rt.await(cli.io(), daemon.available(game));
     try testing.expectEqual(2, listed.len);
-    try testing.expectEqualStrings("maker", listed[0].id.slice());
-    try testing.expectEqualStrings("tiles", listed[1].id.slice());
+    try testing.expectEqualStrings("example.maker", listed[0].id.slice());
+    try testing.expectEqualStrings("example.tiles", listed[1].id.slice());
 }
 
 fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8, is_x64: bool) !void {
@@ -1488,7 +1498,7 @@ const Asking = struct {
         return .ready(x.c.runtime, rt.explain(x.c.runtime, error.NotFound, "can't find {s}", .{within}));
     }
 
-    pub fn setTheme(x: *Asking, _: W.Theme) Skry.Done {
+    pub fn setLook(x: *Asking, _: L.Look) Skry.Done {
         return .ready(x.c.runtime);
     }
 

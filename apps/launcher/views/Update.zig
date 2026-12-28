@@ -3,8 +3,6 @@
 const std = @import("std");
 const os = @import("lib_os");
 const kit = @import("lib_ui");
-const Image = @import("lib_gpu").Image;
-const resources = @import("shared_resources");
 const updating = @import("shared_updating");
 const Model = @import("../model/Model.zig");
 
@@ -14,7 +12,6 @@ const Update = @This();
 
 a: std.mem.Allocator,
 m: *Model,
-logo: *Image,
 
 /// Over `shown`.
 lock: os.sync.Mutex = .{},
@@ -22,13 +19,12 @@ shown: ?Shown = null,
 
 const Shown = struct { arena: std.heap.ArenaAllocator, what: updating.Shown };
 
-pub fn init(a: std.mem.Allocator, m: *Model) !Update {
-    return .{ .a = a, .m = m, .logo = try .read(a, resources.logo_png, .{ .width = 256, .height = 256 }) };
+pub fn init(a: std.mem.Allocator, m: *Model) Update {
+    return .{ .a = a, .m = m };
 }
 
 pub fn deinit(u: *Update) void {
     if (u.shown) |*s| s.arena.deinit();
-    u.logo.release();
 }
 
 pub fn tell(u: *Update) void {
@@ -66,6 +62,6 @@ pub fn draw(u: *Update, ui: *kit.Widgets, r: Rect) bool {
     u.lock.lock();
     defer u.lock.unlock();
     const s = u.shown orelse return false;
-    updating.draw(ui, u.logo, r, s.what);
+    updating.draw(ui, r, s.what);
     return true;
 }

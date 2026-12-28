@@ -108,6 +108,7 @@ pub const Node = struct {
     on: bool = false,
     partly: bool = false,
     cut: bool = false,
+    marked: bool = false,
     size: Ui.Size = .usual,
     tip: []const u8 = "",
     grow: f32 = 0,

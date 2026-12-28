@@ -245,6 +245,11 @@ fn stopping(m: *Model, answer: ?C.Ending) void {
     m.front.quit(m.front.ctx);
 }
 
+/// A game can be started or attached to now.
+pub fn canEnter(m: *const Model) bool {
+    return m.daemon != null and m.play.starting == null and m.running.busy == 0;
+}
+
 /// Handles pending work. Returns whether there's more. Otherwise wait for `bell`.
 pub fn step(m: *Model) bool {
     m.moveOn();

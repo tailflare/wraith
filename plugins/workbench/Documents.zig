@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const handlers = @import("lib_view").handlers;
+const parts = @import("lib_view").parts;
 const Editor = @import("panels/files/Editor.zig");
 const Hex = @import("panels/hex/Hex.zig");
 const Disassembly = @import("panels/disassembly/Disassembly.zig");
@@ -47,7 +48,7 @@ pub fn goTo(d: *Documents, shared: *Shared, in: Shared.Go.In, new: bool) void {
 
 /// Shown when nothing is open, with commands to open a view or project file. `a` lasts until the next build.
 pub fn none(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
-    const in = middle(ui, "Nothing open. Open a file from Project or a type from Declarations.").with(.{ .key = .from("new"), .spacing = 6 }).flow();
+    const in = middle(ui, "Nothing open. Open a file from Project or a type from Declarations.");
     in.with(.{ .size = .small, .icon = .from("binary") }).button("Hex view", .init(shared, newHex));
     in.with(.{ .size = .small, .icon = .from("cpu") }).button("Disassembly", .init(shared, newCode));
     in.with(.{ .size = .small, .icon = .from("plus") }).button("New file", .init(shared, newFile));
@@ -64,14 +65,9 @@ pub fn none(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
     };
 }
 
-/// What to show when nothing is open, with the contents of this under it.
+/// What to show when nothing is open. What to do about it goes in what's returned.
 pub fn middle(ui: Ui.View, says: []const u8) Ui.View {
-    const row = ui.with(.{ .padding = 20 }).row();
-    row.with(.{ .key = .from("left"), .grow = 1 }).text("");
-    const in = row.with(.{ .width = 420, .spacing = 12 }).column();
-    in.with(.{ .tone = .soft }).text(says);
-    row.with(.{ .key = .from("right"), .grow = 1 }).text("");
-    return in;
+    return parts.empty(ui.with(.{ .padding = 20 }).column(), says, .page, .plain);
 }
 
 fn newHex(shared: *Shared) void {

@@ -1,6 +1,7 @@
 //! Everything over the game: the bar, panels, toasts and drawings. Uses the plugin API as the host's plugin.
 
 const std = @import("std");
+const os = @import("lib_os");
 const wraith = @import("wraith");
 const Plugin = @import("../Plugin.zig");
 const Tasks = @import("../Tasks.zig");
@@ -23,6 +24,9 @@ panels: PanelWindows,
 layers: Layers,
 pictures: PictureDrawings,
 hides: Hides,
+
+/// The player's, for its windows and every tool.
+opacity: os.atomic.Value(f32) = .init(1),
 
 /// The host's plugin, from `start`.
 place: ?*Plugin = null,

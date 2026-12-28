@@ -10,6 +10,9 @@ const lib_files = @import("lib_files");
 const W = @import("wraith").Wraith;
 const Sdk = @import("sdk.zig");
 const resources = @import("shared_resources");
+const installing = @import("shared_install");
+const os = @import("lib_os");
+const publishing = @import("publish.zig");
 
 const stores = games.stores;
 
@@ -35,6 +38,9 @@ const Choices = struct {
     name: ?[]const u8 = null,
     title: ?[]const u8 = null,
     author: ?[]const u8 = null,
+
+    /// Its id's first part.
+    owner: ?[]const u8 = null,
     language: ?Language = null,
     build: ?Build = null,
     runtime: ?Runtime = null,
@@ -68,7 +74,7 @@ pub fn run(s: Sdk, args: []const []const u8) !bool {
         if (i == args.len) return error.Usage;
         const value = args[i];
         const flag = arg[2..];
-        if (std.mem.eql(u8, flag, "name")) c.name = value else if (std.mem.eql(u8, flag, "title")) c.title = value else if (std.mem.eql(u8, flag, "author")) c.author = value else if (std.mem.eql(u8, flag, "lang")) {
+        if (std.mem.eql(u8, flag, "name")) c.name = value else if (std.mem.eql(u8, flag, "title")) c.title = value else if (std.mem.eql(u8, flag, "author")) c.author = value else if (std.mem.eql(u8, flag, "owner")) c.owner = value else if (std.mem.eql(u8, flag, "lang")) {
             c.language = try oneOf(s, Language, "language", value) orelse return false;
         } else if (std.mem.eql(u8, flag, "build")) {
             c.build = try oneOf(s, Build, "build", value) orelse return false;
@@ -92,20 +98,28 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
     const name = while (true) {
         const default = if (c.folder) |f| try nameOf(s.a, std.fs.path.basename(f)) else "MyPlugin";
         const n = c.name orelse try q.ask("Name, one word like ExampleTools", default);
-        if (plugins.isPublic(try std.ascii.allocLowerString(s.a, n)) and isName(n)) break n;
+        if (isName(n)) break n;
         try s.wrong.print("\"{s}\" isn't a valid name. Use one like ExampleTools\n", .{n});
         if (c.name != null or q.in == null) return false;
     };
-    const id = try std.ascii.allocLowerString(s.a, name);
+    const module = try std.ascii.allocLowerString(s.a, name);
     const whole = while (true) {
-        const to = c.folder orelse try q.ask("Folder", id);
+        const to = c.folder orelse try q.ask("Folder", module);
         const path = if (std.fs.path.isAbsolute(to)) to else try std.fs.path.join(s.a, &.{ cwd, to });
         if ((try lib_files.read(s.a, s.io, path)).len == 0) break path;
         try s.wrong.print("{s} isn't empty\n", .{path});
         if (c.folder != null or q.in == null) return false;
     };
     const title = c.title orelse try q.ask("Title", name);
-    const author = c.author orelse try q.ask("Author", "");
+    const signed_in = try signedInAs(s.a);
+    const id = while (true) {
+        const o = c.owner orelse try q.ask("Owner: your name on wraith.io, an organization of yours, or local for only this PC", signed_in orelse plugins.local);
+        const whole_id = try std.fmt.allocPrint(s.a, "{s}.{s}", .{ try std.ascii.allocLowerString(s.a, o), module });
+        if (plugins.isId(whole_id)) break whole_id;
+        try s.wrong.print("\"{s}\" isn't a name on wraith.io. They're letters, digits and dashes\n", .{o});
+        if (c.owner != null or q.in == null) return false;
+    };
+    const author = c.author orelse try q.ask("Author", signed_in orelse "");
     const language = c.language orelse if (q.in == null) {
         try s.wrong.writeAll("--lang is needed: zig, c, cpp, rust, cs, lua, js or ts\n");
         return false;
@@ -142,12 +156,13 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
     const filled = [_][2][]const u8{
         .{ "$Name", name },
         .{ "$id", id },
+        .{ "$module", module },
         .{ "$title", try skryString(s.a, title) },
         .{ "$author", try skryString(s.a, author) },
-        .{ "$code", if (script) |x| try std.fmt.allocPrint(s.a, "    {s}: \"src/plugin.{s}\",", .{ x, x }) else try codeOf(s.a, id, arch, if (language == .cs) c.runtime else null) },
+        .{ "$code", if (script) |x| try std.fmt.allocPrint(s.a, "    {s}: \"src/plugin.{s}\",", .{ x, x }) else try codeOf(s.a, module, arch, if (language == .cs) c.runtime else null) },
         .{ "$wraith", build_info.version },
         .{ "$targets", targets },
-        .{ "$fingerprint", try std.fmt.allocPrint(s.a, "0x{x}", .{(@as(u64, std.hash.Crc32.hash(id)) << 32) | random}) },
+        .{ "$fingerprint", try std.fmt.allocPrint(s.a, "0x{x}", .{(@as(u64, std.hash.Crc32.hash(module)) << 32) | random}) },
         .{ "$zig", builtin.zig_version_string },
         .{ "$source", source },
         .{ "$cmake_language", if (language == .c) "C" else "CXX" },
@@ -200,6 +215,13 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
     }
     try s.out.print("Next: wraith build {s}, then wraith dev add {s} to load it from there\n", .{ whole, whole });
     return true;
+}
+
+/// Who this PC's signed in to wraith.io as.
+fn signedInAs(a: std.mem.Allocator) !?[]const u8 {
+    const target = try installing.signInName(a, publishing.site);
+    const there = os.credentials.read(a, target) catch |err| return if (err == error.OutOfMemory) err else null;
+    return (there orelse return null).user;
 }
 
 /// For LuaLS, with the typings `wraith sdk` writes.
@@ -289,25 +311,25 @@ fn gameOf(s: Sdk, answer: []const u8) !?W.Install {
 /// A word starting with a letter, as a Skry name is.
 fn isName(name: []const u8) bool {
     if (name.len == 0 or !std.ascii.isAlphabetic(name[0])) return false;
-    for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
+    for (name) |c| if (!std.ascii.isAlphanumeric(c)) return false;
     return true;
 }
 
 /// `native`, or `dotnet` for C# run by .NET, for the architectures it's built for.
-fn codeOf(a: std.mem.Allocator, id: []const u8, arch: Arch, runtime: ?Runtime) ![]const u8 {
+fn codeOf(a: std.mem.Allocator, module: []const u8, arch: Arch, runtime: ?Runtime) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     if (runtime == .clr) {
         try out.appendSlice(a, "    dotnet: {");
-        if (arch != .x86) try out.print(a, " x64: \"x64/{s}.dll\"", .{id});
+        if (arch != .x86) try out.print(a, " x64: \"x64/{s}.dll\"", .{module});
         if (arch == .both) try out.append(a, ',');
-        if (arch != .x64) try out.print(a, " x86: \"x86/{s}.dll\"", .{id});
+        if (arch != .x64) try out.print(a, " x86: \"x86/{s}.dll\"", .{module});
         try out.appendSlice(a, " },");
         return out.items;
     }
     try out.appendSlice(a, "    native: {");
-    if (arch != .x86) try out.print(a, " x64: \"{s}_x64.dll\"", .{id});
+    if (arch != .x86) try out.print(a, " x64: \"{s}_x64.dll\"", .{module});
     if (arch == .both) try out.append(a, ',');
-    if (arch != .x64) try out.print(a, " x86: \"{s}_x86.dll\"", .{id});
+    if (arch != .x64) try out.print(a, " x86: \"{s}_x86.dll\"", .{module});
     if (runtime == .aot) try out.appendSlice(a, ", unloads: false, fibers: false");
     try out.appendSlice(a, " },");
     return out.items;

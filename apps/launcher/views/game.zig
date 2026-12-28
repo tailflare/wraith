@@ -75,21 +75,21 @@ fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !v
     ui.with(.{ .size = .big }).text(line.items);
 
     const acts = ui.with(.{ .spacing = 12 }).flow();
-    const main = acts.with(.{ .size = .big, .tone = .main, .enabled = m.play.starting == null and m.running.busy == 0 });
+    const main = acts.with(.{ .size = .big, .tone = .main, .enabled = m.canEnter() });
+    const lost = m.daemon == null;
     const waiting = if (m.play.starting) |x| if (std.mem.eql(u8, x.id, id)) x else null else null;
-    if (s) |x| {
+    if (lost) main.button("RECONNECTING...", .none) else if (s) |x| {
         main.button("RELOAD", try p.press(Running.enter, .{ &m.running, x.pid, m.prefs.of(id).console }));
         acts.with(.{ .size = .big, .tone = .second, .enabled = m.running.busy == 0 }).button("DETACH", try p.press(Running.takeOut, .{ &m.running, x.pid }));
     } else if (waiting) |x| {
         const checking = if (m.plugins.daemonWork()) |w| w.doing == .checking else false;
-        main.button(if (checking) "CHECKING PLUGINS…" else x.what, .none);
+        main.button(if (checking) "CHECKING PLUGINS..." else x.what, .none);
         acts.with(.{ .size = .big }).button("CANCEL", .init(&m.play, Play.giveUp));
     } else {
         if (without != null) main.button("ATTACH", try p.press(Play.attach, .{ &m.play, id })) else {
             const both = acts.with(.{ .spacing = 2 }).row();
-            const enabled = m.play.starting == null and m.running.busy == 0;
-            both.with(.{ .size = .big, .tone = .main, .enabled = enabled }).button("PLAY", try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.anywhere }));
-            const ways = both.with(.{ .key = .from("ways"), .size = .big, .tone = .main, .enabled = enabled, .icon = .from("chevron-down"), .tip = .from("Other ways to play") }).menu("");
+            both.with(.{ .size = .big, .tone = .main, .enabled = m.canEnter() }).button("PLAY", try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.anywhere }));
+            const ways = both.with(.{ .key = .from("ways"), .size = .big, .tone = .main, .enabled = m.canEnter(), .icon = .from("chevron-down"), .tip = .from("Other ways to play") }).menu("");
             ways.with(.{ .icon = .from("shield-check") }).command("Play without third-party plugins", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.site }));
             ways.with(.{ .icon = .from("unplug") }).command("Play without plugins", &.{}, try p.press(Play.play, .{ &m.play, id, Link.PluginsFrom.builtin }));
             ways.with(.{ .icon = .from("gamepad-2") }).command("Play without Wraith", &.{}, try p.press(Play.playWithout, .{ &m.play, id }));
@@ -196,7 +196,7 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
     const top = ui.with(.{ .spacing = 14 }).row();
     top.with(.{ .grow = 1 }).heading("PLUGINS IN THIS GAME");
     if (game.pid != 0) top.with(.{ .size = .small }).button("RELOAD PLUGINS", try p.press(Game.reloadPlugins, .{ game, "" }));
-    if (!game.listed.heard and !game.plugins.heard) return p.note(ui, "Loading…");
+    if (!game.listed.heard and !game.plugins.heard) return p.note(ui, "Loading...");
     const rows = try rowsOf(p);
     var mine: usize = 0;
     // Built-ins that are off show with the rest, so they're found again
@@ -204,7 +204,7 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
         try row(p, ui, r);
         mine += 1;
     };
-    if (mine == 0) p.note(ui, "None installed.");
+    if (mine == 0) kit.parts.empty(ui, "No plugins installed for this game.", .part, .color).button("FIND PLUGINS", try p.press(Model.go, .{ p.m, Model.Screen.plugins, "" }));
 
     var more: std.ArrayList(*const W.PluginListing) = .empty;
     for (game.listed.items) |*l| if (l.installed.optional() == null and !l.builtin) try more.append(p.a, l);
@@ -218,7 +218,7 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
             const about = c.with(.{ .grow = 1, .spacing = 2 }).column();
             about.heading(try p.print("{s} {s}", .{ l.manifest.plugin.title.slice(), l.manifest.plugin.version.slice() }));
             if (l.manifest.plugin.summary.optional()) |summary| p.note(about, summary);
-            if (p.m.plugins.isBusy(id)) c.with(.{ .size = .small, .tone = .main }).text("WORKING…") else c.with(.{ .tone = .main }).button("INSTALL", try p.press(Plugins.install, .{ &p.m.plugins, id }));
+            if (p.m.plugins.isBusy(id)) c.with(.{ .size = .small, .tone = .main }).text("WORKING...") else c.with(.{ .tone = .main }).button("INSTALL", try p.press(Plugins.install, .{ &p.m.plugins, id }));
         }
     }
 
@@ -261,7 +261,7 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
     const warning = std.mem.eql(u8, game.warning.items, r.id);
     const tip = try p.print("{s} {s}", .{ if (r.on) "Turn off" else "Turn on", r.title });
     if ((r.kind == .builtin or r.kind == .essential) and r.on) {
-        head.with(.{ .size = .small, .tone = .danger, .on = warning }).button("TURN OFF…", try p.press(Game.warn, .{ game, id }));
+        head.with(.{ .size = .small, .tone = .danger, .on = warning }).button("TURN OFF...", try p.press(Game.warn, .{ game, id }));
     } else if (r.warned() and r.on) {
         head.with(.{ .tip = .from(tip) }).toggle("", true, try p.toggled(askOff, .{ game, id }));
     } else head.with(.{ .tip = .from(tip) }).toggle("", r.on, try p.toggled(Game.setPlugin, .{ game, id }));
@@ -269,7 +269,7 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
     // From the list of every game's, so it names those for other games that go with it
     if (r.kind == .installed) if (p.m.plugins.listingOf(r.id)) |l| {
         if (p.m.plugins.isBusy(id)) {
-            c.with(.{ .size = .small, .tone = .main }).text("WORKING…");
+            c.with(.{ .size = .small, .tone = .main }).text("WORKING...");
         } else {
             const foot = c.with(.{ .spacing = 10 }).row();
             foot.gap();
@@ -382,7 +382,7 @@ fn advanced(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) 
     if (s == null and m.attachableOf(id) == null) {
         const in = p.fact(box, "ALREADY RUNNING").row();
         in.with(.{ .grow = 1, .tone = .quiet }).text("Attach without restarting the game.");
-        in.with(.{ .tone = .second, .enabled = m.play.starting == null }).button("ATTACH", try p.press(Play.attach, .{ &m.play, id }));
+        in.with(.{ .tone = .second, .enabled = m.canEnter() }).button("ATTACH", try p.press(Play.attach, .{ &m.play, id }));
     }
     const beside = m.game.proxy;
     p.setting(box, "Proxy DLL", beside != null, if (beside) |one| try std.fmt.allocPrint(p.a, "{s}.dll beside the game loads Wraith on every launch.", .{@tagName(one.dll)}) else "A DLL beside the game that loads Wraith on every launch.", "", .init(&m.game, Game.setProxy));

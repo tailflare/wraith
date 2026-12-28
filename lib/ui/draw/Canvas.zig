@@ -68,7 +68,7 @@ pub const Shared = struct {
 };
 
 /// Something of a canvas', by the id it was given.
-const Key = struct { canvas: c.ImGuiID, id: u64 };
+const Key = struct { canvas: c.ImGuiID, id: u64, of: enum { grab, ease, elapsed } };
 
 /// Which grab has the mouse. The nearest isn't known until all are drawn, so each frame uses the last one's result.
 const Grabs = struct {
@@ -305,6 +305,7 @@ fn styled(v: *const Canvas, s: Ui.TextStyle) paint.Style {
         .color = swap(s.color),
         .spacing = s.spacing,
         .glow = if (s.glow > 0) .{ .color = swap(s.glowColor), .radius = s.glow } else null,
+        .marks = if (s.marked) faces else null,
     };
 }
 
@@ -375,7 +376,7 @@ pub fn grabAlong(v: *Canvas, id: u64, points: []const Vec2f, radius: f32) Ui.Gra
 /// Returns `away` from the mouse, or null if it can't be grabbed.
 fn grabbed(v: *Canvas, id: u64, away: ?f32) Ui.Grab {
     const g = &v.w.canvases.grabs;
-    const key: Key = .{ .canvas = v.id, .id = id };
+    const key: Key = .{ .canvas = v.id, .id = id, .of = .grab };
     if (away) |d| if (v.over and v.clip.has(mouse())) {
         if (g.nearest == null or d <= g.nearest.?.distance) g.nearest = .{ .key = key, .distance = d };
     };
@@ -430,11 +431,11 @@ pub fn pressed(v: *Canvas, keys: []const Ui.Chord) bool {
     return any;
 }
 
-fn pressedOne(v: *Canvas, chord: c.ImGuiKeyChord) bool {
-    if (chord == 0) return false;
-    const key = chord & ~@as(c.ImGuiKeyChord, c.ImGuiMod_Mask_);
+fn pressedOne(v: *Canvas, one: c.ImGuiKeyChord) bool {
+    if (one == 0) return false;
+    const key = one & ~@as(c.ImGuiKeyChord, c.ImGuiMod_Mask_);
     c.wraith_own_key(key, v.id);
-    return chord & c.ImGuiMod_Mask_ == c.ImGui_GetIO().*.KeyMods and c.ImGui_IsKeyPressed(key);
+    return one & c.ImGuiMod_Mask_ == c.ImGui_GetIO().*.KeyMods and c.ImGui_IsKeyPressed(key);
 }
 
 pub fn typed(v: *Canvas) skry.String {
@@ -454,13 +455,29 @@ pub fn typed(v: *Canvas) skry.String {
 
 pub fn ease(v: *Canvas, id: u64, to: f32, seconds: f32) f32 {
     const s = &v.w.canvases;
-    const key: Key = .{ .canvas = v.id, .id = id };
+    const key: Key = .{ .canvas = v.id, .id = id, .of = .ease };
     const now = c.ImGui_GetTime();
     var m = s.now.get(key) orelse s.before.get(key) orelse Motion{ .from = to, .to = to, .start = now };
     if (m.to != to) m = .{ .from = m.at(now, seconds), .to = to, .start = now };
     // Without the memory, it's there at once next time
     s.now.put(v.w.a, key, m) catch {};
     return m.at(now, seconds);
+}
+
+pub fn elapsed(v: *Canvas, id: u64) f32 {
+    const s = &v.w.canvases;
+    const key: Key = .{ .canvas = v.id, .id = id, .of = .elapsed };
+    const now = c.ImGui_GetTime();
+    const m = s.now.get(key) orelse s.before.get(key) orelse Motion{ .from = 0, .to = 0, .start = now };
+    s.now.put(v.w.a, key, m) catch {};
+    return @floatCast(now - m.start);
+}
+
+pub fn mascot(v: *Canvas, at: Vec2f, side: f32, look: Ui.Ghost, floats: bool) void {
+    const was = v.w.p;
+    defer v.w.p = was;
+    v.w.p = v.on();
+    v.w.mascot(v.place(at), side, .{ .look = look, .floats = floats });
 }
 
 // Tests
@@ -573,6 +590,30 @@ test "what's drawn, where it is and what it's kept to, at either scale" {
         try testing.expect(@abs(@as(i32, middle >> 16) - 0x80) < 10 and @abs(@as(i32, middle & 0xFF) - 0x80) < 10);
         try testing.expectEqual(0xFFFF00, p.at(2, 74));
     }
+}
+
+test "a marked key is one word, and only text that's marked has any" {
+    const Drawn = struct {
+        fn all(_: void, d: Ui.Draw) void {
+            const key = d.measure("[[key:Ctrl+F8]]", .{ .marked = true });
+            const written = d.measure("[[key:Ctrl+F8]]", .{});
+            std.debug.assert(key.x > 0 and key.x < written.x and key.y == written.y);
+            const same = d.text(.{ .x = 0, .y = 0 }, "[[key:Ctrl+F8]]", .{ .marked = true });
+            std.debug.assert(std.meta.eql(key, same));
+            // Never broken, even with no room for it
+            std.debug.assert(d.measure("[[key:Ctrl+F8]]", .{ .marked = true, .room = 1, .fit = .wrap }).x == key.x);
+            const two = d.measure("[[key:Ctrl+F8]] [[icon:ghost]]", .{ .marked = true, .room = key.x + 2, .fit = .wrap });
+            std.debug.assert(two.x == key.x and two.y == 2 * key.y);
+            std.debug.assert(std.meta.eql(d.measure("[[this]]", .{ .marked = true }), d.measure("[[this]]", .{})));
+        }
+    };
+    const p: Seen = try .of(1, Drawn.all);
+    defer p.deinit();
+    var lit: u32 = 0;
+    for (0..20) |y| for (0..80) |x| {
+        lit += @intFromBool(p.at(x, y) > 0);
+    };
+    try testing.expect(lit > 40);
 }
 
 test "text, as wide and tall as it says" {
@@ -786,4 +827,29 @@ test "easing goes from where it's got to, and starts over once it's been gone" {
     testFrame(&s, 1, 0.01, &t, Drawn.all);
     try testing.expectEqual(0, t.at.?);
     try testing.expectEqual(0, s.ui.canvases.before.count() - 1);
+}
+
+test "how long it's been drawn, from 0 again once it's been gone" {
+    const Drawn = struct {
+        at: ?f32 = null,
+        gone: bool = false,
+
+        fn all(t: *@This(), d: Ui.Draw) void {
+            t.at = if (t.gone) null else d.elapsed(7);
+            // Apart from the time, with the same id
+            _ = d.ease(7, 1, 0.1);
+        }
+    };
+    var s: Surface = try .init(testing.allocator, Surface.test_options);
+    defer s.deinit();
+    var t: Drawn = .{};
+    testFrame(&s, 1, 0.1, &t, Drawn.all);
+    try testing.expectEqual(0, t.at.?);
+    for (0..3) |_| testFrame(&s, 1, 0.1, &t, Drawn.all);
+    try testing.expectApproxEqAbs(0.3, t.at.?, 0.001);
+    t.gone = true;
+    testFrame(&s, 1, 0.1, &t, Drawn.all);
+    t.gone = false;
+    testFrame(&s, 1, 0.1, &t, Drawn.all);
+    try testing.expectEqual(0, t.at.?);
 }

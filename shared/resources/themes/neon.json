@@ -1,5 +1,6 @@
 {
 	"name": "Neon",
+	"shade": "dark",
 	"colors": {
 		"bg": "#0b0714",
 		"side": "#100a1e",

@@ -171,7 +171,7 @@ pub fn list(x: *Painting, n: *const Node, m: *Menu) void {
         .line => m.line(),
         .heading => |text| m.heading(text),
         .commands => |source| source.func(source.ctx, m),
-        .command => |v| if (m.command(.{ .label = v.label, .icon = v.icon, .keys = .from(v.keys), .enabled = one.enabled, .on = one.on, .danger = one.tone == .danger, .tip = one.tip })) x.say(one, .clicked),
+        .command => |v| if (m.command(.{ .label = v.label, .icon = v.icon, .keys = .from(v.keys), .enabled = one.enabled, .on = one.on, .danger = one.tone == .danger, .tip = one.tip, .marked = one.marked })) x.say(one, .clicked),
         else => {},
     };
 }

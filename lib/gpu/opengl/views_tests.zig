@@ -20,6 +20,14 @@ const ends = Viewing.ends;
 const greys = Viewing.greys;
 
 test "what OpenGL copied is there at D3D11's fence, however busy it is" {
+    try copiedWhileBusy(.fence);
+}
+
+test "what OpenGL copied is there once a step says so, however busy it is" {
+    try copiedWhileBusy(.step);
+}
+
+fn copiedWhileBusy(by: enum { fence, step }) !void {
     var game = try gameOf();
     defer game.destroy();
     const s: *opengl.Device = try .create(a, game.handles().opengl.context);
@@ -37,9 +45,19 @@ test "what OpenGL copied is there at D3D11's fence, however busy it is" {
         try game.paint(.{ @floatFromInt(red / 255), 0, 0, 1 });
         const x = try s.shareFrame(game.shown(root.Shown).size, &why);
         defer x.release();
-        s.shares.sent(x, try s.send());
-        if (!x.hasArrived()) waited += 1;
-        while (!x.hasArrived()) os.thread.sleepMs(1);
+        const at = try s.send();
+        s.shares.sent(x, at);
+        switch (by) {
+            .fence => {
+                if (!x.hasArrived()) waited += 1;
+                while (!x.hasArrived()) os.thread.sleepMs(1);
+            },
+            .step => {
+                if (!x.isReady()) waited += 1;
+                while (!x.isReady()) try s.step();
+                if (s.sharing.?.dx) |*dx| try testing.expect(dx.fence.reached() >= at);
+            },
+        }
         const read = try reader.read(a, a, x);
         defer a.free(read.pixels);
         try testing.expectEqual(red, @max(read.pixels[0], read.pixels[2]));

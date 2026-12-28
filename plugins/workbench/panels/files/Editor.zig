@@ -74,10 +74,10 @@ const File = struct {
             const keys: skry.ConstSlice(Ui.Chord) = if (can.stopped) .empty else p.shared.keys.debug.now.run;
             const corner = ui.corner();
             if (can.tweaks) {
-                corner.with(.{ .key = .from("run"), .icon = .from("play"), .tone = .main, .enabled = can.stop, .tip = .from(try lib_view.keys.tipped(a, "Restart its active tweaks with the changes", keys.slice())) }).button("Apply", .init(f, run));
+                corner.with(.{ .key = .from("run"), .icon = .from("play"), .tone = .main, .enabled = can.stop, .marked = true, .tip = .from(try lib_view.keys.tipped(a, "Restart its active tweaks with the changes", keys.slice())) }).button("Apply", .init(f, run));
                 corner.with(.{ .key = .from("stop"), .icon = .from("square"), .enabled = can.stop, .tip = .from("Turn off all of its tweaks") }).button("Turn off", .init(f, stop));
             } else {
-                corner.with(.{ .key = .from("run"), .icon = .from("play"), .tip = .from(try lib_view.keys.tipped(a, if (can.stop) "Stop and run again" else "Run its code in the game", keys.slice())) }).button("Run", .init(f, run));
+                corner.with(.{ .key = .from("run"), .icon = .from("play"), .marked = true, .tip = .from(try lib_view.keys.tipped(a, if (can.stop) "Stop and run again" else "Run its code in the game", keys.slice())) }).button("Run", .init(f, run));
                 if (can.stop) corner.with(.{ .key = .from("stop"), .icon = .from("square"), .tone = .danger, .tip = .from("Stop and remove its hooks") }).button("Stop", .init(f, stop));
             }
             ui.with(.{ .enabled = can.stop or !can.tweaks }).command(if (can.tweaks) "Apply" else "Run", keys.slice(), .init(f, run));

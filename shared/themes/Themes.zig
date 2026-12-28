@@ -34,3 +34,14 @@ test "each is called what the player picks it as" {
         try std.testing.expect(std.ascii.eqlIgnoreCase(r.name, t.of(x).name));
     }
 }
+
+test "each is as dark or light as it says" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const t: Themes = try .read(arena.allocator());
+    for (&t.all) |*x| try std.testing.expectEqual(x.shade == .light, brightness(x.colors.bg) > brightness(x.colors.text));
+}
+
+fn brightness(color: u32) u32 {
+    return (color & 0xFF) + ((color >> 8) & 0xFF) + ((color >> 16) & 0xFF);
+}

@@ -470,10 +470,10 @@ const Site = struct {
         const a = s.a;
         var why: []const u8 = "";
         const all = [_]files.File{
-            .{ .path = "plugin.skry", .data = try std.fmt.allocPrint(a, "namespace {s};\nuse Wraith;\n{s}\nconst plugin: Plugin = {{ title: \"{s}\", version: \"{s}\"{s} }};", .{ name, targets, name, version, more }) },
+            .{ .path = "plugin.skry", .data = try std.fmt.allocPrint(a, "namespace Example.{s};\nuse Wraith;\n{s}\nconst plugin: Plugin = {{ title: \"{s}\", version: \"{s}\"{s} }};", .{ name, targets, name, version, more }) },
         };
         const bytes = try plugins.Package.pack(a, s.api, &all, &.{}, &why);
-        const id = try std.ascii.allocLowerString(a, name);
+        const id = try std.fmt.allocPrint(a, "example.{s}", .{try std.ascii.allocLowerString(a, name)});
         const path = try std.fs.path.join(a, &.{ s.top, try std.fmt.allocPrint(a, "{s}-{s}.wrp", .{ id, version }) });
         try std.Io.Dir.cwd().writeFile(s.io, .{ .sub_path = path, .data = bytes });
         var sha: [32]u8 = undefined;
@@ -508,31 +508,31 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     var why: Why = .{ .a = a };
 
     _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Tools", "1.0", false, ", depends: { { id: \"base\", min: \"1.0\" }, { id: \"wraith.shell\" } }", "");
+    _ = try site.publish("Tools", "1.0", false, ", depends: { { id: \"example.base\", min: \"1.0\" }, { id: \"wraith.shell\" } }", "");
     _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
     var c = try site.catalogOf();
 
-    const added = try add(a, io, &c, place, "tools", null, null, false, &why);
+    const added = try add(a, io, &c, place, "example.tools", null, null, false, &why);
     try testing.expectEqual(2, added.len);
-    try testing.expectEqualStrings("base", added[0].id);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "tools")).?);
-    try testing.expectEqual(0, (try add(a, io, &c, place, "tools", null, null, false, &why)).len);
+    try testing.expectEqualStrings("example.base", added[0].id);
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.tools")).?);
+    try testing.expectEqual(0, (try add(a, io, &c, place, "example.tools", null, null, false, &why)).len);
     try testing.expectError(error.Failed, add(a, io, &c, place, "missing", null, null, false, &why));
     try testing.expectEqualStrings("missing isn't in the catalog", why.text);
 
     // One put there by hand stays
     try tmp.dir.createDirPath(io, "plugins/mine");
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\" };" });
-    try testing.expectError(error.Failed, remove(a, io, place, "mine", &why));
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Example.Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\" };" });
+    try testing.expectError(error.Failed, remove(a, io, place, "example.mine", &why));
 
     // A Unity game gets its essential, and again once it's uninstalled
     const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
     const outcome = try prepare(a, io, &c, place, here, false);
     try testing.expectEqual(0, outcome.problems.len);
     try testing.expectEqual(1, outcome.changes.len);
-    try testing.expectEqualStrings("unity", outcome.changes[0].id);
-    try testing.expectEqual(1, (try remove(a, io, place, "unity", &why)).len);
-    try testing.expectEqual(null, try versionOf(a, io, place, "unity"));
+    try testing.expectEqualStrings("example.unity", outcome.changes[0].id);
+    try testing.expectEqual(1, (try remove(a, io, place, "example.unity", &why)).len);
+    try testing.expectEqual(null, try versionOf(a, io, place, "example.unity"));
     try testing.expectEqual(1, (try prepare(a, io, &c, place, here, false)).changes.len);
 
     // Updated, with everything else, only when told to
@@ -543,33 +543,33 @@ test "installed with what it needs, essentials kept, taken down ones taken out, 
     c = try site.catalogOf();
     try testing.expectEqual(0, (try prepare(a, io, &c, place, here, false)).changes.len);
     try testing.expectEqual(1, (try prepare(a, io, &c, place, here, true)).changes.len);
-    try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "tools")).?);
+    try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "example.tools")).?);
 
     // Turned off, so it's updated even when the rest aren't
     site.releases.clearRetainingCapacity();
     _ = try site.publish("Base", "1.0", false, "", "");
     _ = try site.publish("Tools", "1.2", false, "", "");
     _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    site.disabled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Broken by a patch\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "tools" }))).?.sha256});
+    site.disabled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Broken by a patch\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.tools" }))).?.sha256});
     c = try site.catalogOf();
     try testing.expectEqual(1, (try prepare(a, io, &c, place, here, false)).changes.len);
-    try testing.expectEqualStrings("1.2", (try versionOf(a, io, place, "tools")).?);
+    try testing.expectEqualStrings("1.2", (try versionOf(a, io, place, "example.tools")).?);
     site.disabled = "";
 
     // Pulled, with nothing to replace it
     site.releases.clearRetainingCapacity();
     _ = try site.publish("Base", "1.0", false, "", "");
     _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    site.pulled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Unsafe\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "tools" }))).?.sha256});
+    site.pulled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Unsafe\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.tools" }))).?.sha256});
     c = try site.catalogOf();
     const gone = try prepare(a, io, &c, place, here, false);
     try testing.expectEqual(1, gone.changes.len);
     try testing.expectEqual(null, gone.changes[0].version);
-    try testing.expectEqual(null, try versionOf(a, io, place, "tools"));
+    try testing.expectEqual(null, try versionOf(a, io, place, "example.tools"));
 
-    _ = try remove(a, io, place, "base", &why);
-    try testing.expectEqual(null, try versionOf(a, io, place, "base"));
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "mine")).?);
+    _ = try remove(a, io, place, "example.base", &why);
+    try testing.expectEqual(null, try versionOf(a, io, place, "example.base"));
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.mine")).?);
 }
 
 test "what a plugin needs in some game is installed with it, and taking that out takes it out" {
@@ -586,12 +586,12 @@ test "what a plugin needs in some game is installed with it, and taking that out
     var why: Why = .{ .a = a };
     _ = try site.publish("One", "1.0", false, "", "");
     _ = try site.publish("Two", "1.0", false, "", "");
-    _ = try site.publish("Top", "1.0", false, "", "targets Games { [Depends(\"one\")] First, [Depends(\"two@1.0\")] Second }");
+    _ = try site.publish("Top", "1.0", false, "", "targets Games { [Depends(\"example.one\")] First, [Depends(\"example.two@1.0\")] Second }");
     var c = try site.catalogOf();
-    try testing.expectEqual(3, (try add(a, io, &c, place, "top", null, null, false, &why)).len);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "two")).?);
-    try testing.expectEqual(2, (try remove(a, io, place, "two", &why)).len);
-    try testing.expectEqual(null, try versionOf(a, io, place, "top"));
+    try testing.expectEqual(3, (try add(a, io, &c, place, "example.top", null, null, false, &why)).len);
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.two")).?);
+    try testing.expectEqual(2, (try remove(a, io, place, "example.two", &why)).len);
+    try testing.expectEqual(null, try versionOf(a, io, place, "example.top"));
 }
 
 test "a library's only updated for a game with a plugin that needs it" {
@@ -606,12 +606,12 @@ test "a library's only updated for a game with a plugin that needs it" {
     const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
     var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
     var why: Why = .{ .a = a };
-    const depends = ", depends: { { id: \"tiles\" } }";
+    const depends = ", depends: { { id: \"example.tiles\" } }";
     const games = "targets Games { [GameId(\"steam.1\")] Made }";
     _ = try site.publish("Tiles", "1.0", false, ", library: true", "");
     _ = try site.publish("Maker", "1.0", false, depends, games);
     var c = try site.catalogOf();
-    try testing.expectEqual(2, (try add(a, io, &c, place, "maker", null, null, false, &why)).len);
+    try testing.expectEqual(2, (try add(a, io, &c, place, "example.maker", null, null, false, &why)).len);
 
     site.releases.clearRetainingCapacity();
     _ = try site.publish("Tiles", "1.1", false, ", library: true", "");
@@ -620,10 +620,10 @@ test "a library's only updated for a game with a plugin that needs it" {
     try testing.expectEqual(0, (try prepare(a, io, &c, place, .{ .ids = &.{"steam.2"} }, true)).changes.len);
     const all = try installed(a, &api, io, place.plugins);
     const here: plugins.games.Here = .{ .ids = &.{"steam.1"} };
-    try testing.expect(try loadsIn(a, all, find(all, "tiles").?, here, &.{}));
-    try testing.expect(!try loadsIn(a, all, find(all, "tiles").?, here, &.{"maker"}));
+    try testing.expect(try loadsIn(a, all, find(all, "example.tiles").?, here, &.{}));
+    try testing.expect(!try loadsIn(a, all, find(all, "example.tiles").?, here, &.{"example.maker"}));
     try testing.expectEqual(1, (try prepare(a, io, &c, place, here, true)).changes.len);
-    try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "tiles")).?);
+    try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "example.tiles")).?);
 }
 
 test "a package is installed after what it needs, or nothing is" {
@@ -639,14 +639,14 @@ test "a package is installed after what it needs, or nothing is" {
     var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
     var why: Why = .{ .a = a };
     _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Mid", "1.0", false, ", depends: { { id: \"base\" } }", "");
-    _ = try site.publish("Broken", "1.0", false, ", depends: { { id: \"gone\" } }", "");
+    _ = try site.publish("Mid", "1.0", false, ", depends: { { id: \"example.base\" } }", "");
+    _ = try site.publish("Broken", "1.0", false, ", depends: { { id: \"example.gone\" } }", "");
     const c = try site.catalogOf();
 
     const cases = [_]struct { []const u8, ?[]const u8 }{
-        .{ "{ id: \"mid\" }, { id: \"broken\" }", "broken needs gone, but gone isn't in the catalog" },
-        .{ "{ id: \"mid\", min: \"2.0\" }", "example.mine needs mid 2.0 or newer, and the newest in wraith.io is 1.0" },
-        .{ "{ id: \"mid\" }, { id: \"wraith.shell\" }", null },
+        .{ "{ id: \"example.mid\" }, { id: \"example.broken\" }", "example.broken needs example.gone, but example.gone isn't in the catalog" },
+        .{ "{ id: \"example.mid\", min: \"2.0\" }", "example.mine needs example.mid 2.0 or newer, and the newest in wraith.io is 1.0" },
+        .{ "{ id: \"example.mid\" }, { id: \"wraith.shell\" }", null },
     };
     for (cases) |case| {
         const p = try packageWith(a, &api, case[0]);
@@ -658,7 +658,7 @@ test "a package is installed after what it needs, or nothing is" {
         }
         const changes = try addPackage(a, io, &c, place, &p, &why);
         try testing.expectEqual(3, changes.len);
-        for (changes, [_][]const u8{ "base", "mid", "example.mine" }) |x, id| try testing.expectEqualStrings(id, x.id);
+        for (changes, [_][]const u8{ "example.base", "example.mid", "example.mine" }) |x, id| try testing.expectEqualStrings(id, x.id);
         const again = try addPackage(a, io, &c, place, &p, &why);
         try testing.expectEqual(1, again.len);
         try testing.expectEqualStrings("1.0", again[0].was.?);
@@ -668,12 +668,12 @@ test "a package is installed after what it needs, or nothing is" {
     try testing.expectEqual(null, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.mine" }))).?.repository);
     try testing.expectEqual(1, (try remove(a, io, place, "example.mine", &why)).len);
 
-    const needed = [_]W.Dependency{ .{ .id = .from("base") }, .{ .id = .from("gone") } };
+    const needed = [_]W.Dependency{ .{ .id = .from("example.base") }, .{ .id = .from("example.gone") } };
     try testing.expectError(error.Failed, addNeeded(a, io, &c, place, "the project", &needed, &why));
-    try testing.expectEqualStrings("the project needs gone, but gone isn't in the catalog", why.text);
+    try testing.expectEqualStrings("the project needs example.gone, but example.gone isn't in the catalog", why.text);
     // A dev build of it counts
     var dev = place;
-    dev.dev = &.{"gone"};
+    dev.dev = &.{"example.gone"};
     try testing.expectEqual(0, (try addNeeded(a, io, &c, dev, "the project", &needed, &why)).len);
 }
 
@@ -696,28 +696,28 @@ test "taking one out takes out what depends on it, unless one of those can't be"
     var why: Why = .{ .a = a };
 
     _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Mid", "1.0", false, ", depends: { { id: \"base\" } }", "");
-    _ = try site.publish("Top", "1.0", false, ", depends: { { id: \"mid\" }, { id: \"base\" } }", "");
+    _ = try site.publish("Mid", "1.0", false, ", depends: { { id: \"example.base\" } }", "");
+    _ = try site.publish("Top", "1.0", false, ", depends: { { id: \"example.mid\" }, { id: \"example.base\" } }", "");
     _ = try site.publish("Other", "1.0", false, "", "");
     const c = try site.catalogOf();
-    try testing.expectEqual(3, (try add(a, io, &c, place, "top", null, null, false, &why)).len);
-    try testing.expectEqual(1, (try add(a, io, &c, place, "other", null, null, false, &why)).len);
+    try testing.expectEqual(3, (try add(a, io, &c, place, "example.top", null, null, false, &why)).len);
+    try testing.expectEqual(1, (try add(a, io, &c, place, "example.other", null, null, false, &why)).len);
 
-    const gone = try remove(a, io, place, "base", &why);
+    const gone = try remove(a, io, place, "example.base", &why);
     try testing.expectEqual(3, gone.len);
-    try testing.expectEqualStrings("base", gone[2].id);
+    try testing.expectEqualStrings("example.base", gone[2].id);
     for (gone) |x| try testing.expectEqual(null, x.version);
-    for ([_][]const u8{ "base", "mid", "top" }) |id| try testing.expectEqual(null, try versionOf(a, io, place, id));
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "other")).?);
+    for ([_][]const u8{ "example.base", "example.mid", "example.top" }) |id| try testing.expectEqual(null, try versionOf(a, io, place, id));
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.other")).?);
 
     // One put there by hand needs it, so nothing goes
-    _ = try add(a, io, &c, place, "mid", null, null, false, &why);
+    _ = try add(a, io, &c, place, "example.mid", null, null, false, &why);
     try tmp.dir.createDirPath(io, "plugins/mine");
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\", depends: { { id: \"mid\" } } };" });
-    try testing.expectError(error.Failed, remove(a, io, place, "base", &why));
-    try testing.expect(std.mem.startsWith(u8, why.text, "mine needs base, and mine was put there by hand"));
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "base")).?);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "mid")).?);
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Example.Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\", depends: { { id: \"example.mid\" } } };" });
+    try testing.expectError(error.Failed, remove(a, io, place, "example.base", &why));
+    try testing.expect(std.mem.startsWith(u8, why.text, "example.mine needs example.base, and example.mine was put there by hand"));
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.base")).?);
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.mid")).?);
 }
 
 test "one from another repository only updates from there, and its essentials don't count" {
@@ -740,38 +740,38 @@ test "one from another repository only updates from there, and its essentials do
     _ = try site.publish("Both", "2.0", false, "", "");
     _ = try mine.publish("Base", "3.0", false, "", "");
     _ = try mine.publish("Both", "1.0", false, "", "");
-    _ = try mine.publish("Tools", "1.0", false, ", depends: { { id: \"base\" } }", "");
+    _ = try mine.publish("Tools", "1.0", false, ", depends: { { id: \"example.base\" } }", "");
     _ = try mine.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
     var c = try site.catalogOf();
     const repository = [_]Repository{.{ .added = .{ .address = mine_at }, .plugins = (try mine.catalogOf()).plugins }};
     c.others = &repository;
 
     // The site's first, unless one's picked
-    _ = try add(a, io, &c, place, "both", null, null, false, &why);
-    try testing.expectEqualStrings("2.0", (try versionOf(a, io, place, "both")).?);
-    _ = try add(a, io, &c, place, "both", null, mine_at, false, &why);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "both")).?);
-    try testing.expectEqualStrings(mine_at, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "both" }))).?.repository.?);
+    _ = try add(a, io, &c, place, "example.both", null, null, false, &why);
+    try testing.expectEqualStrings("2.0", (try versionOf(a, io, place, "example.both")).?);
+    _ = try add(a, io, &c, place, "example.both", null, mine_at, false, &why);
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.both")).?);
+    try testing.expectEqualStrings(mine_at, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.both" }))).?.repository.?);
     // What it needs is from the same repository
-    _ = try add(a, io, &c, place, "tools", null, null, false, &why);
-    try testing.expectEqualStrings("3.0", (try versionOf(a, io, place, "base")).?);
+    _ = try add(a, io, &c, place, "example.tools", null, null, false, &why);
+    try testing.expectEqualStrings("3.0", (try versionOf(a, io, place, "example.base")).?);
 
     const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
     try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
 
     // Installed from the site, so another's newer one isn't taken for it
-    _ = try remove(a, io, place, "base", &why);
-    _ = try add(a, io, &c, place, "base", null, Repository.site, false, &why);
+    _ = try remove(a, io, place, "example.base", &why);
+    _ = try add(a, io, &c, place, "example.base", null, Repository.site, false, &why);
     try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "base")).?);
-    const newer = [_]W.Dependency{.{ .id = .from("base"), .min = .from("2.0") }};
+    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.base")).?);
+    const newer = [_]W.Dependency{.{ .id = .from("example.base"), .min = .from("2.0") }};
     try testing.expectError(error.Failed, addNeeded(a, io, &c, place, "the project", &newer, &why));
-    try testing.expectEqualStrings("the project needs base 2.0 or newer, and the newest in wraith.io is 1.0", why.text);
+    try testing.expectEqualStrings("the project needs example.base 2.0 or newer, and the newest in wraith.io is 1.0", why.text);
 
     // Its repository's gone, so it stays as it is
     c.others = &.{};
     try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
-    try testing.expectError(error.Failed, add(a, io, &c, place, "both", null, null, false, &why));
-    try testing.expectError(error.Failed, add(a, io, &c, place, "tools", null, mine_at, false, &why));
+    try testing.expectError(error.Failed, add(a, io, &c, place, "example.both", null, null, false, &why));
+    try testing.expectError(error.Failed, add(a, io, &c, place, "example.tools", null, mine_at, false, &why));
     try testing.expect(std.mem.endsWith(u8, why.text, "which isn't one of your repositories"));
 }

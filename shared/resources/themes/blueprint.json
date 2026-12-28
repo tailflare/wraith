@@ -1,5 +1,6 @@
 {
 	"name": "Blueprint",
+	"shade": "dark",
 	"colors": {
 		"bg": "#0a2a5e",
 		"side": "#0d3169",

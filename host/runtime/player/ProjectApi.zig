@@ -171,10 +171,10 @@ test "a plugin has the project's files, and hears why not" {
     try testing.expectEqual(null, (try h.get(x.plugin())));
     try testing.expectEqual(0, (try x.games()).len);
     const files_run = [_]skry.String{ .from("a.lua"), .from("b.wrs") };
-    const needs = [_]W.Dependency{.{ .id = .from("unity"), .min = .from("1.0.0") }};
+    const needs = [_]W.Dependency{.{ .id = .from("wraith.unity"), .min = .from("1.0.0") }};
     try x.setPlugin(.{ .title = .from("Ours"), .version = .from("1"), .wrs = .from(@constCast(&files_run)), .depends = .from(@constCast(&needs)) });
     try testing.expectEqualStrings("b.wrs", (try h.get(x.plugin())).?.wrs.slice()[1].slice());
-    try testing.expectEqualStrings("unity", (try h.get(x.plugin())).?.depends.slice()[0].id.slice());
+    try testing.expectEqualStrings("wraith.unity", (try h.get(x.plugin())).?.depends.slice()[0].id.slice());
     try x.replace(&[_]W.FileData{.{ .path = .from("plugin.skry"), .data = .from("const a: i32 = 1;") }});
     try testing.expectError(error.NotAPlugin, x.plugin());
     try testing.expectError(error.NotAPlugin, x.setPlugin(.{ .title = .from("Mine"), .version = .from("1") }));

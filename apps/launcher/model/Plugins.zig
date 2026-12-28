@@ -201,6 +201,12 @@ pub fn setShow(p: *Plugins, show: Show) void {
     p.m.changed();
 }
 
+/// Without a search.
+pub fn showAll(p: *Plugins) void {
+    p.setFind("");
+    p.setShow(.all);
+}
+
 pub fn setFind(p: *Plugins, text: []const u8) void {
     p.m.write(&p.find, text);
     p.m.changed();

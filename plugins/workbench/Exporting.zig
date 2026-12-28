@@ -34,6 +34,12 @@ games: []const W.PluginGame = &.{},
 /// Its library's, as typed. Empty for one from its author and title.
 name: Text = .{},
 
+/// Its id, as typed. Empty for one from its owner and title.
+id: Text = .{},
+
+/// Whose the last one exported was. Empty for its author.
+owner: Text = .{},
+
 /// The player's games, this one first, in `known_arena`.
 asking: Games = .none,
 known_arena: std.heap.ArenaAllocator,
@@ -67,7 +73,7 @@ pub fn deinit(x: *Exporting) void {
     if (x.dependencies) |d| d.close();
     x.arena.deinit();
     x.known_arena.deinit();
-    for ([_]*Text{ &x.name, &x.last_name, &x.last_version, &x.added }) |t| t.deinit();
+    for ([_]*Text{ &x.name, &x.id, &x.owner, &x.last_name, &x.last_version, &x.added }) |t| t.deinit();
 }
 
 /// Starts from what the project says. `game` is what this one's called. `path`, the last file used, becomes where it went last, or a new one beside it.
@@ -86,7 +92,10 @@ pub fn open(x: *Exporting, game: []const u8, path: *Text) !void {
     if (!has_one) plugin.title = .from(game);
     const is_new = std.mem.eql(u8, plugin.version.slice(), Edits.unset_version);
     if (is_new) plugin.version = .from("1.0.0");
-    if (plugin.author.len == 0) plugin.author = .from(try a.dupe(u8, api.settings().of(Saved.Exporter).get().author.slice()));
+    const exporter = try copied(a, api.settings().of(Saved.Exporter).get());
+    if (plugin.author.len == 0) plugin.author = exporter.author;
+    try x.owner.set(x.shared.a, exporter.owner.slice());
+    try x.id.set(x.shared.a, plugin.id.slice());
 
     // Till it's exported, its name was made for it
     try x.name.set(x.shared.a, if (is_new) "" else try p.name());
@@ -159,7 +168,9 @@ pub fn follow(x: *Exporting) void {
 
 /// What to export it as, in `a`.
 pub fn identity(x: *const Exporting, a: Allocator) !Edits.Identity {
-    return .{ .name = try x.nameNow(a), .plugin = x.plugin, .games = x.games };
+    var plugin = x.plugin;
+    plugin.id = .from(try x.idNow(a));
+    return .{ .name = try x.nameNow(a), .plugin = plugin, .games = x.games };
 }
 
 /// Its library's name, in `a` or its text.
@@ -173,8 +184,10 @@ pub fn done(x: *Exporting, path: []const u8) void {
     var arena: std.heap.ArenaAllocator = .init(x.shared.a);
     defer arena.deinit();
     const name = x.nameNow(arena.allocator()) catch return;
+    const id = x.idNow(arena.allocator()) catch return;
+    const owner = id[0 .. std.mem.findScalar(u8, id, '.') orelse 0];
     const settings = x.shared.api.settings();
-    settings.of(Saved.Exporter).set(.{ .author = x.plugin.author });
+    settings.of(Saved.Exporter).set(.{ .author = x.plugin.author, .owner = .from(if (std.mem.eql(u8, owner, names.local)) "" else owner) });
     settings.of(Saved.LastExport).set(.{ .path = .from(path), .name = .from(name), .version = x.plugin.version });
 }
 
@@ -345,9 +358,11 @@ fn problems(x: *const Exporting, a: Allocator) error{OutOfMemory}![]const Proble
     const version = p.version.slice();
     if (std.mem.trim(u8, p.title.slice(), " ").len == 0) try out.append(a, .{ .text = "It needs a title.", .stops = true });
     if (name.len == 0) try out.append(a, .{ .text = "It needs a name.", .stops = true }) else {
-        const id = try x.idNow(a, name);
-        if (!names.isId(id)) try out.append(a, .{ .text = try std.fmt.allocPrint(a, "\"{s}\" isn't a valid name. Use one like ExampleTools.", .{name}), .stops = true }) else if (!names.isPublic(id)) try out.append(a, .{ .text = "wraith.io doesn't take names with dots.", .stops = false });
+        if (!names.isPath(try std.ascii.allocLowerString(a, name))) try out.append(a, .{ .text = try std.fmt.allocPrint(a, "\"{s}\" isn't a valid name. Use one like ExampleTools.", .{name}), .stops = true });
     }
+    const id = try x.idNow(a);
+    if (id.len > 0 and !names.isId(id)) try out.append(a, .{ .text = try std.fmt.allocPrint(a, "\"{s}\" isn't a valid id. Use one like example.tools.", .{id}), .stops = true });
+    if (names.isId(id) and !names.isPublic(id)) try out.append(a, .{ .text = "Its id starts with local, so it can't be published on wraith.io.", .stops = false });
     if (!names.isVersion(version)) try out.append(a, .{ .text = "The version has to be like 1.2.0.", .stops = true }) else if (std.mem.eql(u8, x.last_name.get(), name) and !names.older(x.last_version.get(), version)) try out.append(a, .{ .text = try std.fmt.allocPrint(a, "You already exported {s}. Use a newer version if you've shared it.", .{x.last_version.get()}), .stops = false });
     if (p.author.len == 0) try out.append(a, .{ .text = "It has no author.", .stops = false });
     if (p.wrs.len == 0 and p.lua.len == 0 and p.js.len == 0 and p.native.get() == null and p.dotnet.get() == null) try out.append(a, .{ .text = "None of its files run with the game.", .stops = false });
@@ -356,8 +371,14 @@ fn problems(x: *const Exporting, a: Allocator) error{OutOfMemory}![]const Proble
     return out.items;
 }
 
-fn idNow(x: *const Exporting, a: Allocator, name: []const u8) error{OutOfMemory}![]const u8 {
-    return if (x.plugin.id.len > 0) x.plugin.id.slice() else std.ascii.allocLowerString(a, name);
+/// In `a` or its text. Empty without a title.
+fn idNow(x: *const Exporting, a: Allocator) error{OutOfMemory}![]const u8 {
+    const typed = std.mem.trim(u8, x.id.get(), " ");
+    return if (typed.len > 0) typed else x.idMade(a);
+}
+
+fn idMade(x: *const Exporting, a: Allocator) error{OutOfMemory}![]const u8 {
+    return names.idFor(a, if (x.owner.get().len > 0) x.owner.get() else x.plugin.author.slice(), x.plugin.title.slice());
 }
 
 /// Nothing stops it. In `a`.
@@ -374,7 +395,8 @@ pub fn build(x: *Exporting, a: Allocator, ui: Ui.View) !void {
     api.drawers(W.Plugin).show(about, x.plugin, .init(x, setPlugin));
     const made = try names.nameFor(a, x.plugin.author.slice(), x.plugin.title.slice());
     about.with(.{ .key = .from("name"), .tip = .from("What code calls it. Has to be unique") }).named("Name").with(.{ .grow = 1 }).field(if (made.len > 0) made else "ExampleTools", x.name.get(), try handlers.typed(a, setName, .{x}), .none, .none);
-    about.with(.{ .key = .from("id"), .tone = .quiet }).text(units.say(a, "Its id is {s}. To publish it on wraith.io, the author has to be your account's name.", .{try x.idNow(a, try x.nameNow(a))}));
+    const id = try x.idMade(a);
+    about.with(.{ .key = .from("id"), .tip = .from("Starts with your name on wraith.io, or an organization of yours") }).named("Id").with(.{ .grow = 1 }).field(if (id.len > 0) id else "example.tools", x.id.get(), try handlers.typed(a, setId, .{x}), .none, .none);
     if (x.added.get().len > 0) about.with(.{ .key = .from("added"), .tone = .quiet }).text(x.added.get());
 
     const games = in.section("Games");
@@ -419,6 +441,10 @@ fn offers(x: *Exporting, a: Allocator) []const Ui.Choice {
 
 fn setName(x: *Exporting, to: []const u8) void {
     x.name.set(x.shared.a, to) catch {};
+}
+
+fn setId(x: *Exporting, to: []const u8) void {
+    x.id.set(x.shared.a, to) catch {};
 }
 
 fn describes(x: *const Exporting, a: Allocator) ![]const u8 {

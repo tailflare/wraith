@@ -93,8 +93,8 @@ pub fn build(x: *Asm, a: std.mem.Allocator, ui: Ui.View) void {
     const o = x.over orelse return;
     const head = ui.row();
     head.with(.{ .tone = .soft, .cut = true, .grow = 1 }).text(units.say(a, "Asm over {d} bytes at {X}", .{ o.bytes.len, o.address }));
-    head.with(.{ .tip = .from("Escape") }).button("Cancel", .init(x, stop));
-    head.with(.{ .tone = .main, .enabled = x.made.items.len > 0, .tip = .from(lib_view.keys.tipped(a, "Overwrites the instructions. Restore original undoes it", x.shared.keys.panel.now.enter.slice()) catch "") }).button("Apply", .init(x, apply));
+    head.with(.{ .marked = true, .tip = .from("[[key:Escape]]") }).button("Cancel", .init(x, stop));
+    head.with(.{ .tone = .main, .enabled = x.made.items.len > 0, .marked = true, .tip = .from(lib_view.keys.tipped(a, "Overwrites the instructions. Restore original undoes it", x.shared.keys.panel.now.enter.slice()) catch "") }).button("Apply", .init(x, apply));
 
     const does = ui.editor(o.editor, 300);
     does.changed(.init(x, typed));

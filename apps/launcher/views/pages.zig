@@ -20,7 +20,7 @@ const working = @import("working.zig");
 
 pub fn show(p: Page, ui: kit.Ui.View) !void {
     const m = p.m;
-    if (m.daemon == null and !m.games.heard) return p.note(ui.with(.{ .padding = Page.edge }).column(), "Connecting…");
+    if (m.daemon == null and !m.games.heard) return p.note(ui.with(.{ .padding = Page.edge }).column(), "Connecting...");
     // Each page has its own panel, so it remembers what's folded and typed
     const body = ui.with(.{ .key = if (m.screen == .game) .from(m.game_id.items) else .from(@tagName(m.screen)) }).column();
     try switch (m.screen) {

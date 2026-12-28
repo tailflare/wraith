@@ -46,6 +46,17 @@ struct TextStyle {
 
     align: TextAlign = left,
     fit: TextFit = spill,
+
+    /// Draws the keys and icons in it, like `[[key:Ctrl+F8]]`, `[[key:Pad1.A]]` and `[[icon:ghost]]`.
+    marked: bool = false,
+}
+
+/// How Wraith's ghost looks.
+enum Ghost {
+    color,
+
+    /// White, or black in a light theme.
+    plain,
 }
 
 /// The mouse dragging a part of the drawing.
@@ -181,4 +192,10 @@ trait Draw {
 
     /// Animates to `to` over `seconds` and returns the current value. Starts at `to`, and resets if skipped for a frame.
     fn ease(id: u64, to: f32, seconds: f32) f32;
+
+    /// How many seconds this has been called every frame, from 0. `id` is as in `ease`.
+    fn elapsed(id: u64) f32;
+
+    /// Wraith's ghost, `side` across and centered on `at`. It only floats if the player hasn't reduced motion.
+    fn mascot(at: Math.Vec2f, side: f32, look: Ghost, floats: bool) void;
 }

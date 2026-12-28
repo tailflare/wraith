@@ -164,7 +164,7 @@ pub fn build(p: *Files, a: std.mem.Allocator, ui_: Ui.View) !void {
     // Each is read when it's drawn
     ui.live(1, .init(p, rows));
     const tools = ui.with(.{ .key = .from("tools") }).toolbar();
-    tools.with(.{ .key = .from("new"), .icon = .from("plus"), .tip = .from(try lib_view.keys.tipped(a, "A file in the project", p.shared.keys.any.now.newFile.slice())) }).button("New", .init(p, askNew));
+    tools.with(.{ .key = .from("new"), .icon = .from("plus"), .marked = true, .tip = .from(try lib_view.keys.tipped(a, "A file in the project", p.shared.keys.any.now.newFile.slice())) }).button("New", .init(p, askNew));
     const said = p.shared.tweaks.says(a);
     tools.gap();
     if (said.len > 0) tools.with(.{ .key = .from("says"), .tone = .quiet }).text(said);

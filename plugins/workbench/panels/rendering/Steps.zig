@@ -106,12 +106,12 @@ pub fn build(p: *Steps, a: std.mem.Allocator, in: Ui.View) !void {
     line.with(.{ .key = .from("what"), .tone = .soft, .grow = 1, .cut = true }).text(if (t.pass) |i| try wording.ofStep(a, t, i) else "");
     if (t.spot != null) {
         line.with(.{ .key = .from("hits"), .tone = .soft }).text("Drew the spot");
-        for ([_]bool{ false, true }, [_][]const u8{ "hit before", "hit after" }, [_][]const u8{ "chevron-left", "chevron-right" }, [_][]const u8{ "The one before (Shift+Left)", "The next (Shift+Right)" }) |forward, key, icon, tip|
-            line.with(.{ .key = .from(key), .size = .small, .icon = .from(icon), .tip = .from(tip), .enabled = stepping.nextHit(t.hits, at, forward) != null }).button("", try press(a, Taken.stepHit, .{ t, forward }));
+        for ([_]bool{ false, true }, [_][]const u8{ "hit before", "hit after" }, [_][]const u8{ "chevron-left", "chevron-right" }, [_][]const u8{ "The one before [[key:Shift+Left]]", "The next [[key:Shift+Right]]" }) |forward, key, icon, tip|
+            line.with(.{ .key = .from(key), .size = .small, .icon = .from(icon), .marked = true, .tip = .from(tip), .enabled = stepping.nextHit(t.hits, at, forward) != null }).button("", try press(a, Taken.stepHit, .{ t, forward }));
     }
     line.with(.{ .key = .from("steps"), .tone = .soft }).text("Step");
-    line.with(.{ .key = .from("before"), .size = .small, .icon = .from("chevron-left"), .tip = .from("The one before (Left)"), .enabled = at > 0 }).button("", try press(a, Taken.stepPass, .{ t, @as(i32, -1) }));
-    line.with(.{ .key = .from("after"), .size = .small, .icon = .from("chevron-right"), .tip = .from("The next (Right)"), .enabled = at < t.steps.len }).button("", try press(a, Taken.stepPass, .{ t, @as(i32, 1) }));
+    line.with(.{ .key = .from("before"), .size = .small, .icon = .from("chevron-left"), .marked = true, .tip = .from("The one before [[key:Left]]"), .enabled = at > 0 }).button("", try press(a, Taken.stepPass, .{ t, @as(i32, -1) }));
+    line.with(.{ .key = .from("after"), .size = .small, .icon = .from("chevron-right"), .marked = true, .tip = .from("The next [[key:Right]]"), .enabled = at < t.steps.len }).button("", try press(a, Taken.stepPass, .{ t, @as(i32, 1) }));
 
     ui.with(.{ .key = .from("slider") }).canvas(slider_h, .init(p, draw));
     const missed = frame.missed();

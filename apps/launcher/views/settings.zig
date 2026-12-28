@@ -25,6 +25,7 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
         if (theme == saved.theme) picked = @intCast(i);
     }
     look.with(.{ .tip = .from("For the launcher, overlay and workbench."), .enabled = m.daemon != null }).choice("Theme", names, picked, try p.picked(setTheme, .{&m.machine}));
+    p.setting(look, "Reduce motion", if (m.daemon != null) saved.reduceMotion else null, "Things stay still, and only fade in and out.", "For the launcher, overlay and workbench.", .init(&m.machine, Machine.setReduceMotion));
     look.slider("Window opacity", saved.opacity, .{ .min = 0.3, .max = 1, .step = 0.05 }, try kit.handlers.slid(p.a, setOpacity, .{m}));
 
     const window = p.box(parts, "WINDOW");

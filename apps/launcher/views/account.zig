@@ -26,8 +26,8 @@ pub fn show(p: Page, page: Ui.View) !void {
     const name = if (info) |x| x.name.optional() else null;
     if (name != null) {
         head.gap();
-        head.button("Manage on wraith.io", try p.press(manage, .{m}));
-        head.with(.{ .tone = .danger }).button("Sign out", .init(&m.account, Account.wantSignOut));
+        head.button("MANAGE ON WRAITH.IO", try p.press(manage, .{m}));
+        head.with(.{ .tone = .danger }).button("SIGN OUT", .init(&m.account, Account.wantSignOut));
     }
 
     const you = ui.with(.{ .spacing = 20 }).row();
@@ -40,7 +40,7 @@ pub fn show(p: Page, page: Ui.View) !void {
         about.text("Finish signing in in the browser.");
     } else {
         about.text("Sign in to link this PC to your wraith.io account.");
-        about.with(.{ .tone = .main }).button("Sign in", .init(&m.account, Account.wantSignIn));
+        about.with(.{ .tone = .main }).button("SIGN IN", .init(&m.account, Account.wantSignIn));
     }
     if (info) |x| if (x.problem.optional()) |why| about.with(.{ .tone = .danger }).text(why);
 

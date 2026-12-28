@@ -32,6 +32,7 @@ const DevWatch = @import("DevWatch.zig");
 const Copies = @import("Copies.zig");
 const installing = @import("shared_install");
 const desktop = installing.desktop;
+const window = @import("lib_window");
 const proxies = @import("proxies.zig");
 
 const W = wraith.Wraith;
@@ -223,10 +224,9 @@ const Conn = struct {
             d.takeBack(c);
             for (found) |f| d.give(c, f.folder.slice()) catch return failed(pair);
         }
-        const theme = d.settings.theme() catch return failed(pair);
         var stated = [1]W.Install{session.install};
         Catalog.stateEngines(d, rt.holding(&pair.resolver), &stated) catch return failed(pair);
-        rt.resolve(pair.resolver, L.Joined{ .plugins = .from(found), .console = console, .theme = theme, .roaming = .from(d.options.roots.roaming), .local = .from(d.options.roots.local), .bin = .from(d.options.bin), .engine = stated[0].engine });
+        rt.resolve(pair.resolver, L.Joined{ .plugins = .from(found), .console = console, .look = d.lookNow() catch return failed(pair), .roaming = .from(d.options.roots.roaming), .local = .from(d.options.roots.local), .bin = .from(d.options.bin), .engine = stated[0].engine });
         d.changes.mark(.sessions);
         return pair.promise;
     }
@@ -557,6 +557,22 @@ fn reap(d: *Daemon) usize {
     // Outside the lock, as their lines' threads may be waiting on it
     for (gone.items) |c| d.free(c);
     return left;
+}
+
+/// How the player wants it now.
+fn lookNow(d: *Daemon) error{OutOfMemory}!L.Look {
+    return .{ .theme = try d.settings.theme(), .reduceMotion = try d.settings.reduceMotion() orelse window.isMotionReduced() };
+}
+
+/// Tells every game and program.
+fn tellLook(d: *Daemon) void {
+    const now = d.lookNow() catch return log.err("out of memory, so games keep how they looked", .{});
+    {
+        d.lock.lock();
+        defer d.lock.unlock();
+        for (d.conns.items) |c| if (c.session != null) c.runtime.setLook(now).drop();
+    }
+    d.changes.mark(.machine);
 }
 
 /// `err` with why, for whoever asked, and in the log.
@@ -1981,8 +1997,10 @@ const Served = struct {
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
         const dev = d.settings.dev(arena.allocator()) catch return failed(pair);
+        const looks = d.lookNow() catch return failed(pair);
         rt.resolve(pair.resolver, C.Machine{
-            .theme = d.settings.theme() catch return failed(pair),
+            .theme = looks.theme,
+            .reduceMotion = looks.reduceMotion,
             .cli = .{ .dir = .from(bin), .onPath = desktop.onPath(a, bin) },
             .startup = .{ .command = .from(command), .on = desktop.startsWith(a, command) },
             .dev = .from(d.devFolders(a) catch return failed(pair)),
@@ -2025,12 +2043,14 @@ const Served = struct {
     pub fn setTheme(s: *Served, to: W.Theme) Ended {
         const d = s.daemon;
         d.settings.setTheme(to) catch |err| return .ready(d.runtime, d.refuse(error.Failed, "can't save the theme: {t}", .{err}));
-        {
-            d.lock.lock();
-            defer d.lock.unlock();
-            for (d.conns.items) |c| if (c.session != null) c.runtime.setTheme(to).drop();
-        }
-        d.changes.mark(.machine);
+        d.tellLook();
+        return .ready(d.runtime, {});
+    }
+
+    pub fn setReduceMotion(s: *Served, on: bool) Ended {
+        const d = s.daemon;
+        d.settings.setReduceMotion(on) catch |err| return .ready(d.runtime, d.refuse(error.Failed, "can't save whether motion's reduced: {t}", .{err}));
+        d.tellLook();
         return .ready(d.runtime, {});
     }
 

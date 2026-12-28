@@ -6,6 +6,7 @@ const build_info = @import("build_info");
 const os = @import("lib_os");
 const usage = @import("lib_usage");
 const lib_imgui = @import("lib_imgui");
+const kit = @import("lib_ui");
 const Fibers = @import("host_fibers").Fibers;
 const mem = @import("host_mem");
 const hook = @import("host_hook");
@@ -408,7 +409,7 @@ fn join(r: *Runtime) !void {
     if (found.engine.get() != null) install.engine = found.engine;
     r.player.targets.here = try hereOf(r.found.allocator(), exe, &install);
     if (found.console) r.openConsole();
-    r.takeTheme(found.theme);
+    r.takeLook(found.look);
     const roots: core.Roots = .{ .roaming = found.roaming.slice(), .local = found.local.slice() };
     try r.setRoots(roots, &install, found.bin.slice());
     r.reportIn(roots, r.about.said.bin.slice());
@@ -430,9 +431,9 @@ fn hereOf(a: std.mem.Allocator, exe: []const u8, install: *const W.Install) !@im
     };
 }
 
-/// Called by the daemon on its line's thread when the player changes the theme.
-pub fn setTheme(r: *Runtime, theme: W.Theme) wraith.Skry.Done {
-    r.takeTheme(theme);
+/// Called by the daemon on its line's thread when the player changes it.
+pub fn setLook(r: *Runtime, look: L.Look) wraith.Skry.Done {
+    r.takeLook(look);
     return .ready(r.runtime);
 }
 
@@ -475,9 +476,10 @@ pub fn readShader(r: *Runtime, path: []const u8, plugin: []const u8) wraith.Skry
     return pair.promise;
 }
 
-fn takeTheme(r: *Runtime, theme: W.Theme) void {
-    r.about.theme.store(theme, .monotonic);
-    crash.setTheme(theme);
+fn takeLook(r: *Runtime, look: L.Look) void {
+    r.about.theme.store(look.theme, .monotonic);
+    crash.setTheme(look.theme);
+    kit.motion.reduce(look.reduceMotion);
 }
 
 /// Sets the settings folders and game details, before any plugins exist.

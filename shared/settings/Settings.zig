@@ -375,7 +375,7 @@ fn shares(x: []const Ui.Chord, y: []const Ui.Chord) bool {
     return false;
 }
 
-/// Wraith's, or a plugin's that comes with it.
+/// Wraith's, or one of its plugins'.
 fn isOurs(g: *const W.SettingGroup) bool {
     const id = g.plugin.slice();
     return std.mem.eql(u8, id, "wraith") or std.mem.startsWith(u8, id, "wraith.");

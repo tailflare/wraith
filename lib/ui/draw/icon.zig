@@ -3,11 +3,12 @@
 const std = @import("std");
 const icons = @import("icons.zig");
 const brands = @import("brands.zig");
+const prompts = @import("prompts.zig");
 
-/// By name, Lucide's or a brand's. Null if it's not one.
+/// By name, Lucide's, a brand's or a button's. Null if it's not one.
 pub fn find(name: []const u8) ?u16 {
     if (name.len == 0) return null;
-    inline for (.{ icons.all, brands.all }) |all| {
+    inline for (.{ icons.all, brands.all, prompts.all }) |all| {
         const at = std.sort.binarySearch(icons.Icon, &all, name, struct {
             fn order(wanted: []const u8, one: icons.Icon) std.math.Order {
                 return std.mem.order(u8, wanted, one.name);

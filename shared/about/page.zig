@@ -31,10 +31,9 @@ pub const links = [_]Link{
 pub const logo_height = 262;
 pub const logo_spill = 24;
 
-/// The ghost bobbing at `seconds`, Wraith's name, and `version`.
-pub fn logo(d: Ui.Draw, size: Vec2f, version: []const u8, seconds: f64) void {
-    const bob: f32 = @floatCast(4 * @sin(seconds * std.math.pi * 0.6));
-    d.icon("wraith", .{ .x = size.x / 2, .y = 92 + bob }, 145, d.colors().text);
+/// The ghost floating, Wraith's name, and `version`.
+pub fn logo(d: Ui.Draw, size: Vec2f, version: []const u8, look: Ui.Ghost) void {
+    d.mascot(.{ .x = size.x / 2, .y = 88 }, 160, look, true);
     middle(d, size, 190, "WRAITH", .{ .font = .title, .size = 36, .spacing = 4, .color = d.colors().accent, .glow = 18, .glowColor = d.colors().second });
     var buf: [64]u8 = undefined;
     middle(d, size, 238, std.fmt.bufPrint(&buf, "Version {s}", .{version}) catch version, .{ .font = .code, .color = d.colors().accent });

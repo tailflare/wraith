@@ -102,6 +102,9 @@ pub const Button = struct {
     kind: Kind = .plain,
     enabled: bool = true,
     tip: []const u8 = "",
+
+    /// Draws the keys and icons in its tip.
+    marked: bool = false,
 };
 
 /// The width of a plain one with `label`, which can include an icon.
@@ -133,12 +136,12 @@ pub fn button(t: *Tools, label: [:0]const u8, o: Button) bool {
     const left = @round(r.x + (r.w - word - mark - both) / 2);
     if (o.icon) |i| w.icon(.{ .x = left, .y = r.y, .w = mark, .h = r.h }, 13, look.text, i);
     if (word > 0) w.p.textIn(style.in(look.text), .{ .x = left + mark + both, .y = r.y, .w = word + 1, .h = r.h }, .left, label);
-    t.tip(s, if (o.bare and o.tip.len == 0) label else o.tip);
+    t.tip(s, if (o.bare and o.tip.len == 0) label else o.tip, o.marked);
     return s.clicked;
 }
 
-fn tip(t: *Tools, s: Widgets.State, text: []const u8) void {
-    if (text.len > 0 and (s.entered orelse 0) > 0.4) t.w.tip(text);
+fn tip(t: *Tools, s: Widgets.State, text: []const u8, marked: bool) void {
+    if (text.len > 0 and (s.entered orelse 0) > 0.4) t.w.tipWith(text, marked);
 }
 
 pub fn tickWidth(w: *const Widgets, label: []const u8) f32 {
@@ -164,7 +167,7 @@ pub fn ticked(t: *Tools, label: [:0]const u8, now: Widgets.Ticked, about: []cons
     w.paintTick(.{ .x = r.x, .y = r.y + 5, .w = Widgets.tick_w, .h = Widgets.tick_w }, now, s.hover);
     w.p.textIn(style.in(paint.mix(colors.soft, colors.text, s.hover)), .{ .x = r.x + 20, .y = r.y, .w = r.w - 19, .h = r.h }, .left, label);
     t.fadeOut(r);
-    t.tip(s, about);
+    t.tip(s, about, false);
     return s.clicked;
 }
 

@@ -114,6 +114,7 @@ fn heed(app: *App) void {
     app.to_tray.closed.store(app.model.prefs.saved.closeToTray, .monotonic);
     app.to_tray.minimized.store(app.model.prefs.saved.minimizeToTray, .monotonic);
     app.screens.theme.store(app.model.prefs.saved.theme, .monotonic);
+    kit.motion.reduce(app.model.prefs.saved.reduceMotion);
     app.shown.opacity.store(app.model.prefs.saved.opacity, .monotonic);
     app.screenshots.turn(app.model.prefs.saved.screenshots);
 }

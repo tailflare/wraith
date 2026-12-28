@@ -14,6 +14,11 @@ pub const card_edge = 16;
 pub const bar = 12;
 
 pub fn style(w: *const Widgets, n: *const Node) paint.Style {
+    const plain = unmarked(w, n);
+    return if (n.marked) w.marked(plain) else plain;
+}
+
+fn unmarked(w: *const Widgets, n: *const Node) paint.Style {
     const t = &w.theme.colors;
     return switch (n.what) {
         .title => if (n.size == .big) w.bigTitle() else w.title(),

@@ -4,7 +4,10 @@ const std = @import("std");
 const imgui = @import("lib_imgui");
 const c = imgui.c;
 const math = @import("lib_math");
-const Face = @import("fonts.zig").Face;
+const caps = @import("caps.zig");
+const fonts = @import("fonts.zig");
+const marks = @import("marks.zig");
+const Face = fonts.Face;
 const Glitch = @import("Glitch.zig");
 const Pictures = @import("Pictures.zig");
 
@@ -179,6 +182,9 @@ pub const Style = struct {
     /// Down its letters, instead of `color`.
     stops: []const Stop = &.{},
 
+    /// What the keys and icons in it are drawn with. Null leaves them as text.
+    marks: ?*const fonts.Faces = null,
+
     pub const Glow = struct { color: Color, radius: f32 };
 
     pub fn height(s: Style) f32 {
@@ -204,11 +210,13 @@ pub const Style = struct {
     pub fn fitting(s: Style, text: []const u8, room: f32) struct { len: usize, width: f32 } {
         const font = s.baked();
         var x: f32 = 0;
-        var it: Letters = .{ .text = text };
+        var it: Letters = .{ .text = text, .marked = s.marks != null };
         while (true) {
             const at = it.at;
-            const letter = it.next() orelse break;
-            const next = x + c.wraith_advance(font, s.height(), s.cased(letter)) + s.spacing;
+            const next = x + s.spacing + switch (it.next() orelse break) {
+                .letter => |letter| c.wraith_advance(font, s.height(), s.cased(letter)),
+                .mark => |m| s.markWidth(m),
+            };
             if (next - s.spacing > room) return .{ .len = at, .width = x };
             x = next;
         }
@@ -232,6 +240,21 @@ pub const Style = struct {
         return c.wraith_baked(s.face.font, s.height()).?;
     }
 
+    /// A key's cap has to fit its line.
+    fn markHigh(s: Style, m: marks.Mark) f32 {
+        return switch (m.what) {
+            .key => @round(@min(s.size * 1.15, s.height())),
+            .icon => s.size,
+        };
+    }
+
+    fn markWidth(s: Style, m: marks.Mark) f32 {
+        return switch (m.what) {
+            .key => |chord| caps.width(s.marks.?, chord, s.markHigh(m)),
+            .icon => |of| iconWidth(s.marks.?, s.markHigh(m), of),
+        };
+    }
+
     fn cased(s: Style, letter: c.ImWchar) c.ImWchar {
         return if (s.caps) capital(letter) else letter;
     }
@@ -253,6 +276,12 @@ fn capital(letter: c.ImWchar) c.ImWchar {
         0x100...0x12F, 0x14A...0x177 => letter & ~@as(c.ImWchar, 1),
         else => letter,
     };
+}
+
+pub fn iconWidth(faces: *const fonts.Faces, size: f32, of: u21) f32 {
+    var buf: [4]u8 = undefined;
+    const style: Style = .{ .face = faces.icons, .size = size, .color = 0 };
+    return style.width(buf[0 .. std.unicode.utf8Encode(of, &buf) catch return 0]);
 }
 
 pub const Side = enum { left, center, right };
@@ -301,7 +330,7 @@ const Lines = struct {
                 const fits = all.len;
                 if (fits == line.len) return .{ .text = line, .width = s.trimmed(line, all.width) };
                 // At a space, or within a word too long for a line
-                var first: Letters = .{ .text = line };
+                var first: Letters = .{ .text = line, .marked = s.marks != null };
                 _ = first.next();
                 const space = std.mem.findScalarLast(u8, line[0 .. fits + 1], ' ') orelse 0;
                 const at = if (space > 0) space else @max(fits, first.at);
@@ -315,14 +344,25 @@ const Lines = struct {
     }
 };
 
-/// Iterates code points. Invalid ones become the replacement character.
+/// Iterates code points, and marks if it's `marked`. Invalid ones become the replacement character.
 const Letters = struct {
     text: []const u8,
+    marked: bool,
     at: usize = 0,
 
-    fn next(l: *Letters) ?c.ImWchar {
+    const One = union(enum) { letter: c.ImWchar, mark: marks.Mark };
+
+    fn next(l: *Letters) ?One {
         if (l.at >= l.text.len) return null;
         const rest = l.text[l.at..];
+        if (l.marked) if (marks.first(rest)) |m| {
+            l.at += m.len;
+            return .{ .mark = m };
+        };
+        return .{ .letter = l.letter(rest) };
+    }
+
+    fn letter(l: *Letters, rest: []const u8) c.ImWchar {
         const len = std.unicode.utf8ByteSequenceLength(rest[0]) catch 1;
         if (len > rest.len) {
             l.at = l.text.len;
@@ -796,6 +836,24 @@ pub const Painter = struct {
         return size;
     }
 
+    /// In the middle of its line.
+    fn drawMark(p: Painter, s: Style, x: f32, y: f32, m: marks.Mark, color: Color) void {
+        const high = s.markHigh(m);
+        const top = y + (s.height() - high) / 2;
+        switch (m.what) {
+            .key => |chord| _ = caps.draw(p, s.marks.?, .{ .x = x, .y = top }, chord, high, color),
+            .icon => |of| p.icon(s.marks.?, .{ .x = x, .y = top, .w = s.markWidth(m), .h = high }, high, color, of),
+        }
+    }
+
+    /// In the middle of `r`.
+    pub fn icon(p: Painter, faces: *const fonts.Faces, r: Rect, size: f32, color: Color, of: u21) void {
+        var buf: [4]u8 = undefined;
+        const str = buf[0 .. std.unicode.utf8Encode(of, &buf) catch return];
+        const style: Style = .{ .face = faces.icons, .size = size, .color = color };
+        _ = p.text(style, r.x + (r.w - style.width(str)) / 2, r.y + (r.h - size) / 2, str);
+    }
+
     fn letters(p: Painter, s: Style, left: f32, top: f32, str: []const u8, stops: []const Stop) f32 {
         // Drawn before any room's reserved, as a new glyph can move the others' in the atlas
         const wide = s.width(str);
@@ -803,8 +861,16 @@ pub const Painter = struct {
         const y = top;
         const high = s.height();
         var x = left;
-        var it: Letters = .{ .text = str };
-        while (it.next()) |letter| {
+        var it: Letters = .{ .text = str, .marked = s.marks != null };
+        while (it.next()) |one| {
+            const letter = switch (one) {
+                .letter => |l| l,
+                .mark => |m| {
+                    p.drawMark(s, x, y, m, stops[0].color);
+                    x += s.markWidth(m) + s.spacing;
+                    continue;
+                },
+            };
             var g: c.WraithGlyph = undefined;
             c.wraith_glyph(font, high, s.cased(letter), &g);
             defer x += g.advance + s.spacing;

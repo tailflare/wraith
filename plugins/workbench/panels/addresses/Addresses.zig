@@ -26,6 +26,9 @@ typed: lib_view.Text = .{},
 edited: bool = false,
 asked: u64 = 0,
 
+/// What it says with none, till the next build.
+none: []const u8 = "",
+
 /// The list's `version` when it was built.
 was: u32 = 0,
 
@@ -136,8 +139,10 @@ pub fn seen(p: *Addresses) void {
     p.was = p.list.version;
 }
 
-pub fn build(p: *Addresses, _: std.mem.Allocator, ui: Ui.View) !void {
+pub fn build(p: *Addresses, a: std.mem.Allocator, ui: Ui.View) !void {
     const l = &p.list;
+    const add = p.shared.keys.panel.now.addToList.slice();
+    p.none = if (add.len == 0) "No addresses. Add one here." else try std.mem.concat(a, u8, &.{ try lib_view.keys.tipped(a, "No addresses. Add one here, or press", add[0..1]), " on something you selected." });
     l.follow();
     const corner = ui.corner();
     corner.with(.{ .key = .from("filter"), .width = 120 }).search("Filter", l.filter.get(), .init(p, setFilter));
@@ -153,8 +158,8 @@ pub fn build(p: *Addresses, _: std.mem.Allocator, ui: Ui.View) !void {
 
 fn values(p: *Addresses, ui: Ui.View) void {
     const l = &p.list;
-    const t = ui.with(.{ .size = .small }).tableOf(@as([]const Ui.Column, &columns), @as([]const u64, l.keys.items), .init(p, row));
-    t.empty(if (l.filtered()) "No matches." else "No addresses. Add one here, or press Ctrl+L on something you selected.");
+    const t = ui.with(.{ .size = .small, .marked = true }).tableOf(@as([]const Ui.Column, &columns), @as([]const u64, l.keys.items), .init(p, row));
+    t.empty(if (l.filtered()) "No matches." else p.none);
     t.picked(.init(p, setPicks));
     t.opened(.init(p, opened));
     if (!l.filtered()) {
@@ -260,7 +265,7 @@ fn commands(p: *Addresses, ui: Ui.View) void {
     const is_value = p.value() != null;
     const at = p.spot() != null;
     // The table hears Enter itself
-    ui.with(.{ .enabled = one != null, .tip = .from("Enter") }).command(if (one == null or is_value) "Change value" else if (one.?.entry.expanded) "Fold" else "Unfold", &.{}, .init(p, openPicked));
+    ui.with(.{ .enabled = one != null, .marked = true, .tip = .from("[[key:Enter]]") }).command(if (one == null or is_value) "Change value" else if (one.?.entry.expanded) "Fold" else "Unfold", &.{}, .init(p, openPicked));
     Shared.places(ui, at, p, spot);
     ui.line();
     Shared.finding(ui, at, p, spot);

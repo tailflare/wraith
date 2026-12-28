@@ -40,7 +40,7 @@ pub fn seen(p: *Inspector) void {
 pub fn build(p: *Inspector, a: std.mem.Allocator, ui: Ui.View) !void {
     const x = p.shown();
     p.built = if (x) |one| one.ctx else null;
-    const one = x orelse return ui.with(.{ .tone = .quiet }).text("Select something to see more about it.");
+    const one = x orelse return ui.with(.{ .padding = 10 }).column().with(.{ .tone = .quiet }).text("Select something to see more about it.");
     const corner = ui.corner();
     corner.with(.{ .tone = .soft, .cut = true }).text(one.page.title);
     corner.with(.{ .key = .from("pin"), .icon = .from("pin"), .tone = .quiet, .on = p.pinned != null, .tip = .from(pin_tip) }).button("", .init(p, turn));

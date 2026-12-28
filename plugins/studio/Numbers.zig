@@ -111,7 +111,7 @@ fn describe(x: *Numbers, ui: Ui.View) !void {
     if (!p.is_cameras) who.with(.{ .key = .from("rest"), .enabled = now.can_rest, .icon = .from("person-standing"), .tip = .from("Rest pose") }).button("", .init(p.commands, Commands.restPose));
     const what = ui.with(.{ .key = .from("what"), .size = .small, .tone = if (is_any) .plain else .quiet }).subject(p.what);
     if (!p.is_cameras) what.with(.{ .key = .from("parent"), .enabled = now.above, .icon = .from("corner-left-up"), .tip = .from("Select parent") }).button("", .init(p.commands, Commands.pickParents));
-    if (!p.is_cameras) what.with(.{ .key = .from("focus"), .enabled = is_any, .icon = .from("locate"), .tip = .from("Orbit (F)") }).button("", .init(p.commands, Commands.focus));
+    if (!p.is_cameras) what.with(.{ .key = .from("focus"), .enabled = is_any, .icon = .from("locate"), .marked = true, .tip = .from("Orbit [[key:F]]") }).button("", .init(p.commands, Commands.focus));
     if (p.is_cameras) {
         const pinned = p.camera.pinnedOf(x.tops);
         what.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(Camera.pin_tip) }).button("", .init(x, pinCameras));

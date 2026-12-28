@@ -469,7 +469,7 @@ test "one's made for the game it's in, with what's said of it" {
     var plugin: W.Plugin = .{ .title = .from("2 swords"), .version = .from("0.0.0"), .wrs = .from(@constCast(&files)) };
     try change(a, api, project, "2 swords.exe", .{ .plugin = &plugin }, &why);
     const d = (try read(a, api, project)).?.ok;
-    try testing.expectEqualStrings("g2swords", d.id);
+    try testing.expectEqualStrings("local.g2swords", d.id);
     try testing.expectEqualStrings("2 swords", d.plugin.title.slice());
     try testing.expectEqualStrings("a.lua", d.plugin.wrs.slice()[0].slice());
     try testing.expectEqualStrings("G2Swords", d.games[0].tags[0].name);

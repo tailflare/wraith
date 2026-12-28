@@ -1,5 +1,6 @@
 {
 	"name": "Contrast",
+	"shade": "dark",
 	"colors": {
 		"bg": "#000000",
 		"side": "#000000",

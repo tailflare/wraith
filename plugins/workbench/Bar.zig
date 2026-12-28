@@ -47,21 +47,11 @@ fn describe(x: *Bar, a: std.mem.Allocator, ui: Ui.View) !void {
 
     space(row, "before modes", 14);
     var labels: [modes.all.len]skry.String = undefined;
-    var n: usize = 0;
-    var now: u32 = 0;
-    for (&modes.all, 0..) |*mode, i| if (b.hasMode(i)) {
-        if (i == b.tool.currentMode()) now = @intCast(n);
-        labels[n] = .from(mode.label);
-        n += 1;
-    };
-    row.tabs(@as([]const skry.String, labels[0..n]), now, .init(b, setMode));
-    if (b.tool.currentMode() == modes.rendering) {
-        space(row, "after modes", 10);
-        row.with(.{ .key = .from("experimental"), .tone = .danger, .tip = .from("Rendering isn't finished") }).text("Experimental");
-    }
+    for (&modes.all, &labels) |*mode, *to| to.* = .from(mode.label);
+    row.tabs(@as([]const skry.String, &labels), b.tool.currentMode(), .init(b, setMode));
 
     row.with(.{ .key = .from("left"), .grow = 1 }).text("");
-    row.with(.{ .key = .from("anything"), .cut = true, .icon = .from("search"), .tip = .from(try lib_view.keys.listed(a, b.shared.keys.any.now.find.slice())) }).button("Search everything", .init(&b.finder, start));
+    row.with(.{ .key = .from("anything"), .cut = true, .icon = .from("search"), .marked = true, .tip = .from(try lib_view.keys.tipped(a, "", b.shared.keys.any.now.find.slice())) }).button("Search everything", .init(&b.finder, start));
     row.with(.{ .key = .from("right"), .grow = 1 }).text("");
     x.mute(row);
     const settings = b.settings_panel;
@@ -79,13 +69,8 @@ fn space(row: Ui.View, key: []const u8, wide: f32) void {
 
 const start = @import("Finder.zig").start;
 
-/// To the one with the `to`th tab.
 fn setMode(b: *Workbench, to: u32) void {
-    var n: u32 = 0;
-    for (0..modes.all.len) |i| if (b.hasMode(i)) {
-        if (n == to) return b.tool.setMode(@intCast(i));
-        n += 1;
-    };
+    b.tool.setMode(to);
 }
 
 fn putBack(b: *Workbench) void {
@@ -112,7 +97,7 @@ fn view(x: *Bar, menu: Ui.View) void {
         }
     }.go));
     menu.line();
-    inline for (.{ "Workspace", "Explore", "Rendering", "Diagnostics" }, .{ "workspace", "explore", "rendering", "diagnostics" }, 0..) |label, key, i| if (b.hasMode(i)) menu.with(.{ .key = .from(key), .on = b.tool.currentMode() == i }).command(label, @field(keys, key).slice(), .init(b, struct {
+    inline for (.{ "Workspace", "Explore", "Rendering", "Diagnostics" }, .{ "workspace", "explore", "rendering", "diagnostics" }, 0..) |label, key, i| menu.with(.{ .key = .from(key), .on = b.tool.currentMode() == i }).command(label, @field(keys, key).slice(), .init(b, struct {
         fn go(to: *Workbench) void {
             to.tool.setMode(i);
         }

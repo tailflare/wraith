@@ -1,7 +1,7 @@
 namespace Wraith.Workbench;
 
-/// The workbench's Danger menu, which ends or crashes the game on purpose, and its Rendering mode, which isn't finished.
+/// The workbench's Danger menu, which ends or crashes the game on purpose.
 [Saved, Order(1)] struct Danger {
-    [Label("Allow the Danger menu and Rendering")]
+    [Label("Allow the Danger menu")]
     allowed: bool = false,
 }

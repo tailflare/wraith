@@ -139,6 +139,13 @@ trait Overlay {
     fn hide(ended: fn() void) ?Skry.Owned;
 }
 
+/// What the player's been told in this game.
+[Saved, Hidden, Scope(game)]
+struct Greeted {
+    /// That Wraith's attached, by its ghost.
+    attached: bool = false,
+}
+
 /// The player's overlay settings. Wraith's own, but any plugin can read them.
 [Saved, Label("Overlay"), Order(-5)]
 struct OverlaySettings {
@@ -160,7 +167,9 @@ struct OverlaySettings {
 
     [Label("Bar")]
     place: Ui.BarPlace = bottom,
-    toasts: Ui.ToastPlace = bottomRight,
+
+    /// Steam has its own at the bottom right.
+    toasts: Ui.ToastPlace = bottomLeft,
 
     /// Shows tools for making plugins, every window, and the game's stats.
     [Label("Developer bar")]
@@ -170,6 +179,7 @@ struct OverlaySettings {
     [Range(0.75, 2), Step(0.05)]
     scale: f32 = 1,
 
+    /// Of every Wraith window, the workbench and Studio included.
     [Label("Window opacity"), Range(0.3, 1), Step(0.05)]
     opacity: f32 = 0.9,
 }

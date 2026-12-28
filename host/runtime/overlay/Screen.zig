@@ -44,6 +44,10 @@ surface: kit.Surface,
 windows: kit.Windows,
 bar: kit.Bar,
 dev_bar: DevBar,
+
+/// The first time in a game.
+peek: ?kit.Peek = null,
+
 devices: Devices,
 viewports: Viewports,
 input: Input = .{},
@@ -176,6 +180,7 @@ fn make(over: *Overlay, api: W.Api) !*Screen {
     o.themes = try .read(o.arena.allocator());
     o.surface = try .init(drawing, .{ .system = &o.fonts, .theme = o.themes.of(look.theme.get() orelse api.theme()).*, .clipboard = @import("../ui/clipboard.zig").of(&o.api) });
     o.surface.ui.chords = o.picker.chords();
+    over.opacity.store(opacityIn(look), .monotonic);
     return o;
 }
 
@@ -196,7 +201,8 @@ fn begin(o: *Screen) !void {
     o.viewports.start();
     try o.input.open(api, &o.viewports, &o.windows, &o.picker);
     o.looks = api.settings().of(W.OverlaySettings).changed(.init(o, lookChanged));
-    o.mice = api.settings().of(W.InputSettings).changed(.init(o, mouseChanged));
+    o.mice = api.settings().of(W.InputSettings).changed(.init(o, inputChanged));
+    showButtons(api.settings().of(W.InputSettings).get());
     if (o.looks.table == null or o.mice.table == null) return error.Closing;
     o.keys = api.input().context(true);
     if (o.keys.table == null) return error.Closing;
@@ -204,24 +210,44 @@ fn begin(o: *Screen) !void {
     _ = try o.keys.bindKey(W.OverlaySettings, "developerBar", .{ .inTools = false }, .init(o, developerPressed));
     o.keys.enable(true);
     try o.history_keys.start();
+    const title = "Wraith is attached";
+    const look = api.settings().of(W.OverlaySettings).get();
+    const opens = look.bar.slice();
+    const text = if (opens.len > 0) try std.fmt.allocPrint(o.arena.allocator(), "Press {s} to open it.", .{api.input().chordMark(opens[0])}) else "No key is set to open the bar.";
+    const greeted = api.settings().of(W.Greeted);
+    if (greeted.get().attached) {
+        _ = api.toasts().push(.{ .kind = .success, .title = .from(title), .text = .from(text), .marked = true });
+    } else {
+        o.peek = .{ .title = title, .text = text, .is_left = look.toasts == .bottomLeft or look.toasts == .topLeft };
+        greeted.set(.{ .attached = true });
+    }
     o.frames = api.phases().on(W.DrawUi, .init(o, frame));
     if (o.frames.table == null) return error.Closing;
-    const opens = api.settings().of(W.OverlaySettings).get().bar.slice();
-    const text = if (opens.len > 0) try std.fmt.allocPrint(o.a, "Press {s} to open it.", .{api.input().chordText(opens[0])}) else null;
-    defer if (text) |x| o.a.free(x);
-    _ = api.toasts().push(.{ .kind = .success, .title = .from("Wraith is attached"), .text = .from(text orelse "No key is set to open the bar.") });
+}
+
+fn opacityIn(look: W.OverlaySettings) f32 {
+    return std.math.clamp(look.opacity, 0, 1);
 }
 
 fn lookChanged(o: *Screen, look: W.OverlaySettings) void {
+    o.over.opacity.store(opacityIn(look), .monotonic);
     o.lock.lock();
     defer o.lock.unlock();
     o.look = look;
 }
 
-fn mouseChanged(o: *Screen, to: W.InputSettings) void {
+fn showButtons(set: W.InputSettings) void {
+    kit.prompts.show(switch (set.controllerButtons) {
+        .playStation => .playstation,
+        else => .xbox,
+    });
+}
+
+fn inputChanged(o: *Screen, to: W.InputSettings) void {
     o.lock.lock();
     defer o.lock.unlock();
     o.game_mouse = to.gameMouse;
+    showButtons(to);
 }
 
 /// In a task. Its end is `drop`, between frames.
@@ -277,7 +303,7 @@ fn frame(o: *Screen) void {
     o.picker.step();
     o.history_keys.follow();
     // A closed window is freed after a few more frames
-    const is_empty = hidden or (!opened and o.over.layers.isEmpty() and o.bar.base.isGone() and o.dev_bar.bar.base.isGone() and o.over.toasts.drawn.isEmpty() and !o.windows.anyStays() and !o.over.panels.anyOpen(.strip) and !o.over.panels.anyOpen(.dialog));
+    const is_empty = hidden or (!opened and o.over.layers.isEmpty() and o.bar.base.isGone() and o.dev_bar.bar.base.isGone() and o.over.toasts.drawn.isEmpty() and !o.windows.anyStays() and o.peek == null and !o.over.panels.anyOpen(.strip) and !o.over.panels.anyOpen(.dialog));
     if (is_empty and o.viewports.living == 0) {
         if (o.last == 0) return;
         o.last = 0;
@@ -371,7 +397,7 @@ fn paint(o: *Screen, opened: bool) ?DevBar.Pressed {
     c.ImGui_End();
     // Windows outside the game close when they aren't drawn
     if (hidden) return null;
-    o.windows.opacity = std.math.clamp(look.opacity, 0, 1);
+    o.windows.opacity = o.over.opacity.load(.monotonic);
     const windows = o.enter(.windows);
     const rest = if (o.with_developer) o.dev_bar.bar.rest(r, look.developer) else r;
     if (o.windows.draw(w, rest, opened)) o.over.toggleBar();
@@ -381,7 +407,15 @@ fn paint(o: *Screen, opened: bool) ?DevBar.Pressed {
     o.leave(.bar, bar);
     o.drawStrips(w, r, rest);
     const toasts = o.enter(.toasts);
-    o.over.toasts.drawn.draw(w, if (o.dev_bar.bar.base.rect == null) r else rest, look.toasts, o.bar.base.rect);
+    var room = if (o.dev_bar.bar.base.rect == null) r else rest;
+    if (o.peek) |*p| {
+        // They've found it
+        if (opened) p.leave();
+        p.draw(w, room);
+        if (look.toasts == if (p.is_left) Ui.ToastPlace.bottomLeft else .bottomRight) room.h -= kit.Peek.high;
+        if (p.isGone()) o.peek = null;
+    }
+    o.over.toasts.drawn.draw(w, room, look.toasts, o.bar.base.rect);
     o.leave(.toasts, toasts);
     o.paintOver(w, r, .over);
     // Before it's clicked, so the game isn't told

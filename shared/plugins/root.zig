@@ -17,7 +17,7 @@ pub const file_name = "plugin.skry";
 
 /// What a plugin's `plugin.skry` says of it.
 pub const Definition = struct {
-    /// Its library's name in lower case, unless it says another.
+    /// Its owner and its own name, like `example.tools`.
     id: []const u8,
 
     /// Its library's: the namespace of its `Wraith.Plugin`.
@@ -197,13 +197,13 @@ pub fn parse(a: std.mem.Allocator, temp: std.mem.Allocator, api: *const Api, tex
     };
     const name = try a.dupe(u8, full[0 .. std.mem.findScalarLast(u8, full, '.') orelse 0]);
     const plugin: *const W.Plugin = @ptrCast(@alignCast(value.ptr));
-    const id = plugin.id.optional() orelse try std.ascii.allocLowerString(a, name);
+    const id = plugin.id.optional() orelse try naming.idOf(a, name);
     var d: Definition = .{ .id = id, .name = name, .version = plugin.version.slice(), .plugin = plugin, .games = try games.in(a, temp, text) };
     var depends: std.ArrayList(W.Dependency) = .empty;
     try addDepends(a, &depends, plugin.depends.slice());
     for (d.games) |g| for (g.tags) |t| try addDepends(a, &depends, t.depends);
     d.depends = depends.items;
-    if (!isId(try std.ascii.allocLowerString(a, name))) return .{ .bad = .{ .bad_name = name } };
+    if (!naming.isPath(try std.ascii.allocLowerString(a, name))) return .{ .bad = .{ .bad_name = name } };
     if (!isId(id)) return .{ .bad = .{ .bad_id = id } };
     if (check(d)) |p| return .{ .bad = p };
     if (checkFeatures(d)) |p| return .{ .bad = p };
@@ -214,7 +214,7 @@ fn checkFeatures(d: Definition) ?Problem {
     const declares = d.plugin.declares.slice();
     for (declares, 0..) |f, i| {
         const id = f.id.slice();
-        if (!isId(id)) return .{ .bad_feature = id };
+        if (!naming.isPath(id)) return .{ .bad_feature = id };
         for (declares[0..i]) |before| if (std.mem.eql(u8, before.id.slice(), id)) return .{ .twice = id };
         const parent = id[0 .. std.mem.findScalarLast(u8, id, '.') orelse continue];
         for (declares) |p| {
@@ -229,7 +229,7 @@ fn checkFeatures(d: Definition) ?Problem {
 
 /// Only the plugin's features are checked, not those a dependency could declare.
 fn wrongFeature(d: Definition, name: []const u8) ?Problem {
-    if (!isId(name) or std.mem.findScalar(u8, name, '.') == null) return .{ .not_feature = name };
+    if (!naming.isPath(name) or std.mem.findScalar(u8, name, '.') == null) return .{ .not_feature = name };
     const feature = featureIn(d.id, name) orelse return null;
     for (d.plugin.declares.slice()) |f| if (std.mem.eql(u8, f.id.slice(), feature)) return null;
     for (d.depends) |x| if (featureIn(x.id.slice(), name) != null) return null;
@@ -459,6 +459,7 @@ fn readIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, bu
     return .{ .folder = dir, .read = try read(a, a, api, io, dir) orelse return null };
 }
 
+pub const local = naming.local;
 pub const isId = naming.isId;
 pub const isPublic = naming.isPublic;
 pub const isVersion = naming.isVersion;
@@ -544,10 +545,10 @@ test "what's wrong with a plugin" {
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", id: \"Bad\" };", "plugin.skry: \"Bad\" isn't a valid id. Use one like example.tools");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", depends: { { id: \"No\" } } };", "plugin.skry: \"No\" isn't a valid id. Use one like example.tools");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: {} };", "plugin.skry: its code has no library");
-    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", depends: { { id: \"unity\" } }, supersedes: { \"unity\" } };", "plugin.skry: it can't supersede \"unity\", itself or one it depends on");
-    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", supersedes: { \"n\" } };", "plugin.skry: it can't supersede \"n\", itself or one it depends on");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", depends: { { id: \"example.base\" } }, supersedes: { \"example.base\" } };", "plugin.skry: it can't supersede \"example.base\", itself or one it depends on");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", supersedes: { \"local.n\" } };", "plugin.skry: it can't supersede \"local.n\", itself or one it depends on");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\" }; targets G { [Depends(\"No\")] A }", "plugin.skry: \"No\" isn't a valid id. Use one like example.tools");
-    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\" }; targets G { [Depends(\"unity@x\")] A }", "\"x\" isn't a valid version. Use one like 1.2.0");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\" }; targets G { [Depends(\"example.base@x\")] A }", "\"x\" isn't a valid version. Use one like 1.2.0");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, dotnet: { x64: \"a.dll\" } };", "plugin.skry: it has more than one of native, dotnet, lua and js");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", wrs: { \"a.wrs\", \"main\" } };", "plugin.skry: \"main\" needs a language at the end, like main.lua");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", preludes: { \"a.lua\", \"b.wrs\" } };", "plugin.skry: \"b.wrs\" needs a language at the end, like main.lua");
@@ -556,7 +557,7 @@ test "what's wrong with a plugin" {
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", native: { x64: \"a.dll\" }, lua: \"a.lua\" };", "plugin.skry: it has more than one of native, dotnet, lua and js");
     inline for (.{ "posing", "Wraith.Studio.Posing" }) |name| try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", features: { \"" ++ name ++ "\" } };", "plugin.skry: \"" ++ name ++ "\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
     try expectProblem(&api, start ++ "targets G { [Without(\"x\")] T }\nconst a: Plugin = { title: \"T\", version: \"1\" };", "plugin.skry: \"x\" isn't a feature. Use a plugin's id and the feature's, like wraith.posing");
-    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", without: { \"n.paint\" } };", "plugin.skry: \"n.paint\" isn't in its declares");
+    try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", without: { \"local.n.paint\" } };", "plugin.skry: \"local.n.paint\" isn't in its declares");
     const one = "{ id: \"paint\", title: \"P\", summary: \"\" }";
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", declares: { { id: \"Paint\", title: \"P\", summary: \"\" } } };", "plugin.skry: \"Paint\" isn't a valid feature id. Use one like posing or posing.ik");
     try expectProblem(&api, start ++ "const a: Plugin = { title: \"T\", version: \"1\", declares: { " ++ one ++ ", " ++ one ++ " } };", "plugin.skry: \"paint\" is declared twice");

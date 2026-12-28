@@ -78,8 +78,8 @@ pub fn went(b: *AddressBar) ?usize {
 /// Goes first in `ui`, a column without gaps.
 pub fn build(b: *AddressBar, a: std.mem.Allocator, ui: Ui.View) !void {
     const t = ui.with(.{ .spacing = 6 }).toolbar();
-    t.with(.{ .key = .from("back"), .tone = .quiet, .icon = .from("chevron-left"), .enabled = b.canBack(), .tip = .from(lib_view.keys.tipped(a, "Back", b.shared.keys.panel.now.back.slice()) catch "") }).button("", .init(b, back));
-    t.with(.{ .key = .from("forward"), .tone = .quiet, .icon = .from("chevron-right"), .enabled = b.canForward(), .tip = .from(lib_view.keys.tipped(a, "Forward", b.shared.keys.panel.now.forward.slice()) catch "") }).button("", .init(b, forward));
+    t.with(.{ .key = .from("back"), .tone = .quiet, .icon = .from("chevron-left"), .enabled = b.canBack(), .marked = true, .tip = .from(lib_view.keys.tipped(a, "Back", b.shared.keys.panel.now.back.slice()) catch "") }).button("", .init(b, back));
+    t.with(.{ .key = .from("forward"), .tone = .quiet, .icon = .from("chevron-right"), .enabled = b.canForward(), .marked = true, .tip = .from(lib_view.keys.tipped(a, "Forward", b.shared.keys.panel.now.forward.slice()) catch "") }).button("", .init(b, forward));
     t.with(.{ .key = .from(std.mem.asBytes(&b.asked)), .grow = 1, .on = b.asking }).field("An address, game.exe+0x1234, a name or [pointer]+8", b.text.get(), .init(b, setText), .init(b, entered), .init(b, typed));
     t.with(.{ .key = .from("source"), .width = 130 }).choice("", &sources, @intCast(@backingInt(b.source)), .init(b, setSource));
     if (b.more) |x| try x.func(x.ctx, a, t);

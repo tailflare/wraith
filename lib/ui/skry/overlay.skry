@@ -42,6 +42,9 @@ struct Toast {
 
     text: string = "",
 
+    /// Draws the keys and icons in its text, like `[[key:Ctrl+F8]]` and `[[icon:ghost]]`.
+    marked: bool = false,
+
     /// How long it shows. Pauses while the mouse is on it. 0 keeps it until updated, dismissed or clicked, and with `info` shows it's still working.
     seconds: f32 = 4,
 

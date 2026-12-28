@@ -6,7 +6,6 @@ const kit = @import("lib_ui");
 const Image = @import("lib_gpu").Image;
 const c = @import("lib_imgui").c;
 const wraith = @import("wraith");
-const resources = @import("shared_resources");
 const Covers = @import("../model/Covers.zig");
 const Model = @import("../model/Model.zig");
 const words = @import("../model/words.zig");
@@ -23,7 +22,6 @@ pub const width = 240;
 
 a: std.mem.Allocator,
 m: *Model,
-logo: *Image,
 
 /// Over `shown`.
 lock: os.sync.Mutex = .{},
@@ -82,13 +80,12 @@ const Recent = struct {
     sun: paint.Color,
 };
 
-pub fn init(a: std.mem.Allocator, m: *Model) !Nav {
-    return .{ .a = a, .m = m, .logo = try .read(a, resources.logo_png, .{ .width = 200, .height = 200 }), .shown = .{ .arena = .init(a) } };
+pub fn init(a: std.mem.Allocator, m: *Model) Nav {
+    return .{ .a = a, .m = m, .shown = .{ .arena = .init(a) } };
 }
 
 pub fn deinit(n: *Nav) void {
     n.shown.deinit();
-    n.logo.release();
 }
 
 /// What the model knows has changed.
@@ -201,7 +198,7 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     const daemon = if (n.shown.up)
         std.fmt.allocPrint(ui.scratch(), "The daemon's online, with {d} {s}", .{ n.shown.sessions, if (n.shown.sessions == 1) "game" else "games" }) catch ""
     else
-        "Reaching the daemon…";
+        "Reaching the daemon...";
     _ = iconButton(ui, "daemon", at, kit.icon.named("circle"), if (n.shown.up) t.accent else t.danger, false, daemon);
     if (n.shown.anticheat.len > 0) {
         at.x -= at.w + 4;
@@ -274,11 +271,7 @@ fn brand(n: *Nav, ui: *kit.Widgets, x: f32, y: f32) void {
     const p = ui.p;
     const side = 50;
     if (ui.press("brand", .{ .x = x, .y = y, .w = width - 36, .h = side }).clicked) n.m.go(.library, "");
-    const turn: f32 = @floatCast(@mod(ui.time / 3.2, 1) * std.math.tau);
-    const r: Rect = .{ .x = x, .y = y - 1.5 * (1 - @cos(turn)), .w = side, .h = side };
-    const from = p.mark();
-    ui.picture(p, .{ .image = n.logo }, paint.Shape.rect(r).slice(), r, 0xFFFFFFFF, false);
-    p.tilt(from, .{ .x = r.x + side / 2, .y = r.y + side / 2 }, std.math.degreesToRadians(-1.5) * @cos(turn));
+    ui.mascot(.{ .x = x + side / 2, .y = y + side / 2 }, side, .{ .shadow = false });
     var name = ui.heavy(20, 4);
     name.glow = .{ .color = fade(ui.theme.colors.third, 0.35), .radius = 14 };
     p.textIn(name, .{ .x = x + side + 8, .y = y, .w = width - 36 - side - 8, .h = side }, .left, "WRAITH");

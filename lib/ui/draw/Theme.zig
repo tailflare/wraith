@@ -8,6 +8,7 @@ const Color = paint.Color;
 const Theme = @This();
 
 name: []const u8,
+shade: Shade,
 colors: Colors,
 
 /// Code editor colors, by `highlight.Kind`.
@@ -27,6 +28,9 @@ shadow: f32,
 
 /// How much of things' bottom right corners is cut off.
 cuts: Cuts,
+
+/// Of what's behind everything, for pictures to stand out from it.
+pub const Shade = enum { dark, light };
 
 pub const Cuts = struct { card: f32, panel: f32, dialog: f32 };
 
@@ -78,6 +82,7 @@ fn Read(T: type) type {
 
 const File = struct {
     name: []const u8,
+    shade: Shade,
     colors: Read(Colors),
     code: Read(Code),
     log: Read(Log),
@@ -92,7 +97,7 @@ pub fn parse(arena: std.mem.Allocator, json: []const u8) !Theme {
     const f = try std.json.parseFromSliceLeaky(File, arena, json, .{});
     const colors = f.colors.colors;
     for (f.neon) |name| if (find(&colors, name) == null) return error.NoSuchColor;
-    return .{ .name = f.name, .colors = colors, .code = f.code.colors, .log = f.log.colors, .neon = f.neon, .glow = f.glow, .shadow = f.shadow, .cuts = f.cuts };
+    return .{ .name = f.name, .shade = f.shade, .colors = colors, .code = f.code.colors, .log = f.log.colors, .neon = f.neon, .glow = f.glow, .shadow = f.shadow, .cuts = f.cuts };
 }
 
 pub fn neonStops(t: *const Theme) [3]paint.Stop {

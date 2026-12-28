@@ -1185,9 +1185,17 @@ pub const Api = opaque {
     }
 
     pub fn chordText(_: *Api, c: Ui.Chord) skry.String {
+        return written("{f}", c);
+    }
+
+    pub fn chordMark(_: *Api, c: Ui.Chord) skry.String {
+        return written("[[key:{f}]]", c);
+    }
+
+    fn written(comptime as: []const u8, c: Ui.Chord) skry.String {
         const valid = lib.Chord.held(c) orelse return .empty;
         const a = Answers.fresh() catch return .empty;
-        return .from(std.fmt.allocPrint(a, "{f}", .{valid}) catch return .empty);
+        return .from(std.fmt.allocPrint(a, as, .{valid}) catch return .empty);
     }
 
     pub fn press(x: *Api, control: Ui.Control) W.InputError.Error!Skry.Owned {

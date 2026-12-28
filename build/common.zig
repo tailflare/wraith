@@ -233,6 +233,21 @@ pub fn licensesModule(b: *std.Build) *std.Build.Module {
 /// Made once, for every target.
 var licenses_made: ?*std.Build.Module = null;
 
+/// The buttons in `lib/ui/draw/prompts`, as a font and a list of names.
+pub fn promptsModule(b: *std.Build) *std.Build.Module {
+    if (prompts_made) |m| return m;
+    const dir = "lib/ui/draw/prompts";
+    const tool = b.addRunArtifact(b.addExecutable(.{ .name = "prompts", .root_module = b.createModule(.{ .root_source_file = b.path("build/prompts.zig"), .target = b.graph.host }) }));
+    _ = tool.addOutputFileArg("Prompts.ttf");
+    const list = tool.addOutputFileArg("prompts.zig");
+    for (filesIn(b, dir, ".svg")) |file| tool.addFileArg(b.path(b.pathJoin(&.{ dir, file })));
+    prompts_made = b.createModule(.{ .root_source_file = list });
+    return prompts_made.?;
+}
+
+/// Made once, for every target.
+var prompts_made: ?*std.Build.Module = null;
+
 /// `zig build stop`, which `build` makes first.
 pub fn stopStep(b: *std.Build) *std.Build.Step {
     return &b.package.top_level_steps.get("stop").?.step;

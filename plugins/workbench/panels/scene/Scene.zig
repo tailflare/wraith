@@ -273,8 +273,8 @@ pub fn build(p: *Scene, a: std.mem.Allocator, ui_: Ui.View) !void {
     const ui = ui_.with(.{ .spacing = 0 }).column();
     const top = ui.toolbar();
     if (p.over) |o| {
-        top.with(.{ .key = .from("pick"), .icon = .from("crosshair"), .on = o.isPicking(), .tip = .from("Click something in the game to select it. Ctrl adds or removes") }).button("", .init(p, togglePicking));
-        inline for (gizmo_modes) |m| top.with(.{ .key = .from(m.label), .icon = .from(m.icon), .on = o.options.mode == m.mode, .tip = .from(try lib_view.keys.tipped(a, m.tip, @field(p.shared.keys.scene.now, m.key).slice())) }).button("", try lib_view.handlers.press(a, setMode, .{ p, @as(W.GizmoMode, m.mode) }));
+        top.with(.{ .key = .from("pick"), .icon = .from("crosshair"), .on = o.isPicking(), .marked = true, .tip = .from("Click something in the game to select it. [[key:Ctrl]] adds or removes") }).button("", .init(p, togglePicking));
+        inline for (gizmo_modes) |m| top.with(.{ .key = .from(m.label), .icon = .from(m.icon), .on = o.options.mode == m.mode, .marked = true, .tip = .from(try lib_view.keys.tipped(a, m.tip, @field(p.shared.keys.scene.now, m.key).slice())) }).button("", try lib_view.handlers.press(a, setMode, .{ p, @as(W.GizmoMode, m.mode) }));
         top.with(.{ .key = .from("axes"), .icon = .from("globe"), .on = o.options.axes.get() != null, .tip = .from(axes_tip ++ ". Scaling always uses the local axes") }).button("", .init(p, toggleAxes));
         if (p.entities.picks.items.len > 1) top.with(.{ .key = .from("pivot"), .width = 84, .tip = .from(pivot_tip) }).choice("", &[_]skry.String{ .from(pivots[0].label), .from(pivots[1].label), .from(pivots[2].label) }, @intCast(@backingInt(o.options.pivot)), .init(p, pickPivot));
         top.with(.{ .key = .from("bones"), .icon = .from("bone"), .on = o.showsBones(), .tip = .from(bones_tip) }).button("", .init(p, toggleBones));
@@ -349,9 +349,9 @@ fn fold(p: *Scene, key: u64) void {
 }
 
 const gizmo_modes = [_]struct { mode: W.GizmoMode, label: [:0]const u8, icon: []const u8, key: []const u8, tip: []const u8 }{
-    .{ .mode = .move, .label = "Move", .icon = "move-3d", .key = "move", .tip = "Move the selection. Hold Ctrl to snap" },
-    .{ .mode = .rotate, .label = "Turn", .icon = "rotate-3d", .key = "rotate", .tip = "Turn the selection. Hold Ctrl to snap" },
-    .{ .mode = .scale, .label = "Scale", .icon = "scale-3d", .key = "scale", .tip = "Scale the selection. Hold Ctrl to snap" },
+    .{ .mode = .move, .label = "Move", .icon = "move-3d", .key = "move", .tip = "Move the selection. Hold [[key:Ctrl]] to snap" },
+    .{ .mode = .rotate, .label = "Turn", .icon = "rotate-3d", .key = "rotate", .tip = "Turn the selection. Hold [[key:Ctrl]] to snap" },
+    .{ .mode = .scale, .label = "Scale", .icon = "scale-3d", .key = "scale", .tip = "Scale the selection. Hold [[key:Ctrl]] to snap" },
 };
 
 const axes_tip = "Align the gizmo to the world";

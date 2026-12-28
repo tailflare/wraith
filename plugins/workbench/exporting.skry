@@ -3,6 +3,9 @@ namespace Wraith.Workbench;
 /// Who made the last plugin exported.
 [Saved, Hidden] struct Exporter {
     author: string = "",
+
+    /// What its id starts with, if it isn't only for this PC.
+    owner: string = "",
 }
 
 /// The last export of this game's project.

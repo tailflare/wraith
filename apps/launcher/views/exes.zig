@@ -13,7 +13,7 @@ pub fn show(p: Page, ui: Ui.View, e: *const Play.Exes) !void {
     const g = p.m.gameOf(e.id) orelse return;
     const count = e.list.items.len;
     const name = try std.ascii.allocUpperString(p.a, words.nameOf(g));
-    const d = ui.with(.{ .width = 680, .spacing = 16 }).dialog(if (e.list.heard) try p.print("{s} · {d} {s} IN THE FOLDER", .{ name, count, if (count == 1) "EXE" else "EXES" }) else try p.print("{s} · LOOKING…", .{name}), .init(play, Play.close));
+    const d = ui.with(.{ .width = 680, .spacing = 16 }).dialog(if (e.list.heard) try p.print("{s} · {d} {s} IN THE FOLDER", .{ name, count, if (count == 1) "EXE" else "EXES" }) else try p.print("{s} · LOOKING...", .{name}), .init(play, Play.close));
     d.with(.{ .size = .big }).heading("Which exe is the game?");
     p.note(d, "Wraith attaches to the one you pick.");
 
@@ -27,7 +27,7 @@ pub fn show(p: Page, ui: Ui.View, e: *const Play.Exes) !void {
     }
 
     const ends = d.row();
-    ends.button("BROWSE…", .init(play, Play.browseExe));
+    ends.button("BROWSE...", .init(play, Play.browseExe));
     ends.gap();
     ends.button("CANCEL", .init(play, Play.close));
     ends.with(.{ .tone = .main, .enabled = e.chosen != null }).button("USE THIS ONE", .init(play, Play.useExe));

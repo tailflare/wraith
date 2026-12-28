@@ -90,21 +90,27 @@ pub fn dialog(w: *const Widgets, r: Rect, bar: f32, alarm: bool, label: []const 
 }
 
 /// As `tip`, once the mouse has been on `id`'s a moment. For each frame it is.
-pub fn rested(w: *Widgets, id: u64, text: []const u8) void {
+pub fn rested(w: *Widgets, id: u64, text: []const u8, marked: bool) void {
     const s = &w.rests;
     if (s.id != id or s.frame + 1 < w.frame or c.ImGui_IsAnyMouseDown()) s.since = w.time;
     s.id = id;
     s.frame = w.frame;
-    if (w.time - s.since >= 0.4) w.tip(text);
+    if (w.time - s.since >= 0.4) w.tipWith(text, marked);
 }
 
 /// What something does, beside the mouse, over everything.
 pub fn tip(w: *Widgets, text: []const u8) void {
+    w.tipWith(text, false);
+}
+
+/// As `tip`, with the keys and icons in it drawn if it's `marked`.
+pub fn tipWith(w: *Widgets, text: []const u8, marked: bool) void {
     const back = w.p;
     defer w.p = back;
     w.p = w.painter(c.ImGui_GetForegroundDrawList().?);
     const io = c.ImGui_GetIO();
-    const style = w.body(15).in(w.theme.colors.soft);
+    const plain = w.body(15).in(w.theme.colors.soft);
+    const style = if (marked) w.marked(plain) else plain;
     const block: paint.Block = .{ .room = 320, .fit = .wrap };
     const size = style.measure(block, text);
     const all: Vec2f = .{ .x = size.x + 24, .y = size.y + 16 };

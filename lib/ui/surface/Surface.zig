@@ -323,7 +323,7 @@ const testing = std.testing;
 /// Every colour white.
 pub const test_options: Options = .{
     .system = &.{},
-    .theme = .{ .name = "", .code = std.mem.zeroes(Theme.Code), .log = std.mem.zeroes(Theme.Log), .neon = @splat("accent"), .glow = 1, .shadow = 1, .cuts = .{ .card = 1, .panel = 1, .dialog = 1 }, .colors = white: {
+    .theme = .{ .name = "", .shade = .dark, .code = std.mem.zeroes(Theme.Code), .log = std.mem.zeroes(Theme.Log), .neon = @splat("accent"), .glow = 1, .shadow = 1, .cuts = .{ .card = 1, .panel = 1, .dialog = 1 }, .colors = white: {
         var all: Theme.Colors = undefined;
         for (@typeInfo(Theme.Colors).@"struct".field_names) |name| @field(all, name) = 0xFFFFFFFF;
         break :white all;

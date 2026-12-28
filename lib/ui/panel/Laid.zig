@@ -151,7 +151,7 @@ pub fn show(l: *Laid, p: *Panel, w: *Widgets, all: Rect) void {
     if (tree.over()) |n| over.dialog(&painting, n) else over.shut();
     if (l.tip) |id| painting.tip = painting.tip orelse tree.find(id);
     l.tip = null;
-    if (painting.tip) |n| w.rested(n.id ^ @intFromPtr(p), n.tip);
+    if (painting.tip) |n| w.rested(n.id ^ @intFromPtr(p), n.tip, n.marked);
     painting.close(held, root.at.h + 2 * p.padding.y);
     l.sweep();
 }

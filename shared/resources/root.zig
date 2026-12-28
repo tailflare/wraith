@@ -8,9 +8,6 @@ pub const logo_txt = @embedFile("logo.txt");
 /// The AGPL's text, which `wraith new` gives a plugin. The same as the repo's `LICENSE`.
 pub const agpl_txt = @embedFile("agpl.txt");
 
-/// 512 by 512.
-pub const logo_png = @embedFile("logo.png");
-
 /// The colours and cut corners of Wraith's UI, in the order of `Wraith.Theme` and by its names.
 pub const themes = [_]Theme{ theme("neon"), theme("daylight"), theme("blueprint"), theme("slate"), theme("terminal"), theme("ember"), theme("parchment"), theme("contrast") };
 
@@ -30,6 +27,5 @@ test {
     for (themes) |t| try std.testing.expect(std.mem.startsWith(u8, t.json, "{"));
     try std.testing.expectEqualStrings("ember", themeCalled("ember").name);
     try std.testing.expectEqualStrings("neon", themeCalled("gone").name);
-    try std.testing.expect(std.mem.startsWith(u8, logo_png, "\x89PNG"));
     try std.testing.expect(std.mem.endsWith(u8, logo_txt, "\n"));
 }

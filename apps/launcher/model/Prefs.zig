@@ -31,6 +31,9 @@ pub const Saved = struct {
     /// The daemon's last theme, used until it connects.
     theme: W.Theme = .neon,
 
+    /// The daemon's last too.
+    reduceMotion: bool = false,
+
     /// How solid the window's ground is.
     opacity: f32 = 0.9,
 

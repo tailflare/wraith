@@ -53,6 +53,21 @@ pub fn parse(text: []const u8) ?Ui.Chord {
     return null;
 }
 
+/// Keys that are only held, like `Ctrl+Shift`, as a chord whose control is none.
+pub fn parseHeld(text: []const u8) ?Ui.Chord {
+    var held: Ui.Mods = .{};
+    var parts = std.mem.splitScalar(u8, text, '+');
+    while (parts.next()) |part| {
+        inline for (mods) |m| {
+            if (std.ascii.eqlIgnoreCase(part, m)) {
+                @field(held, m) = true;
+                break;
+            }
+        } else return null;
+    }
+    return .{ .control = .{ .tag = @fromBackingInt(-1), .payload = .{ .key = .tab } }, .mods = held };
+}
+
 /// Like `Ctrl+F8, Escape`, in `a`.
 pub fn listed(a: std.mem.Allocator, all: []const Ui.Chord) error{OutOfMemory}![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
@@ -64,10 +79,18 @@ pub fn listed(a: std.mem.Allocator, all: []const Ui.Chord) error{OutOfMemory}![]
     return out.toOwnedSlice();
 }
 
-/// `text` with the keys that do it, like `Run (F5)`, in `a`.
+/// `text` with the keys that do it, like `Run [[key:F5]]`, in `a`. For what's `marked`.
 pub fn tipped(a: std.mem.Allocator, text: []const u8, all: []const Ui.Chord) error{OutOfMemory}![]const u8 {
-    if (all.len == 0) return text;
-    return std.fmt.allocPrint(a, "{s} ({s})", .{ text, try listed(a, all) });
+    var out: std.Io.Writer.Allocating = .init(a);
+    errdefer out.deinit();
+    out.writer.writeAll(text) catch return error.OutOfMemory;
+    for (all) |one| {
+        if (out.written().len > 0) out.writer.writeByte(' ') catch return error.OutOfMemory;
+        out.writer.writeAll("[[key:") catch return error.OutOfMemory;
+        write(&out.writer, one) catch return error.OutOfMemory;
+        out.writer.writeAll("]]") catch return error.OutOfMemory;
+    }
+    return out.toOwnedSlice();
 }
 
 /// Like `F8`, `MouseX1` or `Pad1.Start`, and a digit alone for its key.
@@ -144,4 +167,17 @@ test "keys as text, and back" {
     const out = try listed(a, fixed("ctrl + f8, Escape").slice());
     defer a.free(out);
     try std.testing.expectEqualStrings("Ctrl+F8, Escape", out);
+}
+
+test "a tip has its keys after what it says" {
+    const a = std.testing.allocator;
+    const keys = fixed("Ctrl+F8, Escape").slice();
+    for ([_][]const u8{ "Run", "" }, [_][]const Ui.Chord{ keys, keys[1..] }, [_][]const u8{ "Run [[key:Ctrl+F8]] [[key:Escape]]", "[[key:Escape]]" }) |text, all, wanted| {
+        const out = try tipped(a, text, all);
+        defer a.free(out);
+        try std.testing.expectEqualStrings(wanted, out);
+    }
+    const held = parseHeld("Ctrl+shift").?;
+    try std.testing.expect(held.mods.ctrl and held.mods.shift and held.control.get() == null);
+    try std.testing.expect(parseHeld("Ctrl+F8") == null);
 }

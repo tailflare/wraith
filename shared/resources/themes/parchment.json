@@ -1,5 +1,6 @@
 {
 	"name": "Parchment",
+	"shade": "light",
 	"colors": {
 		"bg": "#f2e8d3",
 		"side": "#e9dcc1",

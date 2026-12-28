@@ -12,7 +12,7 @@ pub fn show(p: Page, ui: Ui.View) !void {
     const of = &p.m.processes;
     const found = try of.found(p.a);
     const count = found.likely.len + found.rest.len;
-    const d = ui.with(.{ .width = 760, .spacing = 14 }).dialog(if (of.list.heard) try p.print("PROCESSES · {d} LIKELY · {d} TOTAL", .{ found.likely.len, count }) else "PROCESSES · LOOKING…", .init(of, Processes.close));
+    const d = ui.with(.{ .width = 760, .spacing = 14 }).dialog(if (of.list.heard) try p.print("PROCESSES · {d} LIKELY · {d} TOTAL", .{ found.likely.len, count }) else "PROCESSES · LOOKING...", .init(of, Processes.close));
     const find = d.row();
     find.with(.{ .grow = 1 }).field("Search by title, exe or pid", of.find.items, try p.typed(Processes.setFind, .{of}), .none, .none);
     find.button("REFRESH", .init(of, Processes.load));
