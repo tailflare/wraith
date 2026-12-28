@@ -131,11 +131,14 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
 
             fn read(s: *Saving, seen: *Textures, handle: u64, by: anytype, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
                 const level = s.levelOf(seen, handle);
-                return by.copy(s, handle, level, why) catch |err| {
+                const is_up = if (seen.describe(handle)) |x| seen.isFlipped(&x[0]) else false;
+                const copy = by.copy(s, handle, level, why) catch |err| copy: {
                     if (level == 0) return err;
                     std.log.scoped(.graphics).debug("can't copy level {d} of 0x{x}, so all of it is: {s}", .{ level, handle, if (err == error.Unsupported) @tagName(why.*) else @errorName(err) });
-                    return by.copy(s, handle, 0, why);
+                    break :copy try by.copy(s, handle, 0, why);
                 };
+                if (is_up) copy.of.is_up = true;
+                return copy;
             }
 
             /// The smallest that's big enough. A target's others may not be filled.

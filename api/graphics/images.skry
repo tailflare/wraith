@@ -12,6 +12,12 @@ struct ImageInfo {
 
     /// Where SDR white is, in nits, for HDR.
     sdrWhite: f32 = 200,
+
+    /// Six square pictures: +X, -X, +Y, -Y, +Z and -Z.
+    isCube: bool = false,
+
+    /// Its last row is first. It's turned over where it's shown, edited or saved, but for DDS and KTX2.
+    isFlipped: bool = false,
 }
 
 /// What an image is written as.
@@ -63,7 +69,7 @@ struct ImageEdit {
 trait Image: Skry.Owned {
     fn info() ImageInfo;
 
-    /// The biggest level first, each from its top left without gaps. Valid until it's dropped.
+    /// The biggest level first, each from its top left without gaps. A cube's sides follow each other, each with its levels. Valid until it's dropped.
     fn pixels() []const u8;
 
     /// Converts it to another format. Tone maps HDR if the format can't hold it.
@@ -81,11 +87,17 @@ trait Image: Skry.Owned {
     /// The part of the first level in `rect`, in the same format if it's on block edges, else as `edited` gives.
     [Parks] fn cropped(rect: Math.Rect) ImageError!Image;
 
-    /// A picture for `Ui.Draw`, smooth at any size. Makes smaller levels if there are none. HDR is tone mapped.
+    /// A picture for `Ui.Draw`, smooth at any size, of a cube's first side. Makes smaller levels if there are none. HDR is tone mapped.
     [Parks] fn picture() ImageError!Ui.Picture;
 
-    /// Encodes it as a file. DDS and KTX2 keep everything, other formats only the first level.
+    /// Encodes it as a file. DDS and KTX2 keep everything, other formats only the first level, of a cube's first side.
     [Parks] fn encode(as: ImageFile) ImageError!Skry.Blob;
+
+    /// One of a cube's, from 0 to 5, with the same memory.
+    fn side(index: u32) ImageError!Image;
+
+    /// It on the GPU, for drawing it in a window of ours. It can be dropped after.
+    [Parks] fn view() ImageError!TextureView;
 }
 
 /// Any thread.

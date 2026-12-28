@@ -319,6 +319,22 @@ pub fn create(a: std.mem.Allocator, shape: Shape, of: Of, handle: usize) error{O
     return x;
 }
 
+/// One that's there, of bytes that last until `forget`. For its caller to `release`.
+pub fn lent(a: std.mem.Allocator, shape: Shape, of: Of, memory: Memory) error{OutOfMemory}!*Shared {
+    const x = try create(a, shape, of, 0);
+    x.is_nt = false;
+    x.memory = memory;
+    x.finish(.ready);
+    return x;
+}
+
+/// What it was lent is about to go.
+pub fn forget(x: *Shared) void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    x.memory = null;
+}
+
 pub fn finish(x: *Shared, state: State) void {
     x.state.store(state, .release);
     x.done.set();

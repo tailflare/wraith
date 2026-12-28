@@ -49,7 +49,7 @@ pub fn show(p: *Picture, what: W.SeenTexture) void {
     // Its handle keeps those just like it apart
     const name = units.say(a, "{s} {X}", .{ names.titleOf(a, &what), what.handle });
     // The alpha of one that's drawn into is often 0
-    p.texture.showView(p.shared.api.graphics().view(what.handle), .{ .texture = what.handle }, !what.target, p.shared.flips_textures, name);
+    p.texture.showTexture(&what, !what.target, p.shared.flips_textures, name);
 }
 
 pub fn used(p: *Picture) void {

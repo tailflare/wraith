@@ -183,6 +183,7 @@ pub fn Recorder(comptime which: api.Which) type {
         /// `writes` is how often it's been filled.
         fn add(d: *Self, it: *X.IResource, writes: u32) void {
             var what = describe(it) orelse return;
+            if (root.isDrivers(d.seen.a)) return;
             if (X.is_10) d.uses.findMap(it, what.shape);
             what.writes = writes;
             d.textures.add(@ptrCast(it), .{ .in = &d.seen, .what = what }) catch {};

@@ -55,6 +55,7 @@ const shaders = [_]Shader{
     .{ .file = "look.slang", .entry = "psLook", .on = .ours },
     .{ .file = "look.slang", .entry = "psSmaller", .on = .ours },
     .{ .file = "look.slang", .entry = "csRanges", .on = .ours },
+    .{ .file = "look.slang", .entry = "psAround", .on = .ours },
 };
 
 pub fn main(init: std.process.Init) !u8 {

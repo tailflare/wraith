@@ -32,6 +32,10 @@ arena: std.heap.ArenaAllocator,
 folders: lib_view.Tree(Folder),
 opened: std.hash_map.Auto(u64, void) = .empty,
 changes: ?u32 = null,
+
+/// A plugin is working on something, so there may be more to come.
+is_listing: bool = false,
+
 made: f64 = 0,
 
 /// The folder whose assets are listed. Its text lasts as long as Wraith does.
@@ -158,6 +162,9 @@ pub fn seen(p: *Browser) void {
         p.changes = null;
     };
     if (p.folders.len() == 0) return;
+    const is_listing = p.shared.api.tasks().allProgress().len > 0;
+    if (is_listing != p.is_listing) p.view.changed();
+    p.is_listing = is_listing;
     const is_new = p.finding.follow(now, .{
         .show = shown[@min(p.show, shown.len - 1)],
         .folder = .from(p.in.path),
@@ -266,7 +273,7 @@ fn assets(p: *Browser, ui: Ui.View) void {
     t.sorted(p.sort, .init(p, setSort));
     t.picked(.init(p, picked));
     t.opened(.init(p, openOne));
-    t.empty(if (p.finding.asking != null) "Looking..." else if (p.search.get().len > 0) "No matches." else if (p.show == 1) "The game hasn't used any of these yet." else if (p.show == 2) "The game has none of these loaded." else "Empty.");
+    t.empty(if (p.finding.asking != null) "Looking..." else if (p.is_listing) "None yet." else if (p.search.get().len > 0) "No matches." else if (p.show == 1) "The game hasn't used any of these yet." else if (p.show == 2) "The game has none of these loaded." else "Empty.");
     if (p.shows_asset) |key| t.show(&[_]u64{key});
 }
 

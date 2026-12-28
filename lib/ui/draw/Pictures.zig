@@ -23,11 +23,13 @@ pub const Picture = union(enum) {
 
     /// The game's.
     shown: Views.Shown,
+    cube: Views.ShownCube,
 
     fn key(p: Picture) usize {
         return switch (p) {
             .image => |x| @intFromPtr(x),
             .shown => |x| @intFromPtr(x.of),
+            .cube => |x| @intFromPtr(x.sides[0]),
         };
     }
 
@@ -41,6 +43,7 @@ pub const Picture = union(enum) {
         switch (p) {
             .image => |x| x.retain(),
             .shown => |x| x.of.retain(),
+            .cube => |x| for (x.sides) |view| view.retain(),
         }
     }
 
@@ -48,6 +51,7 @@ pub const Picture = union(enum) {
         switch (p) {
             .image => |x| x.release(),
             .shown => |x| x.of.release(),
+            .cube => |x| for (x.sides) |view| view.release(),
         }
     }
 };
@@ -56,23 +60,28 @@ const Shown = struct {
     what: Picture,
     texture: gpu.drawing.Texture = 0,
 
-    /// Whose `texture` is, for one of the game's, and the copy it was painted with till that's drawn.
+    /// Whose `texture` is, for one of the game's, and the copies it's painted with till that's drawn.
     picture: Viewer.Picture = .{},
 
-    copy: ?*gpu.Shared = null,
+    cube: Viewer.CubePicture = .{},
+    copies: [6]?*gpu.Shared = @splat(null),
+
+    /// How big a cube's drawn, in pixels.
+    to: [2]u32 = .{ 0, 0 },
 
     /// Since it was last drawn.
     frames: u32 = 0,
 
-    fn take(s: *Shown, x: ?*gpu.Shared) void {
-        if (s.copy) |old| old.release();
-        s.copy = x;
+    fn drop(s: *Shown) void {
+        for (s.copies) |copy| if (copy) |x| x.release();
+        s.copies = @splat(null);
     }
 
     fn letGo(s: *Shown, drawer: anytype) void {
-        s.take(null);
+        s.drop();
         if (s.what == .image) drawer.destroy(s.texture);
         s.picture.deinit();
+        s.cube.deinit();
         s.texture = 0;
     }
 };
@@ -83,8 +92,8 @@ const lasts_for = 120;
 /// What to draw one with, and how big it is.
 pub const Ref = struct { texture: c.ImTextureRef, size: math.Vec2f };
 
-/// Null without the memory, or before there's anything.
-pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture) ?Ref {
+/// To be drawn over `room`, in pixels. Null without the memory, or before there's anything.
+pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture, room: math.Vec2f) ?Ref {
     const slot = t.all.getOrPut(a, p.key()) catch return null;
     if (!slot.found_existing) {
         p.retain();
@@ -92,14 +101,25 @@ pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture) ?Ref {
     }
     const s = slot.value_ptr;
     s.frames = 0;
-    if (p == .shown) {
-        // How it's looked at can change
-        s.what.shown.look = p.shown.look;
-        if (p.shown.copy) |x| x.retain();
-        s.take(p.shown.copy orelse p.shown.of.take());
-        if (s.copy == null) return null;
+    var size = p.size();
+    if (p != .image) s.drop();
+    // How it's looked at can change
+    switch (p) {
+        .image => {},
+        .shown => |x| {
+            s.what.shown.look = x.look;
+            if (x.copy) |copy| copy.retain();
+            s.copies[0] = x.copy orelse x.of.take() orelse return null;
+        },
+        .cube => |x| {
+            s.what.cube = x;
+            size = room;
+            for (&s.to, [_]f32{ room.x, room.y }) |*to, n| to.* = @trunc(@ceil(std.math.clamp(n, 1, Viewer.most_side)));
+            for (x.sides, &s.copies) |view, *to| to.* = view.take();
+            if (std.mem.findScalar(?*gpu.Shared, &s.copies, null) != null) return null;
+        },
     }
-    return .{ .texture = .{ ._TexData = null, ._TexID = p.key() }, .size = p.size() };
+    return .{ .texture = .{ ._TexData = null, ._TexID = p.key() }, .size = size };
 }
 
 /// `ref`'s texture on the GPU, 0 if it's not there.
@@ -127,12 +147,26 @@ pub fn upload(t: *Pictures, a: std.mem.Allocator, drawer: anytype) !void {
             },
             // Only our own windows show it, as the game already has it
             .shown => |*x| {
-                defer s.take(null);
+                defer s.drop();
                 if (@TypeOf(drawer) != *gpu.d3d11.drawing.Drawer or !drawn) continue;
                 x.of.level.store(x.look.level, .monotonic);
                 x.of.ask();
                 if (t.viewer == null) t.viewer = try .init(drawer.on);
-                if (s.copy) |copy| s.texture = s.picture.show(&t.viewer.?, a, x.of, copy, x.look);
+                if (s.copies[0]) |copy| s.texture = s.picture.show(&t.viewer.?, a, x.of, copy, x.look);
+            },
+            .cube => |*x| {
+                defer s.drop();
+                if (@TypeOf(drawer) != *gpu.d3d11.drawing.Drawer or !drawn) continue;
+                for (x.sides) |view| {
+                    view.level.store(x.look.level, .monotonic);
+                    view.ask();
+                }
+                if (t.viewer == null) t.viewer = try .init(drawer.on);
+                var copies: [6]*gpu.Shared = undefined;
+                const all = for (s.copies, &copies) |copy, *to| {
+                    to.* = copy orelse break false;
+                } else true;
+                if (all) s.texture = s.cube.show(&t.viewer.?, a, x, copies, s.to);
             },
         }
     }
@@ -151,6 +185,7 @@ pub fn forget(t: *Pictures, a: std.mem.Allocator, drawer: anytype) void {
 pub fn of(given: Ui.Picture) ?Picture {
     if (given.table == &Ui.Picture.Impl(Image).table) return .{ .image = @ptrCast(@alignCast(given.self)) };
     if (given.table == &Ui.Picture.Impl(Views.Shown).table) return .{ .shown = @as(*const Views.Shown, @ptrCast(@alignCast(given.self))).* };
+    if (given.table == &Ui.Picture.Impl(Views.ShownCube).table) return .{ .cube = @as(*const Views.ShownCube, @ptrCast(@alignCast(given.self))).* };
     if (given.table == &Ui.Picture.Impl(Views.View).table) return .{ .shown = .{ .of = @ptrCast(@alignCast(given.self)) } };
     return null;
 }
@@ -159,7 +194,7 @@ pub fn of(given: Ui.Picture) ?Picture {
 pub fn deinit(t: *Pictures, a: std.mem.Allocator) void {
     var it = t.all.valueIterator();
     while (it.next()) |s| {
-        s.take(null);
+        s.drop();
         s.what.release();
     }
     t.all.deinit(a);

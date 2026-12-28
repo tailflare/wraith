@@ -281,7 +281,7 @@ test "a shared OpenGL texture's bytes are those the game's reads give, and one t
 
     const alpha = try fill(u8, Gl.GL_ALPHA8, Gl.GL_ALPHA, Gl.GL_UNSIGNED_BYTE, .{ 0x40, 0xC0 });
     defer drop(alpha);
-    const x = try v.views.view(.{ .texture = alpha }, 0);
+    const x = try v.views.view(.{ .texture = .{ .handle = alpha } }, 0);
     defer x.release();
     const there = try v.next(x, null);
     defer there.release();
@@ -380,7 +380,7 @@ test "an OpenGL game's multisampled textures of any format" {
         gl("glClear")(Gl.GL_COLOR_BUFFER_BIT);
         proc("glBindFramebuffer")(Gl.GL_FRAMEBUFFER, 0);
         try calls.check();
-        const x = try v.views.view(.{ .texture = name }, 0);
+        const x = try v.views.view(.{ .texture = .{ .handle = name } }, 0);
         defer x.release();
         const s = try v.next(x, null);
         defer s.release();

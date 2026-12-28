@@ -3,6 +3,7 @@
 const std = @import("std");
 const rt = @import("skry_rt_zig");
 const W = @import("wraith").Wraith;
+const names = @import("shared_screenshots");
 const Allocator = std.mem.Allocator;
 
 pub const File = struct {
@@ -25,6 +26,11 @@ pub fn read(a: Allocator, f: W.Files, path: []const u8) ![]const u8 {
 
 pub fn write(f: W.Files, path: []const u8, data: []const u8) !void {
     return f.write(from, path, data);
+}
+
+pub fn exists(f: W.Files, path: []const u8) !bool {
+    _ = f.info(from, path) catch |err| return if (err == error.NotFound) false else err;
+    return true;
 }
 
 /// Does nothing if it doesn't exist.
@@ -62,6 +68,25 @@ pub fn version(f: W.Files, path: []const u8) !W.FileVersion {
 /// In Explorer.
 pub fn show(f: W.Files, path: []const u8) !void {
     return f.show(from, path);
+}
+
+/// Where the player's screenshots go. Makes it.
+pub fn screenshots(a: Allocator, api: W.Api) ![]const u8 {
+    const folder = try a.dupe(u8, names.folderOf(chosen(api)));
+    try api.files().makeFolder(.pictures, folder);
+    return a.dupe(u8, try api.files().fullPath(.pictures, folder));
+}
+
+/// The folder in the shell's settings, or empty.
+fn chosen(api: W.Api) []const u8 {
+    for (api.settings().list()) |*g| {
+        if (!std.mem.eql(u8, g.name.slice(), "Wraith.Shell.Screenshots")) continue;
+        for (g.settings.slice()) |*s| if (std.mem.eql(u8, s.name.slice(), "folder")) return switch (s.value.get() orelse return "") {
+            .text => |text| text.slice(),
+            else => "",
+        };
+    }
+    return "";
 }
 
 /// The files in `folder` and its subfolders, except names starting with a dot. None if it doesn't exist.

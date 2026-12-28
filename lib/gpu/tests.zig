@@ -165,6 +165,23 @@ test "a D3D11 game's textures read back, from a level on, with a depth one as it
     try testing.expectEqual([3]u32{ 8, 4, 1 }, [3]u32{ small.width, small.height, small.levels });
     try testing.expectEqualSlices(u8, bytes[128..], small.pixels);
 
+    // A cube's sides, 4 by 4 then 2 by 2 each
+    var sides: [6 * 80]u8 = undefined;
+    for (&sides, 0..) |*b, i| b.* = @truncate(i * 3);
+    var parts: [12]D.D3D11_SUBRESOURCE_DATA = undefined;
+    for (0..6) |i| parts[i * 2 ..][0..2].* = .{ .{ .pSysMem = &sides[i * 80], .SysMemPitch = 16 }, .{ .pSysMem = &sides[i * 80 + 64], .SysMemPitch = 8 } };
+    desc = .{ .Width = 4, .Height = 4, .MipLevels = 2, .ArraySize = 6, .Format = .DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = .{ .Count = 1 }, .BindFlags = .{ .D3D11_BIND_SHADER_RESOURCE = true }, .MiscFlags = .{ .D3D11_RESOURCE_MISC_TEXTURECUBE = true } };
+    var around: *D.ID3D11Texture2D = undefined;
+    try testing.expect(com.ok(on.device.CreateTexture2D(&desc, &parts[0], &around)));
+    defer com.release(around);
+    const cube = try Read.whole(device, around, .{ .is_cube = true }, &why);
+    defer a.free(cube.pixels);
+    try testing.expect(cube.is_cube);
+    try testing.expectEqual([3]u32{ 4, 4, 2 }, [3]u32{ cube.width, cube.height, cube.levels });
+    try testing.expectEqualSlices(u8, &sides, cube.pixels);
+    try testing.expectError(error.Unsupported, Read.whole(device, blocks, .{ .is_cube = true }, &why));
+    try testing.expectEqual(.not_square, std.meta.activeTag(why));
+
     for ([_]@FieldType(D.D3D11_TEXTURE2D_DESC, "Format"){ .DXGI_FORMAT_D24_UNORM_S8_UINT, .DXGI_FORMAT_D32_FLOAT_S8X24_UINT, .DXGI_FORMAT_D32_FLOAT }) |format| {
         errdefer std.debug.print("{t}\n", .{format});
         desc = .{ .Width = 8, .Height = 4, .MipLevels = 1, .ArraySize = 1, .Format = format, .SampleDesc = .{ .Count = 1 }, .BindFlags = .{ .D3D11_BIND_DEPTH_STENCIL = true } };

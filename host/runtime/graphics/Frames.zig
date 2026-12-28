@@ -116,6 +116,11 @@ pub const Drawing = opaque {
         return .from(s.display.graphics.counts_asked.say(s, true) catch return .none);
     }
 
+    pub fn flipTextures(d: *Drawing) Skry.Owned {
+        const s = d.things();
+        return .from(s.display.graphics.flips_asked.say(s, true) catch return .none);
+    }
+
     pub fn markTexture(d: *Drawing, handle: u64, how: W.Mark) Skry.Owned {
         return d.mark(.{ .what = .texture, .handle = handle, .how = how });
     }
@@ -141,11 +146,11 @@ pub const Drawing = opaque {
     }
 
     pub fn preview(d: *Drawing, handle: u64, side: u32) Ui.Picture {
-        return Preview.create(d.things(), .{ .texture = handle }, side) catch .none;
+        return Preview.create(d.things(), .{ .texture = .{ .handle = handle } }, side) catch .none;
     }
 
-    pub fn view(d: *Drawing, handle: u64) W.TextureView {
-        return TextureView.create(d.things(), .{ .texture = handle }) catch .none;
+    pub fn view(d: *Drawing, handle: u64, part: W.TexturePart) W.TextureView {
+        return (if (part.cube) TextureView.createCube(d.things(), handle, part.layer) else TextureView.create(d.things(), .{ .texture = .{ .handle = handle, .layer = part.layer } })) catch .none;
     }
 
     pub fn isLate(d: *Drawing) bool {

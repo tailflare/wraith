@@ -49,6 +49,24 @@ test "an OpenGL game's textures read back, with what it had set as it was" {
     try testing.expectEqual(.empty, std.meta.activeTag(why));
 }
 
+test "an OpenGL game's cube reads back whole" {
+    var game: Game = try .create(.opengl);
+    defer game.destroy();
+    const reader = try root.Device.create(a, game.handles());
+    defer reader.release();
+    var name: u32 = 0;
+    gl("glGenTextures")(1, &name);
+    defer gl("glDeleteTextures")(1, &name);
+    var bytes: [6 * 4 * 4 * 4]u8 = undefined;
+    for (&bytes, 0..) |*b, i| b.* = @truncate(i * 3);
+    gl("glBindTexture")(Gl.GL_TEXTURE_CUBE_MAP, name);
+    for (0..6) |i| gl("glTexImage2D")(@intCast(Gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X + i), 0, Gl.GL_RGBA8, 4, 4, 0, Gl.GL_RGBA, Gl.GL_UNSIGNED_BYTE, &bytes[i * 64]);
+    const cube = try read(reader, name, .{ .is_cube = true });
+    defer a.free(cube.pixels);
+    try testing.expect(cube.is_cube);
+    try testing.expectEqualSlices(u8, &bytes, cube.pixels);
+}
+
 test "an OpenGL game's compressed and depth textures read back" {
     var game: Game = try .create(.opengl);
     defer game.destroy();

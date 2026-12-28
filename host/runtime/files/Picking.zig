@@ -132,7 +132,7 @@ pub fn create(things: *Things, options: W.PathOptions, done: Done) !*Picking {
     const title = try gpa.dupe(u8, if (options.title.len > 0) options.title.slice() else Picker.titleOf(what));
     errdefer gpa.free(title);
     p.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .title = title, .picker = undefined, .done = done };
-    p.picker = try .create(gpa, .{ .what = what, .kinds = kinds, .start = options.start.slice(), .tag = options.tag.slice(), .places = places.items, .memory = memory }, .{ .ctx = p, .func = wake });
+    p.picker = try .create(gpa, .{ .what = what, .kinds = kinds, .start = options.start.slice(), .tag = options.tag.slice(), .folder = options.folder.slice(), .places = places.items, .memory = memory }, .{ .ctx = p, .func = wake });
     return p;
 }
 

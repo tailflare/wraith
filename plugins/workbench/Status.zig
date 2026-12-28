@@ -83,6 +83,10 @@ fn describe(s: *Status, a: std.mem.Allocator, ui: Ui.View) !void {
     for ([_]usize{ tweaks.count(.on), tweaks.count(.failed) }, [_][]const u8{ "on", "failed" }, [_]Ui.Tone{ .soft, .danger }) |n, what, tone| {
         if (n > 0) say(line, tone, units.say(a, "{d} tweak{s} {s}", .{ n, plural(n), what }));
     }
+    const working = try a.dupe(W.ProgressInfo, s.shared.api.tasks().allProgress());
+    // Asking for a plugin's title ends what the list had
+    for (working) |*p| p.* = .{ .plugin = .from(try a.dupe(u8, p.plugin.slice())), .title = .from(try a.dupe(u8, p.title.slice())), .done = p.done, .total = p.total };
+    for (working) |*p| say(line, .main, units.say(a, "{s}: {s}{s}", .{ s.shared.titles.of(p.plugin.slice()), p.title.slice(), progressOf(a, p) }));
     // The rest are at its right
     line.with(.{ .key = .from("room"), .grow = 1 }).text("");
     say(line, .soft, Environment.deviceName(s.shared));
@@ -91,6 +95,12 @@ fn describe(s: *Status, a: std.mem.Allocator, ui: Ui.View) !void {
         if (i == 0 or x.isDrawing) say(line, .soft, units.say(a, "{s} {d:.0} fps", .{ s.shared.loops.name(&s.shared.titles, x), x.frames.stats().fps }));
     }
     say(line, .soft, units.say(a, "{s} pid {d}", .{ Environment.arch, std.os.windows.GetCurrentProcessId() }));
+}
+
+/// Like `, 43%`, or `, 12,345` if it can't say of how many.
+fn progressOf(a: std.mem.Allocator, p: *const W.ProgressInfo) []const u8 {
+    if (p.total.get()) |total| return units.say(a, ", {d}%", .{@min(p.done, total) * 100 / @max(total, 1)});
+    return if (p.done > 0) units.say(a, ", {s}", .{units.count(a, p.done)}) else "";
 }
 
 /// Characters of the game's name shown, the rest in its tip.

@@ -197,3 +197,43 @@ void csRanges(uint3 id : SV_DispatchThreadID, uint n : SV_GroupIndex)
         InterlockedMax(ranging[n].most, most[n]);
     }
 }
+
+ConstantBuffer<Around> around : register(b2);
+TextureCube sides : register(t3);
+SamplerState smp : register(s0);
+
+float3 wayOf(float3 d)
+{
+    return d.x * around.right.xyz + d.y * around.up.xyz + d.z * around.ahead.xyz;
+}
+
+// A whole cube, as `Cube.zig` finds what's under a pixel
+[shader("pixel")]
+float4 psAround(PsIn i) : SV_Target
+{
+    float2 at = around.first + i.pos.xy * around.each;
+    float3 d = float3(at, 1);
+    if (around.shape == CubeShape.unfolded)
+    {
+        float2 cell = floor(at);
+        if (any(at < 0) || at.x >= 4 || at.y >= 3 || (cell.x != 1 && cell.y != 1))
+            return 0;
+        float2 uv = (at - cell) * 2 - 1;
+        if (cell.y == 0) d = float3(uv.x, 1, uv.y);
+        else if (cell.y == 2) d = float3(uv.x, -1, -uv.y);
+        else if (cell.x == 0) d = float3(-1, -uv.y, uv.x);
+        else if (cell.x == 1) d = float3(uv.x, -uv.y, 1);
+        else if (cell.x == 2) d = float3(1, -uv.y, -uv.x);
+        else d = float3(-uv.x, -uv.y, -1);
+        return sides.SampleLevel(smp, wayOf(d), around.level);
+    }
+    float cover = 1;
+    if (around.shape == CubeShape.ball)
+    {
+        float z = sqrt(saturate(1 - dot(at, at)));
+        d = float3(2 * z * at, 1 - 2 * z * z);
+        cover = saturate((1 - length(at)) / around.edge + 0.5);
+    }
+    float4 c = sides.Sample(smp, wayOf(d));
+    return float4(c.rgb, c.a * cover);
+}

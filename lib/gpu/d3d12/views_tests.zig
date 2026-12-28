@@ -219,7 +219,7 @@ fn everyByte(m: *Maker, format: root.Dxgi) !void {
     const texture = try m.filled(&desc, bytes);
     defer com.release(texture);
     m.v.texture.states = .{ .all = .{ .access = @bitCast(if (is_depth) depth else read) } };
-    const x = try m.v.views.view(.{ .texture = @intFromPtr(texture) }, 0);
+    const x = try m.v.views.view(.{ .texture = .{ .handle = @intFromPtr(texture) } }, 0);
     defer x.release();
     const s = try m.v.next(x, null);
     defer s.release();
@@ -298,7 +298,7 @@ test "a D3D12 game's textures, solid, with depths and whole numbers stretched" {
 /// What's told of the last pixel of `texture`.
 fn lastOf(m: *Maker, texture: *Resource) ![4]f32 {
     m.v.picture.deinit();
-    const x = try m.v.views.view(.{ .texture = @intFromPtr(texture) }, 0);
+    const x = try m.v.views.view(.{ .texture = .{ .handle = @intFromPtr(texture) } }, 0);
     defer x.release();
     const s = try m.v.next(x, null);
     defer s.release();

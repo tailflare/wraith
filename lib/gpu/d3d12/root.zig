@@ -260,7 +260,7 @@ pub const Device = struct {
         const samples = desc.SampleDesc.Count;
         const picks = is_depth or dxgi.kindOf(view) != .color;
         if (samples > 1 and picks and !d.canPickSamples()) return root.unsupported(why, .{ .multisampled = samples });
-        const index = level + if (is_deep) 0 else part.layer * desc.MipLevels;
+        const index = level + if (is_deep) 0 else @min(part.layer, desc.DepthOrArraySize - 1) * desc.MipLevels;
         const way: Move = try .of(if (samples > 1) .resolve else .copy, states.of(index), why);
 
         const had = if (into) |x| d.shares.find(x) else null;

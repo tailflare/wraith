@@ -440,6 +440,7 @@ pub const Layers = struct {
             .shared_builtin = l.shared.builtin,
             .shared_tweaks = l.shared.tweaks,
             .shared_plugin_names = l.shared.plugin_names,
+            .shared_screenshots = l.shared.screenshots,
             .wraith = l.api,
             .wraith_ui = l.lib.ui_types,
             .wraith_math = l.lib.math_types,

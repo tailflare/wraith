@@ -21,7 +21,58 @@ struct ViewRange {
     most: Math.Vec4f,
 }
 
-/// One of the game's textures at full size, on the GPU. Only there while it's drawn in a window of ours. Any thread.
+/// Which part of a texture to show.
+struct TexturePart {
+    /// Of an array, or a cube's sides: +X, -X, +Y, -Y, +Z and -Z. A slice of a 3D one. The last if it has fewer.
+    layer: u32 = 0,
+
+    /// All six sides from `layer` on, for `TextureView.drawCube`. For a square texture.
+    cube: bool = false,
+}
+
+enum CubeShape {
+    /// Seen from its middle.
+    inside,
+
+    /// Mirrored in a ball, from outside.
+    ball,
+
+    /// All six sides, as a cross 4 across and 3 down.
+    unfolded,
+}
+
+/// How a cube's looked at.
+struct CubeLook {
+    shape: CubeShape = inside,
+
+    /// To the right, then up, in radians. 0 is along +Z.
+    yaw: f32 = 0,
+
+    pitch: f32 = 0,
+
+    /// Which way is up in it, as `World.up`. With Z up, 0 is along +X.
+    up: Axis = y,
+
+    /// How much is seen from inside, top to bottom, in radians.
+    fieldOfView: f32 = 1.5,
+
+    /// Where all of a ball or cross is in what's drawn, which shows part of it. In the middle, as big as fits, if `whole` is 0.
+    from: Math.Vec2f = { x: 0, y: 0 },
+
+    whole: Math.Vec2f = { x: 0, y: 0 },
+}
+
+/// A pixel of a cube, and which side it's on.
+struct CubePixel {
+    side: u32,
+    x: u32,
+    y: u32,
+
+    /// Null until it's known.
+    value: ?Math.Vec4f,
+}
+
+/// One of the game's textures or an image at full size, on the GPU. The game's is only there while it's drawn in a window of ours. Any thread.
 trait TextureView: Skry.Owned {
     /// Null until it's there.
     fn info() ?ViewInfo;
@@ -29,11 +80,17 @@ trait TextureView: Skry.Owned {
     /// Draws `look`'s level over `size`, as `Image.edited` would. `sharp` shows each pixel. Does nothing over the game itself.
     fn draw(draw: Ui.Draw, at: Math.Vec2f, size: Math.Vec2f, look: ImageEdit, sharp: bool) void;
 
+    /// As `draw`, for a whole cube. `look` flips it upside down as a whole.
+    fn drawCube(draw: Ui.Draw, at: Math.Vec2f, size: Math.Vec2f, look: ImageEdit, how: CubeLook, sharp: bool) void;
+
     /// Of the level it shows. Null until it's known.
     fn range() ?ViewRange;
 
     /// A pixel of the level it shows, as it was last drawn.
     fn pixel(x: u32, y: u32) ?Math.Vec4f;
+
+    /// What's at `at` from the top left of a cube drawn like this over `size`. Null if nothing is.
+    fn cubePixel(at: Math.Vec2f, size: Math.Vec2f, look: ImageEdit, how: CubeLook) ?CubePixel;
 
     /// Why it can't be shown, or empty.
     fn problem() string;

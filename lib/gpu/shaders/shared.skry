@@ -136,6 +136,37 @@ struct Look {
     clipped: u32,
 }
 
+/// How a whole cube is drawn.
+[Shader]
+enum CubeShape: u32 {
+    inside,
+
+    /// A mirror ball, from outside.
+    ball,
+
+    /// All six sides, as a cross.
+    unfolded,
+}
+
+/// For a cube, drawn as it's looked at.
+[ConstantBuffer, Align(16)]
+struct Around {
+    /// What a pixel's place becomes: the first, and what each adds. A side, or half the height or ball, is 1.
+    first: [2]f32,
+    each: [2]f32,
+
+    right: [4]f32,
+    up: [4]f32,
+    ahead: [4]f32,
+    shape: CubeShape,
+
+    /// The mip a cross is drawn from.
+    level: f32,
+
+    /// How wide the edge of a ball is.
+    edge: f32,
+}
+
 /// How many threads across and down find a texture's ranges at once.
 [Shader]
 const rangeThreads: u32 = 16;

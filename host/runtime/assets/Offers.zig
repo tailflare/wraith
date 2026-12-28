@@ -337,6 +337,7 @@ const Asking = struct {
         const io = Bytes.ioOf(things);
         var made = try Images.known(image.info(), image.pixels());
         if (kind == .dds) if (q.original(a)) |was| {
+            if (was.cube != made.cube) return rt.explain(things.tasks.runtime, error.Unsupported, "{s}", .{if (was.cube) "the game's is a cube, so this has to be" else "the game's isn't a cube, so this can't be"});
             if (was.width != made.width or was.height != made.height) made = try images.resized(a, io, made, was.width, was.height);
             if (was.levels > 1 and made.levels == 1) made = try images.withLevels(a, io, made);
             if (was.format != made.format) made = try images.convert(a, io, made, was.format);

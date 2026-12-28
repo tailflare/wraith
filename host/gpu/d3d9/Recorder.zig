@@ -220,6 +220,7 @@ pub fn Recorder(comptime which: api.Which) type {
 
         fn add(d: *Self, it: anytype) void {
             const what = (if (@TypeOf(it) == *ISurface) describeSurface(it) else describe(@ptrCast(it))) orelse return;
+            if (root.isDrivers(d.seen.a)) return;
             if (@TypeOf(it) == *ISurface) d.uses.findUnlockSurface(it) else d.uses.findUnlock(@ptrCast(it));
             d.textures.add(@ptrCast(it), .{ .in = &d.seen, .what = what }) catch {};
         }

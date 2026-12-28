@@ -1,4 +1,4 @@
-//! Shows an asset's picture or one of the game's textures: channels, levels, zoom, pan and the pixel under the mouse.
+//! Shows an asset's picture or one of the game's textures: channels, levels, layers, zoom, pan and the pixel under the mouse. A cube's shown in 3D too.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -43,36 +43,52 @@ name: Text = .{},
 /// Over what the task and the panel both have.
 lock: std.Io.Mutex = .init,
 
-/// What to show, and what was last tried.
-wanted: Want = .{},
-tried: Want = .{},
+/// The asset's to show, and what was last tried. Null for one of the game's.
+asked: ?File = null,
+tried: ?File = null,
 working: bool = false,
-exporting: ?Export = null,
 
-/// The asset's images: the original level with smaller ones made from it, and the displayed ones. `has` says which exist.
+/// The export whose place is being picked.
+asking: ?Export = null,
+
+/// Exports waiting for their turn.
+exports: std.ArrayList(Export) = .empty,
+
+/// The asset's, and what it's of. Only its task changes them.
 image: W.Image = .none,
-level: W.Image = .none,
-picture: Ui.Picture = .none,
-has: Want = .{},
+has: ?File = null,
 
-/// What `picture` is of, which is made some time after `level`.
-shown: Want = .{},
-
-/// One of the game's textures, instead of an asset. Only an export reads it back.
 view: W.TextureView = .none,
+
+/// What an export of one of the game's reads.
 source: Source = undefined,
+
+/// How it's shown, without the level.
+look: W.ImageEdit = .{},
+level: u32 = 0,
 
 /// `view` has been there, and its range has.
 is_seen: bool = false,
 is_ranged: bool = false,
 
+/// How it's looked at hasn't been chosen for it yet.
+is_new: bool = false,
+
+/// What `view` is part of, if that has more, and which part.
+parts: Parts = .{},
+layer: u32 = 0,
+mode: Mode = .one,
+
+/// How a whole cube was last shown.
+whole: Mode = .inside,
+
+/// Where a cube's looked at, in radians.
+yaw: f32 = 0,
+pitch: f32 = 0,
+field: f32 = usual_field,
+
 /// Shown until `view` is there.
 last: ?struct { view: W.TextureView, look: W.ImageEdit, since: u64 } = null,
-
-/// `level` was made without alpha, which its smaller ones are weighted by.
-is_solid: bool = false,
-
-ranges: Ranges = @splat(.{ 0, 0 }),
 
 /// Why it couldn't be read, else empty.
 problem: Text = .{},
@@ -94,13 +110,41 @@ down: ?Vec2f = null,
 
 filter: Filter = .auto,
 
+/// Which way is up in the game's world, for its cubes.
+up: W.Axis = .y,
+
 const Filter = enum(u32) { auto, nearest, smooth };
+
+const usual_field = std.math.degreesToRadians(90.0);
+const least_field = std.math.degreesToRadians(5.0);
+const most_field = std.math.degreesToRadians(150.0);
+
+const Parts = struct {
+    handle: u64 = 0,
+    is: enum { none, layers, slices, sides } = .none,
+    count: u32 = 1,
+
+    fn of(t: *const W.SeenTexture) Parts {
+        const is_cube = t.shape == .cube or (t.shape == .flat and t.layers > 1 and t.layers % 6 == 0 and t.size.width == t.size.height);
+        if (is_cube) return .{ .handle = t.handle, .is = .sides, .count = @max(t.layers, 6) };
+        if (t.shape == .volume and t.depth > 1) return .{ .handle = t.handle, .is = .slices, .count = t.depth };
+        return .{ .handle = t.handle, .is = if (t.layers > 1) .layers else .none, .count = @max(t.layers, 1) };
+    }
+};
+
+/// How a cube's shown. What isn't one only has `one`.
+const Mode = enum { inside, ball, unfolded, one };
+
+const side_names = [_][]const u8{ "+X", "-X", "+Y", "-Y", "+Z", "-Z" };
 
 const Read = @TypeOf(@as(W.Graphics, undefined).capture(false));
 
-/// What an export of `view` reads.
+/// What an export reads of the game's.
 pub const Source = union(enum) {
-    texture: u64,
+    texture: struct { handle: u64, layer: u32 = 0 },
+
+    /// All six sides, from its layer `first`.
+    cube: struct { handle: u64, first: u32 },
 
     /// Of the frame that's stopped on, by its number.
     after: struct { number: u32, pass: u32, handle: u64 },
@@ -109,7 +153,12 @@ pub const Source = union(enum) {
     /// Null once its frame's gone.
     fn read(s: Source, shared: *Shared) ?Read {
         const number = switch (s) {
-            .texture => |x| return shared.api.graphics().read(.{ .handle = x, .seen = true }),
+            .texture => |x| {
+                return shared.api.graphics().read(.{ .handle = x.handle, .layer = x.layer, .seen = true });
+            },
+            .cube => |x| {
+                return shared.api.graphics().read(.{ .handle = x.handle, .layer = x.first, .cube = true, .seen = true });
+            },
             .after => |x| x.number,
             .frame => |x| x,
         };
@@ -123,38 +172,45 @@ pub const Source = union(enum) {
 const Export = struct {
     as: W.ImageFile,
 
-    /// Of `view`, else it's the asset's.
+    /// The asset's. Null for one of the game's.
+    of: ?File,
+
+    /// One of the game's.
     read: ?Read,
+
+    /// Only this one of a cube's sides.
+    side: ?u32,
+
     look: W.ImageEdit,
     level: u32,
-    name: []const u8,
+
+    /// Only a file's name until its place is picked.
+    path: []const u8,
 
     fn drop(e: Export, a: std.mem.Allocator) void {
         if (e.read) |x| x.drop();
-        a.free(e.name);
+        a.free(e.path);
     }
 };
 
-/// The least and most of each channel.
-const Ranges = [4][2]f32;
-
-const Want = struct {
-    number: u32 = 0,
+const File = struct {
+    number: u32,
 
     /// For one of several in it, from `Assets.open`.
-    item: u64 = 0,
+    item: u64,
 
-    layer: u32 = 0,
+    /// Which picture.
+    layer: u32,
 
-    /// How many times it's been asked for, 0 for not yet.
+    /// The only one of a cube's sides that's shown.
+    side: ?u32 = null,
+
+    /// How many times it's been read again.
     turn: u32 = 0,
-    level: u32 = 0,
 
-    /// But for its level.
-    look: W.ImageEdit = .{},
-
-    fn isSame(w: Want, o: Want) bool {
-        return w.number == o.number and w.item == o.item and w.layer == o.layer and w.turn == o.turn;
+    /// Whether they have the same image.
+    fn isSame(f: File, o: File) bool {
+        return f.number == o.number and f.item == o.item and f.layer == o.layer and f.turn == o.turn;
     }
 };
 
@@ -165,9 +221,11 @@ pub fn init(shared: *Shared) Texture {
 pub fn deinit(t: *Texture) void {
     // Waits for running reads
     t.group.drop();
-    if (t.exporting) |x| x.drop(t.shared.a);
+    if (t.asking) |x| x.drop(t.shared.a);
+    for (t.exports.items) |x| x.drop(t.shared.a);
+    t.exports.deinit(t.shared.a);
     t.dropViews();
-    inline for (.{ &t.image, &t.level, &t.picture }) |x| x.drop();
+    t.image.drop();
     inline for (.{ &t.name, &t.problem, &t.told, &t.saved }) |text| text.deinit();
 }
 
@@ -178,27 +236,121 @@ fn dropViews(t: *Texture) void {
     t.last = null;
 }
 
+/// Shows an asset's picture. A cube's in 3D at first.
 pub fn show(t: *Texture, number: u32, item: u64, layer: u32, name: []const u8) void {
-    t.ask(.{ .number = number, .item = item, .layer = layer }, name);
+    t.lock.lockUncancelable(io);
+    defer t.lock.unlock(io);
+    t.parts = .{};
+    t.layer = 0;
+    t.asked = .{ .number = number, .item = item, .layer = layer, .turn = if (t.asked) |x| x.turn +% 1 else 0 };
+    t.retire(t.mode);
+    t.whole = .inside;
+    t.lookAnew(true, t.shared.flips_textures, name);
+    t.start();
 }
 
 /// Shows `view`, which is its from here. `source` is the same one.
 pub fn showView(t: *Texture, view: W.TextureView, source: Source, alpha: bool, is_flipped: bool, name: []const u8) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
+    t.parts = .{};
+    t.begin(view, source, .one, alpha, is_flipped, name);
+}
+
+/// Shows one of the game's as it is now. A cube's in 3D at first.
+pub fn showTexture(t: *Texture, what: *const W.SeenTexture, alpha: bool, is_flipped: bool, name: []const u8) void {
+    t.lock.lockUncancelable(io);
+    defer t.lock.unlock(io);
+    t.parts = .of(what);
+    t.layer = 0;
+    // D3D12 doesn't say which are
+    const mode: Mode = if (what.shape == .cube) .inside else .one;
+    const view, const source = t.opened(mode);
+    t.begin(view, source, mode, alpha and mode == .one, is_flipped, name);
+}
+
+/// Under `lock`.
+fn begin(t: *Texture, view: W.TextureView, source: Source, mode: Mode, alpha: bool, is_flipped: bool, name: []const u8) void {
+    t.source = source;
+    t.swap(view, mode);
+    t.lookAnew(alpha, is_flipped, name);
+}
+
+/// Under `lock`.
+fn lookAnew(t: *Texture, alpha: bool, is_flipped: bool, name: []const u8) void {
     t.name.set(t.shared.a, name) catch t.name.clear();
-    if (t.is_seen and view.table != null) {
+    t.is_new = true;
+    t.up = t.worldUp();
+    t.level = 0;
+    t.look = .{ .alpha = alpha, .isFlipped = is_flipped, .isClipped = t.shared.clips_textures };
+}
+
+fn worldUp(t: *const Texture) W.Axis {
+    const scene = t.shared.api.scene();
+    const v = scene.view();
+    if (v.table == null) return .y;
+    defer v.drop();
+    return (scene.components(W.World).read(v, W.game_entity) orelse return .y).up;
+}
+
+/// Puts `view` in place of the one there is, which stays till it's there. Under `lock`.
+fn swap(t: *Texture, view: W.TextureView, mode: Mode) void {
+    t.retire(mode);
+    t.view = view;
+    if (view.table == null) t.problem.set(t.shared.a, "There's no picture of it.") catch {};
+}
+
+/// Has the one there is stay for a moment, while there's none to show as `mode`. Under `lock`.
+fn retire(t: *Texture, mode: Mode) void {
+    if (t.is_seen) {
         if (t.last) |x| x.view.drop();
         t.last = .{ .view = t.view, .look = t.lookOf(), .since = units.nanos(t.shared.api) };
     } else t.view.drop();
-    t.view = view;
-    t.source = source;
+    t.view = .none;
+    // They aren't drawn alike
+    if ((mode == .one) != (t.mode == .one)) if (t.last) |x| {
+        x.view.drop();
+        t.last = null;
+    };
+    t.mode = mode;
     t.is_seen = false;
     t.is_ranged = false;
-    t.wanted.level = 0;
-    t.wanted.look = .{ .alpha = alpha, .isFlipped = is_flipped, .isClipped = t.shared.clips_textures };
     t.problem.clear();
-    if (view.table == null) t.problem.set(t.shared.a, "There's no picture of it.") catch {};
+}
+
+/// The first side of the cube `layer`'s in, of several in one texture.
+fn firstOf(layer: u32) u32 {
+    return layer - layer % 6;
+}
+
+fn opened(t: *const Texture, mode: Mode) struct { W.TextureView, Source } {
+    const handle = t.parts.handle;
+    const graphics = t.shared.api.graphics();
+    const first = firstOf(t.layer);
+    if (mode != .one) return .{ graphics.view(handle, .{ .layer = first, .cube = true }), .{ .cube = .{ .handle = handle, .first = first } } };
+    return .{ graphics.view(handle, .{ .layer = t.layer }), .{ .texture = .{ .handle = handle, .layer = t.layer } } };
+}
+
+/// Shows another part of the same texture, or a cube another way.
+fn turnTo(t: *Texture, mode: Mode, layer: u32) void {
+    t.lock.lockUncancelable(io);
+    defer t.lock.unlock(io);
+    const is_whole = mode != .one;
+    if (is_whole) t.whole = mode;
+    if (t.asked) |*x| {
+        t.layer = layer;
+        x.side = if (is_whole) null else layer;
+        if (is_whole and t.mode != .one) t.mode = mode;
+        return t.start();
+    }
+    const is_same = is_whole == (t.mode != .one) and (if (is_whole) firstOf(layer) == firstOf(t.layer) else layer == t.layer);
+    t.layer = layer;
+    if (is_same) {
+        t.mode = mode;
+        return;
+    }
+    const view, t.source = t.opened(mode);
+    t.swap(view, mode);
 }
 
 /// Lets go of what `showView` was given.
@@ -210,23 +362,11 @@ pub fn forget(t: *Texture) void {
     t.problem.clear();
 }
 
-/// `wanted`'s, with its level.
+/// `look`, with its level.
 fn lookOf(t: *const Texture) W.ImageEdit {
-    var look = t.wanted.look;
-    look.level = .from(t.wanted.level);
+    var look = t.look;
+    look.level = .from(t.level);
     return look;
-}
-
-fn ask(t: *Texture, what: Want, name: []const u8) void {
-    t.lock.lockUncancelable(io);
-    defer t.lock.unlock(io);
-    t.name.set(t.shared.a, name) catch t.name.clear();
-    const turn = t.wanted.turn +% 1;
-    t.wanted = what;
-    t.wanted.turn = turn;
-    t.wanted.look.isFlipped = t.shared.flips_textures;
-    t.wanted.look.isClipped = t.shared.clips_textures;
-    t.start();
 }
 
 /// Under `lock`.
@@ -235,15 +375,20 @@ fn start(t: *Texture) void {
     if (!t.working and t.group.table != null) t.working = t.group.start(.init(t, work));
 }
 
-/// Whether its task has nothing to do. A view only has exports. Under `lock`.
+/// Whether its task has nothing to do. Under `lock`.
 fn isDone(t: *const Texture) bool {
-    return t.exporting == null and (t.view.table != null or t.wanted.turn == 0 or std.meta.eql(t.wanted, t.tried));
+    return t.exports.items.len == 0 and !t.isAsked();
+}
+
+/// Whether what's asked for hasn't been tried.
+fn isAsked(t: *const Texture) bool {
+    return t.asked != null and !std.meta.eql(t.asked, t.tried);
 }
 
 fn again(t: *Texture) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    t.wanted.turn +%= 1;
+    if (t.asked) |*x| x.turn +%= 1;
     t.start();
 }
 
@@ -262,25 +407,19 @@ fn run(t: *Texture) void {
                 t.working = false;
                 return;
             }
-            const as = t.exporting;
-            t.exporting = null;
-            break :next .{ t.wanted, as };
+            const as = if (t.exports.items.len > 0) t.exports.orderedRemove(0) else null;
+            break :next .{ t.asked, as };
         };
         if (as) |x| {
-            defer t.shared.a.free(x.name);
+            defer t.shared.a.free(x.path);
             t.save(x) catch |err| t.fail(&t.told, err);
             continue;
         }
-        const made = t.make(want);
+        const made = t.make(want.?);
         t.lock.lockUncancelable(io);
         t.tried = want;
-        t.problem.clear();
         t.lock.unlock(io);
-        made catch |err| {
-            t.fail(&t.problem, err);
-            // It's showing another one's
-            if (!want.isSame(t.shown)) inline for (.{ &t.picture, &t.level, &t.image }) |x| t.put(x, .none);
-        };
+        made catch |err| t.fail(&t.problem, err);
     }
 }
 
@@ -292,109 +431,89 @@ fn fail(t: *Texture, to: *Text, err: anyerror) void {
 }
 
 /// Only this task changes what there is, so it reads that with no lock.
-fn make(t: *Texture, want: Want) !void {
-    const fresh = t.image.table == null or !want.isSame(t.has);
-    if (fresh) {
-        t.put(&t.image, try rt.await(io, t.shared.api.assets().pictureAsync(want.number, want.item, want.layer)));
-    }
-    if (fresh or t.level.table == null or want.level != t.has.level or t.is_solid == want.look.alpha) {
-        const one = try t.image.edited(.{ .level = .from(want.level) });
-        defer one.drop();
-        const ranges = rangesOf(one);
-        const base = if (want.look.alpha) one else try one.edited(.{ .alpha = false });
-        defer if (!want.look.alpha) base.drop();
-        // Only once, as shading it again reuses the memory
-        const level = try base.withLevels();
-        t.is_solid = !want.look.alpha;
-        t.put(&t.level, level);
+fn make(t: *Texture, want: File) !void {
+    var is_fresh = false;
+    if (t.has == null or !t.has.?.isSame(want)) {
+        const read = try rt.await(io, t.shared.api.assets().pictureAsync(want.number, want.item, want.layer));
         t.lock.lockUncancelable(io);
-        defer t.lock.unlock(io);
-        t.ranges = ranges;
-        // All of it would be invisible
-        if (fresh and ranges[3][1] == 0 and want.isSame(t.wanted)) t.wanted.look.alpha = false;
-        t.has = .{ .number = want.number, .item = want.item, .layer = want.layer, .turn = want.turn, .level = want.level };
+        const old = t.image;
+        t.image = read;
+        t.has = want;
+        t.lock.unlock(io);
+        old.drop();
+        is_fresh = true;
     }
-    if (t.isStale(want)) return;
-    const shaded = try t.level.edited(want.look);
-    defer shaded.drop();
-    if (t.isStale(want)) return;
-    const picture = try shaded.picture();
-    if (t.isStale(want)) return picture.drop();
-    // Together, so the old one's never taken for it
-    const old = old: {
-        t.lock.lockUncancelable(io);
-        defer t.lock.unlock(io);
-        defer t.picture = picture;
-        t.has.look = want.look;
-        t.shown = want;
-        break :old t.picture;
-    };
-    old.drop();
-}
-
-/// The options changed since it was made. Ignores exposure, as it's dragged.
-fn isStale(t: *Texture, want: Want) bool {
+    const is_cube = t.image.info().isCube;
+    const one = if (want.side) |i| try t.image.side(i) else W.Image.none;
+    defer one.drop();
+    const view = try (if (want.side != null) one else t.image).view();
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    return isOutdated(want, t.wanted);
+    // Another's been asked for since
+    if (!std.meta.eql(t.asked, want)) return view.drop();
+    if (is_fresh) {
+        t.parts = if (is_cube) .{ .is = .sides, .count = 6 } else .{};
+        if (is_cube and t.is_new) t.look.alpha = false;
+    }
+    t.swap(view, if (is_cube and want.side == null) t.whole else .one);
 }
 
-fn isOutdated(want: Want, now: Want) bool {
-    var same = now;
-    same.look.exposure = want.look.exposure;
-    return !std.meta.eql(want, same);
-}
+const side_ends = [_][]const u8{ "_px", "_nx", "_py", "_ny", "_pz", "_nz" };
 
-fn put(t: *Texture, to: anytype, x: @TypeOf(to.*)) void {
-    t.lock.lockUncancelable(io);
-    const old = to.*;
-    to.* = x;
-    t.lock.unlock(io);
-    old.drop();
-}
-
-fn rangesOf(image: W.Image) Ranges {
-    const pixels = image.pixels();
-    const info = image.info();
-    // Skips its smaller levels
-    const n = @as(usize, info.size.width) * info.size.height;
-    return switch (info.format) {
-        .r8g8b8a8_unorm => rangesIn([4]u8, @ptrCast(pixels[0 .. n * 4]), 255),
-        .r32g32b32a32_sfloat => rangesIn([4]f32, @ptrCast(@alignCast(pixels[0 .. n * 16])), 1),
-        else => rangesIn([4]f16, @ptrCast(@alignCast(pixels[0 .. n * 8])), 1),
+fn save(t: *Texture, x: Export) !void {
+    const read = x.read orelse {
+        const of = x.of.?;
+        const is_open = t.has != null and t.has.?.isSame(of);
+        const fresh = if (is_open) W.Image.none else try rt.await(io, t.shared.api.assets().pictureAsync(of.number, of.item, of.layer));
+        defer fresh.drop();
+        const image = if (is_open) t.image else fresh;
+        const i = x.side orelse return t.saveAll(&x, image);
+        const one = try image.side(i);
+        defer one.drop();
+        return t.saveOne(&x, one, x.path);
     };
+    const image = try rt.awaitFor(io, read, read_within);
+    defer image.drop();
+    try t.saveAll(&x, image);
 }
 
-fn rangesIn(comptime P: type, pixels: []const P, whole: f32) Ranges {
-    if (pixels.len == 0) return @splat(.{ 0, 0 });
-    var least = pixels[0];
-    var most = pixels[0];
-    for (pixels) |p| for (p, &least, &most) |v, *l, *m| {
-        l.* = @min(l.*, v);
-        m.* = @max(m.*, v);
+/// A cube's one DDS, and a file for each side of anything else.
+fn saveAll(t: *Texture, x: *const Export, image: W.Image) !void {
+    if (x.as == .dds or !image.info().isCube) return t.saveOne(x, image, x.path);
+    var arena: std.heap.ArenaAllocator = .init(t.shared.a);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const extension = std.fs.path.extension(x.path);
+    const stem = x.path[0 .. x.path.len - extension.len];
+    const is_first = std.mem.endsWith(u8, stem, side_ends[0]);
+    const start_of = if (is_first) stem[0 .. stem.len - side_ends[0].len] else stem;
+    var paths: [side_ends.len][]const u8 = undefined;
+    for (&paths, side_ends) |*to, end| to.* = try std.mem.concat(a, u8, &.{ start_of, end, extension });
+    // The player was only asked about the picked one
+    if (!is_first or !try t.isThere(x.path)) for (paths) |path| if (try t.isThere(path)) {
+        t.lock.lockUncancelable(io);
+        defer t.lock.unlock(io);
+        return t.told.set(t.shared.a, try std.fmt.allocPrint(a, "Nothing was saved. {s} already exists.", .{path}));
     };
-    var out: Ranges = undefined;
-    for (&out, least, most) |*o, l, m| o.* = .{ floatOf(l) / whole, floatOf(m) / whole };
-    return out;
+    for (paths, 0..) |path, i| {
+        const one = try image.side(@intCast(i));
+        defer one.drop();
+        try t.saveOne(x, one, path);
+    }
 }
 
-fn floatOf(v: anytype) f32 {
-    return if (@TypeOf(v) == u8) @floatFromInt(v) else v;
+fn isThere(t: *Texture, path: []const u8) !bool {
+    return disk.exists(t.shared.api.files(), path);
 }
 
 /// A DDS gets everything unchanged. Other formats get the shown level with its channels, flip and exposure.
-fn save(t: *Texture, x: Export) !void {
+fn saveOne(t: *Texture, x: *const Export, from: W.Image, path: []const u8) !void {
     const as = x.as;
     const whole = as == .dds;
-    const read: W.Image = if (x.read) |r| try rt.awaitFor(io, r, read_within) else .none;
-    defer read.drop();
-    const from = if (x.read != null) read else if (whole) t.image else t.level;
-    if (from.table == null) return;
     var look = x.look;
     look.exposure = 0;
     if (as != .png) look.isClipped = false;
-    // An asset's `level` is only that one
-    look.level = .from(if (x.read != null) x.level else 0);
+    look.level = .from(x.level);
     const image = if (whole) from else try from.edited(look);
     defer if (!whole) image.drop();
     const file = try image.encode(as);
@@ -403,15 +522,11 @@ fn save(t: *Texture, x: Export) !void {
     var arena: std.heap.ArenaAllocator = .init(t.shared.a);
     defer arena.deinit();
     const a = arena.allocator();
-    const level = if (whole or x.level == 0) "" else try std.fmt.allocPrint(a, "_mip{d}", .{x.level});
-    const path = try std.fmt.allocPrint(a, "Wraith/Textures/{s}{s}.{s}", .{ std.fs.path.stem(x.name), level, @tagName(as) });
-    const files = t.shared.api.files();
-    try files.write(.pictures, path, file.bytes.slice());
-    const full = try a.dupe(u8, (try files.fullPath(.pictures, path)));
+    try disk.write(t.shared.api.files(), path, file.bytes.slice());
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    try t.saved.set(t.shared.a, full);
-    try t.told.set(t.shared.a, try std.fmt.allocPrint(a, "Saved as {s}", .{full}));
+    try t.saved.set(t.shared.a, path);
+    try t.told.set(t.shared.a, try std.fmt.allocPrint(a, "Saved as {s}", .{path}));
 }
 
 // Building
@@ -420,17 +535,22 @@ fn save(t: *Texture, x: Export) !void {
 pub fn build(t: *Texture, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    const look = t.wanted.look;
-    tools.with(.{ .key = .from("fit"), .size = .small, .on = t.zoom == 0, .tip = .from("All") }).button("Fit", .init(t, fit));
-    tools.with(.{ .key = .from("one"), .size = .small, .on = t.zoom == 1, .tip = .from("Actual size") }).button("1:1", .init(t, oneToOne));
+    const look = t.look;
+    try t.buildParts(a, tools);
+    if (t.isAround()) {
+        tools.with(.{ .key = .from("ahead"), .size = .small, .on = t.yaw == 0 and t.pitch == 0 and t.field == usual_field, .tip = .from("Looks straight ahead") }).button("Reset", .init(t, lookAhead));
+    } else {
+        tools.with(.{ .key = .from("fit"), .size = .small, .on = t.zoom == 0, .tip = .from("All") }).button("Fit", .init(t, fit));
+        tools.with(.{ .key = .from("one"), .size = .small, .on = t.zoom == 1, .tip = .from("Actual size") }).button("1:1", .init(t, oneToOne));
+    }
     for ([_][]const u8{ "R", "G", "B", "A" }, [_]bool{ look.red, look.green, look.blue, look.alpha }, 0..) |label, on, i|
         tools.with(.{ .key = .from(label), .size = .small, .on = on, .tip = .from(if (i == 3) "Alpha" else "Shows one channel in grey") }).button(label, try press(a, flipChannel, .{ t, i }));
     if (t.sizeOf()) |info| {
         const levels = try a.alloc(skry.String, info.levels);
         for (levels, 0..) |*to, i| to.* = .from(units.say(a, "Mip {d}: {d} x {d}", .{ i, side(info.size.width, i), side(info.size.height, i) }));
-        tools.with(.{ .key = .from("level"), .width = 200 }).choice("", @as([]const skry.String, levels), @min(t.wanted.level, info.levels - 1), .init(t, setLevel));
+        tools.with(.{ .key = .from("level"), .width = 200 }).choice("", @as([]const skry.String, levels), @min(t.level, info.levels - 1), .init(t, setLevel));
         const menu = tools.with(.{ .key = .from("export"), .size = .small }).menu("Export");
-        for ([_]W.ImageFile{ .png, .exr, .dds }, [_][]const u8{ "PNG", "EXR", "DDS" }, [_][]const u8{ "Current mip and channels in 8 bits, tone mapped if that's on", "Current mip and channels in full HDR", "The whole texture with every mip" }) |as, label, tip|
+        for ([_]W.ImageFile{ .png, .exr, .dds }, [_][]const u8{ "PNG...", "EXR...", "DDS..." }, [_][]const u8{ "Current mip and channels in 8 bits, tone mapped if that's on", "Current mip and channels in full HDR", "The whole texture with every mip" }) |as, label, tip|
             menu.with(.{ .tip = .from(tip) }).command(label, &.{}, try press(a, exportAs, .{ t, as }));
     }
 
@@ -442,7 +562,13 @@ pub fn build(t: *Texture, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !vo
     sheet.with(.{ .tip = .from("The least is black and the most is white") }).toggle("Stretch brightness", look.isStretched, .init(t, setStretched));
     sheet.with(.{ .tip = .from("Dims HDR so its highlights fit. Off, all above 1 is white") }).toggle("Tone mapping", !look.isClipped, .init(t, setToneMapped));
     sheet.with(.{ .tip = .from("For games that store it inverted") }).toggle("Flip vertically", look.isFlipped, .init(t, setFlipped));
-    if (t.view.table == null) sheet.with(.{ .tip = .from("Read it from the game again") }).button("Reload", .init(t, again));
+    if (t.isAround()) {
+        const least = std.math.radiansToDegrees(@as(f64, least_field));
+        sheet.slider("Field of view", degrees(t.field), .{ .min = least, .max = std.math.radiansToDegrees(@as(f64, most_field)), .step = 1, .unit = .from("°") }, .init(t, setField));
+        sheet.slider("Turn", degrees(t.yaw), .{ .min = -180, .max = 180, .step = 1, .unit = .from("°") }, .init(t, setYaw));
+        sheet.slider("Tilt", degrees(t.pitch), .{ .min = -90, .max = 90, .step = 1, .unit = .from("°") }, .init(t, setPitch));
+    }
+    if (t.asked != null) sheet.with(.{ .tip = .from("Read it from the game again") }).button("Reload", .init(t, again));
 
     const problem = t.whyNot();
     if (problem.len > 0) {
@@ -457,21 +583,49 @@ pub fn build(t: *Texture, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !vo
     }
 }
 
+/// What shows a cube one way or another, or picks a layer.
+fn buildParts(t: *Texture, a: std.mem.Allocator, tools: Ui.View) !void {
+    switch (t.parts.is) {
+        .none => {},
+        .sides => {
+            const is_around = t.isAround();
+            if (t.parts.count > 6) tools.with(.{ .key = .from("cube"), .width = 220 }).slider("Cube", @floatFromInt(t.layer / 6), .{ .max = @floatFromInt(t.parts.count / 6 - 1), .step = 1 }, .init(t, setCube));
+            tools.with(.{ .key = .from("3d"), .size = .small, .on = is_around, .tip = .from("Drag to turn, scroll to zoom") }).button("3D", try press(a, turnTo, .{ t, .inside, t.layer }));
+            tools.with(.{ .key = .from("2d"), .size = .small, .on = !is_around }).button("2D", try press(a, turnTo, .{ t, .unfolded, t.layer }));
+            if (is_around) {
+                const other: Mode = if (t.mode == .ball) .inside else .ball;
+                return tools.with(.{ .key = .from("ball"), .size = .small, .on = t.mode == .ball, .tip = .from("Mirrored in a ball") }).button("Ball", try press(a, turnTo, .{ t, other, t.layer }));
+            }
+            var names: [side_names.len + 1]skry.String = undefined;
+            names[0] = .from("All sides");
+            for (names[1..], side_names) |*to, name| to.* = .from(name);
+            tools.with(.{ .key = .from("side"), .width = 125 }).choice("", &names, if (t.mode == .one) t.layer % 6 + 1 else 0, .init(t, setSide));
+        },
+        .layers, .slices => tools.with(.{ .key = .from("layer"), .width = 220 }).slider(if (t.parts.is == .slices) "Slice" else "Layer", @floatFromInt(t.layer), .{ .max = @floatFromInt(t.parts.count - 1), .step = 1 }, .init(t, setLayer)),
+    }
+}
+
+/// Whether it's a cube in 3D.
+fn isAround(t: *const Texture) bool {
+    return t.view.table != null and (t.mode == .inside or t.mode == .ball);
+}
+
+fn degrees(of: f32) f64 {
+    return @round(std.math.radiansToDegrees(@as(f64, of)) * 10) / 10;
+}
+
 const Sizes = struct { size: @FieldType(W.ViewInfo, "size"), levels: u32 };
 
 /// Of its first level. Null until there's one.
 fn sizeOf(t: *const Texture) ?Sizes {
-    if (t.view.table != null) {
-        const info = t.view.info() orelse return null;
-        return .{ .size = info.size, .levels = info.levels };
-    }
-    if (t.image.table == null) return null;
-    const info = t.image.info();
+    if (t.view.table == null) return null;
+    const info = t.view.info() orelse return null;
     return .{ .size = info.size, .levels = info.levels };
 }
 
 fn whyNot(t: *const Texture) []const u8 {
-    return if (t.view.table != null) t.view.problem() else t.problem.get();
+    if (t.problem.get().len > 0 or t.view.table == null) return t.problem.get();
+    return t.view.problem();
 }
 
 fn side(of: u32, level: usize) u32 {
@@ -490,17 +644,21 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
     const style: Ui.TextStyle = .{ .font = .code, .size = 12, .color = colors.dim, .room = all.x - 16, .fit = .cut };
     const says: Vec2f = .{ .x = 8, .y = room.y + 4 };
     const busy = t.working;
-    // A view's task only exports
-    const doing: [2][]const u8 = if (t.view.table != null) .{ ", exporting...", "   Exporting..." } else .{ ", updating...", "   Updating..." };
+    const doing: [2][]const u8 = if (t.isAsked()) .{ ", updating...", "   Updating..." } else .{ ", exporting...", "   Exporting..." };
     if (room.x < 8 or room.y < 8) return null;
     const d = given.within(.zero, room);
-    const on: On = (if (t.view.table != null) t.viewed(d) else t.pictured()) orelse {
+    const on: On = t.viewed(d) orelse {
         // Its problem's above it
         if (t.whyNot().len == 0 and (busy or t.view.table != null)) Ghost.draw(t.shared, given, all, units.say(a, "Opening {s}", .{t.name.get()}));
         return null;
     };
     const look = on.look;
-    const size: Vec2f = .{ .x = @floatFromInt(on.wide), .y = @floatFromInt(on.high) };
+    if (t.isAround()) {
+        t.drawAround(a, given, d, room, &on, says, style);
+        return null;
+    }
+    const is_cross = t.mode == .unfolded;
+    const size: Vec2f = .{ .x = @floatFromInt(if (is_cross) on.wide * 4 else on.wide), .y = @floatFromInt(if (is_cross) on.high * 3 else on.high) };
     var scale = if (t.zoom > 0) t.zoom else @max(@min(room.x / size.x, room.y / size.y), min_zoom);
 
     const area = d.area(1, .zero, room);
@@ -525,16 +683,21 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
 
     d.rect(.zero, room, d.colors().well, 0, 0);
     const colours = @as(u32, @intFromBool(look.red)) + @intFromBool(look.green) + @intFromBool(look.blue);
-    if (look.alpha and colours > 0 and on.isSeeThrough(t)) checks(a, d, from, drawn, room, scale);
+    if (look.alpha and colours > 0 and on.isSeeThrough()) checks(a, d, from, drawn, room, scale);
     const sharp = switch (t.filter) {
         .auto => scale >= 1,
         .nearest => true,
         .smooth => false,
     };
-    if (on.view) |x| x.draw(d, from, drawn, look, sharp) else d.picture(t.picture, from, drawn, 0xFFFFFFFF, sharp);
+    const how: W.CubeLook = .{ .shape = .unfolded, .up = t.up, .from = from, .whole = drawn };
+    if (is_cross) on.view.drawCube(d, .zero, room, look, how, sharp) else on.view.draw(d, from, drawn, look, sharp);
 
     const drawn_at: Drawn = .{ .at = from, .size = drawn, .clicked = if (released) |x| partOf(x, from, drawn) else null };
 
+    if (is_cross) {
+        t.sayPixel(a, given, &on, if (area.over) area.at else null, room, how, units.say(a, "{d} x {d} cube, {d:.0}%{s}", .{ on.wide, on.high, scale * 100, if (busy) doing[0] else "" }), says, style);
+        return drawn_at;
+    }
     const at = area.at.sub(from).scale(1 / scale);
     if (!area.over or at.x < 0 or at.y < 0 or at.x >= size.x or at.y >= size.y) {
         _ = given.text(says, units.say(a, "{d} x {d}, {d:.0}%{s}", .{ on.wide, on.high, scale * 100, if (busy) doing[0] else "" }), style);
@@ -543,56 +706,83 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
     const x: u32 = @trunc(at.x);
     const down: u32 = @trunc(at.y);
     const y = if (look.isFlipped) on.high - 1 - down else down;
-    const p = if (on.view) |v| read: {
-        const p = v.pixel(x, y) orelse {
-            _ = given.text(says, units.say(a, "{d}, {d}", .{ x, y }), style);
-            return drawn_at;
-        };
-        break :read [4]f32{ p.x, p.y, p.z, p.w };
-    } else pixelAt(t.level, t.level.info(), @as(usize, y) * on.wide + x);
-    _ = given.text(says, units.say(a, "{d}, {d}   R {d:.3}  G {d:.3}  B {d:.3}  A {d:.3}{s}", .{ x, y, p[0], p[1], p[2], p[3], if (busy) doing[1] else "" }), style);
+    const p = on.view.pixel(x, y) orelse {
+        _ = given.text(says, units.say(a, "{d}, {d}", .{ x, y }), style);
+        return drawn_at;
+    };
+    _ = given.text(says, units.say(a, "{d}, {d}   R {d:.3}  G {d:.3}  B {d:.3}  A {d:.3}{s}", .{ x, y, p.x, p.y, p.z, p.w, if (busy) doing[1] else "" }), style);
     return drawn_at;
+}
+
+/// A cube in 3D. Dragging turns it, the wheel zooms.
+fn drawAround(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, d: Ui.Draw, room: Vec2f, on: *const On, says: Vec2f, style: Ui.TextStyle) void {
+    const area = d.area(1, .zero, room);
+    const is_ball = t.mode == .ball;
+    const near = @tan(usual_field / 2.0) / @tan(t.field / 2);
+    const ball = @min(room.x, room.y) * 0.9 * near;
+    if (area.held and !area.pressed) {
+        const by = area.at.sub(t.was);
+        // What's under the mouse stays there, near the middle
+        const each = if (is_ball) 4 / ball else -2 * @tan(t.field / 2) / room.y;
+        t.yaw = std.math.wrap(t.yaw + by.x * each, std.math.pi);
+        t.pitch = std.math.clamp(t.pitch - by.y * each, -std.math.pi / 2.0, std.math.pi / 2.0);
+    }
+    t.was = area.at;
+    t.down = null;
+    if (area.over and area.wheel != 0) t.field = std.math.clamp(2 * std.math.atan(@tan(t.field / 2) * std.math.pow(f32, 1.15, area.wheel)), least_field, most_field);
+    d.rect(.zero, room, d.colors().well, 0, 0);
+    var how: W.CubeLook = .{ .shape = if (is_ball) .ball else .inside, .yaw = t.yaw, .pitch = t.pitch, .up = t.up, .fieldOfView = t.field };
+    if (is_ball) {
+        how.whole = .{ .x = ball, .y = ball };
+        how.from = room.sub(how.whole).scale(0.5);
+    } else if (on.look.alpha and on.isSeeThrough()) checks(a, d, .zero, room, room, 1);
+    on.view.drawCube(d, .zero, room, on.look, how, t.filter == .nearest);
+    t.sayPixel(a, given, on, if (area.over) area.at else null, room, how, if (is_ball) units.say(a, "{d} x {d} cube", .{ on.wide, on.high }) else units.say(a, "{d} x {d} cube, {d:.0}° field of view", .{ on.wide, on.high, degrees(t.field) }), says, style);
+}
+
+/// The pixel of a cube at `at`, or `otherwise`.
+fn sayPixel(_: *const Texture, a: std.mem.Allocator, given: Ui.Draw, on: *const On, at: ?Vec2f, room: Vec2f, how: W.CubeLook, otherwise: []const u8, says: Vec2f, style: Ui.TextStyle) void {
+    const said = said: {
+        const p = on.view.cubePixel(at orelse break :said otherwise, room, on.look, how) orelse break :said otherwise;
+        const c = p.value.get() orelse break :said units.say(a, "{s} {d}, {d}", .{ side_names[p.side], p.x, p.y });
+        break :said units.say(a, "{s} {d}, {d}   R {d:.3}  G {d:.3}  B {d:.3}  A {d:.3}", .{ side_names[p.side], p.x, p.y, c.x, c.y, c.z, c.w });
+    };
+    _ = given.text(says, said, style);
 }
 
 /// What's drawn, and the size of its level.
 const On = struct {
-    /// Null for the asset's.
-    view: ?W.TextureView,
+    view: W.TextureView,
     look: W.ImageEdit,
     wide: u32,
     high: u32,
 
-    fn isSeeThrough(on: On, t: *const Texture) bool {
-        const view = on.view orelse return t.ranges[3][0] < 1;
-        return (view.range() orelse return false).least.w < 1;
+    fn isSeeThrough(on: On) bool {
+        return (on.view.range() orelse return false).least.w < 1;
     }
 };
 
-fn pictured(t: *const Texture) ?On {
-    if (t.picture.table == null or t.level.table == null) return null;
-    if (t.working and !t.wanted.isSame(t.shown)) return null;
-    const size = t.level.info().size;
-    return .{ .view = null, .look = t.has.look, .wide = size.width, .high = size.height };
-}
-
 /// The last one for a moment, so going through many doesn't flash. Null while there's neither.
 fn viewed(t: *Texture, d: Ui.Draw) ?On {
-    if (t.view.info()) |info| {
+    const is_there = t.view.table != null;
+    if (if (is_there) t.view.info() else null) |info| {
         if (!t.is_seen) {
             t.is_seen = true;
-            t.wanted.look.isStretched = info.data;
+            if (t.is_new) t.look.isStretched = info.data;
             if (t.last) |x| x.view.drop();
             t.last = null;
         }
         if (!t.is_ranged) if (t.view.range()) |range| {
             t.is_ranged = true;
             // All of it would be invisible
-            if (range.most.w == 0) t.wanted.look.alpha = false;
+            if (t.is_new and range.most.w == 0) t.look.alpha = false;
+            t.is_new = false;
         };
         return onOf(t.view, info, t.lookOf());
     }
     // Drawing it is what asks for it
-    t.view.draw(d, .zero, .{ .x = 1, .y = 1 }, t.lookOf(), true);
+    const dot: Vec2f = .{ .x = 1, .y = 1 };
+    if (is_there) if (t.mode == .one) t.view.draw(d, .zero, dot, t.lookOf(), true) else t.view.drawCube(d, .zero, dot, t.lookOf(), .{}, true);
     const x = t.last orelse return null;
     if (units.nanos(t.shared.api) -| x.since > last_ns) {
         x.view.drop();
@@ -616,21 +806,6 @@ pub fn partOf(x: Vec2f, from: Vec2f, size: Vec2f) ?Vec2f {
 /// The new center when zooming by `by`, keeping what's at `at` in place.
 fn zoomed(pan: Vec2f, at: Vec2f, by: f32) Vec2f {
     return at.sub(at.sub(pan).scale(by));
-}
-
-fn pixelAt(image: W.Image, info: W.ImageInfo, i: usize) [4]f32 {
-    const pixels = image.pixels();
-    var out: [4]f32 = undefined;
-    switch (info.format) {
-        .r8g8b8a8_unorm => for (&out, pixels[i * 4 ..][0..4]) |*o, v| {
-            o.* = @as(f32, @floatFromInt(v)) / 255;
-        },
-        .r32g32b32a32_sfloat => out = @bitCast(pixels[i * 16 ..][0..16].*),
-        else => for (&out, @as([4]f16, @bitCast(pixels[i * 8 ..][0..8].*))) |*o, v| {
-            o.* = v;
-        },
-    }
-    return out;
 }
 
 /// The visible part of a checkerboard under it, with bigger squares if there'd be too many.
@@ -671,18 +846,17 @@ pub fn inspect(t: *Texture, a: std.mem.Allocator, f: Facts) void {
     const info = t.sizeOf() orelse return;
     const is = f.head("picture", "Picture");
     is.say("Size", .plain, units.say(a, "{d} x {d}", .{ info.size.width, info.size.height }));
-    const is_view = t.view.table != null;
-    const format: ?Gpu.Format = if (is_view) (if (t.view.info()) |x| x.format.get() else null) else t.image.info().format;
-    if (format) |x| is.say("Format", .plain, formatName(a, x));
+    const format: ?Gpu.Format = if (t.view.info()) |x| x.format.get() else null;
+    if (format) |f_| is.say("Format", .plain, formatName(a, f_));
     is.say("Mips", .plain, units.count(a, info.levels));
-    if (!is_view) is.say("In memory", .plain, units.size(a, t.image.pixels().len));
-    if (format) |x| is.say("sRGB", .plain, if (isSrgb(x)) "yes" else "no");
-    const ranges: Ranges = if (is_view) ranges: {
-        const x = t.view.range() orelse return;
-        break :ranges .{ .{ x.least.x, x.most.x }, .{ x.least.y, x.most.y }, .{ x.least.z, x.most.z }, .{ x.least.w, x.most.w } };
-    } else if (t.level.table != null) t.ranges else return;
+    if (t.has != null) {
+        is.say("In memory", .plain, units.size(a, t.image.pixels().len));
+    }
+    if (format) |f_| is.say("sRGB", .plain, if (isSrgb(f_)) "yes" else "no");
+    const x = t.view.range() orelse return;
+    const ranges = [4][2]f32{ .{ x.least.x, x.most.x }, .{ x.least.y, x.most.y }, .{ x.least.z, x.most.z }, .{ x.least.w, x.most.w } };
     is.say("See-through", .plain, if (ranges[3][0] < 1) "yes" else "no");
-    const r = f.head("ranges", units.say(a, "What's in mip {d}", .{@min(if (is_view) t.wanted.level else t.has.level, info.levels -| 1)}));
+    const r = f.head("ranges", units.say(a, "What's in mip {d}", .{@min(t.level, info.levels -| 1)}));
     for ([_][]const u8{ "Red", "Green", "Blue", "Alpha" }, ranges) |label, range| r.say(label, .plain, if (range[0] == range[1]) units.say(a, "{d:.3}", .{range[0]}) else units.say(a, "{d:.3} to {d:.3}", .{ range[0], range[1] }));
 }
 
@@ -716,6 +890,39 @@ fn oneToOne(t: *Texture) void {
     t.pan = .zero;
 }
 
+fn lookAhead(t: *Texture) void {
+    t.yaw = 0;
+    t.pitch = 0;
+    t.field = usual_field;
+}
+
+fn setYaw(t: *Texture, to: f64) void {
+    t.yaw = @floatCast(std.math.degreesToRadians(to));
+}
+
+fn setPitch(t: *Texture, to: f64) void {
+    t.pitch = @floatCast(std.math.degreesToRadians(to));
+}
+
+fn setField(t: *Texture, to: f64) void {
+    t.field = std.math.clamp(@as(f32, @floatCast(std.math.degreesToRadians(to))), least_field, most_field);
+}
+
+/// 0 is all of them.
+fn setSide(t: *Texture, to: u32) void {
+    t.turnTo(if (to == 0) .unfolded else .one, firstOf(t.layer) + (to -| 1));
+}
+
+fn setCube(t: *Texture, to: f64) void {
+    const last: f64 = @floatFromInt(t.parts.count / 6 - 1);
+    t.turnTo(t.mode, @as(u32, @trunc(@round(std.math.clamp(to, 0, last)))) * 6 + t.layer % 6);
+}
+
+fn setLayer(t: *Texture, to: f64) void {
+    const last: f64 = @floatFromInt(t.parts.count - 1);
+    t.turnTo(.one, @trunc(@round(std.math.clamp(to, 0, last))));
+}
+
 fn setFilter(t: *Texture, to: u32) void {
     t.filter = @fromBackingInt(@min(to, 2));
 }
@@ -723,43 +930,38 @@ fn setFilter(t: *Texture, to: u32) void {
 fn flipChannel(t: *Texture, i: usize) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    const look = &t.wanted.look;
+    const look = &t.look;
     const all: [4]*bool = .{ &look.red, &look.green, &look.blue, &look.alpha };
     const on = all[i];
     on.* = !on.*;
-    t.start();
 }
 
 fn setStretched(t: *Texture, on: bool) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    t.wanted.look.isStretched = on;
-    t.start();
+    t.look.isStretched = on;
 }
 
 fn setToneMapped(t: *Texture, on: bool) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    t.wanted.look.isClipped = !on;
+    t.look.isClipped = !on;
     // The next ones opened are the same
     t.shared.clips_textures = !on;
-    t.start();
 }
 
 fn setFlipped(t: *Texture, on: bool) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    t.wanted.look.isFlipped = on;
+    t.look.isFlipped = on;
     // The next ones opened are the same way up
     t.shared.flips_textures = on;
-    t.start();
 }
 
 fn setExposure(t: *Texture, to: f64) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    t.wanted.look.exposure = @floatCast(to);
-    t.start();
+    t.look.exposure = @floatCast(to);
 }
 
 fn resetExposure(t: *Texture) void {
@@ -769,30 +971,76 @@ fn resetExposure(t: *Texture) void {
 fn setLevel(t: *Texture, to: u32) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    t.wanted.level = to;
-    t.start();
+    t.level = to;
 }
 
 fn exportAs(t: *Texture, as: W.ImageFile) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
+    if (t.asking != null or t.group.table == null) return;
     t.told.clear();
     t.saved.clear();
-    const read = if (t.view.table != null) t.source.read(t.shared) orelse {
+    const read = if (t.asked == null) t.source.read(t.shared) orelse {
         t.told.set(t.shared.a, "Its frame's gone.") catch {};
         return;
     } else null;
-    const name = t.shared.a.dupe(u8, t.name.get()) catch {
+    const side_shown = if (t.mode == .one and t.parts.is == .sides) t.layer else null;
+    const name = t.nameFor(as, side_shown) catch {
         if (read) |x| x.drop();
         t.told.set(t.shared.a, "Out of memory.") catch {};
         return;
     };
-    if (t.exporting) |x| x.drop(t.shared.a);
-    t.exporting = if (read != null)
-        .{ .as = as, .read = read, .look = t.wanted.look, .level = t.wanted.level, .name = name }
-    else
-        .{ .as = as, .read = null, .look = t.has.look, .level = t.has.level, .name = name };
+    const x: Export = .{ .as = as, .of = t.asked, .read = read, .side = side_shown, .look = t.look, .level = t.level, .path = name };
+    if (t.group.start(.init(t, askWhere))) t.asking = x else x.drop(t.shared.a);
+}
+
+/// What it's called to start with.
+fn nameFor(t: *const Texture, as: W.ImageFile, of_side: ?u32) ![]const u8 {
+    const a = t.shared.a;
+    const stem = std.fs.path.stem(t.name.get());
+    const whole = as == .dds;
+    const end = if (of_side) |i| side_ends[i] else if (!whole and t.parts.is == .sides) side_ends[0] else "";
+    if (whole or t.level == 0) return std.fmt.allocPrint(a, "{s}{s}.{t}", .{ stem, end, as });
+    return std.fmt.allocPrint(a, "{s}_mip{d}{s}.{t}", .{ stem, t.level, end, as });
+}
+
+/// In a task of its own.
+fn askWhere(t: *Texture) void {
+    var arena: std.heap.ArenaAllocator = .init(t.shared.a);
+    defer arena.deinit();
+    const x = x: {
+        t.lock.lockUncancelable(io);
+        defer t.lock.unlock(io);
+        break :x t.asking.?;
+    };
+    const picked = t.place(arena.allocator(), &x);
+    if (picked) |_| {} else |err| t.fail(&t.told, err);
+    t.lock.lockUncancelable(io);
+    defer t.lock.unlock(io);
+    t.asking = null;
+    // Null if it's cancelled
+    const path = (picked catch null) orelse return x.drop(t.shared.a);
+    t.shared.a.free(x.path);
+    var to = x;
+    to.path = path;
+    t.exports.append(t.shared.a, to) catch {
+        to.drop(t.shared.a);
+        return t.told.set(t.shared.a, "Out of memory.") catch {};
+    };
     t.start();
+}
+
+/// Asks the player.
+fn place(t: *Texture, a: std.mem.Allocator, x: *const Export) !?[]const u8 {
+    const path = try t.shared.api.files().pickPath(.{
+        .what = .save,
+        .title = .from("Export texture"),
+        .kinds = .from(&[_]W.FileKind{.{ .name = .from("Pictures"), .extensions = .from(&[_]skry.String{.from(@tagName(x.as))}) }}),
+        .start = .from(x.path),
+        .tag = .from("texture export"),
+        .folder = .from(try disk.screenshots(a, t.shared.api)),
+    });
+    return if (path.len > 0) try t.shared.a.dupe(u8, path) else null;
 }
 
 fn showSaved(t: *Texture) void {
@@ -822,21 +1070,14 @@ test partOf {
     try testing.expectEqual(null, partOf(.{ .x = 9, .y = 30 }, .{ .x = 10, .y = 5 }, size));
 }
 
-test "the least and most of each channel" {
-    const pixels = [_][4]u8{ .{ 0, 51, 255, 255 }, .{ 255, 51, 0, 255 } };
-    try testing.expectEqual(Ranges{ .{ 0, 1 }, .{ 0.2, 0.2 }, .{ 0, 1 }, .{ 1, 1 } }, rangesIn([4]u8, &pixels, 255));
-}
-
-test isOutdated {
-    const want: Want = .{ .number = 1, .turn = 1 };
-    var now = want;
-    now.look.exposure = 2;
-    try testing.expect(!isOutdated(want, now));
-    now.look.green = false;
-    try testing.expect(isOutdated(want, now));
-    now = want;
-    now.level = 1;
-    try testing.expect(isOutdated(want, now));
+test "what's a cube, and which parts others have" {
+    const of = Parts.of;
+    const square: @FieldType(W.SeenTexture, "size") = .{ .width = 8, .height = 8 };
+    try testing.expectEqual(Parts{ .handle = 1, .is = .sides, .count = 6 }, of(&.{ .handle = 1, .shape = .cube, .size = square }));
+    try testing.expectEqual(Parts{ .handle = 1, .is = .sides, .count = 12 }, of(&.{ .handle = 1, .shape = .flat, .size = square, .layers = 12 }));
+    try testing.expectEqual(Parts{ .handle = 1, .is = .layers, .count = 6 }, of(&.{ .handle = 1, .shape = .flat, .size = .{ .width = 8, .height = 4 }, .layers = 6 }));
+    try testing.expectEqual(Parts{ .handle = 1, .is = .slices, .count = 4 }, of(&.{ .handle = 1, .shape = .volume, .size = square, .depth = 4 }));
+    try testing.expectEqual(Parts{ .handle = 1 }, of(&.{ .handle = 1, .shape = .flat, .size = square }));
 }
 
 test formatName {

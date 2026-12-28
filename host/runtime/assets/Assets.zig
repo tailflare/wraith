@@ -24,7 +24,7 @@ const none = std.math.maxInt(u32);
 const unknown_size = std.math.maxInt(u64);
 
 a: Allocator,
-lock: os.sync.Mutex = .{},
+lock: os.sync.RwLock = .{},
 
 /// By its source and its key.
 all: std.array_hash_map.Auto(Key, Asset) = .empty,
@@ -267,8 +267,8 @@ pub fn unhandle(x: *Assets, handler: *Handler) void {
 
 /// The newest for its type, with a reference to its `thing`, or null.
 pub fn handlerOf(x: *Assets, number: u32) ?*Handler {
-    x.lock.lock();
-    defer x.lock.unlock();
+    x.lock.lockShared();
+    defer x.lock.unlockShared();
     if (number >= x.all.count()) return null;
     const k = &x.all.values()[number];
     if (k.removed) return null;
@@ -300,8 +300,8 @@ pub const Readable = struct {
 
 /// The asset `number` is and what reads it. Its ids are in `a`.
 pub fn readable(x: *Assets, a: Allocator, number: u32) error{ OutOfMemory, NotFound, Unsupported }!Readable {
-    x.lock.lock();
-    defer x.lock.unlock();
+    x.lock.lockShared();
+    defer x.lock.unlockShared();
     if (number >= x.all.count()) return error.NotFound;
     const k = &x.all.values()[number];
     if (k.removed) return error.NotFound;
@@ -713,8 +713,8 @@ fn nameOf(ids: []const W.AssetId) ?W.AssetId {
 // Any thread
 
 pub fn withId(x: *Assets, id: *const W.AssetId) ?u32 {
-    x.lock.lock();
-    defer x.lock.unlock();
+    x.lock.lockShared();
+    defer x.lock.unlockShared();
     const known = x.by_id.get(hashOf(id)) orelse return null;
     if (x.has(known, id)) return known;
     // That one's gone, but another can have the same id
@@ -726,8 +726,8 @@ pub fn withId(x: *Assets, id: *const W.AssetId) ?u32 {
 pub fn idsWith(x: *Assets, a: Allocator, source: u16, id: *const W.AssetId) error{OutOfMemory}!?[]W.AssetId {
     if (x.offers.count.load(.acquire) == 0) return null;
     const i = x.withId(id) orelse return null;
-    x.lock.lock();
-    defer x.lock.unlock();
+    x.lock.lockShared();
+    defer x.lock.unlockShared();
     const k = &x.all.values()[i];
     return if (k.source == source) try a.dupe(W.AssetId, k.ids) else null;
 }
@@ -743,7 +743,7 @@ pub fn find(x: *Assets, a: Allocator, q: W.AssetQuery) error{OutOfMemory}![]u32 
     defer x.a.free(in.folders);
     const without = without: {
         if (!x.enter()) return &.{};
-        defer x.lock.unlock();
+        defer x.lock.unlockShared();
         break :without try x.typesNamed(x.a, q.without.slice());
     };
     defer x.a.free(without);
@@ -754,7 +754,7 @@ pub fn find(x: *Assets, a: Allocator, q: W.AssetQuery) error{OutOfMemory}![]u32 
     while (true) {
         try rows.ensureUnusedCapacity(x.a, stride);
         if (!x.enter()) return &.{};
-        defer x.lock.unlock();
+        defer x.lock.unlockShared();
         const all = x.all.values();
         const end = @min(at + stride, all.len);
         for (all[at..end], at..) |*k, i| {
@@ -802,7 +802,7 @@ fn lookIn(x: *Assets, q: W.AssetQuery) error{OutOfMemory}!?In {
     const path = q.folder.slice();
     if (path.len == 0) return .{};
     if (!x.enter()) return null;
-    defer x.lock.unlock();
+    defer x.lock.unlockShared();
     if (q.isUnnamed) return .{ .from = x.words.find(path) orelse return null };
     const top = x.folders.getIndex(path) orelse return null;
     const within = try x.a.alloc(bool, x.folders.count());
@@ -884,43 +884,53 @@ test natural {
 /// In `a`. Their text stays as long as this does.
 pub fn get(x: *Assets, a: Allocator, numbers: []const u32) error{OutOfMemory}![]W.Asset {
     if (!x.enter()) return &.{};
-    defer x.lock.unlock();
+    defer x.lock.unlockShared();
     var out: std.ArrayList(W.Asset) = try .initCapacity(a, numbers.len);
-    for (numbers) |n| {
-        if (n >= x.all.count()) continue;
-        const k = &x.all.values()[n];
-        if (k.removed) continue;
-        const u: Use = if (k.use == none) .{} else x.uses.items[k.use];
-        const s = &x.sources.items[k.source];
-        out.appendAssumeCapacity(.{
-            .number = n,
-            .plugin = .from(s.plugin),
-            .source = .from(s.title),
-            .kind = k.kind,
-            .ids = .from(k.ids),
-            .naming = k.naming,
-            .type = .from(x.words.at(k.type)),
-            .from = .from(x.words.at(k.from)),
-            .size = .from(if (k.size == unknown_size) null else k.size),
-            .asks = u.asks,
-            .loads = u.loads,
-            .misses = u.misses,
-            .checks = u.checks,
-            .lastUsed = seconds(u.last),
-            .isMissing = u.missing,
-            .isLoaded = u.loaded,
-            .isReadable = s.reader != null,
-            .isHandled = x.handles(k) != null,
-            .key = x.all.keys()[n].key,
-        });
-    }
+    for (numbers) |n| if (x.told(n)) |one| out.appendAssumeCapacity(one);
     return out.items;
+}
+
+/// As `get`, waiting its turn. Null if it's gone.
+pub fn getOne(x: *Assets, number: u32) ?W.Asset {
+    x.lock.lockShared();
+    defer x.lock.unlockShared();
+    return x.told(number);
+}
+
+/// Under `lock`.
+fn told(x: *const Assets, number: u32) ?W.Asset {
+    if (number >= x.all.count()) return null;
+    const k = &x.all.values()[number];
+    if (k.removed) return null;
+    const u: Use = if (k.use == none) .{} else x.uses.items[k.use];
+    const s = &x.sources.items[k.source];
+    return .{
+        .number = number,
+        .plugin = .from(s.plugin),
+        .source = .from(s.title),
+        .kind = k.kind,
+        .ids = .from(k.ids),
+        .naming = k.naming,
+        .type = .from(x.words.at(k.type)),
+        .from = .from(x.words.at(k.from)),
+        .size = .from(if (k.size == unknown_size) null else k.size),
+        .asks = u.asks,
+        .loads = u.loads,
+        .misses = u.misses,
+        .checks = u.checks,
+        .lastUsed = seconds(u.last),
+        .isMissing = u.missing,
+        .isLoaded = u.loaded,
+        .isReadable = s.reader != null,
+        .isHandled = x.handles(k) != null,
+        .key = x.all.keys()[number].key,
+    };
 }
 
 /// In `a`, by name.
 pub fn foldersIn(x: *Assets, a: Allocator, path: []const u8, is_unnamed: bool, but: []const skry.String) error{OutOfMemory}![]W.AssetFolder {
     if (!x.enter()) return &.{};
-    defer x.lock.unlock();
+    defer x.lock.unlockShared();
     const without = try x.typesNamed(a, but);
     var out: std.ArrayList(W.AssetFolder) = .empty;
     if (is_unnamed) {
@@ -954,7 +964,7 @@ pub fn foldersIn(x: *Assets, a: Allocator, path: []const u8, is_unnamed: bool, b
 /// In `a`, by name, with none last.
 pub fn allTypes(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetTypeInfo {
     if (!x.enter()) return &.{};
-    defer x.lock.unlock();
+    defer x.lock.unlockShared();
     var out: std.array_hash_map.String(W.AssetTypeInfo) = .empty;
     for (x.types.keys(), x.types.values()) |t, count| if (count > 0) {
         const name = x.words.at(t);
@@ -982,7 +992,7 @@ pub fn allTypes(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetTypeInfo {
 /// In `a`. Their text stays as long as this does.
 pub fn activity(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetActivity {
     if (!x.enter()) return &.{};
-    defer x.lock.unlock();
+    defer x.lock.unlockShared();
     const first = x.done.first();
     const out = try a.alloc(W.AssetActivity, x.done.len());
     for (out, 0..) |*to, i| {
@@ -1013,7 +1023,7 @@ pub fn activity(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetActivity {
 /// False if it can't be had soon, as a thread the debugger's stopped can be holding it.
 fn enter(x: *Assets) bool {
     for (0..100) |_| {
-        if (x.lock.tryLock()) return true;
+        if (x.lock.tryLockShared()) return true;
         os.thread.sleepMs(1);
     }
     return false;

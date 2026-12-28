@@ -14,6 +14,11 @@ pub const Runner = @import("gate.zig").Runner;
 
 pub const setRunner = @import("gate.zig").setRunner;
 
+/// Where the call a direct detour is on goes back to. 0 outside one.
+pub fn getCaller() usize {
+    return @import("gate.zig").caller;
+}
+
 /// Destroys every hook left, putting their targets back.
 pub const deinit = registry.deinit;
 

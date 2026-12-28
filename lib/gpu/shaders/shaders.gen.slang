@@ -135,6 +135,39 @@ struct Look
 };
 #endif
 
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_CubeShape
+#define SKRY_SLANG_Wraith_Gpu_Shaders_CubeShape
+/// How a whole cube is drawn.
+enum CubeShape : uint
+{
+    inside = 0,
+    /// A mirror ball, from outside.
+    ball = 1,
+    /// All six sides, as a cross.
+    unfolded = 2,
+};
+#endif
+
+#ifndef SKRY_SLANG_Wraith_Gpu_Shaders_Around
+#define SKRY_SLANG_Wraith_Gpu_Shaders_Around
+/// For a cube, drawn as it's looked at.
+struct Around
+{
+    /// What a pixel's place becomes: the first, and what each adds. A side, or half the height or ball, is 1.
+    float2 first;
+    float2 each;
+    float4 right;
+    float4 up;
+    float4 ahead;
+    Wraith.Gpu.Shaders.CubeShape shape;
+    /// The mip a cross is drawn from.
+    float level;
+    /// How wide the edge of a ball is.
+    float edge;
+    uint _pad0;
+};
+#endif
+
 #ifndef SKRY_SLANG_Wraith_Gpu_Shaders_rangeThreads
 #define SKRY_SLANG_Wraith_Gpu_Shaders_rangeThreads
 /// How many threads across and down find a texture's ranges at once.

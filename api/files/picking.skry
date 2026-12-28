@@ -34,4 +34,7 @@ struct PathOptions {
 
     /// Picks with the same tag open where the last one was, in any plugin or game. Those without share one too.
     tag: string = "",
+
+    /// The full path of the folder it opens in the first time. Empty for Documents.
+    folder: string = "",
 }

@@ -85,6 +85,28 @@ trait Tasks {
 
     /// Lets the next waiting for `lock` take it. Any thread.
     fn unlock(lock: *Lock) void;
+
+    /// Shows that the plugin is working on something long, like `Listing assets`, until it's dropped or the plugin unloads. Any thread.
+    /// Null if the plugin is unloading.
+    fn progress(title: string) ?Progress;
+
+    /// Every plugin's `progress`, the oldest first. Any thread.
+    fn allProgress() []const ProgressInfo;
+}
+
+/// Something long a plugin is working on.
+trait Progress: Skry.Owned {
+    /// How much is done, and of how much if that's known. Any thread.
+    fn set(done: u64, total: ?u64) void;
+}
+
+struct ProgressInfo {
+    /// The plugin's id.
+    plugin: string,
+
+    title: string,
+    done: u64,
+    total: ?u64,
 }
 
 /// Tasks to wait for together. Dropping it cancels them and waits.

@@ -171,7 +171,7 @@ fn lookAt(p: *Frame, x: W.SeenTexture) void {
     p.inside_of = .{ .number = t.number, .pass = t.pass, .draw = t.draw, .texture = x };
     _ = p.said.reset(.retain_capacity);
     const name = names.titleOf(p.said.allocator(), &x);
-    const after = t.after(x.handle, t.pass) orelse return p.inside.showView(p.shared.api.graphics().view(x.handle), .{ .texture = x.handle }, false, false, name);
+    const after = t.after(x.handle, t.pass) orelse return p.inside.showTexture(&x, false, false, name);
     p.inside.showView(frame.viewAfter(after.pass, x.handle), .{ .after = .{ .number = t.number, .pass = after.pass, .handle = x.handle } }, false, false, name);
 }
 

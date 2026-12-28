@@ -79,6 +79,9 @@ pub fn setRunner(r: ?*const Runner) void {
     runner.store(r, .release);
 }
 
+/// Where the call this thread's detour is on goes back to. 0 outside one.
+pub threadlocal var caller: usize = 0;
+
 /// Returns where to continue, with all registers unchanged, or 0 if it's handled.
 fn entered(gate: *Gate, frame: *Frame) callconv(.c) usize {
     const hook: *Hook = @alignCast(@fieldParentPtr("gate", gate));
@@ -101,7 +104,10 @@ fn entered(gate: *Gate, frame: *Frame) callconv(.c) usize {
     const args = frame.args();
     var call: C = .{ .hook = hook, .frame = frame, .args = args, .count = @min((os.thread.stackBase() -| args) / @sizeOf(usize), most_args) };
     const span = hook.begin();
+    const outer = caller;
+    caller = frame.caller;
     inside(hook, &call, C.run);
+    caller = outer;
     hook.end(span);
     return 0;
 }

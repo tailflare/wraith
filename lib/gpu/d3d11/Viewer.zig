@@ -9,6 +9,7 @@ const d3d11 = @import("root.zig");
 const On = @import("drawing.zig").On;
 const Shared = @import("../Shared.zig");
 const Views = @import("../Views.zig");
+const Cube = @import("../Cube.zig");
 const Shaders = @import("wraith_gpu_shaders").Wraith.Gpu.Shaders;
 
 const sys = os.sys;
@@ -36,10 +37,15 @@ plains: [6]*D.ID3D11PixelShader,
 ps: *D.ID3D11PixelShader,
 join: *D.ID3D11PixelShader,
 smaller: *D.ID3D11PixelShader,
+around: *D.ID3D11PixelShader,
 cs: *D.ID3D11ComputeShader,
 plain: *D.ID3D11Buffer,
 look: *D.ID3D11Buffer,
+about: *D.ID3D11Buffer,
 raster: *D.ID3D11RasterizerState,
+
+/// How cubes are sampled, smooth and then with sharp pixels.
+samplers: [2]*D.ID3D11SamplerState,
 
 /// A `Shaders.Range` for each channel of what was last measured.
 ranges: *D.ID3D11Buffer,
@@ -94,7 +100,7 @@ pub const Opened = struct {
 
 pub fn init(on: On) Failure!Viewer {
     const d = on.device;
-    var v: Viewer = .{ .on = on, .vs = undefined, .plains = undefined, .ps = undefined, .join = undefined, .smaller = undefined, .cs = undefined, .plain = undefined, .look = undefined, .raster = undefined, .ranges = undefined, .ranges_in = undefined, .ranges_of = undefined, .fence = try .init(d, on.context) };
+    var v: Viewer = .{ .on = on, .vs = undefined, .plains = undefined, .ps = undefined, .join = undefined, .smaller = undefined, .around = undefined, .cs = undefined, .plain = undefined, .look = undefined, .about = undefined, .raster = undefined, .samplers = undefined, .ranges = undefined, .ranges_in = undefined, .ranges_of = undefined, .fence = try .init(d, on.context) };
     errdefer v.fence.deinit();
     try check(d.CreateVertexShader(@constCast(code.vsWhole.ptr), code.vsWhole.len, null, &v.vs));
     errdefer com.release(v.vs);
@@ -110,6 +116,8 @@ pub fn init(on: On) Failure!Viewer {
     errdefer com.release(v.join);
     try check(d.CreatePixelShader(@constCast(code.psSmaller.ptr), code.psSmaller.len, null, &v.smaller));
     errdefer com.release(v.smaller);
+    try check(d.CreatePixelShader(@constCast(code.psAround.ptr), code.psAround.len, null, &v.around));
+    errdefer com.release(v.around);
     try check(d.CreateComputeShader(@constCast(code.csRanges.ptr), code.csRanges.len, null, &v.cs));
     errdefer com.release(v.cs);
     var raster: D.D3D11_RASTERIZER_DESC = .{ .FillMode = .D3D11_FILL_SOLID, .CullMode = .D3D11_CULL_NONE, .DepthClipEnable = sys.of(true) };
@@ -119,6 +127,15 @@ pub fn init(on: On) Failure!Viewer {
     errdefer com.release(v.plain);
     v.look = try on.buffer(@sizeOf(Shaders.Look), .{ .D3D11_BIND_CONSTANT_BUFFER = true });
     errdefer com.release(v.look);
+    v.about = try on.buffer(@sizeOf(Shaders.Around), .{ .D3D11_BIND_CONSTANT_BUFFER = true });
+    errdefer com.release(v.about);
+    var sampler: D.D3D11_SAMPLER_DESC = .{ .Filter = .D3D11_FILTER_ANISOTROPIC, .MaxAnisotropy = 16, .AddressU = .D3D11_TEXTURE_ADDRESS_CLAMP, .AddressV = .D3D11_TEXTURE_ADDRESS_CLAMP, .AddressW = .D3D11_TEXTURE_ADDRESS_CLAMP, .ComparisonFunc = .D3D11_COMPARISON_ALWAYS, .MaxLOD = std.math.floatMax(f32) };
+    try check(d.CreateSamplerState(&sampler, &v.samplers[0]));
+    errdefer com.release(v.samplers[0]);
+    sampler.Filter = .D3D11_FILTER_MIN_MAG_MIP_POINT;
+    sampler.MaxLOD = 0;
+    try check(d.CreateSamplerState(&sampler, &v.samplers[1]));
+    errdefer com.release(v.samplers[1]);
     var desc = ranges_desc;
     desc.Usage = .D3D11_USAGE_DEFAULT;
     desc.BindFlags = .{ .D3D11_BIND_SHADER_RESOURCE = true, .D3D11_BIND_UNORDERED_ACCESS = true };
@@ -141,7 +158,8 @@ pub fn deinit(v: *Viewer, a: std.mem.Allocator) void {
     for (v.opened.values()) |*o| o.deinit();
     v.opened.deinit(a);
     for (v.plains) |x| com.release(x);
-    inline for (.{ "ranges_of", "ranges_in", "ranges", "look", "plain", "raster", "cs", "smaller", "join", "ps", "vs" }) |name| com.release(@field(v, name));
+    for (v.samplers) |x| com.release(x);
+    inline for (.{ "ranges_of", "ranges_in", "ranges", "about", "look", "plain", "raster", "cs", "around", "smaller", "join", "ps", "vs" }) |name| com.release(@field(v, name));
     v.* = undefined;
 }
 
@@ -466,17 +484,19 @@ fn average(v: *Viewer, p: *const Plain, from: [2]u32, target: *Target, size: [2]
     v.fill(v.smaller, target, size);
 }
 
-/// The ranges of what `p` has.
-fn measure(v: *Viewer, p: *const Plain) void {
+/// The ranges of what's in all of `plains`.
+fn measure(v: *Viewer, plains: []const *const Plain) void {
     const cx = v.on.context;
     var none: [4]Shaders.Range = @splat(.{ .least = std.math.maxInt(u32), .most = 0 });
     cx.UpdateSubresource(@ptrCast(v.ranges), 0, null, @ptrCast(&none), 0, 0);
     cx.CSSetShader(v.cs, null, 0);
-    var from: ?*View = p.view;
-    cx.CSSetShaderResources(code.csRangesAt.tex, 1, @ptrCast(&from));
     var to: ?*D.ID3D11UnorderedAccessView = v.ranges_in;
     cx.CSSetUnorderedAccessViews(code.csRangesAt.ranging, 1, @ptrCast(&to), null);
-    cx.Dispatch(std.math.divCeil(u32, p.size[0], Shaders.rangeThreads) catch unreachable, std.math.divCeil(u32, p.size[1], Shaders.rangeThreads) catch unreachable, 1);
+    for (plains) |p| {
+        var from: ?*View = p.view;
+        cx.CSSetShaderResources(code.csRangesAt.tex, 1, @ptrCast(&from));
+        cx.Dispatch(std.math.divCeil(u32, p.size[0], Shaders.rangeThreads) catch unreachable, std.math.divCeil(u32, p.size[1], Shaders.rangeThreads) catch unreachable, 1);
+    }
     cx.ClearState();
 }
 
@@ -523,30 +543,56 @@ pub const Picture = struct {
 
     fn draw(p: *Picture, v: *Viewer, a: std.mem.Allocator, view: *Views.View, x: *Shared, look: Look) Failure!void {
         try p.hear(v, view);
+        errdefer p.is = null;
         const of = &x.of;
         const is_small = view.side != 0;
         var shown = look;
         // It's the texture's
         shown.level = 0;
         if (is_small) shown.stretch = of.isData();
-        const is_new = if (p.is) |is| is.number != x.number else true;
-        const is_drawn = is_new or !std.meta.eql(shown, p.look);
-        if (is_new or (is_drawn and p.plain == null)) {
-            p.is = null;
-            try v.reading.ensureUnusedCapacity(a, 1);
-            try v.plainOf(a, x, &p.plain);
-            x.retain();
-            v.reading.appendAssumeCapacity(.{ .it = x });
-            p.read = .{};
-        }
+        const is_other = !std.meta.eql(shown, p.look);
+        const is_drawn = try p.load(v, a, x, is_other) or is_other;
+        try p.answer(v, view);
+        if (!is_drawn) return;
+        const size = if (is_small) root.fitted(of.size[0], of.size[1], view.side) else of.size;
+        if (p.copy) |c| if (!std.meta.eql(c.size, size)) {
+            c.deinit();
+            p.copy = null;
+        };
+        if (p.copy == null) p.copy = try .init(v, size);
+        if (shown.stretch) v.measure(&.{&p.plain.?});
+        try p.paint(v, &shown, p.copy.?.target, size);
+        v.on.context.GenerateMips(p.copy.?.levels);
+        p.look = shown;
+        if (!is_small) return;
+        p.plain.?.deinit();
+        p.plain = null;
+    }
+
+    /// Has `x` in `plain`, if it's another than it has or it's to be painted without one. False if it had it.
+    fn load(p: *Picture, v: *Viewer, a: std.mem.Allocator, x: *Shared, is_painted: bool) Failure!bool {
+        if (p.is) |is| if (is.number == x.number and (p.plain != null or !is_painted)) return false;
+        p.is = null;
+        try v.reading.ensureUnusedCapacity(a, 1);
+        try v.plainOf(a, x, &p.plain);
+        x.retain();
+        v.reading.appendAssumeCapacity(.{ .it = x });
+        p.read = .{};
+        p.is = .{ .number = x.number, .of = x.of };
+        return true;
+    }
+
+    /// Starts reading what `view` asks for.
+    fn answer(p: *Picture, v: *Viewer, view: *Views.View) Failure!void {
+        const of = &p.is.?.of;
+        const plain = if (p.plain) |*x| x else return;
         var asked = view.asks();
         // A copy can be smaller than what it's of
         if (view.source == .copy) if (asked.at) |*at| for (at, of.size, of.full) |*n, now, all| {
             n.* = scaled(n.*, now, @max(all, 1));
         };
-        const is_told = asked.range and !p.read.range and !p.reading.range and p.reading.at == null;
-        if (is_told or (is_drawn and shown.stretch)) v.measure(&p.plain.?);
-        if (is_told) {
+        if (asked.range and !p.read.range and !p.reading.range and p.reading.at == null) {
+            v.measure(&.{plain});
             var desc = ranges_desc;
             desc.Usage = .D3D11_USAGE_STAGING;
             desc.CPUAccessFlags = .{ .D3D11_CPU_ACCESS_READ = true };
@@ -558,27 +604,15 @@ pub const Picture = struct {
             v.on.context.CopyResource(@ptrCast(p.ranges.?), @ptrCast(v.ranges));
             p.reading.range = true;
         }
-        if (is_drawn) {
-            try p.paint(v, of, &shown, if (is_small) root.fitted(of.size[0], of.size[1], view.side) else of.size);
-            p.look = shown;
-            if (is_small) {
-                p.plain.?.deinit();
-                p.plain = null;
-            }
-        }
-        p.is = .{ .number = x.number, .of = of.* };
         const at = asked.at orelse return;
         if (p.reading.at != null or std.meta.eql(p.read.at, at) or at[0] >= of.size[0] or at[1] >= of.size[1]) return;
         try p.readPixel(v, at);
         p.reading.at = at;
     }
 
-    fn paint(p: *Picture, v: *Viewer, of: *const Shared.Of, look: *const Look, size: [2]u32) Failure!void {
-        if (p.copy) |c| if (!std.meta.eql(c.size, size)) {
-            c.deinit();
-            p.copy = null;
-        };
-        if (p.copy == null) p.copy = try .init(v, size);
+    /// Draws `plain` over `target`, of `size`, by the last ranges if it's stretched.
+    fn paint(p: *const Picture, v: *Viewer, look: *const Look, target: *Target, size: [2]u32) Failure!void {
+        const of = &p.is.?.of;
         var channels: [4]f32 = undefined;
         var only: i32 = -1;
         var count: u32 = 0;
@@ -609,8 +643,7 @@ pub const Picture = struct {
         cx.PSSetShaderResources(code.psLookAt.tex, 1, @ptrCast(&from));
         var ranges: ?*View = v.ranges_of;
         cx.PSSetShaderResources(code.psLookAt.ranges, 1, @ptrCast(&ranges));
-        v.fill(v.ps, p.copy.?.target, size);
-        cx.GenerateMips(p.copy.?.levels);
+        v.fill(v.ps, target, size);
     }
 
     fn readPixel(p: *Picture, v: *Viewer, at: [2]u32) Failure!void {
@@ -658,6 +691,83 @@ pub const Picture = struct {
 
     fn greyOf(of: *const Shared.Of, c: [4]f32) [4]f32 {
         return if (of.grey() == .red) .{ c[0], c[0], c[0], c[3] } else c;
+    }
+};
+
+/// What's drawn of a whole cube. Stays once the game's is gone.
+pub const CubePicture = struct {
+    sides: [6]Picture = @splat(.{}),
+
+    /// Its sides as they're shown, and how they were made.
+    faces: ?Copy.Faces = null,
+
+    look: Look = .{},
+
+    /// They're drawn on this, as it's looked at.
+    copy: ?Copy = null,
+
+    how: ?struct { of: Cube, sharp: bool } = null,
+
+    pub fn deinit(p: *CubePicture) void {
+        for (&p.sides) |*x| x.deinit();
+        if (p.faces) |x| x.deinit();
+        if (p.copy) |x| x.deinit();
+        p.* = .{};
+    }
+
+    /// `copies` of `what`'s sides, on `size` pixels. The last one if they can't be opened, or 0. Clears the device's state.
+    pub fn show(p: *CubePicture, v: *Viewer, a: std.mem.Allocator, what: *const Views.ShownCube, copies: [6]*Shared, size: [2]u32) shared.Texture {
+        p.draw(v, a, what, copies, size) catch |err| {
+            if (err != error.DeviceLost) what.sides[0].failedHere(err, &copies[0].shape);
+        };
+        return if (p.copy) |c| @intFromPtr(c.view) else 0;
+    }
+
+    fn draw(p: *CubePicture, v: *Viewer, a: std.mem.Allocator, what: *const Views.ShownCube, copies: [6]*Shared, size: [2]u32) Failure!void {
+        const side = copies[0].of.size[0];
+        // Another level's come for some of them
+        for (copies) |x| if (!std.meta.eql(x.of.size, .{ side, side })) return;
+        errdefer for (&p.sides) |*x| {
+            x.is = null;
+        };
+        var look = what.look;
+        look.level = 0;
+        // All of it is
+        look.flip = false;
+        var is_painted = !std.meta.eql(look, p.look);
+        var plains: [6]*const Plain = undefined;
+        for (&p.sides, copies, what.sides, &plains) |*x, copy, view, *plain| {
+            try x.hear(v, view);
+            if (try x.load(v, a, copy, true)) is_painted = true;
+            try x.answer(v, view);
+            plain.* = &x.plain.?;
+        }
+        const cx = v.on.context;
+        if (is_painted) {
+            if (p.faces) |f| if (f.size != side) {
+                f.deinit();
+                p.faces = null;
+            };
+            if (p.faces == null) p.faces = try .init(v, side);
+            if (look.stretch) v.measure(&plains);
+            for (&p.sides, p.faces.?.targets) |*x, target| try x.paint(v, &look, target, .{ side, side });
+            cx.GenerateMips(p.faces.?.levels);
+            p.look = look;
+        }
+        if (p.copy) |c| if (!std.meta.eql(c.size, size)) {
+            c.deinit();
+            p.copy = null;
+        };
+        const is_same = p.copy != null and p.how != null and p.how.?.sharp == what.sharp and std.meta.eql(p.how.?.of, what.how);
+        if (is_same and !is_painted) return;
+        if (p.copy == null) p.copy = try .init(v, size);
+        try v.put(Shaders.Around, v.about, what.how.around(.{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, @floatFromInt(side)));
+        cx.PSSetConstantBuffers(code.psAroundAt.around, 1, &v.about);
+        var from: ?*View = p.faces.?.view;
+        cx.PSSetShaderResources(code.psAroundAt.sides, 1, @ptrCast(&from));
+        cx.PSSetSamplers(code.psAroundAt.smp, 1, &v.samplers[@intFromBool(what.sharp)]);
+        v.fill(v.around, p.copy.?.target, size);
+        p.how = .{ .of = what.how, .sharp = what.sharp };
     }
 };
 
@@ -716,6 +826,55 @@ pub const Copy = struct {
         com.release(c.view);
         com.release(c.target);
     }
+
+    /// As one of a cube, whose sides are drawn into.
+    pub const Faces = struct {
+        size: u32,
+        targets: [6]*Target,
+        view: *View,
+        levels: *View,
+
+        fn init(v: *Viewer, size: u32) Failure!Faces {
+            const d = v.on.device;
+            var desc: D.D3D11_TEXTURE2D_DESC = .{
+                .Width = size,
+                .Height = size,
+                .MipLevels = 0,
+                .ArraySize = 6,
+                .Format = .DXGI_FORMAT_R8G8B8A8_TYPELESS,
+                .SampleDesc = .{ .Count = 1 },
+                .Usage = .D3D11_USAGE_DEFAULT,
+                .BindFlags = .{ .D3D11_BIND_SHADER_RESOURCE = true, .D3D11_BIND_RENDER_TARGET = true },
+                .MiscFlags = .{ .D3D11_RESOURCE_MISC_GENERATE_MIPS = true, .D3D11_RESOURCE_MISC_TEXTURECUBE = true },
+            };
+            var texture: *Texture = undefined;
+            try check(d.CreateTexture2D(&desc, null, &texture));
+            // Its views hold it
+            defer com.release(texture);
+            var f: Faces = .{ .size = size, .targets = undefined, .view = undefined, .levels = undefined };
+            var made: usize = 0;
+            errdefer for (f.targets[0..made]) |x| com.release(x);
+            for (&f.targets, 0..) |*to, i| {
+                var into: D.D3D11_RENDER_TARGET_VIEW_DESC = .{ .Format = .DXGI_FORMAT_R8G8B8A8_UNORM, .ViewDimension = .D3D11_RTV_DIMENSION_TEXTURE2DARRAY };
+                into.Anonymous = .{ .Texture2DArray = .{ .FirstArraySlice = @intCast(i), .ArraySize = 1 } };
+                try check(d.CreateRenderTargetView(@ptrCast(texture), &into, to));
+                made += 1;
+            }
+            var look: D.D3D11_SHADER_RESOURCE_VIEW_DESC = .{ .Format = .DXGI_FORMAT_R8G8B8A8_UNORM, .ViewDimension = .D3D_SRV_DIMENSION_TEXTURECUBE };
+            look.Anonymous = .{ .TextureCube = .{ .MipLevels = std.math.maxInt(u32) } };
+            try check(d.CreateShaderResourceView(@ptrCast(texture), &look, &f.view));
+            errdefer com.release(f.view);
+            look.Format = .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+            try check(d.CreateShaderResourceView(@ptrCast(texture), &look, &f.levels));
+            return f;
+        }
+
+        fn deinit(f: Faces) void {
+            com.release(f.levels);
+            com.release(f.view);
+            for (f.targets) |x| com.release(x);
+        }
+    };
 };
 
 /// Gives the exact bytes of `Shared` textures, and makes smaller ones, on its own device. Any thread, one at a time.

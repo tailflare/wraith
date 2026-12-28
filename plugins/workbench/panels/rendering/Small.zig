@@ -86,7 +86,7 @@ pub const One = struct {
     fn drawLarge(x: *One, d: Ui.Draw, all: Vec2f) void {
         const s = x.of;
         if (x.view.table == null) x.view = switch (x.what) {
-            .now => |handle| s.shared.api.graphics().view(handle),
+            .now => |handle| s.shared.api.graphics().view(handle, .{}),
             .after => |t| if (s.frame) |f| f.viewAfter(t.pass, t.handle) else .none,
         };
         d.rect(.zero, all, d.colors().well, 2, 0);

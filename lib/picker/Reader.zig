@@ -67,9 +67,12 @@ pub const Options = struct {
     start: []const u8,
 
     /// Whether `start` is a folder.
-    folder: bool,
+    is_folder: bool,
 
     tag: []const u8,
+
+    /// Where the tag's first one opens, or empty.
+    folder: []const u8,
     memory: ?[]const u8,
 };
 
@@ -209,12 +212,12 @@ fn begin(r: *Reader) !void {
         r.known = known;
     }
     const from = r.options.start;
-    const usual = memory.of(r.options.tag) orelse known.documents orelse if (roots.len > 0) roots[0] else "C:\\";
+    const usual = memory.of(r.options.tag) orelse (if (r.options.folder.len > 0) r.options.folder else null) orelse known.documents orelse if (roots.len > 0) roots[0] else "C:\\";
     const whole = std.fs.path.isAbsolute(from);
     const at = if (whole) from else usual;
-    const f = try startAt(r.a, at, r.options.folder or !whole);
+    const f = try startAt(r.a, at, r.options.is_folder or !whole);
     errdefer f.deinit();
-    if (!whole and !r.options.folder) f.name = try f.arena.allocator().dupe(u8, from);
+    if (!whole and !r.options.is_folder) f.name = try f.arena.allocator().dupe(u8, from);
     r.give(f);
 }
 

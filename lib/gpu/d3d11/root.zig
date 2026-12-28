@@ -175,7 +175,9 @@ pub const Device = struct {
         const source = try textureOf(texture, why);
         defer com.release(source);
         const desc = describe(source);
-        return d.copyPart(context, @ptrCast(source), desc.Format, .{ desc.Width, desc.Height }, desc.MipLevels, desc.SampleDesc.Count, null, part, why);
+        var its = part;
+        its.layer = @min(part.layer, desc.ArraySize - 1);
+        return d.copyPart(context, @ptrCast(source), desc.Format, .{ desc.Width, desc.Height }, desc.MipLevels, desc.SampleDesc.Count, null, its, why);
     }
 
     /// `depth` is null for one that isn't 3D.

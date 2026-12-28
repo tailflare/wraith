@@ -103,6 +103,11 @@ pub fn inSystemTree(path: []const u8) bool {
     return false;
 }
 
+/// Whether `path` came with a device's driver, like its overlay's DLLs.
+pub fn isDrivers(path: []const u8) bool {
+    return std.ascii.findIgnoreCase(path, "\\DriverStore\\FileRepository\\") != null;
+}
+
 /// Its optional header and section headers.
 const Headers = struct {
     optional: usize,
@@ -362,6 +367,12 @@ pub const Watch = struct {
 };
 
 const testing = std.testing;
+
+test "a driver's DLLs" {
+    try testing.expect(isDrivers("C:\\Windows\\System32\\DriverStore\\FileRepository\\card.inf_amd64_1\\overlay.dll"));
+    try testing.expect(!isDrivers("C:\\Windows\\System32\\d3d11.dll"));
+    try testing.expect(!isDrivers("D:\\Games\\Example\\overlay.dll"));
+}
 
 test "modules by name and address, their headers and exports" {
     const k32 = findBase("kernel32.dll").?;

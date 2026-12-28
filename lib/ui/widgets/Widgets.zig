@@ -241,7 +241,7 @@ pub fn canvas(w: *Widgets, id: [*:0]const u8, r: Rect, options: Canvas.Options) 
 
 /// `of` filling `r`, as much as is inside a convex outline.
 pub fn picture(w: *Widgets, p: paint.Painter, of: Pictures.Picture, points: []const Vec2f, r: Rect, color: Color, sharp: bool) void {
-    p.picture(points, &(w.pictures.ref(w.a, of) orelse return), r, color, sharp);
+    p.picture(points, &(w.pictures.ref(w.a, of, .{ .x = r.w, .y = r.h }) orelse return), r, color, sharp);
 }
 
 /// A clickable place, and whether the mouse is on it. Controls in it must come after.

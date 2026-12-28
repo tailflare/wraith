@@ -197,6 +197,15 @@ struct GameTexture {
     /// Leaves out levels bigger than this where it can. 0 for all.
     largest: u32 = 0,
 
+    /// As `TexturePart.layer`.
+    layer: u32 = 0,
+
+    /// As `TexturePart.cube`, for an image that's a cube.
+    cube: bool = false,
+
+    /// It's drawn into. Not needed if it's `seen`.
+    target: bool = false,
+
     /// One of `Graphics.textures`, which fails if the game's freed it since.
     seen: bool = false,
 }
@@ -253,6 +262,9 @@ struct SeenTexture {
 
     /// Null until something's needed it, and once it's written again.
     id: ?TextureId = null,
+
+    /// As `ImageInfo.isFlipped`.
+    isFlipped: bool = false,
 }
 
 /// A shader the game made. Counts are only since `Graphics.countUses`.
@@ -373,5 +385,8 @@ trait Graphics {
     fn preview(handle: u64, side: u32) ?Ui.Picture;
 
     /// One of `textures` at full size, kept as the texture is while it's drawn. Any thread.
-    fn view(handle: u64) ?TextureView;
+    fn view(handle: u64, part: TexturePart) ?TextureView;
+
+    /// Says the game's textures have their last row first, until dropped, so they're shown the right way up. Not cubes or what's drawn into. Any thread.
+    fn flipTextures() ?Skry.Owned;
 }

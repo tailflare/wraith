@@ -236,7 +236,7 @@ test "a texture's only copied again as the game changes it, into one it had befo
     defer v.deinit();
     const texture = try textureOf(game.on.d3d11, u32, .DXGI_FORMAT_R8G8B8A8_UNORM, .{ .D3D11_BIND_SHADER_RESOURCE = true }, 1, 2);
     defer com.release(texture);
-    const x = try v.views.view(.{ .texture = @intFromPtr(texture) }, 0);
+    const x = try v.views.view(.{ .texture = .{ .handle = @intFromPtr(texture) } }, 0);
     defer x.release();
     const first = (try v.next(x, null));
     const number = first.number;
@@ -267,4 +267,155 @@ test "a texture's only copied again as the game changes it, into one it had befo
     const same_frame = try v.views.view(.frame, 0);
     defer same_frame.release();
     try testing.expectEqual(frame, same_frame);
+}
+
+test "an image's drawn by level as the game's are, with its bytes until it's dropped" {
+    var game: Game = try .create(.d3d11);
+    defer game.destroy();
+    var v: Viewing = try .init(&game);
+    defer v.deinit();
+    const Held = struct {
+        fn dropped(ctx: *anyopaque) void {
+            @as(*u32, @ptrCast(@alignCast(ctx))).* += 1;
+        }
+    };
+    // Red then green, as a solid color's block has them
+    const Case = struct { root.Format, usize, []const []const u8 };
+    const red = [_]u8{ 0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0 };
+    const green = [_]u8{ 0xE0, 0x07, 0xE0, 0x07, 0, 0, 0, 0 };
+    for ([_]Case{
+        .{ .bc1_rgba_unorm, 4 * 2, &.{ &red, &green } },
+        .{ .r8g8b8a8_srgb, 16 * 8, &.{ &.{ 255, 0, 0, 255 }, &.{ 0, 255, 0, 255 } } },
+    }) |c| {
+        const format, const units, const colors = c;
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(testing.allocator);
+        for (0..units) |_| try bytes.appendSlice(testing.allocator, colors[0]);
+        for (0..units / 4) |_| try bytes.appendSlice(testing.allocator, colors[1]);
+        var dropped: u32 = 0;
+        const x = try v.views.image(.{ .size = .{ 16, 8 }, .levels = 2, .bytes = bytes.items, .format = format, .was = format, .held = .{ .ctx = &dropped, .func = Held.dropped } });
+        defer v.picture.deinit();
+        for ([_][4]u8{ .{ 255, 0, 0, 255 }, .{ 0, 255, 0, 255 } }, 0..) |want, level| {
+            x.level.store(@intCast(level), .monotonic);
+            const s = x.take().?;
+            defer s.release();
+            try testing.expectEqual([2]u32{ 16, 8 }, s.of.full);
+            try testing.expectEqual(@as(u32, 16) >> @intCast(level), s.of.size[0]);
+            for (try v.shown(x, s, .{})) |is| try Viewing.close(want, is);
+        }
+        const last = x.take().?;
+        defer last.release();
+        try testing.expectEqual(0, dropped);
+        x.release();
+        try testing.expectEqual(1, dropped);
+        try testing.expectEqual(null, last.memory);
+    }
+    var dropped: u32 = 0;
+    try testing.expectError(error.Unsupported, v.views.image(.{ .size = .{ 4, 4 }, .levels = 1, .bytes = &@as([16]u8, @splat(0)), .format = .astc_4x4_unorm, .was = .astc_4x4_unorm, .held = .{ .ctx = &dropped, .func = Held.dropped } }));
+    try testing.expectEqual(0, dropped);
+}
+
+test "a cube's drawn from inside, as a ball and unfolded, where each pixel's said to be, and its layers alone" {
+    const side = 64;
+    var game: Game = try .create(.d3d11);
+    defer game.destroy();
+    var v: Viewing = try .init(&game);
+    defer v.deinit();
+    // Each pixel says where it is
+    const all = try testing.allocator.alloc([4]u8, 6 * side * side);
+    defer testing.allocator.free(all);
+    var data: [6]D.D3D11_SUBRESOURCE_DATA = undefined;
+    for (&data, 0..) |*d, i| {
+        const layer = all[i * side * side ..][0 .. side * side];
+        for (layer, 0..) |*p, n| p.* = .{ @intCast(i * 40), @intCast((n % side) * 4), @intCast((n / side) * 4), 255 };
+        d.* = .{ .pSysMem = layer.ptr, .SysMemPitch = side * 4 };
+    }
+    var desc: D.D3D11_TEXTURE2D_DESC = .{ .Width = side, .Height = side, .MipLevels = 1, .ArraySize = 6, .Format = .DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = .{ .Count = 1 }, .BindFlags = .{ .D3D11_BIND_SHADER_RESOURCE = true }, .MiscFlags = .{ .D3D11_RESOURCE_MISC_TEXTURECUBE = true } };
+    var texture: *D.ID3D11Texture2D = undefined;
+    try testing.expect(com.ok(game.on.d3d11.device.CreateTexture2D(&desc, &data[0], &texture)));
+    defer com.release(texture);
+
+    var shown: root.Views.ShownCube = .{ .sides = undefined, .sharp = true };
+    var copies: [6]*Shared = undefined;
+    for (&shown.sides, &copies, 0..) |*view, *copy, i| {
+        view.* = try v.views.view(.{ .texture = .{ .handle = @intFromPtr(texture), .layer = @intCast(i) } }, 0);
+        copy.* = try v.next(view.*, null);
+        const read = try v.views.read(testing.allocator, copy.*);
+        defer testing.allocator.free(read.pixels);
+        try testing.expectEqualSlices(u8, @ptrCast(all[i * side * side ..][0 .. side * side]), read.pixels);
+    }
+    defer for (shown.sides, copies) |view, copy| {
+        copy.release();
+        view.release();
+    };
+    // Past its last is its last
+    const past = try v.views.view(.{ .texture = .{ .handle = @intFromPtr(texture), .layer = 9 } }, 0);
+    defer past.release();
+    const last = try v.next(past, null);
+    defer last.release();
+    const read = try v.views.read(testing.allocator, last);
+    defer testing.allocator.free(read.pixels);
+    try testing.expectEqual(200, read.pixels[0]);
+
+    var picture: root.d3d11.Viewer.CubePicture = .{};
+    defer picture.deinit();
+    const size: [2]u32 = .{ 200, 120 };
+    const room: [2]f32 = .{ 200, 120 };
+    for ([_]root.Cube{
+        .{},
+        .{ .yaw = 0.7, .pitch = -0.4, .field = 2 },
+        .{ .yaw = -2.2, .pitch = 1.3, .flip = true },
+        .{ .yaw = 0.7, .pitch = -0.4, .up = .{ 0, 0, 1 } },
+        .{ .shape = .unfolded, .up = .{ 0, 0, -1 }, .at = root.Cube.fitted(.unfolded, room) },
+        .{ .shape = .ball, .yaw = 1, .pitch = 0.5, .at = root.Cube.fitted(.ball, room) },
+        .{ .shape = .unfolded, .at = root.Cube.fitted(.unfolded, room) },
+        .{ .shape = .unfolded, .flip = true, .at = .{ .from = .{ -0.5, 0.25 }, .whole = .{ 2, 2.5 } } },
+    }) |how| {
+        shown.how = how;
+        const view = picture.show(&v.viewer, testing.allocator, &shown, copies, size);
+        const is = try v.pixelsOf(view);
+        defer testing.allocator.free(is);
+        const around = how.around(room, side);
+        var wrong: usize = 0;
+        var lines: usize = 0;
+        for (is, 0..) |got, i| {
+            const spot = root.Cube.spotAt(&around, .{ @as(f32, @floatFromInt(i % size[0])) + 0.5, @as(f32, @floatFromInt(i / size[0])) + 0.5 }) orelse {
+                // A ball's edge is smooth
+                if (got[3] > 140) wrong += 1;
+                continue;
+            };
+            // On the line between two, either's right
+            const on_line = for (spot.at) |part| {
+                if (@abs(part * side - @round(part * side)) < 0.001) break true;
+            } else false;
+            if (on_line) {
+                lines += 1;
+                continue;
+            }
+            const at = spot.pixel(side);
+            const want = all[spot.side * side * side + at[1] * side + at[0]];
+            for (want[0..3], got[0..3]) |w, g| if (@abs(@as(i32, w) - g) > 1) {
+                wrong += 1;
+                break;
+            };
+        }
+        // Rounding can put a few on the next one
+        if (wrong > is.len / 100) {
+            std.debug.print("{d} of {d} are wrong for {any}\n", .{ wrong, is.len, how });
+            return error.WrongPixels;
+        }
+        try testing.expect(lines < is.len / 4);
+    }
+
+    // All its sides are stretched alike, so the last is the brightest
+    shown.how = .{ .shape = .unfolded, .at = root.Cube.fitted(.unfolded, room) };
+    shown.look = .{ .stretch = true, .channels = .{ true, false, false, false } };
+    const is = try v.pixelsOf(picture.show(&v.viewer, testing.allocator, &shown, copies, size));
+    defer testing.allocator.free(is);
+    const around = shown.how.around(room, side);
+    for (is, 0..) |got, i| {
+        const spot = root.Cube.spotAt(&around, .{ @as(f32, @floatFromInt(i % size[0])) + 0.5, @as(f32, @floatFromInt(i / size[0])) + 0.5 }) orelse continue;
+        const want: f32 = @as(f32, @floatFromInt(spot.side * 40)) / 252 * 255;
+        try testing.expectApproxEqAbs(want, @as(f32, @floatFromInt(got[0])), 2);
+    }
 }

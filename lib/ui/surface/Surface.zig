@@ -233,7 +233,7 @@ pub fn textures(s: *Surface, ctx: anytype, each: anytype) !void {
     var it = s.ui.pictures.all.iterator();
     while (it.next()) |e| if (e.value_ptr.texture != 0) switch (e.value_ptr.what) {
         .image => |p| try each(ctx, e.value_ptr.texture, p.levels),
-        .shown => {},
+        .shown, .cube => {},
     };
 }
 

@@ -11,6 +11,7 @@ const rt = @import("skry_rt_zig");
 const Answers = @import("game/Answers.zig");
 const Scopes = @import("Scopes.zig");
 const parks = @import("parks.zig");
+const Progress = @import("Progress.zig");
 const Things = @import("Things.zig");
 const Usage = @import("Usage.zig");
 const Phases = @import("graphics/Phases.zig");
@@ -619,6 +620,16 @@ pub fn protect(t: *Tasks, on: bool) bool {
 }
 
 /// The tasks as a `Skry.Queue`. Lasts as long as they do, even if dropped.
+/// None without a plugin, as in tests of tasks alone.
+pub fn progress(t: *Tasks, title: []const u8) W.Progress {
+    return .from(Progress.create(t.things orelse return .none, title) catch return .none);
+}
+
+pub fn allProgress(t: *Tasks) []const W.ProgressInfo {
+    const things = t.things orelse return &.{};
+    return things.display.progress.get() catch &.{};
+}
+
 const Queue = opaque {
     pub fn post(q: *Queue, work: Work) bool {
         const t: *Tasks = @ptrCast(@alignCast(q));

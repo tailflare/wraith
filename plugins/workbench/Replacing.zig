@@ -79,7 +79,7 @@ const One = struct {
         const image = image: {
             const file = try disk.read(one.r.a, api.files(), one.path);
             defer one.r.a.free(file);
-            break :image try api.images().decode(file, null);
+            break :image try one.laidOut(try api.images().decode(file, null));
         };
         defer image.drop();
         const graphics = api.graphics();
@@ -92,6 +92,19 @@ const One = struct {
             one.id = id;
         }
         return rt.awaitFor(io, graphics.replaceTextures(id, image), within);
+    }
+
+    /// These files have their rows as the game does, as they're exported.
+    fn laidOut(one: *One, image: W.Image) !W.Image {
+        const extension = std.fs.path.extension(one.path);
+        const is_exact = for ([_][]const u8{ ".dds", ".ktx2" }) |x| {
+            if (std.ascii.eqlIgnoreCase(extension, x)) break true;
+        } else false;
+        if (!one.what.isFlipped or !is_exact) return image;
+        defer image.drop();
+        var info = image.info();
+        info.isFlipped = true;
+        return one.r.api.images().make(info, image.pixels());
     }
 
     fn isFor(one: *One, what: *const W.SeenTexture) bool {

@@ -1,10 +1,12 @@
-//! Pictures of the game's textures, steps and frames, for our own windows. The game's device only copies into `Shared`, ours do the rest. Reference counted. Any thread.
+//! Pictures of the game's textures, steps and frames, and of images, for our own windows. The game's device only copies into `Shared`, ours do the rest. Reference counted. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
 const math = @import("lib_math");
 const root = @import("root.zig");
 const Shared = @import("Shared.zig");
+const Cube = @import("Cube.zig");
+const dxgi = @import("dxgi.zig");
 
 const Views = @This();
 const log = std.log.scoped(.graphics);
@@ -66,8 +68,8 @@ pub const Look = struct {
 
 /// What one is of, as the game's side knows them.
 pub const Source = union(enum) {
-    /// One of the game's textures.
-    texture: u64,
+    /// One of the game's textures. Its last layer if it has fewer.
+    texture: struct { handle: u64, layer: u32 = 0 },
 
     /// What a taken frame's step left.
     copy: struct { of: u32, number: u32 },
@@ -75,11 +77,15 @@ pub const Source = union(enum) {
     /// The finished frame, without our UI. Every one.
     frame,
 
+    /// `Pixels`, which are always there.
+    image,
+
     pub fn format(s: Source, w: *std.Io.Writer) std.Io.Writer.Error!void {
         switch (s) {
-            .texture => |handle| try w.print("texture 0x{x}", .{handle}),
+            .texture => |t| if (t.layer == 0) try w.print("texture 0x{x}", .{t.handle}) else try w.print("layer {d} of texture 0x{x}", .{ t.layer, t.handle }),
             .copy => |c| try w.print("step's copy 0x{x}", .{c.number}),
             .frame => try w.writeAll("the frame"),
+            .image => try w.writeAll("an image"),
         }
     }
 };
@@ -108,6 +114,48 @@ pub const Shown = struct {
     }
 };
 
+/// A whole cube to draw, from its sides in order.
+pub const ShownCube = struct {
+    sides: [6]*View,
+    look: Look = .{},
+    how: Cube = .{},
+
+    /// Shows each pixel.
+    sharp: bool = false,
+
+    /// As `Shown`'s.
+    pub fn drop(_: *ShownCube) void {}
+
+    /// It's as big as it's drawn, so this is only whether it's there.
+    pub fn size(s: *const ShownCube) math.Vec2f {
+        var out: math.Vec2f = .zero;
+        for (s.sides) |x| {
+            out = x.size();
+            if (out.x == 0) return .zero;
+        }
+        return out;
+    }
+};
+
+/// An image in memory, the biggest level first without gaps.
+pub const Pixels = struct {
+    size: [2]u32,
+    levels: u32,
+    bytes: []const u8,
+
+    /// What `bytes` are, and what it was before that.
+    format: root.Format,
+    was: root.Format,
+
+    /// Its last row is first.
+    is_up: bool = false,
+
+    frame: Shared.Frame = .{},
+
+    /// Told once `bytes` aren't used.
+    held: View.Dropped,
+};
+
 fn vec(size: [2]u32) math.Vec2f {
     return .{ .x = @floatFromInt(size[0]), .y = @floatFromInt(size[1]) };
 }
@@ -127,6 +175,11 @@ pub const View = struct {
 
     /// When what draws it last did, in nanoseconds, 0 for never.
     asked: os.atomic.Value(u64) = .init(0),
+
+    /// An image's levels, and who has their bytes.
+    image: []*Shared = &.{},
+
+    held: ?Dropped = null,
 
     // Under the lock
 
@@ -209,6 +262,13 @@ pub const View = struct {
         const of = x.of;
         if (!x.refs.release()) return;
         x.letGo();
+        for (x.image) |s| {
+            // One of ours may still have it
+            s.forget();
+            s.release();
+        }
+        of.a.free(x.image);
+        if (x.held) |h| h.func(h.ctx);
         x.coming.deinit(of.a);
         of.a.destroy(x);
         of.release();
@@ -235,6 +295,11 @@ pub const View = struct {
 
     /// The newest there is, for its caller to `release`.
     pub fn take(x: *View) ?*Shared {
+        if (x.source == .image) {
+            const s = x.image[@min(x.level.load(.monotonic), x.image.len - 1)];
+            s.retain();
+            return s;
+        }
         x.of.lock.lock();
         defer x.of.lock.unlock();
         x.arrive();
@@ -273,7 +338,7 @@ pub const View = struct {
     }
 
     fn part(x: *const View) Shared.Part {
-        return .{ .level = if (x.side == 0) .{ .at = x.level.load(.monotonic) } else .{ .for_side = x.side } };
+        return .{ .level = if (x.side == 0) .{ .at = x.level.load(.monotonic) } else .{ .for_side = x.side }, .layer = if (x.source == .texture) x.source.texture.layer else 0 };
     }
 
     /// Says so once for each reason. Under the lock.
@@ -324,6 +389,36 @@ pub fn view(p: *Views, source: Source, side: u32) error{OutOfMemory}!*View {
     return x;
 }
 
+/// Whether D3D11 has it, for `image`.
+pub fn canShow(format: root.Format) bool {
+    return dxgi.Seen.of(root.toDxgi(format) orelse return false) != null;
+}
+
+/// Of an image, which holds `pixels` if it's made. `Unsupported` for a format D3D11 doesn't have.
+pub fn image(p: *Views, pixels: Pixels) error{ OutOfMemory, Unsupported }!*View {
+    const as = root.toDxgi(pixels.format) orelse return error.Unsupported;
+    const seen = dxgi.Seen.of(as) orelse return error.Unsupported;
+    const all = try p.a.alloc(*Shared, pixels.levels);
+    errdefer p.a.free(all);
+    var made: usize = 0;
+    errdefer for (all[0..made]) |s| s.release();
+    var at: usize = 0;
+    for (all, 0..) |*to, i| {
+        var of: Shared.Of = try .init(as, pixels.size, pixels.levels, @intCast(i));
+        of.format = pixels.was;
+        of.frame = pixels.frame;
+        of.is_up = pixels.is_up;
+        const size: @import("texzel").core.Dimensions = .{ .width = of.size[0], .height = of.size[1] };
+        to.* = try .lent(p.a, of.shape(seen.copy, 1), of, .{ .bytes = pixels.bytes[at..].ptr, .row = @intCast(pixels.format.pitch(size).row) });
+        made += 1;
+        at += pixels.format.imageSize(size);
+    }
+    const x = try p.a.create(View);
+    x.* = .{ .refs = .init(1), .of = p, .source = .image, .side = 0, .image = all, .held = pixels.held };
+    p.retain();
+    return x;
+}
+
 /// Lets go of every one, before the last `release`.
 pub fn forget(p: *Views) void {
     while (true) {
@@ -363,7 +458,7 @@ pub fn isShowing(p: *Views) bool {
 pub const Version = struct { number: u64 = 0, writes: u32 = 0, heard: u32 = 0 };
 
 /// One of the game's textures, and whether it draws into it. `holder` is the holder's own.
-pub const Held = struct { what: root.Texture, version: ?Version, is_target: bool = false, holder: usize = 0 };
+pub const Held = struct { what: root.Texture, version: ?Version, is_target: bool = false, is_up: bool = false, holder: usize = 0 };
 
 /// Shows those that are done, and copies those that are due, once a frame before our UI is drawn on it.
 /// Nothing of the game's is submitted between `game.enter()` and `game.leave()`, and `game.hold` can give `error.NotYet` or `error.Gone`.
@@ -441,8 +536,10 @@ fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, wh
             p.stats.cpu = os.time.nanos() -| now;
             break :frame s;
         },
-        .texture => |handle| texture: {
-            const held: Held = game.hold(handle) catch |err| return if (err == error.Gone) error.Failed;
+        // They aren't in `all`
+        .image => unreachable,
+        .texture => |t| texture: {
+            const held: Held = game.hold(t.handle) catch |err| return if (err == error.Gone) error.Failed;
             defer game.drop(held);
             const level = x.level.load(.monotonic);
             if (x.there != null and level == x.copied_level and !held.is_target and held.version != null and std.meta.eql(held.version, x.version)) {
@@ -450,6 +547,7 @@ fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, wh
                 return;
             }
             const s = try device.share(held.what, x.part(), why);
+            if (held.is_up) s.of.is_up = true;
             x.version = held.version;
             x.copied_level = level;
             break :texture s;
@@ -466,6 +564,7 @@ fn whole(device: root.Device, game: anytype, handle: u64, why: *root.Unsupported
     const held: Held = game.hold(handle) catch return null;
     defer game.drop(held);
     const s = device.share(held.what, .{}, why) catch return null;
+    if (held.is_up) s.of.is_up = true;
     if (@max(s.of.size[0], s.of.size[1]) <= root.d3d11.Viewer.most_side) return s;
     s.release();
     return null;

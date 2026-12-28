@@ -16,7 +16,7 @@ fn axesOf(world: W.World) Mat4d {
     return .fromRows(right.withW(0), up.withW(0), ahead.withW(0), .{ .w = 1 });
 }
 
-fn axis(a: W.Axis) Vec3d {
+pub fn axis(a: W.Axis) Vec3d {
     return switch (a) {
         .x => .init(1, 0, 0),
         .y => .init(0, 1, 0),

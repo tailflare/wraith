@@ -59,8 +59,28 @@ pub const Image = struct {
     /// The biggest level first, from its top left with no gaps.
     pixels: []const u8,
 
+    /// Six square ones one after another, each with its levels: +X, -X, +Y, -Y, +Z and -Z.
+    cube: bool = false,
+
+    /// Its last row is first. `edited` and files but DDS and KTX2 turn it over.
+    flipped: bool = false,
+
     fn shape(i: *const Image) core.Shape {
-        return .{ .format = i.format, .width = i.width, .height = i.height, .levels = i.levels };
+        return .{ .format = i.format, .width = i.width, .height = i.height, .levels = i.levels, .cube = i.cube };
+    }
+
+    /// One of a cube's. Any other only has the first, itself.
+    pub fn side(i: *const Image, n: usize) Image {
+        if (!i.cube) return i.*;
+        const size = i.shape().itemSize();
+        var out = i.*;
+        out.cube = false;
+        out.pixels = i.pixels[size * n ..][0..size];
+        return out;
+    }
+
+    fn sides(i: *const Image) usize {
+        return if (i.cube) 6 else 1;
     }
 
     /// Fails if `pixels` is the wrong length for its size and format.
@@ -69,7 +89,7 @@ pub const Image = struct {
         // Counting never needs more than this
         if (i.levels > core.texture.max_levels) return error.Unreadable;
         s.check() catch return error.Unreadable;
-        if (s.itemSize() != i.pixels.len) return error.Unreadable;
+        if (s.dataSize() != i.pixels.len) return error.Unreadable;
     }
 
     fn level(i: *const Image, l: u32) []const u8 {
@@ -147,7 +167,7 @@ const Bands = struct {
     }
 };
 
-/// Decodes the first picture in `file`, keeping its format. Pixels are allocated with `a`. Floats are linear.
+/// Decodes the first picture or cube in `file`, keeping its format. Pixels are allocated with `a`. Floats are linear.
 pub fn decode(a: Allocator, file: []const u8) Error!Image {
     var t = texzel.readTexture(a, file, .{}) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
@@ -157,25 +177,42 @@ pub fn decode(a: Allocator, file: []const u8) Error!Image {
     defer t.deinit();
     const s = t.shape;
     if (s.depth != 1) return error.Unsupported;
-    var out: Image = .{ .width = s.width, .height = s.height, .format = s.format, .levels = s.levels, .pixels = undefined };
+    var out: Image = .{ .width = s.width, .height = s.height, .format = s.format, .levels = s.levels, .cube = s.cube, .pixels = undefined };
     // White is 1, like anything linear
     if (texzel.Transfer.of(s.format) == .linear) {
         out.space = .scrgb;
         out.white = 80;
     }
-    const pixels = try a.alloc(u8, s.itemSize());
+    const pixels = try a.alloc(u8, out.shape().dataSize());
     errdefer a.free(pixels);
     var at: usize = 0;
-    for (0..s.levels) |l| {
-        const from = t.surface(0, @intCast(l)) catch return error.Unreadable;
+    for (0..out.sides()) |n| for (0..s.levels) |l| {
+        const from = t.surface(n, @intCast(l)) catch return error.Unreadable;
         @memcpy(pixels[at..][0..from.len], from);
         at += from.len;
-    }
+    };
     out.pixels = pixels;
     return out;
 }
 
-/// Encodes it as a file, allocated with `a`. DDS and KTX2 keep everything. The rest get the first level, in SDR except EXR. No JPEG.
+/// `what` with each of a cube's sides.
+fn bySide(a: Allocator, io: ?std.Io, image: Image, comptime what: anytype, args: anytype) Error!Image {
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(a);
+    var out: Image = undefined;
+    for (0..6) |n| {
+        out = try @call(.auto, what, .{ a, io, image.side(n) } ++ args);
+        defer a.free(out.pixels);
+        if (n == 0) try bytes.ensureTotalCapacityPrecise(a, out.pixels.len * 6);
+        bytes.appendSliceAssumeCapacity(out.pixels);
+    }
+    if (out.width != out.height) return error.Unsupported;
+    out.cube = true;
+    out.pixels = try bytes.toOwnedSlice(a);
+    return out;
+}
+
+/// Encodes it as a file, allocated with `a`. DDS and KTX2 keep everything. The rest get the first level, of a cube's first side, in SDR except EXR. No JPEG.
 pub fn encode(a: Allocator, io: ?std.Io, image: Image, kind: Kind) Error![]u8 {
     try image.check();
     switch (kind) {
@@ -187,6 +224,7 @@ pub fn encode(a: Allocator, io: ?std.Io, image: Image, kind: Kind) Error![]u8 {
         inline .png, .bmp, .tga, .exr => |k| {
             const raw = try image.float(a, io, 0);
             defer raw.deinit();
+            if (image.flipped) turnOver(raw);
             if (image.space == .hdr10) toScrgb(raw.data);
             const linear = k == .exr;
             if (!linear and image.isHdr()) toneMap(raw.data, image.whitest(), peakOf(raw.data, image.whitest()), image.knee);
@@ -226,27 +264,29 @@ pub fn convert(a: Allocator, io: ?std.Io, image: Image, format: Format) Error!Im
     var bytes: std.ArrayList(u8) = .empty;
     errdefer bytes.deinit(a);
     out.shape().check() catch return error.Unsupported;
-    try bytes.ensureTotalCapacityPrecise(a, out.shape().itemSize());
+    try bytes.ensureTotalCapacityPrecise(a, out.shape().dataSize());
     var peak: f32 = 1;
-    if (maps) {
-        var bands = image.bands(0, format);
+    if (maps) for (0..image.sides()) |n| {
+        const one = image.side(n);
+        var bands = one.bands(0, format);
         while (bands.next()) |b| {
-            const raw = try image.rows(a, io, 0, b.first, b.count);
+            const raw = try one.rows(a, io, 0, b.first, b.count);
             defer raw.deinit();
             if (image.space == .hdr10) toScrgb(raw.data);
             peak = @max(peak, peakOf(raw.data, image.whitest()));
         }
-    }
-    for (0..image.levels) |l| {
-        var bands = image.bands(@intCast(l), format);
+    };
+    for (0..image.sides()) |n| for (0..image.levels) |l| {
+        const one = image.side(n);
+        var bands = one.bands(@intCast(l), format);
         while (bands.next()) |b| {
-            const raw = try image.rows(a, io, @intCast(l), b.first, b.count);
+            const raw = try one.rows(a, io, @intCast(l), b.first, b.count);
             defer raw.deinit();
             if (image.space == .hdr10 and out.space != .hdr10) toScrgb(raw.data);
             if (maps) toneMap(raw.data, image.whitest(), peak, image.knee);
             try append(a, io, &bytes, raw, format);
         }
-    }
+    };
     out.pixels = try bytes.toOwnedSlice(a);
     return out;
 }
@@ -254,6 +294,7 @@ pub fn convert(a: Allocator, io: ?std.Io, image: Image, format: Format) Error!Im
 /// A copy with mipmaps made from the first level, allocated with `a`. Averages in linear light, weighted by alpha so edges don't darken.
 pub fn withLevels(a: Allocator, io: ?std.Io, image: Image) Error!Image {
     try image.check();
+    if (image.cube) return bySide(a, io, image, withLevels, .{});
     var out = image;
     out.levels = core.mips.count(.{ .width = image.width, .height = image.height });
     var bytes: std.ArrayList(u8) = .empty;
@@ -323,6 +364,7 @@ fn sharesOf(i: u32, from: u32, to: u32) [2]Share {
 /// At another size and in the same format, allocated with `a`. The smaller levels are made again, if it has any.
 pub fn resized(a: Allocator, io: ?std.Io, image: Image, width: u32, height: u32) Error!Image {
     try image.check();
+    if (image.cube) return bySide(a, io, image, resized, .{ width, height });
     var out = image;
     out.width = width;
     out.height = height;
@@ -367,8 +409,10 @@ pub const Edit = struct {
 };
 
 /// Applies `edit`, in `a`. Gives 8 bits a channel, half floats for HDR and floats, or whole ones for integers unless it's stretched or clipped.
-pub fn edited(a: Allocator, io: ?std.Io, image: Image, edit: Edit) Error!Image {
+pub fn edited(a: Allocator, io: ?std.Io, image: Image, given: Edit) Error!Image {
     try image.check();
+    var edit = given;
+    edit.flip = given.flip != image.flipped;
     const first = if (edit.level) |l| @min(l, image.levels - 1) else 0;
     const levels = if (edit.level == null) image.levels else 1;
     const size = image.shape().levelDimensions(first);
@@ -377,35 +421,37 @@ pub fn edited(a: Allocator, io: ?std.Io, image: Image, edit: Edit) Error!Image {
     const clips = is_linear and edit.clip;
     const format: Format = if (edit.stretch or clips) .r8g8b8a8_unorm else if (image.isInteger()) .r32g32b32a32_sfloat else if (floats) .r16g16b16a16_sfloat else .r8g8b8a8_unorm;
     var range: [2]f32 = .{ std.math.inf(f32), -std.math.inf(f32) };
-    if (edit.stretch) {
-        var bands = image.bands(first, format);
+    if (edit.stretch) for (0..image.sides()) |n| {
+        const one = image.side(n);
+        var bands = one.bands(first, format);
         while (bands.next()) |b| {
-            const raw = try image.rows(a, io, first, b.first, b.count);
+            const raw = try one.rows(a, io, first, b.first, b.count);
             defer raw.deinit();
             if (image.space == .hdr10) toScrgb(raw.data);
             const its = rangeOf(raw.data);
             range = .{ @min(range[0], its[0]), @max(range[1], its[1]) };
         }
-    }
+    };
     var total: usize = 0;
     for (first..first + levels) |l| total += format.imageSize(image.shape().levelDimensions(@intCast(l)));
     var bytes: std.ArrayList(u8) = .empty;
     errdefer bytes.deinit(a);
-    try bytes.ensureTotalCapacityPrecise(a, total);
-    for (first..first + levels) |i| {
+    try bytes.ensureTotalCapacityPrecise(a, total * image.sides());
+    for (0..image.sides()) |n| for (first..first + levels) |i| {
+        const one = image.side(n);
         const l: u32 = @intCast(i);
         if (image.format == .r8g8b8a8_unorm and !edit.stretch) {
             // Pictures being viewed are in this format, and shaded over and over
-            const from = image.level(l);
+            const from = one.level(l);
             shade(@ptrCast(from), @ptrCast(try bytes.addManyAsSlice(a, from.len)), image.shape().levelDimensions(l).width, edit);
             continue;
         }
         const its = image.shape().levelDimensions(l);
         const row = format.pitch(its).row;
         const to = bytes.addManyAsSliceAssumeCapacity(row * its.height);
-        var bands = image.bands(l, format);
+        var bands = one.bands(l, format);
         while (bands.next()) |b| {
-            const raw = try image.rows(a, io, l, b.first, b.count);
+            const raw = try one.rows(a, io, l, b.first, b.count);
             defer raw.deinit();
             if (image.space == .hdr10) toScrgb(raw.data);
             if (edit.stretch) stretch(raw.data, range);
@@ -414,8 +460,8 @@ pub fn edited(a: Allocator, io: ?std.Io, image: Image, edit: Edit) Error!Image {
             const at = if (edit.flip) its.height - b.first - b.count else b.first;
             try encodeInto(io, raw, format, to[at * row ..][0 .. b.count * row]);
         }
-    }
-    return .{ .width = size.width, .height = size.height, .format = format, .levels = levels, .space = if (is_linear and !clips) .scrgb else .srgb, .white = image.white, .pixels = try bytes.toOwnedSlice(a) };
+    };
+    return .{ .cube = image.cube, .width = size.width, .height = size.height, .format = format, .levels = levels, .space = if (is_linear and !clips) .scrgb else .srgb, .white = image.white, .pixels = try bytes.toOwnedSlice(a) };
 }
 
 /// The least and most of its colours, but for those that aren't numbers.
@@ -466,6 +512,7 @@ test "a depth is stretched, and integers are read" {
 /// The first level's `rect`, clamped to the image, allocated with `a`. Keeps the format when it's on block edges, else as `edited` gives it.
 pub fn cropped(a: Allocator, io: ?std.Io, image: Image, rect: math.Rect) Error!Image {
     try image.check();
+    if (image.cube) return bySide(a, io, image, cropped, .{rect});
     const x = @min(@as(u32, @intCast(@max(rect.x, 0))), image.width);
     const y = @min(@as(u32, @intCast(@max(rect.y, 0))), image.height);
     const width = @min(rect.width, image.width - x);
@@ -558,9 +605,13 @@ fn editFloats(raw: *Raw, edit: Edit, is_linear: bool) void {
             .a = if (edit.channels[3]) was[3] else 1,
         };
     };
+    if (edit.flip) turnOver(raw);
+}
+
+fn turnOver(raw: *Raw) void {
     const width = raw.dimensions.width;
     const height = raw.dimensions.height;
-    if (edit.flip) for (0..height / 2) |y| for (raw.data[y * width ..][0..width], raw.data[(height - 1 - y) * width ..][0..width]) |*x, *z| std.mem.swap(Float, x, z);
+    for (0..height / 2) |y| for (raw.data[y * width ..][0..width], raw.data[(height - 1 - y) * width ..][0..width]) |*x, *z| std.mem.swap(Float, x, z);
 }
 
 fn append(a: Allocator, io: ?std.Io, bytes: *std.ArrayList(u8), raw: *const Raw, format: Format) Error!void {
@@ -664,6 +715,58 @@ test "levels are made down to one pixel, and are there through conversion and a 
     defer a.free(back.pixels);
     try testing.expectEqual(3, back.levels);
     try testing.expectEqualSlices(u8, all.pixels, back.pixels);
+}
+
+test "one with its last row first is turned over once, and stays as it is in a DDS" {
+    const a = testing.allocator;
+    const texels = [4][4]u8{ .{ 1, 0, 0, 255 }, .{ 2, 0, 0, 255 }, .{ 3, 0, 0, 255 }, .{ 4, 0, 0, 255 } };
+    const image: Image = .{ .width = 1, .height = 4, .format = .r8g8b8a8_unorm, .flipped = true, .pixels = @ptrCast(&texels) };
+    const turned = try edited(a, null, image, .{});
+    defer a.free(turned.pixels);
+    try testing.expect(!turned.flipped and turned.pixels[0] == 4 and turned.pixels[12] == 1);
+    const as_is = try edited(a, null, image, .{ .flip = true });
+    defer a.free(as_is.pixels);
+    try testing.expectEqualSlices(u8, image.pixels, as_is.pixels);
+    const part = try cropped(a, null, image, .{ .x = 0, .y = 1, .width = 1, .height = 2 });
+    defer a.free(part.pixels);
+    try testing.expect(part.flipped and part.pixels[0] == 2);
+    for ([_]Kind{ .png, .dds }, [_]u8{ 4, 1 }) |kind, first| {
+        const file = try encode(a, null, image, kind);
+        defer a.free(file);
+        const back = try decode(a, file);
+        defer a.free(back.pixels);
+        try testing.expectEqual(first, back.pixels[0]);
+    }
+}
+
+test "a cube's sides are each changed, and a DDS has them all" {
+    const a = testing.allocator;
+    var texels: [6 * 4 * 4 * 4]u8 = undefined;
+    for (&texels, 0..) |*b, i| b.* = @intCast(i / (4 * 4 * 4) * 40);
+    const image: Image = .{ .width = 4, .height = 4, .format = .r8g8b8a8_unorm, .cube = true, .pixels = &texels };
+    const all = try withLevels(a, null, image);
+    defer a.free(all.pixels);
+    try testing.expectEqual(6 * (16 + 4 + 1) * 4, all.pixels.len);
+    const file = try encode(a, null, all, .dds);
+    defer a.free(file);
+    const back = try decode(a, file);
+    defer a.free(back.pixels);
+    try testing.expect(back.cube);
+    try testing.expectEqualSlices(u8, all.pixels, back.pixels);
+    const floats = try convert(a, null, back, .r32g32b32a32_sfloat);
+    defer a.free(floats.pixels);
+    const small = try resized(a, null, floats, 2, 2);
+    defer a.free(small.pixels);
+    // Stretched alike
+    const white = try edited(a, null, small, .{ .level = 1, .stretch = true });
+    defer a.free(white.pixels);
+    try testing.expectEqual(6 * 4, white.pixels.len);
+    for (0..6) |n| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(n * 51)), @as(f32, @floatFromInt(white.side(n).pixels[0])), 1);
+    const part = try cropped(a, null, image, .{ .x = 1, .y = 1, .width = 2, .height = 2 });
+    defer a.free(part.pixels);
+    try testing.expectEqual(200, part.side(5).pixels[0]);
+    try testing.expectError(error.Unsupported, cropped(a, null, image, .{ .x = 0, .y = 0, .width = 2, .height = 1 }));
+    try testing.expectError(error.Unreadable, withLevels(a, null, .{ .width = 4, .height = 4, .format = .r8g8b8a8_unorm, .cube = true, .pixels = texels[0..64] }));
 }
 
 test "one of many bands is as it is in one, with odd sizes and blocks too" {

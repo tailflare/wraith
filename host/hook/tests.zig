@@ -398,6 +398,39 @@ test "detours go through the runner unless direct, with LastError as the game's"
     try testing.expectEqual(1, fake.runs);
 }
 
+const Asking = struct {
+    var original: usize = 0;
+    var from: usize = 0;
+
+    fn detour(a: i32, b: i32) callconv(.c) i32 {
+        const got = @as(*const SubFn, @ptrFromInt(original))(a, b);
+        from = gate.caller;
+        return got;
+    }
+};
+
+test "a detour can tell who called, after calls inside it too" {
+    defer finish();
+    _ = try Hook.createFn(@intFromPtr(&addTarget), @intFromPtr(&Asking.detour), .{ .original = &Asking.original, .direct = true });
+    const Outer = struct {
+        var original: usize = 0;
+        var before: usize = 0;
+        var after: usize = 0;
+
+        fn detour(a: i32, b: i32) callconv(.c) i32 {
+            before = gate.caller;
+            defer after = gate.caller;
+            return addTarget(a, b);
+        }
+    };
+    _ = try Hook.createFn(@intFromPtr(&subTarget), @intFromPtr(&Outer.detour), .{ .original = &Outer.original, .direct = true });
+    try testing.expectEqual(13, subTarget(10, 3));
+    try testing.expectEqual(os.module.selfBase(), os.module.containingBase(Outer.before));
+    try testing.expectEqual(Outer.before, Outer.after);
+    try testing.expect(Asking.from != 0 and Asking.from != Outer.before);
+    try testing.expectEqual(0, gate.caller);
+}
+
 const Parked = struct {
     var original: usize = 0;
     var in: os.sync.Signal = .{};

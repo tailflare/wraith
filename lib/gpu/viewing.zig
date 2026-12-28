@@ -153,7 +153,7 @@ pub fn check(v: *Viewing, c: Case) !void {
     v.picture.deinit();
     defer v.picture.deinit();
     {
-        const x = try v.views.view(.{ .texture = c.source }, 64);
+        const x = try v.views.view(.{ .texture = .{ .handle = c.source } }, 64);
         defer x.release();
         const s = try v.next(x, null);
         defer s.release();
@@ -162,7 +162,7 @@ pub fn check(v: *Viewing, c: Case) !void {
         for (c.want, try v.shown(x, s, .{})) |want, is| try close(want, is);
     }
     v.picture.deinit();
-    const x = try v.views.view(.{ .texture = c.source }, 0);
+    const x = try v.views.view(.{ .texture = .{ .handle = c.source } }, 0);
     defer x.release();
     x.level.store(c.level, .monotonic);
     const s = try v.next(x, null);
@@ -231,15 +231,26 @@ pub fn shown(v: *Viewing, x: *Views.View, s: *Shared, look: Views.Look) !Halves 
     // As our UI's drawing leaves it
     v.ours.context.OMSetBlendState(v.drawer.blend, null, 0xFFFFFFFF);
     const texture = v.picture.show(&v.viewer, a, x, s, look);
+    const all = try v.pixelsOf(texture);
+    defer a.free(all);
+    const desc = root.d3d11.describe(try textureOf(texture));
+    const row = all[desc.Height * 3 / 4 * desc.Width ..];
+    return .{ row[desc.Width / 4], row[desc.Width * 3 / 4] };
+}
+
+/// Good for as long as its view.
+fn textureOf(texture: root.drawing.Texture) !*D.ID3D11Texture2D {
     try testing.expect(texture != 0);
     const view: *D.ID3D11ShaderResourceView = @ptrFromInt(@as(usize, @intCast(texture)));
     var resource: *D.ID3D11Resource = undefined;
     view.GetResource(&resource);
-    defer com.release(resource);
-    return v.halvesOf(@ptrCast(resource));
+    com.release(resource);
+    return @ptrCast(resource);
 }
 
-fn halvesOf(v: *Viewing, texture: *D.ID3D11Texture2D) !Halves {
+/// All of one that's drawn, for the caller to free.
+pub fn pixelsOf(v: *Viewing, shown_as: root.drawing.Texture) ![][4]u8 {
+    const texture = try textureOf(shown_as);
     const on = v.ours;
     const desc = root.d3d11.describe(texture);
     const copy = try on.texture(desc.Width, desc.Height, 1, .DXGI_FORMAT_R8G8B8A8_TYPELESS, .D3D11_USAGE_STAGING, .{}, .{ .D3D11_CPU_ACCESS_READ = true });
@@ -248,8 +259,9 @@ fn halvesOf(v: *Viewing, texture: *D.ID3D11Texture2D) !Halves {
     var m: D.D3D11_MAPPED_SUBRESOURCE = .{};
     try testing.expect(com.ok(on.context.Map(@ptrCast(copy), 0, .D3D11_MAP_READ, 0, &m)));
     defer on.context.Unmap(@ptrCast(copy), 0);
-    const row = @as([*]const u8, @ptrCast(m.pData.?))[desc.Height * 3 / 4 * m.RowPitch ..];
-    return .{ row[desc.Width / 4 * 4 ..][0..4].*, row[desc.Width * 3 / 4 * 4 ..][0..4].* };
+    const out = try a.alloc([4]u8, desc.Width * desc.Height);
+    for (0..desc.Height) |y| @memcpy(out[y * desc.Width ..][0..desc.Width], @as([]const [4]u8, @ptrCast(@as([*]const u8, @ptrCast(m.pData.?))[y * m.RowPitch ..][0 .. desc.Width * 4])));
+    return out;
 }
 
 pub fn close(want: [4]u8, got: [4]u8) !void {

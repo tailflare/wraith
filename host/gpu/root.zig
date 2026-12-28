@@ -1,5 +1,6 @@
 //! What the game does with its graphics API, recorded from as early as Wraith is in.
 
+const std = @import("std");
 const hook = @import("host_hook");
 const gpu = @import("lib_gpu");
 const os = @import("lib_os");
@@ -61,6 +62,14 @@ pub var ours: os.thread.Count = .{};
 
 pub fn isOurs() bool {
     return os.thread.isOurs() or ours.get() != 0;
+}
+
+/// Whether the call a detour is on is the graphics driver's, like its overlay's. Copying its textures can hang the card.
+pub fn isDrivers(a: std.mem.Allocator) bool {
+    const base = os.module.containingBase(hook.getCaller()) orelse return false;
+    const path = (os.module.pathOf(a, base) catch null) orelse return false;
+    defer a.free(path);
+    return os.module.isDrivers(path);
 }
 
 test {

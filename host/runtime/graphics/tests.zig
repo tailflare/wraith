@@ -1014,7 +1014,7 @@ fn capturedOn(api: devices.Game.Api) !void {
 }
 
 fn previewOf(view: W.TextureView) *lib_gpu.Views.View {
-    return @as(*@import("TextureView.zig"), @ptrCast(@alignCast(view.self))).of;
+    return @as(*@import("TextureView.zig"), @ptrCast(@alignCast(view.self))).of[0].?;
 }
 
 test "a stopped frame tells which of a game's draws wrote any spot" {
@@ -1704,6 +1704,19 @@ test "a texture is read until the game frees it, and what's marked and saved end
     back.release();
     older.drop();
     try testing.expectEqual(null, replaced.get(handle));
+    const flips = g.flipTextures();
+    const upside_down = try readSeen(g, game, handle);
+    try testing.expect(upside_down.info().isFlipped);
+    upside_down.drop();
+    const rows = try pictures.make(.{ .size = .{ .width = 1, .height = 2 }, .format = .r8g8b8a8_unorm }, &.{ 1, 1, 1, 255, 2, 2, 2, 255 });
+    const turned = try rt.await(testing.io, g.replaceTexture(handle, rows));
+    const its = replaced.get(handle).?;
+    try testing.expectEqual(2, its.source.picture.bytes[0]);
+    its.release();
+    turned.drop();
+    rows.drop();
+    flips.drop();
+    try testing.expect(!host_gpu.Textures.flipped.load(.monotonic));
     // Its plugin has this one till it ends
     _ = try rt.await(testing.io, g.replaceTexture(handle, image));
     _ = texture.Release();
@@ -1949,7 +1962,7 @@ test "a D3D12 texture and frame are read, unless recording's off" {
         try testing.expectEqual(16, small.size().x);
         small.drop();
     }
-    for ([_]W.TextureView{ drawn.viewAfter(0, drawn.passes()[0].targets.slice()[0].handle), drawn.view(), g.view(@intFromPtr(texture)) }, [_]bool{ false, false, true }) |view, is_data| {
+    for ([_]W.TextureView{ drawn.viewAfter(0, drawn.passes()[0].targets.slice()[0].handle), drawn.view(), g.view(@intFromPtr(texture), .{}) }, [_]bool{ false, false, true }) |view, is_data| {
         defer view.drop();
         const until = os.time.nanos() + 60 * std.time.ns_per_s;
         while (view.info() == null) {

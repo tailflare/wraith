@@ -19,6 +19,7 @@ pub const opengl = @import("opengl/root.zig");
 pub const Shared = @import("Shared.zig");
 pub const Lists = @import("Lists.zig");
 pub const Views = @import("Views.zig");
+pub const Cube = @import("Cube.zig");
 pub const vulkan = @import("vulkan/root.zig");
 
 /// Windows only has it for x86.
@@ -411,6 +412,9 @@ test fitted {
 pub const Unsupported = union(enum) {
     not_2d,
 
+    /// So it's no cube.
+    not_square,
+
     /// Its samples.
     multisampled: u32,
 
@@ -443,6 +447,7 @@ pub const Unsupported = union(enum) {
     pub fn format(u: Unsupported, w: *std.Io.Writer) std.Io.Writer.Error!void {
         switch (u) {
             .not_2d => try w.writeAll("it isn't a 2D texture"),
+            .not_square => try w.writeAll("a cube's sides are square and it isn't"),
             .multisampled => |n| try w.print("it's multisampled, with {d} samples", .{n}),
             inline .dxgi, .d3d9 => |f| if (std.enums.tagName(@TypeOf(f), f)) |name| try w.print("its format, {s}, can't be read", .{name}) else try w.print("its format, {d}, can't be read", .{@backingInt(f)}),
             .opengl => |f| try w.print("its format, OpenGL's 0x{X}, can't be read", .{f}),
@@ -468,11 +473,21 @@ pub const Read = struct {
     levels: u32,
     format: Format,
 
-    /// The biggest level first, each from its top left with no gaps.
+    /// The biggest level first, each from its top left with no gaps. All of a cube's side before the next side's.
     pixels: []u8,
 
-    /// Has its last row first. Only for one level.
+    /// Six sides, each with its levels.
+    is_cube: bool = false,
+
+    /// Its last row is first.
+    is_up: bool = false,
+
+    /// Has its last row first, or says it is if it's compressed. Only for one level.
     pub fn turnOver(r: *Read) void {
+        if (r.format.block().?.height != 1) {
+            r.is_up = !r.is_up;
+            return;
+        }
         const rows: Rows = .of(r.format, r.width, r.height, 0);
         for (0..rows.count / 2) |y| {
             const other = r.pixels[(rows.count - 1 - y) * rows.row ..][0..rows.row];
@@ -511,6 +526,7 @@ test {
     _ = d3d11.drawing.Picture;
     _ = Image;
     _ = Shared;
+    _ = Cube;
     _ = @import("views_tests.zig");
     _ = @import("d3d9/views_tests.zig");
     _ = @import("vulkan/views_tests.zig");

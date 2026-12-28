@@ -138,7 +138,7 @@ fn asSaid(t: *const W.GameTexture, on: Device) lib_gpu.Texture {
     return .{
         .handle = t.handle,
         .states = .{ .all = state },
-        .what = if (on == .vulkan) .{ .format = t.format, .width = t.size.width, .height = t.size.height, .levels = t.levels } else null,
+        .what = if (on == .vulkan) .{ .format = t.format, .width = t.size.width, .height = t.size.height, .levels = t.levels, .layers = t.layer + @as(u32, if (t.cube) 6 else 1) } else null,
     };
 }
 

@@ -138,6 +138,7 @@ fn Of(comptime name: []const u8, comptime heard: anytype) type {
 pub fn init(a: std.mem.Allocator) Recorder {
     var seen: Textures = .init(a);
     seen.by_draw = true;
+    seen.draws_up = true;
     seen.tells_draws.store(true, .monotonic);
     return .{ .seen = seen, .programs = .init(a), .uses = .init(a), .names = .init(a) };
 }
@@ -321,7 +322,11 @@ fn level(r: *Recorder, target: u32, number: i32, format: u32, size: [3]u32, give
         it.levels = @max(it.levels, x[0].levels);
     };
     it.writes = @intFromBool(given);
-    r.seen.sized(it);
+    r.note(it);
+}
+
+fn note(r: *Recorder, it: W.SeenTexture) void {
+    if (!root.isDrivers(r.seen.a)) r.seen.sized(it);
 }
 
 /// `glTexStorage*` and multisampled ones, whose second is its levels or samples.
@@ -331,7 +336,7 @@ fn stored(comptime dims: usize, comptime second: enum { levels, bound }) fn (*Re
             const t = targetOf(a[0]) orelse return;
             var it = r.whatOf(boundAt(t), t, sizeAt(dims, 3, a), a[2]);
             if (second == .levels) it.levels = @intCast(@max(a[1], 1));
-            r.seen.sized(it);
+            r.note(it);
         }
     }.heard;
 }
@@ -343,7 +348,7 @@ fn storedNamed(comptime dims: usize, comptime has_levels: bool) fn (*Recorder, a
             const t = targetNamed(a[0]) orelse return;
             var it = r.whatOf(a[0], t, sizeAt(dims, 3, a), a[2]);
             if (has_levels) it.levels = @intCast(@max(a[1], 1));
-            r.seen.sized(it);
+            r.note(it);
         }
     }.heard;
 }
@@ -425,7 +430,7 @@ fn describe(r: *Recorder, texture: u32) void {
         else => std.math.log2_int(u32, @max(size[0], size[1], it.depth)) + 1,
     };
     while (it.levels < most and ask(face, @intCast(it.levels), Gl.GL_TEXTURE_WIDTH) != 0) it.levels += 1;
-    r.seen.sized(it);
+    r.note(it);
 }
 
 fn isDepth(format: u32) bool {

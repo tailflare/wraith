@@ -352,6 +352,7 @@ fn add(d: *D3D12, it: *D.ID3D12Resource, state: ?gpu.State) void {
         .D3D12_RESOURCE_DIMENSION_TEXTURE3D => 1,
         else => return,
     };
+    if (root.isDrivers(d.a)) return;
     const t = d.a.create(Texture) catch return;
     t.* = .{
         .notice = .{ .handle = @intFromPtr(it), .gone = gone },

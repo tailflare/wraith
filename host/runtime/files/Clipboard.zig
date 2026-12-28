@@ -60,7 +60,7 @@ pub const Api = opaque {
 
 /// Its first level.
 fn put(t: *Things, what: W.ImageInfo, pixels: []const u8) !void {
-    const given = try images.convert(gpa, t.tasks.fibers.io(), try Images.known(what, pixels), .b8g8r8a8_unorm);
+    const given = try images.convert(gpa, t.tasks.fibers.io(), (try Images.known(what, pixels)).side(0), .b8g8r8a8_unorm);
     defer gpa.free(given.pixels);
     return os.clipboard.setPicture(given.width, given.height, given.pixels[0 .. @as(usize, given.width) * given.height * 4]);
 }

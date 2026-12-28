@@ -1,4 +1,4 @@
-//! A texture's levels on their way to memory, each in a `Shared`.
+//! A texture's levels, or those of a cube's sides, on their way to memory, each in a `Shared`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -10,8 +10,9 @@ const Reading = @This();
 
 a: std.mem.Allocator,
 
-/// The biggest first.
+/// The biggest first, each side's after the last side's.
 levels: []*Shared,
+is_cube: bool = false,
 
 pub const Which = struct {
     /// Only levels no bigger than this, or the smallest if they all are. 0 for all.
@@ -19,25 +20,35 @@ pub const Which = struct {
 
     /// Only the first of those.
     is_one: bool = false,
+
+    /// Of an array or cube, or a slice of a 3D one. Its last if it has fewer.
+    layer: u32 = 0,
+
+    /// All six sides from `layer` on.
+    is_cube: bool = false,
 };
 
 /// On the thread the game presents on. The device's `send` comes next, then `sent`.
 pub fn start(a: std.mem.Allocator, d: root.Device, texture: root.Texture, which: Which, why: *root.Unsupported) root.Error!Reading {
-    const first = try d.share(texture, .{ .level = if (which.largest == 0) .{ .at = 0 } else .{ .within = which.largest }, .is_exact = true }, why);
     var levels: std.ArrayList(*Shared) = .empty;
     errdefer {
         for (levels.items) |x| x.release();
         levels.deinit(a);
     }
-    levels.append(a, first) catch |err| {
-        first.release();
-        return err;
-    };
-    if (!which.is_one) {
-        try levels.ensureTotalCapacity(a, @max(first.of.levels, 1) - first.of.level);
-        for (first.of.level + 1..first.of.levels) |l| levels.appendAssumeCapacity(try d.share(texture, .{ .level = .{ .at = @intCast(l) }, .is_exact = true }, why));
+    for (0..if (which.is_cube) 6 else 1) |side| {
+        const layer = which.layer +| @as(u32, @intCast(side));
+        try levels.ensureUnusedCapacity(a, 1);
+        const first = try d.share(texture, .{ .level = if (which.largest == 0) .{ .at = 0 } else .{ .within = which.largest }, .layer = layer, .is_exact = true }, why);
+        levels.appendAssumeCapacity(first);
+        if (which.is_cube and first.of.full[0] != first.of.full[1]) {
+            why.* = .not_square;
+            return error.Unsupported;
+        }
+        if (which.is_one) continue;
+        try levels.ensureUnusedCapacity(a, @max(first.of.levels, 1) - first.of.level);
+        for (first.of.level + 1..first.of.levels) |l| levels.appendAssumeCapacity(try d.share(texture, .{ .level = .{ .at = @intCast(l) }, .layer = layer, .is_exact = true }, why));
     }
-    return .{ .a = a, .levels = try levels.toOwnedSlice(a) };
+    return .{ .a = a, .levels = try levels.toOwnedSlice(a), .is_cube = which.is_cube };
 }
 
 /// They're with the GPU by mark `at`.
@@ -72,7 +83,8 @@ pub fn get(r: Reading, reader: *Viewer.Reader, a: std.mem.Allocator) root.Error!
         try pixels.appendSlice(a, level.pixels);
     }
     out.pixels = try pixels.toOwnedSlice(a);
-    out.levels = @intCast(r.levels.len);
+    out.levels = @intCast(if (r.is_cube) r.levels.len / 6 else r.levels.len);
+    out.is_cube = r.is_cube;
     return out;
 }
 

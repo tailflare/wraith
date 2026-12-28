@@ -535,7 +535,7 @@ fn forgetDevice(v: *Vulkan, device: usize) void {
 // Images
 
 fn madeImage(v: *Vulkan, a: anytype, result: Vk.VkResult) void {
-    if (result != .VK_SUCCESS or root.isOurs()) return;
+    if (result != .VK_SUCCESS or root.isOurs() or root.isDrivers(v.a)) return;
     const info = a[1].?;
     const handle = handleOf(a[3].?.*);
     const is_volume = info.imageType == .VK_IMAGE_TYPE_3D;

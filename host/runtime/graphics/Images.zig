@@ -6,12 +6,14 @@ const gpu = @import("lib_gpu");
 const host_gpu = @import("host_gpu");
 const math = @import("lib_math");
 const usage = @import("lib_usage");
+const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
 const jobs = @import("../jobs.zig");
 const Graphics = @import("Graphics.zig");
 const Matches = @import("Matches.zig");
 const Reads = @import("Reads.zig");
+const TextureView = @import("TextureView.zig");
 const Phases = @import("Phases.zig");
 const Things = @import("../Things.zig");
 const Textures = host_gpu.Textures;
@@ -29,19 +31,48 @@ pub const gpa = usage.heap.named("images");
 
 pub const Made = skry.Result(W.ImageError, W.Image);
 
-pub const Image = struct {
-    thing: Things.Thing,
-    what: W.ImageInfo,
+/// An image's bytes, which its views have too. Reference counted.
+const Pixels = struct {
+    refs: atomic.RefCount(u32) = .init(1),
 
     /// `gpa`'s.
     bytes: []const u8,
 
+    fn release(p: *Pixels) void {
+        if (!p.refs.release()) return;
+        gpa.free(p.bytes);
+        gpa.destroy(p);
+    }
+
+    fn dropped(ctx: *anyopaque) void {
+        @as(*Pixels, @ptrCast(@alignCast(ctx))).release();
+    }
+};
+
+pub const Image = struct {
+    thing: Things.Thing,
+    what: W.ImageInfo,
+    held: *Pixels,
+
+    /// `held`'s.
+    bytes: []const u8,
+
     /// `bytes`, which are `gpa`'s, are its own from here, and gone if it fails.
     pub fn create(things: *Things, what: W.ImageInfo, bytes: []const u8) error{ OutOfMemory, Closing }!W.Image {
-        errdefer gpa.free(bytes);
+        const held = gpa.create(Pixels) catch |err| {
+            gpa.free(bytes);
+            return err;
+        };
+        held.* = .{ .bytes = bytes };
+        return createOf(things, what, held, bytes);
+    }
+
+    /// `held` is its from here, even if it fails.
+    fn createOf(things: *Things, what: W.ImageInfo, held: *Pixels, bytes: []const u8) error{ OutOfMemory, Closing }!W.Image {
+        errdefer held.release();
         const i = try gpa.create(Image);
         errdefer gpa.destroy(i);
-        i.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .what = what, .bytes = bytes };
+        i.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .what = what, .held = held, .bytes = bytes };
         try things.add(&i.thing);
         return .from(i);
     }
@@ -51,7 +82,7 @@ pub const Image = struct {
 
     fn destroy(t: *Things.Thing) void {
         const i = t.as(Image);
-        gpa.free(i.bytes);
+        i.held.release();
         gpa.destroy(i);
     }
 
@@ -173,6 +204,26 @@ pub const Image = struct {
         }.run);
     }
 
+    pub fn side(i: *Image, index: u32) Made {
+        const things = i.thing.things;
+        if (index >= @as(u32, if (i.what.isCube) 6 else 1)) return .from(rt.explain(things.tasks.runtime, error.Unsupported, "it has no side {d}", .{index}));
+        const one = (known(i.what, i.bytes) catch |err| return .from(explained(things, err))).side(index);
+        i.held.refs.retain();
+        return .from(createOf(things, infoFrom(one), i.held, one.pixels) catch |err| return .from(explained(things, err)));
+    }
+
+    pub fn view(i: *Image) Error!W.TextureView {
+        return jobs.wait(i.thing.things.tasks, Error, i.viewAsync());
+    }
+
+    pub fn viewAsync(i: *Image) Skry.Promise(Viewed) {
+        return jobs.start(i.thing.things.tasks, Viewed, &i.thing, .{i}, struct {
+            fn run(x: *Image, _: Allocator) Viewed {
+                return .from(viewed(x) catch |err| return .from(explained(x.thing.things, err)));
+            }
+        }.run);
+    }
+
     fn fileOf(i: *Image, as: W.ImageFile) images.Error!Skry.Blob {
         const tasks = i.thing.things.tasks;
         const kind: images.Kind = switch (as) {
@@ -203,9 +254,11 @@ const Picture = struct {
     fn of(from: *Image) !Ui.Picture {
         const things = from.thing.things;
         const io = things.tasks.fibers.io();
-        const is = try known(from.what, from.bytes);
-        const flat = if (is.format == .r8g8b8a8_unorm) is else try images.convert(gpa, io, is, .r8g8b8a8_unorm);
-        defer if (flat.pixels.ptr != is.pixels.ptr) gpa.free(flat.pixels);
+        const is = (try known(from.what, from.bytes)).side(0);
+        const upright = if (is.flipped) try images.edited(gpa, io, is, .{}) else is;
+        defer if (upright.pixels.ptr != is.pixels.ptr) gpa.free(upright.pixels);
+        const flat = if (upright.format == .r8g8b8a8_unorm) upright else try images.convert(gpa, io, upright, .r8g8b8a8_unorm);
+        defer if (flat.pixels.ptr != upright.pixels.ptr) gpa.free(flat.pixels);
         const all = if (flat.levels > 1) flat else try images.withLevels(gpa, io, flat);
         defer if (all.pixels.ptr != flat.pixels.ptr) gpa.free(all.pixels);
         const image = try gpu.Image.fromPixels(gpa, all.width, all.height, all.levels, all.pixels);
@@ -235,9 +288,56 @@ pub fn handOver(given: W.Image, to: *Things) error{ OutOfMemory, Closing, NotOur
     defer given.drop();
     if (given.table != &W.Image.Impl(Image).table) return error.NotOurs;
     const i: *Image = @ptrCast(@alignCast(given.self));
-    const bytes = i.bytes;
-    i.bytes = &.{};
-    return Image.create(to, i.what, bytes);
+    i.held.refs.retain();
+    return Image.createOf(to, i.what, i.held, i.bytes);
+}
+
+const Viewed = skry.Result(W.ImageError, W.TextureView);
+
+fn viewed(i: *Image) !W.TextureView {
+    const things = i.thing.things;
+    var it = try known(i.what, i.bytes);
+    i.held.refs.retain();
+    var held = i.held;
+    defer held.release();
+    if (!gpu.Views.canShow(it.format)) {
+        // One Direct3D doesn't have
+        it = try images.edited(gpa, things.tasks.fibers.io(), it, .{});
+        held.release();
+        held = gpa.create(Pixels) catch |err| {
+            gpa.free(it.pixels);
+            i.held.refs.retain();
+            held = i.held;
+            return err;
+        };
+        held.* = .{ .bytes = it.pixels };
+    }
+    const views = try things.display.graphics.viewsOf();
+    var all: [6]*gpu.Views.View = undefined;
+    const count: usize = if (it.cube) 6 else 1;
+    for (all[0..count], 0..) |*to, n| {
+        errdefer for (all[0..n]) |x| x.release();
+        to.* = try views.image(pixelsOf(it.side(n), held, i.what.format));
+        held.refs.retain();
+    }
+    return TextureView.createWith(things, all[0..count]);
+}
+
+fn pixelsOf(it: images.Image, held: *Pixels, was: gpu.Format) gpu.Views.Pixels {
+    return .{
+        .size = .{ it.width, it.height },
+        .levels = it.levels,
+        .bytes = it.pixels,
+        .format = it.format,
+        .was = was,
+        .is_up = it.flipped,
+        .frame = .{ .white = it.white, .output = switch (it.space) {
+            .scrgb => .scRgb,
+            .hdr10 => .hdr10,
+            .srgb => .srgb,
+        } },
+        .held = .{ .ctx = held, .func = Pixels.dropped },
+    };
 }
 
 /// A plugin's `Things`, as its `Wraith.Images`.
@@ -286,6 +386,8 @@ pub fn known(what: W.ImageInfo, pixels: []const u8) images.Error!images.Image {
             else => .srgb,
         },
         .white = what.sdrWhite,
+        .cube = what.isCube,
+        .flipped = what.isFlipped,
         .pixels = pixels,
     };
     try image.check();
@@ -295,7 +397,11 @@ pub fn known(what: W.ImageInfo, pixels: []const u8) images.Error!images.Image {
 /// What `lib_images` gave, as the plugin's.
 fn made(things: *Things, given: images.Error!images.Image) Made {
     const image = given catch |err| return .from(explained(things, err));
-    const what: W.ImageInfo = .{
+    return .from(Image.create(things, infoFrom(image), image.pixels) catch |err| return .from(explained(things, err)));
+}
+
+fn infoFrom(image: images.Image) W.ImageInfo {
+    return .{
         .size = .{ .width = image.width, .height = image.height },
         .format = image.format,
         .levels = image.levels,
@@ -305,8 +411,9 @@ fn made(things: *Things, given: images.Error!images.Image) Made {
             .hdr10 => .hdr10,
         },
         .sdrWhite = image.white,
+        .isCube = image.cube,
+        .isFlipped = image.flipped,
     };
-    return .from(Image.create(things, what, image.pixels) catch |err| return .from(explained(things, err)));
 }
 
 fn explained(things: *Things, err: anyerror) Error {
@@ -408,12 +515,13 @@ fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.I
     const fibers = things.tasks.fibers;
     try enterFrame(things);
     var why: Reads.Unsupported = .not_2d;
-    const started = Reads.start(g, texture.handle, .{ .largest = texture.largest }, if (texture.seen) null else texture, &why);
+    const started = Reads.start(g, texture.handle, .{ .largest = texture.largest, .layer = texture.layer, .is_cube = texture.cube }, if (texture.seen) null else texture, &why);
     // The rest isn't the game's to wait for
     Phases.hop(fibers, null) catch {};
     const reading = started catch |err| return unread(r, err, why);
     const c = Reads.finish(g, reading, gpa) catch |err| return unread(r, err, why);
-    const what = infoOf(&c);
+    var what = infoOf(&c);
+    what.isFlipped = isFlipped(g, &texture);
     const region = texture.region.get() orelse return Image.create(things, what, c.pixels) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
     defer gpa.free(c.pixels);
     const whole = known(what, c.pixels) catch |err| return rt.explain(r, error.Unsupported, "can't crop this texture, as it's {t}, {d} by {d} with {d} levels: {t}", .{ c.format, c.width, c.height, c.levels, err });
@@ -427,8 +535,15 @@ fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.I
         .levels = 1,
         .colorSpace = what.colorSpace,
         .sdrWhite = what.sdrWhite,
+        .isCube = part.cube,
+        .isFlipped = part.flipped,
     };
     return Image.create(things, made_what, part.pixels) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
+}
+
+fn isFlipped(g: *Graphics, texture: *const W.GameTexture) bool {
+    if (g.textures()) |seen| if (seen.describe(texture.handle)) |x| return seen.isFlipped(&x[0]);
+    return Textures.flipped.load(.monotonic) and !texture.cube and !texture.target;
 }
 
 pub fn infoOf(c: *const gpu.Read) W.ImageInfo {
@@ -440,6 +555,8 @@ pub fn infoOf(c: *const gpu.Read) W.ImageInfo {
             .r16g16b16a16_sfloat, .r32g32b32a32_sfloat, .bc6h_ufloat => .scrgb,
             else => .srgb,
         },
+        .isCube = c.is_cube,
+        .isFlipped = c.is_up,
     };
 }
 
@@ -503,7 +620,7 @@ pub fn replaceAll(things: *Things, id: W.TextureId, image: W.Image) Skry.Promise
 
 fn replacedAll(things: *Things, id: W.TextureId, image: ?*Image) W.CaptureError.Error!Skry.Owned {
     const seen, const api = try drawn(things);
-    const source = try sourceOf(things, seen, api, image);
+    const source = try sourceOf(things, seen, api, image, Textures.flipped.load(.monotonic));
     defer source.release();
     return Matches.Want.create(things, seen, id, source) catch |err| unadded(things.tasks.runtime, err);
 }
@@ -520,12 +637,17 @@ fn drawn(things: *Things) W.CaptureError.Error!struct { *Textures, W.GraphicsApi
     return rt.explain(things.tasks.runtime, error.NoFrames, "the game hasn't drawn a frame yet", .{});
 }
 
-/// `image` with every level, as something `api` can use.
-fn sourceOf(things: *Things, seen: *Textures, api: W.GraphicsApi, image: ?*Image) W.CaptureError.Error!*Replaced.Source {
+/// `image` with every level, as something `api` can use, and its last row first if `is_flipped`.
+fn sourceOf(things: *Things, seen: *Textures, api: W.GraphicsApi, image: ?*Image, is_flipped: bool) W.CaptureError.Error!*Replaced.Source {
     const r = things.tasks.runtime;
     const i = image orelse return rt.explain(r, error.Unsupported, "the image isn't one of Wraith's", .{});
     const given = known(i.what, i.bytes) catch |err| return rt.explain(r, error.Unsupported, "can't use this image: {t}", .{err});
-    const pixels = Replacement.fitted(seen.replaced.a, things.tasks.fibers.io(), given, api) catch |err| return rt.explain(r, error.Failed, "converting the image failed: {t}", .{err});
+    if (given.cube) return rt.explain(r, error.Unsupported, "a cube can't be shown in place of a texture", .{});
+    const io = things.tasks.fibers.io();
+    // `edited` gives it the right way up
+    const turned = if (given.flipped != is_flipped) images.edited(gpa, io, given, .{ .flip = is_flipped }) catch |err| return rt.explain(r, error.Failed, "turning the image over failed: {t}", .{err}) else given;
+    defer if (turned.pixels.ptr != given.pixels.ptr) gpa.free(turned.pixels);
+    const pixels = Replacement.fitted(seen.replaced.a, io, turned, api) catch |err| return rt.explain(r, error.Failed, "converting the image failed: {t}", .{err});
     return Replaced.Source.create(seen.replaced.a, pixels) catch rt.explain(r, error.Failed, "out of memory", .{});
 }
 
@@ -556,7 +678,8 @@ const Replacement = struct {
         const r = things.tasks.runtime;
         const seen, const api = try drawn(things);
         try check(r, seen, handle);
-        const source = try sourceOf(things, seen, api, image);
+        const is_flipped = if (seen.describe(handle)) |x| seen.isFlipped(&x[0]) else false;
+        const source = try sourceOf(things, seen, api, image, is_flipped);
         defer source.release();
         return add(things, seen, handle, source) catch |err| unadded(r, err);
     }
@@ -669,8 +792,24 @@ test "pixels become an image, files of it and back, and one nobody drops goes wi
     // Nobody drops this one
     _ = try flipped.picture();
 
+    var sides: [6][4]u8 = undefined;
+    for (&sides, 0..) |*to, i| to.* = @splat(@intCast(i));
+    const cube = try all.make(.{ .size = .{ .width = 1, .height = 1 }, .format = .r8g8b8a8_unorm, .isCube = true }, @ptrCast(&sides));
+    const last = try cube.side(5);
+    try testing.expectError(error.Unsupported, cube.side(6));
+    const looks = [_]W.TextureView{ try flipped.view(), try cube.view(), try last.view() };
+    cube.drop();
+    try testing.expectEqual(5, last.pixels()[0]);
+    try testing.expect(!last.info().isCube);
+    last.drop();
     const given = try handOver(flipped, &h.plugins[1].things);
     defer given.drop();
+    // Its pixels are still there once its maker's let go
+    for (looks, [_]u32{ 2, 1, 1 }) |x, wide| {
+        try testing.expectEqual(wide, x.info().?.size.width);
+        try testing.expectEqualStrings("", x.problem());
+        x.drop();
+    }
     try testing.expectEqual(16, given.pixels().len);
 
     try testing.expectError(error.Unreadable, all.make(what, bytes[0..4]));

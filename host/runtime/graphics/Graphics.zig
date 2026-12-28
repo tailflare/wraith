@@ -84,6 +84,7 @@ hints: Things.Newest(W.ColorSpace, applyHint),
 queued: Queued,
 fullscreens: Things.Newest(W.Fullscreen, applyFullscreen),
 counts_asked: Things.Newest(bool, applyCounting),
+flips_asked: Things.Newest(bool, applyFlipping),
 marks_asked: Things.Newest(host_gpu.Marked, host_gpu.mark),
 records_asked: Things.Newest(bool, applyRecording),
 matches: Matches = .{},
@@ -110,7 +111,7 @@ looking: Fibers.Group = .{},
 
 /// Don't move it after this. Hooks nothing until `start`.
 pub fn init(g: *Graphics, a: std.mem.Allocator, fibers: *Fibers) void {
-    g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .pacing = .init(a), .queued = .{ .time = usage.timing.find("", .scope, "Waiting for the graphics card") catch null }, .hints = .{ .a = a }, .fullscreens = .{ .a = a }, .counts_asked = .{ .a = a }, .marks_asked = .{ .a = a }, .records_asked = .{ .a = a } };
+    g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .pacing = .init(a), .queued = .{ .time = usage.timing.find("", .scope, "Waiting for the graphics card") catch null }, .hints = .{ .a = a }, .fullscreens = .{ .a = a }, .counts_asked = .{ .a = a }, .flips_asked = .{ .a = a }, .marks_asked = .{ .a = a }, .records_asked = .{ .a = a } };
 }
 
 /// Adds the phases from `unit`, the API's. What rounds are for goes through `bridges`.
@@ -164,6 +165,7 @@ pub fn deinit(g: *Graphics, out: ?*Writer) bool {
     g.hints.deinit();
     g.fullscreens.deinit();
     g.counts_asked.deinit();
+    g.flips_asked.deinit();
     g.marks_asked.deinit();
     g.records_asked.deinit();
     g.matches.deinit();
@@ -406,6 +408,9 @@ pub const OnGame = struct {
             .what = .{ .handle = handle, .states = .{ .all = .{ .access = 0 } } },
             .version = o.versionAt(at),
             .is_target = !host_gpu.Textures.tellsWrites(&what),
+            .is_up = switch (m) {
+                inline else => |x| x.seen.isFlipped(&what),
+            },
         };
         switch (m) {
             .d3d12 => |x| out.what = ((x.borrow(borrowing, handle) catch return error.NotYet) orelse return error.Gone).texture,
@@ -596,6 +601,10 @@ fn applyRecording(on: ?bool) void {
 
 fn applyCounting(on: ?bool) void {
     host_gpu.counting.store(on orelse false, .monotonic);
+}
+
+fn applyFlipping(on: ?bool) void {
+    host_gpu.Textures.flipped.store(on orelse false, .monotonic);
 }
 
 test {

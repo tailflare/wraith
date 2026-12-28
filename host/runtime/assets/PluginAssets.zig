@@ -111,7 +111,7 @@ pub const Held = struct {
         defer arena.deinit();
         const from = x.readable(arena.allocator(), number) catch |err| return switch (err) {
             error.OutOfMemory => rt.explain(runtime, error.Failed, "out of memory", .{}),
-            error.NotFound => error.NotFound,
+            error.NotFound => rt.explain(runtime, error.NotFound, gone, .{}),
             error.Unsupported => rt.explain(runtime, error.Unsupported, "its plugin can't read it, or is off", .{}),
         };
         return with(things, from);
@@ -187,6 +187,8 @@ pub const Held = struct {
     }
 };
 
+const gone = "its source doesn't have it any more";
+
 /// An asset's data, opened by its first read if it isn't yet.
 pub const OfAsset = struct {
     assets: *Assets,
@@ -214,7 +216,7 @@ pub const OfAsset = struct {
         o.held = (if (from) |f| Held.with(things, f) else Held.open(o.assets, things, o.number)) catch |err| {
             const runtime = things.tasks.runtime;
             const why = rt.explanation(runtime, err);
-            return rt.explain(runtime, bytesErrorOf(err), "{s}", .{if (why.len > 0) why else "its source doesn't have it any more"});
+            return rt.explain(runtime, bytesErrorOf(err), "{s}", .{if (why.len > 0) why else gone});
         };
     }
 
@@ -287,15 +289,15 @@ pub fn picture(p: *PluginAssets, number: u32, item: u64, layer: u32) Error!W.Ima
 
 pub fn pictureAsync(p: *PluginAssets, number: u32, item: u64, layer: u32) Skry.Promise(Pictured) {
     return jobs.start(p.things.tasks, Pictured, null, .{ p, number, item, layer }, struct {
-        fn work(x: *PluginAssets, n: u32, i: u64, l: u32, held: Allocator) Pictured {
-            return .from(x.pictureNow(held, n, i, l));
+        fn work(x: *PluginAssets, n: u32, i: u64, l: u32, _: Allocator) Pictured {
+            return .from(x.pictureNow(n, i, l));
         }
     }.work);
 }
 
-fn pictureNow(p: *PluginAssets, a: Allocator, number: u32, item: u64, layer: u32) Error!W.Image {
+fn pictureNow(p: *PluginAssets, number: u32, item: u64, layer: u32) Error!W.Image {
     const runtime = p.things.tasks.runtime;
-    const handled = try p.handlerOf(a, number);
+    const handled = try p.handlerOf(number);
     defer handled.by.thing.unref();
     const Asking = struct { of: Handled, item: u64, layer: u32 };
     const image = try within(p.things, &handled.by.picture, W.Image, errorOf, Asking{ .of = handled, .item = item, .layer = layer }, struct {
@@ -328,7 +330,7 @@ pub fn itemsAsync(p: *PluginAssets, number: u32) Skry.Promise(Listed) {
 }
 
 fn itemsNow(p: *PluginAssets, a: Allocator, number: u32) Error!skry.ConstSlice(W.AssetItem) {
-    const handled = try p.handlerOf(a, number);
+    const handled = try p.handlerOf(number);
     defer handled.by.thing.unref();
     const c = if (handled.by.items) |*c| c else return .empty;
     var adding: Adding = .{ .a = a };
@@ -350,15 +352,15 @@ pub fn readItem(p: *PluginAssets, number: u32, item: u64) Error!Skry.Blob {
 
 pub fn readItemAsync(p: *PluginAssets, number: u32, item: u64) Skry.Promise(Whole) {
     return jobs.start(p.things.tasks, Whole, null, .{ p, number, item }, struct {
-        fn work(x: *PluginAssets, n: u32, i: u64, held: Allocator) Whole {
-            return .from(x.readItemNow(held, n, i));
+        fn work(x: *PluginAssets, n: u32, i: u64, _: Allocator) Whole {
+            return .from(x.readItemNow(n, i));
         }
     }.work);
 }
 
-fn readItemNow(p: *PluginAssets, a: Allocator, number: u32, item: u64) Error!Skry.Blob {
+fn readItemNow(p: *PluginAssets, number: u32, item: u64) Error!Skry.Blob {
     const runtime = p.things.tasks.runtime;
-    const handled = try p.handlerOf(a, number);
+    const handled = try p.handlerOf(number);
     defer handled.by.thing.unref();
     const c = if (handled.by.read) |*c| c else return rt.explain(runtime, error.Unsupported, "its plugin can't read what's in it", .{});
     const Asking = struct { of: Handled, c: @TypeOf(c), item: u64, runtime: rt.Runtime };
@@ -403,14 +405,12 @@ const Handled = struct {
     }
 };
 
-/// Its asset is in `a`.
-fn handlerOf(p: *PluginAssets, a: Allocator, number: u32) Error!Handled {
+fn handlerOf(p: *PluginAssets, number: u32) Error!Handled {
     const runtime = p.things.tasks.runtime;
     const x = p.assets orelse return error.NotFound;
-    const all = x.get(a, &.{number}) catch return rt.explain(runtime, error.Failed, "out of memory", .{});
-    if (all.len == 0) return error.NotFound;
+    const asset = x.getOne(number) orelse return rt.explain(runtime, error.NotFound, gone, .{});
     const by = x.handlerOf(number) orelse return rt.explain(runtime, error.Unsupported, "no plugin handles this type", .{});
-    return .{ .by = by, .assets = x, .asset = all[0] };
+    return .{ .by = by, .assets = x, .asset = asset };
 }
 
 pub fn handle(p: *PluginAssets, handled: []const W.AssetType, shows: Assets.Handler.Picture, lists: Assets.Handler.Items, reads: Assets.Handler.Read) Skry.Owned {
@@ -1082,6 +1082,39 @@ fn expectOpened(t: *Test, expected: Error!u8, number: u32, item: u64, layer: u32
     const image = try got;
     defer image.drop();
     try testing.expectEqual(with, image.pixels()[0]);
+}
+
+test "why one can't be opened gets to who asked" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const files = t.plugins[0].addSource("Files", .{}, .none);
+    defer files.drop();
+    var typed = entryOf(&.{hashOf(1)}, "", 1);
+    typed.type = .from("painting");
+    files.list(&[_]W.AssetEntry{typed});
+    const Refusing = struct {
+        tasks: *Tasks,
+
+        fn picture(x: *const @This(), _: W.Asset, _: W.ByteReader, _: u64, _: u32) W.AssetError.Error!W.Image {
+            for (0..5) |_| _ = x.tasks.sleep(5 * std.time.ns_per_ms);
+            return rt.explain(x.tasks.runtime, error.NotFound, "it's gone", .{});
+        }
+    };
+    const refusing: Refusing = .{ .tasks = t.plugins[0].things.tasks };
+    const one = t.plugins[0].handle(&[_]W.AssetType{.{ .name = .from("painting") }}, .init(&refusing, Refusing.picture), .none, .none);
+    defer one.drop();
+    const runtime = t.plugins[1].things.tasks.runtime;
+    {
+        // As a long search does
+        const lock = &t.plugins[1].assets.?.lock;
+        lock.lockShared();
+        defer lock.unlockShared();
+        try testing.expectError(error.NotFound, rt.await(t.h.fibers.io(), t.plugins[1].pictureAsync(0, 0, 0)));
+        try testing.expectEqualStrings("it's gone", rt.explanation(runtime, error.NotFound));
+    }
+    try testing.expectError(error.NotFound, rt.await(t.h.fibers.io(), t.plugins[1].pictureAsync(9, 0, 0)));
+    try testing.expectEqualStrings(gone, rt.explanation(runtime, error.NotFound));
 }
 
 test "one's opened by the newest that handles its type, and is the asker's from then" {

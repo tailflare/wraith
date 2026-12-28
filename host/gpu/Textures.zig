@@ -34,6 +34,9 @@ is_counted: bool = false,
 /// Draws say what's used, as nothing's bound by itself, as with D3D12.
 by_draw: bool = false,
 
+/// What's drawn into has its last row first, as with OpenGL.
+draws_up: bool = false,
+
 /// What's shown in place of them.
 replaced: Replaced,
 
@@ -45,6 +48,9 @@ identified: Counter = .init(0),
 
 /// Whether they're replaced by what they are, so each has to be seen as it's filled.
 pub var matching: os.atomic.Value(bool) = .init(false);
+
+/// The game's have their last row first, but for cubes.
+pub var flipped: os.atomic.Value(bool) = .init(false);
 
 /// How often something's used.
 pub const Used = struct {
@@ -339,6 +345,13 @@ pub fn tellsWrites(what: *const W.SeenTexture) bool {
     return !what.target and !what.storage;
 }
 
+/// Whether its last row is first.
+pub fn isFlipped(x: *const Textures, what: *const W.SeenTexture) bool {
+    if (!flipped.load(.monotonic)) return false;
+    const is_cube = what.shape == .cube or (what.layers > 1 and what.layers % 6 == 0 and what.size.width == what.size.height);
+    return !is_cube and (!what.target or x.draws_up);
+}
+
 /// A texture as it is now.
 pub const Version = struct { handle: u64, number: u64, writes: u32 };
 
@@ -424,6 +437,7 @@ pub fn list(x: *Textures, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenTextu
         to.idle = .from(t.used.idle(frame));
         to.draws = .from(t.used.drawn(is_told));
         to.id = .from(idOf(t));
+        to.isFlipped = x.isFlipped(&t.what);
     }
     return out;
 }
@@ -467,6 +481,26 @@ test "one's read once it's filled, and again once it's written or surely filled"
     try testing.expectEqual(0, out.items.len);
     _ = x.frame.fetchAdd(settled, .monotonic);
     try testing.expectEqual(1, try Any.count(&x, &out));
+}
+
+test "a game's are flipped, but for cubes and what it draws into" {
+    var x: Textures = .init(testing.allocator);
+    defer x.deinit();
+    const flat: W.SeenTexture = .{ .handle = 16, .shape = .flat, .size = .{ .width = 4, .height = 4 } };
+    var target = flat;
+    target.target = true;
+    var cube = flat;
+    cube.shape = .cube;
+    try testing.expect(!x.isFlipped(&flat));
+    flipped.store(true, .monotonic);
+    defer flipped.store(false, .monotonic);
+    try testing.expect(x.isFlipped(&flat) and !x.isFlipped(&target) and !x.isFlipped(&cube));
+    // One D3D12 doesn't say is a cube
+    cube = flat;
+    cube.layers = 6;
+    try testing.expect(!x.isFlipped(&cube));
+    x.draws_up = true;
+    try testing.expect(x.isFlipped(&target));
 }
 
 test "what's made, used, written and freed" {

@@ -39,6 +39,9 @@ pub const Options = struct {
     /// Pickings with the same one open where the last was.
     tag: []const u8 = "",
 
+    /// Where the tag's first one opens. Empty for Documents.
+    folder: []const u8 = "",
+
     places: []const Place = &.{},
 
     /// The file with the last folders, or null to remember none.
@@ -107,7 +110,7 @@ pub fn create(a: Allocator, options: Options, wake: Wake) error{ OutOfMemory, Sy
     p.* = .{ .a = a, .arena = .init(a), .last = .init(a), .said = .init(a), .options = undefined, .reader = undefined };
     errdefer p.arena.deinit();
     p.options = try copyOf(p.arena.allocator(), options);
-    try p.reader.start(a, .{ .start = p.options.start, .folder = options.what == .folder, .tag = p.options.tag, .memory = p.options.memory }, wake);
+    try p.reader.start(a, .{ .start = p.options.start, .is_folder = options.what == .folder, .tag = p.options.tag, .folder = p.options.folder, .memory = p.options.memory }, wake);
     return p;
 }
 
@@ -143,6 +146,7 @@ fn copyOf(a: Allocator, o: Options) error{OutOfMemory}!Options {
     out.places = beside;
     out.start = try a.dupe(u8, o.start);
     out.tag = try a.dupe(u8, o.tag);
+    out.folder = try a.dupe(u8, o.folder);
     if (o.memory) |m| out.memory = try a.dupe(u8, m);
     return out;
 }
@@ -626,7 +630,12 @@ test "a folder's made, gone into and picked, and its tag opens there next" {
     const memory = try testing.allocator.dupe(u8, t.p.options.memory.?);
     defer testing.allocator.free(memory);
     t.p.destroy();
-    t.p = try .create(testing.allocator, .{ .tag = "example", .start = "name.txt", .memory = memory }, .{ .ctx = &t, .func = Trial.wake });
+    const beta = std.fs.path.dirname(memory).?;
+    t.p = try .create(testing.allocator, .{ .tag = "another", .folder = beta, .memory = memory }, .{ .ctx = &t, .func = Trial.wake });
+    try t.next();
+    try testing.expectEqualStrings("Beta", std.fs.path.basename(t.p.here()));
+    t.p.destroy();
+    t.p = try .create(testing.allocator, .{ .tag = "example", .start = "name.txt", .folder = beta, .memory = memory }, .{ .ctx = &t, .func = Trial.wake });
     try t.next();
     try testing.expectEqualStrings("Gamma", std.fs.path.basename(t.p.here()));
     try testing.expectEqualStrings("name.txt", t.p.name.get());
