@@ -171,8 +171,16 @@ pub fn control(r: *Rendering, f: Facts, one: Thing) !void {
     if (is_compute) f.note(.quiet, "A compute shader draws nothing itself, so it can only be hidden.") else if (one == .shader and r.isIndirect() and one.shader.hash == 0) f.note(.quiet, "This one was loaded before Wraith was attached, so it can only be hidden.");
 }
 
-/// Said over what's listed, as some of it can be missing.
-pub fn warn(r: *const Rendering, ui: Ui.View) void {
-    if (!r.api.graphics().isLate()) return;
-    ui.with(.{ .key = .from("late"), .padding = 6 }).row().with(.{ .tone = .warning, .grow = 1 }).text("Wraith was attached after the game set up its graphics. Some textures and shaders may be missing, or can't be highlighted or replaced. Start the game from Wraith to see them all.");
+/// What a list misses as Wraith came after the game started, in a toolbar. Direct3D 8 and 9 miss nothing.
+pub fn sayLate(r: *const Rendering, top: Ui.View) void {
+    const g = r.api.graphics();
+    if (!g.isLate()) return;
+    const why = "Wraith was attached after the game started. ";
+    const fix = ". Start the game from Wraith to see everything.";
+    const tip = switch (g.api() orelse return) {
+        .d3d8, .d3d9 => return,
+        .d3d12, .vulkan => why ++ "Some textures and shaders may be missing, or can't be highlighted or replaced" ++ fix,
+        else => why ++ "Textures and shaders are listed once they're used, and older shaders have no code" ++ fix,
+    };
+    top.with(.{ .key = .from("late"), .tone = .soft, .icon = .from("info"), .tip = .from(tip) }).text("");
 }

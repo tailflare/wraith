@@ -138,7 +138,7 @@ pub fn build(p: *Shaders, a: std.mem.Allocator, ui_: Ui.View) !void {
     try p.scope.build(a, top, p.counts(), p, setScope);
     top.with(.{ .key = .from("filter"), .grow = 1 }).search("Filter", p.rows.filter.items, .init(&p.rows, listing.Rows(Row).setFilter));
     top.with(.{ .key = .from("stage"), .width = 100 }).choice("", &stage_names, p.stage, .init(p, setStage));
-    r.warn(ui);
+    r.sayLate(top);
     const sides = ui.with(.{ .key = .from("sides") }).sides(0.34);
     sides.with(.{ .key = .from("list") }).column().live(described.often, .init(p, list));
     try p.code.build(a, sides.with(.{ .key = .from("code"), .spacing = 0 }).column());

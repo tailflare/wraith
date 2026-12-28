@@ -95,6 +95,9 @@ pub const Shape = struct {
     /// The game's own format, by D3D8 and D3D9's number, for one that's in memory with its bytes.
     native: u32 = 0,
 
+    /// A D3D8 one's size in pixels, where that isn't whole blocks.
+    part: ?[2]u32 = null,
+
     /// How much memory it takes, about.
     pub fn bytes(s: *const Shape) u64 {
         const f = root.fromDxgi(s.format) orelse return 0;

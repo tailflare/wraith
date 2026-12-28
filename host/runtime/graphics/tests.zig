@@ -1003,7 +1003,18 @@ fn capturedOn(api: devices.Game.Api) !void {
     try testing.expect(!drawn.hasSpots());
 
     // Vulkan's command pool was there first, so its queue isn't known, and D3D8 can't tell
-    if (api != .vulkan and api != .d3d8) try testing.expect(drawn.passes()[0].nanos.get() != null);
+    var is_timed = api == .vulkan or api == .d3d8 or drawn.passes()[0].nanos.get() != null;
+    // The card says so where its clock changed meanwhile, which another isn't likely to see
+    while (!is_timed) {
+        const again = g.takeFrame(.{});
+        while (!again.settled()) {
+            try testing.expect(os.time.nanos() < until);
+            try Step.go(&game);
+        }
+        const other = try rt.await(testing.io, again);
+        defer other.drop();
+        is_timed = other.passes()[0].nanos.get() != null;
+    }
 
     const live = g.live("game");
     defer live.drop();

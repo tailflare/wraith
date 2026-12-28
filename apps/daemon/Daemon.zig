@@ -23,6 +23,7 @@ const Shaders = @import("Shaders.zig");
 const Helpers = @import("Helpers.zig");
 const Roots = core.Roots;
 const Updates = @import("Updates.zig");
+const OldFiles = @import("OldFiles.zig");
 const Account = @import("Account.zig");
 const Work = @import("Work.zig");
 const Changes = @import("Changes.zig");
@@ -62,6 +63,7 @@ settings: Settings,
 helpers: Helpers,
 shaders: Shaders,
 updates: Updates,
+old_files: OldFiles,
 account: Account,
 
 /// Which parts have changed, for `changes`.
@@ -404,7 +406,7 @@ const GameFiles = struct {
 pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     const d = try gpa.create(Daemon);
     errdefer gpa.destroy(d);
-    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .account = undefined, .changes = .{ .gpa = gpa }, .work = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
+    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .old_files = .{ .daemon = d }, .account = undefined, .changes = .{ .gpa = gpa }, .work = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
     errdefer d.logged.deinit();
     errdefer d.threaded.deinit();
     d.unit = try commands.unit(gpa);
@@ -485,6 +487,7 @@ pub fn run(d: *Daemon) void {
             error.TimedOut => {
                 idle = if (d.reap() == 0) idle + d.options.tick_ms else 0;
                 d.updates.tick();
+                d.old_files.tick();
                 d.account.tick();
                 d.lookAtRunning();
                 if (idle >= d.options.idle_ms) return;
@@ -2165,6 +2168,7 @@ const Served = struct {
 test {
     _ = @import("tests.zig");
     _ = Settings;
+    _ = OldFiles;
     _ = Shaders;
     _ = running;
     _ = attachable;

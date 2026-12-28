@@ -117,6 +117,21 @@ pub fn read(at: usize, out: []u8) bool {
     return wraith_probe_copy(out.ptr, @ptrFromInt(at), out.len) == 0;
 }
 
+/// More than this is quicker to ask Windows about.
+const most_touched = 16 * std.heap.page_size_min;
+
+/// Whether all of it can be read. Asking Windows takes longer the more memory is like it, so a little is touched instead.
+pub fn isReadable(at: usize, len: usize) bool {
+    if (!ready.load(.acquire) or len > most_touched) return os.memory.isReadable(at, len);
+    if (len == 0) return true;
+    const end = std.math.add(usize, at, len) catch return false;
+    var cur = at;
+    while (cur < end) : (cur = std.mem.alignBackward(usize, cur, std.heap.page_size_min) +| std.heap.page_size_min) {
+        if (load(u8, cur) == null) return false;
+    }
+    return true;
+}
+
 /// Writes all of `bytes` to `at`. If that fails, returns false with some of it written. Only for writable memory.
 pub fn write(at: usize, bytes: []const u8) bool {
     if (bytes.len == 0) return true;
@@ -159,7 +174,7 @@ test "reads what's there, and says so where nothing is, without asking first" {
     const page = try os.memory.allocAny(std.heap.pageSize());
     const gone = @intFromPtr(page.ptr);
     os.memory.free(page);
-    try testing.expect(!read(gone, &out));
+    try testing.expect(!read(gone, &out) and !isReadable(gone, 1));
     try testing.expectEqual(null, load(u32, gone));
     try testing.expectEqual(null, load(u32, 0));
     // Past the end of the mapping
@@ -168,6 +183,12 @@ test "reads what's there, and says so where nothing is, without asking first" {
     _ = try os.memory.protect(@intFromPtr(two.ptr) + std.heap.pageSize(), std.heap.pageSize(), .no_access);
     try testing.expect(!read(@intFromPtr(two.ptr) + std.heap.pageSize() - 8, &out));
     try testing.expect(read(@intFromPtr(two.ptr) + std.heap.pageSize() - 8, out[0..8]));
+
+    const start = @intFromPtr(two.ptr);
+    const size = std.heap.pageSize();
+    try testing.expect(isReadable(start, size) and isReadable(start + size - 8, 8) and isReadable(0, 0));
+    try testing.expect(!isReadable(start + size - 8, 9) and !isReadable(start, 2 * size));
+    try testing.expect(!isReadable(0, 1) and !isReadable(std.math.maxInt(usize) - 3, 8));
 }
 
 test "writes what's writable, and not what isn't" {

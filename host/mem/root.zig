@@ -52,7 +52,7 @@ pub const caves = @import("caves.zig");
 /// Where a hook's relay and stub go: a cave, near pages or far.
 pub const Placement = @import("Placement.zig");
 
-pub const isReadable = os_memory.isReadable;
+pub const isReadable = probe.isReadable;
 pub const Protection = os_memory.Protection;
 
 /// Returns the first page's old protection.

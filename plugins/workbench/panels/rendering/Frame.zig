@@ -244,7 +244,6 @@ pub fn build(p: *Frame, a: std.mem.Allocator, in: Ui.View) !void {
     top.with(.{ .key = .from("scale"), .width = 84, .tip = .from("Size of the next frame's step pictures, by the game's. Smaller takes less memory") }).choice("", &[_]skry.String{ .from("Full"), .from("1/2"), .from("1/4"), .from("1/8") }, scale, .init(p, setScale));
     top.with(.{ .key = .from("new"), .size = .small, .enabled = can }).button("New frame", .init(p, again));
     if (p.is_still) top.with(.{ .key = .from("leave"), .size = .small, .icon = .from("chevron-left") }).button("Back to the game", .init(p, leave));
-    r.warn(ui);
     if (t.problem.get().len > 0) ui.with(.{ .key = .from("problem"), .padding = 6 }).row().with(.{ .tone = .danger, .grow = 1 }).text(try a.dupe(u8, t.problem.get()));
     if (p.is_still and t.taking == null) {
         const tools = ui.with(.{ .key = .from("tools"), .spacing = 6, .padding = 5 }).flow();

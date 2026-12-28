@@ -611,7 +611,7 @@ test "the game captures the mouse only while it's active itself, or a click woul
     var rig: Rig = undefined;
     try rig.init();
     defer rig.deinit();
-    const ours = try window.createHidden();
+    const ours = try window.createClear();
     defer window.destroy(ours);
     rig.ours = ours;
     defer Focus.setForegroundForTests(null);
@@ -641,9 +641,9 @@ test "ours with the focus is kept in front of a topmost game, and goes back once
     var rig: Rig = undefined;
     try rig.initWith(try window.createHiddenTopmost());
     defer rig.deinit();
-    const ours = try window.createHidden();
+    const ours = try window.createClear();
     defer window.destroy(ours);
-    const other = try window.createHidden();
+    const other = try window.createClear();
     defer window.destroy(other);
     rig.ours = ours;
     const focus = rig.input.focus.?;
@@ -676,13 +676,12 @@ test "ours with the focus is kept in front of a topmost game, and goes back once
 }
 
 test "ours with the focus again goes above the program that had it, not just above the game" {
-    errdefer window.sayActive();
     var rig: Rig = undefined;
     try rig.init();
     defer rig.deinit();
-    const ours = try window.createHidden();
+    const ours = try window.createClear();
     defer window.destroy(ours);
-    const other = try window.createHidden();
+    const other = try window.createClear();
     defer window.destroy(other);
     rig.ours = ours;
     const focus = rig.input.focus.?;
@@ -704,9 +703,9 @@ test "a topmost game that loses to another program goes behind it and ours, whic
     var rig: Rig = undefined;
     try rig.initWith(try window.createHiddenTopmost());
     defer rig.deinit();
-    const first = try window.createHidden();
+    const first = try window.createClear();
     defer window.destroy(first);
-    const second = try window.createHidden();
+    const second = try window.createClear();
     defer window.destroy(second);
     rig.ours = first;
     rig.also = second;
@@ -743,7 +742,7 @@ test "ours shown without activating goes in front of a topmost game, and back on
     var rig: Rig = undefined;
     try rig.initWith(try window.createHiddenTopmost());
     defer rig.deinit();
-    const ours = try window.createHidden();
+    const ours = try window.createClear();
     defer window.destroy(ours);
     rig.ours = ours;
     const focus = rig.input.focus.?;
@@ -786,9 +785,9 @@ test "ours closing with the foreground hands it to the window it's over or the g
     var rig: Rig = undefined;
     try rig.init();
     defer rig.deinit();
-    const ours = try window.createHidden();
+    const ours = try window.createClear();
     defer window.destroy(ours);
-    const other = try window.createHidden();
+    const other = try window.createClear();
     defer window.destroy(other);
     rig.ours = ours;
     const focus = rig.input.focus.?;
@@ -811,7 +810,7 @@ test "ours handing activation to another of ours on its own thread keeps it, wit
     var rig: Rig = undefined;
     try rig.init();
     defer rig.deinit();
-    const ours = try window.createHidden();
+    const ours = try window.createClear();
     defer window.destroy(ours);
     rig.ours = ours;
     // On its own thread, like a viewport

@@ -127,7 +127,7 @@ pub fn build(p: *Textures, a: std.mem.Allocator, in: Ui.View) !void {
     try p.scope.build(a, top, p.counts(), p, setScope);
     top.with(.{ .key = .from("filter"), .grow = 1, .tip = .from("By size, format or type, like 1024, BC7 or Cube") }).search("Filter", p.filter.items, .init(p, setFilter));
     if (p.replaced > 0) top.with(.{ .key = .from("replaced"), .size = .small, .on = p.only_replaced }).button(units.say(a, "Replaced {d}", .{p.replaced}), .init(p, turnReplaced));
-    r.warn(ui);
+    r.sayLate(top);
     ui.with(.{ .key = .from("tiles") }).canvas(0, .init(p, draw));
 
     const one = p.picked;

@@ -115,6 +115,14 @@ pub fn createHiddenTopmost() error{CreateWindowFailed}!Handle {
     return createHiddenAs(.{ .WS_EX_TOPMOST = true });
 }
 
+/// Shown but clear, for tests that raise it, as Windows can ignore `HWND_TOPMOST` for one never shown.
+pub fn createClear() error{CreateWindowFailed}!Handle {
+    const w = try createHiddenAs(.{ .WS_EX_LAYERED = true, .WS_EX_TRANSPARENT = true, .WS_EX_TOOLWINDOW = true, .WS_EX_NOACTIVATE = true });
+    _ = W.SetLayeredWindowAttributes(w, sys.none(F.COLORREF), 0, .{ .LWA_ALPHA = true });
+    _ = W.ShowWindow(w, .SW_SHOWNOACTIVATE);
+    return w;
+}
+
 fn createHiddenAs(style: W.WINDOW_EX_STYLE) error{CreateWindowFailed}!Handle {
     const class = std.unicode.utf8ToUtf16LeStringLiteral("STATIC");
     const made = W.CreateWindowExW(style, class, null, W.WINDOW_STYLE.WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, sys.none(Handle), sys.none(W.HMENU), sys.none(F.HINSTANCE), null);
@@ -506,30 +514,15 @@ test "borderless over its monitor or centred, and back" {
     try std.testing.expect(dpiScale(window) >= 1);
 }
 
-/// Says why if Windows won't, as it didn't once.
 fn setTopmost(window: Handle, on: bool) !void {
-    const is_set = sys.ok(W.SetWindowPos(window, if (on) W.HWND_TOPMOST else W.HWND_NOTOPMOST, 0, 0, 0, 0, raise));
-    const err = sys.Win32.Foundation.GetLastError();
-    if (is_set and isTopmost(window) == on) return;
-    std.debug.print("SetWindowPos gave {}, {t}\n", .{ is_set, err });
-    sayActive();
-    return error.NotSet;
-}
-
-/// For tests that raise windows, as Windows may not let them while another program is active.
-pub fn sayActive() void {
-    const active = W.GetForegroundWindow();
-    var pid: u32 = 0;
-    _ = W.GetWindowThreadProcessId(active, &pid);
-    const path = os.process.imagePathAlloc(std.testing.allocator, pid) catch null;
-    defer if (path) |p| std.testing.allocator.free(p);
-    std.debug.print("active is {x} of process {d}, {s}\n", .{ @backingInt(active), pid, path orelse "unknown" });
+    try std.testing.expect(sys.ok(W.SetWindowPos(window, if (on) W.HWND_TOPMOST else W.HWND_NOTOPMOST, 0, 0, 0, 0, raise)));
+    try std.testing.expectEqual(on, isTopmost(window));
 }
 
 test "brought to front above a topmost window, and back out from among them" {
-    const over = try createHidden();
+    const over = try createClear();
     defer destroy(over);
-    const w = try createHidden();
+    const w = try createClear();
     defer destroy(w);
     try setTopmost(over, true);
     try std.testing.expect(!isAbove(w, over));
@@ -548,7 +541,7 @@ test "brought to front above a topmost window, and back out from among them" {
 
 test "left behind the taskbar, it isn't among the topmost" {
     const bar = sys.opt(W.FindWindowW(std.unicode.utf8ToUtf16LeStringLiteral("Shell_TrayWnd"), null)) orelse return error.SkipZigTest;
-    const w = try createHidden();
+    const w = try createClear();
     defer destroy(w);
     leaveFront(w, bar);
     pump();
@@ -556,11 +549,11 @@ test "left behind the taskbar, it isn't among the topmost" {
 }
 
 test "brought over a window in order, among the topmost if it is, and back out" {
-    const over = try createHidden();
+    const over = try createClear();
     defer destroy(over);
-    const first = try createHidden();
+    const first = try createClear();
     defer destroy(first);
-    const second = try createHidden();
+    const second = try createClear();
     defer destroy(second);
     // Asked again, as it may have been raised since, they keep their order
     for ([_]bool{ false, true, true, false }) |topmost| {

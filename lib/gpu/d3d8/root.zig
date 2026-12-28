@@ -72,16 +72,16 @@ pub const Device = struct {
 
     pub fn makeShared(d: *Device, shape: *const Shared.Shape, _: *Shared) Failure!Held {
         var out: Held = undefined;
-        const w, const h = .{ shape.size[0], shape.size[1] };
-        // Software rendering copies no compressed level smaller than a block to an image surface, so it's a texture's
-        if (shape.native != 0 and (w % 4 != 0 or h % 4 != 0)) if (Form.of(@fromBackingInt(@bitCast(shape.native)))) |form| if (root.isCompressed(form.format)) {
+        // Software rendering copies no part of a block to an image surface, so it's a texture's
+        if (shape.part) |size| {
+            const w, const h = size;
             var level: u5 = 1;
             while ((w << level) % 4 != 0 or (h << level) % 4 != 0) level += 1;
             var texture: *D.IDirect3DTexture8 = undefined;
             try check(d.device.CreateTexture(w << level, h << level, level + 1, 0, @fromBackingInt(@bitCast(shape.native)), .D3DPOOL_SYSTEMMEM, &texture));
             defer com.release(texture);
             return Source.levelOf(texture, level);
-        };
+        }
         try check(d.device.CreateImageSurface(shape.size[0], shape.size[1], if (shape.native == 0) .D3DFMT_A8R8G8B8 else @fromBackingInt(@bitCast(shape.native)), &out));
         return out;
     }
@@ -130,7 +130,10 @@ pub const Device = struct {
         const x = s.asIs(is_exact) orelse return error.Failed;
         // Copied to memory, it'd have no alpha
         if (s.desc.MultiSampleType != .D3DMULTISAMPLE_NONE) try d.toTexture(s);
-        const to = try d.shares.take(d, x.shape, x.of);
+        var shape = x.shape;
+        const size = [2]u32{ s.desc.Width, s.desc.Height };
+        if (root.isCompressed(x.of.form.format()) and !std.meta.eql(size, shape.size)) shape.part = size;
+        const to = try d.shares.take(d, shape, x.of);
         errdefer to.it.release();
         if (s.isOnGpu()) try check(d.device.CopyRects(s.surface, null, 0, to.held, null)) else try s.fill(to.held);
         return to.it;

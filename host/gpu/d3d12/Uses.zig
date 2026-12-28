@@ -262,6 +262,7 @@ const Sets = hook.Group(*Uses, root.hooking, .{
 });
 
 fn FnOf(comptime I: type, comptime name: []const u8) type {
+    if (std.mem.startsWith(u8, name, "ClearUnorderedAccessView")) return gpu.d3d12.ClearUnordered;
     return @typeInfo(@FieldType(I.VTable, name)).pointer.child;
 }
 

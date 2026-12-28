@@ -63,6 +63,9 @@ fn resourceOf(texture: root.Texture, why: *root.Unsupported) Error!*Resource {
     return com.query(Resource, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Failed)) orelse root.unsupported(why, .not_2d);
 }
 
+/// Both `ClearUnorderedAccessView`s. The handle's a number, as Zig passes a struct like it wrong here on x86.
+pub const ClearUnordered = fn (*D.ID3D12GraphicsCommandList, u64, D.D3D12_CPU_DESCRIPTOR_HANDLE, *D.ID3D12Resource, *const anyopaque, u32, ?*sys.Win32.Foundation.RECT) callconv(.winapi) void;
+
 pub const Device = struct {
     /// Buffers that are free are let go past this many bytes.
     const most_free = 64 << 20;

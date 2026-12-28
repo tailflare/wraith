@@ -55,6 +55,9 @@ lists: *Lists,
 /// Their texture, which is in the common state between lists.
 into: *Resource,
 
+/// It alone, for clearing: what shaders see, then the same where they don't.
+views: [2]*Heap,
+
 signature: *D.ID3D12RootSignature,
 
 /// For one sample a pixel and for more, of what's drawn, then the same of depths.
@@ -119,7 +122,12 @@ pub fn create(a: std.mem.Allocator, d: *d3d12.Device, room: Lists.Room) root.Err
     const flags: D.D3D12_RESOURCE_FLAGS = .{ .D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS = true, .D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS = true };
     const into = try d.makeTexture(try room.size(), .DXGI_FORMAT_R32_UINT, flags, .{});
     errdefer com.release(into);
-    s.* = .{ .a = a, .device = d, .lists = lists, .into = into, .signature = signature, .packs = undefined };
+    const views = try heapOf(d.device, for_shaders, 1);
+    errdefer com.release(views);
+    const unseen = try heapSeen(d.device, for_shaders, 1, false);
+    errdefer com.release(unseen);
+    for ([_]*Heap{ views, unseen }) |x| d.device.CreateUnorderedAccessView(into, null, null, x.GetCPUDescriptorHandleForHeapStart());
+    s.* = .{ .a = a, .device = d, .lists = lists, .into = into, .views = .{ views, unseen }, .signature = signature, .packs = undefined };
     var count: usize = 0;
     errdefer for (s.packs[0..count]) |x| com.release(x);
     for ([_][]const u8{ code.csSpots, code.csSpotsSampled, code.csSpotsDepth, code.csSpotsDepthSampled }, &s.packs) |c, *to| {
@@ -127,6 +135,7 @@ pub fn create(a: std.mem.Allocator, d: *d3d12.Device, room: Lists.Room) root.Err
         to.* = try made(D.ID3D12PipelineState, D.ID3D12Device.CreateComputePipelineState, .{ d.device, &desc });
         count += 1;
     }
+    try s.clear();
     _ = d.refs.fetchAdd(1, .monotonic);
     return s;
 }
@@ -145,7 +154,8 @@ pub fn drop(s: *Spots) void {
     s.depths.deinit(s.a);
     for (s.packs) |x| com.release(x);
     com.release(s.signature);
-    com.release(s.into);
+    // They may still be being cleared
+    for ([_]*anyopaque{ s.views[0], s.views[1], s.into }) |x| s.device.retire(x);
     s.lists.release();
     s.device.drop();
     s.a.destroy(s);
@@ -155,17 +165,16 @@ pub fn drop(s: *Spots) void {
 pub fn clear(s: *Spots) Failure!void {
     const d = s.device;
     s.lists.clear();
-    // New ones are all 0
-    const zeros = try d.makeTexture(try s.lists.room.size(), .DXGI_FORMAT_R32_UINT, .{}, .{});
-    var is_sent = false;
-    defer if (is_sent) d.retire(zeros) else com.release(zeros);
     const c = try d.takeCommands();
     {
         errdefer c.deinit();
-        c.list.CopyResource(s.into, zeros);
+        var heap = s.views[0];
+        c.list.SetDescriptorHeaps(1, &heap);
+        const none: [4]u32 = @splat(0);
+        const empty: *const d3d12.ClearUnordered = @ptrCast(c.list.vtbl.ClearUnorderedAccessViewUint);
+        empty(c.list, heap.GetGPUDescriptorHandleForHeapStart().ptr, s.views[1].GetCPUDescriptorHandleForHeapStart(), s.into, &none, 0, null);
         try check(c.list.Close());
     }
-    is_sent = true;
     _ = try d.submit(c);
 }
 
@@ -273,7 +282,11 @@ fn describe(shape: Shape, as: FORMAT) D.D3D12_RESOURCE_DESC {
 
 /// Shaders only see one of what they read.
 fn heapOf(device: *D.ID3D12Device, kind: D.D3D12_DESCRIPTOR_HEAP_TYPE, count: u32) Failure!*Heap {
-    var desc: D.D3D12_DESCRIPTOR_HEAP_DESC = .{ .Type = kind, .NumDescriptors = count, .Flags = .{ .D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE = kind == for_shaders } };
+    return heapSeen(device, kind, count, kind == for_shaders);
+}
+
+fn heapSeen(device: *D.ID3D12Device, kind: D.D3D12_DESCRIPTOR_HEAP_TYPE, count: u32, is_seen: bool) Failure!*Heap {
+    var desc: D.D3D12_DESCRIPTOR_HEAP_DESC = .{ .Type = kind, .NumDescriptors = count, .Flags = .{ .D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE = is_seen } };
     return made(Heap, D.ID3D12Device.CreateDescriptorHeap, .{ device, &desc });
 }
 

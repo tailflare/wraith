@@ -113,9 +113,19 @@ pub fn pluginCache(r: Roots, a: std.mem.Allocator, id: []const u8) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "plugins", id });
 }
 
+/// Local: a folder of crash reports for each game's exe.
+pub fn gameCrashes(r: Roots, a: std.mem.Allocator) Error![]u8 {
+    return std.fs.path.join(a, &.{ r.local, "crashes" });
+}
+
 /// Local: crash reports for games with this exe name, without the extension.
 pub fn crashes(r: Roots, a: std.mem.Allocator, exe: []const u8) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "crashes", exe });
+}
+
+/// Local: a folder of logs for each game's exe.
+pub fn gameLogs(r: Roots, a: std.mem.Allocator) Error![]u8 {
+    return std.fs.path.join(a, &.{ r.local, "logs", "games" });
 }
 
 /// Local: logs of games with this exe name, without the extension, or of Wraith's own programs with null.
