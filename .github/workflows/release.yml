@@ -190,20 +190,22 @@ jobs:
     if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
+    # Publishing an edited draft sends both events at once
     concurrency:
       group: notes-${{ github.event.release.tag_name }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     steps:
       - name: upload
         env:
           TAG: ${{ github.event.release.tag_name }}
-          BODY: ${{ github.event.release.body }}
+          GH_TOKEN: ${{ github.token }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
-          printf '%s\n' "$BODY" > notes.md
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body -q .body > notes.md
           aws s3 cp notes.md "s3://$BUCKET/wraith/${TAG#v}/notes.md" --endpoint-url "$R2_ENDPOINT" \
             --content-type "text/markdown; charset=utf-8" --cache-control no-cache
 
