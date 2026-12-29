@@ -98,8 +98,8 @@ fn free(p: anytype) void {
 
 const testing = std.testing;
 
-/// Everyone can only read `dir`, as in Program Files.
-fn lock(dir: []const u8) !void {
+/// For tests: everyone can only read `dir`, administrators too.
+pub fn lock(dir: []const u8) !void {
     const wide = (try sys.wide(testing.allocator, dir)).?;
     defer testing.allocator.free(wide);
     var to: Security.PSECURITY_DESCRIPTOR = @fromBackingInt(0);

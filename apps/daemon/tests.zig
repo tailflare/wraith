@@ -1433,10 +1433,10 @@ test "a proxy beside a game loads Wraith however it's started" {
     defer testing.allocator.free(locked);
     try std.Io.Dir.cwd().copyFile((games[0] orelse games[1]).?, std.Io.Dir.cwd(), locked, testing.io, .{});
     try testing.expect(!try rt.await(cli.io(), daemon.proxyBlocked(locked)));
-    try testing.expectEqual(0, try ranWith("C:\\Windows\\System32\\icacls.exe", &.{ std.fs.path.dirname(locked).?, "/inheritance:r", "/grant:r", "*S-1-1-0:(OI)(CI)(RX)" }));
+    try os.access.lock(std.fs.path.dirname(locked).?);
     try testing.expect(try rt.await(cli.io(), daemon.proxyBlocked(locked)));
     try testing.expectError(error.Denied, rt.await(cli.io(), daemon.addProxy(locked, null, false)));
-    const helper = try std.fs.path.join(testing.allocator, &.{ bin, "utils", "wraith-helper_x64.exe" });
+    const helper = try std.fs.path.join(testing.allocator, &.{ bin, "utils", if (games[0] != null) "wraith-helper_x64.exe" else "wraith-helper_x86.exe" });
     defer testing.allocator.free(helper);
     const sid = try os.user.sidAlloc(testing.allocator);
     defer testing.allocator.free(sid);
