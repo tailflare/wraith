@@ -424,6 +424,8 @@ fn hear(t: *Table, high: f32) void {
         t.state.press = null;
         t.state.pressed.clear();
         t.state.picking = false;
+        // Canvases in a row can take the mouse from it
+        if (t.w.canvases.grabs.hovered != null) return;
         if (t.over) |i| {
             t.state.picking = !right and !t.onArrow(i);
             if (!right and t.onArrow(i)) {

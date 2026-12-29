@@ -9,8 +9,8 @@ trait AssetControls: Skry.Owned {
 
 /// Where plugins that depend on the workbench add to its Explore. Drop what's added before stopping.
 trait Explore {
-    /// A tab beside Assets, or a document in the middle.
-    fn addPanel(options: DockPanelOptions, build: fn(ui: Ui.View) void) ?DockPanel;
+    /// A tab beside Assets, or a document in the middle. While it's the last used, `inspect` builds the Inspector, again whenever the panel is.
+    fn addPanel(options: DockPanelOptions, build: fn(ui: Ui.View) void, inspect: ?fn(ui: Ui.View) void) ?DockPanel;
 
     /// A row above the list of assets, for a source's own controls. It's on the workbench's thread.
     fn addAssetControls(build: fn(ui: Ui.View) void) ?AssetControls;

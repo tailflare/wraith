@@ -129,6 +129,7 @@ pub fn close(b: *Workbench) void {
     b.explore.close();
     // Its thread has ended after this
     b.tool.drop();
+    b.explore.deinit();
     if (b.made) b.free();
     b.a.destroy(b);
 }
@@ -404,6 +405,7 @@ fn frame(b: *Workbench, seen: bool) void {
     b.panels.watches.follow();
     b.documents.follow();
     b.file.follow();
+    b.shared.explore.follow(&b.shared);
     b.shared.followPanels();
     b.shared.calls.settle();
     b.list();

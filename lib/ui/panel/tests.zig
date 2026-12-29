@@ -1122,6 +1122,49 @@ test "a table has what it's given picked, whoever picks it, and scrolls to it" {
     try testing.expect(x.state(&t).table.picks.are(&.{ 3, 150 }));
 }
 
+test "a click on a canvas in a row picks the row, unless it's on something to grab" {
+    const Shared = struct {
+        picked: ?u64 = null,
+        grabs: bool = false,
+
+        fn build(x: *@This(), ui: Ui.View) void {
+            const table = ui.with(.{ .key = .from("rows"), .size = .big }).tableOf(&[_]Ui.Column{.{ .title = .from("Picture"), .sorts = false }}, @as([]const u64, &.{ 1, 2, 3 }), .init(x, row));
+            table.picked(.init(x, setPicked));
+        }
+
+        fn row(x: *@This(), ui: Ui.View, _: u64) void {
+            ui.with(.{ .key = .from("picture"), .tip = .from("A picture") }).canvas(30, .init(x, paint));
+        }
+
+        fn paint(x: *@This(), d: Ui.Draw, size: Vec2f) void {
+            if (x.grabs) _ = d.grabIn(1, .{ .x = 0, .y = 0 }, size);
+        }
+
+        fn setPicked(x: *@This(), keys: []const u64) void {
+            x.picked = if (keys.len > 0) keys[0] else null;
+        }
+    };
+    var x: Shared = .{};
+    var t: Test = undefined;
+    try t.init(&x, Shared.build);
+    defer t.deinit();
+    t.frames(3);
+    t.click(80, 50);
+    t.frames(3);
+    try testing.expectEqual(1, x.picked);
+
+    x.grabs = true;
+    t.click(80, 90);
+    t.frames(3);
+    try testing.expectEqual(1, x.picked);
+
+    x.grabs = false;
+    t.frames(2);
+    t.click(80, 90);
+    t.frames(3);
+    try testing.expectEqual(2, x.picked);
+}
+
 /// More tools than fit on a line, over something.
 const Crowded = struct {
     fn build(x: *Crowded, ui: Ui.View) void {

@@ -154,6 +154,10 @@ fn cells(x: *Painting, t: *Table, row: *Node, v: *const Tree.Rowed) void {
     const io = c.ImGui_GetIO();
     const mouse: Vec2f = .{ .x = io.*.MousePos.x, .y = io.*.MousePos.y };
     const under = x.over and t.over == t.row - 1;
+    // Canvases leave clicks to the row
+    const around = x.within;
+    x.within = under;
+    defer x.within = around;
     var it = Tree.laid(row.first);
     for (v.columns) |column| {
         const child = it orelse return;

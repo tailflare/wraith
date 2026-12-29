@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.18.0-dev.2036+f914f9f60",
     .dependencies = .{
         .skry = .{
-            .url = "git+https://github.com/tailflare/skry#c0e1193e8796519f4f8732b5a1faf258e38227c0",
-            .hash = "skry-0.0.0-wA-IBZzPGgBGKYRdMkkTAyC9wcuqTYvCEo7VZbJpbg0g",
+            .url = "git+https://github.com/tailflare/skry#fcf3ce1aa30550208599bcef581d24e7a95272f6",
+            .hash = "skry-0.0.0-wA-IBeHUGgCSEOF2tP44oGo0Ltuy7lu_EoxGBQzlmEx-",
         },
         .skry_libs = .{
             .url = "git+https://github.com/tailflare/skry-libs#d69bb6bcd64b03f4beb6fb0c3a1eb898620f9e21",
