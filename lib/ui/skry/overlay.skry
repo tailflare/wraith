@@ -12,23 +12,11 @@ bitfield TileState: u8 {
     attention: bool,
 }
 
-/// A figure on the developer bar, like `pid 1234`.
-struct Fact {
-    /// Before it, quieter. Empty for none.
-    name: string = "",
-
-    value: string,
-    tone: Tone = plain,
-}
-
 /// What a toast is about, for its colour and icon.
 enum ToastKind { info, success, warning, failure }
 
 /// Where the bar is.
 enum BarPlace { bottom, left, right }
-
-/// Where the developer bar is.
-enum DevBarPlace { top, bottom }
 
 /// Where toasts stack.
 enum ToastPlace { bottomRight, bottomMiddle, bottomLeft, topRight, topMiddle, topLeft }

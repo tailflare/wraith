@@ -36,8 +36,8 @@ struct BarTile {
     /// Lowest first, then in the order added. There's a gap before those over 0.
     order: i32 = 0,
 
-    /// For making plugins or looking into the game, so it's only on the developer bar.
-    developer: bool = false,
+    /// Only there while its `TileState` is open, after the rest, like an app that isn't pinned to the taskbar.
+    whileOpen: bool = false,
 }
 
 /// A plugin's tile. Dropping it removes it, and so does unloading the plugin. Any thread.
@@ -55,9 +55,6 @@ trait Bar {
     fn toggle() void;
 
     fn isOpen() bool;
-
-    /// Adds figures to the developer bar, until dropped. `facts` is called every frame it's shown, on the render thread.
-    fn addFacts(facts: fn() []const Ui.Fact) ?Skry.Owned;
 }
 
 /// Short notes over the game. Any thread.

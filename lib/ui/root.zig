@@ -39,7 +39,6 @@ pub const Windows = @import("overlay/Windows.zig");
 pub const Peek = @import("overlay/Peek.zig");
 pub const Toasts = @import("overlay/Toasts.zig");
 pub const Bar = @import("overlay/Bar.zig");
-pub const DevBar = @import("overlay/DevBar.zig");
 pub const Dock = @import("dock/Dock.zig");
 pub const Surface = @import("surface/Surface.zig");
 pub const Shown = @import("surface/Shown.zig");
@@ -86,7 +85,6 @@ test {
     _ = Peek;
     _ = Toasts;
     _ = Bar;
-    _ = DevBar;
     _ = Dock;
     _ = Surface;
     _ = @import("surface/messages.zig");

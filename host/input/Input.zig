@@ -170,6 +170,9 @@ pub const Task = enum(usize) {
     /// `cursor_want` changed.
     cursor,
 
+    /// The game moved the cursor it's told of.
+    moved,
+
     _,
 };
 
@@ -602,6 +605,7 @@ fn onMessage(ctx: *anyopaque, m: *const Message) ?isize {
             .focus => if (self.focus) |f| f.onTask(a),
             .run => if (self.listener.run) |f| f(self.listener.ctx),
             .cursor => self.applyCursor(),
+            .moved => self.tellMoved(a),
             .leave => {
                 self.cursor_want.store(.game, .release);
                 self.applyCursor();
@@ -651,6 +655,20 @@ fn onMessage(ctx: *anyopaque, m: *const Message) ?isize {
 /// Whether it's where the game's told the cursor is, so a move there is one it made itself.
 fn isFrozen(self: *const Input, at: math.Point) bool {
     return !self.router.gameHas(.mouse) and std.meta.eql(at, unpack(self.cursor.load(.acquire)));
+}
+
+/// Tells the game of its own cursor move, as Windows would. SDL's only knows where it is by this.
+fn tellMoved(self: *Input, a: *Attached) void {
+    if (self.router.gameHas(.mouse)) return;
+    const at = unpack(self.cursor.load(.acquire));
+    var p: F.POINT = .{ .x = at.x, .y = at.y };
+    var rect: F.RECT = .{};
+    if (!sys.ok(Gdi.ScreenToClient(a.handle, &p)) or !sys.ok(M.GetClientRect(a.handle, &rect))) return;
+    // It'd be another window's
+    if (p.x < 0 or p.y < 0 or p.x >= rect.right or p.y >= rect.bottom) return;
+    const place = (@as(isize, p.y) << 16) | @as(isize, p.x);
+    a.held.mouse_lparam = place;
+    _ = a.subclass.callOriginal(M.WM_MOUSEMOVE, 0, place);
 }
 
 fn screenOf(w: Handle, point: math.Point) math.Point {
@@ -809,7 +827,8 @@ fn getCursorPos(self: *Input, original: M.GetCursorPos_fn, point: *F.POINT) F.BO
 
 fn setCursorPos(self: *Input, original: M.SetCursorPos_fn, x: i32, y: i32) F.BOOL {
     if (bypass.active() or self.router.gameHas(.mouse)) return original(x, y);
-    self.cursor.store(pack(.{ .x = x, .y = y }), .release);
+    const to = pack(.{ .x = x, .y = y });
+    if (self.cursor.swap(to, .acq_rel) != to) _ = self.post(.moved);
     return sys.of(true);
 }
 

@@ -152,17 +152,13 @@ struct Greeted {
 /// The player's overlay settings. Wraith's own, but any plugin can read them.
 [Saved, Label("Overlay"), Order(-5)]
 struct OverlaySettings {
-    /// The colours of the bars, toasts and windows over the game.
+    /// The colours of the bar, toasts and windows over the game.
     [Nothing("Same as Wraith")]
     theme: ?Theme,
 
     /// Opens and closes the bar, with the windows on the game.
     [Label("Open the bar"), Key("Insert")]
     bar: []const Ui.Chord,
-
-    /// Opens the bar with the developer bar too, or adds that to it. With both there it closes them.
-    [Label("Open the developer bar"), Key("Home")]
-    developerBar: []const Ui.Chord,
 
     /// For tools with documents, like the workbench.
     [Label("Close the current tab"), Key("Ctrl+W")]
@@ -173,10 +169,6 @@ struct OverlaySettings {
 
     /// Steam has its own at the bottom right.
     toasts: Ui.ToastPlace = bottomLeft,
-
-    /// Shows tools for making plugins, every window, and the game's stats.
-    [Label("Developer bar")]
-    developer: Ui.DevBarPlace = top,
 
     /// Of everything over the game.
     [Range(0.75, 2), Step(0.05)]

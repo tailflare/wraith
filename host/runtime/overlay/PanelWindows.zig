@@ -3,6 +3,7 @@
 const std = @import("std");
 const os = @import("lib_os");
 const kit = @import("lib_ui");
+const c = @import("lib_imgui").c;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -15,6 +16,7 @@ const PanelWindows = @This();
 
 const log = std.log.scoped(.panels);
 
+const Bar = @import("Bar.zig");
 const Places = @import("../ui/Places.zig");
 const Build = @import("../ui/Panels.zig").Build;
 const Due = @import("../ui/Panels.zig").Due;
@@ -74,6 +76,9 @@ pub const Window = struct {
     /// The player closed it, which its plugin hasn't heard yet.
     closed: os.atomic.Value(bool) = .init(false),
 
+    /// Its tile's marked till it's looked at.
+    notifies: os.atomic.Value(bool) = .init(false),
+
     // The render thread's
     id: u32 = 0,
     page: ?*kit.Windows.Page = null,
@@ -86,11 +91,14 @@ pub const Window = struct {
     /// How far a dialog has faded in.
     shown: f32 = 0,
 
-    /// Its tile's, if it has one.
+    /// Its tile's.
     order: i32,
 
-    developer: bool,
-    tile: bool,
+    /// Its tile's only there while it's open.
+    while_open: bool,
+
+    /// Its plugin opened it, so the bar's up till it's closed.
+    brings_bar: bool = false,
 
     const Wanted = enum(u8) { nothing, open, closed };
     const Shape = struct { at: ?Vec2f, size: Vec2f };
@@ -124,8 +132,7 @@ pub const Window = struct {
                 .draw = .{ .ctx = x, .func = paint },
             },
             .order = o.order,
-            .developer = o.developer,
-            .tile = o.tile,
+            .while_open = o.whileOpen,
         };
         return x;
     }
@@ -200,8 +207,12 @@ pub const Window = struct {
         return x.open.load(.acquire);
     }
 
+    pub fn notify(x: *Window) void {
+        x.notifies.store(true, .release);
+    }
+
     /// As the player closes it.
-    fn close(x: *Window) void {
+    pub fn close(x: *Window) void {
         x.open.store(false, .release);
         x.closed.store(true, .release);
         x.due.call(.{});
@@ -336,13 +347,41 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
             x.closed.store(true, .release);
             x.due.call(.{});
         },
-        .open => windows.open(page) catch |err| log.err("{s} can't open: {t}", .{ page.title, err }),
+        .open => {
+            const was_open = page.frame != null;
+            if (windows.open(page)) {
+                // One that's only brought to the front leaves the bar as it is
+                if (!was_open and !page.frame.?.stays()) x.brings_bar = true;
+            } else |err| log.err("{s} can't open: {t}", .{ page.title, err });
+        },
         .closed => windows.close(page),
     }
     x.savePlace(windows);
     x.rect = windows.contentsOf(page);
     panel.setOpen(windows.isSeen(page));
     return true;
+}
+
+/// After `follow`: `bar` as the windows plugins opened have it. One that's gone, or a closed bar, no longer brings it up.
+pub fn bringBar(p: *PanelWindows, windows: *const kit.Windows, bar: *Bar, was: Bar.Shown) void {
+    var brings = false;
+    var used_other = windows.used != null;
+    for (p.all.items) |x| {
+        const page = x.page orelse continue;
+        if (page.frame == null) x.brings_bar = false;
+        if (!x.brings_bar) continue;
+        brings = true;
+        if (windows.used == page.frame) used_other = false;
+    }
+    if (!brings) return bar.change(.window, .none);
+    if (was == .none) return bar.change(.none, .window);
+    // The player's gone on to another, so it's theirs
+    if (used_other) bar.change(.window, .player);
+}
+
+/// The bar's closed, so what opens now is all that brings it up.
+pub fn barClosed(p: *PanelWindows) void {
+    for (p.all.items) |x| x.brings_bar = false;
 }
 
 /// Whether there are strips or dialogs to paint, also while the bar is closed.
@@ -375,6 +414,10 @@ const gap = 16;
 
 /// The open dialogs, in the middle of the current window's surface.
 pub fn drawDialogs(p: *PanelWindows, w: *kit.Widgets) void {
+    var newest: ?*Window = null;
+    for (p.all.items) |x| if (x.place == .dialog and x.isOpen()) {
+        newest = x;
+    };
     for (p.all.items) |x| {
         if (x.place != .dialog) continue;
         if (!x.isOpen()) {
@@ -393,14 +436,20 @@ pub fn drawDialogs(p: *PanelWindows, w: *kit.Widgets) void {
             break :d kit.Dialog.open(w, id, &x.shown, .{ .title = x.title orelse "", .wide = wide, .high = high });
         };
         defer d.close(w);
+        // Nothing else is in front or in use till it's closed
+        if (x == newest and !c.ImGui_IsWindowFocused(c.ImGuiFocusedFlags_RootAndChildWindows)) c.ImGui_SetWindowFocus();
         x.options.draw.func(x.options.draw.ctx, w, .{ .x = d.inside.x, .y = d.inside.y, .w = wide, .h = d.inside.h });
         if (d.closed) x.close();
     }
 }
 
-pub fn find(p: *const PanelWindows, id: u32) ?*kit.Windows.Page {
-    for (p.all.items) |x| if (x.id == id) return x.page;
-    return null;
+/// Its tile's pressed. One only there while it's open isn't closed by it, as that can answer for the player.
+pub fn press(p: *const PanelWindows, windows: *kit.Windows, id: u32) void {
+    for (p.all.items) |x| if (x.id == id) {
+        const page = x.page orelse return;
+        (if (x.while_open) windows.open(page) else windows.toggle(page)) catch |err| log.err("{s} can't open: {t}", .{ page.title, err });
+        return;
+    };
 }
 
 const Title = struct {
@@ -446,7 +495,7 @@ test "its window's as its plugin has it, and goes with it" {
     p.follow(&windows);
     try std.testing.expect(one.isOpen() and !two.isOpen());
     try std.testing.expectEqual(2, windows.pages.items.len);
-    const page = p.find(1).?;
+    const page = one.page.?;
     try std.testing.expect(page.frame != null);
     one.run();
     one.setTitle("First");
@@ -515,4 +564,48 @@ test "its window's where the player left it, for every game or this one, till th
         p.follow(&windows);
         try std.testing.expect(!page.frame.?.pinned and page.frame.?.rect.x != to.x);
     }
+}
+
+test "the bar comes up with one its plugin opens, and goes with it unless it's the player's by then" {
+    const a = std.testing.allocator;
+    var windows: kit.Windows = .init(a);
+    defer windows.deinit();
+    var p: PanelWindows = .{ .a = a };
+    defer p.deinit();
+    var bar: Bar = .{ .a = a };
+    const Each = struct {
+        fn frame(q: *PanelWindows, ws: *kit.Windows, b: *Bar) Bar.Shown {
+            const was = b.shown.load(.monotonic);
+            if (was == .none) q.barClosed();
+            q.follow(ws);
+            q.bringBar(ws, b, was);
+            return b.shown.load(.monotonic);
+        }
+    };
+    var t: Title = .{};
+    const always = try p.add(.{ .key = .from("always"), .title = .from("Always") }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
+    defer always.drop();
+    const x = try p.add(.{ .key = .from("form"), .title = .from("Form"), .open = true, .whileOpen = true }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
+    defer x.drop();
+    try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
+    // Its tile never closes it
+    p.press(&windows, x.id);
+    try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
+    x.setOpen(false);
+    try std.testing.expectEqual(.none, Each.frame(&p, &windows, &bar));
+    // Closed by the player, asking for it again while it's open doesn't bring it back
+    x.setOpen(true);
+    try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
+    bar.toggle();
+    x.setOpen(true);
+    try std.testing.expectEqual(.none, Each.frame(&p, &windows, &bar));
+    x.setOpen(false);
+    _ = Each.frame(&p, &windows, &bar);
+    // The player opens another
+    x.setOpen(true);
+    _ = Each.frame(&p, &windows, &bar);
+    p.press(&windows, always.id);
+    try std.testing.expectEqual(.player, Each.frame(&p, &windows, &bar));
+    x.setOpen(false);
+    try std.testing.expectEqual(.player, Each.frame(&p, &windows, &bar));
 }

@@ -7,9 +7,6 @@ const Ui = kit.Ui;
 
 pub var bar: kit.Bar.Place = .bottom;
 
-/// Null for none.
-pub var developer: ?Ui.DevBarPlace = null;
-
 pub var toasts: Ui.ToastPlace = .bottomRight;
 
 var panel: *kit.Panel = undefined;
@@ -33,7 +30,6 @@ pub fn show(w: *kit.Widgets, r: kit.paint.Rect) void {
 fn build(ui: Ui.View) void {
     const places = ui.section("Places");
     places.choice("Bar", &[_]kit.String{ .from("Bottom"), .from("Left"), .from("Right") }, @intCast(@backingInt(bar)), .from(setBar));
-    places.choice("Developer bar", &[_]kit.String{ .from("Off"), .from("Top"), .from("Bottom") }, if (developer) |d| @as(u32, @intCast(@backingInt(d))) + 1 else 0, .from(setDeveloper));
     places.choice("Toasts", &[_]kit.String{ .from("Bottom right"), .from("Bottom middle"), .from("Bottom left"), .from("Top right"), .from("Top middle"), .from("Top left") }, @intCast(@backingInt(toasts)), .from(setToasts));
     const some = ui.section("Toasts");
     const kinds = some.flow();
@@ -48,10 +44,6 @@ fn build(ui: Ui.View) void {
 
 fn setBar(to: u32) void {
     bar = @fromBackingInt(@intCast(to));
-}
-
-fn setDeveloper(to: u32) void {
-    developer = if (to == 0) null else @fromBackingInt(@intCast(to - 1));
 }
 
 fn setToasts(to: u32) void {

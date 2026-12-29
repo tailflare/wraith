@@ -8,11 +8,11 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");
 const usage = @import("lib_usage");
 const Bar = @import("Bar.zig");
-const DevBar = @import("DevBar.zig");
 const Devices = @import("Devices.zig");
 const HistoryKeys = @import("../history/Keys.zig");
 const Input = @import("Input.zig");
 const Overlay = @import("Overlay.zig");
+const PanelWindows = @import("PanelWindows.zig");
 const Picker = @import("../ui/Picker.zig");
 const Viewports = @import("../ui/Viewports.zig");
 const Themes = @import("shared_themes");
@@ -43,7 +43,9 @@ themes: Themes,
 surface: kit.Surface,
 windows: kit.Windows,
 bar: kit.Bar,
-dev_bar: DevBar,
+
+/// A dialog's up, which hides the bar.
+modal: os.atomic.Value(bool) = .init(false),
 
 /// The first time in a game.
 peek: ?kit.Peek = null,
@@ -63,9 +65,6 @@ drawing: Skry.Owned = .none,
 looks: Skry.Owned = .none,
 mice: Skry.Owned = .none,
 
-/// Includes the developer bar, or did when it closed, so what fills the screen doesn't jump.
-with_developer: bool = false,
-
 /// For `look` and `game_mouse`.
 lock: os.sync.Mutex = .{},
 
@@ -78,9 +77,8 @@ game_mouse: W.GameMouseSaid,
 /// Its scale, but not while something's dragged, like what sets it.
 scale: f32,
 
-/// The tiles on the bar and the developer bar, made each frame.
+/// The tiles on the bar, made each frame.
 all: Tiles = .{},
-tools: Tiles = .{},
 
 /// When its last frame was, in nanoseconds, or 0 if there was nothing to draw.
 last: u64 = 0,
@@ -91,10 +89,10 @@ complained: bool = false,
 /// Plugins' panels' tiles are this and their ids.
 const panel_tiles = 1 << 31;
 
-/// A bar's, by order, then as they came.
+/// By order, then as they came, and those that are only there while they're open after the rest.
 const Tiles = struct {
     all: std.ArrayList(kit.Bar.Tile) = .empty,
-    orders: std.ArrayList(i32) = .empty,
+    orders: std.ArrayList(i64) = .empty,
 
     fn deinit(t: *Tiles, a: std.mem.Allocator) void {
         t.all.deinit(a);
@@ -106,14 +104,15 @@ const Tiles = struct {
         t.orders.clearRetainingCapacity();
     }
 
-    fn put(t: *Tiles, a: std.mem.Allocator, tile: kit.Bar.Tile, order: i32) !void {
+    fn put(t: *Tiles, a: std.mem.Allocator, tile: kit.Bar.Tile, order_: i32, while_open: bool) !void {
+        const order = @as(i64, order_) + if (while_open) @as(i64, 1) << 32 else 0;
         try t.all.ensureUnusedCapacity(a, 1);
         try t.orders.ensureUnusedCapacity(a, 1);
         var i = t.orders.items.len;
         while (i > 0 and t.orders.items[i - 1] > order) i -= 1;
         t.all.insertAssumeCapacity(i, tile);
         t.orders.insertAssumeCapacity(i, order);
-        t.all.items[i].group = @intFromBool(order > 0);
+        t.all.items[i].group = if (while_open) 2 else @intFromBool(order > 0);
     }
 };
 
@@ -159,7 +158,6 @@ fn make(over: *Overlay, api: W.Api) !*Screen {
         .surface = undefined,
         .windows = .init(a),
         .bar = .init(a),
-        .dev_bar = .{ .a = a, .api = api, .pages = &o.windows, .viewports = &o.viewports },
         .picker = .{ .input = api.input() },
         .history_keys = .{ .api = api },
         .look = look,
@@ -188,9 +186,7 @@ fn make(over: *Overlay, api: W.Api) !*Screen {
 fn free(o: *Screen) void {
     o.windows.deinit();
     o.bar.deinit();
-    o.dev_bar.deinit();
     o.all.deinit(o.a);
-    o.tools.deinit(o.a);
     o.arena.deinit();
     o.fonts.close(io);
     o.a.destroy(o);
@@ -207,7 +203,6 @@ fn begin(o: *Screen) !void {
     o.keys = api.input().context(true);
     if (o.keys.table == null) return error.Closing;
     _ = try o.keys.bindKey(W.OverlaySettings, "bar", .{}, .init(o, pressed));
-    _ = try o.keys.bindKey(W.OverlaySettings, "developerBar", .{ .inTools = false }, .init(o, developerPressed));
     o.keys.enable(true);
     try o.history_keys.start();
     const title = "Wraith is attached";
@@ -258,11 +253,8 @@ pub fn close(o: *Screen) void {
 }
 
 fn pressed(o: *Screen, e: W.InputEvent) void {
+    if (o.modal.load(.monotonic)) return;
     if (e.what.get()) |what| if (what == .press) o.over.toggleBar();
-}
-
-fn developerPressed(o: *Screen, e: W.InputEvent) void {
-    if (e.what.get()) |what| if (what == .press) o.over.toggleDeveloperBar();
 }
 
 // `W.Renderer`
@@ -295,15 +287,19 @@ pub fn drop(o: *Screen) void {
 
 /// In `Phase.ui`.
 fn frame(o: *Screen) void {
-    const now = o.over.bar.shown.load(.monotonic);
-    const hidden = o.over.hides.any();
-    const opened = now != .none and !hidden;
+    const bar = &o.over.bar;
+    const was = bar.shown.load(.monotonic);
+    if (was == .none) o.over.panels.barClosed();
     o.over.panels.follow(&o.windows);
-    if (opened) o.with_developer = now == .both;
+    o.over.panels.bringBar(&o.windows, bar, was);
+    const hidden = o.over.hides.any();
+    const opened = bar.shown.load(.monotonic) != .none and !hidden;
+    const modal = !hidden and o.over.panels.anyOpen(.dialog);
+    o.modal.store(modal, .monotonic);
     o.picker.step();
     o.history_keys.follow();
     // A closed window is freed after a few more frames
-    const is_empty = hidden or (!opened and o.over.layers.isEmpty() and o.bar.base.isGone() and o.dev_bar.bar.base.isGone() and o.over.toasts.drawn.isEmpty() and !o.windows.anyStays() and o.peek == null and !o.over.panels.anyOpen(.strip) and !o.over.panels.anyOpen(.dialog));
+    const is_empty = hidden or (!opened and o.over.layers.isEmpty() and o.bar.base.isGone() and o.over.toasts.drawn.isEmpty() and !o.windows.anyStays() and o.peek == null and !o.over.panels.anyOpen(.strip) and !modal);
     if (is_empty and o.viewports.living == 0) {
         if (o.last == 0) return;
         o.last = 0;
@@ -334,7 +330,8 @@ fn draw(o: *Screen, f: *const W.Frame, opened: bool) !void {
         defer o.lock.unlock();
         break :says o.game_mouse;
     };
-    o.input.before(f, opened, !o.over.hides.any() and o.over.panels.anyOpen(.dialog), says);
+    const modal = o.modal.load(.monotonic);
+    o.input.before(f, opened, modal, says);
     const s = &o.surface;
     s.begin(f.size.width, f.size.height, f.dpiScale, step);
     if (o.input.lost) {
@@ -357,12 +354,12 @@ fn draw(o: *Screen, f: *const W.Frame, opened: bool) !void {
     o.viewports.after();
     o.leave(.rendering, rendering);
     // Once nothing of theirs is held
-    if (hit) |what| switch (what) {
-        .tile => |id| if (id >= panel_tiles) {
-            if (o.over.panels.find(id - panel_tiles)) |page| o.windows.toggle(page) catch {};
-        } else o.over.bar.press(id),
-        .window => |x| o.dev_bar.act(x.target, x.what),
-    };
+    if (hit) |id| {
+        if (id >= panel_tiles) o.over.panels.press(&o.windows, id - panel_tiles) else {
+            o.over.bar.change(.window, .player);
+            o.over.bar.press(id);
+        }
+    }
     return drawn;
 }
 
@@ -374,8 +371,8 @@ fn leave(o: *const Screen, what: Scope, entered: W.Entered) void {
     o.scopes.get(what).leave(entered);
 }
 
-/// Returns what was pressed on either bar.
-fn paint(o: *Screen, opened: bool) ?DevBar.Pressed {
+/// Returns the tile that was pressed.
+fn paint(o: *Screen, opened: bool) ?u32 {
     const w = &o.surface.ui;
     const look = o.looksNow();
     w.theme = o.themes.of(look.theme.get() orelse o.api.theme()).*;
@@ -399,15 +396,14 @@ fn paint(o: *Screen, opened: bool) ?DevBar.Pressed {
     if (hidden) return null;
     o.windows.opacity = o.over.opacity.load(.monotonic);
     const windows = o.enter(.windows);
-    const rest = if (o.with_developer) o.dev_bar.bar.rest(r, look.developer) else r;
-    if (o.windows.draw(w, rest, opened)) o.over.toggleBar();
+    if (o.windows.draw(w, r, opened)) o.over.toggleBar();
     o.leave(.windows, windows);
     const bar = o.enter(.bar);
-    const hit = o.paintBars(w, r, rest, opened, &look) catch null;
+    const hit = o.paintBar(w, r, opened and !o.modal.load(.monotonic), look.place) catch null;
     o.leave(.bar, bar);
-    o.drawStrips(w, r, rest);
+    o.drawStrips(w, r);
     const toasts = o.enter(.toasts);
-    var room = if (o.dev_bar.bar.base.rect == null) r else rest;
+    var room = r;
     if (o.peek) |*p| {
         // They've found it
         if (opened) p.leave();
@@ -424,11 +420,11 @@ fn paint(o: *Screen, opened: bool) ?DevBar.Pressed {
     return hit;
 }
 
-/// Clear of both bars.
-fn drawStrips(o: *Screen, w: *kit.Widgets, all: Rect, rest: Rect) void {
+/// Clear of the bar.
+fn drawStrips(o: *Screen, w: *kit.Widgets, all: Rect) void {
     const entered = o.enter(.windows);
     defer o.leave(.windows, entered);
-    var r = if (o.dev_bar.bar.base.rect == null) all else rest;
+    var r = all;
     if (o.bar.base.rect) |b| {
         const is_flat = b.w > b.h;
         if (is_flat and b.y < r.y + r.h / 2) {
@@ -463,28 +459,26 @@ fn looksNow(o: *Screen) W.OverlaySettings {
     return o.look;
 }
 
-/// The developer's along an edge of `r`, and the other in the `rest` of it.
-fn paintBars(o: *Screen, w: *kit.Widgets, r: Rect, rest: Rect, opened: bool, look: *const W.OverlaySettings) !?DevBar.Pressed {
+fn paintBar(o: *Screen, w: *kit.Widgets, r: Rect, opened: bool, place: Ui.BarPlace) !?u32 {
     const b = &o.over.bar;
     const panels = o.over.panels.all.items;
     // Their labels are the tiles' own
     b.lock.lock();
     defer b.lock.unlock();
     o.all.clear();
-    o.tools.clear();
-    for (b.tiles.items) |t| try (if (t.tile.developer) &o.tools else &o.all).put(o.a, shownAs(t), t.tile.order);
-    for (panels) |x| if (x.page) |page| if (x.tile) try (if (x.developer) &o.tools else &o.all).put(o.a, o.tileOf(panel_tiles + x.id, page), x.order);
-    const hit = try o.dev_bar.draw(w, r, o.tools.all.items, b, look.developer, opened and o.with_developer);
-    const id = o.bar.draw(w, rest, .{ .tiles = o.all.all.items, .show = opened, .place = look.place }) orelse return hit;
-    return .{ .tile = id };
+    for (b.tiles.items) |t| if (!t.tile.whileOpen or t.state.open) try o.all.put(o.a, shownAs(t), t.tile.order, t.tile.whileOpen);
+    for (panels) |x| if (x.page) |page| if (!x.while_open or page.frame != null) try o.all.put(o.a, o.tileOf(x, page), x.order, x.while_open);
+    return o.bar.draw(w, r, .{ .tiles = o.all.all.items, .show = opened, .place = place });
 }
 
 fn shownAs(t: *const Bar.Tile) kit.Bar.Tile {
     return .{ .id = t.id, .label = t.tile.label.slice(), .icon = t.drawnIcon(), .state = t.state };
 }
 
-fn tileOf(o: *const Screen, id: u32, page: *kit.Windows.Page) kit.Bar.Tile {
-    return .{ .id = id, .label = page.title, .icon = page.of.icon, .state = .{ .open = page.frame != null, .focused = o.windows.inUse(page) } };
+fn tileOf(o: *const Screen, x: *PanelWindows.Window, page: *kit.Windows.Page) kit.Bar.Tile {
+    const focused = o.windows.inUse(page);
+    if (focused) x.notifies.store(false, .release);
+    return .{ .id = panel_tiles + x.id, .label = page.title, .icon = page.of.icon, .state = .{ .open = page.frame != null, .focused = focused, .attention = x.notifies.load(.acquire) } };
 }
 
 // Its windows off the game, for `viewports`

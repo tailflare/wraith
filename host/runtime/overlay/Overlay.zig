@@ -90,11 +90,7 @@ pub fn leave(o: *Overlay, things: *Things) void {
 
 /// The player's opened the bar, which ends what hides it.
 pub fn toggleBar(o: *Overlay) void {
-    if (o.hides.end()) o.bar.openWith(.main) else o.bar.change(Bar.Shown.toggled);
-}
-
-pub fn toggleDeveloperBar(o: *Overlay) void {
-    if (o.hides.end()) o.bar.openWith(.both) else o.bar.change(Bar.Shown.developerToggled);
+    if (o.hides.end()) o.bar.change(.none, .player) else o.bar.toggle();
 }
 
 /// A plugin's `Things`, as its `Wraith.Overlay`.
@@ -133,6 +129,5 @@ test {
     _ = PictureDrawings;
     _ = Screen;
     _ = Toasts;
-    _ = @import("DevBar.zig");
     _ = @import("tests.zig");
 }

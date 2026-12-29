@@ -19,6 +19,67 @@ env:
   DOTNET_NOLOGO: 1
 
 jobs:
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+      docs: ${{ steps.changes.outputs.docs }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      # Files in docs/ and the README are docs, and anything else is code. Licenses are built in, so they're code
+      - name: compare
+        id: changes
+        shell: bash
+        env:
+          # A pull request's checked out merged, so its first parent is main
+          FROM: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          code=true
+          docs=true
+          # Both if there's nothing to compare with, like a run by hand or a forced push
+          if [ -n "$FROM" ] && files=$(git diff --name-only --no-renames "$FROM" HEAD) && [ -n "$files" ]; then
+            echo "$files"
+            grep -qvE '^(docs/|README\.md$)' <<< "$files" || code=false
+            grep -q '^docs/' <<< "$files" || docs=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "docs=$docs" | tee -a "$GITHUB_OUTPUT"
+
+  # The site shows them at wraith.io/docs/main
+  docs:
+    name: upload main's docs
+    needs: changes
+    if: needs.changes.outputs.docs == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: main-docs
+      cancel-in-progress: true
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v7
+
+      - name: upload
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          # R2 doesn't take the checksums newer AWS CLIs send by default
+          AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+          AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          (cd docs && zip -qr ../docs.zip .)
+          aws s3 cp docs.zip s3://wraith-repo/wraith/main/docs.zip --endpoint-url "$R2_ENDPOINT" \
+            --content-type application/zip --cache-control no-cache --metadata "commit=$GITHUB_SHA"
+
   lint:
     name: check format
     runs-on: ubuntu-latest
@@ -36,7 +97,8 @@ jobs:
 
   test:
     name: test | ${{ matrix.arch }}-windows-${{ matrix.abi }}-${{ matrix.optimize }}
-    needs: lint
+    needs: [changes, lint]
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +146,8 @@ jobs:
 
   dist:
     name: release build
-    needs: lint
+    needs: [changes, lint]
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:

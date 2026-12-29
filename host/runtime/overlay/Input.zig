@@ -98,6 +98,8 @@ pub fn before(i: *Input, f: *const W.Frame, open_: bool, dialog: bool, says: W.G
     if (!(on and in) and !ours and !i.viewports.holds()) i.leave();
     i.on = on;
     const io = i.surface.io;
+    // ImGui forgets it as the focus goes, and isn't told again till it moves
+    if (on and in and !ours and i.front == f.window and io.MousePos.x == -std.math.floatMax(f32)) i.moved(at);
     const all = dialog or (open_ and !points);
     // Where another mode shows the cursor, the mouse is heard anyway, so it's only taken with the keyboard
     const keys = all or (on and io.WantCaptureKeyboard);

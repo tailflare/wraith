@@ -3,8 +3,10 @@ name: release
 # Run it by hand from the Actions tab. It doesn't wait for CI, so check that passes. Pick the next patch, minor or
 # major, or manual with a version like 0.1.0 or 0.1.0-alpha.1 (no "v"). It builds `zig build dist` from scratch with that version,
 # packs it with `wraith-package`, uploads it to repo.wraith.io on Cloudflare R2, tags the commit `v<version>` and
-# makes a GitHub release with the VS Code extension too, which then goes to the Marketplace unless it's a prerelease.
-# Nothing's committed, so main stays at 0.0.0.
+# makes a draft of a GitHub release, with the VS Code extension too. Nothing's committed, so main stays at 0.0.0.
+#
+# Then add its notes to the draft on GitHub, and publish it there. That puts it in latest.json and the extension on the
+# Marketplace, unless it's a prerelease, and its notes on the site. Editing the notes later updates the site's.
 #
 #   wraith/<version>/framework-<version>.zip        what an install has in versions\<version>
 #   wraith/<version>/symbols-<version>.zip          its .pdb files, at the same paths
@@ -12,10 +14,11 @@ name: release
 #   wraith/<version>/sdk-<version>.zip              what plugins build against
 #   wraith/<version>/release.json                   its version, and each zip's name, sha256 and size
 #   wraith/<version>/release.json.sig               release.json's signature, which updates check
+#   wraith/<version>/notes.md                       its notes, for the site's download page
 #   wraith/<version>/wraith-setup.exe               its setup, for the site's download
 #   wraith/latest.json                              the newest's version. Prereleases leave it
 #
-# It's staged then: only early access gets it, till /admin/site makes it current.
+# It's staged once it's published: only early access gets it, till /admin/site makes it current.
 #
 # Needs the R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY secrets, from an R2 token that can write to
 # the bucket, and WRAITH_RELEASE_KEY, the secret half of build/common.zig's `releases_key`. The Marketplace needs no
@@ -38,6 +41,8 @@ on:
         description: Only for manual, like 0.1.0 or 0.1.0-alpha.1 (no "v")
         required: false
         type: string
+  release:
+    types: [published, edited]
 
 permissions:
   # Pushes the tag and makes the release
@@ -45,12 +50,12 @@ permissions:
   # The OIDC token the VS Code Marketplace's trusted publishing takes
   id-token: write
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 env:
   BUCKET: wraith-repo
+  AWS_DEFAULT_REGION: auto
+  # R2 doesn't take the checksums newer AWS CLIs send by default
+  AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+  AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: 1
 
@@ -59,7 +64,10 @@ jobs:
     name: release
     runs-on: windows-latest
     timeout-minutes: 90
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: release
+      cancel-in-progress: false
     steps:
       - name: checkout repository
         uses: actions/checkout@v7
@@ -138,17 +146,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-ChildItem -Recurse zig-out\release | Format-Table Length, FullName
 
-      # Everything versioned goes up before the tag, so a failed upload leaves nothing tagged and the run can be
-      # retried. latest.json goes last, so it never names a version that isn't there.
+      # Before the tag, so a failed upload leaves nothing tagged and the run can be retried
       - name: upload
         shell: pwsh
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          # R2 doesn't take the checksums newer AWS CLIs send by default
-          AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
-          AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           $v = $env:VERSION
@@ -170,7 +173,7 @@ jobs:
           git tag -a "v$VERSION" -m "v$VERSION"
           git push origin "v$VERSION"
 
-      - name: github release
+      - name: draft the github release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -179,27 +182,53 @@ jobs:
           [[ $VERSION == *-* ]] && pre="--prerelease"
           # Release assets can't be folders, so plugins/ goes only to the site
           mapfile -t files < <(find "zig-out/release/$VERSION" -maxdepth 1 -type f)
-          gh release create "v$VERSION" "${files[@]}" zig-out/vscode/*.vsix --title "Wraith $VERSION" --generate-notes --verify-tag $pre
+          gh release create "v$VERSION" "${files[@]}" zig-out/vscode/*.vsix --title "Wraith $VERSION" --draft --generate-notes --verify-tag $pre
+          echo "Add its notes and publish it at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  notes:
+    name: upload the notes
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    concurrency:
+      group: notes-${{ github.event.release.tag_name }}
+      cancel-in-progress: true
+    steps:
+      - name: upload
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          BODY: ${{ github.event.release.body }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          printf '%s\n' "$BODY" > notes.md
+          aws s3 cp notes.md "s3://$BUCKET/wraith/${TAG#v}/notes.md" --endpoint-url "$R2_ENDPOINT" \
+            --content-type "text/markdown; charset=utf-8" --cache-control no-cache
+
+  # The Marketplace takes no prereleases like 1.2.3-alpha.1, and latest.json has none
+  publish:
+    name: publish
+    if: github.event_name == 'release' && github.event.action == 'published' && startsWith(github.event.release.tag_name, 'v') && !contains(github.event.release.tag_name, '-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
       - name: publish
-        shell: pwsh
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
-          AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
-          if ($env:VERSION -match '-') { echo "A prerelease, so latest.json stays as it was"; exit 0 }
-          aws s3 cp zig-out\release\latest.json "s3://$env:BUCKET/wraith/latest.json" --endpoint-url $env:R2_ENDPOINT `
+          printf '{"version":"%s"}' "${TAG#v}" > latest.json
+          aws s3 cp latest.json "s3://$BUCKET/wraith/latest.json" --endpoint-url "$R2_ENDPOINT" \
             --content-type application/json --cache-control no-cache
-          if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      # The Marketplace takes no prereleases like 1.2.3-alpha.1
       - name: publish the VS Code extension
-        if: ${{ !contains(env.VERSION, '-') }}
-        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          npx --yes @vscode/vsce publish --oidc --packagePath "zig-out\vscode\wraith-tools-$env:VERSION.vsix"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.vsix'
+          npx --yes @vscode/vsce publish --oidc --packagePath "wraith-tools-${TAG#v}.vsix"

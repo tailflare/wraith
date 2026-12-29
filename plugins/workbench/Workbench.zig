@@ -104,7 +104,7 @@ pub fn open(heaps: *Heaps, api: W.Api, project: *Edits) !*Workbench {
     const a = heaps.get(.main);
     const b = try a.create(Workbench);
     b.* = .{ .a = a, .panels_a = heaps.get(.panels), .api = api, .project = project, .shared = undefined, .file = undefined, .panels = undefined, .pages = undefined, .documents = undefined, .finder = undefined, .bar = undefined, .status = undefined, .stop_bar = undefined, .empty = undefined, .settings = undefined, .settings_panel = .none, .settings_changes = .none };
-    b.tool = api.tools().add(.{ .key = .from("workbench"), .title = .from("Workbench"), .icon = .from("app-window"), .size = .{ .width = 1440, .height = 860 }, .open = false, .order = 100, .developer = true }, .init(b, frame));
+    b.tool = api.tools().add(.{ .key = .from("workbench"), .title = .from("Workbench"), .icon = .from("app-window"), .size = .{ .width = 1440, .height = 860 }, .open = false, .order = 100 }, .init(b, frame));
     if (b.tool.table == null) {
         a.destroy(b);
         return error.NoTool;

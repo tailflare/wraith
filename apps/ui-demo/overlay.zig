@@ -19,7 +19,6 @@ const on_bar = [_]Page{ .settings, .tweaks, .workbench, .studio, .console, .drif
 
 var windows: Windows = undefined;
 var bar: kit.Bar = undefined;
-var dev_bar: kit.DevBar = .{};
 var toasts: kit.Toasts = undefined;
 var pages: std.EnumArray(Page, *Windows.Page) = undefined;
 var shown = true;
@@ -82,43 +81,13 @@ pub fn draw(w: *Widgets, all: Rect) void {
     if (shown) _ = windows.draw(w, all, true);
     var tiles: [on_bar.len]kit.Bar.Tile = undefined;
     for (&tiles, on_bar) |*to, page| to.* = tile(page);
-    const facts = [_]kit.Ui.Fact{ .{ .value = .from("144 fps"), .tone = .main }, .{ .value = .from("6.9 ms") }, .{ .value = .from("D3D11") }, .{ .value = .from("x64") }, .{ .name = .from("pid"), .value = .from("18244") }, .{ .value = .from("21:07"), .tone = .second } };
-    var listed: [12]kit.DevBar.Window = undefined;
-    var n: usize = 0;
-    for (std.enums.values(Page)) |page| {
-        const of = pages.get(page);
-        if (of.frame == null) continue;
-        listed[n] = .{ .key = n, .title = of.title, .icon = of.of.icon, .focused = windows.inUse(of) };
-        n += 1;
-    }
-    const others = n;
-    for ([_][]const u8{ "Workbench", "Replay 12, laps and splits" }, 0..) |title, i| {
-        listed[n] = .{ .key = 100 + n, .title = title, .icon = if (i == 0) icon("app-window") else null, .minimized = i == 1, .minimizes = true };
-        n += 1;
-    }
-    const developer = settings.developer;
-    const tools = [_]kit.Bar.Tile{tile(.workbench)};
-    if (dev_bar.draw(w, all, .{ .tiles = &tools, .windows = listed[0..n], .facts = &facts, .place = developer orelse .top, .show = shown and developer != null })) |pressed| switch (pressed) {
-        .tile => |id| windows.toggle(pages.get(@fromBackingInt(@intCast(id)))) catch {},
-        .window => |x| if (x.which < others) {
-            var at: usize = 0;
-            for (std.enums.values(Page)) |page| if (pages.get(page).frame != null) {
-                if (at == x.which) {
-                    if (x.what == .close) windows.close(pages.get(page)) else windows.open(pages.get(page)) catch {};
-                    break;
-                }
-                at += 1;
-            };
-        },
-    };
-    const rest = if (developer) |place| dev_bar.rest(all, place) else all;
-    if (bar.draw(w, rest, .{ .tiles = &tiles, .show = shown, .place = settings.bar })) |id| {
+    if (bar.draw(w, all, .{ .tiles = &tiles, .show = shown, .place = settings.bar })) |id| {
         const page: Page = @fromBackingInt(@intCast(id));
         if (page == .drift) called = false;
         windows.toggle(pages.get(page)) catch {};
     }
     going(w.time);
-    toasts.draw(w, rest, settings.toasts, bar.base.rect);
+    toasts.draw(w, all, settings.toasts, bar.base.rect);
 }
 
 fn tile(page: Page) kit.Bar.Tile {

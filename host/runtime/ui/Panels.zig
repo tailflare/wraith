@@ -49,12 +49,12 @@ pub const Panel = struct {
 
     /// As `window`, but at an edge of the game.
     fn strip(things: *Things, o: W.StripOptions, build: Build) ?*Panel {
-        return add(things, .{ .key = o.key, .title = .empty, .open = o.open, .tile = false }, .{ .strip = .{ .place = o.place, .width = o.width } }, build, .none);
+        return add(things, .{ .key = o.key, .title = .empty, .open = o.open }, .{ .strip = .{ .place = o.place, .width = o.width } }, build, .none);
     }
 
     /// As `window`, but in the middle of the game, over everything.
     fn dialog(things: *Things, o: W.DialogOptions, build: Build, closed: Closed) ?*Panel {
-        return add(things, .{ .key = o.key, .title = o.title, .open = o.open, .tile = false }, .{ .dialog = .{ .width = o.width } }, build, closed);
+        return add(things, .{ .key = o.key, .title = o.title, .open = o.open }, .{ .dialog = .{ .width = o.width } }, build, closed);
     }
 
     fn add(things: *Things, options: W.PanelOptions, at: PanelWindows.Place, build: Build, closed: Closed) ?*Panel {
@@ -202,6 +202,12 @@ pub const Panel = struct {
         const showing = p.take() orelse return;
         defer showing.release();
         showing.in.setShape(.{ .x = @floatFromInt(to.x), .y = @floatFromInt(to.y) }, .{ .width = to.width, .height = to.height });
+    }
+
+    pub fn notify(p: *Panel) void {
+        const showing = p.take() orelse return;
+        defer showing.release();
+        showing.in.notify();
     }
 
     pub fn drop(p: *Panel) void {

@@ -1,4 +1,4 @@
-//! `Wraith.Bar`: every plugin's tiles, and which of the bars are open.
+//! `Wraith.Bar`: every plugin's tiles, and whether it's open.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,7 +12,6 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const Bar = @This();
 
 const Pressed = Tasks.Work;
-const AskFacts = @typeInfo(@TypeOf(W.Bar.addFacts)).@"fn".param_types[1].?;
 
 a: std.mem.Allocator,
 shown: os.atomic.Value(Shown) = .init(.none),
@@ -25,41 +24,28 @@ tiles: std.ArrayList(*Tile) = .empty,
 
 last: u32 = 0,
 
-/// The developer bar's stats in the order added, and their last values.
-sources: std.ArrayList(*Facts) = .empty,
-
-facts: std.ArrayList(Ui.Fact) = .empty,
-
-/// Which are open.
+/// Who opened it.
 pub const Shown = enum(u8) {
     none,
-    main,
-    both,
+    player,
 
-    pub fn toggled(b: Shown) Shown {
-        return if (b == .none) .main else .none;
-    }
-
-    pub fn developerToggled(b: Shown) Shown {
-        return if (b == .both) .none else .both;
-    }
+    /// A plugin's window that opened, which it closes with.
+    window,
 };
 
 /// Once no plugin's left.
 pub fn deinit(b: *Bar) void {
     b.tiles.deinit(b.a);
-    b.sources.deinit(b.a);
-    b.facts.deinit(b.a);
 }
 
-pub fn change(b: *Bar, comptime to: fn (Shown) Shown) void {
+pub fn toggle(b: *Bar) void {
     var now = b.shown.load(.monotonic);
-    while (b.shown.cmpxchgWeak(now, to(now), .monotonic, .monotonic)) |other| now = other;
+    while (b.shown.cmpxchgWeak(now, if (now == .none) .player else .none, .monotonic, .monotonic)) |other| now = other;
 }
 
-/// Opens `which` if none is.
-pub fn openWith(b: *Bar, which: Shown) void {
-    _ = b.shown.cmpxchgStrong(.none, which, .monotonic, .monotonic);
+/// Only if it's as `from`.
+pub fn change(b: *Bar, from: Shown, to: Shown) void {
+    _ = b.shown.cmpxchgStrong(from, to, .monotonic, .monotonic);
 }
 
 /// The tile's pressed, as a task of its plugin's.
@@ -81,70 +67,6 @@ pub fn press(s: *Bar, id: u32) void {
     }.run);
     if (!served) t.thing.unref();
 }
-
-/// Valid until the next call. Render thread only, with the lock held.
-pub fn factsNow(b: *Bar) ![]const Ui.Fact {
-    b.facts.clearRetainingCapacity();
-    for (b.sources.items) |x| {
-        var now: []const Ui.Fact = &.{};
-        x.askFor(&now);
-        try b.facts.appendSlice(b.a, now);
-    }
-    return b.facts.items;
-}
-
-/// A plugin's hold on stats.
-const Facts = struct {
-    thing: Things.Thing,
-    host: *Bar,
-    ask: Things.Callback(AskFacts),
-
-    /// `ask` is still the caller's on an error.
-    fn create(things: *Things, ask: AskFacts) error{ OutOfMemory, Closing }!*Facts {
-        const b = &things.display.overlay.bar;
-        const x = try b.a.create(Facts);
-        errdefer b.a.destroy(x);
-        x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .host = b, .ask = .init(things, ask) };
-        errdefer x.ask.forget();
-        b.lock.lock();
-        defer b.lock.unlock();
-        try b.sources.ensureUnusedCapacity(b.a, 1);
-        try things.add(&x.thing);
-        b.sources.appendAssumeCapacity(x);
-        return x;
-    }
-
-    /// Empty once it has ended. Valid until the next call, or until it's dropped, which takes the lock.
-    fn askFor(x: *Facts, out: *[]const Ui.Fact) void {
-        if (!x.ask.enter()) return;
-        const C = struct { of: *Facts, out: *[]const Ui.Fact };
-        x.thing.things.tasks.runInGame(C{ .of = x, .out = out }, struct {
-            fn run(c: C) void {
-                c.out.* = c.of.ask.invoke(.{});
-                c.of.ask.leave();
-            }
-        }.run);
-    }
-
-    pub fn drop(x: *Facts) void {
-        x.thing.drop();
-    }
-
-    fn end(t: *Things.Thing) void {
-        const x = t.as(Facts);
-        {
-            x.host.lock.lock();
-            defer x.host.lock.unlock();
-            _ = x.host.sources.orderedRemove(std.mem.findScalar(*Facts, x.host.sources.items, x).?);
-        }
-        x.ask.end();
-    }
-
-    fn destroy(t: *Things.Thing) void {
-        const x = t.as(Facts);
-        x.host.a.destroy(x);
-    }
-};
 
 /// A `Wraith.Tile`.
 pub const Tile = struct {
@@ -178,7 +100,7 @@ pub const Tile = struct {
     fn copied(a: std.mem.Allocator, tile: W.BarTile) error{OutOfMemory}!W.BarTile {
         const label = try a.dupe(u8, tile.label.slice());
         errdefer a.free(label);
-        return .{ .label = .from(label), .icon = .from(try a.dupe(u8, tile.icon.slice())), .order = tile.order, .developer = tile.developer };
+        return .{ .label = .from(label), .icon = .from(try a.dupe(u8, tile.icon.slice())), .order = tile.order, .whileOpen = tile.whileOpen };
     }
 
     fn free(a: std.mem.Allocator, tile: W.BarTile) void {
@@ -258,13 +180,6 @@ pub const Api = opaque {
 
     pub fn toggle(x: *Api) void {
         x.things().display.overlay.toggleBar();
-    }
-
-    pub fn addFacts(x: *Api, ask: AskFacts) wraith.Skry.Owned {
-        return .from(Facts.create(x.things(), ask) catch {
-            ask.drop();
-            return .none;
-        });
     }
 
     pub fn isOpen(x: *Api) bool {

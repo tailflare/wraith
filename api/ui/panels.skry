@@ -17,6 +17,7 @@ struct PanelOptions {
     /// Always its `size`.
     fixed: bool = false,
 
+    /// As `Panel.setOpen` would.
     open: bool = false,
 
     /// No padding at the edges.
@@ -25,11 +26,8 @@ struct PanelOptions {
     /// As `BarTile.order`.
     order: i32 = 0,
 
-    /// Its tile is on the developer bar.
-    developer: bool = false,
-
-    /// A tile on the bar opens it. Without one, only `Panel.setOpen` does.
-    tile: bool = true,
+    /// Its tile's only on the bar while it's open.
+    whileOpen: bool = false,
 }
 
 /// UI built by a plugin with a `Ui.View`. Dropping it removes it. Any thread, except while its canvas draws.
@@ -52,6 +50,9 @@ trait OverlayPanel: Panel {
 
     /// Moves it too.
     fn setRect(rect: Math.Rect) void;
+
+    /// Marks its tile till the player looks at it.
+    fn notify() void;
 }
 
 /// Where a strip is, in the middle of that edge of the game.
@@ -82,12 +83,12 @@ struct DialogOptions {
 }
 
 trait Panels {
-    /// A window over the game with a tile on the bar. `build` runs in a task, now and after each change, and `closed` in one each time the player closes it.
+    /// A window over the game with a tile on the bar. Opening it brings the bar up, till it's closed. `build` runs in a task, now and after each change, and `closed` in one each time the player closes it.
     fn add(options: PanelOptions, build: fn(ui: Ui.View) void, closed: ?fn() void) ?OverlayPanel;
 
     /// UI at an edge of the game, with no title. Shows without the bar, and only gets the mouse while there's a cursor.
     fn strip(options: StripOptions, build: fn(ui: Ui.View) void) ?Panel;
 
-    /// A dialog over the game, without the bar too. The game gets no input until it's closed. `closed` is as for `add`.
+    /// A dialog over the game, which hides the bar till it's closed. The game gets no input until it's closed. `closed` is as for `add`.
     fn dialog(options: DialogOptions, build: fn(ui: Ui.View) void, closed: ?fn() void) ?Panel;
 }

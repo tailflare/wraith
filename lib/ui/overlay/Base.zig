@@ -1,4 +1,4 @@
-//! The background for bars. Drawn in front, and glitches or slides in and out.
+//! The background for bars. Drawn in front, and glitches in and out.
 
 const c = @import("lib_imgui").c;
 const paint = @import("../draw/paint.zig");
@@ -9,12 +9,7 @@ const Rect = paint.Rect;
 
 const Base = @This();
 
-comes: union(enum) {
-    glitch: Glitch,
-
-    /// How visible it is, from 0 to 1, animated.
-    slide: f32,
-},
+comes: Glitch = .{},
 
 /// Where it is, while it's shown.
 rect: ?Rect = null,
@@ -23,28 +18,13 @@ const Opened = struct { mark: paint.Mark, back: paint.Painter };
 
 /// Call first each frame. False if nothing is visible.
 pub fn step(b: *Base, w: *Widgets, show: bool) bool {
-    switch (b.comes) {
-        .glitch => |*g| g.step(w.step, show),
-        .slide => |*shown| shown.* = w.ease(shown.*, show),
-    }
+    b.comes.step(w.step, show);
     b.rect = null;
     return !b.isGone();
 }
 
 pub fn isGone(b: *const Base) bool {
-    return switch (b.comes) {
-        .glitch => |*g| g.isGone(),
-        .slide => |shown| shown == 0,
-    };
-}
-
-/// How far it still has to slide.
-pub fn left(b: *const Base) f32 {
-    const to_go = switch (b.comes) {
-        .glitch => return 0,
-        .slide => |shown| 1 - shown,
-    };
-    return @round(48 * to_go * to_go);
+    return b.comes.isGone();
 }
 
 /// Call outside any window, and pass the result to `close`.
@@ -66,10 +46,7 @@ pub fn open(b: *Base, w: *Widgets, id: [*:0]const u8, r: Rect) Opened {
 
 pub fn close(b: *const Base, w: *Widgets, o: Opened) void {
     c.ImDrawList_PopClipRect(w.p.list);
-    switch (b.comes) {
-        .glitch => |*g| g.apply(w.p, o.mark, b.rect.?, &w.theme.colors),
-        .slide => |shown| if (shown < 1) w.p.dim(o.mark, shown),
-    }
+    b.comes.apply(w.p, o.mark, b.rect.?, &w.theme.colors);
     w.p = o.back;
     c.ImGui_End();
 }

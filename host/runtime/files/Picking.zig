@@ -1,4 +1,4 @@
-//! A path the player's asked for, in a dialog of the docked tool they're using, else a panel over the game.
+//! A path the player's asked for, in a dialog of the docked tool they're using, else one over the game.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -33,7 +33,7 @@ lock: os.sync.Mutex = .{},
 /// Null once it's called.
 done: ?Done,
 
-panel: W.OverlayPanel = .none,
+panel: W.Panel = .none,
 over: bool = false,
 
 /// The reader has something new.
@@ -71,15 +71,7 @@ pub fn open(p: *Picking) !void {
     };
     if (p.showInTool()) return;
     const panels: W.Panels = .from(@as(*Panels.Api, @ptrCast(things)));
-    const panel = panels.add(.{
-        .key = .from("pick"),
-        .title = .from(p.title),
-        .icon = .from("folder"),
-        .size = .{ .width = wide, .height = 560 },
-        .fixed = true,
-        .open = true,
-        .tile = false,
-    }, .owned(p.held(), describe, unref), .owned(p.held(), cancel, unref));
+    const panel = panels.dialog(.{ .key = .from("pick"), .title = .from(p.title), .width = wide }, .owned(p.held(), describe, unref), .owned(p.held(), cancel, unref));
     if (panel.table == null) {
         if (p.take() == null) return;
         p.thing.drop();
@@ -93,9 +85,6 @@ pub fn open(p: *Picking) !void {
         break :over p.over;
     };
     if (over) return panel.drop();
-    // It's how the player gets the mouse
-    const overlay = &things.display.overlay;
-    if (overlay.bar.shown.load(.monotonic) == .none) overlay.toggleBar();
     // It may have been woken before the panel was here
     panel.changed();
 }
@@ -336,7 +325,7 @@ const Heard = struct {
     }
 };
 
-test "over the game it's in a panel, cancelled as that's closed and gone with its plugin" {
+test "over the game it's in a dialog without the bar, cancelled as that's closed and gone with its plugin" {
     var h: Harness = undefined;
     try h.init(true);
     defer h.deinit();
@@ -349,9 +338,10 @@ test "over the game it's in a panel, cancelled as that's closed and gone with it
     var closed: Heard = .{};
     try start(things, .{ .title = .from("Example") }, closed.done());
     panels.follow(&windows);
-    try testing.expectEqualStrings("Example", windows.pages.items[0].title);
-    windows.close(windows.pages.items[0]);
-    panels.follow(&windows);
+    try testing.expect(panels.anyOpen(.dialog));
+    try testing.expectEqual(.none, h.display.overlay.bar.shown.load(.monotonic));
+    try testing.expectEqualStrings("Example", panels.all.items[0].title.?);
+    panels.all.items[0].close();
     try closed.wait();
     try testing.expect(!closed.gone and !closed.has_path);
 
@@ -392,8 +382,7 @@ test "a promise of a path is null as it's cancelled, and ends with its plugin" {
     const first = f.pickPathAsync(.{});
     defer first.drop();
     panels.follow(&windows);
-    windows.close(windows.pages.items[windows.pages.items.len - 1]);
-    panels.follow(&windows);
+    panels.all.items[panels.all.items.len - 1].close();
     for (0..5000) |_| {
         if (first.settled()) break;
         os.thread.sleepMs(1);

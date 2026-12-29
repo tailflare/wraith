@@ -92,6 +92,7 @@ const game = struct {
     var prev: isize = 0;
     var counts: [0x400]u32 = @splat(0);
     var last_wparams: [0x400]usize = @splat(0);
+    var last_mouse: isize = 0;
 
     /// The key in the last `WM_INPUT` it read, and whether it was going up.
     var raw_key: ?raw.KeyRecord = null;
@@ -123,6 +124,7 @@ const game = struct {
         if (msg < counts.len) {
             counts[msg] += 1;
             last_wparams[msg] = @backingInt(wparam);
+            if (msg == M.WM_MOUSEMOVE) last_mouse = @backingInt(lparam);
         }
         if (msg == M.WM_INPUT) {
             var buf: [raw.max_size]u8 align(8) = undefined;
@@ -287,6 +289,25 @@ test "the cursor stands still for the game while it hasn't the mouse" {
     var actual: F.POINT = .{};
     _ = M.GetCursorPos(&actual);
     try testing.expectEqual(start, actual);
+}
+
+test "a game that puts the cursor back while it hasn't the mouse is told it's there" {
+    var rig: Rig = undefined;
+    try rig.initWith(try window.createHiddenTopmost());
+    defer rig.deinit();
+    try testing.expect(sys.ok(M.SetWindowPos(rig.hwnd, M.HWND_TOPMOST, 50, 50, 200, 200, .{ .SWP_NOACTIVATE = true })));
+    rig.input.capture(.mouse, cam);
+    defer rig.input.capture(.mouse, Router.game);
+    const middle = window.toScreen(rig.hwnd, .{ .x = 60, .y = 70 });
+    const before = game.count(M.WM_MOUSEMOVE);
+    for (0..2) |_| {
+        try testing.expect(sys.ok(M.SetCursorPos(middle.x, middle.y)));
+        window.pump();
+    }
+    // Once, as it's there already the second time
+    try testing.expectEqual(before + 1, game.count(M.WM_MOUSEMOVE));
+    try testing.expectEqual((70 << 16) | 60, game.last_mouse);
+    try testing.expectEqual(0, rig.events.items.len);
 }
 
 test "a taken cursor is heard though the game drops its moves and makes its own" {

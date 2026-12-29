@@ -23,7 +23,7 @@ const away = 24;
 
 a: std.mem.Allocator,
 
-base: Base = .{ .comes = .{ .glitch = .{} } },
+base: Base = .{},
 
 // Its tiles' places, computed each frame
 wides: std.ArrayList(f32) = .empty,

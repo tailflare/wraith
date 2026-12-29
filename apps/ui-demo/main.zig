@@ -1,6 +1,6 @@
 //! Shows Wraith's UI without a game: `zig build ui-demo`. Options, after `--`:
 //!
-//! - `--bar left`, `--bar right`, `--developer bottom`: other bars.
+//! - `--bar left`, `--bar right`: other places for the bar.
 //! - `--canvas`, `--panel`, `--tab <n>`, `--values`, `--dock`, `--picker <open|save|folder>`: what to show.
 //! - `--shot <bmp>`, `--size <w>,<h>`: save a picture.
 //! - `--mouse <x>,<y>`, `--click`, `--menu`, `--drag <x>,<y>`: mouse input for it.
@@ -46,7 +46,6 @@ pub fn main(init: std.process.Init) !void {
             picker.what = std.meta.stringToEnum(@TypeOf(picker.what), args.next() orelse "") orelse return error.NoSuchPicker;
         }
         if (std.mem.eql(u8, arg, "--bar")) settings.bar = std.meta.stringToEnum(kit.Bar.Place, args.next() orelse "") orelse return error.NoSuchPlace;
-        if (std.mem.eql(u8, arg, "--developer")) settings.developer = std.meta.stringToEnum(kit.Ui.DevBarPlace, args.next() orelse "") orelse return error.NoSuchPlace;
         if (std.mem.eql(u8, arg, "--shot")) shot = args.next();
         if (std.mem.eql(u8, arg, "--scale")) o.scale = try std.fmt.parseFloat(f32, args.next() orelse "");
         if (std.mem.eql(u8, arg, "--click")) o.press = .left;

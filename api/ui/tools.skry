@@ -18,8 +18,8 @@ struct ToolOptions {
     /// As `BarTile.order`.
     order: i32 = 0,
 
-    /// Its tile is on the developer bar.
-    developer: bool = false,
+    /// Its tile's only on the bar while it's open.
+    whileOpen: bool = false,
 }
 
 struct DockPanelOptions {
@@ -79,6 +79,9 @@ trait DockPanel: Panel {
 trait Tool: Panel {
     /// Opens it and brings it to the front.
     fn focus() void;
+
+    /// Marks its tile till the player looks at it.
+    fn notify() void;
 
     /// Null if the plugin is unloading.
     fn add(options: DockPanelOptions, build: fn(ui: Ui.View) void) ?DockPanel;

@@ -1,10 +1,9 @@
-//! The player's UI besides the bar: tweaks, plugins, settings, log and about windows, screenshots, muting, fullscreen, and the developer bar's stats.
+//! The player's UI besides the bar: tweaks, plugins, settings, log and about windows, screenshots, muting and fullscreen.
 
 const std = @import("std");
 const builtin = @import("shared_builtin");
 const wraith = @import("wraith");
 const About = @import("About.zig");
-const Facts = @import("Facts.zig");
 const Log = @import("Log.zig");
 const Freecam = @import("Freecam.zig");
 const FrameLimit = @import("FrameLimit.zig");
@@ -41,7 +40,6 @@ const Shell = struct {
     freecam: Freecam = undefined,
     shots: Screenshots = undefined,
     wants: PlayerTweaks.Wants = .{},
-    facts: Facts = undefined,
 
     // Its windows, each until it's closed
     tweaks_page: ?*Page(TweaksPage) = null,
@@ -55,7 +53,6 @@ const Shell = struct {
     frames: Skry.Owned = .none,
     keys: W.InputContext = .none,
     changes: [3]Skry.Owned = @splat(.none),
-    facts_shown: Skry.Owned = .none,
 
     /// Each frame, for `tweaks_page`.
     looks_again: Skry.Owned = .none,
@@ -101,9 +98,7 @@ const Shell = struct {
         s.licenses_page = try .open(a, api, LicensesPage.options, .{ .api = api });
         s.about_page = try .open(a, api, About.options, .{ .api = api, .log = s.log_page.?.panel, .licenses = s.licenses_page.?.panel });
         s.looks_again = api.phases().on(W.DrawUi, .init(s, lookAgain));
-        s.facts = .{ .api = api };
-        s.facts_shown = api.bar().addFacts(.init(&s.facts, Facts.now));
-        if (s.looks_again.table == null or s.facts_shown.table == null) return error.Closing;
+        if (s.looks_again.table == null) return error.Closing;
         s.changes = .{ api.settings().changed(.init(s, settingsChanged)), ours.changed(.init(s, follow)), wraiths.changed(.init(s, followOverlay)) };
         for (s.changes) |x| if (x.table == null) return error.Closing;
         try s.shots.start();
@@ -132,6 +127,8 @@ const Shell = struct {
         if (p.panel.isOpen() and p.of.isStale()) p.panel.changed();
         const plugins = s.plugins_page.?;
         if (plugins.panel.isOpen() and plugins.of.isStale()) plugins.panel.changed();
+        const log = s.log_page.?;
+        if (!log.panel.isOpen() and s.wraith.bar().isOpen()) log.of.look(log.panel);
     }
 
     fn settingsChanged(s: *Shell) void {
@@ -158,7 +155,7 @@ const Shell = struct {
 
     /// Anything that can still be called stays until it's unloaded.
     fn close(s: *Shell) void {
-        inline for (.{ &s.changes[0], &s.changes[1], &s.changes[2], &s.looks_again, &s.facts_shown, &s.keys, &s.frames }) |x| {
+        inline for (.{ &s.changes[0], &s.changes[1], &s.changes[2], &s.looks_again, &s.keys, &s.frames }) |x| {
             x.drop();
             x.* = .none;
         }
@@ -186,7 +183,6 @@ comptime {
 
 test {
     _ = About;
-    _ = Facts;
     _ = Log;
     _ = LicensesPage;
     _ = Looks;

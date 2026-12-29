@@ -56,6 +56,10 @@ thing: Things.Thing,
 a: std.mem.Allocator,
 tool: *Tool = undefined,
 tile: W.Tile = .none,
+
+/// How its tile is.
+state: Ui.TileState = .{},
+
 themes: Themes,
 arena: std.heap.ArenaAllocator,
 
@@ -238,7 +242,7 @@ fn tryCreate(things: *Things, options: W.ToolOptions, framed: Frame) !*Docked {
     things.begin();
     const api = things.api;
     x.thing.ref();
-    x.tile = api.bar().add(.{ .label = options.title, .icon = options.icon, .order = options.order, .developer = options.developer }, .owned(x, pressed, unref));
+    x.tile = api.bar().add(.{ .label = options.title, .icon = options.icon, .order = options.order, .whileOpen = options.whileOpen }, .owned(x, pressed, unref));
     // It ends with this, on an error too
     const tool = Tool.open(a, things, .{
         .window = options,
@@ -799,13 +803,22 @@ fn tell(x: *Docked, seen: bool) void {
     x.framed.invoke(.{seen});
 }
 
+pub fn notify(x: *Docked) void {
+    x.lock.lock();
+    defer x.lock.unlock();
+    if (x.state.focused or x.tile.table == null) return;
+    x.state.attention = true;
+    x.tile.setState(x.state);
+}
+
 fn changedState(ctx: *anyopaque, state: Ui.TileState) void {
     const x = of(ctx);
     {
         // Its thread runs on for a moment after it ends, which drops the tile
         x.lock.lock();
         defer x.lock.unlock();
-        if (x.tile.table != null) x.tile.setState(state);
+        x.state = .{ .open = state.open, .focused = state.focused, .attention = x.state.attention and !state.focused };
+        if (x.tile.table != null) x.tile.setState(x.state);
     }
     x.thing.things.display.windows.front.say(x, state.open and state.focused);
     if (!state.open and x.seen) x.tell(false);

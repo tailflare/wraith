@@ -10,7 +10,7 @@ const String = wraith.skry.String;
 
 const LicensesPage = @This();
 
-pub const options: W.PanelOptions = .{ .key = .from("licenses"), .title = .from("Licences"), .icon = .from("scale"), .size = .{ .width = 900, .height = 600 }, .least = .{ .width = 480, .height = 240 }, .order = 31, .tile = false };
+pub const options: W.PanelOptions = .{ .key = .from("licenses"), .title = .from("Licences"), .icon = .from("scale"), .size = .{ .width = 900, .height = 600 }, .least = .{ .width = 480, .height = 240 }, .order = 31, .whileOpen = true };
 
 api: W.Api,
 list: Licenses = .{ .all = &licenses.all },
