@@ -7,7 +7,6 @@ const gpu = @import("lib_gpu");
 const drawing = gpu.drawing;
 const fonts = @import("../draw/fonts.zig");
 const paint = @import("../draw/paint.zig");
-const Glitch = @import("../draw/Glitch.zig");
 const Theme = @import("../draw/Theme.zig");
 const Widgets = @import("../widgets/Widgets.zig");
 
@@ -195,23 +194,6 @@ pub fn begin(s: *Surface, width: u32, height: u32, scale: f32, seconds: f32) voi
     s.io.DisplayFramebufferScale = .{ .x = scale, .y = scale };
     s.io.DeltaTime = std.math.clamp(seconds, 0.0001, 0.25);
     c.ImGui_NewFrame();
-}
-
-/// Applies `g` to all that's been painted this frame, in each of its windows. Call just before `end`.
-pub fn glitch(s: *Surface, g: *const Glitch) void {
-    if (g.at >= 1 and g.alpha >= 1) return;
-    const Each = struct {
-        s: *Surface,
-        g: *const Glitch,
-
-        fn apply(ctx: ?*anyopaque, list: ?*c.ImDrawList, in: ?*const c.ImGuiViewport, covers: bool) callconv(.c) void {
-            const e: *const @This() = @ptrCast(@alignCast(ctx.?));
-            const r: paint.Rect = .{ .x = in.?.Pos.x, .y = in.?.Pos.y, .w = in.?.Size.x, .h = in.?.Size.y };
-            e.g.apply(e.s.ui.painter(list.?), .{ .vertex = 0, .index = 0 }, r, if (covers) &e.s.ui.theme.colors else null);
-        }
-    };
-    var each: Each = .{ .s = s, .g = g };
-    c.wraith_every_list(Each.apply, &each);
 }
 
 pub fn end(s: *Surface) void {

@@ -6,13 +6,11 @@ const os = @import("lib_os");
 const usage = @import("lib_usage");
 const Swapped = @import("lib_memory").Swapped;
 const native = @import("lib_window");
-const Glitch = @import("lib_ui").Glitch;
 const math = @import("lib_math");
 const wraith = @import("wraith");
 const Things = @import("../Things.zig");
 const ToolLoops = @import("ToolLoops.zig");
 const Windows = @import("Windows.zig");
-const Input = @import("../input/Input.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 
@@ -29,12 +27,6 @@ const resting_ns = std.time.ns_per_s / 60;
 
 /// How long after input it draws at the display's full rate.
 const active_ns = std.time.ns_per_s / 2;
-
-/// How much faster it comes and goes than what's smaller, as the overlay's windows do.
-const faster = 2;
-
-/// The longest a frame counts for in that, so a slow first one doesn't skip it.
-const longest_ns = std.time.ns_per_s / 30;
 
 /// Keeps it drawing while the player moves or sizes it, as Windows' own loop runs then.
 const sizing_timer: usize = 0x5752_4150;
@@ -138,15 +130,6 @@ showing: bool = false,
 
 /// To do as it's first shown.
 maximizes: bool,
-
-/// Closed, and shown till it's gone.
-leaving: bool = false,
-
-/// How far it's come or gone, which its content draws.
-comes: Glitch = .{},
-
-/// When it last stepped that, in nanoseconds.
-stepped: u64 = 0,
 
 framing: bool = false,
 
@@ -363,51 +346,35 @@ fn frame(ctx: *anyopaque) u32 {
         defer tool.focusing = false;
         break :asked .{ tool.open, tool.focusing };
     };
-    tool.come(open, began);
+    if (open != tool.showing) tool.setShowing(open);
     if (focusing and open) w.focus();
     tool.thing.things.tasks.runTimed(tool, draw);
     // Hidden, it waits for opening, restoring or ending to wake it
-    if (!tool.showing or (open and w.isMinimized())) {
+    if (!open or w.isMinimized()) {
         loop.pause();
         return os.sys.Win32.System.Threading.INFINITE;
     }
     tool.thing.things.tasks.runTimed(tool, show);
     loop.shown();
     const now = os.time.nanos();
-    if (now -| tool.touched < active_ns or tool.comes.at < 1) return 0;
+    if (now -| tool.touched < active_ns) return 0;
     // Any message ends the wait, so input is never late
     return @intCast((resting_ns -| (now - began)) / std.time.ns_per_ms);
 }
 
-/// Shows it as it opens. As it closes, it's only hidden once it's gone.
-fn come(tool: *ToolThread, open: bool, now: u64) void {
+fn setShowing(tool: *ToolThread, on: bool) void {
     const w = tool.main;
-    // Tests don't take the keyboard from whoever's typing
-    const takes = !builtin.is_test;
-    if (open and !tool.showing) {
-        w.show(takes);
-        if (tool.maximizes) w.setMaximized(true);
-        tool.maximizes = false;
-        tool.showing = true;
-        tool.showOthers(true);
-    } else if (open and tool.leaving) {
-        tool.tell(.windowsLeft);
-        if (takes) w.focus();
+    tool.showing = on;
+    if (!on) {
+        // The main one last, as it's what gives the game the focus back
+        tool.showOthers(false);
+        return w.hide();
     }
-    // The game or our last window gets the keyboard now, not once it's gone
-    if (!open and tool.showing and !tool.leaving) tool.tell(.windowsLeaving);
-    tool.leaving = tool.showing and !open;
-    const step: f32 = @floatFromInt(@min(now -| tool.stepped, longest_ns));
-    tool.stepped = now;
-    if (tool.showing) tool.comes.step(faster * step / std.time.ns_per_s, open);
-    // Minimized, there's nothing to see go
-    if (!tool.leaving or !(tool.comes.isGone() or w.isMinimized())) return;
-    w.hide();
-    tool.showOthers(false);
-    tool.tell(.windowsLeft);
-    tool.comes = .{};
-    tool.showing = false;
-    tool.leaving = false;
+    // Tests don't take the keyboard from whoever's typing
+    w.show(!builtin.is_test);
+    if (tool.maximizes) w.setMaximized(true);
+    tool.maximizes = false;
+    tool.showOthers(true);
 }
 
 /// Moves its window, by the next frame.
@@ -416,16 +383,6 @@ pub fn place(tool: *ToolThread, size: math.Size, at: At) void {
     if (w.isMaximized()) w.setMaximized(false);
     w.setRect(shapeFor(size, at).rect);
     if (at.maximized) w.setMaximized(true);
-}
-
-/// Tells the input what its windows do.
-fn tell(tool: *ToolThread, comptime what: enum { windowsLeaving, windowsLeft }) void {
-    var all: std.ArrayList(native.Handle) = .empty;
-    defer all.deinit(tool.a);
-    all.ensureTotalCapacity(tool.a, 1 + tool.others.items.len) catch return;
-    if (tool.main.hwnd()) |h| all.appendAssumeCapacity(h);
-    for (tool.others.items) |o| all.appendAssumeCapacity(o.window.hwnd() orelse continue);
-    @field(Input, @tagName(what))(tool.main.windows.input, all.items);
 }
 
 /// Its content's part of it.

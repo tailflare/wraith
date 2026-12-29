@@ -295,7 +295,6 @@ fn paint(ctx: *anyopaque, s: *kit.Surface) void {
     x.picker.step();
     s.ui.chords = x.picker.chords();
     x.options.draw(x.options.ctx, x, s);
-    s.glitch(if (x.ready.load(.acquire)) &x.thread.comes else &.{});
 }
 
 fn after(x: *Tool) void {

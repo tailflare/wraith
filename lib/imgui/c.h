@@ -36,8 +36,5 @@ void wraith_to_front(void);
 // Calls `each` with the drawing of the current window, then of every child it had in this frame.
 void wraith_each_list(void (*each)(void* ctx, ImDrawList* list), void* ctx);
 
-// Calls `each` with the drawing of every window in this frame, the viewport it's in, and whether it covers that.
-void wraith_every_list(void (*each)(void* ctx, ImDrawList* list, const ImGuiViewport* in, bool covers), void* ctx);
-
 // Moves the current window behind every other.
 void wraith_to_back(void);

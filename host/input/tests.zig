@@ -816,31 +816,15 @@ test "ours closing with the foreground hands it to the window it's over or the g
 
     // Without it
     Focus.setForegroundForTests(other);
-    focus.ourWindowsClosing(&.{ours});
+    focus.ourWindowClosing(ours);
     try testing.expectEqual(other, Focus.foreground());
     Focus.setForegroundForTests(ours);
-    focus.ourWindowsClosing(&.{ours});
+    focus.ourWindowClosing(ours);
     try testing.expectEqual(rig.hwnd, Focus.foreground());
     _ = window.setLong(ours, .GWLP_HWNDPARENT, @backingInt(other));
     Focus.setForegroundForTests(ours);
-    focus.ourWindowsClosing(&.{ours});
+    focus.ourWindowClosing(ours);
     try testing.expectEqual(other, Focus.foreground());
-
-    // Still shown, it stays on top till it's gone
-    Focus.setForegroundForTests(ours);
-    focus.ourWindowsLeaving(&.{ours});
-    try testing.expectEqual(other, Focus.foreground());
-    focus.tick();
-    try testing.expect(window.isTopmost(ours));
-    // The game's below it, topmost and raised as activating it does
-    window.toTop(rig.hwnd);
-    try testing.expect(window.isTopmost(rig.hwnd));
-    window.toTop(rig.hwnd);
-    try testing.expect(window.isAbove(ours, rig.hwnd));
-    focus.ourWindowsLeft(&.{ours});
-    try testing.expect(!window.isTopmost(ours));
-    window.toTop(rig.hwnd);
-    try testing.expect(window.isAbove(rig.hwnd, ours));
 }
 
 test "ours handing activation to another of ours on its own thread keeps it, with nothing in front yet" {
