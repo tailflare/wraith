@@ -163,7 +163,6 @@ fn make(b: *Workbench) void {
             }));
         }
     }.arrange));
-    b.panels.project.view.page.panel.focus();
     b.made = true;
 }
 
