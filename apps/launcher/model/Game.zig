@@ -37,6 +37,11 @@ exe: std.ArrayList(u8) = .empty,
 proxy: ?C.Proxy = null,
 known: bool = false,
 
+/// It starts with one that's only there while it runs.
+with_proxy: bool = false,
+
+pub const ProxyUse = enum { never, playing, always };
+
 pub fn deinit(g: *Game) void {
     g.plugins.clear();
     g.listed.clear();
@@ -64,6 +69,7 @@ pub fn step(g: *Game) void {
         g.listed.clear();
         g.warning.clearRetainingCapacity();
         g.askListed();
+        g.askWithProxy();
     }
     const pid = if (g.m.sessionOf(i.id.slice())) |s| s.pid else 0;
     if (pid != g.pid) {
@@ -183,13 +189,29 @@ fn heardProxy(g: *Game, answer: ?Calls.Answer(@TypeOf(C.Daemon.proxy(undefined, 
     g.m.changed();
 }
 
-/// Adds or removes our proxy beside the game. First asks which exe to use and about anti-cheat, if needed.
-pub fn setProxy(g: *Game, on: bool) void {
+pub fn proxyUse(g: *const Game) ProxyUse {
+    return if (g.proxy != null) .always else if (g.with_proxy) .playing else .never;
+}
+
+fn askWithProxy(g: *Game) void {
+    g.with_proxy = false;
+    const d = g.m.daemon orelse return;
+    g.m.calls.askQuietly(d.startsWithProxy(g.listed_for.items), g, heardWithProxy);
+}
+
+fn heardWithProxy(g: *Game, answer: ?bool) void {
+    g.with_proxy = answer orelse false;
+    g.m.changed();
+}
+
+/// First asks which exe it is and about anti-cheat, if needed.
+pub fn useProxy(g: *Game, use: ProxyUse) void {
     const i = g.install() orelse return;
     const d = g.m.daemon orelse return;
-    if (g.exe.items.len == 0) return g.m.play.askExe(i.id.slice());
-    if (!on) {
-        _ = g.m.calls.ask(d.removeProxy(g.exe.items), g, heardRemoved);
+    if (use != .never and g.exe.items.len == 0) return g.m.play.askExe(i.id.slice());
+    if (use != .always) {
+        _ = g.m.calls.ask(d.setStartsWithProxy(i.id.slice(), use == .playing), g, heardSetProxy);
+        if (g.proxy != null) _ = g.m.calls.ask(d.removeProxy(g.exe.items), g, heardRemoved);
     } else if (g.m.play.guarded(i.anticheat.slice())) {
         g.m.play.guard(words.nameOf(i), i.anticheat.slice(), .{ .proxy = g.exe.items });
     } else g.addProxy(g.exe.items, false);
@@ -198,6 +220,10 @@ pub fn setProxy(g: *Game, on: bool) void {
 pub fn addProxy(g: *Game, exe: []const u8, ignore_anticheat: bool) void {
     const d = g.m.daemon orelse return;
     _ = g.m.calls.ask(d.addProxy(exe, null, ignore_anticheat), g, heardAdded);
+}
+
+fn heardSetProxy(g: *Game, _: ?void) void {
+    g.askWithProxy();
 }
 
 fn heardAdded(g: *Game, _: ?C.Proxy) void {

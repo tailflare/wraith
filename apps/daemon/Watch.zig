@@ -33,6 +33,15 @@ pub const Target = union(enum) {
         dir.close(io);
         return .{ .folder = text };
     }
+
+    /// Whether the exe at `path` is one.
+    pub fn is(t: Target, path: []const u8) bool {
+        return switch (t) {
+            .name => |name| isNamed(name, std.fs.path.basename(path)),
+            .path => |exe| sameChars(exe, path),
+            .folder => |dir| isWithin(dir, path),
+        };
+    }
 };
 
 pub fn init(gpa: std.mem.Allocator, target: Target) error{ OutOfMemory, Unexpected }!Watch {
@@ -75,9 +84,7 @@ pub fn poll(w: *Watch) error{ OutOfMemory, Unexpected }!?u32 {
 
 fn matches(w: *Watch, p: os.process.Processes.Entry) bool {
     switch (w.target) {
-        .name => |name| return std.ascii.eqlIgnoreCase(p.name, name) or
-            (!std.ascii.endsWithIgnoreCase(name, ".exe") and p.name.len == name.len + 4 and
-                std.ascii.eqlIgnoreCase(p.name[0..name.len], name) and std.ascii.endsWithIgnoreCase(p.name, ".exe")),
+        .name => |name| return isNamed(name, p.name),
         .path => |path| {
             if (!std.ascii.eqlIgnoreCase(p.name, std.fs.path.basename(path))) return false;
             const image = os.process.imagePathAlloc(w.gpa, p.pid) catch return false;
@@ -90,6 +97,13 @@ fn matches(w: *Watch, p: os.process.Processes.Entry) bool {
             return isWithin(dir, image);
         },
     }
+}
+
+/// `name` can be without its `.exe`.
+fn isNamed(name: []const u8, exe: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(exe, name) or
+        (!std.ascii.endsWithIgnoreCase(name, ".exe") and exe.len == name.len + 4 and
+            std.ascii.eqlIgnoreCase(exe[0..name.len], name) and std.ascii.endsWithIgnoreCase(exe, ".exe"));
 }
 
 fn isKnown(w: *const Watch, pid: u32) bool {
@@ -119,6 +133,7 @@ test "paths and folders" {
     try testing.expect(isWithin("C:\\Games\\X\\", "c:/games/x/bin/x.exe"));
     try testing.expect(!isWithin("C:\\Games\\X", "C:\\Games\\Xtra\\x.exe"));
     try testing.expect(sameChars("C:\\a\\B.exe", "c:/A/b.EXE"));
+    try testing.expect(isNamed("game", "Game.exe") and isNamed("game.exe", "Game.exe") and !isNamed("gam", "game.exe"));
 }
 
 test "what's running already doesn't count" {

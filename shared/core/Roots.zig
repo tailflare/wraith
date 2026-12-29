@@ -153,6 +153,11 @@ pub fn devPlugins(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "machine", "dev_plugins.zon" });
 }
 
+/// Local: the exes with a proxy beside them that's to be taken out.
+pub fn temporaryProxies(r: Roots, a: std.mem.Allocator) Error![]u8 {
+    return std.fs.path.join(a, &.{ r.local, "machine", "proxies.json" });
+}
+
 /// Local: the launcher's settings.
 pub fn launcher(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "launcher" });

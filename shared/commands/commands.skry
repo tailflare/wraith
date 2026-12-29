@@ -344,11 +344,16 @@ trait Daemon {
     /// Starts an installed game without Wraith, even one with a proxy. With `args`, it's by its exe.
     async fn playWithout(id: string, exe: ?string, args: []string) BootError!void;
 
-    /// Our proxy beside a game's exe, given its full path. Null if there isn't one.
+    /// The player's proxy beside a game's exe, given its full path. Null if there isn't one, or it's only there while the game runs.
     async fn proxy(exe: string) BootError!?Proxy;
 
     /// Adds a proxy, replacing ours. Uses `dll`, or the first free one. `NotOurs` if another mod has it, `Denied` if the folder can't be written.
     async fn addProxy(exe: string, dll: ?Link.ProxyDll, ignoreAntiCheat: bool) BootError!Proxy;
+
+    /// Whether an installed game starts with a proxy that's only there while it's started or runs. As its plugins say, till the player picks.
+    async fn startsWithProxy(id: string) BootError!bool;
+
+    async fn setStartsWithProxy(id: string, on: bool) BootError!void;
 
     /// `NotFound` if it isn't ours or doesn't exist.
     async fn removeProxy(exe: string) BootError!void;

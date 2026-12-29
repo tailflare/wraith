@@ -243,7 +243,7 @@ fn placeOf(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }!in
 }
 
 /// How plugins tell `install` is theirs: its ids, every one its game goes by, its engine and exe.
-fn hereOf(a: std.mem.Allocator, c: *const catalog.Catalog, install: W.Install, exe: ?[]const u8) error{OutOfMemory}!Here {
+pub fn hereOf(a: std.mem.Allocator, c: *const catalog.Catalog, install: W.Install, exe: ?[]const u8) error{OutOfMemory}!Here {
     var ids: std.ArrayList([]const u8) = .empty;
     try ids.appendSlice(a, try c.idsOf(a, install.id.slice()));
     if (install.game.optional()) |g| for (try c.idsOf(a, g)) |id| {

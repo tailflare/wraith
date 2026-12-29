@@ -282,7 +282,7 @@ fn targetsIn(a: Allocator, items: []const lang.Ast.Item, out: *std.ArrayList(*co
 
 fn isSame(x: *const W.PluginGame, y: *const W.PluginGame) bool {
     inline for (.{ "platforms", "exes", "ids", "features", "without" }) |name| if (!isAlike(@field(x, name).slice(), @field(y, name).slice())) return false;
-    if (x.depends.len != y.depends.len or !std.mem.eql(u8, x.packedUntil.slice(), y.packedUntil.slice())) return false;
+    if (x.depends.len != y.depends.len or !std.mem.eql(u8, x.packedUntil.slice(), y.packedUntil.slice()) or x.startWithProxy != y.startWithProxy) return false;
     for (x.depends.slice(), y.depends.slice()) |d, e| if (!std.mem.eql(u8, d.id.slice(), e.id.slice()) or !std.mem.eql(u8, d.min.slice(), e.min.slice())) return false;
     return std.mem.eql(u8, x.engine.slice(), y.engine.slice());
 }
@@ -303,6 +303,7 @@ fn tagOf(a: Allocator, name: []const u8, g: *const W.PluginGame, platforms: ?[]c
         try std.fmt.allocPrint(a, "Packed({s})", .{until})
     else
         try std.fmt.allocPrint(a, "Packed({{ call: {s} }})", .{try quoted(a, until)}));
+    if (g.startWithProxy) try all.append(a, "StartWithProxy");
     const depends = try a.alloc(skry.String, g.depends.len);
     for (g.depends.slice(), depends) |d, *to| to.* = .from(try folders.games.dependencyText(a, d));
     for ([_][]const u8{ "GameId", "Exes", "Depends", "Features", "Without" }, [_][]const skry.String{ g.ids.slice(), g.exes.slice(), depends, g.features.slice(), g.without.slice() }) |attribute, values| {
@@ -444,6 +445,9 @@ test "its games are changed, added and taken out, and the rest of them left as w
         packed_one.packedUntil = .from(until);
         try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ packed_one, now[1] }, &why), want) != null);
     }
+    var by_proxy = now[0];
+    by_proxy.startWithProxy = true;
+    try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ by_proxy, now[1] }, &why), "[StartWithProxy, Exes(\"kai.exe\")]") != null);
     now[0].exes = .from(&exes);
     try testing.expect(std.mem.indexOf(u8, try aimed(a, source, now, &why), "    /// The first\n    [Exes({ \"a.exe\", \"b.exe\" })] Kai: x64,\n") != null);
     const read_back = try folders.games.in(a, a, then);

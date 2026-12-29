@@ -1,5 +1,5 @@
 //! `wraith-daemon`: tracks games, attaches Wraith and manages plugins, once for each user.
-//! `wraith-daemon [--name <pipe>] [--home <folder>] [--idle-ms <ms>]`
+//! `wraith-daemon [--name <pipe>] [--home <folder>] [--lease-ms <ms>]`
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -23,14 +23,14 @@ pub fn main(init: std.process.Init) !void {
     _ = args.skip();
     var name: ?[]const u8 = null;
     var home: ?[]const u8 = null;
-    var idle_ms: u32 = 30_000;
+    var lease_ms: u32 = 30_000;
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "--name")) {
             name = args.next() orelse return usage();
         } else if (std.mem.eql(u8, arg, "--home")) {
             home = args.next() orelse return usage();
-        } else if (std.mem.eql(u8, arg, "--idle-ms")) {
-            idle_ms = std.fmt.parseInt(u32, args.next() orelse return usage(), 10) catch return usage();
+        } else if (std.mem.eql(u8, arg, "--lease-ms")) {
+            lease_ms = std.fmt.parseInt(u32, args.next() orelse return usage(), 10) catch return usage();
         } else return usage();
     }
     const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, a)) orelse ".";
@@ -40,7 +40,7 @@ pub fn main(init: std.process.Init) !void {
         .roots = if (home) |h| .in(h) else try .ofUser(a),
         .bin = bin,
         .install = install,
-        .idle_ms = idle_ms,
+        .lease_ms = lease_ms,
     }) catch |err| switch (err) {
         // Another's serving this user
         error.Taken => return,
@@ -76,7 +76,7 @@ fn moveGames(a: std.mem.Allocator, io: std.Io, install: Install, moving: []const
 }
 
 fn usage() void {
-    std.debug.print("usage: wraith-daemon [--name <pipe>] [--home <folder>] [--idle-ms <ms>]\n", .{});
+    std.debug.print("usage: wraith-daemon [--name <pipe>] [--home <folder>] [--lease-ms <ms>]\n", .{});
     std.process.exit(2);
 }
 

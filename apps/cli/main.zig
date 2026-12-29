@@ -51,6 +51,9 @@ const usage_text =
     \\  proxy [add|remove] <exe> [--as <dll>] [--ignore-anticheat]
     \\                             A DLL beside the game that loads Wraith on every launch.
     \\                             Can be version, winmm, dinput8, dsound or winhttp
+    \\  proxy playing <id> [on|off]
+    \\                             Whether an installed game starts with one that's only
+    \\                             there while it's played
     \\  unload <pid>               Detach from a game
     \\  reload <pid>               Detach and attach again with the latest build
     \\  plugins <pid> [reload]     List a game's plugins, or start them all again from
@@ -467,6 +470,15 @@ fn proxy(c: Cli, args: []const []const u8) !void {
         return c.out.print("{t}.dll ({t}) beside {s}.\n", .{ there.dll, there.arch, exe });
     }
     if (args.len < 2) return error.Usage;
+    if (std.mem.eql(u8, args[0], "playing")) {
+        if (args.len == 2) return c.out.print("{s}\n", .{if (try c.await(c.daemon.startsWithProxy(args[1]))) "on" else "off"});
+        const on = std.mem.eql(u8, args[2], "on");
+        if (args.len != 3 or (!on and !std.mem.eql(u8, args[2], "off"))) return error.Usage;
+        // So a wrong id is an error
+        _ = try c.await(c.daemon.startsWithProxy(args[1]));
+        try c.await(c.daemon.setStartsWithProxy(args[1], on));
+        return c.out.print("{s}\n", .{if (on) "On." else "Off."});
+    }
     const exe = try c.whole(args[1]);
     if (std.mem.eql(u8, args[0], "remove") and args.len == 2) {
         try c.await(c.daemon.removeProxy(exe));

@@ -11,6 +11,18 @@ const W = wraith.Wraith;
 const Error = boot.Error;
 const all = std.enums.values(L.ProxyDll);
 
+/// What a proxy's told, in the file beside it.
+pub const Tell = struct {
+    /// Wraith's install, or a dev build's `bin`.
+    where: []const u8,
+
+    /// The daemon's, if it isn't this user's usual one.
+    pipe: ?[]const u8 = null,
+
+    /// The file it logs to.
+    log: []const u8,
+};
+
 /// The folder of a game's exe, by its full path. `a` is an arena.
 pub const Folder = struct {
     a: std.mem.Allocator,
@@ -23,8 +35,8 @@ pub const Folder = struct {
         return null;
     }
 
-    /// Copies a proxy from `bin`, replacing ours, and tells it Wraith's at `where`. Uses `dll`, or the one already there, or the first free one.
-    pub fn put(f: Folder, bin: []const u8, where: []const u8, pipe: ?[]const u8, dll: ?L.ProxyDll) Error!C.Proxy {
+    /// Copies a proxy from `bin`, replacing ours. Uses `dll`, or the one already there, or the first free one.
+    pub fn put(f: Folder, bin: []const u8, tell: Tell, dll: ?L.ProxyDll) Error!C.Proxy {
         const of = try f.arch();
         const pick = dll orelse try f.free();
         if (try f.presence(pick) == .theirs) return error.NotOurs;
@@ -33,8 +45,7 @@ pub const Folder = struct {
         const cwd = std.Io.Dir.cwd();
         // In use if the game's running
         cwd.copyFile(source, cwd, try f.dllPath(pick), f.io, .{}) catch |err| return denied(err);
-        const said = std.fmt.allocPrint(f.a, "{s}\r\n{s}\r\n", .{ where, pipe orelse "" }) catch return error.Failed;
-        cwd.writeFile(f.io, .{ .sub_path = try f.beside(std.mem.span(L.proxyPath)), .data = said }) catch |err| return denied(err);
+        try f.say(tell);
         // Left by a start that never came
         cwd.deleteFile(f.io, try f.beside(std.mem.span(L.proxySkip))) catch |err| if (err != error.FileNotFound) return denied(err);
         // Only one, so it loads once
@@ -44,6 +55,18 @@ pub const Folder = struct {
         return .{ .dll = pick, .arch = of };
     }
 
+    pub fn say(f: Folder, tell: Tell) Error!void {
+        const cwd = std.Io.Dir.cwd();
+        if (std.fs.path.dirname(tell.log)) |dir| cwd.createDirPath(f.io, dir) catch |err| return denied(err);
+        const text = std.fmt.allocPrint(f.a, "{s}\r\n{s}\r\n{s}\r\n", .{ tell.where, tell.pipe orelse "", tell.log }) catch return error.Failed;
+        cwd.writeFile(f.io, .{ .sub_path = try f.saidPath(), .data = text }) catch |err| return denied(err);
+    }
+
+    /// The file `say` writes.
+    pub fn saidPath(f: Folder) Error![]const u8 {
+        return f.beside(std.mem.span(L.proxyPath));
+    }
+
     /// The next start is without Wraith.
     pub fn skipOnce(f: Folder) Error!void {
         std.Io.Dir.cwd().writeFile(f.io, .{ .sub_path = try f.beside(std.mem.span(L.proxySkip)), .data = "" }) catch |err| return denied(err);
@@ -51,17 +74,18 @@ pub const Folder = struct {
 
     /// Takes out ours and what came with it. False if there was none.
     pub fn remove(f: Folder) Error!bool {
+        if (try f.find() == null) return false;
+        try f.clear();
+        return true;
+    }
+
+    /// `remove`, also of what's there without its DLL.
+    pub fn clear(f: Folder) Error!void {
         const cwd = std.Io.Dir.cwd();
-        var removed = false;
-        for (all) |dll| if (try f.presence(dll) == .ours) {
-            cwd.deleteFile(f.io, try f.dllPath(dll)) catch |err| return denied(err);
-            removed = true;
-        };
-        if (!removed) return false;
+        for (all) |dll| if (try f.presence(dll) == .ours) cwd.deleteFile(f.io, try f.dllPath(dll)) catch |err| return denied(err);
         for ([_][]const u8{ std.mem.span(L.proxyPath), std.mem.span(L.proxyLog), std.mem.span(L.proxySkip) }) |name| {
             cwd.deleteFile(f.io, try f.beside(name)) catch |err| if (err != error.FileNotFound) return denied(err);
         }
-        return true;
     }
 
     /// The name of our proxy there, or else the first free one.
@@ -96,7 +120,7 @@ pub const Folder = struct {
         };
     }
 
-    fn dllPath(f: Folder, dll: L.ProxyDll) Error![]const u8 {
+    pub fn dllPath(f: Folder, dll: L.ProxyDll) Error![]const u8 {
         return f.beside(std.fmt.allocPrint(f.a, "{t}.dll", .{dll}) catch return error.Failed);
     }
 
@@ -112,6 +136,22 @@ fn denied(err: anyerror) Error {
     };
 }
 
+const bits = if (@import("builtin").cpu.arch == .x86) "x86" else "x64";
+
+/// For tests: proxies in `wraith` and a game in `game`, in `dir` at `top`. Its exe is the test's, at our bitness.
+pub fn stage(a: std.mem.Allocator, dir: std.Io.Dir, top: []const u8) ![]const u8 {
+    const io = std.testing.io;
+    try dir.createDirPath(io, "wraith/proxies");
+    for ([_][]const u8{ "version", "winmm", "dsound" }) |dll| {
+        try dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "wraith/proxies/wraith_{s}_{s}.dll", .{ dll, bits }), .data = std.mem.span(L.proxyMarker) });
+    }
+    try dir.createDirPath(io, "game");
+    const self = try @import("lib_os").Library.pathAlloc(null, a);
+    const exe = try std.fs.path.join(a, &.{ top, "game", "game.exe" });
+    try std.Io.Dir.cwd().copyFile(self, std.Io.Dir.cwd(), exe, io, .{});
+    return exe;
+}
+
 test "they go in beside a game, never over another's, and come out" {
     const testing = std.testing;
     const io = testing.io;
@@ -121,34 +161,26 @@ test "they go in beside a game, never over another's, and come out" {
     defer arena.deinit();
     const a = arena.allocator();
     const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const bits = if (@import("builtin").cpu.arch == .x86) "x86" else "x64";
-    const ours = std.mem.span(L.proxyMarker);
-    try tmp.dir.createDirPath(io, "wraith/proxies");
-    for ([_][]const u8{ "version", "winmm", "dsound" }) |dll| {
-        try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "wraith/proxies/wraith_{s}_{s}.dll", .{ dll, bits }), .data = ours });
-    }
-    // This test's own exe stands in for the game, at our bitness
-    try tmp.dir.createDirPath(io, "game");
-    const self = try @import("lib_os").Library.pathAlloc(null, a);
-    const exe = try std.fs.path.join(a, &.{ top, "game", "game.exe" });
-    try std.Io.Dir.cwd().copyFile(self, std.Io.Dir.cwd(), exe, io, .{});
+    const exe = try stage(a, tmp.dir, top);
     try tmp.dir.writeFile(io, .{ .sub_path = "game/version.dll", .data = "another mod's" });
     const f: Folder = .{ .a = a, .io = io, .exe = exe };
     const bin = try std.fs.path.join(a, &.{ top, "wraith" });
 
     try testing.expectEqual(null, try f.find());
     // version's taken, so winmm
-    const p = try f.put(bin, "C:\\example", "a-pipe", null);
+    const log = try std.fs.path.join(a, &.{ top, "logs", "proxy.log" });
+    const tell: Tell = .{ .where = "C:\\example", .log = log };
+    const p = try f.put(bin, .{ .where = "C:\\example", .pipe = "a-pipe", .log = log }, null);
     try testing.expectEqual(.winmm, p.dll);
     try testing.expectEqualStrings(bits, @tagName(p.arch));
-    var buf: [512]u8 = undefined;
+    var buf: [4096]u8 = undefined;
     const said = try tmp.dir.readFile(io, "game/wraith_path.txt", &buf);
-    try testing.expectEqualStrings("C:\\example\r\na-pipe\r\n", said);
-    try testing.expectError(error.NotOurs, f.put(bin, bin, null, .version));
+    try testing.expectEqualStrings(try std.fmt.allocPrint(a, "C:\\example\r\na-pipe\r\n{s}\r\n", .{log}), said);
+    try testing.expectError(error.NotOurs, f.put(bin, tell, .version));
     try testing.expectEqual(.winmm, (try f.find()).?.dll);
 
     // Using another name replaces the old one
-    _ = try f.put(bin, bin, null, .dsound);
+    _ = try f.put(bin, tell, .dsound);
     try testing.expectEqual(.dsound, (try f.find()).?.dll);
     try testing.expectError(error.FileNotFound, tmp.dir.access(io, "game/winmm.dll", .{}));
 

@@ -32,6 +32,7 @@ const init_names = if (builtin.cpu.arch == .x86) .{ std.mem.span(L.initExport) +
 pub fn DllMain(_: *anyopaque, reason: u32, _: ?*anyopaque) std.os.windows.BOOL {
     const process_attach = 1;
     if (reason != process_attach) return .TRUE;
+    said = readSaid();
     log(.CREATE_ALWAYS, forward.fileName(dll) ++ " loaded", .{});
     // Our thread runs in us, even if the game lets us go
     os.Library.pin(@ptrCast(&DllMain));
@@ -80,10 +81,7 @@ fn run() !void {
     var threaded: std.Io.Threaded = .init(a, .{});
     defer threaded.deinit();
 
-    const self = try os.Library.containing(@ptrCast(&run)).?.pathAlloc(a);
-    const said = try std.fs.path.join(a, &.{ std.fs.path.dirname(self).?, std.mem.span(L.proxyPath) });
-    const text = std.Io.Dir.cwd().readFileAlloc(threaded.io(), said, a, .limited(64 << 10)) catch return error.NoPathFile;
-    const at = try Where.parse(text);
+    const at = try Where.parse(said orelse return error.NoPathFile);
 
     var init: L.Init = .{ .early = true, .held = EntryGate.held() };
     if (try std.unicode.calcUtf16LeLen(at.pipe) >= init.pipe.len) return error.PipeTooLong;
@@ -108,12 +106,35 @@ fn run() !void {
 const Where = struct {
     folder: []const u8,
     pipe: []const u8,
+    log: ?[]const u8,
 
     fn parse(text: []const u8) error{NoFolder}!Where {
-        var lines = std.mem.tokenizeAny(u8, text, "\r\n");
-        return .{ .folder = lines.next() orelse return error.NoFolder, .pipe = lines.next() orelse "" };
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        const folder = next(&lines) orelse return error.NoFolder;
+        return .{ .folder = folder, .pipe = next(&lines) orelse "", .log = next(&lines) };
+    }
+
+    fn next(lines: *std.mem.SplitIterator(u8, .scalar)) ?[]const u8 {
+        const line = std.mem.trimEnd(u8, lines.next() orelse return null, "\r");
+        return if (line.len > 0) line else null;
     }
 };
+
+/// The file's contents, read before anything's logged as it says where to.
+var said: ?[]const u8 = null;
+var said_buf: [256 << 10]u8 = undefined;
+
+/// Only by calls that work under the loader lock.
+fn readSaid() ?[]const u8 {
+    var fixed: std.heap.FixedBufferAllocator = .init(&path_buf);
+    const wide = beside(fixed.allocator(), L.proxyPath) orelse return null;
+    const file = FileSystem.CreateFileW(wide, @bitCast(F.GENERIC_ACCESS_RIGHTS{ .GENERIC_READ = true }), .{ .FILE_SHARE_READ = true, .FILE_SHARE_WRITE = true, .FILE_SHARE_DELETE = true }, null, .OPEN_EXISTING, .{}, sys.none(F.HANDLE));
+    if (file == F.INVALID_HANDLE_VALUE) return null;
+    defer _ = F.CloseHandle(file);
+    var len: u32 = 0;
+    if (!sys.ok(FileSystem.ReadFile(file, &said_buf[0], said_buf.len, &len, null))) return null;
+    return said_buf[0..len];
+}
 
 /// Whether this start's to be without Wraith, only once.
 fn skipped() bool {
@@ -128,11 +149,12 @@ fn beside(a: std.mem.Allocator, name: [*:0]const u8) ?[:0]const u16 {
     return std.unicode.utf8ToUtf16LeAllocZ(a, path) catch null;
 }
 
-/// To the log beside us, as nothing else can hear this early.
+/// Where we're told, or beside us, as nothing else can hear this early.
 fn log(how: FileSystem.FILE_CREATION_DISPOSITION, comptime fmt: []const u8, args: anytype) void {
     var fixed: std.heap.FixedBufferAllocator = .init(&path_buf);
     const a = fixed.allocator();
-    const wide = beside(a, L.proxyLog) orelse return;
+    const told = if (said) |text| if (Where.parse(text)) |w| w.log else |_| null else null;
+    const wide = if (told) |path| std.unicode.utf8ToUtf16LeAllocZ(a, path) catch return else beside(a, L.proxyLog) orelse return;
     const append: FileSystem.FILE_ACCESS_RIGHTS = .{ .FILE_APPEND_DATA = true };
     const file = FileSystem.CreateFileW(wide, @bitCast(append), .{ .FILE_SHARE_READ = true }, null, how, .{ .FILE_ATTRIBUTE_NORMAL = true }, sys.none(F.HANDLE));
     if (@backingInt(file) == @backingInt(F.INVALID_HANDLE_VALUE)) return;
@@ -149,6 +171,9 @@ test "where Wraith is" {
     try std.testing.expectEqualStrings("C:\\example\\wraith", plain.folder);
     try std.testing.expectEqualStrings("", plain.pipe);
     try std.testing.expectEqualStrings("a-pipe", (try Where.parse("C:\\example\\wraith\na-pipe\n")).pipe);
+    const logged = try Where.parse("C:\\example\\wraith\r\n\r\nC:\\example\\proxy.log\r\n");
+    try std.testing.expectEqualStrings("", logged.pipe);
+    try std.testing.expectEqualStrings("C:\\example\\proxy.log", logged.log.?);
     try std.testing.expectError(error.NoFolder, Where.parse("\n"));
 }
 

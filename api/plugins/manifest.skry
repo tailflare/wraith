@@ -116,6 +116,10 @@ union PackedUntil: PackedUntilKind {
     call: string,
 }
 
+/// Wraith gets in by a proxy DLL beside its exe, there only while it's started or runs. For a game that keeps others out as it starts. The player can turn it off.
+[On(tag)]
+attribute StartWithProxy {}
+
 /// The engines detection finds from a game's files, and `custom` for any other.
 enum GameEngineKind {
     unity,

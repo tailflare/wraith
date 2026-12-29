@@ -80,6 +80,12 @@ pub const Loader = struct {
         return l.into(p, how, with);
     }
 
+    fn alreadyIn(_: Loader, pid: u32) ?C.Injected {
+        const p = inject.Process.open(pid) catch return null;
+        defer p.close();
+        return if (p.hasModule(runtimeName(p.arch))) .{ .pid = pid, .arch = archOf(p), .reloaded = false } else null;
+    }
+
     fn isProxied(l: Loader, pid: u32) bool {
         var arena: std.heap.ArenaAllocator = .init(l.gpa);
         defer arena.deinit();
@@ -248,6 +254,8 @@ pub const Loader = struct {
         var waited: u32 = 0;
         var how: How = .starting;
         while (true) {
+            // Its proxy got in meanwhile
+            if (how == .running) if (l.alreadyIn(pid)) |got| return got;
             return l.load(pid, how, with) catch |err| {
                 log.info("can't get into {d} yet: {t}", .{ pid, err });
                 if (waited >= retry_ms or stop.stopped() or os.process.exitsWithin(pid, retry_step_ms)) return err;

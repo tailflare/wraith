@@ -60,6 +60,9 @@ pub const Dev = struct {
 const Chosen = struct {
     /// The ids of its plugins that are off.
     off: []const []const u8 = &.{},
+
+    /// Whether it starts with a proxy. Null for as its plugins say.
+    startsWithProxy: ?bool = null,
 };
 
 /// A game's `data`.
@@ -274,6 +277,28 @@ pub fn setOff(s: *Settings, game: []const u8, id: []const u8, off: bool) Error!v
     const at = indexOf(chosen.off, id);
     if ((at != null) == off) return;
     chosen.off = if (at) |i| try without(a, chosen.off, i) else try with(a, chosen.off, id);
+    try s.write(a, path, chosen);
+}
+
+/// Whether `game` starts with a proxy, or null until the player picks.
+pub fn startsWithProxy(s: *Settings, game: []const u8) error{OutOfMemory}!?bool {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    return (try s.read(Chosen, a, try s.roots.gameSettings(a, game))).startsWithProxy;
+}
+
+pub fn setStartsWithProxy(s: *Settings, game: []const u8, on: bool) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(s.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const path = try s.roots.gameSettings(a, game);
+    var chosen = try s.read(Chosen, a, path);
+    chosen.startsWithProxy = on;
     try s.write(a, path, chosen);
 }
 

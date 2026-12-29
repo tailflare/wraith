@@ -401,8 +401,18 @@ fn advanced(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) 
         in.with(.{ .grow = 1, .tone = .quiet }).text("Attach without restarting the game.");
         in.with(.{ .tone = .second, .enabled = m.canEnter() }).button("ATTACH", try p.press(Play.attach, .{ &m.play, id }));
     }
-    const beside = m.game.proxy;
-    p.setting(box, "Proxy DLL", beside != null, if (beside) |one| try std.fmt.allocPrint(p.a, "{s}.dll beside the game loads Wraith on every launch.", .{@tagName(one.dll)}) else "A DLL beside the game that loads Wraith on every launch.", "", .init(&m.game, Game.setProxy));
+    const by = p.fact(box, "PROXY DLL").with(.{ .spacing = 8 }).column();
+    const use = m.game.proxyUse();
+    by.choice("", &[_]Str{ .from("Off"), .from("While playing"), .from("Always") }, @backingInt(use), try p.picked(useProxy, .{&m.game}));
+    p.note(by, switch (use) {
+        .never => "A DLL beside the game that loads Wraith, for games that keep it out as they start.",
+        .playing => "A DLL beside the game loads Wraith when you press Play, and goes after the game closes.",
+        .always => try std.fmt.allocPrint(p.a, "{s}.dll beside the game loads Wraith however it's started.", .{@tagName(m.game.proxy.?.dll)}),
+    });
+}
+
+fn useProxy(game: *Game, at: u32) void {
+    game.useProxy(@fromBackingInt(@intCast(at)));
 }
 
 fn setStart(prefs: *Prefs, id: []const u8, at: u32) void {

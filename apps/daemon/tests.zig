@@ -40,7 +40,7 @@ const Running = struct {
     /// A catalog that isn't there, unless a test gives one.
     no_catalog: []u8 = &.{},
 
-    fn start(r: *Running, comptime what: []const u8, options: struct { idle_ms: u32 = 30_000, tick_ms: u32 = 1000, run: bool = true, bin: ?[]const u8 = null, install: ?installing.Install = null, source: installing.releases.Source = .{}, catalog: ?@import("shared_catalog").Source = null }) !void {
+    fn start(r: *Running, comptime what: []const u8, options: struct { lease_ms: u32 = 30_000, tick_ms: u32 = 1000, run: bool = true, bin: ?[]const u8 = null, install: ?installing.Install = null, source: installing.releases.Source = .{}, catalog: ?@import("shared_catalog").Source = null }) !void {
         // It warns of what the tests have go wrong
         r.log_level = testing.log_level;
         testing.log_level = .err;
@@ -51,7 +51,7 @@ const Running = struct {
         errdefer testing.allocator.free(r.home);
         r.no_catalog = try std.fs.path.join(testing.allocator, &.{ r.home, "no-catalog" });
         errdefer testing.allocator.free(r.no_catalog);
-        r.daemon = try .create(testing.allocator, .{ .name = testName(&r.buf, what), .roots = .in(r.home), .bin = options.bin orelse r.home, .idle_ms = options.idle_ms, .tick_ms = options.tick_ms, .install = options.install, .source = options.source, .catalog = options.catalog orelse .{ .url = r.no_catalog }, .stores = false });
+        r.daemon = try .create(testing.allocator, .{ .name = testName(&r.buf, what), .roots = .in(r.home), .bin = options.bin orelse r.home, .lease_ms = options.lease_ms, .tick_ms = options.tick_ms, .install = options.install, .source = options.source, .catalog = options.catalog orelse .{ .url = r.no_catalog }, .stores = false });
         r.thread = if (options.run) try std.Thread.spawn(.{}, Daemon.run, .{r.daemon}) else null;
     }
 
@@ -169,9 +169,9 @@ test "one daemon per pipe" {
     try testing.expectError(error.Taken, Daemon.create(testing.allocator, .{ .name = r.name(), .roots = .in(r.home), .bin = r.home }));
 }
 
-test "it stays while a client's connected, and exits once idle" {
+test "it stays while a client's connected, and exits once its lease runs out" {
     var r: Running = undefined;
-    try r.start("idle", .{ .idle_ms = 40, .tick_ms = 10, .run = false });
+    try r.start("lease", .{ .lease_ms = 40, .tick_ms = 10, .run = false });
     defer r.finish();
     var done: atomic.Value(bool) = .init(false);
     r.thread = try std.Thread.spawn(.{}, struct {
@@ -1391,6 +1391,40 @@ test "a proxy beside a game loads Wraith however it's started" {
 
         try rt.await(cli.io(), daemon.removeProxy(exe));
         try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.removeProxy(exe)));
+
+        // One that's only there while it's waited for or runs, however it's started
+        try testing.expect(!try rt.await(cli.io(), daemon.startsWithProxy(id)));
+        // As a plugin that's on says, unless the player picks
+        const starts = try r.plugin("starts", "example.starts");
+        defer testing.allocator.free(starts);
+        try r.daemon.settings.addDev(starts);
+        try r.write("starts", "plugin.skry", "namespace Example.Starts;\nuse Wraith;\nconst plugin: Wraith.Plugin = {{ title: \"Starts\", version: \"1.0\" }};\ntargets Game {{ [StartWithProxy, Exes(\"game.exe\")] One }}", .{});
+        try testing.expect(try rt.await(cli.io(), daemon.startsWithProxy(id)));
+        try r.daemon.settings.setOff(id, "example.starts", true);
+        try testing.expect(!try rt.await(cli.io(), daemon.startsWithProxy(id)));
+        try r.daemon.settings.setOff(id, "example.starts", false);
+        try rt.await(cli.io(), daemon.setStartsWithProxy(id, false));
+        try testing.expect(!try rt.await(cli.io(), daemon.startsWithProxy(id)));
+        try r.daemon.settings.removeDev(starts);
+        try rt.await(cli.io(), daemon.setStartsWithProxy(id, true));
+        try testing.expect(try rt.await(cli.io(), daemon.startsWithProxy(id)));
+        r.daemon.temporary.after_ms = 0;
+        const beside = try std.fs.path.join(testing.allocator, &.{ r.home, arch, "version.dll" });
+        defer testing.allocator.free(beside);
+        const lent = daemon.watch(exe, false, .anywhere);
+        try waitThere(beside, true);
+        try testing.expectEqual(null, rt.await(cli.io(), daemon.proxy(exe)));
+        const once = try os.process.spawn(testing.allocator, exe, &.{"--wraith-first"}, .{});
+        errdefer _ = os.process.kill(once.pid);
+        try testing.expectEqual(once.pid, (try rt.awaitFor(cli.io(), lent, seconds(60))).pid);
+        try testing.expect(!os.process.exitsWithin(once.pid, 1500));
+        try waitThere(beside, true);
+        once.kill();
+        once.close();
+        try waitThere(beside, false);
+        const said = try std.fs.path.join(testing.allocator, &.{ r.home, arch, "wraith_path.txt" });
+        defer testing.allocator.free(said);
+        try waitThere(said, false);
     }
 
     // Not into one with anti-cheat, unless asked
@@ -1400,6 +1434,16 @@ test "a proxy beside a game loads Wraith however it's started" {
     try std.Io.Dir.cwd().copyFile((games[0] orelse games[1]).?, std.Io.Dir.cwd(), guarded, testing.io, .{});
     try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.addProxy(guarded, null, false)));
     try testing.expectEqual(.winmm, (try rt.await(cli.io(), daemon.addProxy(guarded, .winmm, true))).dll);
+}
+
+/// Till the file at `path` is there, or isn't.
+fn waitThere(path: []const u8, there: bool) !void {
+    for (0..1500) |_| {
+        const is = if (std.Io.Dir.cwd().access(testing.io, path, .{})) |_| true else |_| false;
+        if (is == there) return;
+        os.thread.sleepMs(20);
+    }
+    return error.TimedOut;
 }
 
 fn seconds(s: f64) std.Io.Timeout {

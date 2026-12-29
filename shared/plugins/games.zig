@@ -38,6 +38,8 @@ pub const Tag = struct {
     /// What its `Packed` says, if it is, like `auto` or `a.dll!B`.
     packed_until: ?[]const u8 = null,
 
+    start_with_proxy: bool = false,
+
     /// Whether it names nothing to tell its game by.
     pub fn namesNothing(t: Tag) bool {
         return t.exes.len == 0 and t.ids.len == 0 and t.engine == null;
@@ -111,7 +113,7 @@ fn collect(a: Allocator, items: []const Ast.Item, out: *std.ArrayList(Set)) erro
             for (t.tags, tags) |from, *to| {
                 const attributes = try std.mem.concat(a, Ast.Attribute, &.{ from.attributes, from.inherited });
                 defer a.free(attributes);
-                to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .base = from.base, .exes = try textsOf(a, attributes, "Exes"), .ids = try textsOf(a, attributes, "GameId"), .engine = try engineOf(a, attributes), .depends = try dependsIn(a, attributes), .features = try textsOf(a, attributes, "Features"), .without = try textsOf(a, attributes, "Without"), .packed_until = try packedIn(a, attributes) };
+                to.* = .{ .name = try a.dupe(u8, from.name), .platforms = platformsOf(from), .base = from.base, .exes = try textsOf(a, attributes, "Exes"), .ids = try textsOf(a, attributes, "GameId"), .engine = try engineOf(a, attributes), .depends = try dependsIn(a, attributes), .features = try textsOf(a, attributes, "Features"), .without = try textsOf(a, attributes, "Without"), .packed_until = try packedIn(a, attributes), .start_with_proxy = says(attributes, "StartWithProxy") };
             }
             try out.append(a, .{ .name = try a.dupe(u8, t.name), .tags = tags });
         },
@@ -166,6 +168,11 @@ pub fn dependencyText(a: Allocator, d: W.Dependency) error{OutOfMemory}![]const 
 }
 
 /// `Packed` as `auto`, `Packed(steam)` as `steam`, and `Packed({ call: "a.dll!B" })` as `a.dll!B`.
+fn says(attributes: []const Ast.Attribute, name: []const u8) bool {
+    for (attributes) |x| if (std.mem.eql(u8, x.name[x.name.len - 1], name)) return true;
+    return false;
+}
+
 fn packedIn(a: Allocator, attributes: []const Ast.Attribute) error{OutOfMemory}!?[]const u8 {
     for (attributes) |x| {
         if (!std.mem.eql(u8, x.name[x.name.len - 1], "Packed")) continue;
@@ -243,8 +250,9 @@ test "families in a file, with what else is in it unknown, and none in one that'
 test "a tag built on another has what it doesn't say itself" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const tags = (try in(arena.allocator(), testing.allocator, "targets G { [Packed, GameId(\"steam.1\"), Exes(\"a.exe\")] One: x64, [Exes(\"b.exe\")] Other: One, Last, [Packed(steam)] Steams, [Packed({ call: \"a.dll!B\" })] Calls }"))[0].tags;
+    const tags = (try in(arena.allocator(), testing.allocator, "targets G { [Packed, StartWithProxy, GameId(\"steam.1\"), Exes(\"a.exe\")] One: x64, [Exes(\"b.exe\")] Other: One, Last, [Packed(steam)] Steams, [Packed({ call: \"a.dll!B\" })] Calls }"))[0].tags;
     for (tags, [_]?[]const u8{ "auto", "auto", null, "steam", "a.dll!B" }) |t, want| try testing.expectEqualDeep(want, t.packed_until);
+    try testing.expect(tags[0].start_with_proxy and tags[1].start_with_proxy and !tags[2].start_with_proxy);
     try testing.expectEqual(0, tags[1].base.?);
     try testing.expectEqual(.id_and_exe, tags[1].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);
     try testing.expectEqual(.id, tags[0].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);

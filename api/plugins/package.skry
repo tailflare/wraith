@@ -53,6 +53,10 @@ struct PluginGame {
     /// When its packed code is there: `auto`, `steam` or a function like `steam_api64.dll!SteamAPI_Init`. Empty if it isn't packed.
     [Label("Packed until")]
     packedUntil: ?string = null,
+
+    /// Wraith gets in by a proxy DLL beside it.
+    [Label("Start with a proxy")]
+    startWithProxy: bool = false,
 }
 
 struct PackedFile {

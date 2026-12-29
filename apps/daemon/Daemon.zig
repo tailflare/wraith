@@ -1,4 +1,4 @@
-//! Serves this user's daemon pipe until it's been idle for a while. One per user. The CLI and launcher use `Wraith.Commands.Daemon`, and games use `Wraith.Link.Daemon`.
+//! Serves this user's daemon pipe until its lease runs out, which whatever needs it extends. One per user. The CLI and launcher use `Wraith.Commands.Daemon`, and games use `Wraith.Link.Daemon`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,6 +13,7 @@ const rt = @import("skry_rt_zig");
 const boot = @import("boot.zig");
 const inject = @import("inject.zig");
 const Watch = @import("Watch.zig");
+const TemporaryProxies = @import("TemporaryProxies.zig");
 const running = @import("processes.zig");
 const attachable = @import("attachable.zig");
 const stores = @import("shared_games").stores;
@@ -107,6 +108,11 @@ looking: os.atomic.Value(bool) = .init(false),
 /// A hash of the last catalog's games and engines.
 catalog_seen: os.atomic.Value(u64) = .init(0),
 
+/// When it exits, in `os.time.nanos`. Only ever put off, by `extend`.
+lease: os.atomic.Value(u64) = .init(0),
+
+temporary: TemporaryProxies,
+
 /// Exes starting by proxy, and what with.
 proxied: std.ArrayList(Proxied) = .empty,
 
@@ -154,10 +160,10 @@ pub const Options = struct {
     /// Where plugins come from.
     catalog: catalog.Source = .{},
 
-    /// It exits after this long with no clients.
-    idle_ms: u32 = 30_000,
+    /// How long it stays after it was last needed.
+    lease_ms: u32 = 30_000,
 
-    /// How often it checks for being idle.
+    /// How often it checks its lease.
     tick_ms: u32 = 1000,
 
     /// Include games from stores, not just added ones. Tests don't.
@@ -412,7 +418,7 @@ const GameFiles = struct {
 pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     const d = try gpa.create(Daemon);
     errdefer gpa.destroy(d);
-    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .old_files = .{ .daemon = d }, .account = undefined, .changes = .{ .gpa = gpa }, .work = undefined, .starts = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
+    d.* = .{ .gpa = gpa, .options = options, .server = undefined, .threaded = .init(gpa, .{}), .runtime = undefined, .unit = undefined, .settings = undefined, .helpers = undefined, .shaders = undefined, .updates = undefined, .old_files = .{ .daemon = d }, .account = undefined, .temporary = undefined, .changes = .{ .gpa = gpa }, .work = undefined, .starts = undefined, .copies = undefined, .dev_watch = undefined, .logged = .init(gpa) };
     errdefer d.logged.deinit();
     errdefer d.threaded.deinit();
     d.unit = try commands.unit(gpa);
@@ -443,6 +449,8 @@ pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     const loaded = try options.roots.loaded(gpa);
     defer gpa.free(loaded);
     d.copies = try .init(gpa, d.io(), loaded);
+    d.temporary = .init(gpa, d.io(), try options.roots.temporaryProxies(gpa));
+    errdefer d.temporary.deinit();
     d.dev_watch = .init(d);
     begin(&d.group, d.io(), DevWatch.run, .{&d.dev_watch}) catch log.warn("dev plugins won't reload as they're rebuilt, as there's no thread for it", .{});
     return d;
@@ -473,6 +481,7 @@ pub fn destroy(d: *Daemon) void {
     d.moving.deinit(d.gpa);
     d.consoles.deinit(d.gpa);
     d.proxied.deinit(d.gpa);
+    d.temporary.deinit();
     if (d.found) |*f| f.arena.deinit();
     d.copies.deinit();
     d.server.deinit();
@@ -487,24 +496,35 @@ pub fn io(d: *Daemon) std.Io {
     return d.threaded.io();
 }
 
-/// Till it's idle or stopped.
+/// Stays for at least `ms` from now.
+pub fn extend(d: *Daemon, ms: u32) void {
+    _ = d.lease.fetchMax(os.time.nanos() + @as(u64, ms) * std.time.ns_per_ms, .acq_rel);
+}
+
+/// Stays while a game's waited for, and as long as usual after.
+fn extendToStart(d: *Daemon) void {
+    d.extend(Watch.give_up_ms + d.options.lease_ms);
+}
+
+/// Till its lease runs out or it's stopped.
 pub fn run(d: *Daemon) void {
-    var idle: u32 = 0;
+    d.extend(d.options.lease_ms);
     while (true) {
         const conn = d.server.accept(d.options.tick_ms) catch |err| switch (err) {
             error.TimedOut => {
-                idle = if (d.reap() == 0) idle + d.options.tick_ms else 0;
+                // Proxies are only let go of here
+                if (d.reap() + d.temporary.tick() > 0) d.extend(d.options.lease_ms);
                 d.updates.tick();
                 d.old_files.tick();
                 d.account.tick();
                 d.lookAtRunning();
-                if (idle >= d.options.idle_ms) return;
+                if (os.time.nanos() >= d.lease.load(.acquire)) return;
                 continue;
             },
             error.Stopped => return,
             error.Unexpected => continue,
         };
-        idle = 0;
+        d.extend(d.options.lease_ms);
         d.add(conn);
     }
 }
@@ -1277,11 +1297,13 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver, start: *Starts.Start) boo
     const plan = stores.withPick(install.launch, p.exe);
     if (p.plugins != .builtin) Catalog.updateFor(d, install, plan.gameExe.optional());
     start.to(.starting);
+    d.extendToStart();
     const with: boot.With = .{ .console = p.console, .plugins = p.plugins };
     const stop_if: Stop = .{ .daemon = d, .resolver = resolver, .start = start };
-    if (plan.gameExe.optional()) |exe| if (d.proxyBeside(a, exe)) |_| {
-        const in = try d.startProxied(a, exe, plan.start, &.{}, with, stop_if) orelse return null;
-        return .{ .in = in };
+    if (plan.gameExe.optional()) |exe| switch (try d.byProxy(a, install, exe, plan.start, &.{}, with, stop_if)) {
+        .none => {},
+        .stopped => return null,
+        .in => |in| return .{ .in = in },
     };
     if (stores.startsGame(plan)) {
         start.to(.attaching);
@@ -1300,6 +1322,16 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver, start: *Starts.Start) boo
         return null;
     };
     return .{ .in = in, .watch = w };
+}
+
+/// The installed game a watch for `target` is for, if one is.
+fn installAt(d: *Daemon, a: std.mem.Allocator, target: Watch.Target) ?W.Install {
+    if (target == .path) return stores.identifyGame(a, d.io(), target.path, d.places(a) catch return null) catch null;
+    for (d.look(a) catch return null) |i| {
+        const exe = i.launch.gameExe.optional() orelse continue;
+        if (target.is(exe)) return i;
+    }
+    return null;
 }
 
 /// Starts `w`'s game as the player would.
@@ -1332,10 +1364,47 @@ fn proxyFolder(d: *Daemon, a: std.mem.Allocator, exe: []const u8) boot.Error!pro
 fn proxyBeside(d: *Daemon, a: std.mem.Allocator, exe: []const u8) ?C.Proxy {
     const folder = d.proxyFolder(a, exe) catch return null;
     const there = (folder.find() catch return null) orelse return null;
-    return folder.put(d.options.bin, d.whereWraithIs(), d.pipeToName(a), there.dll) catch |err| {
+    if (d.temporary.has(exe)) return there;
+    return folder.put(d.options.bin, d.tellProxy(a, exe) catch return there, there.dll) catch |err| {
         log.info("can't update the proxy beside {s}: {t}", .{ exe, err });
         return there;
     };
+}
+
+/// What a proxy beside `exe` is told.
+fn tellProxy(d: *Daemon, a: std.mem.Allocator, exe: []const u8) boot.Error!proxies.Tell {
+    const name = std.fmt.allocPrint(a, "wraith-proxy-{s}.log", .{std.fs.path.stem(exe)}) catch return error.Failed;
+    const logs = d.options.roots.logs(a, null) catch return error.Failed;
+    return .{ .where = d.whereWraithIs(), .pipe = d.pipeToName(a), .log = std.fs.path.join(a, &.{ logs, name }) catch return error.Failed };
+}
+
+/// Puts a proxy beside `exe` till `letGo` and its game's end, if `install` starts with one. False if it doesn't, or can't.
+fn takeProxy(d: *Daemon, a: std.mem.Allocator, install: W.Install, exe: []const u8) bool {
+    const wanted = d.startsWithProxy(a, install, exe) catch return false;
+    if (!wanted) return false;
+    const folder = d.proxyFolder(a, exe) catch return false;
+    d.temporary.take(folder, d.options.bin, d.tellProxy(a, exe) catch return false) catch |err| {
+        log.warn("can't put a proxy beside {s}, so Wraith may get in late: {t}", .{ exe, err });
+        return false;
+    };
+    return true;
+}
+
+/// The player's pick, else whether a plugin that's on says so.
+fn startsWithProxy(d: *Daemon, a: std.mem.Allocator, install: W.Install, exe: ?[]const u8) error{OutOfMemory}!bool {
+    const id = install.id.slice();
+    if (try d.settings.startsWithProxy(id)) |on| return on;
+    const off = try d.settings.offIn(a, id);
+    const here = try Catalog.hereOf(a, &try Catalog.allSaved(d, a), install, exe);
+    for (try d.devBuilds(a, try d.settings.devFoldersOn(a))) |b| if (saysProxy(b.found, off, here)) return true;
+    for ((try Others.of(d, a)).found) |f| if (saysProxy(f, off, here)) return true;
+    return false;
+}
+
+fn saysProxy(f: plugins.Found, off: []const []const u8, here: plugins.games.Here) bool {
+    if (f.read != .ok or Settings.indexOf(off, f.read.ok.id) != null) return false;
+    for (f.read.ok.games) |set| for (set.tags) |t| if (t.start_with_proxy and t.is(here)) return true;
+    return false;
 }
 
 /// The pipe name to give a proxy, or null if it's this user's daemon's, which the runtime knows.
@@ -1344,8 +1413,27 @@ fn pipeToName(d: *Daemon, a: std.mem.Allocator) ?[]const u8 {
     return if (std.mem.eql(u8, usual, d.options.name)) null else d.options.name;
 }
 
-/// Starts a game with a proxy and waits for its runtime to connect. Null if stopped first.
-fn startProxied(d: *Daemon, a: std.mem.Allocator, exe: []const u8, start: W.Start, args: []const []const u8, with: boot.With, stop_if: Stop) boot.Error!?C.Injected {
+const ByProxy = union(enum) {
+    /// It has no proxy.
+    none,
+
+    stopped,
+    in: C.Injected,
+};
+
+/// Starts a game by the player's proxy, or a temporary one if `install` starts with one.
+fn byProxy(d: *Daemon, a: std.mem.Allocator, install: ?W.Install, exe: []const u8, start: W.Start, args: []const []const u8, with: boot.With, stop_if: Stop) boot.Error!ByProxy {
+    // Before the proxy's in, so it can't start unseen
+    var w = Watch.init(a, .{ .path = exe }) catch return error.Failed;
+    defer w.deinit();
+    const taken = if (install) |i| d.takeProxy(a, i, exe) else false;
+    defer if (taken) d.temporary.letGo(exe);
+    if (!taken and d.proxyBeside(a, exe) == null) return .none;
+    return if (try d.startProxied(a, &w, exe, start, args, with, stop_if)) |in| .{ .in = in } else .stopped;
+}
+
+/// Waits for its runtime to connect, as long as any start's waited for. Null if stopped first.
+fn startProxied(d: *Daemon, a: std.mem.Allocator, w: *Watch, exe: []const u8, start: W.Start, args: []const []const u8, with: boot.With, stop_if: Stop) boot.Error!?C.Injected {
     {
         d.lock.lock();
         defer d.lock.unlock();
@@ -1359,11 +1447,11 @@ fn startProxied(d: *Daemon, a: std.mem.Allocator, exe: []const u8, start: W.Star
             break;
         };
     }
-    // Watching first, so it can't start unseen
-    var w = Watch.init(a, .{ .path = exe }) catch return error.Failed;
-    defer w.deinit();
+    d.extendToStart();
     try d.loader().startPlain(start, args);
+    const began = os.time.nanos();
     while (!stop_if.stopped()) : (os.thread.sleepMs(50)) {
+        if (os.time.nanos() - began >= Watch.give_up_ms * std.time.ns_per_ms) return d.refuse(error.TimedOut, "{s} didn't start within 5 minutes", .{exe});
         const pid = (w.poll() catch return error.Failed) orelse continue;
         stop_if.found(true);
         var waited: u32 = 0;
@@ -1372,7 +1460,7 @@ fn startProxied(d: *Daemon, a: std.mem.Allocator, exe: []const u8, start: W.Star
             if (os.process.exitsWithin(pid, 50)) break;
         } else {
             if (stop_if.stopped()) return null;
-            return d.refuse(error.TimedOut, "the proxy beside {s} didn't load Wraith. See {s} there", .{ exe, L.proxyLog });
+            return d.refuse(error.TimedOut, "the proxy beside {s} didn't load Wraith. See {s}", .{ exe, (try d.tellProxy(a, exe)).log });
         }
         // Gone already, as when its store starts it over
         stop_if.found(false);
@@ -1408,7 +1496,8 @@ fn putProxy(d: *Daemon, a: std.mem.Allocator, exe: []const u8, dll: ?L.ProxyDll,
         const install = stores.identifyGame(a, d.io(), exe, where) catch return error.Failed;
         if (install.anticheat.len != 0) return d.refuse(error.AntiCheat, "{s} has anti-cheat ({s})", .{ install.name.optional() orelse std.fs.path.basename(exe), install.anticheat.slice()[0].label.slice() });
     }
-    return folder.put(d.options.bin, d.whereWraithIs(), d.pipeToName(a), dll) catch |err| d.proxyFailed(err, exe);
+    d.temporary.forget(exe) catch |err| return d.proxyFailed(err, exe);
+    return folder.put(d.options.bin, try d.tellProxy(a, exe), dll) catch |err| d.proxyFailed(err, exe);
 }
 
 fn proxyFailed(d: *Daemon, err: boot.Error, exe: []const u8) boot.Error {
@@ -1686,11 +1775,13 @@ const Served = struct {
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer l.destroy();
         const a = l.arena.allocator();
-        if (d.proxyBeside(a, l.exe) != null) {
-            const start: W.Start = .of(.{ .exe = .from(l.exe) });
-            const got = d.startProxied(a, l.exe, start, l.args, with, .{ .daemon = d, .resolver = resolver }) catch |err| return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(err));
-            const in = got orelse return resolver.fail(.cancelled);
-            return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(in, with.console)));
+        d.extendToStart();
+        const start: W.Start = .of(.{ .exe = .from(l.exe) });
+        const by = d.byProxy(a, d.installAt(a, .{ .path = l.exe }), l.exe, start, l.args, with, .{ .daemon = d, .resolver = resolver }) catch |err| return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(err));
+        switch (by) {
+            .none => {},
+            .stopped => return resolver.fail(.cancelled),
+            .in => |in| return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(in, with.console))),
         }
         var w = Watch.init(d.gpa, .{ .path = l.exe }) catch return resolver.fail(.internal);
         defer w.deinit();
@@ -1731,6 +1822,20 @@ const Served = struct {
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer d.gpa.free(text);
         const target: Watch.Target = .of(d.io(), text);
+        d.extendToStart();
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const install = d.installAt(a, target);
+        const exe: ?[]const u8 = if (target == .path) text else if (install) |i| i.launch.gameExe.optional() else null;
+        if (exe) |x| {
+            const by = d.byProxy(a, install, x, stores.start_none, &.{}, with, .{ .daemon = d, .resolver = resolver }) catch |err| return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(err));
+            switch (by) {
+                .none => {},
+                .stopped => return resolver.fail(.cancelled),
+                .in => |in| return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(in, with.console))),
+            }
+        }
         var w = Watch.init(d.gpa, target) catch return resolver.fail(.internal);
         defer w.deinit();
         const got = d.loader().watch(&w, stores.start_none, with, Stop{ .daemon = d, .resolver = resolver }) catch |err| {
@@ -2041,6 +2146,7 @@ const Served = struct {
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
         const folder = d.proxyFolder(arena.allocator(), exe) catch |err| return .ready(d.runtime, err);
+        if (d.temporary.has(exe)) return .ready(d.runtime, null);
         const found = folder.find() catch |err| return .ready(d.runtime, d.proxyFailed(err, exe));
         return .ready(d.runtime, found);
     }
@@ -2053,8 +2159,33 @@ const Served = struct {
         return .ready(d.runtime, put);
     }
 
+    const Said = skry.Result(C.BootError, bool);
+
+    pub fn startsWithProxy(s: *Served, id: []const u8) Skry.Promise(Said) {
+        const d = s.daemon;
+        const copy = d.gpa.dupe(u8, id) catch return .failed(d.runtime, error.internal);
+        return d.later(Skry.Promise(Said), startsWithProxyLater, .{ d, copy });
+    }
+
+    fn startsWithProxyLater(d: *Daemon, id: []u8, resolver: rt.Resolver) void {
+        defer d.gpa.free(id);
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const install = d.inspectedOf(a, id) catch |err| return rt.resolve(resolver, Said.from(err));
+        const says = d.startsWithProxy(a, install, install.launch.gameExe.optional()) catch return resolver.fail(.internal);
+        rt.resolve(resolver, Said.from(says));
+    }
+
+    pub fn setStartsWithProxy(s: *Served, id: []const u8, on: bool) Ended {
+        const d = s.daemon;
+        d.settings.setStartsWithProxy(id, on) catch |err| return .ready(d.runtime, d.refuse(error.Failed, "can't save how {s} starts: {t}", .{ id, err }));
+        return .ready(d.runtime, {});
+    }
+
     pub fn removeProxy(s: *Served, exe: []const u8) Ended {
         const d = s.daemon;
+        if (d.temporary.has(exe)) return .ready(d.runtime, d.refuse(error.NotFound, "the proxy beside {s} goes as the game closes", .{exe}));
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
         const gone = if (d.proxyFolder(arena.allocator(), exe)) |folder| folder.remove() else |err| err;
@@ -2307,6 +2438,7 @@ test {
     _ = running;
     _ = attachable;
     _ = proxies;
+    _ = TemporaryProxies;
     _ = boot;
     _ = Watch;
     _ = Catalog;
