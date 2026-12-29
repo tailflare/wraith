@@ -189,14 +189,10 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
                 if (old.value.it) |copied| copied.release() else |_| {}
             }
 
-            /// Drops those that aren't the last of their pass's.
-            fn keepLast(c: *Copies, a: std.mem.Allocator, f: *const Frame) error{OutOfMemory}!void {
-                var used: std.hash_map.Auto(u32, void) = .empty;
+            /// Drops those no pass shows.
+            fn keepShown(c: *Copies, a: std.mem.Allocator, f: *const Frame) error{OutOfMemory}!void {
+                var used = try f.shown(a);
                 defer used.deinit(a);
-                var parts = f.eachPass();
-                while (parts.next()) |p| for (f.commands.items[p.first..][0..p.count]) |*one| for ([_][]const Frame.Copy{ one.before, one.copies }) |all| for (all) |x| {
-                    if (f.copyOf(p.first, p.count, x.handle)) |n| try used.put(a, n, {});
-                };
                 var gone: std.ArrayList(u32) = .empty;
                 defer gone.deinit(a);
                 var it = c.all.keyIterator();
@@ -297,7 +293,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             t.lock.lock();
             defer t.lock.unlock();
             const s = if (t.saving) |*x| x else return .{};
-            try s.copies.keepLast(t.a, f);
+            try s.copies.keepShown(t.a, f);
             defer t.saving = null;
             s.fresh.deinit(t.a);
             return s.copies;

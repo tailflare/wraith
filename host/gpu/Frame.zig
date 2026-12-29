@@ -290,6 +290,24 @@ pub fn copyAfter(f: *const Frame, pass: u32, handle: u64) ?u32 {
     return null;
 }
 
+/// The numbers `copyAfter` can give, in `a`.
+pub fn shown(f: *const Frame, a: std.mem.Allocator) error{OutOfMemory}!std.hash_map.Auto(u32, void) {
+    var out: std.hash_map.Auto(u32, void) = .empty;
+    errdefer out.deinit(a);
+    var parts = f.eachPass();
+    while (parts.next()) |p| for (f.commands.items[p.first..][0..p.count]) |*one| for ([_][]const Copy{ one.before, one.copies }) |all| for (all) |x| {
+        if (f.copyOf(p.first, p.count, x.handle)) |n| try out.put(a, n, {});
+    };
+    // What passes before the first use show
+    var used: std.hash_map.Auto(u64, void) = .empty;
+    defer used.deinit(a);
+    for (f.commands.items) |*c| {
+        for (c.before) |*x| if (!(try used.getOrPut(a, x.handle)).found_existing) try out.put(a, x.number, {});
+        for (c.copies) |*x| try used.put(a, x.handle, {});
+    }
+    return out;
+}
+
 /// Every mark the clock has to tell, in order. In `a`.
 pub fn marks(f: *const Frame, a: std.mem.Allocator) error{OutOfMemory}![]u32 {
     var out: std.ArrayList(u32) = .empty;
@@ -391,6 +409,27 @@ fn nanosOf(c: *const Command, times: []const u64) ?u64 {
 }
 
 const testing = std.testing;
+
+test "every copy a pass shows is kept, also of what it's before the first use of" {
+    const f: *Frame = try .create(testing.allocator);
+    defer f.destroy();
+    const a = f.arena.allocator();
+    const color = [_]W.DrawnTarget{.{ .handle = 1, .size = .{ .width = 8, .height = 8 }, .format = .from("") }};
+    const into = try f.intoOf(&color);
+    // One pass reads 5, writes it, then reads it again
+    try f.commands.append(a, .{ .it = .{ .kind = .draw, .name = .from("") }, .targets = into, .copies = &.{.{ .handle = 1, .level = 0, .layer = 0, .number = 0 }} });
+    try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .before = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 1 }} });
+    try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .before = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 2 }} });
+    try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .copies = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 3 }} });
+    try f.finish(&.{});
+    try testing.expectEqual(2, f.passes.len);
+
+    var all = try f.shown(testing.allocator);
+    defer all.deinit(testing.allocator);
+    try testing.expectEqual(1, f.copyAfter(0, 5));
+    for (0..2) |pass| for ([_]u64{ 1, 5 }) |handle| try testing.expect(all.contains(f.copyAfter(@intCast(pass), handle).?));
+    try testing.expect(!all.contains(2));
+}
 
 test "commands are split into passes by what they draw into, with clears going with what's next" {
     const f: *Frame = try .create(testing.allocator);

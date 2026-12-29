@@ -298,7 +298,7 @@ fn save(g: *Graphics, x: anytype, f: *const host_gpu.Frame, pictures: bool) Erro
         bytes += c.shape.bytes();
     } else |_| {};
     if (s.spots) |l| if (l.it) |c| device.sent(c, at);
-    log.info("a frame of {d} commands was taken in {d:.1} ms, with {d} copies of {d} MB", .{ f.commands.items.len, @as(f64, @floatFromInt(os.time.nanos() - g.reads.asked)) / std.time.ns_per_ms, s.all.count(), bytes >> 20 });
+    log.info("a frame of {d} commands was taken in {d:.1} ms and {d} tries, missing {d}, with {d} copies of {d} MB", .{ f.commands.items.len, @as(f64, @floatFromInt(os.time.nanos() - g.reads.asked)) / std.time.ns_per_ms, x.uses.taking.tries, f.missed, s.all.count(), bytes >> 20 });
     return s;
 }
 
