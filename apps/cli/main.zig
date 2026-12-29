@@ -54,6 +54,8 @@ const usage_text =
     \\  proxy playing <id> [on|off]
     \\                             Whether an installed game starts with one that's only
     \\                             there while it's played
+    \\  proxy allow <exe>          Let you add files beside a game that only administrators
+    \\                             can, as proxies need. Windows asks first
     \\  unload <pid>               Detach from a game
     \\  reload <pid>               Detach and attach again with the latest build
     \\  plugins <pid> [reload]     List a game's plugins, or start them all again from
@@ -452,8 +454,20 @@ fn play(c: Cli, args: []const []const u8) !void {
     try c.out.print("Starting {s}.\n", .{g.id});
     try c.out.flush();
     if (g.without) return c.await(c.daemon.playWithout(g.id, g.exe, &.{}));
+    try sayBlocked(c, g);
     const in = try c.await(c.daemon.play(g.id, g.exe, g.console, g.anticheat, g.plugins orelse .anywhere));
     try c.out.print("Attached to {d} ({t}).\n", .{ in.pid, in.arch });
+}
+
+/// Says if its proxy can't be put in, so Wraith may get in late.
+fn sayBlocked(c: Cli, g: GameArgs) !void {
+    if (!try c.await(c.daemon.startsWithProxy(g.id))) return;
+    const exe = g.exe orelse for (try c.await(c.daemon.games())) |x| {
+        if (std.mem.eql(u8, x.id.slice(), g.id)) break x.launch.gameExe.optional() orelse return;
+    } else return;
+    if (!try c.await(c.daemon.proxyBlocked(exe))) return;
+    try c.out.print("Only administrators can add files beside it, so Wraith may get in late. To allow it:\n  wraith proxy allow \"{s}\"\n", .{exe});
+    try c.out.flush();
 }
 
 fn attach(c: Cli, args: []const []const u8) !void {
@@ -480,6 +494,9 @@ fn proxy(c: Cli, args: []const []const u8) !void {
         return c.out.print("{s}\n", .{if (on) "On." else "Off."});
     }
     const exe = try c.whole(args[1]);
+    if (std.mem.eql(u8, args[0], "allow") and args.len == 2) {
+        return c.out.writeAll(if (try c.await(c.daemon.allowProxy(exe))) "Allowed.\n" else "Not allowed.\n");
+    }
     if (std.mem.eql(u8, args[0], "remove") and args.len == 2) {
         try c.await(c.daemon.removeProxy(exe));
         return c.out.writeAll("Removed.\n");

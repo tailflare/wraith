@@ -355,6 +355,12 @@ trait Daemon {
 
     async fn setStartsWithProxy(id: string, on: bool) BootError!void;
 
+    /// Whether a game's exe has no proxy of ours beside it, and only administrators can add one.
+    async fn proxyBlocked(exe: string) BootError!bool;
+
+    /// Lets the player add files beside a game's exe, with Windows' question for administrators. False if they say no to it.
+    async fn allowProxy(exe: string) BootError!bool;
+
     /// `NotFound` if it isn't ours or doesn't exist.
     async fn removeProxy(exe: string) BootError!void;
 

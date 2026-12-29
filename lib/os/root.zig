@@ -19,6 +19,7 @@ pub const Loads = @import("Loads.zig");
 pub const user = @import("user.zig");
 pub const pipe = @import("pipe.zig");
 pub const path = @import("path.zig");
+pub const access = @import("access.zig");
 pub const folder = @import("folder.zig");
 pub const registry = @import("registry.zig");
 pub const credentials = @import("credentials.zig");
@@ -53,6 +54,7 @@ test {
     _ = user;
     _ = pipe;
     _ = path;
+    _ = access;
     _ = folder;
     _ = registry;
     _ = credentials;

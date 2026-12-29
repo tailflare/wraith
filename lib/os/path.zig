@@ -79,6 +79,14 @@ fn drivesOf(buf: *[26][3]u8, only_fixed: bool) []const [3]u8 {
     return buf[0..n];
 }
 
+/// Like `C:\Windows`.
+pub fn windowsAlloc(gpa: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u8 {
+    var buf: [F.MAX_PATH]u16 = undefined;
+    const n = sys.Win32.System.SystemInformation.GetSystemWindowsDirectoryW(&buf[0], buf.len);
+    if (n == 0 or n >= buf.len) return error.Unexpected;
+    return std.unicode.wtf16LeToWtf8Alloc(gpa, buf[0..n]);
+}
+
 /// Renames a file, even a running exe, which std's rename can't as it asks to write it. Fails if `to` exists.
 pub fn move(gpa: std.mem.Allocator, from: []const u8, to: []const u8) error{ OutOfMemory, NotFound, Taken, Unexpected }!void {
     const from_w = try sys.wide(gpa, from) orelse return error.NotFound;

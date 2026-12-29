@@ -204,11 +204,30 @@ fn heardWithProxy(g: *Game, answer: ?bool) void {
     g.m.changed();
 }
 
-/// First asks which exe it is and about anti-cheat, if needed.
+/// First asks which exe it is, for its folder if only administrators can add to it, and about anti-cheat, if needed.
 pub fn useProxy(g: *Game, use: ProxyUse) void {
     const i = g.install() orelse return;
     const d = g.m.daemon orelse return;
-    if (use != .never and g.exe.items.len == 0) return g.m.play.askExe(i.id.slice());
+    if (use == .never) return g.putProxy(use);
+    if (g.exe.items.len == 0) return g.m.play.askExe(i.id.slice());
+    _ = g.m.calls.ask(d.proxyBlocked(g.exe.items), Using{ .g = g, .use = use }, heardBlocked);
+}
+
+const Using = struct { g: *Game, use: ProxyUse };
+
+fn heardBlocked(x: Using, answer: ?bool) void {
+    const g = x.g;
+    const i = g.install() orelse return;
+    if (answer orelse return) g.m.play.askBlocked(i.id.slice(), g.exe.items, .{ .use = x.use }) else g.putProxy(x.use);
+}
+
+pub fn turnOffProxy(g: *Game, d: C.Daemon, id: []const u8) void {
+    _ = g.m.calls.ask(d.setStartsWithProxy(id, false), g, heardSetProxy);
+}
+
+pub fn putProxy(g: *Game, use: ProxyUse) void {
+    const i = g.install() orelse return;
+    const d = g.m.daemon orelse return;
     if (use != .always) {
         _ = g.m.calls.ask(d.setStartsWithProxy(i.id.slice(), use == .playing), g, heardSetProxy);
         if (g.proxy != null) _ = g.m.calls.ask(d.removeProxy(g.exe.items), g, heardRemoved);

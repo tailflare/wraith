@@ -5,6 +5,7 @@ const wraith = @import("wraith");
 const C = @import("shared_commands").Commands;
 const L = @import("shared_link").Link;
 const Calls = @import("Calls.zig");
+const Game = @import("Game.zig");
 const Model = @import("Model.zig");
 const words = @import("words.zig");
 const Cached = @import("cached.zig").Cached;
@@ -19,7 +20,7 @@ m: *Model,
 /// Set until Wraith attaches or the player cancels.
 starting: ?Starting = null,
 
-asking: union(enum) { nothing, anticheat: Guarded, exe: Exes } = .nothing,
+asking: union(enum) { nothing, anticheat: Guarded, blocked: Blocked, exe: Exes } = .nothing,
 
 /// The game it just got into, till its session is here.
 entered: ?Entered = null,
@@ -65,6 +66,20 @@ pub const Guarded = struct {
     then: Then,
 
     pub const Found = struct { label: []const u8, file: []const u8 };
+};
+
+/// A game whose proxy only administrators can add.
+pub const Blocked = struct {
+    arena: std.heap.ArenaAllocator,
+    id: []const u8,
+    name: []const u8,
+    exe: []const u8,
+
+    /// What's done once it's allowed.
+    then: union(enum) { play, use: Game.ProxyUse },
+
+    /// Windows is asking.
+    allowing: bool = false,
 };
 
 /// Which exe in a game's folder is the game.
@@ -129,6 +144,7 @@ pub fn close(p: *Play) void {
     switch (p.asking) {
         .nothing => {},
         .anticheat => |*g| g.arena.deinit(),
+        .blocked => |*b| b.arena.deinit(),
         .exe => |*e| {
             e.list.clear();
             e.arena.deinit();
@@ -174,7 +190,9 @@ pub fn attach(p: *Play, id: []const u8) void {
     p.into(id, .attach, false);
 }
 
-fn into(p: *Play, id: []const u8, how: enum { play, attach }, ignore_anticheat: bool) void {
+const How = enum { play, attach };
+
+fn into(p: *Play, id: []const u8, how: How, ignore_anticheat: bool) void {
     const d = p.m.daemon orelse return;
     const g = p.m.gameOf(id) orelse return;
     if (p.starting != null) return;
@@ -188,13 +206,53 @@ fn into(p: *Play, id: []const u8, how: enum { play, attach }, ignore_anticheat: 
         .wait => .waiting,
         .exe => .starting,
     }) catch return;
+    if (how == .play and exe != null) return p.hears(p.m.calls.ask(d.startsWithProxy(id), Playing{ .p = p, .ignore_anticheat = ignore_anticheat }, heardWithProxy));
+    p.enter(how, ignore_anticheat);
+}
+
+const Playing = struct { p: *Play, ignore_anticheat: bool };
+
+fn hears(p: *Play, call: ?*Calls.Call) void {
+    if (p.starting) |*s| s.call = call;
+}
+
+fn heardWithProxy(x: Playing, answer: ?bool) void {
+    const p = x.p;
+    const with = answer orelse return p.started();
+    if (!with) return p.enter(.play, x.ignore_anticheat);
+    const d = p.m.daemon orelse return p.started();
+    const exe = p.startingExe() orelse return p.enter(.play, x.ignore_anticheat);
+    p.hears(p.m.calls.ask(d.proxyBlocked(exe), x, heardBlocked));
+}
+
+fn heardBlocked(x: Playing, answer: ?bool) void {
+    const p = x.p;
+    const blocked = answer orelse return p.started();
+    if (!blocked) return p.enter(.play, x.ignore_anticheat);
+    const s = p.starting orelse return;
+    const exe = p.startingExe() orelse return p.started();
+    p.askBlocked(s.id, exe, .play);
+    p.started();
+}
+
+fn startingExe(p: *const Play) ?[]const u8 {
+    const s = p.starting orelse return null;
+    return words.exeOf(p.m.gameOf(s.id) orelse return null, p.m.prefs.of(s.id).exe);
+}
+
+/// Into the one that's starting.
+fn enter(p: *Play, how: How, ignore_anticheat: bool) void {
+    const d = p.m.daemon orelse return p.started();
+    const id = (p.starting orelse return).id;
+    const g = p.m.gameOf(id) orelse return p.started();
+    const o = p.m.prefs.of(id);
+    const exe = words.exeOf(g, o.exe);
     const entering: Entering = if (how == .attach) d.attach(id, o.exe, o.console, ignore_anticheat) else switch (o.start) {
         .usual => d.play(id, o.exe, o.console, ignore_anticheat, p.plugins),
         .wait => d.watch(exe orelse g.dir.slice(), o.console, p.plugins),
-        .exe => p.launch(d, exe.?, o.args, o.console, p.plugins),
+        .exe => p.launch(d, exe orelse return p.started(), o.args, o.console, p.plugins),
     };
-    const call = p.m.calls.ask(entering, p, heardIn);
-    if (p.starting) |*s| s.call = call;
+    p.hears(p.m.calls.ask(entering, p, heardIn));
 }
 
 /// `args` as typed.
@@ -276,6 +334,62 @@ pub fn goAnyway(p: *Play) void {
         .attach => |id| p.into(id, .attach, true),
         .inject => |pid| p.m.running.inject(pid),
         .proxy => |exe| p.m.game.addProxy(exe, true),
+    }
+}
+
+// A folder only administrators can add to
+
+pub fn askBlocked(p: *Play, id: []const u8, exe: []const u8, then: @FieldType(Blocked, "then")) void {
+    const g = p.m.gameOf(id) orelse return;
+    var b: Blocked = .{ .arena = .init(p.m.a), .id = "", .name = "", .exe = "", .then = then };
+    fillBlocked(&b, id, words.nameOf(g), exe) catch return b.arena.deinit();
+    p.close();
+    p.asking = .{ .blocked = b };
+    p.m.changed();
+}
+
+fn fillBlocked(b: *Blocked, id: []const u8, name: []const u8, exe: []const u8) !void {
+    const a = b.arena.allocator();
+    b.id = try a.dupe(u8, id);
+    b.name = try a.dupe(u8, name);
+    b.exe = try a.dupe(u8, exe);
+}
+
+/// Has Windows ask the player.
+pub fn allow(p: *Play) void {
+    const d = p.m.daemon orelse return;
+    const b = if (p.asking == .blocked) &p.asking.blocked else return;
+    if (b.allowing) return;
+    b.allowing = true;
+    p.m.changed();
+    _ = p.m.calls.ask(d.allowProxy(b.exe), p, heardAllowed);
+}
+
+/// Still asks if they said no, as they may play without it.
+fn heardAllowed(p: *Play, answer: ?bool) void {
+    const b = if (p.asking == .blocked) &p.asking.blocked else return;
+    b.allowing = false;
+    p.m.changed();
+    if (answer orelse false) p.unblocked();
+}
+
+/// Turns its proxy off, till it's turned on again on its page.
+pub fn playWithoutProxy(p: *Play) void {
+    const d = p.m.daemon orelse return;
+    const b = if (p.asking == .blocked) &p.asking.blocked else return;
+    if (b.allowing) return;
+    p.m.game.turnOffProxy(d, b.id);
+    p.unblocked();
+}
+
+fn unblocked(p: *Play) void {
+    const b = p.asking.blocked;
+    p.asking = .nothing;
+    defer b.arena.deinit();
+    switch (b.then) {
+        // Its anti-cheat was asked about first
+        .play => p.into(b.id, .play, true),
+        .use => |use| p.m.game.putProxy(use),
     }
 }
 

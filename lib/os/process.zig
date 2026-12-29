@@ -256,6 +256,36 @@ pub fn spawn(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, 
     return .{ .pid = pi.dwProcessId, .handle = pi.hProcess, .thread = pi.hThread };
 }
 
+/// Starts `exe` as administrator, hidden. Windows asks the player first, over the window in front, and this waits for the answer.
+/// `Declined` if they say no.
+pub fn spawnElevated(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8) error{ OutOfMemory, NotFound, Declined, Unexpected }!Spawned {
+    var line: std.ArrayList(u8) = .empty;
+    defer line.deinit(gpa);
+    for (args) |arg| {
+        if (line.items.len > 0) try line.append(gpa, ' ');
+        try appendQuoted(gpa, &line, arg);
+    }
+    const exe_w = try sys.wide(gpa, exe) orelse return error.NotFound;
+    defer gpa.free(exe_w);
+    const line_w = try sys.wide(gpa, line.items) orelse return error.Unexpected;
+    defer gpa.free(line_w);
+    const Shell = sys.Win32.UI.Shell;
+    var info: Shell.SHELLEXECUTEINFOW = std.mem.zeroes(Shell.SHELLEXECUTEINFOW);
+    info.cbSize = @sizeOf(Shell.SHELLEXECUTEINFOW);
+    info.fMask = Shell.SEE_MASK_NOCLOSEPROCESS | Shell.SEE_MASK_NOASYNC | Shell.SEE_MASK_FLAG_NO_UI;
+    // Else the question only blinks in the taskbar
+    info.hwnd = sys.Win32.UI.WindowsAndMessaging.GetForegroundWindow();
+    info.lpVerb = std.unicode.utf8ToUtf16LeStringLiteral("runas");
+    info.lpFile = exe_w;
+    info.lpParameters = line_w;
+    if (!sys.ok(Shell.ShellExecuteExW(&info))) return switch (F.GetLastError()) {
+        .ERROR_CANCELLED => error.Declined,
+        .ERROR_FILE_NOT_FOUND, .ERROR_PATH_NOT_FOUND => error.NotFound,
+        else => error.Unexpected,
+    };
+    return .{ .pid = Threading.GetProcessId(info.hProcess), .handle = info.hProcess };
+}
+
 /// Ends this process now, running none of its shutdown code.
 pub fn abort(code: u32) noreturn {
     _ = Threading.TerminateProcess(Threading.GetCurrentProcess(), code);

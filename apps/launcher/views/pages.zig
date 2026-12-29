@@ -7,6 +7,7 @@ const Page = @import("Page.zig");
 const about = @import("about.zig");
 const account = @import("account.zig");
 const anticheat = @import("anticheat.zig");
+const blocked = @import("blocked.zig");
 const develop = @import("develop.zig");
 const exes = @import("exes.zig");
 const game = @import("game.zig");
@@ -46,6 +47,7 @@ pub fn show(p: Page, ui: kit.Ui.View) !void {
     switch (m.play.asking) {
         .nothing => {},
         .anticheat => |*g| try anticheat.show(p, ui, g),
+        .blocked => |*b| try blocked.show(p, ui, b),
         .exe => |*e| try exes.show(p, ui, e),
     }
     if (m.plugins.working()) |w| try working.show(p, ui, w);

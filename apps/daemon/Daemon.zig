@@ -1502,11 +1502,36 @@ fn putProxy(d: *Daemon, a: std.mem.Allocator, exe: []const u8, dll: ?L.ProxyDll,
 
 fn proxyFailed(d: *Daemon, err: boot.Error, exe: []const u8) boot.Error {
     return switch (err) {
-        error.Denied => d.refuse(err, "can't change the folder of {s}. Close the game or run as administrator", .{exe}),
+        error.Denied => if (d.onlyAdmins(exe))
+            d.refuse(err, "only administrators can add files beside {s}. `wraith proxy allow` lets you", .{exe})
+        else
+            d.refuse(err, "can't change the proxy beside {s} while the game's running", .{exe}),
         error.NotOurs => d.refuse(err, "another program's DLL is beside {s}", .{exe}),
         error.NotFound => d.refuse(err, "{s} doesn't exist", .{exe}),
         else => d.refuse(err, "can't change the proxy beside {s}: {t}", .{ exe, err }),
     };
+}
+
+fn onlyAdmins(d: *Daemon, exe: []const u8) bool {
+    const dir = std.fs.path.dirname(exe) orelse return false;
+    return !(os.access.canAdd(d.gpa, dir) catch return false);
+}
+
+/// Has the player let us add files beside `exe`. False if they say no.
+fn allow(d: *Daemon, a: std.mem.Allocator, exe: []const u8) boot.Error!bool {
+    _ = try d.proxyFolder(a, exe);
+    if (!d.onlyAdmins(exe)) return true;
+    const helper = std.fs.path.join(a, &.{ d.options.bin, "utils", "wraith-helper_x64.exe" }) catch return error.Failed;
+    const sid = os.user.sidAlloc(a) catch return error.Failed;
+    const process = os.process.spawnElevated(a, helper, &.{ "--allow", sid, exe }) catch |err| return switch (err) {
+        error.Declined => false,
+        else => d.refuse(error.Failed, "can't start {s} as administrator: {t}", .{ helper, err }),
+    };
+    defer process.close();
+    const code = while (true) : (os.thread.sleepMs(20)) break process.exitCode() orelse continue;
+    if (code != 0 or d.onlyAdmins(exe)) return d.refuse(error.Failed, "Windows wouldn't let files be added beside {s}. wraith-helper ended with {d}", .{ exe, code });
+    log.info("files can be added beside {s} now", .{exe});
+    return true;
 }
 
 /// Saves `change`, then gives running games their plugins again, as which copy loads may have changed.
@@ -2181,6 +2206,29 @@ const Served = struct {
         const d = s.daemon;
         d.settings.setStartsWithProxy(id, on) catch |err| return .ready(d.runtime, d.refuse(error.Failed, "can't save how {s} starts: {t}", .{ id, err }));
         return .ready(d.runtime, {});
+    }
+
+    pub fn proxyBlocked(s: *Served, exe: []const u8) Skry.Promise(Said) {
+        const d = s.daemon;
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const folder = d.proxyFolder(arena.allocator(), exe) catch |err| return .ready(d.runtime, err);
+        const found = folder.find() catch |err| return .ready(d.runtime, d.proxyFailed(err, exe));
+        return .ready(d.runtime, found == null and d.onlyAdmins(exe));
+    }
+
+    pub fn allowProxy(s: *Served, exe: []const u8) Skry.Promise(Said) {
+        const d = s.daemon;
+        const copy = d.gpa.dupe(u8, exe) catch return .failed(d.runtime, error.internal);
+        return d.later(Skry.Promise(Said), allowProxyLater, .{ d, copy });
+    }
+
+    fn allowProxyLater(d: *Daemon, exe: []u8, resolver: rt.Resolver) void {
+        defer d.gpa.free(exe);
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const said = d.allow(arena.allocator(), exe) catch |err| return rt.resolve(resolver, Said.from(err));
+        rt.resolve(resolver, Said.from(said));
     }
 
     pub fn removeProxy(s: *Served, exe: []const u8) Ended {

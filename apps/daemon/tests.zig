@@ -1427,6 +1427,25 @@ test "a proxy beside a game loads Wraith however it's started" {
         try waitThere(said, false);
     }
 
+    // As in Program Files, till the helper lets us. It asks for no administrator, as the folder's ours
+    try r.tmp.dir.createDirPath(testing.io, "locked");
+    const locked = try std.fs.path.join(testing.allocator, &.{ r.home, "locked", "game.exe" });
+    defer testing.allocator.free(locked);
+    try std.Io.Dir.cwd().copyFile((games[0] orelse games[1]).?, std.Io.Dir.cwd(), locked, testing.io, .{});
+    try testing.expect(!try rt.await(cli.io(), daemon.proxyBlocked(locked)));
+    try testing.expectEqual(0, try ranWith("C:\\Windows\\System32\\icacls.exe", &.{ std.fs.path.dirname(locked).?, "/inheritance:r", "/grant:r", "*S-1-1-0:(OI)(CI)(RX)" }));
+    try testing.expect(try rt.await(cli.io(), daemon.proxyBlocked(locked)));
+    try testing.expectError(error.Denied, rt.await(cli.io(), daemon.addProxy(locked, null, false)));
+    const helper = try std.fs.path.join(testing.allocator, &.{ bin, "utils", "wraith-helper_x64.exe" });
+    defer testing.allocator.free(helper);
+    const sid = try os.user.sidAlloc(testing.allocator);
+    defer testing.allocator.free(sid);
+    try testing.expectEqual(0, try ranWith(helper, &.{ "--allow", sid, locked }));
+    try testing.expect(!try rt.await(cli.io(), daemon.proxyBlocked(locked)));
+    try testing.expect(try rt.await(cli.io(), daemon.allowProxy(locked)));
+    _ = try rt.await(cli.io(), daemon.addProxy(locked, null, false));
+    try rt.await(cli.io(), daemon.removeProxy(locked));
+
     // Not into one with anti-cheat, unless asked
     try r.tmp.dir.createDirPath(testing.io, "guarded/EasyAntiCheat");
     const guarded = try std.fs.path.join(testing.allocator, &.{ r.home, "guarded", "game.exe" });
@@ -1434,6 +1453,14 @@ test "a proxy beside a game loads Wraith however it's started" {
     try std.Io.Dir.cwd().copyFile((games[0] orelse games[1]).?, std.Io.Dir.cwd(), guarded, testing.io, .{});
     try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.addProxy(guarded, null, false)));
     try testing.expectEqual(.winmm, (try rt.await(cli.io(), daemon.addProxy(guarded, .winmm, true))).dll);
+}
+
+/// What `exe` ends with.
+fn ranWith(exe: []const u8, args: []const []const u8) !u32 {
+    const process = try os.process.spawn(testing.allocator, exe, args, .{ .detached = true });
+    defer process.close();
+    if (!os.process.exitsWithin(process.pid, 10_000)) return error.TimedOut;
+    return process.exitCode().?;
 }
 
 /// Till the file at `path` is there, or isn't.
