@@ -36,6 +36,9 @@ pub const Options = struct {
     /// For text.
     ignore_case: bool = false,
 
+    /// Numbers are stored big endian.
+    big: bool = false,
+
     /// Results are listed in memory once there are this few.
     list_below: usize = 1 << 18,
 };
@@ -218,7 +221,7 @@ pub fn next(s: *Search, compare: Compare, a: []const u8, b: []const u8) Error!vo
 
 fn parse(s: *Search, compare: Compare, a: []const u8, b: []const u8) Error!void {
     const kind = s.options.kind;
-    var t: values.Test = .{ .kind = kind, .compare = compare, .ignore_case = s.options.ignore_case, .pattern = s.current.pattern };
+    var t: values.Test = .{ .kind = kind, .compare = compare, .ignore_case = s.options.ignore_case, .big = s.options.big, .pattern = s.current.pattern };
     const n = values.given(compare);
     if (values.sizeOf(kind) != null) {
         if (n >= 1) t.a = try values.parseOperand(kind, a);

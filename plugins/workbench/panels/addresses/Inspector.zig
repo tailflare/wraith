@@ -65,6 +65,7 @@ pub fn build(x: *Inspector, a: std.mem.Allocator, ui_: Ui.View) !void {
     if (kinds.isWhole(e.kind)) {
         f.room("Display as").with(.{ .key = .from("look") }).choice("", &[_]skry.String{ .from("number"), .from("hex") }, @intFromBool(e.hex), .init(x, setLook));
     } else if (!kinds.isNumber(e.kind)) try x.box(&f, "Bytes", .length, units.say(a, "{d}", .{kinds.lengthOf(e)}), "");
+    if (kinds.hasOrder(e.kind)) f.room("").with(.{ .key = .from("order"), .size = .small, .tip = .from("Its bytes are stored the other way round") }).toggle("Big endian", e.bigEndian, .init(x, setOrder));
     // Its text is valid until the next call
     const now = l.shared.api.addressList().read(e.id);
     const problem = try a.dupe(u8, now.problem.slice());
@@ -72,7 +73,7 @@ pub fn build(x: *Inspector, a: std.mem.Allocator, ui_: Ui.View) !void {
     try x.box(&f, "Value", .value, if (problem.len > 0) "" else now.text.slice(), "");
     if (at) |to| f.say("Address", .soft, units.say(a, "0x{X}", .{to}));
     if (problem.len > 0 and e.location.slice().len > 0) f.note(.danger, problem);
-    if (at) |to| try Uses.ofMemory(&f, to, kinds.sizeOf(e), e.kind);
+    if (at) |to| try Uses.ofMemory(&f, to, kinds.sizeOf(e), e.kind, e.bigEndian);
 }
 
 /// Shows `shown` until it's typed over.
@@ -114,6 +115,12 @@ fn finish(x: *Inspector) void {
 fn setKind(x: *Inspector, i: u32) void {
     var to = (x.list.rowOf(x.id) orelse return).entry;
     to.kind = kinds.all[i].is;
+    x.list.update(to);
+}
+
+fn setOrder(x: *Inspector, on: bool) void {
+    var to = (x.list.rowOf(x.id) orelse return).entry;
+    to.bigEndian = on;
     x.list.update(to);
 }
 

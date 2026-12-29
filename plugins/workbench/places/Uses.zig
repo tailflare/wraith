@@ -15,8 +15,8 @@ const row_h = 21;
 /// A column at the right of the first.
 const Column = struct { title: []const u8 = "", width: f32, tone: Ui.Tone = .soft };
 
-/// For the `size` bytes at `address`, which are a `kind` if that's known.
-pub fn ofMemory(all: *const Facts, address: usize, size: usize, kind: ?W.ValueKind) !void {
+/// For the `size` bytes at `address`, which are a `kind` if that's known, `big` endian or not.
+pub fn ofMemory(all: *const Facts, address: usize, size: usize, kind: ?W.ValueKind, big: bool) !void {
     const shared = all.shared;
     const one = shared.watching.at(address, false);
     const f = all.head("uses", "What uses it");
@@ -34,7 +34,7 @@ pub fn ofMemory(all: *const Facts, address: usize, size: usize, kind: ?W.ValueKi
     if (watched < size) f.note(.quiet, units.say(f.a, "Watching the first {d} of {d} bytes.", .{ watched, size }));
     const columns = [_]Column{ .{ .title = "Times", .width = 62 }, .{ .title = if (x.what == .writes) "Wrote" else "Read", .width = 72, .tone = .second } };
     titles(&f, "Code", &columns);
-    try list(&f, x, .{ .facts = f, .address = address, .code = false, .kind = kind });
+    try list(&f, x, .{ .facts = f, .address = address, .code = false, .kind = kind, .big = big });
     empty(&f, x, "Nothing yet");
 }
 
@@ -72,6 +72,7 @@ const Listed = struct {
     address: usize,
     code: bool,
     kind: ?W.ValueKind,
+    big: bool = false,
 
     fn row(l: *Listed, ui: Ui.View, i: u64) void {
         l.put(ui, i) catch {};
@@ -85,7 +86,7 @@ const Listed = struct {
         const ui = in.with(.{ .grow = 1, .spacing = 6 }).row();
         if (l.code) {
             const bytes = f.shared.api.memory().readAvailable(use.address, @min(use.size, 8), .live);
-            const value = valueOf(f.shared, f.a, null, bytes);
+            const value = valueOf(f.shared, f.a, null, false, bytes);
             const does = units.say(f.a, "{s} {d}", .{ if (!use.writes) "reads" else if (use.reads) "changes" else "writes", use.size });
             try l.first(ui, x, use.address, named(f.shared, f.a, use.address), .{ .hex = .{ .address = use.address, .size = use.size } });
             cells(ui, &used_columns, &.{ does, units.count(f.a, use.times), value });
@@ -96,7 +97,7 @@ const Listed = struct {
         const text = if (at) |to| named(f.shared, f.a, to) else units.say(f.a, "before {s}", .{named(f.shared, f.a, key)});
         var raw: [8]u8 = undefined;
         std.mem.writeInt(u64, &raw, use.value, .little);
-        const value = valueOf(f.shared, f.a, l.kind, raw[0..@min(use.size, 8)]);
+        const value = valueOf(f.shared, f.a, l.kind, l.big, raw[0..@min(use.size, 8)]);
         try l.first(ui, x, key, text, .{ .code = key });
         cells(ui, &.{ .{ .width = 62 }, .{ .width = 72, .tone = .second } }, &.{ units.count(f.a, use.times), value });
     }
@@ -163,10 +164,10 @@ pub fn ipOf(cpu: *const W.Cpu) usize {
 }
 
 /// `bytes` as a `kind`, or as the number they look most like.
-pub fn valueOf(shared: *const Shared, a: std.mem.Allocator, kind: ?W.ValueKind, bytes: []const u8) []const u8 {
+pub fn valueOf(shared: *const Shared, a: std.mem.Allocator, kind: ?W.ValueKind, big: bool, bytes: []const u8) []const u8 {
     if (bytes.len == 0) return "??";
     if (kind) |k| {
-        const text = shared.api.searches().show(k, bytes);
+        const text = shared.api.searches().show(k, bytes, big);
         if (text.len > 0) return a.dupe(u8, text) catch "";
     }
     return guess(a, bytes);

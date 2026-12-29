@@ -38,7 +38,7 @@ pub const Slot = struct {
     /// The kind to use in the address list.
     pub fn kind(s: Slot) W.ValueKind {
         if (s.isText()) return if (s.items.?.stride == 2) .utf16 else .text;
-        if (s.items != null or s.big) return .bytes;
+        if (s.items != null) return .bytes;
         return switch (s.holds) {
             .number => switch (s.size) {
                 4 => .f32,
@@ -314,7 +314,7 @@ test "numbers as they're read, and typed back" {
     for ([_][]const u8{ "256", "-1" }) |typed| try testing.expectError(error.TooBig, parse(byte, typed, NoNames{}));
     try testing.expectError(error.NotOne, parse(byte, "left over", NoNames{}));
     const swapped: Slot = .{ .holds = .number, .size = 4, .big = true };
-    try testing.expectEqual(.bytes, swapped.kind());
+    try testing.expectEqual(.f32, swapped.kind());
     try testing.expectEqual(0b101, bitsOf(0b1101_1010, .{ .size = 1, .bit = 1, .bits = 3 }));
     try testing.expectEqualStrings("'a'", sayRaw(.{ .holds = .character, .size = 2 }, 'a', a));
     try testing.expectEqualStrings("\"a b\"", quoted("a\nb", a));

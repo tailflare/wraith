@@ -72,6 +72,7 @@ fn tryTake(p: *Addresses, a: std.mem.Allocator, new: []const Shared.New) !void {
         .kind = x.kind,
         .length = if (kinds.isNumber(x.kind)) 0 else std.math.lossyCast(u32, x.size),
         .hex = x.hex,
+        .bigEndian = x.big and kinds.hasOrder(x.kind),
     };
     _ = p.list.add(entries);
 }
@@ -187,7 +188,7 @@ fn row(p: *Addresses, ui: Ui.View, i: u64) void {
         ui.with(.{ .tone = if (wrong) .danger else .soft }).text(if (!wrong) now.text.slice() else if (e.location.len > 0) "??" else "");
     }
     ui.with(.{ .tone = .soft }).text(e.location.slice());
-    ui.with(.{ .tone = .main }).text(kinds.of(e.kind).label);
+    ui.with(.{ .tone = .main }).text(kinds.labelOf(e.kind, e.bigEndian));
 }
 
 fn types(p: *const Addresses, id: u64, what: Typed) bool {

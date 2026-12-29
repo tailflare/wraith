@@ -43,6 +43,9 @@ struct ListEntry {
 
     /// Whether a group is open.
     expanded: bool = true,
+
+    /// Numbers are stored big endian.
+    bigEndian: bool = false,
 }
 
 /// An entry where it is in the list.

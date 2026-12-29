@@ -320,7 +320,7 @@ test "entries are added in groups, named by them, changed and removed, and read 
     var t: Tree = .{ .a = arena.allocator() };
     const player = (try t.add(&.{.{ .label = .from("Player"), .name = .from("player"), .group = true }}, 0, 0))[0];
     const hp = (try t.add(&.{.{ .label = .from("Health"), .name = .from("hp"), .location = .from("0x1000"), .kind = .f32 }}, player, 0))[0];
-    const others = try t.add(&.{ .{ .label = .from("Gold"), .name = .from("gold"), .location = .from("0x2000"), .hex = true }, named("Plain", false) }, 0, 0);
+    const others = try t.add(&.{ .{ .label = .from("Gold"), .name = .from("gold"), .location = .from("0x2000"), .hex = true, .bigEndian = true }, named("Plain", false) }, 0, 0);
     try expect(&t, "Player -Health Gold Plain");
     try testing.expectEqualStrings("player.hp", nameOf(t.rows.items[1]).?);
     try testing.expectEqual(null, nameOf(t.rows.items[0]));
@@ -331,7 +331,7 @@ test "entries are added in groups, named by them, changed and removed, and read 
     try testing.expectEqual(.f32, back.rows.items[1].entry.kind);
     try testing.expectEqual(hp, back.rows.items[1].entry.id);
     try testing.expectEqual(player, back.rows.items[1].parent);
-    try testing.expect(back.rows.items[2].entry.hex and back.rows.items[1].entry.expanded);
+    try testing.expect(back.rows.items[2].entry.hex and back.rows.items[2].entry.bigEndian and back.rows.items[1].entry.expanded);
 
     _ = try t.add(&.{named("Mana", false)}, player, hp);
     try expect(&t, "Player -Health -Mana Gold Plain");

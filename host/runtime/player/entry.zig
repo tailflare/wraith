@@ -19,8 +19,10 @@ fn inHex(e: Entry) bool {
     };
 }
 
-/// Shows `bytes` as text, allocated with `a`. Strings stop at their 0.
-pub fn show(a: std.mem.Allocator, e: Entry, bytes: []const u8) error{OutOfMemory}![]const u8 {
+/// Shows `raw` as text, allocated with `a`. Strings stop at their 0.
+pub fn show(a: std.mem.Allocator, e: Entry, raw: []const u8) error{OutOfMemory}![]const u8 {
+    var room: [8]u8 = undefined;
+    const bytes = values.turned(e.kind, e.bigEndian, raw, &room);
     if (inHex(e)) {
         var word: [8]u8 = @splat(0);
         @memcpy(word[0..bytes.len], bytes);
@@ -49,6 +51,7 @@ pub fn read(a: std.mem.Allocator, e: Entry, text: []const u8) Error![]const u8 {
             else => @truncate(@as(u128, @bitCast(try whole(e, t)))),
         };
         std.mem.writeInt(u64, word, bits, .little);
+        if (e.bigEndian) std.mem.reverse(u8, word[0..size]);
         return word[0..size];
     }
     const most = sizeOf(e);
@@ -87,6 +90,10 @@ test "values are shown and typed as their kind and length say" {
         .{ .{ .kind = .i8, .hex = true }, "-1", "\xFF", "0xFF" },
         .{ .{ .kind = .u32 }, "0x10", "\x10\x00\x00\x00", "16" },
         .{ .{ .kind = .f32, .hex = true }, "1.5", "\x00\x00\xC0\x3F", "1.5" },
+        .{ .{ .kind = .i32, .bigEndian = true }, "-5", "\xFF\xFF\xFF\xFB", "-5" },
+        .{ .{ .kind = .u16, .hex = true, .bigEndian = true }, "102", "\x01\x02", "0x102" },
+        .{ .{ .kind = .f32, .bigEndian = true }, "1.5", "\x3F\xC0\x00\x00", "1.5" },
+        .{ .{ .kind = .text, .bigEndian = true }, "hi", "hi\x00", "hi" },
         .{ .{ .kind = .text }, "hi", "hi\x00", "hi" },
         .{ .{ .kind = .text, .length = 2 }, "hi", "hi", "hi" },
         .{ .{ .kind = .text }, "", "\x00", "" },

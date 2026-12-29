@@ -597,7 +597,7 @@ fn do(x: *Inspector, does: Does) void {
         .copy_type => x.copy(.type),
         .copy_address => x.copy(.address),
         .copy_offset => x.copy(.offset),
-        .list => x.shared.list(.{ .address = row.at orelse 0, .name = row.full, .kind = row.slot.kind(), .size = row.slot.size, .hex = row.slot.pointer }),
+        .list => x.shared.list(.{ .address = row.at orelse 0, .name = row.full, .kind = row.slot.kind(), .size = row.slot.size, .hex = row.slot.pointer, .big = row.slot.big }),
     }
 }
 

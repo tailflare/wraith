@@ -72,10 +72,10 @@ const Row = struct {
     }
 
     pub fn order(a: Row, b: Row, column: usize) std.math.Order {
-        const kind = a.of.finding.options.kind;
+        const o = &a.of.finding.options;
         return switch (column) {
-            1 => ways.order(kind, a.word(), b.word()),
-            2 => ways.order(kind, a.before, b.before),
+            1 => ways.order(o, a.word(), b.word()),
+            2 => ways.order(o, a.before, b.before),
             else => std.math.order(a.address, b.address),
         };
     }
@@ -104,7 +104,7 @@ fn size(p: *const Search) u32 {
 /// `bytes` as a value it looks for.
 fn shown(p: *const Search, bytes: []const u8) []const u8 {
     if (bytes.len == 0) return "gone";
-    return p.shared.api.searches().show(p.finding.options.kind, bytes);
+    return p.shared.api.searches().show(p.finding.options.kind, bytes, p.finding.options.bigEndian);
 }
 
 fn list(p: *Search) void {
@@ -188,6 +188,7 @@ fn which(p: *Search, ui: Ui.View) void {
     const unknown = f.compare == .unknown;
     inline for (.{
         .{ "aligned", "Aligned", "Faster. Most values are aligned to their size", o.kind != .text and o.kind != .bytes },
+        .{ "bigEndian", "Big endian", "Numbers whose bytes are stored the other way round", kinds.hasOrder(o.kind) },
         .{ "ignoreCase", "Ignore case", "", o.kind == .text or o.kind == .utf16 },
         .{ "writable", "Writable", "Only search writable memory", true },
         .{ "mapped", "Mapped files", "Include mapped files and shared memory", true },
@@ -288,5 +289,5 @@ fn spot(p: *Search) ?Shared.Spot {
 }
 
 fn addPicked(p: *Search) void {
-    for (p.rows.shown.items) |x| if (p.rows.picks.contains(x.key)) p.shared.list(.{ .address = x.address, .kind = p.finding.options.kind, .size = p.size() });
+    for (p.rows.shown.items) |x| if (p.rows.picks.contains(x.key)) p.shared.list(.{ .address = x.address, .kind = p.finding.options.kind, .size = p.size(), .big = p.finding.options.bigEndian });
 }

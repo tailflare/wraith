@@ -60,6 +60,9 @@ struct SearchOptions {
 
     /// 0 for the end of memory.
     to: usize = 0,
+
+    /// Numbers are stored big endian.
+    bigEndian: bool = false,
 }
 
 struct SearchState {
@@ -114,5 +117,5 @@ trait Searches {
     fn open(options: SearchOptions) SearchError!Search;
 
     /// `bytes` as a value of `kind` is typed.
-    fn show(kind: ValueKind, bytes: []const u8) string;
+    fn show(kind: ValueKind, bytes: []const u8, bigEndian: bool) string;
 }

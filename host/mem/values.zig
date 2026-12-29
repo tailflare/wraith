@@ -141,6 +141,15 @@ pub fn parsePattern(a: std.mem.Allocator, kind: Kind, text: []const u8) (Error |
     }
 }
 
+/// `bytes` with a big endian number's turned round, in `room`.
+pub fn turned(kind: Kind, big: bool, bytes: []const u8, room: *[8]u8) []const u8 {
+    const size = sizeOf(kind) orelse return bytes;
+    if (!big or bytes.len < size) return bytes;
+    @memcpy(room[0..size], bytes[0..size]);
+    std.mem.reverse(u8, room[0..size]);
+    return room[0..size];
+}
+
 /// `bytes` as `kind` shows them.
 pub fn format(kind: Kind, bytes: []const u8, buf: []u8) []const u8 {
     switch (kind) {
@@ -202,6 +211,9 @@ pub const Test = struct {
 
     ignore_case: bool = false,
 
+    /// Numbers are stored big endian.
+    big: bool = false,
+
     /// How many bytes a value takes.
     pub fn size(t: Test) usize {
         return sizeOf(t.kind) orelse t.pattern.len;
@@ -212,7 +224,7 @@ pub const Test = struct {
 pub fn narrow(t: Test, now: []const u8, before: []const u8, stride: usize, bits: []u64) usize {
     return switch (t.kind) {
         inline .i8, .u8, .i16, .u16, .i32, .u32, .i64, .u64, .f32, .f64 => |k| switch (t.compare) {
-            inline .equal, .notEqual, .bigger, .smaller, .between, .unknown, .changed, .unchanged, .increased, .decreased, .increasedBy, .decreasedBy => |c| narrowAs(Type(k), c, t, now, before, stride, bits),
+            inline .equal, .notEqual, .bigger, .smaller, .between, .unknown, .changed, .unchanged, .increased, .decreased, .increasedBy, .decreasedBy => |c| if (t.big and Type(k) != i8 and Type(k) != u8) narrowAs(Type(k), c, true, t, now, before, stride, bits) else narrowAs(Type(k), c, false, t, now, before, stride, bits),
             _ => unreachable,
         },
         .text, .utf16, .bytes => narrowPattern(t, now, before, stride, bits),
@@ -236,7 +248,13 @@ fn lanes(comptime T: type) comptime_int {
     return @min(64, std.math.floorPowerOfTwo(usize, suggested));
 }
 
-fn narrowAs(comptime T: type, comptime c: Compare, t: Test, now: []const u8, before: []const u8, stride: usize, bits: []u64) usize {
+/// Values as they are in memory, turned round if they're `big`.
+fn load(comptime T: type, comptime L: usize, comptime big: bool, bytes: *const [L * @sizeOf(T)]u8) @Vector(L, T) {
+    const raw: @Vector(L, @Int(.unsigned, @bitSizeOf(T))) = @bitCast(bytes.*);
+    return @bitCast(if (big) @byteSwap(raw) else raw);
+}
+
+fn narrowAs(comptime T: type, comptime c: Compare, comptime big: bool, t: Test, now: []const u8, before: []const u8, stride: usize, bits: []u64) usize {
     const size = @sizeOf(T);
     const n = slots(now.len, size, stride);
     const ops = Ops(T).of(t);
@@ -250,8 +268,8 @@ fn narrowAs(comptime T: type, comptime c: Compare, t: Test, now: []const u8, bef
             const L = lanes(T);
             inline for (0..64 / L) |g| {
                 const at = (from + g * L) * size;
-                const a: @Vector(L, T) = @bitCast(now[at..][0 .. L * size].*);
-                const b: @Vector(L, T) = if (needsBefore(c)) @bitCast(before[at..][0 .. L * size].*) else a;
+                const a = load(T, L, big, now[at..][0 .. L * size]);
+                const b = if (needsBefore(c)) load(T, L, big, before[at..][0 .. L * size]) else a;
                 const holds = Ops(T).holds(L, c, a, b, ops);
                 const Mask = @Int(.unsigned, L);
                 mask |= @as(u64, @as(Mask, @bitCast(holds))) << (g * L);
@@ -259,8 +277,8 @@ fn narrowAs(comptime T: type, comptime c: Compare, t: Test, now: []const u8, bef
         } else {
             for (from..@min(from + 64, n)) |i| {
                 const at = i * stride;
-                const a: @Vector(1, T) = @bitCast(now[at..][0..size].*);
-                const b: @Vector(1, T) = if (needsBefore(c)) @bitCast(before[at..][0..size].*) else a;
+                const a = load(T, 1, big, now[at..][0..size]);
+                const b = if (needsBefore(c)) load(T, 1, big, before[at..][0..size]) else a;
                 if (Ops(T).holds(1, c, a, b, ops)[0]) mask |= @as(u64, 1) << @intCast(i - from);
             }
         }
@@ -456,6 +474,42 @@ test "floats match what they show as, and unaligned values are found too" {
     var at_bytes: [1]u64 = .{~@as(u64, 0)};
     try testing.expectEqual(2, narrow(.{ .kind = .u16, .compare = .equal, .a = try parseOperand(.u16, "0x1234") }, &raw, &.{}, 1, &at_bytes));
     try testing.expectEqual(0b101, at_bytes[0]);
+}
+
+test "big endian values are compared as numbers, a vector at a time or one" {
+    inline for (.{ .u16, .i32, .f32, .i64, .f64 }) |kind| {
+        const T = Type(kind);
+        const Bits = @Int(.unsigned, @bitSizeOf(T));
+        // A whole word as vectors, then a tail
+        var now: [70]Bits = undefined;
+        var before: [70]Bits = undefined;
+        for (&now, &before, 0..) |*n, *b, i| {
+            const x: T = if (@typeInfo(T) == .float) @floatFromInt(i + 250) else @intCast(i + 250);
+            n.* = @byteSwap(@as(Bits, @bitCast(x)));
+            b.* = @byteSwap(@as(Bits, @bitCast(if (i % 2 == 0) x else x + 10)));
+        }
+        const now_bytes = std.mem.sliceAsBytes(&now);
+        const before_bytes = std.mem.sliceAsBytes(&before);
+        const all: [2]u64 = @splat(~@as(u64, 0));
+        for ([_]struct { Compare, []const u8, []const u8, usize }{
+            .{ .equal, "256", "", 1 },
+            .{ .bigger, "255", "", 64 },
+            .{ .between, "255", "258", 4 },
+            .{ .decreased, "", "", 35 },
+            .{ .increased, "", "", 0 },
+            .{ .decreasedBy, "10", "", 35 },
+            .{ .unchanged, "", "", 35 },
+        }) |x| {
+            var t: Test = .{ .kind = kind, .compare = x[0], .big = true };
+            if (given(x[0]) >= 1) t.a = try parseOperand(kind, x[1]);
+            if (given(x[0]) == 2) t.b = try parseOperand(kind, x[2]);
+            var bits = all;
+            try testing.expectEqual(x[3], narrow(t, now_bytes, before_bytes, @sizeOf(T), &bits));
+        }
+    }
+    var room: [8]u8 = undefined;
+    try testing.expectEqualSlices(u8, &.{ 2, 1 }, turned(.u16, true, &.{ 1, 2, 3 }, &room));
+    for ([_]Kind{ .u8, .bytes, .u32 }) |kind| try testing.expectEqualSlices(u8, &.{1}, turned(kind, true, &.{1}, &room));
 }
 
 test "text is found with case ignored, and a pattern's wildcards match anything" {

@@ -42,12 +42,33 @@ pub fn isWhole(kind: W.ValueKind) bool {
     return isNumber(kind) and kind != .f32 and kind != .f64;
 }
 
+/// Whether its bytes can be the other way round.
+pub fn hasOrder(kind: W.ValueKind) bool {
+    return isNumber(kind) and kind != .i8 and kind != .u8;
+}
+
 /// The label of each.
 pub const labels: [all.len][]const u8 = labels: {
     var out: [all.len][]const u8 = undefined;
     for (all, &out) |k, *label| label.* = k.label;
     break :labels out;
 };
+
+/// The label of `kind`, saying so if it's `big` endian.
+pub fn labelOf(kind: W.ValueKind, big: bool) []const u8 {
+    return if (big and hasOrder(kind)) big_labels[at(kind)] else of(kind).label;
+}
+
+const big_labels: [all.len][]const u8 = labels: {
+    var out: [all.len][]const u8 = undefined;
+    for (all, &out) |k, *label| label.* = k.label ++ " BE";
+    break :labels out;
+};
+
+test labelOf {
+    try std.testing.expectEqualStrings("i32 BE", labelOf(.i32, true));
+    try std.testing.expectEqualStrings("u8", labelOf(.u8, true));
+}
 
 /// The one called `label`, as it can be typed.
 pub fn called(label: []const u8) ?W.ValueKind {

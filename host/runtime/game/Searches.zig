@@ -45,9 +45,10 @@ pub const Api = opaque {
         return .from(W.Search.from(s));
     }
 
-    pub fn show(_: *Api, kind: W.ValueKind, bytes: []const u8) []const u8 {
+    pub fn show(_: *Api, kind: W.ValueKind, bytes: []const u8, big: bool) []const u8 {
         const a = Answers.fresh() catch return "";
-        return mem.values.format(kind, bytes, a.alloc(u8, @max(512, bytes.len * 3)) catch return "");
+        var room: [8]u8 = undefined;
+        return mem.values.format(kind, mem.values.turned(kind, big, bytes, &room), a.alloc(u8, @max(512, bytes.len * 3)) catch return "");
     }
 
     fn of(x: *Api) *Things {
@@ -81,7 +82,7 @@ const Search = struct {
         errdefer gpa.destroy(s);
         s.* = .{
             .thing = .{ .things = things, .end = ended, .destroy = destroy },
-            .engine = try .init(gpa, path, .{ .kind = options.kind, .aligned = options.aligned, .ignore_case = options.ignoreCase }),
+            .engine = try .init(gpa, path, .{ .kind = options.kind, .aligned = options.aligned, .ignore_case = options.ignoreCase, .big = options.bigEndian }),
             .options = options,
         };
         errdefer s.engine.deinit();
@@ -467,7 +468,24 @@ test "a value is searched for as it changes, with the game stopped or not, and u
         try testing.expectEqual(found, s.state().count);
         try testing.expectEqual(0x5EA2C411, t.find(s, value));
     }
-    try testing.expectEqualStrings("1.5", t.h.plugins[0].searches().show(.f32, std.mem.asBytes(&@as(f32, 1.5))));
+    try testing.expectEqualStrings("1.5", t.h.plugins[0].searches().show(.f32, std.mem.asBytes(&@as(f32, 1.5)), false));
+}
+
+test "a big endian value is searched for as it changes, and shown" {
+    var t: Trial = undefined;
+    try t.init();
+    defer t.deinit();
+    const value = &t.values[40_000];
+    value.* = @byteSwap(@as(u32, 0x5EA2C4FF));
+    const s = try t.open(.{ .kind = .u32, .bigEndian = true });
+    defer s.drop();
+    _ = try t.got(s.first(.equal, "0x5EA2C4FF", ""));
+    try testing.expectEqual(value.*, t.find(s, value));
+    // It carries into the next byte
+    value.* = @byteSwap(@as(u32, 0x5EA2C500));
+    _ = try t.got(s.next(.increasedBy, "1", ""));
+    try testing.expectEqual(value.*, t.find(s, value));
+    try testing.expectEqualStrings("258", t.h.plugins[0].searches().show(.u16, &.{ 1, 2 }, true));
 }
 
 test "only the memory asked for is searched" {

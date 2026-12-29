@@ -125,7 +125,7 @@ pub fn build(x: *Inspector, a: std.mem.Allocator, ui: Ui.View, at: ?usize, size:
     what.say("Code", if (x.seen.code.len > 0) .plain else .quiet, if (x.seen.code.len > 0) x.seen.code else "none");
     for (x.marks.all, 0..) |*claim, n| what.say(if (n == 0) "Claims" else "", Marks.tone(claim.kind), Marks.say(a, &x.shared.titles, claim));
     if (!live) what.note(.quiet, "This snapshot can't be edited.");
-    if (live) try Uses.ofMemory(&second, start, size, null);
+    if (live) try Uses.ofMemory(&second, start, size, null, false);
 }
 
 /// The target of the pointer at their start, if it can be read.

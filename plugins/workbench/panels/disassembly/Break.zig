@@ -35,7 +35,7 @@ pub fn next(all: *const Facts, t: *const W.StoppedThread) !void {
         const does = if (!use.writes) "Read" else if (use.reads) "Change" else "Write";
         f.to(does, Uses.named(shared, f.a, use.address), .{ .hex = .{ .address = use.address, .size = use.size } });
         const bytes = shared.api.memory().readAvailable(use.address, @min(use.size, 8), .live);
-        f.say("Now", .second, Uses.valueOf(shared, f.a, null, bytes));
+        f.say("Now", .second, Uses.valueOf(shared, f.a, null, false, bytes));
     }
 }
 

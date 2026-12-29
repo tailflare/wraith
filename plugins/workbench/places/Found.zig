@@ -58,7 +58,7 @@ const Row = struct {
             .name => r.name,
             .does => units.say(a, "{s} {d}", .{ if (!r.use.writes) "reads" else if (r.use.reads) "changes" else "writes", r.use.size }),
             .times => units.count(a, r.use.times),
-            .value => if (r.used) Uses.valueOf(r.shared, a, null, r.shared.api.memory().readAvailable(r.use.address, @min(r.use.size, 8), .live)) else Uses.valueOf(r.shared, a, null, std.mem.asBytes(&r.use.value)[0..@min(r.use.size, 8)]),
+            .value => if (r.used) Uses.valueOf(r.shared, a, null, false, r.shared.api.memory().readAvailable(r.use.address, @min(r.use.size, 8), .live)) else Uses.valueOf(r.shared, a, null, false, std.mem.asBytes(&r.use.value)[0..@min(r.use.size, 8)]),
         };
     }
 

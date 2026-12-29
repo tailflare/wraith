@@ -145,6 +145,7 @@ pub const New = struct {
     size: usize,
 
     hex: bool = false,
+    big: bool = false,
 };
 
 /// Its text is valid until the frame ends.

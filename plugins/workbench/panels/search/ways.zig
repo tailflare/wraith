@@ -1,7 +1,9 @@
 //! The ways to look for values of each kind.
 
 const std = @import("std");
-const isNumber = @import("../../kinds.zig").isNumber;
+const kinds = @import("../../kinds.zig");
+const isNumber = kinds.isNumber;
+const hasOrder = kinds.hasOrder;
 const W = @import("wraith").Wraith;
 
 pub const Way = struct {
@@ -54,8 +56,11 @@ test fits {
 }
 
 /// Which of two values is bigger, each as its first 8 bytes.
-pub fn order(kind: W.ValueKind, a: u64, b: u64) std.math.Order {
-    return switch (kind) {
+pub fn order(o: *const W.SearchOptions, x: u64, y: u64) std.math.Order {
+    const big = o.bigEndian and hasOrder(o.kind);
+    const a = if (big) turned(o.kind, x) else x;
+    const b = if (big) turned(o.kind, y) else y;
+    return switch (o.kind) {
         .text, .utf16, .bytes => std.mem.order(u8, std.mem.asBytes(&a), std.mem.asBytes(&b)),
         .f32 => of(f32, a, b),
         .f64 => of(f64, a, b),
@@ -65,6 +70,10 @@ pub fn order(kind: W.ValueKind, a: u64, b: u64) std.math.Order {
         .i64 => of(i64, a, b),
         else => std.math.order(a, b),
     };
+}
+
+fn turned(kind: W.ValueKind, x: u64) u64 {
+    return @byteSwap(x) >> @intCast(64 - 8 * kinds.sizeOf(&.{ .kind = kind }));
 }
 
 fn of(comptime T: type, a: u64, b: u64) std.math.Order {
@@ -79,8 +88,10 @@ fn of(comptime T: type, a: u64, b: u64) std.math.Order {
 }
 
 test order {
-    try std.testing.expectEqual(.lt, order(.i8, 0xFF, 1));
-    try std.testing.expectEqual(.gt, order(.u8, 0xFF, 1));
-    try std.testing.expectEqual(.lt, order(.f32, @as(u32, @bitCast(@as(f32, -2))), @as(u32, @bitCast(@as(f32, 1)))));
-    try std.testing.expectEqual(.gt, order(.f32, 0x7FC00000, 0));
+    try std.testing.expectEqual(.lt, order(&.{ .kind = .i8 }, 0xFF, 1));
+    try std.testing.expectEqual(.gt, order(&.{ .kind = .u8 }, 0xFF, 1));
+    try std.testing.expectEqual(.lt, order(&.{ .kind = .f32 }, @as(u32, @bitCast(@as(f32, -2))), @as(u32, @bitCast(@as(f32, 1)))));
+    try std.testing.expectEqual(.gt, order(&.{ .kind = .f32 }, 0x7FC00000, 0));
+    try std.testing.expectEqual(.lt, order(&.{ .kind = .u16, .bigEndian = true }, 0xFF00, 0x0001));
+    try std.testing.expectEqual(.gt, order(&.{ .kind = .u16 }, 0xFF00, 0x0001));
 }
