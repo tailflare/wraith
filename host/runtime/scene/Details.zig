@@ -1,4 +1,4 @@
-//! Every section of details added by plugins.
+//! Every section and toggle of details added by plugins.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,6 +16,9 @@ lock: os.sync.Mutex = .{},
 /// As shown.
 all: std.ArrayList(*Section) = .empty,
 
+/// As shown.
+toggles: std.ArrayList(*Toggle) = .empty,
+
 last: u64 = 0,
 
 pub const Draw = @typeInfo(@TypeOf(W.Details.addNamed)).@"fn".param_types[3].?;
@@ -26,6 +29,7 @@ pub fn init(a: Allocator) Details {
 
 pub fn deinit(s: *Details) void {
     s.all.deinit(s.a);
+    s.toggles.deinit(s.a);
 }
 
 /// A `Wraith.DetailsSection`.
@@ -79,6 +83,74 @@ pub const Section = struct {
         for ([_][]const u8{ x.where, x.component, x.without, x.title }) |text| a.free(text);
     }
 };
+
+/// A `Skry.Owned`.
+pub const Toggle = struct {
+    thing: Things.Thing,
+    of: *Details,
+
+    /// As a section's.
+    where: []const u8,
+    component: []const u8,
+    order: i32,
+
+    pub fn drop(x: *Toggle) void {
+        x.thing.drop();
+    }
+
+    fn end(t: *Things.Thing) void {
+        const x = t.as(Toggle);
+        {
+            x.of.lock.lock();
+            defer x.of.lock.unlock();
+            _ = x.of.toggles.orderedRemove(std.mem.findScalar(*Toggle, x.of.toggles.items, x).?);
+        }
+        t.unref();
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const x = t.as(Toggle);
+        const a = x.of.a;
+        a.free(x.where);
+        a.free(x.component);
+        a.destroy(x);
+    }
+};
+
+pub fn addToggle(s: *Details, things: *Things, where: []const u8, component: []const u8, order: i32) error{ OutOfMemory, Closing }!*Toggle {
+    const a = s.a;
+    const x = try a.create(Toggle);
+    errdefer a.destroy(x);
+    const place = try a.dupe(u8, where);
+    errdefer a.free(place);
+    const name = try a.dupe(u8, component);
+    errdefer a.free(name);
+    // Its holder's reference, and the list's
+    x.* = .{ .thing = .{ .things = things, .end = Toggle.end, .destroy = Toggle.destroy, .refs = .init(2) }, .of = s, .where = place, .component = name, .order = order };
+    s.lock.lock();
+    defer s.lock.unlock();
+    try s.toggles.ensureUnusedCapacity(a, 1);
+    try things.add(&x.thing);
+    var i: usize = s.toggles.items.len;
+    while (i > 0 and s.toggles.items[i - 1].order > order) i -= 1;
+    s.toggles.insertAssumeCapacity(i, x);
+    return x;
+}
+
+/// The components of the toggles of the one called `where`, in `a`, each once.
+pub fn togglesOf(s: *Details, a: Allocator, where: []const u8) error{OutOfMemory}![]const []const u8 {
+    s.lock.lock();
+    defer s.lock.unlock();
+    var out: std.ArrayList([]const u8) = .empty;
+    for (s.toggles.items) |x| {
+        if (!std.mem.eql(u8, x.where, where)) continue;
+        const is_in = for (out.items) |one| {
+            if (std.mem.eql(u8, one, x.component)) break true;
+        } else false;
+        if (!is_in) try out.append(a, try a.dupe(u8, x.component));
+    }
+    return out.items;
+}
 
 /// `draw` is still the caller's on an error.
 pub fn add(s: *Details, things: *Things, where: []const u8, component: []const u8, options: W.DetailsSectionOptions, draw: Draw) error{ OutOfMemory, Closing }!*Section {

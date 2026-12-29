@@ -1,6 +1,6 @@
 namespace Wraith;
 
-/// A live view of the game without Wraith's overlay. Only copies frames while drawn, and the game never waits. Any thread.
+/// A live view of the game without Wraith's overlay, or of one of its cameras. Only copies frames while drawn, and the game never waits. Any thread.
 trait LivePicture: Skry.Owned {
     /// The newest frame's size in pixels. Null until there is one.
     fn size() ?Math.Size;
@@ -21,6 +21,9 @@ trait LivePicture: Skry.Owned {
     fn drawings(menu: Ui.View) void;
 
     fn stats() LiveStats;
+
+    /// Shows what `camera` sees, drawn `size` big, where `Cameras.canShow`. Null for the game's frame. Cheap to call each frame.
+    fn setCamera(camera: ?EntityId, size: Math.Size) void;
 }
 
 /// Wraith's own setting for what the player shows over live pictures.

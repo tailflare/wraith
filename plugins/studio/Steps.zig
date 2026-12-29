@@ -23,7 +23,12 @@ pub fn did(s: *Steps, title: []const u8) void {
 
 /// Each frame.
 pub fn follow(s: *Steps) void {
-    if (s.title.get().len == 0 or s.api.windows().mouse().buttons.left) return;
+    if (!s.api.windows().mouse().buttons.left) s.finish();
+}
+
+/// Makes the step now, even in the middle of a drag.
+pub fn finish(s: *Steps) void {
+    if (s.title.get().len == 0) return;
     s.api.history().step(s.title.get());
     s.title.clear();
 }

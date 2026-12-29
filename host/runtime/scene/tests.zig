@@ -2776,6 +2776,60 @@ test "details have each section that's for any of what's picked, with only those
     try testing.expectEqual(mine.changes(&.{}), mine.changes(shower.picks));
 }
 
+test "a toggle gives the game its state, as a step, while something applies it, till its plugin unloads" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var shows: PluginDetails = .{ .things = &t.h.plugins[0].things, .scene = &t.plugins[0].scene };
+    defer shows.deinit();
+    var adds: PluginDetails = .{ .things = &t.h.plugins[1].things, .scene = &t.plugins[1].scene };
+    defer adds.deinit();
+    const mine = shows.named("studio");
+    const theirs = adds.named("studio");
+    const none = mine.toggleChanges();
+    try testing.expect(theirs.addToggleNamed("Example.Pace", 1).table != null);
+    try testing.expect(theirs.addToggleNamed("Example.Marked", 0).table != null);
+    try testing.expectEqual(none, mine.toggleChanges());
+
+    const Shower = struct {
+        of: W.Details,
+
+        fn build(x: *@This(), ui: Ui.View) void {
+            x.of.showToggles(ui);
+        }
+
+        fn marked(_: *@This(), _: W.EntityId, _: ?Marked) W.SceneError {
+            return @fromBackingInt(0);
+        }
+
+        fn woken(_: *anyopaque) void {}
+    };
+    var shower: Shower = .{ .of = mine };
+    const marks = t.components(Marked, 1, "Example.Marked");
+    _ = marks.apply(.init(&shower, Shower.marked));
+    const off = mine.toggleChanges();
+    try testing.expect(off != none);
+
+    const panel = try kit.Panel.create(.{ .a = testing.allocator, .build = .init(&shower, Shower.build), .wake = .{ .ctx = &shower, .func = Shower.woken } });
+    defer panel.destroy();
+    panel.run();
+    // Its button and command, as nothing applies the other
+    const button = panel.tree.?.root.first.?;
+    try testing.expectEqual(null, button.next.?.next);
+    panel.lock.lock();
+    _ = panel.say(button.id, .clicked, false);
+    panel.lock.unlock();
+    panel.run();
+    try testing.expect(t.now(Marked, marks, game) != null);
+    try testing.expect(mine.toggleChanges() != off);
+    try testing.expectEqualStrings("Marked", t.plugins[0].history.undoes().slice());
+    t.plugins[0].history.undo();
+    try testing.expectEqual(off, mine.toggleChanges());
+    t.letGo();
+    t.unload(1);
+    try testing.expectEqual(none, mine.toggleChanges());
+}
+
 test "the game's is put back to what it'd be with nothing changed of it, once something is" {
     var t: Test = undefined;
     try t.init();
@@ -2866,6 +2920,53 @@ test "a component that's added and taken away again is undone as that" {
     try t.all(0).removeNamed(game, name.slice());
     h.step("Nothing");
     try testing.expectEqualStrings("Remove Hide HUD", h.undoes().slice());
+}
+
+test "a plugin's steps are set aside and done again, but for those left out or under another's" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const h = &t.plugins[0].history;
+    const mine = t.components(Weather, 0, "Example.Weather");
+    const theirs = t.components(Weather, 1, "Example.Weather");
+    const hud = t.components(W.HideHud, 0, "Wraith.HideHud");
+    const speeds = t.components(W.Speed, 0, "Wraith.Speed");
+    try mine.set(game, .{ .wind = 0.1, .name = .from("a") });
+    h.step("First");
+    try theirs.set(game, .{ .wind = 0.2, .name = .from("b") });
+    t.plugins[1].history.step("Theirs");
+    try mine.set(game, .{ .wind = 0.3, .name = .from("c") });
+    h.step("Second");
+    try hud.set(game, .{});
+    h.step("Hide");
+    try speeds.set(game, .{ .simulation = 0.5 });
+    h.step("Slow");
+    try speeds.set(game, .{ .simulation = 0.25 });
+    h.step("Slower");
+    h.undo();
+    const but = [_]skry.String{.from("Wraith.HideHud")};
+    for (0..2) |_| {
+        h.setAside(&but);
+        // Theirs is over the first
+        try testing.expectEqual(0.2, t.now(Weather, mine, game).?.wind);
+        try testing.expect(t.now(W.HideHud, hud, game) != null);
+        try testing.expect(speeds.undriven(game) == null);
+        try testing.expectEqualStrings("Hide", h.undoes().slice());
+        try testing.expect(h.redoes().optional() == null);
+        try testing.expectEqual(3, h.steps().len);
+        t.plugins[1].history.restore();
+        try testing.expectEqual(3, h.steps().len);
+        h.restore();
+        try testing.expectEqual(0.3, t.now(Weather, mine, game).?.wind);
+        try testing.expectEqual(0.5, speeds.undriven(game).?.simulation);
+        try testing.expectEqualStrings("Slow", h.undoes().slice());
+        try testing.expectEqualStrings("Slower", h.redoes().slice());
+    }
+    h.redo();
+    try testing.expectEqual(0.25, speeds.undriven(game).?.simulation);
+    // What's still aside goes with the rest
+    h.setAside(&but);
+    t.letGo();
 }
 
 const Slot = extern struct { bag: skry.String, n: i32 };

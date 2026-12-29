@@ -155,13 +155,13 @@ pub fn setPicking(m: *Marks, on: bool) void {
     m.picking.store(on, .release);
 }
 
-/// Each frame, on Studio's thread.
-pub fn follow(m: *Marks) void {
+/// Each frame, on Studio's thread. None are over the game while it's closed.
+pub fn follow(m: *Marks, seen: bool) void {
     m.answer() catch |err| std.log.warn("can't select it: {t}", .{err});
     m.has_bones.store(m.live.table == null or m.bones.table == null or m.live.isShown(m.bones), .release);
     m.has_ik.store(m.live.table == null or m.ik.table == null or m.live.isShown(m.ik), .release);
     const picking = m.picking.load(.acquire);
-    for ([_]W.WorldDrawing{ m.bones, m.bounds, m.ik }) |x| if (x.table != null) x.setOnGame(m.isOnGame(x));
+    for ([_]W.WorldDrawing{ m.bones, m.bounds, m.ik }) |x| if (x.table != null) x.setOnGame(seen and m.isOnGame(x));
     if (m.under.table != null) m.under.setOnGame(picking);
     if (picking == (m.mode.table != null)) return;
     if (picking) {
@@ -413,7 +413,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
 pub fn orbited(m: *const Marks, view: W.SceneView) ?math.Vec3d {
     const picks = m.picker.all();
     const c = m.mover;
-    if (picks.len != 1 or !c.orbits.load(.acquire) or c.activeCamera() != picks[0].entity) return null;
+    if (picks.len != 1 or !c.orbits.load(.acquire) or c.pictured() != picks[0].entity) return null;
     const pivot = c.pivotNow() orelse return null;
     return view.fromWraith(picks[0].entity, .{ .position = pivot.at, .rotation = .identity }).position;
 }

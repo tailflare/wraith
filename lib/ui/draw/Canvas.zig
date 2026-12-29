@@ -464,6 +464,10 @@ pub fn ease(v: *Canvas, id: u64, to: f32, seconds: f32) f32 {
     return m.at(now, seconds);
 }
 
+pub fn pixelScale(_: *Canvas) f32 {
+    return c.ImGui_GetIO().*.DisplayFramebufferScale.x;
+}
+
 pub fn elapsed(v: *Canvas, id: u64) f32 {
     const s = &v.w.canvases;
     const key: Key = .{ .canvas = v.id, .id = id, .of = .elapsed };

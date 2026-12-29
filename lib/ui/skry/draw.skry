@@ -198,4 +198,7 @@ trait Draw {
 
     /// Wraith's ghost, `side` across and centered on `at`. It only floats if the player hasn't reduced motion.
     fn mascot(at: Math.Vec2f, side: f32, look: Ghost, floats: bool) void;
+
+    /// How many of the screen's pixels one of its own is.
+    fn pixelScale() f32;
 }

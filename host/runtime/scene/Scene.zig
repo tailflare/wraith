@@ -2391,6 +2391,34 @@ pub fn toAdd(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.ComponentInfo
     return out.items;
 }
 
+pub const Toggling = struct {
+    label: []const u8,
+    help: []const u8,
+    icon: []const u8,
+
+    /// The game has it.
+    on: bool,
+
+    /// Who drives it, or empty.
+    by: []const u8,
+};
+
+/// How a toggle of the game's `component` is, in `a`. Null while nothing applies that.
+pub fn toggling(s: *Scene, a: Allocator, component: []const u8) error{OutOfMemory}!?Toggling {
+    s.lock.lock();
+    defer s.lock.unlock();
+    const k = s.kinds.get(component) orelse return null;
+    const c = k.newest() orelse return null;
+    if (c.kind != .state or k.applied() != .yes) return null;
+    const on = k.values.contains(game);
+    var by: std.ArrayList(u8) = .empty;
+    if (on) for (try s.driversOf(a, k, game)) |d| {
+        if (by.items.len > 0) try by.appendSlice(a, ", ");
+        try by.appendSlice(a, d.title.slice());
+    };
+    return .{ .label = try a.dupe(u8, c.label), .help = try a.dupe(u8, c.help), .icon = try a.dupe(u8, c.icon), .on = on, .by = by.items };
+}
+
 /// Every type of component there is, in `a`, by label.
 pub fn types(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.ComponentType {
     var out: std.ArrayList(W.ComponentType) = .empty;

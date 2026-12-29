@@ -76,6 +76,20 @@ const Nothing = struct {
     pub fn changes(_: *Nothing, _: []const W.Pick) u64 {
         return 0;
     }
+
+    pub fn addToggle(_: *Nothing, _: Skry.TypeId, _: i32) Skry.Owned {
+        return .none;
+    }
+
+    pub fn addToggleNamed(_: *Nothing, _: []const u8, _: i32) Skry.Owned {
+        return .none;
+    }
+
+    pub fn showToggles(_: *Nothing, _: Ui.View) void {}
+
+    pub fn toggleChanges(_: *Nothing) u64 {
+        return 0;
+    }
 };
 
 const Named = struct {
@@ -115,6 +129,50 @@ const Named = struct {
         return h.final();
     }
 
+    pub fn addToggle(x: *Named, T: Skry.TypeId, order: i32) Skry.Owned {
+        return x.addToggleNamed(x.of.scene.nameOf(T) orelse return .none, order);
+    }
+
+    pub fn addToggleNamed(x: *Named, component: []const u8, order: i32) Skry.Owned {
+        return .from(x.of.everyones().addToggle(x.of.things, x.name, component, order) catch |err| {
+            if (err == error.OutOfMemory) x.of.say("out of memory for a toggle of {s}", .{x.name});
+            return .none;
+        });
+    }
+
+    pub fn toggleChanges(x: *Named) u64 {
+        const scratch = &x.of.things.display.drawers.scratch;
+        const room = scratch.take() catch return 0;
+        defer scratch.give(room);
+        const a = room.arena.allocator();
+        var h: std.hash.Wyhash = .init(0);
+        for (x.of.everyones().togglesOf(a, x.name) catch return 0) |component| {
+            const now = (x.of.scene.scene.toggling(a, component) catch return 0) orelse continue;
+            h.update(component);
+            h.update(if (now.on) "+" else "-");
+            h.update(now.by);
+        }
+        return h.final();
+    }
+
+    pub fn showToggles(x: *Named, ui: Ui.View) void {
+        x.toggles(ui) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
+    }
+
+    fn toggles(x: *Named, ui: Ui.View) error{OutOfMemory}!void {
+        const scratch = &x.of.things.display.drawers.scratch;
+        const room = try scratch.take();
+        defer scratch.give(room);
+        const a = room.arena.allocator();
+        for (try x.of.everyones().togglesOf(a, x.name)) |component| {
+            const now = try x.of.scene.scene.toggling(a, component) orelse continue;
+            const tip = if (now.by.len > 0) try std.fmt.allocPrint(a, "Turned on by {s}", .{now.by}) else now.help;
+            const in = ui.with(.{ .key = .from(component), .icon = .from(now.icon), .on = now.on, .enabled = now.by.len == 0, .tip = .from(tip) });
+            in.button(now.label, try Click.make(x.of, component, now.label, !now.on));
+            in.with(.{ .tip = .from("") }).command(now.label, &.{}, try Click.make(x.of, component, now.label, !now.on));
+        }
+    }
+
     pub fn show(x: *Named, ui: Ui.View, picks: []const W.Pick) void {
         x.describe(ui, picks) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
     }
@@ -151,5 +209,40 @@ const Named = struct {
                 }
             }.run);
         }
+    }
+};
+
+const Clicked = @typeInfo(@TypeOf(Ui.View.button)).@"fn".param_types[2].?;
+
+/// Turns a toggle on or off, as the plugin that shows it.
+const Click = struct {
+    of: *PluginDetails,
+    component: []const u8,
+    label: []const u8,
+    on: bool,
+
+    fn make(p: *PluginDetails, component: []const u8, label: []const u8, on: bool) error{OutOfMemory}!Clicked {
+        const a = p.everyones().a;
+        const x = try a.create(Click);
+        errdefer a.destroy(x);
+        const name = try a.dupe(u8, component);
+        errdefer a.free(name);
+        x.* = .{ .of = p, .component = name, .label = try a.dupe(u8, label), .on = on };
+        return .owned(x, run, drop);
+    }
+
+    fn run(x: *Click) void {
+        const p = x.of;
+        const done = if (x.on) p.scene.addNamed(W.game_entity, x.component) else p.scene.removeNamed(W.game_entity, x.component);
+        // Why is already in the log
+        done.check() catch return;
+        p.scene.history.step(x.label);
+    }
+
+    fn drop(x: *Click) void {
+        const a = x.of.everyones().a;
+        a.free(x.component);
+        a.free(x.label);
+        a.destroy(x);
     }
 };

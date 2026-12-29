@@ -7,6 +7,7 @@ const gpu = @import("lib_gpu");
 const math = @import("lib_math");
 const wraith = @import("wraith");
 const kit = @import("lib_ui");
+const CameraPictures = @import("../scene/CameraPictures.zig");
 const Things = @import("../Things.zig");
 const WorldDrawing = @import("../overlay/WorldDrawing.zig");
 const W = wraith.Wraith;
@@ -16,6 +17,8 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const LivePicture = @This();
 
 thing: Things.Thing,
+
+/// The game's frame.
 of: *gpu.Views.View,
 
 /// Its plugin's id, a `/` and its key, which what the player has shown over it is saved under.
@@ -25,6 +28,12 @@ name: []const u8,
 drawing: os.sync.Mutex = .{},
 
 lock: os.sync.Mutex = .{},
+
+/// The camera it shows instead, whose picture is in `there`, and in `coming` once that's there.
+camera: ?*CameraPictures.One = null,
+
+there: ?*gpu.Views.View = null,
+coming: ?*gpu.Views.View = null,
 
 /// Ids of the drawings its plugin turned on.
 shown: std.ArrayList(u32) = .empty,
@@ -50,6 +59,7 @@ fn end(_: *Things.Thing) void {}
 fn destroy(t: *Things.Thing) void {
     const p = t.as(LivePicture);
     const a = t.things.display.graphics.a;
+    p.letGoCamera();
     p.of.release();
     a.free(p.name);
     p.shown.deinit(a);
@@ -63,9 +73,75 @@ pub fn drop(p: *LivePicture) void {
     p.thing.drop();
 }
 
+pub fn setCamera(p: *LivePicture, camera: ?W.EntityId, big: math.Size) void {
+    const cameras = &p.thing.things.display.graphics.cameras;
+    p.lock.lock();
+    defer p.lock.unlock();
+    const entity = camera orelse return p.letGoCamera();
+    const wanted: math.Size = .{ .width = @max(big.width, 1), .height = @max(big.height, 1) };
+    const x = p.camera orelse {
+        p.camera = cameras.add(entity, wanted) catch return p.thing.things.say("out of memory to show a camera", .{});
+        return;
+    };
+    if (cameras.change(x, entity, wanted)) p.letGoViews();
+}
+
+/// Of the camera. Under the lock, or as nothing else has it.
+fn letGoCamera(p: *LivePicture) void {
+    p.letGoViews();
+    if (p.camera) |x| p.thing.things.display.graphics.cameras.remove(x);
+    p.camera = null;
+}
+
+fn letGoViews(p: *LivePicture) void {
+    inline for (.{ &p.there, &p.coming }) |x| {
+        if (x.*) |v| {
+            v.freeze();
+            v.release();
+        }
+        x.* = null;
+    }
+}
+
+/// What it shows now, with a reference. Null until the camera's been drawn.
+fn view(p: *LivePicture) ?*gpu.Views.View {
+    p.lock.lock();
+    defer p.lock.unlock();
+    const now = if (p.camera) |x| p.viewOf(x) orelse return null else p.of;
+    now.retain();
+    return now;
+}
+
+/// The one before is shown till a new texture's picture is there.
+fn viewOf(p: *LivePicture, x: *CameraPictures.One) ?*gpu.Views.View {
+    const g = &p.thing.things.display.graphics;
+    if (g.cameras.show(x)) |handle| {
+        const newest = p.coming orelse p.there;
+        if (newest == null or newest.?.source.texture.handle != handle or newest.?.is_frozen.load(.monotonic)) {
+            if (newest) |v| v.freeze();
+            if (p.coming) |v| v.release();
+            p.coming = null;
+            const views = g.viewsOf() catch return p.there;
+            p.coming = views.view(.{ .texture = .{ .handle = handle } }, 0) catch return p.there;
+        }
+    }
+    if (p.coming) |v| {
+        v.ask();
+        if (v.take()) |s| {
+            s.release();
+            if (p.there) |old| old.release();
+            p.there = v;
+            p.coming = null;
+        }
+    }
+    return p.there orelse p.coming;
+}
+
 pub fn size(p: *LivePicture) skry.Opt(math.Size) {
-    const x = p.of.take() orelse {
-        p.of.ask();
+    const of = p.view() orelse return .none;
+    defer of.release();
+    const x = of.take() orelse {
+        of.ask();
         return .none;
     };
     defer x.release();
@@ -73,18 +149,22 @@ pub fn size(p: *LivePicture) skry.Opt(math.Size) {
 }
 
 pub fn age(p: *LivePicture) skry.Opt(f64) {
-    const x = p.of.take() orelse return .none;
+    const of = p.view() orelse return .none;
+    defer of.release();
+    const x = of.take() orelse return .none;
     defer x.release();
-    return .from(seconds(os.time.nanos() -| x.of.frame.?.at));
+    return .from(seconds(os.time.nanos() -| (x.of.frame orelse return .none).at));
 }
 
 pub fn draw(p: *LivePicture, on: Ui.Draw, at: math.Vec2f, room: math.Vec2f) void {
     // What's drawn over it is seen from where this frame was
-    const x = p.of.take() orelse return p.of.ask();
+    const of = p.view() orelse return;
+    defer of.release();
+    const x = of.take() orelse return of.ask();
     defer x.release();
-    var taken: gpu.Views.Shown = .{ .of = p.of, .copy = x };
+    var taken: gpu.Views.Shown = .{ .of = of, .copy = x };
     on.picture(.from(&taken), at, room, 0xFFFFFFFF, false);
-    const seen = x.of.frame.?.seen orelse return;
+    const seen = (x.of.frame orelse return).seen orelse return;
     const layers = &p.thing.things.display.overlay.layers;
     p.drawing.lock();
     defer p.drawing.unlock();
@@ -186,14 +266,16 @@ fn commands(ctx: *anyopaque, m: *kit.Menu) void {
 
 pub fn stats(p: *LivePicture) W.LiveStats {
     const s = p.of.of.figures();
-    const newest = p.of.take();
+    const of = p.view();
+    defer if (of) |x| x.release();
+    const newest = if (of) |x| x.take() else null;
     defer if (newest) |x| x.release();
     return .{
         .copied = s.copied,
         .missed = s.missed,
         .way = if (newest) |x| .from(@as(W.LiveWay, if (x.handle == 0) .memory else .shared_texture)) else .none,
         .cpu = seconds(s.cpu),
-        .problem = .from(if (p.of.why()) |why| switch (why) {
+        .problem = .from(if (of == null) (if (p.thing.things.display.graphics.cameras.canShow()) "" else "Other cameras can't be shown in this game.") else if (of.?.why()) |why| switch (why) {
             error.Unsupported => "The game's frames can't be copied.",
             error.OutOfMemory => "Out of memory.",
             error.DeviceLost => "The game's graphics device is lost.",

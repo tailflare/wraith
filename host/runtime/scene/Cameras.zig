@@ -174,14 +174,17 @@ fn find(c: *Cameras, entity: W.EntityId) ?*Made {
 
 fn sync(c: *Cameras) void {
     @atomicStore(bool, &c.posted, false, .release);
+    // It hears of them while another plugin makes them, or none can move them
+    const is_ours = c.scene.components(W.AddedCameras).applied() == .yes;
     var arena: std.heap.ArenaAllocator = .init(c.a);
     defer arena.deinit();
     const a = arena.allocator();
     const wants = copied: {
         c.lock.lock();
         defer c.lock.unlock();
-        const wants = a.alloc(Want, c.wanted.items.len) catch return log.err("out of memory for cameras", .{});
-        for (wants, c.wanted.items) |*to, from| to.* = .{ .key = from.key, .name = a.dupe(u8, from.name) catch return, .like = from.like };
+        const all: []const Want = if (is_ours) c.wanted.items else &.{};
+        const wants = a.alloc(Want, all.len) catch return log.err("out of memory for cameras", .{});
+        for (wants, all) |*to, from| to.* = .{ .key = from.key, .name = a.dupe(u8, from.name) catch return, .like = from.like };
         break :copied wants;
     };
     c.removeGone(wants);

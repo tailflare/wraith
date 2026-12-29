@@ -308,9 +308,13 @@ pub fn does(p: *PluginHistory, title: []const u8) void {
 
 /// Makes the step for what was changed, once nothing's dragged.
 pub fn settle(p: *PluginHistory) void {
+    if (!Windows.mouseNow().buttons.left) p.finish();
+}
+
+fn finish(p: *PluginHistory) void {
     p.doing_lock.lock();
     defer p.doing_lock.unlock();
-    if (p.doing.items.len == 0 or Windows.mouseNow().buttons.left) return;
+    if (p.doing.items.len == 0) return;
     p.step(p.doing.items);
     p.doing.clearRetainingCapacity();
 }
@@ -364,6 +368,15 @@ pub fn undo(p: *PluginHistory) void {
 
 pub fn redo(p: *PluginHistory) void {
     _ = p.history.go(.redo) catch return p.say("out of memory to redo", .{});
+}
+
+pub fn setAside(p: *PluginHistory, but: []const skry.String) void {
+    p.finish();
+    p.history.setAside(p.things.id, but) catch p.say("out of memory to undo", .{});
+}
+
+pub fn restore(p: *PluginHistory) void {
+    p.history.restore(p.things.id) catch p.say("out of memory to redo", .{});
 }
 
 pub fn steps(p: *PluginHistory) skry.ConstSlice(W.HistoryStep) {

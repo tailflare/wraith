@@ -24,7 +24,7 @@ const degrees = 180.0 / std.math.pi;
 
 /// A line of the window's, always as high.
 pub fn strip(p: *Camera, ui: Ui.View) void {
-    const active = p.mover.activeCamera();
+    const active = p.mover.pictured();
     const can = active != null and p.mover.isPossible();
     ui.with(.{ .key = .from("who"), .width = 92, .icon = .from("video"), .cut = true, .tone = if (p.mover.state() == .game) .soft else .warning }).text(if (!can) "Can't move" else p.said());
     p.whose(ui, can);
@@ -49,7 +49,7 @@ pub const pin_tip = "Pinned stays where it is. Unpinned follows the game from th
 /// Whether the edits to them, but a flying one's, are all pinned. Null with none.
 pub fn pinnedOf(p: *Camera, entities: []const W.EntityId) ?bool {
     const c = p.mover;
-    const flown = if (c.placeNow() != null) c.activeCamera() else null;
+    const flown = if (c.placeNow() != null) c.pictured() else null;
     var is_any = false;
     for (entities) |entity| {
         if (entity == flown) continue;
@@ -64,7 +64,7 @@ pub fn pinnedOf(p: *Camera, entities: []const W.EntityId) ?bool {
 /// Pins where they are and their lenses, or has them follow the game from there, but a flying one's.
 pub fn pin(p: *Camera, entities: []const W.EntityId, on: bool) void {
     const c = p.mover;
-    const flown = if (c.placeNow() != null) c.activeCamera() else null;
+    const flown = if (c.placeNow() != null) c.pictured() else null;
     const held: skry.Opt(W.Held) = if (on) .from(.pinned) else .none;
     for (entities) |entity| {
         if (entity == flown) continue;
@@ -81,14 +81,14 @@ pub fn togglePin(p: *Camera, entities: []const W.EntityId) void {
 }
 
 fn pinActive(p: *Camera) void {
-    p.togglePin(&.{p.mover.activeCamera() orelse return});
+    p.togglePin(&.{p.mover.pictured() orelse return});
 }
 
 pub const reset_tip = "Reset to how the game has it";
 
 /// Whether any has edits or is flown.
 pub fn canReset(p: *Camera, entities: []const W.EntityId) bool {
-    const moving = if (p.mover.placeNow() != null) p.mover.activeCamera() else null;
+    const moving = if (p.mover.placeNow() != null) p.mover.pictured() else null;
     for (entities) |entity| if (entity == moving) return true;
     return p.pinnedOf(entities) != null;
 }
@@ -99,12 +99,12 @@ pub fn reset(p: *Camera, entities: []const W.EntityId) void {
 }
 
 pub fn resetActive(p: *Camera) void {
-    p.reset(&.{p.mover.activeCamera() orelse return});
+    p.reset(&.{p.mover.pictured() orelse return});
 }
 
 fn said(p: *Camera) []const u8 {
     return switch (p.mover.state()) {
-        .game => "Game",
+        .game => if (p.mover.pickedCamera() == null) "Game" else "Not moved",
         .moving => if (p.mover.orbits.load(.acquire)) "Orbiting" else "Flying",
         .parked => "Parked",
     };
@@ -123,13 +123,13 @@ fn modes(p: *Camera, ui: Ui.View, can: bool) void {
 }
 
 fn pickIt(p: *Camera) void {
-    if (p.mover.activeCamera()) |camera| p.marks.picker.set(&[_]W.Pick{.{ .entity = camera }});
+    if (p.mover.pictured()) |camera| p.marks.picker.set(&[_]W.Pick{.{ .entity = camera }});
 }
 
 /// Details for the selected cameras: actions for the active one, then their numbers and flight settings.
 pub fn build(p: *Camera, ui: Ui.View, picks: []const W.Pick) void {
     const c = p.mover;
-    const is_active = picks.len == 1 and c.activeCamera() == picks[0].entity;
+    const is_active = picks.len == 1 and c.pictured() == picks[0].entity;
     const can = is_active and c.isPossible();
     if (is_active) {
         p.whose(ui.with(.{ .key = .from("now"), .spacing = 4 }).named(p.said()), can);
@@ -153,7 +153,7 @@ fn orbit(p: *Camera, in: Ui.View) void {
     const v = p.api.scene().view();
     if (v.table == null) return;
     defer v.drop();
-    const camera = c.activeCamera() orelse return;
+    const camera = c.pictured() orelse return;
     const ui = in.with(.{ .spacing = 6 }).column();
     const at = v.fromWraith(camera, .{ .position = pivot.at, .rotation = .identity }).position;
     const point = ui.with(.{ .key = .from("point"), .spacing = 4 }).named("Point");
@@ -167,7 +167,7 @@ fn setPoint(p: *Camera, to: []const Vec3d) void {
     const v = p.api.scene().view();
     if (v.table == null or to.len != 1) return;
     defer v.drop();
-    const camera = p.mover.activeCamera() orelse return;
+    const camera = p.mover.pictured() orelse return;
     p.mover.setPoint(v.toWraith(camera, .{ .position = to[0], .rotation = .identity }).position);
 }
 
@@ -233,7 +233,7 @@ const Sees = struct {
         const flown = x.flownNow();
         var is_moved = false;
         var is_zoomed = false;
-        const orbits = x.entities.len == 1 and c.orbits.load(.acquire) and c.activeCamera() == x.entities[0];
+        const orbits = x.entities.len == 1 and c.orbits.load(.acquire) and c.pictured() == x.entities[0];
         for (x.entities, x.places, x.angles, x.fovs) |entity, *place, *angles, *fov| {
             if (entity != flown) {
                 is_moved = is_moved or c.places.held(entity) != null;
@@ -267,12 +267,12 @@ const Sees = struct {
 
     fn flownNow(x: *const Sees) ?W.EntityId {
         const c = x.of.mover;
-        return if (c.placeNow() != null) c.activeCamera() else null;
+        return if (c.placeNow() != null) c.pictured() else null;
     }
 
     /// Also while it's orbiting, as only flying can turn it then.
     fn steeredNow(x: *const Sees) ?W.EntityId {
-        return if (x.of.mover.orbits.load(.acquire)) x.of.mover.activeCamera() else x.flownNow();
+        return if (x.of.mover.orbits.load(.acquire)) x.of.mover.pictured() else x.flownNow();
     }
 
     fn move(x: *Sees, to: []const Vec3d) void {

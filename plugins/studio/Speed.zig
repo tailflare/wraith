@@ -46,7 +46,7 @@ pub fn freeze(s: *Speed, v: W.SceneView, entities: []const W.EntityId, on: bool)
 
 /// The game's.
 pub fn build(s: *Speed, ui: Ui.View) void {
-    s.show(ui.with(.{ .padding = 8 }).column(), &.{W.game_entity}, "Game speed", false);
+    s.show(ui, &.{W.game_entity}, "Game speed", false);
 }
 
 /// The speed of each of `entities`, in one line that's always shown.

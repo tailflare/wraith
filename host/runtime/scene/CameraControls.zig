@@ -84,6 +84,12 @@ const Control = struct {
 
     // Under the lock
 
+    /// Null for whichever is active.
+    chosen: ?W.EntityId = null,
+
+    /// It starts again from where its camera is.
+    is_moved: bool = false,
+
     at: ?W.CameraView = null,
 
     /// Where it's to be put.
@@ -131,6 +137,18 @@ const Control = struct {
             return .none;
         };
         return .from(f);
+    }
+
+    pub fn choose(x: *Control, to: ?W.EntityId) void {
+        x.of.lock.lock();
+        defer x.of.lock.unlock();
+        if (x.chosen == to) return;
+        x.chosen = to;
+        x.is_moved = true;
+        x.at = null;
+        x.put = null;
+        x.shown = null;
+        if (x.flight) |f| f.now = null;
     }
 
     pub fn drop(x: *Control) void {
@@ -301,6 +319,17 @@ pub const Api = opaque {
         };
         return .from(x);
     }
+
+    pub fn canShow(p: *Api) bool {
+        return p.scene().things.display.graphics.cameras.canShow();
+    }
+
+    pub fn drawPictures(p: *Api) W.CameraPictures {
+        return p.scene().things.display.graphics.cameras.addDrawer(p.scene().things) catch |err| {
+            if (err == error.OutOfMemory) p.scene().say("out of memory to draw cameras", .{});
+            return .none;
+        };
+    }
 };
 
 /// On the host's plugin's task.
@@ -358,21 +387,22 @@ fn activeIn(c: *const CameraControls, v: W.SceneView) ?W.EntityId {
 // On the game's thread
 
 pub fn tick(c: *CameraControls) void {
-    const top = newest: {
+    const newest_, const chosen, const is_changed = newest: {
         c.lock.lock();
         defer c.lock.unlock();
-        const x = c.all.getLastOrNull() orelse break :newest null;
+        const x = c.all.getLastOrNull() orelse break :newest .{ null, null, false };
         x.thing.ref();
-        break :newest x;
-    } orelse return c.letGo();
+        break :newest .{ x, x.chosen, x.is_moved };
+    };
+    const top = newest_ orelse return c.letGo();
     defer top.thing.unref();
     const v = c.api.scene().view();
     if (v.table == null) return;
     defer v.drop();
-    const camera = c.activeIn(v) orelse return c.lose();
+    const camera = (if (chosen) |x| (if (v.exists(x)) x else null) else c.activeIn(v)) orelse return c.lose();
 
     const last = .{ c.place, c.lens };
-    const is_moved = c.top != top or c.camera != camera;
+    const is_moved = is_changed or c.top != top or c.camera != camera;
     if (is_moved and !c.board(v, top, camera)) return c.lose();
     // After the new ones are set, so the camera's never the game's between them
     defer if (is_moved) inline for (last) |x| x.drop();
@@ -411,11 +441,13 @@ fn board(c: *CameraControls, v: W.SceneView, top: *Control, camera: W.EntityId) 
     {
         c.lock.lock();
         defer c.lock.unlock();
+        const starts = is_new or top.is_moved;
+        top.is_moved = false;
         for (c.all.items) |x| if (x != top) {
             x.moving = null;
         };
         top.moving = camera;
-        if (is_new) {
+        if (starts) {
             top.at = Flight.Pose.of(ours.position, ours.rotation, fov).view();
             if (top.flight) |f| f.now = null;
         } else if (top.at) |*x| x.fov = .from(if (fov) |its| x.fov.get() orelse its else null);

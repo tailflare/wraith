@@ -160,12 +160,54 @@ const Steps = struct {
         flight.drop();
         s.frame();
         try testing.expect(shots.places[1].position.approxEql(.init(9, 0, 0), 1e-9));
+
+        // It moves the one it chose from where that is, and the active one's the game's
+        first.choose(shots.ends[0]);
+        shots.places[0].position = .init(1, 2, 3);
+        shots.places[1].position = .init(100, 0, 0);
+        for (0..3) |_| s.frame();
+        try testing.expectEqual(shots.ends[0], first.camera().?);
+        try testing.expect(first.view().?.position.approxEql(.init(1, 2, 3), 1e-9));
+        try testing.expect(shots.places[1].position.approxEql(.init(100, 0, 0), 1e-9));
+        first.set(.{ .position = .init(3, 3, 3), .angles = .zero, .fov = .from(1) });
+        s.frame();
+        try testing.expect(shots.places[0].position.approxEql(.init(3, 3, 3), 1e-9));
         first.drop();
         s.frame();
         shots.places[1].position = .init(100, 0, 0);
         s.frame();
         try testing.expect(shots.places[1].position.approxEql(.init(100, 0, 0), 1e-9));
         try s.stepsOfMade();
+        try s.stepsOfPictures(shots.ends);
+    }
+
+    /// A picture's drawn by the newest plugin that draws them, only while it's shown.
+    fn stepsOfPictures(s: *Steps, ends: [2]W.EntityId) !void {
+        const cameras = s.api.cameras();
+        const live = s.api.graphics().live("camera");
+        defer live.drop();
+        try testing.expect(!cameras.canShow());
+        const drawer = cameras.drawPictures();
+        try testing.expect(cameras.canShow());
+        try testing.expectEqual(0, drawer.wanted().len);
+        live.setCamera(ends[0], .{ .width = 320, .height = 200 });
+        try testing.expect(live.size() == null);
+        const one = drawer.wanted()[0];
+        try testing.expectEqual(ends[0], one.camera);
+        try testing.expectEqual(320, one.size.width);
+        const pictures = &s.h.display.graphics.cameras;
+        drawer.drew(one, 0x1234, std.mem.zeroes(W.Camera), true);
+        try testing.expect(pictures.drawnIn(0x1234).?.is_up);
+        // Its picture was of another
+        live.setCamera(ends[1], .{ .width = 320, .height = 200 });
+        try testing.expect(pictures.drawnIn(0x1234) == null);
+        drawer.drew(one, 0x1234, std.mem.zeroes(W.Camera), true);
+        try testing.expect(pictures.drawnIn(0x1234) == null);
+        try testing.io.sleep(.fromMilliseconds(300), .awake);
+        try testing.expectEqual(0, drawer.wanted().len);
+        live.setCamera(null, .{ .width = 320, .height = 200 });
+        drawer.drop();
+        try testing.expect(!cameras.canShow());
     }
 
     /// The game draws from one Wraith made during its update, and the scene's read after it.

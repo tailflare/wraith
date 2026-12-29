@@ -75,7 +75,7 @@ trait CameraFlight: Skry.Owned {
     fn steer(by: ?fn(input: FlightInput) ?CameraView) void;
 }
 
-/// Has the game's camera, whichever that is, until dropped. The newest counts, and starts from where the camera is. Any thread.
+/// Has the game's camera, whichever that is, or the one it chose, until dropped. The newest counts, and starts from where the camera is. Any thread.
 trait CameraControl: Skry.Owned {
     /// Whether it's the newest, so the camera's its.
     fn isActive() bool;
@@ -94,6 +94,29 @@ trait CameraControl: Skry.Owned {
 
     /// Lets the player fly it, instead of any flight before.
     fn fly(from: FlyFrom) ?CameraFlight;
+
+    /// Moves `camera` from here on, whether or not it's the active one. Null for whichever is.
+    fn choose(camera: ?EntityId) void;
+}
+
+/// A camera a `LivePicture` shows, to be drawn into a texture.
+struct CameraPicture {
+    /// The same for as long as the picture's there, whichever camera it shows.
+    id: u32,
+
+    camera: EntityId,
+
+    /// In pixels.
+    size: Math.Size,
+}
+
+/// Draws cameras for live pictures, until dropped. The newest counts. The game's thread.
+trait CameraPictures: Skry.Owned {
+    /// Those to draw this frame.
+    fn wanted() []const CameraPicture;
+
+    /// `picture` is drawn into `texture`, a handle as `GameTexture` has it, from this frame on, as `lens` sees it.
+    fn drew(picture: CameraPicture, texture: u64, lens: Camera, isLastRowFirst: bool) void;
 }
 
 /// The game's camera, and who has it. Any thread.
@@ -109,6 +132,12 @@ trait Cameras {
     ///     control = api.cameras().control("Photo mode");
     ///     flight = control.fly(game);
     fn control(title: string) ?CameraControl;
+
+    /// Whether a plugin can draw any camera for a `LivePicture`.
+    fn canShow() bool;
+
+    /// For the plugin that draws them. Null if it's unloading.
+    fn drawPictures() ?CameraPictures;
 }
 
 /// What turns the camera with the mouse.

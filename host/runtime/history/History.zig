@@ -24,6 +24,9 @@ done: std.ArrayList(Step) = .empty,
 
 undone: std.ArrayList(Step) = .empty,
 
+/// Every plugin's that's set aside, the newest last.
+aside: std.ArrayList(Step) = .empty,
+
 /// The last step's id.
 count: u64 = 0,
 
@@ -139,6 +142,9 @@ const Step = struct {
     plugin: []const u8,
     changes: []Change,
 
+    /// Set aside, it was undone already.
+    was_undone: bool = false,
+
     fn deinit(x: *Step) void {
         for (x.changes) |c| c.unref();
         x.arena.deinit();
@@ -184,6 +190,12 @@ const Step = struct {
         var out: std.Io.Writer.Allocating = .init(a);
         dyn.json.write(&out.writer, of.value, .{}) catch |err| if (err == error.WriteFailed) return error.OutOfMemory;
         return out.written();
+    }
+
+    /// Whether it changed a type called one of `names`.
+    fn changedAny(x: *const Step, names: []const skry.String) bool {
+        for (x.changes) |c| for (names) |name| if (std.mem.eql(u8, c.what.system.kind(c.what.system, c.what.of), name.slice())) return true;
+        return false;
     }
 
     /// Whether anything it changed is there.
@@ -276,7 +288,7 @@ pub const Pending = struct {
 pub fn deinit(h: *History) void {
     std.debug.assert(h.watches.items.len == 0);
     h.watches.deinit(h.a);
-    for ([_]*std.ArrayList(Step){ &h.done, &h.undone }) |list| {
+    for ([_]*std.ArrayList(Step){ &h.done, &h.undone, &h.aside }) |list| {
         drop(list);
         list.deinit(h.a);
     }
@@ -335,7 +347,7 @@ pub fn leave(h: *History, system: *System) void {
     h.lock.lock();
     defer h.lock.unlock();
     h.revision += 1;
-    for ([_]*std.ArrayList(Step){ &h.done, &h.undone }) |list| {
+    for ([_]*std.ArrayList(Step){ &h.done, &h.undone, &h.aside }) |list| {
         var n: usize = 0;
         for (list.items) |*x| {
             var left: usize = 0;
@@ -413,14 +425,29 @@ pub fn go(h: *History, way: Way) error{OutOfMemory}!bool {
         watches = try arena.allocator().dupe(*Watch, h.watches.items);
         const copy = try arena.allocator().dupe(Change, x.changes);
         for (watches) |w| w.begin(w);
-        for (copy) |c| {
-            c.ref();
-            if (c.what.system.begin) |begin| begin(c.what.system);
-        }
+        begin(copy);
         to.appendAssumeCapacity(h.listOf(way).pop().?);
         h.revision += 1;
         break :blk copy;
     };
+    change(changes, way);
+    for (watches) |w| {
+        w.tell(w, &said);
+        w.end(w);
+    }
+    return true;
+}
+
+/// Has them stay until `change`. Under the lock.
+fn begin(changes: []const Change) void {
+    for (changes) |c| {
+        c.ref();
+        if (c.what.system.begin) |f| f(c.what.system);
+    }
+}
+
+/// Undoes or redoes `changes`, the oldest first, without the lock.
+fn change(changes: []Change, way: Way) void {
     if (way == .undo) std.mem.reverse(Change, changes);
     for (changes) |c| {
         const s = c.what.system;
@@ -428,11 +455,99 @@ pub fn go(h: *History, way: Way) error{OutOfMemory}!bool {
         c.unref();
         if (s.end) |end| end(s);
     }
-    for (watches) |w| {
-        w.tell(w, &said);
-        w.end(w);
+}
+
+/// Undoes `plugin`'s steps and takes them out until `restore`. Leaves any that changed a type in `but`, or that another's is over.
+pub fn setAside(h: *History, plugin: []const u8, but: []const skry.String) error{OutOfMemory}!void {
+    var arena: std.heap.ArenaAllocator = .init(h.a);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var changes: std.ArrayList(Change) = .empty;
+    {
+        h.lock.lock();
+        defer h.lock.unlock();
+        const goes = try a.alloc(bool, h.done.items.len);
+        for (h.done.items, goes, 0..) |*x, *to, i| {
+            to.* = std.mem.eql(u8, x.plugin, plugin) and !x.changedAny(but) and !h.isUnder(i);
+            if (to.*) try changes.appendSlice(a, x.changes);
+        }
+        try h.aside.ensureUnusedCapacity(h.a, h.done.items.len + h.undone.items.len);
+        begin(changes.items);
+        var n: usize = 0;
+        for (h.done.items, goes) |x, goes_now| if (goes_now) h.aside.appendAssumeCapacity(x) else {
+            h.done.items[n] = x;
+            n += 1;
+        };
+        h.done.items.len = n;
+        n = 0;
+        for (h.undone.items) |x| if (std.mem.eql(u8, x.plugin, plugin) and !x.changedAny(but)) {
+            var one = x;
+            one.was_undone = true;
+            h.aside.appendAssumeCapacity(one);
+        } else {
+            h.undone.items[n] = x;
+            n += 1;
+        };
+        h.undone.items.len = n;
+        h.revision += 1;
     }
-    return true;
+    change(changes.items, .undo);
+}
+
+/// Whether another plugin's later step changed anything step `i` did. Under the lock.
+fn isUnder(h: *const History, i: usize) bool {
+    const x = &h.done.items[i];
+    for (h.done.items[i + 1 ..]) |*later| {
+        if (std.mem.eql(u8, later.plugin, x.plugin)) continue;
+        for (later.changes) |l| for (x.changes) |c| if (What.Context.eql(undefined, l.what, c.what, 0)) return true;
+    }
+    return false;
+}
+
+/// Redoes what's set aside of `plugin`'s, as the latest steps.
+pub fn restore(h: *History, plugin: []const u8) error{OutOfMemory}!void {
+    var arena: std.heap.ArenaAllocator = .init(h.a);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var changes: std.ArrayList(Change) = .empty;
+    {
+        h.lock.lock();
+        defer h.lock.unlock();
+        var undone: usize = 0;
+        var count: usize = 0;
+        for (h.aside.items) |*x| {
+            if (!std.mem.eql(u8, x.plugin, plugin)) continue;
+            count += 1;
+            if (x.was_undone) undone += 1 else try changes.appendSlice(a, x.changes);
+        }
+        if (count == 0) return;
+        try h.done.ensureUnusedCapacity(h.a, count - undone);
+        try h.undone.ensureUnusedCapacity(h.a, undone);
+        begin(changes.items);
+        // Under the others', so theirs are still next
+        var at: usize = 0;
+        var n: usize = 0;
+        for (h.aside.items) |x| {
+            if (!std.mem.eql(u8, x.plugin, plugin)) {
+                h.aside.items[n] = x;
+                n += 1;
+                continue;
+            }
+            var one = x;
+            one.was_undone = false;
+            if (x.was_undone) {
+                h.undone.insertAssumeCapacity(at, one);
+                at += 1;
+                continue;
+            }
+            h.count += 1;
+            one.id = h.count;
+            h.done.appendAssumeCapacity(one);
+        }
+        h.aside.items.len = n;
+        h.revision += 1;
+    }
+    change(changes.items, .redo);
 }
 
 /// What each change in step `id` did, in `a`.

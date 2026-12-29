@@ -83,7 +83,7 @@ fn serve(init: std.process.Init.Minimal) !void {
         .run_test => {
             const index = try server.receiveBody_u32();
             try server.serveStringMessage(.test_started, &.{});
-            if (turn == null) turn = try takeTurn();
+            if (turn == null) turn = try takeTurn(&server);
             const said = run(init, testAt(index));
             try server.serveTestResults(.{ .index = index, .flags = .{
                 .status = said.status,
@@ -97,10 +97,18 @@ fn serve(init: std.process.Init.Minimal) !void {
 }
 
 /// Waits till this can run beside what's running. Its turn ends with the process.
-fn takeTurn() !Io.File {
+/// Each `test_started` starts `--test-timeout` over, so the wait isn't counted.
+fn takeTurn(server: *std.zig.Server) !Io.File {
     var room: [Io.Dir.max_path_bytes]u8 = undefined;
     const path = try std.fmt.bufPrint(&room, "{s}/tests.lock", .{cache_dir orelse return error.NoCacheDir});
-    return Io.Dir.cwd().createFile(io, path, .{ .truncate = false, .lock = if (alone) .exclusive else .shared });
+    while (true) {
+        return Io.Dir.cwd().createFile(io, path, .{ .truncate = false, .lock = if (alone) .exclusive else .shared, .lock_nonblocking = true }) catch |err| {
+            if (err != error.WouldBlock) return err;
+            try io.sleep(.fromMilliseconds(100), .awake);
+            try server.serveStringMessage(.test_started, &.{});
+            continue;
+        };
+    }
 }
 
 /// For a program started by hand.

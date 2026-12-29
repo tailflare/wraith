@@ -16,7 +16,7 @@ trait DetailsSection: Skry.Owned {
     fn changed() void;
 }
 
-/// Details of the selection, added by plugins. Any thread.
+/// Details of the selection, and toggles for the whole game, added by plugins. Any thread.
 ///
 ///     api.details("studio").add<Camera>({ title: "Camera" }, drawCamera);
 trait Details {
@@ -31,4 +31,18 @@ trait Details {
 
     /// Goes up when `show` would give something else for `picks`, except for live values.
     fn changes(picks: []const Pick) u64;
+
+    /// Adds a toggle that gives the game a `T`, a state. Shown while something applies it, with its `Label`, `Icon` and comment. The lowest `order` is first.
+    ///
+    ///     api.details("studio").addToggle<NoFade>(0);
+    fn addToggle<T: struct>(order: i32) ?Skry.Owned;
+
+    /// As `addToggle`, by the component's full name.
+    fn addToggleNamed(component: string, order: i32) ?Skry.Owned;
+
+    /// Shows every toggle as a button. Each click is an undo step of this plugin's. Rebuild it when `toggleChanges` does.
+    fn showToggles(ui: Ui.View) void;
+
+    /// Changes when `showToggles` would give something else.
+    fn toggleChanges() u64;
 }

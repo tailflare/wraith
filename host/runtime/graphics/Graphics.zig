@@ -21,6 +21,7 @@ const Phases = @import("Phases.zig");
 const Bridges = @import("../Bridges.zig");
 const Images = @import("Images.zig");
 const Matches = @import("Matches.zig");
+const CameraPictures = @import("../scene/CameraPictures.zig");
 const Things = @import("../Things.zig");
 const Environment = @import("../Environment.zig");
 const Writer = @import("lib_handover").Writer;
@@ -100,6 +101,9 @@ telling: std.ArrayList(*Drawer) = .empty,
 /// Where its world's seen from. Null when nothing says, as in some tests.
 layers: ?*Layers = null,
 
+/// The cameras shown besides its frame.
+cameras: CameraPictures,
+
 /// Pictures of its frames and textures, once something's wanted one.
 views: os.atomic.Value(?*gpu.Views) = .init(null),
 
@@ -111,7 +115,7 @@ looking: Fibers.Group = .{},
 
 /// Don't move it after this. Hooks nothing until `start`.
 pub fn init(g: *Graphics, a: std.mem.Allocator, fibers: *Fibers) void {
-    g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .pacing = .init(a), .queued = .{ .time = usage.timing.find("", .scope, "Waiting for the graphics card") catch null }, .hints = .{ .a = a }, .fullscreens = .{ .a = a }, .counts_asked = .{ .a = a }, .flips_asked = .{ .a = a }, .marks_asked = .{ .a = a }, .records_asked = .{ .a = a } };
+    g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .pacing = .init(a), .queued = .{ .time = usage.timing.find("", .scope, "Waiting for the graphics card") catch null }, .hints = .{ .a = a }, .fullscreens = .{ .a = a }, .counts_asked = .{ .a = a }, .flips_asked = .{ .a = a }, .marks_asked = .{ .a = a }, .records_asked = .{ .a = a }, .cameras = .{ .a = a } };
 }
 
 /// Adds the phases from `unit`, the API's. What rounds are for goes through `bridges`.
@@ -161,6 +165,7 @@ pub fn deinit(g: *Graphics, out: ?*Writer) bool {
     g.phases.deinit();
     g.drawers.deinit(g.a);
     g.telling.deinit(g.a);
+    g.cameras.deinit();
     g.pacing.deinit();
     g.hints.deinit();
     g.fullscreens.deinit();
@@ -412,6 +417,11 @@ pub const OnGame = struct {
                 inline else => |x| x.seen.isFlipped(&what),
             },
         };
+        if (o.of.cameras.drawnIn(handle)) |x| {
+            out.frame = .{ .at = os.time.nanos(), .seen = x.seen };
+            out.is_target = true;
+            out.is_up = out.is_up or x.is_up;
+        }
         switch (m) {
             .d3d12 => |x| out.what = ((x.borrow(borrowing, handle) catch return error.NotYet) orelse return error.Gone).texture,
             .vulkan => |x| out.what = ((x.borrow(borrowing, o.of.currentFrame().?.device.get().?.vulkan.device, handle) catch return error.NotYet) orelse return error.Gone).texture,

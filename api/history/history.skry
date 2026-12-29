@@ -32,6 +32,13 @@ trait History {
 
     /// Calls `run` after each undo or redo, on the thread that did it, until the result is dropped.
     fn moved(run: fn(step: HistoryStep) void) ?Skry.Owned;
+
+    /// Undoes all of this plugin's steps and takes them out of `steps` until `restore`, like when its window closes.
+    /// Leaves steps that changed any type in `but`, by full name, and ones whose change something else has changed since.
+    fn setAside(but: []const string) void;
+
+    /// Redoes what `setAside` undid, as the latest steps.
+    fn restore() void;
 }
 
 /// One kind of change a plugin has. Any thread.

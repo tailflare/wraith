@@ -1,4 +1,4 @@
-//! Moves the game's camera for Studio, and orbits with it. Let go, it's parked as an edit, which can be undone.
+//! Moves the camera Studio's picture is from, and orbits with it. Let go, it's parked as an edit, which can be undone.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -94,6 +94,12 @@ orbits: atomic.Value(bool) = .init(false),
 /// The game is to have the camera, with nothing set.
 lets_go: atomic.Value(bool) = .init(false),
 
+/// Studio's window is. Closed, what was done in it is undone until it's opened again.
+is_open: atomic.Value(bool) = .init(false),
+
+/// The picked camera's id, 0 for whichever's the game's.
+chosen: atomic.Value(u64) = .init(0),
+
 /// For what follows.
 lock: std.Io.Mutex = .init,
 
@@ -116,7 +122,13 @@ flight: W.CameraFlight = .none,
 // The game's thread's
 
 from: W.FlyFrom = .calls,
+
+/// What its control was told to move.
+moves: ?W.EntityId = null,
+
 orbit: ?Orbit = null,
+
+was_open: bool = false,
 
 /// It's on its way until then.
 moves_till: f64 = 0,
@@ -169,19 +181,45 @@ fn whenPressed(comptime function: fn (*Mover) void) fn (*Mover, W.InputEvent) vo
 
 // Asked from any thread
 
-/// The one the game's seen from.
-pub fn activeCamera(m: *const Mover) ?W.EntityId {
-    return m.api.cameras().active();
+/// As its window opens or closes.
+pub fn setOpen(m: *Mover, on: bool) void {
+    if (m.is_open.load(.acquire) == on) return;
+    if (!on) {
+        m.park();
+        m.aim(false);
+    }
+    m.is_open.store(on, .release);
+}
+
+/// The one Studio's picture is from, which is what's moved: the picked one, or else the one the game's seen from.
+pub fn pictured(m: *const Mover) ?W.EntityId {
+    return m.pickedCamera() orelse m.api.cameras().active();
+}
+
+/// Null for the game's.
+pub fn pickedCamera(m: *const Mover) ?W.EntityId {
+    const n = m.chosen.load(.acquire);
+    if (n == 0) return null;
+    const camera: W.EntityId = @fromBackingInt(n);
+    const v = m.api.scene().view();
+    if (v.table == null) return null;
+    defer v.drop();
+    return if (v.exists(camera)) camera else null;
+}
+
+/// Shows and moves `camera` from here on, or the game's for null.
+pub fn choose(m: *Mover, camera: ?W.EntityId) void {
+    m.chosen.store(if (camera) |x| @backingInt(x) else 0, .release);
 }
 
 /// Whether anything here can move it.
 pub fn isPossible(m: *const Mover) bool {
-    return m.api.cameras().canMove();
+    return m.places.canSet(m.pictured() orelse return false);
 }
 
 pub fn state(m: *Mover) State {
     if (m.placeNow() != null) return .moving;
-    const camera = m.activeCamera() orelse return .game;
+    const camera = m.pictured() orelse return .game;
     return if (m.places.held(camera) != null or m.cameras.held(camera) != null) .parked else .game;
 }
 
@@ -223,12 +261,12 @@ pub fn settles(m: *Mover) f64 {
 
 /// The game has them back, as their plugin holds them.
 pub fn reset(m: *Mover, cameras: []const W.EntityId) void {
-    const moving = if (m.placeNow() != null) m.activeCamera() else null;
+    const moving = if (m.placeNow() != null) m.pictured() else null;
     for (cameras) |camera| if (camera == moving) m.lets_go.store(true, .release) else m.unset(camera);
 }
 
 fn resetActive(m: *Mover) void {
-    m.reset(&.{m.activeCamera() orelse return});
+    m.reset(&.{m.pictured() orelse return});
     m.api.history().step("Reset camera");
 }
 
@@ -356,6 +394,15 @@ pub fn rotationOf(v: W.SceneView, camera: W.EntityId, angles: Vec3d) Quatd {
 
 fn tick(m: *Mover) void {
     if (m.lets_go.swap(false, .acq_rel)) return m.giveBack();
+    const is_open = m.is_open.load(.acquire);
+    if (is_open != m.was_open) {
+        m.was_open = is_open;
+        if (is_open) m.api.history().restore() else m.setAside();
+    }
+    const chosen = m.pickedCamera();
+    // The one before is parked where it is
+    if (m.control.table != null and chosen != m.moves) m.letGo();
+    m.moves = chosen;
     const now = m.api.time().real();
     const from: W.FlyFrom = if (m.aimed.load(.acquire))
         .tools
@@ -392,6 +439,12 @@ fn tick(m: *Mover) void {
     if (m.control.drawn()) |at| m.last = .{ .camera = camera, .at = at };
 }
 
+/// Added cameras stay, off, so what's set on them is still theirs.
+fn setAside(m: *Mover) void {
+    if (m.control.table != null) m.letGo();
+    m.api.history().setAside(&[_]wraith.skry.String{.from("Wraith.AddedCameras")});
+}
+
 fn isAsked(m: *Mover) bool {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
@@ -403,6 +456,7 @@ fn take(m: *Mover, from: W.FlyFrom) bool {
     if (m.control.table != null and m.from == from) return true;
     const control = if (m.control.table != null) m.control else m.api.cameras().control("Studio");
     if (control.table == null) return false;
+    control.choose(m.moves);
     const last = m.flight;
     const target = if (last.table != null) last.target() else null;
     const flight = control.fly(from);
@@ -526,7 +580,7 @@ fn giveBack(m: *Mover) void {
 }
 
 fn movedCamera(m: *Mover) ?W.EntityId {
-    return if (m.control.table != null) m.control.camera() else m.activeCamera();
+    return if (m.control.table != null) m.control.camera() else m.pictured();
 }
 
 /// Without the camera.

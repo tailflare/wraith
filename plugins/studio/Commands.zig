@@ -39,11 +39,20 @@ pub const Now = struct {
     /// Some of it isn't a camera.
     things: bool = false,
 
-    /// Just the camera the game's seen from.
+    /// Just the camera Studio shows.
     active: bool = false,
 
-    /// Just a camera that can be shown in place of the active one.
+    /// Just a camera Studio can show instead.
     can_show: bool = false,
+
+    /// Just a camera the game can be drawn from instead, apart from Studio's picture.
+    can_draw: bool = false,
+
+    /// Studio's picture is apart from the game's.
+    apart: bool = false,
+
+    /// The game can be drawn from another camera.
+    can_switch: bool = false,
 
     /// Another camera's shown in place of the game's.
     instead: bool = false,
@@ -90,7 +99,7 @@ fn read(x: *Commands) !Now {
     defer v.drop();
     const c = x.camera.mover;
     const picks = x.picker.all();
-    const active = c.activeCamera();
+    const active = c.pictured();
     var now: Now = .{ .any = picks.len > 0, .can_fly = active != null and c.isPossible(), .flies = c.flies.load(.acquire), .orbits = c.orbits.load(.acquire) };
     for (picks) |pick| {
         if (!Camera.isCamera(v, pick.entity)) now.things = true;
@@ -100,7 +109,11 @@ fn read(x: *Commands) !Now {
     const shows = scene.components(W.ActiveCameraOverride);
     now.instead = shows.read(v, W.game_entity) != null;
     const one_camera = picks.len == 1 and Camera.isCamera(v, picks[0].entity);
-    now.can_show = one_camera and !now.active and shows.applied() == .yes;
+    now.apart = x.api.cameras().canShow();
+    now.can_switch = shows.applied() == .yes;
+    const can_draw = one_camera and x.api.cameras().active() != picks[0].entity and shows.applied() == .yes;
+    now.can_draw = now.apart and can_draw;
+    now.can_show = if (now.apart) one_camera and !now.active else can_draw;
     now.can_add = scene.components(W.AddedCameras).applied() == .yes;
     now.added = picks.len == 1 and scene.components(W.AddedCamera).read(v, picks[0].entity) != null;
     if (x.waiting) |key| x.pickAdded(scene, v, key);
@@ -134,8 +147,9 @@ pub fn put(x: *Commands, ui: Ui.View) void {
         ui.line();
         ui.with(.{ .key = .from("parent"), .enabled = now.above }).command("Select parent", &.{}, .init(x, pickParents));
     }
-    if (!now.active) ui.with(.{ .key = .from("show"), .enabled = now.can_show }).command("Show this camera", &.{}, .init(x, show));
-    if (now.instead) ui.with(.{ .key = .from("unshow") }).command("Show the game's camera", &.{}, .init(x, showGames));
+    if (!now.active or now.can_show) ui.with(.{ .key = .from("show"), .enabled = now.can_show }).command("Show this camera", &.{}, .init(x, show));
+    if (now.can_draw) ui.with(.{ .key = .from("draw") }).command("Show in the game", &.{}, .init(x, showInGame));
+    if (now.instead) ui.with(.{ .key = .from("unshow") }).command(if (now.apart) "Stop showing in the game" else "Show the game's camera", &.{}, .init(x, showGames));
     ui.line();
     ui.with(.{ .key = .from("add"), .enabled = now.can_add }).command("Add camera", &.{}, .init(x, addCamera));
     if (now.added) ui.with(.{ .key = .from("unadd") }).command("Remove camera", &.{}, .init(x, removeCamera));
@@ -152,7 +166,7 @@ pub fn flying(x: *Commands, ui: Ui.View) void {
     const now = x.now;
     const flies = ui.with(.{ .key = .from("fly"), .enabled = now.can_fly });
     if (now.flies) flies.command("Park", &.{}, .init(c, Mover.park)) else flies.command("Fly", &.{}, .init(c, Mover.fly));
-    ui.with(.{ .key = .from("reset"), .enabled = x.camera.canReset(&.{c.activeCamera() orelse W.game_entity}) }).command("Reset", &.{}, .init(x.camera, Camera.resetActive));
+    ui.with(.{ .key = .from("reset"), .enabled = x.camera.canReset(&.{c.pictured() orelse W.game_entity}) }).command("Reset", &.{}, .init(x.camera, Camera.resetActive));
     ui.line();
     ui.with(.{ .key = .from("free"), .enabled = now.can_fly, .on = !now.orbits }).command("Free", &.{}, .init(c, Mover.goFree));
     ui.with(.{ .key = .from("orbit"), .enabled = now.can_fly and (now.orbits or now.things), .on = now.orbits }).command("Orbit", &.{}, .init(c, Mover.goAround));
@@ -236,21 +250,54 @@ fn topsOf(x: *Commands, scene: W.Scene, v: W.SceneView, picks: []const W.Pick) !
     return x.tops.items;
 }
 
-/// In place of the game's.
+/// In Studio's picture.
 pub fn show(x: *Commands) void {
     const picks = x.picker.all();
-    if (picks.len != 1) return;
-    x.api.scene().components(W.ActiveCameraOverride).set(W.game_entity, .{ .camera = picks[0].entity }) catch {};
+    if (picks.len == 1) x.lookThrough(picks[0].entity);
+}
+
+/// The game's own picture is all there is where its plugin can't draw another.
+pub fn lookThrough(x: *Commands, camera: W.EntityId) void {
+    if (!x.api.cameras().canShow()) return x.drawFrom(camera);
+    const scene = x.api.scene();
+    // Its own, while it's drawn from that, is the game's picture
+    const is_games = scene.components(W.ActiveCameraOverride).undriven(W.game_entity) == null and x.api.cameras().active() == camera;
+    x.camera.mover.choose(if (is_games) null else camera);
+}
+
+/// Has the game drawn from `camera`.
+pub fn drawFrom(x: *Commands, camera: W.EntityId) void {
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return;
+    defer v.drop();
+    const games = scene.components(W.ActiveCamera).read(v, W.game_entity) orelse return;
+    if (games.camera == camera) return x.showGames();
+    const shows = scene.components(W.ActiveCameraOverride);
+    if (shows.applied() != .yes) return;
+    shows.set(W.game_entity, .{ .camera = camera }) catch |err| return std.log.warn("can't show the camera: {t}", .{err});
+    x.steps.did("Show in the game");
+}
+
+/// In place of the game's.
+pub fn showInGame(x: *Commands) void {
+    const picks = x.picker.all();
+    if (picks.len == 1) x.drawFrom(picks[0].entity);
 }
 
 pub fn showGames(x: *Commands) void {
     x.api.scene().components(W.ActiveCameraOverride).remove(W.game_entity) catch {};
+    x.steps.did("Show the game's camera");
 }
 
-/// A copy of the picked camera, or of the active one.
+/// A copy of the picked camera, or of the one shown.
 pub fn addCamera(x: *Commands) void {
     const picks = x.picker.all();
-    x.add(if (picks.len == 1 and x.isCamera(picks[0].entity)) picks[0].entity else null);
+    if (picks.len == 1 and x.isCamera(picks[0].entity)) x.add(picks[0].entity) else x.addShown();
+}
+
+pub fn addShown(x: *Commands) void {
+    x.add(x.camera.mover.pictured());
 }
 
 fn isCamera(x: *Commands, entity: W.EntityId) bool {
@@ -308,8 +355,7 @@ fn pickAdded(x: *Commands, scene: W.Scene, v: W.SceneView, key: u32) void {
         if (one.key != key) continue;
         x.waiting = null;
         x.picker.set(@as([]const W.Pick, &.{.{ .entity = e }}));
-        const shows = scene.components(W.ActiveCameraOverride);
-        if (shows.applied() == .yes) shows.set(W.game_entity, .{ .camera = e }) catch |err| std.log.warn("can't show the new camera: {t}", .{err});
+        x.lookThrough(e);
         x.steps.did("Add camera");
         return;
     }

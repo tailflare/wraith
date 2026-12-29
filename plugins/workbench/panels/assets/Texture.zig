@@ -681,7 +681,6 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
     const drawn = size.scale(scale);
     const from = middle.add(t.pan).sub(drawn.scale(0.5));
 
-    d.rect(.zero, room, d.colors().well, 0, 0);
     const colours = @as(u32, @intFromBool(look.red)) + @intFromBool(look.green) + @intFromBool(look.blue);
     if (look.alpha and colours > 0 and on.isSeeThrough()) checks(a, d, from, drawn, room, scale);
     const sharp = switch (t.filter) {
@@ -730,7 +729,6 @@ fn drawAround(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, d: Ui.Draw, roo
     t.was = area.at;
     t.down = null;
     if (area.over and area.wheel != 0) t.field = std.math.clamp(2 * std.math.atan(@tan(t.field / 2) * std.math.pow(f32, 1.15, area.wheel)), least_field, most_field);
-    d.rect(.zero, room, d.colors().well, 0, 0);
     var how: W.CubeLook = .{ .shape = if (is_ball) .ball else .inside, .yaw = t.yaw, .pitch = t.pitch, .up = t.up, .fieldOfView = t.field };
     if (is_ball) {
         how.whole = .{ .x = ball, .y = ball };

@@ -176,6 +176,9 @@ pub const View = struct {
     /// When what draws it last did, in nanoseconds, 0 for never.
     asked: os.atomic.Value(u64) = .init(0),
 
+    /// It isn't copied any more, as its texture is about to go.
+    is_frozen: os.atomic.Value(bool) = .init(false),
+
     /// An image's levels, and who has their bytes.
     image: []*Shared = &.{},
 
@@ -321,13 +324,18 @@ pub const View = struct {
         x.asked.store(os.time.nanos(), .monotonic);
     }
 
+    /// What's there stays while it's drawn.
+    pub fn freeze(x: *View) void {
+        x.is_frozen.store(true, .monotonic);
+    }
+
     fn since(x: *const View, now: u64) u64 {
         const asked = x.asked.load(.monotonic);
         return if (asked == 0) std.math.maxInt(u64) else now -| asked;
     }
 
     fn isDue(x: *const View, now: u64) bool {
-        if (x.since(now) > wanted_for) return false;
+        if (x.since(now) > wanted_for or x.is_frozen.load(.monotonic)) return false;
         if (x.failure != null) return now -| x.copied > again_after;
         if (x.source == .frame) return true;
         if (x.source == .copy) return x.there == null and x.coming.items.len == 0;
@@ -457,8 +465,8 @@ pub fn isShowing(p: *Views) bool {
 /// What a texture has in it. Null where a write could be missed.
 pub const Version = struct { number: u64 = 0, writes: u32 = 0, heard: u32 = 0 };
 
-/// One of the game's textures, and whether it draws into it. `holder` is the holder's own.
-pub const Held = struct { what: root.Texture, version: ?Version, is_target: bool = false, is_up: bool = false, holder: usize = 0 };
+/// One of the game's textures, and whether it draws into it. `frame` is for one with a camera's picture, and `holder` is the holder's own.
+pub const Held = struct { what: root.Texture, version: ?Version, is_target: bool = false, is_up: bool = false, frame: ?Shared.Frame = null, holder: usize = 0 };
 
 /// Shows those that are done, and copies those that are due, once a frame before our UI is drawn on it.
 /// Nothing of the game's is submitted between `game.enter()` and `game.leave()`, and `game.hold` can give `error.NotYet` or `error.Gone`.
@@ -539,7 +547,12 @@ fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, wh
         // They aren't in `all`
         .image => unreachable,
         .texture => |t| texture: {
-            const held: Held = game.hold(t.handle) catch |err| return if (err == error.Gone) error.Failed;
+            const held: Held = game.hold(t.handle) catch |err| {
+                if (err != error.Gone) return;
+                // A camera's picture goes on in another texture
+                if (x.there) |s| if (s.of.frame != null) return x.freeze();
+                return error.Failed;
+            };
             defer game.drop(held);
             const level = x.level.load(.monotonic);
             if (x.there != null and level == x.copied_level and !held.is_target and held.version != null and std.meta.eql(held.version, x.version)) {
@@ -548,6 +561,7 @@ fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, wh
             }
             const s = try device.share(held.what, x.part(), why);
             if (held.is_up) s.of.is_up = true;
+            s.of.frame = held.frame;
             x.version = held.version;
             x.copied_level = level;
             break :texture s;

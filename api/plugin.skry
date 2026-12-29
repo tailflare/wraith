@@ -9,6 +9,7 @@ const plugin: Plugin = {
     declares: {
         { id: "scene", title: "Scene", summary: "See and change what's in the game: characters, cameras and more.", icon: "boxes" },
         { id: "camera", title: "Camera", summary: "Move the camera anywhere.", icon: "camera" },
+        { id: "camera-views", title: "Camera views", summary: "See through any camera in Studio, next to the game's.", icon: "video" },
         { id: "hide-hud", title: "Hide the HUD", summary: "Hide the game's own UI.", icon: "eye-off" },
         { id: "speed", title: "Game speed", summary: "Slow down, speed up or pause the game.", icon: "gauge" },
         { id: "archives", title: "Game archives", summary: "Browse the files in the game's archives.", icon: "archive" },

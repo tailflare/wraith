@@ -18,6 +18,7 @@ const pose = @import("pose.zig");
 const Steps = @import("Steps.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
+const Skry = wraith.Skry;
 
 const Window = @This();
 
@@ -47,7 +48,16 @@ cast: Cast = undefined,
 picture: Picture = undefined,
 notices: Notices = undefined,
 details: Details = undefined,
-speed_panel: W.DockPanel = .none,
+game_panel: W.DockPanel = .none,
+
+/// What plugins add here, and Studio's own.
+added: W.Details = .none,
+
+hud: Skry.Owned = .none,
+
+/// `added`'s toggles, as last shown.
+toggled: u64 = 0,
+
 settings_page: SettingsPage = undefined,
 settings_panel: W.DockPanel = .none,
 
@@ -57,7 +67,7 @@ settings: atomic.Value(u32) = .init(0),
 /// What it was built with.
 shown: ?Shown = null,
 
-const Shown = struct { state: Mover.State, flies: bool, can: bool, orbits: bool, picking: bool, for_orbit: bool, up: bool, gizmo: W.GizmoMode, alignment: Handles.Align, around: bool, snaps: bool, active: ?W.EntityId, settings: u32 };
+const Shown = struct { state: Mover.State, flies: bool, can: bool, orbits: bool, picking: bool, for_orbit: bool, up: bool, gizmo: W.GizmoMode, alignment: Handles.Align, around: bool, snaps: bool, active: ?W.EntityId, picked: ?W.EntityId, can_show: bool, cameras: u64, settings: u32 };
 
 const io = @import("shared_builtin").io;
 
@@ -92,7 +102,9 @@ pub fn close(w: *Window) void {
         w.cast.close();
         w.picture.close();
         w.details.close();
-        w.speed_panel.drop();
+        w.game_panel.drop();
+        w.hud.drop();
+        w.hud = .none;
         w.settings_panel.drop();
         w.settings_page.deinit();
     }
@@ -118,12 +130,18 @@ fn frame(w: *Window, seen: bool) void {
         defer w.lock.unlock(io);
         w.make();
     }
-    w.steps.follow();
+    if (seen) w.steps.follow() else w.steps.finish();
+    w.mover.setOpen(seen);
     if (!seen) w.marks.setPicking(false);
-    w.marks.follow();
+    w.marks.follow(seen);
     w.handles.follow(seen);
     if (!seen) return w.picture.letGo();
     w.cast.follow();
+    const toggled = w.added.toggleChanges();
+    if (toggled != w.toggled) {
+        w.toggled = toggled;
+        if (w.game_panel.table != null) w.game_panel.changed();
+    }
     if (w.commands.look()) for ([_]W.DockPanel{ w.cast.panel, w.picture.panel, w.details.panel }) |one| if (one.table != null) one.changed();
     const shown: Shown = .{
         .state = w.mover.state(),
@@ -137,7 +155,10 @@ fn frame(w: *Window, seen: bool) void {
         .alignment = w.handles.alignment.load(.acquire),
         .around = w.handles.around.load(.acquire),
         .snaps = w.handles.snaps.load(.acquire),
-        .active = w.mover.activeCamera(),
+        .active = w.mover.pictured(),
+        .picked = w.mover.pickedCamera(),
+        .can_show = w.api.cameras().canShow(),
+        .cameras = w.camerasNow(),
         .settings = w.settings.load(.acquire),
     };
     const new_settings = if (w.shown) |was| was.settings != shown.settings else true;
@@ -154,6 +175,14 @@ fn frame(w: *Window, seen: bool) void {
     w.details.follow();
 }
 
+/// Which there are.
+fn camerasNow(w: *Window) u64 {
+    const v = w.api.scene().view();
+    if (v.table == null) return 0;
+    defer v.drop();
+    return std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(v.having(W.Camera)));
+}
+
 /// Makes its contents, the first time it's shown.
 fn make(w: *Window) void {
     w.commands.picker = w.mover.picker;
@@ -162,7 +191,9 @@ fn make(w: *Window) void {
     w.notices.read();
     w.picture.open(w.api, w.tool, w.mover, w.camera, &w.commands, w.marks, w.handles);
     w.details.open(w.a, w.api, w.tool, w.mover.picker, &w.cast, w.camera, &w.commands, w.speed, w.steps, w.marks);
-    w.speed_panel = w.tool.add(.{ .key = .from("speed"), .title = .from("Speed"), .icon = .from("gauge") }, .init(w.speed, Speed.build));
+    w.added = w.api.details(Details.name);
+    w.hud = w.added.addToggle(W.HideHud, -1);
+    w.game_panel = w.tool.add(.{ .key = .from("game"), .title = .from("Game"), .icon = .from("gamepad-2") }, .init(w, theGame));
     w.settings_page = .init(w.a, w.api, "wraith.studio");
     w.settings_panel = w.tool.add(.{ .key = .from("settings"), .title = .from("Settings"), .icon = .from("settings"), .size = .{ .width = 560, .height = 420 } }, .init(&w.settings_page, SettingsPage.build));
     w.tool.bar(.init(w, bar));
@@ -177,8 +208,15 @@ fn arrange(_: *Window, at: W.Layout) void {
     const rest = all.across(0.7);
     const middle = rest.down(0.91);
     put(middle, "picture");
-    put(middle, "speed");
+    put(middle, "game");
     put(rest, "details");
+}
+
+/// What's for the whole game: its speed and what's on.
+fn theGame(w: *Window, ui: Ui.View) void {
+    const all = ui.with(.{ .padding = 8 }).flow();
+    w.speed.build(all.with(.{ .key = .from("speed"), .grow = 1 }).column());
+    w.added.showToggles(all);
 }
 
 fn put(at: W.Layout, key: []const u8) void {

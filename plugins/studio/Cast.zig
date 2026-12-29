@@ -65,8 +65,8 @@ const Row = union(enum) { group: Group, entity: *const W.EntityInfo };
 
 const every = 0.25;
 
-/// The game's camera, and the one it's drawn from.
-const Seen = struct { game: ?W.EntityId = null, shown: ?W.EntityId = null };
+/// The game's camera, the one it's drawn from, and the one Studio shows.
+const Seen = struct { game: ?W.EntityId = null, shown: ?W.EntityId = null, studio: ?W.EntityId = null };
 
 pub fn open(c: *Cast, a: std.mem.Allocator, api: W.Api, tool: W.Tool, picker: W.Picker, commands: *Commands) void {
     c.* = .{ .a = a, .api = api, .arena = .init(a), .rows = .init(a), .picker = picker, .commands = commands, .panel = tool.add(.{ .key = .from("scene"), .title = .from("Scene"), .icon = .from("users") }, .init(c, build)) };
@@ -126,7 +126,8 @@ fn copy(c: *Cast) void {
     defer v.drop();
     const now = v.changes();
     c.taken = at;
-    const seen = seenIn(c.api.scene(), v);
+    var seen = seenIn(c.api.scene(), v);
+    seen.studio = c.commands.camera.mover.pictured();
     if (c.copies == now) {
         if (std.meta.eql(seen, c.seen)) return;
         c.seen = seen;
@@ -236,8 +237,9 @@ fn placeOf(c: *const Cast, one: ?W.EntityId, g: Group) ?usize {
     return if (c.groupOf(e) == g) c.places.get(e) else null;
 }
 
-/// A camera that's picked, added, or changed here.
+/// A camera that's picked, shown, added, or changed here.
 fn isUsed(c: *const Cast, camera: W.EntityId) bool {
+    if (c.seen.studio == camera) return true;
     if (c.picker.table != null) for (c.picker.all()) |pick| if (pick.entity == camera) return true;
     const scene = c.api.scene();
     return c.added.contains(camera) or scene.components(W.Transform).held(camera) != null or scene.components(W.Camera).held(camera) != null;
@@ -371,11 +373,46 @@ fn row(c: *Cast, ui: Ui.View, i: u64) void {
             in.with(.{ .grow = 1, .cut = true, .tone = if (c.isSearching() and !c.matches(one)) .quiet else .plain }).text(one.name.slice());
             const owner = c.ownerOf(one);
             if (owner.len > 0) in.with(.{ .key = .from("owner"), .tone = .quiet, .grow = 1, .cut = true }).text(owner);
-            if (c.seen.game == one.entity) in.with(.{ .key = .from("game"), .tone = .second, .icon = .from("gamepad-2"), .tip = .from("The game's camera") }).text("");
-            if (c.seen.shown == one.entity) in.with(.{ .key = .from("shown"), .tone = .main, .icon = .from("eye"), .tip = .from("What's drawn now") }).text("");
+            if (c.groupOf(one.entity) == .cameras) c.views(in, one.entity);
         },
     }
 }
+
+/// Which views `camera` is shown in, each a button that shows it there.
+fn views(c: *Cast, line: Ui.View, camera: W.EntityId) void {
+    const in = line.with(.{ .key = .from("views"), .spacing = 0 }).row();
+    const now = &c.commands.now;
+    const drawn = c.seen.shown == camera;
+    const seen = c.seen.studio == camera;
+    if (drawn or now.can_switch) in.with(.{ .key = .from("game"), .size = .small, .tone = .quiet, .on = drawn, .icon = .from("gamepad-2"), .tip = .from(if (drawn) "Shown in the game" else "Show in the game") }).button("", ToShow.make(c, camera, ToShow.inGame));
+    if (now.apart) in.with(.{ .key = .from("studio"), .size = .small, .tone = .quiet, .on = seen, .icon = .from("eye"), .tip = .from(if (seen) "Shown in Studio" else "Show in Studio") }).button("", ToShow.make(c, camera, ToShow.inStudio));
+}
+
+const Clicked = @typeInfo(@TypeOf(Ui.View.button)).@"fn".param_types[2].?;
+
+/// A camera a button of its row shows.
+const ToShow = struct {
+    of: *Cast,
+    camera: W.EntityId,
+
+    fn make(c: *Cast, camera: W.EntityId, comptime show: fn (*ToShow) void) Clicked {
+        const x = c.a.create(ToShow) catch return .none;
+        x.* = .{ .of = c, .camera = camera };
+        return .owned(x, show, drop);
+    }
+
+    fn inGame(x: *ToShow) void {
+        x.of.commands.drawFrom(x.camera);
+    }
+
+    fn inStudio(x: *ToShow) void {
+        x.of.commands.lookThrough(x.camera);
+    }
+
+    fn drop(x: *ToShow) void {
+        x.of.a.destroy(x);
+    }
+};
 
 fn turns(comptime field: []const u8) fn (*Cast) void {
     return struct {

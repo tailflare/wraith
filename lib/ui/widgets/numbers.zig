@@ -213,8 +213,9 @@ pub fn track(w: *Widgets, id: [*:0]const u8, r: Rect, value: *f32) bool {
     w.p.outline(.rect(line), t.lineStrong, 1);
     w.p.across(.{ .x = line.x, .y = line.y, .w = done, .h = line.h }, &.{ .{ .at = 0, .color = t.second }, .{ .at = 1, .color = t.accent } });
     const knob: Rect = .{ .x = r.x + done - knob_reach, .y = r.y + r.h / 2 - 9, .w = 2 * knob_reach, .h = 18 };
-    w.p.glow(Shape.rect(knob).slice(), fade(t.accent, 0.35 + 0.4 * lit), 12);
-    w.p.fillShape(.cut(knob, 4, 4), paint.mix(t.accent, t.accentLight, lit));
+    const shape: Shape = .cut(knob, 4, 4);
+    w.p.glow(shape.slice(), fade(t.accent, 0.35 + 0.4 * lit), 12);
+    w.p.fillShape(shape, paint.mix(t.accent, t.accentLight, lit));
     return value.* != before;
 }
 
