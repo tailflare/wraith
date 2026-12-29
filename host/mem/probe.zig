@@ -219,18 +219,25 @@ test "far quicker than asking first" {
     defer deinit();
     var value: u64 = 7;
     const at = @intFromPtr(&value);
-    const n = 20_000;
+    const n = 4_000;
     var sum: u64 = 0;
-    const a = os.time.nanos();
-    for (0..n) |_| sum +%= load(u64, at).?;
-    const b = os.time.nanos();
-    var out: u64 = 0;
-    for (0..n) |_| {
-        _ = os.memory.isReadable(at, 8) and os.memory.readSafe(at, std.mem.asBytes(&out));
-        sum +%= out;
+    // The best of a few, as other programs run too
+    var ours: u64 = std.math.maxInt(u64);
+    var asking = ours;
+    for (0..5) |_| {
+        const a = os.time.nanos();
+        for (0..n) |_| sum +%= load(u64, at).?;
+        const b = os.time.nanos();
+        var out: u64 = 0;
+        for (0..n) |_| {
+            _ = os.memory.isReadable(at, 8) and os.memory.readSafe(at, std.mem.asBytes(&out));
+            sum +%= out;
+        }
+        const c = os.time.nanos();
+        ours = @min(ours, @as(u64, @intCast(b - a)));
+        asking = @min(asking, @as(u64, @intCast(c - b)));
     }
-    const c = os.time.nanos();
     std.mem.doNotOptimizeAway(sum);
     // Asking first is two system calls a read
-    try testing.expect((b - a) * 10 < c - b);
+    try testing.expect(ours * 10 < asking);
 }

@@ -345,7 +345,8 @@ fn awaitUnpacked(r: *Runtime) bool {
     u.start();
     defer if (u.stop()) gpa.destroy(u) else r.print(.warn, "a call never left a hook that heard the game unpack", .{});
     defer _ = graphics.wakeAtFirst(null);
-    // One attached to late has a window already
+    // One attached to late has a window already. Looked for once they're hooked, so none is made in between
+    u.hookLoaded();
     const has_window = switch (until) {
         .auto, .steam, .window => os.process.hasWindow(std.os.windows.GetCurrentProcessId()),
         .input, .graphics, .call => false,
