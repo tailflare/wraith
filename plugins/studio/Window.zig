@@ -170,6 +170,8 @@ fn frame(w: *Window, seen: bool) void {
     const noticed = w.notices.follow();
     const is_same = if (w.shown) |was| std.meta.eql(was, shown) and !noticed else false;
     if (!is_same and w.picture.panel.table != null) w.picture.panel.changed();
+    const new_cameras = if (w.shown) |was| was.cameras != shown.cameras or was.active != shown.active else true;
+    if (new_cameras and w.picture.panel.table != null) w.picture.views.changed();
     if (!is_same and w.details.is_cameras and w.details.panel.table != null) w.details.panel.changed();
     w.shown = shown;
     w.details.follow();

@@ -9,6 +9,8 @@ const Commands = @import("Commands.zig");
 const Mover = @import("Mover.zig");
 const Handles = @import("Handles.zig");
 const Marks = @import("Marks.zig");
+const Screen = @import("Screen.zig");
+const Views = @import("Views.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = wraith.Wraith;
@@ -24,8 +26,8 @@ handles: *Handles,
 tool: W.Tool,
 panel: W.DockPanel,
 
-/// The game's, once it's first built.
-live: W.LivePicture = .none,
+screen: Screen,
+views: Views,
 
 /// The mouse, while the camera's flown with it.
 held: W.HeldMouse = .none,
@@ -33,28 +35,22 @@ held: W.HeldMouse = .none,
 /// When it's still again after the wheel moved it with no button held, by `Time.real`.
 scrolls_till: ?f64 = null,
 
-/// The cameras in the list, after the game's.
-listed: std.ArrayList(W.EntityId) = .empty,
-
 pub fn open(p: *Picture, api: W.Api, tool: W.Tool, mover: *Mover, camera: *Camera, commands: *Commands, marks: *Marks, handles: *Handles) void {
-    p.* = .{ .api = api, .mover = mover, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .tool = tool, .panel = tool.add(.{ .key = .from("picture"), .title = .from("View"), .icon = .from("monitor") }, .init(p, build)) };
+    p.* = .{ .api = api, .mover = mover, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .tool = tool, .screen = .{ .a = commands.a, .api = api }, .views = .{ .a = commands.a, .api = api, .tool = tool }, .panel = tool.add(.{ .key = .from("picture"), .title = .from("View"), .icon = .from("monitor") }, .init(p, build)) };
 }
 
 /// Once nothing's drawn any more.
 pub fn close(p: *Picture) void {
     p.letGo();
     p.panel.drop();
-    p.live.drop();
-    p.listed.deinit(p.commands.a);
+    p.screen.close();
+    p.views.close();
 }
 
 fn build(p: *Picture, all: Ui.View) void {
-    if (p.live.table == null) {
-        p.live = p.api.graphics().live("picture");
-        if (p.live.table != null) {
-            p.marks.showIn(p.live);
-            if (p.handles.gizmo.table != null) p.live.show(p.handles.gizmo.asWorldDrawing(), true);
-        }
+    if (p.screen.open("picture")) {
+        p.marks.showIn(p.screen.live);
+        if (p.handles.gizmo.table != null) p.screen.live.show(p.handles.gizmo.asWorldDrawing(), true);
     }
     const both = all.with(.{ .spacing = 0 }).column();
     // So the corners' contents don't cover the camera's line
@@ -65,7 +61,7 @@ fn build(p: *Picture, all: Ui.View) void {
     const seen = ui.with(.{ .key = .from("seen") }).over(.topRight).row();
     p.from(seen);
     seen.with(.{ .key = .from("fps") }).live(1, .init(p, rate));
-    if (p.live.table != null) p.live.drawings(seen.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu("Shown"));
+    if (p.screen.live.table != null) p.screen.live.drawings(seen.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu("Shown"));
     if (p.handles.up.load(.acquire)) p.axes(ui.with(.{ .key = .from("axes") }).over(.bottomLeft).row());
     const line = both.with(.{ .key = .from("camera"), .padding = 6, .spacing = 8 }).flow();
     p.camera.strip(line);
@@ -75,35 +71,21 @@ fn build(p: *Picture, all: Ui.View) void {
 /// Which camera it's from. The game's own is there as "Game".
 fn from(p: *Picture, ui: Ui.View) void {
     if (!p.api.cameras().canShow()) return;
-    p.list(ui) catch std.log.warn("out of memory for the list of cameras", .{});
+    const choice = ui.with(.{ .key = .from("camera"), .width = 160, .tip = .from("The camera to look through and move") });
+    p.screen.list(choice, p.mover.pickedCamera(), if (p.commands.now.can_add) "New camera" else null, p, choose) catch std.log.warn("out of memory for the list of cameras", .{});
+    ui.with(.{ .key = .from("new view"), .icon = .from("picture-in-picture-2"), .tip = .from("Open this camera in a new window") }).button("", .init(p, addView));
 }
 
-fn list(p: *Picture, ui: Ui.View) !void {
-    const scene = p.api.scene();
-    const v = scene.view();
-    if (v.table == null) return;
-    defer v.drop();
-    const picked = p.mover.pickedCamera();
-    const active = p.api.cameras().active();
-    p.listed.clearRetainingCapacity();
-    var names: std.ArrayList(wraith.skry.String) = .empty;
-    defer names.deinit(p.commands.a);
-    try names.append(p.commands.a, .from("Game"));
-    var at: u32 = 0;
-    for (v.having(W.Camera)) |x| {
-        if (x == active and x != picked) continue;
-        try p.listed.append(p.commands.a, x);
-        try names.append(p.commands.a, if (scene.components(W.Name).read(v, x)) |name| name.text else .from("Camera"));
-        if (x == picked) at = @intCast(p.listed.items.len);
+fn choose(p: *Picture, at: u32) void {
+    switch (p.screen.choiceAt(at)) {
+        .game => p.mover.choose(null),
+        .camera => |x| p.mover.choose(x),
+        .last => p.commands.addShown(),
     }
-    if (p.commands.now.can_add) try names.append(p.commands.a, .from("New camera"));
-    ui.with(.{ .key = .from("camera"), .width = 160, .tip = .from("The camera to look through and move") }).choice("", names.items, at, .init(p, choose));
 }
 
-fn choose(p: *Picture, picked: u32) void {
-    if (picked == 0) return p.mover.choose(null);
-    if (picked > p.listed.items.len) return p.commands.addShown();
-    p.mover.choose(p.listed.items[picked - 1]);
+fn addView(p: *Picture) void {
+    p.views.add(p.mover.pickedCamera()) catch |err| std.log.warn("can't open another view: {t}", .{err});
 }
 
 fn tools(p: *Picture, ui: Ui.View) void {
@@ -183,28 +165,9 @@ fn pick(p: *Picture) void {
     p.marks.setPicking(!is_on);
 }
 
-/// A picked camera's picture, width over height.
-const camera_shape = 16.0 / 9.0;
-
 fn draw(p: *Picture, d: Ui.Draw, room: Vec2f) void {
-    if (p.live.table == null or room.x < 8 or room.y < 8) return p.letGo();
-    const wide = @min(room.x, room.y * camera_shape) * d.pixelScale();
-    // The game's own picture is the same as one from the camera it's drawn from
-    const picked = p.mover.pickedCamera();
-    p.live.setCamera(if (picked == p.api.cameras().active()) null else picked, .{ .width = @trunc(wide), .height = @trunc(wide / camera_shape) });
-    const known = p.live.size();
-    // Ask for it here, as the game is only copied while something draws it
-    const size: Vec2f = if (known) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
-    const shown = size.scale(@min(room.x / size.x, room.y / size.y));
-    const at = room.sub(shown).scale(0.5);
-    p.live.draw(d, at, shown);
-    if (known == null) {
-        const why = p.live.stats().problem;
-        const said: wraith.skry.String = if (why.len > 0) why else .from("Waiting for the game to draw.");
-        _ = d.text(.{ .x = 16, .y = room.y / 2 - 10 }, said.slice(), .{ .color = d.colors().soft, .room = room.x - 32, .@"align" = .center, .fit = .wrap });
-        return p.letGo();
-    }
-    const mouse = d.area(1, at, shown);
+    const shown = p.screen.draw(d, room, p.mover.pickedCamera()) orelse return p.letGo();
+    const mouse = d.area(1, shown.at, shown.size);
     p.marks.ctrl.store(mouse.ctrl, .release);
     if (p.marks.picking.load(.acquire) and d.pressed(fixed("Escape").slice())) p.marks.setPicking(false);
     p.keys(d);
