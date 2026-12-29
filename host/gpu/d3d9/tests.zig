@@ -177,6 +177,26 @@ test "D3D9's textures and shaders are listed until they're freed, with how often
     try testing.expectEqual(1, (try g.seen(g.texture)).uses);
 }
 
+test "a D3D9 texture is known again after notices came off, and outlives them" {
+    var g: Game = try .init(false);
+    const d = &g.observer.d3d9;
+    const t = try g.target();
+    const brief = try g.target();
+    d.leave();
+    try testing.expectError(error.NotSeen, g.seen(t));
+    d.enter();
+    const again = try g.target();
+    d.leave();
+    com.release(brief);
+    com.release(again);
+    d.enter();
+    const device = g.d.device;
+    _ = device.AddRef();
+    defer _ = device.Release();
+    g.deinit();
+    com.release(t);
+}
+
 test "a D3D9 shader the game's let go of is listed while it's set, and so is one from before" {
     var g: Game = try .init(false);
     defer g.deinit();

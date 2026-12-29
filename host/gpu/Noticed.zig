@@ -34,39 +34,13 @@ pub fn Noticed(comptime IObject: type, comptime Known: type) type {
 
         /// Takes the notices off, which frees each one here.
         pub fn forget(x: *Self) void {
-            if (comptime notices.isOld(*IObject)) return x.forgetEach();
             x.lock.lock();
             defer x.lock.unlock();
             x.clearing.begin();
             defer x.clearing.end();
-            var it = x.all.keyIterator();
-            while (it.next()) |handle| x.clearing.clear(@as(*IObject, @ptrFromInt(handle.*)));
+            var it = x.all.valueIterator();
+            while (it.next()) |one| one.*.notice.takeOff();
             x.all.clearRetainingCapacity();
-        }
-
-        /// Without our lock, as D3D9 holds its own here and one being freed waits for ours with that held.
-        fn forgetEach(x: *Self) void {
-            var it = x.all.iterator();
-            while (x.takeNext(&it)) |object| {
-                x.clearing.clear(object);
-                _ = object.Release();
-            }
-        }
-
-        /// The caller's.
-        fn takeNext(x: *Self, it: *std.hash_map.Auto(usize, *One).Iterator) ?*IObject {
-            x.lock.lock();
-            defer x.lock.unlock();
-            while (it.next()) |kv| {
-                const object: *IObject = @ptrFromInt(kv.key_ptr.*);
-                // One that's being freed is on its way here itself
-                const is_going = kv.value_ptr.*.notice.references.load(.acquire) == 0;
-                x.all.removeByPtr(kv.key_ptr);
-                if (is_going) continue;
-                _ = object.AddRef();
-                return object;
-            }
-            return null;
         }
 
         /// `known` is its own from here, and told it's gone if it fails.
@@ -79,7 +53,7 @@ pub fn Noticed(comptime IObject: type, comptime Known: type) type {
             };
             one.* = .{ .notice = .{ .handle = @intFromPtr(object), .gone = told }, .of = x, .known = known };
             _ = x.watching.fetchAdd(1, .acq_rel);
-            defer _ = one.notice.Release();
+            defer one.notice.drop();
             {
                 x.lock.lock();
                 defer x.lock.unlock();
@@ -100,7 +74,7 @@ pub fn Noticed(comptime IObject: type, comptime Known: type) type {
             return &(x.all.get(handle) orelse return null).known;
         }
 
-        fn told(n: *Notice) callconv(.c) void {
+        fn told(n: *Notice) void {
             const one: *One = @alignCast(@fieldParentPtr("notice", n));
             const x = one.of;
             if (!x.clearing.isHere()) {

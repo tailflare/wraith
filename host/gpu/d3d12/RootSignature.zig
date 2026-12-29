@@ -62,7 +62,7 @@ pub fn drop(r: *RootSignature) void {
     _ = of.watching.fetchSub(1, .acq_rel);
 }
 
-fn gone(n: *Notice) callconv(.c) void {
+fn gone(n: *Notice) void {
     const r: *RootSignature = @alignCast(@fieldParentPtr("notice", n));
     if (!r.of.clearing.isHere()) {
         r.of.lock.lock();

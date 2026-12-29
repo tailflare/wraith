@@ -87,7 +87,7 @@ fn start(l: *Lent, list: *IList, device: *Device) error{ OutOfMemory, Failed }!*
     }
     _ = device.refs.fetchAdd(1, .monotonic);
     _ = l.watching.fetchAdd(1, .acq_rel);
-    defer _ = t.notice.Release();
+    defer t.notice.drop();
     return if (t.notice.put(list)) t else error.Failed;
 }
 
@@ -101,7 +101,7 @@ pub fn begin(l: *Lent, list: *IList) void {
             if (t.notice.handle == @intFromPtr(list)) break;
         } else return;
     }
-    l.clearing.clear(list);
+    notices.clear(list);
 }
 
 /// False if some are still being let go of. What lists have stays.
@@ -111,7 +111,7 @@ pub fn close(l: *Lent) bool {
         defer l.lock.unlock();
         l.clearing.begin();
         defer l.clearing.end();
-        for (l.all.items) |t| l.clearing.clear(@as(*IList, @ptrFromInt(t.notice.handle)));
+        for (l.all.items) |t| t.notice.takeOff();
         l.all.clearRetainingCapacity();
     }
     if (!notices.waitFor(&l.watching, "lists")) return false;
@@ -120,14 +120,14 @@ pub fn close(l: *Lent) bool {
 }
 
 /// As the list's freed or reset, or its notice taken off.
-fn gone(n: *Notice) callconv(.c) void {
+fn gone(n: *Notice) void {
     const t: *To = @alignCast(@fieldParentPtr("notice", n));
     const l = t.of;
     const is_closing = l.clearing.isHere();
     if (!is_closing) {
         l.lock.lock();
         defer l.lock.unlock();
-        _ = l.all.swapRemove(std.mem.findScalar(*To, l.all.items, t).?);
+        if (std.mem.findScalar(*To, l.all.items, t)) |i| _ = l.all.swapRemove(i);
     }
     // It may have been run again after they were marked
     if (!is_closing) {

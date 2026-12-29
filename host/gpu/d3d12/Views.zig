@@ -171,7 +171,7 @@ fn forget(v: *Views) void {
     defer v.lock.unlock();
     v.clearing.begin();
     defer v.clearing.end();
-    for (v.heaps.items) |h| if (h.isGuess()) h.deinit() else v.clearing.clear(@as(*IHeap, @ptrFromInt(h.notice.handle)));
+    for (v.heaps.items) |h| if (h.isGuess()) h.deinit() else h.notice.takeOff();
     v.heaps.clearRetainingCapacity();
     v.visible.clearRetainingCapacity();
 }
@@ -445,7 +445,7 @@ fn add(v: *Views, device: *IDevice, object: *IHeap, desc: D.D3D12_DESCRIPTOR_HEA
     };
     h.* = .{ .notice = .{ .handle = @intFromPtr(object), .gone = gone }, .of = v, .device = @intFromPtr(device), .start = object.GetCPUDescriptorHandleForHeapStart().ptr, .gpu = gpu, .step = device.GetDescriptorHandleIncrementSize(desc.Type), .slots = slots };
     _ = v.watching.fetchAdd(1, .acq_rel);
-    defer _ = h.notice.Release();
+    defer h.notice.drop();
     {
         v.lock.lock();
         defer v.lock.unlock();
@@ -460,7 +460,7 @@ fn add(v: *Views, device: *IDevice, object: *IHeap, desc: D.D3D12_DESCRIPTOR_HEA
     _ = h.notice.put(object);
 }
 
-fn gone(n: *Notice) callconv(.c) void {
+fn gone(n: *Notice) void {
     const h: *Heap = @alignCast(@fieldParentPtr("notice", n));
     const v = h.of;
     if (!v.clearing.isHere()) {

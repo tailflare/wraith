@@ -205,8 +205,8 @@ fn forget(d: *D3D12) void {
     defer d.lock.unlock();
     d.clearing.begin();
     defer d.clearing.end();
-    var it = d.textures.keyIterator();
-    while (it.next()) |handle| d.clearing.clear(@as(*D.ID3D12Resource, @ptrFromInt(handle.*)));
+    var it = d.textures.valueIterator();
+    while (it.next()) |t| t.*.notice.takeOff();
     d.textures.clearRetainingCapacity();
 }
 
@@ -373,7 +373,7 @@ fn add(d: *D3D12, it: *D.ID3D12Resource, state: ?gpu.State) void {
     d.seen.watched(@intFromPtr(it), t);
     // It isn't known if it can't be told when it's freed
     _ = t.notice.put(it);
-    _ = t.notice.Release();
+    t.notice.drop();
 }
 
 fn describe(it: *D.ID3D12Resource, what: *const D.D3D12_RESOURCE_DESC) W.SeenTexture {
@@ -405,7 +405,7 @@ fn planesOf(format: os.sys.Win32.Graphics.Dxgi.Common.DXGI_FORMAT) u32 {
 }
 
 /// As the texture's freed, or its notice taken off.
-fn gone(n: *Notice) callconv(.c) void {
+fn gone(n: *Notice) void {
     const t: *Texture = @alignCast(@fieldParentPtr("notice", n));
     const d = t.of;
     if (!d.clearing.isHere()) {

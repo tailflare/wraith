@@ -201,6 +201,50 @@ test "textures and shaders are listed until they're freed, with how often draws 
     try testing.expectError(error.NotSeen, g.shader(ps));
 }
 
+test "D3D11 textures freed on another thread as notices come off are told once" {
+    var g: Game = try .init();
+    defer g.deinit();
+    for (0..50) |_| {
+        var all: [512]*D.ID3D11Texture2D = undefined;
+        for (&all) |*t| t.* = try g.texture(plain, null);
+        const thread = try std.Thread.spawn(.{}, struct {
+            fn run(these: []const *D.ID3D11Texture2D) void {
+                // From both ends, so some are reached together
+                for (0..these.len / 2) |i| {
+                    com.release(these[i]);
+                    com.release(these[these.len - 1 - i]);
+                }
+            }
+        }.run, .{&all});
+        g.observer.d3d11.leave();
+        thread.join();
+        try testing.expectEqual(0, g.observer.d3d11.textures.watching.load(.acquire));
+        g.observer.d3d11.enter();
+    }
+}
+
+test "a D3D11 texture is known again after notices came off, and outlives them" {
+    var g: Game = try .init();
+    const t = try g.texture(plain, null);
+    const d = &g.observer.d3d11;
+    try testing.expect(d.seen.knows(@intFromPtr(t)));
+    d.leave();
+    try testing.expect(!d.seen.knows(@intFromPtr(t)));
+    d.enter();
+    try testing.expectEqual(@intFromPtr(t), d.seeResource(@ptrCast(t)));
+    const brief = try g.texture(plain, null);
+    d.leave();
+    d.enter();
+    _ = d.seeResource(@ptrCast(brief));
+    com.release(brief);
+    try testing.expect(!d.seen.knows(@intFromPtr(brief)));
+    const device = g.chain.device;
+    _ = device.AddRef();
+    defer _ = device.Release();
+    g.deinit();
+    com.release(t);
+}
+
 test "a marked texture or shader is drawn flat, or not at all, and a replaced one as ours, though it was bound before" {
     var g: Game = try .init();
     defer g.deinit();

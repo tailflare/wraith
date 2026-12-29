@@ -188,7 +188,7 @@ pub const Pipeline = struct {
         return @ptrCast(@alignCast(out));
     }
 
-    fn gone(n: *Notice) callconv(.c) void {
+    fn gone(n: *Notice) void {
         const p: *Pipeline = @alignCast(@fieldParentPtr("notice", n));
         if (!p.of.clearing.isHere()) {
             p.of.lock.lock();
@@ -228,8 +228,8 @@ fn forget(p: *Pipelines) void {
     p.clearing.begin();
     defer p.clearing.end();
     inline for (.{ &p.all, &p.roots }) |map| {
-        var it = map.keyIterator();
-        while (it.next()) |handle| p.clearing.clear(@as(*D.ID3D12Object, @ptrFromInt(handle.*)));
+        var it = map.valueIterator();
+        while (it.next()) |x| x.*.notice.takeOff();
         map.clearRetainingCapacity();
     }
 }
@@ -307,7 +307,7 @@ fn add(p: *Pipelines, object: *D.ID3D12Object, stages: []const Stage, desc: anyt
         return err;
     };
     if (@TypeOf(desc) != @TypeOf(no_desc)) x.describe(desc, object);
-    defer _ = x.notice.Release();
+    defer x.notice.drop();
     {
         p.lock.lock();
         defer p.lock.unlock();
@@ -527,7 +527,7 @@ fn addRoot(p: *Pipelines, it: *D.ID3D12RootSignature, bytes: []const u8) error{O
     // The same as another is that one
     if (p.findRoot(@intFromPtr(it))) |x| return x.drop();
     const x = try RootSignature.create(p, @intFromPtr(it), bytes) orelse return;
-    defer _ = x.notice.Release();
+    defer x.notice.drop();
     {
         p.lock.lock();
         defer p.lock.unlock();
