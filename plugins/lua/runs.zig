@@ -49,9 +49,6 @@ const Awaiting = struct {
     life: *script.Life,
     of: ?script.DeclId,
 
-    /// Where it resumes. Null for where the promise settled.
-    queue: script.Skry.Queue,
-
     /// Its arguments, if they're used until it settles.
     room: ?*script.Room,
 };
@@ -83,7 +80,7 @@ pub fn yieldable(cx: *Call) ?*Run {
 /// From `awaited`: `cx`'s call yields until `promise` settles.
 pub fn await(cx: *Call, run: *Run, what: []const u8, inner: ?script.TypeId, promise: *const anyopaque) c_int {
     const p: *const script.AnyPromise = @ptrCast(@alignCast(promise));
-    run.awaiting = .{ .promise = p.*, .what = what, .inner = inner, .life = cx.life, .of = cx.of, .queue = cx.continuesOn(run.life.tasks), .room = cx.takeRoom() };
+    run.awaiting = .{ .promise = p.*, .what = what, .inner = inner, .life = cx.life, .of = cx.of, .room = cx.takeRoom() };
     return yielding;
 }
 
@@ -128,7 +125,7 @@ fn drive(run: *Run, from: ?State, n: c_int) void {
     const status = c.lua_resume(T, from, n, &got);
     if (status == c.LUA_YIELD) {
         c.lua_settop(T, -got - 1);
-        if (run.awaiting) |w| return w.promise.then(.owned(run, ready, gone), w.queue);
+        if (run.awaiting) |w| return w.promise.then(.owned(run, ready, gone), run.life.tasks.queue());
         if (run.on_promise) return;
         _ = c.lua_pushstring(T, "coroutine.yield() outside of a coroutine of its own");
         return finish(run, from, c.LUA_ERRRUN, 1);

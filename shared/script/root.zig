@@ -555,15 +555,6 @@ pub fn Script(comptime L: type) type {
                 return cx.room;
             }
 
-            /// Where the call's promise continues: where it settled if it moves its caller, else as a task.
-            pub fn continuesOn(cx: *const Call, tasks: W.Tasks) Skry.Queue {
-                return if (cx.moves()) .none else tasks.queue();
-            }
-
-            pub fn moves(cx: *const Call) bool {
-                return if (cx.async_version) |m| m.moves else false;
-            }
-
             pub fn fail(cx: *Call, comptime fmt: []const u8, args: anytype) Fail {
                 cx.message = std.fmt.allocPrint(cx.room.arena.allocator(), fmt, args) catch "out of memory";
                 return error.Raise;

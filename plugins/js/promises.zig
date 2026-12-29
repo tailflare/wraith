@@ -34,7 +34,7 @@ pub fn awaited(cx: *Call, name: []const u8, inner: ?script.TypeId, promise: *con
         _ = host.cancel();
         return error.OutOfMemory;
     };
-    w.* = .{ .e = e, .life = cx.life, .name = name, .inner = inner, .promise = host, .settle = settle, .moves = cx.moves() };
+    w.* = .{ .e = e, .life = cx.life, .name = name, .inner = inner, .promise = host, .settle = settle };
     _ = e.waiting.fetchAdd(1, .acq_rel);
     if (host.settled()) {
         w.finish(cx);
@@ -44,7 +44,7 @@ pub fn awaited(cx: *Call, name: []const u8, inner: ?script.TypeId, promise: *con
     e.waiters.append(&w.node);
     w.listed = true;
     w.room = cx.takeRoom();
-    host.then(.owned(w, Waiter.run, Waiter.gone), cx.continuesOn(cx.core.tasks));
+    host.then(.owned(w, Waiter.run, Waiter.gone), cx.core.tasks.queue());
     return given;
 }
 
@@ -104,9 +104,6 @@ const Waiter = struct {
     /// False once it's settled or given up on.
     listed: bool = false,
 
-    /// It carries on where the host's was settled.
-    moves: bool,
-
     /// Its arguments, if they're used until it settles.
     room: ?*script.Room = null,
 
@@ -117,7 +114,7 @@ const Waiter = struct {
     is_moving: bool = false,
 
     fn run(w: *Waiter) void {
-        if (w.moves or w.life == &w.e.core.life) return w.settled();
+        if (w.life == &w.e.core.life) return w.settled();
         const e = w.e;
         {
             e.enter();
