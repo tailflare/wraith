@@ -47,6 +47,11 @@ kind: W.ComponentKind,
 icon: []const u8,
 
 filters: bool,
+
+/// Its group in Studio, if it's `Listed`. Empty without one.
+listed: ?[]const u8,
+
+order: i32,
 hidden: bool,
 
 /// Only the newest to apply it does.
@@ -182,6 +187,8 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
         .kind = kind,
         .icon = if (u.attribute(d.attributes, "Wraith.Icon")) |x| Field.string(x, 0) orelse "" else "",
         .filters = isSaid(said, 1),
+        .listed = if (u.attribute(d.attributes, "Wraith.Listed")) |x| Field.string(x, 0) orelse "" else null,
+        .order = Field.orderOf(u, d.attributes),
         .hidden = u.attribute(d.attributes, "Wraith.Hidden") != null,
         .by_one = u.attribute(d.attributes, "Wraith.AppliedByOne") != null,
         .has = try Field.namesOf(a, u, d.attributes, "Wraith.Needs"),

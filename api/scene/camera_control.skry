@@ -127,6 +127,9 @@ trait Cameras {
 
     /// For the plugin that draws them. Null if it's unloading.
     fn drawPictures() ?CameraPictures;
+
+    /// Everything in sight moved by this, like to another map. Takes along the cameras that stay where they're put. In the game's axes and units, on its thread.
+    fn moved(by: Math.Vec3d) void;
 }
 
 /// What turns the camera with the mouse.

@@ -86,6 +86,7 @@ pub fn start(c: *Cameras, api: W.Api, internal: *Scene) void {
     c.api = api;
     c.scene = api.scene();
     c.internal = internal;
+    internal.controls.added = c;
     c.names = .init(c.a);
     c.needs(internal, true) catch return log.err("out of memory for cameras", .{});
     c.queue = api.phases().queue(W.Update, .after);
@@ -119,6 +120,7 @@ fn needs(_: *Cameras, internal: *Scene, on: bool) error{OutOfMemory}!void {
 /// On the host's plugin's task.
 pub fn stop(c: *Cameras) void {
     const internal = c.internal orelse return;
+    internal.controls.added = null;
     c.queue.drop();
     c.queue = .none;
     var i = c.owned.len;
@@ -162,6 +164,13 @@ fn applyShown(_: W.EntityId, _: ?W.ActiveCameraOverride) W.SceneError.Error!void
 fn post(c: *Cameras) void {
     if (@atomicRmw(bool, &c.posted, .Xchg, true, .acq_rel)) return;
     if (c.queue.table == null or !c.queue.post(.init(c, sync))) @atomicStore(bool, &c.posted, false, .release);
+}
+
+/// Everything they look at moved that much, and they do too.
+pub fn moved(c: *Cameras, by: Vec3d) void {
+    c.lock.lock();
+    defer c.lock.unlock();
+    for (c.made.items) |*m| m.position = m.position.add(by);
 }
 
 /// Under the lock.

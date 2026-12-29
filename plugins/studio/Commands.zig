@@ -92,6 +92,11 @@ pub fn look(x: *Commands) bool {
     return !std.meta.eql(was, x.now);
 }
 
+/// Whether it's anywhere to be orbited.
+fn hasPlace(scene: W.Scene, v: W.SceneView, pick: W.Pick) bool {
+    return pick.part.get() != null or scene.components(W.Transform).read(v, pick.entity) != null or scene.components(W.Bounds).read(v, pick.entity) != null;
+}
+
 fn read(x: *Commands) !Now {
     const scene = x.api.scene();
     const v = scene.view();
@@ -102,7 +107,7 @@ fn read(x: *Commands) !Now {
     const active = c.pictured();
     var now: Now = .{ .any = picks.len > 0, .can_fly = active != null and c.isPossible(), .flies = c.flies(), .orbits = c.orbits() };
     for (picks) |pick| {
-        if (!Camera.isCamera(v, pick.entity)) now.things = true;
+        if (!Camera.isCamera(v, pick.entity) and hasPlace(scene, v, pick)) now.things = true;
         if (above(scene, v, pick) != null) now.above = true;
     }
     now.active = picks.len == 1 and active == picks[0].entity;

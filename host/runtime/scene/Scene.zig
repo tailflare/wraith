@@ -1876,6 +1876,54 @@ pub fn camera(s: *Scene) ?W.Camera {
     return @as(*const W.Camera, @ptrCast(@alignCast(((Stored.converted(room.arena.allocator(), one.value, c) catch return null) orelse return null).ptr))).*;
 }
 
+/// Moves the pinned places of cameras, and all that's saved of an added one's. Not a change to undo. The game's thread.
+pub fn moveCameras(s: *Scene, by: Vec3d) Error!void {
+    const room = try s.scratch.take();
+    defer s.scratch.give(room);
+    const a = room.arena.allocator();
+    s.lock.lock();
+    defer s.lock.unlock();
+    const places = s.kinds.get("Wraith.Transform") orelse return;
+    const c = places.newest() orelse return;
+    const added = s.kinds.get("Wraith.AddedCamera");
+    const cameras = s.kinds.get("Wraith.Camera") orelse return;
+    for (places.edits.keys(), places.edits.values()) |entity, *x| {
+        const is_pinned = places.held.get(entity) == .pinned and s.isRead(cameras, entity);
+        if (!is_pinned and !s.isAdded(added, entity)) continue;
+        try movePlace(a, places, c, &x.from, by);
+        try movePlace(a, places, c, &x.to, by);
+    }
+    for (places.driven.keys(), places.driven.values()) |entity, *x| if (s.isAdded(added, entity)) if (x.game) |*at| try movePlace(a, places, c, at, by);
+    for (s.applyings.items) |d| for (d.entries.keys(), d.entries.values()) |key, *x| {
+        if (key.kind != places or !s.isAdded(added, key.entity)) continue;
+        try movePlace(a, places, c, &x.was, by);
+        try movePlace(a, places, c, &x.with, by);
+        if (x.left) |*at| try movePlace(a, places, c, at, by);
+    };
+}
+
+/// Under the lock.
+fn isAdded(s: *const Scene, added: ?*Kind, entity: W.EntityId) bool {
+    return s.isRead(added orelse return false, entity);
+}
+
+/// Has `at` be a `Wraith.Transform` that much further. Under the lock.
+fn movePlace(a: Allocator, places: *Kind, c: *const Component, at: **Stored, by: Vec3d) Error!void {
+    const was = try at.*.as(a, c) orelse return;
+    var to = @as(*const W.Transform, @ptrCast(@alignCast(was.ptr))).*;
+    to.position = to.position.add(by);
+    const made = try places.hold(c, .at(c.unit, c.variant, c.type, &to));
+    at.*.unref();
+    at.* = made;
+}
+
+/// Whether anything reads `entity`'s `k`. Under the lock.
+fn isRead(s: *const Scene, k: *const Kind, entity: W.EntityId) bool {
+    return for (s.readers.items) |x| {
+        if (x.handle.kind == k and x.attached.contains(entity)) break true;
+    } else false;
+}
+
 /// Like `Wraith.Scene.drawnFrom`: its world's `ActiveCameraOverride` if it's that world's active camera.
 pub fn drawnFrom(s: *Scene, camera_: W.EntityId) W.EntityId {
     s.lock.lock();
@@ -2432,6 +2480,9 @@ pub fn types(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.ComponentType
         .filters = c.filters,
         .hidden = c.hidden,
         .entities = std.math.lossyCast(u32, if (c.kind == .live) k.live.count() else k.values.count()),
+        .listed = c.listed != null,
+        .group = try Field.copied(a, c.listed orelse ""),
+        .order = c.order,
     });
     std.mem.sort(W.ComponentType, out.items, {}, struct {
         fn lessThan(_: void, x: W.ComponentType, y: W.ComponentType) bool {

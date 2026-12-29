@@ -7,6 +7,7 @@ const wraith = @import("wraith");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Things = @import("../Things.zig");
 const CameraPictures = @import("CameraPictures.zig");
+const Cameras = @import("Cameras.zig");
 const Flight = @import("Flight.zig");
 const FlyingInput = @import("FlyingInput.zig");
 const Orbit = @import("Orbit.zig");
@@ -29,6 +30,9 @@ ticks: Skry.Owned = .none,
 
 /// For the live pictures that show what these move.
 pictures: ?*CameraPictures = null,
+
+/// Those Wraith made, while the host's plugin runs.
+added: ?*Cameras = null,
 
 /// For what follows, taken before `lock`.
 grip: os.sync.Mutex = .{},
@@ -338,6 +342,20 @@ pub const Control = struct {
 
     // Under the lock
 
+    /// All it knows of is that much further.
+    fn shift(x: *Control, by: math.Vec3d) void {
+        for ([_]*?W.CameraView{ &x.put, &x.wanted, &x.began }) |v| shiftView(v, by);
+        if (x.flight) |*f| for ([_]*Flight.Pose{ &f.to, &f.now }) |p| {
+            p.position = p.position.add(by);
+        };
+        if (x.around) |*a| a.at = a.at.add(by);
+        if (x.circle) |*o| o.centre = o.centre.add(by);
+        if (x.left) |*l| {
+            shiftView(&l.from, by);
+            l.to.position = l.to.position.add(by);
+        }
+    }
+
     /// Has the camera, over those that had it before.
     fn takes(x: *Control) void {
         if (x.has or x.is_over) return;
@@ -522,6 +540,10 @@ pub const Control = struct {
     }
 };
 
+fn shiftView(v: *?W.CameraView, by: math.Vec3d) void {
+    if (v.*) |*x| x.position = x.position.add(by);
+}
+
 fn isSame(one: W.CameraView, other: W.CameraView) bool {
     const by = 1e-9;
     if (!one.position.approxEql(other.position, by) or !one.angles.approxEql(other.angles, by)) return false;
@@ -564,6 +586,13 @@ pub const Api = opaque {
             if (err == error.OutOfMemory) p.scene().say("out of memory to draw cameras", .{});
             return .none;
         };
+    }
+
+    pub fn moved(p: *Api, by: math.Vec3d) void {
+        const s = p.scene().scene;
+        if (p.of().added) |x| x.moved(by);
+        s.moveCameras(by) catch |err| p.scene().say("can't take the cameras along: {t}", .{err});
+        p.of().moved(by);
     }
 };
 
@@ -625,6 +654,18 @@ pub fn find(c: *CameraControls, of: W.CameraControl) ?*Control {
         return x;
     };
     return null;
+}
+
+/// `by` is in the game's axes.
+fn moved(c: *CameraControls, by: math.Vec3d) void {
+    const v = c.api.scene().view();
+    if (v.table == null) return;
+    defer v.drop();
+    const from = v.toWraith(W.game_entity, .{ .position = .zero, .rotation = .identity }).position;
+    const to = v.toWraith(W.game_entity, .{ .position = by, .rotation = .identity }).position;
+    c.lock.lock();
+    defer c.lock.unlock();
+    for (c.all.items) |x| x.shift(to.sub(from));
 }
 
 /// Under the lock.

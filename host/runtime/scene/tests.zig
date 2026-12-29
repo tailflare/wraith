@@ -48,7 +48,7 @@ const example_skry =
     \\struct Weather { rain: bool, [Label("Gusts"), Range(0, 1), Length] wind: f32 = 0.5, name: string = "calm" }
     \\[Component(state), AppliedByOne] struct Pace { scale: f32 = 1 }
     \\[Component(state)] struct Mix { [Combine(multiply)] rate: f64 = 1, [Combine(any)] stopped: bool, n: i32 }
-    \\[Component(state)] struct Marked {}
+    \\[Component(state), Listed("Marks"), Order(-2)] struct Marked {}
     \\[Component(cached)] struct Place { name: string }
     \\struct Plain { n: i32 }
     \\[Component(state), Needs(Plain)] struct Lost { n: i32 }
@@ -2058,11 +2058,12 @@ test "those with a component are found, whatever it is, without reading what's l
     for (v.types()) |x| {
         if (std.mem.eql(u8, x.name.slice(), "Example.Health")) {
             try testing.expectEqualStrings("heart", x.icon.slice());
-            try testing.expect(x.filters and x.hidden and x.entities == 1);
+            try testing.expect(x.filters and x.hidden and x.entities == 1 and !x.listed and x.order == 0);
             seen += 1;
         }
         if (std.mem.eql(u8, x.name.slice(), "Example.Marked")) {
-            try testing.expect(x.icon.len == 0 and !x.filters and !x.hidden and x.entities == 1);
+            try testing.expect(x.icon.len == 0 and !x.filters and !x.hidden and x.entities == 1 and x.listed and x.order == -2);
+            try testing.expectEqualStrings("Marks", x.group.slice());
             seen += 1;
         }
     }

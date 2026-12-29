@@ -32,6 +32,12 @@ attribute Component {
     filters: ?bool,
 }
 
+/// Studio lists what has it under `group`, or on a line of its own without one, as there's only ever one. By `Order`, then label.
+///
+///     [Component(cached), Icon("lightbulb"), Listed("Lights")] struct Light;
+[On(struct)]
+attribute Listed { group: ?string }
+
 /// Components the chosen entity must have. Only checked in the UI.
 ///
 ///     [Component(state)] struct Follow { [Has(Camera)] camera: EntityId }
@@ -373,6 +379,12 @@ struct ComponentType {
 
     /// How many have one.
     entities: u32,
+
+    /// It's `Listed`, and under what. Empty if there's only ever one.
+    listed: bool = false,
+    group: string = "",
+
+    order: i32 = 0,
 }
 
 /// A component of an entity's that was edited: one of the game's, or state that something applies.

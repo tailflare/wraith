@@ -103,15 +103,16 @@ fn describe(x: *Numbers, ui: Ui.View) !void {
     try x.look(scene, v);
 
     const is_any = x.picks.len > 0;
+    const has_place = p.hasPlace();
     _ = p.commands.look();
     const now = p.commands.now;
     const who = ui.with(.{ .key = .from("who"), .tone = if (is_any) .plain else .quiet }).subject(p.who);
-    if (!p.is_cameras) who.with(.{ .key = .from("freeze"), .enabled = now.can_freeze, .on = now.frozen, .icon = .from("snowflake"), .tip = .from(if (now.frozen) "Unfreeze" else "Freeze in place") }).button("", .init(p.commands, Commands.freeze));
+    if (has_place) who.with(.{ .key = .from("freeze"), .enabled = now.can_freeze, .on = now.frozen, .icon = .from("snowflake"), .tip = .from(if (now.frozen) "Unfreeze" else "Freeze in place") }).button("", .init(p.commands, Commands.freeze));
     if (!p.is_cameras) who.with(.{ .key = .from("all back"), .enabled = now.edited, .icon = .from("rotate-ccw"), .tip = .from("Reset everything on it") }).button("", .init(p.commands, Commands.reset));
-    if (!p.is_cameras) who.with(.{ .key = .from("rest"), .enabled = now.can_rest, .icon = .from("person-standing"), .tip = .from("Rest pose") }).button("", .init(p.commands, Commands.restPose));
+    if (has_place) who.with(.{ .key = .from("rest"), .enabled = now.can_rest, .icon = .from("person-standing"), .tip = .from("Rest pose") }).button("", .init(p.commands, Commands.restPose));
     const what = ui.with(.{ .key = .from("what"), .size = .small, .tone = if (is_any) .plain else .quiet }).subject(p.what);
-    if (!p.is_cameras) what.with(.{ .key = .from("parent"), .enabled = now.above, .icon = .from("corner-left-up"), .tip = .from("Select parent") }).button("", .init(p.commands, Commands.pickParents));
-    if (!p.is_cameras) what.with(.{ .key = .from("focus"), .enabled = is_any, .icon = .from("locate"), .marked = true, .tip = .from("Orbit [[key:F]]") }).button("", .init(p.commands, Commands.focus));
+    if (has_place) what.with(.{ .key = .from("parent"), .enabled = now.above, .icon = .from("corner-left-up"), .tip = .from("Select parent") }).button("", .init(p.commands, Commands.pickParents));
+    if (has_place) what.with(.{ .key = .from("focus"), .enabled = is_any, .icon = .from("locate"), .marked = true, .tip = .from("Orbit [[key:F]]") }).button("", .init(p.commands, Commands.focus));
     if (p.is_cameras) {
         const pinned = p.camera.pinnedOf(x.tops);
         what.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(Camera.pin_tip) }).button("", .init(x, pinCameras));
@@ -120,7 +121,7 @@ fn describe(x: *Numbers, ui: Ui.View) !void {
     what.with(.{ .key = .from("clear"), .enabled = is_any, .icon = .from("x"), .tip = .from("Deselect") }).button("", .init(p.commands, Commands.clear));
 
     // They have lines of their own
-    if (p.is_cameras) return;
+    if (!has_place) return;
     const can_pose = scene.components(W.SkeletonOverride).applied() == .yes;
     var enabled = x.things.items.len > 0;
     var bones: usize = 0;

@@ -318,6 +318,33 @@ const Steps = struct {
         defer control.drop();
         for (0..3) |_| s.frame();
         try testing.expectEqual(made, s.api.cameras().active().?);
+        // It goes along with what it looks at, flown or parked
+        const by: Vec3d = .init(0, 100, -5);
+        const before = places.raw(made).?;
+        control.set(.{ .position = .init(1, 2, 3), .angles = .zero, .fov = .from(1) });
+        s.frame();
+        s.api.cameras().moved(by);
+        s.frame();
+        try testing.expect(control.view().?.position.approxEql(Vec3d.init(1, 2, 3).add(by), 1e-9));
+        control.letGo();
+        s.frame();
+        try testing.expect(places.raw(made).?.position.approxEql(before.position.add(by), 1e-9));
+        // Only what's read can be told to have an edit
+        {
+            const view = scene.view();
+            defer view.drop();
+            _ = places.read(view, made);
+        }
+        s.frame();
+        try places.set(made, before);
+        try places.hold(made, .pinned);
+        s.frame();
+        s.api.cameras().moved(by);
+        for (0..2) |_| s.frame();
+        try testing.expect(places.raw(made).?.position.approxEql(before.position.add(by), 1e-9));
+        try testing.expectEqual(W.Held.pinned, places.held(made));
+        try places.letGo(made);
+        s.frame();
         // Only what was asked for lately is read
         {
             const view = scene.view();

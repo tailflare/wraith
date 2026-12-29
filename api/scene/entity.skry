@@ -11,7 +11,7 @@ struct Transform {
 }
 
 /// It's a person, creature or enemy, not just something with bones.
-[Component(cached), Icon("person-standing")]
+[Component(cached), Icon("person-standing"), Listed("Characters"), Order(-1)]
 struct Character;
 
 /// The game freed its object, and may make it again. See `Scene.detachHandle`.

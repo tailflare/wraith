@@ -1,7 +1,7 @@
 namespace Wraith;
 
 /// A view of the game's world.
-[Component(live, filters: true), Icon("camera")]
+[Component(live, filters: true), Icon("video"), Listed("Cameras"), Order(-2)]
 struct Camera {
     /// From world to camera space. Both are exactly the game's.
     view: Math.Mat4d,
