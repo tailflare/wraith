@@ -11,7 +11,8 @@ pub fn commands(api: W.Api, ui: Ui.View) void {
     ui.with(.{ .on = allowed, .tip = .from("These close or crash the game on purpose") }).command("Enable these", &.{}, .init(&here, allow));
     ui.line();
     inline for (.{
-        .{ "Abort", "Close the game right away", abort },
+        .{ "Kill", "Close the game right away, with no crash report", kill },
+        .{ "Abort", "Close the game as if it had failed, with a crash report", abort },
         .{ "Crash", "Write to address 0", crashes },
         .{ "Panic", "Panic in the workbench", panics },
         .{ "Breakpoint", "Hit an unhandled int3", breaks },
@@ -26,8 +27,17 @@ fn allow(api: *W.Api) void {
     setting.set(.{ .allowed = !setting.get().allowed });
 }
 
+/// Only codes other than 0 are reported as crashes.
+fn kill(_: *W.Api) void {
+    end(0);
+}
+
 fn abort(_: *W.Api) void {
-    _ = std.os.windows.ntdll.NtTerminateProcess(std.os.windows.GetCurrentProcess(), @fromBackingInt(3));
+    end(3);
+}
+
+fn end(code: u32) void {
+    _ = std.os.windows.ntdll.NtTerminateProcess(std.os.windows.GetCurrentProcess(), @fromBackingInt(code));
 }
 
 fn crashes(_: *W.Api) void {
