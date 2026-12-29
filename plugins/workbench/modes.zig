@@ -106,8 +106,8 @@ const work: Plan = .{ .across = .{
 /// The scene and files on the left, documents in the middle, and a wider Inspector on the right for values.
 const looking: Plan = .{ .across = .{
     .part = 0.22,
-    .first = &.{ .tabs = &.{ "scene", "assets", "history" } },
-    .second = &.{ .across = .{ .part = 0.6, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{"inspector"} } } },
+    .first = &.{ .tabs = &.{ "scene", "assets" } },
+    .second = &.{ .across = .{ .part = 0.6, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{ "inspector", "history" } } } },
 } };
 
 /// The frame, textures and shaders are tabs, with the Inspector and the live game at their right and the steps along the bottom.
