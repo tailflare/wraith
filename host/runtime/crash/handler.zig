@@ -164,4 +164,5 @@ fn filtered(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
 
 test {
     _ = reporter;
+    _ = seen;
 }

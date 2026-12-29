@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const os = @import("lib_os");
 const shared = @import("shared_crash");
 const usage = @import("lib_usage");
+const mem = @import("host_mem");
 
 const Debug = os.sys.Win32.System.Diagnostics.Debug;
 const log = std.log.scoped(.crash);
@@ -29,7 +30,13 @@ const Slot = struct {
 };
 
 var all: [slots]Slot = @splat(.{});
-var handle: ?*anyopaque = null;
+
+/// Before every other handler, and after them.
+var handles: [2]?*anyopaque = @splat(null);
+
+/// The game's exe.
+var exe: struct { base: usize = 0, size: usize = 0 } = .{};
+
 var thread: ?os.thread.Thread = null;
 var wake: os.sync.Signal = .{};
 var stopping: os.atomic.Value(bool) = .init(false);
@@ -40,21 +47,46 @@ pub fn start() !void {
     logged.store(0, .monotonic);
     thread = try os.thread.spawn("Wraith faults seen", {}, run);
     errdefer stop();
-    // Added last, so it doesn't log exceptions others handle, like our own read faults
-    handle = Debug.AddVectoredExceptionHandler(0, raised) orelse return error.CantInstall;
+    exe = .{ .base = os.module.mainBase(), .size = try os.module.imageSize(os.module.mainBase()) };
+    // Another tool's crash handler, like Dalamud's, may take the exe's and pass nothing on
+    handles[0] = Debug.AddVectoredExceptionHandler(1, raisedInExe) orelse return error.CantInstall;
+    // Elsewhere others handle some, like our own read faults, so those aren't logged
+    handles[1] = Debug.AddVectoredExceptionHandler(0, raisedElsewhere) orelse return error.CantInstall;
 }
 
 pub fn stop() void {
-    if (handle) |h| _ = Debug.RemoveVectoredExceptionHandler(h);
-    handle = null;
+    for (&handles) |*h| {
+        if (h.*) |x| _ = Debug.RemoveVectoredExceptionHandler(x);
+        h.* = null;
+    }
     stopping.store(true, .release);
     wake.set();
     if (thread) |t| t.join();
     thread = null;
 }
 
+fn raisedInExe(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
+    if (isInExe(info)) note(info);
+    return Debug.EXCEPTION_CONTINUE_SEARCH;
+}
+
+fn raisedElsewhere(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
+    if (!isInExe(info)) note(info);
+    return Debug.EXCEPTION_CONTINUE_SEARCH;
+}
+
+fn isInExe(info: *const Debug.EXCEPTION_POINTERS) bool {
+    const ip = ipOf(info.ContextRecord.?);
+    // Our own reads are only in it in tests
+    return ip -% exe.base < exe.size and !mem.probe.isOurs(ip);
+}
+
+fn ipOf(context: *const Debug.CONTEXT) usize {
+    return if (builtin.cpu.arch == .x86) context.Eip else context.Rip;
+}
+
 /// On the thread at fault, which may hold any lock.
-fn raised(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
+fn note(info: *Debug.EXCEPTION_POINTERS) void {
     const record = info.ExceptionRecord.?;
     switch (@as(u32, @bitCast(@backingInt(record.ExceptionCode)))) {
         // Access violations, and bad pages, instructions, alignment and integer maths. Not C++'s throws
@@ -63,7 +95,6 @@ fn raised(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
         1, shared.panic_code => copy(record, info.ContextRecord.?),
         else => {},
     }
-    return Debug.EXCEPTION_CONTINUE_SEARCH;
 }
 
 fn copy(record: *const Debug.EXCEPTION_RECORD, context: *const Debug.CONTEXT) void {
@@ -72,7 +103,7 @@ fn copy(record: *const Debug.EXCEPTION_RECORD, context: *const Debug.CONTEXT) vo
     } else return;
     const x86 = builtin.cpu.arch == .x86;
     s.what = .of(record);
-    s.ip = if (x86) context.Eip else context.Rip;
+    s.ip = ipOf(context);
     s.thread = os.thread.currentId();
     s.message = if (s.what.code == shared.panic_code and record.NumberParameters >= 2) said(record.ExceptionInformation[0], record.ExceptionInformation[1]) else &.{};
     s.stack_len = 0;
@@ -135,4 +166,42 @@ fn write(s: *const Slot) void {
         if (found == 0) "no code addresses" else stack.written(),
     });
     if (logged.load(.monotonic) == most) log.warn("too many faults, not logging any more", .{});
+}
+
+const testing = std.testing;
+
+/// Takes calls to what isn't code, as another tool's handler would.
+fn takeCall(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
+    if (info.ExceptionRecord.?.ExceptionCode != os.sys.Win32.Foundation.STATUS_ACCESS_VIOLATION) return Debug.EXCEPTION_CONTINUE_SEARCH;
+    const context = info.ContextRecord.?;
+    // Returns to the caller
+    if (builtin.cpu.arch == .x86) {
+        context.Eip = @as(*const u32, @ptrFromInt(context.Esp)).*;
+        context.Esp += 4;
+    } else {
+        context.Rip = @as(*const u64, @ptrFromInt(context.Rsp)).*;
+        context.Rsp += 8;
+    }
+    return Debug.EXCEPTION_CONTINUE_EXECUTION;
+}
+
+test "logs a fault in the exe that another handler takes, but not one elsewhere" {
+    const level = testing.log_level;
+    testing.log_level = .err;
+    defer testing.log_level = level;
+    const theirs = Debug.AddVectoredExceptionHandler(1, takeCall) orelse return error.CantInstall;
+    defer _ = Debug.RemoveVectoredExceptionHandler(theirs);
+    const page = try testing.allocator.alloc(u8, 16);
+    defer testing.allocator.free(page);
+    for ([_]usize{ os.module.mainBase(), @intFromPtr(page.ptr) }, [_]u32{ 1, 0 }) |at, expected| {
+        {
+            try start();
+            defer stop();
+            var target = at;
+            const call: *const fn () callconv(.c) void = @ptrFromInt(@as(*volatile usize, &target).*);
+            call();
+        }
+        flush();
+        try testing.expectEqual(expected, logged.load(.monotonic));
+    }
 }
