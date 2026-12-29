@@ -107,16 +107,22 @@ fn ofUnrealBinaries(arena: std.mem.Allocator, io: std.Io, dir: []const u8, exe_n
 pub fn unrealExe(arena: std.mem.Allocator, io: std.Io, dir: []const u8, starter: ?[]const u8) error{OutOfMemory}!?[]const u8 {
     const stem = if (starter) |s| std.fs.path.stem(s) else "";
     var first: ?[]const u8 = null;
+    // Some studios rename theirs
+    var renamed: ?[]const u8 = null;
     for (try exes.list(arena, io, dir, null)) |e| {
         const path = e.path.slice();
-        if (!std.ascii.endsWithIgnoreCase(path, "-shipping.exe")) continue;
         const binaries = std.fs.path.dirname(std.fs.path.dirname(path) orelse continue) orelse continue;
         if (!std.ascii.eqlIgnoreCase(std.fs.path.basename(binaries), "Binaries")) continue;
-        const project = std.fs.path.basename(std.fs.path.dirname(binaries) orelse continue);
+        const folder = std.fs.path.dirname(binaries) orelse continue;
+        if (!std.ascii.endsWithIgnoreCase(path, "-shipping.exe")) {
+            if (renamed == null and try (try Folder.list(arena, io, folder)).has(arena, io, "Content\\Paks")) renamed = path;
+            continue;
+        }
+        const project = std.fs.path.basename(folder);
         if (stem.len > 0 and std.ascii.eqlIgnoreCase(project, stem)) return path;
         if (first == null) first = path;
     }
-    return first;
+    return first orelse renamed;
 }
 
 const exes = @import("exes.zig");
@@ -157,6 +163,11 @@ test "an Unreal game's Shipping exe, not the one that starts it" {
     const shipping = (try unrealExe(tree.arena(), testing.io, tree.root, tree.path("Kai.exe"))).?;
     try testing.expect(std.ascii.endsWithIgnoreCase(shipping, "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe"));
     try testing.expect(try unrealExe(tree.arena(), testing.io, tree.root, null) != null);
+
+    var renamed: Tree = try .init(&.{ "kai.exe", "Engine\\Binaries\\Win64\\Tool.exe", "End\\Binaries\\Win64\\kai_.exe", "End\\Content\\Paks\\Kai.pak" });
+    defer renamed.deinit();
+    const found = (try unrealExe(renamed.arena(), testing.io, renamed.root, renamed.path("kai.exe"))).?;
+    try testing.expect(std.ascii.endsWithIgnoreCase(found, "End\\Binaries\\Win64\\kai_.exe"));
 
     var none: Tree = try .init(&.{ "Kai.exe", "Engine\\Binaries\\ThirdParty\\" });
     defer none.deinit();
