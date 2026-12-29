@@ -140,7 +140,6 @@ pub fn build(p: *Textures, a: std.mem.Allocator, in: Ui.View) !void {
 fn draw(p: *Textures, d: Ui.Draw, all: Vec2f) void {
     const colors = d.colors();
     const r = &p.shared.rendering;
-    r.small.tidy();
     _ = p.said.reset(.retain_capacity);
     if (p.all.items.len == 0) {
         const says = if (p.filter.items.len > 0) "No matches." else if (r.taken.taking != null) "Taking a frame..." else if (p.scope == .step) "This step uses none." else if (p.scope == .draw) "This draw uses none." else "None yet.";
@@ -172,7 +171,7 @@ fn draw(p: *Textures, d: Ui.Draw, all: Vec2f) void {
         const is_picked = if (p.picked) |one| names.keyOf(&one) == names.keyOf(x) else false;
         d.rect(at, size, if (is_picked) colors.selected else colors.card, 0, 0);
         const room: Vec2f = .{ .x = side, .y = side };
-        if (r.small.get(names.keyOf(x), x)) |one| one.draw(d.within(at, room), room);
+        r.small.draw(d.within(at, room), room, .{ .now = x });
         d.rect(at, size, if (is_picked) colors.accent else if (is_over) colors.lineOn else colors.lineStrong, 0, 1);
         _ = label.put(d, .{ .x = at.x + 6, .y = at.y + side + 2 }, side - 12, .left, if (is_picked) colors.accent else colors.soft, names.shortSize(p.said.allocator(), x));
         if (p.shared.replacing.has(x)) {

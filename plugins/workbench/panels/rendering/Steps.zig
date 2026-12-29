@@ -318,7 +318,6 @@ fn draw(p: *Steps, d: Ui.Draw, all: Vec2f) void {
     const t = &r.taken;
     r.hover = null;
     hear(d, r);
-    r.small.tidy();
     if (t.frame == null or all.x < 4 * edge) return;
     const colors = d.colors();
     const count = t.steps.len + 1;

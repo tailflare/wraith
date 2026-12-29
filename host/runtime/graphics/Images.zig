@@ -15,6 +15,7 @@ const Matches = @import("Matches.zig");
 const Reads = @import("Reads.zig");
 const TextureView = @import("TextureView.zig");
 const Phases = @import("Phases.zig");
+const PictureCache = @import("PictureCache.zig");
 const Things = @import("../Things.zig");
 const Textures = host_gpu.Textures;
 const Replaced = host_gpu.Replaced;
@@ -360,6 +361,13 @@ pub const Api = opaque {
         var image = known(what, pixels) catch |err| return .from(explained(things, err));
         image.pixels = gpa.dupe(u8, image.pixels) catch |err| return .from(explained(things, err));
         return made(things, image);
+    }
+
+    pub fn pictureCache(x: *Api, load: PictureCache.Load) W.PictureCache {
+        return PictureCache.create(@ptrCast(@alignCast(x)), load) catch {
+            load.drop();
+            return .none;
+        };
     }
 };
 

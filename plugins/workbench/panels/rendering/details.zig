@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const lib_view = @import("lib_view");
-const listing = @import("../Rows.zig");
 const names = @import("names.zig");
 const Pictures = @import("Small.zig");
 const units = @import("../../units.zig");
@@ -48,8 +47,6 @@ fn open(shared: *Shared, what: Rendering.Thing) void {
 /// A texture's picture.
 const Small = struct {
     shared: *Shared,
-    handle: u64,
-
     /// Null for what's only drawn into, like the window's own.
     what: ?W.SeenTexture,
 
@@ -59,23 +56,22 @@ const Small = struct {
 
     fn draw(x: *Small, d: Ui.Draw, size: Vec2f) void {
         const all = &x.shared.rendering.small;
-        const one = (if (x.after) |after| all.after(listing.keyOf(.{ "left", x.handle, after.copy orelse 0, x.is_large }), after) else if (x.what) |*what| all.get(if (x.is_large) listing.keyOf(.{ "large", x.handle }) else names.keyOf(what), what) else null) orelse return;
-        one.is_large = x.is_large;
-        one.draw(d, size);
+        const what: Pictures.What = if (x.after) |after| .{ .after = after } else if (x.what) |*what| .{ .now = what } else return;
+        if (x.is_large) all.drawLarge(d, size, what) else all.draw(d, size, what);
     }
 };
 
 /// `high`, and as wide as there's room for.
 fn picture(f: Facts, ui: Ui.View, what: *const W.SeenTexture, after: ?Pictures.After, high: f32) !void {
     const x = try f.a.create(Small);
-    x.* = .{ .shared = f.shared, .handle = what.handle, .what = what.*, .after = after, .is_large = true };
+    x.* = .{ .shared = f.shared, .what = what.*, .after = after, .is_large = true };
     ui.with(.{ .key = .from("picture") }).canvas(high, .init(x, Small.draw));
 }
 
 /// In a row, `side` across. As pass `pass` of the taken frame had it.
 pub fn thumbnail(shared: *Shared, a: std.mem.Allocator, row: Ui.View, handle: u64, what: ?W.SeenTexture, pass: ?u32, side: f32) !void {
     const x = try a.create(Small);
-    x.* = .{ .shared = shared, .handle = handle, .what = what, .after = shared.rendering.taken.after(handle, pass) };
+    x.* = .{ .shared = shared, .what = what, .after = shared.rendering.taken.after(handle, pass) };
     row.with(.{ .key = .from("picture"), .width = side }).canvas(side, .init(x, Small.draw));
 }
 

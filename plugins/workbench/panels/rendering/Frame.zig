@@ -9,7 +9,6 @@ const lib_view = @import("lib_view");
 const Shared = @import("../../Shared.zig");
 const Ghost = @import("../../Ghost.zig");
 const Steps = @import("Steps.zig");
-const listing = @import("../Rows.zig");
 const names = @import("names.zig");
 const Texture = @import("../assets/Texture.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -316,9 +315,8 @@ fn hovered(p: *Frame, d: Ui.Draw, all: Vec2f) void {
     const card = d.within(.{ .x = std.math.clamp(part * all.x - hover_w / 2, 0, all.x - hover_w), .y = all.y - high }, size);
     card.rect(.zero, size, colors.card, 0, 0);
     if (s.target) |into| {
-        const place = t.places[i];
         const room: Vec2f = .{ .x = hover_w, .y = hover_h };
-        if (r.small.after(listing.keyOf(.{ "step", place.handle, place.nth }), t.after(into.handle, i) orelse .{ .pass = i, .handle = into.handle, .copy = null })) |small| small.draw(card.within(.zero, room), room);
+        r.small.draw(card.within(.zero, room), room, .{ .after = t.after(into.handle, i) orelse .{ .pass = i, .handle = into.handle, .copy = null } });
     }
     const y = high - hover_says_h;
     const a = p.said.allocator();

@@ -71,14 +71,14 @@ pub fn init(a: std.mem.Allocator, api: W.Api) Rendering {
 
 /// Once `shared` is where it stays.
 pub fn open(r: *Rendering, shared: *Shared) void {
-    r.small = .init(shared);
+    r.small.start(shared);
     r.taken.small = &r.small;
 }
 
 pub fn deinit(r: *Rendering) void {
     r.show(false);
-    r.small.deinit();
     r.taken.deinit();
+    r.small.deinit();
 }
 
 fn drop(x: *Skry.Owned) void {

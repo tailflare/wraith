@@ -1,7 +1,10 @@
 //! Pictures of the game's textures, now or as a step ends, for as long as they're drawn here.
 
 const std = @import("std");
+const io = @import("shared_builtin").io;
 const Shared = @import("../../Shared.zig");
+const listing = @import("../Rows.zig");
+const names = @import("names.zig");
 const units = @import("../../units.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
@@ -13,150 +16,153 @@ const Small = @This();
 const side = 128;
 const step_side = 256;
 
-/// More than this many, those not drawn for a while go.
-const most = 256;
+/// With more textures than this, their pictures start again.
+const most = 4096;
+
+/// A large one that hasn't been drawn for this long goes.
 const unused_ns = 10 * std.time.ns_per_s;
 
 shared: *Shared,
 
-/// By their rows' keys.
-all: std.hash_map.Auto(u64, *One) = .empty,
+/// Of textures as the game has them.
+textures: Pictures = .{},
 
-/// What steps are of, and which one it is.
+/// Of what steps left, made again for each frame.
+steps: Pictures = .{},
+
+/// What `steps` are of.
 frame: ?W.DrawnFrame = null,
-turn: u32 = 0,
+
+/// By what they're of.
+large: std.hash_map.Auto(u64, Large) = .empty,
 
 /// A texture as a pass left it, and which copy has that.
 pub const After = struct { pass: u32, handle: u64, copy: ?u32 };
 
 pub const What = union(enum) {
     /// A texture as the game has it.
-    now: u64,
+    now: *const W.SeenTexture,
 
     after: After,
 
-    fn isSame(x: What, y: What) bool {
-        // Most steps leave most textures as they were
-        if (x == .after and y == .after) return x.after.handle == y.after.handle and std.meta.eql(x.after.copy, y.after.copy);
-        return std.meta.eql(x, y);
+    /// The same for steps that left a texture as it was.
+    fn key(x: What) u64 {
+        return switch (x) {
+            .now => |t| names.keyOf(t),
+            .after => |t| listing.keyOf(.{ t.handle, t.copy orelse std.math.maxInt(u32) }),
+        };
     }
 };
 
-pub const One = struct {
-    of: *Small,
-    what: What,
-    picture: Ui.Picture = .none,
+/// Pictures, and what they're of by the same keys.
+const Pictures = struct {
+    small: *Small = undefined,
+    cache: W.PictureCache = .none,
 
-    /// In place of `picture`, for one that's drawn large, at its full size and live.
-    view: W.TextureView = .none,
+    lock: std.Io.Mutex = .init,
 
-    is_large: bool = false,
+    /// The pass isn't used for a texture as it is now.
+    all: std.hash_map.Auto(u64, struct { handle: u64, pass: ?u32 }) = .empty,
 
-    /// The frame's it was made for.
-    turn: u32 = 0,
-
-    drawn_at: u64 = 0,
-
-    fn forget(x: *One) void {
-        x.picture.drop();
-        x.picture = .none;
-        x.view.drop();
-        x.view = .none;
+    fn draw(p: *Pictures, d: Ui.Draw, all: Vec2f, what: What) void {
+        const a = p.small.shared.a;
+        if (p.all.count() > most) p.clear();
+        if (p.cache.table == null) p.cache = p.small.shared.api.images().pictureCache(.init(p, load));
+        if (p.cache.table == null) return;
+        const key = what.key();
+        {
+            p.lock.lockUncancelable(io);
+            defer p.lock.unlock(io);
+            p.all.put(a, key, switch (what) {
+                .now => |t| .{ .handle = t.handle, .pass = null },
+                .after => |t| .{ .handle = t.handle, .pass = t.pass },
+            }) catch return;
+        }
+        _ = p.cache.draw(d, key, .zero, all);
     }
 
-    pub fn draw(x: *One, d: Ui.Draw, all: Vec2f) void {
-        const s = x.of;
-        x.drawn_at = units.nanos(s.shared.api);
-        // Another frame's step is another picture
-        if (x.what == .after and x.turn != s.turn) x.forget();
-        x.turn = s.turn;
-        if (x.is_large) return x.drawLarge(d, all);
-        if (x.picture.table == null) x.picture = switch (x.what) {
-            .now => |handle| s.shared.api.graphics().preview(handle, side),
-            .after => |t| if (s.frame) |f| f.previewAfter(t.pass, t.handle, step_side) else .none,
+    /// In a task.
+    fn load(p: *Pictures, key: u64) Ui.Picture {
+        const of = of: {
+            p.lock.lockUncancelable(io);
+            defer p.lock.unlock(io);
+            break :of p.all.get(key) orelse return .none;
         };
-        d.rect(.zero, all, d.colors().well, 2, 0);
-        if (x.picture.table == null) return;
-        const size = x.picture.size();
-        if (size.x < 1 or size.y < 1) return;
-        const drawn = size.scale(@min(all.x / size.x, all.y / size.y));
-        d.picture(x.picture, all.sub(drawn).scale(0.5), drawn, 0xFFFFFFFF, false);
+        const pass = of.pass orelse return p.small.shared.api.graphics().preview(of.handle, side);
+        return if (p.small.frame) |f| f.previewAfter(pass, of.handle, step_side) else .none;
     }
 
-    fn drawLarge(x: *One, d: Ui.Draw, all: Vec2f) void {
-        const s = x.of;
-        if (x.view.table == null) x.view = switch (x.what) {
-            .now => |handle| s.shared.api.graphics().view(handle, .{}),
-            .after => |t| if (s.frame) |f| f.viewAfter(t.pass, t.handle) else .none,
-        };
-        d.rect(.zero, all, d.colors().well, 2, 0);
-        if (x.view.table == null) return;
-        const info = x.view.info();
-        const size: Vec2f = if (info) |i| .{ .x = @floatFromInt(i.size.width), .y = @floatFromInt(i.size.height) } else .{ .x = 1, .y = 1 };
-        const drawn = size.scale(@min(all.x / size.x, all.y / size.y));
-        // Drawing it is what asks for it
-        x.view.draw(d, all.sub(drawn).scale(0.5), drawn, .{ .alpha = false, .isStretched = if (info) |i| i.data else false }, false);
+    /// Waits for one that's loading.
+    fn clear(p: *Pictures) void {
+        p.cache.drop();
+        p.cache = .none;
+        p.all.clearRetainingCapacity();
     }
 };
 
-pub fn init(shared: *Shared) Small {
-    return .{ .shared = shared };
+/// At its full size, and live.
+const Large = struct {
+    view: W.TextureView,
+    drawn_at: u64,
+};
+
+/// `s` can't move after.
+pub fn start(s: *Small, shared: *Shared) void {
+    s.* = .{ .shared = shared };
+    s.textures.small = s;
+    s.steps.small = s;
 }
 
 pub fn deinit(s: *Small) void {
-    var it = s.all.valueIterator();
-    while (it.next()) |x| s.free(x.*);
-    s.all.deinit(s.shared.a);
+    s.follow(null);
+    s.textures.clear();
+    for ([_]*Pictures{ &s.textures, &s.steps }) |p| p.all.deinit(s.shared.a);
+    s.large.deinit(s.shared.a);
 }
 
-fn free(s: *Small, x: *One) void {
-    x.forget();
-    s.shared.a.destroy(x);
+pub fn draw(s: *Small, d: Ui.Draw, all: Vec2f, what: What) void {
+    d.rect(.zero, all, d.colors().well, 2, 0);
+    (switch (what) {
+        .now => &s.textures,
+        .after => &s.steps,
+    }).draw(d, all, what);
 }
 
-/// The one for `what`, whose row is `key`. Good until the panel's next built.
-pub fn get(s: *Small, key: u64, what: *const W.SeenTexture) ?*One {
-    return s.find(key, .{ .now = what.handle });
-}
-
-/// The one of what a pass leaves, whose `key` is the same in the next frame.
-pub fn after(s: *Small, key: u64, what: After) ?*One {
-    return s.find(key, .{ .after = what });
-}
-
-/// What `after` is of from here. Before the one it was is dropped.
-pub fn follow(s: *Small, frame: ?W.DrawnFrame) void {
-    s.frame = frame;
-    s.turn +%= 1;
-}
-
-fn find(s: *Small, key: u64, what: What) ?*One {
-    const entry = s.all.getOrPut(s.shared.a, key) catch return null;
-    if (!entry.found_existing) {
-        const x = s.shared.a.create(One) catch {
-            _ = s.all.remove(key);
-            return null;
-        };
-        x.* = .{ .of = s, .what = what, .drawn_at = units.nanos(s.shared.api) };
-        entry.value_ptr.* = x;
-        return x;
-    }
-    const x = entry.value_ptr.*;
-    // Another texture's the same row's now
-    if (!x.what.isSame(what)) x.forget();
-    x.what = what;
-    return x;
-}
-
-/// Frees those not seen lately, if there are many. As the panel's built, before `get`.
-pub fn tidy(s: *Small) void {
-    if (s.all.count() <= most) return;
+pub fn drawLarge(s: *Small, d: Ui.Draw, all: Vec2f, what: What) void {
+    d.rect(.zero, all, d.colors().well, 2, 0);
     const now = units.nanos(s.shared.api);
+    s.tidy(now);
+    const entry = s.large.getOrPut(s.shared.a, what.key()) catch return;
+    if (!entry.found_existing) entry.value_ptr.view = switch (what) {
+        .now => |t| s.shared.api.graphics().view(t.handle, .{}),
+        .after => |t| if (s.frame) |f| f.viewAfter(t.pass, t.handle) else .none,
+    };
+    entry.value_ptr.drawn_at = now;
+    const view = entry.value_ptr.view;
+    if (view.table == null) return;
+    const info = view.info();
+    const size: Vec2f = if (info) |i| .{ .x = @floatFromInt(i.size.width), .y = @floatFromInt(i.size.height) } else .{ .x = 1, .y = 1 };
+    const drawn = size.scale(@min(all.x / size.x, all.y / size.y));
+    // Drawing it is what asks for it
+    view.draw(d, all.sub(drawn).scale(0.5), drawn, .{ .alpha = false, .isStretched = if (info) |i| i.data else false }, false);
+}
+
+/// What steps are of from here. Before the one it was is dropped.
+pub fn follow(s: *Small, frame: ?W.DrawnFrame) void {
+    s.steps.clear();
+    var it = s.large.valueIterator();
+    while (it.next()) |x| x.view.drop();
+    s.large.clearRetainingCapacity();
+    s.frame = frame;
+}
+
+/// Drops large ones that aren't drawn any more.
+fn tidy(s: *Small, now: u64) void {
     while (true) {
-        var it = s.all.iterator();
-        const key = while (it.next()) |e| {
-            if (now -| e.value_ptr.*.drawn_at > unused_ns) break e.key_ptr.*;
+        var it = s.large.iterator();
+        const key = while (it.next()) |x| {
+            if (now -| x.value_ptr.drawn_at > unused_ns) break x.key_ptr.*;
         } else return;
-        s.free(s.all.fetchRemove(key).?.value);
+        s.large.fetchRemove(key).?.value.view.drop();
     }
 }

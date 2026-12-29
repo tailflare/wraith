@@ -100,6 +100,15 @@ trait Image: Skry.Owned {
     [Parks] fn view() ImageError!TextureView;
 }
 
+/// Pictures by a number of your own, like an icon's id. Each is loaded as it's first drawn, and dropped once it isn't for 10 seconds. Any thread.
+trait PictureCache: Skry.Owned {
+    /// The one for `key` in the middle of the area, as big as fits. False if it isn't there yet.
+    fn draw(draw: Ui.Draw, key: u64, at: Math.Vec2f, size: Math.Vec2f) bool;
+
+    /// Drops the one for `key`, so it's loaded again the next time it's drawn.
+    fn forget(key: u64) void;
+}
+
 /// Any thread.
 trait Images {
     /// Decodes `file` to `to`, or its own format by default. Float images are `scrgb`.
@@ -107,6 +116,9 @@ trait Images {
 
     /// One of `pixels`, which are copied, laid out as `Image.pixels` has them.
     fn make(info: ImageInfo, pixels: []const u8) ImageError!Image;
+
+    /// `load` is called in a task, one at a time, with the newest first, and what's been scrolled past left out. Dropping the cache waits for it.
+    fn pictureCache(load: fn(key: u64) ?Ui.Picture) ?PictureCache;
 }
 
 error CaptureError {

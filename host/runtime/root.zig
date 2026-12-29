@@ -58,5 +58,6 @@ test {
     _ = Tasks;
     _ = Usage;
     _ = Runtime;
+    _ = @import("graphics/PictureCache.zig");
     _ = @import("graphics/Shaders.zig");
 }
