@@ -11,92 +11,81 @@ struct CameraView {
     fov: ?f64 = null,
 }
 
-/// Where a flight's input comes from.
+/// What the player flies a camera with.
 enum FlyFrom {
-    /// Takes the game's keyboard, mouse and controllers.
+    /// The game's keyboard, mouse and controllers.
     game,
 
-    /// The keys in tool windows, and the mouse from `CameraFlight.mouse`.
-    tools,
-
-    /// Only from calls.
-    calls,
+    /// The mouse held on a `LivePicture`, and the keys in tool windows.
+    picture,
 }
 
-/// The player's input for one frame of flying.
-struct FlightInput {
-    /// Since the last frame.
-    seconds: f64,
+/// A point a camera circles.
+struct CameraOrbit {
+    /// In Wraith's space.
+    at: Math.Vec3d,
 
-    /// Each from -1 to 1: right, up and ahead.
-    move: Math.Vec3d,
-
-    /// In radians, right and up.
-    right: f64,
-
-    up: f64,
-
-    /// To the left, in radians.
-    roll: f64,
-
-    /// In, as a part of the field of view.
-    zoom: f64,
-
-    /// Forward, in wheel notches.
-    closer: f64,
-
-    /// The roll is to be taken out.
-    level: bool,
-
-    /// In meters a second.
-    speed: f64,
-
-    /// Seconds to get to where it's told to be.
-    smoothing: f64,
+    /// From 0.2 to 100 meters. Null for as far as the camera is.
+    distance: ?f64 = null,
 }
 
-/// Moves a control's camera with the player's input and settings, while the control has the camera. Dropping it leaves the camera there. Any thread.
-trait CameraFlight: Skry.Owned {
-    /// Where it's going. Null until it has a camera.
-    fn target() ?CameraView;
+/// A camera that was moved, where it was left.
+struct CameraRest {
+    camera: EntityId,
 
-    /// Goes there smoothly, turning the short way.
-    fn goTo(view: CameraView) void;
+    /// As its own components.
+    drawn: DrawnCamera,
 
-    /// The mouse for `tools`, in pixels and wheel notches.
-    fn mouse(x: f64, y: f64, wheel: f64) void;
-
-    /// Moves forward, in wheel notches.
-    fn closer(notches: f64) void;
-
-    /// Has `by` move it instead, on the game's thread each frame, like to orbit something. Null from it stays put. Null `by` flies on from there.
-    ///
-    ///     flight.steer(orbit);
-    fn steer(by: ?fn(input: FlightInput) ?CameraView) void;
+    /// Where it was before.
+    from: CameraView,
 }
 
-/// Has the game's camera, whichever that is, or the one it chose, until dropped. The newest counts, and starts from where the camera is. Any thread.
+/// Moves one camera: the game's, whichever that is, or the one it chose. Any thread.
+///
+/// It has the camera from the first call that moves it until `letGo`, starting from where the camera is. The newest to take the same camera wins.
 trait CameraControl: Skry.Owned {
-    /// Whether it's the newest, so the camera's its.
+    /// Whether the camera's its right now.
     fn isActive() bool;
 
-    /// The camera it's moving. Null while it isn't active or the game has none.
+    /// The one it chose. Null for the game's, and once that one's gone.
     fn camera() ?EntityId;
+
+    /// Moves `camera` from here on, or the game's for null. The one before is left as by `letGo`, after `rests`.
+    fn choose(camera: ?EntityId) void;
 
     /// Where it has the camera. Null until it's had one.
     fn view() ?CameraView;
 
+    /// Where the camera's going.
+    fn target() ?CameraView;
+
     /// Puts the camera there at once.
     fn set(view: CameraView) void;
 
-    /// The same as `view`, as its camera's own components.
-    fn drawn() ?DrawnCamera;
+    /// Goes there smoothly, turning the short way. Without a `fov` it keeps its own. While it orbits, it only turns and zooms.
+    fn goTo(view: CameraView) void;
 
-    /// Lets the player fly it, instead of any flight before.
-    fn fly(from: FlyFrom) ?CameraFlight;
+    /// Turns to a point and circles it, also when flown. If it does already, moves the point. Null flies freely again.
+    ///
+    ///     control.orbit({ at: head });
+    fn orbit(around: ?CameraOrbit) void;
 
-    /// Moves `camera` from here on, whether or not it's the active one. Null for whichever is.
-    fn choose(camera: ?EntityId) void;
+    /// Null while it flies freely.
+    fn orbiting() ?CameraOrbit;
+
+    /// Lets the player fly it with the game's input, or stops it where it is.
+    fn fly(on: bool) void;
+
+    /// Null while the player isn't flying it.
+    fn flying() ?FlyFrom;
+
+    /// The game has its camera back, till it's moved again.
+    fn letGo() void;
+
+    /// Calls `by` on the game's thread each time the camera's been moved and comes to rest, then lets go of it. With null it's held where it is.
+    ///
+    ///     control.rests(saveShot);
+    fn rests(by: ?fn(rest: CameraRest) void) void;
 }
 
 /// A camera a `LivePicture` shows, to be drawn into a texture.
@@ -127,10 +116,10 @@ trait Cameras {
     /// Whether a plugin can move that one.
     fn canMove() bool;
 
-    /// Takes the camera. `title` says what for, like `Freecam`. Null if the plugin is unloading.
+    /// For moving a camera. `title` says what for, like `Freecam`. Null if the plugin is unloading.
     ///
     ///     control = api.cameras().control("Photo mode");
-    ///     flight = control.fly(game);
+    ///     control.fly(true);
     fn control(title: string) ?CameraControl;
 
     /// Whether a plugin can draw any camera for a `LivePicture`.

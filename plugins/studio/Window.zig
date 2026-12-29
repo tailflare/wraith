@@ -135,7 +135,7 @@ fn frame(w: *Window, seen: bool) void {
     if (!seen) w.marks.setPicking(false);
     w.marks.follow(seen);
     w.handles.follow(seen);
-    if (!seen) return w.picture.letGo();
+    if (!seen) return;
     w.cast.follow();
     const toggled = w.added.toggleChanges();
     if (toggled != w.toggled) {
@@ -145,9 +145,9 @@ fn frame(w: *Window, seen: bool) void {
     if (w.commands.look()) for ([_]W.DockPanel{ w.cast.panel, w.picture.panel, w.details.panel }) |one| if (one.table != null) one.changed();
     const shown: Shown = .{
         .state = w.mover.state(),
-        .flies = w.mover.flies.load(.acquire),
+        .flies = w.mover.flies(),
         .can = w.mover.isPossible(),
-        .orbits = w.mover.orbits.load(.acquire),
+        .orbits = w.mover.orbits(),
         .for_orbit = w.marks.for_orbit.load(.acquire),
         .picking = w.marks.picking.load(.acquire),
         .up = w.handles.up.load(.acquire),

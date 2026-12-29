@@ -6,6 +6,7 @@ const gpu = @import("lib_gpu");
 const math = @import("lib_math");
 const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
+const CameraControls = @import("CameraControls.zig");
 const Things = @import("../Things.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -30,6 +31,9 @@ all: std.ArrayList(*One) = .empty,
 drawers: std.ArrayList(*Drawer) = .empty,
 
 last_id: u32 = 0,
+
+/// Null in tests without the host's plugin.
+controls: ?*CameraControls = null,
 
 pub const One = struct {
     id: u32,

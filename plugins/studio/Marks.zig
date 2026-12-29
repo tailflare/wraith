@@ -413,7 +413,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
 pub fn orbited(m: *const Marks, view: W.SceneView) ?math.Vec3d {
     const picks = m.picker.all();
     const c = m.mover;
-    if (picks.len != 1 or !c.orbits.load(.acquire) or c.pictured() != picks[0].entity) return null;
+    if (picks.len != 1 or !c.orbits() or c.pictured() != picks[0].entity) return null;
     const pivot = c.pivotNow() orelse return null;
     return view.fromWraith(picks[0].entity, .{ .position = pivot.at, .rotation = .identity }).position;
 }

@@ -36,9 +36,6 @@ lock: std.Io.Mutex = .init,
 
 control: W.CameraControl = .none,
 
-/// None while it's parked.
-flight: W.CameraFlight = .none,
-
 pausing: W.Drive(W.Speed) = .none,
 
 /// The strip and the keys, till it's off.
@@ -105,13 +102,11 @@ pub fn stop(f: *Freecam) void {
     if (f.flying_keys.table != null) f.flying_keys.enable(false);
     f.lock.lockUncancelable(io);
     const control = f.control;
-    const flight = f.flight;
     const pausing = f.pausing;
     f.control = .none;
-    f.flight = .none;
     f.pausing = .none;
     f.lock.unlock(io);
-    inline for (.{ flight, control, pausing }) |x| x.drop();
+    inline for (.{ control, pausing }) |x| x.drop();
     f.showStrip();
 }
 
@@ -125,7 +120,7 @@ pub fn turnOff(f: *Freecam) void {
 pub fn isParked(f: *Freecam) bool {
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
-    return f.control.table != null and f.flight.table == null;
+    return f.control.table != null and f.control.flying() == null;
 }
 
 pub fn togglePark(f: *Freecam) void {
@@ -136,9 +131,8 @@ fn fly(f: *Freecam) void {
     {
         f.lock.lockUncancelable(io);
         defer f.lock.unlock(io);
-        if (f.control.table == null or f.flight.table != null) return;
-        f.flight = f.control.fly(.game);
-        if (f.flight.table == null) return;
+        if (f.control.table == null) return;
+        f.control.fly(true);
     }
     f.flying_keys.enable(true);
     f.showStrip();
@@ -147,10 +141,8 @@ fn fly(f: *Freecam) void {
 fn park(f: *Freecam) void {
     f.flying_keys.enable(false);
     f.lock.lockUncancelable(io);
-    const flight = f.flight;
-    f.flight = .none;
-    f.lock.unlock(io);
-    flight.drop();
+    defer f.lock.unlock(io);
+    if (f.control.table != null) f.control.fly(false);
 }
 
 fn toggleHidden(f: *Freecam) void {
@@ -175,15 +167,14 @@ fn showStrip(f: *Freecam) void {
 pub fn viewNow(f: *Freecam) ?W.CameraView {
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
-    if (f.control.table == null) return null;
-    if (f.flight.table != null) if (f.flight.target()) |x| return x;
-    return f.control.view();
+    return if (f.control.table != null) f.control.target() else null;
 }
 
 pub fn setView(f: *Freecam, to: W.CameraView) void {
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
-    if (f.flight.table != null) f.flight.goTo(to) else if (f.control.table != null) f.control.set(to);
+    if (f.control.table == null) return;
+    if (f.control.flying() != null) f.control.goTo(to) else f.control.set(to);
 }
 
 pub fn canPause(f: *Freecam) bool {
@@ -244,6 +235,6 @@ fn whenPressed(comptime function: fn (*Freecam) void) fn (*Freecam, W.InputEvent
 fn draw(f: *Freecam, d: Ui.Draw) void {
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
-    if (f.flight.table == null or f.is_hidden or !f.shows_keys or !f.control.isActive()) return;
+    if (f.is_hidden or !f.shows_keys or f.control.table == null or f.control.flying() == null or !f.control.isActive()) return;
     f.list.draw(f.api, d, f.look);
 }

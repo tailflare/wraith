@@ -23,7 +23,7 @@ pub fn start(h: *HostPlugin, host: Plugin.Host) !void {
             defer Tasks.letGo();
             const p = x.plugin.?;
             x.cameras.start(p.lifetime.things.api, p.host.scene);
-            p.host.scene.controls.start(p.lifetime.things.api);
+            p.host.scene.controls.start(p.lifetime.things.api, &p.lifetime.things.display.graphics.cameras);
             x.bounds.start(p.lifetime.things.api.scene());
         }
     }.run);

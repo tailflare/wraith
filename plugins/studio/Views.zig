@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const wraith = @import("wraith");
-const Screen = @import("Screen.zig");
+const Mover = @import("Mover.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = wraith.Wraith;
@@ -11,6 +11,7 @@ const Views = @This();
 
 a: std.mem.Allocator,
 api: W.Api,
+mover: *Mover,
 tool: W.Tool,
 
 all: std.ArrayList(*One) = .empty,
@@ -21,32 +22,20 @@ const One = struct {
     /// The first free one when it opened, so its window is where that one was.
     nth: usize,
 
-    screen: Screen,
-
-    /// Null for the game's.
-    camera: ?W.EntityId,
-
+    live: W.LivePicture,
+    control: W.CameraControl,
     panel: W.DockPanel = .none,
 
     fn build(one: *One, all: Ui.View) void {
-        _ = one.screen.open("view");
         const ui = all.with(.{ .spacing = 0 }).column();
         ui.canvas(0, .init(one, draw));
         const row = ui.with(.{ .key = .from("seen") }).over(.topRight).row();
-        one.screen.list(row.with(.{ .key = .from("camera"), .width = 160, .tip = .from("The camera to look through") }), one.camera, null, one, choose) catch std.log.warn("out of memory for the list of cameras", .{});
-        if (one.screen.live.table != null) one.screen.live.drawings(row.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu("Shown"));
-    }
-
-    fn choose(one: *One, at: u32) void {
-        one.camera = switch (one.screen.choiceAt(at)) {
-            .camera => |x| x,
-            .game, .last => null,
-        };
-        one.panel.changed();
+        one.live.cameras(row.with(.{ .key = .from("camera"), .width = 160, .tip = .from("The camera to look through and move") }), .none);
+        one.live.drawings(row.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu("Shown"));
     }
 
     fn draw(one: *One, d: Ui.Draw, room: Vec2f) void {
-        _ = one.screen.draw(d, room, one.camera);
+        if (one.live.fit(d, room)) |shown| one.live.fly(shown.mouse);
     }
 
     /// By its x.
@@ -58,7 +47,8 @@ const One = struct {
 
     fn free(one: *One) void {
         one.panel.drop();
-        one.screen.close();
+        one.live.drop();
+        one.of.mover.remove(one.control);
         one.of.a.destroy(one);
     }
 };
@@ -74,7 +64,13 @@ pub fn add(s: *Views, camera: ?W.EntityId) !void {
     try s.all.ensureUnusedCapacity(s.a, 1);
     const one = try s.a.create(One);
     errdefer s.a.destroy(one);
-    one.* = .{ .of = s, .nth = s.free(), .screen = .{ .a = s.a, .api = s.api }, .camera = camera };
+    const control = try s.mover.add(camera);
+    errdefer s.mover.remove(control);
+    const live = s.api.graphics().live("view");
+    if (live.table == null) return error.Closing;
+    errdefer live.drop();
+    live.setControl(control);
+    one.* = .{ .of = s, .nth = s.free(), .live = live, .control = control };
     var key: [32]u8 = undefined;
     var title: [32]u8 = undefined;
     one.panel = s.tool.add(.{
@@ -98,16 +94,7 @@ fn free(s: *const Views) usize {
     return n;
 }
 
-/// Call when the cameras changed. One whose camera is gone shows the game's.
+/// Call when the cameras changed.
 pub fn changed(s: *Views) void {
-    if (s.all.items.len == 0) return;
-    const v = s.api.scene().view();
-    if (v.table == null) return;
-    defer v.drop();
-    for (s.all.items) |one| {
-        if (one.camera) |x| if (!v.exists(x)) {
-            one.camera = null;
-        };
-        one.panel.changed();
-    }
+    for (s.all.items) |one| one.panel.changed();
 }

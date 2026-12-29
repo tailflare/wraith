@@ -1,7 +1,8 @@
 //! Where a camera is as it orbits something, in Wraith's space. It looks at `offset` from `centre`, `distance` away.
 
 const std = @import("std");
-const math = @import("wraith_math").Wraith.Math;
+const math = @import("lib_math");
+const Flight = @import("Flight.zig");
 const W = @import("wraith").Wraith;
 const Quatd = math.Quatd;
 const Vec3d = math.Vec3d;
@@ -24,17 +25,14 @@ to_fov: ?f64,
 
 fov: ?f64,
 
-const radians = std.math.pi / 180.0;
+const steepest = Flight.steepest;
+const least_fov = Flight.least_fov;
+const most_fov = Flight.most_fov;
 
-/// Short of straight up, where right is anywhere.
-const steepest = 89.5 * radians;
+/// In metres.
+const nearest = 0.2;
 
-const least_fov = 5 * radians;
-pub const most_fov = 150 * radians;
-
-/// The least distance, in metres.
-pub const nearest = 0.2;
-pub const furthest = 100;
+const furthest = 100;
 
 /// Orbits `centre` from `view`, turning to face it.
 pub fn start(view: W.CameraView, centre: Vec3d) Orbit {
@@ -54,7 +52,7 @@ pub fn start(view: W.CameraView, centre: Vec3d) Orbit {
     return o;
 }
 
-pub fn step(o: *Orbit, in: W.FlightInput) W.CameraView {
+pub fn step(o: *Orbit, in: Flight.Input) W.CameraView {
     if (in.level) o.level();
     const to = &o.to_angles;
     to.* = .init(std.math.clamp(to.x - in.up, -steepest, steepest), to.y + in.right, to.z + in.roll);
@@ -75,7 +73,7 @@ pub fn step(o: *Orbit, in: W.FlightInput) W.CameraView {
 
 /// Where it is, and how it'll be turned.
 pub fn target(o: Orbit) W.CameraView {
-    return .{ .position = o.position(), .angles = within(o.to_angles), .fov = .from(o.to_fov) };
+    return .{ .position = o.position(), .angles = Flight.within(o.to_angles), .fov = .from(o.to_fov) };
 }
 
 fn position(o: Orbit) Vec3d {
@@ -119,20 +117,12 @@ fn nearestTurn(x: f64, to: f64) f64 {
     return x - turn * @round((x - to) / turn);
 }
 
-/// The same, with each within half a turn.
-fn within(angles: Vec3d) Vec3d {
-    return .init(angles.x, nearestTurn(angles.y, 0), nearestTurn(angles.z, 0));
-}
-
 const testing = std.testing;
 
 /// `asked`, in one step of `seconds`.
-fn input(asked: anytype, smoothing: f64, seconds: f64) W.FlightInput {
-    var out = std.mem.zeroes(W.FlightInput);
+fn input(asked: anytype, smoothing: f64, seconds: f64) Flight.Input {
+    var out: Flight.Input = .{ .smoothing = smoothing, .seconds = seconds };
     inline for (@typeInfo(@TypeOf(asked)).@"struct".field_names) |name| @field(out, name) = @field(asked, name);
-    out.speed = 1;
-    out.smoothing = smoothing;
-    out.seconds = seconds;
     return out;
 }
 

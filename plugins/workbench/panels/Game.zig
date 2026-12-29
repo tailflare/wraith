@@ -58,15 +58,9 @@ fn draw(p: *Game, d: Ui.Draw, all: Vec2f) void {
     }
     const room: Vec2f = .{ .x = all.x, .y = all.y - status_h };
     const colors = d.colors();
-    if (room.x >= 8 and room.y >= 8) {
-        // Ask for it here, as the game is only copied while something draws it
-        const size: Vec2f = if (p.live.size()) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else room;
-        const drawn = size.scale(@min(room.x / size.x, room.y / size.y));
-        const at = room.sub(drawn).scale(0.5);
-        p.live.draw(d, at, drawn);
+    if (p.live.fit(d, room)) |shown| {
         const r = &p.shared.rendering;
-        const area = d.area(0, .zero, room);
-        if (r.shown and area.pressed) if (Texture.partOf(area.at, at, drawn)) |spot| {
+        if (r.shown and shown.mouse.pressed) if (Texture.partOf(shown.mouse.at, shown.at, shown.size)) |spot| {
             r.clicked = spot;
             p.shared.raise = r.page;
         };

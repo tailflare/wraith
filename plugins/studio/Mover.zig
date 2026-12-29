@@ -1,11 +1,10 @@
-//! Moves the camera Studio's picture is from, and orbits with it. Let go, it's parked as an edit, which can be undone.
+//! The cameras Studio's views move, by Wraith's own controls. One that comes to rest is parked as an edit, which can be undone.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
 const posing = @import("pose.zig");
-const Orbit = @import("Orbit.zig");
 const Studio = @import("wraith_studio").Wraith.Studio;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -16,7 +15,7 @@ const Mover = @This();
 
 const io = @import("shared_builtin").io;
 
-/// Who moves the active camera.
+/// Who moves the camera of Studio's picture.
 pub const State = enum {
     game,
 
@@ -32,9 +31,6 @@ pub const Around = union(enum) {
     one: W.Pick,
 };
 
-/// A fixed point in Wraith's space, and how far away it is, in metres.
-pub const Pivot = struct { at: Vec3d, distance: f64 };
-
 /// In its world's own space, where it's told to be.
 pub const Place = struct {
     at: Vec3d,
@@ -43,27 +39,10 @@ pub const Place = struct {
     angles: Vec3d,
 };
 
-/// What Studio's window asked for, done on the game's thread. In Wraith's space, but `place`.
-const Asks = struct {
-    around: ?Around = null,
-    point: ?Vec3d = null,
-    distance: ?f64 = null,
-    place: ?Vec3d = null,
-    angles: ?Vec3d = null,
-    fov: ?f64 = null,
-    levels: bool = false,
-    goes_back: bool = false,
+/// To be done on the game's thread, by the flown view or Studio's own picture.
+const Ask = struct { around: Around, by_flown: bool };
 
-    fn isAny(x: Asks) bool {
-        return !std.meta.eql(x, .{});
-    }
-};
-
-/// Where a camera was last drawn.
-const Drawn = struct { camera: W.EntityId, at: W.DrawnCamera };
-
-const Start = struct { camera: W.EntityId, view: W.CameraView };
-
+a: std.mem.Allocator,
 api: W.Api,
 cameras: W.Components(W.Camera) = .none,
 places: W.Components(W.Transform) = .none,
@@ -77,85 +56,42 @@ ticks: Skry.Owned = .none,
 /// Always on.
 reset_key: W.InputContext = .none,
 
-/// While it's flown.
+/// While any view's flown.
 keys: W.InputContext = .none,
 
-// What the player wants
-
-/// Flown with the game's input.
-flies: atomic.Value(bool) = .init(false),
-
-/// Flown from Studio's picture.
-aimed: atomic.Value(bool) = .init(false),
-
-/// It's to orbit `pivot`, not fly freely.
-orbits: atomic.Value(bool) = .init(false),
-
-/// The game is to have the camera, with nothing set.
-lets_go: atomic.Value(bool) = .init(false),
+/// For Studio's own picture.
+control: W.CameraControl = .none,
 
 /// Studio's window is. Closed, what was done in it is undone until it's opened again.
 is_open: atomic.Value(bool) = .init(false),
 
-/// The picked camera's id, 0 for whichever's the game's.
-chosen: atomic.Value(u64) = .init(0),
-
 /// For what follows.
 lock: std.Io.Mutex = .init,
 
-asks: Asks = .{},
+/// Those of the other views.
+others: std.ArrayList(W.CameraControl) = .empty,
 
-/// The wheel's before there's a flight, in notches.
-closer: f64 = 0,
+ask: ?Ask = null,
 
-/// Null while it isn't moving, as is `fov`.
-place: ?Place = null,
-
-fov: ?f64 = null,
-
-/// Where it orbits, or last did.
-pivot: ?Pivot = null,
-
-control: W.CameraControl = .none,
-flight: W.CameraFlight = .none,
+/// Where the last camera that was moved started.
+before: ?struct { camera: W.EntityId, view: W.CameraView } = null,
 
 // The game's thread's
 
-from: W.FlyFrom = .calls,
-
-/// What its control was told to move.
-moves: ?W.EntityId = null,
-
-orbit: ?Orbit = null,
-
 was_open: bool = false,
-
-/// It's on its way until then.
-moves_till: f64 = 0,
-
-/// Where the control started, once it's known.
-began: ?W.CameraView = null,
-
-/// The game cut to another camera since.
-has_cut: bool = false,
-
-last: ?Drawn = null,
-
-/// Where the flight before this one, and this one, started.
-before: ?Start = null,
-
-start_: ?Start = null,
+has_keys: bool = false,
 
 pub fn start(m: *Mover) !void {
     const scene = m.api.scene();
     m.cameras = scene.components(W.Camera);
     m.places = scene.components(W.Transform);
     m.boxes = scene.components(W.Bounds);
+    m.control = try m.newControl();
     m.reset_key = m.api.input().context(false);
     m.keys = m.api.input().context(false);
     if (m.reset_key.table == null or m.keys.table == null) return error.Closing;
     _ = try m.reset_key.bindKey(Studio.CameraKeys, "reset", .{ .inTools = false }, .init(m, whenPressed(resetActive)));
-    _ = try m.keys.bindKey(Studio.CameraKeys, "stop", .{ .held = true }, .init(m, whenPressed(park)));
+    _ = try m.keys.bindKey(Studio.CameraKeys, "stop", .{ .held = true }, .init(m, whenPressed(stopFlown)));
     _ = try m.keys.bindKey(Studio.CameraKeys, "orbit", .{ .held = true }, .init(m, whenPressed(toggleOrbit)));
     _ = try m.keys.bindKey(Studio.CameraKeys, "previous", .{ .held = true }, .init(m, whenPressed(goBack)));
     m.ticks = m.api.phases().before(W.Update, .init(m, tick));
@@ -164,11 +100,11 @@ pub fn start(m: *Mover) !void {
 }
 
 pub fn stop(m: *Mover) void {
-    inline for (.{ &m.ticks, &m.reset_key, &m.keys }) |x| {
+    inline for (.{ &m.ticks, &m.reset_key, &m.keys, &m.control }) |x| {
         x.drop();
         x.* = .none;
     }
-    m.end();
+    m.others.deinit(m.a);
 }
 
 fn whenPressed(comptime function: fn (*Mover) void) fn (*Mover, W.InputEvent) void {
@@ -179,16 +115,45 @@ fn whenPressed(comptime function: fn (*Mover) void) fn (*Mover, W.InputEvent) vo
     }.heard;
 }
 
+fn newControl(m: *Mover) error{Closing}!W.CameraControl {
+    const control = m.api.cameras().control("Studio");
+    if (control.table == null) return error.Closing;
+    control.rests(.init(m, parked));
+    return control;
+}
+
+/// For another view, until `remove`.
+pub fn add(m: *Mover, camera: ?W.EntityId) !W.CameraControl {
+    const control = try m.newControl();
+    errdefer control.drop();
+    control.choose(camera);
+    m.lock.lockUncancelable(io);
+    defer m.lock.unlock(io);
+    try m.others.append(m.a, control);
+    return control;
+}
+
+pub fn remove(m: *Mover, control: W.CameraControl) void {
+    {
+        m.lock.lockUncancelable(io);
+        defer m.lock.unlock(io);
+        for (m.others.items, 0..) |x, i| if (x.self == control.self) {
+            _ = m.others.swapRemove(i);
+            break;
+        };
+    }
+    control.drop();
+}
+
 // Asked from any thread
 
 /// As its window opens or closes.
 pub fn setOpen(m: *Mover, on: bool) void {
-    if (m.is_open.load(.acquire) == on) return;
-    if (!on) {
-        m.park();
-        m.aim(false);
-    }
-    m.is_open.store(on, .release);
+    if (m.is_open.swap(on, .acq_rel) == on or on) return;
+    m.lock.lockUncancelable(io);
+    defer m.lock.unlock(io);
+    m.control.fly(false);
+    for (m.others.items) |x| x.fly(false);
 }
 
 /// The one Studio's picture is from, which is what's moved: the picked one, or else the one the game's seen from.
@@ -198,18 +163,12 @@ pub fn pictured(m: *const Mover) ?W.EntityId {
 
 /// Null for the game's.
 pub fn pickedCamera(m: *const Mover) ?W.EntityId {
-    const n = m.chosen.load(.acquire);
-    if (n == 0) return null;
-    const camera: W.EntityId = @fromBackingInt(n);
-    const v = m.api.scene().view();
-    if (v.table == null) return null;
-    defer v.drop();
-    return if (v.exists(camera)) camera else null;
+    return m.control.camera();
 }
 
 /// Shows and moves `camera` from here on, or the game's for null.
 pub fn choose(m: *Mover, camera: ?W.EntityId) void {
-    m.chosen.store(if (camera) |x| @backingInt(x) else 0, .release);
+    m.control.choose(camera);
 }
 
 /// Whether anything here can move it.
@@ -218,51 +177,49 @@ pub fn isPossible(m: *const Mover) bool {
 }
 
 pub fn state(m: *Mover) State {
-    if (m.placeNow() != null) return .moving;
+    if (m.isMoving()) return .moving;
     const camera = m.pictured() orelse return .game;
     return if (m.places.held(camera) != null or m.cameras.held(camera) != null) .parked else .game;
 }
 
+pub fn isMoving(m: *const Mover) bool {
+    return m.control.isActive();
+}
+
 /// With the game's input, until it's parked.
 pub fn fly(m: *Mover) void {
-    if (m.isPossible()) m.flies.store(true, .release);
+    if (m.isPossible()) m.control.fly(true);
 }
 
 pub fn park(m: *Mover) void {
-    m.flies.store(false, .release);
+    m.control.fly(false);
 }
 
-/// Studio's picture flies it while `on`, with the mouse from `dragged`.
-pub fn aim(m: *Mover, on: bool) void {
-    if (m.aimed.swap(on, .acq_rel) == on or on) return;
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    m.closer = 0;
-}
-
-/// In pixels, and the wheel in notches.
-pub fn dragged(m: *Mover, x: f64, y: f64, wheel: f64) void {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    if (m.flight.table != null) m.flight.mouse(x, y, wheel);
-}
-
-/// Closer, in notches, while it's `aim`ed.
-pub fn scroll(m: *Mover, notches: f64) void {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    m.closer += notches;
-}
-
-/// How long it takes to get to where it's told to be, in seconds.
-pub fn settles(m: *Mover) f64 {
-    return m.api.settings().of(W.Flying).get().smoothing;
+/// With the game's input.
+pub fn flies(m: *const Mover) bool {
+    return m.control.flying() == .game;
 }
 
 /// The game has them back, as their plugin holds them.
 pub fn reset(m: *Mover, cameras: []const W.EntityId) void {
-    const moving = if (m.placeNow() != null) m.pictured() else null;
-    for (cameras) |camera| if (camera == moving) m.lets_go.store(true, .release) else m.unset(camera);
+    {
+        m.lock.lockUncancelable(io);
+        defer m.lock.unlock(io);
+        m.stopIn(m.control, cameras);
+        for (m.others.items) |x| m.stopIn(x, cameras);
+    }
+    for (cameras) |camera| {
+        m.places.letGo(camera) catch |err| std.log.warn("can't reset the camera: {t}", .{err});
+        m.cameras.letGo(camera) catch |err| std.log.warn("can't reset the camera: {t}", .{err});
+    }
+}
+
+/// If it moves one of them.
+fn stopIn(m: *Mover, control: W.CameraControl, cameras: []const W.EntityId) void {
+    const camera = control.camera() orelse m.api.cameras().active() orelse return;
+    if (!control.isActive() or std.mem.findScalar(W.EntityId, cameras, camera) == null) return;
+    control.orbit(null);
+    control.letGo();
 }
 
 fn resetActive(m: *Mover) void {
@@ -270,19 +227,13 @@ fn resetActive(m: *Mover) void {
     m.api.history().step("Reset camera");
 }
 
-fn unset(m: *Mover, camera: W.EntityId) void {
-    m.places.letGo(camera) catch |err| std.log.warn("can't reset the camera: {t}", .{err});
-    m.cameras.letGo(camera) catch |err| std.log.warn("can't reset the camera: {t}", .{err});
-}
-
-fn toggleOrbit(m: *Mover) void {
-    if (m.orbits.load(.acquire)) return m.goFree();
-    if (m.hasPicks()) return m.goAround();
-    _ = m.api.toasts().push(.{ .kind = .info, .title = .from("Nothing to orbit"), .text = .from("Select something to orbit in Studio first.") });
+/// It circles something instead of flying freely.
+pub fn orbits(m: *const Mover) bool {
+    return m.control.orbiting() != null;
 }
 
 pub fn goFree(m: *Mover) void {
-    m.orbits.store(false, .release);
+    m.control.orbit(null);
 }
 
 /// Orbits the selection, if that isn't only cameras.
@@ -303,81 +254,83 @@ pub fn hasPicks(m: *const Mover) bool {
 pub fn setAround(m: *Mover, to: Around) void {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
-    m.asks.around = to;
-    m.asks.point = null;
-    m.asks.distance = null;
+    m.ask = .{ .around = to, .by_flown = false };
+}
+
+/// What it orbits, or null.
+pub fn pivotNow(m: *const Mover) ?W.CameraOrbit {
+    return m.control.orbiting();
 }
 
 /// In Wraith's space.
 pub fn setPoint(m: *Mover, to: Vec3d) void {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    m.asks.point = to;
-    if (m.pivot) |*x| x.at = to;
+    m.control.orbit(.{ .at = to });
 }
 
 /// In metres.
 pub fn setDistance(m: *Mover, to: f64) void {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    m.asks.distance = to;
-    if (m.pivot) |*x| x.distance = to;
+    const now = m.control.orbiting() orelse return;
+    m.control.orbit(.{ .at = now.at, .distance = .from(to) });
 }
 
-pub fn pivotNow(m: *Mover) ?Pivot {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    return m.pivot;
+/// Where it's going, or where it is while nothing moves it.
+fn viewNow(m: *Mover) ?W.CameraView {
+    if (m.control.target()) |x| return x;
+    const camera = m.pictured() orelse return null;
+    const v = m.api.scene().view();
+    if (v.table == null) return null;
+    defer v.drop();
+    const at = m.places.read(v, camera) orelse return null;
+    const there = v.toWraith(camera, .{ .position = at.position, .rotation = at.rotation });
+    return .{ .position = there.position, .angles = there.rotation.normalize().angles() };
 }
 
 pub fn level(m: *Mover) void {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    m.asks.levels = true;
-}
-
-fn goBack(m: *Mover) void {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    m.asks.goes_back = true;
+    var to = m.viewNow() orelse return;
+    to.angles.z = 0;
+    m.control.goTo(to);
 }
 
 /// In radians.
 pub fn setFov(m: *Mover, to: f64) void {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    m.asks.fov = to;
+    var view = m.viewNow() orelse return;
+    view.fov = .from(to);
+    m.control.goTo(view);
 }
 
 /// In radians. Null while it isn't moving, or if the game doesn't say.
 pub fn fovNow(m: *Mover) ?f64 {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    return m.fov;
+    if (!m.isMoving()) return null;
+    return (m.control.target() orelse return null).fov.get();
 }
 
 /// The position, as in `placeNow`.
 pub fn setPlace(m: *Mover, to: Vec3d) void {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    m.asks.place = to;
-    // So the next drag starts from there
-    if (m.place) |*x| x.at = to;
+    var view = m.viewNow() orelse return;
+    const camera = m.pictured() orelse return;
+    const v = m.api.scene().view();
+    if (v.table == null) return;
+    defer v.drop();
+    view.position = v.toWraith(camera, .{ .position = to, .rotation = .identity }).position;
+    m.control.goTo(view);
 }
 
 /// As `placeNow` has them.
 pub fn setAngles(m: *Mover, to: Vec3d) void {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    m.asks.angles = to;
-    if (m.place) |*x| x.angles = to;
+    var view = m.viewNow() orelse return;
+    view.angles = to;
+    m.control.goTo(view);
 }
 
 /// Null while Studio isn't moving it.
 pub fn placeNow(m: *Mover) ?Place {
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    return m.place;
+    if (!m.isMoving()) return null;
+    const to = m.control.target() orelse return null;
+    const camera = m.pictured() orelse return null;
+    const v = m.api.scene().view();
+    if (v.table == null) return null;
+    defer v.drop();
+    return .{ .at = v.fromWraith(camera, .{ .position = to.position, .rotation = .identity }).position, .angles = to.angles };
 }
 
 /// How `rotation`, in `camera`'s world, is turned, as `CameraView.angles`.
@@ -390,217 +343,99 @@ pub fn rotationOf(v: W.SceneView, camera: W.EntityId, angles: Vec3d) Quatd {
     return v.fromWraith(camera, .{ .position = .zero, .rotation = .fromAngles(angles) }).rotation.normalize();
 }
 
+// By the keys, for the view that's flown
+
+/// Under the lock.
+fn flown(m: *const Mover) ?W.CameraControl {
+    if (m.control.flying() != null) return m.control;
+    return for (m.others.items) |x| {
+        if (x.flying() != null) break x;
+    } else null;
+}
+
+fn stopFlown(m: *Mover) void {
+    m.lock.lockUncancelable(io);
+    defer m.lock.unlock(io);
+    if (m.flown()) |x| x.fly(false);
+}
+
+fn toggleOrbit(m: *Mover) void {
+    const has_picks = m.hasPicks();
+    {
+        m.lock.lockUncancelable(io);
+        defer m.lock.unlock(io);
+        const x = m.flown() orelse return;
+        if (x.orbiting() != null) return x.orbit(null);
+        if (has_picks) {
+            m.ask = .{ .around = .picks, .by_flown = true };
+            return;
+        }
+    }
+    _ = m.api.toasts().push(.{ .kind = .info, .title = .from("Nothing to orbit"), .text = .from("Select something to orbit in Studio first.") });
+}
+
+fn goBack(m: *Mover) void {
+    m.lock.lockUncancelable(io);
+    defer m.lock.unlock(io);
+    const x = m.flown() orelse return;
+    const to = m.before orelse return;
+    if (to.camera != (x.camera() orelse m.api.cameras().active())) return;
+    x.orbit(null);
+    x.goTo(to.view);
+}
+
 // On the game's thread
 
 fn tick(m: *Mover) void {
-    if (m.lets_go.swap(false, .acq_rel)) return m.giveBack();
+    const has_keys, const is_moving, const ask = now: {
+        m.lock.lockUncancelable(io);
+        defer m.lock.unlock(io);
+        defer m.ask = null;
+        const is_moving = for (m.others.items) |x| {
+            if (x.isActive()) break true;
+        } else m.control.isActive();
+        break :now .{ m.flown() != null, is_moving, m.ask };
+    };
+    if (has_keys != m.has_keys) m.keys.enable(has_keys);
+    m.has_keys = has_keys;
+    if (ask) |x| m.goAbout(x);
     const is_open = m.is_open.load(.acquire);
-    if (is_open != m.was_open) {
-        m.was_open = is_open;
-        if (is_open) m.api.history().restore() else m.setAside();
-    }
-    const chosen = m.pickedCamera();
-    // The one before is parked where it is
-    if (m.control.table != null and chosen != m.moves) m.letGo();
-    m.moves = chosen;
-    const now = m.api.time().real();
-    const from: W.FlyFrom = if (m.aimed.load(.acquire))
-        .tools
-    else if (m.flies.load(.acquire))
-        .game
-    else if (m.isAsked() or now < m.moves_till)
-        .calls
-    else {
-        if (m.control.table != null) m.letGo();
-        return;
-    };
-    if (!m.take(from)) return;
-    const camera = m.control.camera() orelse return;
-    const view = m.control.view() orelse return;
-    if (m.last) |x| if (x.camera != camera) {
-        // It isn't for the camera the game cut to
-        if (from == .calls) {
-            m.set(x);
-            return m.end();
-        }
-        m.has_cut = true;
-    };
-    if (m.began == null) {
-        m.began = view;
-        if (from != .calls) {
-            m.before = m.start_ orelse m.before;
-            m.start_ = .{ .camera = camera, .view = view };
-        }
-    }
-    const v = m.api.scene().view();
-    if (v.table == null) return;
-    defer v.drop();
-    m.follow(v, camera, view, now);
-    if (m.control.drawn()) |at| m.last = .{ .camera = camera, .at = at };
+    // Closed, what's still moving is parked first
+    if (is_open == m.was_open or (!is_open and is_moving)) return;
+    m.was_open = is_open;
+    // Added cameras stay, off, so what's set on them is still theirs
+    if (is_open) m.api.history().restore() else m.api.history().setAside(&[_]wraith.skry.String{.from("Wraith.AddedCameras")});
 }
 
-/// Added cameras stay, off, so what's set on them is still theirs.
-fn setAside(m: *Mover) void {
-    if (m.control.table != null) m.letGo();
-    m.api.history().setAside(&[_]wraith.skry.String{.from("Wraith.AddedCameras")});
-}
-
-fn isAsked(m: *Mover) bool {
+/// Turns to it, also from something else.
+fn goAbout(m: *Mover, ask: Ask) void {
+    const at = at: {
+        const v = m.api.scene().view();
+        if (v.table == null) return;
+        defer v.drop();
+        break :at m.middle(v, ask.around) orelse return;
+    };
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
-    return m.asks.isAny();
-}
-
-/// Has the camera, flown with that input. False if it can't.
-fn take(m: *Mover, from: W.FlyFrom) bool {
-    if (m.control.table != null and m.from == from) return true;
-    const control = if (m.control.table != null) m.control else m.api.cameras().control("Studio");
-    if (control.table == null) return false;
-    control.choose(m.moves);
-    const last = m.flight;
-    const target = if (last.table != null) last.target() else null;
-    const flight = control.fly(from);
-    if (flight.table != null) {
-        if (target) |x| flight.goTo(x);
-        if (m.orbit != null) flight.steer(.init(m, circle));
-    }
-    {
-        m.lock.lockUncancelable(io);
-        defer m.lock.unlock(io);
-        m.control = control;
-        m.flight = flight;
-    }
-    last.drop();
-    m.from = from;
-    m.keys.enable(from != .calls);
-    if (flight.table == null) m.end();
-    return flight.table != null;
-}
-
-/// Does what's asked, and says where the camera's going.
-fn follow(m: *Mover, v: W.SceneView, camera: W.EntityId, view: W.CameraView, now: f64) void {
-    const asks, const closer = asked: {
-        m.lock.lockUncancelable(io);
-        defer m.lock.unlock(io);
-        defer m.asks = .{};
-        defer m.closer = 0;
-        break :asked .{ m.asks, m.closer };
-    };
-    if (asks.isAny()) m.moves_till = now + 3 * m.settles() + 0.1;
-    if (closer != 0) m.flight.closer(closer);
-    const back: ?W.CameraView = if (asks.goes_back) if (m.before) |x| (if (x.camera == camera) x.view else null) else null else null;
-    if (back != null) m.goFree();
-    if (asks.around) |to| if (m.middle(v, to)) |at| {
-        m.begin(view, at);
-        m.orbits.store(true, .release);
-    };
-    if (!m.orbits.load(.acquire)) {
-        if (m.orbit != null) m.flight.steer(.none);
-        m.orbit = null;
-    } else if (m.orbit == null) {
-        if (m.pivotNow()) |x| m.begin(view, x.at) else m.goFree();
-    }
-    if (m.orbit) |*o| {
-        if (asks.point) |at| o.lookAt(at);
-        if (asks.distance) |far| o.to_distance = Orbit.allowed(far);
-        if (asks.angles) |x| o.turnTo(x);
-        if (asks.fov) |x| o.setFov(x);
-        if (asks.levels) o.level();
-    } else if (back != null or asks.place != null or asks.angles != null or asks.fov != null or asks.levels) {
-        var to = back orelse m.flight.target() orelse view;
-        if (asks.place) |at| to.position = v.toWraith(camera, .{ .position = at, .rotation = .identity }).position;
-        if (asks.angles) |x| to.angles = x;
-        if (asks.levels) to.angles.z = 0;
-        if (asks.fov) |x| if (to.fov.get() != null) {
-            to.fov = .from(x);
-        };
-        m.flight.goTo(to);
-    }
-    const target = if (m.orbit) |o| o.target() else m.flight.target() orelse view;
-    m.lock.lockUncancelable(io);
-    defer m.lock.unlock(io);
-    // What's been asked since is newer
-    if (m.asks.isAny()) return;
-    m.fov = target.fov.get();
-    m.place = .{ .at = v.fromWraith(camera, .{ .position = target.position, .rotation = .identity }).position, .angles = target.angles };
-    if (m.orbit) |o| m.pivot = .{ .at = o.point(), .distance = o.to_distance };
-}
-
-/// Orbits `centre` from `view`.
-fn begin(m: *Mover, view: W.CameraView, centre: Vec3d) void {
-    const is_new = m.orbit == null;
-    m.orbit = .start(view, centre);
-    if (is_new) m.flight.steer(.init(m, circle));
-}
-
-/// Where Wraith's flight has the camera as it orbits.
-fn circle(m: *Mover, in: W.FlightInput) ?W.CameraView {
-    return if (m.orbit) |*o| o.step(in) else null;
-}
-
-/// Parks the camera, if it's been moved.
-fn letGo(m: *Mover) void {
-    const began = m.began;
-    if (began) |from| if (m.control.camera()) |camera| if (m.control.view()) |to| if (m.control.drawn()) |at| {
-        if (m.has_cut or !isSame(from, to)) m.set(.{ .camera = camera, .at = at });
-    };
-    m.end();
-}
-
-fn isSame(one: W.CameraView, other: W.CameraView) bool {
-    const by = 1e-9;
-    if (!one.position.approxEql(other.position, by) or !one.angles.approxEql(other.angles, by)) return false;
-    return @abs((one.fov.get() orelse 0) - (other.fov.get() orelse 0)) < by;
+    const x = (if (ask.by_flown) m.flown() else null) orelse m.control;
+    x.orbit(null);
+    x.orbit(.{ .at = at });
 }
 
 /// Still driven, so the undo step starts from where the game had it.
-fn set(m: *Mover, x: Drawn) void {
-    m.places.set(x.camera, x.at.place) catch |err| return std.log.warn("can't park the camera: {t}", .{err});
-    m.places.hold(x.camera, .pinned) catch {};
-    if (x.at.lens.fov > 0) {
-        m.cameras.set(x.camera, x.at.lens) catch {};
-        m.cameras.hold(x.camera, .pinned) catch {};
-    }
-    m.api.history().step("Move camera");
-}
-
-fn giveBack(m: *Mover) void {
-    const camera = m.movedCamera();
-    m.flies.store(false, .release);
-    m.goFree();
-    m.end();
+fn parked(m: *Mover, x: W.CameraRest) void {
     {
         m.lock.lockUncancelable(io);
         defer m.lock.unlock(io);
-        m.pivot = null;
-        m.asks = .{};
+        m.before = .{ .camera = x.camera, .view = x.from };
     }
-    m.unset(camera orelse return);
-    m.api.history().step("Reset camera");
-}
-
-fn movedCamera(m: *Mover) ?W.EntityId {
-    return if (m.control.table != null) m.control.camera() else m.pictured();
-}
-
-/// Without the camera.
-fn end(m: *Mover) void {
-    m.lock.lockUncancelable(io);
-    const control = m.control;
-    const flight = m.flight;
-    m.control = .none;
-    m.flight = .none;
-    m.place = null;
-    m.fov = null;
-    m.lock.unlock(io);
-    if (m.keys.table != null) m.keys.enable(false);
-    flight.drop();
-    control.drop();
-    m.orbit = null;
-    m.began = null;
-    m.has_cut = false;
-    m.last = null;
-    m.moves_till = 0;
+    m.places.set(x.camera, x.drawn.place) catch |err| return std.log.warn("can't park the camera: {t}", .{err});
+    m.places.hold(x.camera, .pinned) catch {};
+    if (x.drawn.lens.fov > 0) {
+        m.cameras.set(x.camera, x.drawn.lens) catch {};
+        m.cameras.hold(x.camera, .pinned) catch {};
+    }
+    m.api.history().step("Move camera");
 }
 
 fn middle(m: *const Mover, v: W.SceneView, of: Around) ?Vec3d {

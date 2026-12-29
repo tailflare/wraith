@@ -9,7 +9,6 @@ const Commands = @import("Commands.zig");
 const Mover = @import("Mover.zig");
 const Handles = @import("Handles.zig");
 const Marks = @import("Marks.zig");
-const Screen = @import("Screen.zig");
 const Views = @import("Views.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
@@ -26,31 +25,30 @@ handles: *Handles,
 tool: W.Tool,
 panel: W.DockPanel,
 
-screen: Screen,
+/// None until it's first built.
+live: W.LivePicture = .none,
+
 views: Views,
 
-/// The mouse, while the camera's flown with it.
-held: W.HeldMouse = .none,
-
-/// When it's still again after the wheel moved it with no button held, by `Time.real`.
-scrolls_till: ?f64 = null,
-
 pub fn open(p: *Picture, api: W.Api, tool: W.Tool, mover: *Mover, camera: *Camera, commands: *Commands, marks: *Marks, handles: *Handles) void {
-    p.* = .{ .api = api, .mover = mover, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .tool = tool, .screen = .{ .a = commands.a, .api = api }, .views = .{ .a = commands.a, .api = api, .tool = tool }, .panel = tool.add(.{ .key = .from("picture"), .title = .from("View"), .icon = .from("monitor") }, .init(p, build)) };
+    p.* = .{ .api = api, .mover = mover, .camera = camera, .commands = commands, .marks = marks, .handles = handles, .tool = tool, .views = .{ .a = commands.a, .api = api, .mover = mover, .tool = tool }, .panel = tool.add(.{ .key = .from("picture"), .title = .from("View"), .icon = .from("monitor") }, .init(p, build)) };
 }
 
 /// Once nothing's drawn any more.
 pub fn close(p: *Picture) void {
-    p.letGo();
     p.panel.drop();
-    p.screen.close();
+    p.live.drop();
+    p.live = .none;
     p.views.close();
 }
 
 fn build(p: *Picture, all: Ui.View) void {
-    if (p.screen.open("picture")) {
-        p.marks.showIn(p.screen.live);
-        if (p.handles.gizmo.table != null) p.screen.live.show(p.handles.gizmo.asWorldDrawing(), true);
+    if (p.live.table == null) {
+        p.live = p.api.graphics().live("picture");
+        if (p.live.table == null) return;
+        p.live.setControl(p.mover.control);
+        p.marks.showIn(p.live);
+        if (p.handles.gizmo.table != null) p.live.show(p.handles.gizmo.asWorldDrawing(), true);
     }
     const both = all.with(.{ .spacing = 0 }).column();
     // So the corners' contents don't cover the camera's line
@@ -61,7 +59,7 @@ fn build(p: *Picture, all: Ui.View) void {
     const seen = ui.with(.{ .key = .from("seen") }).over(.topRight).row();
     p.from(seen);
     seen.with(.{ .key = .from("fps") }).live(1, .init(p, rate));
-    if (p.screen.live.table != null) p.screen.live.drawings(seen.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu("Shown"));
+    p.live.drawings(seen.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu("Shown"));
     if (p.handles.up.load(.acquire)) p.axes(ui.with(.{ .key = .from("axes") }).over(.bottomLeft).row());
     const line = both.with(.{ .key = .from("camera"), .padding = 6, .spacing = 8 }).flow();
     p.camera.strip(line);
@@ -72,16 +70,8 @@ fn build(p: *Picture, all: Ui.View) void {
 fn from(p: *Picture, ui: Ui.View) void {
     if (!p.api.cameras().canShow()) return;
     const choice = ui.with(.{ .key = .from("camera"), .width = 160, .tip = .from("The camera to look through and move") });
-    p.screen.list(choice, p.mover.pickedCamera(), if (p.commands.now.can_add) "New camera" else null, p, choose) catch std.log.warn("out of memory for the list of cameras", .{});
+    p.live.cameras(choice, if (p.commands.now.can_add) .init(p.commands, Commands.addShown) else .none);
     ui.with(.{ .key = .from("new view"), .icon = .from("picture-in-picture-2"), .tip = .from("Open this camera in a new window") }).button("", .init(p, addView));
-}
-
-fn choose(p: *Picture, at: u32) void {
-    switch (p.screen.choiceAt(at)) {
-        .game => p.mover.choose(null),
-        .camera => |x| p.mover.choose(x),
-        .last => p.commands.addShown(),
-    }
 }
 
 fn addView(p: *Picture) void {
@@ -149,8 +139,9 @@ fn rate(p: *Picture, ui: Ui.View) void {
 
 /// The camera's keys, and the gizmo's, except while the same keys fly.
 fn keys(p: *Picture, d: Ui.Draw) void {
-    if (p.held.table == null and d.pressed(p.commands.keys.now.orbit.slice())) p.commands.focus();
-    if (p.held.table != null or !p.handles.up.load(.acquire)) return;
+    if (p.api.windows().mouse().buttons.right) return;
+    if (d.pressed(p.commands.keys.now.orbit.slice())) p.commands.focus();
+    if (!p.handles.up.load(.acquire)) return;
     inline for (modes) |m| if (d.pressed(@field(p.commands.keys.now, m.key).slice())) p.handles.mode.store(m.mode, .release);
     if (d.pressed(p.commands.keys.now.@"align".slice())) p.handles.alignment.store(switch (p.handles.alignment.load(.acquire)) {
         .world => .local,
@@ -166,44 +157,12 @@ fn pick(p: *Picture) void {
 }
 
 fn draw(p: *Picture, d: Ui.Draw, room: Vec2f) void {
-    const shown = p.screen.draw(d, room, p.mover.pickedCamera()) orelse return p.letGo();
-    const mouse = d.area(1, shown.at, shown.size);
+    const shown = p.live.fit(d, room) orelse return;
+    var mouse = shown.mouse;
     p.marks.ctrl.store(mouse.ctrl, .release);
     if (p.marks.picking.load(.acquire) and d.pressed(fixed("Escape").slice())) p.marks.setPicking(false);
     p.keys(d);
-    p.look(mouse);
-}
-
-fn look(p: *Picture, mouse: Ui.Area) void {
-    if (p.held.table == null) {
-        if (!mouse.right) return p.scroll(mouse);
-        p.held = p.api.windows().holdMouse();
-        if (p.held.table == null) return;
-        p.scrolls_till = null;
-        p.mover.aim(true);
-        return;
-    }
-    if (!p.api.windows().mouse().buttons.right) return p.letGo();
-    const by = p.held.moved();
-    p.mover.dragged(@floatFromInt(by.x), @floatFromInt(by.y), -mouse.wheel);
-}
-
-/// Closer and further with only the wheel, flown for as long as that takes.
-fn scroll(p: *Picture, mouse: Ui.Area) void {
-    const now = p.api.time().real();
-    if (mouse.wheel != 0 and p.marks.step(mouse.wheel)) return;
-    if (mouse.over and mouse.wheel != 0 and p.mover.isPossible()) {
-        p.mover.aim(true);
-        p.mover.scroll(-mouse.wheel);
-        p.scrolls_till = now + p.mover.settles() + 0.1;
-    } else if (p.scrolls_till) |till| if (now >= till) p.letGo();
-}
-
-/// It's parked where it is, unless it was flying already.
-pub fn letGo(p: *Picture) void {
-    if (p.held.table == null and p.scrolls_till == null) return;
-    p.held.drop();
-    p.held = .none;
-    p.scrolls_till = null;
-    p.mover.aim(false);
+    // It goes through what's under the mouse first
+    if (mouse.wheel != 0 and p.mover.control.flying() == null and p.marks.step(mouse.wheel)) mouse.wheel = 0;
+    p.live.fly(mouse);
 }

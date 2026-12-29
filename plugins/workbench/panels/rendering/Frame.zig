@@ -297,17 +297,9 @@ fn picture(p: *Frame, d: Ui.Draw, all: Vec2f) void {
         return;
     }
     if (p.live.table == null) p.live = r.api.graphics().live("rendering");
-    if (p.live.table == null or all.x < 8 or all.y < 8) return;
-    const size: Vec2f = if (p.live.size()) |s| .{ .x = @floatFromInt(s.width), .y = @floatFromInt(s.height) } else {
-        p.live.draw(d, .zero, all);
-        _ = d.text(.{ .x = 12, .y = 10 }, p.live.stats().problem.optional() orelse "Waiting for the game to draw.", .{ .color = d.colors().dim });
-        return;
-    };
-    const drawn = size.scale(@min(all.x / size.x, all.y / size.y));
-    const at = all.sub(drawn).scale(0.5);
-    p.live.draw(d, at, drawn);
-    const area = d.area(0, .zero, all);
-    if (area.pressed) if (Texture.partOf(area.at, at, drawn)) |spot| p.click(spot);
+    if (p.live.table == null) return;
+    const shown = p.live.fit(d, all) orelse return;
+    if (shown.mouse.pressed) if (Texture.partOf(shown.mouse.at, shown.at, shown.size)) |spot| p.click(spot);
 }
 
 /// The step the mouse is on in Steps, over the bottom of the picture.

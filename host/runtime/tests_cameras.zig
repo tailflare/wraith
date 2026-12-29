@@ -4,6 +4,7 @@ const std = @import("std");
 const testing = std.testing;
 const Harness = @import("tests_plugins.zig").Harness;
 const Tasks = @import("Tasks.zig");
+const LivePicture = @import("graphics/LivePicture.zig");
 const math = @import("lib_math");
 const Vec3d = math.Vec3d;
 const W = @import("wraith").Wraith;
@@ -41,6 +42,12 @@ const Shots = struct {
         s.lenses[s.which(entity)] = value;
     }
 };
+
+/// As it's drawn that big.
+fn lookAt(live: W.LivePicture, width: u32, height: u32) void {
+    const p: *LivePicture = @ptrCast(@alignCast(live.self.?));
+    p.setCamera(p.wanted(), .{ .width = width, .height = height });
+}
 
 const Steps = struct {
     h: *Harness,
@@ -101,11 +108,18 @@ const Steps = struct {
         try testing.expectEqual(shots.ends[0], cameras.active().?);
         try testing.expect(cameras.canMove());
 
-        // It starts where the camera is, and goes where it's put
+        // It's the game's until it's moved, starts where the camera is, and goes where it's put
         const first = cameras.control("First");
         s.frame();
+        try testing.expect(first.view() == null and !first.isActive());
+        first.fly(true);
+        s.frame();
         try testing.expect(first.view().?.position.approxEql(.init(1, 2, 3), 1e-9));
-        try testing.expectEqual(shots.ends[0], first.camera().?);
+        try testing.expect(first.isActive() and first.camera() == null);
+        try testing.expectEqual(W.FlyFrom.game, first.flying().?);
+        first.fly(false);
+        s.frame();
+        try testing.expect(first.isActive() and first.flying() == null);
         first.set(.{ .position = .init(5, 5, 5), .angles = .zero, .fov = .from(0.5) });
         s.frame();
         try testing.expect(shots.places[0].position.approxEql(.init(5, 5, 5), 1e-9));
@@ -126,7 +140,7 @@ const Steps = struct {
         // It goes on once there's one again
         pushed.drop();
         for (0..2) |_| s.frame();
-        try testing.expect(cameras.active() == null and first.camera() == null);
+        try testing.expect(cameras.active() == null and !first.isActive());
         shots.places[1].position = .init(100, 0, 0);
         pushed = scene.pushActiveCamera(shots.ends[1]);
         for (0..3) |_| s.frame();
@@ -134,44 +148,36 @@ const Steps = struct {
 
         // The newest has it, and the first carries on from where that left it
         const second = cameras.control("Second");
-        try testing.expect(!first.isActive() and second.isActive());
+        second.fly(true);
         s.frame();
+        try testing.expect(!first.isActive() and second.isActive());
         try testing.expect(second.view().?.position.approxEql(.init(5, 5, 5), 1e-9));
-        try testing.expect(first.camera() == null);
         second.set(.{ .position = .init(7, 0, 0), .angles = .zero, .fov = .none });
         s.frame();
         second.drop();
         s.frame();
         try testing.expect(first.view().?.position.approxEql(.init(7, 0, 0), 1e-9));
 
-        // A flight's steered, stays where it's dropped, and a dropped control's camera is let go
-        const flight = first.fly(.calls);
-        var at: f64 = 7;
-        flight.steer(.init(&at, struct {
-            fn along(x: *f64, _: W.FlightInput) ?W.CameraView {
-                x.* += 1;
-                return .{ .position = .init(x.*, 0, 0), .angles = .zero, .fov = .from(1) };
-            }
-        }.along));
-        s.frame();
-        s.frame();
-        try testing.expect(first.view().?.position.approxEql(.init(9, 0, 0), 1e-9));
-        flight.steer(.none);
-        flight.drop();
-        s.frame();
-        try testing.expect(shots.places[1].position.approxEql(.init(9, 0, 0), 1e-9));
-
-        // It moves the one it chose from where that is, and the active one's the game's
-        first.choose(shots.ends[0]);
-        shots.places[0].position = .init(1, 2, 3);
-        shots.places[1].position = .init(100, 0, 0);
-        for (0..3) |_| s.frame();
-        try testing.expectEqual(shots.ends[0], first.camera().?);
-        try testing.expect(first.view().?.position.approxEql(.init(1, 2, 3), 1e-9));
-        try testing.expect(shots.places[1].position.approxEql(.init(100, 0, 0), 1e-9));
-        first.set(.{ .position = .init(3, 3, 3), .angles = .zero, .fov = .from(1) });
-        s.frame();
+        // Each has a camera of its own at once
+        const third = cameras.control("Third");
+        third.choose(shots.ends[0]);
+        third.set(.{ .position = .init(3, 3, 3), .angles = .zero, .fov = .from(1) });
+        for (0..2) |_| s.frame();
+        try testing.expect(first.isActive() and third.isActive());
+        try testing.expectEqual(shots.ends[0], third.camera().?);
         try testing.expect(shots.places[0].position.approxEql(.init(3, 3, 3), 1e-9));
+        try testing.expect(shots.places[1].position.approxEql(.init(7, 0, 0), 1e-9));
+        third.drop();
+        s.frame();
+        shots.places[0].position = .init(1, 2, 3);
+        s.frame();
+        try testing.expect(shots.places[0].position.approxEql(.init(1, 2, 3), 1e-9));
+
+        try s.stepsOfRest(&shots, first);
+
+        // The camera's let go with it
+        first.set(.{ .position = .init(9, 0, 0), .angles = .zero, .fov = .from(1) });
+        s.frame();
         first.drop();
         s.frame();
         shots.places[1].position = .init(100, 0, 0);
@@ -181,16 +187,92 @@ const Steps = struct {
         try s.stepsOfPictures(shots.ends);
     }
 
+    /// It goes there and orbits smoothly, and lets go once it's said where it was left.
+    fn stepsOfRest(s: *Steps, shots: *Shots, control: W.CameraControl) !void {
+        const Heard = struct {
+            count: usize = 0,
+            last: W.CameraRest = undefined,
+
+            fn hear(x: *@This(), rest: W.CameraRest) void {
+                x.count += 1;
+                x.last = rest;
+            }
+
+            fn wait(x: *@This(), all: *Steps, count: usize) !void {
+                for (0..500) |_| {
+                    all.frame();
+                    if (x.count >= count) return;
+                    try testing.io.sleep(.fromMilliseconds(10), .awake);
+                }
+                return error.NeverAtRest;
+            }
+        };
+        control.letGo();
+        s.frame();
+        shots.places[1].position = .init(100, 0, 0);
+        s.frame();
+        try testing.expect(!control.isActive() and shots.places[1].position.approxEql(.init(100, 0, 0), 1e-9));
+        var heard: Heard = .{};
+        control.rests(.init(&heard, Heard.hear));
+        // One that never moved isn't said to have
+        control.fly(true);
+        s.frame();
+        control.fly(false);
+        for (0..2) |_| s.frame();
+        try testing.expect(heard.count == 0 and !control.isActive());
+
+        control.goTo(.{ .position = .init(110, 0, 0), .angles = .zero });
+        s.frame();
+        try testing.expect(control.isActive() and control.target().?.position.approxEql(.init(110, 0, 0), 1e-9));
+        try heard.wait(s, 1);
+        try testing.expectEqual(shots.ends[1], heard.last.camera);
+        try testing.expect(heard.last.from.position.approxEql(.init(100, 0, 0), 1e-9));
+        try testing.expect(heard.last.drawn.place.position.approxEql(.init(110, 0, 0), 1e-3));
+        s.frame();
+        try testing.expect(!control.isActive());
+
+        shots.places[1].position = .init(100, 0, 0);
+        const middle: Vec3d = .init(100, 0, 10);
+        control.orbit(.{ .at = middle, .distance = .from(4) });
+        try heard.wait(s, 2);
+        try testing.expectApproxEqAbs(4, middle.distance(heard.last.drawn.place.position), 1e-3);
+        try testing.expectApproxEqAbs(4, control.orbiting().?.distance.get().?, 1e-9);
+        control.orbit(null);
+        try testing.expect(control.orbiting() == null);
+
+        // Choosing another leaves the one before where it is
+        shots.places[1].position = .init(100, 0, 0);
+        s.frame();
+        control.set(.{ .position = .init(50, 0, 0), .angles = .zero, .fov = .from(1) });
+        control.fly(true);
+        for (0..2) |_| s.frame();
+        shots.places[0].position = .init(1, 2, 3);
+        control.choose(shots.ends[0]);
+        s.frame();
+        try testing.expectEqual(3, heard.count);
+        try testing.expectEqual(shots.ends[1], heard.last.camera);
+        s.frame();
+        try testing.expect(control.view().?.position.approxEql(.init(1, 2, 3), 1e-9));
+        control.choose(null);
+        control.letGo();
+        control.rests(.none);
+        s.frame();
+    }
+
     /// A picture's drawn by the newest plugin that draws them, only while it's shown.
     fn stepsOfPictures(s: *Steps, ends: [2]W.EntityId) !void {
         const cameras = s.api.cameras();
         const live = s.api.graphics().live("camera");
         defer live.drop();
+        const control = cameras.control("Seen");
+        defer control.drop();
+        live.setControl(control);
         try testing.expect(!cameras.canShow());
         const drawer = cameras.drawPictures();
         try testing.expect(cameras.canShow());
         try testing.expectEqual(0, drawer.wanted().len);
-        live.setCamera(ends[0], .{ .width = 320, .height = 200 });
+        control.choose(ends[0]);
+        lookAt(live, 320, 200);
         try testing.expect(live.size() == null);
         const one = drawer.wanted()[0];
         try testing.expectEqual(ends[0], one.camera);
@@ -199,13 +281,14 @@ const Steps = struct {
         drawer.drew(one, 0x1234, std.mem.zeroes(W.Camera), true);
         try testing.expect(pictures.drawnIn(0x1234).?.is_up);
         // Its picture was of another
-        live.setCamera(ends[1], .{ .width = 320, .height = 200 });
+        control.choose(ends[1]);
+        lookAt(live, 320, 200);
         try testing.expect(pictures.drawnIn(0x1234) == null);
         drawer.drew(one, 0x1234, std.mem.zeroes(W.Camera), true);
         try testing.expect(pictures.drawnIn(0x1234) == null);
         try testing.io.sleep(.fromMilliseconds(300), .awake);
         try testing.expectEqual(0, drawer.wanted().len);
-        live.setCamera(null, .{ .width = 320, .height = 200 });
+        live.setControl(.none);
         drawer.drop();
         try testing.expect(!cameras.canShow());
     }
@@ -229,7 +312,7 @@ const Steps = struct {
         const control = s.api.cameras().control("Mine");
         defer control.drop();
         for (0..3) |_| s.frame();
-        try testing.expectEqual(made, control.camera().?);
+        try testing.expectEqual(made, s.api.cameras().active().?);
         // Only what was asked for lately is read
         {
             const view = scene.view();

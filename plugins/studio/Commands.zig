@@ -100,7 +100,7 @@ fn read(x: *Commands) !Now {
     const c = x.camera.mover;
     const picks = x.picker.all();
     const active = c.pictured();
-    var now: Now = .{ .any = picks.len > 0, .can_fly = active != null and c.isPossible(), .flies = c.flies.load(.acquire), .orbits = c.orbits.load(.acquire) };
+    var now: Now = .{ .any = picks.len > 0, .can_fly = active != null and c.isPossible(), .flies = c.flies(), .orbits = c.orbits() };
     for (picks) |pick| {
         if (!Camera.isCamera(v, pick.entity)) now.things = true;
         if (above(scene, v, pick) != null) now.above = true;

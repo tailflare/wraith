@@ -36,7 +36,7 @@ const Plugin = struct {
         builtin.log = given.log();
         builtin.tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
         const a = p.heaps.get(.main);
-        p.mover = .{ .api = given };
+        p.mover = .{ .a = a, .api = given };
         p.steps = .{ .a = a, .api = given };
         p.camera = .{ .a = a, .api = given, .mover = &p.mover, .steps = &p.steps, .marks = &p.marks };
         p.speed = .init(a, given, &p.steps);
@@ -95,7 +95,6 @@ comptime {
 test {
     _ = Camera;
     _ = Mover;
-    _ = @import("Orbit.zig");
     _ = Handles;
     _ = @import("Ik.zig");
     _ = Window;

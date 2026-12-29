@@ -7,6 +7,7 @@ const gpu = @import("lib_gpu");
 const math = @import("lib_math");
 const wraith = @import("wraith");
 const kit = @import("lib_ui");
+const CameraControls = @import("../scene/CameraControls.zig");
 const CameraPictures = @import("../scene/CameraPictures.zig");
 const Things = @import("../Things.zig");
 const WorldDrawing = @import("../overlay/WorldDrawing.zig");
@@ -28,6 +29,9 @@ name: []const u8,
 drawing: os.sync.Mutex = .{},
 
 lock: os.sync.Mutex = .{},
+
+/// Whose camera it shows, with a reference.
+control: ?*CameraControls.Control = null,
 
 /// The camera it shows instead, whose picture is in `there`, and in `coming` once that's there.
 camera: ?*CameraPictures.One = null,
@@ -59,6 +63,7 @@ fn end(_: *Things.Thing) void {}
 fn destroy(t: *Things.Thing) void {
     const p = t.as(LivePicture);
     const a = t.things.display.graphics.a;
+    if (p.control) |x| x.thing.unref();
     p.letGoCamera();
     p.of.release();
     a.free(p.name);
@@ -73,17 +78,52 @@ pub fn drop(p: *LivePicture) void {
     p.thing.drop();
 }
 
+pub fn setControl(p: *LivePicture, to: W.CameraControl) void {
+    const made = if (to.table == null) null else if (p.controls()) |c| c.find(to) else null;
+    p.lock.lock();
+    const before = p.control;
+    p.control = made;
+    p.lock.unlock();
+    if (before) |x| x.thing.unref();
+}
+
+fn controls(p: *LivePicture) ?*CameraControls {
+    return p.thing.things.display.graphics.cameras.controls;
+}
+
+/// Its control, with a reference.
+fn controlNow(p: *LivePicture) ?*CameraControls.Control {
+    p.lock.lock();
+    defer p.lock.unlock();
+    const x = p.control orelse return null;
+    x.thing.ref();
+    return x;
+}
+
+/// The camera to show. Null for the game's frame, which is the same as one from the camera it's drawn from.
+pub fn wanted(p: *LivePicture) ?W.EntityId {
+    const x = p.controlNow() orelse return null;
+    defer x.thing.unref();
+    const camera = x.camera() orelse return null;
+    return if (camera == x.of.activeNow()) null else camera;
+}
+
+/// As it's drawn `room` big.
+fn look(p: *LivePicture, on: Ui.Draw, camera: ?W.EntityId, room: math.Vec2f) void {
+    const wide = room.scale(on.pixelScale());
+    p.setCamera(camera, .{ .width = @trunc(@max(wide.x, 1)), .height = @trunc(@max(wide.y, 1)) });
+}
+
 pub fn setCamera(p: *LivePicture, camera: ?W.EntityId, big: math.Size) void {
-    const cameras = &p.thing.things.display.graphics.cameras;
+    const pictures = &p.thing.things.display.graphics.cameras;
     p.lock.lock();
     defer p.lock.unlock();
     const entity = camera orelse return p.letGoCamera();
-    const wanted: math.Size = .{ .width = @max(big.width, 1), .height = @max(big.height, 1) };
     const x = p.camera orelse {
-        p.camera = cameras.add(entity, wanted) catch return p.thing.things.say("out of memory to show a camera", .{});
+        p.camera = pictures.add(entity, big) catch return p.thing.things.say("out of memory to show a camera", .{});
         return;
     };
-    if (cameras.change(x, entity, wanted)) p.letGoViews();
+    if (pictures.change(x, entity, big)) p.letGoViews();
 }
 
 /// Of the camera. Under the lock, or as nothing else has it.
@@ -156,7 +196,101 @@ pub fn age(p: *LivePicture) skry.Opt(f64) {
     return .from(seconds(os.time.nanos() -| (x.of.frame orelse return .none).at));
 }
 
+/// Width over height of a camera's.
+const shape = 16.0 / 9.0;
+
+pub fn fit(p: *LivePicture, on: Ui.Draw, room: math.Vec2f) skry.Opt(W.DrawnPicture) {
+    if (room.x < 8 or room.y < 8) return .none;
+    const camera = p.wanted();
+    const wide = @min(room.x, room.y * shape);
+    p.look(on, camera, .init(wide, wide / shape));
+    const known = p.size().get();
+    // Drawn without one too, as it's only copied while it's drawn
+    const big: math.Vec2f = if (known) |x| .init(@floatFromInt(x.width), @floatFromInt(x.height)) else room;
+    const shown = big.scale(@min(room.x / big.x, room.y / big.y));
+    const at = room.sub(shown).scale(0.5);
+    p.paint(on, at, shown);
+    if (known != null) return .from(W.DrawnPicture{ .at = at, .size = shown, .mouse = on.area(@intFromPtr(p), at, shown) });
+    const why = p.stats().problem;
+    _ = on.text(.init(16, room.y / 2 - 10), if (why.len > 0) why.slice() else "Waiting for the game to draw.", .{ .color = on.colors().soft, .room = room.x - 32, .@"align" = .center, .fit = .wrap });
+    return .none;
+}
+
+pub fn fly(p: *LivePicture, mouse: Ui.Area) void {
+    const x = p.controlNow() orelse return;
+    defer x.thing.unref();
+    x.of.aim(x, mouse);
+}
+
+const AddCamera = @typeInfo(@TypeOf(W.LivePicture.cameras)).@"fn".param_types[2].?;
+
+/// The cameras in a list, after the game's.
+const Listed = struct {
+    a: std.mem.Allocator,
+    control: *CameraControls.Control,
+    all: []const W.EntityId,
+    add: AddCamera,
+
+    fn picked(l: *Listed, at: u32) void {
+        if (at == 0) return l.control.choose(null);
+        if (at <= l.all.len) return l.control.choose(l.all[at - 1]);
+        l.add.call(.{});
+    }
+
+    fn drop(l: *Listed) void {
+        l.add.drop();
+        l.control.thing.unref();
+        l.a.free(l.all);
+        l.a.destroy(l);
+    }
+};
+
+pub fn cameras(p: *LivePicture, ui: Ui.View, add: AddCamera) void {
+    p.list(ui, add) catch p.thing.things.say("out of memory to list the cameras", .{});
+}
+
+/// The game's own as "Game", then the others.
+fn list(p: *LivePicture, ui: Ui.View, add: AddCamera) error{OutOfMemory}!void {
+    var given = add;
+    defer given.drop();
+    const g = &p.thing.things.display.graphics;
+    const c = p.controls() orelse return;
+    if (!g.cameras.canShow()) return;
+    const control = p.controlNow() orelse return;
+    defer control.thing.unref();
+    const scene = c.api.scene();
+    const v = scene.view();
+    if (v.table == null) return;
+    defer v.drop();
+    const camera = control.camera();
+    const active = c.activeNow();
+    var all: std.ArrayList(W.EntityId) = .empty;
+    defer all.deinit(g.a);
+    var names: std.ArrayList(skry.String) = .empty;
+    defer names.deinit(g.a);
+    try names.append(g.a, .from("Game"));
+    var at: u32 = 0;
+    for (v.having(W.Camera)) |x| {
+        if (x == active and x != camera) continue;
+        try all.append(g.a, x);
+        try names.append(g.a, if (scene.components(W.Name).read(v, x)) |name| name.text else .from("Camera"));
+        if (x == camera) at = @intCast(all.items.len);
+    }
+    if (given.table != null) try names.append(g.a, .from("New camera"));
+    const l = try g.a.create(Listed);
+    errdefer g.a.destroy(l);
+    l.* = .{ .a = g.a, .control = control, .all = try all.toOwnedSlice(g.a), .add = given };
+    control.thing.ref();
+    given = .none;
+    ui.choice("", names.items, at, .owned(l, Listed.picked, Listed.drop));
+}
+
 pub fn draw(p: *LivePicture, on: Ui.Draw, at: math.Vec2f, room: math.Vec2f) void {
+    p.look(on, p.wanted(), room);
+    p.paint(on, at, room);
+}
+
+fn paint(p: *LivePicture, on: Ui.Draw, at: math.Vec2f, room: math.Vec2f) void {
     // What's drawn over it is seen from where this frame was
     const of = p.view() orelse return;
     defer of.release();

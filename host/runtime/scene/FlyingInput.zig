@@ -4,6 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const wraith = @import("wraith");
 const Ui = @import("wraith_ui").Wraith.Ui;
+const Flight = @import("Flight.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -98,6 +99,13 @@ pub fn stop(h: *FlyingInput) void {
     }
 }
 
+/// How long it takes to get to where it's told to be, in seconds.
+pub fn smoothing(h: *FlyingInput) f64 {
+    h.lock.lock();
+    defer h.lock.unlock();
+    return h.feel.smoothing;
+}
+
 fn follow(h: *FlyingInput, to: W.Flying) void {
     h.lock.lock();
     defer h.lock.unlock();
@@ -108,7 +116,7 @@ fn follow(h: *FlyingInput, to: W.Flying) void {
 pub fn take(h: *FlyingInput, from: ?W.FlyFrom) void {
     if (h.from == from) return h.keepMode();
     if (h.from == .game) h.letGameGo();
-    if (h.from == .tools) h.tool_keys.enable(false);
+    if (h.from == .picture) h.tool_keys.enable(false);
     h.from = from;
     {
         h.lock.lock();
@@ -120,7 +128,7 @@ pub fn take(h: *FlyingInput, from: ?W.FlyFrom) void {
         h.levels = false;
     }
     const to = from orelse return;
-    if (to == .tools) h.tool_keys.enable(true);
+    if (to == .picture) h.tool_keys.enable(true);
     if (to != .game) return;
     h.mode_is = h.modeNow();
     h.mode = h.api.input().pushMode(h.mode_is, .init(h, inputChanged), .from(ignore));
@@ -285,8 +293,8 @@ fn draw(h: *FlyingInput, d: Ui.Draw) void {
 
 // On the game's thread
 
-/// The input since the last frame. The wheel changes the speed, or if `is_steered` goes closer.
-pub fn next(h: *FlyingInput, seconds: f64, is_steered: bool) W.FlightInput {
+/// The input since the last frame. The wheel changes the speed, or if it `orbits` goes closer.
+pub fn next(h: *FlyingInput, seconds: f64, orbits: bool) Flight.Input {
     const radians = std.math.pi / 180.0;
     const input = h.api.input();
     const none = std.mem.zeroes(W.PadAxes);
@@ -294,12 +302,12 @@ pub fn next(h: *FlyingInput, seconds: f64, is_steered: bool) W.FlightInput {
     h.lock.lock();
     const wheel = h.wheel;
     h.wheel = 0;
-    const turned = wheel != 0 and !is_steered;
+    const turned = wheel != 0 and !orbits;
     if (turned) h.feel.speed = std.math.clamp(h.feel.speed * std.math.pow(f64, 1.2, wheel), 0.1, 100);
     const feel = h.feel;
     const turn = feel.turning * radians * seconds;
     const up: f64 = if (feel.inverted) -1 else 1;
-    const out: W.FlightInput = .{
+    const out: Flight.Input = .{
         .seconds = seconds,
         .move = .init(
             h.way(.right, .left) + past(pads.leftX),
@@ -310,7 +318,7 @@ pub fn next(h: *FlyingInput, seconds: f64, is_steered: bool) W.FlightInput {
         .up = up * (-h.mouse[1] * feel.mouse * radians + past(pads.rightY) * turn) + h.way(.lookUp, .lookDown) * turn,
         .roll = h.way(.rollLeft, .rollRight) * 45 * radians * seconds,
         .zoom = h.way(.zoomIn, .zoomOut) * seconds,
-        .closer = if (is_steered) wheel else 0,
+        .closer = if (orbits) wheel else 0,
         .level = h.levels,
         .speed = feel.speed * std.math.pow(f64, 4, h.way(.faster, .slower)),
         .smoothing = feel.smoothing,

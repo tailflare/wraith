@@ -40,13 +40,44 @@ pub const Pose = struct {
     }
 };
 
+/// The player's for one frame.
+pub const Input = struct {
+    /// Since the last frame.
+    seconds: f64,
+
+    /// Each from -1 to 1: right, up and ahead.
+    move: Vec3d = .zero,
+
+    /// In radians, right and up.
+    right: f64 = 0,
+    up: f64 = 0,
+
+    /// To the left, in radians.
+    roll: f64 = 0,
+
+    /// In, as a part of the field of view.
+    zoom: f64 = 0,
+
+    /// Forward, in wheel notches.
+    closer: f64 = 0,
+
+    /// The roll is to be taken out.
+    level: bool = false,
+
+    /// In metres a second.
+    speed: f64 = 1,
+
+    /// Seconds to get to where it's told to be.
+    smoothing: f64,
+};
+
 const radians = std.math.pi / 180.0;
 
 /// Short of straight up, where right is anywhere.
-const steepest = 89.5 * radians;
+pub const steepest = 89.5 * radians;
 
-const least_fov = 5 * radians;
-const most_fov = 150 * radians;
+pub const least_fov = 5 * radians;
+pub const most_fov = 150 * radians;
 
 /// How long it'd take to fly one notch forward, in seconds.
 const notch = 0.25;
@@ -55,7 +86,7 @@ pub fn at(pose: Pose) Flight {
     return .{ .to = pose, .now = pose };
 }
 
-pub fn step(f: *Flight, asked: W.FlightInput) void {
+pub fn step(f: *Flight, asked: Input) void {
     if (asked.level) f.level();
     const to = &f.to;
     to.angles.y += asked.right;
@@ -91,7 +122,7 @@ pub fn goTo(f: *Flight, pose: Pose) void {
 }
 
 /// The same, with each within half a turn.
-fn within(angles: Vec3d) Vec3d {
+pub fn within(angles: Vec3d) Vec3d {
     const turn = 2 * std.math.pi;
     return .init(angles.x, angles.y - turn * @round(angles.y / turn), angles.z - turn * @round(angles.z / turn));
 }
@@ -105,12 +136,9 @@ fn level(f: *Flight) void {
 const testing = std.testing;
 
 /// `asked`, in one step of `seconds`.
-fn input(asked: anytype, speed: f64, smoothing: f64, seconds: f64) W.FlightInput {
-    var out = std.mem.zeroes(W.FlightInput);
+fn input(asked: anytype, speed: f64, smoothing: f64, seconds: f64) Input {
+    var out: Input = .{ .speed = speed, .smoothing = smoothing, .seconds = seconds };
     inline for (@typeInfo(@TypeOf(asked)).@"struct".field_names) |name| @field(out, name) = @field(asked, name);
-    out.speed = speed;
-    out.smoothing = smoothing;
-    out.seconds = seconds;
     return out;
 }
 
