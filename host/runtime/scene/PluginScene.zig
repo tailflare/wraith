@@ -401,8 +401,17 @@ pub const Handle = struct {
 
     /// What it's set to, as `get`.
     fn undriven(h: *Handle, entity: W.EntityId, to: [*]u8) error{OutOfMemory}!bool {
-        if (h.component.kind != .state) return false;
         const scene = h.of.scene;
+        if (h.component.kind != .state) {
+            const room = try scene.scratch.take();
+            defer scene.scratch.give(room);
+            const epoch = try scene.open();
+            defer scene.close(epoch);
+            scene.lock.lock();
+            defer scene.lock.unlock();
+            try h.give(try Scene.gamesSet(room.arena.allocator(), h.kind, &h.component, entity) orelse return false, to);
+            return true;
+        }
         const s = blk: {
             scene.lock.lock();
             defer scene.lock.unlock();

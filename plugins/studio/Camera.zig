@@ -239,10 +239,11 @@ const Sees = struct {
                 is_zoomed = is_zoomed or c.cameras.held(entity) != null;
             }
             const there = if (entity == flown) c.placeNow() else null;
-            place.* = if (there) |t| t.at else if (c.places.read(v, entity)) |t| t.position else return;
-            const turned = if (there) |t| t.angles else Mover.anglesOf(v, entity, if (c.places.read(v, entity)) |t| t.rotation else return);
+            const at: W.Transform = if (there != null) .{} else c.places.undriven(entity) orelse return;
+            place.* = if (there) |t| t.at else at.position;
+            const turned = if (there) |t| t.angles else Mover.anglesOf(v, entity, at.rotation);
             angles.* = .init(rounded(-turned.x), rounded(turned.y), rounded(turned.z));
-            fov.* = ((if (entity == flown) c.fovNow() else null) orelse (c.cameras.read(v, entity) orelse return).fov) * degrees;
+            fov.* = ((if (entity == flown) c.fovNow() else null) orelse (c.cameras.undriven(entity) orelse return).fov) * degrees;
             fov.* = @round(fov.* * 10) / 10;
         }
         const can = c.isPossible();
@@ -361,11 +362,12 @@ const Sees = struct {
                 set(x, i, true, &unused);
                 continue;
             }
-            const place = c.places.read(v, entity) orelse continue;
-            const lens = c.cameras.read(v, entity);
-            var now: Now = .{ .place = place.*, .lens = if (lens) |l| l.* else null };
+            // The last change may not be in the game yet
+            const place = c.places.undriven(entity) orelse continue;
+            const lens = c.cameras.undriven(entity);
+            var now: Now = .{ .place = place, .lens = lens };
             set(x, i, false, &now);
-            if (!std.meta.eql(now.place, place.*)) c.places.set(entity, now.place) catch |err| std.log.warn("can't move the camera: {t}", .{err});
+            if (!std.meta.eql(now.place, place)) c.places.set(entity, now.place) catch |err| std.log.warn("can't move the camera: {t}", .{err});
             if (now.lens) |l| if (l.fov != lens.?.fov) c.cameras.set(entity, l) catch |err| std.log.warn("can't zoom the camera: {t}", .{err});
             x.of.steps.did(title);
         }

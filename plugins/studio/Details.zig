@@ -51,6 +51,12 @@ tops: []const W.EntityId = &.{},
 who: []const u8 = "",
 what: []const u8 = "",
 
+/// Those picked whole with a place, but cameras.
+placed: []const W.EntityId = &.{},
+
+/// Bones are picked, or something that's moved by its own.
+has_bones: bool = false,
+
 /// Only cameras are selected.
 is_cameras: bool = false,
 
@@ -98,7 +104,8 @@ pub fn follow(p: *Details) void {
     var h: std.hash.Wyhash = .init(0);
     h.update(p.who);
     h.update(p.what);
-    std.hash.autoHash(&h, .{ p.picks.len, p.sections.changes(p.picks), p.extras.changes });
+    std.hash.autoHash(&h, .{ p.picks.len, p.sections.changes(p.picks), p.extras.changes, p.has_bones });
+    for (p.placed) |entity| std.hash.autoHash(&h, @backingInt(entity));
     for (p.picks) |pick| std.hash.autoHash(&h, .{ @backingInt(pick.entity), if (pick.part.get()) |id| @backingInt(id) else 0 });
     const now = h.final();
     if (p.shown == now) return;
@@ -110,6 +117,8 @@ fn look(p: *Details) void {
     p.read() catch {
         p.picks = &.{};
         p.tops = &.{};
+        p.placed = &.{};
+        p.has_bones = false;
         p.is_cameras = false;
         p.is_plugins = false;
         p.who = "";
@@ -120,6 +129,8 @@ fn look(p: *Details) void {
 fn read(p: *Details) !void {
     p.picks = &.{};
     p.tops = &.{};
+    p.placed = &.{};
+    p.has_bones = false;
     _ = p.arena.reset(.retain_capacity);
     const a = p.arena.allocator();
     const scene = p.api.scene();
@@ -145,6 +156,16 @@ fn read(p: *Details) !void {
         p.is_plugins = p.is_plugins and p.cast.isOfPlugins(pick.entity);
     }
     try p.extras.look(v, if (p.is_cameras or p.is_plugins) p.picks else &.{}, p.is_plugins);
+    var placed: std.ArrayList(W.EntityId) = .empty;
+    for (try pose.heldOf(a, scene, v, p.picks)) |*held| {
+        if (held.bones.len > 0) {
+            p.has_bones = true;
+            continue;
+        }
+        // A place is only read once it's asked for
+        if (!Camera.isCamera(v, held.entity) and scene.components(W.Transform).read(v, held.entity) != null) try placed.append(a, held.entity);
+    }
+    p.placed = placed.items;
     p.tops = try entitiesOf(a, tops);
     const once = tops[0..p.tops.len];
     for (once, p.tops) |*to, one| to.* = .{ .entity = one };
@@ -223,11 +244,11 @@ const Extras = struct {
         defer p.a.free(picked);
         for (x.all) |one| p.api.scene().showNamed(ui.with(.{ .key = .from(one.component), .spacing = 6 }).section(one.title), picked, one.component, .from(changed));
     }
-
-    fn changed(field: []const u8, problem: []const u8) void {
-        if (problem.len > 0) std.log.warn("can't change the {s}: {s}", .{ field, problem });
-    }
 };
+
+fn changed(field: []const u8, problem: []const u8) void {
+    if (problem.len > 0) std.log.warn("can't change the {s}: {s}", .{ field, problem });
+}
 
 /// After a click here it's rebuilt with the new selection, before the next `follow`.
 fn build(p: *Details, in: Ui.View) void {
@@ -237,6 +258,11 @@ fn build(p: *Details, in: Ui.View) void {
     const ui = in.with(.{ .padding = 10, .spacing = 8 }).column();
     const top = ui.with(.{ .key = .from("top"), .spacing = 6 }).column();
     if (Numbers.make(p.a, p)) |x| top.with(.{ .key = .from("numbers") }).live(1, .owned(x, Numbers.build, Numbers.drop)) else |_| {}
+    if (p.hasPlace()) {
+        if (p.placed.len > 0) p.api.scene().components(W.Transform).show(top.with(.{ .key = .from("place"), .spacing = 6 }).column(), p.placed, .from(changed));
+        // Empty ones too, so nothing below moves
+        if (p.has_bones or p.placed.len == 0) if (Numbers.make(p.a, p)) |x| top.with(.{ .key = .from("bones' numbers") }).live(1, .owned(x, Numbers.buildBones, Numbers.drop)) else |_| {};
+    }
     if (p.is_cameras) {
         const rest = ui.with(.{ .key = .from("camera") }).scroll(0);
         p.camera.build(rest.with(.{ .key = .from("numbers"), .spacing = 6 }).column(), p.picks);

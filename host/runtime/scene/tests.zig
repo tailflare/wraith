@@ -1309,12 +1309,18 @@ test "what's live is read while anything reads the scene, and written before the
     try testing.expectEqual(3, health.raw(e).?.now);
     try testing.expectEqual(4, t.now(Health, health, e).?.now);
     try testing.expect(health.raw(game) == null);
+    try testing.expectEqual(4, health.undriven(e).?.now);
 
     // Writes wait for the update, and the last one wins
     try health.set(e, .{ .now = 7 });
     try health.set(e, .{ .now = 8 });
     try testing.expectEqual(3, body.health);
+
+    // The next edit starts from the last, not from what the game still has
+    try testing.expectEqual(4, t.now(Health, health, e).?.now);
+    try testing.expectEqual(8, health.undriven(e).?.now);
     t.tick();
+    try testing.expectEqual(8, health.undriven(e).?.now);
     try testing.expectEqual(8, body.health);
     try t.all(1).setNamed(e, "Example.Health", "now", .of(.{ .number = 6 }));
     t.tick();
@@ -1538,6 +1544,7 @@ test "held edits are put on the game's after each update, and drives are pinned"
     t.tick();
     t.tick();
     try testing.expectEqual(50, other.health);
+    try testing.expectEqual(2, health.undriven(o).?.now);
     try health.set(o, .{ .now = 60 });
     try health.hold(o, .onTop);
     drive.drop();

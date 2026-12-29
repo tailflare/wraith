@@ -172,7 +172,7 @@ trait Components<T> {
     /// `title` says what for, like `Game speed`. Empty is the plugin's name.
     fn drive(entity: EntityId, title: string) ?Drive<T>;
 
-    /// What's `set`, without what drives it. State only. Start edits from this.
+    /// What it's `set` to, even before the game has it, without what drives it. The game's own value if it isn't set. Start edits from this.
     fn undriven(entity: EntityId) ?T;
 
     /// What's driving `entity`'s, the oldest first. Its text and lists are valid until the same task calls Wraith again.

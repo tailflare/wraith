@@ -1460,10 +1460,14 @@ pub fn setGames(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId, va
     const a = room.arena.allocator();
     s.lock.lock();
     defer s.lock.unlock();
-    // While it's shown, keep reading live values
-    const before: ?dyn.Value = if (k.driven.get(entity)) |d| (if (d.game) |g| try heldOn(a, k, c, entity, g) else null) else null;
-    const was = if (s.isWritten(k, entity)) before orelse try pendingOf(a, k, c, entity) else null;
+    const was = if (s.isWritten(k, entity)) try gamesSet(a, k, c, entity) else null;
     return s.queue(a, k, c, entity, was, value, by);
+}
+
+/// The game's value with what's set, but not what drives it. Under the lock, in a view.
+pub fn gamesSet(a: Allocator, k: *Kind, c: *const Component, entity: W.EntityId) error{OutOfMemory}!?dyn.Value {
+    if (k.driven.get(entity)) |d| if (d.game) |g| if (try heldOn(a, k, c, entity, g)) |x| return x;
+    return pendingOf(a, k, c, entity);
 }
 
 /// `raw`, the game's own, with its held edit on. Under the lock.
