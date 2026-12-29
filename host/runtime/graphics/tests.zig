@@ -1228,7 +1228,10 @@ fn spottedOn(api: devices.Game.Api) !void {
             try testing.expect(os.time.nanos() < until);
             try step.go();
         }
-        const drawn = try rt.await(testing.io, taking);
+        const drawn = rt.await(testing.io, taking) catch |err| {
+            std.debug.print("{t}: {s}\n", .{ err, rt.explanation(h.runtime, err) });
+            return err;
+        };
         defer drawn.drop();
         try testing.expect(drawn.hasSpots());
         for ([_]struct { f32, f32, W.Drew }{ .{ 0.25, 0.5, .yes }, .{ 0.75, 0.5, .no }, .{ 0.25, 0.9, if (api == .opengl) .no else .yes } }) |case| {

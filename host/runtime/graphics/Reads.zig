@@ -195,7 +195,9 @@ pub fn finish(g: *Graphics, reading: Reading, a: std.mem.Allocator) Error!lib_gp
         out: Error!lib_gpu.Read = error.Failed,
 
         fn run(w: *@This()) void {
-            if (w.reading.wait(patience)) w.out = w.reading.get(w.reader, w.a);
+            if (w.reading.wait(patience)) {
+                w.out = w.reading.get(w.reader, w.a);
+            } else log.warn("what's read isn't there after {d} ms: {t}", .{ patience, w.reading.levels[0].state.load(.acquire) });
         }
     };
     var work: Work = .{ .reading = reading, .reader = &(try g.viewsOf()).reader, .a = a };
