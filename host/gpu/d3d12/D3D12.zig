@@ -476,7 +476,7 @@ fn listOf(d: *D3D12, list: usize) ?*List {
 }
 
 /// What `list` has one part of a texture in now. Null if that isn't known.
-pub fn stateIn(d: *D3D12, list: *IList, texture: *D.ID3D12Resource, levels: u32, target: *const Uses.Target, plane: States.Range.Plane) ?gpu.State {
+pub fn stateIn(d: *D3D12, list: *IList, texture: *D.ID3D12Resource, levels: u32, target: *const Uses.Target, plane: States.Range.Plane) gpu.State {
     if (d.listOf(@intFromPtr(list))) |l| {
         var i = l.changes.items.len;
         while (i != 0) {
@@ -485,7 +485,6 @@ pub fn stateIn(d: *D3D12, list: *IList, texture: *D.ID3D12Resource, levels: u32,
             if (c.texture == @intFromPtr(texture) and c.at.has(levels, target.level, target.layer, plane)) return c.to;
         }
     }
-    if (target.is_read_only) return null;
     d.lock.lock();
     defer d.lock.unlock();
     const t = d.textures.get(@intFromPtr(texture));
@@ -563,6 +562,7 @@ fn submitted(d: *D3D12, original: anytype, a: anytype) void {
     }
     d.uses.submits(a);
     @call(.auto, original, a);
+    d.uses.taking.sent(a[0]);
     // What a copy queue has used goes back to common
     const is_copy = a[0].GetDesc().Type == .D3D12_COMMAND_LIST_TYPE_COPY;
     for (lists) |one| {

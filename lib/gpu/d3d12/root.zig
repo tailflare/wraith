@@ -144,6 +144,21 @@ pub const Device = struct {
         return d;
     }
 
+    /// One for another of the game's queues.
+    pub fn like(d: *const Device, queue: *D.ID3D12CommandQueue) Failure!*Device {
+        return create(d.a, d.device, queue);
+    }
+
+    /// Has `sent` be what's reached once the GPU's done with all the queue's been given.
+    pub fn follow(d: *Device) Failure!void {
+        _ = try d.mark();
+    }
+
+    /// Whether what draws use can be copied on its queue.
+    pub fn canDraw(d: *const Device) bool {
+        return d.queue.GetDesc().Type == .D3D12_COMMAND_LIST_TYPE_DIRECT;
+    }
+
     /// A `Shared` one there, whose texture's always in the common state between lists.
     pub const Held = struct {
         texture: *Resource,
@@ -392,12 +407,13 @@ pub const Device = struct {
         return d.isDone(value);
     }
 
-    /// Waits for all of ours, and lets go of what it used.
-    pub fn settle(d: *Device) void {
-        _ = d.waitFor(d.sent, patience);
+    /// Waits for all of ours, and lets go of what it used. False if the GPU's stuck.
+    pub fn settle(d: *Device) bool {
+        const is_done = d.waitFor(d.sent, patience);
         d.lock.lock();
         defer d.lock.unlock();
         d.sweep();
+        return is_done;
     }
 
     /// Waits up to `ms` for all the queue has been given. On the thread the game presents on.

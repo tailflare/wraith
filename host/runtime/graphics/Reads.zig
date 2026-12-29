@@ -298,7 +298,13 @@ fn save(g: *Graphics, x: anytype, f: *const host_gpu.Frame, pictures: bool) Erro
         bytes += c.shape.bytes();
     } else |_| {};
     if (s.spots) |l| if (l.it) |c| device.sent(c, at);
-    log.info("a frame of {d} commands was taken in {d:.1} ms and {d} tries, missing {d}, with {d} copies of {d} MB", .{ f.commands.items.len, @as(f64, @floatFromInt(os.time.nanos() - g.reads.asked)) / std.time.ns_per_ms, x.uses.taking.tries, f.missed, s.all.count(), bytes >> 20 });
+    var draws: usize = 0;
+    var known: usize = 0;
+    for (f.commands.items) |*c| if (c.it.kind == .draw) {
+        draws += 1;
+        known += @intFromBool(c.spots.draw != host_gpu.Frame.none);
+    };
+    log.info("a frame of {d} commands on {d} queues was taken in {d:.1} ms and {d} tries, missing {d}, with {d} copies of {d} MB, and what {d} of {d} draws wrote", .{ f.commands.items.len, 1 + x.uses.taking.others.items.len, @as(f64, @floatFromInt(os.time.nanos() - g.reads.asked)) / std.time.ns_per_ms, x.uses.taking.tries, f.missed, s.all.count(), bytes >> 20, known, draws });
     return s;
 }
 

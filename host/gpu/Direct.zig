@@ -64,13 +64,13 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
             u: *Uses,
             context: Context,
 
-            pub fn copy(r: Reads, s: *Taking.Saving, handle: u64, level: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
+            pub fn copy(r: Reads, s: *Taking.Saving, handle: u64, level: u32, layer: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
                 // So copying isn't in its time
                 if (r.l.run != none) {
                     r.l.endRun(r.u, r.context);
                     r.l.submit(r.u, r.context);
                 }
-                return r.u.copyOf(s, r.context, &.{ .handle = handle, .level = level, .size = .{ .width = 0, .height = 0 }, .format = .from("") }, why);
+                return r.u.copyOf(s, r.context, &.{ .handle = handle, .level = level, .layer = layer, .size = .{ .width = 0, .height = 0 }, .format = .from("") }, why);
             }
         };
 

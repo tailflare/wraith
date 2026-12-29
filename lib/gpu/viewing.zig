@@ -83,7 +83,7 @@ const OnTest = struct {
 
     pub fn drop(_: OnTest, _: Views.Held) void {}
 
-    pub fn saved(_: OnTest, _: u32, _: u32) root.Failure!*Shared {
+    pub fn saved(_: OnTest, _: u32, _: u32, _: *root.Unsupported) root.Error!*Shared {
         return error.Failed;
     }
 

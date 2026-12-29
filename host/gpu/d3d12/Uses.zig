@@ -371,7 +371,13 @@ fn findIn(u: *Uses, group: anytype, comptime I: type, object: *anyopaque, compti
 pub fn step(u: *Uses) void {
     u.last_draws.store(u.draws.swap(0, .monotonic), .monotonic);
     u.last_dispatches.store(u.dispatches.swap(0, .monotonic), .monotonic);
-    u.taking.endFrame();
+    {
+        // What's being submitted is with its queue by then
+        const waits = u.taking.isOn();
+        if (waits) u.of().hold();
+        defer if (waits) u.of().carryOn();
+        u.taking.endFrame();
+    }
     if (root.counting.load(.monotonic) or root.getMarked() != null or u.taking.isOn()) u.enter(u.taking.spots != null) else u.leave();
 }
 
@@ -661,7 +667,7 @@ fn partsOf(u: *Uses, list: *IList, l: *List, t: *const Target, from: *D.ID3D12Re
         one.layer += @intCast(layer);
         const of_it: States.Range.Plane = .{ .at = @intCast(plane), .layers = desc.DepthOrArraySize };
         var why: gpu.Unsupported = .not_2d;
-        const state = u.of().stateIn(list, from, desc.MipLevels, &one, of_it) orelse return error.Unsupported;
+        const state = u.of().stateIn(list, from, desc.MipLevels, &one, of_it);
         parts[plane * layers + layer] = .{ .from = one.level + (one.layer + of_it.at * of_it.layers) * desc.MipLevels, .to = @intCast(plane * layers + layer), .way = try .of(.copy, state, &why) };
     };
     return parts;
@@ -810,7 +816,7 @@ fn resolve(u: *Uses, list: *IList, r: *const Resolve) gpu.Error!void {
         const layer = p.SrcSubresource / levels;
         const part: Target = .{ .handle = @intFromPtr(from), .level = p.SrcSubresource % levels, .layer = layer % layers, .is_depth = desc.Flags.D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, .is_read_only = false, .is_layered = false };
         var why: gpu.Unsupported = .not_2d;
-        const way: gpu.d3d12.Move = try .of(.resolve, u.of().stateIn(list, from, levels, &part, .{ .at = layer / layers, .layers = layers }) orelse return error.Unsupported, &why);
+        const way: gpu.d3d12.Move = try .of(.resolve, u.of().stateIn(list, from, levels, &part, .{ .at = layer / layers, .layers = layers }), &why);
         try way.goTo(.resolve, list, from, p.SrcSubresource, true);
         var rect = p.SrcRect;
         newer.ResolveSubresourceRegion(to, p.DstSubresource, p.DstX, p.DstY, from, p.SrcSubresource, &rect, r.Format, r.ResolveMode);
@@ -914,7 +920,7 @@ fn copyDue(u: *Uses, list: *IList, l: *List) void {
 pub fn copyOf(u: *Uses, list: *IList, l: *List, s: *Taking.Saving, t: *const Target, had: ?*gpu.Shared, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
     // The game has it, as it's drawing into it
     const texture: *D.ID3D12Resource = @ptrFromInt(t.handle);
-    const state = u.of().stateIn(list, texture, texture.GetDesc().MipLevels, t, .{}) orelse return gpu.unsupported(why, .only_tested);
+    const state = u.of().stateIn(list, texture, texture.GetDesc().MipLevels, t, .{});
     const it: gpu.Texture = .{ .handle = t.handle, .states = .{ .all = state } };
     const to = try u.of().lent.room(list, l.lent, s.device);
     l.lent = to;
@@ -1211,20 +1217,20 @@ pub fn submits(u: *Uses, a: anytype) void {
 pub const waits_first = true;
 
 /// A texture as it is before what's being submitted, in what `sendReads` runs.
-pub fn copyRead(u: *Uses, s: *Taking.Saving, handle: u64, level: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
+pub fn copyRead(u: *Uses, on: *gpu.d3d12.Device, handle: u64, level: u32, layer: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
     const held = try u.of().borrow(u.a, handle) orelse return error.Failed;
     defer held.drop();
-    return s.device.share(null, held.texture, .{ .level = .{ .at = level } }, null, why);
+    return on.share(null, held.texture, .{ .level = .{ .at = level }, .layer = layer }, null, why);
 }
 
-pub fn sendReads(_: *Uses, s: *Taking.Saving) void {
-    if (s.device.open == null) return;
-    _ = s.device.send() catch |err| log.debug("can't copy what a list reads: {t}", .{err});
+pub fn sendReads(_: *Uses, on: *gpu.d3d12.Device) void {
+    if (on.open == null) return;
+    _ = on.send() catch |err| log.debug("can't copy what a list reads: {t}", .{err});
 }
 
-pub fn ranElsewhere(_: *Uses, l: *List) void {
-    if (l.lent) |to| to.is_elsewhere = true;
-    for (l.commands.items) |*c| c.spots = .{};
+/// What `l` uses of ours stays till that queue's done too.
+pub fn ranOn(_: *Uses, l: *List, on: *gpu.d3d12.Device) error{OutOfMemory}!void {
+    if (l.lent) |to| try to.ranOn(on);
 }
 
 /// What something reads now. Under the textures' lock.

@@ -67,7 +67,12 @@ pub const Command = struct {
     before: []const Copy = &.{},
 
     spots: Spots = .{},
+
+    /// A depth it's only tested against.
+    tests: ?Tested = null,
 };
+
+pub const Tested = struct { handle: u64, layer: u32 };
 
 /// Which pixels it wrote.
 pub const Spots = struct {

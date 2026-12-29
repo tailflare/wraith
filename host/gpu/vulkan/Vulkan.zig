@@ -1006,7 +1006,10 @@ fn submitted(v: *Vulkan, original: anytype, a: anytype) Vk.VkResult {
     defer v.submitting.unlockShared();
     v.eachSubmitted(a, runs);
     const result = @call(.auto, original, a);
-    if (result == .VK_SUCCESS) v.eachSubmitted(a, ran);
+    if (result == .VK_SUCCESS) {
+        v.uses.taking.sent(a[0]);
+        v.eachSubmitted(a, ran);
+    }
     return result;
 }
 

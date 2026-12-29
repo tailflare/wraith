@@ -529,7 +529,7 @@ fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, wh
     const s = one: switch (x.source) {
         .copy => |c| {
             if (x.side == 0) if (game.liveOf(c.of, c.number)) |handle| if (whole(device, game, handle, why)) |s| break :one s;
-            x.coming.appendAssumeCapacity(try game.saved(c.of, c.number));
+            x.coming.appendAssumeCapacity(try game.saved(c.of, c.number, why));
             x.copied = now;
             x.failure = null;
             return;

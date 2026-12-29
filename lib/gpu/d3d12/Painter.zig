@@ -100,7 +100,7 @@ pub fn deinit(p: *Painter) void {
 
 /// Waits till the GPU has none of the game's buffers, before they're resized.
 pub fn letGo(p: *Painter) void {
-    p.device.settle();
+    _ = p.device.settle();
 }
 
 // Recording

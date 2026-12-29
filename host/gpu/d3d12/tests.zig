@@ -24,6 +24,28 @@ const Game = struct {
     observer: *Observer,
     device: *gpu.d3d12.Device,
 
+    /// What it draws on, if that isn't the queue it shows frames on.
+    other: ?*D.ID3D12CommandQueue = null,
+
+    fn drawElsewhere(g: *Game) !void {
+        var desc: D.D3D12_COMMAND_QUEUE_DESC = .{ .Type = .D3D12_COMMAND_LIST_TYPE_DIRECT };
+        var out: *anyopaque = undefined;
+        try check(g.chain.device.CreateCommandQueue(&desc, @constCast(&D.ID3D12CommandQueue.IID), &out));
+        g.other = @ptrCast(@alignCast(out));
+    }
+
+    fn submit(g: *Game, list: *D.ID3D12GraphicsCommandList) void {
+        var one: *D.ID3D12CommandList = @ptrCast(list);
+        (g.other orelse g.chain.queue).ExecuteCommandLists(1, &one);
+    }
+
+    fn waitIdle(g: *Game) void {
+        g.chain.waitIdle();
+        var c = g.chain;
+        c.queue = g.other orelse return;
+        c.waitIdle();
+    }
+
     fn init() !Game {
         return on(try .create());
     }
@@ -36,6 +58,8 @@ const Game = struct {
     }
 
     fn deinit(g: *Game) void {
+        g.waitIdle();
+        defer if (g.other) |x| com.release(x);
         g.device.release();
         if (!g.observer.destroy() or !hook.deinit()) @panic("a call never left a hook");
         g.chain.destroy();
@@ -103,9 +127,8 @@ const Work = struct {
 
     fn run(w: Work, g: *Game) !void {
         try check(w.list.Close());
-        var one: *D.ID3D12CommandList = @ptrCast(w.list);
-        g.chain.queue.ExecuteCommandLists(1, &one);
-        g.chain.waitIdle();
+        g.submit(w.list);
+        g.waitIdle();
     }
 };
 
@@ -843,7 +866,15 @@ test "a frame's commands, with what each draw reads and draws into, and how long
 }
 
 test "what a D3D12 texture has as each pass that draws into it ends" {
+    for ([_]bool{ false, true }) |on_other| {
+        errdefer std.debug.print("on another queue: {}\n", .{on_other});
+        try tryDrawn(on_other);
+    }
+}
+
+fn tryDrawn(on_other: bool) !void {
     var g: Game = try .init();
+    if (on_other) try g.drawElsewhere();
     defer g.deinit();
     const d = &g.observer.d3d12;
     const c = &g.chain;
@@ -886,7 +917,9 @@ test "what a D3D12 texture has as each pass that draws into it ends" {
     try check(w.list.Reset(w.allocator, null));
     try testing.expectEqual(0, d.lent.watching.load(.monotonic));
     Draws.record(w, into, start, step);
-    try w.run(&g);
+    try check(w.list.Close());
+    // It may not be done as the frame ends
+    g.submit(w.list);
     try testing.expectEqual(1, d.lent.watching.load(.monotonic));
     d.step(c.device, c.queue);
     const f = d.uses.taking.taken().?;
@@ -906,8 +939,7 @@ test "what a D3D12 texture has as each pass that draws into it ends" {
     }
 
     // It can still be run
-    var again: *D.ID3D12CommandList = @ptrCast(w.list);
-    c.queue.ExecuteCommandLists(1, &again);
+    g.submit(w.list);
     // Till it's reset and done, no other copy goes over what it copies into
     try checkCopies(&g, 2);
     try check(w.allocator.Reset());
@@ -975,7 +1007,15 @@ test "what a D3D12 texture has as each pass that writes it without drawing ends"
 }
 
 test "what a D3D12 frame reads is copied as each list finds it" {
+    for ([_]bool{ false, true }) |on_other| {
+        errdefer std.debug.print("on another queue: {}\n", .{on_other});
+        try tryRead(on_other);
+    }
+}
+
+fn tryRead(on_other: bool) !void {
     var g: Game = try .init();
+    if (on_other) try g.drawElsewhere();
     defer g.deinit();
     const d = &g.observer.d3d12;
     const c = &g.chain;
@@ -1021,9 +1061,86 @@ test "what a D3D12 frame reads is copied as each list finds it" {
     for ([_]usize{ 0, 2 }, [_]u32{ 0xFF0000FF, 0xFF00FF00 }) |pass, x| try testing.expectEqual(x, try left(g.device, &copies, f, pass, @intFromPtr(from)));
 }
 
+test "a depth that's only tested against is shown as it was, also from before the frame" {
+    var g: Game = try .init();
+    defer g.deinit();
+    const d = &g.observer.d3d12;
+    const c = &g.chain;
+    var x: Drawing = try .init(&g, "", "float4 main() : SV_Target { return 1; }");
+    defer x.deinit();
+    defer com.release(x.root);
+    x.desc.DSVFormat = .DXGI_FORMAT_D32_FLOAT;
+    x.desc.DepthStencilState = .{ .DepthEnable = os.sys.of(true), .DepthFunc = .D3D12_COMPARISON_FUNC_LESS };
+    const state = try x.pipeline(&g);
+    defer com.release(state);
+    const into = try g.texture(.DXGI_FORMAT_R8G8B8A8_UNORM, 1, .{ .D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET = true }, target);
+    defer com.release(into);
+    const depth = try g.texture(.DXGI_FORMAT_D32_FLOAT, 1, .{ .D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL = true }, depth_write);
+    defer com.release(depth);
+    const other = try g.texture(.DXGI_FORMAT_R8G8B8A8_UNORM, 1, .{ .D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET = true }, target);
+    defer com.release(other);
+    const targets = try g.heapOf(.D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2, false);
+    defer com.release(targets);
+    var color = targets.GetCPUDescriptorHandleForHeapStart();
+    c.device.CreateRenderTargetView(into, null, color);
+    const apart: D.D3D12_CPU_DESCRIPTOR_HANDLE = .{ .ptr = color.ptr + c.device.GetDescriptorHandleIncrementSize(.D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
+    c.device.CreateRenderTargetView(other, null, apart);
+    const depths = try g.heapOf(.D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2, false);
+    defer com.release(depths);
+    const written = depths.GetCPUDescriptorHandleForHeapStart();
+    c.device.CreateDepthStencilView(depth, null, written);
+    var tested: D.D3D12_CPU_DESCRIPTOR_HANDLE = .{ .ptr = written.ptr + c.device.GetDescriptorHandleIncrementSize(.D3D12_DESCRIPTOR_HEAP_TYPE_DSV) };
+    var view: D.D3D12_DEPTH_STENCIL_VIEW_DESC = .{ .Format = .DXGI_FORMAT_D32_FLOAT, .ViewDimension = .D3D12_DSV_DIMENSION_TEXTURE2D, .Flags = .{ .D3D12_DSV_FLAG_READ_ONLY_DEPTH = true } };
+    c.device.CreateDepthStencilView(depth, &view, tested);
+    const reading: D.D3D12_RESOURCE_STATES = .{ .D3D12_RESOURCE_STATE_DEPTH_READ = true };
+    const Turn = struct {
+        fn clear(w: Work, t: *D.ID3D12Resource, at: D.D3D12_CPU_DESCRIPTOR_HANDLE, to: f32) void {
+            w.list.ClearDepthStencilView(at, .{ .D3D12_CLEAR_FLAG_DEPTH = true }, to, 0, 0, null);
+            w.move(t, 0, depth_write, reading);
+        }
+    };
+    const w: Work = try .init(&g);
+    defer w.deinit();
+    Turn.clear(w, depth, written, 0.5);
+    try w.run(&g);
+    try testing.expect(try d.uses.take(null, g.device, .{}));
+    for (0..3) |i| {
+        try check(w.allocator.Reset());
+        try check(w.list.Reset(w.allocator, null));
+        if (i == 1) {
+            // Its own pass, before the one of the second depth
+            var black = [4]f32{ 0, 0, 0, 1 };
+            w.list.ClearRenderTargetView(apart, &black[0], 0, null);
+            w.move(depth, 0, reading, depth_write);
+            Turn.clear(w, depth, written, 0.25);
+        } else {
+            var port: D.D3D12_VIEWPORT = .{ .Width = 8, .Height = 8, .MaxDepth = 1 };
+            w.list.RSSetViewports(1, &port);
+            var all: os.sys.Win32.Foundation.RECT = .{ .right = 8, .bottom = 8 };
+            w.list.RSSetScissorRects(1, &all);
+            w.list.IASetPrimitiveTopology(.D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            w.list.SetGraphicsRootSignature(x.root);
+            w.list.SetPipelineState(state);
+            w.list.OMSetRenderTargets(1, &color, os.sys.of(false), &tested);
+            w.list.DrawInstanced(3, 1, 0, 0);
+        }
+        try w.run(&g);
+    }
+    d.step(c.device, c.queue);
+    const f = d.uses.taking.taken().?;
+    defer f.destroy();
+    try f.finish(&.{});
+    try testing.expectEqual(3, f.passes.len);
+    try testing.expectEqual(f.copyAfter(0, @intFromPtr(depth)), f.copyAfter(1, @intFromPtr(depth)));
+    var copies = try d.uses.taking.copies(f);
+    defer copies.deinit(testing.allocator);
+    for ([_]usize{ 0, 2 }, [_]f32{ 0.5, 0.25 }) |pass, wanted| try testing.expectEqual(@as(u32, @bitCast(wanted)), try left(g.device, &copies, f, pass, @intFromPtr(depth)));
+}
+
 /// That each of a frame's three copies has so many holders, once the GPU's done.
 fn checkCopies(g: *Game, holders: u32) !void {
-    g.chain.waitIdle();
+    g.waitIdle();
+    g.observer.d3d12.uses.taking.endFrame();
     _ = root.ours.enter();
     defer _ = root.ours.leave();
     try g.device.step();
@@ -1032,8 +1149,16 @@ fn checkCopies(g: *Game, holders: u32) !void {
 }
 
 test "a D3D12 frame's draws are known for every pixel they wrote, and are drawn as they'd be" {
+    for ([_]bool{ false, true }) |on_other| {
+        errdefer std.debug.print("on another queue: {}\n", .{on_other});
+        try trySpots(on_other);
+    }
+}
+
+fn trySpots(on_other: bool) !void {
     const sys = os.sys;
     var g: Game = try .init();
+    if (on_other) try g.drawElsewhere();
     defer g.deinit();
     const d = &g.observer.d3d12;
     const c = &g.chain;

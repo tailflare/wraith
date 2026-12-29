@@ -377,8 +377,8 @@ pub const OnGame = struct {
         return Reads.shareFrame(o.of, on, why);
     }
 
-    pub fn saved(o: OnGame, id: u32, number: u32) gpu.Failure!*gpu.Shared {
-        return o.of.reads.saved.get(id, number);
+    pub fn saved(o: OnGame, id: u32, number: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
+        return o.of.reads.saved.get(id, number, why);
     }
 
     /// As `Held.version`. Null for one that shaders or draws can change too.

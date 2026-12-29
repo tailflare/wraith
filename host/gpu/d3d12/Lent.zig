@@ -39,8 +39,14 @@ pub const To = struct {
     /// All it uses, as the copies' textures go with the device otherwise.
     held: std.ArrayList(*anyopaque) = .empty,
 
-    /// It ran on a queue that isn't the device's, so when that's done isn't known.
-    is_elsewhere: bool = false,
+    /// For other queues it ran on, with a reference to each.
+    others: std.ArrayList(*Device) = .empty,
+
+    pub fn ranOn(t: *To, on: *Device) error{OutOfMemory}!void {
+        if (on == t.device or std.mem.findScalar(*Device, t.others.items, on) != null) return;
+        try t.others.append(t.of.a, on);
+        _ = on.refs.fetchAdd(1, .monotonic);
+    }
 
     /// Once there's `room` for it.
     pub fn lend(t: *To, copy: *gpu.Shared) void {
@@ -124,10 +130,19 @@ fn gone(n: *Notice) callconv(.c) void {
         _ = l.all.swapRemove(std.mem.findScalar(*To, l.all.items, t).?);
     }
     // It may have been run again after they were marked
-    if (!is_closing and !t.is_elsewhere) t.device.retireAfterAll(t.held.items, t.copies.items);
+    if (!is_closing) {
+        for (t.others.items) |on| {
+            for (t.held.items) |x| com.addRef(x);
+            for (t.copies.items) |x| x.retain();
+            on.retireAfterAll(t.held.items, t.copies.items);
+        }
+        t.device.retireAfterAll(t.held.items, t.copies.items);
+    }
     if (is_closing) for (t.copies.items) |x| x.release();
     t.held.deinit(l.a);
     t.copies.deinit(l.a);
+    for (t.others.items) |on| on.drop();
+    t.others.deinit(l.a);
     t.device.drop();
     l.a.destroy(t);
     _ = l.watching.fetchSub(1, .acq_rel);

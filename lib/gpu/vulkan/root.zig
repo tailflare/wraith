@@ -371,6 +371,29 @@ pub const Device = struct {
         return d;
     }
 
+    /// One for another of the game's queues, which is only `follow`ed.
+    pub fn like(d: *const Device, queue: Vk.VkQueue) Failure!*Device {
+        const x = try d.a.create(Device);
+        errdefer d.a.destroy(x);
+        x.* = .{ .a = d.a, .device = d.device, .gpu = d.gpu, .instance = d.instance, .queue = queue, .family = d.family, .fns = d.fns, .memory = d.memory };
+        var pool: Vk.VkCommandPoolCreateInfo = .{ .flags = .{ .VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT = true }, .queueFamilyIndex = d.family };
+        try check(d.fns.vkCreateCommandPool(d.device, &pool, null, &x.pool));
+        return x;
+    }
+
+    /// Has `sent` be what's reached once the GPU's done with all the queue's been given.
+    pub fn follow(d: *Device) Failure!void {
+        const c = try d.freeCommands();
+        errdefer d.giveCommands(c);
+        try check(d.fns.vkResetFences(d.device, 1, &c.fence));
+        try check(d.fns.vkQueueSubmit(d.queue, 0, null, c.fence));
+        d.lock.lock();
+        defer d.lock.unlock();
+        d.sent += 1;
+        c.done = d.sent;
+        c.is_taken = false;
+    }
+
     /// Before the game's device goes.
     pub fn release(d: *Device) void {
         {

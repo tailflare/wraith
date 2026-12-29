@@ -441,9 +441,6 @@ pub const Unsupported = union(enum) {
     /// Set up for a queue this isn't on.
     other_queue,
 
-    /// The pass only tests against it, so what it's in can't be told there.
-    only_tested,
-
     pub fn format(u: Unsupported, w: *std.Io.Writer) std.Io.Writer.Error!void {
         switch (u) {
             .not_2d => try w.writeAll("it isn't a 2D texture"),
@@ -456,7 +453,6 @@ pub const Unsupported = union(enum) {
             .empty => try w.writeAll("the game hasn't put anything in it yet"),
             .sparse => try w.writeAll("the game only has parts of it in memory"),
             .other_queue => try w.writeAll("another of the game's queues has it"),
-            .only_tested => try w.writeAll("this pass only tests against it, so look at one before it"),
         }
     }
 };

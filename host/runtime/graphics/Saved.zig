@@ -57,14 +57,16 @@ pub const List = struct {
     }
 
     /// A step's copy, for its caller to `release`. Any thread.
-    pub fn get(l: *List, id: u32, number: u32) lib_gpu.Failure!*Shared {
+    pub fn get(l: *List, id: u32, number: u32, why: *Reads.Unsupported) lib_gpu.Error!*Shared {
         l.lock.lock();
         defer l.lock.unlock();
         var at = l.all.first;
         while (at) |node| : (at = node.next) {
             const s: *Saved = @fieldParentPtr("node", node);
             if (s.id != id) continue;
-            const x = (s.all.getPtr(number) orelse return error.Failed).it catch |err| return if (err == error.Unsupported) error.Failed else @errorCast(err);
+            const one = s.all.getPtr(number) orelse return error.Failed;
+            why.* = one.why;
+            const x = try one.it;
             x.retain();
             return x;
         }

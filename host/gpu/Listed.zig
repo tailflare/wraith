@@ -114,10 +114,20 @@ pub fn copyDue(u: anytype, list: anytype, l: anytype) void {
     defer _ = root.ours.leave();
     // So copying isn't in its time
     endRun(l, list);
-    for (into) |*t| copyOne(u, list, l, s, t) catch return lose(l);
+    for (into) |*t| if (!isTested(t)) copyOne(u, list, l, s, t) catch return lose(l);
     for (l.wrote.items) |*t| copyOne(u, list, l, s, t) catch return lose(l);
     l.wrote.clearRetainingCapacity();
     n.copies = l.arena.allocator().dupe(Frame.Copy, l.copies.items) catch return lose(l);
+}
+
+/// Whether it's a depth that's only tested against, so it's copied as what's read is.
+fn isTested(t: anytype) bool {
+    return @hasField(@TypeOf(t.*), "is_read_only") and t.is_read_only;
+}
+
+fn testedBy(l: anytype, n: *const Noted) ?Frame.Tested {
+    for (intoOf(l, n)) |*t| if (isTested(t) and t.level == 0) return .{ .handle = t.handle, .layer = t.layer };
+    return null;
 }
 
 fn copyOne(u: anytype, list: anytype, l: anytype, s: anytype, t: anytype) !void {
@@ -136,48 +146,51 @@ fn copyOne(u: anytype, list: anytype, l: anytype, s: anytype, t: anytype) !void 
 /// Adds what `given` does to the frame, as it's run on `queue`. Under the taking's lock.
 pub fn ran(u: anytype, f: *Frame, queue: anytype, given: anytype, call: []const u8, rate: u64) void {
     if (given) |l| if (u.isWhole(l)) {
-        if (u.taking.saving) |*s| if (s.device.queue != queue) {
-            // It isn't known to be there once the device's queue is done
-            for (l.commands.items) |*c| for (c.copies) |x| s.copies.replace(x.number, .{ .it = error.Unsupported, .why = .other_queue });
-            u.ranElsewhere(l);
-        };
+        const on = if (u.taking.saving != null) u.taking.deviceOn(queue) catch return lost(u, f, call) else null;
+        if (on) |d| u.ranOn(l, d) catch return lost(u, f, call);
         const first = f.commands.items.len;
-        if (give(u, f, l, rate)) return copyReads(u, f, queue, first) catch {
+        if (give(u, f, l, rate)) return copyReads(u, f, on orelse return, first) catch {
             f.missed += 1;
         } else |_| {}
     };
+    lost(u, f, call);
+}
+
+/// What's run isn't known.
+fn lost(_: anytype, f: *Frame, call: []const u8) void {
     f.missed += 1;
     f.commands.append(f.arena.allocator(), .{ .it = .{ .kind = .unknown, .name = .from(call) } }) catch {};
 }
 
 /// Before the game's are run, as what they read can be written by others since.
-fn copyReads(u: anytype, f: *Frame, queue: anytype, first: usize) error{OutOfMemory}!void {
-    const s = if (u.taking.saving) |*x| x else return;
-    if (s.device.queue != queue) {
+fn copyReads(u: anytype, f: *Frame, on: anytype, first: usize) error{OutOfMemory}!void {
+    const s = &u.taking.saving.?;
+    if (s.device != on) {
         if (!@TypeOf(u.*).waits_first) return;
-        // The device's queue has waited for what it reads of these
-        for (f.commands.items[first..]) |*c| {
+        // Ones that only compute can't copy in every state. The device's queue has waited for what it reads of these
+        if (!on.canDraw()) for (f.commands.items[first..]) |*c| {
             for (f.textures.items[c.textures.first..][0..c.textures.count]) |*t| if (t.written) {
                 _ = s.fresh.remove(t.handle);
             };
             if (c.targets != none) for (f.targets.items[c.targets]) |*t| {
                 _ = s.fresh.remove(t.handle);
             };
-        }
-        return;
+        };
+        if (!on.canDraw()) return;
     }
     _ = root.ours.enter();
     defer _ = root.ours.leave();
-    try s.copyReads(u.a, f, first, &u.of().seen, Reads(@TypeOf(u)){ .u = u });
-    u.sendReads(s);
+    try s.copyReads(u.a, f, first, &u.of().seen, Reads(@TypeOf(u), @TypeOf(on)){ .u = u, .on = on });
+    u.sendReads(on);
 }
 
-fn Reads(comptime U: type) type {
+fn Reads(comptime U: type, comptime Device: type) type {
     return struct {
         u: U,
+        on: Device,
 
-        pub fn copy(r: @This(), s: *@TypeOf(r.u.taking).Saving, handle: u64, level: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
-            return r.u.copyRead(s, handle, level, why);
+        pub fn copy(r: @This(), _: *@TypeOf(r.u.taking).Saving, handle: u64, level: u32, layer: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
+            return r.u.copyRead(r.on, handle, level, layer, why);
         }
     };
 }
@@ -218,6 +231,7 @@ fn give(u: anytype, f: *Frame, l: anytype, rate: u64) !void {
             .rate = rate,
             .copies = try a.dupe(Frame.Copy, c.copies),
             .spots = c.spots,
+            .tests = if (c.it.kind == .draw) testedBy(l, c) else null,
         });
     }
 }

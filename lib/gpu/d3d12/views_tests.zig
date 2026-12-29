@@ -71,7 +71,7 @@ const Maker = struct {
         d3d12.move(c.list, texture, D.D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, written, if (desc.Flags.D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) depth else read);
         try check(c.list.Close());
         buffer.done = try m.device.submit(c);
-        m.device.settle();
+        _ = m.device.settle();
         return texture;
     }
 
@@ -108,7 +108,7 @@ const Maker = struct {
         }
         try check(c.list.Close());
         _ = try m.device.submit(c);
-        m.device.settle();
+        _ = m.device.settle();
         return texture;
     }
 

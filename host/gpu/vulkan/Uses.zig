@@ -534,7 +534,13 @@ pub fn close(u: *Uses) bool {
 pub fn step(u: *Uses) void {
     u.last_draws.store(u.draws.swap(0, .monotonic), .monotonic);
     u.last_dispatches.store(u.dispatches.swap(0, .monotonic), .monotonic);
-    u.taking.endFrame();
+    {
+        // What's being submitted is with its queue by then
+        const waits = u.taking.isOn();
+        if (waits) u.of().hold();
+        defer if (waits) u.of().carryOn();
+        u.taking.endFrame();
+    }
     if (root.counting.load(.monotonic) or root.getMarked() != null or u.taking.isOn()) u.enter(u.taking.spots != null) else u.leave();
 }
 
@@ -1322,23 +1328,23 @@ pub fn ran(u: *Uses, queue: Vk.VkQueue, given: ?*Vulkan.List) void {
 pub const waits_first = false;
 
 /// An image as it is before what's being submitted, in what `sendReads` submits.
-pub fn copyRead(u: *Uses, s: *Taking.Saving, handle: u64, level: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
+pub fn copyRead(u: *Uses, on: *gpu.vulkan.Device, handle: u64, level: u32, layer: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
     const v = u.of();
-    const held = try v.borrow(u.a, @backingInt(s.device.device), handle) orelse return error.Failed;
+    const held = try v.borrow(u.a, @backingInt(on.device), handle) orelse return error.Failed;
     defer held.drop();
-    const x = try s.device.share(null, held.texture, .{ .level = .{ .at = level } }, null, why);
+    const x = try on.share(null, held.texture, .{ .level = .{ .at = level }, .layer = layer }, null, why);
     // It has to last till the copy's done
-    if (s.device.sending()) |sent| v.readBy(handle, sent);
+    if (on.sending()) |sent| v.readBy(handle, sent);
     return x;
 }
 
-pub fn sendReads(_: *Uses, s: *Taking.Saving) void {
-    if (s.device.next == null) return;
-    _ = s.device.send(&.{}) catch |err| log.debug("can't copy what a command buffer reads: {t}", .{err});
+pub fn sendReads(_: *Uses, on: *gpu.vulkan.Device) void {
+    if (on.next == null) return;
+    _ = on.send(&.{}) catch |err| log.debug("can't copy what a command buffer reads: {t}", .{err});
 }
 
 /// What `l` copied is let go of as its others are.
-pub fn ranElsewhere(_: *Uses, _: *List) void {}
+pub fn ranOn(_: *Uses, _: *List, _: *gpu.vulkan.Device) error{OutOfMemory}!void {}
 
 /// What something reads now. Under the textures' lock.
 pub fn readNow(u: *Uses, r: *const Read) ?W.DrawnTexture {
