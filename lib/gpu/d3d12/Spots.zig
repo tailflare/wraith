@@ -52,6 +52,9 @@ device: *d3d12.Device,
 
 lists: *Lists,
 
+/// The device's mark once they're empty.
+cleared: u64 = 0,
+
 /// Their texture, which is in the common state between lists.
 into: *Resource,
 
@@ -175,7 +178,12 @@ pub fn clear(s: *Spots) Failure!void {
         empty(c.list, heap.GetGPUDescriptorHandleForHeapStart().ptr, s.views[1].GetCPUDescriptorHandleForHeapStart(), s.into, &none, 0, null);
         try check(c.list.Close());
     }
-    _ = try d.submit(c);
+    s.cleared = try d.submit(c);
+}
+
+/// Waits till its lists are empty, for what runs on another queue. False if they aren't in time.
+pub fn settle(s: *Spots) bool {
+    return s.device.waitFor(s.cleared, d3d12.Device.patience);
 }
 
 /// Has a copy of what's been added in the lists, in what the device sends next.

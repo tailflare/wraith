@@ -43,6 +43,9 @@ device: *Device,
 
 lists: *Lists,
 
+/// The device's mark once they're empty.
+cleared: u64 = 0,
+
 /// Their texture, always in the general layout.
 into: Image,
 
@@ -249,7 +252,12 @@ pub fn clear(s: *Spots) Failure!void {
     var zero: Vk.VkClearColorValue = .{ .uint32 = @splat(0) };
     d.fns.vkCmdClearColorImage(c.buffer, s.into.image, .VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
     d.settleIn(c.buffer);
-    _ = try d.submit(c, &.{});
+    s.cleared = try d.submit(c, &.{});
+}
+
+/// Waits till its lists are empty, for what runs on another queue. False if they aren't in time.
+pub fn settle(s: *Spots) bool {
+    return s.device.waitFor(s.cleared, Device.patience);
 }
 
 /// Has a copy of what's been added in the lists, in what the device sends next.

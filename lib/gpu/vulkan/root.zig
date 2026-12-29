@@ -206,7 +206,7 @@ pub const Device = struct {
     const most_free = 64 << 20;
 
     /// The longest wait for the GPU as it's closed, in milliseconds.
-    const patience = 2000;
+    pub const patience = 2000;
 
     a: std.mem.Allocator,
     shares: Shared.Shares(Device) = .{},
@@ -473,7 +473,7 @@ pub const Device = struct {
         return finished >= value;
     }
 
-    fn waitFor(d: *Device, value: u64, ms: u32) bool {
+    pub fn waitFor(d: *Device, value: u64, ms: u32) bool {
         if (d.isDone(value)) return true;
         const c = found: {
             d.lock.lock();

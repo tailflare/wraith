@@ -1155,6 +1155,32 @@ test "a D3D12 frame's draws are known for every pixel they wrote, and are drawn 
     }
 }
 
+/// Holds back the queue that shows frames for a while.
+const Late = struct {
+    fence: *D.ID3D12Fence,
+    thread: os.thread.Thread,
+
+    fn start(l: *Late, g: *Game) !void {
+        var out: *anyopaque = undefined;
+        try check(g.chain.device.CreateFence(0, .{}, @constCast(&D.ID3D12Fence.IID), &out));
+        l.fence = @ptrCast(@alignCast(out));
+        errdefer com.release(l.fence);
+        l.thread = try os.thread.spawn("test", l, run);
+        errdefer l.thread.join();
+        try check(g.chain.queue.Wait(l.fence, 1));
+    }
+
+    fn run(l: *Late) void {
+        os.thread.sleepMs(100);
+        _ = l.fence.Signal(1);
+    }
+
+    fn end(l: *Late) void {
+        l.thread.join();
+        com.release(l.fence);
+    }
+};
+
 fn trySpots(on_other: bool) !void {
     const sys = os.sys;
     var g: Game = try .init();
@@ -1281,6 +1307,10 @@ fn trySpots(on_other: bool) !void {
             count += 1;
         }
 
+        // What empties the lists runs late
+        var late: Late = undefined;
+        if (on_other) try late.start(&g);
+        defer if (on_other) late.end();
         try testing.expect(try d.uses.take(null, g.device, .{ .pictures = false, .spots = true }));
         while (d.uses.taking.isOn()) {
             const w: Work = try .init(&g);

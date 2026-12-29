@@ -260,9 +260,11 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
         pub fn deviceOn(t: *Self, queue: anytype) gpu.Failure!*Device {
             const first = t.saving.?.device;
             if (first.queue == queue) return first;
-            for (t.others.items) |d| if (d.queue == queue) return d;
             const ours: Ours = .enter();
             defer ours.leave();
+            // They're emptied on the first, which this one doesn't follow
+            if (t.spots) |s| if (!s.settle()) std.log.scoped(.render).warn("the queue that shows frames is behind another, so some of what each draw wrote can be missing", .{});
+            for (t.others.items) |d| if (d.queue == queue) return d;
             try t.others.ensureUnusedCapacity(t.a, 1);
             const d = try first.like(queue);
             t.others.appendAssumeCapacity(d);

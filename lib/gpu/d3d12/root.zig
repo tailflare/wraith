@@ -71,7 +71,7 @@ pub const Device = struct {
     const most_free = 64 << 20;
 
     /// The longest wait for the GPU as it's closed, in milliseconds.
-    const patience = 2000;
+    pub const patience = 2000;
 
     a: std.mem.Allocator,
     refs: os.atomic.Value(u32) = .init(1),
@@ -399,7 +399,7 @@ pub const Device = struct {
         return d.fence.GetCompletedValue() >= value;
     }
 
-    fn waitFor(d: *Device, value: u64, ms: u32) bool {
+    pub fn waitFor(d: *Device, value: u64, ms: u32) bool {
         if (d.isDone(value)) return true;
         const event = sys.opt(Threading.CreateEventW(null, sys.of(false), sys.of(false), null)) orelse return false;
         defer _ = sys.Win32.Foundation.CloseHandle(event);
