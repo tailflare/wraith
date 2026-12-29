@@ -291,7 +291,7 @@ fn gather(a: Allocator, u: *const Unit, variant: usize, fields: anytype, path: [
 
 /// Adds `as`, or every field in it if it's a struct or array, like `groups[1].rate`.
 fn spread(a: Allocator, u: *const Unit, variant: usize, t: Unit.TypeId, attributes: []const Unit.Attribute, path: []const u32, as: Field, out: *std.ArrayList(Leaf)) error{OutOfMemory}!void {
-    if (as.kind == null) switch (u.resolved(t)) {
+    if (as.kind == null) switch (u.resolved(u.bigOf(t) orelse t)) {
         .decl => |d| if (u.decl(d).kind == .@"struct") return gather(a, u, variant, u.decl(d).kind.@"struct".fields, path, &as, out),
         .array => |l| {
             for (0..@intCast(l.len)) |i| {

@@ -161,6 +161,9 @@ struct TypeRow {
 
     /// For a member or constant.
     value: ?i64,
+
+    /// Its bytes, or each item's, are the other way round.
+    bigEndian: bool = false,
 }
 
 /// A type's members.

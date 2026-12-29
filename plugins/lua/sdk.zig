@@ -316,7 +316,7 @@ const Writer = struct {
             .slice => |s| if (sdk.isByte(u, s.child)) "string" else std.fmt.allocPrint(a, "{s}[]", .{try w.grouped(s.child)}),
             .error_union => |eu| w.luaType(eu.payload),
             .function => |f| w.funType(f),
-            .decl => |d| w.declName(d),
+            .decl => |d| if (u.bigIn(d)) |held| w.luaType(held) else w.declName(d),
             .param => |p| u.decl(p.decl).generics[p.index].name,
             // Only in attributes and what generated code's written with, which have no types here
             .of, .name => unreachable,
@@ -434,6 +434,8 @@ test "a script's types and game code, as LuaLS annotations" {
         \\[Export("t.dll")] fn kill(who: *Vec) Lost!?*Vec;
         \\[Export("t.dll")] static count: u32;
         \\struct Mob { hp: u32, [Export("t.dll")] fn heal(by: u32) u32; [Export("t.dll")] static fn spawn() *Mob; }
+        \\struct Boar: Mob { tusks: u32 }
+        \\[BigEndian] struct Saved { id: u32, parts: [2]u16 }
         \\[Locates, On(struct)] attribute Where { at: string }
         \\[Where("boss")] struct Boss { hp: u32 }
     );
@@ -464,10 +466,12 @@ test "a script's types and game code, as LuaLS annotations" {
         "---@param this T.Mob\n---@param by integer\n---@return integer\nfunction T.Mob.heal(this, by) end\n",
         "\n---@class T.Mob\nlocal T_Mob = {}\n\n---@param by integer\n---@return integer\nfunction T_Mob:heal(by) end\n",
         "---@return T.Mob\nfunction T.Mob.spawn() end\n",
+        "---@param this T.Mob\n---@param by integer\n---@return integer\nfunction T.Boar.heal(this, by) end\n",
+        "---@class T.Saved\n---@field id integer\n---@field parts integer[]\n",
         "---@type T.Boss?\nT.Boss.instance = nil\n",
     });
     try std.testing.expectEqual(null, std.mem.indexOf(u8, try files.names.getPtr("t").?.text(a), "T_Mob:spawn"));
     // Lua's own aren't named
     const skry_text = try files.names.getPtr("skry").?.text(a);
-    for ([_][]const u8{ "Skry.Blob", "Skry.Promise", "Skry.Done" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, n));
+    for ([_][]const u8{ "Skry.Blob", "Skry.Promise", "Skry.Done", "Skry.Big" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, n));
 }

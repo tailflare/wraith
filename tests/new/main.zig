@@ -5,7 +5,7 @@ const std = @import("std");
 const Case = struct { name: []const u8, args: []const []const u8 };
 
 const cases = [_]Case{
-    .{ .name = "NewZig", .args = &.{ "--lang", "zig" } },
+    .{ .name = "NewZig", .args = &.{ "--lang", "zig", "--engine", "unity" } },
     .{ .name = "NewCZig", .args = &.{ "--lang", "c", "--build", "zig" } },
     .{ .name = "NewCCmake", .args = &.{ "--lang", "c", "--build", "cmake" } },
     .{ .name = "NewCppZig", .args = &.{ "--lang", "cpp", "--build", "zig" } },

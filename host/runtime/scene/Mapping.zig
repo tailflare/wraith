@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
+const mem = @import("host_mem");
 const lang = @import("skry_lang");
 const dyn = @import("skry_dyn");
 const wraith = @import("wraith");
@@ -119,8 +120,12 @@ pub const On = struct {
     /// What `c` gives, without its error. Null if it isn't there, or has nothing to call it with.
     fn call(on: *On, c: *Call, value: ?Value) Error!?Value {
         const u = on.seen.unit;
-        const at = on.locating.address(on.seen, c.at.decl, &c.at.slot) orelse 0;
-        if (at == 0) return on.fail("can't find {s}", .{u.decl(c.at.decl).name});
+        const d = u.decl(c.at.decl);
+        const at = switch (d.kind.function.found) {
+            .slot => |s| mem.Address.at(on.object).vtable(s.on(d.*, on.seen.variant) orelse 0).unwrap() catch return on.fail("it's gone right now", .{}),
+            else => on.locating.address(on.seen, c.at.decl, &c.at.slot) orelse 0,
+        };
+        if (at == 0) return on.fail("can't find {s}", .{d.name});
         const args = try on.a.alloc(*const anyopaque, c.args.len);
         for (c.args, c.signature.params, args) |arg, p, *to| to.* = switch (arg) {
             .object => &on.object,
@@ -194,6 +199,8 @@ pub fn all(a: Allocator, seen: Seen, problems: *std.ArrayList([]const u8)) error
             else => {},
         }
     }
+    const declared = f.out.items.len;
+    if (declared > 0) for (0..u.decls.len) |i| try f.inherit(@fromBackingInt(@intCast(i)), declared);
     return f.out.items;
 }
 
@@ -305,13 +312,13 @@ const Finding = struct {
         const d = u.decl(named.decl);
         const access: Access = switch (d.kind) {
             .function => |x| blk: {
-                if (f.ownerOf(d.name) != of) return null;
+                if (!f.comesFrom(of, f.ownerOf(d.name) orelse return null)) return null;
                 const access, const sets = try f.function(named.decl, x, of) orelse return null;
                 if (sets) return null;
                 break :blk access;
             },
             .@"struct" => |c| blk: {
-                if (named.decl != of or named.fields.len != 1) return null;
+                if (!f.comesFrom(of, named.decl) or named.fields.len != 1) return null;
                 for ((d.layout[f.seen.variant] orelse return null).fields) |p| if (std.mem.eql(u8, c.fields[p.field].name, named.fields[0])) break :blk .{ .type = c.fields[p.field].type orelse return null, .how = .{ .offset = p.offset } };
                 return null;
             },
@@ -343,9 +350,13 @@ const Finding = struct {
             return null;
         }
         const x = d.kind.function;
-        if (x.found != .given and x.found != .located) {
-            try f.say(d.name, "has to be located, or given by the plugin's code", .{});
-            return null;
+        switch (x.found) {
+            .given, .located => {},
+            .slot => |s| if (s.on(d.*, f.seen.variant) == null) return null,
+            else => {
+                try f.say(d.name, "has to be located, in its object's table, or given by the plugin's code", .{});
+                return null;
+            },
         }
         const args = try f.a.alloc(Call.Arg, x.signature.params.len);
         var values: u32 = 0;
@@ -353,7 +364,7 @@ const Finding = struct {
             arg.* = if (f.isObject(p.type, of)) .object else if (f.isEntity(p.type)) .entity else .value;
             if (arg.* == .value) values += 1;
         }
-        const plan = dyn.Plan.make(f.a, u, x.signature, f.seen.variant, &.{}) catch |err| {
+        const plan = dyn.Plan.function(f.a, u, x, f.seen.variant) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             try f.say(d.name, "can't be called: {t}", .{err});
             return null;
@@ -374,17 +385,33 @@ const Finding = struct {
             .pointer => |p| u.resolved(p.child),
             else => return false,
         };
-        if (p != .decl) return false;
-        var at = of;
-        while (true) {
-            if (at == p.decl) return true;
-            const base = switch (u.decl(at).kind) {
-                .@"opaque" => |x| x.base,
-                .@"struct" => |x| x.base,
-                else => null,
-            } orelse return false;
-            at = u.resolved(base).decl;
-        }
+        return p == .decl and f.comesFrom(of, p.decl);
+    }
+
+    /// Whether `d` is `of` or a base of it.
+    fn comesFrom(f: *const Finding, of: Unit.DeclId, d: Unit.DeclId) bool {
+        var at: ?Unit.DeclId = of;
+        while (at) |t| : (at = f.seen.unit.baseOf(t)) if (t == d) return true;
+        return false;
+    }
+
+    /// What `d`'s bases map, unless it maps the same itself.
+    fn inherit(f: *Finding, d: Unit.DeclId, declared: usize) error{OutOfMemory}!void {
+        const u = f.seen.unit;
+        const from = f.out.items.len;
+        var at = u.baseOf(d);
+        while (at) |base| : (at = u.baseOf(base)) for (0..declared) |i| {
+            var m = f.out.items[i];
+            if (m.of != base) continue;
+            const had = for ([_][]const Mapping{ f.out.items[0..declared], f.out.items[from..] }) |some| {
+                if (for (some) |x| {
+                    if (x.of == d and x.to == m.to and std.mem.eql(u32, x.path, m.path) and (x.get == null) == (m.get == null)) break true;
+                } else false) break true;
+            } else false;
+            if (had) continue;
+            m.of = d;
+            try f.out.append(f.a, m);
+        };
     }
 
     fn isEntity(f: *const Finding, t: Unit.TypeId) bool {

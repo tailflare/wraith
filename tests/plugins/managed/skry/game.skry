@@ -23,6 +23,9 @@ opaque Character {
     [Managed("Game.Player:Twice")] fn doubled() i32;
 }
 
+/// Has `Character`'s fields and functions.
+opaque Leader: Character {}
+
 [Managed("Game.Player:Spawn")] fn spawn(health: i32) ManagedError!*Player;
 [Managed("Game.Player:.ctor")] fn named(name: string) ManagedError!*Player;
 [Managed("Game.Boss:.ctor")] fn boss() *Player;

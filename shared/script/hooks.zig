@@ -107,7 +107,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             }
             hk.enabled.store(flag(on, options, "enabled", true), .release);
             hk.calls = .{ .drop = null, .call = @ptrFromInt(hk.closure.code) };
-            const shape = try shapeOf(core, hk.signature);
+            const shape = try shapeOf(core, core.unit.called(script.functionAs(core.unit, f, hk.signature), core.variant));
             const detour_: Detour = .{ .self = hk, .table = &hk.calls };
             const o: W.HookOptions = .{ .direct = flag(on, options, "direct", false) };
             const made = if (flag(on, options, "pointer", false))

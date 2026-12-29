@@ -72,10 +72,11 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
         .order = orderOf(u, x.attributes),
         .default = x.default,
     };
-    switch (u.resolved(x.type)) {
+    const t = u.bigOf(x.type) orelse x.type;
+    switch (u.resolved(t)) {
         .bool => out.kind = .toggle,
         .int, .usize, .isize, .float => {
-            const is_float = u.resolved(x.type) == .float;
+            const is_float = u.resolved(t) == .float;
             out.whole = !is_float;
             if (!is_float) if (u.attribute(x.attributes, "Wraith.Choices")) |c| {
                 try out.numbered(a, c);
@@ -126,10 +127,10 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
             if (u.attribute(x.attributes, "Wraith.Nothing")) |n| out.nothing = string(n, 0) orelse "";
             if (out.kind == .choice) out.choices = try out.withNothing(a, out.choices);
         },
-        .decl => if (x.entities and isEntity(u, x.type)) {
+        .decl => if (x.entities and isEntity(u, t)) {
             out.kind = .entity;
             out.has = try namesOf(a, u, x.attributes, "Wraith.Has");
-        } else if (enumOf(u, x.type)) |e| try out.members(a, u, variant, e),
+        } else if (enumOf(u, t)) |e| try out.members(a, u, variant, e),
         else => {},
     }
     return out;

@@ -95,7 +95,9 @@ pub fn Game(comptime S: type, comptime L: type) type {
             if (is_struct and std.mem.eql(u8, key, "at")) return .{ .at = d };
             if (cx.core.isLaidOut(d) and std.mem.eql(u8, key, "size")) return .{ .value = L.uint(cx.on, x.layout[cx.core.variant].?.size) };
             if (std.mem.eql(u8, key, "name")) return .{ .value = L.text(cx.on, x.name) };
-            return inSpace(cx, x.name, key);
+            if (try inSpace(cx, x.name, key)) |p| return p;
+            if (std.mem.eql(u8, key, "addresses")) return .{ .addresses = x.name };
+            return partOf(cx, try cx.core.memberOf(cx.scratch, d, key) orelse return null);
         }
 
         /// `T.at(v)`: where a view of `T` is, from a view or an address. Null for nil or 0.
@@ -114,8 +116,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
         /// `view.key` when it's not a field: the type's function `key` taking `this`.
         pub fn methodOf(cx: *Call, view: View, key: []const u8) Fail!?DeclId {
             const u = cx.core.unit;
-            const full = try std.fmt.allocPrint(cx.scratch, "{s}.{s}", .{ u.decl(view.type).name, key });
-            const d = cx.core.names.get(full) orelse return null;
+            const d = try cx.core.memberOf(cx.scratch, view.type, key) orelse return null;
             const sig = switch (u.decl(d).kind) {
                 .function => |f| f.signature,
                 else => return null,
@@ -140,18 +141,35 @@ pub fn Game(comptime S: type, comptime L: type) type {
         /// `f(args)`.
         pub fn callFunction(cx: *Call, d: DeclId, args: L.Args) Fail!L.Ret {
             const x = cx.core.unit.decl(d);
-            const at = try addressOf(cx, d);
-            const sig = x.kind.function.signature;
-            return callAt(cx, x.name, sig, try cx.core.planOf(cx, x.name, .{ .function = d }, sig, .object), at, args);
+            const f = x.kind.function;
+            const plan = try cx.core.planOf(cx, x.name, .{ .function = d }, f.signature, .object);
+            const found = if (f.found == .slot) null else try addressOf(cx, d);
+            const given = try S.marshal(cx, x.name, f.signature, null, args);
+            const at = found orelse try inTable(cx, x, @as(*const usize, @ptrCast(@alignCast(given[0]))).*);
+            return callGiven(cx, x.name, f.signature, plan, at, given);
         }
 
         /// The game's function at `at`.
         pub fn callAt(cx: *Call, name: []const u8, sig: Unit.Signature, plan: *const dyn.Plan, at: usize, args: L.Args) Fail!L.Ret {
-            const given = try S.marshal(cx, name, sig, null, args);
+            return callGiven(cx, name, sig, plan, at, try S.marshal(cx, name, sig, null, args));
+        }
+
+        fn callGiven(cx: *Call, name: []const u8, sig: Unit.Signature, plan: *const dyn.Plan, at: usize, given: []const *const anyopaque) Fail!L.Ret {
             // What it gives is the game's word
             cx.in_game = true;
             defer cx.in_game = false;
             return S.call(cx, name, sig, plan, at, given);
+        }
+
+        /// Where `object`'s own table has function `x`.
+        fn inTable(cx: *Call, x: *const Unit.Decl, object: usize) Fail!usize {
+            const n = x.kind.function.found.slot.on(x.*, cx.core.variant) orelse return cx.fail("{s} isn't on this platform", .{x.name});
+            const table = try readWord(cx, object);
+            return readWord(cx, table +% n * @sizeOf(usize));
+        }
+
+        fn readWord(cx: *Call, at: usize) Fail!usize {
+            return std.mem.bytesToValue(usize, (try readMem(cx, at, @sizeOf(usize)))[0..@sizeOf(usize)]);
         }
 
         /// Function `d` as a hook on it is.
@@ -161,8 +179,10 @@ pub fn Game(comptime S: type, comptime L: type) type {
 
         /// `space.addresses.key`, if it can be found.
         pub fn located(cx: *Call, space: []const u8, key: []const u8) Fail!?DeclId {
-            const d = cx.core.names.get(try std.fmt.allocPrint(cx.scratch, "{s}.{s}", .{ space, key })) orelse return null;
-            return switch (cx.core.unit.decl(d).kind) {
+            const core = cx.core;
+            const found = if (core.names.get(space)) |t| try core.memberOf(cx.scratch, t, key) else core.names.get(try std.fmt.allocPrint(cx.scratch, "{s}.{s}", .{ space, key }));
+            const d = found orelse return null;
+            return switch (core.unit.decl(d).kind) {
                 .function, .static => d,
                 else => null,
             };
@@ -194,6 +214,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
                 },
                 .table => return cx.fail("{s} needs its namespace's loader, which {s} can't use yet", .{ x.name, L.name }),
                 .entry => return cx.fail("{s} is what a binary exports, not something to call", .{x.name}),
+                .slot => return cx.fail("{s} is in each object's table, so it has no address of its own", .{x.name}),
                 .field => unreachable,
                 .given => return find(cx, x.name),
                 .made => {
@@ -248,7 +269,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
         /// Field `name` of an opaque.
         fn fieldIn(cx: *Call, view: View, name: []const u8) Fail!?FieldAt {
             const u = cx.core.unit;
-            const get = u.decl(cx.core.names.get(try std.fmt.allocPrint(cx.scratch, "{s}.{s}", .{ u.decl(view.type).name, name })) orelse return null);
+            const get = u.decl(try cx.core.memberOf(cx.scratch, view.type, name) orelse return null);
             if (get.kind != .function or get.kind.function.found != .field) return null;
             const field = get.kind.function.found.field;
             if (field.does == .sets) return null;

@@ -52,6 +52,8 @@ character.health = 61;
 assert(player.health === 61, "set by name");
 player.health = 60;
 raises("can't find CSharp.Character.nothing", () => character.nothing);
+const leader = C.Leader.at(player);
+assert(leader.health === character.health && leader.doubled() === character.doubled());
 assert(player.health === 60 && C.twice(player) === 120 && C.name(player) === null, "twice");
 assert(C.name(C.named("Example")) === "Example" && C.name(C.boss()) === "the boss", "names");
 raises("System.Exception: out of mana", () => C.fail(player));

@@ -137,6 +137,23 @@ export var lanes: O.Lanes = .{ .floats = .{ 1, 2, 3, 4 } };
 export var boss: ?*O.Mob = null;
 export var count: i32 = 5;
 
+export var brute: O.Brute = .{ .base = .{ .hp = 20, .at = .{ .x = 0, .y = 0 }, .spots = @splat(.{ .x = 0, .y = 0 }), .next = null, .name = "brute", .flags = @bitCast(@as(u8, 0)) }, .rage = 3 };
+export var record: O.Record = .{ .id = .of(0x01020304), .scale = .of(1.5), .parts = .{ .of(1), .of(2) }, .color = .of(.blue), .last = 9 };
+
+const ghost_table = [_]*const anyopaque{ @ptrCast(&haunt), @ptrCast(&ghostAt) };
+export var ghost: O.Ghost = .{ .table = @ptrCast(@constCast(&ghost_table)), .hp = 10 };
+
+fn haunt(g: *O.Ghost, by: i32) callconv(skry.thiscall) i32 {
+    g.hp += by;
+    return g.hp;
+}
+
+/// As MSVC does, its struct goes through a pointer after the object.
+fn ghostAt(g: *O.Ghost, out: *O.Place, scale: f32) callconv(skry.thiscall) *O.Place {
+    out.* = .{ .x = scale, .y = 2 * scale, .z = @floatFromInt(g.hp) };
+    return out;
+}
+
 export fn Mob_heal(m: *O.Mob, by: i32) i32 {
     m.hp += by;
     return m.hp;

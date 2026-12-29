@@ -320,7 +320,7 @@ const Writer = struct {
             .slice => |s| if (sdk.isByte(u, s.child)) "Uint8Array" else std.fmt.allocPrint(a, "{s}[]", .{try w.grouped(s.child)}),
             .error_union => |eu| w.tsType(eu.payload),
             .function => |f| std.fmt.allocPrint(a, "({s}) => {s}", .{ try w.paramList(f, false), try w.resultType(f) }),
-            .decl => |d| w.declName(d),
+            .decl => |d| if (u.bigIn(d)) |held| w.tsType(held) else w.declName(d),
             .param => |p| u.decl(p.decl).generics[p.index].name,
             // Only in attributes and what generated code's written with, which have no types here
             .of, .name => unreachable,
@@ -345,6 +345,7 @@ const Writer = struct {
     fn givenType(w: Writer, t: Unit.TypeId) Error![]const u8 {
         const a = w.a;
         const u = w.u;
+        if (u.bigOf(t)) |held| return w.givenType(held);
         if (sdk.promised(u, t)) |inner| return if (inner) |v| std.fmt.allocPrint(a, "Promise<{s}>", .{try w.givenType(v)}) else w.tsType(t);
         return switch (u.resolved(t)) {
             .optional => |c| std.fmt.allocPrint(a, "{s} | null", .{try grouping(a, try w.givenType(c))}),
@@ -483,6 +484,8 @@ const test_source =
     \\[Export("t.dll")] static count: u32;
     \\struct Mob { hp: u32, [Export("t.dll")] fn heal(by: u32) u32; [Export("t.dll")] static fn spawn() *Mob; }
     \\[Export("t.dll")] fn place(mob: Mob) void;
+    \\struct Boss: Mob { rage: u32 }
+    \\[BigEndian] struct Saved { id: u32, parts: [2]u16 }
 ;
 
 test "a script's types and game code, as TypeScript declarations" {
@@ -515,6 +518,10 @@ test "a script's types and game code, as TypeScript declarations" {
         "    interface Mob {\n        heal(by: number): number;\n    }\n",
         "    function heal(this_: T.Mob.Given, by: number): number;\n",
         "    function spawn(): T.Mob;\n",
+        "    interface Boss extends T.Mob {\n        rage: number;\n    }\n",
+        "declare namespace T.Boss {\n",
+        "declare namespace T.Boss.addresses {\n    function heal(): number | bigint;\n}\n",
+        "    interface Saved {\n        id: number;\n        parts: number[];\n    }\n",
         "    function place(mob: T.Mob.Given): void;\n",
         "declare namespace T.Vec {\n",
         "    function at(address: Wraith.Script.Address): T.Vec | null;\n    const size: number;\n    const name: string;\n",
@@ -523,5 +530,5 @@ test "a script's types and game code, as TypeScript declarations" {
     });
     // Skry's own, once, in their own file
     try sdk.expectParts(skry_text, &.{ "    interface Map<K, V> {\n        entries: Skry.Entry<K, V>[];\n    }\n", "        [Symbol.dispose](): void;\n" });
-    for ([_][]const u8{ "Blob", "Promise", "Done" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, try std.fmt.allocPrint(a, "interface {s}", .{n})));
+    for ([_][]const u8{ "Blob", "Promise", "Done", "Big" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, try std.fmt.allocPrint(a, "interface {s}", .{n})));
 }

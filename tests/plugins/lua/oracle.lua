@@ -40,7 +40,21 @@ assert(mob.hp == 70 and nxt == mob.next and nxt.hp == 7 and nxt.next == nil)
 assert(O.Mob.at(O.addresses.mob()) == mob and O.Mob.size > 0 and O.Mob.name == "Example.Oracle.Mob")
 assert(O.Mob.at(0) == nil and mob.nothing == nil)
 raises("can't read 4 bytes", function() return O.Mob.at(16).hp end)
+local ghost = O.ghost
+assert(ghost:haunt(5) == 15 and ghost.hp == 15)
+local place = ghost:where(2)
+assert(place.x == 2 and place.y == 4 and place.z == 15)
 assert(mob:heal(5) == 75 and mob.hp == 75 and nxt:heal(1) == 8 and mob.missing == nil)
+local brute = O.brute
+assert(brute:heal(5) == 25 and O.Brute.heal(brute, 5) == 30 and brute.hp == 30 and brute.rage == 3)
+assert(O.Brute.addresses.heal() == O.Mob.addresses.heal() and O.Brute.nothing == nil)
+local record = O.record
+assert(record.id == 0x01020304 and record.scale == 1.5 and record.parts[2] == 2 and record.color == "blue" and record.last == 9)
+record.id = 5
+record.scale = 0.25
+record.parts = { 7, 8 }
+record.color = "green"
+assert(record.id == 5 and record.scale == 0.25 and record.parts[1] == 7 and record.color == "green")
 mob.hp = 70
 local floats = O.lanes.floats
 floats[1] = floats[1] + 0.5

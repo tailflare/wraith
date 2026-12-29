@@ -111,7 +111,7 @@ pub const Stub = struct {
         errdefer gpa.destroy(s);
         s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .entries = entries, .sees = sees, .plan = undefined, .closure = undefined, .to = .init(things, to) };
         errdefer s.to.forget();
-        s.plan = dyn.Plan.make(gpa, u, d.kind.function.signature, sees.variant, &.{}) catch |err| return unsupported(err, d.name, why);
+        s.plan = dyn.Plan.function(gpa, u, d.kind.function, sees.variant) catch |err| return unsupported(err, d.name, why);
         errdefer s.plan.deinit(gpa);
         {
             entries.lock.lock();

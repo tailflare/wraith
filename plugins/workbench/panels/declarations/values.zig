@@ -20,8 +20,11 @@ pub const Slot = struct {
     bit: u32 = 0,
     bits: u32 = 0,
 
+    /// Its bytes, or each item's, are the other way round.
+    big: bool = false,
+
     pub fn of(r: *const W.TypeRow) Slot {
-        return .{ .holds = r.holds, .size = r.size, .opens = r.opens.slice(), .pointer = r.pointer, .items = r.items.get(), .bit = r.bit, .bits = r.bits };
+        return .{ .holds = r.holds, .size = r.size, .opens = r.opens.slice(), .pointer = r.pointer, .items = r.items.get(), .bit = r.bit, .bits = r.bits, .big = r.bigEndian };
     }
 
     /// One of its items.
@@ -35,7 +38,7 @@ pub const Slot = struct {
     /// The kind to use in the address list.
     pub fn kind(s: Slot) W.ValueKind {
         if (s.isText()) return if (s.items.?.stride == 2) .utf16 else .text;
-        if (s.items != null) return .bytes;
+        if (s.items != null or s.big) return .bytes;
         return switch (s.holds) {
             .number => switch (s.size) {
                 4 => .f32,
@@ -126,12 +129,15 @@ pub fn say(memory: W.Memory, s: Slot, at: usize, a: std.mem.Allocator) Error![]c
 
 /// Its bits alone.
 pub fn raw(memory: W.Memory, s: Slot, at: usize) Error!u64 {
-    return bitsOf(try whole(memory, s.size, at), s);
+    return bitsOf(try whole(memory, s, at), s);
 }
 
-fn whole(memory: W.Memory, size: u32, at: usize) Error!u64 {
+/// All `s.size` bytes, 8 at most, as a number.
+fn whole(memory: W.Memory, s: Slot, at: usize) Error!u64 {
     var bytes: [8]u8 = @splat(0);
-    memory.read(at, bytes[0..@min(size, 8)]) catch return error.Unreadable;
+    const its = bytes[0..@min(s.size, 8)];
+    memory.read(at, its) catch return error.Unreadable;
+    if (s.big) std.mem.reverse(u8, its);
     return std.mem.readInt(u64, &bytes, .little);
 }
 
@@ -225,11 +231,12 @@ fn quoted(of: []const u8, a: std.mem.Allocator) []const u8 {
 pub fn typedOver(a: std.mem.Allocator, memory: W.Memory, s: Slot, at: usize, typed: []const u8, names: anytype) ![]u8 {
     if (s.isText()) return textOf(a, memory, s, typed);
     const x = try parse(s, std.mem.trim(u8, typed, " "), names);
-    var all = try whole(memory, s.size, at);
+    var all = try whole(memory, s, at);
     const by: u6 = @intCast(@min(s.bit, 63));
     all = (all & ~(maskOf(s) << by)) | ((x & maskOf(s)) << by);
     var bytes: [8]u8 = undefined;
     std.mem.writeInt(u64, &bytes, all, .little);
+    if (s.big) std.mem.reverse(u8, bytes[0..s.size]);
     return a.dupe(u8, bytes[0..s.size]);
 }
 
@@ -306,6 +313,8 @@ test "numbers as they're read, and typed back" {
     try testing.expectEqual(255, try parse(byte, "0xFF", NoNames{}));
     for ([_][]const u8{ "256", "-1" }) |typed| try testing.expectError(error.TooBig, parse(byte, typed, NoNames{}));
     try testing.expectError(error.NotOne, parse(byte, "left over", NoNames{}));
+    const swapped: Slot = .{ .holds = .number, .size = 4, .big = true };
+    try testing.expectEqual(.bytes, swapped.kind());
     try testing.expectEqual(0b101, bitsOf(0b1101_1010, .{ .size = 1, .bit = 1, .bits = 3 }));
     try testing.expectEqualStrings("'a'", sayRaw(.{ .holds = .character, .size = 2 }, 'a', a));
     try testing.expectEqualStrings("\"a b\"", quoted("a\nb", a));

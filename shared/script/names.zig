@@ -103,11 +103,26 @@ pub fn Names(comptime S: type, comptime L: type) type {
                         if (same != null and kindOf(core, same.?) != null) continue;
                         try out.append(a, .{ .name = name, .kind = .namespace });
                     }
+                    if (of == .type) try addInherited(a, core, of.type, &out);
                     if (of == .type and core.isViewed(of.type)) try out.append(a, .{ .name = "at", .kind = .function });
                 },
             }
             std.mem.sort(Name, out.items, {}, inOrder);
             return out.items;
+        }
+
+        /// The functions of `d`'s bases, without those it has its own of.
+        fn addInherited(a: Allocator, core: *const S.Core, d: DeclId, out: *std.ArrayList(Name)) error{OutOfMemory}!void {
+            const u = core.unit;
+            var at = u.baseOf(d);
+            while (at) |t| : (at = u.baseOf(t)) for (u.decls, 0..) |x, i| {
+                const m: DeclId = @fromBackingInt(@intCast(i));
+                if (x.owner == null or x.owner.? != t or !u.isMember(m) or sdk.isOfField(u, m)) continue;
+                const name = within(u.decl(t).name, x.name) orelse continue;
+                for (out.items) |had| {
+                    if (std.mem.eql(u8, had.name, name)) break;
+                } else try out.append(a, .{ .name = name, .kind = .function });
+            };
         }
 
         fn kindOf(core: *const S.Core, d: DeclId) ?@FieldType(Name, "kind") {

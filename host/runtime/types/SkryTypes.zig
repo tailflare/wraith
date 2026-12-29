@@ -4,6 +4,7 @@ const std = @import("std");
 const lang = @import("skry_lang");
 const dyn = @import("skry_dyn");
 const Fibers = @import("host_fibers").Fibers;
+const mem = @import("host_mem");
 const wraith = @import("wraith");
 const said = @import("said.zig");
 const Names = @import("../game/Names.zig");
@@ -40,13 +41,19 @@ const Whole = struct {
     file: ?u32 = null,
 
     fn find(w: *const Whole, name: []const u8, why: *Problem) Error!*const Unit.Decl {
-        const d = w.privateOf(name) orelse w.unit.decl(w.unit.find(name) orelse {
+        const d = w.privateOf(name) orelse w.unit.decl(w.unit.find(name) orelse w.inheritedAs(name) orelse {
             why.print("can't find {s}", .{name});
             return error.NotFound;
         });
         if (d.only.contains(w.variant)) return d;
         why.print("{s} isn't on this platform", .{name});
         return error.NotFound;
+    }
+
+    /// A base's function, by the name of a type that comes from it.
+    fn inheritedAs(w: *const Whole, name: []const u8) ?Unit.DeclId {
+        const dot = std.mem.findScalarLast(u8, name, '.') orelse return null;
+        return w.unit.memberOf(w.unit.find(name[0..dot]) orelse return null, name[dot + 1 ..]);
     }
 
     fn privateOf(w: *const Whole, name: []const u8) ?*const Unit.Decl {
@@ -174,6 +181,7 @@ const Whole = struct {
             .bit = 0,
             .bits = 0,
             .value = .from(null),
+            .bigEndian = false,
         };
     }
 
@@ -225,6 +233,11 @@ const Whole = struct {
     fn hold(w: *const Whole, a: Allocator, t: Unit.TypeId, r: *W.TypeRow) OutOfMemory!void {
         const u = w.unit;
         const word: u32 = u.variants[w.variant].platform.pointerSize();
+        if (u.bigOf(t)) |held| {
+            try w.hold(a, held, r);
+            r.bigEndian = true;
+            return;
+        }
         r.type = .from(try w.spelled(a, t));
         r.size = std.math.lossyCast(u32, w.sized(t));
         var at = u.resolved(t);
@@ -236,12 +249,12 @@ const Whole = struct {
             .string => r.* = run(r.*, .character, .of(.{ .beside = word }), true, 1),
             .slice => |s| {
                 r.* = run(r.*, .other, .of(.{ .beside = word }), true, std.math.lossyCast(u32, w.sized(s.child)));
-                w.holdOne(u.resolved(s.child), r);
+                try w.holdItem(a, s.child, r);
             },
             // Its length is in another field, so there's no fixed size
             .array => |s| if (s.count == null and s.len_param == null) {
                 r.* = run(r.*, .other, .of(.{ .fixed = std.math.lossyCast(u32, s.len) }), false, std.math.lossyCast(u32, w.sized(s.child)));
-                w.holdOne(u.resolved(s.child), r);
+                try w.holdItem(a, s.child, r);
             },
             else => w.holdOne(at, r),
         }
@@ -274,6 +287,13 @@ const Whole = struct {
             .error_union => |eu| if (w.unit.typeOf(eu.payload) != .void and w.sized(eu.payload) == 0) 0 else w.unit.mem(t, w.variant).size,
             else => w.unit.mem(t, w.variant).size,
         };
+    }
+
+    fn holdItem(w: *const Whole, a: Allocator, t: Unit.TypeId, r: *W.TypeRow) OutOfMemory!void {
+        const held = w.unit.bigOf(t) orelse return w.holdOne(w.unit.resolved(t), r);
+        r.type = .from(try std.mem.replaceOwned(u8, a, r.type.slice(), try w.spelled(a, t), try w.spelled(a, held)));
+        r.bigEndian = true;
+        w.holdOne(w.unit.resolved(held), r);
     }
 
     /// One value, which isn't several.
@@ -444,7 +464,8 @@ pub fn address(v: *SkryTypes, _: Allocator, name: []const u8, why: *Problem) Err
         return v.names.eval(v.owner, text.string, &.{}, why) catch error.NotFound;
     };
     if (methodOf(w, d)) |method| return v.names.managed.find(method, why) orelse error.NotFound;
-    why.print("{s} has no address in the game", .{d.name});
+    const in_table = d.kind == .function and d.kind.function.found == .slot;
+    why.print("{s} {s}", .{ d.name, if (in_table) "is in each object's table, so it has no address of its own" else "has no address in the game" });
     return error.Unsupported;
 }
 
@@ -486,8 +507,14 @@ pub fn call(v: *SkryTypes, a: Allocator, name: []const u8, args: []const skry.St
             else => error.Failed,
         };
     } else {
-        const at = try v.address(a, name, why);
-        const plan = dyn.Plan.make(a, u, sig, w.variant, &.{}) catch |err| {
+        const at = switch (d.kind.function.found) {
+            .slot => |s| mem.Address.at(@intCast(given[0].address() catch 0)).vtable(s.on(d.*, w.variant) orelse return error.NotFound).unwrap() catch {
+                why.print("there's no object at that address", .{});
+                return error.Unreadable;
+            },
+            else => try v.address(a, name, why),
+        };
+        const plan = dyn.Plan.function(a, u, d.kind.function, w.variant) catch |err| {
             if (err == error.Unsupported) why.print("can't call {s} from here", .{d.name});
             return if (err == error.Unsupported) error.Unsupported else error.Failed;
         };
@@ -588,15 +615,17 @@ test "fields, members and functions say where they are and how they're read" {
         \\    title: cstring,
         \\    rivals: []*Player,
         \\    next: ?*Player,
+        \\    [Export("game.dll")] fn heal(by: i32) void;
         \\}
         \\struct Boss: Player { rage: f64 }
+        \\[BigEndian] struct Saved { id: u32, parts: [2]u16, kind: u8 }
         \\struct Box<T> { value: T, more: []T }
         \\const most: u32 = 100;
         \\[Export("game.dll")] fn spawn(health: i32, side: Side) ?*Player;
     }}, .{}, &diagnostics);
     var w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
     w.list = try listOf(a, &unit, w.variant, .local);
-    try testing.expectEqual(8, w.list.len);
+    try testing.expectEqual(10, w.list.len);
     for (w.list) |x| try testing.expectEqualStrings("some/game.skry", x.file.slice());
 
     const player = try w.outlineOf(a, unit.decl(unit.find("Game.Player").?));
@@ -643,6 +672,15 @@ test "fields, members and functions say where they are and how they're read" {
     try testing.expectEqualStrings("Game.Side", side.type.slice());
     try testing.expect(side.holds == .unsigned and std.mem.eql(u8, side.opens.slice(), "Game.Side"));
     try testing.expect(spawn.pointer and std.mem.eql(u8, spawn.opens.slice(), "Game.Player"));
+
+    // A big-endian one says so, as the type it's written with
+    const saved = (try w.outlineOf(a, unit.decl(unit.find("Game.Saved").?))).rows.slice();
+    for (saved, [_][]const u8{ "u32", "[2]u16", "u8" }, [_]bool{ true, true, false }) |r, wanted, big| {
+        try testing.expectEqualStrings(wanted, r.type.slice());
+        try testing.expect(r.bigEndian == big and r.holds == .unsigned);
+    }
+    var why: Problem = .init(a);
+    try testing.expectEqualStrings("Game.Player.heal", (try w.find("Game.Boss.heal", &why)).name);
 
     // A generic has its fields, nowhere
     const box = try w.outlineOf(a, unit.decl(unit.find("Game.Box").?));

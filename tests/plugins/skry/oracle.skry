@@ -14,6 +14,16 @@ struct Point: Base { x: i32 = 3, y: f32, color: Color = green, flags: Flags, not
 struct Mob { hp: i32, at: Spot, spots: [2]Spot, next: ?*Mob, name: cstring, flags: Flags, [Export("oracle.dll!Mob_heal")] fn heal(by: i32) i32; }
 struct Spot { x: f32, y: f32 }
 
+/// Has `Mob`'s functions.
+struct Brute: Mob { rage: u32 }
+
+/// As a file from another machine has it.
+[BigEndian] struct Record { id: u32, scale: f32, parts: [2]u16, color: Color, last: u8 }
+
+/// A C++ class, with its functions in its own table.
+struct Ghost { table: *usize, hp: i32, [Slot(0), Thiscall] fn haunt(by: i32) i32; [Slot(1), Thiscall] fn where(scale: f32) Place; }
+struct Place { x: f32, y: f32, z: f32 }
+
 /// Implemented by a script, or made by the oracle.
 trait Shape: Skry.Owned {
     fn area(scale: f32) f32;
@@ -54,6 +64,9 @@ const primes: []const u32 = { 2, 3, 5 };
 [Export("oracle.dll")] fn dropped() u32;
 
 [Export("oracle.dll")] static mob: Mob;
+[Export("oracle.dll")] static ghost: Ghost;
+[Export("oracle.dll")] static brute: Brute;
+[Export("oracle.dll")] static record: Record;
 
 /// Written whole, like a register's lanes.
 union Lanes { floats: [4]f32, bits: [4]u32 }

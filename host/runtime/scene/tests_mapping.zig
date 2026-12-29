@@ -183,6 +183,7 @@ test "what's mapped by its fields goes in and out where its plugin says" {
         \\[Component(live)] struct Lens { fov: f32 = 60, near: f32 = 0.1, open: bool, at: Spot, gone: f32 = 7 }
         \\struct Spot { x: f32, y: f32 }
         \\struct View { [Maps(Lens.near)] near: f32 }
+        \\struct Wide: View { extra: f32 }
         ,
         example_skry,
     });
@@ -194,7 +195,7 @@ test "what's mapped by its fields goes in and out where its plugin says" {
     var near: f32 = 3;
     const lenses = t.components(Lens, 0, "Example.Lens");
     const entity = t.all(0).addEntity(.of(.{ .number = 1 }));
-    _ = skry.cast(W.Objects(f32), p.objects(t.idOf(0, "Example.View"))).find(.init(&near, nearOf));
+    _ = skry.cast(W.Objects(f32), p.objects(t.idOf(0, "Example.Wide"))).find(.init(&near, nearOf));
     const drawn = lenses.map(.none);
     try drawn.apply(W.DrawUi, .before, .none);
     try drawn.rollback(W.DrawUi, .after, .none);

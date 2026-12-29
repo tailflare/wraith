@@ -146,7 +146,7 @@ fn makeAll(r: *Rows, source: []const u8, name: []const u8, at: ?usize) !void {
     r.source = source;
     const key = keyOf(.{ source, name });
     const o = try r.outlineOf(name, 0, key) orelse return;
-    try r.typeRows(o, at, 0, key);
+    try r.typeRows(o, at, 0, key, false);
     if (r.adding) {
         const fields = words.hasFields(o.kind);
         if (fields or o.kind == .enumeration or o.kind == .errors) try r.add(.{
@@ -231,7 +231,7 @@ fn outlineOf(r: *Rows, name: []const u8, depth: u32, key: u64) !?W.TypeOutline {
 }
 
 /// Its base, fields and members.
-fn typeRows(r: *Rows, o: W.TypeOutline, at: ?usize, depth: u32, key: u64) error{OutOfMemory}!void {
+fn typeRows(r: *Rows, o: W.TypeOutline, at: ?usize, depth: u32, key: u64, big: bool) error{OutOfMemory}!void {
     const base = o.base.slice();
     var finder: ?gaps.Finder = if (r.shows_gaps and o.kind == .structure) (if (o.size.get()) |size| .{ .size = size } else null) else null;
     if (finder) |*f| if (base.len > 0) if (r.outlines.get(r.group, r.source, base)) |b| if (b.is) |is| {
@@ -240,20 +240,23 @@ fn typeRows(r: *Rows, o: W.TypeOutline, at: ?usize, depth: u32, key: u64) error{
     if (base.len > 0 and (o.kind == .object or o.kind == .structure)) {
         const k = keyOf(.{ key, @as([]const u8, "base") });
         if (try r.folded(.{ .key = k, .what = .base, .name = base, .type = "base", .at = at, .offset = 0, .slot = .{ .holds = .structure, .opens = base } }, depth, false)) {
-            if (try r.outlineOf(base, depth + 1, k)) |b| try r.typeRows(b, at, depth + 1, k);
+            if (try r.outlineOf(base, depth + 1, k)) |b| try r.typeRows(b, at, depth + 1, k, false);
         }
     }
     for (o.rows.slice(), 0..) |*x, i| switch (x.kind) {
         .field => {
             const offset = x.offset.get();
             if (finder) |*f| if (offset) |by| if (f.before(by, x.size)) |g| try r.gapRows(o, g, at, depth, key);
+            var slot: Slot = .of(x);
+            // A bitfield's bits are in its own bytes
+            slot.big = slot.big or big;
             try r.slotRow(.{
                 .key = keyOf(.{ key, x.name.slice() }),
                 .what = .field,
                 .name = x.name.slice(),
                 .type = x.type.slice(),
                 .doc = x.doc.slice(),
-                .slot = .of(x),
+                .slot = slot,
                 .offset = offset,
                 .at = if (at) |from| (if (offset) |by| from +% by else null) else null,
                 .of = o.name.slice(),
@@ -363,7 +366,7 @@ fn slotRow(r: *Rows, row: Row, depth: u32) error{OutOfMemory}!void {
         at = values.word(r.api.memory(), from) catch return r.say(depth + 1, row.key, "Can't read it.");
         if (at == 0) return r.say(depth + 1, row.key, "Null.");
     };
-    if (try r.outlineOf(s.opens, depth + 1, row.key)) |o| try r.typeRows(o, at, depth + 1, row.key);
+    if (try r.outlineOf(s.opens, depth + 1, row.key)) |o| try r.typeRows(o, at, depth + 1, row.key, s.big);
 }
 
 /// `count` of them from `from`, in ranges if there are too many to see.

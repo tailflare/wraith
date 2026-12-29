@@ -111,10 +111,20 @@ pub fn Files(comptime L: type) type {
 
         const Self = @This();
 
-        pub fn add(fs: *Self, u: *const Unit, stem: []const u8) Error!void {
+        pub fn add(fs: *Self, given: *const Unit, stem: []const u8) Error!void {
+            const whole = try fs.a.create(Unit);
+            whole.* = (try lang.inherited(fs.a, given)).*;
+            const decls = try fs.a.dupe(Unit.Decl, whole.decls);
+            // An inherited function takes and gives what its base's does
+            for (decls) |*x| if (x.kind == .function) if (x.kind.function.base) |b| {
+                x.kind.function.signature = whole.decl(b).kind.function.signature;
+            };
+            whole.decls = decls;
+            const u: *const Unit = whole;
             for (u.decls, 0..) |x, i| {
                 const d: Unit.DeclId = @fromBackingInt(@intCast(i));
                 // An attribute can have a type's name
+                if (u.isSkry(d) and std.mem.eql(u8, x.name, "Skry.Big")) continue;
                 if (x.instance != null or x.kind == .attribute or (try fs.written.getOrPut(fs.a, x.name)).found_existing) continue;
                 const name = if (u.libraryOf(d)) |l| try lang.library.fileName(fs.a, u.libraries[l].name) else stem;
                 const file = try fs.names.getOrPut(fs.a, name);
@@ -140,7 +150,7 @@ pub fn takesThis(u: *const Unit, sig: Unit.Signature, on: []const u8) bool {
 /// Whether `d` is one a script views memory as.
 pub fn isViewed(u: *const Unit, d: Unit.DeclId) bool {
     const x = u.decl(d);
-    if (x.generics.len > 0) return false;
+    if (x.generics.len > 0 or u.bigIn(d) != null) return false;
     return switch (x.kind) {
         .@"struct" => true,
         .@"union" => |c| c.base == null,
@@ -163,12 +173,12 @@ pub const OpaqueField = struct { name: []const u8, doc: ?[]const u8, type: Unit.
 /// The fields of opaque `d`, its bases' too, in `a`.
 pub fn fieldsOfOpaque(a: Allocator, u: *const Unit, d: Unit.DeclId) Error![]const OpaqueField {
     var out: std.ArrayList(OpaqueField) = .empty;
-    const of = u.decl(d).name;
-    for (u.decls) |x| {
+    var at: ?Unit.DeclId = d;
+    while (at) |t| : (at = u.baseOf(t)) for (u.decls) |x| {
         if (x.kind != .function or x.kind.function.found != .field or x.kind.function.found.field.does == .sets) continue;
         const ns, const leaf = split(x.name);
-        if (std.mem.eql(u8, ns, of)) try out.append(a, .{ .name = leaf, .doc = x.doc, .type = x.kind.function.signature.ret });
-    }
+        if (x.kind.function.base == null and std.mem.eql(u8, ns, u.decl(t).name)) try out.append(a, .{ .name = leaf, .doc = x.doc, .type = x.kind.function.signature.ret });
+    };
     return out.items;
 }
 

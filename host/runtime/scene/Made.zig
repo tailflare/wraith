@@ -124,7 +124,7 @@ const Writer = struct {
     fn typeOf(w: *Writer, r: W.TypeRow) Error!?[]const u8 {
         if (r.pointer or r.items.get() != null) return null;
         const opens = r.opens.slice();
-        return switch (r.holds) {
+        const t: ?[]const u8 = switch (r.holds) {
             .flag => if (r.size == 1) "bool" else null,
             .signed, .unsigned => if (opens.len > 0) try w.helper(opens, r) orelse number(r) else number(r),
             .number => switch (r.size) {
@@ -136,6 +136,7 @@ const Writer = struct {
             .structure => if (opens.len > 0) try w.helper(opens, r) else null,
             else => null,
         };
+        return if (r.bigEndian) try std.fmt.allocPrint(w.a, "Skry.Big<{s}>", .{t orelse return null}) else t;
     }
 
     /// A struct or enum for `name`, written once.

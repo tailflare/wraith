@@ -115,6 +115,13 @@ pub fn hookedSignature(unit: *const Unit, d: DeclId) Unit.Signature {
     return sig;
 }
 
+/// Function `d` with signature `sig`, as `hookedSignature` gives.
+pub fn functionAs(unit: *const Unit, d: DeclId, sig: Unit.Signature) Unit.Function {
+    var f = unit.decl(d).kind.function;
+    f.signature = sig;
+    return f;
+}
+
 /// The scripting of language `L`.
 pub fn Script(comptime L: type) type {
     return struct {
@@ -440,8 +447,9 @@ pub fn Script(comptime L: type) type {
                 const a = core.arena.allocator();
                 const p = try a.create(dyn.Plan);
                 p.* = (switch (key) {
-                    .function, .hook => dyn.Plan.make(a, core.unit, sig, core.variant, &.{}),
-                    .value, .detour => dyn.Plan.withData(a, core.unit, sig, core.variant),
+                    .function, .hook => |d| dyn.Plan.function(a, core.unit, functionAs(core.unit, d, sig), core.variant),
+                    .detour => |d| dyn.Plan.functionWithData(a, core.unit, functionAs(core.unit, d, sig), core.variant),
+                    .value => dyn.Plan.withData(a, core.unit, sig, core.variant),
                     .method => |m| if (m.static)
                         dyn.Plan.make(a, core.unit, sig, core.variant, &.{})
                     else if (dispatch == .object)
@@ -461,6 +469,17 @@ pub fn Script(comptime L: type) type {
                 return @intCast(core.unit.mem(t, core.variant).size);
             }
 
+            /// What `d` declares as `key`, or its nearest base's function that takes it as `this`.
+            pub fn memberOf(core: *const Core, scratch: Allocator, d: DeclId, key: []const u8) error{OutOfMemory}!?DeclId {
+                const u = core.unit;
+                var at: ?DeclId = d;
+                while (at) |t| : (at = u.baseOf(t)) {
+                    const m = core.names.get(try std.fmt.allocPrint(scratch, "{s}.{s}", .{ u.decl(t).name, key })) orelse continue;
+                    if (t == d or u.isMember(m)) return m;
+                }
+                return null;
+            }
+
             /// Whether scripts have `d` itself, to ask for it or for what's in it: a struct, or a trait that isn't Skry's.
             pub fn isType(core: *const Core, d: DeclId) bool {
                 const x = core.unit.decl(d);
@@ -476,6 +495,8 @@ pub fn Script(comptime L: type) type {
             /// Whether memory can be viewed as `d`: a struct or untagged union, laid out here.
             pub fn isLaidOut(core: *const Core, d: DeclId) bool {
                 const x = core.unit.decl(d);
+                // Read as the number it is
+                if (core.unit.bigIn(d) != null) return false;
                 switch (x.kind) {
                     .@"struct" => {},
                     .@"union" => |c| if (c.base != null) return false,

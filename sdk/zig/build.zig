@@ -11,6 +11,9 @@ pub const Options = struct {
     /// Its Zig, if it has any.
     root_source_file: ?std.Build.LazyPath = null,
 
+    /// Its Zig's other modules, like a package's.
+    imports: []const std.Build.Module.Import = &.{},
+
     /// Its C and C++, by path, with `.wraith/include`'s headers. C is C11 and C++ is C++20.
     sources: []const []const u8 = &.{},
 
@@ -18,8 +21,15 @@ pub const Options = struct {
     keep_new: bool = false,
 };
 
-/// Each architecture's library, if `native` names one.
-pub const Plugin = struct { x64: ?*std.Build.Step.Compile, x86: ?*std.Build.Step.Compile };
+pub const Plugin = struct {
+    /// Null if `native` doesn't name one.
+    x64: ?*std.Build.Step.Compile,
+
+    x86: ?*std.Build.Step.Compile,
+
+    /// `zig build test`, for tests of its other modules to be added to.
+    tests: *std.Build.Step,
+};
 
 /// Builds and installs a library for each architecture `native` names.
 pub fn addPlugin(b: *std.Build, options: Options) Plugin {
@@ -28,24 +38,29 @@ pub fn addPlugin(b: *std.Build, options: Options) Plugin {
     const tests = b.step("test", "Run the plugin's tests, for each architecture");
     if (project.native.x64 != null) tests.dependOn(testsFor(b, sdk, options, .x86_64));
     if (project.native.x86 != null) tests.dependOn(testsFor(b, sdk, options, .x86));
-    return .{ .x64 = library(b, sdk, options, optimize, project.native.x64, .x86_64), .x86 = library(b, sdk, options, optimize, project.native.x86, .x86) };
+    return .{ .x64 = library(b, sdk, options, optimize, project.native.x64, .x86_64), .x86 = library(b, sdk, options, optimize, project.native.x86, .x86), .tests = tests };
 }
 
 fn testsFor(b: *std.Build, sdk: *std.Build.Dependency, options: Options, arch: std.Target.Cpu.Arch) *std.Build.Step {
     const zig = options.root_source_file orelse return b.step(b.fmt("test-{t}", .{arch}), "Nothing, as there's no Zig");
     const root = b.createModule(.{ .root_source_file = zig, .target = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .windows }) });
-    for (modules) |module| root.addImport(module, sdk.module(module));
+    addImports(root, sdk, options);
     return &b.addRunArtifact(b.addTest(.{ .root_module = root })).step;
 }
 
 fn library(b: *std.Build, sdk: *std.Build.Dependency, options: Options, optimize: std.builtin.OptimizeMode, name: ?[]const u8, arch: std.Target.Cpu.Arch) ?*std.Build.Step.Compile {
     const root = b.createModule(.{ .root_source_file = options.root_source_file, .target = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .windows }), .optimize = optimize });
     // Zig's alone, as a module of only C has none
-    if (options.root_source_file != null) for (modules) |module| root.addImport(module, sdk.module(module));
+    if (options.root_source_file != null) addImports(root, sdk, options);
     addSources(b, root, options);
     const lib = b.addLibrary(.{ .name = name orelse return null, .linkage = .dynamic, .root_module = root });
     b.installArtifact(lib);
     return lib;
+}
+
+fn addImports(root: *std.Build.Module, sdk: *std.Build.Dependency, options: Options) void {
+    for (modules) |module| root.addImport(module, sdk.module(module));
+    for (options.imports) |import| root.addImport(import.name, import.module);
 }
 
 fn addSources(b: *std.Build, root: *std.Build.Module, options: Options) void {
