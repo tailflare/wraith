@@ -1,0 +1,17 @@
+namespace Wraith.Workbench;
+use Wraith;
+
+/// Controls above the list of assets, until it's dropped.
+trait AssetControls: Skry.Owned {
+    /// Builds them again. Any thread.
+    fn changed() void;
+}
+
+/// Where plugins that depend on the workbench add to its Explore. Drop what's added before stopping.
+trait Explore {
+    /// A tab beside Assets, or a document in the middle.
+    fn addPanel(options: DockPanelOptions, build: fn(ui: Ui.View) void) ?DockPanel;
+
+    /// A row above the list of assets, for a source's own controls. It's on the workbench's thread.
+    fn addAssetControls(build: fn(ui: Ui.View) void) ?AssetControls;
+}

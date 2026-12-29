@@ -7,9 +7,11 @@ const Ring = @import("lib_memory").Ring;
 const StringPool = @import("lib_memory").StringPool;
 const Names = @import("Names.zig");
 const Offers = @import("Offers.zig");
+const Tasks = @import("../Tasks.zig");
 const Things = @import("../Things.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
+const Skry = wraith.Skry;
 const Allocator = std.mem.Allocator;
 
 const Assets = @This();
@@ -57,6 +59,15 @@ typed: std.hash_map.Auto(Spot, u32) = .empty,
 texts: std.heap.ArenaAllocator,
 
 names: Names,
+
+/// Whether something's looked at what there is, changed under `looking`.
+is_looked_at: os.atomic.Value(bool) = .init(false),
+
+looking: os.sync.Mutex = .{},
+
+/// Told once something does.
+wanting: Things.Watches(Tasks.Work) = .{},
+
 changed: os.atomic.Value(u32) = .init(0),
 done: Ring(Done),
 
@@ -180,6 +191,7 @@ pub fn deinit(x: *Assets) void {
     x.texts.deinit();
     x.names.deinit();
     x.done.deinit(x.a);
+    x.wanting.deinit(x.a);
 }
 
 /// `text`, for as long as this lasts. Empty if there's no memory.
@@ -223,6 +235,28 @@ pub fn leave(x: *Assets, source: u16, reader: *Reader) void {
     defer x.lock.unlock();
     const s = &x.sources.items[source];
     if (s.reader == reader) s.reader = null;
+}
+
+/// Something looks at what there is.
+pub fn look(x: *Assets) void {
+    if (x.is_looked_at.load(.acquire)) return;
+    x.looking.lock();
+    defer x.looking.unlock();
+    if (x.is_looked_at.swap(true, .acq_rel)) return;
+    x.wanting.tell({}, Things.anyWatch);
+}
+
+/// Calls `run` in a task of its plugin's at the first `look`. Owns it once made.
+pub fn whenLooked(x: *Assets, things: *Things, run: Tasks.Work) error{ OutOfMemory, Closing }!Skry.Owned {
+    x.looking.lock();
+    defer x.looking.unlock();
+    const made = try x.wanting.add(x.a, things, run);
+    if (x.is_looked_at.load(.acquire)) x.wanting.tell(run, struct {
+        fn is(one: Tasks.Work, other: *const Tasks.Work) bool {
+            return std.meta.eql(one, other.*);
+        }
+    }.is);
+    return made;
 }
 
 /// Shows assets of some types.

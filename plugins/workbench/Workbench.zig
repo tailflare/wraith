@@ -13,6 +13,7 @@ const StopBar = @import("StopBar.zig");
 const Debugging = @import("Debugging.zig");
 const Documents = @import("Documents.zig");
 const Edits = @import("Edits.zig");
+const Explore = @import("Explore.zig");
 const File = @import("File.zig");
 const Finder = @import("Finder.zig");
 const Page = @import("Described.zig").Page;
@@ -99,6 +100,9 @@ settings_changes: wraith.Skry.Owned,
 /// They have, since the last frame.
 settings_changed: atomic.Value(bool) = .init(false),
 
+/// What other plugins add to Explore.
+explore: Explore = undefined,
+
 /// `close` it.
 pub fn open(heaps: *Heaps, api: W.Api, project: *Edits) !*Workbench {
     const a = heaps.get(.main);
@@ -109,6 +113,8 @@ pub fn open(heaps: *Heaps, api: W.Api, project: *Edits) !*Workbench {
         a.destroy(b);
         return error.NoTool;
     }
+    b.explore = .{ .a = a, .tool = b.tool };
+    b.explore.open(api);
     b.ready.store(true, .release);
     b.keys = api.input().context(true);
     if (b.keys.table != null) {
@@ -120,6 +126,7 @@ pub fn open(heaps: *Heaps, api: W.Api, project: *Edits) !*Workbench {
 /// In a task.
 pub fn close(b: *Workbench) void {
     b.keys.drop();
+    b.explore.close();
     // Its thread has ended after this
     b.tool.drop();
     if (b.made) b.free();
@@ -133,7 +140,7 @@ fn keyed(b: *Workbench, e: W.InputEvent) void {
 /// Makes its contents, the first time it's shown.
 fn make(b: *Workbench) void {
     const a = b.panels_a;
-    b.shared = .init(a, b.api, b.tool, b.project);
+    b.shared = .init(a, b.api, b.tool, b.project, &b.explore);
     b.shared.rendering.open(&b.shared);
     b.file = .init(&b.shared);
     inline for (panel_names, &b.pages) |name, *page| {
@@ -408,6 +415,7 @@ fn frame(b: *Workbench, seen: bool) void {
 
 test {
     _ = @import("Importers.zig");
+    _ = Explore;
     _ = @import("panels/Rows.zig");
     _ = @import("panels/frames/scale.zig");
     _ = @import("kinds.zig");

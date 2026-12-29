@@ -39,6 +39,9 @@ struct DockPanelOptions {
 
     /// The size of its own window, if no layout includes it. 0 opens it with the other panels.
     size: Math.Size = { width: 0, height: 0 },
+
+    /// If no layout includes it, it's a tab with the panel that has this key, in each that has that one.
+    beside: string = "",
 }
 
 /// A spot in a docked tool for one panel, or two sides of an `across` or `down`. Only valid during `arrange`.

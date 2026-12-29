@@ -85,9 +85,9 @@ pub fn arrange(m: *Mode, how: Arrange) error{OutOfMemory}!void {
     m.plan = try root.plan();
 }
 
-/// It says where the panel called `key` is.
-pub fn has(m: *const Mode, key: []const u8) bool {
-    return if (m.plan) |p| p.has(key) else false;
+/// It says where `page` is.
+pub fn has(m: *const Mode, page: *const Dock.Page) bool {
+    return if (m.plan) |p| p.nameOf(page) != null else false;
 }
 
 /// Puts `pages` as in `saved`, or in the plan, or all as tabs without one.

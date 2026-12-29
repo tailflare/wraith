@@ -511,7 +511,7 @@ fn commandsOfPanels(ctx: *anyopaque, m: *kit.Menu) void {
     for ([_]bool{ true, false }) |here| {
         for (x.pages.items) |p| {
             const is_open = d.find(p) != null;
-            if ((is_open or its.has(p.id)) != here) continue;
+            if ((is_open or its.has(p)) != here) continue;
             if (m.command(.{ .label = p.title, .on = is_open })) picked = p;
         }
         m.line();
@@ -818,7 +818,7 @@ fn show(x: *Docked, p: *DockPanel) !void {
     if (page.document != null and x.dock().find(page) == null) if (x.modeWith(page)) |i| x.enterMode(i);
     const d = x.dock();
     const size: math.Vec2f = .{ .x = @floatFromInt(p.size.width), .y = @floatFromInt(p.size.height) };
-    if (size.x > 0 and size.y > 0 and d.find(page) == null and !x.current().has(page.id)) {
+    if (size.x > 0 and size.y > 0 and d.find(page) == null and !x.current().has(page)) {
         const all = d.all;
         return d.openOut(page, .{ .x = @round(all.x + (all.w - size.x) / 2), .y = @round(all.y + (all.h - size.y) / 2), .w = size.x, .h = size.y });
     }

@@ -10,6 +10,7 @@ const Debugging = @import("Debugging.zig");
 const Described = @import("Described.zig");
 const Keys = @import("Keys.zig");
 const Edits = @import("Edits.zig");
+const Explore = @import("Explore.zig");
 const Loops = @import("Loops.zig");
 const Patches = @import("places/Patches.zig");
 const Listed = @import("Listed.zig");
@@ -48,6 +49,7 @@ patches: Patches,
 listed: Listed,
 checks: Checks,
 project: *Edits,
+explore: *Explore,
 starts: Starts,
 running: Running,
 rewrites: Rewrites = .{},
@@ -185,8 +187,8 @@ pub const Over = struct {
     new: bool = false,
 };
 
-pub fn init(a: std.mem.Allocator, api: W.Api, tool: W.Tool, project: *Edits) Shared {
-    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .titles = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .init(a, api), .replacing = .{ .a = a, .api = api } };
+pub fn init(a: std.mem.Allocator, api: W.Api, tool: W.Tool, project: *Edits, explore: *Explore) Shared {
+    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .titles = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .explore = explore, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .init(a, api), .replacing = .{ .a = a, .api = api } };
 }
 
 /// Each frame, before anything's built.

@@ -54,6 +54,9 @@ picks: std.ArrayList(u64) = .empty,
 reveal: ?u32 = null,
 shows_asset: ?u64 = null,
 
+/// `Explore.changes` when it was last built.
+controls: u32 = 0,
+
 /// What its commands were last built for.
 offered: Offered = .{},
 
@@ -161,6 +164,9 @@ pub fn seen(p: *Browser) void {
     p.makeFolders(now) catch {
         p.changes = null;
     };
+    const controls = p.shared.explore.changes.load(.acquire);
+    if (controls != p.controls) p.view.changed();
+    p.controls = controls;
     if (p.folders.len() == 0) return;
     const is_listing = p.shared.api.tasks().allProgress().len > 0;
     if (is_listing != p.is_listing) p.view.changed();
@@ -243,6 +249,7 @@ pub fn build(p: *Browser, a: std.mem.Allocator, ui_: Ui.View) !void {
     top.with(.{ .grow = 1 }).search("Search", p.search.get(), .init(p, setSearch));
     top.with(.{ .width = 74 }).choice("", &shows, p.show, .init(p, setShow));
     if (p.types.all.len > 0) try p.types.put(a, top, p);
+    p.shared.explore.put(ui);
     if (p.folders.len() == 0) return ui.with(.{ .padding = 8 }).column().with(.{ .tone = .quiet }).text("No assets. This game needs a plugin that lists them.");
 
     const parts = ui.split(usual_part);

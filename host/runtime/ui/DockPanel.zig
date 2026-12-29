@@ -73,6 +73,8 @@ fn tryCreate(x: *Docked, options: W.DockPanelOptions, build: Build) !*DockPanel 
         errdefer a.free(key);
         const title = try a.dupe(u8, options.title.slice());
         errdefer a.free(title);
+        const beside = try a.dupe(u8, options.beside.slice());
+        errdefer a.free(beside);
         const view = try kit.Panel.create(.{ .a = a, .build = .init(p, describe), .wake = .{ .ctx = p, .func = woken }, .look = .small, .docked = true });
         // Its holder's, and its tool's
         p.* = .{
@@ -96,6 +98,7 @@ fn tryCreate(x: *Docked, options: W.DockPanelOptions, build: Build) !*DockPanel 
                 .commands = .{ .ctx = p, .func = commands },
                 .icon = if (kit.icon.find(options.icon.slice())) |one| one else null,
                 .document = if (options.document) .{ .ctx = p, .closed = closed } else null,
+                .beside = beside,
             },
         };
         break :make p;
@@ -138,6 +141,7 @@ fn end(t: *Things.Thing) void {
 fn destroy(t: *Things.Thing) void {
     const p = t.as(DockPanel);
     p.a.free(p.key);
+    p.a.free(p.page.beside);
     p.a.free(p.title);
     p.of.thing.unref();
     p.a.destroy(p);

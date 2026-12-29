@@ -436,6 +436,7 @@ pub fn find(p: *PluginAssets, query: W.AssetQuery) Skry.Promise(Found) {
     return jobs.start(p.things.tasks, Found, null, .{ p, query }, struct {
         fn work(x: *PluginAssets, q: W.AssetQuery, held: Allocator) Found {
             const assets = x.assets orelse return .empty;
+            assets.look();
             return .from(assets.find(held, q) catch return .empty);
         }
     }.work);
@@ -453,12 +454,14 @@ pub fn get(p: *PluginAssets, numbers: []const u32) []const W.Asset {
 
 pub fn folders(p: *PluginAssets, path: []const u8, is_unnamed: bool, without: []const skry.String) []const W.AssetFolder {
     const x = p.assets orelse return &.{};
+    x.look();
     const a = Answers.fresh() catch return &.{};
     return x.foldersIn(a, path, is_unnamed, without) catch return &.{};
 }
 
 pub fn types(p: *PluginAssets) skry.ConstSlice(W.AssetTypeInfo) {
     const x = p.assets orelse return .empty;
+    x.look();
     const a = Answers.fresh() catch return .empty;
     return .from(x.allTypes(a) catch return .empty);
 }
@@ -551,6 +554,9 @@ pub const Source = struct {
     /// What `asFiles` hooked. Null if it isn't, or it's over.
     files: Skry.Owned = .none,
 
+    /// What `wanted` started. The same.
+    lists: Skry.Owned = .none,
+
     /// Owns `opens` once made.
     fn create(p: *PluginAssets, title: []const u8, options: W.AssetSourceOptions, opens: Open) error{ OutOfMemory, TooMany, Closing, NoAssets }!*Source {
         const x = p.assets orelse return error.NoAssets;
@@ -607,20 +613,36 @@ pub const Source = struct {
         if (!s.is_over.load(.acquire)) s.assets.unloaded(s.source, keys);
     }
 
+    pub fn wanted(s: *Source, run: Tasks.Work) void {
+        const made = s.assets.whenLooked(s.thing.things, run) catch return run.drop();
+        const was = was: {
+            s.lock.lock();
+            defer s.lock.unlock();
+            if (s.is_over.load(.acquire)) break :was made;
+            defer s.lists = made;
+            break :was s.lists;
+        };
+        was.drop();
+    }
+
     pub fn drop(s: *Source) void {
         s.thing.drop();
     }
 
     fn end(t: *Things.Thing) void {
         const s = t.as(Source);
-        const files = files: {
+        const files, const lists = both: {
             s.lock.lock();
             defer s.lock.unlock();
             s.is_over.store(true, .release);
-            defer s.files = .none;
-            break :files s.files;
+            defer {
+                s.files = .none;
+                s.lists = .none;
+            }
+            break :both .{ s.files, s.lists };
         };
         files.drop();
+        lists.drop();
         const r = if (s.reader) |*r| r else return;
         s.assets.leave(s.source, r);
         r.open.end();
@@ -910,6 +932,45 @@ test "a listing replaces what its key had, and a removed one is gone till it's l
     use.key = 6;
     _ = files.used(use);
     try t.expectFound("b/one.tex, a/other.tex, ", everything);
+}
+
+test "a source hears once that its assets are wanted, whenever that is" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const Heard = struct {
+        count: os.atomic.Value(u32) = .init(0),
+
+        fn hear(h: *@This()) void {
+            _ = h.count.fetchAdd(1, .release);
+        }
+
+        fn expect(h: *@This(), count: u32) !void {
+            for (0..2000) |_| {
+                if (h.count.load(.acquire) >= count) break;
+                os.thread.sleepMs(1);
+            }
+            try testing.expectEqual(count, h.count.load(.acquire));
+        }
+    };
+    var early: Heard = .{};
+    var late: Heard = .{};
+    const p = &t.plugins[0];
+    const files = p.addSource("Files", .{}, .none);
+    defer files.drop();
+    files.wanted(.init(&early, Heard.hear));
+    _ = files.used(useOf(&.{pathOf("a/b.tex")}, .loaded));
+    _ = p.withId(pathOf("a/b.tex"));
+    try testing.expectEqual(0, early.count.load(.acquire));
+    _ = t.plugins[1].folders("", false, &.{});
+    try early.expect(1);
+    _ = p.types();
+
+    const others = t.plugins[1].addSource("Others", .{}, .none);
+    defer others.drop();
+    others.wanted(.init(&late, Heard.hear));
+    try late.expect(1);
+    try early.expect(1);
 }
 
 test "a listing can say one's loaded, and only unloaded clears it" {

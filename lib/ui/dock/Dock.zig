@@ -97,6 +97,9 @@ pub const Page = struct {
 
     /// Set for documents, like files, which there can be many of and are made when opened.
     document: ?Document = null,
+
+    /// The page it's a tab with, if no plan has it. Can be empty.
+    beside: []const u8 = "",
 };
 
 pub const Document = struct {
@@ -149,6 +152,12 @@ pub const Plan = union(enum) {
             } else false,
             .across, .down => |pair| pair.first.has(id) or pair.second.has(id),
         };
+    }
+
+    /// What it calls `page`, or the one it's beside.
+    pub fn nameOf(p: *const Plan, page: *const Page) ?[]const u8 {
+        if (p.has(page.id)) return page.id;
+        return if (page.beside.len > 0 and p.has(page.beside)) page.beside else null;
     }
 
     /// It has a place for documents.
@@ -301,6 +310,7 @@ fn free(d: *Dock, n: *Node) void {
 /// Arranges `pages` and the open documents as in `plan`.
 pub fn set(d: *Dock, plan: *const Plan, pages: []const *Page) error{OutOfMemory}!void {
     try d.become(plan, try d.make(plan, pages));
+    for (pages) |p| try d.add(p);
 }
 
 /// `root` in place of all there is but its documents.
@@ -527,7 +537,7 @@ pub fn open(d: *Dock, p: *Page) error{OutOfMemory}!void {
 /// Adds it where the plan says, if it does, after the others there, or where there's most room if they've all gone.
 pub fn add(d: *Dock, p: *Page) error{OutOfMemory}!void {
     const plan = d.plan orelse return;
-    if (!plan.has(p.id) or d.find(p) != null) return;
+    if (plan.nameOf(p) == null or d.find(p) != null) return;
     try d.settle(p);
 }
 
@@ -609,7 +619,9 @@ fn settle(d: *Dock, p: *Page) !void {
         return;
     };
     if (p.document == null) {
-        if (d.plan) |plan| if (try d.planned(root, plan, p) == .there) return;
+        if (d.plan) |plan| if (plan.nameOf(p)) |name| {
+            if (try d.planned(root, plan, p, name) == .there) return;
+        };
     }
     const last = if (d.document) |x| within(root, x) else null;
     const n = (if (p.document != null) last orelse forDocuments(root) else null) orelse widestPanels(root) orelse widest(root);
@@ -620,18 +632,18 @@ fn settle(d: *Dock, p: *Page) !void {
 }
 
 /// Puts it with its neighbors in the plan, or splits it from what the plan has beside it.
-fn planned(d: *Dock, root: *Node, plan: *const Plan, p: *Page) error{OutOfMemory}!enum { elsewhere, nowhere, there } {
+fn planned(d: *Dock, root: *Node, plan: *const Plan, p: *Page, name: []const u8) error{OutOfMemory}!enum { elsewhere, nowhere, there } {
     switch (plan.*) {
         .documents, .tabs => |ids| {
             for (ids) |id| {
-                if (std.mem.eql(u8, id, p.id)) break;
+                if (std.mem.eql(u8, id, name)) break;
             } else return .elsewhere;
             const n = leftmostOf(root, plan) orelse return .nowhere;
             try n.what.tabs.pages.append(d.a, p);
             return .there;
         },
         .across, .down => |pair, axis| {
-            for ([_]*const Plan{ pair.first, pair.second }, 0..) |one, i| switch (try d.planned(root, one, p)) {
+            for ([_]*const Plan{ pair.first, pair.second }, 0..) |one, i| switch (try d.planned(root, one, p, name)) {
                 .elsewhere => {},
                 .there => return .there,
                 .nowhere => {
@@ -1298,6 +1310,24 @@ test "one that's nowhere opens out, and one that no plan has goes with panels" {
     t.d.close(&more);
     try t.d.open(&more);
     try testing.expectEqual(t.d.find(&t.pages[2]), t.d.find(&more));
+}
+
+test "one no plan has is with the one it's beside" {
+    var t: Docs = undefined;
+    try t.open();
+    defer t.d.deinit();
+    var more: Page = .{ .id = "more", .title = "more", .draw = undefined, .beside = "side" };
+    try testing.expect(Docs.plan.nameOf(&more) != null);
+    try t.d.add(&more);
+    try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&more));
+    try testing.expect(t.d.isShown(&t.pages[0]) and !t.d.isShown(&more));
+    try t.d.set(&Docs.plan, &.{ &more, &t.pages[0], &t.pages[2] });
+    try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&more));
+    // With nothing there
+    t.d.close(&t.pages[0]);
+    t.d.close(&more);
+    try t.d.open(&more);
+    try testing.expect(t.d.find(&more) != null and t.d.find(&more) != t.d.find(&t.pages[2]));
 }
 
 test "a panel that was closed opens where it's planned" {

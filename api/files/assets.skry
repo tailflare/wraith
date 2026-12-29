@@ -153,6 +153,9 @@ trait AssetSource: Skry.Owned {
 
     /// Call when the game frees these. They stay listed.
     fn unloaded(keys: []const u64) void;
+
+    /// Calls `run` in a task, once, when something first looks at what assets there are. For listing so many that it costs much.
+    fn wanted(run: fn() void) void;
 }
 
 /// How an asset's name is known.
