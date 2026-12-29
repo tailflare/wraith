@@ -239,6 +239,41 @@ test "a docked tool's as the player left it once it's made again, till every win
     again.more.drop();
 }
 
+test "a panel in its own window is listed under the tool's tile, and raised from there" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const api = try start(&h);
+    const bar = &h.display.overlay.bar;
+    var d: Docks = .{};
+    d.tool = api.tools().add(.{ .key = .from("docks"), .title = .from("Example docks"), .size = .{ .width = 640, .height = 400 } }, .init(&d, Docks.frame));
+    d.list = d.tool.add(.{ .key = .from("list"), .title = .from("List") }, .init(&d, Docks.buildList));
+    // Which has no place for the other
+    d.tool.mode("work", .init(&d, Docks.work));
+    try reaches(&d.lists, 1);
+    d.more = d.tool.add(.{ .key = .from("own"), .title = .from("On its own"), .size = .{ .width = 200, .height = 100 } }, .init(&d, Docks.buildMore));
+    d.more.focus();
+    const Listed = struct {
+        fn is(b: @TypeOf(bar), n: usize) bool {
+            b.lock.lock();
+            defer b.lock.unlock();
+            const t = b.tiles.items[b.tiles.items.len - 1];
+            return t.windows.len == n and (n == 0 or std.mem.eql(u8, t.windows[0].title, "On its own"));
+        }
+    };
+    try until(bar, @as(usize, 1), Listed.is);
+    const t = bar.tiles.items[bar.tiles.items.len - 1];
+    bar.raise(t.id, t.windows[0].id);
+    bar.raise(t.id, 1000);
+    try d.wait();
+    d.more.setOpen(false);
+    try until(bar, @as(usize, 0), Listed.is);
+    d.tool.drop();
+    d.more.drop();
+    d.list.drop();
+}
+
 test "a path's picked over the docked tool in use, and let go as it's answered or the tool goes" {
     const Picking = @import("../files/Picking.zig");
     const Heard = struct {

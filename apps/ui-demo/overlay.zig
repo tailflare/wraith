@@ -81,8 +81,8 @@ pub fn draw(w: *Widgets, all: Rect) void {
     if (shown) _ = windows.draw(w, all, true);
     var tiles: [on_bar.len]kit.Bar.Tile = undefined;
     for (&tiles, on_bar) |*to, page| to.* = tile(page);
-    if (bar.draw(w, all, .{ .tiles = &tiles, .show = shown, .place = settings.bar })) |id| {
-        const page: Page = @fromBackingInt(@intCast(id));
+    if (bar.draw(w, all, .{ .tiles = &tiles, .show = shown, .place = settings.bar })) |x| {
+        const page: Page = @fromBackingInt(@intCast(x.tile));
         if (page == .drift) called = false;
         windows.toggle(pages.get(page)) catch {};
     }
@@ -102,6 +102,7 @@ fn tile(page: Page) kit.Bar.Tile {
             else => 1,
         },
         .state = .{ .open = of.frame != null, .focused = windows.inUse(of), .attention = page == .drift and called },
+        .windows = if (page == .tweaks) &.{ .{ .id = 1, .title = "View 2" }, .{ .id = 2, .title = "A camera behind the party" } } else &.{},
     };
 }
 

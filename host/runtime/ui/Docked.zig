@@ -10,6 +10,7 @@ const Tool = @import("Tool.zig");
 const wraith = @import("wraith");
 const Things = @import("../Things.zig");
 const DockPanel = @import("DockPanel.zig");
+const Bar = @import("../overlay/Bar.zig");
 const Mode = @import("DockMode.zig");
 const Build = @import("Panels.zig").Build;
 const Places = @import("Places.zig");
@@ -55,7 +56,7 @@ const Layout = struct {
 thing: Things.Thing,
 a: std.mem.Allocator,
 tool: *Tool = undefined,
-tile: W.Tile = .none,
+tile: ?*Bar.Tile = null,
 
 /// How its tile is.
 state: Ui.TileState = .{},
@@ -107,6 +108,9 @@ signed: ?u64 = null,
 
 last: u64 = 0,
 signed_at: usize = 0,
+
+/// Of its other windows, as its tile was last told.
+listed: u64 = 0,
 
 /// Its window's been moved, and its panels follow at the next frame.
 moving: bool = false,
@@ -187,6 +191,9 @@ const Ask = union(enum) {
     /// Has a reference.
     pick: *Picking,
 
+    /// A `Dock.Out.id`.
+    raise: u32,
+
     /// It isn't done.
     fn forget(one: Ask, x: *Docked) void {
         switch (one) {
@@ -203,7 +210,7 @@ const Ask = union(enum) {
             .add_mode => |m| m.destroy(),
             .part => |p| x.letGoPart(p.strip),
             .pick => |p| p.leave(),
-            .mode, .put_back => {},
+            .mode, .put_back, .raise => {},
         }
     }
 };
@@ -242,7 +249,13 @@ fn tryCreate(things: *Things, options: W.ToolOptions, framed: Frame) !*Docked {
     things.begin();
     const api = things.api;
     x.thing.ref();
-    x.tile = api.bar().add(.{ .label = options.title, .icon = options.icon, .order = options.order, .whileOpen = options.whileOpen }, .owned(x, pressed, unref));
+    if (Bar.Tile.create(things, .{ .label = options.title, .icon = options.icon, .order = options.order, .whileOpen = options.whileOpen }, .owned(x, pressed, unref))) |tile| {
+        x.tile = tile;
+        tile.serve(x);
+    } else |err| {
+        x.thing.unref();
+        log.warn("{s} has no tile on the bar: {t}", .{ x.name, err });
+    }
     // It ends with this, on an error too
     const tool = Tool.open(a, things, .{
         .window = options,
@@ -288,10 +301,10 @@ pub fn ends(t: *Things.Thing) void {
         defer x.lock.unlock();
         x.over = true;
         defer x.ready = false;
-        defer x.tile = .none;
+        defer x.tile = null;
         break :was .{ x.ready, x.tile };
     };
-    tile.drop();
+    if (tile) |t2| t2.drop();
     if (ready) x.tool.close();
     t.unref();
 }
@@ -342,6 +355,14 @@ fn letGoPart(x: *Docked, s: *Strip) void {
 /// Its tile.
 fn pressed(x: *Docked) void {
     x.focus();
+}
+
+/// Brings one of its other windows to the front, by its `Dock.Out.id`.
+pub fn raise(x: *Docked, id: u32) void {
+    if (!x.ask(.{ .raise = id })) return;
+    x.lock.lock();
+    defer x.lock.unlock();
+    if (x.ready) x.tool.wake();
 }
 
 /// Done before its next frame. False, with nothing done, if it's over or there isn't the memory.
@@ -758,8 +779,29 @@ fn do(x: *Docked, one: Ask) void {
         },
         .title => |t| return t.panel.take(.{ .title = t.title }),
         .closing => |o| return o.panel.take(.{ .closing = o.run }),
+        .raise => |id| for (x.dock().outs.items) |o| if (o.id == id) if (x.on.windowOf(o.viewport)) |its| its.focus(),
     }
     one.forget(x);
+}
+
+/// Tells its tile of its other windows, as they change.
+fn list(x: *Docked, a: std.mem.Allocator) error{OutOfMemory}!void {
+    const outs = x.dock().outs.items;
+    var now: u64 = outs.len;
+    // In any order, as one that's raised moves
+    for (outs) |o| now +%= std.hash.Wyhash.hash(o.id, o.page().title);
+    if (now == x.listed) return;
+    const all = try a.alloc(kit.Bar.Window, outs.len);
+    for (all, outs) |*to, o| to.* = .{ .id = o.id, .title = o.page().title };
+    std.mem.sort(kit.Bar.Window, all, {}, struct {
+        fn before(_: void, one: kit.Bar.Window, other: kit.Bar.Window) bool {
+            return one.id < other.id;
+        }
+    }.before);
+    x.lock.lock();
+    defer x.lock.unlock();
+    if (x.tile) |tile| try tile.setWindows(all);
+    x.listed = now;
 }
 
 /// Panels in their own windows stay as they are.
@@ -806,9 +848,10 @@ fn tell(x: *Docked, seen: bool) void {
 pub fn notify(x: *Docked) void {
     x.lock.lock();
     defer x.lock.unlock();
-    if (x.state.focused or x.tile.table == null) return;
+    const tile = x.tile orelse return;
+    if (x.state.focused) return;
     x.state.attention = true;
-    x.tile.setState(x.state);
+    tile.setState(x.state);
 }
 
 fn changedState(ctx: *anyopaque, state: Ui.TileState) void {
@@ -818,7 +861,7 @@ fn changedState(ctx: *anyopaque, state: Ui.TileState) void {
         x.lock.lock();
         defer x.lock.unlock();
         x.state = .{ .open = state.open, .focused = state.focused, .attention = x.state.attention and !state.focused };
-        if (x.tile.table != null) x.tile.setState(x.state);
+        if (x.tile) |tile| tile.setState(x.state);
     }
     x.thing.things.display.windows.front.say(x, state.open and state.focused);
     if (!state.open and x.seen) x.tell(false);
@@ -883,6 +926,7 @@ fn draw(ctx: *anyopaque, tool: *Tool, s: *kit.Surface) void {
     d.active = tool.isFocused();
     d.outside = .{ .window = all, .ctx = x, .bar = outBar };
     if (d.documents) |*documents| documents.top = .{ .high = x.bannerHeight(w, inside.w), .draw = drawBanner };
+    x.list(w.scratch()) catch {};
     d.draw(w, inside.inset(Dock.gap));
     if (x.closing != 0) d.closeIn(x.closing);
     x.closing = 0;

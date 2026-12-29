@@ -7,6 +7,7 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("../widgets/Widgets.zig");
 const Base = @import("Base.zig");
+const window_flags = @import("frame.zig").flags;
 const Rect = paint.Rect;
 const Shape = paint.Shape;
 const Color = paint.Color;
@@ -21,9 +22,19 @@ const gap = 10;
 /// From the edge of the screen.
 const away = 24;
 
+// A list of windows
+const row_h = 30;
+const list_pad = 6;
+
+/// From a tile, clear of the bar.
+const list_away = 28;
+
 a: std.mem.Allocator,
 
 base: Base = .{},
+
+/// The tile whose windows are listed.
+listing: ?u32 = null,
 
 // Its tiles' places, computed each frame
 wides: std.ArrayList(f32) = .empty,
@@ -45,6 +56,23 @@ pub const Tile = struct {
 
     /// Draws a line between different groups.
     group: u32 = 0,
+
+    /// Besides the tile's own. Listed while the mouse is on it.
+    windows: []const Window = &.{},
+};
+
+pub const Window = struct {
+    /// Unique in its tile.
+    id: u32,
+
+    title: []const u8,
+};
+
+pub const Pressed = struct {
+    tile: u32,
+
+    /// One of its `windows`. Null for the tile itself.
+    window: ?u32 = null,
 };
 
 pub const Options = struct {
@@ -90,14 +118,15 @@ fn arrange(b: *Bar, tiles: []const Tile, room: f32, between: f32) !f32 {
     return longest;
 }
 
-/// Call in a frame of `w`, outside any window. Drawn in front. Returns the id of the pressed tile.
-pub fn draw(b: *Bar, w: *Widgets, all: Rect, o: Options) ?u32 {
+/// Call in a frame of `w`, outside any window. Drawn in front. Returns what was pressed.
+pub fn draw(b: *Bar, w: *Widgets, all: Rect, o: Options) ?Pressed {
+    if (!o.show) b.listing = null;
     if (!b.base.step(w, o.show)) return null;
     const pressed = b.paintAll(w, all, o) catch return null;
     return if (o.show) pressed else null;
 }
 
-fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?u32 {
+fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?Pressed {
     const t = &w.theme.colors;
     const across = o.place == .bottom;
     b.wides.clearRetainingCapacity();
@@ -123,8 +152,9 @@ fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?u32 {
     p.outline(shape, t.lineOn, 1);
     w.neon(.{ .x = r.x, .y = r.y, .w = r.w, .h = 2 });
 
-    var pressed: ?u32 = null;
+    var pressed: ?Pressed = null;
     var named: ?struct { []const u8, Rect } = null;
+    var listed: ?struct { *const Tile, Rect } = null;
     for (o.tiles, b.spots.items) |*one, spot| {
         const along = @round((longest - b.lines.items[spot.line]) / 2) + spot.at + ends;
         const line = step * @as(f32, @floatFromInt(spot.line));
@@ -136,9 +166,17 @@ fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?u32 {
         if (spot.split) p.fill(if (across) .{ .x = at.x - gap - 1, .y = at.y + 8, .w = 1, .h = side - 16 } else .{ .x = at.x + 8, .y = at.y - gap - 1, .w = side - 16, .h = 1 }, t.lineStrong);
         const place: Rect = .{ .x = at.x, .y = at.y, .w = side, .h = side };
         const s = tile(w, place, one, o.place);
-        if (s.clicked) pressed = one.id;
-        if (s.entered != null) named = .{ one.label, place };
+        if (s.clicked) pressed = .{ .tile = one.id };
+        if (s.entered != null) {
+            b.listing = if (one.windows.len > 0 and o.show) one.id else null;
+            if (b.listing == null) named = .{ one.label, place };
+        }
+        if (b.listing == one.id and one.windows.len > 0) listed = .{ one, place };
     }
+    // Another tile may have taken over after it
+    if (listed) |l| if (b.listing == l[0].id) {
+        if (b.list(w, all, l[0], l[1], o.place)) |id| pressed = .{ .tile = l[0].id, .window = id };
+    };
     if (named) |n| {
         const style = w.body(16);
         const wide = @ceil(style.width(n[0])) + 28;
@@ -153,6 +191,66 @@ fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?u32 {
         w.sheet(sheet);
         p.textIn(style, .{ .x = sheet.x + 14, .y = sheet.y, .w = wide - 28, .h = high }, .center, n[0]);
     }
+    return pressed;
+}
+
+/// The windows of the tile at `of`, till the mouse leaves both. Returns the one that was pressed.
+fn list(b: *Bar, w: *Widgets, all: Rect, one: *const Tile, of: Rect, place: Place) ?u32 {
+    const t = &w.theme.colors;
+    const name = w.body(13).in(t.soft);
+    const style = w.body(16);
+    var wide = name.width(one.label);
+    for (one.windows) |x| wide = @max(wide, style.width(x.title));
+    wide = @min(@max(@ceil(wide) + 2 * list_pad + 20, 160), all.w - 16);
+    const n: f32 = @floatFromInt(one.windows.len);
+    const row = @min(row_h, (all.h - side - away - list_away - row_h - 2 * list_pad) / n);
+    const high = row_h + row * n + 2 * list_pad;
+    const sheet: Rect = .{
+        .x = @round(switch (place) {
+            else => std.math.clamp(of.x + (of.w - wide) / 2, all.x + 8, @max(all.right() - wide - 8, all.x + 8)),
+            .left => of.right() + list_away,
+            .right => of.x - list_away - wide,
+        }),
+        .y = @round(if (place == .bottom) of.y - list_away - high else std.math.clamp(of.y + (of.h - high) / 2, all.y + 8, @max(all.bottom() - high - 8, all.y + 8))),
+        .w = wide,
+        .h = high,
+    };
+    // Reaches the tile, so the mouse can get there
+    const r: Rect = switch (place) {
+        else => .{ .x = sheet.x, .y = sheet.y, .w = wide, .h = high + list_away },
+        .left => .{ .x = of.right(), .y = sheet.y, .w = wide + list_away, .h = high },
+        .right => .{ .x = sheet.x, .y = sheet.y, .w = wide + list_away, .h = high },
+    };
+    c.ImGui_SetNextWindowPos(.{ .x = r.x, .y = r.y }, c.ImGuiCond_Always);
+    c.ImGui_SetNextWindowSize(.{ .x = r.w, .y = r.h }, c.ImGuiCond_Always);
+    c.ImGui_PushStyleVar(c.ImGuiStyleVar_WindowBorderSize, 0);
+    c.ImGui_SetNextWindowViewport(c.ImGui_GetMainViewport().*.ID);
+    _ = c.ImGui_Begin("Bar windows", null, window_flags | c.ImGuiWindowFlags_NoFocusOnAppearing);
+    c.ImGui_PopStyleVar();
+    defer c.ImGui_End();
+    c.wraith_to_front();
+    const back = w.p;
+    defer w.p = back;
+    w.p = w.painter(c.ImGui_GetWindowDrawList().?);
+    c.ImDrawList_PushClipRectFullScreen(w.p.list);
+    defer c.ImDrawList_PopClipRect(w.p.list);
+
+    w.sheet(sheet);
+    const in = sheet.inset(list_pad);
+    w.p.textIn(name, .{ .x = in.x + 10, .y = in.y, .w = in.w - 20, .h = row_h }, .left, one.label);
+    var pressed: ?u32 = null;
+    for (one.windows, 0..) |*x, i| {
+        c.ImGui_PushIDInt(@bitCast(x.id));
+        defer c.ImGui_PopID();
+        const at: Rect = .{ .x = in.x, .y = in.y + row_h + row * @as(f32, @floatFromInt(i)), .w = in.w, .h = row };
+        const s = w.item("window", at, false);
+        if (s.hover > 0) w.p.fill(at, fade(t.selected, s.hover));
+        w.p.textIn(style.in(mix(t.text, t.accentLight, s.hover)), .{ .x = at.x + 10, .y = at.y, .w = at.w - 20, .h = at.h }, .left, x.title);
+        if (s.clicked) pressed = x.id;
+    }
+    const mouse = c.ImGui_GetIO().*.MousePos;
+    const over = c.ImGui_IsWindowHovered(c.ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) or of.has(.{ .x = mouse.x, .y = mouse.y });
+    if (pressed != null or !over) b.listing = null;
     return pressed;
 }
 
@@ -183,8 +281,10 @@ fn tile(w: *Widgets, r: Rect, one: *const Tile, place: Place) Widgets.State {
             .left => .{ .x = r.x - 9, .y = r.y, .w = 3, .h = r.h },
             .right => .{ .x = r.right() + 6, .y = r.y, .w = 3, .h = r.h },
         };
-        p.glow(Shape.rect(mark).slice(), fade(color, 0.8), 10);
-        p.fill(mark, color);
+        for (split(mark, one.windows.len > 0)) |part| {
+            p.glow(Shape.rect(part).slice(), fade(color, 0.8), 10);
+            p.fill(part, color);
+        }
     }
     if (one.state.attention) {
         const flag: Rect = .{ .x = to.right() - 8, .y = to.y - 4, .w = 12, .h = 12 };
@@ -192,6 +292,19 @@ fn tile(w: *Widgets, r: Rect, one: *const Tile, place: Place) Widgets.State {
         p.fill(flag, t.warn);
     }
     return s;
+}
+
+/// A short piece at its end stands for more windows.
+fn split(mark: Rect, more: bool) [2]Rect {
+    const end: f32 = if (more) 8 else 0;
+    const off: f32 = if (more) end + 5 else 0;
+    return if (mark.w > mark.h) .{
+        .{ .x = mark.x, .y = mark.y, .w = mark.w - off, .h = mark.h },
+        .{ .x = mark.right() - end, .y = mark.y, .w = end, .h = mark.h },
+    } else .{
+        .{ .x = mark.x, .y = mark.y, .w = mark.w, .h = mark.h - off },
+        .{ .x = mark.x, .y = mark.bottom() - end, .w = mark.w, .h = end },
+    };
 }
 
 fn markOf(w: *const Widgets, one: *const Tile) ?Color {
@@ -255,9 +368,38 @@ test "a tile's pressed wherever the bar is, and not once it's hidden" {
                 surface.begin(800, 600, 1, 0.02);
                 defer surface.end();
                 surface.ui.begin();
-                got = got orelse b.draw(&surface.ui, all, o);
+                if (b.draw(&surface.ui, all, o)) |x| got = got orelse x.tile;
             }
             try testing.expectEqual(if (show) @as(?u32, 9) else null, got);
         }
     }
+}
+
+test "a tile's windows are listed while the mouse is on it or them, and pressed there" {
+    const Surface = @import("../surface/Surface.zig");
+    const windows = [_]Window{ .{ .id = 4, .title = "One" }, .{ .id = 5, .title = "Two" } };
+    const tiles = [_]Tile{ .{ .id = 7, .label = "Seven" }, .{ .id = 9, .label = "Nine", .windows = &windows } };
+    const all: Rect = .{ .x = 0, .y = 0, .w = 800, .h = 600 };
+    var surface: Surface = try .init(testing.allocator, Surface.test_options);
+    defer surface.deinit();
+    var b: Bar = .init(testing.allocator);
+    defer b.deinit();
+    const on_tile: Vec2f = .{ .x = 433, .y = 530 };
+    var got: ?Pressed = null;
+    // The tile, between it and the list, the second window, and away
+    const Step = struct { Vec2f, ?u32 };
+    for ([_]Step{ .{ .{ .x = 367, .y = 530 }, null }, .{ on_tile, 9 }, .{ .{ .x = 433, .y = 490 }, 9 }, .{ .{ .x = 433, .y = 453 }, 9 }, .{ .{ .x = 20, .y = 20 }, null }, .{ on_tile, 9 }, .{ .{ .x = 433, .y = 453 }, null } }, 0..) |step, n| {
+        for (0..30) |i| {
+            surface.mouse(step[0]);
+            // Only the last
+            if (n == 6 and (i == 20 or i == 21)) surface.button(.left, i == 20);
+            surface.begin(800, 600, 1, 0.02);
+            defer surface.end();
+            surface.ui.begin();
+            got = b.draw(&surface.ui, all, .{ .tiles = &tiles }) orelse got;
+            if (got != null) break;
+        }
+        try testing.expectEqual(step[1], b.listing);
+    }
+    try testing.expectEqual(Pressed{ .tile = 9, .window = 5 }, got.?);
 }

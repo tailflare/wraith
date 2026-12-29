@@ -354,10 +354,10 @@ fn draw(o: *Screen, f: *const W.Frame, opened: bool) !void {
     o.viewports.after();
     o.leave(.rendering, rendering);
     // Once nothing of theirs is held
-    if (hit) |id| {
-        if (id >= panel_tiles) o.over.panels.press(&o.windows, id - panel_tiles) else {
+    if (hit) |x| {
+        if (x.tile >= panel_tiles) o.over.panels.press(&o.windows, x.tile - panel_tiles) else {
             o.over.bar.change(.window, .player);
-            o.over.bar.press(id);
+            if (x.window) |id| o.over.bar.raise(x.tile, id) else o.over.bar.press(x.tile);
         }
     }
     return drawn;
@@ -371,8 +371,8 @@ fn leave(o: *const Screen, what: Scope, entered: W.Entered) void {
     o.scopes.get(what).leave(entered);
 }
 
-/// Returns the tile that was pressed.
-fn paint(o: *Screen, opened: bool) ?u32 {
+/// Returns what was pressed on the bar.
+fn paint(o: *Screen, opened: bool) ?kit.Bar.Pressed {
     const w = &o.surface.ui;
     const look = o.looksNow();
     w.theme = o.themes.of(look.theme.get() orelse o.api.theme()).*;
@@ -459,7 +459,7 @@ fn looksNow(o: *Screen) W.OverlaySettings {
     return o.look;
 }
 
-fn paintBar(o: *Screen, w: *kit.Widgets, r: Rect, opened: bool, place: Ui.BarPlace) !?u32 {
+fn paintBar(o: *Screen, w: *kit.Widgets, r: Rect, opened: bool, place: Ui.BarPlace) !?kit.Bar.Pressed {
     const b = &o.over.bar;
     const panels = o.over.panels.all.items;
     // Their labels are the tiles' own
@@ -472,7 +472,7 @@ fn paintBar(o: *Screen, w: *kit.Widgets, r: Rect, opened: bool, place: Ui.BarPla
 }
 
 fn shownAs(t: *const Bar.Tile) kit.Bar.Tile {
-    return .{ .id = t.id, .label = t.tile.label.slice(), .icon = t.drawnIcon(), .state = t.state };
+    return .{ .id = t.id, .label = t.tile.label.slice(), .icon = t.drawnIcon(), .state = t.state, .windows = if (t.state.open) t.windows else &.{} };
 }
 
 fn tileOf(o: *const Screen, x: *PanelWindows.Window, page: *kit.Windows.Page) kit.Bar.Tile {

@@ -123,6 +123,12 @@ pub fn focus(x: *Tool) void {
     if (x.ready.load(.acquire)) x.thread.focus();
 }
 
+/// Its next frame comes now, though it's minimized. Any thread.
+pub fn wake(x: *Tool) void {
+    if (!x.ready.load(.acquire)) return;
+    if (x.thread.main.isMinimized()) x.thread.focus() else x.thread.setOpen(true);
+}
+
 /// Closes its window, which stays to be opened again. Any thread.
 pub fn hide(x: *Tool) void {
     if (x.ready.load(.acquire)) x.thread.setOpen(false);

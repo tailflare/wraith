@@ -6,6 +6,7 @@ const kit = @import("lib_ui");
 const wraith = @import("wraith");
 const Tasks = @import("../Tasks.zig");
 const Things = @import("../Things.zig");
+const Docked = @import("../ui/Docked.zig");
 const W = wraith.Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 
@@ -68,6 +69,22 @@ pub fn press(s: *Bar, id: u32) void {
     if (!served) t.thing.unref();
 }
 
+/// Brings one of its tool's other windows to the front.
+pub fn raise(s: *Bar, id: u32, window: u32) void {
+    const tool = t: {
+        s.lock.lock();
+        defer s.lock.unlock();
+        const tool = for (s.tiles.items) |t| {
+            if (t.id == id) break t.tool orelse return;
+        } else return;
+        // It outlasts its tile
+        tool.thing.ref();
+        break :t tool;
+    };
+    defer tool.thing.unref();
+    tool.raise(window);
+}
+
 /// A `Wraith.Tile`.
 pub const Tile = struct {
     thing: Things.Thing,
@@ -77,15 +94,23 @@ pub const Tile = struct {
     state: Ui.TileState = .{},
     pressed: Things.Callback(Pressed),
 
+    /// What it's the window of.
+    tool: ?*Docked = null,
+
+    /// The tool's others, in `windows_in`.
+    windows: []const kit.Bar.Window = &.{},
+
+    windows_in: std.heap.ArenaAllocator,
+
     /// `pressed` is still the caller's on an error.
-    fn create(things: *Things, tile: W.BarTile, pressed: Pressed) error{ OutOfMemory, Closing }!*Tile {
+    pub fn create(things: *Things, tile: W.BarTile, pressed: Pressed) error{ OutOfMemory, Closing }!*Tile {
         const s = &things.display.overlay.bar;
         const t = try s.a.create(Tile);
         errdefer s.a.destroy(t);
         const copy = try copied(s.a, tile);
         errdefer free(s.a, copy);
         // Its holder's reference, and the bar's
-        t.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .host = s, .id = undefined, .tile = copy, .pressed = .init(things, pressed) };
+        t.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .host = s, .id = undefined, .tile = copy, .pressed = .init(things, pressed), .windows_in = .init(s.a) };
         errdefer t.pressed.forget();
         s.lock.lock();
         defer s.lock.unlock();
@@ -128,6 +153,26 @@ pub const Tile = struct {
         t.state = state;
     }
 
+    /// `tool` drops it before it goes.
+    pub fn serve(t: *Tile, tool: *Docked) void {
+        t.host.lock.lock();
+        defer t.host.lock.unlock();
+        t.tool = tool;
+    }
+
+    /// Copies them.
+    pub fn setWindows(t: *Tile, windows: []const kit.Bar.Window) error{OutOfMemory}!void {
+        const s = t.host;
+        s.lock.lock();
+        defer s.lock.unlock();
+        t.windows = &.{};
+        _ = t.windows_in.reset(.retain_capacity);
+        const a = t.windows_in.allocator();
+        const copy = try a.alloc(kit.Bar.Window, windows.len);
+        for (copy, windows) |*to, x| to.* = .{ .id = x.id, .title = try a.dupe(u8, x.title) };
+        t.windows = copy;
+    }
+
     /// Null for its label's first letter.
     pub fn drawnIcon(t: *const Tile) ?u21 {
         return if (kit.icon.find(t.tile.icon.slice())) |x| x else null;
@@ -153,6 +198,7 @@ pub const Tile = struct {
         const tile = t.as(Tile);
         const a = tile.host.a;
         free(a, tile.tile);
+        tile.windows_in.deinit();
         a.destroy(tile);
     }
 };
