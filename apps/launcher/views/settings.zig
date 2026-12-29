@@ -36,7 +36,7 @@ pub fn show(p: Page, page: kit.Ui.View) !void {
     p.setting(window, "Start with Windows", if (startup) |s| s.on else null, "Opens in the tray.", if (startup) |s| s.command.slice() else "", .init(&m.machine, Machine.setStartup));
 
     const shots = p.box(parts, "SCREENSHOTS");
-    p.setting(shots, "Use Print Screen for screenshots", saved.screenshots, "Takes all monitors, or just the front window with Alt. Supports HDR.", "Replaces the Windows one while the launcher is open.", .init(m, set(.screenshots)));
+    p.setting(shots, "Use Print Screen for screenshots", saved.screenshots, "Takes all monitors. With Ctrl, only the one your mouse is on. With Alt, only the front window. Supports HDR.", "Replaces the Windows one while the launcher is open.", .init(m, set(.screenshots)));
 
     const making = p.box(parts, "MAKING PLUGINS");
     p.setting(making, "Show the Develop page", saved.showDevelop, "For plugins you're building.", "", .init(m, set(.showDevelop)));

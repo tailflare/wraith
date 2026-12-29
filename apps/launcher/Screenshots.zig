@@ -1,4 +1,4 @@
-//! Print Screen screenshots of all monitors, or the front window with Alt. Saves a PNG and optionally an EXR, and copies it. Uses the in-game screenshot settings.
+//! Print Screen screenshots of all monitors, the one with the mouse with Ctrl, or the front window with Alt. Saves a PNG and optionally an EXR, and copies it. Uses the in-game screenshot settings.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -48,8 +48,10 @@ shooting: ?os.thread.Thread = null,
 /// One's being taken or saved.
 busy: os.atomic.Value(bool) = .init(false),
 
-/// What the one being taken is of, null for every monitor.
-of: ?F.HWND = null,
+/// What the one being taken is of.
+of: Of = .monitors,
+
+const Of = union(enum) { monitors, monitor: math.Rect, window: F.HWND };
 
 /// Whose the key is, as Windows tells the hook nothing of it. Only its thread's.
 var current: ?*Screenshots = null;
@@ -137,7 +139,12 @@ fn key(s: *Screenshots, down: bool, alt: bool) bool {
         return true;
     }
     if (s.shooting) |t| t.join();
-    s.of = if (alt) sys.opt(M.GetForegroundWindow()) else null;
+    s.of = .monitors;
+    if (alt) {
+        if (sys.opt(M.GetForegroundWindow())) |w| s.of = .{ .window = w };
+    } else if (Keys.GetAsyncKeyState(@intCast(@backingInt(Keys.VIRTUAL_KEY.VK_CONTROL))) < 0) {
+        s.of = .{ .monitor = window.monitorAt(window.cursor()).area };
+    }
     s.shooting = os.thread.spawn("Wraith screenshot", s, shoot) catch no: {
         s.busy.store(false, .release);
         break :no null;
@@ -173,7 +180,11 @@ fn take(s: *Screenshots, a: std.mem.Allocator, toast: *u32) !Said {
     const unseen = if (s.toasts) |t| t.unseen else false;
     if (unseen) toast.* = s.say(saving);
     const at = os.time.local();
-    const shot: Desktop = try .read(s.a, if (s.of) |w| frameOf(w) else null);
+    const shot: Desktop = try .read(s.a, switch (s.of) {
+        .monitors => null,
+        .monitor => |area| area,
+        .window => |w| frameOf(w),
+    });
     defer shot.deinit();
     // Hide our window, as it'd be in the picture
     if (!unseen) toast.* = s.say(saving);
