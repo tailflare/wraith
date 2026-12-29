@@ -101,7 +101,7 @@ struct CameraPicture {
 
 /// Draws cameras for live pictures, until dropped. The newest counts. The game's thread.
 trait CameraPictures: Skry.Owned {
-    /// Those to draw this frame.
+    /// Those to draw this frame. The textures of any others can be freed.
     fn wanted() []const CameraPicture;
 
     /// `picture` is drawn into `texture`, a handle as `GameTexture` has it, from this frame on, as `lens` sees it.

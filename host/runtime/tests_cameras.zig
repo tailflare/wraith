@@ -286,8 +286,13 @@ const Steps = struct {
         try testing.expect(pictures.drawnIn(0x1234) == null);
         drawer.drew(one, 0x1234, std.mem.zeroes(W.Camera), true);
         try testing.expect(pictures.drawnIn(0x1234) == null);
+        // Left out, its texture isn't read any more, though what it showed stays
+        drawer.drew(drawer.wanted()[0], 0x5678, std.mem.zeroes(W.Camera), true);
+        try testing.expectEqual(0x5678, pictures.show(pictures.all.items[0]).?);
         try testing.io.sleep(.fromMilliseconds(300), .awake);
         try testing.expectEqual(0, drawer.wanted().len);
+        try testing.expectEqual(null, pictures.show(pictures.all.items[0]));
+        try testing.expect(pictures.drawnIn(0x5678) != null);
         live.setControl(.none);
         drawer.drop();
         try testing.expect(!cameras.canShow());

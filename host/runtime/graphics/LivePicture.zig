@@ -164,6 +164,10 @@ fn viewOf(p: *LivePicture, x: *CameraPictures.One) ?*gpu.Views.View {
             const views = g.viewsOf() catch return p.there;
             p.coming = views.view(.{ .texture = .{ .handle = handle } }, 0) catch return p.there;
         }
+    } else {
+        // Its texture may be gone, so what's there stays till it's drawn again
+        if (p.there) |v| v.freeze();
+        if (p.coming) |v| v.freeze();
     }
     if (p.coming) |v| {
         v.ask();

@@ -142,6 +142,10 @@ const Drawer = struct {
         for (p.all.items) |x| if (now -| x.shown < wanted_for) {
             out[n] = .{ .id = x.id, .camera = x.camera, .size = x.size };
             n += 1;
+        } else {
+            // Its texture may be freed from here
+            x.before = x.drawn orelse x.before;
+            x.drawn = null;
         };
         return .from(@as([]const W.CameraPicture, out[0..n]));
     }
