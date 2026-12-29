@@ -101,6 +101,14 @@ struct TypeItems {
 
 enum TypeRowKind { field, member, variable, function }
 
+/// One in Skry, like `[Wraith.Range(0, 10)]`.
+struct TypeAttribute {
+    name: string,
+
+    /// As text, with names in full. A list's are one by one, and what another attribute takes is left out.
+    values: []const string,
+}
+
 /// What a function takes.
 struct TypeParam {
     name: string,
@@ -167,6 +175,8 @@ struct TypeRow {
 
     /// For a field an `extend` adds, the file that's in. Otherwise empty.
     extendedIn: string = "",
+
+    attributes: []const TypeAttribute = {},
 }
 
 /// A type's members.
@@ -184,6 +194,8 @@ struct TypeOutline {
 
     /// Its own, without its base's. For a single static or function, only that.
     rows: []const TypeRow,
+
+    attributes: []const TypeAttribute = {},
 }
 
 /// The explanation has the details.

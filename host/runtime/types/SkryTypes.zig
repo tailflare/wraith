@@ -132,6 +132,7 @@ const Whole = struct {
             .size = .from(sizeOf(d, w.variant)),
             .base = .from(base),
             .rows = .from(rows.items),
+            .attributes = try w.attributesOf(a, d.attributes),
         };
     }
 
@@ -180,7 +181,42 @@ const Whole = struct {
         var r = row(.field, f.name, f.doc);
         if (f.type) |t| try w.hold(a, t, &r);
         w.encode(f.attributes, &r);
+        r.attributes = try w.attributesOf(a, f.attributes);
         try rows.append(a, r);
+    }
+
+    fn attributesOf(w: *const Whole, a: Allocator, all: []const Unit.Attribute) OutOfMemory!skry.ConstSlice(W.TypeAttribute) {
+        const out = try a.alloc(W.TypeAttribute, all.len);
+        for (all, out) |*at, *to| {
+            var values: std.ArrayList(skry.String) = .empty;
+            const decl = w.unit.decl(at.decl);
+            for (decl.kind.attribute.fields, 0..) |*f, i| if (at.arg(@intCast(i), w.variant)) |value| try w.addValue(a, &values, f.type, value);
+            to.* = .{ .name = .from(decl.name), .values = .from(values.items) };
+        }
+        return .from(out);
+    }
+
+    fn addValue(w: *const Whole, a: Allocator, to: *std.ArrayList(skry.String), t: ?Unit.TypeId, value: Unit.Value) OutOfMemory!void {
+        const declared: Unit.Type = if (t) |x| w.unit.types[@backingInt(x)] else .void;
+        const text: []const u8 = switch (value) {
+            .int => |n| try std.fmt.allocPrint(a, "{d}", .{n}),
+            .float => |n| try std.fmt.allocPrint(a, "{d}", .{n}),
+            .bool => |b| if (b) "true" else "false",
+            .string => |s| s,
+            .name => |n| name: {
+                var all: std.ArrayList(u8) = .empty;
+                try all.appendSlice(a, w.unit.decl(n.decl).name);
+                for (n.fields) |f| try all.print(a, ".{s}", .{f});
+                break :name all.items;
+            },
+            .items => |all| {
+                for (all) |one| try w.addValue(a, to, if (declared == .slice) declared.slice.child else null, one);
+                return;
+            },
+            .member => |m| if (declared == .decl) w.unit.decl(declared.decl).kind.@"enum".members[m].name else return,
+            .null, .fields, .case => return,
+        };
+        try to.append(a, .from(text));
     }
 
     fn row(kind: W.TypeRowKind, name: []const u8, doc: ?[]const u8) W.TypeRow {
@@ -627,6 +663,35 @@ test "a field an extend adds says which file that's in" {
         try testing.expectEqualStrings(want[0], r.name.slice());
         try testing.expectEqualStrings(want[1], r.extendedIn.slice());
     }
+}
+
+test "types and fields have their attributes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    const unit = try lang.check(a, &.{.{ .path = "a.skry", .source =
+        \\namespace Game;
+        \\[On(field)] attribute Link { to: []name }
+        \\[On(struct)] attribute Shows { column: name }
+        \\[On(field)] attribute Icon {}
+        \\enum How { a, b }
+        \\[On(field)] attribute Most { most: i32, why: string, how: How }
+        \\[Shows(S.b)] struct S { [Link(S, T)] a: u8, [Icon, Most(-3, "it's full", b)] b: u32 }
+        \\struct T { x: u8 }
+    }}, .{}, &diagnostics);
+    const w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
+    const s = try w.outlineOf(a, unit.decl(unit.find("Game.S").?));
+    var text: std.Io.Writer.Allocating = .init(a);
+    const rows = s.rows.slice();
+    for ([_]skry.ConstSlice(W.TypeAttribute){ s.attributes, rows[0].attributes, rows[1].attributes }) |all| {
+        for (all.slice()) |one| {
+            try text.writer.writeAll(one.name.slice());
+            for (one.values.slice()) |v| try text.writer.print(" {s}", .{v.slice()});
+            try text.writer.writeAll("\n");
+        }
+    }
+    try testing.expectEqualStrings("Game.Shows Game.S.b\nGame.Link Game.S Game.T\nGame.Icon\nGame.Most -3 it's full b\n", text.written());
 }
 
 test "fields, members and functions say where they are and how they're read" {
