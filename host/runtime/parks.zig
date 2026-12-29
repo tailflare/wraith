@@ -65,7 +65,7 @@ fn Later(comptime function: anytype, comptime Args: type) type {
             const waiter = l.waiter;
             if (l.where.table != null and l.where.post(waiter)) return;
             // Here, wherever it's got to
-            if (l.tasks.on_fibers) call(waiter) else l.tasks.runOffFiber(waiter, call);
+            if (l.tasks.usesFibers()) call(waiter) else l.tasks.runOffFiber(waiter, call);
         }
 
         fn call(waiter: Tasks.Work) void {

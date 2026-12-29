@@ -61,6 +61,12 @@ made: usize = 0,
 
 last_id: u64 = 0,
 
+/// Whoever starts work is to keep its code off fibers. Set by `disable`, for good.
+disabled: Atomic(bool) = .init(false),
+
+/// Hears that.
+on_disabled: ?*Signal = null,
+
 /// The last to finish. Under `pool_lock`.
 done: Ring(Info),
 
@@ -672,6 +678,13 @@ pub fn runOffFiber(f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)
     };
     var call: C = .{ .ctx = ctx };
     task.park(.{ .ctx = &call, .run = C.run, .stay = true });
+}
+
+/// False if it was already.
+pub fn disable(f: *Fibers) bool {
+    if (f.disabled.swap(true, .acq_rel)) return false;
+    if (f.on_disabled) |s| s.set();
+    return true;
 }
 
 /// Runs `function(ctx)` as this task on its own thread while the fiber parks. Falls back to this thread's stack.

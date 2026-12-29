@@ -10,6 +10,7 @@ const Fake = struct {
     wraith: W.Api = .none,
     heard_look: std.atomic.Value(bool) = .init(false),
     hopped: bool = false,
+    in_phases: u32 = 0,
 
     pub fn start(f: *Fake, wraith: W.Api) V.Promise(W.StartError) {
         f.wraith = wraith;
@@ -69,16 +70,17 @@ const Fake = struct {
         return window.rect().width == 300 and windows.monitors().len != 0;
     }
 
-    /// Moves with its task: to two phases of a frame, then back to a worker.
+    /// Has work run in two phases of a frame, then carries on on its worker.
     fn hop(f: *Fake) void {
-        const phases = f.wraith.phases();
         const tasks = f.wraith.tasks();
-        tasks.toPhase(W.DrawUi, .before) catch return f.wraith.log().write(.err, "couldn't enter");
-        const before = phases.isOn(W.Render) and !tasks.isOnWorker();
-        tasks.toPhase(W.Present, .after) catch return;
-        const after = phases.isOn(W.Render);
-        tasks.toWorker() catch return;
-        f.wraith.log().write(.info, if (before and after and tasks.isOnWorker()) "hopped" else "hopped wrong");
+        f.in_phases = 0;
+        tasks.within(W.DrawUi, .before, .init(f, inPhase)) catch return f.wraith.log().write(.err, "couldn't enter");
+        tasks.within(W.Present, .after, .init(f, inPhase)) catch return;
+        f.wraith.log().write(.info, if (f.in_phases == 2 and tasks.isOnWorker()) "hopped" else "hopped wrong");
+    }
+
+    fn inPhase(f: *Fake) void {
+        if (f.wraith.phases().isOn(W.Render) and !f.wraith.tasks().isOnWorker()) f.in_phases += 1;
     }
 
     /// On the game's frames, once for each device, then hops from one with none.

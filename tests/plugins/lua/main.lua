@@ -121,24 +121,22 @@ end
 -- On the game's frames, once for each device
 local drew, hopped = false, false
 
--- Moves with its task: to two phases of a frame, then back to a worker
+-- Has work run in two phases of a frame, then carries on on a worker
 local function hop()
     local phases = wraith:phases()
     local tasks = wraith:tasks()
-    -- A coroutine moves alone, and its caller stays
+    local function there() return phases:isOn(Wraith.Render) and not tasks:isOnWorker() end
+    -- A coroutine waits alone, and its caller goes on
     local moving = wraith:async(function()
-        tasks:toPhase(Wraith.DrawUi, "before")
-        local there = phases:isOn(Wraith.Render) and not tasks:isOnWorker()
-        tasks:toWorker()
-        return there and tasks:isOnWorker()
+        local was
+        tasks:within(Wraith.DrawUi, "before", function() was = there() end)
+        return was and tasks:isOnWorker()
     end)
     assert(tostring(moving) == "Promise (pending)" and tasks:isOnWorker())
-    assert(moving:await(), "a coroutine moved wrong")
-    tasks:toPhase(Wraith.DrawUi, "before")
-    local before = phases:isOn(Wraith.Render) and not tasks:isOnWorker()
-    tasks:toPhase(Wraith.Present, "after")
-    local after = phases:isOn(Wraith.Render)
-    tasks:toWorker()
+    assert(moving:await(), "a coroutine's work ran wrong")
+    local before, after
+    tasks:within(Wraith.DrawUi, "before", function() before = there() end)
+    tasks:within(Wraith.Present, "after", function() after = there() end)
     util.said(before and after and tasks:isOnWorker() and "hopped" or "hopped wrong")
 end
 

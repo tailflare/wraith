@@ -68,15 +68,13 @@ struct Fake : Wraith::PluginMain::Interface {
     void detach() { say("detached"); }
     void drop() {}
 
-    // Moves with its task: to two phases of a frame, then back to a worker.
+    // Has work run in two phases of a frame, then carries on on its worker.
     void hop() {
         auto phases = wraith.phases();
         auto tasks = wraith.tasks();
-        if (!tasks.toPhaseSync<Wraith::DrawUi>(Wraith::When::before)) return;
-        bool before = phases.isOn<Wraith::Render>() && !tasks.isOnWorker();
-        if (!tasks.toPhaseSync<Wraith::Present>(Wraith::When::after)) return;
-        bool after = phases.isOn<Wraith::Render>();
-        if (!tasks.toWorkerSync()) return;
+        bool before = false, after = false;
+        if (!tasks.withinSync<Wraith::DrawUi>(Wraith::When::before, [&] { before = phases.isOn<Wraith::Render>() && !tasks.isOnWorker(); })) return;
+        if (!tasks.withinSync<Wraith::Present>(Wraith::When::after, [&] { after = phases.isOn<Wraith::Render>(); })) return;
         say(before && after && tasks.isOnWorker() ? "hopped" : "hopped wrong");
     }
 

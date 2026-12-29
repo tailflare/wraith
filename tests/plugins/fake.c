@@ -56,17 +56,22 @@ static const Wraith_Renderer_Table renderer_table = { .base_Skry_Owned = { .drop
 
 static bool hopped;
 
-/* Moves with its task: to two phases of a frame, then back to a worker. */
+static void in_phase(void *self) {
+    int *times = self;
+    if (Wraith_Phases_isOn(Wraith_Api_phases(api), Wraith_Render_skry_type) && !Wraith_Tasks_isOnWorker(Wraith_Api_tasks(api))) ++*times;
+}
+
+static const Skry_Fn_0void_Table in_phase_table = { .drop = NULL, .call = in_phase };
+
+/* Has work run in two phases of a frame, then carries on on its worker. */
 static void hop(void *self) {
     (void)self;
-    Wraith_Phases phases = Wraith_Api_phases(api);
     Wraith_Tasks tasks = Wraith_Api_tasks(api);
-    if (Wraith_Tasks_toPhase(tasks, Wraith_DrawUi_skry_type, Wraith_When_before)) return;
-    bool before = Wraith_Phases_isOn(phases, Wraith_Render_skry_type) && !Wraith_Tasks_isOnWorker(tasks);
-    if (Wraith_Tasks_toPhase(tasks, Wraith_Present_skry_type, Wraith_When_after)) return;
-    bool after = Wraith_Phases_isOn(phases, Wraith_Render_skry_type);
-    if (Wraith_Tasks_toWorker(tasks)) return;
-    say(before && after && Wraith_Tasks_isOnWorker(tasks) ? "hopped" : "hopped wrong");
+    int times = 0;
+    Skry_Fn_0void work = { &times, &in_phase_table };
+    if (Wraith_Tasks_within(tasks, Wraith_DrawUi_skry_type, Wraith_When_before, work)) return;
+    if (Wraith_Tasks_within(tasks, Wraith_Present_skry_type, Wraith_When_after, work)) return;
+    say(times == 2 && Wraith_Tasks_isOnWorker(tasks) ? "hopped" : "hopped wrong");
 }
 
 static const Skry_Fn_0void_Table hop_table = { .drop = NULL, .call = hop };

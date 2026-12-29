@@ -1,8 +1,8 @@
 namespace Wraith;
 
 error PhaseError {
-    /// In a callback, a hook, C# code or off fibers, which can't move threads. Use `within`, spawn a task, or use the async version.
-    CantMove,
+    /// This is that phase's own thread, which would wait for itself. Spawn a task instead.
+    Deadlock,
 
     /// The phase never runs, or the game hasn't drawn a frame or has no window yet.
     NoFrames,
@@ -43,15 +43,6 @@ trait Tasks {
     ///     tasks.timeout(work, 2000)
     [Parks] fn timeout(work: fn() void, ms: u32) TimeoutError!void;
 
-    /// Carries on during the next `T`, on its thread. Off fibers, await it or use `within`.
-    [Parks(Moves)] fn toPhase<T: struct>(when: When) PhaseError!void;
-
-    /// Carries on on the game window's thread.
-    [Parks(Moves)] fn toWindow() PhaseError!void;
-
-    /// Carries on on a worker.
-    [Parks(Moves)] fn toWorker() PhaseError!void;
-
     /// Whether this is the game window's thread, which is Unity's main thread. Only known once the game has drawn.
     fn isOnWindow() bool;
 
@@ -77,6 +68,9 @@ trait Tasks {
     ///     tasks.within(Update, .after, read)
     [Parks] fn within<T: struct>(when: When, work: fn() void) PhaseError!void;
 
+    /// Runs `work` on the game window's thread, then carries on here.
+    [Parks] fn withinWindow(work: fn() void) PhaseError!void;
+
     /// Takes `lock`, suspending this task while another has it, or blocking a thread that isn't a task. False if `cancelable` and cancelled meanwhile.
     [Parks] fn lock(lock: *Lock, cancelable: bool) bool;
 
@@ -92,6 +86,9 @@ trait Tasks {
 
     /// Every plugin's `progress`, the oldest first. Any thread.
     fn allProgress() []const ProgressInfo;
+
+    /// Has every plugin's code run on normal threads from now on. Those on fibers start again. Any thread.
+    fn disableFibers() void;
 }
 
 /// Something long a plugin is working on.

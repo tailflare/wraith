@@ -94,9 +94,20 @@ pub fn wait(t: *Tasks) void {
     }
 }
 
+/// Whether its code is to run on fibers.
+pub fn usesFibers(t: *const Tasks) bool {
+    return t.on_fibers and !t.fibers.disabled.load(.acquire);
+}
+
+pub fn disableFibers(t: *Tasks) void {
+    if (!t.fibers.disable()) return;
+    const things = t.things orelse return;
+    if (things.api.table != null) things.api.log().write(.info, "fibers are off, so every plugin runs on threads");
+}
+
 /// Runs `function(ctx)` where the plugin's code can: here, or off this task's fiber.
 pub fn runHere(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
-    if (t.on_fibers) return function(ctx);
+    if (t.usesFibers()) return function(ctx);
     const Carried = Scopes.Carried(@TypeOf(ctx), function);
     t.fibers.runOnThread(Carried.init(ctx), Carried.run);
 }
@@ -137,12 +148,12 @@ fn runCounted(t: *Tasks, ctx: anytype, counted: bool, comptime function: fn (@Ty
 
 /// Runs a call from the game's thread into the plugin, as a detour or off fibers if needed.
 pub fn runInGame(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
-    if (t.on_fibers) t.runDetour(ctx, function) else t.runOffFiber(ctx, function);
+    if (t.usesFibers()) t.runDetour(ctx, function) else t.runOffFiber(ctx, function);
 }
 
 /// As `runInGame`, for what its caller times, so it isn't counted as one of its tasks too.
 pub fn runTimed(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
-    if (t.on_fibers) t.runCounted(ctx, false, function) else t.runOffFiber(ctx, function);
+    if (t.usesFibers()) t.runCounted(ctx, false, function) else t.runOffFiber(ctx, function);
 }
 
 /// Starts host work for the plugin as one of its tasks. False if it can't.
@@ -399,57 +410,6 @@ const Limit = struct {
     }
 };
 
-pub fn toPhase(t: *Tasks, T: Skry.TypeId, when: W.When) W.PhaseError {
-    if (!t.on_fibers) return offFibers();
-    return t.toPhaseHere(T, when);
-}
-
-/// `toPhase`, in a task of Wraith's even off fibers.
-fn toPhaseHere(t: *Tasks, T: Skry.TypeId, when: W.When) W.PhaseError {
-    const things = t.things orelse return .NoFrames;
-    const x = @as(*PluginPhases, @ptrCast(things)).phase(T) orelse return .NoFrames;
-    const m = x.moment(when) orelse return .NoFrames;
-    return .from(things.display.graphics.phases.enter(t.fibers, x, m));
-}
-
-pub fn toPhaseAsync(t: *Tasks, T: Skry.TypeId, when: W.When) Skry.Promise(W.PhaseError) {
-    return parks.later(t, toPhaseHere, .{ t, T, when });
-}
-
-pub fn toWindow(t: *Tasks) W.PhaseError {
-    if (!t.on_fibers) return offFibers();
-    return t.toWindowHere();
-}
-
-fn toWindowHere(t: *Tasks) W.PhaseError {
-    const things = t.things orelse return .NoFrames;
-    const to = &things.display.input.window_thread;
-    if (!to.there()) return .NoFrames;
-    return .from(Phases.hop(t.fibers, &to.place));
-}
-
-pub fn toWindowAsync(t: *Tasks) Skry.Promise(W.PhaseError) {
-    return parks.later(t, toWindowHere, .{t});
-}
-
-pub fn toWorker(t: *Tasks) W.PhaseError {
-    if (!t.on_fibers) return offFibers();
-    return t.toWorkerHere();
-}
-
-fn toWorkerHere(t: *Tasks) W.PhaseError {
-    return .from(Phases.hop(t.fibers, null));
-}
-
-pub fn toWorkerAsync(t: *Tasks) Skry.Promise(W.PhaseError) {
-    return parks.later(t, toWorkerHere, .{t});
-}
-
-fn offFibers() W.PhaseError {
-    skry_rt.explain.explain("CantMove", "this plugin's code is off fibers, so its tasks can't move. Use within instead");
-    return .CantMove;
-}
-
 pub fn within(t: *Tasks, T: Skry.TypeId, when: W.When, work: Work) W.PhaseError {
     return .from(t.runWithin(T, when, work));
 }
@@ -486,9 +446,9 @@ pub fn withinPhase(t: *Tasks, e: *Phases.Phase, when: W.When, work: Work) W.Phas
         return error.NoFrames;
     }
     // A task on fibers hops there and back. One that can't move posts and waits
-    if (t.on_fibers) if (t.fibers.placeOf()) |back| moved: {
+    if (t.usesFibers()) if (t.fibers.placeOf()) |back| moved: {
         p.enter(t.fibers, e, m) catch |err| {
-            if (err == error.CantMove) break :moved;
+            if (err == error.Deadlock) break :moved;
             work.drop();
             return err;
         };
@@ -498,13 +458,38 @@ pub fn withinPhase(t: *Tasks, e: *Phases.Phase, when: W.When, work: Work) W.Phas
     } else |_| {};
     if (e.pipeline.isHere()) {
         work.drop();
-        skry_rt.explain.explain("CantMove", "this is that phase's own thread, which would wait for itself");
-        return error.CantMove;
+        skry_rt.explain.explain("Deadlock", "this is that phase's own thread, which would wait for itself");
+        return error.Deadlock;
     }
     return Within.post(t, things, e, when, work);
 }
 
-/// Work posted to a phase by `within`, while its caller waits.
+pub fn withinWindow(t: *Tasks, work: Work) W.PhaseError {
+    return .from(t.runWithinWindow(work));
+}
+
+pub fn withinWindowAsync(t: *Tasks, work: Work) Skry.Promise(W.PhaseError) {
+    return parks.later(t, withinWindow, .{ t, work });
+}
+
+fn runWithinWindow(t: *Tasks, work: Work) W.PhaseError.Error!void {
+    const things = t.things orelse {
+        work.drop();
+        return error.NoFrames;
+    };
+    const to = &things.display.input.window_thread;
+    if (!to.there()) {
+        work.drop();
+        return error.NoFrames;
+    }
+    if (to.isHere()) {
+        defer work.drop();
+        return work.call(.{});
+    }
+    return Within.postTo(t, work, Within.toWindow);
+}
+
+/// Work posted to a phase or the window by `within`, while its caller waits.
 const Within = struct {
     tasks: *Tasks,
     work: Work,
@@ -518,16 +503,23 @@ const Within = struct {
     const State = enum(u32) { posted, running, ran, dropped, abandoned };
 
     fn post(t: *Tasks, things: *Things, e: *Phases.Phase, when: W.When, work: Work) W.PhaseError.Error!void {
+        const To = struct { things: *Things, phase: *Phases.Phase, when: W.When };
+        return postTo(t, work, To{ .things = things, .phase = e, .when = when });
+    }
+
+    /// To a phase, or `toWindow`.
+    fn postTo(t: *Tasks, work: Work, to: anytype) W.PhaseError.Error!void {
         const w = t.a.create(Within) catch {
             work.drop();
             return error.Cancelled;
         };
         w.* = .{ .tasks = t, .work = work };
-        _ = Phases.Call.create(things, e, when, .owned(w, runWork, dropped), true) catch {
+        const is_posted = if (@TypeOf(to) == @TypeOf(toWindow)) t.serve(w, to) else if (Phases.Call.create(to.things, to.phase, to.when, .owned(w, runWork, dropped), true)) |_| true else |_| false;
+        if (!is_posted) {
             work.drop();
             t.a.destroy(w);
             return error.Cancelled;
-        };
+        }
         defer w.unref();
         while (true) switch (@as(State, @fromBackingInt(@intCast(w.state.load(.acquire))))) {
             .ran => return,
@@ -538,6 +530,16 @@ const Within = struct {
                 if (w.state.cmpxchgStrong(@backingInt(State.posted), @backingInt(State.abandoned), .acq_rel, .acquire) == null) return error.Cancelled;
             },
         };
+    }
+
+    /// A task of Wraith's, which can go there.
+    fn toWindow(w: *Within) void {
+        defer w.dropped();
+        const things = w.tasks.things orelse return;
+        const to = &things.display.input.window_thread;
+        if (!to.there()) return;
+        Phases.hop(w.tasks.fibers, &to.place) catch return;
+        w.tasks.runInGame(w, runWork);
     }
 
     fn runWork(w: *Within) void {

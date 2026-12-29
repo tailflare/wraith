@@ -251,7 +251,7 @@ trait Types {
     /// The address of a static or function. See `TypeSource.address`.
     fn address(source: string, name: string) TypeError!usize;
 
-    /// Calls a function, like `TypeSource.call`. Use `Tasks.toWindow` or `enter` first if it needs a game thread.
+    /// Calls a function, like `TypeSource.call`. Use `Tasks.withinWindow` or `within` if it needs a game thread.
     fn call(source: string, name: string, args: []const string) TypeError!string;
 
     /// Null when the plugin is unloading, or if the id is taken.

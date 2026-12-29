@@ -928,8 +928,8 @@ pub fn runs(p: *Phases, e: *Phase) bool {
 pub fn hop(fibers: *Fibers, place: ?*Fibers.Place) W.PhaseError.Error!void {
     fibers.hop(place) catch |err| return switch (err) {
         error.NotInTask => cant: {
-            skry_rt.explain.explain("CantMove", "its thread is waiting for this to return. Spawn a task to move instead");
-            break :cant error.CantMove;
+            skry_rt.explain.explain("Deadlock", "its thread is waiting for this to return. Spawn a task instead");
+            break :cant error.Deadlock;
         },
         error.Canceled => error.Cancelled,
     };

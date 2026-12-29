@@ -256,43 +256,49 @@ test "plugins start after what they depend on and stop before it, and those that
 }
 
 test "the shell, as it ships: its `.skry` and its code beside it" {
-    var h: Harness = undefined;
-    try h.init(2);
-    defer h.deinit();
-    errdefer h.show();
-    const plugins = &h.plugins;
-    try plugins.read(io, try h.shipped("shell", fakes.shell), .{ .source = .builtin });
-    try h.host_plugin.start(plugins.host);
-    defer h.host_plugin.stop();
-    try h.display.overlay.start(h.host_plugin.plugin.?);
-    defer h.display.overlay.stop();
-    try plugins.start();
-    plugins.idle();
-    try testing.expectEqual(.running, plugins.named("wraith.shell").?.state);
-    plugins.stop();
-    plugins.idle();
-    try testing.expectEqual(.stopped, plugins.named("wraith.shell").?.state);
-    try testing.expectEqual(0, h.log.entries.len);
+    for ([_]bool{ true, false }) |on_fibers| {
+        var h: Harness = undefined;
+        try h.init(2);
+        defer h.deinit();
+        errdefer h.show();
+        const plugins = &h.plugins;
+        if (!on_fibers) _ = h.fibers.disable();
+        try plugins.read(io, try h.shipped("shell", fakes.shell), .{ .source = .builtin });
+        try h.host_plugin.start(plugins.host);
+        defer h.host_plugin.stop();
+        try h.display.overlay.start(h.host_plugin.plugin.?);
+        defer h.display.overlay.stop();
+        try plugins.start();
+        plugins.idle();
+        try testing.expectEqual(.running, plugins.named("wraith.shell").?.state);
+        plugins.stop();
+        plugins.idle();
+        try testing.expectEqual(.stopped, plugins.named("wraith.shell").?.state);
+        try testing.expectEqual(0, h.log.entries.len);
+    }
 }
 
 test "Studio, as it ships, starts with no game's camera to fly, and leaves nothing as it stops" {
-    var h: Harness = undefined;
-    try h.init(2);
-    defer h.deinit();
-    errdefer h.show();
-    const plugins = &h.plugins;
-    try plugins.read(io, try h.shipped("studio", fakes.studio), .{ .source = .builtin });
-    try h.host_plugin.start(plugins.host);
-    defer h.host_plugin.stop();
-    try h.display.overlay.start(h.host_plugin.plugin.?);
-    defer h.display.overlay.stop();
-    try plugins.start();
-    plugins.idle();
-    try testing.expectEqual(.running, plugins.named("wraith.studio").?.state);
-    plugins.stop();
-    plugins.idle();
-    try testing.expectEqual(.stopped, plugins.named("wraith.studio").?.state);
-    try testing.expectEqual(0, h.log.entries.len);
+    for ([_]bool{ true, false }) |on_fibers| {
+        var h: Harness = undefined;
+        try h.init(2);
+        defer h.deinit();
+        errdefer h.show();
+        const plugins = &h.plugins;
+        if (!on_fibers) _ = h.fibers.disable();
+        try plugins.read(io, try h.shipped("studio", fakes.studio), .{ .source = .builtin });
+        try h.host_plugin.start(plugins.host);
+        defer h.host_plugin.stop();
+        try h.display.overlay.start(h.host_plugin.plugin.?);
+        defer h.display.overlay.stop();
+        try plugins.start();
+        plugins.idle();
+        try testing.expectEqual(.running, plugins.named("wraith.studio").?.state);
+        plugins.stop();
+        plugins.idle();
+        try testing.expectEqual(.stopped, plugins.named("wraith.studio").?.state);
+        try testing.expectEqual(0, h.log.entries.len);
+    }
 }
 
 test "a plugin turned off stops with those needing it, and starts again once on" {
@@ -335,6 +341,34 @@ test "a plugin turned off stops with those needing it, and starts again once on"
     plugins.stop();
     plugins.idle();
     try testing.expect(plugins.settled);
+}
+
+test "with fibers disabled, plugins on them start again off them, and none after goes on them" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const plugins = &h.plugins;
+    try plugins.read(io, try h.fake("base", "example.base", fakes.c, ""), .{});
+    try plugins.read(io, try h.fake("top", "example.top", fakes.zig, "{ id: \"example.base\" }"), .{});
+    try plugins.read(io, try h.fake("other", "example.other", fakes.cpp, ""), .{ .off = true });
+    try plugins.start();
+    plugins.idle();
+    const top = plugins.named("example.top").?;
+    try testing.expect(top.on_fibers and top.plugin.?.lifetime.tasks.usesFibers());
+
+    const tasks: @import("wraith").Wraith.Tasks = .from(&top.plugin.?.lifetime.tasks);
+    tasks.disableFibers();
+    tasks.disableFibers();
+    try testing.expect(plugins.set("example.other", true));
+    plugins.idle();
+    for (plugins.list.items) |e| {
+        try testing.expectEqual(.running, e.state);
+        try testing.expect(!e.on_fibers and !e.plugin.?.lifetime.tasks.usesFibers());
+    }
+    try testing.expectEqual(1, h.times("fibers are off, so every plugin runs on threads"));
+    // Not the third
+    try testing.expectEqual(2, h.times("stopped"));
 }
 
 test "a library runs only while a plugin that's on needs it, and is only listed then" {

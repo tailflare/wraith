@@ -575,10 +575,11 @@ test "a callback dropped from inside itself goes as it returns" {
     try testing.expectEqualStrings("", x.got());
 }
 
-/// A plugin's task, carried on in the phases it enters.
+/// A plugin's task that has work run in two phases, then waits for one that never comes.
 const Hopper = struct {
     tasks: W.Tasks,
     on: [4]u32 = @splat(0),
+    late: u32 = 0,
     worker: bool = false,
     result: anyerror!void = {},
     done: os.atomic.Value(bool) = .init(false),
@@ -590,15 +591,16 @@ const Hopper = struct {
 
     fn go(h: *Hopper) !void {
         h.on[0] = os.thread.currentId();
-        try h.tasks.toPhase(W.DrawUi, .before);
-        h.on[1] = os.thread.currentId();
-        try h.tasks.toPhase(W.Present, .after);
-        h.on[2] = os.thread.currentId();
-        try h.tasks.toWorker();
+        try h.tasks.within(W.DrawUi, .before, .init(&h.on[1], note));
+        try h.tasks.within(W.Present, .after, .init(&h.on[2], note));
         h.worker = h.tasks.isOnWorker();
         @atomicStore(u32, &h.on[3], os.thread.currentId(), .release);
         // Nothing presents from here, so this waits until it's cancelled
-        try h.tasks.toPhase(W.DrawUi, .before);
+        try h.tasks.within(W.DrawUi, .before, .init(&h.late, note));
+    }
+
+    fn note(on: *u32) void {
+        on.* = os.thread.currentId();
     }
 
     fn wait(h: *Hopper) void {
@@ -606,17 +608,21 @@ const Hopper = struct {
     }
 };
 
-/// A callback that tries to leave its thread.
+/// A callback that waits for the phase it's in.
 const Stayer = struct {
     tasks: W.Tasks,
     result: W.PhaseError.Error!void = error.Cancelled,
 
     fn run(s: *Stayer) void {
-        s.result = s.tasks.toWorker();
+        s.result = s.tasks.within(W.DrawUi, .after, .init(s, never));
+    }
+
+    fn never(_: *Stayer) void {
+        unreachable;
     }
 };
 
-test "a task carries on in the phases it enters, and is cancelled waiting for one as it unloads" {
+test "a task has work run in phases and comes back, and is cancelled waiting for one as it unloads" {
     var h: Harness = undefined;
     try h.init(true);
     defer h.deinit();
@@ -628,12 +634,11 @@ test "a task carries on in the phases it enters, and is cancelled waiting for on
     try testing.expectError(error.NoFrames, x.result);
     // This thread's told why
     defer Tasks.letGo();
-    try testing.expectError(error.CantMove, tasks.toWorker());
 
     var s: Stayer = .{ .tasks = tasks };
     const callback = t.before(W.DrawUi, .init(&s, Stayer.run));
     h.present();
-    try testing.expectError(error.CantMove, s.result);
+    try testing.expectError(error.Deadlock, s.result);
     callback.drop();
 
     x = .{ .tasks = tasks };
@@ -648,6 +653,7 @@ test "a task carries on in the phases it enters, and is cancelled waiting for on
     h.plugins[0].unload();
     x.wait();
     try testing.expectError(error.Cancelled, x.result);
+    try testing.expectEqual(0, x.late);
 }
 
 test "a task waiting for a phase that doesn't come gives up in time" {
@@ -675,7 +681,7 @@ test "a task waiting for a phase that doesn't come gives up in time" {
     try testing.expect(count >= 2);
 }
 
-/// Enters one phase twice.
+/// Waits for one phase twice.
 const Entering = struct {
     tasks: W.Tasks,
     times: u32 = 0,
@@ -683,11 +689,13 @@ const Entering = struct {
 
     fn run(e: *Entering) void {
         for (0..2) |_| {
-            e.result = e.tasks.toPhase(W.DrawUi, .after);
+            e.result = e.tasks.within(W.DrawUi, .after, .init(e, nothing));
             e.result catch return;
             _ = @atomicRmw(u32, &e.times, .Add, 1, .acq_rel);
         }
     }
+
+    fn nothing(_: *Entering) void {}
 };
 
 /// A task that runs work within a phase.
@@ -724,8 +732,7 @@ test "work runs within a phase and is waited for, and is let go as its plugin un
         try x.result;
         try testing.expectEqual(os.thread.currentId(), x.thread);
         // This is the phase's own thread
-        try testing.expectError(error.CantMove, tasks.within(W.DrawUi, .before, .init(&x, Within.inside)));
-        if (!on_fibers) try testing.expectError(error.CantMove, tasks.toPhase(W.DrawUi, .before));
+        try testing.expectError(error.Deadlock, tasks.within(W.DrawUi, .before, .init(&x, Within.inside)));
 
         x = .{ .tasks = tasks };
         try testing.expect(tasks.spawn(.init(&x, Within.run)));

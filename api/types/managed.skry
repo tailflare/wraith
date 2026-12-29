@@ -127,7 +127,7 @@ trait ManagedHold: Skry.Owned {
     fn address() usize;
 }
 
-/// A C# runtime in the game. Any thread, but engines like Unity want `Tasks.toWindow`. Members are like `Game.Player:Heal`, or `Game.Player:Heal(System.Int32)` for one overload.
+/// A C# runtime in the game. Any thread, but engines like Unity want `Tasks.withinWindow`. Members are like `Game.Player:Heal`, or `Game.Player:Heal(System.Int32)` for one overload.
 trait ManagedRuntime {
     fn info() ManagedInfo;
 

@@ -209,6 +209,9 @@ pub const Entry = struct {
     /// Which of its games it started for.
     game: ?u64 = null,
 
+    /// It started with its code on fibers.
+    on_fibers: bool = false,
+
     /// Told to give up starting, so it's no failure if it does.
     told: bool = false,
 
@@ -258,6 +261,7 @@ pub fn init(p: *Plugins, runtime: rt.Runtime, host: Plugin.Host) error{OutOfMemo
     p.project = e;
     p.checks = .{ .plugins = p };
     p.checks.listen();
+    host.fibers.on_disabled = &p.wake;
 }
 
 /// The chosen game of a family changed, so plugins for one restart or stop.
@@ -270,6 +274,7 @@ fn retarget(ctx: *anyopaque) void {
 
 /// Once stopped, and `idle`.
 pub fn deinit(p: *Plugins) void {
+    p.host.fibers.on_disabled = null;
     p.packages.wait(p.host.fibers);
     p.host.player.targets.forget();
     p.host.player.tweaks.forget();
@@ -853,13 +858,25 @@ fn isUnneeded(p: *const Plugins, i: usize) bool {
 /// Not stopping, on, a library only if it's needed, and nothing it needs isn't.
 fn wanted(p: *const Plugins, i: usize) bool {
     const e = p.list.items[i];
-    if (p.stopping or e.next != .stays or !p.isOn(e) or p.isUnneeded(i)) return false;
+    if (p.stopping or e.next != .stays or !p.isOn(e) or p.isUnneeded(i) or p.isToLeaveFibers(e)) return false;
     for (e.needs) |at| {
         // They start again once it is what it's to be
         if (p.list.items[at] == p.project and p.turns == .into) return false;
         if (!p.wanted(at)) return false;
     }
     return true;
+}
+
+/// It's to start again off fibers, as they were disabled since.
+fn isToLeaveFibers(p: *const Plugins, e: *const Entry) bool {
+    return e.on_fibers and (e.state == .running or busy(e.state)) and p.host.fibers.disabled.load(.acquire);
+}
+
+/// Whether `e`'s code would start on fibers. The project's own is only files, which need no new start.
+fn startsOnFibers(p: *const Plugins, e: *const Entry) bool {
+    const m = e.definition.plugin;
+    if (e == p.project or m.dotnet.get() != null or p.host.fibers.disabled.load(.acquire)) return false;
+    return if (m.native.get()) |n| n.fibers else true;
 }
 
 /// It's for this game, and if it's running, as that one.
@@ -1326,6 +1343,7 @@ fn advance(p: *Plugins, e: *Entry) bool {
     }
     e.state = .starting;
     e.game = p.host.player.targets.mark(e.definition.games);
+    e.on_fibers = p.startsOnFibers(e);
     if (!p.begin(e, bringUp)) p.skip(e, "{s}: out of memory to start it", .{e.id()});
     return true;
 }

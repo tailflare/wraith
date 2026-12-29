@@ -75,16 +75,20 @@ const Job = struct {
         defer j.state.store(.done, .release);
         const tasks = j.api.tasks();
         const moved = switch (j.place) {
-            .window => tasks.toWindow(),
-            .game => tasks.toPhase(W.Update, .before),
-            .render => tasks.toPhase(W.DrawUi, .before),
-            .worker => tasks.toWorker(),
+            .window => tasks.withinWindow(.init(j, call)),
+            .game => tasks.within(W.Update, .before, .init(j, call)),
+            .render => tasks.within(W.DrawUi, .before, .init(j, call)),
+            .worker => j.call(),
         };
         moved catch |err| return j.fail(switch (err) {
             error.NoFrames => "The game hasn't reached that thread yet.",
             error.Cancelled => "Cancelled.",
             else => @errorName(err),
         });
+    }
+
+    /// Where it's to be called.
+    fn call(j: *Job) void {
         j.state.store(.calling, .release);
         const gave = j.api.types().call(j.source, j.name, j.args) catch |err| {
             const why = rt.explanation(j.api.runtime(), err);

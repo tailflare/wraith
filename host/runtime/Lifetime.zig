@@ -209,7 +209,7 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
     errdefer l.scene.deinit();
     try l.scene.see(l.managed.checked);
     try l.things.phases.see(&l.things, l.managed.checked);
-    if (!o.on_fibers) l.guards.around = .{ .context = &l.tasks, .run = offFiber };
+    if (!l.tasks.usesFibers()) l.guards.around = .{ .context = &l.tasks, .run = offFiber };
     l.game.enter();
 }
 

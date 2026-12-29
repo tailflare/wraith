@@ -152,15 +152,13 @@ wraith.phases().after(Wraith.DrawUi, () => {
     util.said(frame && known(frame) && wraith.phases().isOn(Wraith.Render) ? "drew" : "drew wrong");
 });
 
-// Its code moves as it awaits: to two phases of a frame, then back to a worker
+// Has work run in two phases of a frame, then carries on on a worker
 async function hop() {
     const phases = wraith.phases();
     const tasks = wraith.tasks();
-    await tasks.toPhase(Wraith.DrawUi, "before");
-    const before = phases.isOn(Wraith.Render) && !tasks.isOnWorker();
-    await tasks.toPhase(Wraith.Present, "after");
-    const after = phases.isOn(Wraith.Render);
-    await tasks.toWorker();
+    let before, after;
+    await tasks.within(Wraith.DrawUi, "before", () => { before = phases.isOn(Wraith.Render) && !tasks.isOnWorker(); });
+    await tasks.within(Wraith.Present, "after", () => { after = phases.isOn(Wraith.Render); });
     util.assert(await tasks.sleep(1000000));
     util.said(before && after && tasks.isOnWorker() ? "hopped" : "hopped wrong");
 }

@@ -171,7 +171,7 @@ sealed class Drawing(Api wraith) : IRenderer
 
     public void Dispose() { }
 
-    /// Its code moves as it awaits: to two phases of a frame, then back to a worker.
+    /// Has work run in two phases of a frame, waiting for each.
     async void Hop()
     {
         var phases = wraith.phases();
@@ -179,16 +179,11 @@ sealed class Drawing(Api wraith) : IRenderer
         var right = false;
         try
         {
-            await tasks.toPhase<DrawUi>(When.before);
-            // The tests draw on a worker at times, which off fibers is both
-            var before = phases.isOn<Render>();
-            await tasks.toPhase<Present>(When.after);
-            var after = phases.isOn<Render>();
-            // It starts once it's awaited, however long that takes
-            var back = tasks.toWorker();
-            System.Threading.Thread.Sleep(50);
-            await back;
-            right = before && after && tasks.isOnWorker();
+            var before = false;
+            var after = false;
+            await tasks.within<DrawUi>(When.before, () => before = phases.isOn<Render>());
+            await tasks.within<Present>(When.after, () => after = phases.isOn<Render>());
+            right = before && after;
         }
         catch (SkryException<PhaseError>) { }
         wraith.log().write(Level.info, right ? "hopped"u8 : "hopped wrong"u8);

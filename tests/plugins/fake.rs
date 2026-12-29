@@ -1,6 +1,6 @@
 //! A test plugin using only its generated code. Logs when it starts, draws and stops, and from a task.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
 use skry::{Own, Ownable, OwnedInterface};
 use wraith::Wraith::{Api, BindOptions, Cpu, Detour, Device_Value, DrawUi, Frame, HookOptions, InputEvent, InputTo, InputWhat_Value, Level, ManagedError, MidHookOptions, PatchOptions, PluginMainInterface, Present, Render, Renderer, RendererInterface, StartError, When, WindowShape};
@@ -185,22 +185,23 @@ impl Drawing {
         }
     }
 
-    /// Moves with its task: to two phases of a frame, then back to a worker.
+    /// Has work run in two phases of a frame, then carries on on its worker.
     fn hop(wraith: Api) {
-        let phases = wraith.phases();
         let tasks = wraith.tasks();
-        if tasks.toPhaseSync::<DrawUi>(When::before).is_err() {
+        static TIMES: AtomicU32 = AtomicU32::new(0);
+        TIMES.store(0, Ordering::Release);
+        let in_phase = move || {
+            if wraith.phases().isOn::<Render>() && !wraith.tasks().isOnWorker() {
+                TIMES.fetch_add(1, Ordering::AcqRel);
+            }
+        };
+        if tasks.withinSync::<DrawUi>(When::before, in_phase).is_err() {
             return;
         }
-        let before = phases.isOn::<Render>() && !tasks.isOnWorker();
-        if tasks.toPhaseSync::<Present>(When::after).is_err() {
+        if tasks.withinSync::<Present>(When::after, in_phase).is_err() {
             return;
         }
-        let after = phases.isOn::<Render>();
-        if tasks.toWorkerSync().is_err() {
-            return;
-        }
-        let right = before && after && tasks.isOnWorker();
+        let right = TIMES.load(Ordering::Acquire) == 2 && tasks.isOnWorker();
         wraith.log().write(Level::info, if right { "hopped" } else { "hopped wrong" });
     }
 

@@ -122,6 +122,8 @@ fn expectScript(comptime language: []const u8, comptime runtime: []const u8) !vo
     try plugins.read(io, try h.shipped("managed", fakes.managed), .{ .source = .builtin });
     try plugins.read(io, try h.shipped(language, @field(fakes, language)), .{ .source = .builtin });
     try plugins.read(io, script, .{});
+    // As it has them be, which would start the script again
+    _ = h.fibers.disable();
     // Off till the script has tried without it
     try testing.expect(plugins.set("wraith.managed", false));
     try plugins.start();

@@ -135,7 +135,7 @@ pub const Hooks = opaque {
 
     /// Code that can't run on fibers is always direct, and so are C# hooks, as its runtime only scans real stacks.
     fn direct(h: *Hooks, asked: bool, address: usize) bool {
-        return asked or !h.game().tasks.on_fibers or h.game().names.managed.isManaged(address);
+        return asked or !h.game().tasks.usesFibers() or h.game().names.managed.isManaged(address);
     }
 
     fn tracked(h: *Hooks, c: *Game.Change, made: *hook.Hook, address: usize) Error!W.Hook {

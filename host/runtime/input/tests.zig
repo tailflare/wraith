@@ -720,13 +720,13 @@ fn unheard(_: *anyopaque, _: *window.Window, _: *const window.Message) ?isize {
     return null;
 }
 
-/// A plugin's task on the game window's thread.
+/// A plugin's task that has work run on the game window's thread.
 const Visitor = struct {
     tasks: W.Tasks,
     thread: u32 = 0,
     after_sleep: u32 = 0,
     on_window: bool = false,
-    on_worker: bool = false,
+    came_back: bool = false,
     result: anyerror!void = {},
     done: os.atomic.Value(bool) = .init(false),
 
@@ -736,13 +736,15 @@ const Visitor = struct {
     }
 
     fn go(v: *Visitor) !void {
-        try v.tasks.toWindow();
+        try v.tasks.withinWindow(.init(v, there));
+        v.came_back = !v.tasks.isOnWindow();
+    }
+
+    fn there(v: *Visitor) void {
         v.thread = os.thread.currentId();
         v.on_window = v.tasks.isOnWindow();
         _ = v.tasks.sleep(1);
         v.after_sleep = os.thread.currentId();
-        try v.tasks.toWorker();
-        v.on_worker = !v.tasks.isOnWindow() and v.tasks.isOnWorker();
     }
 
     /// Pumps the window's messages, without frames, until it's done.
@@ -756,27 +758,29 @@ const Visitor = struct {
     }
 };
 
-test "a task carries on on the game window's thread, and needs a window to" {
-    var f: Focused = undefined;
-    try f.init();
-    defer f.deinit();
-    const p = &f.h.plugins[0];
-    var v: Visitor = .{ .tasks = .from(&p.tasks) };
-    try testing.expect(v.tasks.spawn(.init(&v, Visitor.run)));
-    try v.wait();
-    try v.result;
-    const me = os.thread.currentId();
-    try testing.expectEqual([2]u32{ me, me }, .{ v.thread, v.after_sleep });
-    try testing.expect(v.on_window and v.on_worker);
+test "work runs on the game window's thread and is waited for, on fibers or threads, and needs a window" {
+    for ([_]bool{ true, false }) |on_fibers| {
+        var f: Focused = undefined;
+        try f.init();
+        defer f.deinit();
+        if (!on_fibers) _ = f.h.fibers.disable();
+        var v: Visitor = .{ .tasks = .from(&f.h.plugins[0].tasks) };
+        try testing.expect(v.tasks.spawn(.init(&v, Visitor.run)));
+        try v.wait();
+        try v.result;
+        const me = os.thread.currentId();
+        try testing.expectEqual([2]u32{ me, me }, .{ v.thread, v.after_sleep });
+        try testing.expect(v.on_window and v.came_back);
 
-    try testing.expect(f.h.display.input.hooked.?.detach());
-    v = .{ .tasks = v.tasks };
-    try testing.expect(v.tasks.spawn(.init(&v, Visitor.run)));
-    try v.wait();
-    try testing.expectError(error.NoFrames, v.result);
+        try testing.expect(f.h.display.input.hooked.?.detach());
+        v = .{ .tasks = v.tasks };
+        try testing.expect(v.tasks.spawn(.init(&v, Visitor.run)));
+        try v.wait();
+        try testing.expectError(error.NoFrames, v.result);
+    }
 }
 
-/// Takes the window's messages from inside a task on its thread, as a game's dialog would.
+/// Takes the window's messages from inside work on its thread, as a game's dialog would.
 const Pumper = struct {
     tasks: W.Tasks,
     inner: *Visitor,
@@ -785,7 +789,10 @@ const Pumper = struct {
 
     fn run(p: *Pumper) void {
         defer p.done.store(true, .release);
-        p.tasks.toWindow() catch return;
+        p.tasks.withinWindow(.init(p, pump)) catch return;
+    }
+
+    fn pump(p: *Pumper) void {
         if (!p.tasks.spawn(.init(p.inner, Visitor.run))) return;
         for (0..20) |_| {
             window.pump();
@@ -795,7 +802,7 @@ const Pumper = struct {
     }
 };
 
-test "a task on the window's thread that takes messages has no other run inside it" {
+test "work on the window's thread that takes messages has no other run inside it" {
     var f: Focused = undefined;
     try f.init();
     defer f.deinit();

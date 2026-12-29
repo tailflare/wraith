@@ -83,8 +83,10 @@ fn captured(s: *Screenshots, want: *const Shell.Screenshots) !W.Image {
 
 /// Waits out the frames that may have the HUD still.
 fn letShow(s: *Screenshots) void {
-    for (0..still_shown) |_| s.api.tasks().toPhase(W.DrawUi, .after) catch return;
+    for (0..still_shown) |_| s.api.tasks().within(W.DrawUi, .after, .from(passed)) catch return;
 }
+
+fn passed() void {}
 
 fn next(s: *Screenshots, want: *const Shell.Screenshots) !W.Image {
     const within: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(frame_ms), .clock = .awake } };

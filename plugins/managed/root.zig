@@ -66,6 +66,8 @@ const Plugin = struct {
         var looking: []const skry.String = &names;
         while (true) {
             const found = p.api.memory().awaitModule(looking) orelse return;
+            // A plugin's call to a function that C# hooked would take its fiber into the runtime, which has to see threads end
+            p.api.tasks().disableFibers();
             const name = found.name.slice();
             inline for (.{ Mono, Il2Cpp, CoreClr }) |B| for (B.modules) |m| if (std.ascii.eqlIgnoreCase(m, name)) {
                 if (B != CoreClr or !p.dotnet.isOurs()) return p.serve(B, m);
