@@ -261,8 +261,8 @@ fn typeRows(r: *Rows, o: W.TypeOutline, at: ?usize, depth: u32, key: u64, big: b
                 .at = if (at) |from| (if (offset) |by| from +% by else null) else null,
                 .of = o.name.slice(),
                 .in = key,
-                .file = o.file.slice(),
-                .next_at = nextAt(o, i),
+                .file = if (x.extendedIn.len > 0) x.extendedIn.slice() else o.file.slice(),
+                .next_at = if (x.extendedIn.len > 0) null else nextAt(o, i),
             }, depth);
         },
         .member => try r.add(.{ .key = keyOf(.{ key, x.name.slice() }), .what = .member, .name = x.name.slice(), .doc = x.doc.slice(), .value = x.value.get(), .of = o.name.slice(), .in = key, .file = o.file.slice() }, .{ .depth = depth }),
@@ -271,10 +271,10 @@ fn typeRows(r: *Rows, o: W.TypeOutline, at: ?usize, depth: u32, key: u64, big: b
     if (finder) |*f| if (f.before(f.size, 0)) |g| try r.gapRows(o, g, at, depth, key);
 }
 
-/// Where the field after `i` is, if they're one after another.
+/// Where the field written after `i` is, if they're one after another.
 fn nextAt(o: W.TypeOutline, i: usize) ?u32 {
     if (o.kind != .structure) return null;
-    for (o.rows.slice()[i + 1 ..]) |x| if (x.kind == .field) return x.offset.get();
+    for (o.rows.slice()[i + 1 ..]) |x| if (x.kind == .field and x.extendedIn.len == 0) return x.offset.get();
     return null;
 }
 

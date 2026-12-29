@@ -23,7 +23,16 @@ pub const Change = union(enum) {
 /// What makes `change` to the type called `name` in full.
 pub fn edit(t: *Text, name: []const u8, change: Change) Error!W.SyntaxEdit {
     const ast = try t.parse(t.source);
-    const item, const siblings = try find(t, ast.items, "", name) orelse return missing(t, "no {s} in it", .{name});
+    const field = switch (change) {
+        .retype => |x| x.field,
+        .rename => |x| x.name,
+        .remove => |x| x.name,
+        else => null,
+    };
+    const extends = if (field) |f| try find(t, ast.items, "", name, .{ .extends = f }) else null;
+    const declared = extends orelse try find(t, ast.items, "", name, .declared);
+    // A new struct can go beside an `extend` too
+    const item, const siblings = declared orelse (if (change == .add_struct) try find(t, ast.items, "", name, .{ .extends = null }) else null) orelse return missing(t, "no {s} in it", .{name});
     const out = try switch (change) {
         .add => |x| add(t, item, x),
         .retype => |x| retype(t, item, x.field, x.to, x.next_at),
@@ -37,7 +46,7 @@ pub fn edit(t: *Text, name: []const u8, change: Change) Error!W.SyntaxEdit {
     // The typed text could close it early
     const after = try std.mem.concat(t.a, u8, &.{ t.source[0..out.start], out.text.slice(), t.source[out.end..] });
     const then = t.parse(after) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidValue;
-    const now, const beside = try find(t, then.items, "", name) orelse return invalid(t);
+    const now, const beside = try find(t, then.items, "", name, .{ .at = item.at }) orelse return invalid(t);
     const more: isize = @as(isize, @intCast(countOf(now))) - @as(isize, @intCast(countOf(item)));
     const wanted: isize = switch (change) {
         .add, .add_member => 1,
@@ -58,15 +67,25 @@ fn invalid(t: *Text) error{InvalidValue} {
     return error.InvalidValue;
 }
 
+const Which = union(enum) {
+    declared,
+
+    /// The `extend` with this field, or for null, any.
+    extends: ?[]const u8,
+
+    /// The one that starts here.
+    at: u32,
+};
+
 /// It, and how many things are beside it.
-fn find(t: *const Text, items: []const Ast.Item, outer: []const u8, name: []const u8) error{OutOfMemory}!?struct { *const Ast.Item, usize } {
+fn find(t: *const Text, items: []const Ast.Item, outer: []const u8, name: []const u8, which: Which) error{OutOfMemory}!?struct { *const Ast.Item, usize } {
     var in = outer;
     for (items) |*item| {
         const full: Ast.Path = switch (item.kind) {
             .namespace => |n| {
                 const inner = try t.join(in, n.name);
                 if (n.items) |inside| {
-                    if (try find(t, inside, inner, name)) |found| return found;
+                    if (try find(t, inside, inner, name, which)) |found| return found;
                 } else in = inner;
                 continue;
             },
@@ -74,7 +93,15 @@ fn find(t: *const Text, items: []const Ast.Item, outer: []const u8, name: []cons
             .enumeration => |x| x.name,
             else => continue,
         };
-        if (std.mem.eql(u8, try t.join(in, full), name)) return .{ item, items.len };
+        const extends = item.kind == .container and item.kind.container.extends;
+        const is = switch (which) {
+            .declared => !extends,
+            .extends => |field| extends and for (item.kind.container.members) |m| {
+                if (field == null or (m.kind == .field and std.mem.eql(u8, m.kind.field.name, field.?))) break true;
+            } else false,
+            .at => |at| item.at == at,
+        };
+        if (is and std.mem.eql(u8, try t.join(in, full), name)) return .{ item, items.len };
     }
     return null;
 }
@@ -317,6 +344,15 @@ test "fields go in by where they are, and as the rest are written" {
     try expectEdit("namespace A {\n    struct E {}\n}", "A.E", adding("x", "u8", 0), "namespace A {\n    struct E {\n        [Offset(0x0)] x: u8,\n    }\n}");
     try expectEdit("union U { a: u32 }", "U", adding("b", "f32", 4), "union U { a: u32, b: f32 }");
     try expectEdit("bitfield B: u8 { a: u8: 3 }", "B", adding("b", "u8: 2", null), "bitfield B: u8 { a: u8: 3, b: u8: 2 }");
+}
+
+test "an extended struct's fields are changed where they are" {
+    const source = "extend struct S { [Offset(4)] b: u8 }\nstruct S { a: u8 }";
+    try expectEdit(source, "S", adding("c", "u8", 1), "extend struct S { [Offset(4)] b: u8 }\nstruct S { a: u8, [Offset(0x1)] c: u8 }");
+    try expectEdit(source, "S", .{ .retype = .{ .field = "b", .to = "u16" } }, "extend struct S { [Offset(4)] b: u16 }\nstruct S { a: u8 }");
+    try expectEdit(source, "S", .{ .rename = .{ .name = "a", .to = "x" } }, "extend struct S { [Offset(4)] b: u8 }\nstruct S { x: u8 }");
+    try expectEdit(source, "S", .{ .remove = .{ .name = "b" } }, "extend struct S {  }\nstruct S { a: u8 }");
+    try expectEdit("extend struct S { [Offset(4)] b: u8 }", "S", .{ .add_struct = .{ .name = "New", .size = 8 } }, "extend struct S { [Offset(4)] b: u8 }\n\n[Size(0x8)] struct New {}");
 }
 
 test "a field's changed or removed, and what's after it stays put" {

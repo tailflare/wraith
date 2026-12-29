@@ -164,6 +164,9 @@ struct TypeRow {
 
     /// Its bytes, or each item's, are the other way round.
     bigEndian: bool = false,
+
+    /// For a field an `extend` adds, the file that's in. Otherwise empty.
+    extendedIn: string = "",
 }
 
 /// A type's members.

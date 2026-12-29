@@ -128,7 +128,7 @@ const Whole = struct {
             .name = .from(d.name),
             .kind = kindOf(d) orelse .unsized,
             .doc = .from(d.doc orelse ""),
-            .file = fileOf(u, d),
+            .file = fileOf(u, d.source.file),
             .size = .from(sizeOf(d, w.variant)),
             .base = .from(base),
             .rows = .from(rows.items),
@@ -138,12 +138,17 @@ const Whole = struct {
     /// In the order they're in memory, or as written without a layout.
     fn addFields(w: *const Whole, a: Allocator, d: *const Unit.Decl, x: Unit.Container, rows: *std.ArrayList(W.TypeRow)) OutOfMemory!void {
         const layout = if (w.variant < d.layout.len) d.layout[w.variant] else null;
+        const in = d.source.file;
+        const source = w.unit.files[in].source;
+        const ast: ?lang.Ast = if (std.mem.find(u8, source, "extend") == null) null else lang.parse(a, source, null) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null;
         const placed = if (layout) |l| l.fields else {
             for (x.fields) |*f| try w.addField(a, f, rows);
             return;
         };
         for (placed) |p| {
-            try w.addField(a, &x.fields[p.field], rows);
+            const f = &x.fields[p.field];
+            try w.addField(a, f, rows);
+            if (f.source.file != in or (ast != null and isExtended(ast.?.items, f.source.at))) rows.items[rows.items.len - 1].extendedIn = fileOf(w.unit, f.source.file);
             const r = &rows.items[rows.items.len - 1];
             if (d.kind == .bitfield) {
                 r.offset = .from(0);
@@ -155,6 +160,20 @@ const Whole = struct {
                 r.size = std.math.lossyCast(u32, p.size);
             }
         }
+    }
+
+    /// Whether what's at `at` is in an `extend`.
+    fn isExtended(items: []const lang.Ast.Item, at: u32) bool {
+        for (items) |item| {
+            const inside = switch (item.kind) {
+                // `namespace X;` ends before what's in it
+                .namespace => |n| n.items orelse continue,
+                .container => |x| if (x.extends and at >= item.at and at < item.end) return true else continue,
+                else => continue,
+            };
+            if (at >= item.at and at < item.end) return isExtended(inside, at);
+        }
+        return false;
     }
 
     fn addField(w: *const Whole, a: Allocator, f: *const Unit.Field, rows: *std.ArrayList(W.TypeRow)) OutOfMemory!void {
@@ -410,7 +429,7 @@ fn listOf(a: Allocator, u: *const Unit, variant: usize, which: Which) error{OutO
         // Generic instances are only made where they're used
         if (d.instance != null or !d.only.contains(variant)) continue;
         const kind = kindOf(d) orelse continue;
-        try out.append(a, .{ .name = .from(d.name), .kind = kind, .doc = .from(d.doc orelse ""), .file = fileOf(u, d), .size = .from(sizeOf(d, variant)) });
+        try out.append(a, .{ .name = .from(d.name), .kind = kind, .doc = .from(d.doc orelse ""), .file = fileOf(u, d.source.file), .size = .from(sizeOf(d, variant)) });
     }
     return out.items;
 }
@@ -434,8 +453,8 @@ fn kindOf(d: *const Unit.Decl) ?W.DeclaredKind {
     };
 }
 
-fn fileOf(u: *const Unit, d: *const Unit.Decl) skry.String {
-    const f = u.files[d.source.file];
+fn fileOf(u: *const Unit, file: u32) skry.String {
+    const f = u.files[file];
     // The project's own comes from the project
     return .from(if (f.library == null and !std.fs.path.isAbsolute(f.path)) f.path else std.fs.path.basename(f.path));
 }
@@ -590,6 +609,23 @@ test "text says how it's written, on each target" {
         try testing.expectEqual(.shiftJis, rows[0].items.get().?.encoding);
         try testing.expectEqual(title, rows[1].items.get().?.encoding);
         try testing.expectEqual(null, rows[2].items.get());
+    }
+}
+
+test "a field an extend adds says which file that's in" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+    const unit = try lang.check(a, &.{
+        .{ .path = "a.skry", .source = "namespace Game { [Size(16)] struct S { a: u8, [Offset(4)] b: u32 } extend struct S { [Offset(8)] c: u32 } }" },
+        .{ .path = "b.skry", .source = "namespace Game;\nextend struct S { [Offset(2)] d: u16 }" },
+    }, .{}, &diagnostics);
+    const w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
+    const rows = (try w.outlineOf(a, unit.decl(unit.find("Game.S").?))).rows.slice();
+    for (rows, [_][2][]const u8{ .{ "a", "" }, .{ "d", "b.skry" }, .{ "b", "" }, .{ "c", "a.skry" } }) |r, want| {
+        try testing.expectEqualStrings(want[0], r.name.slice());
+        try testing.expectEqualStrings(want[1], r.extendedIn.slice());
     }
 }
 
