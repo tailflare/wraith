@@ -1,6 +1,8 @@
 //! Runs slow calls as plugin tasks on threads that may block, with a promise for the result.
 
 const std = @import("std");
+const atomic = @import("lib_atomic");
+const Fibers = @import("host_fibers").Fibers;
 const copied = @import("lib_memory").copied;
 const usage = @import("lib_usage");
 const wraith = @import("wraith");
@@ -28,18 +30,35 @@ pub fn later(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comp
     return startOn(.task, tasks, R, held, args, work);
 }
 
-fn startOn(comptime on: enum { blocking, task }, tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
+/// As `later`, but cancelling the promise cancels what `work` waits for.
+pub fn stoppable(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
+    return startOn(.stoppable, tasks, R, held, args, work);
+}
+
+fn startOn(comptime on: enum { blocking, task, stoppable }, tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
     const Job = struct {
         tasks: *Tasks,
         resolver: rt.Resolver,
         held: ?*Thing,
         arena: std.heap.ArenaAllocator,
         args: @TypeOf(args),
+        stop: Fibers.Stop = .{},
+
+        /// Its own, and that of what hears of a cancel.
+        refs: atomic.Value(u32) = .init(1),
 
         const Job = @This();
 
         fn run(j: *Job) void {
-            if (on == .blocking) j.tasks.fibers.runBlocking(j, elsewhere) else j.call();
+            switch (on) {
+                .blocking => j.tasks.fibers.runBlocking(j, elsewhere),
+                .task => j.call(),
+                .stoppable => {
+                    j.stop.enter(j.tasks.fibers);
+                    defer j.stop.leave();
+                    j.call();
+                },
+            }
             j.free();
         }
 
@@ -55,7 +74,12 @@ fn startOn(comptime on: enum { blocking, task }, tasks: *Tasks, comptime R: type
             rt.resolve(j.resolver, given);
         }
 
+        fn cancelled(j: *Job) void {
+            j.stop.ask(j.tasks.fibers);
+        }
+
         fn free(j: *Job) void {
+            if (j.refs.fetchSub(1, .acq_rel) != 1) return;
             if (j.held) |t| t.unref();
             j.arena.deinit();
             gpa.destroy(j);
@@ -74,6 +98,10 @@ fn startOn(comptime on: enum { blocking, task }, tasks: *Tasks, comptime R: type
         j.free();
         return pair.promise;
     };
+    if (on == .stoppable) {
+        _ = j.refs.fetchAdd(1, .monotonic);
+        j.resolver.on_cancel(.owned(j, Job.cancelled, Job.free));
+    }
     if (!tasks.serve(j, Job.run)) {
         pair.resolver.fail(.gone);
         j.free();
@@ -108,7 +136,6 @@ const testing = std.testing;
 
 test "what waits for a call hears of its cancel, and its next wait does too" {
     const Harness = @import("Harness.zig");
-    const atomic = @import("lib_atomic");
     const sleepMs = @import("lib_os").thread.sleepMs;
     const W = wraith.Wraith;
     const Waiting = struct {

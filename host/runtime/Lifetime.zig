@@ -21,6 +21,7 @@ const Bytes = @import("files/Bytes.zig");
 const Clipboard = @import("files/Clipboard.zig");
 const Compression = @import("files/Compression.zig");
 const Files = @import("files/Files.zig");
+const Http = @import("net/Http.zig");
 const ScriptFile = @import("ScriptFile.zig");
 const PluginGameFiles = @import("files/PluginGameFiles.zig");
 const PluginAssets = @import("assets/PluginAssets.zig");
@@ -127,6 +128,7 @@ locating: Locating,
 scripts: Sessions.Api,
 
 files: Files,
+http: Http,
 game_files: PluginGameFiles,
 
 /// Every plugin's assets.
@@ -188,6 +190,7 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
         .scripts = .{ .things = &l.things, .plugins = h.scripts },
         .assets = .{ .things = &l.things, .assets = h.assets, .game_files = &l.game_files },
         .files = .{ .tasks = &l.tasks, .things = &l.things, .id = plugin.id, .folder = o.folder, .project = if (std.mem.eql(u8, o.of, ScriptFile.Place.project)) &h.player.project else null, .about = h.about },
+        .http = .{ .tasks = &l.tasks, .files = &l.files },
         .game_files = .{ .files = &l.files, .seen = h.game_files },
         .shaders = .{ .things = &l.things, .files = &l.files, .plugin = o.of, .api = h.api, .daemon = h.daemon },
         .handed = .{ .lifetime = l },
@@ -253,6 +256,7 @@ pub fn deinit(l: *Lifetime) void {
     // Before its Skry, which the guards read
     l.provided.deinit();
     l.managed.deinit();
+    l.http.deinit();
     l.tweaks.deinit();
     l.scene.deinit();
     l.history.deinit();
@@ -429,6 +433,10 @@ const Handed = struct {
 
     pub fn audio(h: *Handed) W.Audio {
         return .from(@as(*Audio.Api, @ptrCast(&h.lifetime.things)));
+    }
+
+    pub fn http(h: *Handed) W.Http {
+        return .from(&h.lifetime.http);
     }
 
     pub fn files(h: *Handed) W.Files {

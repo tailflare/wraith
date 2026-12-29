@@ -1,0 +1,57 @@
+namespace Wraith;
+
+error HttpError {
+    /// Its link isn't a whole `http` or `https` one, or its method or a header has what it can't, like a line break.
+    InvalidRequest,
+
+    /// The site can't be found or connected to, or its certificate isn't good.
+    Unreachable,
+
+    /// Nothing came for as long as the request allows.
+    TimedOut,
+
+    /// The site didn't answer `download` with a file.
+    NoFile,
+
+    /// `download`'s file can't be written.
+    CantWrite,
+
+    Failed,
+}
+
+struct HttpHeader {
+    name: string,
+    value: string,
+}
+
+struct HttpRequest {
+    url: string,
+    method: string = "GET",
+    headers: []const HttpHeader = {},
+    body: []const u8 = {},
+
+    /// How many milliseconds nothing can arrive for.
+    timeout: u32 = 30000,
+}
+
+struct HttpAnswer {
+    /// Like 200 or 404.
+    status: u16,
+
+    /// Where it came from, past any redirects.
+    url: string,
+
+    headers: []const HttpHeader,
+
+    /// Empty for a `download`.
+    body: []const u8,
+}
+
+/// Asks sites for things, through the player's proxy. Cookies are only sent as headers. Any thread.
+trait Http {
+    /// Waits for all of the answer, whatever its status.
+    [Parks] fn fetch(request: HttpRequest) HttpError!HttpAnswer;
+
+    /// Saves the answer as a file, which is replaced once all of it has come. `progress` is told how much has, and stays yours.
+    [Parks] fn download(request: HttpRequest, to: FilesFrom, path: string, progress: ?Progress) HttpError!HttpAnswer;
+}

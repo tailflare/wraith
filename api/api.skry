@@ -142,4 +142,6 @@ trait Api {
 
     /// Says the game's engine, any engine, over what detection found.
     fn setEngine(engine: EngineInfo) void;
+
+    fn http() Http;
 }

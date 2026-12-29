@@ -39,6 +39,9 @@ pub const Lib = struct {
     /// A folder's files or a zip's, all at once.
     files: *Module,
 
+    /// HTTP through WinHTTP.
+    http: *Module,
+
     /// Data in memory, compressed and decompressed.
     compression: *Module,
 
@@ -112,6 +115,7 @@ pub const Lib = struct {
             .usage = t.module("lib/usage/root.zig", .{ .lib_atomic = atomic, .lib_os = os }),
             .clr = t.module("lib/clr/root.zig", .{ .lib_os = os }),
             .files = files,
+            .http = t.module("lib/http/root.zig", .{ .lib_os = os }),
             .compression = compression,
             .handover = t.module("lib/handover/root.zig", .{}),
             .window = window,
@@ -133,8 +137,8 @@ pub const Lib = struct {
         };
     }
 
-    pub fn all(l: Lib) [17]*Module {
-        return .{ l.atomic, l.os, l.files, l.compression, l.memory, l.usage, l.clr, l.handover, l.window, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view, l.picker };
+    pub fn all(l: Lib) [18]*Module {
+        return .{ l.atomic, l.os, l.files, l.compression, l.memory, l.usage, l.clr, l.handover, l.window, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view, l.picker, l.http };
     }
 };
 
@@ -343,6 +347,7 @@ pub const Layers = struct {
             .lib_os = l.lib.os,
             .lib_memory = l.lib.memory,
             .lib_files = l.lib.files,
+            .lib_http = l.lib.http,
             .lib_usage = l.lib.usage,
             .lib_handover = l.lib.handover,
             .host_fibers = l.fibers(),
