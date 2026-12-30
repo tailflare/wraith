@@ -273,6 +273,10 @@ pub fn doubled(v: *Builder, clicked: Given("doubled", 1)) void {
     _ = v.add(.{ .doubled = v.dropLater(clicked) });
 }
 
+pub fn typed(v: *Builder, now: []const u8, changed: Given("typed", 2)) void {
+    _ = v.add(.{ .typed = .{ .now = v.copy(now), .changed = v.dropLater(changed) } });
+}
+
 pub fn action(v: *Builder, label: []const u8, run: Given("action", 2)) void {
     _ = v.add(.{ .action = .{ .label = v.labelled(label), .run = v.dropLater(run) } });
 }
@@ -383,8 +387,8 @@ pub fn live(v: *Builder, ms: u32, build: Build) void {
     v.fill(n, Tree.of(v.t.from, n.id, build, .in(n)));
 }
 
-pub fn finder(v: *Builder, hint: []const u8, has: []const u8, rows: Ui.Finding, each: Given("finder", 4), typed: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
-    const n = v.add(.{ .finder = .{ .hint = v.copy(hint), .text = v.copy(has), .count = rows.count, .height = @max(rows.height, 1), .at = rows.at, .seen = rows.seen, .full = rows.full, .none = v.copy(rows.none.slice()), .row = v.dropLater(each), .typed = v.dropLater(typed), .moved = v.dropLater(moved), .picked = v.dropLater(picked) } }) orelse return;
+pub fn finder(v: *Builder, hint: []const u8, has: []const u8, rows: Ui.Finding, each: Given("finder", 4), typing: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
+    const n = v.add(.{ .finder = .{ .hint = v.copy(hint), .text = v.copy(has), .count = rows.count, .height = @max(rows.height, 1), .at = rows.at, .seen = rows.seen, .full = rows.full, .none = v.copy(rows.none.slice()), .row = v.dropLater(each), .typed = v.dropLater(typing), .moved = v.dropLater(moved), .picked = v.dropLater(picked) } }) orelse return;
     const f = &n.what.finder;
     f.span = v.t.from.rows.get(n.id) orelse .{ .from = 0, .to = Tree.first_rows };
     v.fill(n, Tree.rowsOf(v.t.from, n, &f.span));

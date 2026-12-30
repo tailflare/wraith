@@ -326,6 +326,10 @@ pub fn doubled(r: *Relay, clicked: Given("doubled", 1)) void {
     r.ui.doubled(r.held(clicked));
 }
 
+pub fn typed(r: *Relay, now: []const u8, changed: Given("typed", 2)) void {
+    r.ui.typed(now, r.held(changed));
+}
+
 pub fn action(r: *Relay, label: []const u8, work: Given("action", 2)) void {
     r.ui.action(label, r.held(work));
 }
@@ -406,8 +410,8 @@ pub fn live(r: *Relay, ms: u32, build: Given("live", 2)) void {
     r.ui.live(ms, r.held(build));
 }
 
-pub fn finder(r: *Relay, hint: []const u8, has: []const u8, rows: Ui.Finding, each: Given("finder", 4), typed: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
-    r.ui.finder(hint, has, rows, r.held(each), r.held(typed), r.held(moved), r.held(picked));
+pub fn finder(r: *Relay, hint: []const u8, has: []const u8, rows: Ui.Finding, each: Given("finder", 4), typing: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
+    r.ui.finder(hint, has, rows, r.held(each), r.held(typing), r.held(moved), r.held(picked));
 }
 
 pub fn list(r: *Relay, count: u64, height: f32, each: Given("list", 3)) void {

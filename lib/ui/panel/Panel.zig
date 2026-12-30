@@ -404,7 +404,7 @@ fn told(p: *Panel, said: Said) void {
             .completing => return p.complete(x.of, x.completes) catch log.err("Out of memory for completions", .{}),
             else => return,
         },
-        .chord => |x| if (said.what == .text) call(x.changed, .{said.what.text}),
+        inline .chord, .typed => |x| if (said.what == .text) call(x.changed, .{said.what.text}),
         .choice => |x| if (said.what == .picked and said.what.picked < x.options.len) call(x.changed, .{said.what.picked}),
         inline .pick, .find => |x| if (said.what == .choice) call(x.changed, .{said.what.choice}),
         .tabs => |x| if (said.what == .picked and said.what.picked < x.labels.len) call(x.changed, .{said.what.picked}),

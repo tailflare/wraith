@@ -19,7 +19,10 @@ struct ChooserItem {
     /// Shown under its name.
     about: string = "",
 
-    /// Also finds it, like its number.
+    /// The game's own number or key for it, shown after `about`. Typed in full, it's the first found.
+    number: string = "",
+
+    /// Also finds it.
     words: string = "",
 
     /// Shown at its right, like its length.
@@ -44,7 +47,7 @@ struct ChooserOptions {
 
 /// A search through many things beside a panel, like items or animations. It stays open as they're tried. Only for its panel's build and handlers.
 trait Chooser: Skry.Owned {
-    /// Opens it for `items`, which are copied, listed in their order.
+    /// Opens it for `items`, which are copied, listed in their order. What was typed and narrowed to under this title is as it was left.
     fn open(title: string, items: []const ChooserItem) void;
 
     /// The same as Enter. Keeps what's picked.

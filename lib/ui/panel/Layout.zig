@@ -78,7 +78,7 @@ pub fn natural(x: *const Layout, n: *const Node) f32 {
         .find => |v| x.w.labelWidth(v.label) + Widgets.choice_w,
         .chord => |v| x.w.labelWidth(v.label) + Widgets.chord_w,
         .tabs => |v| x.w.tabsWidth(v.labels),
-        .gap, .command, .commands, .line, .press, .doubled, .dialog, .aside, .backdrop, .corner, .over => 0,
+        .gap, .command, .commands, .line, .press, .doubled, .typed, .dialog, .aside, .backdrop, .corner, .over => 0,
         .grid, .list, .finder, .table, .lines, .editor, .canvas => 240,
         .card, .box, .column => x.widest(n) + 2 * edgeOf(n),
         .section, .split => x.widest(n),
@@ -142,7 +142,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
         .slider, .field, .pick, .find, .chord, .tabs => Widgets.control_h,
         .bar => Widgets.progress_h,
         .gap => looks.gap,
-        .command, .commands, .line, .press, .doubled, .dialog, .aside, .backdrop, .corner => 0,
+        .command, .commands, .line, .press, .doubled, .typed, .dialog, .aside, .backdrop, .corner => 0,
         .table => |*v| Table.height(tables.sizeOf(n, v), @min(v.keys.len, least_rows)),
         .lines => least_lines,
         .editor => |v| if (v.height > 0) @min(v.of.height(), v.height) else least_lines,
@@ -461,10 +461,14 @@ fn flow(x: *const Layout, n: *Node, wide: f32) f32 {
     return y;
 }
 
-/// Lays out items `first` to `end` on one line of `in`. Extra space goes to those that grow, and missing space comes from those that shrink.
+/// How narrow missing space makes anything.
+const least_w = 20;
+
+/// Lays out items `first` to `end` on one line of `in`. Extra space goes to those that grow. Missing space comes from what may be cut first, then the rest that shrink.
 pub fn across(x: *const Layout, in: *const Node, first: ?*Node, end: ?*Node, top: f32, wide: f32) f32 {
     var left = wide + in.spacing;
     var grow: f32 = 0;
+    var spare: f32 = 0;
     var soft: f32 = 0;
     var it = Tree.laid(first);
     while (it != end) : (it = Tree.laid(it.?.next)) {
@@ -473,15 +477,22 @@ pub fn across(x: *const Layout, in: *const Node, first: ?*Node, end: ?*Node, top
         child.at.w = @min(x.natural(child), wide);
         left -= child.at.w + in.spacing;
         grow += grows(child);
-        if (shrinks(child)) soft += child.at.w;
+        if (!shrinks(child)) continue;
+        if (child.cut) spare += @max(child.at.w - least_w, 0) else soft += child.at.w;
     }
+    const from_cut = @min(@max(-left, 0), spare);
+    const from_rest = @max(-left, 0) - from_cut;
     var at: f32 = 0;
     var high: f32 = 0;
     it = Tree.laid(first);
     while (it != end) : (it = Tree.laid(it.?.next)) {
         const child = it.?;
         if (left > 0 and grow > 0) child.at.w += left * grows(child) / grow;
-        if (left < 0 and shrinks(child)) child.at.w = @max(child.at.w * (1 + left / soft), @min(child.at.w, 20));
+        if (shrinks(child)) {
+            if (!child.cut) {
+                if (from_rest > 0) child.at.w = @max(child.at.w * (1 - from_rest / soft), @min(child.at.w, least_w));
+            } else if (spare > 0) child.at.w -= from_cut * @max(child.at.w - least_w, 0) / spare;
+        }
         child.at = .{ .x = at, .y = 0, .w = child.at.w, .h = if (child.what == .gap) 0 else x.place(child, child.at.w) };
         at += child.at.w + in.spacing;
         high = @max(high, child.at.h);

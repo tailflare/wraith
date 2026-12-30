@@ -96,6 +96,7 @@ test {
     _ = Camera;
     _ = Mover;
     _ = Handles;
+    _ = @import("Animations.zig");
     _ = @import("Ik.zig");
     _ = Window;
     _ = @import("pose.zig");

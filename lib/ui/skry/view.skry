@@ -317,7 +317,7 @@ trait View {
     /// Dragged, or typed by clicking its value. Typed values can be between its steps.
     fn slider(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
 
-    /// A number to drag, or type with Ctrl or Shift click. Smaller than a slider. In a row its label goes inside, so keep it to a letter.
+    /// A number to drag, or type with a click. Smaller than a slider. In a row its label goes inside, so keep it to a letter.
     fn number(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
 
     /// A number with a button on each side, which change it by the range's step, or 1, and repeat while held. The number can be dragged by steps too, or typed with a click.
@@ -392,6 +392,9 @@ trait View {
 
     /// A double click anywhere in this place. A `press` hears each of its clicks too.
     fn doubled(clicked: fn() void) void;
+
+    /// What this place shows can be typed over with a Ctrl or Shift click, starting from `now`. `changed` is called on Enter or a click elsewhere, unless it's as it was.
+    fn typed(now: string, changed: fn(text: string) void) void;
 
     /// A sheet beside the panel, level with this place and over what's there, shown while it's built. The rest can still be used. `closed` is called on Escape, and on a click away from both it and this place. As big as `size`, or as there's room for.
     fn aside(size: Math.Vec2f, closed: fn(escaped: bool) void) View;

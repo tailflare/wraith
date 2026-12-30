@@ -41,6 +41,7 @@ const Item = struct {
     version: []const u8,
     detail: []const u8,
     about: []const u8,
+    number: []const u8,
     picture: u64,
 };
 
@@ -105,6 +106,12 @@ pub const Chooser = struct {
     /// Of the rows found, the highlighted one.
     at: usize = 0,
 
+    /// Of the row that was highlighted as one with this title was last closed.
+    last: []const u8 = "",
+
+    /// Where each title's was left.
+    left: LeftOff = .{},
+
     /// What it was opened for, until it's opened again.
     arena: std.heap.ArenaAllocator,
 
@@ -146,6 +153,8 @@ pub const Chooser = struct {
         errdefer c.picked.forget();
         for ([_]*Saved{ &c.starred, &c.recent }) |s| s.read(c);
         errdefer for ([_]*Saved{ &c.starred, &c.recent }) |s| s.deinit();
+        c.left.read(c);
+        errdefer c.left.deinit();
         try things.add(&c.thing);
         // It's dropped as this ends, so it can't fail after
         if (load.table != null) c.pictures = PictureCache.create(things, load) catch none: {
@@ -165,6 +174,7 @@ pub const Chooser = struct {
         const c = t.as(Chooser);
         c.starred.deinit();
         c.recent.deinit();
+        c.left.deinit();
         c.found.deinit(gpa);
         c.text.deinit();
         c.said.deinit();
@@ -183,6 +193,7 @@ pub const Chooser = struct {
     }
 
     pub fn open(c: *Chooser, title: []const u8, items: []const W.ChooserItem) void {
+        if (c.isOpen()) c.leaveOff();
         c.take(title, items) catch |err| {
             c.is_open.store(false, .release);
             return c.thing.things.say("can't open the search for {s}: {t}", .{ title, err });
@@ -198,6 +209,7 @@ pub const Chooser = struct {
     pub fn close(c: *Chooser) void {
         if (!c.isOpen()) return;
         c.is_open.store(false, .release);
+        c.leaveOff();
         if (!c.has_tried) return;
         const id = c.now orelse return;
         for (c.rows.items) |*row| if (row.has(id) != null) return c.recent.add(c, row.key, recent_most);
@@ -231,6 +243,7 @@ pub const Chooser = struct {
         c.now = null;
         c.has_tried = false;
         c.at = 0;
+        c.last = "";
         var kinds: std.hash_map.String(u32) = .empty;
         var shared: std.hash_map.String(u32) = .empty;
         try c.rows.ensureTotalCapacity(a, items.len);
@@ -268,15 +281,16 @@ pub const Chooser = struct {
                 .version = try a.dupe(u8, from.version.slice()),
                 .detail = try a.dupe(u8, from.detail.slice()),
                 .about = try a.dupe(u8, from.about.slice()),
+                .number = try a.dupe(u8, from.number.slice()),
                 .picture = from.picture,
             };
             try row.items.append(a, item);
-            for ([_][]const u8{ item.version, item.about, from.words.slice() }) |text| if (text.len > 0) {
+            for ([_][]const u8{ item.version, item.about, item.number, from.words.slice() }) |text| if (text.len > 0) {
                 try row.words.append(a, '\n');
                 try row.words.appendSlice(a, text);
             };
             c.has_pictures = c.has_pictures or item.picture != 0;
-            c.has_about = c.has_about or item.about.len > 0;
+            c.has_about = c.has_about or item.about.len > 0 or item.number.len > 0;
         }
         // With only those, there's nothing for them to come after
         const only_minor = for (c.rows.items) |*row| {
@@ -287,7 +301,37 @@ pub const Chooser = struct {
             _ = std.ascii.lowerString(row.words.items, row.words.items);
         }
         c.counts = try a.alloc(u32, c.kinds.items.len);
+        if (c.left.of(title)) |left| try c.goOn(left);
         try c.find();
+    }
+
+    /// From where it was left, as far as that's still there.
+    fn goOn(c: *Chooser, left: *const Left) !void {
+        const a = c.arena.allocator();
+        try c.text.set(gpa, left.text);
+        c.last = try a.dupe(u8, left.row);
+        switch (left.tab) {
+            .all => {},
+            .starred => c.tab = .starred,
+            .recent => c.tab = .recent,
+            .kind => for (c.kinds.items, 0..) |kind, i| if (std.mem.eql(u8, kind, left.kind)) {
+                c.tab = .{ .kind = @intCast(i) };
+                for (try c.groupsOf(a, @intCast(i))) |group| if (std.mem.eql(u8, group, left.group)) {
+                    c.group = group;
+                };
+            },
+        }
+    }
+
+    fn leaveOff(c: *Chooser) void {
+        c.left.put(c, .{
+            .title = c.title,
+            .text = c.text.get(),
+            .tab = c.tab,
+            .kind = if (c.tab == .kind) c.kinds.items[c.tab.kind] else "",
+            .group = c.group,
+            .row = if (c.at < c.found.items.len) c.rows.items[c.found.items[c.at].row].key else "",
+        }) catch {};
     }
 
     /// The rows for what's typed and picked to list, the best first.
@@ -305,14 +349,28 @@ pub const Chooser = struct {
             while (words.next()) |word| if (std.mem.find(u8, row.words.items, word) == null) continue :rows;
             c.counts[row.kind] += 1;
             if (!c.lists(row, typed.len > 0)) continue;
-            const rank: u32 = if (typed.len == 0) 0 else ranking.of(row.name, typed) orelse if (ranking.of(row.name, first)) |fits| 10 + fits else 30;
+            const is_exact = numbered(row, typed) != null;
+            const rank: u32 = if (typed.len == 0 or is_exact) 0 else 1 + (ranking.of(row.name, typed) orelse if (ranking.of(row.name, first)) |fits| 10 + fits else 30);
             try c.found.append(gpa, .{ .row = @intCast(i), .rank = switch (c.tab) {
                 .recent => @intCast(c.recent.keys.items.len - c.recent.at(row.key).?),
-                else => rank + @as(u32, if (row.is_minor) 100 else 0),
+                else => rank + @as(u32, if (row.is_minor and !is_exact) 100 else 0),
             } });
         }
         std.mem.sort(Found, c.found.items, {}, Found.before);
         c.light();
+    }
+
+    /// Which of a row's has exactly this number.
+    fn numbered(row: *const Row, number: []const u8) ?usize {
+        if (number.len == 0) return null;
+        return for (row.items.items, 0..) |*one, i| {
+            if (std.ascii.eqlIgnoreCase(one.number, number)) break i;
+        } else null;
+    }
+
+    /// Which of a row's is picked with it: the one whose number is typed, or the first.
+    fn foremost(c: *const Chooser, row: *const Row) *const Item {
+        return &row.items.items[numbered(row, std.mem.trim(u8, c.text.get(), " \t")) orelse 0];
     }
 
     fn lists(c: *const Chooser, row: *const Row, is_typed: bool) bool {
@@ -326,14 +384,17 @@ pub const Chooser = struct {
         };
     }
 
-    /// Highlights what's picked, or the first.
+    /// Highlights what's picked, or what last was, or the first.
     fn light(c: *Chooser) void {
         c.at = 0;
-        const id = c.now orelse return;
-        for (c.found.items, 0..) |f, i| if (c.rows.items[f.row].has(id) != null) {
-            c.at = i;
-            return;
-        };
+        for (c.found.items, 0..) |f, i| {
+            const row = &c.rows.items[f.row];
+            if (c.now) |id| if (row.has(id) != null) {
+                c.at = i;
+                return;
+            };
+            if (c.last.len > 0 and std.mem.eql(u8, row.key, c.last)) c.at = i;
+        }
     }
 
     // How it's shown
@@ -422,13 +483,21 @@ pub const Chooser = struct {
         const at = c.found.items[@intCast(i)].row;
         const row = &c.rows.items[at];
         const picked_at = if (c.now) |id| row.has(id) else null;
-        const item = &row.items.items[picked_at orelse 0];
+        const item = if (picked_at) |one| &row.items.items[one] else c.foremost(row);
         ui.doubled(.owned(c.held(), close, letGo));
         if (c.has_pictures) if (Tile.make(c, item.picture, row.name)) |tile| ui.with(.{ .width = 34 }).canvas(34, .owned(tile, Tile.draw, Tile.drop));
-        const said = ui.with(.{ .grow = 1, .spacing = 1 }).column();
+        const said = ui.with(.{ .grow = 1, .spacing = 1, .cut = true }).column();
         // These have only the room the rest leaves
         said.with(.{ .grow = 1, .cut = true, .tone = if (picked_at != null) .main else .plain }).text(row.name);
-        if (item.about.len > 0) said.with(.{ .grow = 1, .cut = true, .size = .small, .tone = .quiet }).text(item.about);
+        if (item.about.len > 0 or item.number.len > 0) {
+            const under = said.with(.{ .spacing = 6 }).row();
+            if (item.about.len > 0) under.with(.{ .cut = true, .size = .small, .tone = .quiet }).text(item.about);
+            if (item.number.len > 0) {
+                const number = std.fmt.allocPrint(gpa, "({s})", .{item.number}) catch return;
+                defer gpa.free(number);
+                under.with(.{ .size = .small, .tone = .quiet }).text(number);
+            }
+        }
         if (row.items.items.len > 1) {
             const versions = gpa.alloc(skry.String, row.items.items.len) catch return;
             defer gpa.free(versions);
@@ -473,6 +542,7 @@ pub const Chooser = struct {
 
     fn typedText(c: *Chooser, text: []const u8) void {
         c.text.set(gpa, text) catch return;
+        c.last = "";
         c.find() catch return;
         c.at = 0;
     }
@@ -527,7 +597,7 @@ pub const Chooser = struct {
         const row = &c.rows.items[c.found.items[@intCast(at)].row];
         c.at = @intCast(at);
         if (c.now) |id| if (row.has(id) != null) return null;
-        return row.items.items[0].id;
+        return c.foremost(row).id;
     }
 
     fn pickId(c: *Chooser, id: u64) void {
@@ -548,6 +618,7 @@ pub const Chooser = struct {
 
     fn escape(c: *Chooser) void {
         c.is_open.store(false, .release);
+        c.leaveOff();
         if (c.has_tried) c.picked.call(.{@as(?u64, null)});
     }
 
@@ -655,6 +726,73 @@ const Saved = struct {
     }
 };
 
+/// Where one was left. The strings are its own.
+const Left = struct {
+    title: []const u8,
+    text: []const u8 = "",
+    tab: std.meta.Tag(Tab) = .all,
+
+    /// The kind and group it was narrowed to, or empty.
+    kind: []const u8 = "",
+    group: []const u8 = "",
+
+    /// The highlighted row's key.
+    row: []const u8 = "",
+
+    fn copy(from: Left) error{OutOfMemory}!Left {
+        var to: Left = .{ .title = "", .tab = from.tab };
+        errdefer to.deinit();
+        inline for (texts) |name| @field(to, name) = try gpa.dupe(u8, @field(from, name));
+        return to;
+    }
+
+    fn deinit(x: *const Left) void {
+        inline for (texts) |name| gpa.free(@field(x, name));
+    }
+
+    const texts = .{ "title", "text", "kind", "group", "row" };
+};
+
+/// Where each title's was left, saved for this game.
+const LeftOff = struct {
+    all: std.ArrayList(Left) = .empty,
+
+    fn deinit(x: *LeftOff) void {
+        for (x.all.items) |*one| one.deinit();
+        x.all.deinit(gpa);
+    }
+
+    fn of(x: *const LeftOff, title: []const u8) ?*Left {
+        return for (x.all.items) |*one| {
+            if (std.mem.eql(u8, one.title, title)) break one;
+        } else null;
+    }
+
+    fn put(x: *LeftOff, c: *const Chooser, left: Left) !void {
+        try x.set(left);
+        const text = try std.json.Stringify.valueAlloc(gpa, x.all.items, .{});
+        defer gpa.free(text);
+        try c.thing.things.settings.store.chosen.write(.{ .in = .game, .path = &.{ "choosers", c.thing.things.id, c.key, "left" } }, text);
+    }
+
+    fn set(x: *LeftOff, left: Left) error{OutOfMemory}!void {
+        const to = try left.copy();
+        errdefer to.deinit();
+        if (x.of(left.title)) |was| {
+            was.deinit();
+            was.* = to;
+        } else try x.all.append(gpa, to);
+    }
+
+    fn read(x: *LeftOff, c: *const Chooser) void {
+        const text = (c.thing.things.settings.store.chosen.read(gpa, .{ .in = .game, .path = &.{ "choosers", c.thing.things.id, c.key, "left" } }) catch return) orelse return;
+        defer gpa.free(text);
+        const all = std.json.parseFromSlice([]const Left, gpa, text, .{ .ignore_unknown_fields = true }) catch return;
+        defer all.deinit();
+        for (all.value) |one| x.set(one) catch return;
+    }
+};
+
 const tests = struct {
     const testing = std.testing;
     const kit = @import("lib_ui");
@@ -671,7 +809,9 @@ const tests = struct {
             .{ .id = 2, .name = .from("Wave"), .version = .from("Start"), .kind = .from("Emotes"), .about = .from("emote/wave_start") },
             .{ .id = 3, .name = .from("Heat Wave"), .kind = .from("Actions"), .groups = .from(&[_]skry.String{ .from("BLM"), .from("RDM") }), .words = .from("Calor") },
             .{ .id = 4, .name = .from("Bow"), .kind = .from("Emotes"), .groups = .from(&[_]skry.String{.from("Special")}) },
-            .{ .id = 5, .name = .from("wave"), .kind = .from("Files"), .isMinor = true },
+            .{ .id = 5, .name = .from("wave"), .kind = .from("Files"), .number = .from("41"), .isMinor = true },
+            .{ .id = 6, .name = .from("Nod"), .version = .from("Loop"), .kind = .from("Emotes"), .about = .from("emote/nod41"), .number = .from("7") },
+            .{ .id = 7, .name = .from("Nod"), .version = .from("Start"), .kind = .from("Emotes"), .number = .from("8") },
         };
 
         fn init(t: *Test) !void {
@@ -695,7 +835,7 @@ const tests = struct {
         var t: Test = .{};
         try t.init();
         defer t.h.deinit();
-        try t.expect(&.{ "Wave", "Heat Wave", "Bow" });
+        try t.expect(&.{ "Wave", "Heat Wave", "Bow", "Nod" });
         try testing.expectEqual(2, t.c.rows.items[0].items.items.len);
         t.c.typedText("wave");
         try t.expect(&.{ "Wave", "Heat Wave", "wave" });
@@ -704,14 +844,49 @@ const tests = struct {
         t.c.typedText("calor");
         try t.expect(&.{"Heat Wave"});
         t.c.typedText("start");
-        try t.expect(&.{"Wave"});
+        try t.expect(&.{ "Wave", "Nod" });
         t.c.typedText("");
         t.c.setTab(0);
-        try t.expect(&.{ "Wave", "Bow" });
+        try t.expect(&.{ "Wave", "Bow", "Nod" });
         t.c.setGroup(2);
         try t.expect(&.{"Bow"});
         t.c.setTab(2);
         try t.expect(&.{"wave"});
+        // A whole number comes first, even a file's, and picks the version it's of
+        t.c.setTab(Chooser.all_tab);
+        t.c.typedText("41");
+        try t.expect(&.{ "wave", "Nod" });
+        t.c.typedText("8");
+        t.c.moved(0);
+        try testing.expectEqual(7, t.picked);
+    }
+
+    test "each title's goes on from where it was left, the next time too" {
+        var t: Test = .{};
+        try t.init();
+        defer t.h.deinit();
+        t.c.typedText("e");
+        t.c.setTab(0);
+        t.c.setGroup(1);
+        try t.expect(&.{"Wave"});
+        // The other title's is its own
+        t.c.open("Face", &Test.items);
+        try t.expect(&.{ "Wave", "Heat Wave", "Bow", "Nod" });
+        t.c.moved(2);
+        t.c.close();
+        t.c.drop();
+        t.c = try .create(&t.h.plugins[0].things, .{ .key = .from("test") }, .init(&t, Test.pick), .none);
+        t.c.open("Body", &Test.items);
+        try testing.expectEqualStrings("e", t.c.text.get());
+        try testing.expectEqualStrings("General", t.c.group);
+        try t.expect(&.{"Wave"});
+        t.c.open("Face", &Test.items);
+        try testing.expectEqualStrings("", t.c.text.get());
+        try testing.expectEqual(2, t.c.at);
+        // Its kind's gone
+        t.c.open("Body", Test.items[2..3]);
+        try testing.expectEqual(.all, std.meta.activeTag(t.c.tab));
+        try t.expect(&.{"Heat Wave"});
     }
 
     test "one's tried and put back, and starred and recent ones are there the next time" {

@@ -114,6 +114,8 @@ fn depthOf(part: []const u8) u32 {
     if (std.mem.eql(u8, part, "tweakKeys")) return 1;
     // Its plugin and key
     if (std.mem.eql(u8, part, "windows") or std.mem.eql(u8, part, "windowScopes")) return 2;
+    // Its plugin, key and part
+    if (std.mem.eql(u8, part, "choosers")) return 3;
     // Its plugin, whether it's values or scopes, then its group and its own
     return if (std.mem.eql(u8, part, "settings")) 4 else 0;
 }
@@ -274,6 +276,7 @@ const tests = struct {
         var log: Log = .init(testing.allocator);
         defer log.deinit();
         const size: Place = .{ .in = .all, .path = &.{ "settings", "example.a", "values", "Example.look", "size" } };
+        const starred: Place = .{ .in = .all, .path = &.{ "choosers", "example.a", "animations", "starred" } };
 
         {
             var c: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
@@ -283,6 +286,7 @@ const tests = struct {
             try c.write(.tweaks, "{\"on\":[]}");
             try c.write(.tweaks, null);
             try c.write(size, "[3]");
+            try c.write(starred, "[\"Emotes/Wave\"]");
             c.flush();
         }
         {
@@ -306,6 +310,9 @@ const tests = struct {
             const was = (try c.read(testing.allocator, size)).?;
             defer testing.allocator.free(was);
             try testing.expectEqualStrings("[3]", was);
+            const stars = (try c.read(testing.allocator, starred)).?;
+            defer testing.allocator.free(stars);
+            try testing.expectEqualStrings("[\"Emotes/Wave\"]", stars);
             try testing.expectEqual(0, log.entries.len);
         }
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "nope" });

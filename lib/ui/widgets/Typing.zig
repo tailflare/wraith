@@ -1,4 +1,4 @@
-//! Typing a value into something dragged or picked, one at a time. Starts with Ctrl or Shift click. Enter or a click away sets it, Escape cancels.
+//! Typing a value into something dragged or picked, one at a time. Starts with a click, or a Ctrl or Shift click where a plain one does something else. Enter or a click away sets it, Escape cancels.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;

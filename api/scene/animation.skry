@@ -8,6 +8,12 @@ struct AnimationClip {
     /// In seconds. 0 for one the game hasn't loaded, which it is once it's played.
     length: f64,
 
+    /// How many frames a second it was made at.
+    frameRate: f64 = 30,
+
+    /// The game's own number for it, which it's also found and typed by.
+    number: ?u64 = null,
+
     loops: bool = false,
 
     /// The only slot it plays in. Null for any.
@@ -25,7 +31,7 @@ struct AnimationClip {
     /// The file it's from.
     file: string = "",
 
-    /// What else finds it, like its number or what else uses it.
+    /// What else finds it, like what else uses it.
     words: string = "",
 
     /// The picture for it.

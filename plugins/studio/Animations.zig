@@ -6,6 +6,7 @@ const math = @import("wraith_math").Wraith.Math;
 const Cast = @import("Cast.zig");
 const pose = @import("pose.zig");
 const Steps = @import("Steps.zig");
+const Studio = @import("wraith_studio").Wraith.Studio;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -29,6 +30,9 @@ target: ?Target = null,
 
 /// Which of a clip's names was picked, by its index.
 named: std.hash_map.Auto(W.PartId, u32) = .empty,
+
+/// Times are in frames, not seconds.
+in_frames: bool,
 
 /// Slots the player added, shown with nothing in them.
 added: std.ArrayList(Place) = .empty,
@@ -58,7 +62,28 @@ const Row = struct {
     is_over: bool = false,
 };
 
-const Clip = struct { id: ?W.PartId = null, length: f64 = 0, picture: u64 = 0 };
+const Clip = struct {
+    id: ?W.PartId = null,
+    length: f64 = 0,
+    picture: u64 = 0,
+
+    /// Frames a second.
+    rate: f64 = 30,
+
+    /// What's rounded off a time, in frames.
+    const slack = 0.001;
+
+    /// The frame that's shown at `at` seconds.
+    fn frameAt(clip: *const Clip, at: f64) f64 {
+        return @floor(at * clip.rate + slack);
+    }
+
+    /// Where the frame after or before the one at `at` seconds starts, up to its ends.
+    fn beside(clip: *const Clip, at: f64, is_next: bool) f64 {
+        const to = if (is_next) clip.frameAt(at) + 1 else @ceil(at * clip.rate - slack) - 1;
+        return std.math.clamp(to / clip.rate, 0, clip.length);
+    }
+};
 
 const Target = struct {
     place: Place,
@@ -76,7 +101,7 @@ const Target = struct {
 const name_w = 76;
 
 pub fn init(a: std.mem.Allocator, api: W.Api, picker: W.Picker, cast: *const Cast, steps: *Steps) Animations {
-    return .{ .a = a, .api = api, .picker = picker, .cast = cast, .steps = steps, .arena = .init(a) };
+    return .{ .a = a, .api = api, .picker = picker, .cast = cast, .steps = steps, .in_frames = api.settings().of(Studio.AnimationView).get().frames, .arena = .init(a) };
 }
 
 pub fn deinit(x: *Animations) void {
@@ -176,7 +201,9 @@ fn shown(x: *Animations, ui: Ui.View, entity: W.EntityId, clips: []const W.Anima
     const counts = try a.alloc(usize, slots.len);
     @memset(counts, 0);
     var anywhere: usize = 0;
+    var has_numbers = false;
     for (clips) |clip| {
+        has_numbers = has_numbers or clip.number.get() != null;
         const id = clip.slot.get() orelse {
             anywhere += 1;
             continue;
@@ -212,7 +239,7 @@ fn shown(x: *Animations, ui: Ui.View, entity: W.EntityId, clips: []const W.Anima
     top.with(.{ .key = .from("again"), .size = .small, .enabled = plays.len > 0, .icon = .from("skip-back"), .tip = .from("All from their start") }).button("", .init(all, All.restart));
     top.with(.{ .key = .from("stop"), .size = .small, .enabled = plays.len > 0, .icon = .from("rotate-ccw"), .tip = .from("All back to the game's") }).button("", .init(all, All.stop));
 
-    for (rows) |row| try x.slotRow(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "slot {d}", .{idOf(row.place.slot)})), .spacing = 4 }).column(), row, clips);
+    for (rows) |row| try x.slotRow(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "slot {d}", .{idOf(row.place.slot)})), .spacing = 4 }).column(), row, clips, has_numbers);
     if (left.items.len == 0) return;
     const menu = ui.with(.{ .key = .from("add"), .icon = .from("plus"), .size = .small, .tip = .from("Play something in another slot") }).menu("Add");
     for (left.items, left_counts.items) |row, n| menu.with(.{ .key = .from(row.name) }).command(try std.fmt.allocPrint(a, "{s} ({d})", .{ row.name, n }), &.{}, .init(row, add));
@@ -227,7 +254,7 @@ fn rowOf(x: *Animations, place: Place, name: []const u8, clips: []const W.Animat
         const at = x.indexOf(clips, p.clip) orelse continue;
         if ((p.slot.get() orelse clips[at].slot.get()) != place.slot) continue;
         row.play = p;
-        row.clip = .{ .id = p.clip, .length = clips[at].length, .picture = x.pictureOf(&clips[at]) };
+        row.clip = .{ .id = p.clip, .length = clips[at].length, .picture = x.pictureOf(&clips[at]), .rate = if (clips[at].frameRate > 0) clips[at].frameRate else 30 };
         break;
     }
     row.is_over = x.isOver(row);
@@ -249,7 +276,7 @@ fn indexOf(x: *const Animations, clips: []const W.AnimationClip, id: W.PartId) ?
     } else null;
 }
 
-fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationClip) !void {
+fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationClip, has_numbers: bool) !void {
     const a = x.arena.allocator();
     const top = ui.with(.{ .key = .from("top"), .spacing = 4 }).row();
     top.with(.{ .width = name_w, .cut = true, .tone = .quiet }).text(row.name);
@@ -260,16 +287,28 @@ fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationCli
         break :label if (clip.version.len > 0) try std.fmt.allocPrint(a, "{s}, {s}", .{ clip.name.slice(), clip.version.slice() }) else clip.name.slice();
     } else "Game's";
     const is_open = if (x.target) |t| x.isOpen() and std.meta.eql(t.place, row.place) else false;
-    top.with(.{ .key = .from("clip"), .grow = 1, .cut = true, .on = is_open, .tone = if (at == null) .quiet else .plain, .tip = .from("Choose what to play") }).button(label, .init(row, search));
+    const number = if (at) |i| if (clips[i].number.get()) |number| try std.fmt.allocPrint(a, "{d}", .{number}) else "" else "";
+    var tip: std.ArrayList(u8) = .empty;
+    if (at) |i| if (clips[i].file.len > 0) try tip.appendSlice(a, clips[i].file.slice());
+    if (number.len > 0) try tip.appendSlice(a, if (tip.items.len > 0) try std.fmt.allocPrint(a, "  {s}", .{number}) else number);
+    if (tip.items.len > 0) try tip.append(a, '\n');
+    try tip.appendSlice(a, if (has_numbers) "Click to choose what to play, or Ctrl or Shift click to type its ID" else "Choose what to play");
+    const place = top.with(.{ .key = .from("clip"), .grow = 1 }).row();
+    if (has_numbers) place.typed(number, .init(row, playNumber));
+    place.with(.{ .key = .from("name"), .grow = 1, .cut = true, .on = is_open, .tone = if (at == null) .quiet else .plain, .tip = .from(tip.items) }).button(label, .init(row, search));
     if (row.play) |*p| {
         const runs = p.since.get() != null and !row.is_over;
         top.with(.{ .key = .from("play"), .size = .small, .icon = .from(if (runs) "pause" else "play"), .tip = .from(if (runs) "Pause" else "Play") }).button("", .init(row, toggle));
         top.with(.{ .key = .from("loops"), .size = .small, .icon = .from("repeat"), .on = p.loops, .tip = .from("Loop") }).button("", .init(row, setLoops));
+        top.with(.{ .key = .from("real"), .size = .small, .icon = .from("clock"), .on = p.source == .real, .tip = .from("Play on while the game is paused or slowed") }).button("", .init(row, setReal));
         top.with(.{ .key = .from("stop"), .size = .small, .icon = .from("x"), .tip = .from("Back to the game's") }).button("", .init(row, stop));
         const under = ui.with(.{ .key = .from("under"), .spacing = 4 }).row();
+        const has_length = row.clip.length > 0;
+        under.with(.{ .key = .from("back"), .size = .small, .enabled = has_length, .icon = .from("chevron-left"), .tip = .from("The frame before") }).button("", .init(row, stepBack));
         under.with(.{ .key = .from("time"), .grow = 1 }).live(1, .init(row, time));
+        under.with(.{ .key = .from("next"), .size = .small, .enabled = has_length, .icon = .from("chevron-right"), .tip = .from("The next frame") }).button("", .init(row, stepOn));
         under.with(.{ .key = .from("rate"), .width = 64, .tip = .from("Speed") }).number("", p.rate, .{ .min = 0, .max = 4, .step = 0.05, .unit = .from("x"), .speed = 0.01 }, .init(row, setRate));
-        under.with(.{ .key = .from("real"), .size = .small, .icon = .from("clock"), .on = p.source == .real, .tip = .from("Play on while the game is paused or slowed") }).button("", .init(row, setReal));
+        under.with(.{ .key = .from("frames"), .size = .small, .icon = .from("film"), .on = x.in_frames, .tip = .from("Time in frames") }).button("", .init(x, setFrames));
     }
     if (is_open) {
         x.target.?.clip = row.clip.id;
@@ -281,8 +320,21 @@ fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationCli
 fn time(row: *Row, ui: Ui.View) void {
     const p = row.play orelse return;
     var buffer: [64]u8 = undefined;
-    const unit = std.fmt.bufPrint(&buffer, " / {d:.2} s", .{row.clip.length}) catch unreachable;
-    ui.with(.{ .enabled = row.clip.length > 0 }).slider("", row.of.api.scene().played(row.place.entity, p), .{ .min = 0, .max = row.clip.length, .step = 0.01, .unit = .from(unit) }, .init(row, seek));
+    const clip = &row.clip;
+    const played = row.of.api.scene().played(row.place.entity, p);
+    const in = ui.with(.{ .key = .from(if (row.of.in_frames) "frames" else "seconds"), .enabled = clip.length > 0 });
+    if (row.of.in_frames) {
+        const last = clip.frameAt(clip.length);
+        const unit = std.fmt.bufPrint(&buffer, " / {d} f", .{last}) catch unreachable;
+        return in.slider("", clip.frameAt(played), .{ .min = 0, .max = last, .step = 1, .unit = .from(unit) }, .init(row, seekFrame));
+    }
+    const unit = std.fmt.bufPrint(&buffer, " / {d:.2} s", .{clip.length}) catch unreachable;
+    in.slider("", @round(played * 100) / 100, .{ .min = 0, .max = clip.length, .step = 0.01, .unit = .from(unit) }, .init(row, seek));
+}
+
+fn setFrames(x: *Animations) void {
+    x.in_frames = !x.in_frames;
+    x.api.settings().of(Studio.AnimationView).set(.{ .frames = x.in_frames });
 }
 
 fn drawPicture(row: *Row, d: Ui.Draw, size: math.Vec2f) void {
@@ -345,6 +397,7 @@ fn open(x: *Animations, row: *Row) !void {
             .kind = clip.kind,
             .groups = clip.groups,
             .about = clip.file,
+            .number = if (clip.number.get()) |number| .from(try std.fmt.allocPrint(a, "{d}", .{number})) else .empty,
             .words = clip.words,
             .detail = if (clip.length > 0) .from(try std.fmt.allocPrint(a, "{d:.2} s", .{clip.length})) else .empty,
             .picture = x.pictureOf(clip),
@@ -360,18 +413,54 @@ fn picked(x: *Animations, to: ?u64) void {
     const index = to orelse return x.put(t.place, t.clip, t.before, "Put animation back");
     if (index >= t.clips.len) return;
     const clip = t.clips[@intCast(index)];
-    x.named.put(x.a, clip, @intCast(index)) catch {};
-    const now = x.playIn(t.place, t.clip);
+    x.playClip(t.place, t.clip, clip, @intCast(index));
+    t.clip = clip;
+}
+
+/// From its start, as what's in the slot plays. `was` is that one's clip, and `index` which of the names `clip` has.
+fn playClip(x: *Animations, place: Place, was: ?W.PartId, clip: W.PartId, index: u32) void {
+    x.named.put(x.a, clip, index) catch {};
+    const now = x.playIn(place, was);
     const source: W.TimeSource = if (now) |p| p.source else .simulation;
-    x.put(t.place, t.clip, .{
-        .slot = if (t.place.slot) |slot| .from(slot) else .none,
+    x.put(place, was, .{
+        .slot = if (place.slot) |slot| .from(slot) else .none,
         .clip = clip,
         .loops = if (now) |p| p.loops else true,
         .rate = if (now) |p| p.rate else 1,
-        .since = .from(x.api.time().now(t.place.entity, source)),
+        .since = .from(x.api.time().now(place.entity, source)),
         .source = source,
     }, "Play animation");
-    t.clip = clip;
+}
+
+/// The one with a typed number, in its own slot if it doesn't play in this one.
+fn playNumber(row: *Row, text: []const u8) void {
+    const x = row.of;
+    const typed = std.mem.trim(u8, text, " \t#");
+    if (typed.len == 0) return;
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return;
+    defer v.drop();
+    const clips = (scene.components(W.AnimationClips).read(v, row.place.entity) orelse return).clips.slice();
+    const at = numbered(clips, std.fmt.parseInt(u64, typed, 10) catch null) orelse {
+        const said = std.fmt.allocPrint(x.a, "No animation has the ID {s}.", .{typed}) catch return;
+        defer x.a.free(said);
+        _ = x.api.toasts().push(.{ .title = .from("Animations"), .text = .from(said) });
+        return;
+    };
+    const clip = &clips[at];
+    const place: Place = .{ .entity = row.place.entity, .slot = clip.slot.get() orelse row.place.slot };
+    const was = for (x.rows.items) |one| {
+        if (std.meta.eql(one.place, place)) break one.clip.id;
+    } else null;
+    x.playClip(place, was, clip.id, @intCast(at));
+}
+
+fn numbered(clips: []const W.AnimationClip, number: ?u64) ?usize {
+    const wanted = number orelse return null;
+    return for (clips, 0..) |*clip, i| {
+        if (clip.number.get() == wanted) break i;
+    } else null;
 }
 
 fn add(row: *Row) void {
@@ -406,6 +495,27 @@ fn seek(row: *Row, to: f64) void {
     x.pause(row.place.entity, &p, p.since.get() == null);
     p.at = to;
     // It's shown there before the next build
+    row.play = p;
+    x.put(row.place, row.clip.id, p, "Animation time");
+}
+
+fn seekFrame(row: *Row, to: f64) void {
+    seek(row, @min(to / row.clip.rate, row.clip.length));
+}
+
+fn stepBack(row: *Row) void {
+    row.of.step(row, false);
+}
+
+fn stepOn(row: *Row) void {
+    row.of.step(row, true);
+}
+
+/// Pauses it a frame on or back.
+fn step(x: *Animations, row: *Row, is_next: bool) void {
+    var p = x.playIn(row.place, row.clip.id) orelse return;
+    x.pause(row.place.entity, &p, true);
+    p.at = row.clip.beside(p.at, is_next);
     row.play = p;
     x.put(row.place, row.clip.id, p, "Animation time");
 }
@@ -518,3 +628,29 @@ const All = struct {
         x.set(all.entity, plays.items, if (how == .restart) "Restart animations" else if (runs) "Pause animations" else "Play animations");
     }
 };
+
+const tests = struct {
+    const testing = std.testing;
+
+    test "a frame's gone to and shown as itself, however its time's rounded" {
+        const clip: Clip = .{ .length = @as(f32, 58.0 / 30.0), .rate = 30 };
+        try testing.expectEqual(58, clip.frameAt(clip.length));
+        var at: f64 = 0;
+        for (1..59) |frame| {
+            at = @as(f32, @floatCast(clip.beside(at, true)));
+            try testing.expectEqual(@as(f64, @floatFromInt(frame)), clip.frameAt(at));
+        }
+        try testing.expectEqual(clip.length, clip.beside(at, true));
+        at = clip.beside(at, false);
+        try testing.expectEqual(57, clip.frameAt(at));
+        // Between two, it's either
+        try testing.expectEqual(12, clip.frameAt(12.5 / 30.0));
+        try testing.expectApproxEqAbs(12.0 / 30.0, clip.beside(12.5 / 30.0, false), 1e-9);
+        try testing.expectApproxEqAbs(13.0 / 30.0, clip.beside(12.5 / 30.0, true), 1e-9);
+        try testing.expectEqual(0, clip.beside(0, false));
+    }
+};
+
+test {
+    _ = tests;
+}

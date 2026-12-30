@@ -1,4 +1,4 @@
-//! Number controls: sliders, dragged numbers and steppers, with optional steps, typed with Ctrl or Shift click.
+//! Number controls: sliders, dragged numbers and steppers, with optional steps, typed with a click.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -33,7 +33,7 @@ pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f64)
     var widest = s.width(text);
     var end_buf: [64]u8 = undefined;
     for ([_]f64{ range.min, range.max }) |end| widest = @max(widest, s.width(std.fmt.bufPrint(&end_buf, "{d:.[1]}", .{ end, most }) catch ""));
-    const said = @max(said_w, @min(@ceil(widest + s.width(unit)) + 18, r.w / 2));
+    const said = @max(said_w, @min(@ceil(widest + s.width(unit)) + 18, r.w * 2 / 3));
     var to = value;
     var part: f32 = if (wide > 0) @floatCast(std.math.clamp((value - range.min) / wide, 0, 1)) else 0;
     if (w.track("track", .{ .x = r.x + knob_reach, .y = r.y + 4, .w = @max(r.w - said - 2 * knob_reach, 20), .h = r.h - 8 }, &part)) to = snapped(range, range.min + part * wide);
@@ -78,7 +78,7 @@ pub const Number = struct {
     differ: bool = false,
 };
 
-/// A number that's dragged sideways, a tenth as fast with Alt. Returns the new value.
+/// A number that's dragged sideways, a tenth as fast with Alt, and typed with a click. Returns the new value.
 pub fn number(w: *Widgets, id: [*:0]const u8, r: Rect, o: Number, value: f64) ?f64 {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
@@ -98,14 +98,24 @@ pub fn number(w: *Widgets, id: [*:0]const u8, r: Rect, o: Number, value: f64) ?f
     const io = c.ImGui_GetIO();
     if (s.hover > 0.5 or s.held) c.ImGui_SetMouseCursor(c.ImGuiMouseCursor_ResizeEW);
     face(w, r, o.tag, o.tint orelse w.theme.colors.dim, if (o.differ) "-" else figure(w, r.w - 22, value, unit, range.step), if (s.held) 1 else s.hover, s.held);
-    if (done and Widgets.typesInstead()) w.typeOver(me, if (o.differ) "" else std.fmt.allocPrint(w.scratch(), "{d}", .{value}) catch "");
-    if (!s.held or Widgets.typesInstead()) return null;
+    const is_dragged = io.*.MouseDragMaxDistanceSqr[0] > io.*.MouseDragThreshold * io.*.MouseDragThreshold;
+    if (if (Widgets.typesInstead()) done else s.clicked and !is_dragged) w.typeOver(me, if (o.differ) "" else std.fmt.allocPrint(w.scratch(), "{d}", .{value}) catch "");
+    if (c.ImGui_IsItemActivated()) w.grip = .{};
+    if (!s.held or !is_dragged or Widgets.typesInstead()) return null;
+    const mouse = io.*.MousePos.x;
+    // It starts from there, so it doesn't jump by what it took to be a drag
+    const from = w.grip.at orelse (mouse - io.*.MouseDelta.x);
+    w.grip.at = mouse;
+    if (from == mouse) return null;
     const speed = if (range.speed > 0) range.speed else if (range.step > 0) range.step else if (bounded and std.math.isFinite(range.max - range.min)) (range.max - range.min) / 400 else @max(@abs(value) * 0.002, 0.005);
-    var to = value + io.*.MouseDelta.x * speed * @as(f64, if (io.*.KeyAlt) 0.1 else 1);
-    if (to == value) return null;
+    const by = speed * @as(f64, if (io.*.KeyAlt) 0.1 else 1);
+    const wanted = value + (mouse - from) * by;
+    var to = wanted;
     if (range.step > 0) {
-        const from = if (std.math.isFinite(range.min)) range.min else 0;
-        to = from + @round((to - from) / range.step) * range.step;
+        const first = if (std.math.isFinite(range.min)) range.min else 0;
+        to = first + @round((wanted - first) / range.step) * range.step;
+        // What's left over counts for the next
+        w.grip.at = @floatCast(mouse - (wanted - to) / by);
     }
     if (bounded) to = std.math.clamp(to, range.min, range.max);
     return if (to != value) to else null;

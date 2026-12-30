@@ -5,6 +5,7 @@ const math = @import("lib_math");
 const skry = @import("wraith_ui").skry;
 const Skry = @import("wraith_ui").Skry;
 const Editor = @import("Editor.zig");
+const Layout = @import("Layout.zig");
 const Panel = @import("Panel.zig");
 const Tree = @import("Tree.zig");
 const Id = Tree.Id;
@@ -1262,13 +1263,82 @@ test "a toolbar's menu, search and number" {
     }
     t.s.button(.left, false);
     t.frames(2);
-    try testing.expectEqual(25, x.value);
+    try testing.expectEqual(20, x.value);
+    // Not typed after a drag, but with a click, or one that's meant to
+    write(&t, "7", c.ImGuiKey_Enter);
+    try testing.expectEqual(20, x.value);
+    t.click(230, 17);
+    t.frames(3);
+    write(&t, "40", c.ImGuiKey_Enter);
+    try testing.expectEqual(40, x.value);
     t.s.key(c.ImGuiMod_Ctrl, true);
     t.click(230, 17);
     t.s.key(c.ImGuiMod_Ctrl, false);
     t.frames(3);
     write(&t, "400", c.ImGuiKey_Enter);
     try testing.expectEqual(100, x.value);
+}
+
+/// A number whose steps are 4 pixels each, and a button that's typed over.
+const TypedOver = struct {
+    value: f64 = 0,
+    clicks: u32 = 0,
+    text: [8]u8 = undefined,
+    len: usize = 0,
+
+    fn build(x: *TypedOver, ui: Ui.View) void {
+        ui.with(.{ .width = 200 }).number("", x.value, .{ .step = 1, .speed = 0.25 }, .init(x, setValue));
+        const place = ui.row();
+        place.typed("12", .init(x, setText));
+        place.with(.{ .grow = 1 }).button("Wave", .init(x, click));
+    }
+
+    fn setValue(x: *TypedOver, to: f64) void {
+        x.value = to;
+    }
+
+    fn setText(x: *TypedOver, text: []const u8) void {
+        @memcpy(x.text[0..text.len], text);
+        x.len = text.len;
+    }
+
+    fn click(x: *TypedOver) void {
+        x.clicks += 1;
+    }
+};
+
+test "a slow drag adds up to a number's steps, and a button's typed over with Ctrl or Shift" {
+    var x: TypedOver = .{};
+    var t: Test = undefined;
+    try t.init(&x, TypedOver.build);
+    defer t.deinit();
+    t.frames(2);
+    t.at(100, 18);
+    t.s.button(.left, true);
+    t.frames(1);
+    for (1..29) |i| {
+        t.s.mouse(.{ .x = 100 + @as(f32, @floatFromInt(i)), .y = 18 });
+        t.frames(2);
+    }
+    t.s.button(.left, false);
+    t.frames(2);
+    // From where it took to be a drag
+    try testing.expect(x.value == 5 or x.value == 6);
+
+    const y = t.p.tree.?.root.first.?.next.?.at.y + 18;
+    t.click(100, y);
+    t.frames(3);
+    try testing.expectEqual(1, x.clicks);
+    t.s.key(c.ImGuiMod_Shift, true);
+    t.click(100, y);
+    t.s.key(c.ImGuiMod_Shift, false);
+    t.frames(3);
+    write(&t, "34", c.ImGuiKey_Enter);
+    try testing.expectEqual(1, x.clicks);
+    try testing.expectEqualStrings("34", x.text[0..x.len]);
+    t.click(100, y);
+    t.frames(3);
+    try testing.expectEqual(2, x.clicks);
 }
 
 test "a row's commands are on its right click, or by their keys where the keyboard is" {
@@ -1676,6 +1746,30 @@ const FullBar = struct {
         row.with(.{ .cut = true }).text("A game with a long name");
     }
 };
+
+const Tight = struct {
+    fn build(_: *Tight, ui: Ui.View) void {
+        const row = ui.row();
+        const said = row.with(.{ .grow = 1, .cut = true }).column().row();
+        said.with(.{ .cut = true }).text("a/path/that/is/much/longer/than/there/is/any/room/for/in/one/line");
+        said.text("(14743)");
+        row.text("15.33 s");
+    }
+};
+
+test "only what may be cut short is, while that makes room for the rest" {
+    var x: Tight = .{};
+    var t: Test = undefined;
+    try t.init(&x, Tight.build);
+    defer t.deinit();
+    t.frames(2);
+    const row = t.p.tree.?.root.first.?;
+    const said = row.first.?.first.?;
+    const layout: Layout = .{ .l = &t.p.laid, .w = &t.s.ui };
+    for ([_]*const Tree.Node{ said.first.?.next.?, row.first.?.next.? }) |whole| try testing.expectEqual(layout.natural(whole), whole.at.w);
+    try testing.expect(said.first.?.at.w > 20);
+    try testing.expectApproxEqAbs(row.at.w, row.first.?.next.?.at.right(), 0.1);
+}
 
 test "a full title bar cuts what may be cut short, and none of its tabs" {
     var x: FullBar = .{};
@@ -2127,8 +2221,8 @@ test "what's over a canvas has the mouse there, and several numbers are dragged 
     t.at(left, number);
     t.s.button(.left, true);
     t.frames(1);
-    for (1..4) |i| {
-        t.s.mouse(.{ .x = left + @as(f32, @floatFromInt(i)), .y = number });
+    for ([_]f32{ 5, 7, 8 }) |by| {
+        t.s.mouse(.{ .x = left + by, .y = number });
         t.frames(2);
     }
     t.s.button(.left, false);
@@ -2288,8 +2382,8 @@ test "one axis of several places is dragged by as much on each, with the others 
     t.at(left, 8 + 12);
     t.s.button(.left, true);
     t.frames(1);
-    for (1..4) |i| {
-        t.s.mouse(.{ .x = left + @as(f32, @floatFromInt(i)), .y = 8 + 12 });
+    for ([_]f32{ 5, 7, 8 }) |by| {
+        t.s.mouse(.{ .x = left + by, .y = 8 + 12 });
         t.frames(2);
     }
     t.s.button(.left, false);

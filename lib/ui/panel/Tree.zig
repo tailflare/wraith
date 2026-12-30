@@ -97,6 +97,9 @@ pub const Node = struct {
     /// What double clicking it does.
     doubled: ?*Node = null,
 
+    /// What typing over it does.
+    typed: ?*Node = null,
+
     /// Drawn behind its contents.
     backdrop: ?*Node = null,
 
@@ -156,7 +159,7 @@ pub const Node = struct {
     /// It's something in its place, not a command or what floats over it.
     pub fn isSeen(n: *const Node) bool {
         return switch (n.what) {
-            .command, .commands, .line, .press, .doubled, .dialog, .aside, .backdrop, .corner, .over => false,
+            .command, .commands, .line, .press, .doubled, .typed, .dialog, .aside, .backdrop, .corner, .over => false,
             else => true,
         };
     }
@@ -206,6 +209,7 @@ pub const What = union(enum) {
     button: struct { label: [:0]const u8, clicked: Given("button", 2) },
     press: Given("press", 1),
     doubled: Given("doubled", 1),
+    typed: struct { now: [:0]const u8, changed: Given("typed", 2) },
 
     /// `busy` from its click until it finishes.
     action: struct { label: [:0]const u8, run: Given("action", 2), busy: bool = false },
@@ -432,6 +436,7 @@ fn tryPut(t: *Tree, in: *Node, node: Node) error{OutOfMemory}!*Node {
     if (n.what == .command or n.what == .commands) in.commands = true;
     if (n.what == .press) in.press = n;
     if (n.what == .doubled) in.doubled = n;
+    if (n.what == .typed) in.typed = n;
     if (n.what == .backdrop) in.backdrop = n;
     if (n.what == .corner) in.corner = n;
     if (n.what == .over and in.over == null) in.over = n;
