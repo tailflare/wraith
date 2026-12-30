@@ -341,7 +341,7 @@ pub const Chooser = struct {
     fn build(c: *Chooser, ui: Ui.View) !void {
         const a = c.said.allocator();
         const key = try std.fmt.allocPrint(a, "chooser {d}", .{c.opened});
-        const in = ui.with(.{ .key = .from(key) }).aside(c.size, .owned(c.held(), escape, letGo));
+        const in = ui.with(.{ .key = .from(key) }).aside(c.size, .owned(c.held(), leave, letGo));
         const top = in.row();
         top.with(.{ .grow = 1, .cut = true }).heading(c.title);
         top.with(.{ .icon = .from("x"), .size = .small, .tip = .from("Close (Enter)") }).button("", .owned(c.held(), close, letGo));
@@ -419,21 +419,25 @@ pub const Chooser = struct {
     /// Row `i`, asked for by the panel at any time.
     fn described(c: *Chooser, ui: Ui.View, i: u64) void {
         if (i >= c.found.items.len) return;
-        const row = &c.rows.items[c.found.items[@intCast(i)].row];
+        const at = c.found.items[@intCast(i)].row;
+        const row = &c.rows.items[at];
         const picked_at = if (c.now) |id| row.has(id) else null;
         const item = &row.items.items[picked_at orelse 0];
         ui.doubled(.owned(c.held(), close, letGo));
         if (c.has_pictures) if (Tile.make(c, item.picture, row.name)) |tile| ui.with(.{ .width = 34 }).canvas(34, .owned(tile, Tile.draw, Tile.drop));
         const said = ui.with(.{ .grow = 1, .spacing = 1 }).column();
-        said.with(.{ .cut = true, .tone = if (picked_at != null) .main else .plain }).text(row.name);
-        if (item.about.len > 0) said.with(.{ .cut = true, .size = .small, .tone = .quiet }).text(item.about);
+        // These have only the room the rest leaves
+        said.with(.{ .grow = 1, .cut = true, .tone = if (picked_at != null) .main else .plain }).text(row.name);
+        if (item.about.len > 0) said.with(.{ .grow = 1, .cut = true, .size = .small, .tone = .quiet }).text(item.about);
         if (row.items.items.len > 1) {
-            const versions = ui.with(.{ .spacing = 4 }).row();
-            for (row.items.items, 0..) |one, v| versions.with(.{ .size = .small, .on = picked_at == v }).button(one.version, c.press(pickId, one.id));
+            const versions = gpa.alloc(skry.String, row.items.items.len) catch return;
+            defer gpa.free(versions);
+            for (versions, row.items.items) |*to, one| to.* = .from(one.version);
+            ui.with(.{ .size = .small, .on = picked_at != null }).choice("", versions, @intCast(picked_at orelse 0), c.versionPick(at));
         }
         if (item.detail.len > 0) ui.with(.{ .size = .small, .tone = .quiet }).text(item.detail);
         const is_starred = c.starred.at(row.key) != null;
-        ui.with(.{ .size = .small, .icon = .from("star"), .on = is_starred, .tip = .from(if (is_starred) "Remove the star" else "Star") }).button("", c.press(star, c.found.items[@intCast(i)].row));
+        ui.with(.{ .size = .small, .icon = .from("star"), .on = is_starred, .tip = .from(if (is_starred) "Remove the star" else "Star") }).button("", c.press(star, at));
     }
 
     /// A row's picture, or the start of its name.
@@ -538,6 +542,10 @@ pub const Chooser = struct {
     }
 
     /// Closes it with what was there before.
+    fn leave(c: *Chooser, escaped: bool) void {
+        if (escaped) c.escape() else c.close();
+    }
+
     fn escape(c: *Chooser) void {
         c.is_open.store(false, .release);
         if (c.has_tried) c.picked.call(.{@as(?u64, null)});
@@ -551,6 +559,29 @@ pub const Chooser = struct {
     fn held(c: *Chooser) *Chooser {
         c.thing.ref();
         return c;
+    }
+
+    /// Picks a version of row `at`.
+    fn versionPick(c: *Chooser, at: u32) Given("choice", 4) {
+        const Held = struct {
+            c: *Chooser,
+            at: u32,
+
+            fn run(h: *@This(), version: u32) void {
+                if (h.at >= h.c.rows.items.len) return;
+                const items = h.c.rows.items[h.at].items.items;
+                if (version < items.len) h.c.choose(items[version].id);
+            }
+
+            fn drop(h: *@This()) void {
+                h.c.thing.unref();
+                gpa.destroy(h);
+            }
+        };
+        const h = gpa.create(Held) catch return .none;
+        h.* = .{ .c = c, .at = at };
+        c.thing.ref();
+        return .owned(h, Held.run, Held.drop);
     }
 
     fn press(c: *Chooser, comptime func: fn (c: *Chooser, value: u64) void, value: u64) Given("button", 2) {

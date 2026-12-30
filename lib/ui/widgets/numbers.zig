@@ -100,10 +100,13 @@ pub fn number(w: *Widgets, id: [*:0]const u8, r: Rect, o: Number, value: f64) ?f
     face(w, r, o.tag, o.tint orelse w.theme.colors.dim, if (o.differ) "-" else figure(w, r.w - 22, value, unit, range.step), if (s.held) 1 else s.hover, s.held);
     if (done and Widgets.typesInstead()) w.typeOver(me, if (o.differ) "" else std.fmt.allocPrint(w.scratch(), "{d}", .{value}) catch "");
     if (!s.held or Widgets.typesInstead()) return null;
-    const speed = if (range.speed > 0) range.speed else if (range.step > 0) range.step else if (bounded) (range.max - range.min) / 400 else @max(@abs(value) * 0.002, 0.005);
+    const speed = if (range.speed > 0) range.speed else if (range.step > 0) range.step else if (bounded and std.math.isFinite(range.max - range.min)) (range.max - range.min) / 400 else @max(@abs(value) * 0.002, 0.005);
     var to = value + io.*.MouseDelta.x * speed * @as(f64, if (io.*.KeyAlt) 0.1 else 1);
     if (to == value) return null;
-    if (range.step > 0) to = range.min + @round((to - range.min) / range.step) * range.step;
+    if (range.step > 0) {
+        const from = if (std.math.isFinite(range.min)) range.min else 0;
+        to = from + @round((to - from) / range.step) * range.step;
+    }
     if (bounded) to = std.math.clamp(to, range.min, range.max);
     return if (to != value) to else null;
 }

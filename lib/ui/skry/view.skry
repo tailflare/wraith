@@ -66,7 +66,7 @@ struct Choice {
     label: string,
 }
 
-/// With neither end, a number can be anything.
+/// With neither end, a number can be anything. An infinite end has no limit.
 struct Range {
     min: f64 = 0,
     max: f64 = 0,
@@ -335,6 +335,9 @@ trait View {
     /// As `vectors`, of how things are turned: in degrees, around X, then Y, then Z.
     fn rotations(values: []const Math.Quatd, changed: fn(to: []const Math.Quatd) void) void;
 
+    /// A swatch that opens a picker, with its hex, which can be typed. A dash where `values` differ, and one that's picked sets them all.
+    fn color(label: string, values: []const Math.Color, changed: fn(to: []const Math.Color) void) void;
+
     /// A small arrow that resets what it's beside. `tip` shows the old value.
     fn reset(tip: string, clicked: fn() void) void;
 
@@ -390,6 +393,6 @@ trait View {
     /// A double click anywhere in this place. A `press` hears each of its clicks too.
     fn doubled(clicked: fn() void) void;
 
-    /// A sheet beside the panel, level with this place and over what's there, shown while it's built. The rest can still be used. `closed` is called on Escape. As big as `size`, or as there's room for.
-    fn aside(size: Math.Vec2f, closed: fn() void) View;
+    /// A sheet beside the panel, level with this place and over what's there, shown while it's built. The rest can still be used. `closed` is called on Escape, and on a click away from both it and this place. As big as `size`, or as there's room for.
+    fn aside(size: Math.Vec2f, closed: fn(escaped: bool) void) View;
 }

@@ -587,6 +587,32 @@ pub fn Mat4(comptime T: type) type {
     };
 }
 
+/// Linear, so 0.5 is half as much light. Brighter than 1 is allowed.
+pub const Color = extern struct {
+    r: f32 = 0,
+    g: f32 = 0,
+    b: f32 = 0,
+
+    pub const white: Color = .{ .r = 1, .g = 1, .b = 1 };
+
+    /// From how screens and hex colours have it.
+    pub fn fromSrgb(r: f32, g: f32, b: f32) Color {
+        return .{ .r = linear(r), .g = linear(g), .b = linear(b) };
+    }
+
+    pub fn toSrgb(x: Color) [3]f32 {
+        return .{ curved(x.r), curved(x.g), curved(x.b) };
+    }
+
+    fn linear(x: f32) f32 {
+        return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
+    }
+
+    fn curved(x: f32) f32 {
+        return if (x <= 0.0031308) x * 12.92 else 1.055 * std.math.pow(f32, x, 1.0 / 2.4) - 0.055;
+    }
+};
+
 pub const Quatf = Quat(f32);
 pub const Quatd = Quat(f64);
 pub const Mat4f = Mat4(f32);
@@ -595,6 +621,12 @@ pub const Vec2d = Vec2(f64);
 pub const Vec4d = Vec4(f64);
 
 const testing = std.testing;
+
+test "a colour as screens have it" {
+    const grey: Color = .fromSrgb(0.5, 0, 1);
+    try testing.expectApproxEqAbs(0.214, grey.r, 1e-3);
+    for (grey.toSrgb(), [3]f32{ 0.5, 0, 1 }) |x, want| try testing.expectApproxEqAbs(want, x, 1e-4);
+}
 
 fn expectVec(want: Vec3f, got: Vec3f) !void {
     if (!want.approxEql(got, 1e-4)) {

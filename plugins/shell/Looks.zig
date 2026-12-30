@@ -1,4 +1,4 @@
-//! How `Wraith.Math`'s types are shown: vectors side by side, rotations as angles and matrices as a grid.
+//! How `Wraith.Math`'s types are shown: vectors side by side, rotations as angles, matrices as a grid and colours as swatches.
 
 const std = @import("std");
 const math = @import("wraith_math").Wraith.Math;
@@ -16,6 +16,7 @@ vec3fs: Whole(math.Vec3f),
 vec3ds: Whole(math.Vec3d),
 vec4fs: Numbers(math.Vec4f, Axes),
 vec4ds: Numbers(math.Vec4d, Axes),
+colors: Whole(math.Color),
 quatfs: Whole(math.Quatf),
 quatds: Whole(math.Quatd),
 mat4fs: Numbers(math.Mat4f, Cells),
@@ -29,10 +30,11 @@ pub fn start(l: *Looks, api: W.Api, a: std.mem.Allocator) void {
     }
 }
 
-/// One that the panel has all of, edited in f64.
+/// One that the panel has all of. Numbers are edited in f64.
 fn Whole(comptime T: type) type {
     const is_turn = T == math.Quatf or T == math.Quatd;
-    const Edited = if (is_turn) math.Quatd else math.Vec3d;
+    const is_color = T == math.Color;
+    const Edited = if (is_color) T else if (is_turn) math.Quatd else math.Vec3d;
     return struct {
         const Self = @This();
         const Shows = T;
@@ -44,10 +46,10 @@ fn Whole(comptime T: type) type {
             one.* = .{ .of = x, .value = value, .arena = one.arena };
             const values = value.all();
             const all = one.arena.allocator().alloc(Edited, values.len) catch return one.drop();
-            for (all, values) |*to, each| to.* = each.cast(f64);
+            for (all, values) |*to, each| to.* = if (is_color) each else each.cast(f64);
             const in = ui.with(.{ .enabled = value.canSet() });
             const given: skry.ConstSlice(Edited) = .from(@as([]const Edited, all));
-            if (is_turn) in.rotations(given.slice(), .owned(one, One.set, One.drop)) else in.vectors(given.slice(), alike(value.range()), .owned(one, One.set, One.drop));
+            if (is_color) in.color("", given.slice(), .owned(one, One.set, One.drop)) else if (is_turn) in.rotations(given.slice(), .owned(one, One.set, One.drop)) else in.vectors(given.slice(), alike(value.range()), .owned(one, One.set, One.drop));
         }
 
         pub fn summary(_: *Self, _: T) skry.String {
@@ -65,7 +67,7 @@ fn Whole(comptime T: type) type {
 
             fn set(x: *One, to: []const Edited) void {
                 const out = x.arena.allocator().alloc(T, to.len) catch return;
-                for (out, to) |*one, each| one.* = each.cast(@FieldType(T, "x"));
+                for (out, to) |*one, each| one.* = if (is_color) each else each.cast(@FieldType(T, "x"));
                 x.value.setAll(@as([]const T, out));
             }
 

@@ -45,6 +45,14 @@ pub fn numbers(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "
     if (x.w.number("number", at, .{ .range = v.range, .tag = if (inside) v.label else "", .tint = looks.tint(x.w, n), .differ = differ }, value)) |to| x.say(n, .{ .several = .{ .first = to, .typed = x.w.typed } });
 }
 
+pub fn color(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "color")) void {
+    const at = boxed(x.w.labelled(r, n.tool, v.label));
+    const now = if (x.unanswered(n)) |now| now.color else for (v.values) |one| {
+        if (!std.meta.eql(one, v.values[0])) break null;
+    } else if (v.values.len > 0) v.values[0] else null;
+    if (x.w.colored("color", at, now)) |to| x.say(n, .{ .color = to });
+}
+
 /// Centers something shorter than a slider in `r`.
 fn boxed(r: Rect) Rect {
     const edge = @max(@round((r.h - 28) / 2), 0);

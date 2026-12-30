@@ -296,6 +296,7 @@ pub const Skry = struct {
         .{ "Wraith.Math.Vec2d", "lib_math.Vec2d" },
         .{ "Wraith.Math.Vec3d", "lib_math.Vec3d" },
         .{ "Wraith.Math.Vec4d", "lib_math.Vec4d" },
+        .{ "Wraith.Math.Color", "lib_math.Color" },
         .{ "Wraith.Math.Quatf", "lib_math.Quatf" },
         .{ "Wraith.Math.Quatd", "lib_math.Quatd" },
         .{ "Wraith.Math.Mat4f", "lib_math.Mat4f" },

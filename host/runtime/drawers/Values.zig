@@ -561,7 +561,7 @@ pub const Build = struct {
                     ui.numbers("", @as([]const f64, each), range, .owned(using, Act.numberedAll, Act.drop));
                     return true;
                 }
-                switch (Field.lookOf(p.as.control, range.max > range.min)) {
+                switch (Field.lookOf(p.as.control, range.max > range.min and std.math.isFinite(range.max - range.min))) {
                     .slider => ui.slider("", n, range, .owned(using, Act.slid, Act.drop)),
                     .stepper => ui.stepper("", n, range, .owned(using, Act.numbered, Act.drop)),
                     else => ui.number("", n, range, .owned(using, Act.numbered, Act.drop)),
@@ -906,10 +906,10 @@ const length_speed = 0.002;
 
 fn rangeIn(u: *const Unit, attributes: []const Unit.Attribute, whole: bool) Ui.Range {
     var out: Ui.Range = .{ .step = if (whole) 1 else 0 };
-    if (u.attribute(attributes, "Wraith.Range")) |r| if (Field.number(r, 0)) |min| if (Field.number(r, 1)) |max| {
-        out.min = min;
-        out.max = max;
-    };
+    if (u.attribute(attributes, "Wraith.Range")) |r| {
+        out.min = Field.number(r, 0) orelse -std.math.inf(f64);
+        out.max = Field.number(r, 1) orelse std.math.inf(f64);
+    }
     if (u.attribute(attributes, "Wraith.Step")) |s| if (Field.number(s, 0)) |by| {
         out.step = by;
     };

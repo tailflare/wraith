@@ -312,6 +312,11 @@ pub fn rotations(v: *Builder, values: []const math.Quatd, changed: Given("rotati
     axes.add(v, math.Quatd, values, .{ .step = 0.1, .speed = 0.5, .unit = .from("°") }, v.dropLater(changed)) catch v.failed();
 }
 
+pub fn color(v: *Builder, label: []const u8, values: []const math.Color, changed: Given("color", 3)) void {
+    const all = v.t.arena.allocator().dupe(math.Color, values) catch return v.failed();
+    _ = v.add(.{ .color = .{ .label = v.labelled(label), .values = all, .changed = v.dropLater(changed) } });
+}
+
 pub fn reset(v: *Builder, tip: []const u8, clicked: Given("reset", 2)) void {
     v.next.tone = .quiet;
     v.next.tip = v.copy(tip);

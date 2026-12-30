@@ -38,7 +38,7 @@ const example_skry =
     \\struct Grid { m: [4]f32 }
     \\[SameAs(Stats)] struct Pair { x: f32, y: f32 }
     \\struct Deep { [Control(stepper), Order(1)] n: i32, on: bool }
-    \\struct Hero { name: string, [Range(0, 10), Unit("pts")] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string, [Range(1, 9), StartsAt(5)] odds: ?f32 }
+    \\struct Hero { name: string, [Range(0, 10), Unit("pts")] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string, [Range(null, 9), StartsAt(5)] odds: ?f32 }
 ;
 
 const Test = struct {
@@ -246,7 +246,7 @@ test "a value's fields are each changed in a row of their own, and it's put back
     try testing.expectEqual(5, t.hero.odds.get());
     const odds = try t.at("Odds");
     try testing.expect(odds.first.?.what.toggle.on);
-    t.do(odds.last.?, .{ .value = 20 });
+    t.do(odds.last.?, .{ .number = 20 });
     try testing.expectEqual(9, t.hero.odds.get());
     t.do((try t.at("Odds")).first.?, .{ .on = false });
     try testing.expectEqual(null, t.hero.odds.get());

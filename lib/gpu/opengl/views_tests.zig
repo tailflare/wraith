@@ -62,7 +62,8 @@ fn copiedWhileBusy(by: enum { fence, step }) !void {
         defer a.free(read.pixels);
         try testing.expectEqual(red, @max(read.pixels[0], read.pixels[2]));
     }
-    try testing.expect(waited > 10);
+    // How often depends on the card
+    try testing.expect(waited > 0);
 }
 
 fn proc(comptime name: [:0]const u8) calls.FnOf(name) {

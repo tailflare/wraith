@@ -1764,6 +1764,7 @@ test "a popup's sheet is used till there's a click elsewhere, and its search has
 const Beside = struct {
     open: bool = false,
     closed: u32 = 0,
+    escaped: bool = false,
     behind: u32 = 0,
     text: usize = 0,
     picked: ?u64 = null,
@@ -1806,7 +1807,8 @@ const Beside = struct {
         x.open = !x.open;
     }
 
-    fn close(x: *Beside) void {
+    fn close(x: *Beside, escaped: bool) void {
+        x.escaped = escaped;
         x.closed += 1;
         x.open = false;
     }
@@ -1820,7 +1822,7 @@ const Beside = struct {
     }
 };
 
-test "an aside's used along with its panel, fills with its search, and Escape closes it" {
+test "an aside fills with its search, and Escape or a click away closes it" {
     var x: Beside = .{};
     Beside.star_of = &x;
     var t: Test = undefined;
@@ -1851,21 +1853,27 @@ test "an aside's used along with its panel, fills with its search, and Escape cl
     try testing.expectEqual(2, x.starred.?);
     try testing.expectEqual(null, x.picked);
 
-    // What's behind works, and it stays
+    // What's behind works too
     t.click(230, 18);
     t.frames(3);
     try testing.expectEqual(1, x.behind);
-    try testing.expect(x.open);
-    t.click(70, top + 36);
-    t.frames(3);
-    try testing.expectEqual(1, x.picked.?);
+    try testing.expectEqual(1, x.closed);
+    try testing.expect(!x.open and !x.escaped);
+
+    // The place it's from closes and opens it
+    for ([_]bool{ true, false, true }) |open| {
+        t.click(230, 60);
+        t.frames(20);
+        try testing.expectEqual(open, x.open);
+    }
+    try testing.expectEqual(1, x.closed);
 
     for ([_]bool{ true, false }) |down| {
         t.s.key(c.ImGuiKey_Escape, down);
         t.frames(2);
     }
-    try testing.expectEqual(1, x.closed);
-    try testing.expect(!x.open);
+    try testing.expectEqual(2, x.closed);
+    try testing.expect(!x.open and x.escaped);
 }
 
 /// Code typed and run, as in a console.
@@ -2103,6 +2111,35 @@ test "what's over a canvas has the mouse there, and several numbers are dragged 
     // Already true for the first one
     write(&t, "4", c.ImGuiKey_Enter);
     try testing.expectEqual([3]f64{ 4, 4, 4 }, x.given);
+}
+
+const Colored = struct {
+    given: [2]math.Color = .{ .fromSrgb(1, 0, 0), .fromSrgb(0, 1, 0) },
+
+    fn build(x: *Colored, ui: Ui.View) void {
+        ui.with(.{ .width = 130 }).color("", &x.given, .init(x, set));
+    }
+
+    fn set(x: *Colored, to: []const math.Color) void {
+        @memcpy(&x.given, to);
+    }
+};
+
+test "a colour's typed for all of several, and picked from its swatch" {
+    var x: Colored = .{};
+    var t: Test = undefined;
+    try t.init(&x, Colored.build);
+    defer t.deinit();
+    t.click(80, 8 + 18);
+    t.frames(3);
+    write(&t, "#0000ff", c.ImGuiKey_Enter);
+    try testing.expectEqual([2]math.Color{ .fromSrgb(0, 0, 1), .fromSrgb(0, 0, 1) }, x.given);
+    t.click(20, 8 + 18);
+    t.frames(6);
+    // The top left of its square, which is white
+    t.click(15, 47);
+    t.frames(4);
+    for (x.given) |one| for (one.toSrgb()) |part| try testing.expect(part > 0.95);
 }
 
 /// Two things put exactly somewhere, one in the other, before a usual one.

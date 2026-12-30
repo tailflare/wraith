@@ -10,6 +10,7 @@ const Laid = @import("Laid.zig");
 const Rect = @import("../draw/paint.zig").Rect;
 const Tree = @import("Tree.zig");
 const Widgets = @import("../widgets/Widgets.zig");
+const Color = @import("lib_math").Color;
 const Vec2f = @import("lib_math").Vec2f;
 const Menu = @import("../widgets/Menu.zig");
 const Tools = @import("../widgets/Tools.zig");
@@ -114,6 +115,8 @@ pub const Said = struct {
         /// The first number's new value. If `typed`, the others get the same value, or else they move by the same amount.
         several: struct { first: f64, typed: bool },
 
+        color: Color,
+
         /// The highlighted row of a finder, and a chosen one.
         lit: u64,
         taken: Ui.FinderPick,
@@ -130,7 +133,7 @@ pub const Said = struct {
         /// With Enter, likewise.
         entered: []const u8,
 
-        /// A field is done, by Escape or not.
+        /// A field or an aside is done, by Escape or not.
         done: bool,
 
         /// An editor's text changed: which one, and whether it continues the last change.
@@ -358,13 +361,15 @@ fn told(p: *Panel, said: Said) void {
         .link => |x| if (said.what == .clicked) call(x.clicked, .{}),
         .command => |x| if (said.what == .clicked) call(x.run, .{}),
         inline .press, .doubled => |x| if (said.what == .clicked) call(x, .{}),
-        inline .dialog, .aside => |x| if (said.what == .clicked) call(x.closed, .{}),
+        .dialog => |x| if (said.what == .clicked) call(x.closed, .{}),
+        .aside => |x| if (said.what == .done) call(x.closed, .{said.what.done}),
         .lines => |x| if (said.what == .clicked) call(x.cleared, .{}),
         .action => |x| if (said.what == .clicked) p.start(n.id, x.run),
         .toggle => |x| if (said.what == .on) call(x.changed, .{said.what.on}),
         .slider => |x| if (said.what == .value) call(x.changed, .{said.what.value}),
         inline .number, .stepper => |x| if (said.what == .number) call(x.changed, .{said.what.number}),
         .numbers => |x| if (said.what == .several) p.several(x, said.what.several.first, said.what.several.typed),
+        .color => |x| if (said.what == .color) p.colored(x, said.what.color),
         .search => |x| if (said.what == .text) call(x.changed, .{said.what.text}),
         .table => |x| switch (said.what) {
             .sorted => |by| call(x.sorted, .{by}),
@@ -564,11 +569,18 @@ fn several(p: *Panel, x: @FieldType(Tree.What, "numbers"), first: f64, typed: bo
     if (x.changed.table != null) x.changed.call(.{to});
 }
 
+fn colored(p: *Panel, x: @FieldType(Tree.What, "color"), one: Color) void {
+    const to = p.a.alloc(Color, x.values.len) catch return log.err("Out of memory for a colour", .{});
+    defer p.a.free(to);
+    @memset(to, one);
+    if (x.changed.table != null) x.changed.call(.{to});
+}
+
 /// Queues it for `run`. Call with `lock` held. Returns its number, or null if out of memory.
 pub fn say(p: *Panel, id: Id, what: Said.What, is_dragged: bool) ?u64 {
     var copy = what.copy(p.a) catch return null;
     // For dragging, choosing or typing, only the last matters
-    if (p.said.items.len > 0 and (what == .value or what == .number or what == .several or what == .text or what == .typed or what == .completing or what == .keys or what == .hovered)) {
+    if (p.said.items.len > 0 and (what == .value or what == .number or what == .several or what == .color or what == .text or what == .typed or what == .completing or what == .keys or what == .hovered)) {
         const last = &p.said.items[p.said.items.len - 1];
         if (last.id == id and last.dragged == is_dragged and std.meta.activeTag(last.what) == std.meta.activeTag(what)) {
             // Merged ones only follow what's before them if the first does

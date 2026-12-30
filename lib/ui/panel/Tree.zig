@@ -10,6 +10,7 @@ const Builder = @import("Builder.zig");
 const Editor = @import("Editor.zig");
 const Menu = @import("../widgets/Menu.zig");
 const Table = @import("../widgets/Table.zig");
+const Color = @import("lib_math").Color;
 const Vec2f = @import("lib_math").Vec2f;
 const Vec3d = @import("lib_math").Vec3d;
 const Rect = @import("../draw/paint.zig").Rect;
@@ -215,6 +216,7 @@ pub const What = union(enum) {
     number: struct { label: [:0]const u8, value: f64, range: Ui.Range, changed: Given("number", 4) },
     stepper: struct { label: [:0]const u8, value: f64, range: Ui.Range, changed: Given("stepper", 4) },
     numbers: struct { label: [:0]const u8, values: []const f64, range: Ui.Range, changed: Given("numbers", 4) },
+    color: struct { label: [:0]const u8, values: []const Color, changed: Given("color", 3) },
     search: struct { hint: [:0]const u8, text: [:0]const u8, changed: Given("search", 3) },
     field: struct { label: [:0]const u8, text: [:0]const u8, changed: Given("field", 3), entered: Given("field", 4), done: Given("field", 5) },
     choice: struct { label: [:0]const u8, options: []const [:0]const u8, picked: u32, changed: Given("choice", 4) },

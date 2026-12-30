@@ -68,6 +68,7 @@ fn sheet(x: *Painting, n: *Node, k: anytype) void {
 pub fn aside(x: *Painting, n: *Node, top: f32) void {
     const k = x.l.state(n.id) orelse return;
     if (x.w.through) return;
+    const place = x.around;
     const gap = 8;
     const pad = 12;
     const all = Widgets.around();
@@ -97,7 +98,7 @@ pub fn aside(x: *Painting, n: *Node, top: f32) void {
     _ = c.ImGui_Begin(id, null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings | c.ImGuiWindowFlags_NoScrollWithMouse);
     defer c.ImGui_End();
     c.ImGui_PopStyleVarEx(2);
-    // What it's over can be clicked, which would put that in front
+    // A click behind it that doesn't close it would put that in front
     c.wraith_to_front();
     const back = x.w.p;
     defer x.w.p = back;
@@ -121,7 +122,12 @@ pub fn aside(x: *Painting, n: *Node, top: f32) void {
     x.inside(n, held.from);
     if (alpha < 1) x.w.p.dim(within, alpha);
     x.close(held, n.at.h);
-    if (!is_covered and x.unanswered(n) == null and hears() and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Escape, false)) x.say(n, .clicked);
+    if (is_covered or x.unanswered(n) != null) return;
+    const mouse = c.ImGui_GetIO().*.MousePos;
+    const at: Vec2f = .{ .x = mouse.x, .y = mouse.y };
+    if (hears() and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Escape, false)) {
+        x.say(n, .{ .done = true });
+    } else if (c.ImGui_IsMouseClicked(c.ImGuiMouseButton_Left) and !r.has(at) and !place.has(at)) x.say(n, .{ .done = false });
 }
 
 const over_all = "over all";

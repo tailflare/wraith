@@ -55,6 +55,8 @@ search: List.Search = .{},
 
 typing: Typing = .{},
 
+mixing: @import("color.zig").Mixing = .{},
+
 /// The last value from a `slider`, `number` or `stepper` was typed, not dragged.
 typed: bool = false,
 
@@ -362,6 +364,9 @@ pub const Number = @import("numbers.zig").Number;
 pub const number = @import("numbers.zig").number;
 pub const stepper_w = @import("numbers.zig").stepper_w;
 pub const stepper = @import("numbers.zig").stepper;
+
+pub const colored_w = @import("color.zig").colored_w;
+pub const colored = @import("color.zig").colored;
 
 pub const typeOver = Typing.typeOver;
 pub const isTyping = Typing.isTyping;

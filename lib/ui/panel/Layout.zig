@@ -69,6 +69,7 @@ pub fn natural(x: *const Layout, n: *const Node) f32 {
         .slider => |v| x.w.labelWidth(v.label) + Widgets.slider_w,
         inline .number, .numbers => |v| if (n.beside or n.tool) Widgets.named_number_w else x.w.labelWidth(v.label) + Widgets.number_w,
         .stepper => |v| x.w.labelWidth(v.label) + Widgets.stepper_w,
+        .color => |v| x.w.labelWidth(v.label) + Widgets.colored_w,
         .search => Toolbar.search_w,
         .bar => 60,
         .field => Widgets.field_w,
@@ -122,7 +123,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
         else => {},
     };
     if (n.tool) switch (n.what) {
-        .button, .action, .menu, .popup, .toggle, .choice, .pick, .find, .chord, .number, .stepper, .numbers, .search, .field, .slider => return Toolbar.tool_h,
+        .button, .action, .menu, .popup, .toggle, .choice, .pick, .find, .chord, .number, .stepper, .numbers, .color, .search, .field, .slider => return Toolbar.tool_h,
         else => {},
     };
     const high: f32 = switch (n.what) {
@@ -135,7 +136,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
             .big => Widgets.big_button_h,
             else => Widgets.button_h,
         },
-        .number, .stepper, .numbers, .search => if (n.size == .small) Toolbar.tool_h else Widgets.control_h,
+        .number, .stepper, .numbers, .color, .search => if (n.size == .small) Toolbar.tool_h else Widgets.control_h,
         .choice => if (n.size == .small) Widgets.filter_h else Widgets.control_h,
         .toggle => if (n.size == .small) Toolbar.tool_h else Widgets.control_h,
         .slider, .field, .pick, .find, .chord, .tabs => Widgets.control_h,

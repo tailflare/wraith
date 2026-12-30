@@ -35,6 +35,9 @@ over: bool,
 /// Whether the mouse is on the clickable place around what's being painted, if there's one.
 within: ?bool = null,
 
+/// The place that what's being painted is in.
+around: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+
 /// The mouse is on something floating above it.
 covered: bool = false,
 
@@ -196,6 +199,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
         .number => |v| controls.number(x, n, r, v),
         .stepper => |v| controls.stepper(x, n, r, v),
         .numbers => |v| controls.numbers(x, n, r, v),
+        .color => |v| controls.color(x, n, r, v),
         .search => |v| controls.search(x, n, r, v),
         .field => |v| controls.field(x, n, r, v),
         .choice => |v| controls.choice(x, n, r, v),
@@ -236,7 +240,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
 fn takes(n: *const Node) bool {
     if (n.press != null or n.doubled != null or n.tip.len > 0) return true;
     return switch (n.what) {
-        .menu, .popup, .button, .action, .toggle, .slider, .number, .stepper, .numbers, .search, .field, .choice, .pick, .find, .chord, .tabs, .editor, .list, .finder, .table, .lines => true,
+        .menu, .popup, .button, .action, .toggle, .slider, .number, .stepper, .numbers, .color, .search, .field, .choice, .pick, .find, .chord, .tabs, .editor, .list, .finder, .table, .lines => true,
         else => false,
     };
 }
@@ -269,7 +273,10 @@ pub fn inside(x: *Painting, n: *const Node, at: Vec2f) void {
     }
     if (n.over != null) return x.covers(n, at);
     var it = n.first;
-    while (it) |child| : (it = child.next) x.paint(child, at);
+    while (it) |child| : (it = child.next) {
+        x.around = .{ .x = at.x, .y = at.y, .w = n.at.w, .h = n.at.h };
+        x.paint(child, at);
+    }
 }
 
 /// Floating content is painted last, and takes the mouse where it is.
@@ -283,7 +290,10 @@ fn covers(x: *Painting, n: *const Node, at: Vec2f) void {
         x.over = false;
     };
     it = n.first;
-    while (it) |child| : (it = child.next) if (child.what != .over) x.paint(child, at);
+    while (it) |child| : (it = child.next) if (child.what != .over) {
+        x.around = .{ .x = at.x, .y = at.y, .w = n.at.w, .h = n.at.h };
+        x.paint(child, at);
+    };
     x.covered, x.over = was;
     it = n.over;
     while (it) |one| : (it = one.next) if (one.what == .over) {
@@ -350,7 +360,7 @@ pub fn unanswered(x: *Painting, n: *const Node) ?Panel.Said.What {
 }
 
 pub fn say(x: *Painting, n: *const Node, what: Panel.Said.What) void {
-    const said = x.p.say(n.id, what, (what == .value or what == .number or what == .several) and !x.w.typed) orelse return;
+    const said = x.p.say(n.id, what, (what == .value or what == .number or what == .several or what == .color) and !x.w.typed) orelse return;
     const k = x.l.state(n.id) orelse return;
     k.n = said;
     k.now = if (what == .text or what == .entered or what == .ran or what == .keys) .clicked else what;

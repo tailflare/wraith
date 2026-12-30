@@ -19,6 +19,9 @@ extern struct Vec3d;
 
 extern struct Vec4d;
 
+/// Linear red, green and blue, so 0.5 is half as much light. Brighter than 1 is allowed.
+extern struct Color;
+
 /// A rotation, `w` its real part.
 extern struct Quatf;
 
