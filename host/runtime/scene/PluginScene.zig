@@ -371,6 +371,12 @@ pub const Handle = struct {
     /// Reads it from `v`, as the plugin's type.
     fn read(h: *Handle, in: ?*View, entity: W.EntityId) ?*const anyopaque {
         const v = in orelse return null;
+        if (h.kind.unread.load(.acquire) != 0) {
+            const scene = h.of.scene;
+            scene.lock.lock();
+            defer scene.lock.unlock();
+            scene.asks(h.kind, entity);
+        }
         const x = if (h.component.kind == .live) (h.kind.live.read(entity) orelse return null).value else (h.kind.values.read(entity) orelse return null).stored.value;
         const c = &h.component;
         if (x.unit == c.unit and x.type == c.type and x.variant == c.variant) return x.ptr;
@@ -390,6 +396,7 @@ pub const Handle = struct {
         const s = blk: {
             scene.lock.lock();
             defer scene.lock.unlock();
+            scene.asks(h.kind, entity);
             const s = h.kind.values.get(entity) orelse return false;
             s.ref();
             break :blk s;

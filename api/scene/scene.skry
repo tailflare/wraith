@@ -117,6 +117,9 @@ struct AddOptions {
 
     /// How edits to it last, unless `Components.hold` says otherwise.
     held: Held = once,
+
+    /// Read only once something asks for it, and empty until then, for a cached one that's long. A live one always is.
+    onDemand: bool = false,
 }
 
 /// Which component, or field of one, this is, for `Scene.objects`. A getter reads it, a setter writes it, and on a type it's a whole component.

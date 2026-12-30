@@ -49,6 +49,9 @@ attached: std.array_hash_map.Auto(W.EntityId, Place) = .empty,
 /// Entities whose cached values need reading.
 wanted: std.array_hash_map.Auto(W.EntityId, void) = .empty,
 
+/// Entities whose cached values are empty until something asks for them.
+unread: std.array_hash_map.Auto(W.EntityId, void) = .empty,
+
 /// Entities whose cached values came from this.
 gave: std.array_hash_map.Auto(W.EntityId, void) = .empty,
 
@@ -321,7 +324,39 @@ pub fn attach(x: *Reader, entity: W.EntityId, options: W.AddOptions) error{OutOf
     if (x.isLive()) {
         if (!s.livesIn(x.handle.kind, entity, x)) s.heard(x.handle.kind.name, entity, true);
         s.moved();
-    }
+    } else if (options.onDemand) return x.leaveUnread(entity);
+    x.want(entity);
+}
+
+/// Has it empty until something asks. Under the scene's lock.
+fn leaveUnread(x: *Reader, entity: W.EntityId) error{OutOfMemory}!void {
+    const s = x.scene;
+    const kind = x.handle.kind;
+    const bytes = try s.a.alignedAlloc(u8, .@"16", x.size());
+    defer s.a.free(bytes);
+    @memset(bytes, 0);
+    const empty = kind.hold(&x.handle.component, x.handle.at(bytes.ptr)) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => return x.want(entity),
+    };
+    defer empty.unref();
+    try x.unread.put(s.a, entity, {});
+    _ = kind.unread.fetchAdd(1, .acq_rel);
+    errdefer x.isRead(entity);
+    try x.gave.put(s.a, entity, {});
+    errdefer _ = x.gave.swapRemove(entity);
+    try s.give(kind, entity, empty);
+}
+
+/// Something asked for it, or it's gone. Under the scene's lock.
+fn isRead(x: *Reader, entity: W.EntityId) void {
+    if (x.unread.swapRemove(entity)) _ = x.handle.kind.unread.fetchSub(1, .acq_rel);
+}
+
+/// Something asks for `entity`'s value. Under the scene's lock.
+pub fn asks(x: *Reader, entity: W.EntityId) void {
+    if (!x.unread.contains(entity)) return;
+    x.isRead(entity);
     x.want(entity);
 }
 
@@ -346,6 +381,7 @@ pub fn forget(x: *Reader, entity: W.EntityId) void {
     had.value.free(s.a);
     x.by.forget(x.handle.kind, entity);
     _ = x.wanted.swapRemove(entity);
+    x.isRead(entity);
     if (x.isLive()) {
         x.live().release(entity);
         if (!s.livesIn(x.handle.kind, entity, x)) s.heard(x.handle.kind.name, entity, false);
@@ -645,13 +681,14 @@ fn clearAttached(x: *Reader) void {
     for (x.attached.keys(), x.attached.values()) |e, at| {
         at.free(x.scene.a);
         x.by.forget(x.handle.kind, e);
+        x.isRead(e);
     }
     x.attached.clearRetainingCapacity();
 }
 
 /// Reads `entity`'s cached value again, if it's attached. Call with the scene's lock held.
 pub fn want(x: *Reader, entity: W.EntityId) void {
-    if (x.isLive() or !x.attached.contains(entity)) return;
+    if (x.isLive() or !x.attached.contains(entity) or x.unread.contains(entity)) return;
     x.wanted.put(x.scene.a, entity, {}) catch return x.lost();
     x.scene.is_asking.store(true, .release);
 }
@@ -663,6 +700,7 @@ fn destroy(t: *Things.Thing) void {
     x.attached.deinit(a);
     x.given.deinit(a);
     x.wanted.deinit(a);
+    x.unread.deinit(a);
     x.gave.deinit(a);
     x.of.deinit(a);
     x.slots.deinit(a);

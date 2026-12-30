@@ -958,6 +958,42 @@ test "a component given a value has it until it's given another or removed" {
     try testing.expectEqual(null, t.now(W.World, other, game));
 }
 
+test "one that's read on demand is empty until something asks for it" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var hand: Actor = .{ .id = 2, .name = "Hand" };
+    var sword: Actor = .{ .id = 3, .name = "Sword" };
+    var reader: Reader = undefined;
+    reader.start(&t);
+    const names = t.components(W.Name, 1, "Wraith.Name");
+    const held = reader.scene.addEntity(handleOf(&hand));
+    const blade = reader.scene.addEntity(handleOf(&sword));
+    for ([_]W.EntityId{ held, blade }) |e| try reader.names.add(e, .{ .onDemand = true });
+    const asked = reader.asked;
+    t.tick();
+    reader.names.reread(held);
+    t.tick();
+    try testing.expectEqual(asked, reader.asked);
+    try testing.expectEqual(2, t.view().having(W.Name).len);
+
+    try testing.expectEqualStrings("", t.now(W.Name, names, held).?.text.slice());
+    t.tick();
+    try testing.expectEqual(asked + 1, reader.asked);
+    try testing.expectEqualStrings("Hand", t.now(W.Name, names, held).?.text.slice());
+    hand.name = "Fist";
+    reader.names.reread(held);
+    t.tick();
+    try testing.expectEqualStrings("Fist", t.now(W.Name, names, held).?.text.slice());
+    try testing.expectEqual(asked + 2, reader.asked);
+
+    // Gone before anything asked
+    reader.scene.removeEntity(handleOf(&sword));
+    t.tick();
+    try testing.expectEqual(null, t.now(W.Name, names, blade));
+    try testing.expectEqual(asked + 2, reader.asked);
+}
+
 test "a game's own come and go, named and under one another as it has them" {
     var t: Test = undefined;
     try t.init();

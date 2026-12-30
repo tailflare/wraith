@@ -265,6 +265,9 @@ pub const Kind = struct {
     /// Each entity's that has one, of what isn't live.
     values: Values = .{},
 
+    /// How many of `values` are empty until something asks for them.
+    unread: os.atomic.Value(u32) = .init(0),
+
     /// Driven entities. `values` has the result.
     driven: std.array_hash_map.Auto(W.EntityId, Driven) = .empty,
 
@@ -1792,6 +1795,12 @@ pub fn wrote(s: *Scene, k: *const Kind, entity: W.EntityId) void {
     for (s.readers.items) |x| if (x.handle.kind == k) x.want(entity);
 }
 
+/// Something asks for `entity`'s value, so it's read if it hasn't been. Under the lock.
+pub fn asks(s: *Scene, k: *const Kind, entity: W.EntityId) void {
+    if (k.unread.load(.acquire) == 0) return;
+    for (s.readers.items) |x| if (x.handle.kind == k) x.asks(entity);
+}
+
 /// The next reader to ask, with a reference, once per tick. Finish with `Things.finish`.
 fn nextToAsk(s: *Scene) ?*Reader {
     s.lock.lock();
@@ -1966,6 +1975,7 @@ fn lengthOf(s: *Scene, a: Allocator, entity: W.EntityId, clip: W.PartId) error{O
     const stored = held: {
         s.lock.lock();
         defer s.lock.unlock();
+        s.asks(s.animation_clip_sets, entity);
         const x = s.animation_clip_sets.values.get(entity) orelse return null;
         x.ref();
         break :held x;
@@ -2625,6 +2635,7 @@ pub fn components(s: *Scene, a: Allocator, entity: W.EntityId) Error![]const W.C
                 try found.append(a, .{ .c = c, .value = if (e) |x| x.value else null, .applied = .no, .can_set = s.isWritten(k, entity), .generation = if (e) |x| x.generation else 0, .held = s.heldOf(k, entity), .lacks = try s.lacks(k, a, entity) });
                 continue;
             }
+            s.asks(k, entity);
             const e = k.values.read(entity) orelse continue;
             if (c.kind == .state) if (k.driven.getPtr(entity)) |d| {
                 const drivers = try s.driversOf(a, k, entity);
