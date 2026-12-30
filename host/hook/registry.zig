@@ -53,12 +53,17 @@ pub fn deinit() bool {
             defer lock.unlock();
             for (targets.items) |t| {
                 var i = t.hooks.items.len;
-                // One someone else swapped out stays, and would only fail again
                 while (i > 0) : (i -= 1) if (!t.hooks.items[i - 1].closing.load(.acquire)) break :blk t.hooks.items[i - 1];
             }
             break :blk null;
         } orelse break;
         if (!remove(hook)) clear = false;
+    }
+    // What others were hooked through may be free of them now
+    var before: u64 = std.math.maxInt(u64);
+    while (stayingBefore(before)) |s| {
+        before = s.id;
+        if (!remove(s.hook)) clear = false;
     }
     // Ones other threads are taking out
     while (isLeaving()) os.thread.sleepMs(1);
@@ -66,8 +71,10 @@ pub fn deinit() bool {
     defer lock.unlock();
     freeLeft();
     // Hooks whose calls never finished stay patched and still reach the original
-    if (targets.items.len != 0) {
-        log.warn("{d} hooked places are left patched", .{targets.items.len});
+    var stuck: usize = 0;
+    for (targets.items) |t| stuck += @intFromBool(needsUs(t));
+    if (stuck != 0) {
+        log.warn("{d} hooked places are left patched", .{stuck});
         clear = false;
     }
     var guard = os.freeze.threads(std.heap.page_allocator, .{ .executing = &.{gate.range()} }) catch |err| {
@@ -76,6 +83,24 @@ pub fn deinit() bool {
     };
     guard.deinit();
     return clear;
+}
+
+/// The newest hook older than `id` that others' code goes through.
+fn stayingBefore(id: u64) ?struct { hook: *Hook, id: u64 } {
+    lock.lock();
+    defer lock.unlock();
+    var newest: ?*Hook = null;
+    for (targets.items) |t| for (t.hooks.items) |h| {
+        if (h.stays and h.id < id and (newest == null or h.id > newest.?.id)) newest = h;
+    };
+    const h = newest orelse return null;
+    return .{ .hook = h, .id = h.id };
+}
+
+/// Whether calls through it may still reach this binary, not only what's placed.
+fn needsUs(t: *const Target) bool {
+    for (t.hooks.items) |h| if (!h.stays) return true;
+    return leftAt(t) != null;
 }
 
 fn isLeaving() bool {
@@ -141,7 +166,7 @@ pub fn add(spec: Spec) !*Hook {
         };
         t.id = next_id.fetchAdd(1, .monotonic);
         targets.append(gpa, t) catch |err| {
-            t.destroy(gpa);
+            _ = t.destroy(gpa);
             return err;
         };
         created = true;
@@ -227,7 +252,11 @@ pub fn remove(hook: *Hook) bool {
     // Released last, with none of our code left in it
     var library: ?os.Library = null;
     defer if (library) |l| l.close();
-    const t = (takeOut(hook) catch return false) orelse return true;
+    const t = switch (takeOut(hook)) {
+        .gone => return true,
+        .stays => return hook.waitForCalls(destroy_timeout_ms),
+        .from => |t| t,
+    };
     // Unlocked, as its calls can add and remove hooks too
     const finished = hook.waitForCalls(destroy_timeout_ms);
     lock.lock();
@@ -243,35 +272,64 @@ pub fn remove(hook: *Hook) bool {
         return true;
     }
     library = hook.library;
-    gpa.destroy(hook);
+    destroyHook(hook);
     if (isUnused(t)) dropTarget(t);
     return true;
 }
 
-/// Its target, which stays while it's in `leaving`. Null if it's gone already.
-fn takeOut(hook: *Hook) error{Replaced}!?*Target {
+const Taken = union(enum) {
+    gone,
+
+    /// Others' code goes through its stub.
+    stays,
+
+    /// Its target, which stays while it's in `leaving`.
+    from: *Target,
+};
+
+fn takeOut(hook: *Hook) Taken {
     lock.lock();
     defer lock.unlock();
     // Found before it's touched, as it may be gone
     const t, const i = for (targets.items) |t| {
         if (std.mem.indexOfScalar(*Hook, t.hooks.items, hook)) |i| break .{ t, i };
-    } else return null;
+    } else return .gone;
+    // An inject's code could be any, so there's no telling
+    if (hook.kind != .inject and !gate.isIntact(hook.place.code, &hook.gate)) return stay(hook);
     const next = hook.next().load(.acquire);
     if (i == t.hooks.items.len - 1) {
-        t.setHead(hook.entry(), next) catch |err| {
-            // Someone else replaced the slot and may still call ours, so it just passes calls on now
-            log.warn("Something else replaced hook {d} on 0x{x} ({}), leaking it", .{ hook.id, t.address, err });
-            hook.closing.store(true, .seq_cst);
-            return error.Replaced;
-        };
-    } else t.hooks.items[i + 1].next().store(next, .release);
+        // Someone else replaced the slot, and may still call ours
+        t.setHead(hook.entry(), next) catch return stay(hook);
+    } else {
+        const newer = t.hooks.items[i + 1].next();
+        // The same, with a hook of ours made over theirs since
+        if (newer.load(.acquire) != hook.entry()) return stay(hook);
+        newer.store(next, .release);
+    }
     _ = t.hooks.orderedRemove(i);
     hook.closing.store(true, .seq_cst);
     t.leaving.appendAssumeCapacity(hook);
     // Calls in ones that went before it still go on to it
     for (t.leaving.items) |h| pass(h, hook.entry(), next);
     for (left.items) |one| if (one.hook.target == t) pass(one.hook, hook.entry(), next);
-    return t;
+    return .{ .from = t };
+}
+
+/// Keeps its place in the chain with its stub only passing calls on, which needs nothing of this binary.
+fn stay(hook: *Hook) Taken {
+    if (hook.stays) return .stays;
+    log.info("Something else hooks through hook {d} on 0x{x}, so its stub stays", .{ hook.id, hook.address() });
+    hook.closing.store(true, .seq_cst);
+    gate.passOn(hook.place.code);
+    // Whoever owned it may go
+    hook.by = .{ .name = gpa.dupe(u8, hook.by.name) catch "" };
+    hook.stays = true;
+    return .stays;
+}
+
+fn destroyHook(hook: *Hook) void {
+    if (hook.stays) gpa.free(hook.by.name);
+    gpa.destroy(hook);
 }
 
 fn pass(h: *Hook, from: usize, to: usize) void {
@@ -306,7 +364,7 @@ fn freeLeft() void {
         const one = left.items[i];
         if (one.hook.active() != 0 or !freeStub(one.hook)) continue;
         if (one.hook.library) |l| l.close();
-        gpa.destroy(one.hook);
+        destroyHook(one.hook);
         gpa.free(one.owner);
         _ = left.orderedRemove(i);
     }
@@ -437,10 +495,11 @@ fn overlap(a: os.freeze.CodeRange, b: os.freeze.CodeRange) bool {
     return a.start < b.start + b.len and b.start < a.start + a.len;
 }
 
+/// Unless it has to stay patched. Then it's used again by the next hook there.
 fn dropTarget(t: *Target) void {
+    if (!t.destroy(gpa)) return;
     if (std.mem.indexOfScalar(*Target, targets.items, t)) |i| _ = targets.swapRemove(i);
     if (targets.items.len == 0) targets.clearAndFree(gpa);
-    t.destroy(gpa);
 }
 
 /// Frees its stub if no thread is in it or about to be. False if that can't be confirmed.

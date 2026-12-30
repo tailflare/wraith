@@ -36,7 +36,7 @@ leaving: std.ArrayList(*Hook) = .empty,
 /// Where a replacing hook continues: just past the code, or in the trampoline if the patch covered more.
 resume_addr: usize = 0,
 
-/// A function's `[jump through cell | cell | trampoline]`.
+/// A function's `[lead | jump through cell | cell | trampoline]`.
 place: ?mem.Placement = null,
 
 claimed: ?*mem.claims.Claim = null,
@@ -45,10 +45,16 @@ stolen_len: u8 = 0,
 patch_bytes: [asm_.max_jmp_len]u8 = @splat(0),
 original_bytes: [relocate.max_stolen_bytes]u8 = @splat(0),
 
-/// The jump through the cell and the cell, before the trampoline.
-const head_room = 16;
+/// The lead, the jump through the cell and the cell, before the trampoline.
+const head_room = 32;
 
-const cell_offset = 8;
+const jump_offset = gate.lead.len;
+const cell_offset = std.mem.alignForward(usize, jump_offset + asm_.jmp_through_len, @sizeOf(usize));
+const Head = [jump_offset + asm_.jmp_through_len]u8;
+
+fn headAt(base: usize) ?Head {
+    return gate.lead ++ (asm_.encodeJmpThrough(base + jump_offset, base + cell_offset) orelse return null);
+}
 
 /// Prepares a patch of at least `replace` bytes, through a cell that leads to the original. `patch` applies it.
 pub fn createCode(gpa: std.mem.Allocator, address: usize, replace: u8, owner: []const u8) !*Target {
@@ -63,7 +69,7 @@ pub fn createCode(gpa: std.mem.Allocator, address: usize, replace: u8, owner: []
     const tramp = base + head_room;
     const targeted = if (replace > 0) replace else rel.firstLen();
     const resume_offset = rel.after(targeted) orelse return error.SplitsInstruction;
-    place.code[0..asm_.jmp_through_len].* = asm_.encodeJmpThrough(base, base + cell_offset) orelse return error.OutOfReach;
+    place.code[0..@sizeOf(Head)].* = headAt(base) orelse return error.OutOfReach;
     const cell: *atomic.Value(usize) = @ptrCast(@alignCast(place.code[cell_offset..].ptr));
     cell.store(base + head_room, .release);
     // Last, since it fills in any relay
@@ -127,22 +133,25 @@ pub fn discard(t: *Target, gpa: std.mem.Allocator) void {
     gpa.destroy(t);
 }
 
-/// Restores the function and frees its code, once it has no hooks. Leaks the code if something may still reach it.
-pub fn destroy(t: *Target, gpa: std.mem.Allocator) void {
+/// Restores the function and frees it all, once it has no hooks. False if it has to stay patched, with nothing freed.
+pub fn destroy(t: *Target, gpa: std.mem.Allocator) bool {
     std.debug.assert(t.hooks.items.len == 0);
+    if (t.place != null and !t.unpatch()) return false;
     defer gpa.destroy(t);
     t.hooks.deinit(gpa);
     t.leaving.deinit(gpa);
-    // Still claimed if it's still patched
-    if (t.place != null and !t.unpatch()) return;
     if (t.claimed) |c| mem.claims.drop(c);
     if (t.place) |*place| {
-        var guard = t.freezeLeft() catch |err| return log.err("Couldn't safely free the hook code for 0x{x} ({}), leaking it", .{ t.address, err });
+        var guard = t.freezeLeft() catch |err| {
+            log.err("Couldn't safely free the hook code for 0x{x} ({}), leaking it", .{ t.address, err });
+            return true;
+        };
         const restored = place.unlink();
         guard.deinit();
         place.free();
         if (!restored) log.warn("Couldn't restore the code cave for 0x{x}", .{t.address});
     }
+    return true;
 }
 
 /// Bytes it overwrites. For a slot, the pointer.
@@ -169,7 +178,7 @@ pub fn patch(t: *Target) !void {
     unlocked.write(t.address, t.patch_bytes[0..t.patch_len]);
 }
 
-/// False if its code has to stay, like when someone patched over it. The cell leads to the original, so that works.
+/// False if its code has to stay, like when someone patched over it or in it. The cell leads to the original, so that works.
 fn unpatch(t: *Target) bool {
     var ours = true;
     {
@@ -177,17 +186,24 @@ fn unpatch(t: *Target) bool {
         defer unlocked.lock();
         var guard = t.freezePatched() catch |err| return t.stuck(err);
         defer guard.deinit();
-        if (std.mem.eql(u8, t.bytes(t.patch_len), t.patch_bytes[0..t.patch_len])) {
+        if (t.isIntact()) {
             unlocked.write(t.address, t.original_bytes[0..t.stolen_len]);
         } else ours = false;
     }
-    if (!ours) log.warn("Something else patched the hook at 0x{x}, leaking its code", .{t.address});
+    if (!ours) log.info("Something else hooks through 0x{x}, so it stays patched", .{t.address});
     return ours;
 }
 
 fn stuck(t: *const Target, err: anyerror) bool {
-    log.warn("Couldn't unpatch the hook at 0x{x} ({}), leaking its code", .{ t.address, err });
+    log.warn("Couldn't unpatch the hook at 0x{x} ({}), leaving it", .{ t.address, err });
     return false;
+}
+
+/// Whether the jumps to the cell are as we wrote them: the function's, any relay's and its code's.
+fn isIntact(t: *const Target) bool {
+    const place = &t.place.?;
+    return std.mem.eql(u8, t.bytes(t.patch_len), t.patch_bytes[0..t.patch_len]) and
+        place.isRelayIntact() and std.mem.eql(u8, place.code[0..@sizeOf(Head)], &headAt(@intFromPtr(place.code.ptr)).?);
 }
 
 fn bytes(t: *const Target, len: usize) []const u8 {

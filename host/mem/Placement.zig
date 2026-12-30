@@ -227,6 +227,13 @@ pub fn jumpLen(self: *const Placement) u8 {
     return if (self.jump == .absolute) arch.abs_jmp_len else arch.near_jmp_len;
 }
 
+/// Whether the relay's jump is as `link` wrote it, if it has one.
+pub fn isRelayIntact(self: *const Placement) bool {
+    if (!self.linked) return true;
+    const through = arch.encodeJmpThrough(self.relay, self.held[3].?.start).?;
+    return std.mem.eql(u8, bytesAt(self.relay, through.len), &through);
+}
+
 /// Puts the relay's caves back. Takes no locks, so it's fine with threads frozen.
 pub fn unlink(self: *Placement) bool {
     if (!self.linked) return true;

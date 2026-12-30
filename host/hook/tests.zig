@@ -535,20 +535,158 @@ test "one whose call won't finish is left, says so, and goes once it has" {
     try testing.expectEqual(0, (try registry.found(arena.allocator(), h.entry(), 1))[0].running);
 }
 
-test "a pointer someone else took over leaves its hook, and everything else still goes" {
-    const level = testing.log_level;
-    testing.log_level = .err;
-    defer testing.log_level = level;
+/// Another program's hook, which adds 1000.
+const Theirs = struct {
+    at: usize,
+    page: os.memory.PageSlice,
+    before: [16]u8 = undefined,
+
+    var original: usize = 0;
+
+    fn detour(a: i32, b: i32) callconv(.c) i32 {
+        return @as(*const SubFn, @ptrFromInt(original))(a, b) + 1000;
+    }
+
+    /// Where jumps from `at` lead now.
+    fn followed(at: usize) usize {
+        const code: [*]const u8 = @ptrFromInt(at);
+        const next = switch (code[0]) {
+            0xE9 => at + 5 +% @as(usize, @bitCast(@as(isize, std.mem.readInt(i32, code[1..5], .little)))),
+            0xEB => at + 2 +% @as(usize, @bitCast(@as(isize, @as(i8, @bitCast(code[1]))))),
+            0xFF => next: {
+                if (code[1] != 0x25) return at;
+                const to = std.mem.readInt(i32, code[2..6], .little);
+                const cell: usize = if (x86) @as(u32, @bitCast(to)) else at + 6 +% @as(usize, @bitCast(@as(isize, to)));
+                break :next @as(*align(1) const usize, @ptrFromInt(cell)).*;
+            },
+            else => return at,
+        };
+        return followed(next);
+    }
+
+    /// Moves at least `len` bytes of what's at `at`. Jumps are made to where they lead now, as some do, like Dalamud's.
+    fn on(at: usize, len: usize) !Theirs {
+        const page = (try os.memory.allocNear(at, 256)).?;
+        errdefer os.memory.free(page);
+        const jump = asm_.encodeJmp(@intFromPtr(page.ptr), @intFromPtr(&detour));
+        @memcpy(page[0..jump.len], jump.slice());
+        original = @intFromPtr(page.ptr) + 32;
+        const moved = try asm_.relocate.buildTrampoline(at, @intCast(len), original, page[32..]);
+        for (0..@as(usize, moved.stolen_len) + 1) |i| {
+            const from = original + (moved.after(i) orelse continue);
+            const to = followed(at + i);
+            if (to == at + i and i < moved.stolen_len) continue;
+            const ours = gate.range();
+            try testing.expect(to < ours.start or to >= ours.start + ours.len);
+            const back = asm_.encodeJmp(from, to);
+            @memcpy(@as([*]u8, @ptrFromInt(from)), back.slice());
+            break;
+        }
+        var t: Theirs = .{ .at = at, .page = page };
+        @memcpy(&t.before, @as(*const [16]u8, @ptrFromInt(at)));
+        try os.memory.writeCode(at, &asm_.encodeNearJmp(at, @intFromPtr(page.ptr)).?);
+        return t;
+    }
+
+    fn off(t: Theirs) !void {
+        try os.memory.writeCode(t.at, t.before[0..asm_.near_jmp_len]);
+        os.memory.free(t.page);
+    }
+};
+
+test "someone else's hook in our stub still runs once ours is gone" {
+    defer finish();
+    const at = @intFromPtr(&subTarget);
+    const before = @as(*const [16]u8, @ptrFromInt(at)).*;
+    for ([_]usize{ asm_.near_jmp_len, 8, asm_.abs_jmp_len }) |len| {
+        const h = try Plus100.on(at);
+        const theirs = try Theirs.on(h.entry(), len);
+        try testing.expectEqual(1107, subTarget(10, 3));
+        gone(h);
+        try testing.expectEqual(1007, subTarget(10, 3));
+        // Nothing of ours is needed, so we can unload
+        try testing.expect(registry.deinit());
+        try testing.expectEqual(1007, subTarget(10, 3));
+        try theirs.off();
+        try testing.expectEqual(7, subTarget(10, 3));
+        finish();
+        try testing.expectEqualSlices(u8, &before, @as(*const [16]u8, @ptrFromInt(at)));
+    }
+}
+
+test "hooks come and go around one someone else hooked" {
+    defer finish();
+    const at = @intFromPtr(&subTarget);
+    const under = try Minus1.on(at);
+    const h = try Plus100.on(at);
+    const over = try Times2.on(at);
+    const theirs = try Theirs.on(h.entry(), asm_.near_jmp_len);
+    try testing.expectEqual((7 - 1 + 100 + 1000) * 2, subTarget(10, 3));
+    gone(h);
+    try testing.expectEqual((7 - 1 + 1000) * 2, subTarget(10, 3));
+    gone(under);
+    try testing.expectEqual((7 + 1000) * 2, subTarget(10, 3));
+    gone(over);
+    try testing.expectEqual(7 + 1000, subTarget(10, 3));
+    const again = try Plus100.on(at);
+    try testing.expectEqual(7 + 1000 + 100, subTarget(10, 3));
+    try theirs.off();
+    try testing.expectEqual(107, subTarget(10, 3));
+    gone(again);
+}
+
+test "a mid hook someone else hooked passes calls on" {
+    defer finish();
+    const at = @intFromPtr(&subTarget);
+    const h = try Hook.createMid(at, .{ .ctx = undefined, .call = clearsMaths }, 0, .{});
+    const theirs = try Theirs.on(h.entry(), asm_.near_jmp_len);
+    gone(h);
+    try testing.expectEqual(1007, subTarget(10, 3));
+    try theirs.off();
+}
+
+test "someone else's hook in a target's own code or over its patch keeps it patched, and it's used again" {
+    defer finish();
+    const at = @intFromPtr(&subTarget);
+    const before = @as(*const [16]u8, @ptrFromInt(at)).*;
+    for ([_]bool{ false, true }) |over| {
+        const h = try Plus100.on(at);
+        try testing.expectEqual(@intFromPtr(h.target.place.?.code.ptr), Theirs.followed(at));
+        const theirs = try Theirs.on(if (over) at else @intFromPtr(h.target.place.?.code.ptr), asm_.near_jmp_len);
+        try testing.expectEqual(1107, subTarget(10, 3));
+        gone(h);
+        try testing.expect(registry.deinit());
+        try testing.expectEqual(1007, subTarget(10, 3));
+        const again = try Plus100.on(at);
+        try testing.expectEqual(1107, subTarget(10, 3));
+        gone(again);
+        try theirs.off();
+        finish();
+        try testing.expectEqualSlices(u8, &before, @as(*const [16]u8, @ptrFromInt(at)));
+    }
+}
+
+test "a pointer someone else took over still goes through where our hook was" {
+    defer finish();
     var slot: usize = @intFromPtr(&subTarget);
     const h = try Hook.createSlot(@intFromPtr(&slot), @intFromPtr(&Plus100.detour), .{ .original = &Plus100.original });
+    const call: *const volatile *const SubFn = @ptrCast(&slot);
     const ours = slot;
-    slot = @intFromPtr(&addTarget);
-    try testing.expect(!h.destroy());
-    try testing.expect(!registry.deinit());
+    Theirs.original = ours;
+    slot = @intFromPtr(&Theirs.detour);
+    try testing.expectEqual(1107, call.*(10, 3));
+    // Over theirs, so the one under it can't just be skipped
+    const over = try Hook.createSlot(@intFromPtr(&slot), @intFromPtr(&Times2.detour), .{ .original = &Times2.original });
+    gone(h);
+    try testing.expectEqual(2014, call.*(10, 3));
+    gone(over);
+    try testing.expectEqual(1007, call.*(10, 3));
+    try testing.expect(registry.deinit());
+    try testing.expectEqual(1007, call.*(10, 3));
     // Put back, so it can go
     slot = ours;
-    try testing.expect(h.destroy());
     finish();
+    try testing.expectEqual(@intFromPtr(&subTarget), slot);
 }
 
 const Hammer = struct {

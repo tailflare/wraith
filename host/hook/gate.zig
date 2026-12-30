@@ -25,6 +25,7 @@ pub const Gate = extern struct {
 /// Stack arguments a call passes on, at most.
 const most_args = 32;
 
+pub const lead = native.lead;
 pub const stub_len = native.stub_len;
 pub const originalIn = native.originalIn;
 
@@ -55,7 +56,20 @@ pub fn writeStub(stub: []u8, gate: *Gate, kind: Kind, next: usize) void {
         };
         avx.wraith_hook_avx = @intFromBool(sys.ok(sys.Win32.System.Threading.IsProcessorFeaturePresent(.PF_AVX_INSTRUCTIONS_AVAILABLE)));
     }
-    native.writeStub(stub[0..stub_len], @intFromPtr(gate), @intFromPtr(if (kind == .function) &wraith_hook_function else &wraith_hook_mid), next);
+    native.writeStub(stub[0..stub_len], @intFromPtr(stub.ptr), @intFromPtr(gate), @intFromPtr(if (kind == .function) &wraith_hook_function else &wraith_hook_mid), next);
+}
+
+/// Whether a stub's code is as `writeStub` wrote it. Others that follow our jumps may have hooked it.
+pub fn isIntact(stub: []const u8, gate: *const Gate) bool {
+    var written: [stub_len]u8 = undefined;
+    native.writeStub(&written, @intFromPtr(stub.ptr), @intFromPtr(gate), 0, 0);
+    return std.mem.eql(u8, stub[0..native.code_len], written[0..native.code_len]);
+}
+
+/// Has a stub go straight on to the next, using nothing outside it.
+pub fn passOn(stub: []u8) void {
+    const common: *os.atomic.Value(usize) = @ptrCast(@alignCast(stub[native.common_cell..].ptr));
+    common.store(@intFromPtr(stub.ptr) + native.pass_offset, .release);
 }
 
 /// The code every stub goes through. A thread may be in it without being counted.

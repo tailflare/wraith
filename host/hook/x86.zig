@@ -39,22 +39,41 @@ comptime {
     std.debug.assert(@offsetOf(Cpu, "eip") == 164 and @offsetOf(Cpu, "esp") == 140);
 }
 
-pub const stub_len = 24;
+const nop2 = [_]u8{ 0x66, 0x90 };
+const nop3 = [_]u8{ 0x0F, 0x1F, 0x00 };
 
-/// What a stub starts with: `push hook`, `jmp common`, then `original`'s `jmp [next]`.
-const original_offset = 12;
+/// What code others may hook starts with: more than any jump of theirs takes, and nothing they'd follow to where it leads now, neither
+/// in what they move nor where they come back.
+pub const lead = nop3 ++ nop3 ++ nop2;
 
-pub const next_cell = 20;
+pub const stub_len = 44;
 
-pub fn writeStub(dest: *[stub_len]u8, hook: usize, common: usize, next: usize) void {
+/// What a stub starts with: `push hook`, a lead, `jmp [common]`, then `original`'s `jmp [next]`.
+const original_offset = 16;
+
+/// What `common` is set to once the hook's gone: `lea esp, [esp+4]`, which keeps the flags, then `jmp [next]`.
+pub const pass_offset = 24;
+
+pub const common_cell = 36;
+pub const next_cell = 40;
+
+/// Where the cells start. Only code's before it.
+pub const code_len = common_cell;
+
+/// `at` is where it runs.
+pub fn writeStub(dest: *[stub_len]u8, at: usize, hook: usize, common: usize, next: usize) void {
     @memset(dest, 0xCC);
-    const at = @intFromPtr(dest);
     dest[0] = 0x68;
     std.mem.writeInt(u32, dest[1..5], hook, .little);
-    dest[5] = 0xE9;
-    std.mem.writeInt(u32, dest[6..10], common -% (at + 10), .little);
+    dest[5..10].* = nop3 ++ nop2;
+    dest[10..12].* = .{ 0xFF, 0x25 };
+    std.mem.writeInt(u32, dest[12..16], at + common_cell, .little);
     dest[original_offset..][0..2].* = .{ 0xFF, 0x25 };
     std.mem.writeInt(u32, dest[original_offset + 2 ..][0..4], at + next_cell, .little);
+    dest[pass_offset..][0..4].* = .{ 0x8D, 0x64, 0x24, 0x04 };
+    dest[pass_offset + 4 ..][0..2].* = .{ 0xFF, 0x25 };
+    std.mem.writeInt(u32, dest[pass_offset + 6 ..][0..4], at + next_cell, .little);
+    std.mem.writeInt(u32, dest[common_cell..][0..4], common, .little);
     std.mem.writeInt(u32, dest[next_cell..][0..4], next, .little);
 }
 

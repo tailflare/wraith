@@ -64,6 +64,9 @@ inject_next: Atomic(usize) = .init(0),
 /// Set as it's destroyed. Calls that haven't started go straight on.
 closing: Atomic(bool) = .init(false),
 
+/// Destroyed, but others' code still goes through its stub, which passes calls on. `by.name` is its copy then.
+stays: bool = false,
+
 /// While set, calls skip it, but it stays in the chain.
 disabled: Atomic(bool) = .init(false),
 
@@ -176,6 +179,7 @@ pub fn createInject(target: usize, code: InjectBuild, options: InjectOptions, by
 }
 
 /// Removes it, waits for its calls, then frees it. False if some never finished, and then it's leaked.
+/// If someone else hooked its stub, that stays so theirs still runs.
 pub fn destroy(h: *Hook) bool {
     return registry.remove(h);
 }
