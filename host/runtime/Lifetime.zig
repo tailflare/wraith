@@ -31,6 +31,7 @@ const Shaders = @import("graphics/Shaders.zig");
 const PluginPhases = @import("graphics/PluginPhases.zig");
 const Input = @import("input/Input.zig");
 const Windows = @import("ui/Windows.zig");
+const Choosers = @import("ui/Choosers.zig");
 const Editors = @import("ui/Editors.zig");
 const Panels = @import("ui/Panels.zig");
 const Tools = @import("ui/Tools.zig");
@@ -513,6 +514,10 @@ const Handed = struct {
 
     pub fn editors(h: *Handed) W.Editors {
         return .from(@as(*Editors.Api, @ptrCast(&h.lifetime.things)));
+    }
+
+    pub fn choosers(h: *Handed) W.Choosers {
+        return .from(@as(*Choosers.Api, @ptrCast(&h.lifetime.things)));
     }
 
     pub fn overlay(h: *Handed) W.Overlay {

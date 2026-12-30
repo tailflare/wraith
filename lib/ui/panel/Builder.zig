@@ -4,6 +4,7 @@ const std = @import("std");
 const skry = @import("wraith_ui").skry;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const math = @import("lib_math");
+const Vec2f = math.Vec2f;
 const axes = @import("axes.zig");
 const Editor = @import("Editor.zig");
 const EditorBuilder = @import("EditorBuilder.zig");
@@ -84,9 +85,9 @@ pub fn add(v: *Builder, what: What) ?*Node {
     var n = v.next;
     n.what = what;
     // What's over a title bar isn't part of it
-    const is_over = v.n.what == .dialog or v.n.what == .popup;
+    const is_over = v.n.what == .dialog or v.n.what == .popup or v.n.what == .aside;
     n.header = v.n.header and !is_over;
-    n.tool = (v.n.tool and !(v.n.header and v.n.what == .dialog)) or v.n.what == .toolbar or v.n.what == .over;
+    n.tool = (v.n.tool and v.n.what != .aside and !(v.n.header and v.n.what == .dialog)) or v.n.what == .toolbar or v.n.what == .over;
     n.keyed = v.key.len > 0;
     const count = v.n.counts.getPtr(what);
     n.id = if (n.keyed) Tree.hash(v.n.id, v.key, 0) else Tree.hash(v.n.id, @tagName(what), count.*);
@@ -209,6 +210,10 @@ pub fn sides(v: *Builder, part: f32) Ui.View {
 
 pub fn dialog(v: *Builder, label: []const u8, closed: Given("dialog", 2)) Ui.View {
     return v.inside(.{ .dialog = .{ .title = v.labelled(label), .closed = v.dropLater(closed) } });
+}
+
+pub fn aside(v: *Builder, size: Vec2f, closed: Given("aside", 2)) Ui.View {
+    return v.inside(.{ .aside = .{ .size = size, .closed = v.dropLater(closed) } });
 }
 
 pub fn text(v: *Builder, said: []const u8) void {
@@ -374,7 +379,7 @@ pub fn live(v: *Builder, ms: u32, build: Build) void {
 }
 
 pub fn finder(v: *Builder, hint: []const u8, has: []const u8, rows: Ui.Finding, each: Given("finder", 4), typed: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
-    const n = v.add(.{ .finder = .{ .hint = v.copy(hint), .text = v.copy(has), .count = rows.count, .height = @max(rows.height, 1), .at = rows.at, .seen = @max(rows.seen, 1), .full = rows.full, .none = v.copy(rows.none.slice()), .row = v.dropLater(each), .typed = v.dropLater(typed), .moved = v.dropLater(moved), .picked = v.dropLater(picked) } }) orelse return;
+    const n = v.add(.{ .finder = .{ .hint = v.copy(hint), .text = v.copy(has), .count = rows.count, .height = @max(rows.height, 1), .at = rows.at, .seen = rows.seen, .full = rows.full, .none = v.copy(rows.none.slice()), .row = v.dropLater(each), .typed = v.dropLater(typed), .moved = v.dropLater(moved), .picked = v.dropLater(picked) } }) orelse return;
     const f = &n.what.finder;
     f.span = v.t.from.rows.get(n.id) orelse .{ .from = 0, .to = Tree.first_rows };
     v.fill(n, Tree.rowsOf(v.t.from, n, &f.span));

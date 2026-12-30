@@ -1,0 +1,62 @@
+namespace Wraith;
+
+/// One of the things to choose from.
+struct ChooserItem {
+    /// The caller's.
+    id: u64,
+
+    name: string,
+
+    /// Like `Start`. Those with one share a row with others of their name and kind.
+    version: string = "",
+
+    /// What it's listed under, like `Emotes`.
+    kind: string = "",
+
+    /// What its kind can be narrowed to, like the jobs it's for.
+    groups: []const string = {},
+
+    /// Shown under its name.
+    about: string = "",
+
+    /// Also finds it, like its number.
+    words: string = "",
+
+    /// Shown at its right, like its length.
+    detail: string = "",
+
+    /// The key for `load`, or 0 for none.
+    picture: u64 = 0,
+
+    /// Comes after the others, and is only listed under its kind until something's typed.
+    isMinor: bool = false,
+}
+
+struct ChooserOptions {
+    /// What the player's starred and recent ones are saved by. The same each session, and unique within its plugin.
+    key: string,
+
+    /// In its search box while that's empty.
+    hint: string = "",
+
+    size: Math.Size = { width: 480, height: 560 },
+}
+
+/// A search through many things beside a panel, like items or animations. It stays open as they're tried. Only for its panel's build and handlers.
+trait Chooser: Skry.Owned {
+    /// Opens it for `items`, which are copied, listed in their order.
+    fn open(title: string, items: []const ChooserItem) void;
+
+    /// The same as Enter. Keeps what's picked.
+    fn close() void;
+
+    fn isOpen() bool;
+
+    /// Shows it beside the panel, level with `ui`, if it's open. `now` is what's picked.
+    fn show(ui: Ui.View, now: ?u64) void;
+}
+
+trait Choosers {
+    /// `picked` is called as one's clicked or reached with Up and Down, and with null to put back what was there as it opened. `load` is as in `Images.pictureCache`. Null if the plugin is unloading.
+    fn make(options: ChooserOptions, picked: fn(id: ?u64) void, load: ?fn(key: u64) ?Ui.Picture) ?Chooser;
+}

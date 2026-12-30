@@ -56,6 +56,7 @@ menu: ?*const Node = null,
 
 /// Paints `n`, whose parent is at `from` on the screen.
 pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
+    if (n.what == .aside) return menus.aside(x, n, from.y);
     const r: Rect = .{ .x = from.x + n.at.x, .y = from.y + n.at.y, .w = n.at.w, .h = n.at.h };
     // A bit past what's visible, so the keyboard can get there
     if (r.bottom() < x.view.y - 400 or r.y > x.view.bottom() + 400) return x.unseen(n);
@@ -172,7 +173,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
             if (s.clicked) x.say(n, .clicked);
         },
         .bar => |part| x.w.progress(r, part),
-        .gap, .command, .commands, .line, .press, .doubled, .dialog, .backdrop, .corner => {},
+        .gap, .command, .commands, .line, .press, .doubled, .dialog, .aside, .backdrop, .corner => {},
         .button => |b| x.button(n, r, b.label),
         .action => |b| {
             const waiting = b.busy or x.unanswered(n) != null;

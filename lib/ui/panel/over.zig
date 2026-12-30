@@ -1,4 +1,4 @@
-//! What floats over a panel: its dialog and commands.
+//! What floats over a panel or beside it: its dialog, asides and commands.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -62,6 +62,66 @@ fn sheet(x: *Painting, n: *Node, k: anytype) void {
     x.inside(n, held.from);
     x.close(held, high);
     if (!told and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Escape, false)) x.say(n, .clicked);
+}
+
+/// In a window beside the panel, level with `top`, which it slides out from.
+pub fn aside(x: *Painting, n: *Node, top: f32) void {
+    const k = x.l.state(n.id) orelse return;
+    if (x.w.through) return;
+    const gap = 8;
+    const pad = 12;
+    const all = Widgets.around();
+    const panel = x.l.at;
+    const size = n.what.aside.size;
+    const wide = @max(@min(size.x, all.w - 2 * gap), 1);
+    const tall = @max(@min(size.y, all.h - 2 * gap), 1);
+    const left = panel.x - all.x;
+    const is_left = left >= wide + 2 * gap or left >= all.right() - panel.right();
+    if (k.shown == 0) c.ImGui_SetNextWindowFocus();
+    k.shown = x.w.ease(k.shown, true);
+    const alpha = Widgets.smooth(k.shown);
+    const slid = 40 * (1 - alpha);
+    const r: Rect = .{
+        .x = @round(@max(@min(if (is_left) panel.x - gap - wide + slid else panel.right() + gap - slid, all.right() - gap - wide), all.x + gap)),
+        .y = @round(@max(@min(top, all.bottom() - gap - tall), all.y + gap)),
+        .w = wide,
+        .h = tall,
+    };
+    c.ImGui_SetNextWindowPos(.{ .x = r.x, .y = r.y }, c.ImGuiCond_Always);
+    c.ImGui_SetNextWindowSize(.{ .x = r.w, .y = r.h }, c.ImGuiCond_Always);
+    c.ImGui_SetNextWindowViewport(c.ImGui_GetWindowViewport().*.ID);
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, .{ .x = 0, .y = 0 });
+    c.ImGui_PushStyleVar(c.ImGuiStyleVar_WindowBorderSize, 0);
+    var name: [40]u8 = undefined;
+    const id = std.fmt.bufPrintSentinel(&name, "aside {x}", .{n.id ^ @intFromPtr(x.p)}, 0) catch unreachable;
+    _ = c.ImGui_Begin(id, null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings | c.ImGuiWindowFlags_NoScrollWithMouse);
+    defer c.ImGui_End();
+    c.ImGui_PopStyleVarEx(2);
+    // What it's over can be clicked, which would put that in front
+    c.wraith_to_front();
+    const back = x.w.p;
+    defer x.w.p = back;
+    x.w.p = x.w.painter(c.ImGui_GetWindowDrawList().?);
+    const under = x.w.p.mark();
+    x.w.sheet(r);
+    if (alpha < 1) x.w.p.dim(under, alpha);
+    c.ImGui_PushIDInt(@bitCast(@as(u32, @truncate(n.id))));
+    defer c.ImGui_PopID();
+    // One in it has Escape first
+    const is_covered = c.ImGui_IsPopupOpen(null, c.ImGuiPopupFlags_AnyPopup);
+    const room = r.inset(pad);
+    const high = (Layout{ .l = x.l, .w = x.w }).down(n, 0, 0, room.w);
+    n.at = .{ .x = 0, .y = 0, .w = room.w, .h = high };
+    Layout.stretch(n, @max(room.h - high, 0));
+    const around = x.within;
+    defer x.within = around;
+    x.within = null;
+    const held = x.open("inside", room);
+    const within = x.w.p.mark();
+    x.inside(n, held.from);
+    if (alpha < 1) x.w.p.dim(within, alpha);
+    x.close(held, n.at.h);
+    if (!is_covered and x.unanswered(n) == null and hears() and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Escape, false)) x.say(n, .clicked);
 }
 
 const over_all = "over all";

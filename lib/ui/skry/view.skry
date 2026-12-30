@@ -91,7 +91,7 @@ struct Finding {
     /// The highlighted one, which Enter chooses.
     at: u64 = 0,
 
-    /// How many it's as tall as at most, and scrolls past.
+    /// How many it's as tall as at most, and scrolls past. With 0 it fills the rest of its place.
     seen: u32 = 8,
 
     /// It's that tall with fewer too.
@@ -389,4 +389,7 @@ trait View {
 
     /// A double click anywhere in this place. A `press` hears each of its clicks too.
     fn doubled(clicked: fn() void) void;
+
+    /// A sheet beside the panel, level with this place and over what's there, shown while it's built. The rest can still be used. `closed` is called on Escape. As big as `size`, or as there's room for.
+    fn aside(size: Math.Vec2f, closed: fn() void) View;
 }

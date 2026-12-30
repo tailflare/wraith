@@ -26,6 +26,10 @@ a: std.mem.Allocator,
 states: std.hash_map.Auto(Id, *State) = .empty,
 
 pool: Pool(State),
+
+/// Where it's shown.
+at: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+
 frame: u64 = 0,
 
 /// Scrolls to the top the next time it's shown.
@@ -116,6 +120,7 @@ fn letGo(l: *Laid, k: *State) void {
 
 pub fn show(l: *Laid, p: *Panel, w: *Widgets, all: Rect) void {
     l.frame += 1;
+    l.at = all;
     l.taken.clearRetainingCapacity();
     l.dropped = l.dropping;
     l.dropping = false;

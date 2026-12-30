@@ -274,6 +274,10 @@ pub fn dialog(r: *Relay, label: []const u8, closed: Given("dialog", 2)) Ui.View 
     return r.in(r.ui.dialog(label, r.held(closed)));
 }
 
+pub fn aside(r: *Relay, size: math.Vec2f, closed: Given("aside", 2)) Ui.View {
+    return r.in(r.ui.aside(size, r.held(closed)));
+}
+
 pub fn text(r: *Relay, said: []const u8) void {
     r.ui.text(said);
 }

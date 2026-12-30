@@ -70,7 +70,7 @@ shown: ?u64 = null,
 const Tab = enum(u32) { bones, ik, shapes, animations, more };
 
 pub fn open(p: *Details, a: std.mem.Allocator, api: W.Api, tool: W.Tool, picker: W.Picker, cast: *const Cast, camera: *Camera, commands: *Commands, speed: *Speed, steps: *Steps, marks: *Marks) void {
-    p.* = .{ .a = a, .api = api, .picker = picker, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .marks = marks, .bones = .init(a, api, marks, picker), .ik = .init(a, api, picker, steps), .shapes = .init(a, api, picker, steps), .animations = .init(a, api, picker, steps), .sections = api.details(name), .extras = .{ .arena = .init(a) }, .arena = .init(a) };
+    p.* = .{ .a = a, .api = api, .picker = picker, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .marks = marks, .bones = .init(a, api, marks, picker), .ik = .init(a, api, picker, steps), .shapes = .init(a, api, picker, steps), .animations = .init(a, api, picker, cast, steps), .sections = api.details(name), .extras = .{ .arena = .init(a) }, .arena = .init(a) };
     p.panel = tool.add(.{ .key = .from("details"), .title = .from("Details"), .icon = .from("sliders-horizontal") }, .init(p, build));
     p.bones.panel = p.panel;
 }
@@ -107,6 +107,7 @@ pub fn follow(p: *Details) void {
     std.hash.autoHash(&h, .{ p.picks.len, p.sections.changes(p.picks), p.extras.changes, p.has_bones });
     for (p.placed) |entity| std.hash.autoHash(&h, @backingInt(entity));
     for (p.picks) |pick| std.hash.autoHash(&h, .{ @backingInt(pick.entity), if (pick.part.get()) |id| @backingInt(id) else 0 });
+    if (p.tab == .animations) std.hash.autoHash(&h, p.animations.changes());
     const now = h.final();
     if (p.shown == now) return;
     p.shown = now;
@@ -280,7 +281,7 @@ fn build(p: *Details, in: Ui.View) void {
         .bones => p.bones.build(ui.with(.{ .key = .from("bones"), .spacing = 8 }).column()),
         .ik => ui.with(.{ .key = .from("ik") }).scroll(0).live(1, .init(&p.ik, Ik.build)),
         .shapes => ui.with(.{ .key = .from("shapes") }).scroll(0).live(1, .init(&p.shapes, Shapes.build)),
-        .animations => ui.with(.{ .key = .from("animations") }).scroll(0).live(1, .init(&p.animations, Animations.build)),
+        .animations => p.animations.build(ui.with(.{ .key = .from("animations") }).scroll(0)),
         .more => {
             const more = ui.with(.{ .key = .from("more") }).scroll(0);
             if (p.sections.changes(p.picks) == p.sections.changes(&.{})) return more.with(.{ .tone = .quiet }).text(if (p.picks.len == 0) "Nothing selected." else "Nothing else to change.");
@@ -291,5 +292,6 @@ fn build(p: *Details, in: Ui.View) void {
 
 fn setTab(p: *Details, to: u32) void {
     p.tab = @fromBackingInt(to);
+    p.animations.leave();
     p.marks.light(null);
 }

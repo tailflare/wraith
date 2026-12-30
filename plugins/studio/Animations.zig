@@ -1,7 +1,9 @@
-//! The game's animations on the selected: what plays, with its time, and the clips to play. Window thread only.
+//! The game's animations on the selected: a row for each slot with what plays in it, and a search for what to play. Window thread only.
 
 const std = @import("std");
 const wraith = @import("wraith");
+const math = @import("wraith_math").Wraith.Math;
+const Cast = @import("Cast.zig");
 const pose = @import("pose.zig");
 const Steps = @import("Steps.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -13,30 +15,137 @@ const Animations = @This();
 a: std.mem.Allocator,
 api: W.Api,
 picker: W.Picker,
+cast: *const Cast,
 steps: *Steps,
+
+/// Made as it's first opened.
+chooser: W.Chooser = .none,
+
+/// The clips' icons, by asset number and 1.
+pictures: W.PictureCache = .none,
+
+/// What the search is open for.
+target: ?Target = null,
+
+/// Which of a clip's names was picked, by its index.
+named: std.hash_map.Auto(W.PartId, u32) = .empty,
+
+/// Slots the player added, shown with nothing in them.
+added: std.ArrayList(Place) = .empty,
 
 /// Holds what the last build showed.
 arena: std.heap.ArenaAllocator,
 
-const Row = struct { of: *Animations, entity: W.EntityId, clip: W.PartId };
+rows: std.ArrayList(*Row) = .empty,
 
-pub fn init(a: std.mem.Allocator, api: W.Api, picker: W.Picker, steps: *Steps) Animations {
-    return .{ .a = a, .api = api, .picker = picker, .steps = steps, .arena = .init(a) };
+const Place = struct {
+    entity: W.EntityId,
+
+    /// Null for the whole body.
+    slot: ?W.PartId,
+};
+
+const Row = struct {
+    of: *Animations,
+    place: Place,
+    name: []const u8,
+    play: ?W.AnimationPlay = null,
+
+    /// What it plays.
+    clip: Clip = .{},
+
+    /// It has played to its end, and doesn't loop.
+    is_over: bool = false,
+};
+
+const Clip = struct { id: ?W.PartId = null, length: f64 = 0, picture: u64 = 0 };
+
+const Target = struct {
+    place: Place,
+
+    /// What it played as the search opened.
+    before: ?W.AnimationPlay,
+
+    /// The clip it plays now.
+    clip: ?W.PartId,
+
+    /// Every clip's, in order.
+    clips: []const W.PartId,
+};
+
+const name_w = 76;
+
+pub fn init(a: std.mem.Allocator, api: W.Api, picker: W.Picker, cast: *const Cast, steps: *Steps) Animations {
+    return .{ .a = a, .api = api, .picker = picker, .cast = cast, .steps = steps, .arena = .init(a) };
 }
 
 pub fn deinit(x: *Animations) void {
+    x.chooser.drop();
+    x.pictures.drop();
+    x.forget();
+    x.named.deinit(x.a);
+    x.added.deinit(x.a);
     x.arena.deinit();
 }
 
-/// Each frame, as its time moves.
+/// Closes the search, keeping what's picked.
+pub fn leave(x: *Animations) void {
+    if (x.chooser.table != null) x.chooser.close();
+    x.forget();
+}
+
+fn forget(x: *Animations) void {
+    if (x.target) |t| x.a.free(t.clips);
+    x.target = null;
+}
+
+/// Changes with what's shown, but for how far each has played. Each frame.
+pub fn changes(x: *const Animations) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    const scene = x.api.scene();
+    std.hash.autoHash(&h, scene.components(W.AnimationOverride).applied());
+    const v = scene.view();
+    if (v.table == null) return 0;
+    defer v.drop();
+    for (v.having(W.AnimationClips)) |entity| {
+        if (!x.isPicked(scene, v, entity)) continue;
+        std.hash.autoHash(&h, @backingInt(entity));
+        if (scene.components(W.AnimationClips).read(v, entity)) |all| std.hash.autoHash(&h, .{ all.clips.len, @intFromPtr(all.clips.slice().ptr) });
+        if (scene.components(W.AnimationSlots).read(v, entity)) |all| std.hash.autoHash(&h, all.slots.len);
+        for (playsOf(scene, v, entity)) |p| {
+            std.hash.autoHash(&h, .{ idOf(p.slot.get()), @backingInt(p.clip), p.loops, p.source });
+            for ([_]f64{ p.at, p.rate, p.since.get() orelse -1 }) |n| std.hash.autoHash(&h, @as(u64, @bitCast(n)));
+        }
+    }
+    for (x.rows.items) |row| std.hash.autoHash(&h, x.isOver(row));
+    return h.final();
+}
+
+fn idOf(slot: ?W.PartId) u64 {
+    return if (slot) |id| @backingInt(id) else 0;
+}
+
+fn isOver(x: *const Animations, row: *const Row) bool {
+    const p = row.play orelse return false;
+    return !p.loops and p.since.get() != null and row.clip.length > 0 and x.api.scene().played(row.place.entity, p) >= row.clip.length;
+}
+
+fn isPicked(x: *const Animations, scene: W.Scene, v: W.SceneView, entity: W.EntityId) bool {
+    const top = pose.topOf(scene, v, entity);
+    return for (x.picker.all()) |pick| {
+        if (pose.topOf(scene, v, pick.entity) == top) break true;
+    } else false;
+}
+
 pub fn build(x: *Animations, in: Ui.View) void {
     x.describe(in) catch |err| std.log.warn("can't show the animations: {t}", .{err});
 }
 
 fn describe(x: *Animations, in: Ui.View) !void {
+    x.rows = .empty;
     _ = x.arena.reset(.retain_capacity);
     const a = x.arena.allocator();
-    const ui = in.with(.{ .spacing = 6 }).column();
+    const ui = in.with(.{ .spacing = 12 }).column();
     const scene = x.api.scene();
     switch (scene.components(W.AnimationOverride).applied()) {
         .yes => {},
@@ -46,142 +155,366 @@ fn describe(x: *Animations, in: Ui.View) !void {
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
-    var tops: std.ArrayList(W.EntityId) = .empty;
-    for (x.picker.all()) |pick| {
-        const top = pose.topOf(scene, v, pick.entity);
-        if (std.mem.findScalar(W.EntityId, tops.items, top) == null) try tops.append(a, top);
-    }
-    var any = false;
+    var count: usize = 0;
+    var is_target_here = false;
     for (v.having(W.AnimationClips)) |entity| {
-        if (std.mem.findScalar(W.EntityId, tops.items, pose.topOf(scene, v, entity)) == null) continue;
+        if (!x.isPicked(scene, v, entity)) continue;
         const clips = (scene.components(W.AnimationClips).read(v, entity) orelse continue).clips.slice();
         if (clips.len == 0) continue;
-        any = true;
-        try x.shown(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{@backingInt(entity)})), .spacing = 6 }).column(), entity, clips, playOf(scene, v, entity));
+        count += 1;
+        const slots = if (scene.components(W.AnimationSlots).read(v, entity)) |all| all.slots.slice() else &.{};
+        try x.shown(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{@backingInt(entity)})), .spacing = 8 }).column(), entity, clips, slots, playsOf(scene, v, entity));
+        if (x.target) |t| is_target_here = is_target_here or t.place.entity == entity;
     }
-    if (!any) ui.with(.{ .tone = .quiet }).text(if (tops.items.len == 0) "Nothing selected." else "No animations.");
+    if (x.target != null and !is_target_here) x.leave();
+    if (count == 0) ui.with(.{ .tone = .quiet }).text(if (x.picker.all().len == 0) "Nothing selected." else "No animations.");
 }
 
-/// The clip to play, then what plays.
-fn shown(x: *Animations, ui: Ui.View, of: W.EntityId, clips: []const W.AnimationClip, playing: ?W.AnimationPlay) !void {
+/// A row for each slot that's always shown, played in or added.
+fn shown(x: *Animations, ui: Ui.View, entity: W.EntityId, clips: []const W.AnimationClip, slots: []const W.AnimationSlot, plays: []const W.AnimationPlay) !void {
     const a = x.arena.allocator();
-    const row = try a.create(Row);
-    row.* = .{ .of = x, .entity = of, .clip = if (playing) |p| p.clip else @fromBackingInt(0) };
-    // By index, as that's what the list shows beside each
-    const choices = try a.alloc(Ui.Choice, clips.len);
-    var at: i64 = -1;
-    for (choices, clips, 0..) |*c, clip, i| {
-        c.* = .{ .value = @intCast(i), .label = clip.name };
-        if (playing) |p| if (p.clip == clip.id) {
-            at = @intCast(i);
+    const counts = try a.alloc(usize, slots.len);
+    @memset(counts, 0);
+    var anywhere: usize = 0;
+    for (clips) |clip| {
+        const id = clip.slot.get() orelse {
+            anywhere += 1;
+            continue;
+        };
+        for (slots, counts) |slot, *n| if (slot.id == id) {
+            n.* += 1;
+            break;
         };
     }
-    ui.with(.{ .key = .from("clip"), .tip = .from("What to play, in place of the game's") }).pick("Clip", @as([]const Ui.Choice, choices), at, .init(row, pickClip));
-    const p = playing orelse return;
-    const clip = find(clips, p.clip) orelse return;
-    const runs = p.since.get() != null;
-    const now = ui.with(.{ .key = .from("now"), .spacing = 4 }).named("Playing");
-    now.with(.{ .key = .from("play"), .icon = .from(if (runs) "pause" else "play"), .tip = .from(if (runs) "Pause" else "Play") }).button("", .init(row, toggle));
-    now.with(.{ .key = .from("stop"), .icon = .from("square"), .tip = .from("Back to the game's") }).button("", .init(row, stop));
-    ui.with(.{ .key = .from("time") }).slider("Time", x.api.scene().played(of, p), .{ .min = 0, .max = clip.length, .step = 0.01, .unit = .from(" s") }, .init(row, seek));
-    ui.with(.{ .key = .from("rate") }).slider("Speed", p.rate, .{ .min = 0, .max = 4, .step = 0.05, .unit = .from("x") }, .init(row, setRate));
-    ui.with(.{ .key = .from("loops") }).toggle("Loop", p.loops, .init(row, setLoops));
-    ui.with(.{ .key = .from("real"), .tip = .from("Play on while the game is paused or slowed") }).toggle("Real time", p.source == .real, .init(row, setReal));
-}
-
-/// Studio plays one, on the whole body.
-fn playOf(scene: W.Scene, v: W.SceneView, entity: W.EntityId) ?W.AnimationPlay {
-    const o = scene.components(W.AnimationOverride).read(v, entity) orelse return null;
-    const plays = o.plays.slice();
-    return if (plays.len > 0) plays[0] else null;
-}
-
-fn find(clips: []const W.AnimationClip, id: W.PartId) ?W.AnimationClip {
-    for (clips) |c| if (c.id == id) return c;
-    return null;
-}
-
-/// From its start, by the entity's own time.
-fn pickClip(r: *Row, index: i64) void {
-    const x = r.of;
-    const clip = clip: {
-        const scene = x.api.scene();
-        const v = scene.view();
-        if (v.table == null) return;
-        defer v.drop();
-        const clips = (scene.components(W.AnimationClips).read(v, r.entity) orelse return).clips.slice();
-        if (index < 0 or index >= clips.len) return;
-        break :clip clips[@intCast(index)];
-    };
-    const now = x.playOfNow(r.entity);
-    const source: W.TimeSource = if (now) |p| p.source else .simulation;
-    x.put(r.entity, .{ .clip = clip.id, .loops = if (now) |p| p.loops else true, .since = .from(x.api.time().now(r.entity, source)), .source = source }, "Play animation");
-}
-
-fn toggle(r: *Row) void {
-    const x = r.of;
-    var p = x.playOfNow(r.entity) orelse return;
-    if (p.since.get() == null) {
-        p.since = .from(x.api.time().now(r.entity, p.source));
-    } else {
-        p.at = x.api.scene().played(r.entity, p);
-        p.since = .none;
+    const first = x.rows.items.len;
+    if (slots.len == 0 or anywhere > 0) _ = try x.rowOf(.{ .entity = entity, .slot = null }, "Whole body", clips, plays);
+    var left: std.ArrayList(*Row) = .empty;
+    var left_counts: std.ArrayList(usize) = .empty;
+    for (slots, counts) |slot, n| {
+        const place: Place = .{ .entity = entity, .slot = slot.id };
+        const row = try x.rowOf(place, slot.name.slice(), clips, plays);
+        if (slot.isMain or row.play != null or x.isAdded(place)) continue;
+        _ = x.rows.pop();
+        if (n + anywhere == 0) continue;
+        try left.append(a, row);
+        try left_counts.append(a, n + anywhere);
     }
-    x.put(r.entity, p, if (p.since.get() == null) "Pause animation" else "Play animation");
+    const rows = x.rows.items[first..];
+
+    const all = try a.create(All);
+    all.* = .{ .of = x, .entity = entity };
+    const runs = for (plays) |p| {
+        if (p.since.get() != null) break true;
+    } else false;
+    const top = ui.with(.{ .key = .from("all"), .spacing = 4 }).row();
+    top.with(.{ .grow = 1, .cut = true }).heading(try x.cast.titleOf(a, &.{.{ .entity = entity }}));
+    top.with(.{ .key = .from("play"), .size = .small, .enabled = plays.len > 0, .icon = .from(if (runs) "pause" else "play"), .tip = .from(if (runs) "Pause all" else "Play all") }).button("", .init(all, All.toggle));
+    top.with(.{ .key = .from("again"), .size = .small, .enabled = plays.len > 0, .icon = .from("skip-back"), .tip = .from("All from their start") }).button("", .init(all, All.restart));
+    top.with(.{ .key = .from("stop"), .size = .small, .enabled = plays.len > 0, .icon = .from("rotate-ccw"), .tip = .from("All back to the game's") }).button("", .init(all, All.stop));
+
+    for (rows) |row| try x.slotRow(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "slot {d}", .{idOf(row.place.slot)})), .spacing = 4 }).column(), row, clips);
+    if (left.items.len == 0) return;
+    const menu = ui.with(.{ .key = .from("add"), .icon = .from("plus"), .size = .small, .tip = .from("Play something in another slot") }).menu("Add");
+    for (left.items, left_counts.items) |row, n| menu.with(.{ .key = .from(row.name) }).command(try std.fmt.allocPrint(a, "{s} ({d})", .{ row.name, n }), &.{}, .init(row, add));
 }
 
-fn stop(r: *Row) void {
-    const x = r.of;
-    x.api.scene().components(W.AnimationOverride).remove(r.entity) catch |err| if (err != error.NotFound) std.log.warn("can't stop the animation: {t}", .{err});
-    x.steps.did("Stop animation");
+/// Added to `rows`.
+fn rowOf(x: *Animations, place: Place, name: []const u8, clips: []const W.AnimationClip, plays: []const W.AnimationPlay) !*Row {
+    const a = x.arena.allocator();
+    const row = try a.create(Row);
+    row.* = .{ .of = x, .place = place, .name = try a.dupe(u8, name) };
+    for (plays) |p| {
+        const at = x.indexOf(clips, p.clip) orelse continue;
+        if ((p.slot.get() orelse clips[at].slot.get()) != place.slot) continue;
+        row.play = p;
+        row.clip = .{ .id = p.clip, .length = clips[at].length, .picture = x.pictureOf(&clips[at]) };
+        break;
+    }
+    row.is_over = x.isOver(row);
+    try x.rows.append(a, row);
+    return row;
 }
 
-fn seek(r: *Row, to: f64) void {
-    const x = r.of;
-    var p = x.playOfNow(r.entity) orelse return;
+fn isAdded(x: *const Animations, place: Place) bool {
+    return for (x.added.items) |one| {
+        if (std.meta.eql(one, place)) break true;
+    } else false;
+}
+
+/// By the name that was picked, if it has several.
+fn indexOf(x: *const Animations, clips: []const W.AnimationClip, id: W.PartId) ?usize {
+    if (x.named.get(id)) |at| if (at < clips.len and clips[at].id == id) return at;
+    return for (clips, 0..) |*clip, i| {
+        if (clip.id == id) break i;
+    } else null;
+}
+
+fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationClip) !void {
+    const a = x.arena.allocator();
+    const top = ui.with(.{ .key = .from("top"), .spacing = 4 }).row();
+    top.with(.{ .width = name_w, .cut = true, .tone = .quiet }).text(row.name);
+    const at = if (row.clip.id) |id| x.indexOf(clips, id) else null;
+    if (row.clip.picture != 0) top.with(.{ .key = .from("picture"), .width = 24 }).canvas(24, .init(row, drawPicture));
+    const label = if (at) |i| label: {
+        const clip = &clips[i];
+        break :label if (clip.version.len > 0) try std.fmt.allocPrint(a, "{s}, {s}", .{ clip.name.slice(), clip.version.slice() }) else clip.name.slice();
+    } else "Game's";
+    const is_open = if (x.target) |t| x.isOpen() and std.meta.eql(t.place, row.place) else false;
+    top.with(.{ .key = .from("clip"), .grow = 1, .cut = true, .on = is_open, .tone = if (at == null) .quiet else .plain, .tip = .from("Choose what to play") }).button(label, .init(row, search));
+    if (row.play) |*p| {
+        const runs = p.since.get() != null and !row.is_over;
+        top.with(.{ .key = .from("play"), .size = .small, .icon = .from(if (runs) "pause" else "play"), .tip = .from(if (runs) "Pause" else "Play") }).button("", .init(row, toggle));
+        top.with(.{ .key = .from("loops"), .size = .small, .icon = .from("repeat"), .on = p.loops, .tip = .from("Loop") }).button("", .init(row, setLoops));
+        top.with(.{ .key = .from("stop"), .size = .small, .icon = .from("x"), .tip = .from("Back to the game's") }).button("", .init(row, stop));
+        const under = ui.with(.{ .key = .from("under"), .spacing = 4 }).row();
+        under.with(.{ .key = .from("time"), .grow = 1 }).live(1, .init(row, time));
+        under.with(.{ .key = .from("rate"), .width = 64, .tip = .from("Speed") }).number("", p.rate, .{ .min = 0, .max = 4, .step = 0.05, .unit = .from("x"), .speed = 0.01 }, .init(row, setRate));
+        under.with(.{ .key = .from("real"), .size = .small, .icon = .from("clock"), .on = p.source == .real, .tip = .from("Play on while the game is paused or slowed") }).button("", .init(row, setReal));
+    }
+    if (is_open) {
+        x.target.?.clip = row.clip.id;
+        x.chooser.show(ui.with(.{ .key = .from("search") }), if (at) |i| i else null);
+    }
+}
+
+/// How far it's played, each frame.
+fn time(row: *Row, ui: Ui.View) void {
+    const p = row.play orelse return;
+    var buffer: [64]u8 = undefined;
+    const unit = std.fmt.bufPrint(&buffer, " / {d:.2} s", .{row.clip.length}) catch unreachable;
+    ui.with(.{ .enabled = row.clip.length > 0 }).slider("", row.of.api.scene().played(row.place.entity, p), .{ .min = 0, .max = row.clip.length, .step = 0.01, .unit = .from(unit) }, .init(row, seek));
+}
+
+fn drawPicture(row: *Row, d: Ui.Draw, size: math.Vec2f) void {
+    const x = row.of;
+    if (x.pictures.table == null) x.pictures = x.api.images().pictureCache(.init(x, loadPicture));
+    if (x.pictures.table != null) _ = x.pictures.draw(d, row.clip.picture, .{ .x = 0, .y = 0 }, size);
+}
+
+/// 0 for none.
+fn pictureOf(x: *const Animations, clip: *const W.AnimationClip) u64 {
+    return if (x.api.assets().withId(clip.icon.get() orelse return 0)) |number| @as(u64, number) + 1 else 0;
+}
+
+/// In a task.
+fn loadPicture(x: *Animations, key: u64) Ui.Picture {
+    const image = x.api.assets().picture(@intCast(key - 1), 0, 0) catch return .none;
+    defer image.drop();
+    return image.picture() catch .none;
+}
+
+fn playsOf(scene: W.Scene, v: W.SceneView, entity: W.EntityId) []const W.AnimationPlay {
+    return (scene.components(W.AnimationOverride).read(v, entity) orelse return &.{}).plays.slice();
+}
+
+// The search
+
+fn isOpen(x: *const Animations) bool {
+    return x.chooser.table != null and x.chooser.isOpen();
+}
+
+/// Closes it if it's open for this one.
+fn search(row: *Row) void {
+    const x = row.of;
+    if (x.target) |t| if (x.isOpen() and std.meta.eql(t.place, row.place)) return x.leave();
+    x.open(row) catch |err| std.log.warn("can't open the search: {t}", .{err});
+}
+
+fn open(x: *Animations, row: *Row) !void {
+    x.leave();
+    if (x.chooser.table == null) x.chooser = x.api.choosers().make(.{ .key = .from("animations"), .hint = .from("Search animations") }, .init(x, picked), .init(x, loadPicture));
+    if (x.chooser.table == null) return error.Closing;
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return error.Closing;
+    defer v.drop();
+    const clips = (scene.components(W.AnimationClips).read(v, row.place.entity) orelse return).clips.slice();
+    var temp: std.heap.ArenaAllocator = .init(x.a);
+    defer temp.deinit();
+    const a = temp.allocator();
+    var items: std.ArrayList(W.ChooserItem) = try .initCapacity(a, clips.len);
+    const ids = try x.a.alloc(W.PartId, clips.len);
+    errdefer x.a.free(ids);
+    for (clips, ids, 0..) |*clip, *id, i| {
+        id.* = clip.id;
+        if (clip.slot.get()) |slot| if (slot != row.place.slot) continue;
+        items.appendAssumeCapacity(.{
+            .id = i,
+            .name = clip.name,
+            .version = clip.version,
+            .kind = clip.kind,
+            .groups = clip.groups,
+            .about = clip.file,
+            .words = clip.words,
+            .detail = if (clip.length > 0) .from(try std.fmt.allocPrint(a, "{d:.2} s", .{clip.length})) else .empty,
+            .picture = x.pictureOf(clip),
+            .isMinor = clip.isUnnamed,
+        });
+    }
+    x.target = .{ .place = row.place, .before = row.play, .clip = row.clip.id, .clips = ids };
+    x.chooser.open(row.name, items.items);
+}
+
+fn picked(x: *Animations, to: ?u64) void {
+    const t = if (x.target) |*t| t else return;
+    const index = to orelse return x.put(t.place, t.clip, t.before, "Put animation back");
+    if (index >= t.clips.len) return;
+    const clip = t.clips[@intCast(index)];
+    x.named.put(x.a, clip, @intCast(index)) catch {};
+    const now = x.playIn(t.place, t.clip);
+    const source: W.TimeSource = if (now) |p| p.source else .simulation;
+    x.put(t.place, t.clip, .{
+        .slot = if (t.place.slot) |slot| .from(slot) else .none,
+        .clip = clip,
+        .loops = if (now) |p| p.loops else true,
+        .rate = if (now) |p| p.rate else 1,
+        .since = .from(x.api.time().now(t.place.entity, source)),
+        .source = source,
+    }, "Play animation");
+    t.clip = clip;
+}
+
+fn add(row: *Row) void {
+    row.of.added.append(row.of.a, row.place) catch return;
+    search(row);
+}
+
+// One slot's
+
+fn toggle(row: *Row) void {
+    const x = row.of;
+    var p = x.playIn(row.place, row.clip.id) orelse return;
+    const was_over = x.isOver(row);
+    x.pause(row.place.entity, &p, p.since.get() != null and !was_over);
+    if (was_over) p.at = 0;
+    x.put(row.place, row.clip.id, p, if (p.since.get() == null) "Pause animation" else "Play animation");
+}
+
+/// From where it's played to.
+fn pause(x: *Animations, entity: W.EntityId, p: *W.AnimationPlay, on: bool) void {
+    p.at = x.api.scene().played(entity, p.*);
+    p.since = if (on) .none else .from(x.api.time().now(entity, p.source));
+}
+
+fn stop(row: *Row) void {
+    row.of.put(row.place, row.clip.id, null, "Stop animation");
+}
+
+fn seek(row: *Row, to: f64) void {
+    const x = row.of;
+    var p = x.playIn(row.place, row.clip.id) orelse return;
+    x.pause(row.place.entity, &p, p.since.get() == null);
     p.at = to;
-    if (p.since.get() != null) p.since = .from(x.api.time().now(r.entity, p.source));
-    x.put(r.entity, p, "Animation time");
+    // It's shown there before the next build
+    row.play = p;
+    x.put(row.place, row.clip.id, p, "Animation time");
 }
 
-fn setRate(r: *Row, to: f64) void {
-    const x = r.of;
-    var p = x.playOfNow(r.entity) orelse return;
-    p.at = x.api.scene().played(r.entity, p);
-    if (p.since.get() != null) p.since = .from(x.api.time().now(r.entity, p.source));
+fn setRate(row: *Row, to: f64) void {
+    const x = row.of;
+    var p = x.playIn(row.place, row.clip.id) orelse return;
+    x.pause(row.place.entity, &p, p.since.get() == null);
     p.rate = to;
-    x.put(r.entity, p, "Animation speed");
+    x.put(row.place, row.clip.id, p, "Animation speed");
 }
 
-fn setLoops(r: *Row, on: bool) void {
-    const x = r.of;
-    var p = x.playOfNow(r.entity) orelse return;
-    p.at = x.api.scene().played(r.entity, p);
-    if (p.since.get() != null) p.since = .from(x.api.time().now(r.entity, p.source));
-    p.loops = on;
-    x.put(r.entity, p, "Animation loop");
+fn setLoops(row: *Row) void {
+    const x = row.of;
+    var p = x.playIn(row.place, row.clip.id) orelse return;
+    x.pause(row.place.entity, &p, p.since.get() == null);
+    p.loops = !p.loops;
+    x.put(row.place, row.clip.id, p, "Animation loop");
 }
 
-fn setReal(r: *Row, on: bool) void {
-    const x = r.of;
-    var p = x.playOfNow(r.entity) orelse return;
-    p.at = x.api.scene().played(r.entity, p);
-    p.source = if (on) .real else .simulation;
-    if (p.since.get() != null) p.since = .from(x.api.time().now(r.entity, p.source));
-    x.put(r.entity, p, "Animation clock");
+fn setReal(row: *Row) void {
+    const x = row.of;
+    var p = x.playIn(row.place, row.clip.id) orelse return;
+    const is_paused = p.since.get() == null;
+    p.at = x.api.scene().played(row.place.entity, p);
+    p.source = if (p.source == .real) .simulation else .real;
+    if (!is_paused) p.since = .from(x.api.time().now(row.place.entity, p.source));
+    x.put(row.place, row.clip.id, p, "Animation clock");
 }
 
-fn playOfNow(x: *Animations, entity: W.EntityId) ?W.AnimationPlay {
+/// Which plays in a slot. Without its own, a play goes in its clip's, so `clip` is what the slot plays.
+fn find(plays: []const W.AnimationPlay, place: Place, clip: ?W.PartId) ?usize {
+    return for (plays, 0..) |p, i| {
+        if (p.slot.get()) |slot| {
+            if (slot == place.slot) break i;
+        } else if (p.clip == clip) break i;
+    } else null;
+}
+
+fn playIn(x: *Animations, place: Place, clip: ?W.PartId) ?W.AnimationPlay {
     const scene = x.api.scene();
     const v = scene.view();
     if (v.table == null) return null;
     defer v.drop();
-    return playOf(scene, v, entity);
+    const plays = playsOf(scene, v, place.entity);
+    return plays[find(plays, place, clip) orelse return null];
 }
 
-/// Plays only `p`, as an undo step.
-fn put(x: *Animations, entity: W.EntityId, p: W.AnimationPlay, title: []const u8) void {
-    const plays = [_]W.AnimationPlay{p};
-    x.api.scene().components(W.AnimationOverride).set(entity, .{ .plays = .from(@as([]const W.AnimationPlay, &plays)) }) catch |err| std.log.warn("can't play the animation: {t}", .{err});
+/// Plays `p` in place of what's in the slot, or the game's for null.
+fn put(x: *Animations, place: Place, clip: ?W.PartId, p: ?W.AnimationPlay, title: []const u8) void {
+    var plays = x.copyOf(place.entity) catch return;
+    defer plays.deinit(x.a);
+    if (find(plays.items, place, clip)) |i| {
+        if (p) |to| plays.items[i] = to else _ = plays.orderedRemove(i);
+    } else plays.append(x.a, p orelse return) catch return;
+    x.set(place.entity, plays.items, title);
+}
+
+/// The caller's to free.
+fn copyOf(x: *Animations, entity: W.EntityId) !std.ArrayList(W.AnimationPlay) {
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return error.Closing;
+    defer v.drop();
+    var out: std.ArrayList(W.AnimationPlay) = .empty;
+    try out.appendSlice(x.a, playsOf(scene, v, entity));
+    return out;
+}
+
+/// As an undo step.
+fn set(x: *Animations, entity: W.EntityId, plays: []const W.AnimationPlay, title: []const u8) void {
+    const override = x.api.scene().components(W.AnimationOverride);
+    if (plays.len == 0) {
+        override.remove(entity) catch |err| if (err != error.NotFound) std.log.warn("can't stop the animations: {t}", .{err});
+    } else override.set(entity, .{ .plays = .from(plays) }) catch |err| std.log.warn("can't play the animation: {t}", .{err});
     x.steps.did(title);
 }
+
+/// Every slot's at once.
+const All = struct {
+    of: *Animations,
+    entity: W.EntityId,
+
+    fn toggle(all: *All) void {
+        all.change(.toggle);
+    }
+
+    fn restart(all: *All) void {
+        all.change(.restart);
+    }
+
+    fn stop(all: *All) void {
+        all.of.set(all.entity, &.{}, "Stop animations");
+    }
+
+    fn change(all: *All, how: enum { toggle, restart }) void {
+        const x = all.of;
+        var plays = x.copyOf(all.entity) catch return;
+        defer plays.deinit(x.a);
+        const runs = for (plays.items) |p| {
+            if (p.since.get() != null) break true;
+        } else false;
+        for (plays.items) |*p| switch (how) {
+            .toggle => x.pause(all.entity, p, runs),
+            .restart => {
+                p.at = 0;
+                if (p.since.get() != null) p.since = .from(x.api.time().now(all.entity, p.source));
+            },
+        };
+        x.set(all.entity, plays.items, if (how == .restart) "Restart animations" else if (runs) "Pause animations" else "Play animations");
+    }
+};

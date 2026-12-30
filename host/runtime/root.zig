@@ -59,5 +59,6 @@ test {
     _ = Usage;
     _ = Runtime;
     _ = @import("graphics/PictureCache.zig");
+    _ = @import("ui/Choosers.zig");
     _ = @import("graphics/Shaders.zig");
 }

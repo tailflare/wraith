@@ -10,6 +10,7 @@ const Builder = @import("Builder.zig");
 const Editor = @import("Editor.zig");
 const Menu = @import("../widgets/Menu.zig");
 const Table = @import("../widgets/Table.zig");
+const Vec2f = @import("lib_math").Vec2f;
 const Vec3d = @import("lib_math").Vec3d;
 const Rect = @import("../draw/paint.zig").Rect;
 
@@ -155,7 +156,7 @@ pub const Node = struct {
     /// It's something in its place, not a command or what floats over it.
     pub fn isSeen(n: *const Node) bool {
         return switch (n.what) {
-            .command, .commands, .line, .press, .doubled, .dialog, .backdrop, .corner, .over => false,
+            .command, .commands, .line, .press, .doubled, .dialog, .aside, .backdrop, .corner, .over => false,
             else => true,
         };
     }
@@ -191,6 +192,7 @@ pub const What = union(enum) {
     split: struct { part: f32, now: f32 = 0, beside: bool = false },
 
     dialog: struct { title: [:0]const u8, closed: Given("dialog", 2) },
+    aside: struct { size: Vec2f, closed: Given("aside", 2) },
     text: [:0]const u8,
     title: [:0]const u8,
     heading: [:0]const u8,

@@ -9,6 +9,30 @@ struct AnimationClip {
     length: f64,
 
     loops: bool = false,
+
+    /// The only slot it plays in. Null for any.
+    [Hidden] slot: ?PartId = null,
+
+    /// Like `Start`, for one of several with its name and kind.
+    version: string = "",
+
+    /// What it's listed under, like `Emotes`.
+    kind: string = "",
+
+    /// What its kind can be narrowed to, like the jobs that use it.
+    groups: []const string = {},
+
+    /// The file it's from.
+    file: string = "",
+
+    /// What else finds it, like its number or what else uses it.
+    words: string = "",
+
+    /// The picture for it.
+    [Hidden] icon: ?AssetId = null,
+
+    /// It's only a file, listed after those the game has names for.
+    isUnnamed: bool = false,
 }
 
 [Component(cached), Label("Animations"), Icon("film")]
@@ -21,6 +45,9 @@ struct AnimationSlot {
 
     /// Put on top of what plays under it, in place of replacing it.
     additive: bool = false,
+
+    /// Always shown. Others are once something plays in them, or the player adds them.
+    isMain: bool = false,
 }
 
 /// One with none plays on the whole body.

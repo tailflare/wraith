@@ -144,4 +144,7 @@ trait Api {
     fn setEngine(engine: EngineInfo) void;
 
     fn http() Http;
+
+    /// Searches through many things, for its panels.
+    fn choosers() Choosers;
 }

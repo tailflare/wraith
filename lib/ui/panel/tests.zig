@@ -8,6 +8,8 @@ const Editor = @import("Editor.zig");
 const Panel = @import("Panel.zig");
 const Tree = @import("Tree.zig");
 const Id = Tree.Id;
+const controls = @import("controls.zig");
+const Rect = @import("../draw/paint.zig").Rect;
 const Vec2f = @import("lib_math").Vec2f;
 
 const testing = std.testing;
@@ -21,6 +23,9 @@ const Test = struct {
     s: Surface,
     p: *Panel,
     rung: u32 = 0,
+
+    /// Where the panel is.
+    shown: Rect = .{ .x = 0, .y = 0, .w = width, .h = height },
 
     const width = 300;
     const height = 200;
@@ -57,7 +62,7 @@ const Test = struct {
         _ = c.ImGui_Begin("Test", null, c.ImGuiWindowFlags_NoDecoration);
         defer c.ImGui_End();
         t.s.ui.begin();
-        t.p.show(&t.s.ui, .{ .x = 0, .y = 0, .w = width, .h = height });
+        t.p.show(&t.s.ui, t.shown);
     }
 
     fn at(t: *Test, x: f32, y: f32) void {
@@ -1753,6 +1758,114 @@ test "a popup's sheet is used till there's a click elsewhere, and its search has
     t.click(8 + toggle.at.right() - 12, button.at.bottom() + 4 + 8 + toggle.at.y + toggle.at.h / 2);
     t.frames(4);
     try testing.expect(x.on != was);
+}
+
+/// A narrow panel with a search beside it.
+const Beside = struct {
+    open: bool = false,
+    closed: u32 = 0,
+    behind: u32 = 0,
+    text: usize = 0,
+    picked: ?u64 = null,
+    starred: ?u64 = null,
+
+    fn build(x: *Beside, ui: Ui.View) void {
+        ui.button("Behind", .init(x, press));
+        const row = ui.column();
+        row.button("Search", .init(x, toggle));
+        if (!x.open) return;
+        const in = row.aside(.{ .x = 150, .y = 180 }, .init(x, close));
+        in.with(.{ .on = true }).finder("Find", "", .{ .count = 40, .height = 24, .seen = 0 }, .init(x, found), .init(x, setText), .none, .init(x, pick));
+        in.text("Below it");
+    }
+
+    fn found(x: *Beside, ui: Ui.View, i: u64) void {
+        _ = x;
+        ui.with(.{ .grow = 1 }).text("Thing");
+        const F = struct {
+            fn star(at: *u64) void {
+                star_of.?.starred = at.*;
+            }
+        };
+        const S = struct {
+            var at: [64]u64 = undefined;
+        };
+        if (i < S.at.len) {
+            S.at[@intCast(i)] = i;
+            ui.with(.{ .width = 40 }).button("S", .init(&S.at[@intCast(i)], F.star));
+        }
+    }
+
+    threadlocal var star_of: ?*Beside = null;
+
+    fn press(x: *Beside) void {
+        x.behind += 1;
+    }
+
+    fn toggle(x: *Beside) void {
+        x.open = !x.open;
+    }
+
+    fn close(x: *Beside) void {
+        x.closed += 1;
+        x.open = false;
+    }
+
+    fn setText(x: *Beside, text: []const u8) void {
+        x.text = text.len;
+    }
+
+    fn pick(x: *Beside, one: Ui.FinderPick) void {
+        x.picked = one.at;
+    }
+};
+
+test "an aside's used along with its panel, fills with its search, and Escape closes it" {
+    var x: Beside = .{};
+    Beside.star_of = &x;
+    var t: Test = undefined;
+    try t.init(&x, Beside.build);
+    defer t.deinit();
+    t.shown = .{ .x = 200, .y = 0, .w = 100, .h = Test.height };
+    t.frames(3);
+    t.click(230, 60);
+    t.frames(20);
+    try testing.expect(x.open);
+    const row = t.p.tree.?.root.first.?.next.?;
+    const aside = row.last.?;
+    // From 42 to 192 across, and 10 to 190 down, less what's around its contents
+    try testing.expectEqual(126, aside.at.w);
+    try testing.expectEqual(156, aside.at.h);
+    try testing.expectApproxEqAbs(aside.at.h, aside.last.?.at.bottom(), 1);
+    t.s.char('a');
+    t.frames(3);
+    try testing.expectEqual(1, x.text);
+
+    const top = 12 + 8 + controls.finder_top;
+    t.click(70, top + 36);
+    t.frames(3);
+    try testing.expectEqual(1, x.picked.?);
+    x.picked = null;
+    t.click(150, top + 60);
+    t.frames(3);
+    try testing.expectEqual(2, x.starred.?);
+    try testing.expectEqual(null, x.picked);
+
+    // What's behind works, and it stays
+    t.click(230, 18);
+    t.frames(3);
+    try testing.expectEqual(1, x.behind);
+    try testing.expect(x.open);
+    t.click(70, top + 36);
+    t.frames(3);
+    try testing.expectEqual(1, x.picked.?);
+
+    for ([_]bool{ true, false }) |down| {
+        t.s.key(c.ImGuiKey_Escape, down);
+        t.frames(2);
+    }
+    try testing.expectEqual(1, x.closed);
+    try testing.expect(!x.open);
 }
 
 /// Code typed and run, as in a console.

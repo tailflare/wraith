@@ -77,7 +77,7 @@ pub fn natural(x: *const Layout, n: *const Node) f32 {
         .find => |v| x.w.labelWidth(v.label) + Widgets.choice_w,
         .chord => |v| x.w.labelWidth(v.label) + Widgets.chord_w,
         .tabs => |v| x.w.tabsWidth(v.labels),
-        .gap, .command, .commands, .line, .press, .doubled, .dialog, .backdrop, .corner, .over => 0,
+        .gap, .command, .commands, .line, .press, .doubled, .dialog, .aside, .backdrop, .corner, .over => 0,
         .grid, .list, .finder, .table, .lines, .editor, .canvas => 240,
         .card, .box, .column => x.widest(n) + 2 * edgeOf(n),
         .section, .split => x.widest(n),
@@ -141,7 +141,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
         .slider, .field, .pick, .find, .chord, .tabs => Widgets.control_h,
         .bar => Widgets.progress_h,
         .gap => looks.gap,
-        .command, .commands, .line, .press, .doubled, .dialog, .backdrop, .corner => 0,
+        .command, .commands, .line, .press, .doubled, .dialog, .aside, .backdrop, .corner => 0,
         .table => |*v| Table.height(tables.sizeOf(n, v), @min(v.keys.len, least_rows)),
         .lines => least_lines,
         .editor => |v| if (v.height > 0) @min(v.of.height(), v.height) else least_lines,
@@ -210,7 +210,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
         },
         .finder => |v| finder: {
             x.rowsIn(v, controls.finder_edge, wide - looks.bar);
-            const seen: f32 = @floatFromInt(if (v.full) v.seen else std.math.clamp(v.count, 1, v.seen));
+            const seen: f32 = @floatFromInt(if (v.seen == 0) 3 else if (v.full) v.seen else std.math.clamp(v.count, 1, v.seen));
             break :finder controls.finder_top + seen * v.height;
         },
     };
@@ -306,7 +306,7 @@ fn centred(_: *const Layout, first: ?*Node, left: f32, top: f32, high: f32) f32 
 pub fn stretch(n: *Node, more: f32) void {
     n.at.h += more;
     const in = switch (n.what) {
-        .column, .card, .box, .section => n,
+        .column, .card, .box, .section, .aside => n,
         .live => |v| &(v.part orelse return).root,
         .split => return divide(n, n.at.h),
         .row => {
@@ -380,6 +380,7 @@ pub fn fills(n: *const Node) bool {
     return switch (n.what) {
         .table, .lines, .split => true,
         .scroll => |most| most == 0,
+        .finder => |v| v.seen == 0,
         .editor => |v| v.height == 0,
         .canvas => |v| v.height == 0 and n.aspect == 0,
         .column, .card, .box, .row => anyFills(n.first),
