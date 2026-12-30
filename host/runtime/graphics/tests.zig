@@ -292,6 +292,14 @@ test "a phase inside another can run again, and the other's still over when it s
         try testing.expectEqualStrings("uvbcdbcdwrst", x.got());
         try testing.expectEqual(i + 1, t.rounds(W.Game));
     }
+    // One that comes again outside starts a round, and the next update still runs once
+    camera.begin();
+    camera.end();
+    try testing.expectEqualStrings("bcd", x.got());
+    update.begin();
+    try testing.expectEqualStrings("uv", x.got());
+    update.end();
+    try testing.expectEqualStrings("wrst", x.got());
 }
 
 /// Phases of an engine's own, in the game's pipeline.

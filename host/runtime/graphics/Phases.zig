@@ -577,7 +577,7 @@ fn enterRound(p: *Phases, e: *Phase) bool {
     }
     l.starting = true;
     p.lock.unlock();
-    p.leadIn(l);
+    p.leadIn(l, e);
     p.lock.lock();
     l.starting = false;
     l.round += 1;
@@ -596,10 +596,12 @@ fn isInside(p: *const Phases, l: *const Pipeline) bool {
     } else false;
 }
 
-/// Runs everything before `l`'s next round: the rest of its last one, then the pipelines before it.
-fn leadIn(p: *Phases, l: *Pipeline) void {
+/// Runs everything before `l`'s next round, which `by` starts: the rest of its last one, then the pipelines before it.
+fn leadIn(p: *Phases, l: *Pipeline, by: *const Phase) void {
     var i: usize = 0;
     while (p.nextWhere(&i, l, isLate)) |e| {
+        // It's about to run
+        if (e == by) continue;
         if (!e.open) p.begin(e);
         p.end(e);
     }
