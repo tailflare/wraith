@@ -53,6 +53,10 @@ attribute Length {}
 [On(field, static, struct)]
 attribute SameAs { type: name }
 
+/// A color that can be brighter than white.
+[On(field, static)]
+attribute Hdr {}
+
 /// What null is called, like `Nothing("Same as the game")`.
 [On(field, static)]
 attribute Nothing { text: string }

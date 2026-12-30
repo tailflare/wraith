@@ -22,6 +22,9 @@ trait Shown<T> {
 
     /// Components an entity must have, from its `Has`, by full name.
     fn has() []const string;
+
+    /// Whether it has `Hdr`.
+    fn isHdr() bool;
 }
 
 /// How a type is shown, everywhere.

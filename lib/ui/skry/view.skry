@@ -335,8 +335,8 @@ trait View {
     /// As `vectors`, of how things are turned: in degrees, around X, then Y, then Z.
     fn rotations(values: []const Math.Quatd, changed: fn(to: []const Math.Quatd) void) void;
 
-    /// A swatch that opens a picker, with its hex, which can be typed. A dash where `values` differ, and one that's picked sets them all.
-    fn color(label: string, values: []const Math.Color, changed: fn(to: []const Math.Color) void) void;
+    /// A swatch that opens a picker, with its hex, which can be typed. A dash where `values` differ, and one that's picked sets them all. With `isHdr` it has a brightness too, past white.
+    fn color(label: string, values: []const Math.Color, isHdr: bool, changed: fn(to: []const Math.Color) void) void;
 
     /// A small arrow that resets what it's beside. `tip` shows the old value.
     fn reset(tip: string, clicked: fn() void) void;

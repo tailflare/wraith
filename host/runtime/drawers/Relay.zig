@@ -358,8 +358,8 @@ pub fn rotations(r: *Relay, values: []const math.Quatd, changed: Given("rotation
     r.ui.rotations(values, r.held(changed));
 }
 
-pub fn color(r: *Relay, label: []const u8, values: []const math.Color, changed: Given("color", 3)) void {
-    r.ui.color(label, values, r.held(changed));
+pub fn color(r: *Relay, label: []const u8, values: []const math.Color, is_hdr: bool, changed: Given("color", 4)) void {
+    r.ui.color(label, values, is_hdr, r.held(changed));
 }
 
 pub fn reset(r: *Relay, tip: []const u8, clicked: Given("reset", 2)) void {

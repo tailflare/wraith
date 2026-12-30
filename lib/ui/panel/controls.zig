@@ -50,7 +50,7 @@ pub fn color(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "co
     const now = if (x.unanswered(n)) |now| now.color else for (v.values) |one| {
         if (!std.meta.eql(one, v.values[0])) break null;
     } else if (v.values.len > 0) v.values[0] else null;
-    if (x.w.colored("color", at, now)) |to| x.say(n, .{ .color = to });
+    if (x.w.colored("color", at, now, v.is_hdr)) |to| x.say(n, .{ .color = to });
 }
 
 /// Centers something shorter than a slider in `r`.

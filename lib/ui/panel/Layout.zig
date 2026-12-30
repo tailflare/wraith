@@ -69,7 +69,7 @@ pub fn natural(x: *const Layout, n: *const Node) f32 {
         .slider => |v| x.w.labelWidth(v.label) + Widgets.slider_w,
         inline .number, .numbers => |v| if (n.beside or n.tool) Widgets.named_number_w else x.w.labelWidth(v.label) + Widgets.number_w,
         .stepper => |v| x.w.labelWidth(v.label) + Widgets.stepper_w,
-        .color => |v| x.w.labelWidth(v.label) + Widgets.colored_w,
+        .color => |v| x.w.labelWidth(v.label) + @as(f32, if (v.is_hdr) Widgets.hdr_w else Widgets.colored_w),
         .search => Toolbar.search_w,
         .bar => 60,
         .field => Widgets.field_w,

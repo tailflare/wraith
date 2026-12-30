@@ -819,7 +819,7 @@ pub const Shown = struct {
     /// Once its drawer's asked for them.
     every: []const dyn.Value = &.{},
 
-    const table: W.Shown(Skry.AnyValue).Table = .{ .get = get, .canSet = canSet, .set = set, .all = all, .setAll = setAll, .range = range, .name = name, .has = has };
+    const table: W.Shown(Skry.AnyValue).Table = .{ .get = get, .canSet = canSet, .set = set, .all = all, .setAll = setAll, .range = range, .name = name, .has = has, .isHdr = isHdr };
 
     fn given(self: ?*anyopaque) *Shown {
         return @ptrCast(@alignCast(self));
@@ -872,6 +872,11 @@ pub const Shown = struct {
 
     fn has(self: ?*anyopaque) callconv(.c) skry.ConstSlice(skry.String) {
         return given(self).needed() catch .empty;
+    }
+
+    fn isHdr(self: ?*anyopaque) callconv(.c) bool {
+        const p = &given(self).p;
+        return p.value.unit.attribute(p.attributes, "Wraith.Hdr") != null;
     }
 
     fn get(self: ?*anyopaque, out: *Skry.AnyValue) callconv(.c) void {

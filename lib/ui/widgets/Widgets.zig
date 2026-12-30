@@ -366,6 +366,7 @@ pub const stepper_w = @import("numbers.zig").stepper_w;
 pub const stepper = @import("numbers.zig").stepper;
 
 pub const colored_w = @import("color.zig").colored_w;
+pub const hdr_w = @import("color.zig").hdr_w;
 pub const colored = @import("color.zig").colored;
 
 pub const typeOver = Typing.typeOver;

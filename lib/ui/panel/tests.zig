@@ -27,6 +27,9 @@ const Test = struct {
     /// Where the panel is.
     shown: Rect = .{ .x = 0, .y = 0, .w = width, .h = height },
 
+    /// The window's.
+    tall: u32 = height,
+
     const width = 300;
     const height = 200;
 
@@ -55,10 +58,10 @@ const Test = struct {
     }
 
     fn frame(t: *Test) void {
-        t.s.begin(width, height, 1, 0.02);
+        t.s.begin(width, t.tall, 1, 0.02);
         defer t.s.end();
         c.ImGui_SetNextWindowPos(.{ .x = 0, .y = 0 }, c.ImGuiCond_Always);
-        c.ImGui_SetNextWindowSize(.{ .x = width, .y = height }, c.ImGuiCond_Always);
+        c.ImGui_SetNextWindowSize(.{ .x = width, .y = @floatFromInt(t.tall) }, c.ImGuiCond_Always);
         _ = c.ImGui_Begin("Test", null, c.ImGuiWindowFlags_NoDecoration);
         defer c.ImGui_End();
         t.s.ui.begin();
@@ -2142,9 +2145,10 @@ test "what's over a canvas has the mouse there, and several numbers are dragged 
 
 const Colored = struct {
     given: [2]math.Color = .{ .fromSrgb(1, 0, 0), .fromSrgb(0, 1, 0) },
+    is_hdr: bool = false,
 
     fn build(x: *Colored, ui: Ui.View) void {
-        ui.with(.{ .width = 130 }).color("", &x.given, .init(x, set));
+        ui.with(.{ .width = 130 }).color("", &x.given, x.is_hdr, .init(x, set));
     }
 
     fn set(x: *Colored, to: []const math.Color) void {
@@ -2167,6 +2171,54 @@ test "a colour's typed for all of several, and picked from its swatch" {
     t.click(15, 47);
     t.frames(4);
     for (x.given) |one| for (one.toSrgb()) |part| try testing.expect(part > 0.95);
+}
+
+test "a picker's numbers stay while its colour's dragged" {
+    var x: Colored = .{ .is_hdr = true };
+    var t: Test = undefined;
+    try t.init(&x, Colored.build);
+    defer t.deinit();
+    t.tall = 400;
+    t.click(20, 8 + 18);
+    t.frames(6);
+    // In its square, along its hues, then its brightness
+    for ([_][2]f32{ .{ 40, 100 }, .{ 40, 199 }, .{ 40, 265 } }) |from| {
+        t.at(from[0], from[1]);
+        const still = drawn();
+        t.s.button(.left, true);
+        for (0..6) |i| {
+            t.s.mouse(.{ .x = from[0] + @as(f32, @floatFromInt(i)) * 5, .y = from[1] });
+            t.frames(1);
+            // The numbers are text, so most of what's drawn
+            try testing.expect(drawn() * 10 > still * 9);
+        }
+        t.s.button(.left, false);
+        t.frames(3);
+    }
+}
+
+/// How many vertices the last frame has.
+fn drawn() c_int {
+    return c.ImGui_GetDrawData().*.TotalVtxCount;
+}
+
+test "an HDR colour's made brighter in its picker, and stays the same colour" {
+    var x: Colored = .{ .is_hdr = true };
+    var t: Test = undefined;
+    try t.init(&x, Colored.build);
+    defer t.deinit();
+    t.tall = 400;
+    t.click(80, 8 + 18);
+    t.frames(3);
+    write(&t, "#ff0000 2", c.ImGuiKey_Enter);
+    for (x.given) |one| try testing.expectApproxEqAbs(2, one.r, 1e-3);
+    t.click(20, 8 + 18);
+    t.frames(6);
+    // Near the right of the bar at the bottom
+    t.click(120, 265);
+    t.frames(4);
+    try testing.expect(x.given[0].r > 8 and x.given[0].r < 64);
+    try testing.expectEqual(0, x.given[1].g);
 }
 
 /// Two things put exactly somewhere, one in the other, before a usual one.

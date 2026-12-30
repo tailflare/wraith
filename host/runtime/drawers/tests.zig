@@ -38,7 +38,7 @@ const example_skry =
     \\struct Grid { m: [4]f32 }
     \\[SameAs(Stats)] struct Pair { x: f32, y: f32 }
     \\struct Deep { [Control(stepper), Order(1)] n: i32, on: bool }
-    \\struct Hero { name: string, [Range(0, 10), Unit("pts")] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string, [Range(null, 9), StartsAt(5)] odds: ?f32 }
+    \\struct Hero { name: string, [Range(0, 10), Unit("pts"), Hdr] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string, [Range(null, 9), StartsAt(5)] odds: ?f32 }
 ;
 
 const Test = struct {
@@ -169,6 +169,7 @@ const Pairs = struct {
     dropped: bool = false,
     unit: [8]u8 = undefined,
     unit_len: usize = 0,
+    hdrs: u32 = 0,
 
     const One = struct {
         of: W.Shown(Stats),
@@ -187,6 +188,7 @@ const Pairs = struct {
     pub fn draw(p: *Pairs, ui: Ui.View, value: W.Shown(Stats)) void {
         const range = value.range();
         p.unit_len = range.unit.len;
+        p.hdrs += @intFromBool(value.isHdr());
         @memcpy(p.unit[0..p.unit_len], range.unit.slice());
         const one = testing.allocator.create(One) catch return;
         one.* = .{ .of = value };
@@ -301,6 +303,8 @@ test "another plugin's drawer is used for its type and those that are the same, 
     const other = (try t.at("Stats")).first.?;
     try testing.expectEqualStrings("A", other.what.number.label);
     try testing.expectEqual(10, other.what.number.range.max);
+    // Only the one that says so, and not its copy
+    try testing.expectEqual(1, older.hdrs);
     t.do(other, .{ .number = 7 });
     try testing.expectEqual(7, t.hero.stats.might);
     try testing.expectEqualStrings("A", (try t.at("Copy")).first.?.what.number.label);

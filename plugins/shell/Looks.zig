@@ -49,7 +49,7 @@ fn Whole(comptime T: type) type {
             for (all, values) |*to, each| to.* = if (is_color) each else each.cast(f64);
             const in = ui.with(.{ .enabled = value.canSet() });
             const given: skry.ConstSlice(Edited) = .from(@as([]const Edited, all));
-            if (is_color) in.color("", given.slice(), .owned(one, One.set, One.drop)) else if (is_turn) in.rotations(given.slice(), .owned(one, One.set, One.drop)) else in.vectors(given.slice(), alike(value.range()), .owned(one, One.set, One.drop));
+            if (is_color) in.color("", given.slice(), value.isHdr(), .owned(one, One.set, One.drop)) else if (is_turn) in.rotations(given.slice(), .owned(one, One.set, One.drop)) else in.vectors(given.slice(), alike(value.range()), .owned(one, One.set, One.drop));
         }
 
         pub fn summary(_: *Self, _: T) skry.String {
