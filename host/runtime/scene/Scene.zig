@@ -1290,7 +1290,7 @@ fn writeFrames(s: *Scene, now: u64) void {
         const beats = now -% s.beat_at >= s.beat_ns;
         if (beats) s.beat_at = now;
         for (s.kinds.values()) |k| {
-            if (beats) _ = k.live.beat.fetchAdd(1, .acq_rel);
+            if (beats) k.live.beatOn();
             k.whole = k.live.isWanted(&k.live.all) or k.queried > 0;
             k.writing = k.live.isWanted(&k.live.wanted) or k.whole;
             if (!k.writing) k.live.clear(s.epoch.load(.acquire));
@@ -2415,6 +2415,22 @@ fn copyOf(a: Allocator, c: *const Component, x: dyn.Value) error{OutOfMemory}!dy
     return out;
 }
 
+/// Keeps what `entities_` have of `k` updated for a panel, until it's hidden.
+pub fn show(s: *Scene, k: *Kind, entities_: []const W.EntityId) error{OutOfMemory}!void {
+    s.lock.lock();
+    defer s.lock.unlock();
+    for (entities_, 0..) |e, i| {
+        errdefer for (entities_[0..i]) |x| k.live.hide(x);
+        try k.live.show(s.a, e);
+    }
+}
+
+pub fn hide(s: *Scene, k: *Kind, entities_: []const W.EntityId) void {
+    s.lock.lock();
+    defer s.lock.unlock();
+    for (entities_) |e| k.live.hide(e);
+}
+
 /// The last entity's `component` and the others' values, for a panel.
 pub fn shownNow(s: *Scene, a: Allocator, entities_: []const W.EntityId, component: []const u8) error{OutOfMemory}!?Shown.Now {
     if (entities_.len == 0) return null;
@@ -2611,7 +2627,7 @@ fn axes(v: anytype) [3]f64 {
     return .{ v.x, v.y, v.z };
 }
 
-/// `entity`'s components, in `a`. Their values last until the caller's view closes.
+/// `entity`'s components by their `Order`, in `a`. Their values last until the caller's view closes.
 pub fn components(s: *Scene, a: Allocator, entity: W.EntityId) Error![]const W.ComponentInfo {
     const span = usage.timing.begin(s.timed.components);
     defer _ = span.end();
@@ -2648,6 +2664,11 @@ pub fn components(s: *Scene, a: Allocator, entity: W.EntityId) Error![]const W.C
             try found.append(a, .{ .c = c, .value = e.stored.value, .applied = k.applied(), .can_set = c.kind == .state or s.isWritten(k, entity), .generation = e.generation, .held = if (c.kind != .state) s.heldOf(k, entity) else null, .lacks = try s.lacks(k, a, entity) });
         };
     }
+    std.mem.sort(Found, found.items, {}, struct {
+        fn before(_: void, x: Found, y: Found) bool {
+            return x.c.order < y.c.order;
+        }
+    }.before);
     // The view keeps live frames and stored values from being reused
     var out: std.ArrayList(W.ComponentInfo) = try .initCapacity(a, found.items.len);
     for (found.items) |f| {

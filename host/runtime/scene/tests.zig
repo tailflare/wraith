@@ -2081,6 +2081,25 @@ test "what's live stays there for who reads it slower than the game updates" {
     }
 }
 
+test "what's live stays there while a panel shows it, though it isn't looked at" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    t.scene.beat_ns = 0;
+    var b: Bodies = undefined;
+    b.start(&t);
+    var body: Body = .{ .health = 5 };
+    const e = try b.add(&body);
+    const kind = try t.scene.kindNamed("Example.Health");
+    try t.scene.show(kind, &.{ e, e });
+    t.scene.hide(kind, &.{e});
+    for (0..8) |_| t.tick();
+    try testing.expectEqual(5, t.now(Health, b.health, e).?.now);
+    t.scene.hide(kind, &.{e});
+    for (0..8) |_| t.tick();
+    try testing.expect(t.now(Health, b.health, e) == null);
+}
+
 test "those with a component are found, whatever it is, without reading what's live" {
     var t: Test = undefined;
     try t.init();

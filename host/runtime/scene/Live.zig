@@ -40,6 +40,9 @@ all: os.atomic.Value(u64) = .init(0),
 
 // Under the scene's lock
 
+/// How many panels show each entity's. They stay updated even out of sight, so a rebuilt panel never lacks one.
+shown: std.array_hash_map.Auto(W.EntityId, u32) = .empty,
+
 spare: std.ArrayList(*Frame) = .empty,
 retired: std.ArrayList(*Frame) = .empty,
 
@@ -82,6 +85,7 @@ pub fn deinit(l: *Live, a: Allocator) void {
     l.marks.deinit(a);
     l.missing.deinit(a);
     l.slots.deinit(a);
+    l.shown.deinit(a);
     l.free.deinit(a);
     l.spare.deinit(a);
     l.retired.deinit(a);
@@ -130,6 +134,27 @@ pub fn isRead(l: *const Live, slot: u32) bool {
 }
 
 // What follows is under the scene's lock
+
+pub fn show(l: *Live, a: Allocator, entity: W.EntityId) error{OutOfMemory}!void {
+    const n = try l.shown.getOrPutValue(a, entity, 0);
+    n.value_ptr.* += 1;
+}
+
+pub fn hide(l: *Live, entity: W.EntityId) void {
+    const n = l.shown.getPtr(entity).?;
+    n.* -= 1;
+    if (n.* == 0) _ = l.shown.swapRemove(entity);
+}
+
+/// The next beat, in which those that are shown are wanted again.
+pub fn beatOn(l: *Live) void {
+    _ = l.beat.fetchAdd(1, .acq_rel);
+    for (l.shown.keys()) |entity| {
+        const i = (l.slots.get(entity) orelse continue).at;
+        l.want(&l.marks.items[i / chunk][i % chunk]);
+        l.want(&l.wanted);
+    }
+}
 
 /// Where a reader's to put `entity`'s.
 pub fn slotOf(l: *Live, a: Allocator, entity: W.EntityId) error{OutOfMemory}!u32 {

@@ -4,6 +4,7 @@ const std = @import("std");
 const wraith = @import("wraith");
 const copied = @import("../drawers/PluginDrawers.zig").copied;
 const PluginScene = @import("PluginScene.zig");
+const Scene = @import("Scene.zig");
 const Space = @import("Space.zig");
 const Values = @import("../drawers/Values.zig");
 const W = wraith.Wraith;
@@ -21,6 +22,7 @@ of: *PluginScene,
 entities: []const W.EntityId,
 
 component: []const u8,
+kind: *Scene.Kind,
 changed: Changed,
 
 /// It's looked at again each frame it's seen.
@@ -34,7 +36,11 @@ pub fn show(p: *PluginScene, ui: Ui.View, entities: []const W.EntityId, componen
         errdefer a.destroy(x);
         const all = try a.dupe(W.EntityId, entities);
         errdefer a.free(all);
-        x.* = .{ .of = p, .entities = all, .component = try a.dupe(u8, component), .changed = changed };
+        const name = try a.dupe(u8, component);
+        errdefer a.free(name);
+        const kind = try p.scene.kindNamed(component);
+        try p.scene.show(kind, all);
+        x.* = .{ .of = p, .entities = all, .component = name, .kind = kind, .changed = changed };
         break :blk x;
     };
     return Values.Root.show(&p.things.display.drawers, p.things, ui, .{ .ctx = x, .now = now, .alter = alter, .drop = drop }, component, every_ms);
@@ -48,6 +54,7 @@ fn drop(ctx: *anyopaque) void {
     const x = from(ctx);
     const a = x.of.scene.a;
     x.of.history.settle();
+    x.of.scene.hide(x.kind, x.entities);
     x.changed.drop();
     a.free(x.component);
     a.free(x.entities);
