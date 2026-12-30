@@ -12,6 +12,7 @@ const PluginGameFiles = @import("../files/PluginGameFiles.zig");
 const Gate = @import("../Gate.zig");
 const jobs = @import("../jobs.zig");
 const Images = @import("../graphics/Images.zig");
+const Sound = @import("../audio/Sound.zig");
 const Tasks = @import("../Tasks.zig");
 const Things = @import("../Things.zig");
 const Assets = @import("Assets.zig");
@@ -299,13 +300,13 @@ fn pictureNow(p: *PluginAssets, number: u32, item: u64, layer: u32) Error!W.Imag
     const runtime = p.things.tasks.runtime;
     const handled = try p.handlerOf(number);
     defer handled.by.thing.unref();
-    const Asking = struct { of: Handled, item: u64, layer: u32 };
-    const image = try within(p.things, &handled.by.picture, W.Image, errorOf, Asking{ .of = handled, .item = item, .layer = layer }, struct {
+    const c = if (handled.by.picture) |*c| c else return rt.explain(runtime, error.Unsupported, "its plugin doesn't show it", .{});
+    const Asking = struct { of: Handled, c: @TypeOf(c), item: u64, layer: u32 };
+    const image = try within(p.things, c, W.Image, errorOf, Asking{ .of = handled, .c = c, .item = item, .layer = layer }, struct {
         fn work(x: Asking) anyerror!W.Image {
-            const c = &x.of.by.picture;
-            const data = try x.of.data(c.things);
+            const data = try x.of.data(x.c.things);
             defer data.drop();
-            return c.func.call(.{ x.of.asset, data, x.item, x.layer });
+            return x.c.func.call(.{ x.of.asset, data, x.item, x.layer });
         }
     }.work);
     return Images.handOver(image, p.things) catch |err| switch (err) {
@@ -313,6 +314,36 @@ fn pictureNow(p: *PluginAssets, number: u32, item: u64, layer: u32) Error!W.Imag
         error.Closing => rt.explain(runtime, error.Failed, "the plugin's unloading", .{}),
         error.NotOurs => rt.explain(runtime, error.Failed, "the plugin returned an image that isn't from `Images`", .{}),
     };
+}
+
+const Sounded = skry.Result(W.AssetError, W.Sound);
+
+pub fn sound(p: *PluginAssets, number: u32, item: u64) Error!W.Sound {
+    return jobs.wait(p.things.tasks, Error, p.soundAsync(number, item));
+}
+
+pub fn soundAsync(p: *PluginAssets, number: u32, item: u64) Skry.Promise(Sounded) {
+    return jobs.start(p.things.tasks, Sounded, null, .{ p, number, item }, struct {
+        fn work(x: *PluginAssets, n: u32, i: u64, _: Allocator) Sounded {
+            return .from(x.soundNow(n, i));
+        }
+    }.work);
+}
+
+fn soundNow(p: *PluginAssets, number: u32, item: u64) Error!W.Sound {
+    const runtime = p.things.tasks.runtime;
+    const handled = try p.handlerOf(number);
+    defer handled.by.thing.unref();
+    const c = if (handled.by.sound) |*c| c else return rt.explain(runtime, error.Unsupported, "its plugin doesn't play it", .{});
+    const Asking = struct { of: Handled, c: @TypeOf(c), item: u64, to: *Things };
+    return within(p.things, c, W.Sound, errorOf, Asking{ .of = handled, .c = c, .item = item, .to = p.things }, struct {
+        fn work(x: Asking) anyerror!W.Sound {
+            const data = try x.of.data(x.c.things);
+            defer data.drop();
+            const given = try x.c.func.call(.{ x.of.asset, data, x.item });
+            return Sound.handOver(given, x.c.things, x.to);
+        }
+    }.work);
 }
 
 const Listed = skry.Result(W.AssetError, skry.ConstSlice(W.AssetItem));
@@ -413,11 +444,9 @@ fn handlerOf(p: *PluginAssets, number: u32) Error!Handled {
     return .{ .by = by, .assets = x, .asset = asset };
 }
 
-pub fn handle(p: *PluginAssets, handled: []const W.AssetType, shows: Assets.Handler.Picture, lists: Assets.Handler.Items, reads: Assets.Handler.Read) Skry.Owned {
-    return .from(Handler.create(p.assets, p.things, handled, shows, lists, reads) catch {
-        shows.drop();
-        lists.drop();
-        reads.drop();
+pub fn handle(p: *PluginAssets, handled: []const W.AssetType, with: W.AssetHandler) Skry.Owned {
+    return .from(Handler.create(p.assets, p.things, handled, with) catch {
+        inline for (Handler.calls) |name| @field(with, name).drop();
         return .none;
     });
 }
@@ -495,20 +524,20 @@ const Handler = struct {
 
     handler: Assets.Handler,
 
-    /// Owns `shows`, `lists` and `reads` once made.
-    fn create(assets: ?*Assets, things: *Things, handled: []const W.AssetType, shows: Assets.Handler.Picture, lists: Assets.Handler.Items, reads: Assets.Handler.Read) error{ OutOfMemory, Closing, NoAssets }!*Handler {
+    const calls = [_][]const u8{ "picture", "sound", "items", "read" };
+
+    /// Owns what `with` has once made.
+    fn create(assets: ?*Assets, things: *Things, handled: []const W.AssetType, with: W.AssetHandler) error{ OutOfMemory, Closing, NoAssets }!*Handler {
         const x = assets orelse return error.NoAssets;
         const h = try x.a.create(Handler);
         errdefer x.a.destroy(h);
         h.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .assets = x, .arena = .init(x.a), .handler = undefined };
         errdefer h.arena.deinit();
         const a = h.arena.allocator();
-        h.handler = .{ .thing = &h.thing, .types = (try copied(a, skry.ConstSlice(W.AssetType).from(handled))).slice(), .picture = .init(things, shows), .items = if (lists.table != null) .init(things, lists) else null, .read = if (reads.table != null) .init(things, reads) else null };
-        errdefer {
-            h.handler.picture.forget();
-            if (h.handler.items) |*c| c.forget();
-            if (h.handler.read) |*c| c.forget();
-        }
+        h.handler.thing = &h.thing;
+        h.handler.types = (try copied(a, skry.ConstSlice(W.AssetType).from(handled))).slice();
+        inline for (calls) |name| @field(h.handler, name) = if (@field(with, name).table != null) .init(things, @field(with, name)) else null;
+        errdefer inline for (calls) |name| if (@field(h.handler, name)) |*c| c.forget();
         // Before it's tracked by the plugin, as a refusal removes it
         try x.addHandler(&h.handler, &h.is_over);
         errdefer x.unhandle(&h.handler);
@@ -524,9 +553,7 @@ const Handler = struct {
         const h = t.as(Handler);
         h.is_over.store(true, .release);
         h.assets.unhandle(&h.handler);
-        h.handler.picture.end();
-        if (h.handler.items) |*c| c.end();
-        if (h.handler.read) |*c| c.end();
+        inline for (calls) |name| if (@field(h.handler, name)) |*c| c.end();
     }
 
     fn destroy(t: *Things.Thing) void {
@@ -1101,7 +1128,7 @@ const tests = struct {
             }
         };
         const letter: Letter = .{ .images = .from(@as(*Images.Api, @ptrCast(t.plugins[1].things))), .letters = &letters };
-        const one = t.plugins[1].handle(&[_]W.AssetType{.{ .name = .from("letter") }}, .init(&letter, Letter.picture), .none, .none);
+        const one = t.plugins[1].handle(&[_]W.AssetType{.{ .name = .from("letter") }}, .{ .picture = .init(&letter, Letter.picture) });
         defer one.drop();
         try expectOpened(&t, 'c', 0, 2, 0);
         try expectOpened(&t, 1, 0, 100, 0);
@@ -1164,7 +1191,7 @@ const tests = struct {
             }
         };
         const refusing: Refusing = .{ .tasks = t.plugins[0].things.tasks };
-        const one = t.plugins[0].handle(&[_]W.AssetType{.{ .name = .from("painting") }}, .init(&refusing, Refusing.picture), .none, .none);
+        const one = t.plugins[0].handle(&[_]W.AssetType{.{ .name = .from("painting") }}, .{ .picture = .init(&refusing, Refusing.picture) });
         defer one.drop();
         const runtime = t.plugins[1].things.tasks.runtime;
         {
@@ -1194,9 +1221,9 @@ const tests = struct {
         const all: W.Images = .from(@as(*Images.Api, @ptrCast(p.things)));
         const first: Painter = .{ .images = all, .with = 10 };
         const second: Painter = .{ .images = all, .with = 20 };
-        const one = p.handle(&[_]W.AssetType{ .{ .name = .from("wtb"), .isShown = false }, .{ .name = .from("painting"), .label = .from("Paintings") } }, .init(&first, Painter.picture), .none, .none);
+        const one = p.handle(&[_]W.AssetType{ .{ .name = .from("wtb"), .isShown = false }, .{ .name = .from("painting"), .label = .from("Paintings") } }, .{ .picture = .init(&first, Painter.picture) });
         defer one.drop();
-        const other = p.handle(&[_]W.AssetType{.{ .name = .from("WTB"), .label = .from("Textures") }}, .init(&second, Painter.picture), .none, .none);
+        const other = p.handle(&[_]W.AssetType{.{ .name = .from("WTB"), .label = .from("Textures") }}, .{ .picture = .init(&second, Painter.picture) });
         const a = t.arena.allocator();
         for (try t.assets.get(a, &.{ 0, 1, 2, 3 }), [_]bool{ true, true, true, false }) |x, is| try testing.expectEqual(is, x.isHandled);
 
@@ -1239,9 +1266,9 @@ const tests = struct {
         all[2].type = .from("Painting");
         files.list(&all);
         const painter: Painter = .{ .images = .from(@as(*Images.Api, @ptrCast(p.things))), .with = 10 };
-        const sets = p.handle(&[_]W.AssetType{.{ .name = .from("set") }}, .init(&painter, Painter.picture), .from(listPaintings), .from(readPainting));
+        const sets = p.handle(&[_]W.AssetType{.{ .name = .from("set") }}, .{ .picture = .init(&painter, Painter.picture), .items = .from(listPaintings), .read = .from(readPainting) });
         defer sets.drop();
-        const alone = p.handle(&[_]W.AssetType{.{ .name = .from("painting") }}, .init(&painter, Painter.picture), .none, .none);
+        const alone = p.handle(&[_]W.AssetType{.{ .name = .from("painting") }}, .{ .picture = .init(&painter, Painter.picture) });
         defer alone.drop();
 
         const fiber_io = t.h.fibers.io();
@@ -1261,6 +1288,52 @@ const tests = struct {
         try testing.expectEqualStrings("b", blob.bytes.slice());
         try testing.expectError(error.NotFound, rt.await(fiber_io, t.plugins[1].readItemAsync(0, 2)));
         try testing.expectError(error.Unsupported, rt.await(fiber_io, t.plugins[1].readItemAsync(2, 0)));
+    }
+
+    test "a sound is the asker's own, and a plugin's own kind is lent till that plugin's gone" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const p = &t.plugins[0];
+        const files = p.addSource("Files", .{}, .none);
+        files.list(&[_]W.AssetEntry{entryOf(&.{pathOf("a.noise")}, "", 1)});
+        const audio = @import("lib_audio");
+        const file = comptime audio.Wav.made(1, 16, 8000, &.{ 0, 0x40, 0, 0xC0 });
+        const Noise = struct {
+            audio: W.Audio,
+            own: @import("../audio/Voice.zig").tests.Counting,
+
+            fn sound(x: *@This(), _: W.Asset, _: W.ByteReader, item: u64) W.AssetError.Error!W.Sound {
+                if (item == 1) return .from(&x.own);
+                return x.audio.open(.{ .bytes = .from(file) }, .{}) catch error.Failed;
+            }
+        };
+        var noise: Noise = .{ .audio = .from(@as(*@import("../audio/Audio.zig").Api, @ptrCast(p.things))), .own = .{ .length = 9, .runtime = p.things.tasks.runtime } };
+        const handler = p.handle(&[_]W.AssetType{.{ .name = .from("noise") }}, .{ .sound = .init(&noise, Noise.sound) });
+        const io = t.h.fibers.io();
+        const there = (try t.assets.get(t.arena.allocator(), &.{0}))[0];
+        try testing.expect(there.isHandled and there.hasSound and !there.hasPicture);
+        try testing.expectError(error.Unsupported, rt.await(io, t.plugins[1].pictureAsync(0, 0, 0)));
+        const opened = try rt.await(io, t.plugins[1].soundAsync(0, 0));
+        defer opened.drop();
+        const lent = try rt.await(io, t.plugins[1].soundAsync(0, 1));
+        defer lent.drop();
+        const dropped = try rt.await(io, t.plugins[1].soundAsync(0, 1));
+        dropped.drop();
+        try testing.expectEqual(1, noise.own.drops.load(.acquire));
+        {
+            const some = try lent.read(3, 2);
+            defer some.owner.drop();
+            try testing.expectEqualSlices(f32, &.{ 3, 4 }, @alignCast(std.mem.bytesAsSlice(f32, some.bytes.slice())));
+        }
+        handler.drop();
+        files.drop();
+        t.h.plugins[0].unload();
+        try testing.expectEqual(2, noise.own.drops.load(.acquire));
+        try testing.expectError(error.Unsupported, lent.read(0, 1));
+        const some = try opened.read(0, 9);
+        defer some.owner.drop();
+        try testing.expectEqual(8, some.bytes.len);
     }
 
     test "what plugins give in place of one, the newest first, till they stop" {

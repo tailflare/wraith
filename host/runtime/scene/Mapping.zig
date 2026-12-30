@@ -178,12 +178,13 @@ pub fn all(a: Allocator, seen: Seen, problems: *std.ArrayList([]const u8)) error
         const id: Unit.DeclId = @fromBackingInt(@intCast(i));
         switch (d.kind) {
             .@"struct" => |c| {
-                try f.add(.{ .name = d.name, .of = id, .attributes = d.attributes });
+                const like = try f.like(d, c);
+                if (like == null) try f.add(.{ .name = d.name, .of = id, .attributes = d.attributes });
                 const layout = (if (seen.variant < d.layout.len) d.layout[seen.variant] else null) orelse continue;
                 for (layout.fields) |p| {
                     const field = &c.fields[p.field];
-                    if (u.attribute(field.attributes, "Wraith.Maps") == null) continue;
-                    try f.add(.{ .name = try std.fmt.allocPrint(a, "{s}.{s}", .{ d.name, field.name }), .of = id, .attributes = field.attributes, .is = .{ .type = field.type orelse continue, .how = .{ .offset = p.offset } } });
+                    const named: ?Unit.Named = if (u.attribute(field.attributes, "Wraith.Maps") != null) null else if (like) |l| try l.of(a, field.name) orelse continue else continue;
+                    try f.add(.{ .name = try std.fmt.allocPrint(a, "{s}.{s}", .{ d.name, field.name }), .of = id, .attributes = field.attributes, .named = named, .is = .{ .type = field.type orelse continue, .how = .{ .offset = p.offset } } });
                 }
             },
             .@"opaque" => try f.add(.{ .name = d.name, .of = id, .attributes = d.attributes }),
@@ -215,6 +216,9 @@ const Finding = struct {
         of: Unit.DeclId,
         attributes: []const Unit.Attribute,
 
+        /// What it's named like, if it has no `Maps`.
+        named: ?Unit.Named = null,
+
         /// Null for the whole object.
         is: ?Access = null,
 
@@ -236,10 +240,62 @@ const Finding = struct {
         };
     }
 
+    /// What a struct with `Maps` and no functions is like.
+    const Like = struct {
+        named: Unit.Named,
+        fields: []const Unit.Field,
+
+        /// Its fields that say what they map to.
+        said: []const Unit.Named,
+
+        /// The one a field called `name` maps to, unless another says it does.
+        fn of(l: Like, a: Allocator, name: []const u8) error{OutOfMemory}!?Unit.Named {
+            const field = for (l.fields) |x| {
+                if (isNamedLike(x.name, name)) break x.name;
+            } else return null;
+            const path = try std.mem.concat(a, []const u8, &.{ l.named.fields, &.{field} });
+            for (l.said) |x| if (x.decl == l.named.decl and x.fields.len == path.len) {
+                if (for (x.fields, path) |p, q| {
+                    if (!std.mem.eql(u8, p, q)) break false;
+                } else true) return null;
+            };
+            return .{ .decl = l.named.decl, .fields = path };
+        }
+    };
+
+    /// Null if it isn't mapped by its fields' names. What's wrong with what it names is for `add` to say.
+    fn like(f: *Finding, d: Unit.Decl, c: Unit.Container) error{OutOfMemory}!?Like {
+        const u = f.seen.unit;
+        const x = u.attribute(d.attributes, "Wraith.Maps") orelse return null;
+        for (1..4) |i| if (x.arg(@intCast(i), f.seen.variant)) |arg| if (arg == .name) return null;
+        const named = (x.arg(0, f.seen.variant) orelse return null).name;
+        if (u.attribute(u.decl(named.decl).attributes, "Wraith.Component") == null) return null;
+        var fields = f.fieldsOf(u.decl(named.decl).type orelse return null) orelse return null;
+        for (named.fields) |name| fields = for (fields) |field| {
+            if (std.mem.eql(u8, field.name, name)) break f.fieldsOf(field.type orelse return null) orelse return null;
+        } else return null;
+        var said: std.ArrayList(Unit.Named) = .empty;
+        for (c.fields) |field| {
+            const its = u.attribute(field.attributes, "Wraith.Maps") orelse continue;
+            if (its.arg(0, f.seen.variant)) |arg| try said.append(f.a, arg.name);
+        }
+        const out: Like = .{ .named = named, .fields = fields, .said = said.items };
+        for (c.fields) |field| if (try out.of(f.a, field.name) != null) return out;
+        if (said.items.len == 0) try f.say(d.name, "has no field named like one of {s}'s", .{u.decl(named.decl).name});
+        return out;
+    }
+
+    fn fieldsOf(f: *const Finding, t: Unit.TypeId) ?[]const Unit.Field {
+        const u = f.seen.unit;
+        const to = u.resolved(t);
+        return if (to == .decl and u.decl(to.decl).kind == .@"struct") u.decl(to.decl).kind.@"struct".fields else null;
+    }
+
     fn add(f: *Finding, m: Member) error{OutOfMemory}!void {
         const u = f.seen.unit;
-        const x = u.attribute(m.attributes, "Wraith.Maps") orelse return;
-        const named = (x.arg(0, f.seen.variant) orelse return).name;
+        const written = u.attribute(m.attributes, "Wraith.Maps");
+        if (written == null and m.named == null) return;
+        const named = m.named orelse (written.?.arg(0, f.seen.variant) orelse return).name;
         const component = u.decl(named.decl);
         if (component.kind != .@"struct" or u.attribute(component.attributes, "Wraith.Component") == null) return f.say(m.name, "names {s}, which isn't a component", .{component.name});
         var to: Unit.TypeId = component.type.?;
@@ -260,11 +316,13 @@ const Finding = struct {
                 if (is.how == .offset or is.how == .place) made.set = is;
             }
         }
-        made.read = if (f.functionIn(x, 1)) |d| try f.call(d, m.of) orelse return else null;
-        made.write = if (f.functionIn(x, 2)) |d| try f.call(d, m.of) orelse return else null;
-        if (x.arg(3, f.seen.variant)) |arg| if (arg == .name) {
-            made.when = try f.flag(arg.name, m.of) orelse return f.say(m.name, "has a `when` that isn't a bool of the same object", .{});
-        };
+        if (written) |x| {
+            made.read = if (f.functionIn(x, 1)) |d| try f.call(d, m.of) orelse return else null;
+            made.write = if (f.functionIn(x, 2)) |d| try f.call(d, m.of) orelse return else null;
+            if (x.arg(3, f.seen.variant)) |arg| if (arg == .name) {
+                made.when = try f.flag(arg.name, m.of) orelse return f.say(m.name, "has a `when` that isn't a bool of the same object", .{});
+            };
+        }
         if (try f.problemWith(&made, to)) |why| return f.say(m.name, "{s}", .{why});
         try f.out.append(f.a, made);
     }
@@ -418,6 +476,20 @@ const Finding = struct {
         return @import("../settings/Field.zig").isEntity(f.seen.unit, t);
     }
 };
+
+/// Whether two names are the same but for case and underscores, like `tint_strength` and `tintStrength`.
+fn isNamedLike(x: []const u8, y: []const u8) bool {
+    var i: usize = 0;
+    var j: usize = 0;
+    while (true) {
+        while (i < x.len and x[i] == '_') i += 1;
+        while (j < y.len and y[j] == '_') j += 1;
+        if (i == x.len or j == y.len) return i == x.len and j == y.len;
+        if (std.ascii.toLower(x[i]) != std.ascii.toLower(y[j])) return false;
+        i += 1;
+        j += 1;
+    }
+}
 
 /// Whether it's read at all.
 pub fn isRead(m: *const Mapping) bool {

@@ -1,0 +1,10 @@
+namespace Wraith.Workbench;
+
+/// How assets' sounds are played.
+[Saved, Hidden] struct SoundPlayer {
+    /// 1 for unchanged.
+    volume: f32 = 1,
+
+    /// The game's muted while one plays.
+    mutesGame: bool = false,
+}

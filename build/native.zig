@@ -1,4 +1,4 @@
-//! The C and C++ libraries we build from source: Zydis, Lua, QuickJS and Dear ImGui.
+//! The C and C++ libraries we build from source: Zydis, Lua, QuickJS, stb_vorbis and Dear ImGui.
 
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
@@ -90,6 +90,16 @@ pub fn quickjs(t: T) *std.Build.Module {
     lib.root_module.addCSourceFile(.{ .file = b.path("plugins/js/frames.c"), .flags = flags });
     tc.mod.linkLibrary(lib);
     return tc.mod;
+}
+
+/// stb_vorbis, whose functions `lib/audio/Vorbis.zig` declares.
+pub fn vorbis(t: T) *std.Build.Step.Compile {
+    const lib = t.b.addLibrary(.{ .name = "stb_vorbis", .linkage = .static, .root_module = t.cModule() });
+    // Even in a debug build, where decoding ahead is too slow otherwise
+    if (t.optimize == .debug) lib.root_module.optimize = .safe;
+    // Its asserts are on what a damaged file can say, and it leans on wrapping integer maths
+    lib.root_module.addCSourceFile(.{ .file = t.b.dependency("stb", .{}).path("stb_vorbis.c"), .flags = &.{ "-DNDEBUG", "-fno-sanitize=undefined" } });
+    return lib;
 }
 
 const imgui_flags: []const []const u8 = &.{ "-std=c++20", "-fno-exceptions", "-fno-rtti" };

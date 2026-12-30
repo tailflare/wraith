@@ -5,12 +5,12 @@
     .minimum_zig_version = "0.18.0-dev.2038+a539e62dd",
     .dependencies = .{
         .skry = .{
-            .url = "git+https://github.com/tailflare/skry#4f943293228e877ff62a7eb0d94f721c386ae77e",
-            .hash = "skry-0.0.0-wA-IBSfJGgCpYJ-Qi9r2nwJ5UtsythrjF6VEqeKL_M2z",
+            .url = "git+https://github.com/tailflare/skry#5a751dcfdbb50c2370a663ac905438596db008f1",
+            .hash = "skry-0.0.0-wA-IBX7dGgCQupBnp5zMlOvzK5sxJ5lN9cDEnfFh7Krc",
         },
         .skry_libs = .{
-            .url = "git+https://github.com/tailflare/skry-libs#6d95d0c2167825a9288094c85dead8c25cf6d2c4",
-            .hash = "skry_libs-0.0.0-Xb7Xp071lwCjvJ9SGNVwl6YfA4cZzyO5CRGM2GCohRUP",
+            .url = "git+https://github.com/tailflare/skry-libs#0323d8d21560e2e4ff17b0d2d9406c4232b63ded",
+            .hash = "skry_libs-0.0.0-Xb7Xp071lwCkRqMnB_F5--h_hUKYlFsxCSsNNftegjAR",
         },
         .texzel = .{
             .url = "git+https://github.com/tailflare/texzel#5072a284eefbd2b3bc8f5c9427fa0ff626602515",
@@ -39,6 +39,10 @@
         .quickjs = .{
             .url = "git+https://github.com/quickjs-ng/quickjs?ref=v0.19.0#1be9d97be830a174ac53ff64fa3d819d264c62df",
             .hash = "N-V-__8AABQZSADDSuzJhFsMAviJVqSe7kvl1KVyxa5DtheA",
+        },
+        .stb = .{
+            .url = "git+https://github.com/nothings/stb#21866938dc8288aec83f31bb02e655a0d3847cd7",
+            .hash = "N-V-__8AABpnVQAfc-_Z1Ukln4Ggju_W0TQP6avvfWaPvOBa",
         },
         .translate_c = .{
             .url = "git+https://codeberg.org/ziglang/translate-c#5868eacbbe906c0e52c1d57426d88f16d5294160",

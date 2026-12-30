@@ -210,8 +210,14 @@ struct Asset {
     /// Whether its source is here to read it.
     isReadable: bool,
 
-    /// A plugin handles this type, so `picture` works.
+    /// A plugin handles this type.
     isHandled: bool,
+
+    /// That plugin shows a picture for it, or for what's in it.
+    hasPicture: bool,
+
+    /// That plugin plays it, or what's in it.
+    hasSound: bool,
 
     /// Its source's key, for a handler to find its own record.
     key: u64,
@@ -345,6 +351,9 @@ struct AssetItem {
     /// Whether `picture` can show it.
     hasPicture: bool = true,
 
+    /// Whether `sound` can open it.
+    hasSound: bool = false,
+
     /// How many bytes `read` gives, if it can.
     fileSize: ?u64 = null,
 }
@@ -353,6 +362,19 @@ struct AssetItem {
 trait AssetItems {
     /// As many at a time as suits. They're copied.
     fn add(items: []const AssetItem) void;
+}
+
+/// How a plugin handles its types of asset. Each runs in tasks, several at once. `data` is the asset's, opened by its first
+/// read and closed after the call.
+struct AssetHandler {
+    picture: ?fn(asset: Asset, data: ByteReader, item: u64, layer: u32) AssetError!Image = null,
+    sound: ?fn(asset: Asset, data: ByteReader, item: u64) AssetError!Sound = null,
+
+    /// Lists what's in one that holds several.
+    items: ?fn(asset: Asset, data: ByteReader, into: AssetItems) AssetError!void = null,
+
+    /// All of one of those, unpacked.
+    read: ?fn(asset: Asset, data: ByteReader, item: u64) AssetError!Skry.Blob = null,
 }
 
 enum AssetAnswerKind { nothing, missing, data, image, asset }
@@ -409,15 +431,17 @@ trait Assets {
     /// All of one.
     [Parks] fn read(number: u32) AssetError!Skry.Blob;
 
-    /// Handles assets of these types. The newest handler wins. `items` lists the contents of types that hold several, and `read`
-    /// gives all of one of those, unpacked. They run in tasks, several at once. `data` is the asset's, opened by its first read and closed after the call.
-    fn handle(types: []const AssetType, picture: fn(asset: Asset, data: ByteReader, item: u64, layer: u32) AssetError!Image, items: ?fn(asset: Asset, data: ByteReader, into: AssetItems) AssetError!void, read: ?fn(asset: Asset, data: ByteReader, item: u64) AssetError!Skry.Blob) ?Skry.Owned;
+    /// Handles assets of these types. The newest handler wins.
+    fn handle(types: []const AssetType, with: AssetHandler) ?Skry.Owned;
 
     /// The items in an asset that can hold several. Empty if it's just one. `Unsupported` if nothing handles it.
     [Parks] fn items(number: u32) AssetError![]const AssetItem;
 
-    /// The picture in an asset. `item` and `layer` pick one if it has several. `Unsupported` if nothing handles it.
+    /// The picture in an asset. `item` and `layer` pick one if it has several. `Unsupported` if nothing shows it.
     [Parks] fn picture(number: u32, item: u64, layer: u32) AssetError!Image;
+
+    /// The sound in an asset, or in one of its items. `Unsupported` if nothing plays it.
+    [Parks] fn sound(number: u32, item: u64) AssetError!Sound;
 
     /// All of one of the items in an asset, unpacked. `Unsupported` if its handler only shows them.
     [Parks] fn readItem(number: u32, item: u64) AssetError!Skry.Blob;

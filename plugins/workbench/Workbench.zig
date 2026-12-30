@@ -383,6 +383,7 @@ fn frame(b: *Workbench, seen: bool) void {
         b.panels.scene.setShown(false);
         b.panels.input.setShown(false);
         b.shared.rendering.show(false);
+        b.shared.player.pause();
         return b.shared.calls.settle();
     }
     if (!b.made) b.make();
@@ -423,6 +424,8 @@ const tests = struct {
         _ = @import("kinds.zig");
         _ = @import("units.zig");
         _ = @import("Ghost.zig");
+        _ = @import("Player.zig");
+        _ = @import("panels/assets/Sound.zig");
         _ = @import("panels/rendering/details.zig");
         _ = @import("panels/rendering/Order.zig");
         _ = @import("panels/rendering/Taken.zig");

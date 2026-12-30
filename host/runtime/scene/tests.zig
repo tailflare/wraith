@@ -1748,6 +1748,36 @@ test "applied and never taken out, it stays, and it's put on what the game works
     try testing.expectEqual(6, body.health);
 }
 
+test "a held one that nothing reads is held when it's set, each time" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var b: Bodies = .{ .scene = t.all(0), .health = t.components(Health, 0, "Example.Health") };
+    var body: Body = .{ .health = 5 };
+    const e = b.scene.addEntity(handleOf(&body));
+    const x = b.health.map(.init(&b, Bodies.read));
+    try x.apply(W.DrawUi, .on, .init(&b, Bodies.write));
+    try x.add(e, .{ .held = .pinned });
+    for ([_]i32{ 8, 9 }) |to| {
+        // Long enough that a value it had is no longer read
+        for (0..200) |_| t.tick();
+        try b.health.set(e, .{ .now = to });
+        for ([_]i32{ 5, 6 }) |now| {
+            body.health = now;
+            t.tick();
+            t.begin(W.DrawUi);
+            t.end(W.DrawUi);
+            try testing.expectEqual(to, body.health);
+        }
+    }
+
+    // Let go, what the game had is put back
+    try b.health.letGo(e);
+    t.begin(W.DrawUi);
+    t.end(W.DrawUi);
+    try testing.expectEqual(6, body.health);
+}
+
 /// What `example_skry` declares.
 const Bones = extern struct {
     pub const skry_type: Skry.TypeId = .{ .name = .from("Example.Bones"), .hash = 1 };

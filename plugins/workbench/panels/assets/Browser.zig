@@ -1,4 +1,4 @@
-//! Assets: every game asset its plugins list, by folder. Unnamed ones are grouped by source. The Inspector shows the selected one.
+//! Assets: every game asset its plugins list, by folder. Unnamed ones are grouped by source. The Inspector shows the selected one, and plays it.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -6,6 +6,7 @@ const described = @import("../../Described.zig");
 const Facts = @import("../../places/Facts.zig");
 const Shared = @import("../../Shared.zig");
 const Finding = @import("Finding.zig");
+const Heard = @import("Heard.zig");
 const Types = @import("Types.zig");
 const ids = @import("ids.zig");
 const units = @import("../../units.zig");
@@ -49,6 +50,9 @@ finding: Finding,
 keys: std.ArrayList(u64) = .empty,
 sort: Ui.Sort = .{ .column = 0 },
 picks: std.ArrayList(u64) = .empty,
+
+/// The sounds in the one the Inspector shows.
+heard: Heard,
 
 /// The one to pick and scroll to, once it's found.
 reveal: ?u32 = null,
@@ -109,6 +113,7 @@ pub fn open(p: *Browser, shared: *Shared) void {
         .folders = .init(a),
         .finding = .init(a, shared.api),
         .types = .init(shared),
+        .heard = .init(shared),
         .said = .init(a),
     };
     p.view.open(shared, p, .{ .key = .from("assets"), .title = .from("Assets"), .icon = .from("images") });
@@ -117,6 +122,7 @@ pub fn open(p: *Browser, shared: *Shared) void {
 pub fn close(p: *Browser) void {
     const a = p.shared.a;
     p.view.close();
+    p.heard.deinit();
     p.search.deinit();
     p.types.deinit();
     p.arena.deinit();
@@ -330,6 +336,7 @@ fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     if (x.isReadable) top.with(.{ .key = .from("open"), .size = .small }).button("Open", try lib_view.handlers.press(a, openIt, .{ p, x.number }));
     top.with(.{ .key = .from("activity"), .icon = .from("activity"), .tone = .quiet, .enabled = x.asks + x.checks > 0, .tip = .from("Show when the game used it") }).button("", try lib_view.handlers.press(a, showActivity, .{ p, x.number }));
     if (!ids.hasName(all)) f.note(.quiet, "The game's archives don't include its name. Wraith learns it when the game uses it.");
+    if (x.hasSound) try p.heard.build(a, f, &x);
     for (all) |id| f.say(ids.kindName(id.kind), .plain, ids.scoped(a, id));
     switch (x.naming) {
         .listed => f.say("Named", .soft, "from the plugin's list"),
@@ -439,6 +446,7 @@ fn picked(p: *Browser, all: []const u64) void {
 fn setPicks(p: *Browser, all: []const u64) void {
     p.picks.clearRetainingCapacity();
     p.picks.appendSlice(p.shared.a, all) catch {};
+    p.heard.keep(if (p.picks.getLastOrNull()) |key| @intCast(key - 1) else null);
 }
 
 const Does = enum { open, activity, forget, forget_all };

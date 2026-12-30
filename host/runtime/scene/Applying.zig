@@ -348,11 +348,19 @@ fn wanted(d: *Applying, a: Allocator, p: *Put) error{OutOfMemory}!?dyn.Value {
             return try x.on(a, c, p.was);
         },
         .set => |*x| {
-            const now = if (x.value == null) try w.now(a, p.entity) else null;
-            return try x.on(a, c, now) orelse {
+            const is_held = s.isHeldUnedited(p.kind, p.entity);
+            const now = if (x.value == null or is_held) try w.now(a, p.entity) else null;
+            const to = try x.on(a, c, now) orelse {
                 s.cantPut(w, p, error.NotFound);
                 return null;
             };
+            if (is_held) if (now) |game| if (try s.holdSet(p.kind, c, p.entity, game, to)) |h| {
+                x.deinit(s.a);
+                p.what = .{ .holding = h };
+                s.wrote(p.kind, p.entity);
+                return d.wanted(a, p);
+            };
+            return to;
         },
         .stays => |x| return try x.on(a, c, try w.now(a, p.entity) orelse return null),
         .gone => return try d.gamesOf(a, p, w, try w.now(a, p.entity) orelse return null),

@@ -13,6 +13,7 @@ const Edits = @import("Edits.zig");
 const Explore = @import("Explore.zig");
 const Loops = @import("Loops.zig");
 const Patches = @import("places/Patches.zig");
+const Player = @import("Player.zig");
 const Listed = @import("Listed.zig");
 const Rendering = @import("Rendering.zig");
 const Replacing = @import("Replacing.zig");
@@ -56,6 +57,7 @@ watching: Watching,
 debugging: Debugging,
 rendering: Rendering,
 replacing: Replacing,
+player: Player,
 
 /// Why the last watch didn't start, and where that was to be.
 watch_problem: struct { address: usize = 0, text: lib_view.Text = .{} } = .{},
@@ -186,7 +188,7 @@ pub const Over = struct {
 };
 
 pub fn init(a: std.mem.Allocator, api: W.Api, tool: W.Tool, project: *Edits, explore: *Explore) Shared {
-    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .explore = explore, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .init(a, api), .replacing = .{ .a = a, .api = api } };
+    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .explore = explore, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .init(a, api), .replacing = .{ .a = a, .api = api }, .player = .{ .api = api } };
 }
 
 /// Each frame, before anything's built.
@@ -198,6 +200,7 @@ pub fn follow(s: *Shared) void {
     s.tweaks.follow();
     s.debugging.follow();
     s.symbols.follow();
+    s.player.follow();
     if (s.replacing.follow()) {
         if (s.replacing.takeShown()) |what| s.rendering.unmark(&what);
         s.again();
@@ -210,6 +213,7 @@ pub fn edits(s: *Shared, path: []const u8) void {
 }
 
 pub fn deinit(s: *Shared) void {
+    s.player.deinit();
     s.rewrites.deinit();
     s.replacing.deinit();
     s.rendering.deinit();

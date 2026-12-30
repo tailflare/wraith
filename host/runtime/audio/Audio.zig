@@ -1,4 +1,4 @@
-//! `Wraith.Audio`: plays sounds and mutes the game, on one thread started at first use.
+//! `Wraith.Audio`: opens and plays sounds and mutes the game, on one thread started at first use.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,7 +6,10 @@ const wraith = @import("wraith");
 const Things = @import("../Things.zig");
 const Mute = @import("Mute.zig");
 const wasapi = @import("wasapi.zig");
-const Wav = @import("Wav.zig");
+const Sound = @import("Sound.zig");
+const Voice = @import("Voice.zig");
+const jobs = @import("../jobs.zig");
+const rt = @import("skry_rt_zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
@@ -18,7 +21,7 @@ const log = std.log.scoped(.audio);
 /// For Windows' own sounds, read on our thread.
 const io = std.Io.Threaded.global_single_threaded.io();
 
-/// How often to refill playing sounds. A stream holds half a second.
+/// How often to refill playing sounds. A stream holds four times as much.
 const fill_ms = 50;
 
 /// How long to wait before trying to mute again, like without speakers.
@@ -32,7 +35,7 @@ stopping: os.atomic.Value(bool) = .init(false),
 /// The mute's trouble has been logged. Our thread's.
 complained: bool = false,
 
-/// For what follows.
+/// For what follows, and what each voice says is under it.
 lock: os.sync.Mutex = .{},
 
 /// How many times the game was unmuted, which ends the mutes from before.
@@ -40,60 +43,11 @@ unmutes: u32 = 0,
 
 thread: ?os.thread.Thread = null,
 
-/// Only our thread takes them out.
+/// What's playing or paused, each with a reference. Only our thread takes them out.
 voices: std.ArrayList(*Voice) = .empty,
 
-/// A playing or starting sound.
-const Voice = struct {
-    /// The list's, and its `Playing`'s if it has one.
-    refs: os.atomic.Value(u32),
-
-    /// The owner, for stopping its sounds. Null for system sounds.
-    things: ?*Things,
-
-    sound: Given,
-    volume: f32,
-
-    /// Finished, or should stop.
-    stopped: os.atomic.Value(bool) = .init(false),
-
-    // Our thread's
-    wav: Wav = undefined,
-    stream: ?wasapi.Stream = null,
-
-    const Given = union(enum) { wav: []u8, system: W.SystemSound };
-
-    fn unref(v: *Voice, a: std.mem.Allocator) void {
-        if (v.refs.fetchSub(1, .acq_rel) != 1) return;
-        if (v.sound == .wav) a.free(v.sound.wav);
-        a.destroy(v);
-    }
-
-    /// Reads a system sound. False if there isn't one.
-    fn load(v: *Voice, a: std.mem.Allocator) bool {
-        if (v.sound != .system) return true;
-        // Read first, as `v.sound` is already the new one while it's being set
-        const wav = systemAlloc(a, v.sound.system) orelse return false;
-        v.sound = .{ .wav = wav };
-        return true;
-    }
-
-    /// False once it's over.
-    fn step(v: *Voice, a: std.mem.Allocator) bool {
-        if (v.stopped.load(.acquire)) return false;
-        if (v.stream) |*s| return s.fill(&v.wav, v.volume) catch false;
-        if (!v.load(a)) return false;
-        v.wav = Wav.parse(v.sound.wav) catch return false;
-        v.stream = wasapi.Stream.open(&v.wav, v.volume) catch {
-            log.warn("can't play a sound, no speakers found or they refused it", .{});
-            return false;
-        };
-        return true;
-    }
-};
-
 /// Null if the player turned it off.
-fn systemAlloc(a: std.mem.Allocator, sound: W.SystemSound) ?[]u8 {
+pub fn systemAlloc(a: std.mem.Allocator, sound: W.SystemSound) ?[]u8 {
     const key = switch (sound) {
         .default => "AppEvents\\Schemes\\Apps\\.Default\\.Default\\.Current",
         .info => "AppEvents\\Schemes\\Apps\\.Default\\SystemAsterisk\\.Current",
@@ -138,35 +92,38 @@ fn run(x: *Audio) void {
     const has_com = wasapi.begin();
     defer if (has_com) wasapi.end();
     while (!x.stopping.load(.acquire)) {
-        const playing = x.stepAll(false);
+        const playing = x.stepAll();
         const waits = x.mute.isOn() and !x.mute.hooked and !x.hookMute();
         _ = x.wake.wait(if (playing) fill_ms else if (waits) retry_ms else null);
     }
-    _ = x.stepAll(true);
+    {
+        x.lock.lock();
+        defer x.lock.unlock();
+        for (x.voices.items) |v| v.is_stopped = true;
+    }
+    _ = x.stepAll();
 }
 
-/// Whether any are still playing. `stop` ends them all.
-fn stepAll(x: *Audio, stop: bool) bool {
+/// Whether any are still playing.
+fn stepAll(x: *Audio) bool {
+    var playing = false;
     var i: usize = 0;
     while (true) {
         const v = v: {
             x.lock.lock();
             defer x.lock.unlock();
-            if (i >= x.voices.items.len) return i > 0;
+            if (i >= x.voices.items.len) return playing;
             break :v x.voices.items[i];
         };
-        if (!stop and v.step(x.a)) {
+        if (v.step()) {
             i += 1;
+            if (!v.isPaused()) playing = true;
             continue;
         }
+        // Here, as one that's moved can be back in the list already
         if (v.stream) |*s| s.close();
-        v.stopped.store(true, .release);
-        {
-            x.lock.lock();
-            defer x.lock.unlock();
-            _ = x.voices.orderedRemove(i);
-        }
-        v.unref(x.a);
+        v.stream = null;
+        v.thing.unref();
     }
 }
 
@@ -180,25 +137,14 @@ fn hookMute(x: *Audio) bool {
     return true;
 }
 
-/// Stops what `things` has playing, as its plugin unloads.
-pub fn leave(x: *Audio, things: *Things) void {
-    x.lock.lock();
-    defer x.lock.unlock();
-    for (x.voices.items) |v| if (v.things == things) v.stopped.store(true, .release);
-    x.wake.set();
-}
-
-/// Takes `sound`, unless it fails.
-fn start(x: *Audio, things: ?*Things, sound: Voice.Given, volume: f32) error{ OutOfMemory, SystemResources }!*Voice {
-    const v = try x.a.create(Voice);
-    errdefer x.a.destroy(v);
-    v.* = .{ .refs = .init(if (things == null) 1 else 2), .things = things, .sound = sound, .volume = if (volume > 0) volume else 0 };
-    x.lock.lock();
-    defer x.lock.unlock();
+/// Has our thread play `v`. Under the lock.
+pub fn list(x: *Audio, v: *Voice) error{ OutOfMemory, SystemResources, Closing }!void {
+    if (v.is_stopped) return error.Closing;
     try x.voices.ensureUnusedCapacity(x.a, 1);
     try x.tell();
+    v.thing.ref();
+    v.is_listed = true;
     x.voices.appendAssumeCapacity(v);
-    return v;
 }
 
 /// A plugin's `Things`, as its `Wraith.Audio`.
@@ -207,14 +153,48 @@ pub const Api = opaque {
         return @ptrCast(@alignCast(p));
     }
 
-    pub fn play(p: *Api, wav: []const u8, volume: f32) W.AudioError.Error!W.Sound {
-        _ = Wav.parse(wav) catch return error.InvalidSound;
-        const made = Playing.create(p.things(), wav, volume) catch return error.Failed;
-        return W.Sound.from(made);
+    pub fn open(p: *Api, data: Skry.Blob, options: W.SoundOptions) Sound.Error!W.Sound {
+        return jobs.wait(p.things().tasks, Sound.Error, p.openAsync(data, options));
+    }
+
+    pub fn openAsync(p: *Api, data: Skry.Blob, options: W.SoundOptions) Skry.Promise(Sound.Opened) {
+        const tasks = p.things().tasks;
+        const made: Sound.Error!*Sound = Sound.create(p.things(), data, options) catch |err| Sound.explained(p.things(), err);
+        const s = made catch |err| return jobs.now(tasks.runtime, Sound.Opened, err, struct {
+            fn run(why: Sound.Error, _: std.mem.Allocator) error{}!Sound.Opened {
+                return .from(why);
+            }
+        }.run);
+        return jobs.start(tasks, Sound.Opened, &s.thing, .{s}, struct {
+            fn run(x: *Sound, _: std.mem.Allocator) Sound.Opened {
+                return .from(x.open());
+            }
+        }.run);
+    }
+
+    pub fn play(p: *Api, sound: W.Sound, options: W.PlayOptions) Sound.Error!W.Playing {
+        return .from(Voice.create(p.things(), sound, options) catch |err| return switch (err) {
+            error.Unsupported => rt.explain(p.things().tasks.runtime, error.Unsupported, "it has a rate or a number of channels that can't be played", .{}),
+            else => Sound.explained(p.things(), err),
+        });
+    }
+
+    const Encoded = skry.Result(W.AudioError, Skry.Blob);
+
+    pub fn encode(p: *Api, sound: W.Sound, layers: []const f32) Sound.Error!Skry.Blob {
+        return Sound.encoded(p.things(), sound, layers);
+    }
+
+    pub fn encodeAsync(p: *Api, sound: W.Sound, layers: []const f32) Skry.Promise(Encoded) {
+        return jobs.later(p.things().tasks, Encoded, null, .{ p, sound, layers }, struct {
+            fn run(x: *Api, given: W.Sound, volumes: []const f32, _: std.mem.Allocator) Encoded {
+                return .from(x.encode(given, volumes));
+            }
+        }.run);
     }
 
     pub fn playSystem(p: *Api, sound: W.SystemSound) void {
-        _ = p.things().display.audio.start(null, .{ .system = sound }, 1) catch {};
+        Voice.createSystem(&p.things().display.audio, sound) catch {};
     }
 
     pub fn mute(p: *Api) Skry.Owned {
@@ -231,54 +211,6 @@ pub const Api = opaque {
 
     pub fn isMuted(p: *Api) bool {
         return p.things().display.audio.mute.isOn();
-    }
-};
-
-/// A `Wraith.Sound`.
-const Playing = struct {
-    thing: Things.Thing,
-    voice: *Voice,
-
-    fn create(things: *Things, wav: []const u8, volume: f32) !*Playing {
-        const x = &things.display.audio;
-        const s = try x.a.create(Playing);
-        errdefer x.a.destroy(s);
-        const copy = try x.a.dupe(u8, wav);
-        const voice = x.start(things, .{ .wav = copy }, volume) catch |err| {
-            x.a.free(copy);
-            return err;
-        };
-        s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .voice = voice };
-        // After it starts, so if the plugin unloads, either this fails or `leave` sees it
-        things.add(&s.thing) catch |err| {
-            s.stop();
-            voice.unref(x.a);
-            return err;
-        };
-        return s;
-    }
-
-    pub fn isPlaying(s: *Playing) bool {
-        return !s.voice.stopped.load(.acquire);
-    }
-
-    pub fn stop(s: *Playing) void {
-        s.voice.stopped.store(true, .release);
-        s.thing.things.display.audio.wake.set();
-    }
-
-    pub fn drop(s: *Playing) void {
-        s.thing.drop();
-    }
-
-    /// It plays on. `leave` stops it, if the plugin's unloading.
-    fn end(_: *Things.Thing) void {}
-
-    fn destroy(t: *Things.Thing) void {
-        const s = t.as(Playing);
-        const a = t.things.display.audio.a;
-        s.voice.unref(a);
-        a.destroy(s);
     }
 };
 
@@ -323,16 +255,23 @@ const Muting = struct {
 
 const tests = struct {
     const hook = @import("host_hook");
+    const audio = @import("lib_audio");
 
     const testing = std.testing;
     const Harness = @import("../Harness.zig");
 
     /// A tenth of a second of silence.
-    const quiet = Wav.made(1, 16, 8000, &@as([1600]u8, @splat(0)));
+    const quiet = audio.Wav.made(1, 16, 8000, &@as([1600]u8, @splat(0)));
 
-    fn till(sound: W.Sound) !void {
+    const Counting = Voice.tests.Counting;
+
+    fn opened(x: W.Audio) !W.Sound {
+        return x.open(.{ .bytes = .from(quiet) }, .{});
+    }
+
+    fn till(playing: W.Playing) !void {
         for (0..5000) |_| {
-            if (!sound.isPlaying()) return;
+            if (!playing.isPlaying()) return;
             os.thread.sleepMs(1);
         }
         return error.NeverEnded;
@@ -346,18 +285,139 @@ const tests = struct {
         try h.init(true);
         defer h.deinit();
         const x = h.plugins[0].audio();
-        try testing.expectError(error.InvalidSound, x.play("not a wav", 1));
-        const first = try x.play(quiet, 1);
-        const second = try x.play(quiet, 0.5);
+        const first = try x.play(try opened(x), .{});
+        const second = try x.play(try opened(x), .{ .volume = 0.5 });
         second.stop();
         try testing.expect(!second.isPlaying());
         second.drop();
         try till(first);
         first.drop();
-        (try x.play(quiet, 1)).drop();
-        _ = try x.play(quiet, 1);
+        (try x.play(try opened(x), .{})).drop();
+        _ = try x.play(try opened(x), .{ .loops = true });
         h.plugins[0].unload();
-        try testing.expectError(error.Failed, h.plugins[0].audio().play(quiet, 1));
+        try testing.expectError(error.Failed, opened(h.plugins[0].audio()));
+    }
+
+    test "a file opens as a sound, and is written as a WAV" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const x = h.plugins[0].audio();
+        try testing.expectError(error.Unsupported, x.open(.{ .bytes = .from("not a sound") }, .{}));
+        try testing.expectError(error.Unreadable, x.open(.{ .bytes = .from("RIFF") }, .{}));
+        const file = comptime audio.Wav.made(1, 16, 8000, &.{ 0, 0x40, 0, 0xC0, 1, 0 });
+        const sound = try x.open(.{ .bytes = .from(file) }, .{ .loop = .from(W.SoundLoop{ .start = 1, .end = 99 }) });
+        defer sound.drop();
+        try testing.expectEqual(3, sound.info().length);
+        try testing.expectEqual(W.SoundLoop{ .start = 1, .end = 3 }, sound.info().loop.get().?);
+        const some = try sound.read(1, 9);
+        defer some.owner.drop();
+        try testing.expectEqualSlices(f32, &.{ -0.5, 1.0 / 32768.0 }, @alignCast(std.mem.bytesAsSlice(f32, some.bytes.slice())));
+        const written = try x.encode(sound, &.{});
+        defer written.owner.drop();
+        try testing.expectEqualSlices(u8, file, written.bytes.slice());
+    }
+
+    test "one's layers are written mixed, as loud as each is" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const x = h.plugins[0].audio();
+        // Two of mono: a quarter and an eighth
+        const bytes = comptime stereo: {
+            const file = audio.Wav.made(1, 16, 8000, &.{ 0, 0x20, 0, 0x10 });
+            var all = file[0..file.len].*;
+            all[22] = 2;
+            all[32] = 4;
+            const copy = all;
+            break :stereo copy;
+        };
+        try testing.expectError(error.Unsupported, x.open(.{ .bytes = .from(&bytes) }, .{ .layers = 3 }));
+        const sound = try x.open(.{ .bytes = .from(&bytes) }, .{ .layers = 2 });
+        defer sound.drop();
+        try testing.expectEqual(2, sound.info().layers);
+        for ([_][]const f32{ &.{}, &.{ 0, 1 }, &.{ 1, 0.5 } }, [_]i16{ 0x3000, 0x1000, 0x2800 }) |volumes, wanted| {
+            const written = try x.encode(sound, volumes);
+            defer written.owner.drop();
+            const file = written.bytes.slice();
+            try testing.expectEqual(1, file[22]);
+            try testing.expectEqual(wanted, std.mem.readInt(i16, file[file.len - 2 ..][0..2], .little));
+        }
+    }
+
+    test "a plugin's own sound is dropped once, when it's over or as it unloads" {
+        testing.log_level = .err;
+        defer testing.log_level = .warn;
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const x = h.plugins[0].audio();
+        var over: Counting = .{ .length = 800, .runtime = h.runtime };
+        const playing = try x.play(.from(&over), .{});
+        playing.drop();
+        for (0..5000) |_| {
+            if (over.drops.load(.acquire) != 0) break;
+            os.thread.sleepMs(1);
+        }
+        try testing.expectEqual(1, over.drops.load(.acquire));
+        var none: Counting = .{ .length = 0, .runtime = h.runtime };
+        const nothing = try x.play(.from(&none), .{});
+        try till(nothing);
+        nothing.drop();
+        try testing.expectEqual(1, none.drops.load(.acquire));
+        // One that's paused has nobody to resume it
+        var paused: Counting = .{ .length = 800, .runtime = h.runtime };
+        (try x.play(.from(&paused), .{ .isPaused = true })).drop();
+        try testing.expectEqual(1, paused.drops.load(.acquire));
+        var endless: Counting = .{ .length = 800, .runtime = h.runtime };
+        (try x.play(.from(&endless), .{ .loops = true })).drop();
+        h.plugins[0].unload();
+        try testing.expectEqual(1, endless.drops.load(.acquire));
+        var late: Counting = .{ .length = 800, .runtime = h.runtime };
+        try testing.expectError(error.Failed, x.play(.from(&late), .{}));
+        try testing.expectEqual(1, late.drops.load(.acquire));
+    }
+
+    test "one that's playing pauses, moves and ends, and plays again, where there are speakers" {
+        testing.log_level = .err;
+        defer testing.log_level = .warn;
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const x = h.plugins[0].audio();
+        var sound: Counting = .{ .length = 80000, .loop = .{ .start = 100, .end = 300 }, .runtime = h.runtime };
+        const p = try x.play(.from(&sound), .{ .volume = 0, .at = 40, .isPaused = true });
+        defer p.drop();
+        try testing.expect(!p.isPlaying() and p.isPaused());
+        os.thread.sleepMs(100);
+        try testing.expectEqual(40, p.position());
+        p.setPaused(false);
+        for (0..3000) |_| {
+            if (!p.isPlaying()) return error.SkipZigTest;
+            if (p.position() > 40) break;
+            os.thread.sleepMs(1);
+        } else return error.NeverHeard;
+        p.setPaused(true);
+        os.thread.sleepMs(100);
+        const at = p.position();
+        os.thread.sleepMs(100);
+        try testing.expectEqual(at, p.position());
+        p.seek(200);
+        try testing.expectEqual(200, p.position());
+        p.setLoops(true);
+        p.setPaused(false);
+        for (0..100) |_| {
+            os.thread.sleepMs(2);
+            const here = p.position();
+            try testing.expect(here >= 100 and here <= 300);
+        }
+        p.setLoops(false);
+        p.seek(79000);
+        try till(p);
+        try testing.expectEqual(80000, p.position());
+        p.seek(79000);
+        try testing.expect(p.isPlaying());
+        try till(p);
     }
 
     test "the game's muted while anyone has it so, and is back as they unload" {
@@ -417,15 +477,15 @@ const tests = struct {
 
     test "a system sound is read, or there's none" {
         const a = std.testing.allocator;
-        var v: Voice = .{ .refs = .init(1), .things = null, .sound = .{ .system = .default }, .volume = 1 };
-        if (!v.load(a)) return;
-        defer a.free(v.sound.wav);
-        _ = try Wav.parse(v.sound.wav);
+        const file = systemAlloc(a, .default) orelse return;
+        defer a.free(file);
+        var d: audio.Decoder = try .open(a, file, .{});
+        d.close();
     }
 };
 
 test {
     _ = tests;
-    _ = Wav;
+    _ = Voice;
     _ = Mute;
 }

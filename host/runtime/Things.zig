@@ -206,7 +206,6 @@ pub fn close(s: *Things) void {
     s.display.graphics.detachAll(s);
     s.display.overlay.leave(s);
     s.display.drawers.leave(s);
-    s.display.audio.leave(s);
     while (true) {
         const n = s.working.load(.acquire);
         if (n == 0) break;

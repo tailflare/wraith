@@ -1,4 +1,4 @@
-//! An open asset, or one of the items in it, with a list of them if there are several: its picture, its text or its bytes. Bytes are read in parts, as some files are huge.
+//! An open asset, or one of the items in it, with a list of them if there are several: its picture, its sound, its text or its bytes. Bytes are read in parts, as some files are huge.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -15,6 +15,7 @@ const Grid = @import("../hex/Grid.zig");
 const Items = @import("Items.zig");
 const Picked = @import("../../places/Picked.zig");
 const Shared = @import("../../Shared.zig");
+const Sound = @import("Sound.zig");
 const Span = @import("../../places/Span.zig");
 const Texture = @import("Texture.zig");
 const Text = lib_view.Text;
@@ -58,11 +59,19 @@ title: Text = .{},
 /// For types with a handler.
 items: Items,
 texture: Texture,
+sound: Sound,
 
-/// Of `items`, the one in `texture`, and which of its layers.
+/// Of `items`, the one in `texture` or `sound`, and which of its layers.
 shown: ?u64 = null,
 layer: u32 = 0,
 handled: bool = false,
+
+/// It has a picture, or what's in it can.
+pictured: bool = false,
+
+/// Likewise, a sound.
+sounded: bool = false,
+
 as: As = .best,
 
 /// The item whose bytes these are, or null for all of the asset's.
@@ -115,17 +124,18 @@ edge: Span.Rows = .{},
 /// For a frame's text.
 said: std.heap.ArenaAllocator,
 
-/// How it's shown: its picture or text if it has one, its bytes, or those of all the asset.
+/// How it's shown: its picture, sound or text if it has one, its bytes, or those of all the asset.
 const As = enum { best, hex, whole };
 
 pub fn open(p: *Opened, shared: *Shared) void {
-    p.* = .{ .view = undefined, .shared = shared, .items = .init(shared), .texture = .init(shared), .said = .init(shared.a) };
+    p.* = .{ .view = undefined, .shared = shared, .items = .init(shared), .texture = .init(shared), .sound = .init(shared), .said = .init(shared.a) };
     p.view.open(shared, p, .{ .key = .from("asset"), .title = .from("Asset"), .icon = .from("binary"), .document = true });
 }
 
 pub fn close(p: *Opened) void {
     p.view.close();
     p.texture.deinit();
+    p.sound.deinit();
     p.items.deinit();
     p.forget();
     p.name.deinit();
@@ -177,6 +187,9 @@ pub fn show(p: *Opened, number: u32, item: ?u64) void {
     p.name.set(p.shared.a, ids.nameOf(p.said.allocator(), x.ids.slice())) catch return;
     p.entitle();
     p.handled = x.isHandled;
+    p.pictured = x.hasPicture;
+    p.sounded = x.hasSound;
+    p.sound.clear();
     p.as = .best;
     p.of = null;
     p.shown = null;
@@ -192,15 +205,25 @@ fn boundary(text: []const u8, at: usize) usize {
     return i;
 }
 
-/// Loads the picture of the selected item, or of the whole asset.
+/// Loads the picture or sound of the selected item, or of the whole asset.
 fn follow(p: *Opened) void {
     const is_new = p.items.follow();
     if (!p.items.is_known) return;
-    const one = p.items.current() orelse return if (is_new) p.texture.show(p.number, 0, 0, p.name.get());
+    const one = p.items.current() orelse {
+        if (!is_new) return;
+        if (p.pictured) return p.texture.show(p.number, 0, 0, p.name.get());
+        if (p.sounded) p.sound.show(p.number, 0, std.fs.path.stem(p.name.get()));
+        return;
+    };
     if (!is_new and p.shown == one.id()) return;
     p.shown = one.id();
     if (p.as == .whole) p.as = .best;
-    if (one.has_picture) p.showOne(one);
+    if (p.hasPicture()) p.showOne(one) else if (p.hasSound()) {
+        const x = p.asset() orelse return;
+        _ = p.said.reset(.retain_capacity);
+        const a = p.said.allocator();
+        p.sound.show(p.number, one.id(), Sound.nameOf(a, x.ids.slice(), one.name));
+    } else p.sound.clear();
     if (p.items.alone == null) return;
     p.name.set(p.shared.a, one.name) catch return;
     p.entitle();
@@ -226,11 +249,15 @@ fn turn(p: *Opened) void {
 }
 
 fn hasPicture(p: *const Opened) bool {
-    return p.handled and if (p.items.current()) |one| one.has_picture else true;
+    return p.pictured and if (p.items.current()) |one| one.has_picture else true;
+}
+
+fn hasSound(p: *const Opened) bool {
+    return p.sounded and if (p.items.current()) |one| one.has_sound else true;
 }
 
 fn isHex(p: *const Opened) bool {
-    return p.as != .best or !(p.hasPicture() or p.text != null);
+    return p.as != .best or !(p.hasPicture() or p.hasSound() or p.text != null);
 }
 
 /// Its tab's has only the ends of a long one, as some are hashes. The Inspector has all of it.
@@ -331,7 +358,7 @@ fn take(p: *Opened, got: anyerror!Skry.Blob) !void {
     const there = blob.bytes.len;
     // It can be shorter than its source said
     if (there < part) p.size = p.start + @as(usize, @intCast(there));
-    if (p.as != .whole and !p.hasPicture() and p.start == 0 and !p.is_sniffed) try p.sniff(blob.bytes.slice());
+    if (p.as != .whole and !p.hasPicture() and !p.hasSound() and p.start == 0 and !p.is_sniffed) try p.sniff(blob.bytes.slice());
 }
 
 /// Shows it as text if its first bytes are, once the rest is read.
@@ -442,6 +469,9 @@ fn buildOne(p: *Opened, a: std.mem.Allocator, in: Ui.View, ui: Ui.View) !void {
                 row.with(.{ .key = .from("layer"), .width = 110, .tip = .from("Which picture") }).choice("", one.layers, p.layer, .init(p, setLayer));
             try p.texture.build(a, ui, row);
             ui.with(.{ .key = .from("picture") }).canvas(0, .init(p, drawPicture));
+        } else if (p.hasSound()) {
+            try p.sound.build(a, ui, tools.?);
+            ui.with(.{ .key = .from("sound") }).canvas(0, .init(p, drawSound));
         } else _ = ui.editor(p.text.?, 0);
         return O.inView(p, a, in, &.{.{ .does = .browse, .label = "Show in Assets" }});
     }
@@ -472,7 +502,7 @@ fn tabs(p: *Opened, ui: Ui.View) ?Ui.View {
     const tools = ui.with(.{ .key = .from("tools"), .spacing = 6, .padding = 5 }).flow();
     var names: [3]skry.String = undefined;
     for (all, names[0..all.len]) |as, *name| name.* = .from(switch (as) {
-        .best => if (p.hasPicture()) "Picture" else "Text",
+        .best => if (p.hasPicture()) "Picture" else if (p.hasSound()) "Sound" else "Text",
         .hex => "Hex",
         .whole => "Whole file",
     });
@@ -483,12 +513,17 @@ fn tabs(p: *Opened, ui: Ui.View) ?Ui.View {
 
 fn ways(p: *const Opened) []const As {
     const all: []const As = if (p.file() != null) &.{ .best, .hex, .whole } else &.{ .best, .hex };
-    return if (p.hasPicture() or p.text != null) all else all[1..];
+    return if (p.hasPicture() or p.hasSound() or p.text != null) all else all[1..];
 }
 
 fn drawPicture(p: *Opened, d: Ui.Draw, all: Vec2f) void {
     _ = p.said.reset(.retain_capacity);
     _ = p.texture.draw(p.said.allocator(), d, all);
+}
+
+fn drawSound(p: *Opened, d: Ui.Draw, all: Vec2f) void {
+    _ = p.said.reset(.retain_capacity);
+    p.sound.draw(p.said.allocator(), d, all);
 }
 
 fn draw(p: *Opened, d: Ui.Draw, all: Vec2f) void {
@@ -558,7 +593,7 @@ fn under(p: *const Opened, area: Ui.Area, g: Grid) usize {
 
 fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Opened = @ptrCast(@alignCast(ctx));
-    if (!p.isHex()) return if (p.hasPicture()) p.inspectPicture(a, ui) else p.inspectText(a, ui);
+    if (!p.isHex()) return if (p.hasPicture()) p.inspectPicture(a, ui) else if (p.hasSound()) p.inspectSound(a, ui) else p.inspectText(a, ui);
     const first = p.picked.first() orelse return ui.with(.{ .tone = .quiet }).text("Select a byte to see its values.");
     const f: Facts = .init(ui, a, p.shared, null);
     const top = f.heading("At", units.say(a, "0x{X}", .{first}));
@@ -595,6 +630,17 @@ fn inspectPicture(p: *Opened, a: std.mem.Allocator, ui: Ui.View) !void {
     } else _ = f.heading(units.say(a, "A texture, from {s}", .{x.plugin.slice()}), try a.dupe(u8, p.name.get()));
     called(a, f, x);
     p.texture.inspect(a, f);
+}
+
+fn inspectSound(p: *Opened, a: std.mem.Allocator, ui: Ui.View) !void {
+    const x = p.asset() orelse return;
+    const f: Facts = .init(ui, a, p.shared, null);
+    _ = if (p.items.current()) |one|
+        f.heading(units.say(a, "A sound in {s}, from {s}", .{ ids.nameOf(a, x.ids.slice()), x.plugin.slice() }), try a.dupe(u8, one.name))
+    else
+        f.heading(units.say(a, "A sound, from {s}", .{x.plugin.slice()}), try a.dupe(u8, p.name.get()));
+    called(a, f, x);
+    p.sound.inspect(a, f);
 }
 
 fn inspectText(p: *Opened, a: std.mem.Allocator, ui: Ui.View) !void {

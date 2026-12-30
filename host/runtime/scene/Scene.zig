@@ -1468,7 +1468,11 @@ pub fn setGames(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId, va
     const a = room.arena.allocator();
     s.lock.lock();
     defer s.lock.unlock();
-    const was = if (s.isWritten(k, entity)) try gamesSet(a, k, c, entity) else null;
+    var was = if (s.isWritten(k, entity)) try gamesSet(a, k, c, entity) else null;
+    // Nothing's read it lately, but it's still edited
+    if (was == null) if (k.edits.get(entity)) |x| {
+        was = try x.to.as(a, c);
+    };
     return s.queue(a, k, c, entity, was, value, by);
 }
 
@@ -1529,6 +1533,31 @@ pub fn readerBy(s: *Scene, k: *const Kind, entity: W.EntityId, d: *const Applyin
         return x;
     }
     return null;
+}
+
+/// Whether `entity`'s edits are held, and it has none yet.
+pub fn isHeldUnedited(s: *Scene, k: *const Kind, entity: W.EntityId) bool {
+    s.lock.lock();
+    defer s.lock.unlock();
+    return k.held.contains(entity) and !k.edits.contains(entity) and !k.driven.contains(entity);
+}
+
+/// Holds what was set before the game's own value, `now`, was known. With references, or null if it's edited meanwhile or changes nothing.
+pub fn holdSet(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId, now: dyn.Value, to: dyn.Value) error{OutOfMemory}!?Holding {
+    const from = k.hold(c, now) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    defer from.unref();
+    const end = k.hold(c, to) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    defer end.unref();
+    if (Stored.same(from, end)) return null;
+    s.lock.lock();
+    defer s.lock.unlock();
+    if (!s.tree.has(entity) or !k.held.contains(entity) or k.driven.contains(entity)) return null;
+    const at = try k.edits.getOrPut(s.a, entity);
+    if (at.found_existing) return null;
+    from.ref();
+    end.ref();
+    at.value_ptr.* = .{ .from = from, .to = end };
+    return s.holdingOf(k, entity);
 }
 
 /// Whether its edit stays on through the game's update. Under the lock.

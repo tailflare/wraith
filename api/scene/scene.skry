@@ -122,7 +122,8 @@ struct AddOptions {
     onDemand: bool = false,
 }
 
-/// Which component, or field of one, this is, for `Scene.objects`. A getter reads it, a setter writes it, and on a type it's a whole component.
+/// Which component, or field of one, this is, for `Scene.objects`. A getter reads it, a setter writes it.
+/// On a struct, its fields go by their names, like `near_clip` for `nearClip`, but for those with a `Maps` of their own. With a `read`, a type is a whole component.
 /// Values that aren't alike need functions. They can also take the object and its `EntityId`.
 ///
 ///     opaque Lens {

@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
-const Wav = @import("Wav.zig");
+const audio = @import("lib_audio");
 
 const sys = os.sys;
 const com = os.com;
@@ -79,28 +79,23 @@ const converting = A.AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | A.AUDCLNT_STREAMFLAGS_
 pub const Stream = struct {
     client: *A.IAudioClient,
     render: *A.IAudioRenderClient,
+    channels: u16,
 
-    /// How many frames it holds.
+    /// How many frames it holds, a fifth of a second.
     room: u32,
 
-    /// The next frame it's given.
-    at: usize = 0,
+    is_started: bool = false,
 
-    /// Started, with as much as it holds.
-    pub fn open(wav: *const Wav, volume: f32) Error!Stream {
+    pub fn open(info: audio.Info) Error!Stream {
         const device = try speakers();
         defer com.release(device);
         const client = try activate(A.IAudioClient, device);
         errdefer com.release(client);
-        var format = formatOf(wav.channels, wav.rate, wav.speakers);
-        try check(client.Initialize(.AUDCLNT_SHAREMODE_SHARED, converting, second / 2, 0, @ptrCast(&format), null));
+        var format = formatOf(info.channels, info.rate, info.speakers);
+        try check(client.Initialize(.AUDCLNT_SHAREMODE_SHARED, converting, second / 5, 0, @ptrCast(&format), null));
         var room: u32 = 0;
         try check(client.GetBufferSize(&room));
-        var s: Stream = .{ .client = client, .render = try renderOf(client), .room = room };
-        errdefer com.release(s.render);
-        _ = try s.fill(wav, volume);
-        try check(client.Start());
-        return s;
+        return .{ .client = client, .render = try renderOf(client), .channels = info.channels, .room = room };
     }
 
     pub fn close(s: *Stream) void {
@@ -109,21 +104,42 @@ pub const Stream = struct {
         com.release(s.client);
     }
 
-    /// Tops it up. False once it's all been heard.
-    pub fn fill(s: *Stream, wav: *const Wav, volume: f32) Error!bool {
-        // Ends with silence, as stopping cuts off what's still queued
-        const whole = wav.frames() + wav.rate / 10;
-        var waiting: u32 = 0;
-        try check(s.client.GetCurrentPadding(&waiting));
-        const n: u32 = @intCast(@min(s.room -| waiting, whole - s.at));
-        if (n == 0) return s.at < whole or waiting > 0;
+    pub fn start(s: *Stream) Error!void {
+        if (s.is_started) return;
+        try check(s.client.Start());
+        s.is_started = true;
+    }
+
+    /// What's written stays for `start`.
+    pub fn pause(s: *Stream) Error!void {
+        if (!s.is_started) return;
+        try check(s.client.Stop());
+        s.is_started = false;
+    }
+
+    /// Pauses it, with nothing written.
+    pub fn empty(s: *Stream) Error!void {
+        try s.pause();
+        try check(s.client.Reset());
+    }
+
+    /// How many written frames haven't been heard.
+    pub fn waiting(s: *Stream) Error!u32 {
+        var n: u32 = 0;
+        try check(s.client.GetCurrentPadding(&n));
+        return n;
+    }
+
+    /// Where the next `n` frames go, no more than there's room for. `wrote` next.
+    pub fn space(s: *Stream, n: u32) Error![]align(1) f32 {
         var to: *u8 = undefined;
         try check(s.render.GetBuffer(n, &to));
         const samples: [*]align(1) f32 = @ptrCast(to);
-        wav.read(s.at, volume, samples[0 .. n * @as(usize, wav.channels)]);
+        return samples[0 .. n * @as(usize, s.channels)];
+    }
+
+    pub fn wrote(s: *Stream, n: u32) Error!void {
         try check(s.render.ReleaseBuffer(n, 0));
-        s.at += n;
-        return true;
     }
 };
 

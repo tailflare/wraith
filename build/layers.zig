@@ -45,6 +45,9 @@ pub const Lib = struct {
     /// Data in memory, compressed and decompressed.
     compression: *Module,
 
+    /// Sound files decoded.
+    audio: *Module,
+
     /// Vectors, rotations and matrices.
     math: *Module,
 
@@ -88,6 +91,8 @@ pub const Lib = struct {
         const os = t.module("lib/os/root.zig", .{ .lib_atomic = atomic, .win32 = win32 });
         const compression = t.module("lib/compression/root.zig", .{});
         const files = t.module("lib/files/root.zig", .{ .lib_compression = compression });
+        const audio = t.module("lib/audio/root.zig", .{});
+        audio.linkLibrary(native.vorbis(t));
         const math = t.module("lib/math/root.zig", .{});
         const window = t.module("lib/window/root.zig", .{ .lib_os = os, .lib_math = math });
         // A namespace for each target's, as a package is built one way in each
@@ -117,6 +122,7 @@ pub const Lib = struct {
             .files = files,
             .http = t.module("lib/http/root.zig", .{ .lib_os = os }),
             .compression = compression,
+            .audio = audio,
             .handover = t.module("lib/handover/root.zig", .{}),
             .window = window,
             .imgui = imgui,
@@ -137,8 +143,8 @@ pub const Lib = struct {
         };
     }
 
-    pub fn all(l: Lib) [18]*Module {
-        return .{ l.atomic, l.os, l.files, l.compression, l.memory, l.usage, l.clr, l.handover, l.window, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view, l.picker, l.http };
+    pub fn all(l: Lib) [19]*Module {
+        return .{ l.atomic, l.os, l.files, l.compression, l.audio, l.memory, l.usage, l.clr, l.handover, l.window, l.imgui, l.math, l.devices, l.gpu, l.images, l.ui, l.view, l.picker, l.http };
     }
 };
 
@@ -362,6 +368,7 @@ pub const Layers = struct {
             .lib_devices = l.lib.devices,
             .lib_gpu = l.lib.gpu,
             .lib_images = l.lib.images,
+            .lib_audio = l.lib.audio,
             .lib_view = l.lib.view,
             .lib_compression = l.lib.compression,
             .wraith = l.api,

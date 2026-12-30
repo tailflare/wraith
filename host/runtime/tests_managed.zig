@@ -42,7 +42,7 @@ pub fn expectDotnet(about: ?*About, if_none: []const u8) !void {
     const a = h.arena.allocator();
     const plugins = &h.plugins;
 
-    const at = try h.folder("fake", "example.cs", try std.fmt.allocPrint(a,
+    const at = try h.folder("fake", "example.dotnet", try std.fmt.allocPrint(a,
         \\title: "Example", dotnet: {{ x64: "Fake.dll", x86: "Fake.dll", ifNone: {s} }}
     , .{if_none}), "tests/plugins/skry");
     try h.tmp.dir.writeFile(io, .{ .sub_path = "fake/Fake.dll", .data = dll });
@@ -54,7 +54,7 @@ pub fn expectDotnet(about: ?*About, if_none: []const u8) !void {
     try plugins.read(io, try h.shipped("managed", fakes.managed), .{ .source = .builtin });
     try plugins.start();
 
-    const id = "example.cs";
+    const id = "example.dotnet";
     for (0..2) |time| {
         if (time == 1) {
             try testing.expect(plugins.set(id, true));

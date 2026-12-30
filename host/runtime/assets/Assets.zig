@@ -271,17 +271,12 @@ pub const Handler = struct {
     thing: *Things.Thing,
 
     types: []const W.AssetType,
-    picture: Things.Callback(Picture),
 
-    /// Null for types that have one thing alone.
-    items: ?Things.Callback(Items),
-
-    /// Null if it only shows them.
-    read: ?Things.Callback(Read),
-
-    pub const Picture = @typeInfo(@TypeOf(W.Assets.handle)).@"fn".param_types[2].?;
-    pub const Items = @typeInfo(@TypeOf(W.Assets.handle)).@"fn".param_types[3].?;
-    pub const Read = @typeInfo(@TypeOf(W.Assets.handle)).@"fn".param_types[4].?;
+    /// Null for what it doesn't do, as with the rest.
+    picture: ?Things.Callback(@FieldType(W.AssetHandler, "picture")),
+    sound: ?Things.Callback(@FieldType(W.AssetHandler, "sound")),
+    items: ?Things.Callback(@FieldType(W.AssetHandler, "items")),
+    read: ?Things.Callback(@FieldType(W.AssetHandler, "read")),
 
     fn typeNamed(h: *const Handler, t: []const u8) ?*const W.AssetType {
         for (h.types) |*one| if (std.ascii.eqlIgnoreCase(one.name.slice(), t)) return one;
@@ -943,6 +938,7 @@ fn told(x: *const Assets, number: u32) ?W.Asset {
     if (k.removed) return null;
     const u: Use = if (k.use == none) .{} else x.uses.items[k.use];
     const s = &x.sources.items[k.source];
+    const by = x.handles(k);
     return .{
         .number = number,
         .plugin = .from(s.plugin),
@@ -961,7 +957,9 @@ fn told(x: *const Assets, number: u32) ?W.Asset {
         .isMissing = u.missing,
         .isLoaded = u.loaded,
         .isReadable = s.reader != null,
-        .isHandled = x.handles(k) != null,
+        .isHandled = by != null,
+        .hasPicture = if (by) |h| h.picture != null else false,
+        .hasSound = if (by) |h| h.sound != null else false,
         .key = x.all.keys()[number].key,
     };
 }
