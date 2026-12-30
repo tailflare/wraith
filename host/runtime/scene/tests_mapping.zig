@@ -28,7 +28,7 @@ const example_skry =
     \\fn placeOf(of: *Actor) ?Body;
     \\fn move(of: *Actor, entity: EntityId, to: Body) SceneError!void;
     \\struct View {
-    \\    [Maps(Lens.fov, read: degrees, write: radians)] angle: f64,
+    \\    [Maps(Lens.fov, read: toDegrees, write: toRadians)] angle: f64,
     \\    [Maps(Lens.near, when: View.nearCounts)] near: f32,
     \\    nearCounts: bool,
     \\    flags: u8,
@@ -36,8 +36,6 @@ const example_skry =
     \\    [Maps(Lens.open)] fn isOpen() bool;
     \\    [Maps(Lens.open)] fn setOpen(on: bool) void;
     \\}
-    \\fn degrees(angle: f64) f64;
-    \\fn radians(angle: f32) f64;
 ;
 
 const given = struct {
@@ -59,14 +57,6 @@ const given = struct {
 
     fn setOpen(v: *View, on: bool) callconv(.c) void {
         v.flags = if (on) v.flags | 4 else v.flags & ~@as(u8, 4);
-    }
-
-    fn degrees(angle: f64) callconv(.c) f64 {
-        return std.math.radiansToDegrees(angle);
-    }
-
-    fn radians(angle: f32) callconv(.c) f64 {
-        return std.math.degreesToRadians(@as(f64, angle));
     }
 };
 
@@ -92,7 +82,7 @@ test "a component is read from the game's objects by their Maps, and only what d
     const u = p.checked.?.unit;
     var locating: Locating = .{ .lifetime = null };
     defer locating.deinit();
-    inline for (.{ "placeOf", "move", "degrees", "radians" }) |name| try locating.give(u.find("Example." ++ name).?, @intFromPtr(&@field(given, name)));
+    inline for (.{ "placeOf", "move" }) |name| try locating.give(u.find("Example." ++ name).?, @intFromPtr(&@field(given, name)));
     inline for (.{ "isOpen", "setOpen" }) |name| try locating.give(u.find("Example.View." ++ name).?, @intFromPtr(&@field(given, name)));
     p.locating = &locating;
 
@@ -310,6 +300,92 @@ test "an edit stays on till the game takes its own again, and a field can go alo
     // Off again before what it's written through goes
     t.begin(W.DrawUi);
     try testing.expectEqual(game, air);
+}
+
+const Cone = extern struct { angle: f64 = 0, edge: f64 = 0 };
+
+/// The game's, which has to be told as it's changed.
+const Lamp = extern struct {
+    angle: f32 = 30,
+    soft: f32 = 5,
+
+    /// As it was last told.
+    told: [2]f32 = .{ 0, 0 },
+    times: u32 = 0,
+
+    fn of(lamp: *Lamp, entity: W.EntityId) ?*Lamp {
+        return if (entity != W.game_entity) lamp else null;
+    }
+
+    fn tell(lamp: *Lamp, _: W.EntityId) callconv(.c) void {
+        lamp.told = .{ lamp.angle, lamp.soft };
+        lamp.times += 1;
+    }
+};
+
+test "a type's after is called once all that's changed is written" {
+    var t: Test = undefined;
+    try t.initWith(.{
+        \\namespace Example;
+        \\use Wraith;
+        \\[Component(live)] struct Cone { angle: f64, edge: f64 }
+        \\[Maps(Cone, after: tell)] struct Lit { angle: f32, [Maps(Cone.edge)] soft: f32 }
+        \\struct Lamp: Lit { told: [2]f32, times: u32 }
+        \\fn tell(lamp: *Lit, entity: EntityId) void;
+        ,
+        example_skry,
+    });
+    defer t.deinit();
+    const p = &t.plugins[0].scene;
+    var locating: Locating = .{ .lifetime = null };
+    defer locating.deinit();
+    try locating.give(p.checked.?.unit.find("Example.tell").?, @intFromPtr(&Lamp.tell));
+    p.locating = &locating;
+
+    var lamp: Lamp = .{};
+    const cones = t.components(Cone, 0, "Example.Cone");
+    const entity = t.all(0).addEntity(.of(.{ .number = 1 }));
+    _ = skry.cast(W.Objects(Lamp), p.objects(t.idOf(0, "Example.Lamp"))).find(.init(&lamp, Lamp.of));
+    const map = cones.map(.none);
+    try map.apply(W.DrawUi, .before, .none);
+    try map.rollback(W.DrawUi, .after, .none);
+    try map.add(entity, .{ .held = .pinned });
+    _ = t.now(Cone, cones, entity);
+    t.tick();
+    t.begin(W.DrawUi);
+    t.end(W.DrawUi);
+    // Nothing's changed
+    try testing.expectEqual(0, lamp.times);
+
+    try put(&t, cones, entity, Cone{ .angle = 60, .edge = 10 });
+    t.begin(W.DrawUi);
+    try testing.expectEqual([2]f32{ 60, 10 }, lamp.told);
+    try testing.expectEqual(1, lamp.times);
+    t.end(W.DrawUi);
+    // As it's put back too
+    try testing.expectEqual([2]f32{ 30, 5 }, lamp.told);
+    try testing.expectEqual(2, lamp.times);
+}
+
+test "an after is only a type's, which has to map something" {
+    var t: Test = undefined;
+    try t.initWith(.{
+        \\namespace Example;
+        \\use Wraith;
+        \\[Component(live)] struct Cone { angle: f64, edge: f64 }
+        \\struct Field { [Maps(Cone.angle, after: told)] angle: f32 }
+        \\fn told(of: *Field) void;
+        \\[Maps(Cone, after: opened)] opaque Empty {}
+        \\fn opened(of: *Empty) void;
+        ,
+        example_skry,
+    });
+    defer t.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var problems: std.ArrayList([]const u8) = .empty;
+    _ = try Mapping.all(arena.allocator(), t.plugins[0].scene.checked.?, &problems);
+    try testing.expectEqual(2, problems.items.len);
 }
 
 test "a struct's Maps goes by its fields' names, but for those that say" {

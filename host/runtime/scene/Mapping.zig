@@ -34,6 +34,9 @@ write: ?*Call = null,
 /// Whether it counts.
 when: ?Access = null,
 
+/// Its type's, called once all that's written of the component is.
+after: ?*Call = null,
+
 /// How a member is reached, and its type.
 const Access = struct {
     type: Unit.TypeId,
@@ -187,7 +190,7 @@ pub fn all(a: Allocator, seen: Seen, problems: *std.ArrayList([]const u8)) error
                     try f.add(.{ .name = try std.fmt.allocPrint(a, "{s}.{s}", .{ d.name, field.name }), .of = id, .attributes = field.attributes, .named = named, .is = .{ .type = field.type orelse continue, .how = .{ .offset = p.offset } } });
                 }
             },
-            .@"opaque" => try f.add(.{ .name = d.name, .of = id, .attributes = d.attributes }),
+            .@"opaque" => if (!f.isOnlyAfter(d)) try f.add(.{ .name = d.name, .of = id, .attributes = d.attributes }),
             .function => |x| {
                 if (u.attribute(d.attributes, "Wraith.Maps") == null) continue;
                 const of = f.ownerOf(d.name) orelse {
@@ -202,6 +205,7 @@ pub fn all(a: Allocator, seen: Seen, problems: *std.ArrayList([]const u8)) error
     }
     const declared = f.out.items.len;
     if (declared > 0) for (0..u.decls.len) |i| try f.inherit(@fromBackingInt(@intCast(i)), declared);
+    try f.addAfters();
     return f.out.items;
 }
 
@@ -291,6 +295,47 @@ const Finding = struct {
         return if (to == .decl and u.decl(to.decl).kind == .@"struct") u.decl(to.decl).kind.@"struct".fields else null;
     }
 
+    /// Whether all `d`'s own `Maps` says is what's called after, as its members have the rest.
+    fn isOnlyAfter(f: *const Finding, d: Unit.Decl) bool {
+        const x = f.seen.unit.attribute(d.attributes, "Wraith.Maps") orelse return false;
+        return f.functionIn(x, 4) != null and f.functionIn(x, 1) == null and f.functionIn(x, 2) == null;
+    }
+
+    /// Gives what each type maps to a component what's called after, its own or its nearest base's.
+    fn addAfters(f: *Finding) error{OutOfMemory}!void {
+        const u = f.seen.unit;
+        for (u.decls, 0..) |d, i| {
+            const id: Unit.DeclId = @fromBackingInt(@intCast(i));
+            const x = u.attribute(d.attributes, "Wraith.Maps") orelse continue;
+            const after = f.functionIn(x, 4) orelse continue;
+            // A function's was said as it was added
+            if (d.kind != .@"struct" and d.kind != .@"opaque") continue;
+            const c = try f.call(after, id) orelse continue;
+            if (c.value() != null) {
+                try f.say(d.name, "has an `after` that takes a value", .{});
+                continue;
+            }
+            const to = (x.arg(0, f.seen.variant) orelse continue).name.decl;
+            var any = false;
+            for (f.out.items) |*m| if (m.to == to and f.sayingAfter(m.of, to) == id) {
+                m.after = c;
+                any = true;
+            };
+            if (!any) try f.say(d.name, "has an `after`, but nothing in it maps to {s}", .{u.decl(to).name});
+        }
+    }
+
+    /// The type whose `after` for component `to` counts for `of`.
+    fn sayingAfter(f: *const Finding, of: Unit.DeclId, to: Unit.DeclId) ?Unit.DeclId {
+        const u = f.seen.unit;
+        var at: ?Unit.DeclId = of;
+        while (at) |t| : (at = u.baseOf(t)) {
+            const x = u.attribute(u.decl(t).attributes, "Wraith.Maps") orelse continue;
+            if (f.functionIn(x, 4) != null) if (x.arg(0, f.seen.variant)) |arg| if (arg.name.decl == to) return t;
+        }
+        return null;
+    }
+
     fn add(f: *Finding, m: Member) error{OutOfMemory}!void {
         const u = f.seen.unit;
         const written = u.attribute(m.attributes, "Wraith.Maps");
@@ -317,6 +362,7 @@ const Finding = struct {
             }
         }
         if (written) |x| {
+            if (m.is != null and f.functionIn(x, 4) != null) try f.say(m.name, "has an `after`, which only a type can", .{});
             made.read = if (f.functionIn(x, 1)) |d| try f.call(d, m.of) orelse return else null;
             made.write = if (f.functionIn(x, 2)) |d| try f.call(d, m.of) orelse return else null;
             if (x.arg(3, f.seen.variant)) |arg| if (arg == .name) {
@@ -523,14 +569,14 @@ pub fn load(m: *const Mapping, on: *On, component: Value) Error!bool {
     return convert(to, value, null) == .done;
 }
 
-/// Writes its part of `component` if it isn't as in `was`.
-pub fn store(m: *const Mapping, on: *On, component: Value, was: Value) Error!void {
-    const from = m.partOf(component) orelse return;
-    const before = m.partOf(was) orelse return;
-    if (dyn.equal(from, before) catch false) return;
+/// Writes its part of `component` if it isn't as in `was`. False if there's nothing to write.
+pub fn store(m: *const Mapping, on: *On, component: Value, was: Value) Error!bool {
+    const from = m.partOf(component) orelse return false;
+    const before = m.partOf(was) orelse return false;
+    if (dyn.equal(from, before) catch false) return false;
     const set = m.set orelse {
         _ = try on.call(m.write orelse return on.fail("{s} is read only", .{m.name}), from);
-        return;
+        return true;
     };
     const u = on.seen.unit;
     // As it is, so only what differs changes
@@ -546,6 +592,12 @@ pub fn store(m: *const Mapping, on: *On, component: Value, was: Value) Error!voi
         counts.setBool(true) catch unreachable;
         try on.put(w, counts);
     };
+    return true;
+}
+
+/// Calls what's `after`, once what's written is.
+pub fn finish(m: *const Mapping, on: *On) Error!void {
+    if (m.after) |c| _ = try on.call(c, null);
 }
 
 const Did = enum { done, none, cant };

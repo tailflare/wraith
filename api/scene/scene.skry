@@ -124,13 +124,12 @@ struct AddOptions {
 
 /// Which component, or field of one, this is, for `Scene.objects`. A getter reads it, a setter writes it.
 /// On a struct, its fields go by their names, like `near_clip` for `nearClip`, but for those with a `Maps` of their own. With a `read`, a type is a whole component.
-/// Values that aren't alike need functions. They can also take the object and its `EntityId`.
+/// Values that aren't alike need functions, Wraith's like `toRadians` and `fromSrgb` or the plugin's. They can also take the object and its `EntityId`.
 ///
 ///     opaque Lens {
-///         [Managed("Game.Lens::angle"), Maps(Camera.fov, read: degrees, write: radians)] angle: f32,
+///         [Managed("Game.Lens::angle"), Maps(Camera.fov, read: toRadians, write: toDegrees)] angle: f32,
 ///         [Managed("Game.Lens:get_near"), Maps(Camera.near)] fn near() f32;
 ///     }
-///     fn degrees(angle: f32) f32;
 [On(field, fn, struct, opaque)]
 attribute Maps {
     to: name,
@@ -143,6 +142,9 @@ attribute Maps {
 
     /// A `bool` beside it that says whether it counts. Set with it.
     when: ?name,
+
+    /// Called once something of a type's was written, after all of it, to tell the game. Only on a type.
+    after: ?name,
 }
 
 /// A vector in the axes of a rotation beside it, for edits put on top, like `In(Transform.rotation)`.

@@ -1,0 +1,18 @@
+namespace Wraith;
+
+// For `Maps`' `read` and `write`, or to call.
+
+/// From degrees.
+[InHost] fn toRadians(angle: f64) f64;
+
+/// From radians.
+[InHost] fn toDegrees(angle: f64) f64;
+
+/// A `Color` is linear, and most games' aren't.
+[InHost] fn fromSrgb(color: Math.Vec3f) Math.Color;
+
+[InHost] fn toSrgb(color: Math.Color) Math.Vec3f;
+
+/// Wraith has the function itself. Only for its own.
+[Locates, On(fn)]
+attribute InHost {}

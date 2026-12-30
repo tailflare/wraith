@@ -170,8 +170,25 @@ const Doing = struct {
     source: *const Source,
     what: union(enum) {
         read: struct { asked: *const Reader.Asked, given: ?[]u32 },
-        write: struct { a: std.mem.Allocator, entity: W.EntityId, to: dyn.Value, was: dyn.Value, why: *[]const u8, failure: *?Mapping.Error },
+        write: Write,
     },
+
+    const Write = struct {
+        a: std.mem.Allocator,
+        entity: W.EntityId,
+        to: dyn.Value,
+        was: dyn.Value,
+        why: *[]const u8,
+
+        /// The first.
+        failure: *?Mapping.Error,
+
+        fn fail(w: *const Write, on: *const Mapping.On, err: Mapping.Error) void {
+            if (w.failure.* != null) return;
+            w.failure.* = err;
+            if (err == error.Failed) w.why.* = w.a.dupe(u8, on.why) catch "";
+        }
+    };
 };
 
 const Each = struct {
@@ -208,13 +225,14 @@ const Each = struct {
             },
             .write => |w| {
                 if (!e.find(&on, w.entity)) return;
+                var written: ?*const Mapping = null;
                 for (d.source.maps) |*m| {
                     if (!m.isWritten()) continue;
-                    m.store(&on, w.to, w.was) catch |err| if (w.failure.* == null) {
-                        w.failure.* = err;
-                        if (err == error.Failed) w.why.* = w.a.dupe(u8, on.why) catch "";
-                    };
+                    if (m.store(&on, w.to, w.was)) |changed| {
+                        if (changed) written = m;
+                    } else |err| w.fail(&on, err);
                 }
+                if (written) |m| m.finish(&on) catch |err| w.fail(&on, err);
             },
         }
     }

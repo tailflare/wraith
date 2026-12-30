@@ -8,6 +8,7 @@ const dyn = @import("skry_dyn");
 const wraith = @import("wraith");
 const Addresses = @import("Addresses.zig");
 const Calls = @import("game/Calls.zig");
+const conversions = @import("scene/conversions.zig");
 const Game = @import("game/Game.zig");
 const Lifetime = @import("Lifetime.zig");
 const Plugin = @import("Plugin.zig");
@@ -173,6 +174,7 @@ pub fn see(l: *Locating, library: anytype) void {
     const x = l.lifetime.?;
     if (library.find(*const @TypeOf(W.At.setLocator), W.At.set_locator_symbol)) |set| set(&x.game, Game.locate);
     if (library.find(*const @TypeOf(W.Managed.setLocator), W.Managed.set_locator_symbol)) |set| set(&x.managed, PluginManaged.locate);
+    if (library.find(*const @TypeOf(W.InHost.setLocator), W.InHost.set_locator_symbol)) |set| set(null, conversions.locate);
     const seen = x.managed.checked orelse return;
     for (seen.unit.decls, 0..) |*d, i| l.seeOne(library, @fromBackingInt(@intCast(i)), d) catch return;
 }
@@ -195,7 +197,9 @@ fn seeOne(l: *Locating, library: anytype, id: Unit.DeclId, d: *const Unit.Decl) 
 }
 
 fn isWraiths(name: []const u8) bool {
-    return std.mem.eql(u8, name, "Wraith.At") or std.mem.eql(u8, name, "Wraith.Managed");
+    return for ([_][]const u8{ "Wraith.At", "Wraith.Managed", "Wraith.InHost" }) |x| {
+        if (std.mem.eql(u8, name, x)) break true;
+    } else false;
 }
 
 /// Declared function `d` is at `at`.
@@ -275,8 +279,9 @@ pub fn address(l: *Locating, seen: Seen, d: Unit.DeclId, slot: ?*usize) ?usize {
             else => return 0,
         }
     ];
-    const its = l.lifetime orelse return 0;
     const scheme = u.decl(attribute.decl).name;
+    if (std.mem.eql(u8, scheme, "Wraith.InHost")) return conversions.find(x.name) orelse 0;
+    const its = l.lifetime orelse return 0;
     if (std.mem.eql(u8, scheme, "Wraith.At")) return its.game.find(x.name, (attribute.arg(0, seen.variant) orelse return 0).string, slot);
     if (std.mem.eql(u8, scheme, "Wraith.Managed")) return its.managed.find(x.name, (attribute.arg(0, seen.variant) orelse return 0).string, slot);
     var arena: std.heap.ArenaAllocator = .init(gpa);

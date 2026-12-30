@@ -151,18 +151,18 @@ const Fake = struct {
         patch.drop();
 
         const hooks = f.wraith.hooks();
-        const mid = try hooks.mid(written, .init(f, forty), .{ .replace = 5 });
+        const mid = try hooks.mid(written, .init(f, writtenDetour), .{ .replace = 5 });
         defer mid.drop();
-        try hooks.add(Get, function, .init(&hooked, twoMore), &hooked, .{});
+        try hooks.add(Get, function, .init(&hooked, getDetour), &hooked, .{});
         const right = function() == 42;
         hooked.hook.drop();
         // One's left for its unloading to take out
-        try hooks.add(Get, function, .init(&left, twoMore), &left, .{});
+        try hooks.add(Get, function, .init(&left, getDetour), &left, .{});
         return right;
     }
 
     /// In place of `mov eax, 1`.
-    fn forty(_: *Fake, cpu: *W.Cpu) void {
+    fn writtenDetour(_: *Fake, cpu: *W.Cpu) void {
         if (@hasField(W.Cpu, "rax")) cpu.rax = 40 else cpu.eax = 40;
     }
 
@@ -201,7 +201,7 @@ var hooked: W.Detour(Get) = undefined;
 var left: W.Detour(Get) = undefined;
 
 /// A detour given its hook.
-fn twoMore(d: *W.Detour(Get)) u32 {
+fn getDetour(d: *W.Detour(Get)) u32 {
     return d.original() + 2;
 }
 

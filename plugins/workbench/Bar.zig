@@ -43,7 +43,7 @@ fn describe(x: *Bar, a: std.mem.Allocator, ui: Ui.View) !void {
     window.command("Reset layout", &.{}, .init(b, putBack));
     window.line();
     window.command("Close", &.{}, .init(b, hide));
-    danger.commands(b.api, row.with(.{ .tone = .danger }).menu("Danger"));
+    danger.commands(&b.api, row.with(.{ .tone = .danger }).menu("Danger"));
 
     space(row, "before modes", 14);
     var labels: [modes.all.len]skry.String = undefined;
