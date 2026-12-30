@@ -2,6 +2,7 @@
 
 const std = @import("std");
 
+pub const Media = @import("Media.zig");
 pub const Vorbis = @import("Vorbis.zig");
 pub const Wav = @import("Wav.zig");
 
@@ -56,6 +57,7 @@ pub const Error = error{
 pub const Decoder = union(enum) {
     wav: Wav,
     vorbis: Vorbis,
+    media: Media,
 
     /// What a file doesn't say. With either, its channels stay in the file's order.
     pub const Options = struct {
@@ -67,7 +69,7 @@ pub const Decoder = union(enum) {
 
     /// `file` has to last until `close`.
     pub fn open(a: std.mem.Allocator, file: []const u8, options: Options) Error!Decoder {
-        var d: Decoder = if (std.mem.startsWith(u8, file, "RIFF")) .{ .wav = try .parse(file) } else if (std.mem.startsWith(u8, file, "OggS")) .{ .vorbis = try .open(a, file) } else return error.Unsupported;
+        var d = try find(a, file);
         errdefer d.close();
         switch (d) {
             inline else => |*x| {
@@ -80,10 +82,16 @@ pub const Decoder = union(enum) {
         return d;
     }
 
+    fn find(a: std.mem.Allocator, file: []const u8) Error!Decoder {
+        if (std.mem.startsWith(u8, file, "OggS")) return .{ .vorbis = try .open(a, file) };
+        if (std.mem.startsWith(u8, file, "RIFF")) if (Wav.parse(file)) |wav| return .{ .wav = wav } else |err| if (err != error.Unsupported) return err;
+        return .{ .media = try .open(a, file) };
+    }
+
     pub fn close(d: *Decoder) void {
         switch (d.*) {
             .wav => {},
-            .vorbis => |*v| v.close(),
+            inline else => |*x| x.close(),
         }
     }
 
@@ -110,7 +118,7 @@ const tests = struct {
         var told: Decoder = try .open(a, Wav.made(1, 16, 8000, &.{ 0, 0 }), .{ .speakers = 0x4 });
         defer told.close();
         try std.testing.expectEqual(0x4, told.info().speakers);
-        try std.testing.expectError(error.Unsupported, Decoder.open(a, "ID3 and so on", .{}));
+        try std.testing.expectError(error.Unreadable, Decoder.open(a, "SEDB and so on", .{}));
         try std.testing.expectError(error.Unsupported, Decoder.open(a, "", .{}));
         try std.testing.expectError(error.Unsupported, Decoder.open(a, Wav.made(1, 16, 8000, &.{ 0, 0 }), .{ .layers = 2 }));
     }
@@ -130,6 +138,7 @@ const tests = struct {
 
 test {
     _ = tests;
+    _ = Media;
     _ = Vorbis;
     _ = Wav;
 }

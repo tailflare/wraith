@@ -303,7 +303,7 @@ const tests = struct {
         try h.init(true);
         defer h.deinit();
         const x = h.plugins[0].audio();
-        try testing.expectError(error.Unsupported, x.open(.{ .bytes = .from("not a sound") }, .{}));
+        try testing.expectError(error.Unsupported, x.open(.{ .bytes = .from("this is some text, not a sound") }, .{}));
         try testing.expectError(error.Unreadable, x.open(.{ .bytes = .from("RIFF") }, .{}));
         const file = comptime audio.Wav.made(1, 16, 8000, &.{ 0, 0x40, 0, 0xC0, 1, 0 });
         const sound = try x.open(.{ .bytes = .from(file) }, .{ .loop = .from(W.SoundLoop{ .start = 1, .end = 99 }) });

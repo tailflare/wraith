@@ -105,7 +105,7 @@ enum SystemSound { default, info, warning, error, question, notification }
 
 /// Opens and plays sounds, and mutes the game. What's played here is heard while it's muted. Any thread.
 trait Audio {
-    /// Opens a WAV or an Ogg Vorbis, decoded as it's read. `data` is shared if it has an owner and copied if not.
+    /// Opens a WAV, an Ogg Vorbis, or what Windows decodes, like MP3, AAC, FLAC and WMA. It's decoded as it's read, but Windows' formats once more as they open, for their length. `data` is shared if it has an owner and copied if not.
     [Parks] fn open(data: Skry.Blob, options: SoundOptions) AudioError!Sound;
 
     /// Plays `sound` alongside anything else. Takes it.

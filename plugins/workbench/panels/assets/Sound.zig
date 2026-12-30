@@ -579,7 +579,10 @@ fn original(s: *Sound, of: File) !Skry.Blob {
 
 /// By what a sound's file starts with.
 fn endingOf(bytes: []const u8) ?[]const u8 {
-    for ([_][]const u8{ "RIFF", "OggS", "HCA\x00", "\xC8\xC3\xC1\x00" }, [_][]const u8{ "wav", "ogg", "hca", "hca" }) |starts, ending| if (std.mem.startsWith(u8, bytes, starts)) return ending;
+    for ([_][]const u8{ "RIFF", "OggS", "HCA\x00", "\xC8\xC3\xC1\x00", "fLaC", "ID3", "\x30\x26\xB2\x75" }, [_][]const u8{ "wav", "ogg", "hca", "hca", "flac", "mp3", "wma" }) |starts, ending| if (std.mem.startsWith(u8, bytes, starts)) return ending;
+    if (bytes.len >= 8 and std.mem.eql(u8, bytes[4..8], "ftyp")) return "m4a";
+    // An MPEG frame, whose layer is 0 only for AAC
+    if (bytes.len >= 2 and bytes[0] == 0xFF and bytes[1] & 0xE0 == 0xE0) return if (bytes[1] & 0x06 == 0) "aac" else "mp3";
     return null;
 }
 
@@ -654,6 +657,9 @@ const tests = struct {
     test endingOf {
         try testing.expectEqualStrings("ogg", endingOf("OggS\x00").?);
         try testing.expectEqualStrings("hca", endingOf("\xC8\xC3\xC1\x00\x02").?);
+        try testing.expectEqualStrings("m4a", endingOf("\x00\x00\x00\x18ftypmp42").?);
+        try testing.expectEqualStrings("aac", endingOf("\xFF\xF1\x50").?);
+        try testing.expectEqualStrings("mp3", endingOf("\xFF\xFB\x90").?);
         try testing.expectEqual(null, endingOf("SEDB"));
     }
 };

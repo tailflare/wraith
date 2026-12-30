@@ -91,7 +91,7 @@ pub const Lib = struct {
         const os = t.module("lib/os/root.zig", .{ .lib_atomic = atomic, .win32 = win32 });
         const compression = t.module("lib/compression/root.zig", .{});
         const files = t.module("lib/files/root.zig", .{ .lib_compression = compression });
-        const audio = t.module("lib/audio/root.zig", .{});
+        const audio = t.module("lib/audio/root.zig", .{ .lib_os = os });
         audio.linkLibrary(native.vorbis(t));
         const math = t.module("lib/math/root.zig", .{});
         const window = t.module("lib/window/root.zig", .{ .lib_os = os, .lib_math = math });
