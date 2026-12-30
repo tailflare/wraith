@@ -231,6 +231,10 @@ pub const Timed = struct {
 
     live: ?*usage.timing.Record = null,
     frames: ?*usage.timing.Record = null,
+
+    /// Putting edits on and taking them off.
+    edits: ?*usage.timing.Record = null,
+
     queries: ?*usage.timing.Record = null,
     entities: ?*usage.timing.Record = null,
     components: ?*usage.timing.Record = null,
@@ -468,6 +472,7 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const 
         .cached = usage.timing.find("", .scope, "Scene reading cached") catch null,
         .live = usage.timing.find("", .scope, "Scene reading live") catch null,
         .frames = usage.timing.find("", .scope, "Scene writing frames") catch null,
+        .edits = usage.timing.find("", .scope, "Scene edits") catch null,
         .queries = usage.timing.find("", .scope, "Scene queries") catch null,
         .entities = usage.timing.find("", .scope, "Scene entities") catch null,
         .components = usage.timing.find("", .scope, "Scene components") catch null,
@@ -1724,11 +1729,12 @@ pub fn gather(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!vo
     s.lock.lock();
     defer s.lock.unlock();
     for (s.kinds.values()) |k| {
-        if (k.held.count() == 0 and k.driven.count() == 0) continue;
+        if (k.edits.count() == 0 and k.driven.count() == 0) continue;
         const c = k.newest() orelse continue;
         if (c.kind == .state) continue;
-        for ([_][]const W.EntityId{ k.driven.keys(), k.held.keys() }, 0..) |all, i| for (all) |e| {
-            if (!g.has(e) or (i == 1 and k.driven.contains(e)) or s.putBy(k, e) != d) continue;
+        // Not all of `held`, which can be thousands nobody has edited
+        for ([_][]const W.EntityId{ k.driven.keys(), k.edits.keys() }, 0..) |all, i| for (all) |e| {
+            if (!g.has(e) or (i == 1 and (k.driven.contains(e) or !k.held.contains(e))) or s.putBy(k, e) != d) continue;
             try out.ensureUnusedCapacity(s.a, 1);
             const x = s.holdingOf(k, e) orelse continue;
             out.appendAssumeCapacity(.{ .kind = k, .entity = e, .what = .{ .holding = x } });

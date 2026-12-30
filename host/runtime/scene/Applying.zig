@@ -10,6 +10,7 @@ const Phases = @import("../graphics/Phases.zig");
 const Reader = @import("Reader.zig");
 const Scene = @import("Scene.zig");
 const Stored = @import("Stored.zig");
+const usage = @import("lib_usage");
 const Allocator = std.mem.Allocator;
 const W = wraith.Wraith;
 
@@ -195,6 +196,8 @@ fn ended(context: *anyopaque, round: ?*const Phases.Round) void {
 /// Does `what` for the entities `round` is for, as others do for theirs.
 fn within(d: *Applying, round: *const Phases.Round, comptime what: fn (*Applying, *Going) void) void {
     if (round.entities.items.len == 0) return;
+    const span = usage.timing.begin(d.scene.timed.edits);
+    defer _ = span.end();
     const g = d.takeGoing() catch return d.lost();
     defer d.giveGoing(g);
     g.only = round.entities.items;
@@ -268,6 +271,8 @@ fn lost(d: *Applying) void {
 
 /// Puts what's edited in the game, on this thread.
 pub fn putOn(d: *Applying) void {
+    const span = usage.timing.begin(d.scene.timed.edits);
+    defer _ = span.end();
     d.lock.lock();
     defer d.lock.unlock();
     // The last round never got to where they come off
@@ -440,6 +445,8 @@ fn prune(d: *Applying, g: *const Going) void {
 /// Puts the game's values back, but for what the game has changed since.
 pub fn takeOff(d: *Applying) void {
     if (!d.is_on.load(.acquire) and !d.isPooled()) return;
+    const span = usage.timing.begin(d.scene.timed.edits);
+    defer _ = span.end();
     d.lock.lock();
     defer d.lock.unlock();
     d.takeAll(&d.going);
