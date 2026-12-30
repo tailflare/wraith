@@ -151,7 +151,14 @@ const Use = struct {
     given_by: u32 = 0,
 };
 
-const Folder = struct { parent: u32, count: u32 = 0 };
+const Folder = struct {
+    parent: u32,
+    count: u32 = 0,
+
+    /// The last folder added in it, and the one added before this in its parent. Or `none`.
+    newest: u32 = none,
+    older: u32 = none,
+};
 
 const Done = struct {
     number: u64,
@@ -697,6 +704,10 @@ fn countIn(x: *const Assets, place: Place, count: u32, without: []const u32) u32
     return left;
 }
 
+fn countOf(x: *const Assets, folder: u32, without: []const u32) u32 {
+    return x.countIn(.{ .folder = folder }, x.folders.values()[folder].count, without);
+}
+
 /// The index in `words` of each type, without duplicates or unknown ones. In `a`.
 fn typesNamed(x: *const Assets, a: Allocator, names: []const skry.String) error{OutOfMemory}![]u32 {
     var out: std.ArrayList(u32) = try .initCapacity(a, names.len);
@@ -722,8 +733,10 @@ fn isThere(x: *const Assets, k: *const Asset) bool {
 fn folderOf(x: *Assets, path: []const u8) error{OutOfMemory}!u32 {
     if (x.folders.getIndex(path)) |i| return @intCast(i);
     const parent = try x.folderOf(dirOf(path));
-    try x.folders.put(x.a, try x.texts.allocator().dupe(u8, path), .{ .parent = parent });
-    return @intCast(x.folders.count() - 1);
+    try x.folders.put(x.a, try x.texts.allocator().dupe(u8, path), .{ .parent = parent, .older = x.folders.values()[parent].newest });
+    const i: u32 = @intCast(x.folders.count() - 1);
+    x.folders.values()[parent].newest = i;
+    return i;
 }
 
 fn dirOf(path: []const u8) []const u8 {
@@ -968,15 +981,15 @@ pub fn foldersIn(x: *Assets, a: Allocator, path: []const u8, is_unnamed: bool, b
     } else {
         const in = x.folders.getIndex(path) orelse return &.{};
         const all = x.folders.values();
-        const holds = try a.alloc(bool, all.len);
-        @memset(holds, false);
-        const counts = try a.alloc(u32, all.len);
-        for (all, counts, 0..) |f, *count, i| {
-            count.* = x.countIn(.{ .folder = @intCast(i) }, f.count, without);
-            if (f.parent != none and count.* > 0) holds[f.parent] = true;
-        }
-        for (x.folders.keys(), all, counts, holds) |of, f, count, has_folders| {
-            if (f.parent == in and count > 0) try out.append(a, .{ .path = .from(of), .name = .from(baseOf(of)), .count = count, .hasFolders = has_folders });
+        // Only through its own, as there can be hundreds of thousands
+        var i = all[in].newest;
+        while (i != none) : (i = all[i].older) {
+            const count = x.countOf(i, without);
+            if (count == 0) continue;
+            var inner = all[i].newest;
+            while (inner != none and x.countOf(inner, without) == 0) inner = all[inner].older;
+            const of = x.folders.keys()[i];
+            try out.append(a, .{ .path = .from(of), .name = .from(baseOf(of)), .count = count, .hasFolders = inner != none });
         }
     }
     std.mem.sort(W.AssetFolder, out.items, {}, struct {
