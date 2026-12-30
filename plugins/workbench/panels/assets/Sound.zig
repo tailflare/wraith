@@ -55,6 +55,10 @@ working: bool = false,
 
 /// Null until it's open.
 info: ?W.SoundInfo = null,
+
+/// That one's, which its own goes before.
+codec: Text = .{},
+
 layers: []Layer = &.{},
 
 /// How loud each of `layers` is, 0 if it's off.
@@ -149,7 +153,7 @@ pub fn deinit(s: *Sound) void {
     // Waits for what's running
     s.group.drop();
     s.freeLayers();
-    inline for (.{ &s.name, &s.problem, &s.told, &s.saved }) |text| text.deinit();
+    inline for (.{ &s.name, &s.codec, &s.problem, &s.told, &s.saved }) |text| text.deinit();
 }
 
 fn freeLayers(s: *Sound) void {
@@ -190,7 +194,7 @@ pub fn clear(s: *Sound) void {
     defer s.lock.unlock(io);
     s.asked = null;
     s.info = null;
-    inline for (.{ &s.problem, &s.told, &s.saved }) |text| text.clear();
+    inline for (.{ &s.codec, &s.problem, &s.told, &s.saved }) |text| text.clear();
 }
 
 pub fn show(s: *Sound, number: u32, item: u64, name: []const u8) void {
@@ -269,6 +273,7 @@ fn read(s: *Sound, want: File) !void {
         defer s.lock.unlock(io);
         if (!std.meta.eql(s.asked, @as(?File, want))) return;
         try s.makeLayers(info.layers, info.length);
+        try s.codec.set(s.shared.a, info.codec.slice());
         s.info = info;
     }
     const wide = info.channels / info.layers;
@@ -301,7 +306,7 @@ pub fn build(s: *Sound, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !void
     const loops = s.isLooping();
     tools.with(.{ .key = .from("loops"), .size = .small, .enabled = info != null, .icon = .from("repeat"), .on = loops, .tip = .from(if (info != null and info.?.loop.get() != null) "Loop the marked part" else "Loop") }).button("", .init(s, toggleLoops));
     const now = player.saved();
-    tools.with(.{ .key = .from("volume"), .width = 190 }).slider("Volume", @round(@as(f64, now.volume) * 100), .{ .min = 0, .max = 100, .step = 1, .unit = .from("%") }, .init(player, setVolume));
+    tools.with(.{ .key = .from("volume"), .width = 190 }).slider("Volume", @round(@as(f64, now.volume) * 100), .{ .min = 0, .max = loudest * 100, .step = 1, .unit = .from("%") }, .init(player, setVolume));
     tools.with(.{ .key = .from("mutes"), .size = .small, .tip = .from("Mutes the game while this plays") }).toggle("Mute the game", now.mutesGame, .init(player, @TypeOf(player.*).setMutesGame));
 
     s.lock.lockUncancelable(io);
@@ -407,6 +412,11 @@ fn drawWaves(s: *Sound, a: std.mem.Allocator, d: Ui.Draw, room: Vec2f, playhead:
 pub fn inspect(s: *Sound, a: std.mem.Allocator, f: Facts) void {
     const info = s.infoNow() orelse return;
     const is = f.head("sound", "Sound");
+    {
+        s.lock.lockUncancelable(io);
+        defer s.lock.unlock(io);
+        is.say("Codec", .plain, a.dupe(u8, s.codec.get()) catch "");
+    }
     is.say("Length", .plain, clock(a, info.length, info.rate));
     is.say("Frames", .plain, units.count(a, info.length));
     is.say("Rate", .plain, units.say(a, "{s} Hz", .{units.count(a, info.rate)}));
@@ -496,8 +506,11 @@ fn hear(s: *Sound, i: usize) void {
     s.shared.player.setLayers(s, s.heard);
 }
 
+/// How far up the volume goes, for quiet sounds.
+const loudest = 3;
+
 fn setVolume(player: *@FieldType(Shared, "player"), to: f64) void {
-    player.setVolume(@floatCast(std.math.clamp(to / 100, 0, 1)));
+    player.setVolume(@floatCast(std.math.clamp(to / 100, 0, loudest)));
 }
 
 fn exportAs(s: *Sound, as: @FieldType(Export, "as")) void {

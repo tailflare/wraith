@@ -19,6 +19,9 @@ struct SoundLoop {
 }
 
 struct SoundInfo {
+    /// What its samples are in, like `Ogg Vorbis`. Empty if it isn't known. It lasts as long as the sound.
+    codec: string,
+
     /// Frames a second. A frame is one sample for each channel.
     rate: u32,
 
@@ -43,6 +46,35 @@ trait Sound: Skry.Owned {
 
     /// `count` frames from frame `at`, or as many as there are: `f32`s from -1 to 1, each frame's channels together.
     [Parks] fn read(at: u64, count: u64) AudioError!Skry.Blob;
+}
+
+/// What a file of one sound is in. Take it out of a bank of several first.
+enum SoundFormat {
+    /// With PCM, floats or MS ADPCM, or what Windows can decode.
+    wav,
+
+    /// Ogg Vorbis.
+    ogg,
+
+    mp3,
+
+    /// Alone or in an MP4.
+    aac,
+
+    flac,
+    wma,
+
+    /// CRI's, in its `.acb` and `.awb`, and in others' files. Not encrypted, or with a key vgmstream has.
+    hca,
+
+    /// CRI's older one.
+    adx,
+
+    /// FMOD's, as Unity's sounds are. The first one in it.
+    fsb,
+
+    /// Wwise's.
+    wem,
 }
 
 /// What a sound's file doesn't say.
@@ -105,8 +137,8 @@ enum SystemSound { default, info, warning, error, question, notification }
 
 /// Opens and plays sounds, and mutes the game. What's played here is heard while it's muted. Any thread.
 trait Audio {
-    /// Opens a WAV, an Ogg Vorbis, or what Windows decodes, like MP3, AAC, FLAC and WMA. It's decoded as it's read, but Windows' formats once more as they open, for their length. `data` is shared if it has an owner and copied if not.
-    [Parks] fn open(data: Skry.Blob, options: SoundOptions) AudioError!Sound;
+    /// Opens a file of `format`. It's decoded as it's read, but MP3, AAC, FLAC and WMA once more as they open, for their length. `data` is shared if it has an owner and copied if not.
+    [Parks] fn open(data: Skry.Blob, format: SoundFormat, options: SoundOptions) AudioError!Sound;
 
     /// Plays `sound` alongside anything else. Takes it.
     fn play(sound: Sound, options: PlayOptions) AudioError!Playing;

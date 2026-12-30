@@ -352,6 +352,7 @@ fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     if (x.loads > 0) f.say("Loaded", .soft, if (x.isLoaded) units.say(a, "{s}, and in memory now", .{units.count(a, x.loads)}) else units.count(a, x.loads));
     if (x.misses > 0) f.say("Not found", .warning, units.count(a, x.misses));
     if (x.checks > 0) f.say("Checked", .soft, units.count(a, x.checks));
+    p.shared.explore.putDetails(ui, x, ids.typeOf(x.type.slice(), all), if (x.hasSound) try p.heard.item(a) else 0);
 }
 
 fn showActivity(p: *Browser, number: u32) void {

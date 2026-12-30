@@ -3,6 +3,8 @@
 const std = @import("std");
 
 pub const Media = @import("Media.zig");
+pub const Stereo = @import("Stereo.zig");
+pub const Vgmstream = @import("Vgmstream.zig");
 pub const Vorbis = @import("Vorbis.zig");
 pub const Wav = @import("Wav.zig");
 
@@ -19,6 +21,12 @@ pub const Info = struct {
 
     /// How many recordings are side by side in its channels.
     layers: u16 = 1,
+
+    /// The part that repeats, if its file says.
+    loop: ?Loop = null,
+
+    /// In frames. `end` is after its last.
+    pub const Loop = struct { start: u64, end: u64 };
 
     /// Once its layers are mixed.
     pub fn mixed(i: Info) Info {
@@ -57,6 +65,7 @@ pub const Error = error{
 pub const Decoder = union(enum) {
     wav: Wav,
     vorbis: Vorbis,
+    vgmstream: Vgmstream,
     media: Media,
 
     /// What a file doesn't say. With either, its channels stay in the file's order.
@@ -67,9 +76,28 @@ pub const Decoder = union(enum) {
         speakers: u32 = 0,
     };
 
+    /// What decodes a file.
+    pub const Kind = union(enum) {
+        /// Windows' too, for a codec we don't have.
+        wav,
+
+        vorbis,
+
+        /// Windows' Media Foundation.
+        media,
+
+        /// Its format, as `Vgmstream.open` takes it.
+        vgmstream: []const u8,
+    };
+
     /// `file` has to last until `close`.
-    pub fn open(a: std.mem.Allocator, file: []const u8, options: Options) Error!Decoder {
-        var d = try find(a, file);
+    pub fn open(a: std.mem.Allocator, file: []const u8, kind: Kind, options: Options) Error!Decoder {
+        var d: Decoder = switch (kind) {
+            .wav => if (Wav.parse(file)) |wav| .{ .wav = wav } else |err| if (err == error.Unsupported) .{ .media = try .open(a, file) } else return err,
+            .vorbis => .{ .vorbis = try .open(a, file) },
+            .media => .{ .media = try .open(a, file) },
+            .vgmstream => |format| .{ .vgmstream = try .open(a, file, format) },
+        };
         errdefer d.close();
         switch (d) {
             inline else => |*x| {
@@ -80,12 +108,6 @@ pub const Decoder = union(enum) {
         }
         if (d == .vorbis and (options.layers > 1 or options.speakers != 0)) d.vorbis.reorders = false;
         return d;
-    }
-
-    fn find(a: std.mem.Allocator, file: []const u8) Error!Decoder {
-        if (std.mem.startsWith(u8, file, "OggS")) return .{ .vorbis = try .open(a, file) };
-        if (std.mem.startsWith(u8, file, "RIFF")) if (Wav.parse(file)) |wav| return .{ .wav = wav } else |err| if (err != error.Unsupported) return err;
-        return .{ .media = try .open(a, file) };
     }
 
     pub fn close(d: *Decoder) void {
@@ -101,6 +123,15 @@ pub const Decoder = union(enum) {
         };
     }
 
+    /// What its samples are in, like `Ogg Vorbis`. It lasts until `close`.
+    pub fn codec(d: *const Decoder) []const u8 {
+        return switch (d.*) {
+            .vorbis => "Ogg Vorbis",
+            .media => |*x| x.codec,
+            inline .wav, .vgmstream => |*x| x.codec(),
+        };
+    }
+
     /// Reads from frame `at` and returns how many there were. `out` has room for whole frames.
     pub fn read(d: *Decoder, at: u64, out: []f32) usize {
         return switch (d.*) {
@@ -110,17 +141,18 @@ pub const Decoder = union(enum) {
 };
 
 const tests = struct {
-    test "a file's decoder is found by how it starts" {
+    test "a file is opened as what it's said to be" {
         const a = std.testing.allocator;
-        var d: Decoder = try .open(a, Wav.made(1, 16, 8000, &.{ 0, 0x40, 0, 0xC0 }), .{});
+        var d: Decoder = try .open(a, Wav.made(1, 16, 8000, &.{ 0, 0x40, 0, 0xC0 }), .wav, .{});
         defer d.close();
         try std.testing.expectEqual(Info{ .rate = 8000, .channels = 1, .length = 2 }, d.info());
-        var told: Decoder = try .open(a, Wav.made(1, 16, 8000, &.{ 0, 0 }), .{ .speakers = 0x4 });
+        try std.testing.expectEqualStrings("PCM, 16 bit", d.codec());
+        var told: Decoder = try .open(a, Wav.made(1, 16, 8000, &.{ 0, 0 }), .wav, .{ .speakers = 0x4 });
         defer told.close();
         try std.testing.expectEqual(0x4, told.info().speakers);
-        try std.testing.expectError(error.Unreadable, Decoder.open(a, "SEDB and so on", .{}));
-        try std.testing.expectError(error.Unsupported, Decoder.open(a, "", .{}));
-        try std.testing.expectError(error.Unsupported, Decoder.open(a, Wav.made(1, 16, 8000, &.{ 0, 0 }), .{ .layers = 2 }));
+        try std.testing.expectError(error.Unreadable, Decoder.open(a, "SEDB and so on", .wav, .{}));
+        try std.testing.expectError(error.Unsupported, Decoder.open(a, Wav.made(1, 16, 8000, &.{ 0, 0 }), .{ .vgmstream = "hca" }, .{}));
+        try std.testing.expectError(error.Unsupported, Decoder.open(a, Wav.made(1, 16, 8000, &.{ 0, 0 }), .wav, .{ .layers = 2 }));
     }
 
     test "layers add up, each fading to its volume" {
@@ -139,6 +171,8 @@ const tests = struct {
 test {
     _ = tests;
     _ = Media;
+    _ = Stereo;
+    _ = Vgmstream;
     _ = Vorbis;
     _ = Wav;
 }

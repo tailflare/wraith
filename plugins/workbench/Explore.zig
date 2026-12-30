@@ -9,22 +9,26 @@ const Shared = @import("Shared.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
+const skry = wraith.skry;
 const Allocator = std.mem.Allocator;
 
 const Explore = @This();
 
 const io = @import("shared_builtin").io;
 
+const Draw = @typeInfo(@TypeOf(Api.Explore.addAssetDetails)).@"fn".param_types[2].?;
 const Build = @typeInfo(@TypeOf(Api.Explore.addAssetControls)).@"fn".param_types[1].?;
 
 a: Allocator,
 tool: W.Tool,
 provided: Skry.Owned = .none,
 
-/// Guards `controls` and `inspected`, and is held as they're built.
+/// Guards the next few, and is held as they're built.
 lock: std.Io.Mutex = .init,
 
 controls: std.ArrayList(*Controls) = .empty,
+
+details: std.ArrayList(*AssetDetails) = .empty,
 
 /// Panels the Inspector can show, and those dropped since the last frame.
 inspected: std.ArrayList(*Inspected) = .empty,
@@ -50,6 +54,44 @@ const Controls = struct {
         c.changed();
         c.build.drop();
         x.a.destroy(c);
+    }
+};
+
+/// A `Wraith.DetailsSection`.
+const AssetDetails = struct {
+    of: *Explore,
+
+    /// Its own.
+    types: []const []const u8,
+
+    draw: Draw,
+
+    fn isFor(d: *const AssetDetails, t: []const u8) bool {
+        for (d.types) |one| if (std.ascii.eqlIgnoreCase(one, t)) return true;
+        return false;
+    }
+
+    fn free(d: *AssetDetails) void {
+        const a = d.of.a;
+        for (d.types) |one| a.free(one);
+        a.free(d.types);
+        a.destroy(d);
+    }
+
+    pub fn changed(d: *AssetDetails) void {
+        _ = d.of.changes.fetchAdd(1, .release);
+    }
+
+    pub fn drop(d: *AssetDetails) void {
+        const x = d.of;
+        {
+            x.lock.lockUncancelable(io);
+            defer x.lock.unlock(io);
+            _ = x.details.orderedRemove(std.mem.findScalar(*AssetDetails, x.details.items, d).?);
+        }
+        d.changed();
+        d.draw.drop();
+        d.free();
     }
 };
 
@@ -164,6 +206,7 @@ pub fn open(x: *Explore, api: W.Api) void {
 pub fn close(x: *Explore) void {
     x.provided.drop();
     x.controls.deinit(x.a);
+    x.details.deinit(x.a);
 }
 
 /// After the tool's gone.
@@ -267,6 +310,42 @@ pub fn addAssetControls(x: *Explore, build: Build) Api.AssetControls {
     };
     c.changed();
     return .from(c);
+}
+
+pub fn addAssetDetails(x: *Explore, types: []const skry.String, draw: Draw) W.DetailsSection {
+    const d = x.newDetails(types, draw) catch {
+        draw.drop();
+        return .none;
+    };
+    d.changed();
+    return .from(d);
+}
+
+fn newDetails(x: *Explore, types: []const skry.String, draw: Draw) !*AssetDetails {
+    const d = try x.a.create(AssetDetails);
+    errdefer x.a.destroy(d);
+    const all = try x.a.alloc([]const u8, types.len);
+    errdefer x.a.free(all);
+    var done: usize = 0;
+    errdefer for (all[0..done]) |one| x.a.free(one);
+    for (all, types) |*to, one| {
+        to.* = try x.a.dupe(u8, one.slice());
+        done += 1;
+    }
+    d.* = .{ .of = x, .types = all, .draw = draw };
+    x.lock.lockUncancelable(io);
+    defer x.lock.unlock(io);
+    try x.details.append(x.a, d);
+    return d;
+}
+
+/// What plugins add for an asset of type `t`, or for one of its items.
+pub fn putDetails(x: *Explore, ui: Ui.View, asset: W.Asset, t: []const u8, item: u64) void {
+    x.lock.lockUncancelable(io);
+    defer x.lock.unlock(io);
+    for (x.details.items, 0..) |d, i| if (d.isFor(t)) {
+        d.draw.call(.{ ui.with(.{ .key = .from(std.mem.asBytes(&i)), .spacing = 6 }).column(), asset, item });
+    };
 }
 
 /// A row in `ui` for each.

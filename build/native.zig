@@ -1,8 +1,9 @@
-//! The C and C++ libraries we build from source: Zydis, Lua, QuickJS, stb_vorbis and Dear ImGui.
+//! The C and C++ libraries we build from source: Zydis, Lua, QuickJS, libvorbis, vgmstream and Dear ImGui.
 
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
-const T = @import("common.zig").T;
+const common = @import("common.zig");
+const T = common.T;
 
 /// A C header as Zig, its structs' fields zero unless given.
 fn translate(t: T, header: std.Build.LazyPath) Translator {
@@ -92,14 +93,51 @@ pub fn quickjs(t: T) *std.Build.Module {
     return tc.mod;
 }
 
-/// stb_vorbis, whose functions `lib/audio/Vorbis.zig` declares.
-pub fn vorbis(t: T) *std.Build.Step.Compile {
-    const lib = t.b.addLibrary(.{ .name = "stb_vorbis", .linkage = .static, .root_module = t.cModule() });
+/// vgmstream, for games' own sound formats, and libvorbis, which it uses too. Without what else it can use: FFmpeg, mpg123, CELT and Speex.
+pub fn audio(t: T) *std.Build.Module {
+    const b = t.b;
+    const vgmstream = b.dependency("vgmstream", .{}).path("src");
+    const vorbis = b.dependency("libvorbis", .{});
+    const ogg = b.dependency("libogg", .{});
+    const header = b.addWriteFiles().add("audio_api.h",
+        \\#define OV_EXCLUDE_STATIC_CALLBACKS
+        \\#include <vorbis/vorbisfile.h>
+        \\#include <libvgmstream.h>
+        \\
+    );
+    const tc = translate(t, header);
+    const lib = b.addLibrary(.{ .name = "audio", .linkage = .static, .root_module = t.cModule() });
     // Even in a debug build, where decoding ahead is too slow otherwise
     if (t.optimize == .debug) lib.root_module.optimize = .safe;
-    // Its asserts are on what a damaged file can say, and it leans on wrapping integer maths
-    lib.root_module.addCSourceFile(.{ .file = t.b.dependency("stb", .{}).path("stb_vorbis.c"), .flags = &.{ "-DNDEBUG", "-fno-sanitize=undefined" } });
-    return lib;
+    for ([_]std.Build.LazyPath{ vgmstream, vorbis.path("include"), ogg.path("include") }) |dir| {
+        tc.addIncludePath(dir);
+        lib.root_module.addIncludePath(dir);
+    }
+    lib.root_module.addIncludePath(vorbis.path("lib"));
+    // They lean on wrapping integer maths, and assert what a damaged file can say
+    const flags = &[_][]const u8{ "-w", "-DNDEBUG", "-fno-sanitize=undefined" };
+    lib.root_module.addCSourceFiles(.{ .root = ogg.path("src"), .files = &.{ "bitwise.c", "framing.c" }, .flags = flags });
+    lib.root_module.addCSourceFiles(.{
+        .root = vorbis.path("lib"),
+        .files = &.{ "analysis.c", "bitrate.c", "block.c", "codebook.c", "envelope.c", "floor0.c", "floor1.c", "info.c", "lookup.c", "lpc.c", "lsp.c", "mapping0.c", "mdct.c", "psy.c", "registry.c", "res0.c", "sharedbook.c", "smallft.c", "synthesis.c", "vorbisfile.c", "window.c" },
+        .flags = flags,
+    });
+    const defines = flags ++ [_][]const u8{ "-DVGM_USE_VORBIS", "-DVGM_USE_ATRAC9" };
+    lib.root_module.addCSourceFiles(.{ .root = vgmstream, .files = vgmstreamFiles(b), .flags = defines });
+    lib.root_module.addCSourceFile(.{ .file = b.path("lib/audio/left_out.c"), .flags = defines });
+    tc.mod.linkLibrary(lib);
+    return tc.mod;
+}
+
+/// All of vgmstream's but the decoders whose licenses don't allow it. Look for new ones when it's updated.
+fn vgmstreamFiles(b: *std.Build) []const []const u8 {
+    var files: std.ArrayList([]const u8) = .empty;
+    next: for (common.filesUnder(b, b.dependency("vgmstream", .{}).package.root, "src", ".c")) |file| {
+        const name = std.fs.path.basename(file);
+        for ([_][]const u8{ "relic_", "compresswave_", "mio_", "g719_", "g7221_" }) |start| if (std.mem.startsWith(u8, name, start)) continue :next;
+        files.append(b.allocator, file) catch @panic("out of memory");
+    }
+    return files.items;
 }
 
 const imgui_flags: []const []const u8 = &.{ "-std=c++20", "-fno-exceptions", "-fno-rtti" };

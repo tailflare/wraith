@@ -40,10 +40,6 @@
             .url = "git+https://github.com/quickjs-ng/quickjs?ref=v0.19.0#1be9d97be830a174ac53ff64fa3d819d264c62df",
             .hash = "N-V-__8AABQZSADDSuzJhFsMAviJVqSe7kvl1KVyxa5DtheA",
         },
-        .stb = .{
-            .url = "git+https://github.com/nothings/stb#21866938dc8288aec83f31bb02e655a0d3847cd7",
-            .hash = "N-V-__8AABpnVQAfc-_Z1Ukln4Ggju_W0TQP6avvfWaPvOBa",
-        },
         .translate_c = .{
             .url = "git+https://codeberg.org/ziglang/translate-c#5868eacbbe906c0e52c1d57426d88f16d5294160",
             .hash = "translate_c-3.0.0-dev.5-Q_BUWv1rBwBBlrQeVM0mzZH6zv7XJYSu2DY0tFcHKkg8",
@@ -51,6 +47,18 @@
         .rc = .{
             .url = "git+https://codeberg.org/ziglang/rc#f71a274b4848f9dac14fe70489796bfe1c9af8a4",
             .hash = "rc-2.0.0-dev.4-rMftL4KFAADVd8T9Rkg0bf-Q6VwJ2L4vyBUMscWFl2ae",
+        },
+        .vgmstream = .{
+            .url = "git+https://github.com/vgmstream/vgmstream#cd98dc3337de202a7bf641a3e6e718546f1ecb99",
+            .hash = "N-V-__8AAF6IvAGEOUnnBKL4Q-zHG2PEl3zjJc-7tbIN_Lyg",
+        },
+        .libvorbis = .{
+            .url = "git+https://github.com/xiph/vorbis#0657aee69dec8508a0011f47f3b69d7538e9d262",
+            .hash = "N-V-__8AABFeSABbG3yTdgW9-VtmXuiKdz0cat3SbbtFzh5i",
+        },
+        .libogg = .{
+            .url = "git+https://github.com/xiph/ogg#be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+            .hash = "N-V-__8AAI81CwAMtDoZkVMBb3N5Y-mK838RiUlpfKXE7QGN",
         },
     },
     .paths = .{

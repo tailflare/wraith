@@ -1305,7 +1305,7 @@ const tests = struct {
 
             fn sound(x: *@This(), _: W.Asset, _: W.ByteReader, item: u64) W.AssetError.Error!W.Sound {
                 if (item == 1) return .from(&x.own);
-                return x.audio.open(.{ .bytes = .from(file) }, .{}) catch error.Failed;
+                return x.audio.open(.{ .bytes = .from(file) }, .wav, .{}) catch error.Failed;
             }
         };
         var noise: Noise = .{ .audio = .from(@as(*@import("../audio/Audio.zig").Api, @ptrCast(p.things))), .own = .{ .length = 9, .runtime = p.things.tasks.runtime } };
@@ -1321,6 +1321,8 @@ const tests = struct {
         const dropped = try rt.await(io, t.plugins[1].soundAsync(0, 1));
         dropped.drop();
         try testing.expectEqual(1, noise.own.drops.load(.acquire));
+        try testing.expectEqualStrings("PCM, 16 bit", opened.info().codec.slice());
+        try testing.expectEqualStrings("counts", lent.info().codec.slice());
         {
             const some = try lent.read(3, 2);
             defer some.owner.drop();

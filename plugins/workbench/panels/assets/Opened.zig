@@ -630,6 +630,7 @@ fn inspectPicture(p: *Opened, a: std.mem.Allocator, ui: Ui.View) !void {
     } else _ = f.heading(units.say(a, "A texture, from {s}", .{x.plugin.slice()}), try a.dupe(u8, p.name.get()));
     called(a, f, x);
     p.texture.inspect(a, f);
+    p.putDetails(ui, x);
 }
 
 fn inspectSound(p: *Opened, a: std.mem.Allocator, ui: Ui.View) !void {
@@ -641,6 +642,7 @@ fn inspectSound(p: *Opened, a: std.mem.Allocator, ui: Ui.View) !void {
         f.heading(units.say(a, "A sound, from {s}", .{x.plugin.slice()}), try a.dupe(u8, p.name.get()));
     called(a, f, x);
     p.sound.inspect(a, f);
+    p.putDetails(ui, x);
 }
 
 fn inspectText(p: *Opened, a: std.mem.Allocator, ui: Ui.View) !void {
@@ -652,6 +654,11 @@ fn inspectText(p: *Opened, a: std.mem.Allocator, ui: Ui.View) !void {
         f.heading(units.say(a, "Text, from {s}", .{x.plugin.slice()}), try a.dupe(u8, p.name.get()));
     called(a, f, x);
     f.say("Size", .plain, units.size(a, p.length()));
+    p.putDetails(ui, x);
+}
+
+fn putDetails(p: *Opened, ui: Ui.View, x: W.Asset) void {
+    p.shared.explore.putDetails(ui, x, ids.typeOf(x.type.slice(), x.ids.slice()), if (p.items.current()) |one| one.id() else 0);
 }
 
 fn called(a: std.mem.Allocator, f: Facts, x: W.Asset) void {

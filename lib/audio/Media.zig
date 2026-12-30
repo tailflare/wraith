@@ -19,6 +19,9 @@ reader: *F.IMFSourceReader,
 info: root.Info,
 sample: Sample,
 
+/// Its own.
+codec: []const u8,
+
 /// The next frame it gives.
 at: u64 = 0,
 
@@ -63,7 +66,9 @@ pub fn open(a: std.mem.Allocator, file: []const u8) root.Error!Media {
     // A file that has no sound has no such stream
     if (!com.ok(reader.SetStreamSelection(all_streams, os.sys.of(false))) or !com.ok(reader.SetStreamSelection(audio_stream, os.sys.of(true)))) return error.Unsupported;
 
-    var m: Media = .{ .a = a, .session = session, .reader = reader, .info = undefined, .sample = try sampleOf(reader) };
+    const codec = try codecOf(a, reader);
+    errdefer a.free(codec);
+    var m: Media = .{ .a = a, .session = session, .reader = reader, .info = undefined, .sample = try sampleOf(reader), .codec = codec };
     errdefer m.ready.deinit(a);
     // Some only know what they give once they've decoded some
     m.info = try m.infoNow();
@@ -80,6 +85,7 @@ pub fn open(a: std.mem.Allocator, file: []const u8) root.Error!Media {
 
 pub fn close(m: *Media) void {
     m.ready.deinit(m.a);
+    m.a.free(m.codec);
     com.release(m.reader);
     m.session.end();
 }
@@ -184,6 +190,35 @@ fn numberOf(kind: *F.IMFMediaType, key: *const Guid) u32 {
     var n: u32 = 0;
     return if (com.ok(kind.GetUINT32(@constCast(key), &n))) n else 0;
 }
+
+/// What it's in, before it's decoded.
+fn codecOf(a: std.mem.Allocator, reader: *F.IMFSourceReader) root.Error![]const u8 {
+    var kind: *F.IMFMediaType = undefined;
+    if (!com.ok(reader.GetNativeMediaType(audio_stream, 0, &kind))) return error.Unsupported;
+    defer com.release(kind);
+    var is: Guid = undefined;
+    if (!com.ok(kind.GetGUID(@constCast(&F.MF_MT_SUBTYPE), &is))) return a.dupe(u8, "");
+    for (codecs) |one| if (std.meta.eql(one[0].*, is)) return a.dupe(u8, one[1]);
+    // The rest are a WAV's number for it, in one GUID
+    return std.fmt.allocPrint(a, "codec 0x{X}", .{is.data1});
+}
+
+const codecs = [_]struct { *const Guid, []const u8 }{
+    .{ &F.MFAudioFormat_MP3, "MP3" },
+    .{ &F.MFAudioFormat_MPEG, "MPEG audio" },
+    .{ &F.MFAudioFormat_AAC, "AAC" },
+    .{ &F.MFAudioFormat_ADTS, "AAC" },
+    .{ &F.MFAudioFormat_FLAC, "FLAC" },
+    .{ &F.MFAudioFormat_ALAC, "Apple Lossless" },
+    .{ &F.MFAudioFormat_Opus, "Opus" },
+    .{ &F.MFAudioFormat_WMAudioV8, "WMA" },
+    .{ &F.MFAudioFormat_WMAudioV9, "WMA Pro" },
+    .{ &F.MFAudioFormat_WMAudio_Lossless, "WMA Lossless" },
+    .{ &F.MFAudioFormat_Dolby_AC3, "Dolby Digital" },
+    .{ &F.MFAudioFormat_Dolby_DDPlus, "Dolby Digital Plus" },
+    .{ &F.MFAudioFormat_PCM, "PCM" },
+    .{ &F.MFAudioFormat_Float, "PCM, floats" },
+};
 
 /// All but its length.
 fn infoNow(m: *Media) root.Error!root.Info {
@@ -386,16 +421,19 @@ const tests = struct {
 
     test "what Windows decodes sounds as it did, and seeks to the frame" {
         const a = testing.allocator;
-        for ([_]struct { *const Guid, *const Guid, usize }{
+        for ([_]struct { *const Guid, *const Guid, usize, []const u8 }{
             // An MP3 starts with its encoder's delay
-            .{ &F.MFTranscodeContainerType_MP3, &F.MFAudioFormat_MP3, 673 },
-            .{ &F.MFTranscodeContainerType_MPEG4, &F.MFAudioFormat_AAC, 0 },
-            .{ &F.MFTranscodeContainerType_ADTS, &F.MFAudioFormat_AAC, 0 },
-            .{ &F.MFTranscodeContainerType_FLAC, &F.MFAudioFormat_FLAC, 0 },
-            .{ &F.MFTranscodeContainerType_ASF, &F.MFAudioFormat_WMAudioV8, 0 },
+            .{ &F.MFTranscodeContainerType_MP3, &F.MFAudioFormat_MP3, 673, "MP3" },
+            .{ &F.MFTranscodeContainerType_MPEG4, &F.MFAudioFormat_AAC, 0, "AAC" },
+            .{ &F.MFTranscodeContainerType_ADTS, &F.MFAudioFormat_AAC, 0, "AAC" },
+            .{ &F.MFTranscodeContainerType_FLAC, &F.MFAudioFormat_FLAC, 0, "FLAC" },
+            .{ &F.MFTranscodeContainerType_ASF, &F.MFAudioFormat_WMAudioV8, 0, "WMA" },
         }) |x| {
             const file = try encoded(a, x[0], x[1], length_made, .most);
             defer a.free(file);
+            var m = try open(a, file);
+            defer m.close();
+            try testing.expectEqualStrings(x[3], m.codec);
             const all = try expectSeeks(a, file);
             defer a.free(all);
             // Encoders fill up their last block

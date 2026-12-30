@@ -153,13 +153,13 @@ pub const Api = opaque {
         return @ptrCast(@alignCast(p));
     }
 
-    pub fn open(p: *Api, data: Skry.Blob, options: W.SoundOptions) Sound.Error!W.Sound {
-        return jobs.wait(p.things().tasks, Sound.Error, p.openAsync(data, options));
+    pub fn open(p: *Api, data: Skry.Blob, format: W.SoundFormat, options: W.SoundOptions) Sound.Error!W.Sound {
+        return jobs.wait(p.things().tasks, Sound.Error, p.openAsync(data, format, options));
     }
 
-    pub fn openAsync(p: *Api, data: Skry.Blob, options: W.SoundOptions) Skry.Promise(Sound.Opened) {
+    pub fn openAsync(p: *Api, data: Skry.Blob, format: W.SoundFormat, options: W.SoundOptions) Skry.Promise(Sound.Opened) {
         const tasks = p.things().tasks;
-        const made: Sound.Error!*Sound = Sound.create(p.things(), data, options) catch |err| Sound.explained(p.things(), err);
+        const made: Sound.Error!*Sound = Sound.create(p.things(), data, format, options) catch |err| Sound.explained(p.things(), err);
         const s = made catch |err| return jobs.now(tasks.runtime, Sound.Opened, err, struct {
             fn run(why: Sound.Error, _: std.mem.Allocator) error{}!Sound.Opened {
                 return .from(why);
@@ -266,7 +266,7 @@ const tests = struct {
     const Counting = Voice.tests.Counting;
 
     fn opened(x: W.Audio) !W.Sound {
-        return x.open(.{ .bytes = .from(quiet) }, .{});
+        return x.open(.{ .bytes = .from(quiet) }, .wav, .{});
     }
 
     fn till(playing: W.Playing) !void {
@@ -303,12 +303,14 @@ const tests = struct {
         try h.init(true);
         defer h.deinit();
         const x = h.plugins[0].audio();
-        try testing.expectError(error.Unsupported, x.open(.{ .bytes = .from("this is some text, not a sound") }, .{}));
-        try testing.expectError(error.Unreadable, x.open(.{ .bytes = .from("RIFF") }, .{}));
+        try testing.expectError(error.Unreadable, x.open(.{ .bytes = .from("this is some text, not a sound") }, .wav, .{}));
+        try testing.expectError(error.Unreadable, x.open(.{ .bytes = .from("RIFF") }, .wav, .{}));
+        try testing.expectError(error.Unsupported, x.open(.{ .bytes = .from(quiet) }, .hca, .{}));
         const file = comptime audio.Wav.made(1, 16, 8000, &.{ 0, 0x40, 0, 0xC0, 1, 0 });
-        const sound = try x.open(.{ .bytes = .from(file) }, .{ .loop = .from(W.SoundLoop{ .start = 1, .end = 99 }) });
+        const sound = try x.open(.{ .bytes = .from(file) }, .wav, .{ .loop = .from(W.SoundLoop{ .start = 1, .end = 99 }) });
         defer sound.drop();
         try testing.expectEqual(3, sound.info().length);
+        try testing.expectEqualStrings("PCM, 16 bit", sound.info().codec.slice());
         try testing.expectEqual(W.SoundLoop{ .start = 1, .end = 3 }, sound.info().loop.get().?);
         const some = try sound.read(1, 9);
         defer some.owner.drop();
@@ -332,8 +334,8 @@ const tests = struct {
             const copy = all;
             break :stereo copy;
         };
-        try testing.expectError(error.Unsupported, x.open(.{ .bytes = .from(&bytes) }, .{ .layers = 3 }));
-        const sound = try x.open(.{ .bytes = .from(&bytes) }, .{ .layers = 2 });
+        try testing.expectError(error.Unsupported, x.open(.{ .bytes = .from(&bytes) }, .wav, .{ .layers = 3 }));
+        const sound = try x.open(.{ .bytes = .from(&bytes) }, .wav, .{ .layers = 2 });
         defer sound.drop();
         try testing.expectEqual(2, sound.info().layers);
         for ([_][]const f32{ &.{}, &.{ 0, 1 }, &.{ 1, 0.5 } }, [_]i16{ 0x3000, 0x1000, 0x2800 }) |volumes, wanted| {
@@ -479,7 +481,7 @@ const tests = struct {
         const a = std.testing.allocator;
         const file = systemAlloc(a, .default) orelse return;
         defer a.free(file);
-        var d: audio.Decoder = try .open(a, file, .{});
+        var d: audio.Decoder = try .open(a, file, .wav, .{});
         d.close();
     }
 };

@@ -1,6 +1,6 @@
 https://github.com/nothings/stb
 
-stb_vorbis decodes Ogg Vorbis, and Dear ImGui has stb_rectpack, stb_textedit and stb_truetype in it. MIT or public domain, the MIT text is below.
+Dear ImGui has stb_rectpack, stb_textedit and stb_truetype in it. MIT or public domain, the MIT text is below.
 
 ```
 Copyright (c) 2017 Sean Barrett

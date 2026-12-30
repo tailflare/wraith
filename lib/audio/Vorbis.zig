@@ -1,6 +1,7 @@
-//! Ogg Vorbis, by stb_vorbis.
+//! Ogg Vorbis, by libvorbis.
 
 const std = @import("std");
+const c = @import("audio_c");
 const root = @import("root.zig");
 
 const Vorbis = @This();
@@ -12,77 +13,99 @@ info: root.Info,
 /// Puts its channels in Windows' order, from Vorbis'.
 reorders: bool = true,
 
-/// All the memory it uses.
-memory: []align(16) u8,
-
 /// The next frame it gives, or null after a failed seek.
 at: ?u64 = 0,
 
-const Stream = opaque {};
+/// Stays where it is, as libvorbis points into it.
+const Stream = struct {
+    ogg: c.OggVorbis_File,
+    file: []const u8,
 
-const Memory = extern struct { buffer: [*]u8, len: c_int };
+    /// Where in `file` it reads next.
+    place: usize = 0,
 
-const StreamInfo = extern struct {
-    rate: c_uint,
-    channels: c_int,
-    setup_memory: c_uint,
-    setup_temporary: c_uint,
-    temporary: c_uint,
-    biggest_frame: c_int,
+    fn from(p: ?*anyopaque) *Stream {
+        return @ptrCast(@alignCast(p.?));
+    }
+
+    fn read(to: ?*anyopaque, size: usize, count: usize, p: ?*anyopaque) callconv(.c) usize {
+        const s = from(p);
+        const rest = s.file[s.place..];
+        const n = @min(rest.len, size * count);
+        @memcpy(@as([*]u8, @ptrCast(to.?))[0..n], rest[0..n]);
+        s.place += n;
+        return n / size;
+    }
+
+    fn seek(p: ?*anyopaque, offset: i64, whence: c_int) callconv(.c) c_int {
+        const s = from(p);
+        const base = switch (whence) {
+            c.SEEK_SET => 0,
+            c.SEEK_CUR => s.place,
+            c.SEEK_END => s.file.len,
+            else => return -1,
+        };
+        const to = @as(i64, @intCast(base)) +| offset;
+        if (to < 0 or to > s.file.len) return -1;
+        s.place = @intCast(to);
+        return 0;
+    }
+
+    fn tell(p: ?*anyopaque) callconv(.c) c_long {
+        return @intCast(from(p).place);
+    }
 };
 
-extern fn stb_vorbis_open_memory(data: [*]const u8, len: c_int, err: *c_int, memory: *const Memory) ?*Stream;
-extern fn stb_vorbis_get_info(s: *Stream) StreamInfo;
-extern fn stb_vorbis_stream_length_in_samples64(s: *Stream) i64;
-extern fn stb_vorbis_seek64(s: *Stream, to: i64) c_int;
-extern fn stb_vorbis_get_samples_float_interleaved(s: *Stream, channels: c_int, out: [*]f32, floats: c_int) c_int;
-extern fn stb_vorbis_close(s: *Stream) void;
-
-/// Its error for a buffer that's too small.
-const out_of_memory = 3;
-
-/// `file` has to last until `close`.
+/// `file` has to last until `close`. libvorbis' own memory is the C library's.
 pub fn open(a: std.mem.Allocator, file: []const u8) root.Error!Vorbis {
-    const len = std.math.cast(c_int, file.len) orelse return error.Unsupported;
-    // It only says how much it needs once it has it
-    var size: usize = 256 << 10;
-    while (true) : (size *= 2) {
-        const memory = try a.alignedAlloc(u8, .@"16", size);
-        errdefer a.free(memory);
-        var err: c_int = 0;
-        const stream = stb_vorbis_open_memory(file.ptr, len, &err, &.{ .buffer = memory.ptr, .len = @intCast(size) }) orelse {
-            if (err != out_of_memory) return error.Unreadable;
-            // No sound needs as much
-            if (size >= 256 << 20) return error.Unreadable;
-            a.free(memory);
-            continue;
-        };
-        const said = stb_vorbis_get_info(stream);
-        const length = stb_vorbis_stream_length_in_samples64(stream);
-        if (length <= 0) return error.Unreadable;
-        const channels: u16 = @intCast(said.channels);
-        return .{ .a = a, .stream = stream, .memory = memory, .info = .{ .rate = said.rate, .channels = channels, .length = @intCast(length), .speakers = speakersOf(channels) } };
+    // It tells where it is by a `long`
+    if (file.len > std.math.maxInt(c_long)) return error.Unsupported;
+    const s = try a.create(Stream);
+    errdefer a.destroy(s);
+    s.* = .{ .ogg = undefined, .file = file };
+    switch (c.ov_open_callbacks(s, &s.ogg, null, 0, .{ .read_func = Stream.read, .seek_func = Stream.seek, .tell_func = Stream.tell })) {
+        0 => {},
+        // An Ogg of something else, like Opus
+        c.OV_ENOTVORBIS => return error.Unsupported,
+        else => return error.Unreadable,
     }
+    errdefer _ = c.ov_clear(&s.ogg);
+    const said: *c.vorbis_info = c.ov_info(&s.ogg, -1) orelse return error.Unreadable;
+    const length = c.ov_pcm_total(&s.ogg, -1);
+    if (length <= 0 or said.rate <= 0) return error.Unreadable;
+    const channels = std.math.cast(u16, said.channels) orelse return error.Unreadable;
+    return .{ .a = a, .stream = s, .info = .{ .rate = @intCast(said.rate), .channels = channels, .length = @intCast(length), .speakers = speakersOf(channels) } };
 }
 
 pub fn close(v: *Vorbis) void {
-    stb_vorbis_close(v.stream);
-    v.a.free(v.memory);
+    _ = c.ov_clear(&v.stream.ogg);
+    v.a.destroy(v.stream);
 }
 
 /// As `Decoder.read`.
 pub fn read(v: *Vorbis, at: u64, out: []f32) usize {
     if (at >= v.info.length) return 0;
+    const ogg = &v.stream.ogg;
     if (v.at != at) {
         v.at = null;
-        if (stb_vorbis_seek64(v.stream, @intCast(at)) == 0) return 0;
+        if (c.ov_pcm_seek(ogg, @intCast(at)) != 0) return 0;
     }
     const channels = v.info.channels;
-    const most = @min(out.len / channels, v.info.length - at);
+    const most: usize = @intCast(@min(out.len / channels, v.info.length - at));
     var done: usize = 0;
     while (done < most) {
-        const n = stb_vorbis_get_samples_float_interleaved(v.stream, channels, out[done * channels ..].ptr, @intCast(@min((most - done) * channels, 1 << 24)));
+        var parts: [*c][*c]f32 = undefined;
+        var link: c_int = 0;
+        const n = c.ov_read_float(ogg, &parts, @intCast(@min(most - done, 1 << 24)), &link);
+        // A damaged part is skipped
+        if (n == c.OV_HOLE) continue;
         if (n <= 0) break;
+        // Another stream after the first can have its own
+        const said: *c.vorbis_info = c.ov_info(ogg, link) orelse break;
+        if (said.channels != channels) break;
+        for (0..@intCast(n)) |i| {
+            for (out[(done + i) * channels ..][0..channels], 0..) |*to, ch| to.* = parts[ch][i];
+        }
         done += @intCast(n);
     }
     if (v.reorders) reorder(channels, out[0 .. done * channels]);
@@ -126,8 +149,8 @@ const tests = struct {
 
     test "one that's damaged isn't opened" {
         const a = testing.allocator;
-        try testing.expectError(error.Unreadable, open(a, "OggS"));
-        try testing.expectError(error.Unreadable, open(a, &(@as([200]u8, @splat(0x4F)))));
+        try testing.expectError(error.Unsupported, open(a, "OggS"));
+        try testing.expectError(error.Unsupported, open(a, &(@as([200]u8, @splat(0x4F)))));
     }
 
     test "6 channels are put in Windows' order" {

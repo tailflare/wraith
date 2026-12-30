@@ -28,6 +28,7 @@ thing: Things.Thing,
 /// The file, which the decoder reads.
 blob: Skry.Blob,
 
+format: W.SoundFormat,
 options: W.SoundOptions,
 
 /// For the decoder and `is_over`.
@@ -35,13 +36,17 @@ lock: std.Io.Mutex = .init,
 
 /// Null until `open`.
 decoder: ?audio.Decoder = null,
+
+/// A copy, as the decoder's goes first.
+codec: []const u8 = "",
+
 is_over: bool = false,
 
 /// Shares `data`, or copies it if nothing owns it. `open` it next.
-pub fn create(things: *Things, data: Skry.Blob, options: W.SoundOptions) error{ OutOfMemory, Closing }!*Sound {
+pub fn create(things: *Things, data: Skry.Blob, format: W.SoundFormat, options: W.SoundOptions) error{ OutOfMemory, Closing }!*Sound {
     const s = try gpa.create(Sound);
     errdefer gpa.destroy(s);
-    s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .blob = things.tasks.runtime.share(data), .options = options };
+    s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .blob = things.tasks.runtime.share(data), .format = format, .options = options };
     if (s.blob.owner.table == null) return error.OutOfMemory;
     errdefer Bytes.dropBlob(s.blob);
     try things.add(&s.thing);
@@ -63,7 +68,22 @@ fn openDecoder(s: *Sound) error{ OutOfMemory, Unreadable, Unsupported, Closing }
     s.lock.lockUncancelable(io);
     defer s.lock.unlock(io);
     if (s.is_over) return error.Closing;
-    s.decoder = try .open(gpa, s.blob.bytes.slice(), .{ .layers = s.options.layers, .speakers = s.options.speakers });
+    s.decoder = try .open(gpa, s.blob.bytes.slice(), decoderOf(s.format) orelse return error.Unsupported, .{ .layers = s.options.layers, .speakers = s.options.speakers });
+    s.codec = try gpa.dupe(u8, s.decoder.?.codec());
+}
+
+/// Null for one from a later API.
+fn decoderOf(format: W.SoundFormat) ?audio.Decoder.Kind {
+    return switch (format) {
+        .wav => .wav,
+        .ogg => .vorbis,
+        .mp3, .aac, .flac, .wma => .media,
+        .hca => .{ .vgmstream = "hca" },
+        .adx => .{ .vgmstream = "adx" },
+        .fsb => .{ .vgmstream = "fsb" },
+        .wem => .{ .vgmstream = "wem" },
+        _ => null,
+    };
 }
 
 /// Waits for a read that's running.
@@ -78,7 +98,9 @@ fn end(t: *Things.Thing) void {
 }
 
 fn destroy(t: *Things.Thing) void {
-    gpa.destroy(t.as(Sound));
+    const s = t.as(Sound);
+    gpa.free(s.codec);
+    gpa.destroy(s);
 }
 
 /// `loop` if it fits in a sound of `length`.
@@ -100,8 +122,8 @@ pub fn errorOf(err: anyerror) Error {
 pub fn explained(things: *Things, err: anyerror) Error {
     const r = things.tasks.runtime;
     return switch (err) {
-        error.Unreadable => rt.explain(r, error.Unreadable, "it's damaged, cut short, or not a sound", .{}),
-        error.Unsupported => rt.explain(r, error.Unsupported, "there's no decoder for its format", .{}),
+        error.Unreadable => rt.explain(r, error.Unreadable, "it's damaged, cut short, or not in the format it's said to be", .{}),
+        error.Unsupported => rt.explain(r, error.Unsupported, "there's no decoder for what's in it", .{}),
         error.OutOfMemory => rt.explain(r, error.Failed, "out of memory", .{}),
         error.Closing => rt.explain(r, error.Failed, "the plugin's unloading", .{}),
         else => rt.explain(r, error.Failed, "{t}", .{err}),
@@ -117,7 +139,7 @@ pub fn drop(s: *Sound) void {
 pub fn info(s: *Sound) W.SoundInfo {
     // It's only handed out once it's open, and stays there till it's freed
     const it = s.decoder.?.info();
-    return .{ .rate = it.rate, .channels = it.channels, .length = it.length, .speakers = it.speakers, .loop = .from(usableLoop(s.options.loop.get(), it.length)), .layers = it.layers };
+    return .{ .codec = .from(s.codec), .rate = it.rate, .channels = it.channels, .length = it.length, .speakers = it.speakers, .loop = .from(usableLoop(s.options.loop.get() orelse if (it.loop) |l| .{ .start = l.start, .end = l.end } else null, it.length)), .layers = it.layers };
 }
 
 pub fn read(s: *Sound, at: u64, count: u64) Error!Skry.Blob {
@@ -157,7 +179,7 @@ pub fn handOver(given: W.Sound, maker: *Things, to: *Things) !W.Sound {
     defer given.drop();
     const from: *Sound = @ptrCast(@alignCast(given.self));
     // It decodes on its own, so neither waits for the other
-    const s = try create(to, from.blob, from.options);
+    const s = try create(to, from.blob, from.format, from.options);
     s.openDecoder() catch |err| {
         s.drop();
         return err;
@@ -172,6 +194,7 @@ const Lent = struct {
     /// With a reference to its `thing`.
     by: *Lender,
 
+    /// Its codec is a copy.
     said: W.SoundInfo,
 
     /// The end of its plugin's, which ends with that plugin.
@@ -204,6 +227,9 @@ const Lent = struct {
         const l = try gpa.create(Lent);
         errdefer gpa.destroy(l);
         l.* = .{ .thing = .{ .things = to, .end = Lent.end, .destroy = Lent.destroy }, .by = by, .said = given.info() };
+        const codec = try gpa.dupe(u8, l.said.codec.slice());
+        errdefer gpa.free(codec);
+        l.said.codec = .from(codec);
         try to.add(&l.thing);
         by.thing.ref();
         return .from(l);
@@ -222,6 +248,7 @@ const Lent = struct {
     fn destroy(t: *Things.Thing) void {
         const l = t.as(Lent);
         l.by.thing.unref();
+        gpa.free(l.said.codec.slice());
         gpa.destroy(l);
     }
 

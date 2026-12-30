@@ -60,16 +60,21 @@ fn formatOf(channels: u16, rate: u32, mask: u32) A.WAVEFORMATEXTENSIBLE {
     return .{
         .Format = .{ .wFormatTag = 0xFFFE, .nChannels = channels, .nSamplesPerSec = rate, .nAvgBytesPerSec = rate *% frame, .nBlockAlign = frame, .wBitsPerSample = 32, .cbSize = @sizeOf(A.WAVEFORMATEXTENSIBLE) - @sizeOf(A.WAVEFORMATEX) },
         .Samples = .{ .wValidBitsPerSample = 32 },
-        .dwChannelMask = if (mask != 0) mask else switch (channels) {
-            1 => 0x4,
-            2 => 0x3,
-            4 => 0x33,
-            6 => 0x3F,
-            8 => 0x63F,
-            else => 0,
-        },
+        .dwChannelMask = maskOf(channels, mask),
         // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
         .SubFormat = .{ .data1 = 3, .data2 = 0, .data3 = 0x10, .data4 = .{ 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71 } },
+    };
+}
+
+/// `mask`, or the usual speakers for as many channels if it's 0.
+fn maskOf(channels: u16, mask: u32) u32 {
+    return if (mask != 0) mask else switch (channels) {
+        1 => 0x4,
+        2 => 0x3,
+        4 => 0x33,
+        6 => 0x3F,
+        8 => 0x63F,
+        else => 0,
     };
 }
 
@@ -79,7 +84,12 @@ const converting = A.AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | A.AUDCLNT_STREAMFLAGS_
 pub const Stream = struct {
     client: *A.IAudioClient,
     render: *A.IAudioRenderClient,
+
+    /// What's written has as many.
     channels: u16,
+
+    /// Set if the sound has to be fitted to two speakers first.
+    stereo: ?audio.Stereo,
 
     /// How many frames it holds, a fifth of a second.
     room: u32,
@@ -91,11 +101,21 @@ pub const Stream = struct {
         defer com.release(device);
         const client = try activate(A.IAudioClient, device);
         errdefer com.release(client);
-        var format = formatOf(info.channels, info.rate, info.speakers);
+        const stereo = if (try channelsOf(client) == 2) audio.Stereo.of(info.channels, maskOf(info.channels, info.speakers)) else null;
+        const channels: u16 = if (stereo != null) 2 else info.channels;
+        var format = formatOf(channels, info.rate, if (stereo != null) 0 else info.speakers);
         try check(client.Initialize(.AUDCLNT_SHAREMODE_SHARED, converting, second / 5, 0, @ptrCast(&format), null));
         var room: u32 = 0;
         try check(client.GetBufferSize(&room));
-        return .{ .client = client, .render = try renderOf(client), .channels = info.channels, .room = room };
+        return .{ .client = client, .render = try renderOf(client), .channels = channels, .stereo = stereo, .room = room };
+    }
+
+    /// The speakers'.
+    fn channelsOf(client: *A.IAudioClient) Error!u16 {
+        var format: *A.WAVEFORMATEX = undefined;
+        try check(client.GetMixFormat(&format));
+        defer Com.CoTaskMemFree(format);
+        return format.nChannels;
     }
 
     pub fn close(s: *Stream) void {

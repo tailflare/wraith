@@ -327,14 +327,20 @@ pub fn addResources(b: *std.Build, artifact: *std.Build.Step.Compile, descriptio
 /// Every file under `dir` ending in `ext`, relative to it. The build's set up again when one's added.
 pub fn filesIn(b: *std.Build, dir: []const u8, ext: []const u8) []const []const u8 {
     b.dependOnDirectoryMetadata(b.path(dir));
+    const files = filesUnder(b, b.package.root, dir, ext);
+    for (files) |f| if (std.fs.path.dirname(f)) |sub| b.dependOnDirectoryMetadata(b.path(b.pathJoin(&.{ dir, sub })));
+    return files;
+}
+
+/// The same, under a package's `root`.
+pub fn filesUnder(b: *std.Build, root: std.Build.Cache.Path, dir: []const u8, ext: []const u8) []const []const u8 {
     const io = b.graph.io;
-    var d = b.package.root.openDir(io, dir, .{ .iterate = true }) catch std.debug.panic("can't read {s}", .{dir});
+    var d = root.openDir(io, dir, .{ .iterate = true }) catch std.debug.panic("can't read {s}", .{dir});
     defer d.close(io);
     var walker = d.walk(b.allocator) catch @panic("out of memory");
     defer walker.deinit(io);
     var files: std.ArrayList([]const u8) = .empty;
     while (walker.next(io) catch std.debug.panic("can't read {s}", .{dir})) |e| {
-        if (e.kind == .directory) b.dependOnDirectoryMetadata(b.path(b.pathJoin(&.{ dir, e.path })));
         if (e.kind == .file and std.mem.endsWith(u8, e.basename, ext)) files.append(b.allocator, b.dupe(e.path)) catch @panic("out of memory");
     }
     return files.items;

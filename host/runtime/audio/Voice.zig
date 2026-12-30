@@ -32,6 +32,9 @@ loop: Loop = undefined,
 samples: []f32 = &.{},
 chunk_frames: usize = 0,
 
+/// A chunk's room to mix in, before it's fitted to two speakers.
+mixed: []f32 = &.{},
+
 /// Our thread's.
 stream: ?wasapi.Stream = null,
 
@@ -150,6 +153,7 @@ pub fn create(things: *Things, sound: W.Sound, options: W.PlayOptions) !*Voice {
             v.source.given.forget();
             sound.drop();
             x.a.free(v.samples);
+            x.a.free(v.mixed);
             x.a.destroy(v);
         }
         const said = sound.info();
@@ -179,6 +183,7 @@ fn prepare(v: *Voice, info: audio.Info, loop: ?W.SoundLoop) error{OutOfMemory}!v
     v.info = info;
     v.loop = if (loop) |l| .{ .start = l.start, .end = l.end } else .{ .start = 0, .end = info.length };
     v.chunk_frames = @max(info.rate / 8, 1);
+    v.mixed = try v.of.a.alloc(f32, v.chunk_frames * info.mixed().channels);
     v.samples = try v.of.a.alloc(f32, v.chunk_frames * chunk_count * info.channels);
 }
 
@@ -202,6 +207,7 @@ fn destroy(t: *Things.Thing) void {
         a.free(v.source.file.bytes);
     }
     a.free(v.samples);
+    a.free(v.mixed);
     a.destroy(v);
 }
 
@@ -375,7 +381,13 @@ fn write(v: *Voice, s: *wasapi.Stream) wasapi.Error!bool {
         var now = v.layers;
         for (&now) |*x| x.* *= v.volume;
         const count = v.info.layers;
-        audio.mix(from, channels, (v.was orelse now)[0..count], now[0..count], try s.space(n));
+        const was = (v.was orelse now)[0..count];
+        const to = try s.space(n);
+        if (s.stereo) |*stereo| {
+            const mixed = v.mixed[0 .. n * stereo.channels];
+            audio.mix(from, channels, was, now[0..count], mixed);
+            stereo.fold(mixed, to);
+        } else audio.mix(from, channels, was, now[0..count], to);
         v.was = now;
         try s.wrote(n);
         v.written += n;
@@ -432,7 +444,7 @@ fn load(v: *Voice) !void {
     const a = v.of.a;
     const bytes = Audio.systemAlloc(a, v.source.system) orelse return error.NotFound;
     errdefer a.free(bytes);
-    var decoder: audio.Decoder = try .open(a, bytes, .{});
+    var decoder: audio.Decoder = try .open(a, bytes, .wav, .{});
     errdefer decoder.close();
     try v.prepare(decoder.info(), null);
     v.source = .{ .file = .{ .bytes = bytes, .decoder = decoder } };
@@ -551,7 +563,7 @@ pub const tests = struct {
         runtime: @import("skry_rt_zig").Runtime,
 
         pub fn info(c: *Counting) W.SoundInfo {
-            return .{ .rate = 8000, .channels = 1, .length = c.length, .loop = .from(c.loop) };
+            return .{ .codec = .from("counts"), .rate = 8000, .channels = 1, .length = c.length, .loop = .from(c.loop) };
         }
 
         pub fn read(c: *Counting, at: u64, count: u64) W.AudioError.Error!wraith.Skry.Blob {
@@ -611,6 +623,7 @@ pub const tests = struct {
         {
             var v = try quiet(&x, steps(), null);
             defer a.free(v.samples);
+            defer a.free(v.mixed);
             v.readAhead();
             try testing.expectEqual(2, v.count);
             try testing.expect(v.is_read);
@@ -621,6 +634,7 @@ pub const tests = struct {
         {
             var v = try quiet(&x, steps(), .{ .start = 4, .end = 10 });
             defer a.free(v.samples);
+            defer a.free(v.mixed);
             v.loops = true;
             v.readAhead();
             try testing.expectEqual(chunk_count, v.count);
@@ -642,6 +656,7 @@ pub const tests = struct {
             // A loop that's shorter than a chunk
             var v = try quiet(&x, steps(), .{ .start = 2, .end = 5 });
             defer a.free(v.samples);
+            defer a.free(v.mixed);
             v.loops = true;
             v.readAhead();
             try expectFrames(&v, 0, samplesOf(&.{ 0, 1, 2, 3, 4, 2, 3, 4 }));

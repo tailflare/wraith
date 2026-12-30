@@ -175,6 +175,18 @@ fn adpcmOf(f: []const u8, block: u16, channels: u16) error{Unreadable}!Adpcm {
     return .{ .block = block, .frames = @intCast(@min(fit, frames)), .coefficients = coefficients[0 .. @as(usize, pairs) * 4] };
 }
 
+pub fn codec(w: *const Wav) []const u8 {
+    return switch (w.sample) {
+        .u8 => "PCM, 8 bit",
+        .i16 => "PCM, 16 bit",
+        .i24 => "PCM, 24 bit",
+        .i32 => "PCM, 32 bit",
+        .f32 => "PCM, 32 bit floats",
+        .f64 => "PCM, 64 bit floats",
+        .adpcm => "Microsoft ADPCM",
+    };
+}
+
 fn sampleSize(w: *const Wav) usize {
     return switch (w.sample) {
         .u8 => 1,

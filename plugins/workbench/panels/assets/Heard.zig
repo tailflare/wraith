@@ -76,6 +76,12 @@ fn sounds(h: *const Heard, a: std.mem.Allocator) ![]const Items.Item {
     return out.items;
 }
 
+/// The one that's shown, or 0 for an asset with only one.
+pub fn item(h: *const Heard, a: std.mem.Allocator) !u64 {
+    const all = try h.sounds(a);
+    return if (h.at < all.len) all[h.at].id() else 0;
+}
+
 fn show(h: *Heard, a: std.mem.Allocator, x: *const W.Asset) void {
     if (!h.items.any) return h.sound.show(x.number, 0, Sound.nameOf(a, x.ids.slice(), ""));
     const all = h.sounds(a) catch return;
