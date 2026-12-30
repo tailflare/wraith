@@ -623,6 +623,33 @@ test "a live part's built by itself, and a list's rows as they're scrolled to" {
     try testing.expectEqual(scrolled, t.p.tree.?.root.last.?.what.list.span);
 }
 
+test "a list starts at its row, and stays where it's scrolled to from there" {
+    const At = struct {
+        fn build(x: *@This(), ui: Ui.View) void {
+            ui.listAt(1000, 20, 500, .init(x, row));
+        }
+
+        fn row(_: *@This(), ui: Ui.View, _: u64) void {
+            ui.text("Row");
+        }
+    };
+    var x: At = .{};
+    var t: Test = undefined;
+    try t.init(&x, At.build);
+    defer t.deinit();
+    t.frames(5);
+    const span = t.p.tree.?.root.last.?.what.list.span;
+    try testing.expect(span.from < 500 and span.to > 500 and span.from > 400 and span.to < 600);
+    t.s.mouse(.{ .x = 100, .y = 100 });
+    for (0..40) |_| {
+        t.s.wheel(0, 5);
+        t.frames(1);
+    }
+    t.p.changed();
+    t.frames(20);
+    try testing.expect(t.p.tree.?.root.last.?.what.list.span.from < span.from);
+}
+
 test "a button's busy till its work's done, even if the panel's gone by then" {
     var x: Long = .{};
     var t: Test = undefined;

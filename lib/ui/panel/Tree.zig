@@ -231,7 +231,7 @@ pub const What = union(enum) {
 
     line,
     live: struct { ms: u32, build: Build, part: ?*Tree = null },
-    list: struct { count: u64, height: f32, row: Given("list", 3), span: Span = .{ .from = 0, .to = 0 }, part: ?*Tree = null },
+    list: struct { count: u64, height: f32, at: ?u64 = null, row: Given("list", 3), span: Span = .{ .from = 0, .to = 0 }, part: ?*Tree = null },
     finder: struct { hint: [:0]const u8, text: [:0]const u8, count: u64, height: f32, at: u64, seen: u32, full: bool, none: [:0]const u8, row: Given("finder", 4), typed: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7), span: Span = .{ .from = 0, .to = 0 }, part: ?*Tree = null },
     table: Rowed,
     lines: struct { limit: u64, none: [:0]const u8, since: Given("lines", 3), cleared: Given("lines", 4) },

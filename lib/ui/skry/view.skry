@@ -395,4 +395,7 @@ trait View {
 
     /// A sheet beside the panel, level with this place and over what's there, shown while it's built. The rest can still be used. `closed` is called on Escape, and on a click away from both it and this place. As big as `size`, or as there's room for.
     fn aside(size: Math.Vec2f, closed: fn(escaped: bool) void) View;
+
+    /// As `list`, scrolled to row `at` as it first appears.
+    fn listAt(count: u64, height: f32, at: u64, row: fn(ui: View, index: u64) void) void;
 }

@@ -391,7 +391,15 @@ pub fn finder(v: *Builder, hint: []const u8, has: []const u8, rows: Ui.Finding, 
 }
 
 pub fn list(v: *Builder, count: u64, height: f32, each: Given("list", 3)) void {
-    const n = v.add(.{ .list = .{ .count = count, .height = @max(height, 1), .row = v.dropLater(each) } }) orelse return;
+    v.listed(count, height, null, v.dropLater(each));
+}
+
+pub fn listAt(v: *Builder, count: u64, height: f32, at: u64, each: Given("listAt", 4)) void {
+    v.listed(count, height, at, v.dropLater(each));
+}
+
+fn listed(v: *Builder, count: u64, height: f32, at: ?u64, each: Given("list", 3)) void {
+    const n = v.add(.{ .list = .{ .count = count, .height = @max(height, 1), .at = at, .row = each } }) orelse return;
     const l = &n.what.list;
     l.span = v.t.from.rows.get(n.id) orelse .{ .from = 0, .to = Tree.first_rows };
     v.fill(n, Tree.rowsOf(v.t.from, n, &l.span));

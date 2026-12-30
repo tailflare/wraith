@@ -73,6 +73,9 @@ const State = struct {
     /// An active chord started taking a key, or a field has had the keyboard.
     asked: bool = false,
 
+    /// A list has been scrolled to where it starts.
+    placed: bool = false,
+
     /// When a live part was last due.
     due: f64 = 0,
 

@@ -223,7 +223,14 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
                 }
             };
         },
-        .list => |v| x.rows(n, r, v),
+        .list => |v| {
+            if (v.at) |i| if (x.l.state(n.id)) |k| if (!k.placed) {
+                k.placed = true;
+                const top = r.y + @as(f32, @floatFromInt(i)) * v.height;
+                c.ImGui_SetScrollY(c.ImGui_GetScrollY() + top - x.view.y - (x.view.h - v.height) / 2);
+            };
+            x.rows(n, r, v);
+        },
         .finder => |v| controls.finder(x, n, r, v),
         .table => |*v| tables.paint(x, n, r, v),
         .lines => |v| lines.paint(x, n, r, v),

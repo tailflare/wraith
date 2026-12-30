@@ -414,6 +414,10 @@ pub fn list(r: *Relay, count: u64, height: f32, each: Given("list", 3)) void {
     r.ui.list(count, height, r.held(each));
 }
 
+pub fn listAt(r: *Relay, count: u64, height: f32, at: u64, each: Given("listAt", 4)) void {
+    r.ui.listAt(count, height, at, r.held(each));
+}
+
 pub fn tableOf(r: *Relay, columns: []const Ui.Column, keys: []const u64, each: Given("tableOf", 3)) Ui.Table {
     const made = r.ui.tableOf(columns, keys, r.held(each));
     const t = r.of.room.?.arena.allocator().create(Table) catch return .from(&Table.nowhere);
