@@ -11,4 +11,7 @@ namespace Wraith.Studio;
 
     /// The camera orbits where it is now.
     [Label("Orbit selection"), Key("F")] orbit: []const Ui.Chord,
+
+    /// The camera turns to it from where it is.
+    [Label("Face selection"), Key("G")] face: []const Ui.Chord,
 }

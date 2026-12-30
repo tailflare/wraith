@@ -141,6 +141,7 @@ fn rate(p: *Picture, ui: Ui.View) void {
 fn keys(p: *Picture, d: Ui.Draw) void {
     if (p.api.windows().mouse().buttons.right) return;
     if (d.pressed(p.commands.keys.now.orbit.slice())) p.commands.focus();
+    if (d.pressed(p.commands.keys.now.face.slice())) p.mover.face();
     if (!p.handles.up.load(.acquire)) return;
     inline for (modes) |m| if (d.pressed(@field(p.commands.keys.now, m.key).slice())) p.handles.mode.store(m.mode, .release);
     if (d.pressed(p.commands.keys.now.@"align".slice())) p.handles.alignment.store(switch (p.handles.alignment.load(.acquire)) {

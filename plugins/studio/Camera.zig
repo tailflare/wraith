@@ -28,6 +28,8 @@ pub fn strip(p: *Camera, ui: Ui.View) void {
     ui.with(.{ .key = .from("who"), .width = 92, .icon = .from("video"), .cut = true, .tone = if (p.mover.state() == .game) .soft else .warning }).text(if (!can) "Can't move" else p.said());
     p.whose(ui, can);
     p.modes(ui, can);
+    const has_picks = p.mover.hasPicks();
+    ui.with(.{ .key = .from("face"), .enabled = can and has_picks, .icon = .from("scan-eye"), .tip = .from(if (has_picks) "Turn to the selection from here. [[key:G]]" else "Select something to face first") }).button("Face selected", .init(p.mover, Mover.face));
     const entity = active orelse return;
     const pinned = p.pinnedOf(&.{entity});
     ui.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(pin_tip) }).button("", .init(p, pinActive));

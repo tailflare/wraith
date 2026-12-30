@@ -40,7 +40,7 @@ pub const Place = struct {
 };
 
 /// To be done on the game's thread, by the flown view or Studio's own picture.
-const Ask = struct { around: Around, by_flown: bool };
+const Ask = struct { around: Around, by_flown: bool = false, only_turns: bool = false };
 
 a: std.mem.Allocator,
 api: W.Api,
@@ -254,7 +254,15 @@ pub fn hasPicks(m: *const Mover) bool {
 pub fn setAround(m: *Mover, to: Around) void {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
-    m.ask = .{ .around = to, .by_flown = false };
+    m.ask = .{ .around = to };
+}
+
+/// Turns to the selection from where it is, if that isn't only cameras.
+pub fn face(m: *Mover) void {
+    if (!m.isPossible() or !m.hasPicks()) return;
+    m.lock.lockUncancelable(io);
+    defer m.lock.unlock(io);
+    m.ask = .{ .around = .picks, .only_turns = true };
 }
 
 /// What it orbits, or null.
@@ -418,6 +426,7 @@ fn goAbout(m: *Mover, ask: Ask) void {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
     const x = (if (ask.by_flown) m.flown() else null) orelse m.control;
+    if (ask.only_turns) return x.face(at);
     x.orbit(null);
     x.orbit(.{ .at = at });
 }

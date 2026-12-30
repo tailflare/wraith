@@ -237,8 +237,15 @@ const Steps = struct {
         try heard.wait(s, 2);
         try testing.expectApproxEqAbs(4, middle.distance(heard.last.drawn.place.position), 1e-3);
         try testing.expectApproxEqAbs(4, control.orbiting().?.distance.get().?, 1e-9);
-        control.orbit(null);
+
+        // It turns from where it is, and orbits no more
+        const from = heard.last.drawn.place.position;
+        shots.places[1].position = from;
+        control.face(from.add(.init(10, 0, 0)));
         try testing.expect(control.orbiting() == null);
+        try heard.wait(s, 3);
+        try testing.expect(heard.last.drawn.place.position.approxEql(from, 1e-3));
+        try testing.expect(heard.last.drawn.place.rotation.rotate(.init(0, 0, 1)).approxEql(.init(1, 0, 0), 1e-2));
 
         // Choosing another leaves the one before where it is
         shots.places[1].position = .init(100, 0, 0);
@@ -249,7 +256,7 @@ const Steps = struct {
         shots.places[0].position = .init(1, 2, 3);
         control.choose(shots.ends[0]);
         s.frame();
-        try testing.expectEqual(3, heard.count);
+        try testing.expectEqual(4, heard.count);
         try testing.expectEqual(shots.ends[1], heard.last.camera);
         s.frame();
         try testing.expect(control.view().?.position.approxEql(.init(1, 2, 3), 1e-9));

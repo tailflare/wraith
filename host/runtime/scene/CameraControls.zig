@@ -141,6 +141,9 @@ pub const Control = struct {
     /// Null until it's had a camera.
     flight: ?Flight = null,
 
+    /// It's to turn to this, from where it is.
+    faces: ?math.Vec3d = null,
+
     /// It's to orbit this.
     around: ?W.CameraOrbit = null,
 
@@ -235,6 +238,7 @@ pub const Control = struct {
         defer x.of.lock.unlock();
         x.put = to;
         x.wanted = null;
+        x.faces = null;
         x.takes();
     }
 
@@ -243,6 +247,7 @@ pub const Control = struct {
         x.of.lock.lock();
         defer x.of.lock.unlock();
         x.till = till;
+        x.faces = null;
         if (x.flight == null or x.put != null or (x.around != null and x.circle == null)) x.wanted = to else x.head(to);
         x.takes();
     }
@@ -251,6 +256,7 @@ pub const Control = struct {
         const till = x.of.settledBy();
         x.of.lock.lock();
         defer x.of.lock.unlock();
+        x.faces = null;
         const to = around orelse {
             x.circle = null;
             x.around = null;
@@ -262,6 +268,18 @@ pub const Control = struct {
             o.lookAt(to.at);
             if (to.distance.get()) |far| o.to_distance = Orbit.allowed(far);
         }
+        x.till = till;
+        x.takes();
+    }
+
+    pub fn face(x: *Control, at: math.Vec3d) void {
+        const till = x.of.settledBy();
+        x.of.lock.lock();
+        defer x.of.lock.unlock();
+        x.circle = null;
+        x.around = null;
+        x.far = null;
+        x.faces = at;
         x.till = till;
         x.takes();
     }
@@ -349,6 +367,7 @@ pub const Control = struct {
             p.position = p.position.add(by);
         };
         if (x.around) |*a| a.at = a.at.add(by);
+        if (x.faces) |*at| at.* = at.add(by);
         if (x.circle) |*o| o.centre = o.centre.add(by);
         if (x.left) |*l| {
             shiftView(&l.from, by);
@@ -395,6 +414,7 @@ pub const Control = struct {
         if (x.flownNow() != null) return;
         x.till = 0;
         x.wanted = null;
+        x.faces = null;
         x.leaveOrbit();
         if (x.flight) |*f| f.* = .at(f.now);
     }
@@ -414,6 +434,7 @@ pub const Control = struct {
         x.flight = null;
         x.put = null;
         x.wanted = null;
+        x.faces = null;
         x.began = null;
         x.has_cut = false;
         x.till = 0;
@@ -435,6 +456,12 @@ pub const Control = struct {
         };
         if (x.wanted) |to| x.head(to);
         x.wanted = null;
+        if (x.faces) |at| {
+            var to = f.to.view();
+            to.angles = Orbit.facing(to, at) orelse to.angles;
+            f.goTo(.from(to));
+            x.faces = null;
+        }
         if (!moves) return f.now.view();
         if (x.circle) |*o| f.* = .at(.from(o.step(input))) else f.step(input);
         return f.now.view();

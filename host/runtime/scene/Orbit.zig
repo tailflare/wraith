@@ -48,8 +48,16 @@ pub fn start(view: W.CameraView, centre: Vec3d) Orbit {
         .to_fov = view.fov.get(),
         .fov = view.fov.get(),
     };
-    if (far >= 1e-3) o.turnTo(.init(-std.math.asin(std.math.clamp(way.y / far, -1, 1)), std.math.atan2(way.x, way.z), view.angles.z));
+    if (facing(view, centre)) |to| o.turnTo(to);
     return o;
+}
+
+/// How `view` is turned to look at `at`. Null if it's there already.
+pub fn facing(view: W.CameraView, at: Vec3d) ?Vec3d {
+    const way = at.sub(view.position);
+    const far = way.length();
+    if (far < 1e-3) return null;
+    return .init(-std.math.asin(std.math.clamp(way.y / far, -1, 1)), std.math.atan2(way.x, way.z), view.angles.z);
 }
 
 pub fn step(o: *Orbit, in: Flight.Input) W.CameraView {

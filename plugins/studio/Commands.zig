@@ -149,6 +149,7 @@ pub fn put(x: *Commands, ui: Ui.View) void {
         ui.line();
     } else {
         ui.with(.{ .key = .from("focus"), .enabled = now.things and now.can_fly, .tip = .from("") }).command("Orbit this", x.keys.now.orbit.slice(), .init(x, focus));
+        ui.with(.{ .key = .from("face"), .enabled = now.things and now.can_fly }).command("Face this", x.keys.now.face.slice(), .init(x.camera.mover, Mover.face));
         ui.line();
         ui.with(.{ .key = .from("parent"), .enabled = now.above }).command("Select parent", &.{}, .init(x, pickParents));
     }

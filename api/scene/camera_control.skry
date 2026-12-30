@@ -86,6 +86,9 @@ trait CameraControl: Skry.Owned {
     ///
     ///     control.rests(saveShot);
     fn rests(by: ?fn(rest: CameraRest) void) void;
+
+    /// Turns to a point from where it is, smoothly. It no longer orbits.
+    fn face(at: Math.Vec3d) void;
 }
 
 /// A camera a `LivePicture` shows, to be drawn into a texture.
