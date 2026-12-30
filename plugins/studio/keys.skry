@@ -14,4 +14,7 @@ namespace Wraith.Studio;
 
     /// The camera turns to it from where it is.
     [Label("Face selection"), Key("G")] face: []const Ui.Chord,
+
+    [Label("Duplicate"), Key("Ctrl+D")] duplicate: []const Ui.Chord,
+    [Label("Delete"), Key("Delete")] delete: []const Ui.Chord,
 }

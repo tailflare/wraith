@@ -26,12 +26,14 @@ count: os.atomic.Value(usize) = .init(0),
 
 /// When it's removed.
 const Until = struct {
-    pipeline: *const Phases.Pipeline,
+    /// Null for one that waits for as long as it takes.
+    pipeline: ?*const Phases.Pipeline,
+
     from: u64,
     rounds: u64,
 
     fn isOver(x: Until) bool {
-        return x.pipeline.rounds.load(.monotonic) - x.from > x.rounds;
+        return (x.pipeline orelse return false).rounds.load(.monotonic) - x.from > x.rounds;
     }
 };
 
@@ -107,10 +109,10 @@ pub fn has(d: *Detached, e: W.EntityId) bool {
     return d.all.contains(e);
 }
 
-pub fn add(d: *Detached, a: Allocator, e: W.EntityId, pipeline: *const Phases.Pipeline, rounds: u32) error{OutOfMemory}!void {
+pub fn add(d: *Detached, a: Allocator, e: W.EntityId, pipeline: ?*const Phases.Pipeline, rounds: u32) error{OutOfMemory}!void {
     d.lock.lock();
     defer d.lock.unlock();
-    try d.all.put(a, e, .{ .pipeline = pipeline, .from = pipeline.rounds.load(.monotonic), .rounds = rounds });
+    try d.all.put(a, e, .{ .pipeline = pipeline, .from = if (pipeline) |x| x.rounds.load(.monotonic) else 0, .rounds = rounds });
     d.count.store(d.all.count(), .seq_cst);
 }
 

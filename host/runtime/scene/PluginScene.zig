@@ -35,6 +35,7 @@ const Scene = @import("Scene.zig");
 const Space = @import("Space.zig");
 const Stored = @import("Stored.zig");
 const Made = @import("Made.zig");
+const Making = @import("Making.zig");
 const Watcher = @import("Watcher.zig");
 const Types = @import("../types/Types.zig");
 const Problem = @import("../game/Names.zig").Problem;
@@ -98,7 +99,7 @@ views: Pool(View),
 pub const Components = W.Components(Skry.AnyValue);
 
 /// What a function of `Components` called `name` takes first.
-fn Taken(comptime name: []const u8, comptime i: usize) type {
+pub fn Taken(comptime name: []const u8, comptime i: usize) type {
     return @typeInfo(@TypeOf(@field(Components, name))).@"fn".param_types[i + 1].?;
 }
 
@@ -159,6 +160,7 @@ pub const Handle = struct {
         .raw = tableRaw,
         .unneeded = tableUnneeded,
         .lacks = tableLacks,
+        .maker = tableMaker,
         .hide = tableHide,
     };
 
@@ -279,6 +281,30 @@ pub const Handle = struct {
             if (err == error.OutOfMemory) h.of.say("out of memory to say what {s} lacks", .{h.component.name});
             return .none;
         };
+    }
+
+    fn tableMaker(self: ?*anyopaque, P: Skry.TypeId, when: W.When, make_: Making.Maker.Make, free: Making.Maker.Free, describe: Making.Maker.Describe) callconv(.c) Skry.Owned {
+        const h = given(self);
+        return h.makeBy(P, when, make_, free, describe) catch |err| {
+            if (err == error.OutOfMemory) h.of.say("out of memory to make {s}", .{h.component.name});
+            make_.drop();
+            free.drop();
+            describe.drop();
+            return .none;
+        };
+    }
+
+    fn makeBy(h: *Handle, P: Skry.TypeId, when: W.When, make_: Making.Maker.Make, free: Making.Maker.Free, describe: Making.Maker.Describe) error{ OutOfMemory, Closing, Failed }!Skry.Owned {
+        if (!h.component.is_made_from) {
+            h.of.say("can't make {s}, it isn't state with MadeFrom", .{h.component.name});
+            return error.Failed;
+        }
+        const at_ = pointOf(h.of.things, P, when) orelse return error.Failed;
+        if (at_.phase.pipeline.is_pooled) {
+            h.of.say("{s} can't be made in {s}, as its Pipeline has fields, so each round is only for them", .{ h.component.name, P.name.slice() });
+            return error.Failed;
+        }
+        return Making.Maker.create(h, at_.phase, at_.when, make_, free, describe);
     }
 
     fn tableShow(self: ?*anyopaque, ui: Ui.View, entities: skry.ConstSlice(W.EntityId), changed: Drawn.Changed) callconv(.c) void {
@@ -638,6 +664,7 @@ const nothing: Components.Table = .{
     .raw = Nothing.raw,
     .unneeded = Nothing.unneeded,
     .lacks = Nothing.lacks,
+    .maker = Nothing.maker,
     .hide = Nothing.hide,
 };
 
@@ -706,6 +733,13 @@ const Nothing = struct {
     }
 
     fn lacks(_: ?*anyopaque, _: skry.ConstSlice(skry.String)) callconv(.c) Skry.Owned {
+        return .none;
+    }
+
+    fn maker(_: ?*anyopaque, _: Skry.TypeId, _: W.When, make_: Making.Maker.Make, free: Making.Maker.Free, describe: Making.Maker.Describe) callconv(.c) Skry.Owned {
+        make_.drop();
+        free.drop();
+        describe.drop();
         return .none;
     }
 
@@ -961,6 +995,43 @@ pub fn view(p: *PluginScene) W.SceneView {
     };
     v.* = .{ .of = p, .epoch = epoch, .listed = p.scene.listed.load(.acquire), .arena = v.arena };
     return .from(v);
+}
+
+pub fn create(p: *PluginScene, T: Skry.TypeId, from: *const Skry.AnyValue, at: W.Transform) skry.Result(W.SceneError, W.EntityId) {
+    const h = p.handles.get(p.scene.a, p, T) orelse return .from(@as(Error!W.EntityId, rt.explain(p.things.tasks.runtime, error.NotFound, "unknown component. Check the log", .{})));
+    return .from(p.created(h.component.name, Making.createFrom(p.scene, h, from, at, &p.history.pending)));
+}
+
+pub fn createNamed(p: *PluginScene, component: []const u8, at: W.Transform) Error!W.EntityId {
+    return p.created(component, Making.createNamed(p.scene, p.things, component, at, &p.history.pending));
+}
+
+pub fn duplicate(p: *PluginScene, entity: W.EntityId, at: W.Transform) Error!W.EntityId {
+    return Making.duplicate(p.scene, p.things, entity, at, &p.history.pending) catch |err| {
+        if (err == error.NotFound and p.scene.has(entity)) return rt.explain(p.things.tasks.runtime, error.NotFound, "nothing says what entity {d} is made from", .{@backingInt(entity)});
+        return p.explained(entity, "", "", err);
+    };
+}
+
+pub fn delete(p: *PluginScene, entity: W.EntityId) Error!void {
+    Making.delete(p.scene, entity, &p.history.pending) catch |err| {
+        if (err == error.Invalid) return rt.explain(p.things.tasks.runtime, error.Invalid, "entity {d} is the game's, and only one that was created can be deleted", .{@backingInt(entity)});
+        return p.explained(entity, "", "", err);
+    };
+}
+
+pub fn clear(p: *PluginScene) void {
+    Making.clear(p.scene, p.history.history) catch p.say("out of memory to clear the scene", .{});
+}
+
+/// Its error, explained.
+fn created(p: *PluginScene, component: []const u8, result: Scene.Error!W.EntityId) Error!W.EntityId {
+    const runtime = p.things.tasks.runtime;
+    return result catch |err| switch (err) {
+        error.OutOfMemory => rt.explain(runtime, error.Failed, "out of memory", .{}),
+        error.NotFound => rt.explain(runtime, error.NotFound, "no component {s}", .{component}),
+        error.Invalid, error.ReadOnly => rt.explain(runtime, error.Invalid, "{s} isn't what an entity's made from, or its value is invalid", .{component}),
+    };
 }
 
 pub fn addEntity(p: *PluginScene, handle: W.GameHandle) W.EntityId {

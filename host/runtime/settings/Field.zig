@@ -380,6 +380,13 @@ pub fn isEntity(u: *const Unit, t: Unit.TypeId) bool {
     };
 }
 
+pub fn isPart(u: *const Unit, t: Unit.TypeId) bool {
+    return switch (u.resolved(t)) {
+        .decl => |d| std.mem.eql(u8, u.decl(d).name, "Wraith.PartId"),
+        else => false,
+    };
+}
+
 fn isChord(u: *const Unit, t: Unit.TypeId) bool {
     return switch (u.resolved(t)) {
         .decl => |d| std.mem.eql(u8, u.decl(d).name, "Wraith.Ui.Chord"),

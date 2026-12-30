@@ -5,6 +5,7 @@ const os = @import("lib_os");
 const wraith = @import("wraith");
 const Details = @import("Details.zig");
 const PluginScene = @import("PluginScene.zig");
+const Answers = @import("../game/Answers.zig");
 const Relay = @import("../drawers/Relay.zig");
 const Things = @import("../Things.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -72,6 +73,12 @@ const Nothing = struct {
     }
 
     pub fn show(_: *Nothing, _: Ui.View, _: []const W.Pick) void {}
+
+    pub fn titles(_: *Nothing, _: []const W.Pick) []const skry.String {
+        return &.{};
+    }
+
+    pub fn showTitled(_: *Nothing, _: Ui.View, _: []const W.Pick, _: []const u8) void {}
 
     pub fn changes(_: *Nothing, _: []const W.Pick) u64 {
         return 0;
@@ -173,11 +180,44 @@ const Named = struct {
         }
     }
 
-    pub fn show(x: *Named, ui: Ui.View, picks: []const W.Pick) void {
-        x.describe(ui, picks) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
+    pub fn titles(x: *Named, picks: []const W.Pick) []const skry.String {
+        return x.titlesOf(picks) catch &.{};
     }
 
-    fn describe(x: *Named, ui: Ui.View, picks: []const W.Pick) error{OutOfMemory}!void {
+    fn titlesOf(x: *Named, picks: []const W.Pick) error{OutOfMemory}![]const skry.String {
+        const a = try Answers.fresh();
+        const s = x.of.everyones();
+        var out: std.ArrayList(skry.String) = .empty;
+        s.lock.lock();
+        defer s.lock.unlock();
+        for (s.all.items) |one| {
+            if (!std.mem.eql(u8, one.where, x.name)) continue;
+            const is_in = for (out.items) |t| {
+                if (std.mem.eql(u8, t.slice(), one.title)) break true;
+            } else false;
+            if (is_in) continue;
+            for (picks) |pick| if (x.of.scene.scene.fits(pick, one.component, one.without)) {
+                try out.append(a, .from(try a.dupe(u8, one.title)));
+                break;
+            };
+        }
+        return out.items;
+    }
+
+    pub fn show(x: *Named, ui: Ui.View, picks: []const W.Pick) void {
+        x.build(ui, picks, null);
+    }
+
+    pub fn showTitled(x: *Named, ui: Ui.View, picks: []const W.Pick, title: []const u8) void {
+        x.build(ui, picks, title);
+    }
+
+    fn build(x: *Named, ui: Ui.View, picks: []const W.Pick, title: ?[]const u8) void {
+        x.describe(ui, picks, title) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
+    }
+
+    /// Those titled `title`, or all with their titles.
+    fn describe(x: *Named, ui: Ui.View, picks: []const W.Pick, title: ?[]const u8) error{OutOfMemory}!void {
         const p = x.of;
         const drawers = &p.things.display.drawers;
         const room = try drawers.scratch.take();
@@ -189,14 +229,16 @@ const Named = struct {
         const all = try p.everyones().those(a, x.name);
         for (all) |one| {
             defer one.leave();
+            if (title) |t| if (!std.mem.eql(u8, one.title, t)) continue;
             var n: usize = 0;
             for (picks) |pick| if (p.scene.scene.fits(pick, one.component, one.without)) {
                 its[n] = pick;
                 n += 1;
             };
             if (n == 0) continue;
-            const in = ui.with(.{ .key = .from(std.fmt.bufPrint(says, "{d}", .{one.id}) catch unreachable) }).section(one.title);
-            if (n < picks.len) in.corner().with(.{ .tone = .quiet, .size = .small }).text(std.fmt.bufPrint(says, "{d} of {d}", .{ n, picks.len }) catch unreachable);
+            const keyed = ui.with(.{ .key = .from(std.fmt.bufPrint(says, "{d}", .{one.id}) catch unreachable) });
+            const in = if (title == null) keyed.section(one.title) else keyed.column();
+            if (n < picks.len) (if (title == null) in.corner() else in).with(.{ .tone = .quiet, .size = .small }).text(std.fmt.bufPrint(says, "{d} of {d}", .{ n, picks.len }) catch unreachable);
             const C = struct { one: *Details.Section, ui: Ui.View, picks: []const W.Pick };
             const theirs = one.thing.things;
             theirs.tasks.runInGame(C{ .one = one, .ui = in, .picks = its[0..n] }, struct {

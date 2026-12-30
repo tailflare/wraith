@@ -2799,8 +2799,10 @@ test "details have each section that's for any of what's picked, with only those
     const Shower = struct {
         of: W.Details,
         picks: []const W.Pick,
+        title: ?[]const u8 = null,
 
         fn build(x: *@This(), ui: Ui.View) void {
+            if (x.title) |title| return x.of.showTitled(ui, x.picks, title);
             x.of.show(ui, x.picks);
         }
     };
@@ -2835,6 +2837,26 @@ test "details have each section that's for any of what's picked, with only those
     try testing.expectEqual(two, late.last);
     try testing.expectEqualStrings("1 of 2", sections.first.?.corner.?.first.?.what.text);
     try testing.expectEqual(0, other.count);
+
+    // Each title once, and those with it in a panel of their own
+    var more: Section = .{};
+    const second = theirs.addNamed("Example.Pace", .{ .title = .from("Early"), .order = 9 }, .init(&more, Section.draw));
+    const titles = mine.titles(shower.picks);
+    try testing.expectEqual(2, titles.len);
+    try testing.expectEqualStrings("Early", titles[0].slice());
+    try testing.expectEqualStrings("Late", titles[1].slice());
+    try testing.expectEqual(0, mine.titles(&.{}).len);
+    late.count = 0;
+    shower.title = "Early";
+    panel.changed();
+    panel.run();
+    const titled = panel.tree.?.root.first.?;
+    try testing.expect(titled.what != .section and titled.next != null and titled.next.?.next == null);
+    try testing.expectEqualStrings("1 of 2", titled.first.?.what.text);
+    try testing.expectEqual(1, more.count);
+    try testing.expectEqual(0, late.count);
+    shower.title = null;
+    second.drop();
 
     const was = mine.changes(shower.picks);
     try testing.expectEqual(was, mine.changes(shower.picks));

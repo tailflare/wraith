@@ -346,12 +346,32 @@ pub fn step(h: *History, p: *Pending, plugin: []const u8, title: []const u8, joi
 pub fn leave(h: *History, system: *System) void {
     h.lock.lock();
     defer h.lock.unlock();
+    h.takeOut(&.{system});
+}
+
+/// Undoes all of `systems`' changes, and takes them out for good, with what was undone or set aside.
+pub fn undoAll(h: *History, systems: []const *System) error{OutOfMemory}!void {
+    var arena: std.heap.ArenaAllocator = .init(h.a);
+    defer arena.deinit();
+    var changes: std.ArrayList(Change) = .empty;
+    {
+        h.lock.lock();
+        defer h.lock.unlock();
+        for (h.done.items) |*x| for (x.changes) |c| if (std.mem.findScalar(*System, systems, c.what.system) != null) try changes.append(arena.allocator(), c);
+        begin(changes.items);
+        h.takeOut(systems);
+    }
+    change(changes.items, .undo);
+}
+
+/// Under the lock.
+fn takeOut(h: *History, systems: []const *System) void {
     h.revision += 1;
     for ([_]*std.ArrayList(Step){ &h.done, &h.undone, &h.aside }) |list| {
         var n: usize = 0;
         for (list.items) |*x| {
             var left: usize = 0;
-            for (x.changes) |c| if (c.what.system == system) c.unref() else {
+            for (x.changes) |c| if (std.mem.findScalar(*System, systems, c.what.system) != null) c.unref() else {
                 x.changes[left] = c;
                 left += 1;
             };

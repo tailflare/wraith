@@ -25,6 +25,7 @@ const Applying = @import("Applying.zig");
 const Detached = @import("Detached.zig");
 const History = @import("../history/History.zig");
 const Live = @import("Live.zig");
+const Making = @import("Making.zig");
 const list = @import("../collections/list.zig");
 const Reader = @import("Reader.zig");
 const ReadIn = @import("ReadIn.zig");
@@ -164,6 +165,16 @@ detached_type: *const Component = undefined,
 detached_ones: *Kind = undefined,
 
 detached: Detached = .{},
+
+/// Every one that's been created, there or not. Under the lock.
+created: std.array_hash_map.Auto(W.EntityId, Making.Created) = .empty,
+
+/// The API's `Created` and `NotMade`.
+created_type: *const Component = undefined,
+
+created_ones: *Kind = undefined,
+not_made_type: *const Component = undefined,
+not_made_ones: *Kind = undefined,
 active_camera_override: *const Component = undefined,
 skeleton: *const Component = undefined,
 skeleton_override: *const Component = undefined,
@@ -249,8 +260,8 @@ pub const Known = struct {
     /// The plugins that added it. It exists while there's at least one.
     by: std.ArrayList(*const Things) = .empty,
 
-    /// Who asked for it first. It's forgotten with them if it's never there and nothing names it.
-    asked: *const Things,
+    /// Who asked for it first. It's forgotten with them if it's never there and nothing names it. Null for one that was created.
+    asked: ?*const Things,
 
     /// How many times components name it, which is how long it's known if it's never there.
     refs: usize = 0,
@@ -280,6 +291,9 @@ pub const Kind = struct {
 
     /// The newest last.
     appliers: std.ArrayList(*Applier) = .empty,
+
+    /// What makes the game's objects from it, the newest last.
+    makers: std.ArrayList(*Making.Maker) = .empty,
 
     /// What plugins say not to show of it.
     lacking: std.ArrayList(*Lacking) = .empty,
@@ -350,7 +364,12 @@ pub const Kind = struct {
         return host;
     }
 
+    pub fn maker(k: *const Kind) ?*Making.Maker {
+        return k.makers.getLastOrNull();
+    }
+
     pub fn applied(k: *const Kind) W.Applied {
+        if (k.makers.items.len > 0) return .yes;
         const h = k.applier() orelse return if (k.goes_on) |x| (if (x.written_by > 0) .yes else .no) else .no;
         if (h.by_host) return if ((k.needs orelse return .no).written_by > 0) .yes else .no;
         return if (h.heard == null) .unneeded else .yes;
@@ -508,6 +527,14 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const 
             s.detached_type = c;
             s.detached_ones = k;
         }
+        if (std.mem.eql(u8, c.name, "Wraith.Created")) {
+            s.created_type = c;
+            s.created_ones = k;
+        }
+        if (std.mem.eql(u8, c.name, "Wraith.NotMade")) {
+            s.not_made_type = c;
+            s.not_made_ones = k;
+        }
         if (std.mem.eql(u8, c.name, "Wraith.ActiveCameraOverride")) {
             s.active_camera_override = c;
             s.active_camera_overrides = k;
@@ -579,6 +606,12 @@ pub fn settleReading(s: *Scene) void {
 
 /// Once no plugin's left.
 pub fn deinit(s: *Scene) void {
+    while (s.created.count() > 0) {
+        const e = s.created.keys()[s.created.count() - 1];
+        if (s.tree.has(e)) s.drop(e);
+        s.forgetCreated(e);
+    }
+    s.created.deinit(s.a);
     for (s.unposed.values()) |*x| x.deinit(s.a);
     s.unposed.deinit(s.a);
     s.posed_at.deinit(s.a);
@@ -613,6 +646,7 @@ pub fn deinit(s: *Scene) void {
         k.declared.deinit(s.a);
         k.appliers.deinit(s.a);
         k.lacking.deinit(s.a);
+        k.makers.deinit(s.a);
         s.a.free(k.name);
         s.a.destroy(k);
     }
@@ -643,7 +677,7 @@ pub fn deinit(s: *Scene) void {
 }
 
 /// Who `id` is in the tree, from now until the scene goes. Under the lock.
-fn byOf(s: *Scene, id: []const u8) error{OutOfMemory}!*const Tree.By {
+pub fn byOf(s: *Scene, id: []const u8) error{OutOfMemory}!*const Tree.By {
     if (s.byFound(id)) |b| return b;
     try s.added_by.ensureUnusedCapacity(s.a, 1);
     const b = try s.a.create(Tree.By);
@@ -793,10 +827,9 @@ pub fn fromId(s: *Scene, a: anytype, e: W.EntityId) error{OutOfMemory}!?W.GameHa
 /// The handle `key` was made from, with its text in `a`.
 fn handleOf(a: anytype, key: []const u8) error{OutOfMemory}!?W.GameHandle {
     if (key.len == 0) return null;
-    const kind: W.GameHandleKind = @fromBackingInt(key[0]);
-    if (kind == .text) return .of(.{ .text = .from(try (try a.fresh()).dupe(u8, key[1..])) });
-    const n = std.mem.readInt(u64, key[1..9], .little);
-    return if (kind == .pointer) .of(.{ .pointer = @ptrFromInt(@as(usize, @intCast(n))) }) else .of(.{ .number = n });
+    const at = handleIn(key);
+    if (at.tag == .text) return .of(.{ .text = .from(try (try a.fresh()).dupe(u8, key[1..])) });
+    return at;
 }
 
 /// Under the lock.
@@ -814,8 +847,42 @@ fn know(s: *Scene, things: *const Things, key: []const u8) error{OutOfMemory}!W.
     return e;
 }
 
-/// Forgets an entity that doesn't exist. Call with the lock held.
+/// An id for one with no handle yet. Under the lock.
+pub fn knowNew(s: *Scene) error{OutOfMemory}!W.EntityId {
+    s.handles_lock.lock();
+    defer s.handles_lock.unlock();
+    const e: W.EntityId = @fromBackingInt(s.last + 1);
+    try s.known.put(s.a, e, .{ .key = null, .asked = null });
+    s.last += 1;
+    return e;
+}
+
+/// `things` has it too, now that it's to have an object. Under the lock.
+pub fn addBy(s: *Scene, e: W.EntityId, things: *const Things) error{OutOfMemory}!void {
+    s.handles_lock.lock();
+    defer s.handles_lock.unlock();
+    const x = s.known.getPtr(e).?;
+    if (std.mem.findScalar(*const Things, x.by.items, things) == null) try x.by.append(s.a, things);
+}
+
+pub fn removeBy(s: *Scene, e: W.EntityId, things: *const Things) void {
+    s.handles_lock.lock();
+    defer s.handles_lock.unlock();
+    const x = s.known.getPtr(e) orelse return;
+    _ = x.by.orderedRemove(std.mem.findScalar(*const Things, x.by.items, things) orelse return);
+}
+
+/// The handle `key` was made from, its text in that.
+pub fn handleIn(key: []const u8) W.GameHandle {
+    const kind: W.GameHandleKind = @fromBackingInt(key[0]);
+    if (kind == .text) return .of(.{ .text = .from(key[1..]) });
+    const n = std.mem.readInt(u64, key[1..9], .little);
+    return if (kind == .pointer) .of(.{ .pointer = @ptrFromInt(@as(usize, @intCast(n))) }) else .of(.{ .number = n });
+}
+
+/// Forgets an entity that doesn't exist, but for one that undo can bring back. Call with the lock held.
 fn forgetOne(s: *Scene, e: W.EntityId) void {
+    if (s.created.contains(e)) return s.putAway(e);
     s.handles_lock.lock();
     defer s.handles_lock.unlock();
     var was = s.known.fetchSwapRemove(e).?.value;
@@ -827,6 +894,89 @@ fn forgetOne(s: *Scene, e: W.EntityId) void {
     was.by.deinit(s.a);
     was.waiting.deinit(s.a);
     s.forgetParts(null, e);
+}
+
+/// One that was created is gone, but stays known with its parts, as undo needs them. Under the lock.
+fn putAway(s: *Scene, e: W.EntityId) void {
+    s.dropHandle(e);
+    s.detached.remove(e);
+    s.handles_lock.lock();
+    defer s.handles_lock.unlock();
+    const x = s.known.getPtr(e).?;
+    x.by.clearAndFree(s.a);
+    x.waiting.clearAndFree(s.a);
+}
+
+/// Nothing brings it back now. It can't be there. Under the lock.
+pub fn forgetCreated(s: *Scene, e: W.EntityId) void {
+    var was = s.created.fetchSwapRemove(e).?.value;
+    was.deinit();
+    for (s.kinds.values()) |k| {
+        _ = k.held.swapRemove(e);
+        _ = k.added_held.swapRemove(e);
+    }
+    s.forgetParts(null, e);
+    if (s.known.getPtr(e).?.refs == 0) s.forgetOne(e);
+}
+
+/// Adds one that was created, new or put away. Under the lock.
+fn bringBack(s: *Scene, e: W.EntityId) error{OutOfMemory}!void {
+    const x = s.created.getPtr(e) orelse return;
+    try s.tree.add(s.a, e, x.by);
+    errdefer s.tree.remove(e);
+    try s.detached.add(s.a, e, null, 0);
+    x.asked = 0;
+    s.heard("", e, true);
+    s.markDetached(e) catch s.log.print(.err, "wraith.scene", "out of memory to say an entity is detached", .{});
+    try s.nameNew(e, x.kind);
+    if (s.kinds.get("Wraith.Parent")) |k| {
+        var all = k.values.each();
+        while (all.next()) |one| if (one[1].entities.len > 0 and one[1].entities[0] == e and s.tree.has(one[0])) s.putUnder(one[0], e);
+    }
+    s.moved();
+}
+
+/// It goes by what it's made from till its plugin reads a name.
+fn nameNew(s: *Scene, e: W.EntityId, kind: *const Kind) error{OutOfMemory}!void {
+    const label = (kind.newest() orelse return).label;
+    var value: W.Name = .{ .text = .from(label) };
+    const c = s.name;
+    const name = Stored.create(s.a, c, .at(c.unit, c.variant, c.type, &value)) catch return error.OutOfMemory;
+    defer name.unref();
+    try s.give(s.names, e, name);
+}
+
+/// The object of one that was created is gone, so it waits for another. Under the lock.
+pub fn loseObject(s: *Scene, e: W.EntityId) void {
+    s.created.getPtr(e).?.forgetMade();
+    s.dropHandle(e);
+    {
+        s.handles_lock.lock();
+        defer s.handles_lock.unlock();
+        s.known.getPtr(e).?.by.clearRetainingCapacity();
+    }
+    s.detached.add(s.a, e, null, 0) catch s.log.print(.err, "wraith.scene", "out of memory to detach an entity", .{});
+    s.markDetached(e) catch s.log.print(.err, "wraith.scene", "out of memory to say an entity is detached", .{});
+    s.forgetPut(e);
+    s.moved();
+}
+
+/// Has the new object of one that was created get the edits it stays without otherwise. Under the lock.
+fn putAgain(s: *Scene, e: W.EntityId) error{OutOfMemory}!void {
+    for (s.kinds.values()) |k| {
+        const x = k.edits.get(e) orelse continue;
+        if (k.held.contains(e)) continue;
+        const at = try s.setOf(k, e);
+        at.clear();
+        try at.by.append(s.a, x);
+        x.ref();
+    }
+}
+
+/// It's been dropped, so what used it is waited for. With no lock held.
+pub fn isGone(s: *Scene, e: W.EntityId) void {
+    s.detached.waitOut(e);
+    s.removeData(null, e);
 }
 
 /// Something in an entity's component.
@@ -951,19 +1101,20 @@ pub fn addEntity(s: *Scene, things: *const Things, handle: W.GameHandle) error{O
     const e = try s.know(things, key);
     const x = s.known.getPtr(e).?;
     if (std.mem.findScalar(*const Things, x.by.items, things) != null) return e;
-    errdefer if (x.by.items.len == 0 and x.refs == 0) s.forgetOne(e);
+    // One that was created is there before it has a handle
+    const is_new = !s.tree.has(e);
+    errdefer if (is_new and x.refs == 0) s.forgetOne(e);
     const by = try s.byOf(things.id);
-    if (!s.tree.has(e)) try s.tree.add(s.a, e, by);
-    errdefer if (x.by.items.len == 0) s.tree.remove(e);
+    if (is_new) try s.tree.add(s.a, e, by);
+    errdefer if (is_new) s.tree.remove(e);
     {
         s.handles_lock.lock();
         defer s.handles_lock.unlock();
         try x.by.append(s.a, things);
     }
-    if (x.by.items.len == 1) s.tree.setBy(e, by);
     for (x.waiting.items) |child| if (try s.parentNamed(child) == e) s.putUnder(child, e);
     x.waiting.clearAndFree(s.a);
-    if (x.by.items.len == 1) s.heard("", e, true);
+    if (is_new) s.heard("", e, true);
     s.moved();
     return e;
 }
@@ -1024,7 +1175,9 @@ pub fn detachHandle(s: *Scene, handle: W.GameHandle, pipeline: *const Phases.Pip
         defer s.lock.unlock();
         const e = s.handles.get(key) orelse return;
         if (!s.tree.has(e)) return;
-        if (s.detached.add(s.a, e, pipeline, rounds)) {
+        if (s.created.contains(e)) {
+            s.loseObject(e);
+        } else if (s.detached.add(s.a, e, pipeline, rounds)) {
             s.dropHandle(e);
             s.markDetached(e) catch s.log.print(.err, "wraith.scene", "out of memory to say an entity is detached", .{});
         } else |_| {
@@ -1045,7 +1198,7 @@ pub fn detachHandle(s: *Scene, handle: W.GameHandle, pipeline: *const Phases.Pip
 }
 
 /// Under the lock.
-fn markDetached(s: *Scene, e: W.EntityId) error{OutOfMemory}!void {
+pub fn markDetached(s: *Scene, e: W.EntityId) error{OutOfMemory}!void {
     var value: W.Detached = .{};
     const c = s.detached_type;
     const made = Stored.create(s.a, c, .at(c.unit, c.variant, c.type, &value)) catch |err| switch (err) {
@@ -1088,6 +1241,7 @@ pub fn attachHandle(s: *Scene, e: W.EntityId, handle: W.GameHandle) error{ OutOf
     s.detached.remove(e);
     s.take(s.detached_ones, e);
     s.forgetPut(e);
+    if (s.created.contains(e)) s.putAgain(e) catch s.log.print(.err, "wraith.scene", "out of memory to edit entity {d} again", .{@backingInt(e)});
     for (s.readers.items) |x| x.want(e);
     for (s.kinds.values()) |k| for (k.appliers.items) |x| x.renew(e);
     s.moved();
@@ -1095,13 +1249,18 @@ pub fn attachHandle(s: *Scene, e: W.EntityId, handle: W.GameHandle) error{ OutOf
 
 /// It has no handle now. Under the lock.
 fn dropHandle(s: *Scene, e: W.EntityId) void {
+    if (s.takeKey(e)) |key| s.a.free(key);
+}
+
+/// As `dropHandle`, its key the caller's. Under the lock.
+pub fn takeKey(s: *Scene, e: W.EntityId) ?[]const u8 {
     s.handles_lock.lock();
     defer s.handles_lock.unlock();
     const x = s.known.getPtr(e).?;
-    const key = x.key orelse return;
+    const key = x.key orelse return null;
     x.key = null;
     _ = s.handles.remove(key);
-    s.a.free(key);
+    return key;
 }
 
 /// Its object's gone, with what was put on it. Under the lock.
@@ -1127,13 +1286,13 @@ fn removeLate(s: *Scene) void {
 fn removeFrom(s: *Scene, things: *const Things, e: W.EntityId) void {
     const x = s.known.getPtr(e).?;
     const i = std.mem.findScalar(*const Things, x.by.items, things) orelse return;
-    if (x.by.items.len == 1) return s.drop(e);
+    if (x.by.items.len == 1) return if (s.created.contains(e)) s.loseObject(e) else s.drop(e);
     {
         s.handles_lock.lock();
         defer s.handles_lock.unlock();
         _ = x.by.orderedRemove(i);
     }
-    if (i == 0) s.tree.setBy(e, s.byFound(x.by.items[0].id));
+    if (i == 0 and !s.created.contains(e)) s.tree.setBy(e, s.byFound(x.by.items[0].id));
     for (s.readers.items) |r| if (r.thing.things == things) r.forget(e);
     s.forgetParts(things, e);
     s.moved();
@@ -1164,8 +1323,14 @@ pub fn leave(s: *Scene, things: *const Things) void {
     }
 }
 
-/// Under the lock.
-fn drop(s: *Scene, e: W.EntityId) void {
+/// `isGone` comes after, without the lock. Under the lock.
+pub fn drop(s: *Scene, e: W.EntityId) void {
+    const created = s.created.getPtr(e);
+    if (created) |x| if (x.made) |made| {
+        // Freed by what made it
+        if (s.takeKey(e)) |key| made.by.gone.appendAssumeCapacity(.{ .entity = e, .key = key });
+        x.forgetMade();
+    };
     if (s.tree.has(e)) {
         for (s.kinds.values()) |k| {
             if (k.driven.getPtr(e)) |x| {
@@ -1183,8 +1348,11 @@ fn drop(s: *Scene, e: W.EntityId) void {
                 x.deinit(s.a);
             };
             if (k.edits.fetchSwapRemove(e)) |was| was.value.unref();
-            _ = k.held.swapRemove(e);
-            _ = k.added_held.swapRemove(e);
+            // One that comes back is held as it was
+            if (created == null) {
+                _ = k.held.swapRemove(e);
+                _ = k.added_held.swapRemove(e);
+            }
             if (k.under_held.fetchSwapRemove(e)) |was| was.value.unref();
         }
         for (s.readers.items) |x| {
@@ -1223,7 +1391,8 @@ fn parentNamed(s: *Scene, e: W.EntityId) error{OutOfMemory}!?W.EntityId {
 fn putUnder(s: *Scene, e: W.EntityId, parent: W.EntityId) void {
     s.tree.move(e, parent) catch {
         s.tree.move(e, game) catch {};
-        s.log.print(.err, s.known.get(e).?.by.items[0].id, "entity {d} can't go there, it's already below it", .{@backingInt(e)});
+        const by = s.tree.links.get(e).?.by.raw;
+        s.log.print(.err, if (by) |x| x.id else "wraith.scene", "entity {d} can't go there, it's already below it", .{@backingInt(e)});
     };
 }
 
@@ -1456,7 +1625,7 @@ fn prune(s: *Scene, by: *History.Pending) void {
     if (!by.isMany()) return;
     for ([_]*History.System{ &s.state, &s.games }) |x| by.forget(x, s, struct {
         fn isGone(in: *Scene, of: History.Of) bool {
-            return !in.tree.has(of.component.entity);
+            return !in.tree.has(of.component.entity) and !in.created.contains(of.component.entity);
         }
     }.isGone);
 }
@@ -1671,6 +1840,8 @@ pub fn keepUnder(s: *Scene, k: *Kind, entity: W.EntityId, c: *const Component, n
 /// As `add` says. Under the lock.
 pub fn addHeld(s: *Scene, k: *Kind, entity: W.EntityId, held: W.Held) error{OutOfMemory}!void {
     if (held == .once) _ = k.added_held.swapRemove(entity) else try k.added_held.put(s.a, entity, held);
+    // Made again, it's held as it was
+    if (s.created.contains(entity) and k.edits.contains(entity)) return;
     try s.holdAs(k, entity, held);
 }
 
@@ -1777,6 +1948,8 @@ pub fn gather(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!vo
             const e = k.sets.keys()[i];
             if (!g.has(e) or s.detached.has(e)) continue;
             const by = s.putBy(k, e);
+            // Its components can come after its object
+            if (by == null and s.created.contains(e)) continue;
             // One nothing writes is dropped
             if (by != d and (by != null or d != &s.applying)) continue;
             try out.ensureUnusedCapacity(s.a, 1);
@@ -2158,14 +2331,30 @@ pub fn keepUnposed(s: *Scene, entity: W.EntityId, bones: []const math.Mat4d) err
 
 /// Sets it, or removes it with null. `by` is who changed it.
 pub fn set(s: *Scene, k: *Kind, entity: W.EntityId, to: ?*Stored, by: *History.Pending) Error!void {
+    if (to == null and s.isMadeFrom(k, entity)) return Making.delete(s, entity, by);
     s.lock.lock();
     defer s.lock.unlock();
     if (!s.tree.has(entity)) return error.NotFound;
+    try s.check(k, entity);
     return s.change(k, entity, to, by);
 }
 
+/// Whether `entity` was created from its `k`.
+fn isMadeFrom(s: *Scene, k: *const Kind, entity: W.EntityId) bool {
+    s.lock.lock();
+    defer s.lock.unlock();
+    return s.tree.has(entity) and (s.created.getPtr(entity) orelse return false).kind == k;
+}
+
+/// Whether plugins and players can set it. Under the lock.
+fn check(s: *Scene, k: *const Kind, entity: W.EntityId) Error!void {
+    if (k == s.created_ones) return error.ReadOnly;
+    if (!(k.newest() orelse return).is_made_from) return;
+    if ((s.created.getPtr(entity) orelse return error.Invalid).kind != k) return error.Invalid;
+}
+
 /// Under the lock.
-fn change(s: *Scene, k: *Kind, entity: W.EntityId, to: ?*Stored, by: *History.Pending) error{OutOfMemory}!void {
+pub fn change(s: *Scene, k: *Kind, entity: W.EntityId, to: ?*Stored, by: *History.Pending) error{OutOfMemory}!void {
     const was = k.wasSet(entity);
     if (Stored.same(was, to)) return;
     try by.note(.{ .system = &s.state, .of = .{ .component = .{ .kind = k, .entity = entity } } }, .{ .before = was, .after = to }, false);
@@ -2175,6 +2364,7 @@ fn change(s: *Scene, k: *Kind, entity: W.EntityId, to: ?*Stored, by: *History.Pe
 
 /// Sets the value under any driven one. Call with the lock held.
 fn putSet(s: *Scene, k: *Kind, entity: W.EntityId, to: ?*Stored) error{OutOfMemory}!void {
+    if (k == s.created_ones and to != null and !s.tree.has(entity)) try s.bringBack(entity);
     const x = k.driven.getPtr(entity) orelse return s.put(k, entity, to);
     // Uses the id of the entity it names, like existing ones do
     if (to) |y| {
@@ -2353,6 +2543,7 @@ pub fn edit(s: *Scene, entity: W.EntityId, component: []const u8, name: ?[]const
         const now = try pendingOf(a, k, c, entity) orelse return error.NotFound;
         return s.queue(a, k, c, entity, now, try c.edited(a, now, field, to), by);
     }
+    try s.check(k, entity);
     const now = k.wasSet(entity);
     if (name == null and now != null) return;
     const was = (if (now) |x| try x.as(a, c) else null) orelse try c.start(a);
@@ -2412,6 +2603,7 @@ fn putBack(a: Allocator, k: *const Kind, c: *const Component, entity: W.EntityId
 /// Under the lock.
 fn altered(s: *Scene, a: Allocator, k: *Kind, c: *const Component, entity: W.EntityId, was: dyn.Value, value: dyn.Value, by: *History.Pending) Error!void {
     if (c.kind != .state) return s.queue(a, k, c, entity, was, value, by);
+    try s.check(k, entity);
     const made = try Stored.create(s.a, c, value);
     defer made.unref();
     return s.change(k, entity, made, by);
@@ -2502,7 +2694,7 @@ pub fn toAdd(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.ComponentInfo
     var out: std.ArrayList(W.ComponentInfo) = .empty;
     s.lock.lock();
     defer s.lock.unlock();
-    for (s.kinds.values()) |k| if (k.newest()) |c| if (c.kind == .state and !isHidden(k)) try out.append(a, try c.info(a, try c.start(a), k.applied(), true, 0, try s.lacks(k, a, null)));
+    for (s.kinds.values()) |k| if (k.newest()) |c| if (c.kind == .state and !c.is_made_from and k != s.created_ones and !isHidden(k)) try out.append(a, try c.info(a, try c.start(a), k.applied(), true, 0, try s.lacks(k, a, null)));
     return out.items;
 }
 
@@ -2550,6 +2742,7 @@ pub fn types(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.ComponentType
         .listed = c.listed != null,
         .group = try Field.copied(a, c.listed orelse ""),
         .order = c.order,
+        .canMake = c.is_made_from and k.makers.items.len > 0,
     });
     std.mem.sort(W.ComponentType, out.items, {}, struct {
         fn lessThan(_: void, x: W.ComponentType, y: W.ComponentType) bool {
@@ -2601,7 +2794,7 @@ pub fn allEdits(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.EntityEdit
             for (k.edits.keys()) |e| try out.append(a, .{ .entity = e, .component = .from(k.name), .kind = c.kind });
             continue;
         }
-        if (k.applied() != .yes) continue;
+        if (k.applied() != .yes or c.is_made_from) continue;
         var each = k.values.each();
         // Not what's only driven
         while (each.next()) |x| if (k.wasSet(x[0]) != null) try out.append(a, .{ .entity = x[0], .component = .from(k.name), .kind = .state });
@@ -2892,10 +3085,21 @@ pub fn figures(s: *Scene, a: Allocator) error{OutOfMemory}!W.SceneFigures {
 fn undoState(x: *History.System, of: History.Of, _: ?*Stored, to: ?*Stored) void {
     const s: *Scene = @alignCast(@fieldParentPtr("state", x));
     const k: *Kind = @ptrCast(@alignCast(of.component.kind));
+    const e = of.component.entity;
+    if (k == s.created_ones and to == null) {
+        {
+            s.lock.lock();
+            defer s.lock.unlock();
+            if (!s.tree.has(e)) return;
+            s.drop(e);
+        }
+        return s.isGone(e);
+    }
     s.lock.lock();
     defer s.lock.unlock();
-    if (!s.tree.has(of.component.entity)) return;
-    s.putSet(k, of.component.entity, to) catch s.log.print(.err, "wraith.scene", "out of memory to undo {s}", .{k.name});
+    if (k != s.created_ones and !s.tree.has(e)) return;
+    if (k == s.created_ones and !s.created.contains(e)) return;
+    s.putSet(k, e, to) catch s.log.print(.err, "wraith.scene", "out of memory to undo {s}", .{k.name});
 }
 
 fn undoGames(x: *History.System, of: History.Of, from: ?*Stored, to: ?*Stored) void {
@@ -2916,8 +3120,10 @@ fn nudge(s: *Scene, k: *Kind, entity: W.EntityId, x: Edited) Error!void {
     s.lock.lock();
     defer s.lock.unlock();
     if (!s.tree.has(entity)) return;
+    // One that was created gets it with its object
+    const is_created = s.created.contains(entity);
     const c = k.newest() orelse return error.ReadOnly;
-    if (!s.isWritten(k, entity)) return error.ReadOnly;
+    if (!is_created and !s.isWritten(k, entity)) return error.ReadOnly;
     const at = try s.setOf(k, entity);
     try at.by.ensureUnusedCapacity(s.a, 1);
     // Take it off the total change too
@@ -2943,11 +3149,18 @@ fn nudge(s: *Scene, k: *Kind, entity: W.EntityId, x: Edited) Error!void {
 }
 
 fn isStateThere(x: *History.System, of: History.Of) bool {
-    return @as(*Scene, @alignCast(@fieldParentPtr("state", x))).has(of.component.entity);
+    return @as(*Scene, @alignCast(@fieldParentPtr("state", x))).canUndo(of.component.entity);
 }
 
 fn isGamesThere(x: *History.System, of: History.Of) bool {
-    return @as(*Scene, @alignCast(@fieldParentPtr("games", x))).has(of.component.entity);
+    return @as(*Scene, @alignCast(@fieldParentPtr("games", x))).canUndo(of.component.entity);
+}
+
+/// It's there, or can be again.
+fn canUndo(s: *Scene, e: W.EntityId) bool {
+    s.lock.lock();
+    defer s.lock.unlock();
+    return s.tree.has(e) or s.created.contains(e);
 }
 
 fn typeOf(_: *History.System, of: History.Of) []const u8 {
@@ -2976,4 +3189,5 @@ test {
     _ = @import("blending.zig");
     _ = posing;
     _ = @import("tests.zig");
+    _ = @import("tests_making.zig");
 }

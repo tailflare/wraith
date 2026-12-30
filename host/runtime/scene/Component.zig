@@ -36,6 +36,12 @@ can_be_live: bool,
 /// Contains an `Entity` somewhere.
 names_entities: bool,
 
+/// Contains a `PartId` somewhere, which is only one entity's.
+names_parts: bool,
+
+/// It's state that says what its entity's made from.
+is_made_from: bool,
+
 /// In full, like `Wraith.HideHud`.
 name: []const u8,
 
@@ -181,6 +187,8 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
         .lists = lists,
         .can_be_live = can_be_live,
         .names_entities = reaches(u, t, Field.isEntity, null),
+        .names_parts = reaches(u, t, Field.isPart, null),
+        .is_made_from = kind == .state and u.attribute(d.attributes, "Wraith.MadeFrom") != null,
         .name = d.name,
         .label = try Field.labelOf(a, u, d.attributes, d.name[if (std.mem.findScalarLast(u8, d.name, '.')) |at| at + 1 else 0..]),
         .help = d.doc orelse "",

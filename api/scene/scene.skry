@@ -246,6 +246,9 @@ trait Components<T> {
     /// Says the game doesn't have these fields, so they aren't shown, until dropped. A nested one is like `lens.near`.
     fn lacks(fields: []const string) ?Skry.Owned;
 
+    /// Makes the game's objects for entities `MadeFrom` one, at each `P`. The newest counts. Null and `NotFound` are asked again.
+    fn maker<P: struct>(when: When, make: fn(entity: EntityId, from: T, at: Transform) SceneError!?GameHandle, free: fn(handle: GameHandle) void, describe: ?fn(entity: EntityId) ?T) ?Skry.Owned;
+
     /// Has it not shown on any entity, until dropped, like an engine's where the game has its own. It still works.
     fn hide() ?Skry.Owned;
 }
@@ -391,6 +394,9 @@ struct ComponentType {
     group: string = "",
 
     order: i32 = 0,
+
+    /// It's a `MadeFrom` that something makes.
+    canMake: bool = false,
 }
 
 /// A component of an entity's that was edited: one of the game's, or state that something applies.
@@ -555,6 +561,21 @@ trait Scene {
 
     /// Queries entities that have every component in `T`.
     fn query<T: struct>() Query<T>;
+
+    /// Adds an entity made from `from`, a `MadeFrom`. It's `Detached` till the game has its object.
+    fn create<T: struct>(from: T, at: Transform) SceneError!EntityId;
+
+    /// By the component's full name, with its default value.
+    fn createNamed(component: string, at: Transform) SceneError!EntityId;
+
+    /// Another like `entity`, with its state and edits. `NotFound` if nothing says what it's made from.
+    fn duplicate(entity: EntityId, at: Transform) SceneError!EntityId;
+
+    /// Only one that was `create`d.
+    fn delete(entity: EntityId) SceneError!void;
+
+    /// Undoes every step that changed the scene, for good, and deletes what was `create`d. For when the game changes maps itself.
+    fn clear() void;
 
     /// Adds an entity, until every plugin that added it removes it or stops. Has no parent until it gets a `Parent`.
     fn addEntity(handle: GameHandle) EntityId;

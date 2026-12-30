@@ -63,6 +63,12 @@ pub const Now = struct {
     /// Just a camera that was added.
     added: bool = false,
 
+    /// Which kinds can be made, by their names.
+    makes: u64 = 0,
+
+    /// Some of it was made, so can be deleted.
+    made: bool = false,
+
     can_freeze: bool = false,
     frozen: bool = false,
 
@@ -122,7 +128,13 @@ fn read(x: *Commands) !Now {
     now.can_add = scene.components(W.AddedCameras).applied() == .yes;
     now.added = picks.len == 1 and scene.components(W.AddedCamera).read(v, picks[0].entity) != null;
     if (x.waiting) |key| x.pickAdded(scene, v, key);
+    for (v.types()) |*t| if (t.canMake) {
+        now.makes = std.hash.Wyhash.hash(now.makes, t.name.slice());
+    };
     const tops = try x.topsOf(scene, v, picks);
+    for (tops) |top| if (scene.components(W.Created).read(v, top) != null) {
+        now.made = true;
+    };
     const frozen = x.speed.frozen(v, tops);
     now.can_freeze = frozen.can;
     now.frozen = frozen.is;
@@ -157,13 +169,152 @@ pub fn put(x: *Commands, ui: Ui.View) void {
     if (now.can_draw) ui.with(.{ .key = .from("draw") }).command("Show in the game", &.{}, .init(x, showInGame));
     if (now.instead) ui.with(.{ .key = .from("unshow") }).command(if (now.apart) "Stop showing in the game" else "Show the game's camera", &.{}, .init(x, showGames));
     ui.line();
-    ui.with(.{ .key = .from("add"), .enabled = now.can_add }).command("Add camera", &.{}, .init(x, addCamera));
+    x.adding(ui.with(.{ .key = .from("add"), .enabled = now.can_add or now.makes != 0 }).menu("Add"));
+    if (now.makes != 0) {
+        ui.with(.{ .key = .from("duplicate"), .enabled = now.things }).command("Duplicate", x.keys.now.duplicate.slice(), .init(x, duplicate));
+        ui.with(.{ .key = .from("delete"), .enabled = now.made }).command("Delete", x.keys.now.delete.slice(), .init(x, delete));
+    }
     if (now.added) ui.with(.{ .key = .from("unadd") }).command("Remove camera", &.{}, .init(x, removeCamera));
     ui.line();
     ui.with(.{ .key = .from("clear"), .enabled = now.any }).command("Deselect", &.{}, .init(x, clear));
     if (now.active) return;
     ui.line();
     ui.with(.{ .key = .from("freeze"), .enabled = now.can_freeze, .on = now.frozen, .tip = .from("") }).command("Freeze", &.{}, .init(x, freeze));
+}
+
+/// Adds a command for each kind that can be added.
+pub fn adding(x: *Commands, menu: Ui.View) void {
+    if (x.now.can_add) menu.with(.{ .key = .from("camera"), .icon = .from("video") }).command("Camera", &.{}, .init(x, addCamera));
+    const v = x.api.scene().view();
+    if (v.table == null) return;
+    defer v.drop();
+    for (v.types()) |*t| if (t.canMake) {
+        const one = Making.create(x, t) catch return;
+        menu.with(.{ .key = t.name, .icon = t.icon, .tip = t.help }).command(t.label.slice(), &.{}, .owned(one, Making.run, Making.drop));
+    };
+}
+
+/// A kind to add.
+const Making = struct {
+    of: *Commands,
+    name: []const u8,
+    label: []const u8,
+
+    fn create(x: *Commands, t: *const W.ComponentType) error{OutOfMemory}!*Making {
+        const one = try x.a.create(Making);
+        errdefer x.a.destroy(one);
+        const name = try x.a.dupe(u8, t.name.slice());
+        errdefer x.a.free(name);
+        one.* = .{ .of = x, .name = name, .label = try x.a.dupe(u8, t.label.slice()) };
+        return one;
+    }
+
+    fn drop(m: *Making) void {
+        const a = m.of.a;
+        a.free(m.name);
+        a.free(m.label);
+        a.destroy(m);
+    }
+
+    fn run(m: *Making) void {
+        const x = m.of;
+        const scene = x.api.scene();
+        const e = scene.createNamed(m.name, x.newPlace()) catch |err| return std.log.warn("can't add {s}: {t}", .{ m.label, err });
+        x.picker.set(@as([]const W.Pick, &.{.{ .entity = e }}));
+        const title = std.fmt.allocPrint(x.a, "Add {s}", .{m.label}) catch return x.steps.did("Add");
+        defer x.a.free(title);
+        x.steps.did(title);
+    }
+};
+
+/// Where the active pick is, or else the first character, or else in front of the camera. Level.
+fn newPlace(x: *Commands) W.Transform {
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return .{};
+    defer v.drop();
+    const picks = x.picker.all();
+    if (picks.len > 0) if (levelAt(scene, v, pose.topOf(scene, v, picks[picks.len - 1].entity))) |at| return at;
+    for (v.having(W.Character)) |one| if (levelAt(scene, v, one)) |at| return at;
+    return x.ahead();
+}
+
+/// Null for a camera, as what's in it can't be seen.
+fn levelAt(scene: W.Scene, v: W.SceneView, entity: W.EntityId) ?W.Transform {
+    if (Camera.isCamera(v, entity)) return null;
+    const at = scene.components(W.Transform).read(v, entity) orelse return null;
+    return v.fromWraith(W.game_entity, .{ .position = v.toWraith(entity, at.*).position });
+}
+
+/// In front of the camera Studio shows, level.
+fn ahead(x: *Commands) W.Transform {
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return .{};
+    defer v.drop();
+    const camera = x.camera.mover.pictured() orelse return .{};
+    const from = v.toWraith(camera, (scene.components(W.Transform).read(v, camera) orelse return .{}).*);
+    return v.fromWraith(W.game_entity, .{ .position = from.position.add(from.rotation.normalize().rotate(.init(0, 0, metres_ahead))) });
+}
+
+/// Far enough to see all of a person.
+const metres_ahead = 4;
+
+/// Where they are, and picks the copies.
+pub fn duplicate(x: *Commands) void {
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return;
+    defer v.drop();
+    const tops = x.topsOf(scene, v, x.picker.all()) catch return;
+    var out: std.ArrayList(W.Pick) = .empty;
+    defer out.deinit(x.a);
+    out.ensureTotalCapacity(x.a, tops.len) catch return;
+    var failed: usize = 0;
+    for (tops) |top| {
+        if (Camera.isCamera(v, top)) continue;
+        const at: W.Transform = if (scene.components(W.Transform).read(v, top)) |t| t.* else x.ahead();
+        const copy = scene.duplicate(top, at) catch |err| {
+            std.log.warn("can't duplicate entity {d}: {t}", .{ @backingInt(top), err });
+            failed += 1;
+            continue;
+        };
+        out.appendAssumeCapacity(.{ .entity = copy });
+    }
+    if (failed > 0) _ = x.api.toasts().push(.{
+        .kind = .warning,
+        .title = .from("Can't duplicate"),
+        .text = .from(if (out.items.len > 0) "Some of these can't be made here." else "This can't be made here."),
+    });
+    if (out.items.len == 0) return;
+    x.picker.set(@as([]const W.Pick, out.items));
+    x.steps.did("Duplicate");
+}
+
+/// Those that were made. The rest stay picked.
+pub fn delete(x: *Commands) void {
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return;
+    defer v.drop();
+    const tops = x.topsOf(scene, v, x.picker.all()) catch return;
+    var left: std.ArrayList(W.Pick) = .empty;
+    defer left.deinit(x.a);
+    var any = false;
+    for (tops) |top| {
+        if (scene.components(W.Created).read(v, top) == null) {
+            left.append(x.a, .{ .entity = top }) catch return;
+            continue;
+        }
+        scene.delete(top) catch |err| {
+            std.log.warn("can't delete it: {t}", .{err});
+            continue;
+        };
+        any = true;
+    }
+    if (!any) return;
+    x.picker.set(@as([]const W.Pick, left.items));
+    x.steps.did("Delete");
 }
 
 /// Adds the active camera's.
@@ -250,6 +401,8 @@ pub fn restPose(x: *Commands) void {
 fn topsOf(x: *Commands, scene: W.Scene, v: W.SceneView, picks: []const W.Pick) ![]const W.EntityId {
     x.tops.clearRetainingCapacity();
     for (picks) |pick| {
+        // Everything's under it, and what's on it has its own controls
+        if (pick.entity == W.game_entity) continue;
         const top = pose.topOf(scene, v, pick.entity);
         if (std.mem.findScalar(W.EntityId, x.tops.items, top) == null) try x.tops.append(x.a, top);
     }

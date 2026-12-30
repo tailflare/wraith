@@ -29,6 +29,12 @@ trait Details {
     /// Shows every section for `picks` in one of this plugin's panels. Rebuild it when `changes` does.
     fn show(ui: Ui.View, picks: []const Pick) void;
 
+    /// The titles of the sections `show` would give, in order, each once. For a tab each.
+    fn titles(picks: []const Pick) []const string;
+
+    /// As `show`, for only those titled `title`, without saying it.
+    fn showTitled(ui: Ui.View, picks: []const Pick, title: string) void;
+
     /// Goes up when `show` would give something else for `picks`, except for live values.
     fn changes(picks: []const Pick) u64;
 

@@ -96,8 +96,11 @@ const Kind = struct {
 /// What's of no kind, as `left_out` has it.
 const things = "Things";
 
+/// The row for what's of the whole game.
+const the_game = "Game";
+
 /// `group` is one of `kinds`, or null for things.
-const Row = union(enum) { group: ?usize, entity: *const W.EntityInfo };
+const Row = union(enum) { game, group: ?usize, entity: *const W.EntityInfo };
 
 const every = 0.25;
 
@@ -146,6 +149,7 @@ pub fn follow(c: *Cast) void {
 /// Expands everything above the selection.
 fn openTo(c: *Cast) !void {
     for (c.picker.all()) |pick| {
+        if (pick.entity == W.game_entity) continue;
         var at = pick.entity;
         for (0..64) |_| {
             const one = c.infoOf(at) orelse break;
@@ -262,6 +266,7 @@ fn put(c: *Cast) !void {
     c.rows.cut(0);
     c.unused = 0;
     const top = c.under.get(W.game_entity) orelse return;
+    if (!c.isSearching() or std.ascii.findIgnoreCase(the_game, c.search.get()) != null) try c.rows.add(.game, @backingInt(W.game_entity), .{});
     for (0..c.kinds.len + 1) |at| {
         const g: ?usize = if (at < c.kinds.len) at else null;
         if (g) |x| if (c.kinds[x].first != x) continue;
@@ -397,6 +402,7 @@ pub fn kindOf(c: *const Cast, a: std.mem.Allocator, picks: []const W.Pick) error
     } else true;
     if (is_bones) return std.fmt.allocPrint(a, "{s} of {s}", .{ if (picks.len == 1) "Bone" else "Bones", try c.nameOf(a, .{ .entity = picks[0].entity }) });
     if (picks.len > 1) return "Selected";
+    if (picks[0].entity == W.game_entity) return "What's for the whole game";
     const k = &c.kinds[c.listed.get(picks[0].entity) orelse return "Thing"];
     // Its name says what it is
     return if (k.group.len == 0) "World" else k.label;
@@ -411,6 +417,7 @@ fn nameOf(c: *const Cast, a: std.mem.Allocator, pick: W.Pick) error{OutOfMemory}
         const bones = pose.bonesOf(scene, view, pick.entity);
         return if (pose.indexOf(bones, id)) |i| a.dupe(u8, bones[i].name.slice()) else "";
     }
+    if (pick.entity == W.game_entity) return the_game;
     return a.dupe(u8, (c.infoOf(pick.entity) orelse return "").name.slice());
 }
 
@@ -427,8 +434,9 @@ fn isCamera(c: *const Cast, entity_: W.EntityId) bool {
     return if (c.listed.get(entity_)) |i| c.kinds[i].isCamera() else false;
 }
 
-/// Whether only plugins list its group, so what they have is what there is to edit.
+/// Whether it's the game, or only plugins list its group, so what they have is what there is to edit.
 pub fn isOfPlugins(c: *const Cast, entity_: W.EntityId) bool {
+    if (entity_ == W.game_entity) return true;
     const group = c.groupOf(entity_) orelse return false;
     return for (c.kinds) |*k| {
         if (k.first == group and std.mem.startsWith(u8, k.name, "Wraith.")) break false;
@@ -448,6 +456,7 @@ fn build(c: *Cast, ui_: Ui.View) void {
     const ui = ui_.with(.{ .spacing = 0 }).column();
     const bar = ui.toolbar();
     bar.with(.{ .grow = 1 }).search("Search", c.search.get(), .init(c, setSearch));
+    if (c.commands.now.makes != 0) c.commands.adding(bar.with(.{ .key = .from("add"), .icon = .from("plus"), .tip = .from("Add to the scene") }).menu(""));
     const menu = bar.with(.{ .key = .from("listed"), .icon = .from("list-filter"), .on = c.unused_too or c.left_out.get().len > 0, .tip = .from("What to list") }).menu("");
     for (c.kinds, 0..) |*k, i| if (k.first == i) menu.with(.{ .key = .from(k.title()), .on = c.lists(k.title()) }).command(k.title(), &.{}, ToList.make(c, k.title()));
     menu.with(.{ .key = .from(things), .on = c.lists(things) }).command(things, &.{}, ToList.make(c, things));
@@ -465,6 +474,7 @@ fn build(c: *Cast, ui_: Ui.View) void {
 fn row(c: *Cast, ui: Ui.View, i: u64) void {
     const at = c.rows.at(i) orelse return;
     switch (at.*) {
+        .game => ui.with(.{ .icon = .from("gamepad-2") }).text(the_game),
         .group => |g| {
             var buffer: [48]u8 = undefined;
             const k = &c.kinds[g orelse return ui.with(.{ .tone = .quiet, .icon = .from("box") }).text(things)];
@@ -605,15 +615,15 @@ fn setPicks(c: *Cast, keys: []const u64) void {
     const had = picks.items.len;
     for (keys) |key| {
         const at = c.rows.find(key) orelse continue;
-        switch (at.*) {
-            .entity => |one| {
-                const is_in = for (picks.items[0..had]) |pick| {
-                    if (pick.entity == one.entity) break true;
-                } else false;
-                if (!is_in) picks.append(c.a, .{ .entity = one.entity }) catch return;
-            },
-            .group => {},
-        }
+        const one = switch (at.*) {
+            .game => W.game_entity,
+            .entity => |x| x.entity,
+            .group => continue,
+        };
+        const is_in = for (picks.items[0..had]) |pick| {
+            if (pick.entity == one) break true;
+        } else false;
+        if (!is_in) picks.append(c.a, .{ .entity = one }) catch return;
     }
     c.picker.set(@as([]const W.Pick, picks.items));
 }

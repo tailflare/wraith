@@ -1,0 +1,13 @@
+namespace Wraith;
+
+/// On state that says what its entity is made from. Studio's Add lists those with a `maker`.
+[On(struct)]
+attribute MadeFrom {}
+
+/// It was `create`d, and where.
+[Component(state), Icon("plus"), Hidden]
+struct Created { at: Transform }
+
+/// Why the game doesn't have it.
+[Component(cached), Icon("triangle-alert"), Label("Can't be made")]
+struct NotMade { why: string }
