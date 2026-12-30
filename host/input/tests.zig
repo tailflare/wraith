@@ -628,6 +628,42 @@ test "focus lost to ours, then by ours to another program, reaches the game" {
     try testing.expectEqual(kills + 1, game.count(M.WM_KILLFOCUS));
 }
 
+test "a loss to ours on another thread, which names no window, reaches the game once ours loses to another program" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createHidden();
+    defer window.destroy(ours);
+    rig.ours = ours;
+    defer Focus.setForegroundForTests(null);
+    const lost = [_]u32{ M.WM_NCACTIVATE, M.WM_ACTIVATE, M.WM_ACTIVATEAPP, M.WM_KILLFOCUS };
+
+    // Nothing's in front yet as Windows starts, or ours already is
+    for ([_]?window.Handle{ null, ours }) |front| {
+        Focus.setForegroundForTests(front);
+        var before: [lost.len]usize = undefined;
+        for (lost, &before) |msg, *n| n.* = game.count(msg);
+        _ = rig.send(M.WM_NCACTIVATE, 0, 0);
+        _ = rig.send(M.WM_ACTIVATE, 0, 0);
+        Focus.setForegroundForTests(ours);
+        _ = rig.send(M.WM_ACTIVATEAPP, 0, @intCast(os.thread.currentId()));
+        _ = rig.send(M.WM_KILLFOCUS, 0, 0);
+        for (lost, before) |msg, n| try testing.expectEqual(n, game.count(msg));
+
+        Focus.setForegroundForTests(null);
+        rig.input.focus.?.ourWindowsDeactivated(0);
+        window.pump();
+        for (lost, before) |msg, n| {
+            try testing.expectEqual(n + 1, game.count(msg));
+            if (msg != M.WM_KILLFOCUS) try testing.expectEqual(0, game.lastWparam(msg));
+        }
+        // The game's again, as Windows says it
+        _ = rig.send(M.WM_NCACTIVATE, 1, 0);
+        _ = rig.send(M.WM_ACTIVATE, 1, 0);
+        _ = rig.send(M.WM_ACTIVATEAPP, 1, 0);
+    }
+}
+
 test "the game captures the mouse only while it's active itself, or a click wouldn't activate it" {
     var rig: Rig = undefined;
     try rig.init();

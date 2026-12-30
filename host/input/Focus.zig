@@ -116,7 +116,7 @@ held: struct { nc: bool = false, activate: bool = false } = .{},
 to_ours: bool = false,
 
 /// Deactivations eaten as ours took over, given to the game with its loss. Window thread.
-hidden: struct { activate: bool = false, kill_focus: bool = false } = .{},
+hidden: struct { nc: bool = false, activate: bool = false, kill_focus: bool = false } = .{},
 
 /// When observers were told the game's losing, which it's told once they've had a frame. Window thread.
 announced: ?u64 = null,
@@ -432,6 +432,8 @@ pub fn onMessage(self: *Focus, a: *Input.Attached, m: *const window.Message) ?is
             if (fg != null and fg == self.in.gameWindow()) return 0;
             self.to_ours = if (fg) |w| self.isOurs(w) else self.isOurThread(thread);
             if (self.to_ours) {
+                self.hidden.nc = self.hidden.nc or self.held.nc;
+                self.hidden.activate = self.hidden.activate or self.held.activate;
                 self.held = .{};
                 self.activated(.ours, null);
             } else self.activated(.other, thread);
@@ -465,7 +467,10 @@ pub fn onMessage(self: *Focus, a: *Input.Attached, m: *const window.Message) ?is
                 self.held.nc = true;
                 return 1;
             };
-            if (self.isOurs(fg)) return 1;
+            if (self.isOurs(fg)) {
+                self.hidden.nc = true;
+                return 1;
+            }
         },
         // wParam's the window getting the focus, or null the same way
         M.WM_KILLFOCUS => {
@@ -512,8 +517,7 @@ fn wake(self: *Focus, a: *Input.Attached) void {
     _ = a.subclass.callOriginal(M.WM_ACTIVATE, active, 0);
     _ = a.subclass.callOriginal(M.WM_SETFOCUS, 0, 0);
     // Not Windows', so its loss won't come from Windows either: the next one takes all of it back
-    self.held.nc = true;
-    self.hidden = .{ .activate = true, .kill_focus = true };
+    self.hidden = .{ .nc = true, .activate = true, .kill_focus = true };
 }
 
 /// The game lost the focus to `thread`'s program, so sends what was held back, in Windows' order.
@@ -526,7 +530,7 @@ fn lose(self: *Focus, a: *Input.Attached, thread: u32) void {
     self.held = .{};
     self.hidden = .{};
     self.game_active.store(false, .release);
-    if (held.nc) _ = a.subclass.callOriginal(M.WM_NCACTIVATE, 0, 0);
+    if (held.nc or hidden.nc) _ = a.subclass.callOriginal(M.WM_NCACTIVATE, 0, 0);
     if (held.activate or hidden.activate) _ = a.subclass.callOriginal(M.WM_ACTIVATE, inactive, 0);
     _ = a.subclass.callOriginal(M.WM_ACTIVATEAPP, 0, @bitCast(@as(usize, thread)));
     if (hidden.kill_focus) _ = a.subclass.callOriginal(M.WM_KILLFOCUS, 0, 0);
