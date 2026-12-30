@@ -660,7 +660,7 @@ const tests = struct {
                 var entries = h.log.entries.iterator();
                 while (entries.next()) |e| std.debug.print("{s}: {s}\n", .{ e.scope, e.message });
             }
-            const id = try std.fmt.allocPrint(std.testing.allocator, "example.{s}", .{language});
+            const id = try std.fmt.allocPrint(std.testing.allocator, "language.{s}", .{language});
             defer std.testing.allocator.free(id);
             // NativeAOT's neither unload nor run on fibers
             const native = !std.mem.eql(u8, language, "cs");

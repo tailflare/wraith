@@ -15,6 +15,10 @@ const HRESULT = Win32.Foundation.HRESULT;
 
 a: std.mem.Allocator,
 session: Session,
+
+/// The file, for a new reader.
+memory: *Com.IStream,
+
 reader: *F.IMFSourceReader,
 info: root.Info,
 sample: Sample,
@@ -61,14 +65,16 @@ const Session = struct {
 pub fn open(a: std.mem.Allocator, file: []const u8) root.Error!Media {
     const session: Session = try .begin();
     errdefer session.end();
-    const reader = try readerOf(file);
-    errdefer com.release(reader);
-    // A file that has no sound has no such stream
-    if (!com.ok(reader.SetStreamSelection(all_streams, os.sys.of(false))) or !com.ok(reader.SetStreamSelection(audio_stream, os.sys.of(true)))) return error.Unsupported;
-
-    const codec = try codecOf(a, reader);
-    errdefer a.free(codec);
-    var m: Media = .{ .a = a, .session = session, .reader = reader, .info = undefined, .sample = try sampleOf(reader), .codec = codec };
+    const size = std.math.cast(u32, file.len) orelse return error.Unsupported;
+    const memory = Win32.UI.Shell.SHCreateMemStream(if (size == 0) null else @constCast(&file[0]), size) orelse return error.OutOfMemory;
+    errdefer com.release(memory);
+    const reader = try readerOf(memory);
+    var m: Media = .{ .a = a, .session = session, .memory = memory, .reader = reader, .info = undefined, .sample = undefined, .codec = "" };
+    // It's another by now if it went back
+    errdefer com.release(m.reader);
+    m.sample = try sampleOf(reader);
+    m.codec = try codecOf(a, reader);
+    errdefer a.free(m.codec);
     errdefer m.ready.deinit(a);
     // Some only know what they give once they've decoded some
     m.info = try m.infoNow();
@@ -79,7 +85,8 @@ pub fn open(a: std.mem.Allocator, file: []const u8) root.Error!Media {
         m.at = m.info.length;
         try m.fillOrFail();
     }
-    if (m.info.length == 0) return error.Unreadable;
+    // Windows opens some of what isn't a sound, as one with nothing in it
+    if (m.info.length == 0) return error.Unsupported;
     return m;
 }
 
@@ -87,6 +94,7 @@ pub fn close(m: *Media) void {
     m.ready.deinit(m.a);
     m.a.free(m.codec);
     com.release(m.reader);
+    com.release(m.memory);
     m.session.end();
 }
 
@@ -113,10 +121,15 @@ pub fn read(m: *Media, at: u64, out: []f32) usize {
 /// Goes back to the start if `at` is behind, and decodes up to it.
 fn seek(m: *Media, at: u64) error{ Failed, OutOfMemory }!void {
     if (at < m.at) {
-        var start: Com.StructuredStorage.PROPVARIANT = std.mem.zeroes(Com.StructuredStorage.PROPVARIANT);
-        start.Anonymous.Anonymous.vt = .VT_I8;
-        const format: Guid = std.mem.zeroes(Guid);
-        try check(m.reader.SetCurrentPosition(@constCast(&format), &start));
+        // Windows' own way back, `SetCurrentPosition`, can leave the next read waiting forever
+        const reader = readerOf(m.memory) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
+        const sample = sampleOf(reader) catch {
+            com.release(reader);
+            return error.Failed;
+        };
+        com.release(m.reader);
+        m.reader = reader;
+        m.sample = sample;
         m.ready.clearRetainingCapacity();
         m.used = 0;
         m.has_ended = false;
@@ -145,17 +158,22 @@ fn check(hr: HRESULT) error{Failed}!void {
     if (!com.ok(hr)) return error.Failed;
 }
 
-fn readerOf(file: []const u8) root.Error!*F.IMFSourceReader {
-    const size = std.math.cast(u32, file.len) orelse return error.Unsupported;
-    const memory = Win32.UI.Shell.SHCreateMemStream(if (size == 0) null else @constCast(&file[0]), size) orelse return error.OutOfMemory;
-    defer com.release(memory);
+/// At the start of `memory`, with only its sound.
+fn readerOf(memory: *Com.IStream) root.Error!*F.IMFSourceReader {
+    // Windows' own threads may still read by another reader's place
+    var bytes: *Com.IStream = undefined;
+    if (!com.ok(memory.Clone(@ptrCast(&bytes)))) return error.OutOfMemory;
+    defer com.release(bytes);
     var stream: *F.IMFByteStream = undefined;
-    if (!com.ok(F.MFCreateMFByteStreamOnStream(memory, &stream))) return error.OutOfMemory;
+    if (!com.ok(F.MFCreateMFByteStreamOnStream(bytes, &stream))) return error.OutOfMemory;
     defer com.release(stream);
     var reader: *F.IMFSourceReader = undefined;
-    const hr = F.MFCreateSourceReaderFromByteStream(stream, null, &reader);
-    if (com.ok(hr)) return reader;
-    return if (hr == F.MF_E_UNSUPPORTED_BYTESTREAM_TYPE) error.Unsupported else error.Unreadable;
+    // Why it can't differs from one time to the next
+    if (!com.ok(F.MFCreateSourceReaderFromByteStream(stream, null, &reader))) return error.Unsupported;
+    errdefer com.release(reader);
+    // A file that has no sound has no such stream
+    if (!com.ok(reader.SetStreamSelection(all_streams, os.sys.of(false))) or !com.ok(reader.SetStreamSelection(audio_stream, os.sys.of(true)))) return error.Unsupported;
+    return reader;
 }
 
 /// Has it give floats, or whole numbers if it can't.
@@ -488,7 +506,7 @@ const tests = struct {
         const a = testing.allocator;
         try testing.expectError(error.Unsupported, open(a, ""));
         try testing.expectError(error.Unsupported, open(a, &@as([2000]u8, @splat('S'))));
-        try testing.expectError(error.Unreadable, open(a, "SEDB and so on"));
+        try testing.expectError(error.Unsupported, open(a, "SEDB and so on"));
     }
 };
 
