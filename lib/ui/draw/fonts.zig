@@ -255,6 +255,7 @@ const tests = struct {
         defer c.ImGui_DestroyContext(context);
         const atlas = c.ImGui_GetIO().*.Fonts;
         var plain = config();
+        plain.SizePixels = 13;
         const font = c.ImFontAtlas_AddFontDefault(atlas, &plain);
         system.mergeInto(atlas, 13, plain);
         try std.testing.expect(c.ImFont_IsGlyphInFont(font, 'A'));
