@@ -1967,6 +1967,8 @@ pub fn played(s: *Scene, a: Allocator, entity: W.EntityId, play: W.AnimationPlay
     const at = play.at + since * play.rate;
     const length = try s.lengthOf(a, entity, play.clip) orelse return at;
     if (length <= 0) return 0;
+    // Dragged to its end, it isn't back at its start
+    if (at == length) return at;
     return if (play.loops) @mod(at, length) else std.math.clamp(at, 0, length);
 }
 

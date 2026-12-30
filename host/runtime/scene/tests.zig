@@ -3368,6 +3368,7 @@ test "a clip's played seconds loop, stop at its end, and run by the clock it's o
     t.tick();
     const s = t.all(1);
     try testing.expectEqual(1, s.played(e, .{ .clip = x.id, .at = 3 }));
+    try testing.expectEqual(2, s.played(e, .{ .clip = x.id, .at = 2 }));
     try testing.expectEqual(2, s.played(e, .{ .clip = x.id, .at = 3, .loops = false }));
     // Not one of its clips, so it isn't held to a length
     try testing.expectEqual(3, s.played(e, .{ .clip = @fromBackingInt(99), .at = 3 }));

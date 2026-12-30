@@ -113,8 +113,9 @@ fn pickClip(r: *Row, index: i64) void {
         if (index < 0 or index >= clips.len) return;
         break :clip clips[@intCast(index)];
     };
-    const source: W.TimeSource = if (x.playOfNow(r.entity)) |p| p.source else .simulation;
-    x.put(r.entity, .{ .clip = clip.id, .loops = clip.loops, .since = .from(x.api.time().now(r.entity, source)), .source = source }, "Play animation");
+    const now = x.playOfNow(r.entity);
+    const source: W.TimeSource = if (now) |p| p.source else .simulation;
+    x.put(r.entity, .{ .clip = clip.id, .loops = if (now) |p| p.loops else true, .since = .from(x.api.time().now(r.entity, source)), .source = source }, "Play animation");
 }
 
 fn toggle(r: *Row) void {
