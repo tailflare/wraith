@@ -42,7 +42,7 @@ pub const Line = struct {
     target: ?usize = null,
     name: []const u8 = "",
 
-    /// Who changed it, like `; Drift Trainer's hook`.
+    /// Who changed it, like `; example.trainer's hook`.
     claim: ?W.ClaimKind = null,
 
     whose: []const u8 = "",
@@ -196,7 +196,7 @@ fn nameAll(l: *Lines, source: W.CodeSource) !void {
         };
         const claim = l.marks.on(one.address, one.size) orelse continue;
         one.claim = claim.kind;
-        one.whose = try std.fmt.allocPrint(a, "; {s}", .{Marks.say(a, &l.shared.titles, claim)});
+        one.whose = try std.fmt.allocPrint(a, "; {s}", .{Marks.say(a, claim)});
     }
 }
 

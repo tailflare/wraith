@@ -192,7 +192,7 @@ fn take(p: *Claims) !void {
             .where = try p.named(claim.start),
             .depth = claim.depth,
             .what = if (claim.kind == .hook and claim.depth > 0) try std.fmt.allocPrint(p.rows.arena.allocator(), "{s}, {s}", .{ what(claim), units.nth(p.rows.arena.allocator(), claim.depth + 1) }) else what(claim),
-            .whose = try p.rows.text(if (claim.kind == .code and claim.plugin.slice().len == 0) "shared" else p.shared.titles.of(claim.plugin.slice())),
+            .whose = try p.rows.text(if (claim.kind == .code and claim.plugin.slice().len == 0) "shared" else units.whose(claim.plugin.slice())),
             .there = if (changes(claim)) try bytes.say(p.rows.arena.allocator(), api.memory().readAvailable(claim.start, std.math.lossyCast(u32, claim.size), .live)) else if (hooked.len > 0) try std.fmt.allocPrint(p.rows.arena.allocator(), "for {s}", .{hooked}) else "",
             .changes = changes(claim),
             .hooked = hooked,

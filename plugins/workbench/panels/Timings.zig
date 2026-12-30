@@ -3,6 +3,7 @@
 const std = @import("std");
 const rt = @import("skry_rt_zig");
 const Shared = @import("../Shared.zig");
+const Loops = @import("../Loops.zig");
 const units = @import("../units.zig");
 const listing = @import("Rows.zig");
 const described = @import("../Described.zig");
@@ -47,6 +48,8 @@ const Other = enum {
 
 /// What it had, and when it was last seen to run. Null if it hasn't been since it was first seen.
 const Was = struct { calls: u64, total: u64, ran: ?f64 };
+
+const game = "Game";
 
 /// How long one stays after it stops running, in seconds.
 const lately = 10;
@@ -202,7 +205,7 @@ fn take(p: *Timings, now: f64) !void {
     _ = p.taken.reset(.retain_capacity);
     const a = p.taken.allocator();
     const api = p.shared.api;
-    // Valid until this thread takes another promise, so the titles wait
+    // Valid until this thread takes another promise, so it's copied
     const all = try a.dupe(W.TimingUsage, (try rt.await(io, api.usage().figures())).timings.slice());
     for (all) |*t| {
         t.name = .from(try a.dupe(u8, t.name.slice()));
@@ -260,7 +263,8 @@ fn make(p: *Timings) !void {
             .under = if (x.in) |n| each[n].key else if (other) |o| o.key() else 0,
             .what = named(t),
             .kind = kindOf(t.kind),
-            .whose = try p.rows.text(p.shared.titles.of(t.owner.slice())),
+            // Its id, as a game plugin's title is the game's
+            .whose = try p.rows.text(units.whose(t.owner.slice())),
             .by_second = other != null,
             .count = t.calls,
             .each = t.total / @max(t.calls, 1),
@@ -272,13 +276,13 @@ fn make(p: *Timings) !void {
         if (tops.get(i)) |rank| {
             row.rank = rank;
             row.what = for (loops) |l| {
-                if (l.timing == x.key) break try p.rows.text(p.shared.loops.name(&p.shared.titles, l));
+                if (l.timing == x.key) break try p.rows.text(Loops.name(l));
             } else t.name.slice();
             row.kind = try std.fmt.allocPrint(a, "{d:.0} fps", .{@as(f32, @floatFromInt(x.calls)) / p.seconds});
             if (t.owner.len == 0) {
-                row.whose = "";
+                row.whose = game;
                 // All that isn't ours, which nothing times
-                try p.rows.add(.{ .key = itself, .under = x.key, .what = "Game", .kind = "", .whose = "", .calls = row.calls, .time = row.self, .self = row.self, .share = if (x.total > 0) @as(f32, @floatFromInt(x.self)) / time else 0 });
+                try p.rows.add(.{ .key = itself, .under = x.key, .what = game, .kind = "", .whose = game, .calls = row.calls, .time = row.self, .self = row.self, .share = if (x.total > 0) @as(f32, @floatFromInt(x.self)) / time else 0 });
             }
         } else if (other) |o| {
             if (x.top == i) {

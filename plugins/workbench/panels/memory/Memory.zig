@@ -184,7 +184,7 @@ fn take(p: *Memory) !void {
     p.heaps = &.{};
     const found = try rt.await(io, p.shared.api.usage().figures());
     const process = found.process;
-    // Valid until this thread takes another promise, so the titles wait
+    // Valid until this thread takes another promise, so it's copied
     const heaps = try a.dupe(W.HeapUsage, found.heaps.slice());
     for (heaps) |*h| {
         h.owner = .from(try p.rows.text(h.owner.slice()));
@@ -204,7 +204,7 @@ fn take(p: *Memory) !void {
     while (i < heaps.len) {
         const owner = heaps[i].owner.slice();
         const from = p.rows.all.items.len;
-        const title = try p.rows.text(p.shared.titles.of(owner));
+        const title = try p.rows.text(units.whose(owner));
         var sum: Figures = .{};
         try p.rows.add(.{ .key = 0, .what = .owner, .name = title, .is = .{} });
         while (i < heaps.len and std.mem.eql(u8, heaps[i].owner.slice(), owner)) : (i += 1) {

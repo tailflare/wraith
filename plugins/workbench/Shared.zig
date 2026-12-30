@@ -20,7 +20,6 @@ const Rewrites = @import("Rewrites.zig");
 const Running = @import("Running.zig");
 const Starts = @import("Starts.zig");
 const Symbols = @import("Symbols.zig");
-const Titles = @import("Titles.zig");
 const Tweaks = @import("shared_tweaks");
 const Watching = @import("Watching.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -41,7 +40,6 @@ keys: Keys,
 /// Every panel, seen or not.
 following: std.ArrayList(Described.Following) = .empty,
 
-titles: Titles,
 loops: Loops,
 symbols: Symbols,
 calls: Calls,
@@ -188,7 +186,7 @@ pub const Over = struct {
 };
 
 pub fn init(a: std.mem.Allocator, api: W.Api, tool: W.Tool, project: *Edits, explore: *Explore) Shared {
-    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .titles = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .explore = explore, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .init(a, api), .replacing = .{ .a = a, .api = api } };
+    return .{ .a = a, .api = api, .tool = tool, .keys = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .explore = explore, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .init(a, api), .replacing = .{ .a = a, .api = api } };
 }
 
 /// Each frame, before anything's built.
@@ -232,7 +230,6 @@ pub fn deinit(s: *Shared) void {
     s.moved();
     s.moves.deinit(s.a);
     s.symbols.deinit();
-    s.titles.deinit();
     s.keys.deinit();
 }
 

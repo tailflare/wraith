@@ -114,7 +114,7 @@ fn take(p: *Places) !void {
         .key = listing.keyOf(.{ one.name.slice(), one.plugin.slice() }),
         .name = one.name.slice(),
         .location = one.location.slice(),
-        .whose = try if (one.plugin.optional()) |id| p.rows.text(p.shared.titles.of(id)) else "Addresses",
+        .whose = try if (one.plugin.optional()) |id| p.rows.text(units.whose(id)) else "Addresses",
         .address = one.address.get(),
         .problem = one.problem.slice(),
         .kind = if (one.kind.get()) |kind| (if (kind == .function) "function" else "data") else "",

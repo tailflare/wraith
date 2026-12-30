@@ -21,6 +21,11 @@ pub fn size(a: std.mem.Allocator, bytes: u64) []const u8 {
     return say(a, "{f}", .{numbers.Memory{ .bytes = bytes }});
 }
 
+/// A plugin's id, or `Wraith` for its own, whose id is empty.
+pub fn whose(id: []const u8) []const u8 {
+    return if (id.len == 0) "Wraith" else id;
+}
+
 pub fn count(a: std.mem.Allocator, n: u64) []const u8 {
     var buf: [26]u8 = undefined;
     return a.dupe(u8, number(&buf, n)) catch "";

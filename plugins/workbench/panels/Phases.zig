@@ -121,7 +121,7 @@ fn take(p: *Phases) !void {
                 .under = pipeline,
                 .kind = .phase,
                 .what = try named(a, one.name.slice()),
-                .when = if (provider.len > 0) units.say(a, "from {s}", .{p.shared.titles.of(provider)}) else if (place.len == 0 and has_run) "from Wraith" else place,
+                .when = if (provider.len > 0) units.say(a, "from {s}", .{units.whose(provider)}) else if (place.len == 0 and has_run) "from Wraith" else place,
                 .is_provided = provider.len > 0,
                 .starts = if (has_run) one.at else null,
                 .takes = if (has_run) one.took else null,
@@ -129,7 +129,7 @@ fn take(p: *Phases) !void {
                 .help = try a.dupe(u8, one.help.slice()),
             });
             for (one.work.slice()) |work| {
-                const title = p.shared.titles.of(work.plugin.slice());
+                const title = units.whose(work.plugin.slice());
                 try p.add(.{
                     .key = listing.keyOf(.{ one.name.slice(), work.plugin.slice(), @backingInt(work.when) }),
                     .under = phase,

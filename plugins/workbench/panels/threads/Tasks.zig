@@ -116,7 +116,7 @@ fn take(x: *Tasks) !void {
             .key = t.id,
             .name = if (name.len > 0) name else from,
             .named = name.len > 0,
-            .whose = try x.rows.text(x.shared.titles.of(t.plugin.slice())),
+            .whose = try x.rows.text(units.whose(t.plugin.slice())),
             .from = from,
             .is = t,
         });

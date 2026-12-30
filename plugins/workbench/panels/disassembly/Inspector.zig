@@ -174,7 +174,7 @@ fn around(x: *Inspector, all: *const Facts, at: usize) void {
     if (s.function) |start| f.to("In", s.in, .{ .code = start });
     x.marks.take(x.shared.api, at, if (s.insn) |insn| insn.bytes.slice().len else 1, .live);
     for (x.marks.all, 0..) |*claim, i| {
-        f.say(if (i == 0) "Claims" else "", Marks.tone(claim.kind), Marks.say(f.a, &x.shared.titles, claim));
+        f.say(if (i == 0) "Claims" else "", Marks.tone(claim.kind), Marks.say(f.a, claim));
         if (claim.kind != .code) continue;
         if (claim.hooked.get()) |to| f.to("", units.say(f.a, "for 0x{X}", .{to}), .{ .code = to });
     }

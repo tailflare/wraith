@@ -390,7 +390,6 @@ fn frame(b: *Workbench, seen: bool) void {
     b.panels.scene.setShown(true);
     b.panels.input.setShown(true);
     b.shared.rendering.show(b.tool.currentMode() == modes.rendering);
-    b.shared.titles.frame();
     b.panels.log.follow();
     b.panels.console.follow();
     if (b.settings_changed.swap(false, .acq_rel)) {

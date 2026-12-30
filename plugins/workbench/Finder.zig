@@ -156,7 +156,7 @@ fn take(f: *Finder) !void {
     const places = try a.alloc(Place, all.len);
     for (all, places) |one, *to| to.* = .{
         .name = one.name.slice(),
-        .whose = if (one.plugin.optional()) |id| try a.dupe(u8, f.b.shared.titles.of(id)) else "Addresses",
+        .whose = if (one.plugin.optional()) |id| try a.dupe(u8, units.whose(id)) else "Addresses",
         .address = one.address.get(),
         .code = one.kind.get() == .function,
     };

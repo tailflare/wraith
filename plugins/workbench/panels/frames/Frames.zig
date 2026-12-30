@@ -134,7 +134,7 @@ pub fn build(p: *Frames, a: std.mem.Allocator, ui: Ui.View) !void {
     const loop = p.shared.loops.now() orelse return;
     const stats = loop.frames.stats();
     const corner = ui.corner();
-    try p.shared.loops.choose(&p.shared.titles, a, corner);
+    try p.shared.loops.choose(a, corner);
     corner.with(.{ .tone = .quiet }).text("over the last");
     corner.with(.{ .key = .from("window"), .width = 72, .marked = true, .tip = .from("Drag, or [[key:Ctrl+MouseLeft]] to type") }).number("", stats.windowLimit, .{ .min = 0.5, .max = 60, .step = 0.5, .unit = .from(" s") }, .init(p, setWindow));
     corner.with(.{ .tone = .quiet }).text("a hitch is");

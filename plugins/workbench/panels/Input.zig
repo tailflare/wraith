@@ -214,7 +214,7 @@ fn takeNow(p: *Input) !void {
     // Copy them, as their text is only valid until the next call
     const holds = try a.dupe(W.InputHold, input.holds());
     for (holds) |*h| {
-        h.plugin = .from(try p.now.text(p.shared.titles.of(h.plugin.slice())));
+        h.plugin = .from(try p.now.text(units.whose(h.plugin.slice())));
         h.chords = .from(try p.now.text(h.chords.slice()));
     }
 
@@ -330,8 +330,8 @@ fn takeInputs(p: *Input) !void {
             .to = switch (e.to) {
                 .game => "Game",
                 .window => "a Wraith window",
-                .mode => units.say(a, "{s}, its mode", .{p.shared.titles.of(one.plugin)}),
-                .binding => units.say(a, "{s}, a binding", .{p.shared.titles.of(one.plugin)}),
+                .mode => units.say(a, "{s}, its mode", .{units.whose(one.plugin)}),
+                .binding => units.say(a, "{s}, a binding", .{units.whose(one.plugin)}),
                 else => "nobody",
             },
             .notes = if (e.synthetic) "simulated" else "",

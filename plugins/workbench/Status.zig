@@ -6,6 +6,7 @@ const Families = @import("Families.zig");
 const File = @import("File.zig");
 const Environment = @import("panels/Environment.zig");
 const Shared = @import("Shared.zig");
+const Loops = @import("Loops.zig");
 const units = @import("units.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
@@ -86,13 +87,13 @@ fn describe(s: *Status, a: std.mem.Allocator, ui: Ui.View) !void {
     const working = try a.dupe(W.ProgressInfo, s.shared.api.tasks().allProgress());
     // Asking for a plugin's title ends what the list had
     for (working) |*p| p.* = .{ .plugin = .from(try a.dupe(u8, p.plugin.slice())), .title = .from(try a.dupe(u8, p.title.slice())), .done = p.done, .total = p.total };
-    for (working) |*p| say(line, .main, units.say(a, "{s}: {s}{s}", .{ s.shared.titles.of(p.plugin.slice()), p.title.slice(), progressOf(a, p) }));
+    for (working) |*p| say(line, .main, units.say(a, "{s}: {s}{s}", .{ units.whose(p.plugin.slice()), p.title.slice(), progressOf(a, p) }));
     // The rest are at its right
     line.with(.{ .key = .from("room"), .grow = 1 }).text("");
     say(line, .soft, Environment.deviceName(s.shared));
     for (try a.dupe(W.FrameLoop, s.shared.loops.all()), 0..) |x, i| {
         // The game's is there always, as it says when it isn't drawing
-        if (i == 0 or x.isDrawing) say(line, .soft, units.say(a, "{s} {d:.0} fps", .{ s.shared.loops.name(&s.shared.titles, x), x.frames.stats().fps }));
+        if (i == 0 or x.isDrawing) say(line, .soft, units.say(a, "{s} {d:.0} fps", .{ Loops.name(x), x.frames.stats().fps }));
     }
     say(line, .soft, units.say(a, "{s} pid {d}", .{ Environment.arch, std.os.windows.GetCurrentProcessId() }));
 }

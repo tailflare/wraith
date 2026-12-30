@@ -123,7 +123,7 @@ pub fn build(x: *Inspector, a: std.mem.Allocator, ui: Ui.View, at: ?usize, size:
     const text = try a.dupe(u8, textIn(bytes));
     what.say("Text", if (text.len > 0) .plain else .quiet, if (text.len > 0) text else "none");
     what.say("Code", if (x.seen.code.len > 0) .plain else .quiet, if (x.seen.code.len > 0) x.seen.code else "none");
-    for (x.marks.all, 0..) |*claim, n| what.say(if (n == 0) "Claims" else "", Marks.tone(claim.kind), Marks.say(a, &x.shared.titles, claim));
+    for (x.marks.all, 0..) |*claim, n| what.say(if (n == 0) "Claims" else "", Marks.tone(claim.kind), Marks.say(a, claim));
     if (!live) what.note(.quiet, "This snapshot can't be edited.");
     if (live) try Uses.ofMemory(&second, start, size, null, false);
 }

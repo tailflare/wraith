@@ -125,7 +125,7 @@ pub fn build(p: *Hex, a: std.mem.Allocator, in: Ui.View) !void {
     const ui = in.with(.{ .spacing = 0 }).column();
     try p.bar.build(a, ui);
     const claim = if (p.over) |address| p.marks.on(address, 1) else null;
-    ui.with(.{ .key = .from("bytes"), .tip = if (claim) |x| .from(Marks.say(a, &p.shared.titles, x)) else .empty }).canvas(0, .init(p, draw));
+    ui.with(.{ .key = .from("bytes"), .tip = if (claim) |x| .from(Marks.say(a, x)) else .empty }).canvas(0, .init(p, draw));
     try p.commands(a, in);
 }
 

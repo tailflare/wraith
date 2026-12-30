@@ -27,9 +27,8 @@ missing: bool = false,
 /// Whose are shown: everyone's, the game's, or one of `plugins`'.
 side: u32 = 0,
 
-/// Plugin ids that used a file, Wraith's empty one first, and their names, which last until the next frame.
+/// Plugin ids that used a file, Wraith's empty one first.
 plugins: std.ArrayList([]const u8) = .empty,
-names: std.ArrayList([]const u8) = .empty,
 
 const everyone = "Everyone";
 const game = "Game";
@@ -242,7 +241,6 @@ pub fn close(p: *GameFiles) void {
     p.done.deinit();
     for (p.plugins.items) |id| p.shared.a.free(id);
     p.plugins.deinit(p.shared.a);
-    p.names.deinit(p.shared.a);
 }
 
 pub fn build(p: *GameFiles, a: std.mem.Allocator, ui: Ui.View) !void {
@@ -252,7 +250,7 @@ pub fn build(p: *GameFiles, a: std.mem.Allocator, ui: Ui.View) !void {
     const sides = try a.alloc(skry.String, p.plugins.items.len + 2);
     sides[0] = .from(everyone);
     sides[1] = .from(game);
-    for (sides[2..], p.plugins.items) |*to, id| to.* = .from(try a.dupe(u8, p.shared.titles.of(id)));
+    for (sides[2..], p.plugins.items) |*to, id| to.* = .from(try a.dupe(u8, units.whose(id)));
     corner.with(.{ .key = .from("whose"), .width = 130 }).choice("", @as([]const skry.String, sides), p.side, .init(p, setSide));
     corner.with(.{ .key = .from("show"), .width = 90 }).choice("", @as([]const skry.String, &shows), p.show, .init(p, setShow));
     if (p.show == 0) p.files.search(corner) else p.done.search(corner);
@@ -310,7 +308,7 @@ fn showFile(p: *GameFiles) void {
 fn takeFiles(p: *GameFiles) !void {
     const now = p.shared.api.time().real();
     const a = p.files.arena.allocator();
-    try p.nameAll();
+    if (p.plugins.items.len == 0) _ = try p.pluginOf("");
     for (p.shared.api.gameFiles().list()) |f| {
         var by: std.ArrayList(u8) = .empty;
         var shown = p.side == 0 or (p.side == 1 and f.byGame);
@@ -319,44 +317,36 @@ fn takeFiles(p: *GameFiles) !void {
             const i = try p.pluginOf(id.slice());
             if (p.side == i + 2) shown = true;
             if (by.items.len > 0) try by.appendSlice(a, ", ");
-            try by.appendSlice(a, p.names.items[i]);
+            try by.appendSlice(a, units.whose(id.slice()));
         }
         if (!shown or (f.isMissing and f.opens == 0 and !p.missing)) continue;
-        try p.files.add(.{ .key = listing.keyOf(.{f.path.slice()}), .f = f, .ago = now - f.lastUsed, .by = by.items, .replaced = try p.replacedBy(a, f.replacedBy.slice()) });
+        try p.files.add(.{ .key = listing.keyOf(.{f.path.slice()}), .f = f, .ago = now - f.lastUsed, .by = by.items, .replaced = try replacedBy(a, f.replacedBy.slice()) });
     }
 }
 
-/// Finds each one's name. Call it before getting the list, as it may wait for a promise.
-fn nameAll(p: *GameFiles) !void {
-    if (p.plugins.items.len == 0) _ = try p.pluginOf("");
-    for (p.plugins.items, p.names.items) |id, *to| to.* = p.shared.titles.of(id);
-}
-
-/// Its index in `plugins`. A new one shows its id until the next update.
+/// Its index in `plugins`.
 fn pluginOf(p: *GameFiles, id: []const u8) !usize {
     for (p.plugins.items, 0..) |x, i| if (std.mem.eql(u8, x, id)) return i;
     const a = p.shared.a;
     try p.plugins.ensureUnusedCapacity(a, 1);
-    try p.names.ensureUnusedCapacity(a, 1);
     const new = try a.dupe(u8, id);
     p.plugins.appendAssumeCapacity(new);
-    p.names.appendAssumeCapacity(new);
     return p.plugins.items.len - 1;
 }
 
-fn replacedBy(p: *GameFiles, a: std.mem.Allocator, id: []const u8) ![]const u8 {
-    return if (id.len == 0) "" else std.mem.concat(a, u8, &.{ "replaced by ", p.names.items[try p.pluginOf(id)] });
+fn replacedBy(a: std.mem.Allocator, id: []const u8) ![]const u8 {
+    return if (id.len == 0) "" else std.mem.concat(a, u8, &.{ "replaced by ", id });
 }
 
 fn takeDone(p: *GameFiles) !void {
     const now = p.shared.api.time().real();
-    try p.nameAll();
+    if (p.plugins.items.len == 0) _ = try p.pluginOf("");
     const all = p.shared.api.gameFiles().activity();
     for (0..all.len) |back| {
         const d = all[all.len - 1 - back];
         const i: usize = if (d.byGame) 0 else 1 + try p.pluginOf(d.plugin.slice());
         if ((d.isMissing and !p.missing) or (p.side != 0 and p.side != i + 1)) continue;
-        try p.done.add(.{ .key = d.number, .d = d, .ago = now - d.time, .by = if (i == 0) game else try p.done.text(p.names.items[i - 1]), .replaced = try p.replacedBy(p.done.arena.allocator(), d.replacedBy.slice()) });
+        try p.done.add(.{ .key = d.number, .d = d, .ago = now - d.time, .by = if (i == 0) game else try p.done.text(units.whose(d.plugin.slice())), .replaced = try replacedBy(p.done.arena.allocator(), d.replacedBy.slice()) });
     }
 }
 

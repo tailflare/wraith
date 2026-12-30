@@ -4,7 +4,6 @@ const std = @import("std");
 const copied = @import("lib_memory").copied;
 const W = @import("wraith").Wraith;
 const units = @import("../units.zig");
-const Titles = @import("../Titles.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Marks = @This();
@@ -69,8 +68,8 @@ pub fn tone(kind: W.ClaimKind) Ui.Tone {
     };
 }
 
-/// Like `Drift Trainer's hook`.
-pub fn say(a: std.mem.Allocator, titles: *Titles, claim: *const W.Claim) []const u8 {
+/// Like `example.trainer's hook`.
+pub fn say(a: std.mem.Allocator, claim: *const W.Claim) []const u8 {
     const what = switch (claim.kind) {
         .changed => return "changed outside Wraith",
         .changedBefore => return "changed before Wraith",
@@ -90,7 +89,7 @@ pub fn say(a: std.mem.Allocator, titles: *Titles, claim: *const W.Claim) []const
     };
     // Code shared by the hooks on one address has no owner
     if (claim.plugin.slice().len == 0) return what;
-    return units.say(a, "{s}'s {s}", .{ titles.of(claim.plugin.slice()), what });
+    return units.say(a, "{s}'s {s}", .{ claim.plugin.slice(), what });
 }
 
 const tests = struct {

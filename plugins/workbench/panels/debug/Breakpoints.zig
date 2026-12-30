@@ -185,7 +185,7 @@ fn take(x: *Breakpoints) !void {
         .is = b.*,
         .at = d.where(a, b.address),
         .when = Debugging.when(a, b),
-        .whose = try x.rows.text(x.shared.titles.of(b.plugin.slice())),
+        .whose = try x.rows.text(units.whose(b.plugin.slice())),
     });
 }
 
