@@ -13,8 +13,8 @@
             .hash = "skry_libs-0.0.0-Xb7Xp071lwCjvJ9SGNVwl6YfA4cZzyO5CRGM2GCohRUP",
         },
         .texzel = .{
-            .url = "git+https://github.com/tailflare/texzel#441b879f6dfbd2e7a1a5e3ea606f9898f24e3abf",
-            .hash = "texzel-0.0.0-3wtYWF5dYQGSRMAuklC9lwvm-KVSrgfBV6YWnPu6Fu0P",
+            .url = "git+https://github.com/tailflare/texzel#5072a284eefbd2b3bc8f5c9427fa0ff626602515",
+            .hash = "texzel-0.0.0-3wtYWC9dYQHUqVuRrzTVe6f0zBuK81GJa8kmmJeA67I3",
         },
         .zydis = .{
             .url = "git+https://github.com/zyantific/zydis#4dccded0896c210b605fad30e14548870aa27ff3",
@@ -37,12 +37,12 @@
             .hash = "N-V-__8AAAHgGwA1aJQvNkLgWXjNmq3m_EKDH97ti1gcEk4U",
         },
         .quickjs = .{
-            .url = "git+https://github.com/quickjs-ng/quickjs?ref=v0.18.0#d7215b0ad3fc2c562e8317fd9bca058fd4863804",
-            .hash = "N-V-__8AAEonRQDLGmzE5rsLWtgt8tvcL5ZUZSQFr0vq4ree",
+            .url = "git+https://github.com/quickjs-ng/quickjs?ref=v0.19.0#1be9d97be830a174ac53ff64fa3d819d264c62df",
+            .hash = "N-V-__8AABQZSADDSuzJhFsMAviJVqSe7kvl1KVyxa5DtheA",
         },
         .translate_c = .{
-            .url = "git+https://codeberg.org/ziglang/translate-c#97e75c54c6a70c7edd0f80ed138c7501f7e6bfdb",
-            .hash = "translate_c-3.0.0-dev.5-Q_BUWrNrBwAUdJRx9GiviM-EpTLd5J3WfRCBdKTnevvD",
+            .url = "git+https://codeberg.org/ziglang/translate-c#5868eacbbe906c0e52c1d57426d88f16d5294160",
+            .hash = "translate_c-3.0.0-dev.5-Q_BUWv1rBwBBlrQeVM0mzZH6zv7XJYSu2DY0tFcHKkg8",
         },
         .rc = .{
             .url = "git+https://codeberg.org/ziglang/rc#f71a274b4848f9dac14fe70489796bfe1c9af8a4",
