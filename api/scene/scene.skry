@@ -32,7 +32,7 @@ attribute Component {
     filters: ?bool,
 }
 
-/// Studio lists what has it under `group`, or on a line of its own without one, as there's only ever one. By `Order`, then label.
+/// Studio lists what has it under `group`, or on a line of its own without one, as there's only ever one. Groups go by `Order`, then label. So do entities in a group that several components name.
 ///
 ///     [Component(cached), Icon("lightbulb"), Listed("Lights")] struct Light;
 [On(struct)]

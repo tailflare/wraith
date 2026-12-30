@@ -80,6 +80,9 @@ const Kind = struct {
 
     label: []const u8,
 
+    /// The first of `kinds` with the same `group`.
+    first: usize,
+
     fn isCamera(k: *const Kind) bool {
         return std.mem.eql(u8, k.name, "Wraith.Camera");
     }
@@ -126,7 +129,7 @@ fn keyOf(name: []const u8) u64 {
 }
 
 fn nameOfGroup(c: *const Cast, g: ?usize) []const u8 {
-    return if (g) |i| c.kinds[i].name else things;
+    return if (g) |i| c.kinds[i].title() else things;
 }
 
 /// Each frame, before anything's built.
@@ -146,9 +149,8 @@ fn openTo(c: *Cast) !void {
         var at = pick.entity;
         for (0..64) |_| {
             const one = c.infoOf(at) orelse break;
-            // One of a kind is at the top of its group
             const group = c.groupOf(at);
-            if (group != null or one.parent == W.game_entity or one.parent == at) {
+            if ((group != null and !c.isNested(at)) or one.parent == W.game_entity or one.parent == at) {
                 try c.opened.put(c.a, keyOf(c.nameOfGroup(group)), {});
                 break;
             }
@@ -232,14 +234,20 @@ fn takeKinds(c: *Cast, a: std.mem.Allocator, v: W.SceneView) !void {
         }
     }.before);
     const kinds = try a.alloc(Kind, types.items.len);
-    for (kinds, types.items) |*to, *t| to.* = .{ .name = try a.dupe(u8, t.name.slice()), .icon = try a.dupe(u8, t.icon.slice()), .group = try a.dupe(u8, t.group.slice()), .label = try a.dupe(u8, t.label.slice()) };
+    for (kinds, types.items, 0..) |*to, *t, i| {
+        to.* = .{ .name = try a.dupe(u8, t.name.slice()), .icon = try a.dupe(u8, t.icon.slice()), .group = try a.dupe(u8, t.group.slice()), .label = try a.dupe(u8, t.label.slice()), .first = i };
+        if (to.group.len > 0) for (kinds[0..i]) |*before| if (std.mem.eql(u8, before.group, to.group)) {
+            to.first = before.first;
+            break;
+        };
+    }
     c.kinds = kinds;
     for (kinds, 0..) |*k, i| {
         for (v.havingNamed(k.name)) |one| {
             const at = try c.listed.getOrPut(a, one);
             if (!at.found_existing) at.value_ptr.* = i;
         }
-        const key = keyOf(k.name);
+        const key = keyOf(k.title());
         if ((try c.met.getOrPut(c.a, key)).found_existing) continue;
         try c.opened.put(c.a, key, {});
     }
@@ -256,6 +264,7 @@ fn put(c: *Cast) !void {
     const top = c.under.get(W.game_entity) orelse return;
     for (0..c.kinds.len + 1) |at| {
         const g: ?usize = if (at < c.kinds.len) at else null;
+        if (g) |x| if (c.kinds[x].first != x) continue;
         if (!c.lists(c.nameOfGroup(g))) continue;
         const is_cameras = if (g) |x| c.kinds[x].isCamera() else false;
         if (g) |x| if (c.kinds[x].group.len == 0) {
@@ -281,15 +290,15 @@ fn put(c: *Cast) !void {
                 any = true;
                 if (is_open) try c.entity(i, 1);
             };
-            for (c.all, 0..) |*one, i| {
-                if (one.entity == W.game_entity or c.groupOf(one.entity) != g or firsts[0] == one.entity or firsts[1] == one.entity) continue;
+            for (c.kinds, 0..) |*k, kind| if (k.first == g) for (c.all, 0..) |*one, i| {
+                if (one.entity == W.game_entity or c.listed.get(one.entity) != kind or c.isNested(one.entity) or firsts[0] == one.entity or firsts[1] == one.entity) continue;
                 any = true;
                 if (is_cameras and !c.isSearching() and !c.unused_too and !c.isUsed(one.entity)) {
                     c.unused += 1;
                     continue;
                 }
                 if (is_open) try c.entity(i, 1);
-            }
+            };
         }
         if (!any or (c.isSearching() and c.rows.len() == first + 1)) c.rows.cut(first);
     }
@@ -322,16 +331,38 @@ fn ownerOf(c: *const Cast, one: *const W.EntityInfo) []const u8 {
     return (c.infoOf(one.parent) orelse return "").name.slice();
 }
 
-/// Adds one, then its children but those of a kind, which are listed by it. While searching, only if any of them match.
+/// Adds one, then what's listed under it. While searching, only if any of them match.
 fn entity(c: *Cast, i: usize, depth: u32) !void {
     const one = &c.all[i];
     const key = @backingInt(one.entity);
     const first = c.rows.len();
-    const in = c.under.get(one.entity);
+    const in: []const usize = if (c.under.get(one.entity)) |x| x.items else &.{};
+    const folds = for (in) |x| {
+        if (c.isUnder(x)) break true;
+    } else false;
     const is_open = c.isSearching() or c.opened.contains(key);
-    try c.rows.add(.{ .entity = one }, key, .{ .depth = depth, .folds = in != null and !c.isSearching(), .open = is_open });
-    if (is_open) if (in) |all| for (all.items) |x| if (c.groupOf(c.all[x].entity) == null) try c.entity(x, depth + 1);
+    try c.rows.add(.{ .entity = one }, key, .{ .depth = depth, .folds = folds and !c.isSearching(), .open = is_open });
+    if (is_open) for (in) |x| if (c.isUnder(x)) try c.entity(x, depth + 1);
     if (c.isSearching() and c.rows.len() == first + 1 and !c.matches(one)) c.rows.cut(first);
+}
+
+/// Whether it's listed under its parent.
+fn isUnder(c: *const Cast, i: usize) bool {
+    const one = c.all[i].entity;
+    return c.groupOf(one) == null or c.isNested(one);
+}
+
+/// Whether it's on something in a group, like a rider's mount. Cameras aren't nested.
+fn isNested(c: *const Cast, one: W.EntityId) bool {
+    if (c.groupOf(one) == null or c.isCamera(one)) return false;
+    var at = one;
+    for (0..64) |_| {
+        const up = (c.infoOf(at) orelse return false).parent;
+        if (up == at) return false;
+        if (c.groupOf(up) != null) return true;
+        at = up;
+    }
+    return false;
 }
 
 /// What to call them all, in `a`.
@@ -366,7 +397,7 @@ pub fn kindOf(c: *const Cast, a: std.mem.Allocator, picks: []const W.Pick) error
     } else true;
     if (is_bones) return std.fmt.allocPrint(a, "{s} of {s}", .{ if (picks.len == 1) "Bone" else "Bones", try c.nameOf(a, .{ .entity = picks[0].entity }) });
     if (picks.len > 1) return "Selected";
-    const k = &c.kinds[c.groupOf(picks[0].entity) orelse return "Thing"];
+    const k = &c.kinds[c.listed.get(picks[0].entity) orelse return "Thing"];
     // Its name says what it is
     return if (k.group.len == 0) "World" else k.label;
 }
@@ -387,18 +418,21 @@ fn infoOf(c: *const Cast, entity_: W.EntityId) ?*const W.EntityInfo {
     return &c.all[c.places.get(entity_) orelse return null];
 }
 
-/// Which of `kinds` it's listed as, or null for things.
+/// The first of `kinds` in its group, or null for things.
 fn groupOf(c: *const Cast, entity_: W.EntityId) ?usize {
-    return c.listed.get(entity_);
+    return c.kinds[c.listed.get(entity_) orelse return null].first;
 }
 
 fn isCamera(c: *const Cast, entity_: W.EntityId) bool {
-    return if (c.groupOf(entity_)) |i| c.kinds[i].isCamera() else false;
+    return if (c.listed.get(entity_)) |i| c.kinds[i].isCamera() else false;
 }
 
-/// Whether it's listed as a plugin's own kind, so what that has is what there is to edit.
+/// Whether only plugins list its group, so what they have is what there is to edit.
 pub fn isOfPlugins(c: *const Cast, entity_: W.EntityId) bool {
-    return if (c.groupOf(entity_)) |i| !std.mem.startsWith(u8, c.kinds[i].name, "Wraith.") else false;
+    const group = c.groupOf(entity_) orelse return false;
+    return for (c.kinds) |*k| {
+        if (k.first == group and std.mem.startsWith(u8, k.name, "Wraith.")) break false;
+    } else true;
 }
 
 fn isSearching(c: *const Cast) bool {
@@ -415,7 +449,7 @@ fn build(c: *Cast, ui_: Ui.View) void {
     const bar = ui.toolbar();
     bar.with(.{ .grow = 1 }).search("Search", c.search.get(), .init(c, setSearch));
     const menu = bar.with(.{ .key = .from("listed"), .icon = .from("list-filter"), .on = c.unused_too or c.left_out.get().len > 0, .tip = .from("What to list") }).menu("");
-    for (c.kinds) |*k| menu.with(.{ .key = .from(k.name), .on = c.lists(k.name) }).command(k.title(), &.{}, ToList.make(c, k.name));
+    for (c.kinds, 0..) |*k, i| if (k.first == i) menu.with(.{ .key = .from(k.title()), .on = c.lists(k.title()) }).command(k.title(), &.{}, ToList.make(c, k.title()));
     menu.with(.{ .key = .from(things), .on = c.lists(things) }).command(things, &.{}, ToList.make(c, things));
     menu.with(.{ .key = .from("unused"), .on = c.unused_too }).command("Unused cameras", &.{}, .init(c, turnUnused));
     const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, c.rows.keys.items), .init(c, row));
@@ -552,7 +586,7 @@ fn litNow(c: *Cast) []const u64 {
         var at = key;
         for (0..64) |_| {
             const one = c.infoOf(@fromBackingInt(at)) orelse break;
-            if (c.groupOf(one.entity) != null or one.parent == W.game_entity or one.parent == one.entity) break;
+            if ((c.groupOf(one.entity) != null and !c.isNested(one.entity)) or one.parent == W.game_entity or one.parent == one.entity) break;
             at = @backingInt(one.parent);
             if (std.mem.findScalar(u64, c.lit.items, at) == null) c.lit.append(c.a, at) catch break;
         }
